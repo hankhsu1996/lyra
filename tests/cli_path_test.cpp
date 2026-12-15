@@ -4092,6 +4092,135 @@ TEST(LyraRun, AnErrorInANonblockingEventControlStopsTheProcedure) {
       << backend << ": " << run.stdout_text;
 }
 
+// What a simulation owes at its end -- the final procedures (LRM 9.2.3), the
+// coverage database a covergroup asks for (LRM 19.9) and the callback foreign
+// code placed for the end (LRM 38.36.3) -- is done when the simulation ends as
+// the language defines an end, a run-time error of the design ending it as
+// `$fatal` does among them. A run the tool cannot carry on, because a time
+// slot never settles or because the design asks for what the tool does not
+// yet carry out, reaches no such end, and does none of it, even where that
+// happens inside a final procedure.
+TEST(LyraRun, ARunTheToolCannotCarryOnDoesNothingTheEndOwes) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  WriteFile(
+      *tmp_or / "foreign.c",
+      "#include <stddef.h>\n"
+      "#include <sv_vpi_user.h>\n"
+      "static PLI_INT32 Ended(p_cb_data data) {\n"
+      "  if (data->reason == cbEndOfSimulation) vpi_printf(\"called "
+      "back\\n\");\n"
+      "  return 0;\n"
+      "}\n"
+      "int place(void) {\n"
+      "  s_cb_data data = {.reason = cbEndOfSimulation, .cb_rtn = Ended};\n"
+      "  return vpi_register_cb(&data) == NULL ? 1 : 0;\n"
+      "}\n");
+
+  // A covergroup sampled and an end-of-simulation callback placed at time 0,
+  // `body`, and a final procedure saying it ran, run from a directory of their
+  // own.
+  const auto run = [&](std::string_view name, std::string_view body) {
+    const auto dir = *tmp_or / name;
+    WriteFile(
+        dir / "test.sv",
+        std::format(
+            "class Draw;\n"
+            "  rand bit [3:0] x, y;\n"
+            "  constraint c {{ x dist {{ [0:y] := 1 }}; }}\n"
+            "endclass\n"
+            "class Holder;\n"
+            "  int x;\n"
+            "endclass\n"
+            "module Test;\n"
+            "  import \"DPI-C\" context function int place();\n"
+            "  covergroup cg with function sample (bit v);\n"
+            "    p: coverpoint v;\n"
+            "  endgroup\n"
+            "  cg g = new;\n"
+            "  initial begin\n"
+            "    if (place() != 0) $fatal(1, \"placing the callback "
+            "failed\");\n"
+            "    g.sample(1);\n"
+            "  end\n"
+            "{}"
+            "  final $display(\"final ran\");\n"
+            "endmodule\n",
+            body));
+    return std::pair{
+        RunLyraFrom(
+            lyra, dir,
+            std::format(
+                "run --backend {} --no-color --dpi-link ../foreign.c --top "
+                "Test test.sv",
+                backend)),
+        dir};
+  };
+
+  // What a stopped run must not have done whatever order its final procedures
+  // run in, which LRM 9.2.3 leaves to the tool; the outcome is returned for
+  // what holds only where the run stopped before any final procedure.
+  const auto stopped = [&](std::string_view name, std::string_view body,
+                           std::string_view error) {
+    auto [outcome, dir] = run(name, body);
+    EXPECT_THAT(outcome, ExitedWithCode(1))
+        << backend << " " << name << ": " << outcome.stderr_text;
+    EXPECT_NE(outcome.stderr_text.find(error), std::string::npos)
+        << backend << " " << name << ": " << outcome.stderr_text;
+    EXPECT_EQ(outcome.stdout_text.find("called back"), std::string::npos)
+        << backend << " " << name << ": " << outcome.stdout_text;
+    EXPECT_FALSE(std::filesystem::exists(dir / "coverage.xml"))
+        << backend << " " << name;
+    return outcome;
+  };
+  const auto unsettled = stopped(
+      "unsettled",
+      "  logic a, b;\n"
+      "  always_comb begin a = 0; a = !b; end\n"
+      "  always_comb begin b = 0; b = a; end\n",
+      "error: the design keeps scheduling work and time never advances");
+  EXPECT_EQ(unsettled.stdout_text.find("final ran"), std::string::npos)
+      << backend << ": " << unsettled.stdout_text;
+  constexpr std::string_view kNotYet =
+      "error: a distribution whose weight or range a random variable decides "
+      "is not yet supported";
+  const auto not_yet = stopped(
+      "not-yet",
+      "  initial begin\n"
+      "    static Draw d = new;\n"
+      "    void'(d.randomize());\n"
+      "  end\n",
+      kNotYet);
+  EXPECT_EQ(not_yet.stdout_text.find("final ran"), std::string::npos)
+      << backend << ": " << not_yet.stdout_text;
+  stopped(
+      "not-yet-in-a-final",
+      "  final begin\n"
+      "    static Draw d = new;\n"
+      "    void'(d.randomize());\n"
+      "  end\n",
+      kNotYet);
+
+  const auto [failed, dir] =
+      run("the-designs-error",
+          "  initial begin\n"
+          "    static Holder h;\n"
+          "    #1 h.x = 1;\n"
+          "  end\n");
+  EXPECT_THAT(failed, ExitedWithCode(1))
+      << backend << ": " << failed.stderr_text;
+  EXPECT_NE(failed.stderr_text.find("null object handle"), std::string::npos)
+      << backend << ": " << failed.stderr_text;
+  EXPECT_NE(failed.stdout_text.find("final ran"), std::string::npos)
+      << backend << ": " << failed.stdout_text;
+  EXPECT_NE(failed.stdout_text.find("called back"), std::string::npos)
+      << backend << ": " << failed.stdout_text;
+  EXPECT_TRUE(std::filesystem::exists(dir / "coverage.xml")) << backend;
+}
+
 // An input port written with no port kind, of a type no net type resolves, is
 // a net with no resolution function, which one driver gives whole; a second
 // driver -- here an assignment inside the module, which coerces the port to

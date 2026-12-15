@@ -658,13 +658,13 @@ moves on. A checked execution meets the run's state, so none resumes once the ru
 region run until empty leaves one it ran already in the pass for the next, still the slot's to
 whoever asks what it holds, so processes that keep waking each other, or themselves, move such a
 slot from pass to pass as a chain through the moved regions does; and the bound on a slot's passes
-is what stops a design whose time never advances, its last passes noting which procedures they ran.
-A procedure is told apart there by the identity the run gave it as it made it, which a thread it
-forks and an action its assertion decides carry, so two procedures one macro use wrote at one
-position are counted as two, as a task runtime numbers each task it spawns. A corner of the run is
-noticed by that one count, which the corner sets where it arises, rather than by a test of every
-execution, as SystemC's kernel stops at once by emptying its runnable queue rather than by asking
-each process it pops.
+is what stops a design whose time never advances, its last passes noting which procedures they ran,
+as a limit of the tool (under How a run ends). A procedure is told apart there by the identity the
+run gave it as it made it, which a thread it forks and an action its assertion decides carry, so two
+procedures one macro use wrote at one position are counted as two, as a task runtime numbers each
+task it spawns. A corner of the run is noticed by that one count, which the corner sets where it
+arises, rather than by a test of every execution, as SystemC's kernel stops at once by emptying its
+runnable queue rather than by asking each process it pops.
 
 ```mermaid
 flowchart TB
@@ -914,6 +914,7 @@ $exit                       a departure of every thread of the calling thread's 
                             thread of no program a warning and nothing else (LRM 24.7)
 the last program ending     stop, while the simulation runs (LRM 24.3)
 a run-time error            report, and stop and departure where its severity is fatal
+a limit of the tool         report, a stop that ends no simulation, departure
 ```
 
 A report and a stop are separate operations, and `$fatal` is both, as LRM 20.10's "implicit call to
@@ -973,15 +974,19 @@ was asked for and run, as `atexit` holds a function.
 ### An ending the language does not define
 
 The one ending that runs none of them is the tool being unable to carry the run on -- an internal
-error of Lyra's, or an exception nothing handles -- which is no ending the language defines: a
-`final` procedure is design code, and the state it would read is already known to be wrong; so is
-what writes the coverage database. The run reports the failure and exits failing. A request of the
-design's to end, made after the tool has stopped the run, does not turn that ending into the
-design's. What the engine owes either way -- the immediate cover report (LRM 16.3), what the design
-wrote delivered to where it wrote it (`runtime_distribution.md`), the exit status -- is owed because
-the run is over, not because of how it ended. A request for memory the host refuses ends the program
-where it asked, delivering what the design wrote and nothing else, since anything run after it may
-ask again.
+error of Lyra's, an exception nothing handles, or a limit of the tool: an operation the design asks
+that Lyra does not yet carry out, a bound of its own such as a constraint solver's memory, or a time
+slot that meets the bound on its passes, which the standard would carry on for ever. None is an
+ending the language defines (LRM 9.2.3 runs a `final` procedure at an explicit or implicit
+`$finish`): a `final` procedure is design code, and the state it would read is known to be wrong or
+never reached; so is what writes the coverage database. The run reports the failure and exits
+failing, and a limit of the tool met inside a `final` procedure, or while what the design asked for
+at its end is done, stops what is left of them. A request of the design's to end, made after the
+tool has stopped the run, does not turn that ending into the design's. What the engine owes either
+way -- the immediate cover report (LRM 16.3), what the design wrote delivered to where it wrote it
+(`runtime_distribution.md`), the exit status -- is owed because the run is over, not because of how
+it ended. A request for memory the host refuses ends the program where it asked, delivering what the
+design wrote and nothing else, since anything run after it may ask again.
 
 ### The last program ending
 

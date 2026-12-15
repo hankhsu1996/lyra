@@ -27,14 +27,20 @@ auto BoundSourceLocation(std::string_view what) -> SourceLocation {
 }  // namespace base
 
 SimulationError::SimulationError(base::DiagMessage message)
+    : SimulationError(Cause::kTheDesign, std::move(message)) {
+}
+
+SimulationError::SimulationError(Cause cause, base::DiagMessage message)
     : std::runtime_error(std::move(message).TakeText()),
-      at_(base::BoundSourceLocation(what())) {
+      at_(base::BoundSourceLocation(what())),
+      cause_(cause) {
 }
 
 SimulationError::SimulationError(
     base::NoSourceLocation no_location, base::DiagMessage message)
     : std::runtime_error(std::move(message).TakeText()),
-      at_(static_cast<base::SourceLocation>(no_location)) {
+      at_(static_cast<base::SourceLocation>(no_location)),
+      cause_(Cause::kTheDesign) {
 }
 
 SimulationError::~SimulationError() = default;

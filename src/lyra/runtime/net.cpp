@@ -893,7 +893,7 @@ void NetName::MergePhysical(
       one->own_strength_ != other->own_strength_ ||
       one->own_fill_ != other->own_fill_) {
     // LRM 23.3.3.7, 10.11.
-    throw SimulationError(
+    throw SimulationError::LimitOfTheTool(
         "a connection makes one physical net of positions whose nets state "
         "dissimilar net types; a resolution over net types that resolve "
         "differently is not yet supported");

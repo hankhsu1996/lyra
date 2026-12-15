@@ -3531,7 +3531,7 @@ TEST(LyraRun, AnErrorInANonblockingUpdateIsReportedWhereItLands) {
 }
 
 // Processes that keep waking each other, or themselves, with no delay between
-// them are legal text the standard only warns of (LRM 9.2.2, 12.7.6), and a
+// them are legal text the standard only warns of (LRM 9.2.2.1, 12.7.6), and a
 // tool that stops such a run owes its reader the one thing they cannot find
 // alone: which processes. The corpus cannot state this, since the run has to
 // fail.

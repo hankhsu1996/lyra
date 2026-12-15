@@ -1,6 +1,5 @@
 #include "lyra/runtime/constraint_bdd.hpp"
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cudd.h>
@@ -104,7 +103,7 @@ class Manager {
   Manager(std::uint32_t variables, std::size_t node_budget)
       : dd_(Init(variables, node_budget)) {
     if (dd_ == nullptr) {
-      throw SimulationError(
+      throw SimulationError::LimitOfTheTool(
           "'randomize' ran out of memory solving its constraints");
     }
     Cudd_AutodynDisable(dd_);
@@ -147,7 +146,7 @@ class Manager {
 void CheckStoppedAtLimit(DdManager* dd) {
   const Cudd_ErrorType error = Cudd_ReadErrorCode(dd);
   if (error == CUDD_MEMORY_OUT) {
-    throw SimulationError(
+    throw SimulationError::LimitOfTheTool(
         "'randomize' ran out of memory solving its constraints");
   }
   if (error != CUDD_TOO_MANY_NODES && error != CUDD_NO_ERROR) {
@@ -203,13 +202,14 @@ auto ConstraintBdd::Build(
   };
   // Live nodes are counted from here, so the variables' own nodes are not
   // charged to the condition.
-  const long baseline = Cudd_ReadNodeCount(dd);
+  const std::int64_t baseline = Cudd_ReadNodeCount(dd);
   const auto room = [&]() -> std::optional<unsigned int> {
-    const long live = Cudd_ReadNodeCount(dd) - baseline;
-    if (live >= static_cast<long>(node_budget)) {
+    const std::int64_t live = Cudd_ReadNodeCount(dd) - baseline;
+    if (live >= static_cast<std::int64_t>(node_budget)) {
       return std::nullopt;
     }
-    return static_cast<unsigned int>(static_cast<long>(node_budget) - live);
+    return static_cast<unsigned int>(
+        static_cast<std::int64_t>(node_budget) - live);
   };
   for (std::size_t g = 0; g < gates; ++g) {
     const std::uint32_t left = condition.words[2 * g];
@@ -274,7 +274,7 @@ auto ConstraintBdd::Build(
   std::vector<std::tuple<DdNode*, bool, bool>> stack{
       {Cudd_Regular(projected), Cudd_IsComplement(projected), false}};
   const auto copy_of = [&](DdNode* node, bool negated) -> std::uint32_t {
-    if (Cudd_IsConstant(node)) {
+    if (Cudd_IsConstant(node) != 0) {
       // The constant node is true, and false read negated.
       return negated ? 0 : 1;
     }
@@ -283,7 +283,7 @@ auto ConstraintBdd::Build(
   while (!stack.empty()) {
     const auto [node, negated, children_done] = stack.back();
     stack.pop_back();
-    if (Cudd_IsConstant(node) || copied.contains({node, negated})) {
+    if (Cudd_IsConstant(node) != 0 || copied.contains({node, negated})) {
       continue;
     }
     DdNode* const then_child = Cudd_T(node);

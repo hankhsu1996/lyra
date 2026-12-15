@@ -84,6 +84,9 @@ Status line.
 - [run-time-failure-is-not-an-outcome](run-time-failure-is-not-an-outcome.md) -- an activation
   settles a value or a departure; a failure is told apart by who acts on it, and every ending walks
   one tail.
+- [a-run-the-tool-cannot-carry-on-reaches-no-end](a-run-the-tool-cannot-carry-on-reaches-no-end.md)
+  -- a limit of the tool stops the run with no `final` procedure and nothing owed at the end, and
+  the raise says whether it is one.
 - [combinational-updates-are-coalesced-where-a-build-asks](combinational-updates-are-coalesced-where-a-build-asks.md)
   -- every update is an event by default; a library may be built in a dialect where combinational
   procedures see each other's net change.

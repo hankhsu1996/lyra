@@ -335,7 +335,7 @@ void RuntimeEffects::SubmitDeferredObserved(
   const Runtime::Phase phase = AsRuntime(*this).CurrentPhase();
   if (phase == Runtime::Phase::kInPostponed || phase == Runtime::Phase::kOver) {
     const base::SourceLocationScope bound(control.WrittenAt());
-    throw SimulationError(
+    throw SimulationError::LimitOfTheTool(
         "an observed deferred assertion cannot be reached once its time "
         "step's Observed region, where its report matures, and Reactive "
         "region, where its action runs, have passed");
@@ -759,7 +759,15 @@ void ReportRaisedError(
   try {
     std::rethrow_exception(raised);
   } catch (const SimulationError& error) {
-    rt.ReportDesignError(error.At(), base::DiagMessage("{}", error.what()));
+    const base::DiagMessage message("{}", error.what());
+    switch (error.CausedBy()) {
+      case SimulationError::Cause::kTheDesign:
+        rt.ReportDesignError(error.At(), message);
+        break;
+      case SimulationError::Cause::kTheTool:
+        rt.ReportToolLimit(error.At(), message);
+        break;
+    }
   } catch (const InternalError& error) {
     rt.ReportInternalError(error.At(), error.Invariant());
   } catch (const std::exception& escaped) {

@@ -1,7 +1,8 @@
 # A run-time failure is not an activation's outcome
 
 Status: Accepted, 2026-09-01. Reverses the third alternative of an activation's outcome in
-[`activation.md`](../architecture/activation.md) invariant 2, a failure.
+[`activation.md`](../architecture/activation.md) invariant 2, a failure. Narrowed by
+[a-run-the-tool-cannot-carry-on-reaches-no-end](a-run-the-tool-cannot-carry-on-reaches-no-end.md).
 
 ## Requirement
 

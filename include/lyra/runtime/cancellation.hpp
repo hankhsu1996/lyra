@@ -340,9 +340,10 @@ struct Unwound {
 
 // Makes a raised error the ending it is (LRM 20.10): reports it, ends the run,
 // and records that what is running ended it. A design's error is the fatal
-// report and the run ends as `$fatal` ends it; a failure of the tool ends the
-// run without the design's final procedures. What remains is the departure,
-// which the caller states the way its own frame leaves.
+// report and the run ends as `$fatal` ends it; a limit of the tool, or a
+// failure of it, ends the run without the design's final procedures. What
+// remains is the departure, which the caller states the way its own frame
+// leaves.
 void SettleRaised(RuntimeEffects& effects, const std::exception_ptr& raised);
 
 // What a handler received, as the control effect it now carries. A handler

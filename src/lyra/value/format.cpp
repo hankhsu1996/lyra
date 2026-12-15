@@ -292,7 +292,7 @@ auto FormatRuntime(
     case FormatParseError::kNone:
       break;
     case FormatParseError::kUnsupportedSpecifier:
-      throw SimulationError(
+      throw SimulationError::LimitOfTheTool(
           "the '%{}' conversion is not yet supported", parsed.spec_char);
     case FormatParseError::kUnknownSpecifier:
     case FormatParseError::kWidthOverflow:

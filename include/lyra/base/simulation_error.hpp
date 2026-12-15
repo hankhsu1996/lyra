@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -19,9 +20,10 @@ namespace base {
 
 }  // namespace base
 
-// A failure of the simulated design rather than of the compiler: the source is
-// legal SystemVerilog, and running it reached something the LRM defines as a
-// run-time error, or an operation this simulator does not yet carry out. The
+// A failure met running the simulated design rather than a defect of the
+// compiler: the source is legal SystemVerilog, and running it reached something
+// the LRM defines as a run-time error, or something this simulator cannot carry
+// out -- an operation it does not yet support, or a limit of its own. The
 // message names the SystemVerilog-level cause, because the reader's next step
 // is to change their design or to ask for the missing support. That is what
 // separates it from an invariant violation, whose reader can only report a
@@ -33,11 +35,33 @@ namespace base {
 // keeps no place.
 //
 // Raising one leaves the body it was raised in, because there is no value the
-// evaluation could have carried on with. What it settles is the run: the
-// activation's landing reports it at the severity the tool chose for the
-// condition and ends the simulation the way `$fatal` does (LRM 20.10).
+// evaluation could have carried on with. What it settles is the run, by its
+// cause: a run-time error of the design ends the simulation the way `$fatal`
+// does (LRM 20.10), and the simulation reaches its end; a limit of the tool
+// stops a run the standard would carry on, which reaches no end the language
+// defines, so nothing owed at the end of simulation runs (LRM 9.2.3).
 class SimulationError final : public std::runtime_error {
  public:
+  // Whose shortfall stopped the evaluation.
+  enum class Cause : std::uint8_t {
+    // The standard makes what the design asked an error, or the host refused
+    // what the design asked of it, such as a dump file that cannot be written.
+    kTheDesign,
+    // The standard gives what the design asked a meaning this simulator does
+    // not carry out.
+    kTheTool,
+  };
+
+  // A limit of the tool, placed where the operation it cannot carry out was
+  // written.
+  template <typename... Args>
+  [[nodiscard]] static auto LimitOfTheTool(
+      base::DiagFormatFor<Args...> format, Args&&... args) -> SimulationError {
+    return {
+        Cause::kTheTool,
+        base::DiagMessage(format, std::forward<Args>(args)...)};
+  }
+
   explicit SimulationError(base::DiagMessage message);
   SimulationError(
       base::NoSourceLocation no_location, base::DiagMessage message);
@@ -72,8 +96,15 @@ class SimulationError final : public std::runtime_error {
     return at_;
   }
 
+  [[nodiscard]] auto CausedBy() const -> Cause {
+    return cause_;
+  }
+
  private:
-  base::SourceLocation at_{};
+  SimulationError(Cause cause, base::DiagMessage message);
+
+  base::SourceLocation at_;
+  Cause cause_;
 };
 
 }  // namespace lyra
