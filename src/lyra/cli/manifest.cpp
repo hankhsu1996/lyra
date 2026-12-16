@@ -71,7 +71,7 @@ struct InvocationKey {
   std::string_view option;
 };
 
-constexpr std::array<InvocationKey, 33> kInvocationKeys = {{
+constexpr std::array<InvocationKey, 34> kInvocationKeys = {{
     {.key = "out", .option = "--out"},
     {.key = "error_limit", .option = "--error-limit"},
     {.key = "max_include_depth", .option = "--max-include-depth"},
@@ -91,6 +91,7 @@ constexpr std::array<InvocationKey, 33> kInvocationKeys = {{
     {.key = "max_loop_analysis_steps", .option = "--max-loop-analysis-steps"},
     {.key = "backend", .option = "--backend"},
     {.key = "optimization", .option = "-O"},
+    {.key = "debug", .option = "-g"},
     {.key = "lto", .option = "--lto"},
     {.key = "sanitize", .option = "--sanitize"},
     {.key = "cxx", .option = "--cxx"},

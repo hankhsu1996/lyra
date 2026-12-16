@@ -1,9 +1,9 @@
 #pragma once
 
-#include <compare>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -26,10 +26,20 @@ struct ForwardDeclaration {
   auto operator<=>(const ForwardDeclaration&) const = default;
 };
 
-// An output file, written front to back. It also keeps four things writers
+// A line of the source text a line of the target stands at: the file, as the
+// C string literal a `#line` names it by, and the line.
+struct SourceLine {
+  std::string file;
+  std::uint32_t line = 0;
+
+  auto operator==(const SourceLine&) const -> bool = default;
+};
+
+// An output file, written front to back. It also keeps five things writers
 // would otherwise have to pass around: the current indentation, which
 // `OpenLine` applies; the blank lines between sections, which are written only
-// once the next section actually writes something; the files what was written
+// once the next section actually writes something; the source line what is
+// written next stands at, marked the same way; the files what was written
 // needs included ahead of it; and the classes it names that it only needs
 // declared. Whoever lays the text into a file reads the last two once the text
 // is whole.
@@ -126,6 +136,60 @@ class TargetText {
     std::size_t length_at_open_;
   };
 
+  // Stands what is written from here at `line` of the source until this is
+  // destroyed, then where it stood before, as clang's `ApplyDebugLocation`
+  // gives the code emitted within a scope its statement's location: every
+  // line of a statement written over several, and what its nested statements
+  // leave after them, stands at the statement's line. Handed no line it
+  // changes nothing, and what is written stands where the text around it
+  // does.
+  class ApplySourceLine {
+   public:
+    ApplySourceLine(TargetText& out, std::optional<SourceLine> line)
+        : out_(out), outer_(out.source_line_) {
+      if (line.has_value()) {
+        out.source_line_ = std::move(line);
+      }
+    }
+    ~ApplySourceLine() {
+      out_.source_line_ = std::move(outer_);
+    }
+    ApplySourceLine(const ApplySourceLine&) = delete;
+    ApplySourceLine(ApplySourceLine&&) = delete;
+    auto operator=(const ApplySourceLine&) -> ApplySourceLine& = delete;
+    auto operator=(ApplySourceLine&&) -> ApplySourceLine& = delete;
+
+   private:
+    TargetText& out_;
+    std::optional<SourceLine> outer_;
+  };
+
+  // A definition's source line: the whole definition stands there, and what
+  // follows it stands at the file's own lines again, marked as it ends, since
+  // the text is laid into its file as written and nothing after it in this
+  // text would mark it.
+  class ApplyDefinitionLine {
+   public:
+    ApplyDefinitionLine(TargetText& out, std::optional<SourceLine> line)
+        : out_(out), outer_(out.source_line_) {
+      if (line.has_value()) {
+        out.source_line_ = std::move(line);
+      }
+    }
+    ~ApplyDefinitionLine() {
+      out_.source_line_ = std::move(outer_);
+      out_.MoveToLine();
+    }
+    ApplyDefinitionLine(const ApplyDefinitionLine&) = delete;
+    ApplyDefinitionLine(ApplyDefinitionLine&&) = delete;
+    auto operator=(const ApplyDefinitionLine&) -> ApplyDefinitionLine& = delete;
+    auto operator=(ApplyDefinitionLine&&) -> ApplyDefinitionLine& = delete;
+
+   private:
+    TargetText& out_;
+    std::optional<SourceLine> outer_;
+  };
+
   [[nodiscard]] auto View() const -> std::string_view {
     return text_;
   }
@@ -135,10 +199,21 @@ class TargetText {
 
  private:
   void PayWhatIsOwed();
+  // Marks the source line what is written next stands at, where it is not the
+  // one marked last, on a line of its own, as clang's preprocessed output
+  // moves to the line of the next token. A line is entered between two pieces
+  // of syntax, so where a line is under way -- a statement written after an
+  // `else` -- the mark starts a line. Which `#line` each line of the file needs
+  // is worked out from the marks once the file's text is final.
+  void MoveToLine();
 
   std::string text_;
   std::size_t depth_ = 0;
   std::size_t owed_blank_lines_ = 0;
+  // The source line what is written next stands at, and the one marked last;
+  // nothing for the file's own lines.
+  std::optional<SourceLine> source_line_;
+  std::optional<SourceLine> marked_line_;
   std::set<std::string> required_files_;
   std::set<ForwardDeclaration> declared_forward_;
 };

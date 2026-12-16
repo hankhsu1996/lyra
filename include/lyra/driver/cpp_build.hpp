@@ -26,7 +26,6 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/source/source_manager.hpp"
 #include "lyra/stable_hash/fingerprint.hpp"
-#include "lyra/support/sanitizer.hpp"
 
 namespace lyra::driver {
 
@@ -38,9 +37,9 @@ namespace lyra::driver {
 auto FindUsualCompiler() -> std::optional<std::filesystem::path>;
 
 // How this host turns emitted C++ into a program: which compiler to invoke,
-// what to do about the precompiled header, how hard to optimize and whether
-// with the runtime, what to check the program for, and how much of the machine
-// to take while doing it.
+// what to do about the precompiled header, what each compile is told that
+// changes what it produces, whether to optimize with the runtime, and how much
+// of the machine to take while doing it.
 // Resolved once at the CLI boundary and passed unchanged down every path, so
 // the recipe an emitted project carries and the compile Lyra performs cannot
 // disagree about the toolchain.
@@ -52,13 +51,12 @@ auto FindUsualCompiler() -> std::optional<std::filesystem::path>;
 struct HostBuild {
   std::filesystem::path cxx;
   pch::Policy pch = pch::Policy::kAttempt;
-  OptimizationLevel optimization = OptimizationLevel::kO0;
+  // Its sanitizer is what the host compiler checks the code it compiles for,
+  // linking its own sanitizer's runtime: none where the program's sanitizer
+  // goes with another compiler's, as on the execution backend, whose code
+  // generator pairs its instrumentation with the runtime its own release ships.
+  CodeGenOptions code_gen;
   LinkTimeOptimization link_time = LinkTimeOptimization::kNone;
-  // What the host compiler checks the code it compiles for, linking its own
-  // sanitizer's runtime. None where the program's sanitizer goes with another
-  // compiler's, as on the execution backend, whose code generator pairs its
-  // instrumentation with the runtime its own release ships.
-  support::Sanitizer sanitizer = support::Sanitizer::kNone;
   // How many host compiles may run at once, already a positive count.
   std::size_t compile_width = 1;
 };
@@ -116,12 +114,18 @@ class CppProjectSink {
 
   // `sink` is the run's. A file a collected unit or the root cannot write is
   // reported into it; once it holds an error the program entry is not written,
-  // because files short of the design are not a program.
+  // because files short of the design are not a program. What `debug_info`
+  // asks of the build the text states; the design's sources are named from
+  // `compilation_directory`, which is where a debugger reads one the text
+  // names.
   CppProjectSink(
       std::filesystem::path dir, SourceFormatting formatting,
+      DebugInfo debug_info, std::filesystem::path compilation_directory,
       BodyBuilderFor body_builder_for, diag::DiagnosticSink& sink)
       : dir_(std::move(dir)),
         formatting_(formatting),
+        debug_info_(debug_info),
+        compilation_directory_(std::move(compilation_directory)),
         body_builder_for_(std::move(body_builder_for)),
         sink_(&sink) {
   }
@@ -160,6 +164,9 @@ class CppProjectSink {
  private:
   [[nodiscard]] auto WriteArtifact(const backend::cpp::CppArtifact& file) const
       -> diag::Result<void>;
+  // Gives every file written the `#line` directives its marks of source lines
+  // call for, where the build states lines.
+  void ResolveLineDirectives();
   // Writes the declarations `written` handed back that no body collected
   // before it wrote, reporting a file that could not be written; and the
   // shared code it handed back the same way, each such file a translation
@@ -174,6 +181,8 @@ class CppProjectSink {
 
   std::filesystem::path dir_;
   SourceFormatting formatting_;
+  DebugInfo debug_info_;
+  std::filesystem::path compilation_directory_;
   BodyBuilderFor body_builder_for_;
   diag::DiagnosticSink* sink_;
   // Each file every body states alike written so far -- a declaration, or
@@ -208,17 +217,16 @@ auto AssembleProject(
     std::span<const DpiLinkInput> dpi_inputs, std::string_view notices)
     -> diag::Result<void>;
 
-// The digest of the prelude's input files as `cxx` reads them at
-// `optimization` and checked for `sanitizer`: every file the compiler lists as
-// the prelude's dependencies, the C++ library's and the system's among them, by
-// their content. What an emitted file includes of the runtime is the prelude or
-// a header the prelude reaches, so this is everything such a compile reads
-// beyond the project's own files. A compiler that cannot compile the prelude
-// can compile nothing a design emits, and is reported here in its own words.
+// The digest of the prelude's input files as `cxx` reads them under `options`:
+// every file the compiler lists as the prelude's dependencies, the C++
+// library's and the system's among them, by their content. What an emitted file
+// includes of the runtime is the prelude or a header the prelude reaches, so
+// this is everything such a compile reads beyond the project's own files. A
+// compiler that cannot compile the prelude can compile nothing a design emits,
+// and is reported here in its own words.
 auto DigestOfPreludeInputs(
     const std::filesystem::path& cxx, const std::filesystem::path& include_root,
-    OptimizationLevel optimization, support::Sanitizer sanitizer)
-    -> diag::Result<stable_hash::Fingerprint>;
+    const CodeGenOptions& options) -> diag::Result<stable_hash::Fingerprint>;
 
 // Compiles each emitted translation unit in `dir` to its object, as many at
 // once as `host` was told to take, in the order given, and reports every one

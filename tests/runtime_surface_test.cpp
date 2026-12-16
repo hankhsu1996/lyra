@@ -309,8 +309,8 @@ void CompileUnits(
     }
     std::filesystem::path object = entry.path();
     object.replace_extension(".o");
-    std::vector<std::string> args = lyra::driver::DesignCompileFlags(
-        lyra::driver::OptimizationLevel::kO0, lyra::support::Sanitizer::kNone);
+    std::vector<std::string> args =
+        lyra::driver::DesignCompileFlags(lyra::driver::CodeGenOptions{});
     args.insert(args.end(), added.begin(), added.end());
     args.insert(
         args.end(),

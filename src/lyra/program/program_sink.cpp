@@ -2319,8 +2319,9 @@ struct UnitModule {
 };
 
 auto EmitUnitModule(
-    const mir::CompilationUnit& unit, const ObjectBuild& build,
-    diag::DiagnosticSink& sink) -> std::optional<UnitModule> {
+    const mir::CompilationUnit& unit, const source::PresumedLocs& positions,
+    const ObjectBuild& build, diag::DiagnosticSink& sink)
+    -> std::optional<UnitModule> {
   auto lowered = compiler::LowerUnitToExecutable(
       unit, build.passes, backend::llvm_backend::TypeOperationCollectionOf,
       sink);
@@ -2330,7 +2331,11 @@ auto EmitUnitModule(
   auto emitted = [&] {
     const profiling::TimeTraceScope traced(
         "emit LLVM IR", [&] { return unit.body_name; });
-    return backend::llvm_backend::EmitModule(*lowered, sink);
+    return backend::llvm_backend::EmitModule(
+        *lowered,
+        driver::LineTablesFor(
+            build.code_gen.debug_info, positions, build.compilation_directory),
+        sink);
   }();
   if (!emitted) {
     return std::nullopt;
@@ -2364,18 +2369,20 @@ auto CompileObject(
     backend::llvm_backend::EmittedModule module, const ObjectBuild& build,
     driver::ActionCache& actions) -> diag::Result<driver::ActionResult> {
   const backend::llvm_backend::ModuleOutput form = OutputFor(build.link_time);
-  const llvm::OptimizationLevel level = LlvmLevelOf(build.optimization);
+  const llvm::OptimizationLevel level =
+      LlvmLevelOf(build.code_gen.optimization);
   driver::Action action("compile LLVM module");
   action.Input("module", module.Print());
   action.InputExecutable("code generator", build.code_generator);
   action.Input("output", std::format("{}", std::to_underlying(form)));
-  action.Input("level", driver::OptimizationFlag(build.optimization));
+  action.Input("level", driver::OptimizationFlag(build.code_gen.optimization));
   action.Input(
-      "sanitizer", std::format("{}", std::to_underlying(build.sanitizer)));
+      "sanitizer",
+      std::format("{}", std::to_underlying(build.code_gen.sanitizer)));
   return actions.Execute(
       action, [&](const std::filesystem::path& output) -> diag::Result<void> {
         return backend::llvm_backend::CompileModule(
-            std::move(module), output, level, form, build.sanitizer);
+            std::move(module), output, level, form, build.code_gen.sanitizer);
       });
 }
 
@@ -2417,7 +2424,7 @@ auto CompileBody(
     return compiled;
   }
   auto module = backend::llvm_backend::EmitModule(
-      compiler::LowerStaticData(unit, positions), sink);
+      compiler::LowerStaticData(unit, positions), std::nullopt, sink);
   if (!module) {
     return std::nullopt;
   }
@@ -2473,7 +2480,7 @@ auto BuildUnit(
     const ObjectBuild& build, driver::ActionCache& actions,
     diag::DiagnosticSink& sink) -> std::optional<BuiltUnit> {
   const base::WorkStage stage("llvm");
-  auto emitted = EmitUnitModule(unit, build, sink);
+  auto emitted = EmitUnitModule(unit, positions, build, sink);
   if (!emitted) {
     return std::nullopt;
   }
@@ -2514,7 +2521,7 @@ auto ProgramSink::Finish(
     driver::ActionCache& actions,
     diag::DiagnosticSink& sink) && -> std::optional<ProgramObjects> {
   const base::WorkStage stage("llvm");
-  auto emitted = EmitUnitModule(root, build, sink);
+  auto emitted = EmitUnitModule(root, positions, build, sink);
   if (!emitted) {
     return std::nullopt;
   }

@@ -57,7 +57,7 @@ TEST(LlvmFailureSpan, AFailureInAFunctionStandsWhereItsBodyWasDeclared) {
   const lir::CompilationUnit unit = UnitReadingAValueItLacks();
   diag::DiagnosticSink sink;
   try {
-    std::ignore = EmitModule(unit, sink);
+    std::ignore = EmitModule(unit, std::nullopt, sink);
     FAIL() << "a read of a value the function lacks was generated";
   } catch (const std::exception& failure) {
     const diag::Diagnostic report = diag::InternalFailure(failure);

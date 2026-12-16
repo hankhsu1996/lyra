@@ -30,8 +30,9 @@ struct LocalSpanId {
 // and its number there, as rustc's `HirId` names a node. What it means never
 // depends on where its text lies, so moving the text moves nothing that holds
 // one; where it lies is kept beside the lowering, and asked only to show it to
-// a person, to say where a design's own report was called, or to tell whether
-// two lowerings lie alike.
+// a person, to say where a design's own report was called, to say which line
+// the code of a program built for a debugger stands at, or to tell whether two
+// lowerings lie alike.
 //
 // The default value is no piece of source at all, and it is what a node made
 // from no text holds, as clang's location and rustc's span each keep one value

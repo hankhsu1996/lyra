@@ -88,7 +88,13 @@ build compiles again only what came out different.
    changes that artifact and never the code, as a class file keeps its line table apart from its
    bytecode. The data is the body's rather than the design's because a moved line moves the places
    of the bodies written after it and of no other. Both backends define a datum as they define any
-   constant of its type, so neither knows what it records.
+   constant of its type, so neither knows what it records. A program built for a debugger (`-g`)
+   reads one place more, the line each statement's code stands at, which is the code's own and
+   travels with it, as a class file compiled with `-g` carries its line table: the execution backend
+   states it as the debug location of each instruction from the instruction's span, as clang does,
+   and the C++ backend as the `#line` each line of a statement's text needs to be read at that line,
+   worked out once the file's text is final, as a generator such as Bison writes one before the code
+   it copies from a grammar.
 
 2. **A unit's emission depends only on itself, the signatures of the units it references, and the
    SDK.** The inputs to emitting unit U are: U's own MIR; the signature of each unit U references;

@@ -154,9 +154,11 @@ auto ResolveHostBuild(const CommandContext& ctx, Backend backend)
   return driver::HostBuild{
       .cxx = *std::move(cxx),
       .pch = ctx.args->pch,
-      .optimization = ctx.args->optimization,
+      .code_gen =
+          {.optimization = ctx.args->code_gen.optimization,
+           .debug_info = ctx.args->code_gen.debug_info,
+           .sanitizer = HostSanitizer(backend, ctx.args->code_gen.sanitizer)},
       .link_time = ctx.args->link_time,
-      .sanitizer = HostSanitizer(backend, ctx.args->sanitizer),
       .compile_width = ctx.args->compile_width};
 }
 
@@ -225,7 +227,7 @@ auto DesignOf(const CommandContext& ctx)
           .assertions = ctx.args->assertions,
           .force_targets = ctx.elaborated->force_targets,
           .combinational_updates = ctx.args->combinational_updates,
-          .parameters = ParameterPropagationAt(ctx.args->optimization),
+          .parameters = ParameterPropagationAt(ctx.args->code_gen.optimization),
           .process_hints = ctx.args->process_hints},
       *ctx.sink, ctx.elaborated->sources);
 }
@@ -243,7 +245,7 @@ auto WriteCppSources(
   }
   const status::Phase phase("Generating C++");
   driver::CppProjectSink sources(
-      dir, ctx.args->formatting,
+      dir, ctx.args->formatting, ctx.args->code_gen.debug_info, ctx.root_dir,
       [&](const mir::CompilationUnit& unit) -> backend::cpp::BodyBuilder {
         return [&ctx, &unit](const mir::TypeOperationTarget& source) {
           return compiler::BuiltTypeOperationBody(
@@ -341,7 +343,7 @@ auto RunDumpLlvm(const CommandContext& ctx) -> int {
       [](const lir::CompilationUnit& unit,
          diag::DiagnosticSink& sink) -> std::optional<std::string> {
     const base::WorkStage stage("llvm");
-    auto emitted = backend::llvm_backend::EmitModule(unit, sink);
+    auto emitted = backend::llvm_backend::EmitModule(unit, std::nullopt, sink);
     if (!emitted) {
       return std::nullopt;
     }
@@ -456,9 +458,8 @@ auto BuildDpiLink(
     return std::nullopt;
   }
   auto built = driver::CompileDpiLink(
-      ctx.dpi_inputs, host.cxx, host.optimization, host.sanitizer,
-      host.compile_width, ctx.root_dir, dir,
-      dir / driver::kObjectDir / driver::kDpiInputDir);
+      ctx.dpi_inputs, host.cxx, host.code_gen, host.compile_width, ctx.root_dir,
+      dir, dir / driver::kObjectDir / driver::kDpiInputDir);
   if (!built) {
     ctx.sink->Report(std::move(built.error()));
     return std::nullopt;
@@ -551,7 +552,7 @@ auto LinkRecipe(
 auto CppRuntime(
     const driver::RuntimeLocation& runtime, const driver::HostBuild& host,
     driver::ActionCache& actions) -> diag::Result<driver::LinkedRuntime> {
-  switch (host.sanitizer) {
+  switch (host.code_gen.sanitizer) {
     case support::Sanitizer::kNone:
       return driver::LinkedRuntime{.files = {runtime.lib}, .flags = {}};
     case support::Sanitizer::kAddress:
@@ -563,7 +564,8 @@ auto CppRuntime(
     return std::unexpected(std::move(objects.error()));
   }
   driver::LinkedRuntime linked{
-      .files = {}, .flags = driver::SanitizerLinkFlags(host.sanitizer)};
+      .files = {},
+      .flags = driver::SanitizerLinkFlags(host.code_gen.sanitizer)};
   for (const driver::ActionResult& object : *objects) {
     linked.files.push_back(object.path);
   }
@@ -626,14 +628,15 @@ auto LinkTimeOptimizedCppRecipe(
   }
   action.InputExecutable("linker", host.cxx);
   action.Input("flag", form.compile);
-  action.Input("level", driver::OptimizationFlag(host.optimization));
+  action.Input("level", driver::OptimizationFlag(host.code_gen.optimization));
   AddForeignInputs(action, foreign);
   std::ranges::move(
       driver::DpiLinkArguments(foreign), std::back_inserter(linked));
   std::vector<std::string> link_time = driver::LinkFlagsFor(
-      form, host.optimization, host.compile_width,
+      form, host.code_gen.optimization, host.compile_width,
       form.cache ? actions.LinkTimeCacheDir(form.cache->layout) : std::nullopt);
-  for (std::string& flag : driver::SanitizerLinkFlags(host.sanitizer)) {
+  for (std::string& flag :
+       driver::SanitizerLinkFlags(host.code_gen.sanitizer)) {
     action.Input("runtime flag", flag);
     link_time.push_back(std::move(flag));
   }
@@ -721,9 +724,9 @@ auto LinkTimeOptimizedLlvmRecipe(
     module_paths.push_back(module.path);
   }
   driver::LinkedRuntime linked_runtime =
-      driver::ExecutionBackendRuntime(runtime, ctx.args->sanitizer);
+      driver::ExecutionBackendRuntime(runtime, ctx.args->code_gen.sanitizer);
   const std::filesystem::path& runtime_lib =
-      driver::ExecutionBackendLibrary(runtime, ctx.args->sanitizer);
+      driver::ExecutionBackendLibrary(runtime, ctx.args->code_gen.sanitizer);
   for (const std::filesystem::path& file : linked_runtime.files) {
     action.InputFile("runtime", file);
   }
@@ -732,7 +735,7 @@ auto LinkTimeOptimizedLlvmRecipe(
   }
   action.InputExecutable("linker", host.cxx);
   action.InputExecutable("code generator", ThisCompiler(ctx));
-  action.Input("level", driver::OptimizationFlag(host.optimization));
+  action.Input("level", driver::OptimizationFlag(host.code_gen.optimization));
   AddForeignInputs(action, foreign);
   std::vector<std::filesystem::path> foreign_files = ForeignFiles(foreign);
   std::vector<std::string> foreign_arguments =
@@ -745,7 +748,7 @@ auto LinkTimeOptimizedLlvmRecipe(
                 foreign_files = std::move(foreign_files),
                 foreign_arguments = std::move(foreign_arguments), runtime_lib,
                 linked_runtime = std::move(linked_runtime), cxx = host.cxx,
-                level = program::LlvmLevelOf(host.optimization),
+                level = program::LlvmLevelOf(host.code_gen.optimization),
                 width = host.compile_width,
                 cache = std::move(cache)](const std::filesystem::path& program)
           -> std::expected<void, driver::LinkFailure> {
@@ -795,11 +798,11 @@ auto LlvmProgramRecipe(
     return std::nullopt;
   }
   const program::ObjectBuild objects{
-      .optimization = ctx.args->optimization,
+      .code_gen = ctx.args->code_gen,
       .link_time = ctx.args->link_time,
-      .sanitizer = ctx.args->sanitizer,
       .code_generator = ThisCompiler(ctx),
-      .passes = ctx.args->mir_passes};
+      .passes = ctx.args->mir_passes,
+      .compilation_directory = ctx.root_dir};
   program::ProgramSink sink;
   const status::Phase phase("Compiling");
   auto lowered = compiler::LowerToSemantic(
@@ -835,7 +838,9 @@ auto LlvmProgramRecipe(
     case driver::LinkTimeOptimization::kNone:
       return LinkRecipe(
           built->objects, *foreign,
-          driver::ExecutionBackendRuntime(runtime, ctx.args->sanitizer), host);
+          driver::ExecutionBackendRuntime(
+              runtime, ctx.args->code_gen.sanitizer),
+          host);
     case driver::LinkTimeOptimization::kThin:
       return LinkTimeOptimizedLlvmRecipe(
           ctx, built->objects, *foreign, runtime, host, actions);
@@ -1029,7 +1034,7 @@ auto ProgramEnvironment(
     const CommandContext& ctx, const driver::RuntimeLocation& runtime)
     -> std::vector<driver::EnvironmentVariable> {
   constexpr const char* kSymbolizerVariable = "ASAN_SYMBOLIZER_PATH";
-  switch (ctx.args->sanitizer) {
+  switch (ctx.args->code_gen.sanitizer) {
     case support::Sanitizer::kNone:
       return {};
     case support::Sanitizer::kAddress:

@@ -397,8 +397,8 @@ auto RenderDpiRecipe(
         Overloaded{
             [&](const DpiSource& source) {
               const std::string object = DpiObjectRelPath(input);
-              std::vector<std::string> words = ForeignCompileFlags(
-                  source, ".", host.optimization, host.sanitizer);
+              std::vector<std::string> words =
+                  ForeignCompileFlags(source, ".", host.code_gen);
               words.insert(
                   words.end(), {"-c", source.path.string(), "-o", object});
               std::string compile;
@@ -466,7 +466,7 @@ auto RenderBuildScript(
     const HostBuild& host, std::span<const DpiLinkInput> carried,
     std::span<const TranslationUnit> translation_units) -> std::string {
   const std::string_view optimization_flag =
-      OptimizationFlag(host.optimization);
+      OptimizationFlag(host.code_gen.optimization);
   const DpiRecipe dpi = RenderDpiRecipe(carried, host);
   std::vector<std::string> relpaths;
   relpaths.reserve(translation_units.size());
@@ -477,15 +477,13 @@ auto RenderBuildScript(
   // Named locals, because the bindings below hold `string_view`s and are read
   // after this statement: a temporary would already have died.
   const std::string cxx_exe = host.cxx.string();
-  const std::string design_flags =
-      JoinWords(DesignCompileFlags(host.optimization, host.sanitizer));
-  const std::string c_flags =
-      JoinWords(RuntimeCCompileFlags(host.optimization, host.sanitizer));
+  const std::string design_flags = JoinWords(DesignCompileFlags(host.code_gen));
+  const std::string c_flags = JoinWords(RuntimeCCompileFlags(host.code_gen));
   const std::string sanitizer_link =
-      JoinWords(SanitizerLinkFlags(host.sanitizer));
+      JoinWords(SanitizerLinkFlags(host.code_gen.sanitizer));
   // Whether the project checks the program for a sanitizer.
   const std::string_view sanitize = [&] {
-    switch (host.sanitizer) {
+    switch (host.code_gen.sanitizer) {
       case support::Sanitizer::kNone:
         return "0";
       case support::Sanitizer::kAddress:
@@ -605,9 +603,9 @@ auto RefuseSonamesNamingAPath(std::span<const DpiLinkInput> inputs)
 // command that compiles a file and the action it is kept under cannot describe
 // different things.
 auto CompileFlags(
-    const std::filesystem::path& include_root, OptimizationLevel optimization,
-    support::Sanitizer sanitizer) -> std::vector<std::string> {
-  std::vector<std::string> flags = DesignCompileFlags(optimization, sanitizer);
+    const std::filesystem::path& include_root, const CodeGenOptions& options)
+    -> std::vector<std::string> {
+  std::vector<std::string> flags = DesignCompileFlags(options);
   flags.emplace_back("-I");
   flags.push_back(include_root.string());
   return flags;
@@ -879,7 +877,7 @@ auto CarrySource(
     std::span<const std::filesystem::path> surface,
     const std::filesystem::path& home) -> diag::Result<DpiSource> {
   std::vector<std::string> args =
-      ForeignCompileFlags(source, dir, host.optimization, host.sanitizer);
+      ForeignCompileFlags(source, dir, host.code_gen);
   args.insert(args.end(), {"-MM", "-MT", "source", source.path.string()});
   auto listed = FilesReadBy(
       host.cxx, args,
@@ -1092,10 +1090,8 @@ auto FindUsualCompiler() -> std::optional<std::filesystem::path> {
 
 auto DigestOfPreludeInputs(
     const std::filesystem::path& cxx, const std::filesystem::path& include_root,
-    OptimizationLevel optimization, support::Sanitizer sanitizer)
-    -> diag::Result<stable_hash::Fingerprint> {
-  std::vector<std::string> args =
-      CompileFlags(include_root, optimization, sanitizer);
+    const CodeGenOptions& options) -> diag::Result<stable_hash::Fingerprint> {
+  std::vector<std::string> args = CompileFlags(include_root, options);
   args.insert(
       args.end(), {"-M", "-MT", "prelude", "-xc++-header",
                    (include_root / support::kRuntimePreludeHeader).string()});
@@ -1115,13 +1111,13 @@ auto CompileTranslationUnits(
     const RuntimeLocation& runtime, const HostBuild& host,
     std::optional<std::string_view> link_time, ActionCache& actions)
     -> diag::Result<std::vector<ActionResult>> {
-  const auto prelude_inputs = DigestOfPreludeInputs(
-      host.cxx, runtime.include_root, host.optimization, host.sanitizer);
+  const auto prelude_inputs =
+      DigestOfPreludeInputs(host.cxx, runtime.include_root, host.code_gen);
   if (!prelude_inputs) {
     return std::unexpected(prelude_inputs.error());
   }
   std::vector<std::string> flags =
-      CompileFlags(runtime.include_root, host.optimization, host.sanitizer);
+      CompileFlags(runtime.include_root, host.code_gen);
   if (link_time) {
     flags.emplace_back(*link_time);
   }
@@ -1129,7 +1125,7 @@ auto CompileTranslationUnits(
   // cannot each find it missing and race to build the same file.
   const std::optional<pch::Offer> prelude = pch::OfferPrelude(
       host.cxx, runtime.include_root, *prelude_inputs, host.pch, actions,
-      host.optimization, host.sanitizer, dir);
+      host.code_gen, dir);
 
   const status::Phase phase("Compiling C++");
   status::Pieces(translation_units.size());
@@ -1244,9 +1240,8 @@ auto CompileRuntimeSources(
         const RuntimeSource& unit = sources->translation_units[i];
         const std::filesystem::path& source = unit.path;
         std::vector<std::string> flags =
-            source.extension() == ".c"
-                ? RuntimeCCompileFlags(host.optimization, host.sanitizer)
-                : DesignCompileFlags(host.optimization, host.sanitizer);
+            source.extension() == ".c" ? RuntimeCCompileFlags(host.code_gen)
+                                       : DesignCompileFlags(host.code_gen);
         flags.insert(flags.end(), sources->flags.begin(), sources->flags.end());
         flags.insert(flags.end(), unit.flags.begin(), unit.flags.end());
         if (link_time) {
@@ -1310,7 +1305,7 @@ auto CppProjectSink::Write(
   const base::WorkStage stage("cpp");
   const backend::cpp::CppUnitArtifacts artifacts = backend::cpp::EmitCppUnit(
       unit, backend::cpp::TypeOperationBodiesOf(unit, body_builder_for_(unit)),
-      refusals);
+      LineTablesFor(debug_info_, positions, compilation_directory_), refusals);
   if (refusals.HasErrors()) {
     return std::nullopt;
   }
@@ -1462,6 +1457,32 @@ void CppProjectSink::Finish(
   if (formatting_ == SourceFormatting::kOn) {
     if (auto formatted = FormatSources(written_, dir_); !formatted) {
       sink_->Report(std::move(formatted.error()));
+      return;
+    }
+  }
+  ResolveLineDirectives();
+}
+
+// Each file's text is final only once every body is written and formatted, so
+// this is the one place a line of it is numbered.
+void CppProjectSink::ResolveLineDirectives() {
+  switch (debug_info_) {
+    case DebugInfo::kNone:
+      return;
+    case DebugInfo::kLineTablesOnly:
+      break;
+  }
+  for (const std::string& relpath : written_) {
+    auto text = ReadFile(dir_ / relpath);
+    if (!text) {
+      sink_->Report(std::move(text.error()));
+      continue;
+    }
+    if (auto r = WriteFile(
+            dir_ / relpath,
+            backend::cpp::ResolveLineDirectives(relpath, *text));
+        !r) {
+      sink_->Report(std::move(r.error()));
     }
   }
 }
@@ -1536,7 +1557,8 @@ auto AssembleProject(
         script_path.string(), ec.message());
   }
 
-  return ExportRuntimeTree(runtime, dir, host.link_time, host.sanitizer);
+  return ExportRuntimeTree(
+      runtime, dir, host.link_time, host.code_gen.sanitizer);
 }
 
 }  // namespace lyra::driver

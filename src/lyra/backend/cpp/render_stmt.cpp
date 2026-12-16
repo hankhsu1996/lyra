@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <utility>
 #include <variant>
 
 #include "lyra/backend/cpp/naming.hpp"
@@ -10,6 +11,7 @@
 #include "lyra/backend/cpp/render_expr.hpp"
 #include "lyra/backend/cpp/render_type.hpp"
 #include "lyra/backend/cpp/scope_view.hpp"
+#include "lyra/backend/cpp/string_literal.hpp"
 #include "lyra/backend/cpp/target_text.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/failure_context.hpp"
@@ -242,6 +244,8 @@ void RenderDoWhileStmt(
 void RenderStmtInPlace(
     const ScopeView& view, const mir::Stmt& stmt, TargetText& out) {
   const diag::ApplySpanId from = view.WritingFrom(stmt.span);
+  const TargetText::ApplySourceLine at(
+      out, SourceLineAt(view.Report(), stmt.span));
   if (stmt.label.has_value()) {
     Write(out, *stmt.label, ":\n");
     out.OpenLine();
@@ -302,9 +306,32 @@ void RenderStmtInPlace(
 
 }  // namespace
 
+// The statement's line is applied before its line of text is started, so the
+// mark of it is written ahead of the indentation rather than after.
 void RenderStmt(const ScopeView& view, const mir::Stmt& stmt, TargetText& out) {
+  const TargetText::ApplySourceLine at(
+      out, SourceLineAt(view.Report(), stmt.span));
   out.OpenLine();
   RenderStmtInPlace(view, stmt, out);
+}
+
+auto SourceLineAt(const UnitRenderReport& report, source::SpanId span)
+    -> std::optional<SourceLine> {
+  if (!report.lines.has_value()) {
+    return std::nullopt;
+  }
+  const std::optional<source::PresumedLoc> at =
+      report.lines->positions->PresumedLocOf(span);
+  if (!at.has_value()) {
+    return std::nullopt;
+  }
+  TargetText file;
+  WriteCStringLiteral(
+      (report.lines->compilation_directory / at->file)
+          .lexically_normal()
+          .string(),
+      file);
+  return SourceLine{.file = std::move(file).Take(), .line = at->line};
 }
 
 void RenderBlockStatements(const ScopeView& view, TargetText& out) {

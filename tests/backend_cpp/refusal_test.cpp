@@ -100,7 +100,7 @@ TEST(CppBackendRefusal, ANodeWithNoFormIsReportedAsUnsupported) {
   const mir::CompilationUnit refused =
       UnitWithNullOf(RealOf, source::SpanId{}, pieces.written_at);
   diag::DiagnosticSink refusals(pieces.spans);
-  std::ignore = EmitCppUnit(refused, {}, refusals);
+  std::ignore = EmitCppUnit(refused, {}, std::nullopt, refusals);
   ASSERT_EQ(refusals.Entries().size(), kWrittenAt.size());
   for (const auto& [refusal, written_at] :
        std::views::zip(refusals.Entries(), kWrittenAt)) {
@@ -117,7 +117,7 @@ TEST(CppBackendRefusal, ANodeWithNoFormIsReportedAsUnsupported) {
       },
       source::SpanId{}, pieces.written_at);
   diag::DiagnosticSink none(pieces.spans);
-  std::ignore = EmitCppUnit(written, {}, none);
+  std::ignore = EmitCppUnit(written, {}, std::nullopt, none);
   EXPECT_FALSE(none.HasErrors());
 }
 
@@ -128,7 +128,8 @@ TEST(CppBackendRefusal, ANodeOfNoPlaceIsRefusedWhereItsBodyWasDeclared) {
   constexpr std::array<source::SpanId, 1> kNowhere{};
   diag::DiagnosticSink refusals(pieces.spans);
   std::ignore = EmitCppUnit(
-      UnitWithNullOf(RealOf, pieces.declared, kNowhere), {}, refusals);
+      UnitWithNullOf(RealOf, pieces.declared, kNowhere), {}, std::nullopt,
+      refusals);
   ASSERT_EQ(refusals.Entries().size(), 1U);
   const diag::DiagnosticSink::Entry& refusal = refusals.Entries().front();
   EXPECT_EQ(refusal.SpanOf(refusal.diagnostic.span), kDeclaredAt);

@@ -31,7 +31,6 @@
 #include "lyra/driver/project_layout.hpp"
 #include "lyra/driver/subprocess.hpp"
 #include "lyra/status/status.hpp"
-#include "lyra/support/sanitizer.hpp"
 
 namespace lyra::driver {
 
@@ -325,8 +324,7 @@ auto WriteDpiSurface(
 
 auto ForeignCompileFlags(
     const DpiSource& source, const std::filesystem::path& boundary,
-    OptimizationLevel optimization, support::Sanitizer sanitizer)
-    -> std::vector<std::string> {
+    const CodeGenOptions& options) -> std::vector<std::string> {
   std::vector<std::string> flags =
       source.compile_as_c ? std::vector<std::string>{"-x", "c"}
                           : std::vector<std::string>{
@@ -338,16 +336,14 @@ auto ForeignCompileFlags(
     flags.push_back("-I" + dir.string());
   }
   flags.push_back("-I" + boundary.string());
-  flags.emplace_back(OptimizationFlag(optimization));
-  std::ranges::move(
-      SanitizerCompileFlags(sanitizer), std::back_inserter(flags));
+  std::ranges::move(CodeGenCompileFlags(options), std::back_inserter(flags));
   return flags;
 }
 
 auto CompileDpiLink(
     std::span<const DpiLinkInput> inputs, const std::filesystem::path& cxx,
-    OptimizationLevel optimization, support::Sanitizer sanitizer,
-    std::size_t width, const std::filesystem::path& root_dir,
+    const CodeGenOptions& options, std::size_t width,
+    const std::filesystem::path& root_dir,
     const std::filesystem::path& header_dir,
     const std::filesystem::path& work_dir)
     -> diag::Result<std::vector<DpiLinked>> {
@@ -377,8 +373,8 @@ auto CompileDpiLink(
                   // each other.
                   const std::filesystem::path object =
                       work_dir / (GatheredNameOf(input) + ".o");
-                  std::vector<std::string> args = ForeignCompileFlags(
-                      source, header_dir, optimization, sanitizer);
+                  std::vector<std::string> args =
+                      ForeignCompileFlags(source, header_dir, options);
                   args.insert(
                       args.end(),
                       {std::format(

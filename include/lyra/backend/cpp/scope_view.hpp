@@ -1,8 +1,10 @@
 #pragma once
 
+#include <optional>
 #include <set>
 #include <utility>
 
+#include "lyra/backend/cpp/target_text.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/diag/sink.hpp"
@@ -12,6 +14,7 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/source/source_manager.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/linkage.hpp"
 
@@ -27,7 +30,15 @@ struct UnitRenderReport {
   // which a refusal naming none of its own stands at.
   source::SpanId span{};
   std::set<mir::ConstantId> constants_named;
+  // Where the unit's statements say they were lowered from, where it says so.
+  std::optional<source::LineTables> lines;
 };
+
+// The line `span` starts at, which what is written from it stands at, its file
+// named whole; nothing where the unit states no lines or `span` is no piece of
+// source, so what is written stands where the text around it does.
+auto SourceLineAt(const UnitRenderReport& report, source::SpanId span)
+    -> std::optional<SourceLine>;
 
 // Where the render is in the MIR: the unit, the function, the current block,
 // and how what is being written is linked. It holds what an arm needs to look

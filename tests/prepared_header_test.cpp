@@ -95,11 +95,9 @@ TEST_P(PreparedHeader, IsNamedByEveryFileItReads) {
 
   const auto include_root = project / lyra::driver::kRuntimeIncludeDir;
   const auto prelude = include_root / lyra::support::kRuntimePreludeHeader;
-  const auto optimization = lyra::driver::OptimizationLevel::kO0;
-  const auto sanitizer = lyra::support::Sanitizer::kNone;
+  const lyra::driver::CodeGenOptions options;
 
-  std::vector<std::string> listing =
-      lyra::driver::DesignCompileFlags(optimization, sanitizer);
+  std::vector<std::string> listing = lyra::driver::DesignCompileFlags(options);
   listing.insert(
       listing.end(),
       {"-I", include_root.string(), "-M", "-xc++-header", prelude.string()});
@@ -121,15 +119,15 @@ TEST_P(PreparedHeader, IsNamedByEveryFileItReads) {
   const auto offer = [&]() -> std::optional<lyra::driver::pch::Offer> {
     lyra::driver::ActionCache actions(
         project / "store", project / "scratch", true);
-    auto inputs = lyra::driver::DigestOfPreludeInputs(
-        Cxx(), include_root, optimization, sanitizer);
+    auto inputs =
+        lyra::driver::DigestOfPreludeInputs(Cxx(), include_root, options);
     if (!inputs) {
       ADD_FAILURE() << inputs.error().message;
       return std::nullopt;
     }
     return lyra::driver::pch::OfferPrelude(
         Cxx(), include_root, *inputs, lyra::driver::pch::Policy::kAttempt,
-        actions, optimization, sanitizer, build_dir);
+        actions, options, build_dir);
   };
 
   const auto unit = project / "unit.cpp";
@@ -141,8 +139,7 @@ TEST_P(PreparedHeader, IsNamedByEveryFileItReads) {
     WriteWhole(
         build_dir / lyra::driver::kPreludeOfferHeader,
         "#error the prepared header was not taken\n");
-    std::vector<std::string> args =
-        lyra::driver::DesignCompileFlags(optimization, sanitizer);
+    std::vector<std::string> args = lyra::driver::DesignCompileFlags(options);
     args.insert(args.end(), {"-I", include_root.string()});
     args.insert(args.end(), offered.flags.begin(), offered.flags.end());
     args.insert(

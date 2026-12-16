@@ -15,20 +15,21 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir_transform/pass.hpp"
 #include "lyra/source/source_manager.hpp"
-#include "lyra/support/sanitizer.hpp"
 
 namespace lyra::program {
 
-// How this build turns a unit into an object: how hard to compile it, whether
-// for a link that optimizes it with the runtime, what the program checks of
-// itself while it runs, which build of the code generator does, and what is
-// asked of the rewrites of a body built for the module.
+// How this build turns a unit into an object: how hard to compile it, what it
+// states for a debugger and what the program checks of itself while it runs,
+// whether for a link that optimizes it with the runtime, which build of the
+// code generator does, and what is asked of the rewrites of a body built for
+// the module. The design's sources are named from `compilation_directory`,
+// which is where a debugger reads one the objects name.
 struct ObjectBuild {
-  driver::OptimizationLevel optimization;
+  driver::CodeGenOptions code_gen;
   driver::LinkTimeOptimization link_time;
-  support::Sanitizer sanitizer;
   std::filesystem::path code_generator;
   mir_transform::PassOptions passes;
+  std::filesystem::path compilation_directory;
 };
 
 // The pipeline level LLVM runs for `optimization`, which is the one clang runs
@@ -63,9 +64,10 @@ struct BuiltUnit {
 // entry that library does not publish is refused by name, so the absence is
 // reported as an operation nobody wrote rather than as a link that cannot
 // resolve a symbol. `positions` says where the unit's pieces of source are,
-// which only the module of its static data reads, so the code's object follows
-// what the text means and never where it lies. Whatever stops it is reported
-// into `sink`, and nothing comes back.
+// which the module of its static data reads, so the code's object follows what
+// the text means and not where it lies -- except in a build stating lines for a
+// debugger, whose code says the line of each of its instructions. Whatever
+// stops it is reported into `sink`, and nothing comes back.
 auto BuildUnit(
     const mir::CompilationUnit& unit, const source::PresumedLocs& positions,
     const ObjectBuild& build, driver::ActionCache& actions,

@@ -6,6 +6,7 @@
 #include <string_view>
 
 #include "lyra/diag/sink.hpp"
+#include "lyra/source/source_manager.hpp"
 
 namespace llvm {
 class LLVMContext;
@@ -52,13 +53,17 @@ class EmittedModule {
   std::unique_ptr<llvm::Module> module_;
 };
 
-// Lowers one compiled unit to an LLVM module. Every value type is an opaque
-// runtime handle reached through the runtime facade; a callable whose result is
-// a coroutine is a process step body, and a coroutine value is an opaque handle
-// the runtime builds from a step entry and its environment. A construct this
-// backend has no entry for is refused into `sink`, naming what was met, and
-// then nothing comes back.
-auto EmitModule(const lir::CompilationUnit& unit, diag::DiagnosticSink& sink)
+// Lowers one compiled unit to an LLVM module. Given `lines`, it states the
+// source line each instruction was lowered from, as clang states it under
+// `-gline-tables-only`. Every value type is an opaque runtime handle reached
+// through the runtime facade; a callable whose result is a coroutine is a
+// process step body, and a coroutine value is an opaque handle the runtime
+// builds from a step entry and its environment. A construct this backend has no
+// entry for is refused into `sink`, naming what was met, and then nothing comes
+// back.
+auto EmitModule(
+    const lir::CompilationUnit& unit,
+    const std::optional<source::LineTables>& lines, diag::DiagnosticSink& sink)
     -> std::optional<EmittedModule>;
 
 // The symbol a program starts at, which the host platform names rather than
