@@ -47,6 +47,14 @@ enum class CommandKind : std::uint8_t {
   kBuild,
   kRun,
   kCacheClear,
+  kUpdate,
+};
+
+// A command as its words name it: which command, and the libraries named
+// after it where it takes them.
+struct NamedCommand {
+  CommandKind kind;
+  std::vector<std::string> libraries;
 };
 
 // Which backend turns the design into a program. The C++ backend emits a C++
@@ -167,8 +175,10 @@ void PrintHelp(slang::driver::Driver& driver);
 void RegisterCliOptions(slang::CommandLine& cmd, CliOptions& opts);
 
 // Reads the command words, which are positional and so come first, and removes
-// them from `words`, leaving the options for the parser both halves share.
-auto TakeCommandWords(std::vector<char*>& words) -> diag::Result<CommandKind>;
+// them from `words`, leaving the options for the parser both halves share. A
+// command taking libraries takes every word after it up to the first option,
+// since a word the parser reads alone is a source file.
+auto TakeCommandWords(std::vector<char*>& words) -> diag::Result<NamedCommand>;
 
 // Defines the macro naming Lyra for every text this invocation reads, in every
 // library of the build. It goes ahead of what the command line defines: the
@@ -176,15 +186,23 @@ auto TakeCommandWords(std::vector<char*>& words) -> diag::Result<CommandKind>;
 // the name no other value, while a `-U` still takes it away.
 void PredefineToolIdentity(slang::driver::Driver& driver);
 
+// What the command line gave besides options: whether the front end was given
+// anything to read as a source -- a word naming no file included, which it
+// keeps only as an error until it reads its sources -- and whether anything
+// followed a standalone `--`.
+struct WordsBesideOptions {
+  bool source_files = false;
+  bool simulation_args = false;
+};
+
 // Refuses, by name, every one of Lyra's options the caller gave that the
-// command acts on none of, naming the commands that do. An option a command
-// acts on is never refused for having no effect this time -- `--no-pch` given
-// to a build on the backend that compiles no C++ -- because what is refused has
-// to be a function of the command alone for a caller to predict it.
-// `has_simulation_args` says whether anything followed a standalone `--`.
-// Answers one refusal for each such option.
+// command acts on none of, naming the commands that do, and the words beside
+// them alike. An option a command acts on is never refused for having no effect
+// this time -- `--no-pch` given to a build on the backend that compiles no C++
+// -- because what is refused has to be a function of the command alone for a
+// caller to predict it. Answers one refusal for each such option.
 auto RefuseOptionsNotTaken(
-    const CliOptions& opts, CommandKind cmd, bool has_simulation_args)
+    const CliOptions& opts, CommandKind cmd, const WordsBesideOptions& words)
     -> std::vector<diag::Diagnostic>;
 
 // Answered from what the parser recorded, so a command line that fails to
@@ -216,15 +234,17 @@ using DesignDeclaration =
 // `numbering`, so a refusal of it is shown at its place in the file.
 //
 // Resolving a declaration settles which port of each supported library the
-// build takes, and the root's lock is written to say so once the whole graph
-// resolved, or refused where the run was told the lock may not change.
-// `binary_path` is where the ports Lyra ships are found from. The root's
-// options and warning levels for the front end are given to `driver`, beneath
-// its command line's, since the front end reads them once over the whole build.
+// build takes, the libraries `to_update` names taken as though the lock
+// recorded nothing of them, and the root's lock is written to say so once the
+// whole graph resolved, or refused where the run was told the lock may not
+// change. `binary_path` is where the ports Lyra ships are found from. The
+// root's options and warning levels for the front end are given to `driver`,
+// beneath its command line's, since the front end reads them once over the
+// whole build.
 auto ResolveDesignDeclaration(
     const CliOptions& opts, slang::driver::Driver& driver,
-    std::string_view binary_path, source::SpanTableBuilder& numbering)
-    -> diag::Result<DesignDeclaration>;
+    std::string_view binary_path, const LibrariesToUpdate& to_update,
+    source::SpanTableBuilder& numbering) -> diag::Result<DesignDeclaration>;
 
 // Adds the declared material to what the command line already named, and makes
 // a selection only where the command line left one unmade.

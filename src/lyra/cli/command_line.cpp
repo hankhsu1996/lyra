@@ -68,8 +68,10 @@ auto QuotedList(
 namespace {
 
 // Each option Lyra adds to the command line, as one thing a command either
-// acts on or does not. The simulation's own arguments count as one: a command
-// that runs no simulation has nobody to hand them to.
+// acts on or does not. The words that are no option count too: the source files
+// the front end is given, which a command reading no design has nobody to read,
+// and the simulation's own arguments, which a command running no simulation has
+// nobody to hand.
 enum class LyraOption : std::uint8_t {
   kColor,
   kNoColor,
@@ -102,6 +104,7 @@ enum class LyraOption : std::uint8_t {
   kMirEnablePasses,
   kMirVerifyEach,
   kProcessHints,
+  kSourceFiles,
   kSimulationArgs,
 };
 
@@ -136,20 +139,16 @@ class OptionSet {
 };
 static_assert(kLyraOptionCount <= 64, "every option needs a bit of its own");
 
-// What every command reading a design acts on: how its report is coloured,
-// where the design's declaration is and the ports its supported libraries are
-// taken from, whether its lock may change, whether the run reports on itself,
-// and how it shows what it is doing meanwhile.
+// What every command reading a design acts on: its source files, how its
+// report is coloured, where the design's declaration is and the ports its
+// supported libraries are taken from, whether its lock may change, whether the
+// run reports on itself, and how it shows what it is doing meanwhile.
 constexpr OptionSet kReadsADesign = {
-    LyraOption::kColor,
-    LyraOption::kNoColor,
-    LyraOption::kConfig,
-    LyraOption::kPorts,
-    LyraOption::kLocked,
-    LyraOption::kTimeTrace,
-    LyraOption::kTimeTraceGranularity,
-    LyraOption::kStatsFile,
-    LyraOption::kProgress};
+    LyraOption::kSourceFiles, LyraOption::kColor,
+    LyraOption::kNoColor,     LyraOption::kConfig,
+    LyraOption::kPorts,       LyraOption::kLocked,
+    LyraOption::kTimeTrace,   LyraOption::kTimeTraceGranularity,
+    LyraOption::kStatsFile,   LyraOption::kProgress};
 // What every command lowering the design acts on besides: the policy lowering
 // follows.
 constexpr OptionSet kLowersADesign =
@@ -191,8 +190,9 @@ enum class SaysStatus : std::uint8_t { kNever, kOnATerminal, kAlways };
 
 // Every command in one place: how it is spelled, and the facts a command
 // decides rather than inherits -- whether it needs somewhere to write, where it
-// says how far it has got, and which options it acts on. A command is named by
-// a verb and an object, with an empty object for a verb that stands alone. The
+// says how far it has got, which options it acts on, and whether the words
+// after it name libraries. A command is named by a verb and an object, with an
+// empty object for a verb that stands alone. The
 // usage text, the parse, the output check, and the check that refuses an option
 // a command does not act on all read this table, so adding a command is one row
 // that has to say all of it, rather than several lists that drift apart.
@@ -208,6 +208,8 @@ struct CommandSpec {
       mir_transform::VerifierKind::kOutput;
   SaysStatus status;
   OptionSet takes;
+  // As `cargo update` names packages, rather than the front end's sources.
+  bool names_libraries = false;
 };
 
 // Entries sharing a verb stay adjacent: the usage line groups them by that
@@ -283,8 +285,19 @@ constexpr auto kCommands = std::to_array<CommandSpec>(
       .kind = CommandKind::kCacheClear,
       .requires_out = false,
       .status = SaysStatus::kNever,
-      .takes = {
-          LyraOption::kColor, LyraOption::kNoColor, LyraOption::kCacheDir}}});
+      .takes =
+          {LyraOption::kColor, LyraOption::kNoColor, LyraOption::kCacheDir}},
+     // Reads the project's declaration and its ports, never the design, and
+     // exists to change the lock, which `--locked` forbids.
+     {.verb = "update",
+      .object = "",
+      .kind = CommandKind::kUpdate,
+      .requires_out = false,
+      .status = SaysStatus::kNever,
+      .takes =
+          {LyraOption::kColor, LyraOption::kNoColor, LyraOption::kConfig,
+           LyraOption::kPorts},
+      .names_libraries = true}});
 
 // How an option is spelled on the command line.
 auto Spelling(LyraOption option) -> std::string_view {
@@ -353,6 +366,8 @@ auto Spelling(LyraOption option) -> std::string_view {
       return "--process-hints";
     case LyraOption::kSimulationArgs:
       return "--";
+    case LyraOption::kSourceFiles:
+      break;
   }
   throw InternalError("an option has no spelling");
 }
@@ -368,7 +383,7 @@ auto GivesObjectCodeSwitch(const CliOptions& opts) -> bool {
 
 // Whether the caller gave the option.
 auto IsGiven(
-    LyraOption option, const CliOptions& opts, bool has_simulation_args)
+    LyraOption option, const CliOptions& opts, const WordsBesideOptions& words)
     -> bool {
   switch (option) {
     case LyraOption::kColor:
@@ -433,8 +448,10 @@ auto IsGiven(
       return opts.mir_verify_each.has_value();
     case LyraOption::kProcessHints:
       return opts.process_hints.has_value();
+    case LyraOption::kSourceFiles:
+      return words.source_files;
     case LyraOption::kSimulationArgs:
-      return has_simulation_args;
+      return words.simulation_args;
   }
   throw InternalError("an option has no reading");
 }
@@ -695,11 +712,37 @@ auto NoSuchCommand(std::string_view verb) -> diag::Diagnostic {
       QuotedList(CommandNames(), "or"));
 }
 
+// The command the leading words name, and how many leading words it takes.
+struct ParsedCommand {
+  NamedCommand command;
+  std::size_t words = 0;
+};
+
+// The command `spec` names, read from `words` after the `named_by` words that
+// name it: with the libraries that follow, up to the first option, where it
+// takes libraries.
+auto CommandOf(
+    const CommandSpec& spec, std::span<char* const> words, std::size_t named_by)
+    -> ParsedCommand {
+  ParsedCommand parsed{
+      .command = {.kind = spec.kind, .libraries = {}}, .words = named_by};
+  if (!spec.names_libraries) {
+    return parsed;
+  }
+  for (const char* word : words.subspan(named_by)) {
+    if (std::string_view(word).starts_with('-')) {
+      break;
+    }
+    parsed.command.libraries.emplace_back(word);
+    ++parsed.words;
+  }
+  return parsed;
+}
+
 // Reads the leading words that name the command. They are positional and
 // consumed here rather than registered as options, because a command chooses
 // which options even apply.
-auto ParseCommand(std::span<char* const> words)
-    -> diag::Result<std::pair<CommandKind, std::size_t>> {
+auto ParseCommand(std::span<char* const> words) -> diag::Result<ParsedCommand> {
   const auto word = [&](std::size_t i) -> std::string_view {
     return i < words.size() ? std::string_view(words[i]) : std::string_view{};
   };
@@ -711,8 +754,8 @@ auto ParseCommand(std::span<char* const> words)
     if (spec.verb != verb) {
       continue;
     }
-    if (spec.object.empty()) return std::pair{spec.kind, 1UZ};
-    if (spec.object == object) return std::pair{spec.kind, 2UZ};
+    if (spec.object.empty()) return CommandOf(spec, words, 1);
+    if (spec.object == object) return CommandOf(spec, words, 2);
     objects.emplace_back(spec.object);
   }
   if (objects.empty()) {
@@ -912,31 +955,96 @@ void PrintHelp(slang::driver::Driver& driver) {
                     CommandList())));
 }
 
-auto TakeCommandWords(std::vector<char*>& words) -> diag::Result<CommandKind> {
-  auto command = ParseCommand(
+auto TakeCommandWords(std::vector<char*>& words) -> diag::Result<NamedCommand> {
+  auto parsed = ParseCommand(
       std::span<char* const>(words).subspan(words.empty() ? 0 : 1));
-  if (!command) {
-    return std::unexpected(std::move(command.error()));
+  if (!parsed) {
+    return std::unexpected(std::move(parsed.error()));
   }
   // What the parser sees is the program name followed by options and sources.
   words.erase(
       std::next(words.begin()),
-      std::next(
-          words.begin(), 1 + static_cast<std::ptrdiff_t>(command->second)));
-  return command->first;
+      std::next(words.begin(), 1 + static_cast<std::ptrdiff_t>(parsed->words)));
+  return std::move(parsed->command);
 }
 
 void PredefineToolIdentity(slang::driver::Driver& driver) {
   driver.options.defines.emplace(driver.options.defines.begin(), "__lyra__=1");
 }
 
+namespace {
+
+// The refusal of `option`, given to `cmd`, which the commands `taken_by` act
+// on.
+auto RefusalOf(LyraOption option, CommandKind cmd, const std::string& taken_by)
+    -> diag::Diagnostic {
+  switch (option) {
+    case LyraOption::kSimulationArgs:
+      return diag::Make(
+          diag::DiagCode::kHostInvalidCliArgs,
+          "arguments after '{}' mean nothing to '{}'; they are taken by {}",
+          Spelling(option), CommandSpelling(cmd), taken_by);
+    case LyraOption::kSourceFiles: {
+      auto refused = diag::Make(
+          diag::DiagCode::kHostInvalidCliArgs,
+          "source files mean nothing to '{}'; they are taken by {}",
+          CommandSpelling(cmd), taken_by);
+      // A word after an option is a source to the front end, so a library
+      // named there reads as one.
+      if (FindCommand(cmd).names_libraries) {
+        return std::move(refused).WithNote(
+            "name the libraries right after '{}'", CommandSpelling(cmd));
+      }
+      return refused;
+    }
+    case LyraOption::kColor:
+    case LyraOption::kNoColor:
+    case LyraOption::kFormat:
+    case LyraOption::kAssertions:
+    case LyraOption::kCoalesceCombUpdates:
+    case LyraOption::kConfig:
+    case LyraOption::kPorts:
+    case LyraOption::kLocked:
+    case LyraOption::kOptimization:
+    case LyraOption::kDebugInfo:
+    case LyraOption::kLinkTime:
+    case LyraOption::kSanitize:
+    case LyraOption::kRuntimeStatistics:
+    case LyraOption::kNoPch:
+    case LyraOption::kCacheDir:
+    case LyraOption::kRebuild:
+    case LyraOption::kCxx:
+    case LyraOption::kJobs:
+    case LyraOption::kOut:
+    case LyraOption::kBackend:
+    case LyraOption::kDpiLink:
+    case LyraOption::kSvRoot:
+    case LyraOption::kSvLib:
+    case LyraOption::kSvLiblist:
+    case LyraOption::kTimeTrace:
+    case LyraOption::kTimeTraceGranularity:
+    case LyraOption::kStatsFile:
+    case LyraOption::kProgress:
+    case LyraOption::kMirEnablePasses:
+    case LyraOption::kMirVerifyEach:
+    case LyraOption::kProcessHints:
+      return diag::Make(
+          diag::DiagCode::kHostInvalidCliArgs,
+          "'{}' means nothing to '{}'; it is taken by {}", Spelling(option),
+          CommandSpelling(cmd), taken_by);
+  }
+  throw InternalError("an option has no refusal");
+}
+
+}  // namespace
+
 auto RefuseOptionsNotTaken(
-    const CliOptions& opts, CommandKind cmd, bool has_simulation_args)
+    const CliOptions& opts, CommandKind cmd, const WordsBesideOptions& words)
     -> std::vector<diag::Diagnostic> {
   std::vector<diag::Diagnostic> refused;
   for (std::size_t i = 0; i < kLyraOptionCount; ++i) {
     const auto option = static_cast<LyraOption>(i);
-    if (!IsGiven(option, opts, has_simulation_args) ||
+    if (!IsGiven(option, opts, words) ||
         FindCommand(cmd).takes.Contains(option)) {
       continue;
     }
@@ -946,18 +1054,7 @@ auto RefuseOptionsNotTaken(
         takers.push_back(CommandSpelling(spec.kind));
       }
     }
-    const std::string taken_by = QuotedList(takers, "and");
-    refused.push_back(
-        option == LyraOption::kSimulationArgs
-            ? diag::Make(
-                  diag::DiagCode::kHostInvalidCliArgs,
-                  "arguments after '{}' mean nothing to '{}'; they are taken "
-                  "by {}",
-                  Spelling(option), CommandSpelling(cmd), taken_by)
-            : diag::Make(
-                  diag::DiagCode::kHostInvalidCliArgs,
-                  "'{}' means nothing to '{}'; it is taken by {}",
-                  Spelling(option), CommandSpelling(cmd), taken_by));
+    refused.push_back(RefusalOf(option, cmd, QuotedList(takers, "and")));
   }
   return refused;
 }
@@ -1055,7 +1152,7 @@ namespace {
 // change, refuses the build and writes nothing.
 auto UpdateLockFile(const Declarations& declared, bool locked)
     -> diag::Result<void> {
-  if (!declared.lock_update) {
+  if (declared.lock == declared.lock_found) {
     return {};
   }
   if (locked) {
@@ -1069,15 +1166,15 @@ auto UpdateLockFile(const Declarations& declared, bool locked)
                 "build once without '--locked' to bring the lock up to date, "
                 "and commit it"));
   }
-  return WriteLockFile(declared.lock_path, *declared.lock_update);
+  return WriteLockFile(declared.lock_path, declared.lock);
 }
 
 }  // namespace
 
 auto ResolveDesignDeclaration(
     const CliOptions& opts, slang::driver::Driver& driver,
-    std::string_view binary_path, source::SpanTableBuilder& numbering)
-    -> diag::Result<DesignDeclaration> {
+    std::string_view binary_path, const LibrariesToUpdate& to_update,
+    source::SpanTableBuilder& numbering) -> diag::Result<DesignDeclaration> {
   const PortStoreChoice ports{
       .given = opts.ports ? std::optional<std::filesystem::path>{*opts.ports}
                           : std::nullopt,
@@ -1085,8 +1182,8 @@ auto ResolveDesignDeclaration(
   const bool locked = opts.locked.value_or(false);
   const auto load = [&](const std::filesystem::path& path)
       -> diag::Result<DesignDeclaration> {
-    auto loaded =
-        LoadDeclarations(path, driver.sourceManager, driver, ports, numbering);
+    auto loaded = LoadDeclarations(
+        path, driver.sourceManager, driver, ports, to_update, numbering);
     if (!loaded) {
       return std::unexpected(std::move(loaded.error()));
     }

@@ -11,6 +11,7 @@
 #include <fmt/format.h>
 #include <llvm/Support/ErrorHandling.h>
 #include <slang/driver/Driver.h>
+#include <slang/driver/SourceLoader.h>
 #include <slang/text/SourceManager.h>
 
 #include "lyra/base/memory_watch.hpp"
@@ -85,9 +86,14 @@ auto RunLyra(int argc, char** argv) -> int {
   driver.setTerminalColorsEnabled(use_color);
   lyra::cli::PredefineToolIdentity(driver);
 
+  const slang::driver::SourceLoader& sources = driver.sourceLoader;
   const std::vector<lyra::diag::Diagnostic> refused =
       lyra::cli::RefuseOptionsNotTaken(
-          cli_options, *command, !argv_split.child.empty());
+          cli_options, command->kind,
+          lyra::cli::WordsBesideOptions{
+              .source_files =
+                  sources.hasFiles() || !sources.getErrors().empty(),
+              .simulation_args = !argv_split.child.empty()});
   for (const lyra::diag::Diagnostic& refusal : refused) {
     report(refusal);
   }
@@ -100,7 +106,8 @@ auto RunLyra(int argc, char** argv) -> int {
     report(std::move(self_report.error()));
     return 1;
   }
-  const auto look = lyra::cli::StatusLookOf(*command, cli_options, use_color);
+  const auto look =
+      lyra::cli::StatusLookOf(command->kind, cli_options, use_color);
   if (!look) {
     report(look.error());
     return 1;
@@ -110,7 +117,7 @@ auto RunLyra(int argc, char** argv) -> int {
       lyra::cli::Invocation{
           .driver = &driver,
           .options = &cli_options,
-          .command = *command,
+          .command = *std::move(command),
           .simulation_args = std::move(argv_split.child),
           .program_path = program_path,
           .report = &report});

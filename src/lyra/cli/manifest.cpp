@@ -1448,8 +1448,8 @@ auto ProcessedFrontEnd(
 
 // The libraries a build reaches, gathered by following each declaration's
 // dependencies, a library's own before the library. A supported library is
-// taken from a port: the one the lock found records for the version asked for,
-// else the latest of that version the store holds.
+// taken from a port: the one the lock it is given records for the version asked
+// for, else the latest of that version the store holds.
 class ReachedLibraries {
  public:
   ReachedLibraries(
@@ -1780,8 +1780,7 @@ class ReachedLibraries {
           .version = supported.version,
           .port_version = held.back()};
     }
-    const std::string shown = std::format(
-        "port {} of {} {}", port.port_version, port.name, port.version);
+    const std::string shown = ports::ShownPort(port);
     auto prepared = ports::VerifiedPort(*store, port);
     if (!prepared) {
       if (locked != nullptr) {
@@ -2035,10 +2034,54 @@ void ApplyReading(
   }
 }
 
+namespace {
+
+// `lock` but for the records `to_update` sets aside.
+auto WithoutRecordsOf(const LockFile& lock, const LibrariesToUpdate& to_update)
+    -> LockFile {
+  return std::visit(
+      Overloaded{
+          [&](const NamedLibraries& named) {
+            LockFile kept;
+            for (const ports::PortMetadata& recorded : lock.libraries) {
+              if (!std::ranges::contains(named.names, recorded.identity.name)) {
+                kept.libraries.push_back(recorded);
+              }
+            }
+            return kept;
+          },
+          [](const EveryLibrary&) { return LockFile{}; }},
+      to_update);
+}
+
+// Refuses a library `to_update` names that the build takes no port of, as a
+// name it cannot move.
+auto CheckEachNamedIsTaken(
+    const LibrariesToUpdate& to_update, const LockFile& resolved)
+    -> diag::Result<void> {
+  return std::visit(
+      Overloaded{
+          [&](const NamedLibraries& named) -> diag::Result<void> {
+            for (const std::string& name : named.names) {
+              if (resolved.Find(name) == nullptr) {
+                return diag::Fail(
+                    diag::DiagCode::kHostInvalidCliArgs,
+                    "'{}' names no supported library this project takes", name);
+              }
+            }
+            return {};
+          },
+          [](const EveryLibrary&) -> diag::Result<void> { return {}; }},
+      to_update);
+}
+
+}  // namespace
+
 auto LoadDeclarations(
     const fs::path& path, slang::SourceManager& sources,
     slang::driver::Driver& invocation, const PortStoreChoice& ports,
-    source::SpanTableBuilder& numbering) -> diag::Result<Declarations> {
+    const LibrariesToUpdate& to_update, source::SpanTableBuilder& numbering)
+    -> diag::Result<Declarations> {
   // Read from its directory as that lies, however the command named it, so
   // every path it and the libraries it reaches name is spelled from the root
   // directory as the front end spells each file it opens, which a compiler's
@@ -2064,22 +2107,25 @@ auto LoadDeclarations(
   if (!build) {
     return std::unexpected(std::move(build.error()));
   }
+  const LockFile held = WithoutRecordsOf(*lock, to_update);
   ReachedLibraries reached(
-      *root, sources, numbering, **build, ports, lock_path, *lock);
+      *root, sources, numbering, **build, ports, lock_path, held);
   if (auto ok = reached.Follow(*root); !ok) {
     return std::unexpected(std::move(ok.error()));
   }
   // A missing lock records nothing, so a project that takes no supported
   // library is never given one.
   LockFile resolved = reached.Lock();
-  const bool unchanged = *lock == resolved;
+  if (auto taken = CheckEachNamedIsTaken(to_update, resolved); !taken) {
+    return std::unexpected(std::move(taken.error()));
+  }
   return Declarations{
       .dependencies = reached.Take(),
       .published_trees = reached.PublishedTrees(),
       .root = *std::move(root),
       .lock_path = std::move(lock_path),
-      .lock_update = unchanged ? std::nullopt
-                               : std::optional<LockFile>{std::move(resolved)}};
+      .lock_found = *std::move(lock),
+      .lock = std::move(resolved)};
 }
 
 }  // namespace lyra::cli

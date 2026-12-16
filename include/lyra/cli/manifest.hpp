@@ -209,9 +209,23 @@ struct Declarations {
   std::vector<std::filesystem::path> published_trees;
   Manifest root;
   std::filesystem::path lock_path;
-  // The lock this build leaves, where it differs from the one found.
-  std::optional<LockFile> lock_update;
+  // The lock as the build found it, and as the build leaves it.
+  LockFile lock_found;
+  LockFile lock;
 };
+
+// Each library named is taken as though the lock recorded nothing of it, so at
+// the latest port of its release the store holds. A build names none.
+struct NamedLibraries {
+  std::vector<std::string> names;
+};
+
+// Every library the lock records is taken so.
+struct EveryLibrary {};
+
+// Which of the lock's records a resolution sets aside, as `cargo update` does
+// for the packages it is given, or for every one where it is given none.
+using LibrariesToUpdate = std::variant<NamedLibraries, EveryLibrary>;
 
 // Where the ports a supported library is taken from are: the store a run was
 // given, or else the one Lyra ships beside the binary at `binary_path`, found
@@ -239,9 +253,10 @@ struct PortStoreChoice {
 // where its file states it, whatever the command line gives.
 //
 // A supported library is taken at the port the root's lock records for its
-// version, or where the lock records none, at the latest port of that version
-// the store holds; a port whose content is not what it was prepared with, or
-// not what the lock recorded, is refused.
+// version, or where the lock records none, or `to_update` sets its record
+// aside, at the latest port of that version the store holds; a port whose
+// content is not what it was prepared with, or not what the lock recorded, is
+// refused, and so is a name in `to_update` the build takes no port of.
 //
 // Each file is read through `sources`, the source manager every diagnostic is
 // shown against, and where each piece of it a declaration or a refusal names
@@ -250,6 +265,7 @@ struct PortStoreChoice {
 auto LoadDeclarations(
     const std::filesystem::path& path, slang::SourceManager& sources,
     slang::driver::Driver& invocation, const PortStoreChoice& ports,
-    source::SpanTableBuilder& numbering) -> diag::Result<Declarations>;
+    const LibrariesToUpdate& to_update, source::SpanTableBuilder& numbering)
+    -> diag::Result<Declarations>;
 
 }  // namespace lyra::cli

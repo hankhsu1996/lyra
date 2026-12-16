@@ -7,6 +7,7 @@
 #include <exception>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <functional>
 #include <iostream>
 #include <iterator>
@@ -38,6 +39,7 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/work_counter.hpp"
 #include "lyra/cli/command_line.hpp"
+#include "lyra/cli/lock_file.hpp"
 #include "lyra/cli/manifest.hpp"
 #include "lyra/compiler/compile.hpp"
 #include "lyra/compiler/lower_design.hpp"
@@ -60,9 +62,11 @@
 #include "lyra/lir/dump.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/dump.hpp"
+#include "lyra/ports/port.hpp"
 #include "lyra/profiling/time_trace.hpp"
 #include "lyra/program/program_sink.hpp"
 #include "lyra/source/source_manager.hpp"
+#include "lyra/source/span_table.hpp"
 #include "lyra/statistics/statistics.hpp"
 #include "lyra/status/status.hpp"
 #include "lyra/support/lowering_policy.hpp"
@@ -1127,7 +1131,8 @@ auto ResolveRequest(const Invocation& invocation) -> std::optional<Request> {
   // Where each place the declarations name lies, for whatever refuses one.
   source::SpanTableBuilder numbering;
   auto declaration_or = ResolveDesignDeclaration(
-      *invocation.options, driver, invocation.program_path, numbering);
+      *invocation.options, driver, invocation.program_path, NamedLibraries{},
+      numbering);
   if (!declaration_or) {
     report(numbering.Table(), std::move(declaration_or.error()));
     return std::nullopt;
@@ -1156,8 +1161,8 @@ auto ResolveRequest(const Invocation& invocation) -> std::optional<Request> {
 
   auto parsed = ResolveCliOptions(
       *invocation.options, declared,
-      driver.options.defaultLibName.value_or(std::string{}), invocation.command,
-      invocation.simulation_args);
+      driver.options.defaultLibName.value_or(std::string{}),
+      invocation.command.kind, invocation.simulation_args);
   if (!parsed) {
     report(parsed.error());
     return std::nullopt;
@@ -1359,7 +1364,7 @@ auto RunEmitCommand(const Invocation& invocation) -> int {
 auto RunCacheClear(const Invocation& invocation) -> int {
   const Reporter& report = *invocation.report;
   auto parsed = ResolveCliOptions(
-      *invocation.options, nullptr, std::string_view{}, invocation.command,
+      *invocation.options, nullptr, std::string_view{}, invocation.command.kind,
       invocation.simulation_args);
   if (!parsed) {
     report(parsed.error());
@@ -1376,10 +1381,67 @@ auto RunCacheClear(const Invocation& invocation) -> int {
   return 0;
 }
 
+// Moves the project's lock to the latest port of each release the libraries
+// named take, or every release where none is named, as `cargo update` does, and
+// prints each port that moved. It builds nothing.
+auto RunUpdate(const Invocation& invocation) -> int {
+  const Reporter& report = *invocation.report;
+  const std::vector<std::string>& named = invocation.command.libraries;
+  const LibrariesToUpdate to_update =
+      named.empty() ? LibrariesToUpdate{EveryLibrary{}}
+                    : LibrariesToUpdate{NamedLibraries{.names = named}};
+  source::SpanTableBuilder numbering;
+  auto declaration = ResolveDesignDeclaration(
+      *invocation.options, *invocation.driver, invocation.program_path,
+      to_update, numbering);
+  if (!declaration) {
+    report(numbering.Table(), std::move(declaration.error()));
+    return 1;
+  }
+  const auto no_project = [] {
+    return diag::Make(
+        diag::DiagCode::kHostInvalidCliArgs,
+        "'update' found no 'lyra.toml' whose lock to update");
+  };
+  return std::visit(
+      Overloaded{
+          [&](const Declarations& declared) {
+            for (const ports::PortMetadata& taken : declared.lock.libraries) {
+              const ports::PortIdentity& now = taken.identity;
+              const ports::PortMetadata* before =
+                  declared.lock_found.Find(now.name);
+              if (before != nullptr && before->identity == now) {
+                continue;
+              }
+              fmt::print(
+                  "{}\n", before == nullptr
+                              ? ports::ShownPort(now)
+                              : std::format(
+                                    "{} (was {})", ports::ShownPort(now),
+                                    ports::ShownPort(before->identity)));
+            }
+            return 0;
+          },
+          [&](const ManifestAbsent& absent) {
+            report(
+                no_project().WithNote(
+                    "searched for 'lyra.toml' from '{}' up to '{}'",
+                    absent.started.string(), absent.stopped.string()));
+            return 1;
+          },
+          // A command line naming sources is refused before any command runs,
+          // so only a working directory that cannot be read reaches this.
+          [&](NoSearchNeeded) {
+            report(no_project());
+            return 1;
+          }},
+      *declaration);
+}
+
 }  // namespace
 
 auto RunCommand(const Invocation& invocation) -> int {
-  switch (invocation.command) {
+  switch (invocation.command.kind) {
     case CommandKind::kCheck:
       return RunCheck(invocation);
     case CommandKind::kDumpAst:
@@ -1400,6 +1462,8 @@ auto RunCommand(const Invocation& invocation) -> int {
       return RunRunCommand(invocation);
     case CommandKind::kCacheClear:
       return RunCacheClear(invocation);
+    case CommandKind::kUpdate:
+      return RunUpdate(invocation);
   }
   throw InternalError("a command has no handler");
 }

@@ -84,6 +84,12 @@ auto ReadPortMetadata(const fs::path& file)
 
 }  // namespace
 
+auto ShownPort(const PortIdentity& identity) -> std::string {
+  return std::format(
+      "port {} of {} {}", identity.port_version, identity.name,
+      identity.version);
+}
+
 auto ParsePortVersion(std::string_view text) -> std::optional<std::int64_t> {
   const char* const last = std::to_address(text.end());
   std::int64_t port_version = 0;
@@ -177,9 +183,7 @@ auto VerifiedPort(const fs::path& store, const PortIdentity& identity)
   if (metadata->identity != identity) {
     return std::unexpected(
         std::format(
-            "'{}' states port {} of {} {}", root.string(),
-            metadata->identity.port_version, metadata->identity.name,
-            metadata->identity.version));
+            "'{}' states {}", root.string(), ShownPort(metadata->identity)));
   }
   auto digest = DigestOfPreparedTree(root);
   if (!digest) {
