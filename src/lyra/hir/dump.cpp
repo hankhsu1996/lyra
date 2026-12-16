@@ -3050,7 +3050,7 @@ class HirDumper {
               clockvar.output->driving.value,
               std::visit(
                   Overloaded{
-                      [](const NetSignal& nets) {
+                      [&](const NetSignal& nets) {
                         return std::format(
                             "onto nets from Expr[{}] writes={}",
                             nets.driving.value,
