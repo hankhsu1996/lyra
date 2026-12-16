@@ -503,12 +503,12 @@ void StoreIntoIntegral(const ScanField& field, const IntegralView& out) {
 // read.
 [[nodiscard]] auto UnformattedWidthOf(const ScanTarget& target, char spec)
     -> std::uint64_t {
-  const auto* integral = std::get_if<IntegralView>(&target);
+  const auto* integral = std::get_if<IntegralPlace>(&target);
   if (integral == nullptr) {
     throw SimulationError(
         "'%{}' reads binary data, which only an integral variable takes", spec);
   }
-  return integral->width;
+  return integral->shape.width;
 }
 
 [[nodiscard]] auto ScanFromSource(
@@ -735,7 +735,10 @@ auto FilledField(FourStateBit bit) -> ScanField {
 void StoreField(const ScanField& field, const ScanTarget& target) {
   std::visit(
       Overloaded{
-          [&](const IntegralView& out) { StoreIntoIntegral(field, out); },
+          [&](const IntegralPlace& out) {
+            ScopedWordsWrite words(out.at, out.shape);
+            StoreIntoIntegral(field, words.MutableView());
+          },
           [&](Real* out) { *out = FieldAsReal<Real>(field); },
           [&](ShortReal* out) { *out = FieldAsReal<ShortReal>(field); },
           [&](String* out) { *out = FieldAsText(field); },

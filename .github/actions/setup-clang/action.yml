@@ -6,7 +6,8 @@ description: >
   written once and a job that would have silently used the runner's own
   toolchain fails at setup instead. apt.llvm.org publishes for each Ubuntu
   release by its codename and reaches a new one late, so this works only on a
-  release it has published for.
+  release it has published for. Ubuntu's own package lists are left refreshed,
+  so a caller may install from that source without refreshing it again.
 
 inputs:
   tools:
@@ -37,7 +38,16 @@ runs:
         . /etc/lsb-release
         echo "deb http://apt.llvm.org/${DISTRIB_CODENAME}/ llvm-toolchain-${DISTRIB_CODENAME}-${LLVM_VERSION} main" \
           | sudo tee /etc/apt/sources.list.d/llvm.list
-        sudo apt-get update
+
+        # Only the sources the packages come from are refreshed, Ubuntu's own
+        # and apt.llvm.org's, so a failing source the runner image lists for
+        # something else cannot stop the job.
+        sources="${RUNNER_TEMP}/apt-sources-clang"
+        mkdir -p "${sources}"
+        cp /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list.d/llvm.list "${sources}/"
+        sudo apt-get update \
+          -o Dir::Etc::SourceList=/dev/null \
+          -o Dir::Etc::SourceParts="${sources}"
         sudo apt-get install -y ${PACKAGES}
 
         # Point the unsuffixed names at this release, so a caller that shells

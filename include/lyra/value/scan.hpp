@@ -7,7 +7,6 @@
 #include <optional>
 #include <span>
 #include <string_view>
-#include <tuple>
 #include <utility>
 #include <variant>
 
@@ -23,12 +22,19 @@
 
 namespace lyra::value {
 
-// Where a converted field is stored (LRM 21.3.4.3, 21.6): an integral value
-// written in place at the width its view states, a real of either precision,
-// a string, or the run of bits an unpacked array of bytes takes text as, its
-// characters in order (LRM 5.9, 6.24.3).
+// An integral value of `shape` laid out at `at`, which a store writes where it
+// lies.
+struct IntegralPlace {
+  void* at;
+  IntegralShape shape;
+};
+
+// Where a converted field is stored (LRM 21.3.4.3, 21.6): an integral value, a
+// real of either precision, a string, or the run of bits an unpacked array of
+// bytes takes text as, its characters in order (LRM 5.9, 6.24.3). Each borrows
+// a value its caller owns, as a format argument borrows its operand.
 using ScanTarget =
-    std::variant<IntegralView, Real*, ShortReal*, String*, BitVec*>;
+    std::variant<IntegralPlace, Real*, ShortReal*, String*, BitVec*>;
 
 // The single character `%c` reads, "whose 8-bit ASCII value is returned" (LRM
 // 21.3.4.3): an integral or a real variable takes it as that 8-bit number, a
@@ -163,44 +169,27 @@ namespace detail {
     const TimeFormat& time_format, std::int64_t timeunit_power,
     std::span<const ScanTarget> targets) -> ScanCount;
 
-// Where one converted field is stored: the value itself, an integral one
-// written through its words, which are laid back out in it when the slot ends.
-template <typename T>
-class ScanSlot {
- public:
-  explicit ScanSlot(T& out) : out_(&out) {
-  }
-  [[nodiscard]] auto Target() -> ScanTarget {
-    return out_;
-  }
-
- private:
-  T* out_;
-};
-
-template <IntegralValue T>
-class ScanSlot<T> {
- public:
-  explicit ScanSlot(T& out) : words_(out.AsMutableWords()) {
-  }
-  [[nodiscard]] auto Target() -> ScanTarget {
-    return words_.MutableView();
-  }
-
- private:
-  ScopedWordsWrite words_;
-};
-
 }  // namespace detail
 
-// The same, into a value of a type the library defines, where it lies.
+// A type the library defines, which a field converts to (LRM 21.3.4.3, 21.6).
 template <typename T>
-  requires(
-      IntegralValue<T> || kIsReal<T> || std::same_as<T, String> ||
-      std::same_as<T, BitVec>)
+concept ScannedValue = IntegralValue<T> || kIsReal<T> ||
+                       std::same_as<T, String> || std::same_as<T, BitVec>;
+
+// Where a value of such a type lies, as a field is stored into it.
+template <ScannedValue T>
+[[nodiscard]] auto ScanTargetOf(T& out) -> ScanTarget {
+  if constexpr (IntegralValue<T>) {
+    return IntegralPlace{.at = &out, .shape = kShapeOf<T>};
+  } else {
+    return &out;
+  }
+}
+
+// A field stored into a value of such a type, where it lies.
+template <ScannedValue T>
 void StoreField(const ScanField& field, T& out) {
-  detail::ScanSlot<T> slot(out);
-  StoreField(field, slot.Target());
+  StoreField(field, ScanTargetOf(out));
 }
 
 // LRM 21.3.4.3. Reads `input` under `format` and completes with the count of
@@ -215,10 +204,8 @@ auto Scan(
   const base::SourceLocationScope bound(at);
   Tuple<Integer, Integer, Targets...> answer;
   [&]<std::size_t... I>(std::index_sequence<I...>) {
-    std::tuple<detail::ScanSlot<Targets>...> slots(
-        answer.template Component<I + 2>()...);
     const std::array<ScanTarget, sizeof...(Targets)> targets{
-        std::get<I>(slots).Target()...};
+        ScanTargetOf(answer.template Component<I + 2>())...};
     const ScanCount count = detail::ScanImpl(
         input, format, scope_path, time_format, timeunit_power, targets);
     answer.template Component<0>() = Integer::FromInt(count.items);
