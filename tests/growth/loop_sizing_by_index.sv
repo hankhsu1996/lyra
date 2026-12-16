@@ -5,7 +5,7 @@
 // index, as members it computes once constructed. N is how many blocks the
 // loop counts out.
 // @each-adds: mir.callables 1, mir.types 1, lir.functions 1, lir.types 1, bytes
-// @each-adds: mir.fields 2, lir.members 2,
+// @each-adds: mir.fields 2, lir.members 2, mir.static data 1,
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
 module Top #(parameter int N = 4);

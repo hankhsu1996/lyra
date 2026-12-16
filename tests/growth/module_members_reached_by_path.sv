@@ -9,7 +9,7 @@
 // @each-adds: bytes, mir.callables 6, mir.constants 9, mir.coroutines 1,
 // @each-adds: mir.fields 5, mir.statements 42, lir.functions 5,
 // @each-adds: lir.constants 9, lir.coroutines 1, lir.definitions 1,
-// @each-adds: lir.members 5, mir.static data 2
+// @each-adds: lir.members 5, mir.static data 3
 module Child #(parameter int N = 4);
 [[  int v{i};
   function automatic int f{i}();

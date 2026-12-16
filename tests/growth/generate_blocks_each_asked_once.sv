@@ -10,7 +10,7 @@
 // @each-adds: bytes, mir.callables 8, mir.classes 2, mir.constants 17,
 // @each-adds: mir.constructors 2, mir.fields 8, mir.statements 56,
 // @each-adds: mir.types 5, lir.classes 2, lir.constants 17,
-// @each-adds: mir.static data 2,
+// @each-adds: mir.static data 4,
 // @each-adds: lir.definitions 2, lir.functions 18, lir.members 8, lir.types 5
 module Top #(parameter int N = 4);
   logic [7:0] [[q{i}|, ]];

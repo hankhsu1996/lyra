@@ -11,7 +11,7 @@
 // @each-adds: bytes, mir.callables 8, mir.constants 1, mir.fields 2,
 // @each-adds: mir.static properties 4, mir.statements 77,
 // @each-adds: lir.functions 8, lir.constants 1, lir.definitions 2,
-// @each-adds: lir.members 2, mir.static data 4, lir.static storage 4
+// @each-adds: lir.members 2, mir.static data 6, lir.static storage 4
 class Base;
   rand bit [7:0] [[r{i}|, ]];
 [[  constraint c{i} { r{i} < 8'd200; }

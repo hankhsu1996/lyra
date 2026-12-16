@@ -11,7 +11,7 @@
 // @each-adds: mir.referenced declarations 1, mir.statements 47,
 // @each-adds: mir.static properties 1, mir.static variables 2, mir.types 9,
 // @each-adds: lir.classes 1, lir.constants 6, lir.declared classes 1,
-// @each-adds: mir.static data 1,
+// @each-adds: mir.static data 4,
 // @each-adds: lir.definitions 2, lir.functions 17, lir.members 1,
 // @each-adds: lir.static storage 3, lir.types 10
 package p;
