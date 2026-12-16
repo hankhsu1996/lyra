@@ -1032,10 +1032,11 @@ TEST(LyraSupportedLibrary, AProjectKeepsThePortItLockedAcrossAnUpgrade) {
 }
 
 // A project moves to a newer port of a release it locked only when its user
-// asks: the libraries named, or every one where none is named, each taken as
-// though the lock recorded nothing of it. What moved is printed and nothing
-// else, and a name the project takes no port of is refused, a library taken by
-// its path among them.
+// asks: the libraries named, wherever on the command line, or every one where
+// none is named, each taken as though the lock recorded nothing of it. What
+// moved is printed and nothing else, and a name the project takes no port of
+// is refused, a library taken by its path among them. The declaration is read
+// whole, its `[compile]` table included, though no design is read.
 TEST(LyraSupportedLibrary, AProjectMovesToANewerPortWhenItsUserAsks) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -1059,6 +1060,7 @@ TEST(LyraSupportedLibrary, AProjectMovesToANewerPortWhenItsUserAsks) {
         std::format(
             "[library]\nname = \"app\"\nfiles = [\"top.sv\"]\n"
             "\n[design]\ntop = [\"Top\"]\n"
+            "\n[compile]\nstd = \"1800-2023\"\n"
             "\n[dependencies]\ngreet = {{ version = \"{}\" }}\n"
             "wave = {{ version = \"1.0\" }}\nlocal = {{ path = \"local\" }}\n",
             greet_version));
@@ -1086,18 +1088,26 @@ TEST(LyraSupportedLibrary, AProjectMovesToANewerPortWhenItsUserAsks) {
         << run.stdout_text;
   };
 
-  // An update exists to change the lock, which '--locked' forbids.
-  const auto told_locked =
-      RunLyraFrom(lyra, project, std::format("update --locked {}", newer));
-  EXPECT_THAT(told_locked, ExitedWithCode(Ne(0)));
-  EXPECT_NE(
-      told_locked.stderr_text.find("'--locked' means nothing to 'update'"),
-      std::string::npos)
-      << told_locked.stderr_text;
+  // An update exists to change the lock, which '--locked' forbids, and it
+  // reads no design, which the front end's options describe; a path one of
+  // them names is never read.
+  for (const std::string_view given :
+       {"--locked", "--top Top", "-y nodir", "-f nofile.f"}) {
+    const auto refused =
+        RunLyraFrom(lyra, project, std::format("update {} {}", given, newer));
+    EXPECT_THAT(refused, ExitedWithCode(Ne(0))) << given;
+    EXPECT_NE(
+        refused.stderr_text.find(
+            std::format(
+                "error: unknown command line argument '{}'",
+                given.substr(0, given.find(' ')))),
+        std::string::npos)
+        << refused.stderr_text;
+  }
   EXPECT_EQ(ReadWholeFile(project / "lyra.lock"), lock);
 
   const auto one =
-      RunLyraFrom(lyra, project, std::format("update greet {}", newer));
+      RunLyraFrom(lyra, project, std::format("update {} greet", newer));
   ASSERT_THAT(one, ExitedWithCode(0)) << one.stderr_text;
   EXPECT_EQ(one.stdout_text, "port 2 of greet 1.0 (was port 1 of greet 1.0)\n");
   ran("greet port 2", "wave port 1");
@@ -1124,24 +1134,6 @@ TEST(LyraSupportedLibrary, AProjectMovesToANewerPortWhenItsUserAsks) {
                 "'{}' names no supported library this project takes", name)),
         std::string::npos)
         << unknown.stderr_text;
-  }
-  EXPECT_EQ(ReadWholeFile(project / "lyra.lock"), moved);
-
-  // A word after an option is the front end's, a source file, which names a
-  // design of its own rather than the project whose lock is moved, whether or
-  // not a file of that name exists.
-  for (const std::string_view word : {"greet", "top.sv"}) {
-    const auto late =
-        RunLyraFrom(lyra, project, std::format("update {} {}", newer, word));
-    EXPECT_THAT(late, ExitedWithCode(Ne(0))) << word;
-    EXPECT_NE(
-        late.stderr_text.find("source files mean nothing to 'update'"),
-        std::string::npos)
-        << late.stderr_text;
-    EXPECT_NE(
-        late.stderr_text.find("name the libraries right after 'update'"),
-        std::string::npos)
-        << late.stderr_text;
   }
   EXPECT_EQ(ReadWholeFile(project / "lyra.lock"), moved);
 
@@ -4566,18 +4558,31 @@ TEST(LyraBuild, ALinkReportsEachUndefinedNameOnceWhicheverLinkerSaysIt) {
           "note: ... the rest is not shown ...\n" + counted);
 }
 
-// An option means something to a command or it is refused by name, and the
-// refusal says which commands do take it. What is refused is a function of the
-// command alone: an option the command acts on stands even where this time it
-// changes nothing, as a precompiled header does for the backend that compiles
-// no C++.
-TEST(LyraCommandLine, RefusesAnOptionTheCommandDoesNotActOn) {
+// A command's command line holds what the command acts on and nothing else,
+// whichever part of the tool defines an option, so anything else is refused as
+// an option nobody defines is, and a path it names is never read. What is
+// refused is a function of the command alone: an option the command acts on
+// stands even where this time it changes nothing, as a precompiled header does
+// for the backend that compiles no C++. A command's help lists what its line
+// holds, and the help no command is named for lists every option.
+TEST(LyraCommandLine, ACommandTakesOnlyWhatItActsOn) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
   auto tmp_or = MakeScratchDir();
   ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
   const auto src = *tmp_or / "test.sv";
   WriteTrivialSource(src);
+  const auto store = *tmp_or / "store";
+
+  const std::vector<std::string> acted_on = {
+      "build",       "--backend",
+      "llvm",        "--no-pch",
+      "--cache-dir", store.string(),
+      "-o",          (*tmp_or / "program").string(),
+      "-I",          tmp_or->string(),
+      src.string()};
+  const auto built = RunChildProcess(lyra, acted_on);
+  EXPECT_THAT(built, ExitedWithCode(0)) << built.stderr_text;
 
   struct Refusal {
     std::vector<std::string> args;
@@ -4585,55 +4590,95 @@ TEST(LyraCommandLine, RefusesAnOptionTheCommandDoesNotActOn) {
   };
   const std::vector<Refusal> refusals = {
       {.args = {"dump", "ast", "--lto", src.string()},
-       .expected = "'--lto' means nothing to 'dump ast'"},
+       .expected = "error: unknown command line argument '--lto'"},
       {.args = {"check", "--backend", "llvm", src.string()},
-       .expected = "'--backend' means nothing to 'check'"},
+       .expected = "error: unknown command line argument '--backend'"},
       {.args =
            {"emit", "cpp", "--backend", "llvm", "-o",
             (*tmp_or / "out").string(), src.string()},
-       .expected = "'--backend' means nothing to 'emit cpp'"},
+       .expected = "error: unknown command line argument '--backend'"},
+      {.args = {"dump", "hir", "--mir-verify-each", src.string()},
+       .expected = "error: unknown command line argument '--mir-verify-each'"},
       {.args =
            {"build", "-o", (*tmp_or / "p").string(), src.string(), "--",
             "+trace"},
-       .expected = "arguments after '--' mean nothing to 'build'"},
-      {.args = {"cache", "clear", "--rebuild"},
-       .expected = "'--rebuild' means nothing to 'cache clear'"},
-      {.args = {"cache", "clear", src.string()},
-       .expected = "source files mean nothing to 'cache clear'"},
+       .expected = "error: arguments after '--' mean nothing to 'build'; "
+                   "they are taken by 'run'"},
+      {.args = {"cache", "clear", "--cache-dir", store.string(), "--rebuild"},
+       .expected = "error: unknown command line argument '--rebuild'"},
+      {.args =
+           {"cache", "clear", "--cache-dir", store.string(), "--top", "Test"},
+       .expected = "error: unknown command line argument '--top'"},
+      {.args =
+           {"cache", "clear", "--cache-dir", store.string(), "-I",
+            tmp_or->string()},
+       .expected = "error: unknown command line argument '-I'"},
+      {.args = {"cache", "clear", "--cache-dir", store.string(), src.string()},
+       .expected = std::format(
+           "error: positional arguments are not allowed (see e.g. '{}')",
+           src.string())},
       {.args = {"update", "--progress", "plain"},
-       .expected = "'--progress' means nothing to 'update'"}};
+       .expected = "error: unknown command line argument '--progress'"}};
   for (const Refusal& refusal : refusals) {
     const auto refused = RunChildProcess(lyra, refusal.args);
     EXPECT_THAT(refused, ExitedWithCode(Ne(0)))
         << refusal.expected << ": accepted";
     EXPECT_NE(refused.stderr_text.find(refusal.expected), std::string::npos)
         << refused.stderr_text;
-    EXPECT_NE(refused.stderr_text.find("taken by"), std::string::npos)
-        << refused.stderr_text;
   }
-
-  const std::vector<std::string> acted_on = {
-      "build",       "--backend",
-      "llvm",        "--no-pch",
-      "--cache-dir", (*tmp_or / "store").string(),
-      "-o",          (*tmp_or / "program").string(),
-      src.string()};
-  const auto built = RunChildProcess(lyra, acted_on);
-  EXPECT_THAT(built, ExitedWithCode(0)) << built.stderr_text;
+  // A refused command does nothing, so what the build kept is there to clear.
+  const auto cleared = RunChildProcess(
+      lyra, std::vector<std::string>{
+                "cache", "clear", "--cache-dir", store.string()});
+  EXPECT_THAT(cleared, ExitedWithCode(0)) << cleared.stderr_text;
+  EXPECT_FALSE(cleared.stdout_text.starts_with("cleared 0 "))
+      << cleared.stdout_text;
 
   // Each option refused is an error of its own.
   const auto both = RunChildProcess(
       lyra, std::vector<std::string>{"cache", "clear", "--rebuild", "-O2"});
   EXPECT_THAT(both, ExitedWithCode(Ne(0)));
-  EXPECT_NE(
-      both.stderr_text.find("error: '-O' means nothing to 'cache clear'"),
-      std::string::npos)
-      << both.stderr_text;
-  EXPECT_NE(
-      both.stderr_text.find(
-          "error: '--rebuild' means nothing to 'cache clear'"),
-      std::string::npos)
-      << both.stderr_text;
+  for (const std::string_view option : {"--rebuild", "-O2"}) {
+    EXPECT_NE(
+        both.stderr_text.find(
+            std::format("error: unknown command line argument '{}'", option)),
+        std::string::npos)
+        << both.stderr_text;
+  }
+
+  struct Help {
+    std::vector<std::string> args;
+    std::vector<std::string_view> listed;
+    std::vector<std::string_view> unlisted;
+  };
+  const std::vector<Help> helps = {
+      {.args = {"update", "--help"},
+       .listed = {"USAGE: lyra update [options] libraries...", "--ports"},
+       .unlisted = {"--top", "--lto", "--cache-dir"}},
+      {.args = {"cache", "clear", "--help"},
+       .listed = {"USAGE: lyra cache clear [options]\n", "--cache-dir"},
+       .unlisted = {"--top", "--ports"}},
+      {.args = {"check", "--help"},
+       .listed = {"USAGE: lyra check [options] files...", "--top", "--ports"},
+       .unlisted = {"--lto", "--cache-dir"}},
+      {.args = {"--help"},
+       .listed = {"USAGE: lyra <command>", "--top", "--lto", "--ports"},
+       .unlisted = {}}};
+  for (const Help& help : helps) {
+    const auto shown = RunChildProcess(lyra, help.args);
+    EXPECT_THAT(shown, ExitedWithCode(0)) << shown.stderr_text;
+    for (const std::string_view text : help.listed) {
+      EXPECT_NE(shown.stdout_text.find(text), std::string::npos)
+          << help.args.front() << " lists no '" << text
+          << "': " << shown.stdout_text;
+    }
+    for (const std::string_view text : help.unlisted) {
+      EXPECT_EQ(
+          shown.stdout_text.find(std::format("  {}", text)), std::string::npos)
+          << help.args.front() << " lists '" << text
+          << "': " << shown.stdout_text;
+    }
+  }
 }
 
 // Two always_comb procedures each assigning a default and then a value, each
