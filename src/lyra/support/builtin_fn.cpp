@@ -2326,6 +2326,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "elaboration_constant",
           .declaration = RuntimeFunction("ElaborationConstant"),
           .takes_the_location = false};
+    case BuiltinFn::kSuppliedPositions:
+      return {
+          .name = "supplied_positions",
+          .declaration = RuntimeFunction("SuppliedPositions"),
+          .takes_the_location = false};
     case BuiltinFn::kSequenceMake:
       return {
           .name = "sequence_make",
@@ -3176,7 +3181,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .takes_the_location = false,
           .callables = {kStartedStatic},
           .hands_the_run_a_body = HandsTheRunABody{
-              .body_at = 5, .as_a_reaction = BuiltinFn::kRegisterReaction}};
+              .body_at = 6, .as_a_reaction = BuiltinFn::kRegisterReaction}};
     case BuiltinFn::kRegisterReaction:
       return {
           .name = "register_reaction",

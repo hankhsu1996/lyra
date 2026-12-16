@@ -264,13 +264,13 @@ void lyra_rt_await_resume(void* execution);
 // A static process handed to the run to start with its instance, with the
 // object its body runs on: a coroutine the run resumes, or a reaction whose
 // parts the run calls on the object. `definition` and `reaction` are the
-// unit's constant records of it.
+// unit's constant records of it, and `written_at` where the source writes it.
 void lyra_rt_register_coroutine(
     void* self, void* unit_instance, void* runs_as, const void* definition,
-    void* object, void* coroutine);
+    const void* written_at, void* object, void* coroutine);
 void lyra_rt_register_reaction(
     void* self, void* unit_instance, void* runs_as, const void* definition,
-    void* object, const void* reaction);
+    const void* written_at, void* object, const void* reaction);
 void lyra_rt_register_final(
     void* self, void* unit_instance, void* closure, const void* written_at);
 void lyra_rt_run_assertion_action(
@@ -1368,6 +1368,9 @@ auto lyra_rt_block_table(
 // construction table, an `int` laid out in `out`.
 auto lyra_rt_elaboration_constant(const void* table, std::int64_t at, void* out)
     -> void*;
+// Where the first piece of the text supplied to the scope's definition from
+// outside it lies for the object a construction table builds.
+auto lyra_rt_supplied_positions(const void* table) -> const void*;
 
 // A reference, built in the storage the caller gives: where a value lies, and
 // what holds that storage, if anyone is told about it. A body holding a

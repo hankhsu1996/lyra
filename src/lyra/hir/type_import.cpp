@@ -173,13 +173,7 @@ auto TypeImporter::Import(const Type& type) -> Type {
             return Type{
                 UnitObjectType{.scope_class = ImportScopeClass(t.scope_class)}};
           },
-          [this](const UnitObjectsType& t) -> Type {
-            UnitObjectsType imported = t;
-            for (UnitObjectType& kind : imported.kinds) {
-              kind.scope_class = ImportScopeClass(kind.scope_class);
-            }
-            return Type{std::move(imported)};
-          },
+          [](const UnitObjectsType& t) -> Type { return Type{t}; },
           [this](const VirtualInterfaceType& t) -> Type {
             return Type{VirtualInterfaceType{
                 .scope_class = ImportScopeClass(t.scope_class)}};

@@ -1224,6 +1224,10 @@ enum class BuiltinFn : std::uint16_t {
   // being built, read off the table it was handed by the constant's position.
   // Elaboration settles it for the object, so no compiled body states it.
   kElaborationConstant,
+  // Where the text supplied to the scope's definition from outside it lies for
+  // the object being built (LRM 23.11), read off the table it was handed: where
+  // the address of the first piece's record is, the rest following in order.
+  kSuppliedPositions,
   // Builds a sequence over the elements an element list holds, in order, and
   // one of nothing.
   kSequenceMake,

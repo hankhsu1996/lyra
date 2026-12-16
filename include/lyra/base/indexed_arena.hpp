@@ -1,10 +1,12 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <functional>
 #include <optional>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "lyra/base/arena.hpp"
 #include "lyra/base/id_range.hpp"
@@ -79,6 +81,29 @@ class IndexedArena {
   Arena<T, Id> items_;
   std::unordered_map<Key, Id, typename KeyOf::Hash> index_;
 };
+
+// The elements of `arena` in the order of their keys rather than the order they
+// were given. A pool gathered from several sources takes this, since its order
+// of arrival is no fact of what it holds.
+template <typename T, typename Id, typename KeyOf>
+auto InKeyOrder(const IndexedArena<T, Id, KeyOf>& arena)
+    -> IndexedArena<T, Id, KeyOf> {
+  std::vector<const T*> elements;
+  elements.reserve(arena.size());
+  for (const T& element : arena) {
+    elements.push_back(&element);
+  }
+  std::ranges::sort(
+      elements, std::less<>{},
+      [](const T* element) -> const typename KeyOf::Key& {
+        return KeyOf{}(*element);
+      });
+  IndexedArena<T, Id, KeyOf> ordered;
+  for (const T* element : elements) {
+    ordered.Add(*element);
+  }
+  return ordered;
+}
 
 // Finds an element by its `name`, a `K`.
 template <typename K>

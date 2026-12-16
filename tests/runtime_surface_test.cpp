@@ -154,7 +154,7 @@ endmodule
 // bits and wait on different controls, so each body builds closures of its own
 // under the same names; the module declares a structure whose member
 // initializers its methods read, and exports a function to C under one global
-// name (LRM 35.4), which every body states alike.
+// name (LRM 35.4), which every body stating it states alike.
 constexpr std::string_view kTwoBodiesDesignSource = R"sv(
 module Stage #(parameter int R = 0) (input logic clk, input logic d);
   typedef struct { int x = 5; int y = 9; } pair_t;
@@ -611,10 +611,10 @@ TEST(RuntimeSurface, ADefinitionAnotherBodyMayStandInForNamesNothingOfItsOwn) {
   EXPECT_GT(vague_read, 0U) << "no object was read as holding a definition of "
                                "vague linkage, so this measured nothing";
   EXPECT_TRUE(misread.empty()) << std::format(
-      "definitions every body states alike refer to what one body keeps to "
-      "itself:\n{}What only a body names is written in the namespace with no "
-      "name, and a definition every body states alike writes a constant it "
-      "names in place.",
+      "definitions several bodies each state alike refer to what one body "
+      "keeps to itself:\n{}What only a body names is written in the namespace "
+      "with no name, and a definition several bodies each state writes a "
+      "constant it names in place.",
       misread);
 }
 

@@ -53,8 +53,8 @@ struct DataPortPart {
 // A port part naming a scope rather than carrying data -- an interface port
 // (LRM 25.3). Nothing flows across it in any direction, so it has no direction
 // and no value type; what crosses is which member of this unit's instance the
-// connection binds, and the type of that member says which unit's objects it
-// must be bound to and how many of them.
+// connection binds, and the type of that member says how many objects it must
+// be bound to.
 struct InterfacePortPart {
   PublishedMemberId member;
 
@@ -324,6 +324,14 @@ struct UnitSignature {
 // publish is one declaration, since grouping compared it, and anything else
 // is a fault in the grouping.
 void PublishBlocksBuiltBy(UnitSignature& unit, const UnitSignature& later);
+
+// `signature` with the classes, covergroups and generate blocks it publishes
+// listed by path. A unit's lowerings each list what they publish in the order
+// their own walk met it, and are taken in the order the design lists them;
+// neither is a fact of the unit, and a body is written against what its unit
+// publishes, so listed by path a body comes out the same whichever lowering
+// came first.
+[[nodiscard]] auto InPathOrder(UnitSignature signature) -> UnitSignature;
 
 // What the declared type `declaration` declares, as `signature`, the signature
 // of the unit declaring it, published it.

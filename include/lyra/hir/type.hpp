@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <span>
 #include <string>
 #include <utility>
 #include <variant>
@@ -278,17 +277,14 @@ struct UnitObjectType {
 // The objects one declaration stands for -- an instance or an instance array a
 // scope builds (LRM 23.3.2), the interface instances a port is bound to (LRM
 // 25.3) -- stated as a set: the range of each dimension, outermost first, none
-// where it stands for one; the kinds of object in it; and which kind stands at
-// each position, one entry per position in row-major order. Every element
-// takes what its instantiation wrote, but something written elsewhere may
-// reach one of them (LRM 23.10.1, 23.11, 33.4), so each element is read on its
-// own and the kinds are what comparing them found. A name selects one position
-// by constants (LRM 23.6), so which kind it reaches is known where it
-// compiles, and what it reaches is one object of that kind.
+// where it stands for one. Which class each object is, is no part of the type:
+// it is how the design was built, which the object's construction states, and
+// a name reaching one object picks it out by constants (LRM 23.6), so where the
+// name compiles knows which instance it lands on and so which class that is.
+// A scope holding instances thus states the same thing whichever specialization
+// each turns out to be, as a field holding a pointer to a base does.
 struct UnitObjectsType {
   std::vector<UnpackedRange> ranges;
-  std::vector<UnitObjectType> kinds;
-  std::vector<std::uint32_t> taken;
 
   // How many objects the set holds. One where it declares no dimension, which
   // is the same product over an empty list.
@@ -300,55 +296,8 @@ struct UnitObjectsType {
     return count;
   }
 
-  // The kind of the object at `position`, counted in row-major order.
-  [[nodiscard]] auto KindAtPosition(std::size_t position) const
-      -> const UnitObjectType& {
-    return kinds.at(taken.at(position));
-  }
-
-  // The kind of the object `selects` pick out, a position in each dimension.
-  [[nodiscard]] auto KindAt(std::span<const std::uint32_t> selects) const
-      -> const UnitObjectType& {
-    if (selects.size() != ranges.size()) {
-      throw InternalError(
-          "hir::UnitObjectsType::KindAt: one object of a set is picked out "
-          "by a select of every dimension");
-    }
-    std::size_t position = 0;
-    for (std::size_t d = 0; d < selects.size(); ++d) {
-      position = position * ranges[d].ElementCount() + selects[d];
-    }
-    return KindAtPosition(position);
-  }
-
   auto operator==(const UnitObjectsType&) const -> bool = default;
 };
-
-// The set whose object at each position, in row-major order, is of the kind
-// `per_position` gives it. Each position is described on its own and the kinds
-// are what comparing them found, in the order they are first met, so a set of
-// one kind and a set of several are the same reading.
-[[nodiscard]] inline auto ObjectsOf(
-    std::vector<UnpackedRange> ranges,
-    std::span<const UnitObjectType> per_position) -> UnitObjectsType {
-  UnitObjectsType objects{
-      .ranges = std::move(ranges), .kinds = {}, .taken = {}};
-  objects.taken.reserve(per_position.size());
-  for (const UnitObjectType& kind : per_position) {
-    std::size_t known = 0;
-    while (known < objects.kinds.size() && !(objects.kinds[known] == kind)) {
-      ++known;
-    }
-    if (known == objects.kinds.size()) objects.kinds.push_back(kind);
-    objects.taken.push_back(static_cast<std::uint32_t>(known));
-  }
-  if (objects.taken.size() != objects.ElementCount()) {
-    throw InternalError(
-        "hir::ObjectsOf: a set names the kind at every position its ranges "
-        "count, and no other");
-  }
-  return objects;
-}
 
 // LRM 25.9 virtual interface: a variable's type that holds an instance of an
 // interface unit, or null, named by the scope class that unit's instances are

@@ -239,10 +239,6 @@ class Writer {
                 Number(r.left);
                 Number(r.right);
               });
-              List(t.kinds, [&](const UnitObjectType& k) {
-                ScopeClass(k.scope_class);
-              });
-              List(t.taken, [&](std::uint32_t at) { Number(at); });
             },
             [&](const VirtualInterfaceType& t) {
               Mark('V');

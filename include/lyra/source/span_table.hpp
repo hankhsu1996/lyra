@@ -1,7 +1,9 @@
 #pragma once
 
 #include <memory>
+#include <set>
 #include <unordered_map>
+#include <vector>
 
 #include "lyra/base/arena.hpp"
 #include "lyra/base/interner.hpp"
@@ -15,15 +17,29 @@ namespace lyra::source {
 // can say where a piece lies, and it is held by everything that may still ask:
 // the lowering it numbers, and every message standing at one of its pieces
 // until that message is shown.
+//
+// Most of what a lowering numbers is the text of the definition it lowers,
+// which lies where it lies for every object of that definition. An owner
+// supplied from outside it -- the connections a bind directive writes for the
+// instance it adds (LRM 23.11) -- is text each object may have written
+// somewhere else, so where its pieces lie is a fact of the object and not of
+// the code.
 class SpanTable {
  public:
   // The front end's span of `id`, or the span that is none where `id` is
   // none.
   [[nodiscard]] auto SpanOf(SpanId id) const -> Span;
 
-  // Two lowerings stating the same code are one body only where their pieces
-  // lie alike too, since a body reports where its own pieces are.
-  auto operator==(const SpanTable&) const -> bool = default;
+  // Every piece of every supplied owner, the owners in the order they were
+  // entered and each one's pieces in the order they were numbered. Two
+  // lowerings stating the same code number them alike, so a position in this
+  // list means the same piece in each.
+  [[nodiscard]] auto SuppliedPieces() const -> std::vector<SpanId>;
+
+  // Whether two lowerings stating the same code lie alike: every piece of the
+  // definition's own text at the same place, and the same owners supplied
+  // from outside, each with as many pieces, wherever each object put them.
+  auto operator==(const SpanTable& other) const -> bool;
 
  private:
   friend class SpanTableBuilder;
@@ -35,6 +51,7 @@ class SpanTable {
   using PiecesOfOwner = base::Interner<Span, LocalSpanId, Span::Hash>;
 
   base::Arena<PiecesOfOwner, OwnerId> by_owner_;
+  std::set<OwnerId> supplied_;
 };
 
 // A declaration entered as an owner, and its own span, the first piece of
@@ -62,6 +79,11 @@ class SpanTableBuilder {
   // no span share one owner.
   auto Enter(Span declared) -> EnteredOwner;
 
+  // The text lying at `written`, supplied to the definition being lowered from
+  // outside it, as an owner of its own. It is entered by where it lies, as a
+  // declaration is, so meeting it again is the same owner.
+  auto EnterSupplied(Span written) -> EnteredOwner;
+
   // The piece of `owner` lying at `span`. The span that is none is no
   // piece.
   auto Intern(OwnerId owner, Span span) -> SpanId;
@@ -75,6 +97,7 @@ class SpanTableBuilder {
  private:
   std::shared_ptr<SpanTable> table_;
   std::unordered_map<Span, OwnerId, Span::Hash> owners_;
+  std::unordered_map<Span, OwnerId, Span::Hash> supplied_owners_;
 };
 
 }  // namespace lyra::source

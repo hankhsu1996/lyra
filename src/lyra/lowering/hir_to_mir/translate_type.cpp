@@ -396,17 +396,12 @@ auto UnitLowerer::TranslateType(const hir::Type& type)
           // an object is reached by its address and has no value form, and
           // which one a select names is settled where the reference is built,
           // which spends the declared range and leaves the sequence stating
-          // only that there are several. One kind is held as itself; several
-          // are held as the scope every one of them is, and a step viewing
-          // the one a select picks out names its kind.
+          // only that there are several. Each is held as the scope every
+          // object of the design is, and a step reaching into one views it as
+          // the class the reader knows it to be.
           [&](const hir::UnitObjectsType& src) -> std::optional<mir::Type> {
-            const mir::TypeId held = unit_.types.Intern(
-                src.kinds.size() == 1
-                    ? mir::Type{mir::ObjectType{
-                          .of = ScopeClassIdentity(
-                              src.kinds.front().scope_class)}}
-                    : mir::Type{mir::LibraryType{
-                          .decl = support::LibraryDecl::kScope, .args = {}}});
+            const mir::TypeId held =
+                mir::LibraryTypeOf(unit_.types, support::LibraryDecl::kScope);
             return unit_.types.Get(
                 mir::SequenceOf(unit_.types, held, src.ranges.size()));
           },

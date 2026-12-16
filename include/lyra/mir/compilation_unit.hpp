@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <map>
@@ -73,6 +75,26 @@ struct StaticVariableDecl {
 
 // The value each defined static datum holds, by the entry naming it.
 using StaticDataDefinitions = std::map<StaticDataId, ConstantValue>;
+
+// The pieces of text supplied to a body's definition from outside it, in the
+// order each object is handed where they lie, and the member of the unit's own
+// scope holding where they lie for the object, which its constructor fills
+// from what it is handed: the address of the first, the rest following it.
+struct SuppliedPositions {
+  std::vector<source::SpanId> pieces;
+  ClassFieldTarget member;
+
+  // Where `piece` stands among `pieces`, or nothing where the definition's
+  // own text holds it.
+  [[nodiscard]] auto IndexOf(source::SpanId piece) const
+      -> std::optional<std::size_t> {
+    const auto found = std::ranges::find(pieces, piece);
+    if (found == pieces.end()) return std::nullopt;
+    return static_cast<std::size_t>(found - pieces.begin());
+  }
+
+  auto operator==(const SuppliedPositions&) const -> bool = default;
+};
 
 // One entry of the relation between a unit's namespace and the storage it
 // answers by name: the name the source reaches the variable by within the
@@ -270,18 +292,17 @@ struct BuiltinMirTypes {
 };
 
 struct CompilationUnit {
-  // The unit's own name -- its module, package, or interface name, and where
-  // the definition compiles to more than one unit, the digest of what this
-  // one publishes. Every declaration another unit may name is named under
-  // it, so a unit whose root is a namespace rather than a class (a package)
-  // still has a stable identity independent of any member.
+  // The unit's own name -- the name its definition declares, with the digest
+  // of what this unit publishes wherever one definition may compile to more
+  // than one unit. Every declaration another unit may name is named under it,
+  // so a unit whose root is a namespace rather than a class (a package) still
+  // has a stable identity independent of any member.
   std::string name;
-  // Which body of the unit this is: the unit's name for the first distinct
-  // body of the unit in the design's order, and the unit's name with the
-  // body's ordinal after for each later one. Its bodies each state the
-  // declarations the unit names, alike,
-  // and what only one body holds -- the classes realizing its scopes, their
-  // entries, the artifact it is emitted as -- is named under this.
+  // Which body of the unit this is: the unit's name with the digest of the
+  // code the body states. Its bodies each state the declarations the unit
+  // names, alike, and what only one body holds -- the classes realizing its
+  // scopes, their entries, the artifact it is emitted as -- is named under
+  // this.
   std::string body_name;
   // The identifier the source declares the unit under, which several units
   // share where one definition compiles to more than one unit. It is what a
@@ -340,6 +361,11 @@ struct CompilationUnit {
   // A record of where a piece of source lies is the build's to define, never
   // the unit's.
   StaticDataDefinitions static_data_definitions;
+  // Where the text supplied to the definition from outside it lies -- what a
+  // bind directive connects, which it may write apart for each object (LRM
+  // 23.11) -- so it is no static datum of the body but a member of the object.
+  // Absent where the body names no such text.
+  std::optional<SuppliedPositions> supplied_positions;
   // The foreign names this unit declares on a scope (LRM 35.5.3), each named
   // once and in declaration order. A name is program-global and lives in its
   // own name space, and a scope's entry is compiled once per body of its unit,
@@ -903,18 +929,19 @@ struct CompilationUnit {
       unit.OwnerOf(callable));
 }
 
-// Whether every body the unit is compiled to states this class alike, so that
-// a program holds one of them whichever of the bodies it links: what the
-// unit's declarations alone build, rather than what one body's code adds.
+// Whether this class is one definition however many bodies of the unit state
+// it, as C++ lets every translation unit using an inline definition hold it,
+// so a program holds one of them whichever of the bodies it links: what the
+// unit's declarations alone build, rather than what one body's code adds, so
+// every body stating it states it alike.
 //
 // That is every class another unit can name of a unit compiled to several
 // bodies, a design element: what it published of its scopes -- an instance's
 // class, a generate block's -- and each class and covergroup it declares, whose
-// operations enter the code of the body the object's instance is. A design
-// element no instance is of states the same classes, in the one body a lowering
-// of it builds. A namespace unit is compiled to one body, so nothing of it is
-// stated by another.
-[[nodiscard]] inline auto IsStatedByEveryBody(
+// operations enter the code of the body the object's instance is. Each body
+// states those its own construction reaches. A namespace unit is compiled to
+// one body, so nothing of it is stated by another.
+[[nodiscard]] inline auto IsOneDefinitionAmongBodies(
     const CompilationUnit& unit, ClassId id) -> bool {
   return IsPublished(unit, id) &&
          std::visit(

@@ -64,16 +64,6 @@ auto Inside(
   return false;
 }
 
-// The way down from `root` to `inst`, which stands inside it.
-auto RouteFrom(
-    const slang::ast::InstanceSymbol& root,
-    const slang::ast::InstanceSymbol& inst) -> std::string {
-  const std::string from = root.getHierarchicalPath();
-  std::string to = inst.getHierarchicalPath();
-  if (to.starts_with(from)) to.erase(0, from.size());
-  return to;
-}
-
 // The instances declaring a type `type` names, by its declaration or through
 // the elements it holds.
 void InstancesDeclaring(
@@ -110,10 +100,11 @@ class Grouping;
 
 // The naming one lowering is described in while units are found: the
 // instance being described and every other instance of its lowering by one
-// mark, an instance it holds by its unit written from here, one outside it that
-// its text reaches by where it stands among those, and any other by its unit;
-// and an interface a type names by all the type names of it, which holds
-// whichever of these the front end's instance standing for the type is.
+// mark, one outside it that its text reaches by where it stands among those,
+// and any other by its unit; and an interface a type names by all the type
+// names of it, which holds whichever of these the front end's instance
+// standing for the type is. What a lowering publishes names no instance it
+// holds.
 class GroupingNames final : public InstanceNames {
  public:
   GroupingNames(
@@ -350,21 +341,6 @@ class Grouping {
         .first->second;
   }
 
-  // The instances outside `inst` that what its lowering publishes names. The
-  // lowering names places among what an instance reaches, and every instance
-  // it serves holds its own instances there.
-  auto NamedFrom(const slang::ast::InstanceSymbol& inst)
-      -> std::vector<const slang::ast::InstanceSymbol*> {
-    StructureOf(inst);
-    const std::vector<const slang::ast::InstanceSymbol*> reached =
-        ReachedFrom(inst);
-    std::vector<const slang::ast::InstanceSymbol*> named;
-    for (const std::size_t at : named_.at(&CanonicalBodyOf(inst))) {
-      named.push_back(reached.at(at));
-    }
-    return named;
-  }
-
   // The instances outside `inst` that what the design fixed for it reaches:
   // the instances declaring a type a parameter is fixed to (LRM 6.20.3), the
   // interfaces its interface ports are bound to (LRM 25.3), the instances the
@@ -438,19 +414,11 @@ class Grouping {
     return *generates_;
   }
 
-  // The instance of every lowering met, the ones grouping reached on its way
-  // included, in the order of their places.
-  [[nodiscard]] auto Classified() const
-      -> std::vector<const slang::ast::InstanceSymbol*> {
-    std::vector<const slang::ast::InstanceSymbol*> out;
-    out.reserve(units_.size());
-    for (const auto& [body, _] : units_) {
-      out.push_back(&InstantiationOf(*body));
-    }
-    std::ranges::sort(out, {}, [](const slang::ast::InstanceSymbol* inst) {
-      return inst->getHierarchicalPath();
-    });
-    return out;
+  // The unit of every lowering met, the ones grouping reached on its way
+  // included, by its body.
+  [[nodiscard]] auto Units() const
+      -> const std::unordered_map<Body, std::string>& {
+    return units_;
   }
 
  private:
@@ -510,15 +478,13 @@ auto GroupingNames::NameOf(const slang::ast::InstanceSymbol& inst) const
           VirtualInterfaceStandInOf(*described_)) {
     return OutsideNameOf(inst);
   }
-  // An instance held is its unit, written from here: what it publishes, and
-  // where each instance that names stands, inside this one or outside it.
-  std::string out = "r:" + Hex(grouping_->StructureOf(inst));
-  for (const slang::ast::InstanceSymbol* target : grouping_->NamedFrom(inst)) {
-    out += Inside(*target, *described_)
-               ? std::format("=in:{};", RouteFrom(*described_, *target))
-               : std::format("={};", OutsideNameOf(*target));
-  }
-  return out;
+  // A scope publishes how many objects each declaration it holds stands for,
+  // never which unit each is, so what it publishes names no instance it holds.
+  throw InternalError(
+      std::format(
+          "Grouping: what '{}' publishes named '{}', an instance it holds -- "
+          "please report this as a bug",
+          described_->getHierarchicalPath(), inst.getHierarchicalPath()));
 }
 
 auto GroupingNames::BlockStepOf(const slang::ast::GenerateBlockSymbol& block)
@@ -599,24 +565,11 @@ auto GroupLowerings(
   for (const slang::ast::InstanceSymbol* inst : lowered) {
     grouping.UnitOf(*inst);
   }
-  // A unit is named by its definition alone where the design holds no other
-  // unit of that definition, and by the digest of what it publishes
-  // otherwise. Either way the name is a function of the design's content and
-  // never of the order it is read in.
-  std::map<std::string, std::vector<const slang::ast::InstanceSymbol*>> members;
-  std::unordered_map<std::string, std::size_t> units_of_definition;
-  for (const slang::ast::InstanceSymbol* inst : grouping.Classified()) {
-    auto& of_unit = members[grouping.UnitOf(*inst)];
-    if (of_unit.empty()) ++units_of_definition[DefinitionNameOf(*inst)];
-    of_unit.push_back(inst);
-  }
+  // A unit is named by its definition and the digest of what it publishes.
   std::unordered_map<Body, std::string> unit_of;
-  for (const auto& [digest, of_unit] : members) {
-    std::string unit = DefinitionNameOf(*of_unit.front());
-    if (units_of_definition.at(unit) != 1) unit += "__" + digest;
-    for (const slang::ast::InstanceSymbol* inst : of_unit) {
-      unit_of.emplace(&CanonicalBodyOf(*inst), unit);
-    }
+  for (const auto& [body, unit] : grouping.Units()) {
+    unit_of.emplace(
+        body, DefinitionNameOf(InstantiationOf(*body)) + "__" + unit);
   }
   return std::make_unique<UnitNames>(
       std::move(unit_of), grouping.Blocks(), grouping.ServingBodies(),

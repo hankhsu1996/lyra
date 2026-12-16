@@ -379,11 +379,11 @@ a run-time-sized container, over its elements in place for a fixed-size array --
 each item and state no algorithm of their own (invariant 10); each item is defined once in the
 type's own code file, and every other operation of a type -- a container's or a fixed-size array's
 own methods and language traits' items, a tuple's -- is a function the code file calling it defines,
-each a definition every unit states alike. Neither backend, nor the lowering to LIR, asks for a
-type's whole interface, which would be choosing among its operations; each reads the implementation
-MIR states and the operations its code names. So each operation of a fixed-size array -- its
-equalities, its bit stream, the positions a net reads and writes -- is one body MIR states for its
-type, which both backends compile, as rustc monomorphizes
+each a definition stated alike by every unit that states it. Neither backend, nor the lowering to
+LIR, asks for a type's whole interface, which would be choosing among its operations; each reads the
+implementation MIR states and the operations its code names. So each operation of a fixed-size array
+-- its equalities, its bit stream, the positions a net reads and writes -- is one body MIR states
+for its type, which both backends compile, as rustc monomorphizes
 `impl<T, U, const N: usize> PartialEq<[U; N]> for [T; N]` for every backend alike.
 
 The canonical write rule for any value-emission entry: write it as if the target were LLVM IR. If
@@ -469,23 +469,23 @@ kind of constant. A backend defines the constants its own output names, each its
 unit's set is where a value gets one identity, and it is not a list of what an artifact must
 contain, because an operation folded where it was built leaves its operands in the set with no use.
 
-How a definition MIR states is linked -- every body of the unit alike, one body for others to name,
-or one body alone -- is one answer read off MIR's facts, and each backend spells it: a target's
-linkage, or for C++ the namespace with no name, `inline` in a header, a weak definition in a code
-file, and a definition in a code file of a type's own that every unit writes alike and the project
-compiles once. A backend that worked it out for itself would be a second answer to one question, and
-the two answers are held in step by nothing. What a target builds below MIR for its own realization
--- the records it hands the library of a type, the data it holds a constant as -- is linked as that
-target decides. A definition every body states alike is kept in place of the others, and how a
-target makes the kept copy mean what each dropped one did is that target's: LLVM's `weak_odr` asks
-only that the copies behave alike, so each may read its own module's data, as clang's and rustc's
-constants are each module's private data; C++ asks that every name in them denote the same entity
-([basic.def.odr]/16), which a constant of one file's own is not and a static of an inline definition
-is ([dcl.inline]), so the C++ backend writes a constant such a definition names in place, as a
-static of its own. The text of such a definition is a function of what it states and nothing else: a
-position the unit holds something at, which differs between bodies of one unit, appears in it
-nowhere, as an Itanium symbol is composed from what it names and never from where a compiler kept
-it.
+How a definition MIR states is linked -- by several bodies of the unit alike, one body for others to
+name, or one body alone -- is one answer read off MIR's facts, and each backend spells it: a
+target's linkage, or for C++ the namespace with no name, `inline` in a header, a weak definition in
+a code file, and a definition in a code file of a type's own that every unit writes alike and the
+project compiles once. A backend that worked it out for itself would be a second answer to one
+question, and the two answers are held in step by nothing. What a target builds below MIR for its
+own realization -- the records it hands the library of a type, the data it holds a constant as -- is
+linked as that target decides. A definition several bodies state alike is kept in place of the
+others, and how a target makes the kept copy mean what each dropped one did is that target's: LLVM's
+`weak_odr` asks only that the copies behave alike, so each may read its own module's data, as
+clang's and rustc's constants are each module's private data; C++ asks that every name in them
+denote the same entity ([basic.def.odr]/16), which a constant of one file's own is not and a static
+of an inline definition is ([dcl.inline]), so the C++ backend writes a constant such a definition
+names in place, as a static of its own. The text of such a definition is a function of what it
+states and nothing else: a position the unit holds something at, which differs between bodies of one
+unit, appears in it nowhere, as an Itanium symbol is composed from what it names and never from
+where a compiler kept it.
 
 A value-emission entry may not read _past_ its node to synthesize operands or pick a form: not an
 enclosing declaration, not a sibling, not an expected destination, not a node reached by matching on

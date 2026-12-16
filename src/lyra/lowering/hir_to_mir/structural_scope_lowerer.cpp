@@ -236,18 +236,6 @@ auto BuildPublishedClass(
       .ctor_prefix = std::move(prefix)};
 }
 
-// The pointer type a handle to an object built as `alternative` has. The object
-// is one the declaring unit publishes, so the type names that unit's class.
-auto MakeExternalUnitPointer(
-    UnitLowerer& unit_lowerer, const hir::InstanceAlternative& alternative,
-    mir::PointerOwnership ownership) -> mir::TypeId {
-  const mir::TypeId object_type =
-      unit_lowerer.UnitObjectType(alternative.scope_class);
-  return unit_lowerer.Unit().types.Intern(
-      mir::Type{
-          mir::PointerType{.pointee = object_type, .ownership = ownership}});
-}
-
 // The position a select names, as the machine integer a sequence is indexed by.
 auto BuildSequenceIndex(
     UnitLowerer& unit_lowerer, mir::Builder block, std::uint32_t position)
@@ -362,11 +350,12 @@ auto RowMajorPosition(
 // The type of a unit's object entry: where the object hangs, its segment and
 // the construction table it is built with, then each parameter it is handed,
 // assigned or left to its default, at the type `handed` gives it, answering an
-// owning pointer to the object, `made`. The holder building one and the design
-// root listing it both state it from here, so the two cannot disagree.
+// owning pointer to the scope every object of the design is. The holder
+// building one and the design root listing it both state it from here, so the
+// two cannot disagree.
 auto ObjectEntryType(
-    UnitLowerer& unit_lowerer, std::span<const hir::TypeId> handed,
-    mir::TypeId made) -> mir::TypeId {
+    UnitLowerer& unit_lowerer, std::span<const hir::TypeId> handed)
+    -> mir::TypeId {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   std::vector<mir::TypeId> params{
       unit.builtins.scope_ptr, unit.builtins.hierarchy_segment,
@@ -376,23 +365,18 @@ auto ObjectEntryType(
   }
   return unit.types.Intern(
       mir::Type{mir::MachineFunctionType{
-          .params = std::move(params), .result = made}});
+          .params = std::move(params), .result = mir::ScopeBox(unit.types)}});
 }
 
 // The type of the object entry of each unit the design root's tables make,
-// as that unit published it: every value it is handed, assigned or not, and an
-// owning pointer to the class it published of its object.
+// as that unit published it: every value it is handed, assigned or not.
 auto ObjectEntryTypes(
     UnitLowerer& unit_lowerer,
     const std::map<std::string, PublishedObjectEntry, std::less<>>& entries)
     -> std::map<std::string, mir::TypeId, std::less<>> {
-  mir::CompilationUnit& unit = unit_lowerer.Unit();
   std::map<std::string, mir::TypeId, std::less<>> types;
   for (const auto& [made, entry] : entries) {
-    const mir::TypeId object =
-        unit_lowerer.UnitObjectType(entry.published_class);
-    const mir::TypeId owning = mir::BoxOf(unit.types, object);
-    types.emplace(made, ObjectEntryType(unit_lowerer, entry.handed, owning));
+    types.emplace(made, ObjectEntryType(unit_lowerer, entry.handed));
   }
   return types;
 }
@@ -409,7 +393,6 @@ auto ObjectEntryTypes(
 auto BuildOwnedInstance(
     UnitLowerer& unit_lowerer, const WalkFrame& frame, mir::ExprId parent_self,
     mir::ConstantId declaration, mir::ExprId instantiation,
-    mir::TypeId owning_pointer_type, mir::TypeId borrowed_pointer_type,
     std::span<const mir::ExprId> indices, std::span<const hir::TypeId> handed,
     std::vector<mir::Expr> arguments) -> mir::ExprId {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
@@ -426,8 +409,7 @@ auto BuildOwnedInstance(
   // table and converted back to the prototype its unit declares it with.
   // The entry takes its parent as the base every scope extends, being
   // compiled by a unit that knows no class of this one.
-  const mir::TypeId entry_type =
-      ObjectEntryType(unit_lowerer, handed, owning_pointer_type);
+  const mir::TypeId entry_type = ObjectEntryType(unit_lowerer, handed);
   const mir::TypeId table_type = mir::ConstructionTablePointer(unit.types);
   const mir::ExprId at = EvaluatedOnce(frame, instantiation);
   std::vector<mir::ExprId> entry_arguments{
@@ -449,20 +431,15 @@ auto BuildOwnedInstance(
               mir::CallExpr{
                   .callee = mir::Indirect{.code = entry},
                   .arguments = std::move(entry_arguments)},
-          .type = owning_pointer_type});
+          .type = mir::ScopeBox(unit.types)});
 
   // The runtime tree owns the instance, under the parent it was built with,
   // and hands back a borrowed handle, which is what the parent keeps and what
   // a layout-visible route step projects through.
-  const mir::ExprId add_id = block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee =
-                      mir::Direct{.target = support::BuiltinFn::kAttachScope},
-                  .arguments = {ctor_call_id}},
-          .type = builtins.scope_ptr});
-  return ObjectAs(block, add_id, borrowed_pointer_type);
+  return block.Add(
+      mir::MakeCallExpr(
+          mir::Direct{.target = support::BuiltinFn::kAttachScope},
+          {ctor_call_id}, builtins.scope_ptr));
 }
 
 // The arguments an instance's construction passes: for each parameter, the
@@ -522,8 +499,6 @@ auto BuildAlternative(
   const hir::InstanceMemberDecl& member =
       lowerer.HirScope().instance_members.Get(id);
   const hir::InstanceAlternative& alternative = member.alternatives[which];
-  const mir::TypeId borrowed = MakeExternalUnitPointer(
-      unit_lowerer, alternative, mir::PointerOwnership::kBorrowed);
   const mir::ExprId parent_self = block.Add(MakeSelfRefExpr(frame));
   auto arguments =
       LowerConstructorArguments(lowerer, frame, alternative.assignments);
@@ -562,10 +537,8 @@ auto BuildAlternative(
               unit.builtins.int_type)));
   const mir::ExprId built = BuildOwnedInstance(
       unit_lowerer, frame, parent_self,
-      lowerer.DeclaredScopeRecords().instances.at(id), entry_at,
-      MakeExternalUnitPointer(
-          unit_lowerer, alternative, mir::PointerOwnership::kUnique),
-      borrowed, indices, handed, *std::move(arguments));
+      lowerer.DeclaredScopeRecords().instances.at(id), entry_at, indices,
+      handed, *std::move(arguments));
   return ObjectAs(block, built, held);
 }
 
@@ -1198,21 +1171,17 @@ auto AddProcessCallables(
 }
 
 // The unit's record of a static process it starts: what kind of process it
-// is, where the source writes it and the summary of what it accesses. It is a
-// value, which every instance starting the process shares and so does every
-// process alike in all three, so nothing tells one process from another by it.
+// is and the summary of what it accesses. It is a value, which every instance
+// starting the process shares and so does every process alike in both, so
+// nothing tells one process from another by it.
 auto InternProcessDefinition(
     UnitLowerer& unit_lowerer, support::StartKind kind,
-    source::SpanId written_at, std::optional<mir::ConstantId> summary)
-    -> mir::ConstantId {
+    std::optional<mir::ConstantId> summary) -> mir::ConstantId {
   using Record = abi::ProcessDefinition;
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::LibraryRecordBuilder<Record> record(unit);
   record.Set(
       &Record::kind, mir::NumberConstant(static_cast<std::int64_t>(kind)));
-  record.Set(
-      &Record::written_at,
-      mir::ConstantValue{mir::SourceLocationAddress(unit, written_at)});
   record.Set(
       &Record::summary, summary.has_value()
                             ? mir::AddressConstant(
@@ -1224,9 +1193,11 @@ auto InternProcessDefinition(
 
 // Hands `process` to the run, in the scope's `activate` body, as a static
 // process of `kind` that evaluates the code of `runs_as` (LRM 9.2, 24.3.1),
-// with the object its body runs on, which its summary of accesses is read on.
-// Every process is handed over as the coroutine it is; the rewrite of a body
-// that stops only at its head hands it over as a reaction instead.
+// with where the source writes it, which a bind directive may write apart for
+// each object (LRM 23.11), and the object its body runs on, which its summary
+// of accesses is read on. Every process is handed over as the coroutine it is;
+// the rewrite of a body that stops only at its head hands it over as a
+// reaction instead.
 void AppendRegistration(
     UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
     mir::ExprId runs_as, ProcessCallables process, support::StartKind kind,
@@ -1247,8 +1218,9 @@ void AppendRegistration(
                    mir::BuildConstantAddress(
                        unit,
                        InternProcessDefinition(
-                           unit_lowerer, kind, written_at, process.summary),
+                           unit_lowerer, kind, process.summary),
                        block),
+                   BuildSourceLocationIn(unit, activate_frame, written_at),
                    object,
                    StartedBody(unit_lowerer, activate_frame, process.body)},
                   unit.builtins.void_type))});
@@ -1320,7 +1292,7 @@ void AppendFinalRegistration(
                   mir::Direct{.target = support::BuiltinFn::kRegisterFinal},
                   {OwningScope(activate_frame),
                    CreatingInstance(unit_lowerer, activate_frame), kept,
-                   mir::BuildSourceLocation(unit, written_at, block)},
+                   BuildSourceLocationIn(unit, activate_frame, written_at)},
                   unit.builtins.void_type))});
 }
 
@@ -2933,7 +2905,7 @@ auto BuildAssertionActionStart(
       mir::MakeCallExpr(
           mir::Direct{.target = support::BuiltinFn::kRunAssertionAction},
           {OwningScope(frame), CreatingInstance(unit_lowerer, frame), started,
-           mir::BuildSourceLocation(unit_lowerer.Unit(), written_at, block)},
+           BuildSourceLocationIn(unit_lowerer.Unit(), frame, written_at)},
           unit_lowerer.Unit().builtins.void_type));
 }
 
@@ -3334,6 +3306,22 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
     derived_positions_.Append(shape.AddField(unit_lowerer.TranslateType(
         hir_scope.exprs.Get(hir_scope.derived_positions.Get(id)).type)));
   }
+  // Where the text supplied to the definition from outside it lies is the
+  // object's too, since a bind directive may write it apart for each object
+  // (LRM 23.11). Only the unit's own scope has members supplied so.
+  const std::vector<source::SpanId>& supplied_pieces =
+      unit_lowerer.Hir().supplied_pieces;
+  if (&hir_scope == &unit_lowerer.Hir().root_scope &&
+      !supplied_pieces.empty()) {
+    mir::CompilationUnit& unit = unit_lowerer.Unit();
+    unit.supplied_positions = mir::SuppliedPositions{
+        .pieces = supplied_pieces,
+        .member = mir::ClassFieldTarget{
+            .owner = class_id_,
+            .slot = shape.AddField(
+                mir::SuppliedPositionsPointerType(
+                    unit.types, supplied_pieces.size()))}};
+  }
 
   // Every generate construct is published, so what it built is held in the
   // field its publication was given.
@@ -3696,7 +3684,28 @@ void StructuralScopeLowerer::PopulateBodies() {
     handed_for.emplace(value.declared, local);
   }
   // What elaboration settled for this object is in its members before anything
-  // the construction does can read it.
+  // the construction does can read it, where its supplied text lies included.
+  if (const std::optional<mir::SuppliedPositions>& supplied =
+          unit_lowerer.Unit().supplied_positions;
+      supplied.has_value() && supplied->member.owner == class_id_) {
+    const mir::CompilationUnit& unit = unit_lowerer.Unit();
+    const mir::ExprId table =
+        ctor_block.Add(ReadConstructionTable(unit, ctor_frame));
+    const mir::ExprId handed = ctor_block.Add(
+        mir::MakeCallExpr(
+            mir::Direct{.target = support::BuiltinFn::kSuppliedPositions},
+            {table},
+            mir::BorrowedPointerTo(
+                unit.types, unit.builtins.void_type,
+                support::Mutability::kReadOnly)));
+    FillScopeSlot(
+        unit, ctor_frame, supplied->member.slot,
+        ctor_block.Add(
+            mir::Expr{
+                .data = mir::CastExpr{.operand = handed},
+                .type = mir::SuppliedPositionsPointerType(
+                    unit.types, supplied->pieces.size())}));
+  }
   for (const hir::ElaborationConstantId constant :
        elaboration_constants_.Ids()) {
     FillScopeSlot(
@@ -4511,6 +4520,7 @@ void StructuralScopeLowerer::PopulateBodies() {
     construction_table_ = mir::ConstantRef{
         .constant = StateConstructionTables(
             unit, design_root_->root, design_root_->instantiations,
+            design_root_->supplied,
             ObjectEntryTypes(unit_lowerer, design_root_->object_entries))};
   }
   mir_class.exports = std::move(exports);

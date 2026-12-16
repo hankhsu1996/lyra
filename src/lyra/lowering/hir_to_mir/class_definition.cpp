@@ -45,6 +45,7 @@
 #include "lyra/mir/static_data_key.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/data_object.hpp"
 #include "lyra/support/scope_kind.hpp"
 
@@ -1162,17 +1163,21 @@ auto ObjectEntry(
 //   const GeneratePlaces generates[2] = {{ConstantSpan(&g_places)},
 //                                        {ConstantSpan(&c_places)}};
 //   const int32_t constants[1] = {8};
+//   const SourceLocation::Impl* supplied[1] = {&sv_data_3};
 //   const ConstructionTable top = {ConstantSpan(&entries),
 //                                  ConstantSpan(&generates),
-//                                  ConstantSpan(&constants)};
+//                                  ConstantSpan(&constants),
+//                                  ConstantSpan(&supplied)};
 class ConstructionTables {
  public:
   ConstructionTables(
       const mir::CompilationUnit& unit,
       const DesignInstantiations& instantiations,
+      const SuppliedPieces& supplied,
       const std::map<std::string, mir::TypeId, std::less<>>& entry_types)
       : unit_(&unit),
         instantiations_(&instantiations),
+        supplied_(&supplied),
         entry_types_(&entry_types) {
     for (const auto& [_, made] : instantiations.by_lowering) {
       Gather(made.body, std::nullopt, made.made);
@@ -1188,7 +1193,7 @@ class ConstructionTables {
     const LoweringMade& found = Made(made);
     const mir::ConstantId table =
         Of(BodyRef{.unit = made.unit, .body = found.body}, std::nullopt,
-           found.made);
+           found.made, SuppliedTo(made));
     of_lowering_.emplace(made.lowering, table);
     return table;
   }
@@ -1213,11 +1218,14 @@ class ConstructionTables {
   };
 
   // What a table holds: an entry per object of each instantiation, then the
-  // places of each generate, then the value of each elaboration constant.
+  // places of each generate, then the value of each elaboration constant, then
+  // each piece of the text supplied to the definition from outside it, which
+  // only the lowering's own scope has.
   struct Content {
     std::vector<Entry> instances;
     std::vector<Places> generates;
     std::vector<std::int32_t> elaboration_constants;
+    std::span<const source::SpanId> supplied;
   };
 
   // Where blocks of one generate stand among the scopes the design builds of
@@ -1264,7 +1272,7 @@ class ConstructionTables {
     return Entry{
         .made = owner,
         .block = BlockBodyOrdinalOf(*block.body),
-        .table = Of(owner, block.body, block.made)};
+        .table = Of(owner, block.body, block.made, {})};
   }
 
   // The entry every block built at `at` anywhere holds, where they all hold
@@ -1307,20 +1315,22 @@ class ConstructionTables {
   // body's own scope, or that of its block body `scope`: at each
   // instantiation it declares, how the lowering made there is made,
   // then at each place of each of its generates, how the block built there is
-  // made, and the value of each elaboration constant its code reads. Scopes
-  // whose tables hold the same content are made with one table -- the blocks
-  // of a loop handed different values that build alike, above all -- so the
-  // tables follow what objects differ in rather than how many there are. A
-  // table named by another is stated before it.
+  // made, the value of each elaboration constant its code reads, and where each
+  // of `supplied` lies. Scopes whose tables hold the same content are made with
+  // one table -- the blocks of a loop handed different values that build
+  // alike, above all -- so the tables follow what objects differ in rather
+  // than how many there are. A table named by another is stated before it.
   auto Of(
       const BodyRef& owner, std::optional<hir::BlockBodyId> scope,
-      const hir::ConstructionTable& layout) -> mir::ConstantId {
+      const hir::ConstructionTable& layout,
+      std::span<const source::SpanId> supplied) -> mir::ConstantId {
     Content content{
         .instances = {},
         .generates = {},
-        .elaboration_constants = {
-            layout.ElaborationConstants().begin(),
-            layout.ElaborationConstants().end()}};
+        .elaboration_constants =
+            {layout.ElaborationConstants().begin(),
+             layout.ElaborationConstants().end()},
+        .supplied = supplied};
     for (const hir::LoweringRef& made : layout.Instantiated()) {
       content.instances.push_back(
           Entry{
@@ -1409,6 +1419,21 @@ class ConstructionTables {
                 .Get<mir::MachineSpanType>()
                 .element,
             std::move(constants)));
+    std::vector<mir::ConstantValue> supplied;
+    supplied.reserve(content.supplied.size());
+    for (const source::SpanId piece : content.supplied) {
+      supplied.push_back(
+          mir::ConstantValue{mir::SourceLocationAddress(*unit_, piece)});
+    }
+    table.Set(
+        &ConstructionTable::supplied_positions,
+        mir::ViewOf(
+            *unit_,
+            unit_->types
+                .Get(table.TypeOf(&ConstructionTable::supplied_positions))
+                .Get<mir::MachineSpanType>()
+                .element,
+            std::move(supplied)));
     return std::move(table).Intern();
   }
 
@@ -1449,6 +1474,21 @@ class ConstructionTables {
     return found->second;
   }
 
+  // Each piece of the text supplied to the lowering `made`, as the root numbers
+  // it.
+  [[nodiscard]] auto SuppliedTo(const hir::LoweringRef& made) const
+      -> std::span<const source::SpanId> {
+    const auto found = supplied_->find(made.lowering);
+    if (found == supplied_->end()) {
+      throw InternalError(
+          std::format(
+              "hir_to_mir: the text supplied to lowering '{}' was never "
+              "numbered by the design root -- please report this as a bug",
+              made.lowering));
+    }
+    return found->second;
+  }
+
   [[nodiscard]] auto EntryTypeOf(const std::string& unit) const -> mir::TypeId {
     const auto found = entry_types_->find(unit);
     if (found == entry_types_->end()) {
@@ -1464,6 +1504,7 @@ class ConstructionTables {
 
   const mir::CompilationUnit* unit_;
   const DesignInstantiations* instantiations_;
+  const SuppliedPieces* supplied_;
   const std::map<std::string, mir::TypeId, std::less<>>* entry_types_;
   std::map<std::string, mir::ConstantId, std::less<>> of_lowering_;
   // Every block built at each place of every scope the design builds.
@@ -1834,23 +1875,18 @@ auto BlockEntryType(const mir::CompilationUnit& unit, bool handed_its_index)
       unit.builtins.scope_ptr, unit.builtins.hierarchy_segment,
       mir::ConstructionTablePointer(unit.types)};
   if (handed_its_index) params.push_back(unit.builtins.integer);
-  const mir::TypeId owned = unit.types.Intern(
-      mir::Type{mir::PointerType{
-          .pointee = unit.types.Get(unit.builtins.scope_ptr)
-                         .Get<mir::PointerType>()
-                         .pointee,
-          .ownership = mir::PointerOwnership::kUnique}});
   return unit.types.Intern(
       mir::Type{mir::MachineFunctionType{
-          .params = std::move(params), .result = owned}});
+          .params = std::move(params), .result = mir::ScopeBox(unit.types)}});
 }
 
 auto StateConstructionTables(
     const mir::CompilationUnit& unit, const hir::LoweringRef& root,
-    const DesignInstantiations& instantiations,
+    const DesignInstantiations& instantiations, const SuppliedPieces& supplied,
     const std::map<std::string, mir::TypeId, std::less<>>& entry_types)
     -> mir::ConstantId {
-  return ConstructionTables(unit, instantiations, entry_types).Of(root);
+  return ConstructionTables(unit, instantiations, supplied, entry_types)
+      .Of(root);
 }
 
 }  // namespace lyra::lowering::hir_to_mir

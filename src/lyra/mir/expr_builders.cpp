@@ -58,12 +58,16 @@ auto CanonicalIntegralConstant(
   return canonical;
 }
 
+auto MakeMachineIntLiteral(const CompilationUnit& unit, std::int64_t value)
+    -> Expr {
+  return Expr{
+      .data = MachineIntLiteral{.value = value},
+      .type = unit.builtins.machine_int64};
+}
+
 auto BuildMachineIntLiteral(
     const CompilationUnit& unit, Builder block, std::int64_t value) -> ExprId {
-  return block.Add(
-      Expr{
-          .data = MachineIntLiteral{.value = value},
-          .type = unit.builtins.machine_int64});
+  return block.Add(MakeMachineIntLiteral(unit, value));
 }
 
 auto BuildMachineCount(

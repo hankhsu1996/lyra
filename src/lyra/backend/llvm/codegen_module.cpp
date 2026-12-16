@@ -1429,9 +1429,9 @@ auto CodeGenModule::DefineConstant(
   defined->setInitializer(value);
   defined->setLinkage(linkage);
   defined->setAlignment(align);
-  // A definition every module states alike lies in a section of its own name,
-  // as clang places one, so the linker keeps one section and drops the others
-  // whole rather than keeping each module's copy unreferenced.
+  // A definition several modules each state alike lies in a section of its own
+  // name, as clang places one, so the linker keeps one section and drops the
+  // others whole rather than keeping each module's copy unreferenced.
   if (linkage == llvm::GlobalValue::LinkOnceODRLinkage) {
     defined->setComdat(module_->getOrInsertComdat(symbol));
   }

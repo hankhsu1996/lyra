@@ -286,6 +286,15 @@ void PublishBlocksBuiltBy(UnitSignature& unit, const UnitSignature& later) {
   }
 }
 
+auto InPathOrder(UnitSignature signature) -> UnitSignature {
+  signature.classes = base::InKeyOrder(signature.classes);
+  signature.covergroups = base::InKeyOrder(signature.covergroups);
+  if (auto* element = std::get_if<PublishedDesignElement>(&signature.unit)) {
+    element->blocks = base::InKeyOrder(element->blocks);
+  }
+  return signature;
+}
+
 auto ReaderImporter(
     const UnitSignature& signature, TypePool& into, ClassRegistry& classes,
     CovergroupRegistry& covergroups, ScopeClassRegistry& scope_classes,

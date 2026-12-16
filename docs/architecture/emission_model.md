@@ -54,7 +54,7 @@ different.
 - The object-graph shape the resolution navigates (see
   [`hierarchy_and_generate.md`](hierarchy_and_generate.md)).
 - IR-layer shapes (see [`mir.md`](mir.md), [`lir.md`](lir.md)), including which of a unit's
-  definitions every body states alike.
+  definitions each body states.
 - How many compiles a build runs at once (see [`compiling_a_design.md`](compiling_a_design.md)).
 
 ## Core Invariants
@@ -177,13 +177,13 @@ different.
    body lowers. Block instances of one application are that class realized once per distinct code
    they come out as, each realization extending it and found by comparing what the blocks state. A
    unit is the same one level out: instances whose code comes out differently are one unit compiled
-   to more than one body, each a compilation of its own that states the classes the unit published
-   and the classes it declares alike, so the link keeps one of each; what a declared class's
-   operations do is the code of each body, reached through the instance an object belongs to. A
-   definition every body states alike names nothing a body numbers among its own -- a closure, a
-   class or a function only that body states -- since the copy the link keeps stands in for the
-   others. A referrer names the published class and is unaffected by how many realizations stand
-   beneath it, so a body edit that changes the count changes nothing a referrer read.
+   to more than one body, each a compilation of its own stating the classes its objects are and
+   build, and a class two bodies both state is stated alike by each, so the link keeps one; what a
+   declared class's operations do is the code of each body, reached through the instance an object
+   belongs to. A definition several bodies each state names nothing a body numbers among its own --
+   a closure, a class or a function only that body states -- since the copy the link keeps stands in
+   for the others. A referrer names the published class and is unaffected by how many realizations
+   stand beneath it, so a body edit that changes the count changes nothing a referrer read.
 
 9. **The design's own link-level unit is a unit, and invariant 2 binds it.** A design needs one
    artifact nothing in the source declares -- the one whose construct elaborates the design by
@@ -309,7 +309,7 @@ flowchart TB
   subgraph LOW["unit low"]
     LO["low.opening<br/>names, cells, bodies"]
     LT["low.Thing<br/>one published class"]
-    LU["low<br/>its scopes' classes, where it has any"]
+    LU["low<br/>the class its objects are, where it has any"]
     LB["low.body<br/>the entry making its objects"]
     LC["low code<br/>every body"]
   end
@@ -357,9 +357,9 @@ own ancestor. A declaration that only names another design element's published c
 class itself and draws no arrow, and one naming a function or variable of another unit's namespace
 reads that namespace's header, which reads nothing but the records it names, so it ends every path
 it is on. Two units whose names reach each other -- one calling the other's task while the other
-names the first upward -- therefore read each other's declarations without a cycle. The file holding
-a unit's scope classes is read by code files alone, so it starts arrows and never receives one from
-another unit's declarations.
+names the first upward -- therefore read each other's declarations without a cycle. The files
+holding a unit's scope classes are read by code files alone, so they start arrows and never receive
+one from another unit's declarations.
 
 _Current implementation, C++ backend:_ a file that names a class it only points at declares the
 class itself, together with the definition the class's objects carry, which is declared beside the
@@ -368,19 +368,19 @@ class reads only which class it is (LRM 8.16). So a file reads nothing of a unit
 only holds handles to or casts toward, and an edit adding a class or a function to that unit reaches
 none of it. A class's header holds what its declaration states; what the class keeps for its own
 bodies and the constants its definition is made of are a part of it defined with the class's code,
-in the code file wherever one code file defines the class. A design element's scope classes are
-nested classes written together in `<Unit>.hpp`, the class of a generate block declared inside the
-class of the scope holding it; a class the source declared has a file of its own, since another
-unit's class may extend it, and so does a structure, since another may hold it by value. A nested
-class cannot be declared ahead of its definition, so text naming another unit's block class reads
-that unit's `<Unit>.hpp`; only a code file does, because a scope's class holds what it reaches in
-another unit as the class every scope extends. A file that constructs, extends or reaches a member
-of another unit's class includes that class's header, so a change to what the class declares
-recompiles it: the host compiler lays the object out and resolves its members, which the execution
-backend instead reads off the published layout where the referrer is compiled. What every body of a
-unit states alike is defined inline in the header every body writes alike on the C++ backend, and
-linked weak on the execution backend; what only one body states is in the namespace with no name, or
-under the body's name.
+in the code file wherever one code file defines the class. The class of every object of a design
+element is written in `<Unit>.hpp`; every other class of the unit -- the class of a generate block,
+declared in the unit's namespace under a name made from its whole path, as javac flattens a nested
+class, and a class the source declared -- has a file of its own, and so does a structure, since
+another may hold it by value. Which blocks an object holds is a fact of how the object is built, so
+a holder holds each as the class every scope extends, and a body writes the file of only the block
+classes its construction builds or reaches. A file that constructs, extends or reaches a member of
+another unit's class includes that class's header, so a change to what the class declares recompiles
+it: the host compiler lays the object out and resolves its members, which the execution backend
+instead reads off the published layout where the referrer is compiled. What several bodies of a unit
+each state is stated alike by each, defined inline in its own header on the C++ backend and linked
+weak on the execution backend; what only one body states is in the namespace with no name, or under
+the body's name.
 
 **Same-unit sibling reference.** `always_comb from_b = b.bx;` inside generate block `a` of `Top`.
 The route has two steps: `a -> Top` (typed; the parent edge whose target class lives in Top's

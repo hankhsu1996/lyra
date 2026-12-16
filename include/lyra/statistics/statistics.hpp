@@ -82,7 +82,12 @@ struct Artifact {
   bool made = true;
 };
 
-void RecordBody(std::string_view body, std::vector<Artifact> artifacts);
+// The files the body `body` left, which is a body of the definition the source
+// knows as `definition`. A body's own name is the compiler's, and only the
+// definition says which of the design's text it is.
+void RecordBody(
+    std::string_view body, std::string_view definition,
+    std::vector<Artifact> artifacts);
 
 // How many of one kind of thing a body holds.
 struct Count {

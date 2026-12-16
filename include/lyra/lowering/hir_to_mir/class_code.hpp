@@ -134,13 +134,13 @@ auto CallableFormOf(const hir::MethodDispatch& dispatch) -> CallableForm;
     mir::CallableId operation_of, CallableForm form, mir::ClassId published)
     -> mir::CallableCode;
 
-// The class `cls` a design element's unit declares, as every body of the unit
+// The class `cls` a design element's unit declares, as every body naming it
 // states it: its layout, what it answers of the interface classes it
 // implements, and for each of its operations an entry into the code of the
 // body of the first instance its run-time class is applied to (LRM 6.22,
-// 8.25), all read off its declaration and nothing off any code. A body whose
-// construction did not build the scope declaring it states it too, since the
-// class is the unit's and not one body's (LRM 27.5).
+// 8.25), all read off its declaration and nothing off any code, so a body
+// whose construction did not build the scope declaring it (LRM 27.5) states it
+// alike.
 [[nodiscard]] auto StateClassFromDeclaration(
     UnitLowerer& unit_lowerer, hir::ClassId cls) -> mir::Class;
 

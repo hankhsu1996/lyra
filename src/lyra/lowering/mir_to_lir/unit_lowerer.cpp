@@ -436,7 +436,7 @@ auto UnitLowerer::LowerPendingOperations(const OperationBodyProvider& bodies)
 
 auto UnitLowerer::Finish() && -> lir::CompilationUnit {
   // Every body is lowered by now, so every constant one names is in the pool.
-  // A definition every body states alike reads its own artifact's copy of
+  // A definition several bodies each state reads its own artifact's copy of
   // each, which holds what every other copy holds.
   std::vector<lir::ConstantDecl> constants;
   constants.reserve(mir_->constants.size());

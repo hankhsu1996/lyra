@@ -130,16 +130,16 @@ struct CovergroupOperation {
 // `covergroup` is written as, takes and answers, read off what the unit
 // published of the covergroup alone: the code is compiled only by a body whose
 // construction built the scope declaring the covergroup, and what it takes is
-// the same to every body of the unit.
+// the same to every body naming the covergroup.
 [[nodiscard]] auto CovergroupOperationPrototype(
     UnitLowerer& unit_lowerer, hir::CovergroupId covergroup,
     mir::CallableId operation) -> mir::CallableCode;
 
 // The class the covergroup `covergroup`, which belongs to an instance (LRM
-// 6.22), is written as, as every body of its unit states it: its layout and an
-// entry for each of its operations, read off what the unit published of it. A
-// body whose construction did not build the scope declaring it states it too
-// (LRM 27.5).
+// 6.22), is written as, as every body naming it states it: its layout and an
+// entry for each of its operations, read off what the unit published of it,
+// so a body whose construction did not build the scope declaring it (LRM 27.5)
+// states it alike.
 [[nodiscard]] auto StateCovergroupClassFromDeclaration(
     UnitLowerer& unit_lowerer, hir::CovergroupId covergroup) -> mir::Class;
 

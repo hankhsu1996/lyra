@@ -18,10 +18,12 @@
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::mir {
 class CompilationUnit;
 struct Block;
+struct SuppliedPositions;
 }  // namespace lyra::mir
 
 namespace lyra::lowering::hir_to_mir {
@@ -109,6 +111,22 @@ auto BuildOwnFieldExpr(
 auto BuildOwnCallExpr(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
     mir::CallableId callable, mir::TypeId result) -> mir::ExprId;
+
+// Where each piece of `supplied`, the text a bind directive wrote into the
+// unit's objects (LRM 23.11), lies for the object `frame`'s body runs on, read
+// from the member the object holds it in, as a value added to the frame's
+// block. Only the unit's own scope holds it, since a bind writes only into
+// that scope.
+auto BuildOwnSuppliedPositions(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    const mir::SuppliedPositions& supplied) -> mir::ExprId;
+
+// Where `piece` was written, as the value of the library's location type,
+// added to `frame`'s block, read for the object the body runs on where a bind
+// directive wrote the piece.
+auto BuildSourceLocationIn(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    source::SpanId piece) -> mir::ExprId;
 
 // A borrowed pointer to the object `reaches` designates -- a handle, a
 // pointer, or a write in progress -- as a call dispatching on the object or

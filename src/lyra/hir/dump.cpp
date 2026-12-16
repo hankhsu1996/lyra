@@ -223,11 +223,275 @@ auto PullLabel(support::UnconnectedDrive pull) -> std::string_view {
   throw InternalError("PullLabel: unknown support::UnconnectedDrive");
 }
 
-auto FormatAssignments(std::span<const ParameterValueAssignment> assignments)
+// What a dump is for. A readable one shows where each pool placed what it
+// holds, for someone following a lowering. The stable form is the text one
+// body's code is told from another's by, so it holds what the code states and
+// nothing else: a procedure's own variable goes without the name it was
+// declared under, since every use in the body names it by its identity; a
+// declaration goes by its key, never by its place in a pool or by what another
+// unit's declaration of it holds; and a type goes by what it is, in full where
+// the text first meets it and by a back-reference after. A body's text then
+// moves only where its code does, however another unit's declarations change,
+// as rustc hashes a definition by the hash of its path and encodes a type in
+// full once and by a shorthand after.
+enum class DumpForm { kReadable, kStable };
+
+// What a dump writes for each id of one unit, by the form it is written in.
+class IdNames {
+ public:
+  explicit IdNames(DumpForm form) : form_(form) {
+  }
+
+  void Enter(const CompilationUnit& unit) {
+    unit_ = &unit;
+    type_shorthands_.clear();
+  }
+
+  [[nodiscard]] auto Form() const -> DumpForm {
+    return form_;
+  }
+
+  [[nodiscard]] auto Type(TypeId id) const -> std::string;
+
+  [[nodiscard]] auto Class(ClassId id) const -> std::string {
+    switch (form_) {
+      case DumpForm::kReadable:
+        return std::format("Class[{}]", id.value);
+      case DumpForm::kStable: {
+        const ClassKey& key = Unit().classes.KeyOf(id);
+        return std::format(
+            "Class({}::{})", key.unit_name,
+            support::DefPathIdentity(key.class_path));
+      }
+    }
+    throw InternalError("IdNames::Class: unknown DumpForm");
+  }
+
+  [[nodiscard]] auto Covergroup(CovergroupId id) const -> std::string {
+    switch (form_) {
+      case DumpForm::kReadable:
+        return std::format("Covergroup[{}]", id.value);
+      case DumpForm::kStable: {
+        const CovergroupKey& key = Unit().covergroups.KeyOf(id);
+        return std::format(
+            "Covergroup({}::{})", key.unit_name,
+            support::DefPathIdentity(key.path));
+      }
+    }
+    throw InternalError("IdNames::Covergroup: unknown DumpForm");
+  }
+
+  [[nodiscard]] auto ScopeClass(ScopeClassId id) const -> std::string {
+    switch (form_) {
+      case DumpForm::kReadable:
+        return std::format("ScopeClass[{}]", id.value);
+      case DumpForm::kStable: {
+        const ScopeClassKey& key = Unit().scope_classes.KeyOf(id);
+        return std::format(
+            "ScopeClass({}::{})", key.unit_name,
+            support::DefPathIdentity(key.class_path));
+      }
+    }
+    throw InternalError("IdNames::ScopeClass: unknown DumpForm");
+  }
+
+  [[nodiscard]] auto Namespace(NamespaceId id) const -> std::string {
+    switch (form_) {
+      case DumpForm::kReadable:
+        return std::format("Namespace[{}]", id.value);
+      case DumpForm::kStable:
+        return std::format(
+            "Namespace({})", Unit().namespaces.KeyOf(id).unit_name);
+    }
+    throw InternalError("IdNames::Namespace: unknown DumpForm");
+  }
+
+ private:
+  [[nodiscard]] auto Unit() const -> const CompilationUnit& {
+    if (unit_ == nullptr) {
+      throw InternalError("IdNames: an id named before its unit was entered");
+    }
+    return *unit_;
+  }
+
+  DumpForm form_;
+  const CompilationUnit* unit_ = nullptr;
+  // In the stable form, each type the text has met, by the back-reference it
+  // goes by after. Writing a type is what meets it, so naming one fills this.
+  mutable std::map<TypeId, std::size_t> type_shorthands_;
+};
+
+auto FormatBitAtom(BitAtom a) -> std::string_view {
+  switch (a) {
+    case BitAtom::kBit:
+      return "bit";
+    case BitAtom::kLogic:
+      return "logic";
+  }
+  throw InternalError("FormatBitAtom: unknown BitAtom");
+}
+
+auto FormatSignedness(Signedness s) -> std::string_view {
+  return s == Signedness::kSigned ? "signed" : "unsigned";
+}
+
+// An aggregate's members in declaration order, which is the only thing that
+// positions them: where a packed one's members land in its vector is projected
+// downstream, so there is nothing positional to print here.
+template <typename Field>
+auto FormatAggregateFields(
+    const IdNames& names, const std::vector<Field>& fields) -> std::string {
+  std::string out;
+  for (std::size_t i = 0; i < fields.size(); ++i) {
+    if (i > 0) out += ", ";
+    out += std::format("{}:{}", fields[i].name, names.Type(fields[i].type));
+  }
+  return out;
+}
+
+auto FormatPackedArray(const IdNames& names, const PackedArrayType& p)
+    -> std::string {
+  return std::format(
+      "PackedArray(dim=[{}:{}], elem={}, signed={})", p.dim.left, p.dim.right,
+      names.Type(p.element_type), FormatSignedness(p.signedness));
+}
+
+auto FormatTypeDeclaration(const TypeDeclarationRef& declaration)
+    -> std::string {
+  return std::format(
+      "{}::{}", declaration.unit_name, support::DisplayOf(declaration.path));
+}
+
+auto FormatType(const IdNames& names, const Type& t) -> std::string {
+  return t.Visit(
+      Overloaded{
+          [](const ScalarBitType& s) -> std::string {
+            return std::format("ScalarBit(atom={})", FormatBitAtom(s.atom));
+          },
+          [&](const PackedArrayType& p) -> std::string {
+            return FormatPackedArray(names, p);
+          },
+          [&](const PackedStructType& s) -> std::string {
+            return std::format(
+                "PackedStruct(signed={}, fields=[{}])",
+                FormatSignedness(s.signedness),
+                FormatAggregateFields(names, s.fields));
+          },
+          [&](const PackedUnionType& u) -> std::string {
+            return std::format(
+                "PackedUnion(signed={}, tagged={}, fields=[{}])",
+                FormatSignedness(u.signedness), u.tagged,
+                FormatAggregateFields(names, u.fields));
+          },
+          [](const EnumType& e) -> std::string {
+            return std::format(
+                "Enum({})", FormatTypeDeclaration(e.declaration));
+          },
+          [](const UnpackedStructType& s) -> std::string {
+            return std::format(
+                "UnpackedStruct({})", FormatTypeDeclaration(s.declaration));
+          },
+          [](const UnpackedUnionType& u) -> std::string {
+            return std::format(
+                "UnpackedUnion({})", FormatTypeDeclaration(u.declaration));
+          },
+          [&](const UnpackedArrayType& u) -> std::string {
+            return std::format(
+                "UnpackedArray(elem={}, dim=[{}:{}])",
+                names.Type(u.element_type), u.dim.left, u.dim.right);
+          },
+          [&](const DynamicArrayType& d) -> std::string {
+            return std::format(
+                "DynamicArray(elem={})", names.Type(d.element_type));
+          },
+          [&](const QueueType& q) -> std::string {
+            if (q.max_bound.has_value()) {
+              return std::format(
+                  "Queue(elem={}, max={})", names.Type(q.element_type),
+                  *q.max_bound);
+            }
+            return std::format("Queue(elem={})", names.Type(q.element_type));
+          },
+          [&](const AssociativeArrayType& a) -> std::string {
+            return std::format(
+                "AssociativeArray(elem={}, key={})", names.Type(a.element_type),
+                names.Type(a.key_type));
+          },
+          [](const WildcardIndexType&) -> std::string {
+            return "WildcardIndexType";
+          },
+          [](const StringType&) -> std::string { return "StringType"; },
+          [](const EventType&) -> std::string { return "EventType"; },
+          [](const RealType&) -> std::string { return "RealType"; },
+          [](const ShortRealType&) -> std::string { return "ShortRealType"; },
+          [](const RealTimeType&) -> std::string { return "RealTimeType"; },
+          [](const ChandleType&) -> std::string { return "ChandleType"; },
+          [&](const ClassHandleType& c) -> std::string {
+            return std::format(
+                "ClassHandleType(class={})", names.Class(c.class_id));
+          },
+          [](const ImportedClassHandleType& c) -> std::string {
+            return std::format(
+                "ImportedClassHandleType(class={})",
+                support::ImportedLibraryClassName(c.klass));
+          },
+          [&](const WeakHandleType& w) -> std::string {
+            return std::format(
+                "WeakHandleType(handle={})", names.Type(w.handle));
+          },
+          [&](const CovergroupHandleType& c) -> std::string {
+            return std::format(
+                "CovergroupHandleType(covergroup={})",
+                names.Covergroup(c.covergroup));
+          },
+          [&](const UnitObjectType& u) -> std::string {
+            return std::format(
+                "UnitObjectType(scope_class={})",
+                names.ScopeClass(u.scope_class));
+          },
+          [](const UnitObjectsType& u) -> std::string {
+            std::string ranges;
+            for (const UnpackedRange& range : u.ranges) {
+              ranges += std::format("[{}:{}]", range.left, range.right);
+            }
+            return std::format("UnitObjectsType{}", ranges);
+          },
+          [&](const VirtualInterfaceType& v) -> std::string {
+            return std::format(
+                "VirtualInterfaceType(scope_class={})",
+                names.ScopeClass(v.scope_class));
+          },
+          [](const NullType&) -> std::string { return "NullType"; },
+          [](const DynamicType&) -> std::string { return "DynamicType"; },
+          [](const VoidType&) -> std::string { return "VoidType"; },
+      });
+}
+
+auto IdNames::Type(TypeId id) const -> std::string {
+  switch (form_) {
+    case DumpForm::kReadable:
+      return std::format("Type[{}]", id.value);
+    case DumpForm::kStable: {
+      if (const auto met = type_shorthands_.find(id);
+          met != type_shorthands_.end()) {
+        return std::format("Type[{}]", met->second);
+      }
+      std::string written = FormatType(*this, Unit().types.Get(id));
+      const std::size_t shorthand = type_shorthands_.size();
+      type_shorthands_.emplace(id, shorthand);
+      return std::format("Type[{}]={}", shorthand, written);
+    }
+  }
+  throw InternalError("IdNames::Type: unknown DumpForm");
+}
+
+auto FormatAssignments(
+    const IdNames& names, std::span<const ParameterValueAssignment> assignments)
     -> std::string {
   std::string out;
   for (std::size_t i = 0; i < assignments.size(); ++i) {
     if (i != 0) out += ", ";
+    out += std::format("{} ", names.Type(assignments[i].type));
     out += assignments[i].value.has_value()
                ? std::format("Expr[{}]", assignments[i].value->value)
                : std::string{"default"};
@@ -308,30 +572,26 @@ auto FormatStructuralDataObject(const StructuralDataObjectDecl& decl)
       decl.kind);
 }
 
-auto FormatClass(ClassId id) -> std::string {
-  return std::format("Class[{}]", id.value);
-}
-
-auto FormatCovergroup(CovergroupId id) -> std::string {
-  return std::format("Covergroup[{}]", id.value);
-}
-
-auto FormatCoverpoint(const CoverpointRef& point) -> std::string {
+auto FormatCoverpoint(const IdNames& names, const CoverpointRef& point)
+    -> std::string {
   return std::format(
-      "{}.Coverpoint[{}]", FormatCovergroup(point.covergroup),
+      "{}.Coverpoint[{}]", names.Covergroup(point.covergroup),
       point.coverpoint.value);
 }
 
-auto FormatCross(const CrossRef& cross) -> std::string {
+auto FormatCross(const IdNames& names, const CrossRef& cross) -> std::string {
   return std::format(
-      "{}.Cross[{}]", FormatCovergroup(cross.covergroup), cross.cross.value);
+      "{}.Cross[{}]", names.Covergroup(cross.covergroup), cross.cross.value);
 }
 
-auto FormatCoverageItem(const CoverageItemRef& item) -> std::string {
+auto FormatCoverageItem(const IdNames& names, const CoverageItemRef& item)
+    -> std::string {
   return std::visit(
       Overloaded{
-          [](const CoverpointRef& point) { return FormatCoverpoint(point); },
-          [](const CrossRef& cross) { return FormatCross(cross); }},
+          [&](const CoverpointRef& point) {
+            return FormatCoverpoint(names, point);
+          },
+          [&](const CrossRef& cross) { return FormatCross(names, cross); }},
       item);
 }
 
@@ -353,9 +613,9 @@ auto CovergroupMethodLabel(CovergroupMethod method) -> std::string_view {
   throw InternalError("CovergroupMethodLabel: unknown covergroup method");
 }
 
-auto FormatClassPropertyTarget(const ClassPropertyTarget& target)
-    -> std::string {
-  return std::format("Class[{}].{}", target.owner.value, target.field.value);
+auto FormatClassPropertyTarget(
+    const IdNames& names, const ClassPropertyTarget& target) -> std::string {
+  return std::format("{}.{}", names.Class(target.owner), target.field.value);
 }
 
 auto FormatInstanceReach(const InstanceReach& reach) -> std::string {
@@ -383,28 +643,30 @@ auto FormatRunTimeClass(const RunTimeClassReach& reach) -> std::string {
       reach);
 }
 
-auto FormatStaticPropertyTarget(const StaticPropertyTarget& target)
-    -> std::string {
+auto FormatStaticPropertyTarget(
+    const IdNames& names, const StaticPropertyTarget& target) -> std::string {
   return std::visit(
       Overloaded{
-          [](const RunTimeClassStaticTarget& t) -> std::string {
+          [&](const RunTimeClassStaticTarget& t) -> std::string {
             return std::format(
-                "Class[{}].{} of {}", t.property.owner.value,
+                "{}.{} of {}", names.Class(t.property.owner),
                 t.property.prop.value, FormatRunTimeClass(t.run_time_class));
           },
-          [](const ClassStaticPropertyTarget& t) -> std::string {
-            return std::format("Class[{}].{}", t.owner.value, t.prop.value);
+          [&](const ClassStaticPropertyTarget& t) -> std::string {
+            return std::format("{}.{}", names.Class(t.owner), t.prop.value);
           }},
       target);
 }
 
-auto FormatNamespaceValue(const NamespaceValueRef& r) -> std::string {
+auto FormatNamespaceValue(const IdNames& names, const NamespaceValueRef& r)
+    -> std::string {
   return std::format(
-      "Namespace[{}].Variable[{}]", r.owner.value, r.variable.value);
+      "{}.Variable[{}]", names.Namespace(r.owner), r.variable.value);
 }
 
-auto FormatClassMethod(const ClassMethodTarget& t) -> std::string {
-  return std::format("Class[{}].{}", t.owner.value, t.method.value);
+auto FormatClassMethod(const IdNames& names, const ClassMethodTarget& t)
+    -> std::string {
+  return std::format("{}.{}", names.Class(t.owner), t.method.value);
 }
 
 auto SubroutineKindName(SubroutineKind kind) -> std::string_view {
@@ -423,7 +685,8 @@ auto SubroutineKindName(SubroutineKind kind) -> std::string_view {
 
 // A method's part in dispatch, as its class declares it, written after its
 // name.
-auto FormatMethodDispatch(const MethodDispatch& dispatch) -> std::string {
+auto FormatMethodDispatch(const IdNames& names, const MethodDispatch& dispatch)
+    -> std::string {
   const auto pure = [](bool is_pure) {
     return is_pure ? std::string{" pure"} : std::string{};
   };
@@ -437,7 +700,7 @@ auto FormatMethodDispatch(const MethodDispatch& dispatch) -> std::string {
           [&](const OverridesVirtual& overrides) {
             return std::format(
                 " virtual{} overrides={}", pure(overrides.is_pure),
-                FormatClassMethod(overrides.overridden));
+                FormatClassMethod(names, overrides.overridden));
           }},
       dispatch);
 }
@@ -462,17 +725,17 @@ auto FormatInvocationMode(InvocationMode mode) -> std::string_view {
   throw InternalError("FormatInvocationMode: unknown InvocationMode");
 }
 
-auto FormatInstanceMethodCallee(const InstanceMethodCallee& callee)
-    -> std::string {
+auto FormatInstanceMethodCallee(
+    const IdNames& names, const InstanceMethodCallee& callee) -> std::string {
   return std::visit(
       Overloaded{
-          [](const ClassMethodTarget& declared) {
-            return FormatClassMethod(declared);
+          [&](const ClassMethodTarget& declared) {
+            return FormatClassMethod(names, declared);
           },
-          [](const BuiltinHookCallee& hook) {
+          [&](const BuiltinHookCallee& hook) {
             return std::format(
                 "BuiltinHook \"{}\" class={}",
-                FormatRandomizationHook(hook.hook), FormatClass(hook.cls));
+                FormatRandomizationHook(hook.hook), names.Class(hook.cls));
           }},
       callee);
 }
@@ -492,6 +755,9 @@ auto FormatReadOfAnotherUnit(const ReadOfAnotherUnit& read) -> std::string {
 
 class HirDumper {
  public:
+  explicit HirDumper(DumpForm form) : names_(form) {
+  }
+
   auto Dump(const Lowering& lowered) -> std::string {
     Line(
         std::format(
@@ -520,12 +786,30 @@ class HirDumper {
 
   auto Dump(const CompilationUnit& unit, const StructuralScope& scope)
       -> std::string {
-    unit_ = &unit;
+    EnterUnit(unit);
     DumpScope(scope);
     return std::move(out_);
   }
 
  private:
+  void EnterUnit(const CompilationUnit& unit) {
+    unit_ = &unit;
+    names_.Enter(unit);
+  }
+
+  // The name a variable the procedure itself declares was given, in the
+  // readable form; the stable form leaves it out.
+  [[nodiscard]] auto FormatLocalName(
+      const std::optional<std::string>& name) const -> std::string {
+    switch (names_.Form()) {
+      case DumpForm::kReadable:
+        return FormatName(name);
+      case DumpForm::kStable:
+        return std::string{};
+    }
+    throw InternalError("HirDumper::FormatLocalName: unknown DumpForm");
+  }
+
   void Line(std::string_view text) {
     out_.append(static_cast<std::size_t>(indent_) * 2, ' ');
     out_.append(text);
@@ -539,34 +823,6 @@ class HirDumper {
       throw InternalError("HirDumper: indent underflow");
     }
     --indent_;
-  }
-
-  static auto FormatBitAtom(BitAtom a) -> std::string_view {
-    switch (a) {
-      case BitAtom::kBit:
-        return "bit";
-      case BitAtom::kLogic:
-        return "logic";
-    }
-    throw InternalError("HirDumper::FormatBitAtom: unknown BitAtom");
-  }
-
-  static auto FormatSignedness(Signedness s) -> std::string_view {
-    return s == Signedness::kSigned ? "signed" : "unsigned";
-  }
-
-  // An aggregate's members in declaration order, which is the only thing that
-  // positions them: where a packed one's members land in its vector is
-  // projected downstream, so there is nothing positional to print here.
-  template <typename Field>
-  static auto FormatAggregateFields(const std::vector<Field>& fields)
-      -> std::string {
-    std::string out;
-    for (std::size_t i = 0; i < fields.size(); ++i) {
-      if (i > 0) out += ", ";
-      out += std::format("{}:Type[{}]", fields[i].name, fields[i].type.value);
-    }
-    return out;
   }
 
   static auto FormatQualifiedCheck(std::optional<QualifiedCheck> check)
@@ -598,23 +854,10 @@ class HirDumper {
     throw InternalError("HirDumper::FormatCaseKeyword: unknown case keyword");
   }
 
-  static auto FormatPackedArray(const PackedArrayType& p) -> std::string {
-    return std::format(
-        "PackedArray(dim=[{}:{}], elem=Type[{}], signed={})", p.dim.left,
-        p.dim.right, p.element_type.value, FormatSignedness(p.signedness));
-  }
-
-  static auto FormatTypeDeclaration(const TypeDeclarationRef& declaration)
-      -> std::string {
-    return std::format(
-        "{}::{}", declaration.unit_name, support::DisplayOf(declaration.path));
-  }
-
-  static auto FormatTypeDefinition(const TypeDefinition& definition)
-      -> std::string {
+  auto FormatTypeDefinition(const TypeDefinition& definition) -> std::string {
     return std::visit(
         Overloaded{
-            [](const EnumDefinition& e) -> std::string {
+            [&](const EnumDefinition& e) -> std::string {
               std::string members;
               for (std::size_t i = 0; i < e.members.size(); ++i) {
                 if (i > 0) members += ", ";
@@ -623,139 +866,20 @@ class HirDumper {
                     FormatIntegralConstant(e.members[i].value));
               }
               return std::format(
-                  "Enum(base=Type[{}], members=[{}])", e.base_type.value,
+                  "Enum(base={}, members=[{}])", names_.Type(e.base_type),
                   members);
             },
-            [](const UnpackedStructDefinition& s) -> std::string {
+            [&](const UnpackedStructDefinition& s) -> std::string {
               return std::format(
                   "UnpackedStruct(fields=[{}])",
-                  FormatAggregateFields(s.fields));
+                  FormatAggregateFields(names_, s.fields));
             },
-            [](const UnpackedUnionDefinition& u) -> std::string {
+            [&](const UnpackedUnionDefinition& u) -> std::string {
               return std::format(
                   "UnpackedUnion(tagged={}, fields=[{}])", u.tagged,
-                  FormatAggregateFields(u.fields));
+                  FormatAggregateFields(names_, u.fields));
             }},
         definition);
-  }
-
-  static auto FormatType(const Type& t) -> std::string {
-    return t.Visit(
-        Overloaded{
-            [](const ScalarBitType& s) -> std::string {
-              return std::format("ScalarBit(atom={})", FormatBitAtom(s.atom));
-            },
-            [](const PackedArrayType& p) -> std::string {
-              return FormatPackedArray(p);
-            },
-            [](const PackedStructType& s) -> std::string {
-              return std::format(
-                  "PackedStruct(signed={}, fields=[{}])",
-                  FormatSignedness(s.signedness),
-                  FormatAggregateFields(s.fields));
-            },
-            [](const PackedUnionType& u) -> std::string {
-              return std::format(
-                  "PackedUnion(signed={}, tagged={}, fields=[{}])",
-                  FormatSignedness(u.signedness), u.tagged,
-                  FormatAggregateFields(u.fields));
-            },
-            [](const EnumType& e) -> std::string {
-              return std::format(
-                  "Enum({})", FormatTypeDeclaration(e.declaration));
-            },
-            [](const UnpackedStructType& s) -> std::string {
-              return std::format(
-                  "UnpackedStruct({})", FormatTypeDeclaration(s.declaration));
-            },
-            [](const UnpackedUnionType& u) -> std::string {
-              return std::format(
-                  "UnpackedUnion({})", FormatTypeDeclaration(u.declaration));
-            },
-            [](const UnpackedArrayType& u) -> std::string {
-              return std::format(
-                  "UnpackedArray(elem=Type[{}], dim=[{}:{}])",
-                  u.element_type.value, u.dim.left, u.dim.right);
-            },
-            [](const DynamicArrayType& d) -> std::string {
-              return std::format(
-                  "DynamicArray(elem=Type[{}])", d.element_type.value);
-            },
-            [](const QueueType& q) -> std::string {
-              if (q.max_bound.has_value()) {
-                return std::format(
-                    "Queue(elem=Type[{}], max={})", q.element_type.value,
-                    *q.max_bound);
-              }
-              return std::format("Queue(elem=Type[{}])", q.element_type.value);
-            },
-            [](const AssociativeArrayType& a) -> std::string {
-              return std::format(
-                  "AssociativeArray(elem=Type[{}], key=Type[{}])",
-                  a.element_type.value, a.key_type.value);
-            },
-            [](const WildcardIndexType&) -> std::string {
-              return "WildcardIndexType";
-            },
-            [](const StringType&) -> std::string { return "StringType"; },
-            [](const EventType&) -> std::string { return "EventType"; },
-            [](const RealType&) -> std::string { return "RealType"; },
-            [](const ShortRealType&) -> std::string { return "ShortRealType"; },
-            [](const RealTimeType&) -> std::string { return "RealTimeType"; },
-            [](const ChandleType&) -> std::string { return "ChandleType"; },
-            [](const ClassHandleType& c) -> std::string {
-              return std::format(
-                  "ClassHandleType(class={})", FormatClass(c.class_id));
-            },
-            [](const ImportedClassHandleType& c) -> std::string {
-              return std::format(
-                  "ImportedClassHandleType(class={})",
-                  support::ImportedLibraryClassName(c.klass));
-            },
-            [](const WeakHandleType& w) -> std::string {
-              return std::format(
-                  "WeakHandleType(handle=Type[{}])", w.handle.value);
-            },
-            [](const CovergroupHandleType& c) -> std::string {
-              return std::format(
-                  "CovergroupHandleType(covergroup={})",
-                  FormatCovergroup(c.covergroup));
-            },
-            [](const UnitObjectType& u) -> std::string {
-              return std::format(
-                  "UnitObjectType(scope_class={})", u.scope_class.value);
-            },
-            [](const UnitObjectsType& u) -> std::string {
-              std::string ranges;
-              for (const UnpackedRange& range : u.ranges) {
-                ranges += std::format("[{}:{}]", range.left, range.right);
-              }
-              std::string kinds;
-              for (const UnitObjectType& kind : u.kinds) {
-                kinds += std::format(
-                    "{}ScopeClass[{}]", kinds.empty() ? "" : " | ",
-                    kind.scope_class.value);
-              }
-              // Which kind each position takes says nothing where there is one.
-              std::string taken;
-              if (u.kinds.size() > 1) {
-                for (const std::uint32_t at : u.taken) {
-                  taken +=
-                      std::format("{}{}", taken.empty() ? " taken(" : ",", at);
-                }
-                taken += ')';
-              }
-              return std::format(
-                  "UnitObjectsType{}({}){}", ranges, kinds, taken);
-            },
-            [](const VirtualInterfaceType& v) -> std::string {
-              return std::format(
-                  "VirtualInterfaceType(scope_class={})", v.scope_class.value);
-            },
-            [](const NullType&) -> std::string { return "NullType"; },
-            [](const DynamicType&) -> std::string { return "DynamicType"; },
-            [](const VoidType&) -> std::string { return "VoidType"; },
-        });
   }
 
   static auto FormatUnaryOp(UnaryOp op) -> std::string {
@@ -886,7 +1010,7 @@ class HirDumper {
         v.data);
   }
 
-  static auto FormatPrimary(const Primary& p) -> std::string {
+  auto FormatPrimary(const Primary& p) const -> std::string {
     return std::visit(
         Overloaded{
             [](const IntegerLiteral& lit) -> std::string {
@@ -910,13 +1034,15 @@ class HirDumper {
             [](const ProceduralVarRef& r) -> std::string {
               return std::format("ProceduralVar[{}]", r.var.value);
             },
-            [](const ClassPropertyRef& r) -> std::string {
+            [&](const ClassPropertyRef& r) -> std::string {
               return std::format(
-                  "ClassProperty[{}]", FormatClassPropertyTarget(r.target));
+                  "ClassProperty[{}]",
+                  FormatClassPropertyTarget(names_, r.target));
             },
-            [](const StaticPropertyRef& r) -> std::string {
+            [&](const StaticPropertyRef& r) -> std::string {
               return std::format(
-                  "StaticProperty[{}]", FormatStaticPropertyTarget(r.target));
+                  "StaticProperty[{}]",
+                  FormatStaticPropertyTarget(names_, r.target));
             },
             [](const RoutedValueRef& r) -> std::string {
               return std::format("RoutedValueRef[{}]", r.id.value);
@@ -930,7 +1056,7 @@ class HirDumper {
             [](const RoutedObjectRef& r) -> std::string {
               return std::format("RoutedObjectRef[{}]", r.id.value);
             },
-            [](const ScopeArgumentRef& r) -> std::string {
+            [&](const ScopeArgumentRef& r) -> std::string {
               return std::visit(
                   Overloaded{
                       [](const RoutedObjectRef& o) -> std::string {
@@ -943,10 +1069,10 @@ class HirDumper {
                         }
                         return out + "]";
                       },
-                      [](const LoopBlocksRef& l) -> std::string {
+                      [&](const LoopBlocksRef& l) -> std::string {
                         return std::format(
                             "Scope[loop {} of class {} on object {}]",
-                            l.loop.value, l.scope_class.value,
+                            l.loop.value, names_.ScopeClass(l.scope_class),
                             l.holder.id.value);
                       },
                       [](const DisableTarget& t) -> std::string {
@@ -976,35 +1102,36 @@ class HirDumper {
             [](const PatternVarRef& r) -> std::string {
               return std::format("PatternVar[{}]", r.pattern.value);
             },
-            [](const NamespaceValueRef& r) -> std::string {
-              return std::format("NamespaceValue({})", FormatNamespaceValue(r));
+            [&](const NamespaceValueRef& r) -> std::string {
+              return std::format(
+                  "NamespaceValue({})", FormatNamespaceValue(names_, r));
             },
         },
         p);
   }
 
-  static auto FormatSealedCell(const ValueTarget& cell) -> std::string {
+  auto FormatSealedCell(const ValueTarget& cell) const -> std::string {
     return std::visit(
         Overloaded{
             [](const RoutedValueRef& r) -> std::string {
               return std::format("routed_ref={}", r.id.value);
             },
-            [](const NamespaceValueRef& r) -> std::string {
-              return std::format("var={}", FormatNamespaceValue(r));
+            [&](const NamespaceValueRef& r) -> std::string {
+              return std::format("var={}", FormatNamespaceValue(names_, r));
             },
-            [](const StaticPropertyRef& r) -> std::string {
+            [&](const StaticPropertyRef& r) -> std::string {
               return std::format(
                   "var=StaticProperty[{}]",
-                  FormatStaticPropertyTarget(r.target));
+                  FormatStaticPropertyTarget(names_, r.target));
             },
         },
         cell);
   }
 
-  static auto FormatPrefixCell(const PrefixCell& storage) -> std::string {
+  auto FormatPrefixCell(const PrefixCell& storage) const -> std::string {
     return std::visit(
         Overloaded{
-            [](const ValueTarget& cell) -> std::string {
+            [&](const ValueTarget& cell) -> std::string {
               return FormatSealedCell(cell);
             },
             [](const ProceduralVarRef& r) -> std::string {
@@ -1051,15 +1178,15 @@ class HirDumper {
         part);
   }
 
-  static auto FormatStaticPrefix(const StaticPrefix& static_prefix)
+  auto FormatStaticPrefix(const StaticPrefix& static_prefix) const
       -> std::string {
     return std::format(
         "{} part={}", FormatPrefixCell(static_prefix.cell),
         FormatPrefixPart(static_prefix.part));
   }
 
-  static auto FormatSensitivityList(
-      std::span<const StaticPrefix> static_prefixes) -> std::string {
+  auto FormatSensitivityList(
+      std::span<const StaticPrefix> static_prefixes) const -> std::string {
     std::string out = "[";
     for (std::size_t i = 0; i < static_prefixes.size(); ++i) {
       if (i != 0) out += ", ";
@@ -1069,7 +1196,7 @@ class HirDumper {
     return out;
   }
 
-  static auto FormatCells(std::span<const StaticPrefix> cells) -> std::string {
+  auto FormatCells(std::span<const StaticPrefix> cells) const -> std::string {
     return std::format("cells={}", FormatSensitivityList(cells));
   }
 
@@ -1093,7 +1220,7 @@ class HirDumper {
     throw InternalError("HirDumper::FormatWriteReach: unknown WriteReach");
   }
 
-  static auto FormatWritten(std::span<const WrittenPart> written)
+  auto FormatWritten(std::span<const WrittenPart> written) const
       -> std::string {
     std::string out = "[";
     for (std::size_t i = 0; i < written.size(); ++i) {
@@ -1107,7 +1234,7 @@ class HirDumper {
     return out;
   }
 
-  static auto FormatSummary(const AccessSummary& summary) -> std::string {
+  auto FormatSummary(const AccessSummary& summary) const -> std::string {
     std::string out = std::format(
         "reads={} writes={} declared={} calls=[",
         FormatSensitivityList(summary.reads), FormatWritten(summary.writes),
@@ -1148,10 +1275,10 @@ class HirDumper {
     return std::format("DelayControl duration=Expr[{}]", d.duration.value);
   }
 
-  static auto FormatEventEntry(const EventEntry& entry) -> std::string {
+  auto FormatEventEntry(const EventEntry& entry) const -> std::string {
     const std::string occurrence = std::visit(
         Overloaded{
-            [](const ValueChange& c) {
+            [&](const ValueChange& c) {
               return std::format(
                   "signal=Expr[{}] edge={} {}", c.signal.value,
                   FormatEventEdge(c.edge), FormatCells(c.cells));
@@ -1164,7 +1291,7 @@ class HirDumper {
         "{{{}{}}}", occurrence, FormatCondition(entry.condition));
   }
 
-  static auto FormatEventControl(const EventControl& e) -> std::string {
+  auto FormatEventControl(const EventControl& e) const -> std::string {
     std::string out = "EventControl entries=[";
     for (std::size_t i = 0; i < e.entries.size(); ++i) {
       if (i != 0) out += ", ";
@@ -1174,13 +1301,12 @@ class HirDumper {
     return out;
   }
 
-  static auto FormatTimingControlHeader(const TimingControl& tc)
-      -> std::string {
+  auto FormatTimingControlHeader(const TimingControl& tc) const -> std::string {
     return std::visit(
         Overloaded{
             [](const DelayControl& d) { return FormatDelayControl(d); },
-            [](const EventControl& e) { return FormatEventControl(e); },
-            [](const ImplicitEventControl& ie) -> std::string {
+            [&](const EventControl& e) { return FormatEventControl(e); },
+            [&](const ImplicitEventControl& ie) -> std::string {
               return std::format(
                   "ImplicitEventControl sensitivity={}",
                   FormatSensitivityList(ie.sensitivity_list));
@@ -1194,18 +1320,18 @@ class HirDumper {
         tc);
   }
 
-  static auto FormatDelayOrEventControl(const DelayOrEventControl& control)
+  auto FormatDelayOrEventControl(const DelayOrEventControl& control) const
       -> std::string {
     return std::visit(
         Overloaded{
             [](const DelayControl& d) { return FormatDelayControl(d); },
-            [](const EventControl& e) { return FormatEventControl(e); },
-            [](const RepeatedEventControl& r) -> std::string {
+            [&](const EventControl& e) { return FormatEventControl(e); },
+            [&](const RepeatedEventControl& r) -> std::string {
               return std::format(
                   "RepeatedEventControl count=Expr[{}] event={}", r.count.value,
                   FormatEventControl(r.event));
             },
-            [](const ClockingDriveControl& c) -> std::string {
+            [&](const ClockingDriveControl& c) -> std::string {
               return std::format(
                   "ClockingDriveControl cycles={} landing={}",
                   c.cycles.has_value()
@@ -1218,10 +1344,10 @@ class HirDumper {
                                 "ClockingBlock[{}].clockvar[{}]",
                                 own.block.value, own.clockvar.value);
                           },
-                          [](const PublishedLanding& published) {
+                          [&](const PublishedLanding& published) {
                             return std::format(
-                                "ScopeClass[{}].callable[{}] on {}",
-                                published.scope_class.value,
+                                "{}.callable[{}] on {}",
+                                names_.ScopeClass(published.scope_class),
                                 published.callable.value,
                                 std::visit(
                                     Overloaded{
@@ -1254,11 +1380,11 @@ class HirDumper {
     throw InternalError("FormatTakeoverLevel: unknown takeover level");
   }
 
-  static auto FormatEffectTiming(const EffectTiming& timing) -> std::string {
+  auto FormatEffectTiming(const EffectTiming& timing) const -> std::string {
     return std::visit(
         Overloaded{
             [](const ImmediateEffect&) -> std::string { return "immediate"; },
-            [](const NonBlockingEffect& nb) -> std::string {
+            [&](const NonBlockingEffect& nb) -> std::string {
               return nb.control.has_value()
                          ? std::format(
                                "nonblocking control={}",
@@ -1388,15 +1514,16 @@ class HirDumper {
                   "StructuralSubroutine[{}] \"{}\"", u.subroutine.value,
                   decl.name);
             },
-            [](const MethodCallRef& m) -> std::string {
+            [this](const MethodCallRef& m) -> std::string {
               return std::format(
                   "Method target={} recv=Expr[{}] mode={}",
-                  FormatInstanceMethodCallee(m.callee), m.receiver.value,
-                  FormatInvocationMode(m.mode));
+                  FormatInstanceMethodCallee(names_, m.callee),
+                  m.receiver.value, FormatInvocationMode(m.mode));
             },
-            [](const StaticMethodCallRef& s) -> std::string {
+            [this](const StaticMethodCallRef& s) -> std::string {
               return std::format(
-                  "StaticMethod target={} {}", FormatClassMethod(s.callee),
+                  "StaticMethod target={} {}",
+                  FormatClassMethod(names_, s.callee),
                   FormatRunTimeClassOf(s.run_time_class));
             },
             [](const SystemSubroutineRef& s) -> std::string {
@@ -1430,11 +1557,11 @@ class HirDumper {
                             " lowest_index=Expr[{}]", a.lowest_index->value)
                       : std::string{});
             },
-            [](const PastValueRef& p) -> std::string {
+            [this](const PastValueRef& p) -> std::string {
               return std::format(
                   "PastValue clock={}", FormatEventControl(p.clock));
             },
-            [](const ValueChangeRef& v) -> std::string {
+            [this](const ValueChangeRef& v) -> std::string {
               return std::format(
                   "ValueChange reading={} clock={}",
                   support::ValueChangeReadingName(v.reading),
@@ -1468,19 +1595,18 @@ class HirDumper {
                                 },
                                 [&](const NamespaceDeclaringScope& space) {
                                   return std::format(
-                                      "declaring_scope=Namespace[{}] "
-                                      "defaults={}",
-                                      space.owner.value,
+                                      "declaring_scope={} defaults={}",
+                                      names_.Namespace(space.owner),
                                       omitted(space.defaults));
                                 }},
                             *f.declaring_scope)
                       : "declaring_scope=none",
                   decl.name);
             },
-            [](const NamespaceSubroutineRef& e) -> std::string {
+            [this](const NamespaceSubroutineRef& e) -> std::string {
               return std::format(
-                  "NamespaceSubroutine Namespace[{}].Subroutine[{}]",
-                  e.owner.value, e.subroutine.value);
+                  "NamespaceSubroutine {}.Subroutine[{}]",
+                  names_.Namespace(e.owner), e.subroutine.value);
             },
             [this](const PublishedScopeMethodRef& e) -> std::string {
               const ScopeClassSignature& published =
@@ -1574,7 +1700,7 @@ class HirDumper {
     }
   }
 
-  static auto FormatValueRangeForm(const ValueRangeForm& form) -> std::string {
+  auto FormatValueRangeForm(const ValueRangeForm& form) const -> std::string {
     return std::visit(
         Overloaded{
             [](const SimpleValueRange& r) -> std::string {
@@ -1590,10 +1716,10 @@ class HirDumper {
               return std::format(
                   "[Expr[{}] +/- Expr[{}]]", r.center.value, r.tolerance.value);
             },
-            [](const RelativeToleranceRange& r) -> std::string {
+            [&](const RelativeToleranceRange& r) -> std::string {
               return std::format(
-                  "[Expr[{}] +%- Expr[{}]] product=Type[{}]", r.center.value,
-                  r.tolerance.value, r.product_type.value);
+                  "[Expr[{}] +%- Expr[{}]] product={}", r.center.value,
+                  r.tolerance.value, names_.Type(r.product_type));
             }},
         form);
   }
@@ -1608,7 +1734,7 @@ class HirDumper {
         "InsideExpr lhs=Expr[{}] items=[{}]", in.lhs.value, items);
   }
 
-  [[nodiscard]] static auto FormatPattern(const Pattern& p) -> std::string {
+  [[nodiscard]] auto FormatPattern(const Pattern& p) const -> std::string {
     std::string formatted = std::visit(
         Overloaded{
             [](const WildcardPattern&) -> std::string {
@@ -1618,8 +1744,8 @@ class HirDumper {
               return std::format(
                   "ConstantPattern value=Expr[{}]", c.value.value);
             },
-            [](const VariablePattern& v) -> std::string {
-              return std::format("VariablePattern \"{}\"", v.name);
+            [&](const VariablePattern& v) -> std::string {
+              return std::format("VariablePattern{}", FormatLocalName(v.name));
             },
             [](const TaggedPattern& t) -> std::string {
               if (!t.value_pattern.has_value()) {
@@ -1642,7 +1768,7 @@ class HirDumper {
             },
         },
         p.data);
-    return std::format("{} : Type[{}]", formatted, p.subject_type.value);
+    return std::format("{} : {}", formatted, names_.Type(p.subject_type));
   }
 
   static auto FormatExprIds(std::span<const ExprId> ids) -> std::string {
@@ -1654,7 +1780,7 @@ class HirDumper {
     return out;
   }
 
-  static auto FormatModeTarget(const auto& target) -> std::string {
+  auto FormatModeTarget(const auto& target) const -> std::string {
     return std::visit(
         Overloaded{
             [](const RandomVariableMode& m) -> std::string {
@@ -1667,9 +1793,9 @@ class HirDumper {
               return std::format(
                   "object=Expr[{}] block={}", m.object.value, m.name);
             },
-            [](const StaticConstraintBlockMode& m) -> std::string {
+            [&](const StaticConstraintBlockMode& m) -> std::string {
               return std::format(
-                  "static_block={}::{}", FormatClass(m.introducer), m.block);
+                  "static_block={}::{}", names_.Class(m.introducer), m.block);
             }},
         target);
   }
@@ -1677,7 +1803,7 @@ class HirDumper {
   [[nodiscard]] auto FormatExpr(const Expr& e) const -> std::string {
     std::string formatted = std::visit(
         Overloaded{
-            [](const PrimaryExpr& p) -> std::string {
+            [&](const PrimaryExpr& p) -> std::string {
               return FormatPrimary(p.data);
             },
             [](const UnaryExpr& u) -> std::string {
@@ -1695,13 +1821,13 @@ class HirDumper {
                   "ConditionalExpr clauses={} then=Expr[{}] else=Expr[{}]",
                   c.conditions.size(), c.then_value.value, c.else_value.value);
             },
-            [](const AssignExpr& a) -> std::string {
+            [&](const AssignExpr& a) -> std::string {
               const std::string op_str =
-                  a.compound.has_value() ? std::format(
-                                               " op={} at=Type[{}]",
-                                               FormatBinaryOp(a.compound->op),
-                                               a.compound->applied_at.value)
-                                         : std::string{};
+                  a.compound.has_value()
+                      ? std::format(
+                            " op={} at={}", FormatBinaryOp(a.compound->op),
+                            names_.Type(a.compound->applied_at))
+                      : std::string{};
               return std::format(
                   "AssignExpr timing={}{} lhs=Expr[{}] rhs=Expr[{}]",
                   FormatEffectTiming(a.timing), op_str, a.lhs.value,
@@ -1756,7 +1882,7 @@ class HirDumper {
               return std::format(
                   "ElaborationConstantExpr constant={}", c.constant.value);
             },
-            [](const ValueRangeExpr& r) -> std::string {
+            [&](const ValueRangeExpr& r) -> std::string {
               return std::format(
                   "ValueRangeExpr {}", FormatValueRangeForm(r.form));
             },
@@ -1778,10 +1904,11 @@ class HirDumper {
                   "MemberAccessExpr base=Expr[{}] field={}",
                   sel.base_value.value, sel.field_index.value);
             },
-            [](const ClassPropertyAccessExpr& sel) -> std::string {
+            [&](const ClassPropertyAccessExpr& sel) -> std::string {
               return std::format(
                   "ClassPropertyAccessExpr base=Expr[{}] target={}",
-                  sel.base_value.value, FormatClassPropertyTarget(sel.target));
+                  sel.base_value.value,
+                  FormatClassPropertyTarget(names_, sel.target));
             },
             [](const StaticMemberAccessExpr& sel) -> std::string {
               return std::format(
@@ -1810,11 +1937,12 @@ class HirDumper {
                   sel.component);
               return std::format(
                   "InterfaceMemberAccessExpr handle=Expr[{}] interface={} "
-                  "steps={} ScopeClass[{}].{}",
+                  "steps={} {}.{}",
                   sel.instance.handle.value,
                   unit_->scope_classes.KeyOf(sel.instance.scope_class)
                       .unit_name,
-                  sel.instance.steps.size(), sel.scope_class.value, component);
+                  sel.instance.steps.size(), names_.ScopeClass(sel.scope_class),
+                  component);
             },
             [](const ConcatExpr& c) -> std::string {
               std::string operands;
@@ -1907,15 +2035,16 @@ class HirDumper {
               return std::format(
                   "DynamicArrayNewExpr size=Expr[{}]", n.size.value);
             },
-            [](const ClassNewExpr& n) -> std::string {
+            [&](const ClassNewExpr& n) -> std::string {
               std::string args;
               for (std::size_t i = 0; i < n.arguments.size(); ++i) {
                 if (i != 0) args += ", ";
                 args += std::format("Expr[{}]", n.arguments[i].value);
               }
               return std::format(
-                  "ClassNewExpr class={} args=[{}] {}", FormatClass(n.class_id),
-                  args, FormatRunTimeClassOf(n.run_time_class));
+                  "ClassNewExpr class={} args=[{}] {}",
+                  names_.Class(n.class_id), args,
+                  FormatRunTimeClassOf(n.run_time_class));
             },
             [](const CopyClassExpr& n) -> std::string {
               return std::format(
@@ -1957,7 +2086,7 @@ class HirDumper {
                   FormatAssignmentValidity(c.validity),
                   FormatRunTimeClassOf(c.destination_run_time_class));
             },
-            [](const CovergroupNewExpr& n) -> std::string {
+            [&](const CovergroupNewExpr& n) -> std::string {
               std::string args;
               for (std::size_t i = 0; i < n.arguments.size(); ++i) {
                 if (i != 0) args += ", ";
@@ -1969,10 +2098,10 @@ class HirDumper {
                       : std::string{};
               return std::format(
                   "CovergroupNewExpr covergroup={} args=[{}]{} {}",
-                  FormatCovergroup(n.covergroup), args, embedding,
+                  names_.Covergroup(n.covergroup), args, embedding,
                   FormatDeclaringInstance(n.declaring_instance));
             },
-            [](const CovergroupMethodCallExpr& c) -> std::string {
+            [&](const CovergroupMethodCallExpr& c) -> std::string {
               std::string args;
               for (std::size_t i = 0; i < c.arguments.size(); ++i) {
                 if (i != 0) args += ", ";
@@ -1983,14 +2112,14 @@ class HirDumper {
               return std::format(
                   "CovergroupMethodCallExpr covergroup={} {} method={} "
                   "args=[{}]",
-                  FormatCovergroup(c.covergroup),
+                  names_.Covergroup(c.covergroup),
                   FormatCovergroupReach(c.receiver, c.item),
                   CovergroupMethodLabel(c.method), args);
             },
-            [](const CovergroupOptionsExpr& o) -> std::string {
+            [&](const CovergroupOptionsExpr& o) -> std::string {
               return std::format(
                   "CovergroupOptionsExpr covergroup={} {}",
-                  FormatCovergroup(o.covergroup),
+                  names_.Covergroup(o.covergroup),
                   FormatCovergroupReach(o.receiver, o.item));
             },
             [](const RandomizeExpr& r) -> std::string {
@@ -2023,7 +2152,7 @@ class HirDumper {
                       }},
                   r.target);
             },
-            [](const RandModeSetExpr& m) -> std::string {
+            [&](const RandModeSetExpr& m) -> std::string {
               return std::format(
                   "RandModeSetExpr {} on=Expr[{}]", FormatModeTarget(m.target),
                   m.on.value);
@@ -2032,18 +2161,18 @@ class HirDumper {
               return std::format(
                   "RandModeGetExpr variable=Expr[{}]", m.target.variable.value);
             },
-            [](const ConstraintModeSetExpr& m) -> std::string {
+            [&](const ConstraintModeSetExpr& m) -> std::string {
               return std::format(
                   "ConstraintModeSetExpr {} on=Expr[{}]",
                   FormatModeTarget(m.target), m.on.value);
             },
-            [](const ConstraintModeGetExpr& m) -> std::string {
+            [&](const ConstraintModeGetExpr& m) -> std::string {
               return std::format(
                   "ConstraintModeGetExpr {}", FormatModeTarget(m.target));
             },
         },
         e.data);
-    return std::format("type=Type[{}] {}", e.type.value, formatted);
+    return std::format("type={} {}", names_.Type(e.type), formatted);
   }
 
   [[nodiscard]] auto FormatProcExpr(const ProceduralBody& p, ExprId id) const
@@ -2051,21 +2180,39 @@ class HirDumper {
     return FormatExpr(p.exprs.Get(id));
   }
 
+  // Whether the dump lists every entry of the unit's pools, or only what the
+  // unit itself declares, every other entry being written where it is used.
+  [[nodiscard]] auto ListsEveryEntry() const -> bool {
+    switch (names_.Form()) {
+      case DumpForm::kReadable:
+        return true;
+      case DumpForm::kStable:
+        return false;
+    }
+    throw InternalError("HirDumper::ListsEveryEntry: unknown DumpForm");
+  }
+
   void DumpUnit(const CompilationUnit& u) {
-    unit_ = &u;
+    EnterUnit(u);
     Line(std::format("CompilationUnit \"{}\"", u.name));
     Indent();
+    const bool every_entry = ListsEveryEntry();
 
-    Line("Types:");
-    Indent();
-    for (const TypeId id : u.types.Ids()) {
-      Line(std::format("[{}] {}", id.value, FormatType(u.types.Get(id))));
+    if (every_entry) {
+      Line("Types:");
+      Indent();
+      for (const TypeId id : u.types.Ids()) {
+        Line(
+            std::format(
+                "[{}] {}", id.value, FormatType(names_, u.types.Get(id))));
+      }
+      Dedent();
     }
-    Dedent();
 
     Line("Type definitions:");
     Indent();
     for (const auto& [declaration, definition] : u.type_definitions) {
+      if (!every_entry && declaration.unit_name != u.name) continue;
       Line(
           std::format(
               "{} {}", FormatTypeDeclaration(declaration),
@@ -2077,10 +2224,18 @@ class HirDumper {
       DumpForeignImport(id.value, u.foreign_imports.Get(id));
     }
 
+    std::string supplied = "Supplied pieces:";
+    for (const source::SpanId piece : u.supplied_pieces) {
+      supplied +=
+          std::format(" {}.{}", piece.owner.value, piece.local_id.value);
+    }
+    Line(supplied);
+
     for (const NamespaceId id : u.namespaces.Ids()) {
+      if (!every_entry && !u.namespaces.IsOwn(id)) continue;
       Line(
           std::format(
-              "Namespace[{}] \"{}\"{}", id.value,
+              "{} \"{}\"{}", names_.Namespace(id),
               u.namespaces.KeyOf(id).unit_name,
               u.namespaces.IsOwn(id) ? " own" : ""));
       Indent();
@@ -2089,8 +2244,8 @@ class HirDumper {
         const NamespaceVariable& variable = declared.variables.Get(at);
         Line(
             std::format(
-                "Variable[{}] \"{}\" : Type[{}]", at.value,
-                support::DisplayOf(variable.name), variable.type.value));
+                "Variable[{}] \"{}\" : {}", at.value,
+                support::DisplayOf(variable.name), names_.Type(variable.type)));
       }
       for (const NamespaceSubroutineId at : declared.subroutines.Ids()) {
         Line(
@@ -2107,9 +2262,11 @@ class HirDumper {
       Indent();
       for (const ClassId id : u.classes.Ids()) {
         if (!u.classes.IsOwn(id)) {
+          if (!every_entry) continue;
           Line(
               std::format(
-                  "[{}] of {} \"{}\"", id.value, u.classes.KeyOf(id).unit_name,
+                  "{} of {} \"{}\"", names_.Class(id),
+                  u.classes.KeyOf(id).unit_name,
                   support::DisplayOf(u.classes.PathOf(id))));
           continue;
         }
@@ -2117,7 +2274,7 @@ class HirDumper {
         if (declaring == class_declaring_scopes_.end()) {
           Line(
               std::format(
-                  "[{}] <declared> \"{}\"", id.value,
+                  "{} <declared> \"{}\"", names_.Class(id),
                   support::DisplayOf(u.classes.PathOf(id))));
           continue;
         }
@@ -2135,9 +2292,10 @@ class HirDumper {
       Indent();
       for (const CovergroupId id : u.covergroups.Ids()) {
         if (!u.covergroups.IsOwn(id)) {
+          if (!every_entry) continue;
           Line(
               std::format(
-                  "[{}] of {} \"{}\"", id.value,
+                  "{} of {} \"{}\"", names_.Covergroup(id),
                   u.covergroups.KeyOf(id).unit_name,
                   support::DisplayOf(u.covergroups.PathOf(id))));
           continue;
@@ -2146,7 +2304,7 @@ class HirDumper {
         if (declaring == covergroup_declaring_scopes_.end()) {
           Line(
               std::format(
-                  "[{}] <declared> \"{}\"", id.value,
+                  "{} <declared> \"{}\"", names_.Covergroup(id),
                   support::DisplayOf(u.covergroups.PathOf(id))));
           continue;
         }
@@ -2163,25 +2321,27 @@ class HirDumper {
       Indent();
       for (const ScopeClassId id : u.scope_classes.Ids()) {
         const ScopeClassKey& key = u.scope_classes.KeyOf(id);
+        if (!every_entry && key.unit_name != u.name) continue;
         if (!u.scope_classes.IsRecorded(id)) {
           Line(
               std::format(
-                  "[{}] {}::{} <named>", id.value, key.unit_name,
+                  "{} {}::{} <named>", names_.ScopeClass(id), key.unit_name,
                   support::DisplayOf(key.class_path)));
           continue;
         }
         const ScopeClassSignature& record = u.scope_classes.Get(id);
         Line(
             std::format(
-                "[{}] {}::{}", id.value, key.unit_name,
+                "{} {}::{}", names_.ScopeClass(id), key.unit_name,
                 support::DisplayOf(key.class_path)));
         Indent();
         for (const PublishedMemberId member_id : record.members.Ids()) {
           const PublishedMember& member = record.members.Get(member_id);
           Line(
               std::format(
-                  "[{}] \"{}\" : Type[{}]{}", member_id.value, member.name,
-                  member.type.value, FormatPublishedStorage(member.storage)));
+                  "[{}] \"{}\" : {}{}", member_id.value, member.name,
+                  names_.Type(member.type),
+                  FormatPublishedStorage(member.storage)));
         }
         for (const PublishedExternId extern_id : record.externs.Ids()) {
           const PublishedExtern& published = record.externs.Get(extern_id);
@@ -2293,13 +2453,13 @@ class HirDumper {
             FormatGuard(bin.iff)));
   }
 
-  static auto FormatSelect(const CrossSelect& select) -> std::string {
+  auto FormatSelect(const CrossSelect& select) const -> std::string {
     return std::visit(
         Overloaded{
             [](const SelectAll&) -> std::string { return "all"; },
-            [](const SelectBinsOf& b) -> std::string {
+            [&](const SelectBinsOf& b) -> std::string {
               std::string text = std::format(
-                  "binsof({}{})", FormatCoverpoint(b.point),
+                  "binsof({}{})", FormatCoverpoint(names_, b.point),
                   b.construct.has_value()
                       ? std::format(".Bins[{}]", b.construct->value)
                       : std::string{});
@@ -2341,7 +2501,7 @@ class HirDumper {
       const StructuralScope& declaring) {
     const CovergroupDecl& c = CodeOf(declaring, id);
     const StructuralScope* outer = std::exchange(own_scope_, &declaring);
-    Line(std::format("[{}] covergroup \"{}\"", id.value, name));
+    Line(std::format("{} covergroup \"{}\"", names_.Covergroup(id), name));
     Indent();
     const PublishedCovergroup& published = unit_->covergroups.Published(id);
     if (published.instance_scope.has_value()) {
@@ -2370,7 +2530,7 @@ class HirDumper {
     if (c.base.has_value()) {
       Line(
           std::format(
-              "Extends: {} {}", FormatCovergroup(*c.base),
+              "Extends: {} {}", names_.Covergroup(*c.base),
               FormatDeclaringInstance(c.base_declaring_instance)));
     }
     std::visit(
@@ -2393,7 +2553,7 @@ class HirDumper {
               "coverpoint \"{}\" : Expr[{}]{}{}", point.name,
               point.expression.value, FormatGuard(point.iff),
               point.replaces.has_value()
-                  ? " replaces " + FormatCoverpoint(*point.replaces)
+                  ? " replaces " + FormatCoverpoint(names_, *point.replaces)
                   : std::string{}));
       Indent();
       DumpOptions(point.options);
@@ -2404,14 +2564,14 @@ class HirDumper {
       std::string targets;
       for (const CoverpointRef& target : cross.targets) {
         if (!targets.empty()) targets += ", ";
-        targets += FormatCoverpoint(target);
+        targets += FormatCoverpoint(names_, target);
       }
       Line(
           std::format(
               "cross \"{}\" [{}]{}{}", cross.name, targets,
               FormatGuard(cross.iff),
               cross.replaces.has_value()
-                  ? " replaces " + FormatCross(*cross.replaces)
+                  ? " replaces " + FormatCross(names_, *cross.replaces)
                   : std::string{}));
       Indent();
       DumpOptions(cross.options);
@@ -2443,7 +2603,7 @@ class HirDumper {
     const StructuralScope* outer = std::exchange(own_scope_, &declaring);
     const std::string kind =
         declared.is_interface_class ? "interface class" : "class";
-    Line(std::format("[{}] {} \"{}\"", id.value, kind, name));
+    Line(std::format("{} {} \"{}\"", names_.Class(id), kind, name));
     Indent();
     if (declared.of_instances) {
       Line("Of instances");
@@ -2455,31 +2615,31 @@ class HirDumper {
               support::DisplayOf(*declared.instance_scope)));
     }
     if (declared.base.has_value()) {
-      Line(std::format("Extends: {}", FormatClass(*declared.base)));
+      Line(std::format("Extends: {}", names_.Class(*declared.base)));
     }
     for (const auto& impl : declared.implements) {
-      Line(std::format("Implements: {}", FormatClass(impl)));
+      Line(std::format("Implements: {}", names_.Class(impl)));
     }
     for (const ConformingBehavior& answered : declared.conforming) {
       Line(
           std::format(
               "Conforms: {} <- {}",
-              FormatClassMethod(answered.interface_behavior),
+              FormatClassMethod(names_, answered.interface_behavior),
               answered.answered_by.has_value()
-                  ? FormatClassMethod(*answered.answered_by)
+                  ? FormatClassMethod(names_, *answered.answered_by)
                   : std::string{"nothing"}));
     }
     for (const DeclaredProperty& field : declared.properties) {
       Line(
           std::format(
-              "{}:Type[{}]{}", field.name, field.type.value,
+              "{}:{}{}", field.name, names_.Type(field.type),
               field.copied ? "" : " not copied"));
     }
     for (const DeclaredStatic& field : declared.static_properties) {
       Line(
           std::format(
-              "static {}:Type[{}]", support::DisplayOf(field.name),
-              field.type.value));
+              "static {}:{}", support::DisplayOf(field.name),
+              names_.Type(field.type)));
     }
     for (const auto& init : c.field_inits) {
       Line(
@@ -2490,7 +2650,7 @@ class HirDumper {
     for (const MethodId id : c.methods.Ids()) {
       DumpSubroutine(
           "Method", id.value, c.methods.Get(id), c.procedural_scopes,
-          FormatMethodDispatch(declared.methods.Get(id).dispatch));
+          FormatMethodDispatch(names_, declared.methods.Get(id).dispatch));
     }
     DumpSubroutine("Constructor", 0, c.constructor, c.procedural_scopes, "");
     if (declared.base.has_value()) {
@@ -2522,7 +2682,7 @@ class HirDumper {
       Line(
           std::format(
               "RunTimeClassReference[{}]: {} on instances ({})", id.value,
-              FormatClass(referenced.cls), positions));
+              names_.Class(referenced.cls), positions));
     }
     Dedent();
     own_scope_ = outer;
@@ -2542,9 +2702,9 @@ class HirDumper {
 
   // Where a covergroup member is reached: through an instance, or through the
   // type where no instance is named, and on one of its items where one is.
-  static auto FormatCovergroupReach(
+  auto FormatCovergroupReach(
       const CovergroupReceiver& receiver,
-      const std::optional<CoverageItemRef>& item) -> std::string {
+      const std::optional<CoverageItemRef>& item) const -> std::string {
     std::string reach = std::visit(
         Overloaded{
             [](const CovergroupInstanceReceiver& r) {
@@ -2556,7 +2716,7 @@ class HirDumper {
             }},
         receiver);
     if (item.has_value()) {
-      reach += std::format(" item={}", FormatCoverageItem(*item));
+      reach += std::format(" item={}", FormatCoverageItem(names_, *item));
     }
     return reach;
   }
@@ -2570,7 +2730,7 @@ class HirDumper {
     return out;
   }
 
-  static auto FormatPublication(const ScopePublication& published)
+  auto FormatPublication(const ScopePublication& published) const
       -> std::string {
     std::string positions;
     const auto add = [&](std::string position) {
@@ -2585,9 +2745,9 @@ class HirDumper {
               [](const StructuralDataObjectId& id) {
                 return std::format("StructuralDataObject[{}]", id.value);
               },
-              [](const CovergroupBlockEvent& event) {
+              [&](const CovergroupBlockEvent& event) {
                 return std::format(
-                    "BlockEvent of Covergroup[{}]", event.covergroup.value);
+                    "BlockEvent of {}", names_.Covergroup(event.covergroup));
               },
               [](const InstanceMemberId& id) {
                 return std::format("InstanceMember[{}]", id.value);
@@ -2623,31 +2783,28 @@ class HirDumper {
     return positions;
   }
 
-  static auto FormatPublishedScopeRef(const PublishedScopeRef& names)
+  auto FormatPublishedScopeRef(const PublishedScopeRef& published) const
       -> std::string {
     return std::visit(
         Overloaded{
-            [](const PublishedMemberRef& member) {
+            [&](const PublishedMemberRef& member) {
               return std::format(
-                  "ScopeClass[{}].member[{}]", member.scope_class.value,
+                  "{}.member[{}]", names_.ScopeClass(member.scope_class),
                   member.member.value);
             },
-            [](const PublishedGenerateLoopRef& loop) {
+            [&](const PublishedGenerateLoopRef& loop) {
               return std::format(
-                  "ScopeClass[{}].loop[{}][Expr[{}]] as "
-                  "ScopeClass[{}]",
-                  loop.scope_class.value, loop.loop.value, loop.position.value,
-                  loop.result_class.value);
+                  "{}.loop[{}][Expr[{}]] as {}",
+                  names_.ScopeClass(loop.scope_class), loop.loop.value,
+                  loop.position.value, names_.ScopeClass(loop.result_class));
             },
-            [](const PublishedGenerateBlockRef& block) {
+            [&](const PublishedGenerateBlockRef& block) {
               return std::format(
-                  "ScopeClass[{}].choice[{}] as "
-                  "ScopeClass[{}]",
-                  block.scope_class.value, block.choice.value,
-                  block.result_class.value);
+                  "{}.choice[{}] as {}", names_.ScopeClass(block.scope_class),
+                  block.choice.value, names_.ScopeClass(block.result_class));
             },
         },
-        names);
+        published);
   }
 
   static auto FormatSelectionChoice(
@@ -2669,17 +2826,17 @@ class HirDumper {
         branch);
   }
 
-  static auto FormatRouteWalk(
-      const RouteBase& base, const std::vector<PathStep>& steps)
+  auto FormatRouteWalk(
+      const RouteBase& base, const std::vector<PathStep>& steps) const
       -> std::string {
     std::string out = std::visit(
         Overloaded{
             [](const InUnitBase& b) {
               return std::format("self^{}", b.hops.value);
             },
-            [](const EnclosingScopeBase& b) {
+            [&](const EnclosingScopeBase& b) {
               return std::format(
-                  "enclosing ScopeClass[{}] past {}", b.scope_class.value,
+                  "enclosing {} past {}", names_.ScopeClass(b.scope_class),
                   b.passed.value);
             }},
         base);
@@ -2692,7 +2849,7 @@ class HirDumper {
               [](const InterfacePortId& port) {
                 return std::format("InterfacePort[{}]", port.value);
               },
-              [](const PublishedScopeRef& published) {
+              [&](const PublishedScopeRef& published) {
                 return FormatPublishedScopeRef(published);
               }},
           step.names);
@@ -2701,63 +2858,63 @@ class HirDumper {
     return out;
   }
 
-  static auto FormatLeaf(const DataLeaf& leaf) -> std::string {
+  auto FormatLeaf(const DataLeaf& leaf) const -> std::string {
     const std::string at = std::visit(
         Overloaded{
             [](const StructuralDataObjectLeaf& l) {
               return std::format(" . StructuralDataObject[{}]", l.object.value);
             },
-            [](const PublishedMemberLeaf& l) {
+            [&](const PublishedMemberLeaf& l) {
               return std::format(
-                  " . ScopeClass[{}].member[{}]", l.scope_class.value,
+                  " . {}.member[{}]", names_.ScopeClass(l.scope_class),
                   l.member.value);
             }},
         leaf);
     const DataCell cell = CellOf(leaf);
     return std::format(
-        "{} : Type[{}]{}", at, cell.type.value,
+        "{} : {}{}", at, names_.Type(cell.type),
         FormatPublishedStorage(cell.storage));
   }
 
-  static auto FormatLeaf(const ScopeLeaf& leaf) -> std::string {
-    return std::format(" : Type[{}] object", leaf.type.value);
+  auto FormatLeaf(const ScopeLeaf& leaf) const -> std::string {
+    return std::format(" : {} object", names_.Type(leaf.type));
   }
 
-  static auto FormatLeaf(const DisableLeaf& leaf) -> std::string {
+  auto FormatLeaf(const DisableLeaf& leaf) const -> std::string {
     return std::visit(
         Overloaded{
             [](const DisableTargetLeaf& l) {
               return std::format(
                   " . ProceduralScope[{}] : disable target", l.scope.value);
             },
-            [](const PublishedDisableTargetLeaf& l) {
+            [&](const PublishedDisableTargetLeaf& l) {
               return std::format(
-                  " . ScopeClass[{}].disable_target[{}]", l.scope_class.value,
+                  " . {}.disable_target[{}]", names_.ScopeClass(l.scope_class),
                   l.target.value);
             }},
         leaf);
   }
 
   template <typename Leaf>
-  static auto FormatRoute(const Route<Leaf>& r) -> std::string {
+  auto FormatRoute(const Route<Leaf>& r) const -> std::string {
     return FormatRouteWalk(r.base, r.steps) + FormatLeaf(r.leaf);
   }
 
-  static auto FormatRoute(const ViewPlaceRoute& r) -> std::string {
+  auto FormatRoute(const ViewPlaceRoute& r) const -> std::string {
     std::string routes;
     for (const RoutedValueRef& part : r.parts) {
       routes += std::format(" RoutedValueRef[{}]", part.id.value);
     }
     return std::format(
-        "ScopeClass[{}].view[{}].name[{}]{}", r.scope_class.value,
+        "{}.view[{}].name[{}]{}", names_.ScopeClass(r.scope_class),
         r.name.modport.value, r.name.port.value, routes);
   }
 
-  static auto FormatRoute(const ViewValueRoute& r) -> std::string {
+  auto FormatRoute(const ViewValueRoute& r) const -> std::string {
     return std::format(
-        "ScopeClass[{}].view[{}].name[{}] RoutedObjectRef[{}]",
-        r.scope_class.value, r.name.modport.value, r.name.port.value,
-        r.object.id.value);
+        "{}.view[{}].name[{}] RoutedObjectRef[{}]",
+        names_.ScopeClass(r.scope_class), r.name.modport.value,
+        r.name.port.value, r.object.id.value);
   }
 
   template <typename Walk, typename Id, typename Hash>
@@ -2778,8 +2935,8 @@ class HirDumper {
       const auto& v = s.structural_data_objects.Get(id);
       Line(
           std::format(
-              "StructuralDataObject[{}] \"{}\" : Type[{}]{}{}", id.value,
-              v.name, v.type.value, FormatStructuralDataObject(v),
+              "StructuralDataObject[{}] \"{}\" : {}{}{}", id.value, v.name,
+              names_.Type(v.type), FormatStructuralDataObject(v),
               v.lexical_scope.has_value()
                   ? std::format(
                         " lexical_scope=ProceduralScope[{}]",
@@ -2813,8 +2970,8 @@ class HirDumper {
       Line(
           std::format(
               "ExternDefinition StructuralSubroutine[{}] defines "
-              "ScopeClass[{}].extern[{}] on RoutedObjectRef[{}]",
-              defined.definition.value, defined.scope_class.value,
+              "{}.extern[{}] on RoutedObjectRef[{}]",
+              defined.definition.value, names_.ScopeClass(defined.scope_class),
               defined.of.value, defined.target.id.value));
     }
     for (const ForeignExportDecl& exported : s.foreign_exports) {
@@ -2827,12 +2984,12 @@ class HirDumper {
       for (std::size_t i = 0; i < exported.params.size(); ++i) {
         Line(
             std::format(
-                "Param[{}] {} {} {} : Type[{}]", i,
+                "Param[{}] {} {} {} : {}", i,
                 support::DpiDirectionName(exported.params[i].direction),
                 support::DpiRepresentationName(
                     exported.params[i].representation),
                 support::DpiPassingName(exported.params[i].passing),
-                exported.params[i].sv_type.value));
+                names_.Type(exported.params[i].sv_type)));
       }
       Dedent();
     }
@@ -2936,9 +3093,8 @@ class HirDumper {
       std::string alternatives;
       for (const InstanceAlternative& alternative : im.alternatives) {
         alternatives += std::format(
-            "{}ScopeClass[{}] {}", alternatives.empty() ? "" : " | ",
-            alternative.scope_class.value,
-            FormatAssignments(alternative.assignments));
+            "{}{}", alternatives.empty() ? "" : " | ",
+            FormatAssignments(names_, alternative.assignments));
       }
       std::string taken;
       if (im.alternatives.size() > 1) {
@@ -2968,13 +3124,13 @@ class HirDumper {
       Line(
           std::format(
               "RunTimeClass[{}]: {} on instances ({})", id.value,
-              FormatClass(slot.cls), instances));
+              names_.Class(slot.cls), instances));
     }
     for (const PortConnectionId id : s.port_connections.Ids()) {
       const auto& pc = s.port_connections.Get(id);
       const std::string body = std::visit(
           Overloaded{
-              [](const DataPortConnection& d) -> std::string {
+              [&](const DataPortConnection& d) -> std::string {
                 const std::string_view direction =
                     support::PortDirectionKeyword(d.direction);
                 const std::string endpoint = std::visit(
@@ -2982,7 +3138,7 @@ class HirDumper {
                         [](const PortCellEndpoint& c) -> std::string {
                           return std::format("cell=Expr[{}]", c.cell.value);
                         },
-                        [](const ValueRoute& r) -> std::string {
+                        [&](const ValueRoute& r) -> std::string {
                           return std::format("alias_to:{}", FormatRoute(r));
                         }},
                     d.endpoint);
@@ -3002,7 +3158,7 @@ class HirDumper {
                         }},
                     d.peer);
               },
-              [](const InterfacePortConnection& i) -> std::string {
+              [&](const InterfacePortConnection& i) -> std::string {
                 std::string peers;
                 for (const ObjectRoute& peer : i.peers) {
                   if (!peers.empty()) peers += ", ";
@@ -3045,10 +3201,10 @@ class HirDumper {
     }
     Line(
         std::format(
-            "{}[{}] {} \"{}\" : Type[{}]{}", label, index,
-            SubroutineKindName(d.kind), d.name, d.result_type.value, flags));
+            "{}[{}] {} \"{}\" : {}{}", label, index, SubroutineKindName(d.kind),
+            d.name, names_.Type(d.result_type), flags));
     Indent();
-    const auto format_variable = [](const SubroutineVariable& variable) {
+    const auto format_variable = [&](const SubroutineVariable& variable) {
       return std::visit(
           Overloaded{
               [](ProceduralVarId var) {
@@ -3057,8 +3213,8 @@ class HirDumper {
               [](const RoutedValueRef& routed) {
                 return std::format("RoutedValueRef[{}]", routed.id.value);
               },
-              [](const NamespaceValueRef& kept) {
-                return FormatNamespaceValue(kept);
+              [&](const NamespaceValueRef& kept) {
+                return FormatNamespaceValue(names_, kept);
               }},
           variable);
     };
@@ -3085,7 +3241,7 @@ class HirDumper {
   }
 
   void DumpNamespaceDefinition(const NamespaceDefinition& definition) {
-    Line(std::format("Defines Namespace[{}]:", definition.entry.value));
+    Line(std::format("Defines {}:", names_.Namespace(definition.entry)));
     Indent();
     for (const NamespaceVariableId id : definition.variables.Ids()) {
       if (!definition.variables.IsDefined(id)) {
@@ -3116,11 +3272,11 @@ class HirDumper {
     for (std::size_t i = 0; i < fi.params.size(); ++i) {
       Line(
           std::format(
-              "Param[{}] {} {} {} : Type[{}]", i,
+              "Param[{}] {} {} {} : {}", i,
               support::DpiDirectionName(fi.params[i].direction),
               support::DpiRepresentationName(fi.params[i].representation),
               support::DpiPassingName(fi.params[i].passing),
-              fi.params[i].sv_type.value));
+              names_.Type(fi.params[i].sv_type)));
     }
     Dedent();
   }
@@ -3288,8 +3444,8 @@ class HirDumper {
         const auto& lv = body.procedural_vars.Get(id);
         Line(
             std::format(
-                "ProceduralVar[{}]{} : Type[{}]{}{}", id.value,
-                FormatName(lv.name), lv.type.value,
+                "ProceduralVar[{}]{} : {}{}{}", id.value,
+                FormatLocalName(lv.name), names_.Type(lv.type),
                 lv.lifetime_extended ? " lifetime-extended" : "",
                 lv.init.has_value()
                     ? std::format(" init=Expr[{}]", lv.init->value)
@@ -4278,6 +4434,7 @@ class HirDumper {
     Line(std::format("Generate {}", form));
   }
 
+  IdNames names_;
   std::string out_;
   int indent_ = 0;
   const StructuralScope* own_scope_ = nullptr;
@@ -4324,18 +4481,18 @@ auto HirDumper::FormatSelectionChoice(
 }  // namespace
 
 auto DumpHir(const Lowering& lowered) -> std::string {
-  HirDumper dumper;
+  HirDumper dumper(DumpForm::kReadable);
   return dumper.Dump(lowered);
 }
 
 auto DumpImplementation(const CompilationUnit& unit) -> std::string {
-  HirDumper dumper;
+  HirDumper dumper(DumpForm::kStable);
   return dumper.Dump(unit);
 }
 
 auto DumpScope(const CompilationUnit& unit, const StructuralScope& scope)
     -> std::string {
-  HirDumper dumper;
+  HirDumper dumper(DumpForm::kReadable);
   return dumper.Dump(unit, scope);
 }
 

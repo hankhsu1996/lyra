@@ -1,6 +1,7 @@
 #pragma once
 
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <ranges>
@@ -18,6 +19,7 @@
 #include "lyra/mir/integral_constant.hpp"
 #include "lyra/mir/static_data_key.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/unary_op.hpp"
 #include "lyra/source/source_manager.hpp"
@@ -29,6 +31,10 @@ namespace lyra::mir {
 // A machine integer, written as MIR's own literal. This is the domain a
 // runtime entry's count, size, and index operands are in: they are not
 // SystemVerilog values, so they carry no declared type.
+[[nodiscard]] auto MakeMachineIntLiteral(
+    const CompilationUnit& unit, std::int64_t value) -> Expr;
+
+// The same literal, added to `block`.
 [[nodiscard]] auto BuildMachineIntLiteral(
     const CompilationUnit& unit, Builder block, std::int64_t value) -> ExprId;
 
@@ -141,7 +147,8 @@ template <std::ranges::sized_range Ranges>
     const CompilationUnit& unit, const StaticDataKey& key) -> PointerValue;
 
 // The address of the library's record of where `piece` was written (LRM
-// 20.10). A piece that is none is a producer that lost one, since an operation
+// 20.10), a static datum of the unit, as a value the program holds before it
+// runs. A piece that is none is a producer that lost one, since an operation
 // the design wrote has one.
 [[nodiscard]] auto SourceLocationAddress(
     const CompilationUnit& unit, source::SpanId piece) -> PointerValue;
@@ -185,16 +192,39 @@ template <typename Into>
 }
 
 // Where `piece` was written, as the value of the library's location type, each
-// step added to `into`.
-template <typename Into>
+// step added to `into`: the body's own record of it, or, for a piece of text a
+// bind directive wrote into the object (LRM 23.11), which it may have written
+// apart for each object, the record the object holds, read through what
+// `read_positions` answers of the object when asked.
+template <typename Into, typename ReadPositions>
 [[nodiscard]] auto BuildSourceLocation(
-    const CompilationUnit& unit, source::SpanId piece, Into& into) -> ExprId {
+    const CompilationUnit& unit, source::SpanId piece,
+    ReadPositions read_positions, Into& into) -> ExprId {
+  const std::optional<SuppliedPositions>& supplied = unit.supplied_positions;
+  const std::optional<std::size_t> index =
+      supplied.has_value() ? supplied->IndexOf(piece) : std::nullopt;
+  if (!index.has_value()) {
+    return into.Add(
+        Expr{
+            .data =
+                CastExpr{
+                    .operand = BuildDataAddress(
+                        unit, SourceLocationAddress(unit, piece), into)},
+            .type = unit.builtins.source_location});
+  }
+  const TypeId entries_type =
+      SuppliedPositionsType(unit.types, supplied->pieces.size());
+  const ExprId entries =
+      into.Add(MakeDerefExpr(read_positions(), entries_type));
+  const ExprId at =
+      into.Add(MakeMachineIntLiteral(unit, static_cast<std::int64_t>(*index)));
+  const TypeId record_address =
+      unit.types.Get(entries_type).Get<MachineArrayType>().element;
+  const ExprId entry = into.Add(MakeIndexExpr(entries, at, record_address));
+  const ExprId address = into.Add(MakeCopyExpr(entry, record_address));
   return into.Add(
       Expr{
-          .data =
-              CastExpr{
-                  .operand = BuildDataAddress(
-                      unit, SourceLocationAddress(unit, piece), into)},
+          .data = CastExpr{.operand = address},
           .type = unit.builtins.source_location});
 }
 

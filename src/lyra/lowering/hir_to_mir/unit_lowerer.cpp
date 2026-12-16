@@ -403,20 +403,19 @@ void PublishNamespaceStorageBringUp(
 // states its own -- and the values an instance is handed at construction, and
 // passes them on. It stands where the unit's design element is declared, at
 // `declared_at`.
+//
+// What it makes is the class that realizes the object; what it answers with is
+// the scope every object of the design is, since whoever asks holds what it
+// builds as that and reaches into it only as the class its own environment
+// knows the object to be.
 auto PublishObjectEntry(
     mir::CompilationUnit& unit, source::SpanId declared_at, mir::ClassId root,
-    mir::ClassId published, std::span<const ConstructionValue> handed,
+    std::span<const ConstructionValue> handed,
     const ConstructionTableSource& table) -> mir::CallableId {
-  const auto object_of = [&](mir::ClassId cls) {
-    return unit.types.Intern(mir::Type{mir::ObjectType{.of = cls}});
-  };
-  const auto owning_pointer = [&](mir::ClassId cls) {
-    return mir::BoxOf(unit.types, object_of(cls));
-  };
-  // What it makes is the class that realizes the object; what it answers with
-  // is what the unit published of it, that being all a referrer has.
-  const mir::TypeId made = owning_pointer(root);
-  const mir::TypeId owning = owning_pointer(published);
+  const mir::TypeId object =
+      unit.types.Intern(mir::Type{mir::ObjectType{.of = root}});
+  const mir::TypeId made = mir::BoxOf(unit.types, object);
+  const mir::TypeId owning = mir::ScopeBox(unit.types);
 
   mir::CallableCode code = mir::CallableCode::Defined(declared_at);
   const mir::TypeId table_type = mir::ConstructionTablePointer(unit.types);
@@ -456,8 +455,7 @@ auto PublishObjectEntry(
   const mir::ExprId built = body.Add(
       mir::MakeNewExpr(
           body.Add(
-              mir::MakeObjectConstructionExpr(
-                  object_of(root), std::move(arguments))),
+              mir::MakeObjectConstructionExpr(object, std::move(arguments))),
           made));
   body.AppendStmt(mir::ReturnStmt{.value = ObjectAs(body, built, owning)});
 
@@ -993,9 +991,9 @@ auto UnitLowerer::PublishUnitDeclarations() -> diag::Result<void> {
     }
   }
 
-  // A class or a covergroup the unit declares in a block this body's
-  // construction did not build (LRM 27.5) has no code here, and is still the
-  // unit's, which every body states alike.
+  // A class or a covergroup this body names that the unit declares in a block
+  // its construction did not build (LRM 27.5) has no code here, and is stated
+  // from its declaration, alike by every body stating it.
   std::set<hir::ClassId> compiled_classes;
   std::set<hir::CovergroupId> compiled_covergroups;
   const auto compiled_by = [&](const hir::StructuralScope& scope) {
@@ -1132,12 +1130,11 @@ void UnitLowerer::PopulateModuleRoot(
     block_entries.emplace(
         tree.blocks[id.value]->PublishBlockEntry(), BlockBodyOrdinalOf(id));
   }
-  const mir::ClassId published = root.PublishedClassId();
   const std::span<const ConstructionValue> handed = root.ConstructionValues();
   unit_.content = mir::RootedTree{
       .root = *top_r,
       .object_entry = PublishObjectEntry(
-          unit_, hir_->root_scope.span, *top_r, published, handed,
+          unit_, hir_->root_scope.span, *top_r, handed,
           root.ConstructionTable()),
       .block_entries = std::move(block_entries)};
   StateObjectDefinitions(unit_);
@@ -1588,8 +1585,8 @@ void UnitLowerer::DeclareExternBindings(
 auto UnitLowerer::DeclarePublishedScopeClass(
     hir::ScopeClassId hir_id, const hir::ScopeClassSignature& scope) -> void {
   const hir::ScopeClassKey& key = hir_->scope_classes.KeyOf(hir_id);
-  // A class this unit published is its own: every body of the unit states it
-  // alike from what the unit published, whichever of its scopes this body's
+  // A class this unit published is its own, and every body stating it states
+  // it alike from what the unit published, whichever of its scopes this body's
   // instances built.
   const mir::ClassId id = ScopeClassIdentity(hir_id);
   if (hir_->scope_classes.IsOwn(hir_id)) {

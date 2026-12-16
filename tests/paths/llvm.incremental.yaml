@@ -1,8 +1,8 @@
 # What the llvm path makes again that an edit gave no other meaning, or keeps
 # that it gave one: one entry per incremental case, the case's name and how its
 # build departs from what the case states, in the words the check reports it in.
-# `made X` is a unit made again that the edit left meaning what it did, and
-# `kept X` one kept that it did not.
+# `made X` is a body of the definition X made again that the edit left meaning
+# what it did, and `kept X` one kept that it did not.
 #
 # A case is held to exactly what is listed for it. A new departure fails the
 # run, and so does one listed that has stopped, until it goes -- so this file

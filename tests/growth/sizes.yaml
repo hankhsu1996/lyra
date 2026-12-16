@@ -19,6 +19,7 @@
 aggregate_parameter_elements: 512
 array_method_calls: 64
 array_pattern_elements: 512
+bound_instances_each_by_a_directive: 64
 call_arguments: 256
 case_items: 256
 chain_over_wide_values: 128

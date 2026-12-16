@@ -104,7 +104,7 @@ auto NamedHopInto(
   const std::string name{symbol.name};
   if (symbol.kind == slang::ast::SymbolKind::Instance ||
       symbol.kind == slang::ast::SymbolKind::InstanceArray) {
-    return InstanceHop{.name = name, .indices = {}};
+    return InstanceHop{.declared = &symbol, .name = name, .indices = {}};
   }
   if (const auto* block = symbol.as_if<slang::ast::GenerateBlockSymbol>()) {
     // A loop's block is named by its construct, and a select picks it out
@@ -147,6 +147,7 @@ auto NamedHopAbove(
     return NamedHopUp{
         .hop =
             InstanceHop{
+                .declared = &declared,
                 .name = std::string{declared.name},
                 .indices = {inst->arrayPath.begin(), inst->arrayPath.end()}},
         .scope = declared.getHierarchicalParent()};
@@ -369,7 +370,7 @@ auto UnitLowerer::ResolveRouteTarget(
             if (!type) return std::unexpected(std::move(type.error()));
             if (const auto data_object =
                     LookupStructuralDataObjectBinding(value)) {
-              auto storage = DeclarationStorage(value, InternSpan(span));
+              auto storage = DeclarationStorage(value);
               if (!storage) return std::unexpected(std::move(storage.error()));
               return hir::StructuralDataObjectLeaf{
                   .object = data_object->var_id,
@@ -936,9 +937,8 @@ auto UnitLowerer::PlaceThroughPort(
     std::span<const std::uint32_t> selects) -> RoutePlace {
   const hir::UnitObjectsType objects = InterfacePortObjects(port);
   if (selects.size() != objects.ranges.size()) return OnSeveralObjects{};
-  const hir::UnitObjectType& kind = objects.KindAt(selects);
   return InPublishedScope{
-      .scope_class = RecordedScopeClass(kind.scope_class), .within = {}};
+      .scope_class = ScopeClassBoundTo(port, selects), .within = {}};
 }
 
 auto UnitLowerer::IsOwnScope(
@@ -1272,10 +1272,10 @@ auto UnitLowerer::DescendPublishedFrom(
       .open = {}};
   // A hop onto an instance, or a set of them, is a step onto the member the
   // scope published for it; that member's type says how many objects it
-  // stands for and which kind stands at each position. Selects naming one
-  // position land on the scope of the kind there; selects leaving a dimension
-  // open stand on several objects, past which no name resolves (LRM 23.6), and
-  // whoever picks one out of them reads its kind off the same set.
+  // stands for. Selects naming one position land on the scope of the instance
+  // there, whose class the declaration the name resolved to says; selects
+  // leaving a dimension open stand on several objects, past which no name
+  // resolves (LRM 23.6).
   const auto onto_instance = [&](const InPublishedScope& on,
                                  InstanceHop& instance) -> bool {
     const hir::ScopeClassSignature& record =
@@ -1287,9 +1287,10 @@ auto UnitLowerer::DescendPublishedFrom(
     if (objects == nullptr) return false;
     descended.open =
         SettledDimensions(objects->ranges, instance.indices.size());
-    const std::optional<hir::UnitObjectType> lands_on =
+    const std::optional<hir::ScopeClassId> lands_on =
         instance.indices.size() == objects->ranges.size()
-            ? std::optional{objects->KindAt(instance.indices)}
+            ? std::optional{ScopeClassOfElement(
+                  *instance.declared, instance.indices)}
             : std::nullopt;
     descended.steps.push_back(
         hir::PublishedStep{
@@ -1301,8 +1302,7 @@ auto UnitLowerer::DescendPublishedFrom(
       descended.place = OnSeveralObjects{};
       return true;
     }
-    descended.place = InPublishedScope{
-        .scope_class = RecordedScopeClass(lands_on->scope_class), .within = {}};
+    descended.place = InPublishedScope{.scope_class = *lands_on, .within = {}};
     return true;
   };
 
@@ -1593,7 +1593,8 @@ auto UnitLowerer::StartThroughPort(
       position /= count;
     }
     reach.hop.step.selects = std::move(selects);
-    reach.hop.place = PlaceThroughPort(*port, reach.hop.step.selects);
+    reach.hop.place = InPublishedScope{
+        .scope_class = ScopeClassOfInstance(**found), .within = {}};
     return RouteOrigin{
         .start =
             RouteStart{

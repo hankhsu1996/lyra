@@ -2121,6 +2121,7 @@ using lyra::runtime::Stacktrace;
 using lyra::runtime::StandingAwaiter;
 using lyra::runtime::STimeInUnit;
 using lyra::runtime::StoreObservation;
+using lyra::runtime::SuppliedPositions;
 using lyra::runtime::TailRefSampledGet;
 using lyra::runtime::TakeBranches;
 using lyra::runtime::TestPlusargs;
@@ -4128,21 +4129,23 @@ auto lyra_rt_dist_erlang(
 
 void lyra_rt_register_coroutine(
     void* self, void* unit_instance, void* runs_as, const void* definition,
-    void* object, void* coroutine) {
+    const void* written_at, void* object, void* coroutine) {
   RegisterCoroutine(
       static_cast<Scope*>(self), static_cast<Scope*>(unit_instance),
       static_cast<Scope*>(runs_as),
-      static_cast<const lyra::abi::ProcessDefinition*>(definition), object,
+      static_cast<const lyra::abi::ProcessDefinition*>(definition),
+      SourceLocationAt(written_at), object,
       lyra::runtime::AdoptExecution(coroutine));
 }
 
 void lyra_rt_register_reaction(
     void* self, void* unit_instance, void* runs_as, const void* definition,
-    void* object, const void* reaction) {
+    const void* written_at, void* object, const void* reaction) {
   RegisterReaction(
       static_cast<Scope*>(self), static_cast<Scope*>(unit_instance),
       static_cast<Scope*>(runs_as),
-      static_cast<const lyra::abi::ProcessDefinition*>(definition), object,
+      static_cast<const lyra::abi::ProcessDefinition*>(definition),
+      SourceLocationAt(written_at), object,
       static_cast<const lyra::abi::ReactionDefinition*>(reaction));
 }
 
@@ -4523,6 +4526,10 @@ auto lyra_rt_elaboration_constant(const void* table, std::int64_t at, void* out)
   return Emplace(
       out,
       ElaborationConstant(static_cast<const ConstructionTable*>(table), at));
+}
+
+auto lyra_rt_supplied_positions(const void* table) -> const void* {
+  return SuppliedPositions(static_cast<const ConstructionTable*>(table));
 }
 
 auto lyra_rt_refer_storage(void* storage, void* out) -> void* {

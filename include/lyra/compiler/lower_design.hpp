@@ -41,10 +41,10 @@ struct ExecutableDesign {
 // `width` allows; reaching one's HIR reads the front end, which they take in
 // the design's order, and everything after it runs beside the others.
 //
-// Lowerings whose code comes out alike share one body, which
-// is all the work after HIR has to run on, and which the first of them in the
-// design's order compiles; so which lowering compiles a body,
-// and what the body is called, is the same on every run.
+// Lowerings whose code comes out alike share one body, which is all the work
+// after HIR has to run on. The body is called by the code it states and the
+// first of them in the design's order compiles it, so neither depends on which
+// lowering finished first, and its name on no other body of the unit.
 //
 // What a consumer does with a lowering is split along the same line.
 // `produce` takes one to whatever the consumer wants of it, with where its
@@ -109,7 +109,7 @@ void LowerToHir(
             lowered->spans, result.diagnostics,
             [&](diag::DiagnosticSink& lowering_sink) -> Produced {
               const auto in_unit =
-                  diag::FailureContext::InUnit(lowered->body.name);
+                  diag::FailureContext::InUnit(lowered->body.source_name);
               const status::Piece piece(lowered->body.source_name);
               return produce(
                   *lowered,
@@ -167,7 +167,7 @@ auto LowerToSemantic(
                 [&] {
                   const base::WorkStage reading_hir("hir");
                   return lowering::hir_to_mir::LoweringMade::Of(
-                      lowered.body, lowered.construction);
+                      lowered.body, lowered.construction, *lowered.spans);
                 }(),
             .produced = std::nullopt};
         if (!lowered.compiles_its_body) return out;

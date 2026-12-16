@@ -1,14 +1,12 @@
 # Identity and Ownership
 
-Three names the compiler writes fall short of invariant 7. A class the lowering builds for its own
-use is named by its position among the classes its unit builds so, a closure by the position its
-body's LIR counted it at, and a unit's body by the order its lowerings come out in
-([`specialization_model.md`](specialization_model.md) invariant 7), so adding one early renames
-every later one of its kind. The first two reach no other unit; a body's name reaches emitted file
-names and the design root's tables. None follows the construct that made it, as the invariant
-requires. And three containers AST-to-HIR keys on front-end pointers are iterated, against invariant
-10: the class bodies still pending when every scope is lowered, read to report the ones left over;
-the specializations of each generic, then put in order of their names and of their instances'
+Two names the compiler writes fall short of invariant 7. A class the lowering builds for its own use
+is named by its position among the classes its unit builds so, and a closure by the position its
+body's LIR counted it at, so adding one early renames every later one of its kind. Neither reaches
+another unit, and neither follows the construct that made it, as the invariant requires. And three
+containers AST-to-HIR keys on front-end pointers are iterated, against invariant 10: the class
+bodies still pending when every scope is lowered, read to report the ones left over; the
+specializations of each generic, then put in order of their names and of their instances'
 hierarchical paths; and the units grouping has met, then put in order of their hierarchical paths.
 None lets the allocator's order reach what is compiled, the first only reaching a report of a
 compiler fault.

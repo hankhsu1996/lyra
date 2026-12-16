@@ -60,13 +60,12 @@ auto PortConnectionUnsupported(source::SpanId span, base::DiagFormat<> message)
 }
 
 // The child instance one set of connections reaches, and how this scope reaches
-// it: the typed step onto the instance, the class its signature describes, the
-// instance array it is an element of, and the frame the step is taken from.
-// Every port of the instance is connected against this one record.
+// it: the typed step onto the instance, the instance array it is an element of,
+// and the frame the step is taken from. Every port of the instance is connected
+// against this one record.
 struct ConnectedChild {
   const slang::ast::InstanceSymbol* instance = nullptr;
   const hir::UnitSignature* signature = nullptr;
-  hir::ScopeClassId scope_class;
   // The step's selects are the instance's position in each dimension of the
   // instance array it is an element of, counted from the lower end of the
   // range that dimension declares.
@@ -96,17 +95,18 @@ auto PublishedMemberRoute(
 auto ChildPortDefault(
     UnitLowerer& unit_lowerer, const ConnectedChild& child,
     hir::PublishedCallableId evaluate, source::SpanId span) -> hir::Expr {
+  const hir::ScopeClassId scope_class =
+      unit_lowerer.ScopeClassOf(child.signature->unit_name);
   const ScopeRoute onto_child{
       .base = hir::InUnitBase{.hops = {}},
       .steps = {hir::AsPathStep(child.step)},
-      .place = InPublishedScope{.scope_class = child.scope_class, .within = {}},
+      .place = InPublishedScope{.scope_class = scope_class, .within = {}},
       .open = {}};
   return PortDefault(
-      unit_lowerer.Unit().scope_classes.Get(child.scope_class),
-      child.scope_class, evaluate,
+      unit_lowerer.Unit().scope_classes.Get(scope_class), scope_class, evaluate,
       unit_lowerer.MakeRoutedObjectRef(
           child.home_frame, onto_child,
-          unit_lowerer.ScopeClassTypeOf(child.scope_class)),
+          unit_lowerer.ScopeClassTypeOf(scope_class)),
       span);
 }
 
@@ -234,22 +234,26 @@ class PairedPositions {
   std::vector<OpenDimension> actual_;
 };
 
-// What a route to the object at `position` of the port ends at: one object, of
-// the kind the child published for that position.
-auto PeerLeafAt(
-    const hir::TypePool& types, const hir::UnitObjectsType& port,
-    std::uint64_t position) -> hir::ScopeLeaf {
+// What a route to the object bound at a position of the port ends at: one
+// object, of the class of `bound`, the interface instance the front end bound
+// there.
+auto PeerLeafOf(
+    UnitLowerer& unit_lowerer, const slang::ast::InstanceSymbol& bound)
+    -> hir::ScopeLeaf {
   return hir::ScopeLeaf{
-      .type = types.Intern(hir::Type{port.KindAtPosition(position)})};
+      .type = unit_lowerer.ScopeClassTypeOf(
+          unit_lowerer.ScopeClassOfInstance(bound))};
 }
 
 // One route per object the port stands for, pairing each of its positions with
-// one the actual left open (LRM 23.3.3.4, 23.3.3.5). A port standing for one
-// instance has no open coordinate and no position to pair, which is the same
-// walk over nothing rather than a case of its own.
+// one the actual left open (LRM 23.3.3.4, 23.3.3.5), and ending at the
+// instance `bound` holds for that position. A port standing for one instance
+// has no open coordinate and no position to pair, which is the same walk over
+// nothing rather than a case of its own.
 auto RoutesToPairedObjects(
-    const hir::TypePool& types, const ScopeRoute& reach,
-    const hir::UnitObjectsType& behind, const ConnectedChild& child)
+    UnitLowerer& unit_lowerer, const ScopeRoute& reach,
+    const hir::UnitObjectsType& behind, const ConnectedChild& child,
+    std::span<const slang::ast::InstanceSymbol* const> bound)
     -> std::vector<hir::ObjectRoute> {
   if (reach.steps.empty()) {
     throw InternalError(
@@ -275,7 +279,7 @@ auto RoutesToPairedObjects(
         hir::ObjectRoute{
             .base = reach.base,
             .steps = std::move(steps),
-            .leaf = PeerLeafAt(types, behind, position)});
+            .leaf = PeerLeafOf(unit_lowerer, *bound[position])});
   }
   return peers;
 }
@@ -287,19 +291,37 @@ auto RoutesToPairedObjects(
 // boundary uses.
 //
 // What comes back has met what the child published about how many objects
-// belong there: one way arrives that way by construction, the other is counted
-// against it here, which is where the two independent counts sit side by side.
+// belong there: however the actual is written, the instances the front end
+// bound to the port are counted against that here.
 auto InterfaceActualRoutes(
     UnitLowerer& unit_lowerer, const ConnectedChild& child,
     const slang::ast::PortConnection& conn, const hir::UnitObjectsType& behind,
     WalkFrame frame) -> diag::Result<std::vector<hir::ObjectRoute>> {
-  const hir::TypePool& types = unit_lowerer.Unit().types;
   const source::SpanId span = frame.InternSpan(child.span);
   const slang::ast::Expression* actual = conn.getExpression();
   const auto* named =
       actual == nullptr
           ? nullptr
           : actual->as_if<slang::ast::ArbitrarySymbolExpression>();
+  // Which instance is bound at each of the port's positions is what the front
+  // end settled for this elaboration, in the port's own order.
+  const std::vector<const slang::ast::InstanceSymbol*> instances =
+      ConnectedInterfaceOf(conn.getIfaceConn()).instances;
+  if (instances.empty()) {
+    return PortConnectionUnsupported(
+        span, "this interface port connection form is not yet supported");
+  }
+  // How many objects the member stands for is what the child published; how
+  // many this connection supplies is what the parent worked out from the
+  // frontend. Each side counted its own and they meet here -- a count taken
+  // from the other would agree with it whatever it said, and the two would then
+  // build different layouts with nothing able to report it.
+  if (instances.size() != behind.ElementCount()) {
+    return PortConnectionUnsupported(
+        span,
+        "an interface port bound to a number of interface instances other than "
+        "the number it stands for is not yet supported");
+  }
 
   if (named != nullptr && named->hierRef.isViaIfacePort()) {
     // The actual is the port itself, a part of it, or an instance the interface
@@ -316,42 +338,25 @@ auto InterfaceActualRoutes(
           "an interface reached through another interface port by a path of "
           "this shape is not yet supported");
     }
-    return RoutesToPairedObjects(types, *through, behind, child);
+    return RoutesToPairedObjects(
+        unit_lowerer, *through, behind, child, instances);
   }
 
   // An actual naming instances rather than a port is the same text in every
   // object of this body, so which of them an element of an instance array is
   // given (LRM 23.3.3.5) is the one the front end settled for this
   // elaboration, and the connection states it; the actual's own expression
-  // names the whole array the elements were cut from.
-  const std::vector<const slang::ast::InstanceSymbol*> instances =
-      ConnectedInterfaceOf(conn.getIfaceConn()).instances;
-  if (instances.empty()) {
-    return PortConnectionUnsupported(
-        span, "this interface port connection form is not yet supported");
-  }
-  // The actual is a name like any other, so where it starts -- here, or where
-  // its search landed above this instance (LRM 23.8) -- is the name's own.
+  // names the whole array the elements were cut from. The actual is a name
+  // like any other, so where it starts -- here, or where its search landed
+  // above this instance (LRM 23.8) -- is the name's own.
   const RouteOrigin origin =
       named == nullptr
           ? RouteOrigin{.start = FromReader{}, .written = {}}
           : unit_lowerer.StartOf(frame, *named->symbol, named->hierRef);
-  // How many objects the member stands for is what the child published; how
-  // many this connection supplies is what the parent worked out from the
-  // frontend. Each side counted its own and they meet here -- a count taken
-  // from the other would agree with it whatever it said, and the two would then
-  // build different layouts with nothing able to report it.
-  if (instances.size() != behind.ElementCount()) {
-    return PortConnectionUnsupported(
-        span,
-        "an interface port bound to a number of interface instances other than "
-        "the number it stands for is not yet supported");
-  }
   std::vector<hir::ObjectRoute> peers;
   peers.reserve(instances.size());
-  for (std::size_t position = 0; position < instances.size(); ++position) {
-    auto walked =
-        unit_lowerer.RouteToScope(frame, instances[position]->body, origin);
+  for (const slang::ast::InstanceSymbol* instance : instances) {
+    auto walked = unit_lowerer.RouteToScope(frame, instance->body, origin);
     if (!walked) return std::unexpected(std::move(walked.error()));
     std::optional<ScopeRoute> route = *std::move(walked);
     if (!route.has_value()) {
@@ -360,12 +365,11 @@ auto InterfaceActualRoutes(
           "an interface port connected to an instance this scope cannot name "
           "is not yet supported");
     }
-    // A route ends at one object, of the kind the port's position takes.
     peers.push_back(
         hir::ObjectRoute{
             .base = std::move(route->base),
             .steps = std::move(route->steps),
-            .leaf = PeerLeafAt(types, behind, position)});
+            .leaf = PeerLeafOf(unit_lowerer, *instance)});
   }
   return peers;
 }
@@ -380,12 +384,11 @@ auto ConnectInterfacePort(
     const hir::InterfacePortPart& published,
     const slang::ast::PortConnection& conn, WalkFrame frame)
     -> diag::Result<void> {
-  // The type of what is bound is the child's own statement of which kind of
-  // instance belongs at each position and how many there are, taken into this
-  // unit's pool, so the parent's record of the connection rests on what the
-  // child published rather than on a second reading of the frontend.
-  hir::PublishedMemberLeaf member =
-      unit_lowerer.PublishedMemberLeafOf(child.scope_class, published.member);
+  // How many instances are bound is the child's own statement, taken into this
+  // unit's pool, so the parent's record of the connection counts its side
+  // against what the child published.
+  hir::PublishedMemberLeaf member = unit_lowerer.PublishedMemberLeafOf(
+      unit_lowerer.ScopeClassOf(child.signature->unit_name), published.member);
   const auto* published_objects =
       unit_lowerer.Unit().types.Get(member.type).As<hir::UnitObjectsType>();
   if (published_objects == nullptr) {
@@ -506,8 +509,9 @@ auto ConnectDataPort(
   // The storage behind the part, as the child states it. Its type is wider
   // than the part's whenever the child named only a piece of it (LRM
   // 23.2.2.2), and the descent between the two is published alongside.
-  const hir::PublishedMemberLeaf member =
-      unit_lowerer.PublishedMemberLeafOf(child.scope_class, projection->member);
+  const hir::PublishedMemberLeaf member = unit_lowerer.PublishedMemberLeafOf(
+      unit_lowerer.ScopeClassOf(child.signature->unit_name),
+      projection->member);
   // What crosses is the type the child published, taken into this unit's own
   // pool -- so the parent's record of the connection rests on the child's
   // statement of its port and not on a second reading of the frontend.
@@ -732,7 +736,6 @@ void ConnectElementPorts(
   const ConnectedChild child{
       .instance = &inst,
       .signature = &child_signature,
-      .scope_class = unit_lowerer.ScopeClassOf(child_signature.unit_name),
       .step = std::move(step),
       .instance_dims = std::move(instance_dims),
       .home_frame = home_frame,
@@ -829,7 +832,8 @@ void StructuralScopeLowerer::PopulatePortConnections(
       ConnectElementPorts(
           *this, *owner_, inst,
           owner_->Signatures().Instantiated(owner_->Names().NameOf(inst)),
-          member_step(member), {}, binding->home_frame, frame);
+          member_step(member), {}, binding->home_frame,
+          owner_->MemberFrame(member, frame));
     } else if (member.kind == slang::ast::SymbolKind::InstanceArray) {
       // A zero-element array (`Child c[0]`, LRM 23.3.2) constructs no element
       // and binds no member, so there is nothing to connect; nor does an array
@@ -846,7 +850,8 @@ void StructuralScopeLowerer::PopulatePortConnections(
       }
       ConnectArrayElements(
           *this, *owner_, array, member_step(member),
-          DeclaredRanges(shape->ranges), binding->home_frame, frame);
+          DeclaredRanges(shape->ranges), binding->home_frame,
+          owner_->MemberFrame(member, frame));
     }
   }
 }

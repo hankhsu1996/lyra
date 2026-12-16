@@ -7,7 +7,6 @@
 #include <string>
 #include <string_view>
 #include <variant>
-#include <vector>
 
 #include "lyra/backend/cpp/target_text.hpp"
 #include "lyra/base/internal_error.hpp"
@@ -163,8 +162,8 @@ inline constexpr auto kCppReservedWords = std::to_array<std::string_view>(
 // is written as is: `count` stays `count`. Anything else becomes `sv_esc_` and
 // its bytes, each letter or digit as itself, an underscore doubled and any
 // other byte as an underscore and two hex digits, so `\a.b ` becomes
-// `sv_esc_a_2eb_20` and a unit's second body `Leaf#1` becomes
-// `sv_esc_Leaf_231`. Replacing the bad characters instead
+// `sv_esc_a_2eb_20` and a body named `Top#3f` becomes `sv_esc_Top_233f`.
+// Replacing the bad characters instead
 // (`a.b` -> `a_b`) could turn two different source names into one C++ name,
 // and the escaped form can collide with neither a plain name nor a made-up
 // one.
@@ -362,13 +361,12 @@ void WriteOne(TargetText& out, BodyScope scope);
 // string rather than output text, because what uses it first is the code that
 // writes the file to disk.
 //
-// Every body of a unit writes the unit's files and only one body writes its
-// own, so no two kinds of file may be named alike: each but the unit's own
-// header ends in a word naming its kind, and no name a file is made from
-// holds a dot.
+// A file of the unit is written by each body stating what it holds, and a
+// body's own files by that body alone, so no two kinds of file may be named
+// alike: each but the unit's own header ends in a word naming its kind, and no
+// name a file is made from holds a dot.
 
-// `Top.hpp`: the classes of the unit's scopes, the class of a generate block
-// declared inside the class of the scope holding it. It carries the unit's
+// `Top.hpp`: the class every object of the unit is. It carries the unit's
 // name alone, since it is the unit as the source declared it.
 [[nodiscard]] inline auto UnitSignatureFileOf(std::string_view unit_name)
     -> std::string {
@@ -403,8 +401,8 @@ inline void WriteOne(TargetText& out, NamespaceMemberScope scope) {
 }
 
 // `Body.body.hpp`: the entry that makes an object of one body, which only that
-// body writes. The first body of a unit is named as its unit is, so this name
-// stands apart from the unit's files by its kind alone.
+// body writes. The design root's one body is named as its unit is, so this
+// name stands apart from the unit's files by its kind alone.
 [[nodiscard]] inline auto BodyHeaderFileOf(std::string_view body_name)
     -> std::string {
   return TextOf(ToCppName(body_name), ".body.hpp");
@@ -436,10 +434,12 @@ inline void WriteOne(TargetText& out, NamespaceMemberScope scope) {
   return TextOf(ToCppName(unit_name), ".", record_name, ".types.hpp");
 }
 
-// `Top.Base.class.hpp`: one class the source declared, alone in its file,
-// which a class of another unit extending it needs complete. It includes the
-// file of each class it derives from, so whichever file is included first,
-// every class is defined after its bases and only once.
+// `Top.Base.class.hpp`: one class of the unit other than the one its objects
+// are -- one the source declared, or the class of a generate block -- alone in
+// its file, which a class extending it, or the body building it, needs
+// complete. It includes the file of each class it derives from, so whichever
+// file is included first, every class is defined after its bases and only
+// once.
 [[nodiscard]] inline auto UnitClassFileOf(
     std::string_view unit_name, const CppName& declared_as) -> std::string {
   return TextOf(ToCppName(unit_name), ".", declared_as, ".class.hpp");
@@ -606,42 +606,14 @@ inline void WriteOne(TargetText& out, NamespaceMemberScope scope) {
   return MintedCppName("variable", variable.value);
 }
 
-// The name of a class realizing a scope of the design hierarchy (LRM 23.6),
-// `sv_scope_Top` for an instance of unit `Top`. Text inside a class of the
-// design names the unit's classes unqualified, and every such class inherits
-// the members of the runtime's class it extends, `Watched` among them, which
-// lookup finds first; so the name carries the prefix no member of the
-// runtime's classes has.
+// The name of the class every object of a unit is, `sv_scope_Top` for unit
+// `Top`. Text inside a class of the design names the unit's classes
+// unqualified, and every such class inherits the members of the runtime's
+// class it extends, `Watched` among them, which lookup finds first; so the
+// name carries the prefix no member of the runtime's classes has.
 [[nodiscard]] inline auto CppScopeClassName(std::string_view name)
     -> MintedSourceName {
   return MintedCppSourceName("scope", name);
-}
-
-// The name the class of the generate block `block` has inside the class of the
-// scope holding it, which is named `enclosing`, as the step `depth` steps down
-// its path: `sv_scope_g` for block `g`. A block its label alone does not tell
-// from the others of that scope -- one that is not the first under the label,
-// or an application the design fixed something for -- takes a name carrying
-// what does. C++ gives a class's own name to the class inside itself, so a
-// nested class cannot take it, while a generate block may be named as the
-// scope holding it is -- the same label, and the same declarations under it;
-// such a one is `sv_block_<depth>_<name>`. The depth is what keeps a run of
-// blocks named alike from each taking the name of the one before it.
-[[nodiscard]] inline auto CppNestedClassName(
-    const CppName& enclosing, const support::GenerateBlockStep& block,
-    std::size_t depth) -> CppName {
-  CppName named = block.disambiguator != 0 || block.distinguisher.has_value()
-                      ? CppName{MintedSourceName{
-                            .what = "gen",
-                            .disambiguator = block.disambiguator,
-                            .arguments = block.distinguisher,
-                            .source = block.label}}
-                      : CppName{CppScopeClassName(block.label)};
-  if (TextOf(named) == TextOf(enclosing)) {
-    return MintedCppNameWith(
-        "block", static_cast<std::uint32_t>(depth), block.label);
-  }
-  return named;
 }
 
 // A path naming a class ends in a generate block, whose class realizes a scope
@@ -654,50 +626,24 @@ inline void WriteOne(TargetText& out, NamespaceMemberScope scope) {
       "block nor a class -- please report this as a bug");
 }
 
-// The generate block `step` is, for a step above the class of a scope of the
-// design hierarchy: a generate block stands in an instance's body or in
-// another generate block (LRM 27.3), so every step down to one is a block.
-[[nodiscard]] inline auto BlockStepAt(const support::DefPathData& step)
-    -> const support::GenerateBlockStep& {
-  const auto* block = std::get_if<support::GenerateBlockStep>(&step);
-  if (block == nullptr) {
-    throw InternalError(
-        "backend::cpp: the class of a generate block is named as standing in "
-        "something other than a generate block -- please report this as a bug");
-  }
-  return *block;
-}
-
-// The name of the class of each generate block down `steps`, a path of
-// generate blocks from the instance of the unit `unit_name`, each inside the
-// class of the one before it.
-[[nodiscard]] inline auto CppNestedClassNames(
-    std::string_view unit_name, std::span<const support::DefPathData> steps)
-    -> std::vector<CppName> {
-  std::vector<CppName> names;
-  names.reserve(steps.size());
-  for (std::size_t depth = 0; depth < steps.size(); ++depth) {
-    names.push_back(CppNestedClassName(
-        depth == 0 ? CppName{CppScopeClassName(unit_name)} : names.back(),
-        BlockStepAt(steps[depth]), depth));
-  }
-  return names;
-}
-
 // The name the class another unit reaches as `class_path` of `unit_name` is
 // declared under. The declaring unit and every unit naming the class ask here
 // with the same two facts, so they spell it alike with no record between them.
 //
 // The class an instance of the unit is takes the unit's name as a scope's
-// class, and the class of a generate block the name the block has inside the
-// class of the scope holding it. A class the source declared (LRM 8.3) is
-// declared in the unit's namespace whichever scope of the unit wrote it, since
-// a class of another unit may extend it, and takes a name made from its whole
-// path, `sv_class_c5_Quiet`, with the digest of its bindings for a
-// specialization of a generic class (LRM 8.25): the path tells it from a class
-// of the same name another scope declares, and the prefix from a member the
-// runtime's classes declare under that name. So does the class keeping a
-// class's static properties.
+// class. The class of a generate block is declared in the unit's namespace,
+// never inside the class of the scope holding it, since which blocks an object
+// holds is a fact of how that object is built and none of what its class
+// declares, so only a body building a block states the block's class; it takes
+// a name made from its whole path, `sv_block_b1_g`, as javac flattens a nested
+// class to `Outer$Inner` at the top level of its package. A class the source
+// declared (LRM 8.3) is declared in the unit's namespace whichever scope of the
+// unit wrote it, since a class of another unit may extend it, and takes a name
+// made from its whole path, `sv_class_c5_Quiet`, with the digest of its
+// bindings for a specialization of a generic class (LRM 8.25): the path tells
+// it from a class of the same name another scope declares, and the prefix from
+// a member the runtime's classes declare under that name. So does the class
+// keeping a class's static properties.
 [[nodiscard]] inline auto CppPublishedClassName(
     std::string_view unit_name, const support::DefPath& class_path) -> CppName {
   const std::span<const support::DefPathData> steps{class_path.data};
@@ -707,7 +653,7 @@ inline void WriteOne(TargetText& out, NamespaceMemberScope scope) {
   return std::visit(
       Overloaded{
           [&](const support::GenerateBlockStep&) -> CppName {
-            return CppNestedClassNames(unit_name, steps).back();
+            return MintedPathName{.what = "block", .steps = steps};
           },
           [&](const support::ClassStep&) -> CppName {
             return MintedPathName{.what = "class", .steps = steps};
@@ -735,36 +681,6 @@ inline void WriteOne(TargetText& out, NamespaceMemberScope scope) {
             ThrowNamesNoClass();
           }},
       steps.back());
-}
-
-// Whether a class is declared inside another, which is what keeps it from
-// being declared ahead of its definition: C++ declares a nested class only
-// inside the class holding it. The class of a generate block is, in the class
-// of the scope holding the block.
-[[nodiscard]] inline auto IsNestedClass(const support::DefPath& class_path)
-    -> bool {
-  return !class_path.data.empty() && support::NamesScopeClass(class_path);
-}
-
-// A class another unit may name as text anywhere in its unit's namespace names
-// it: its own name, after that of each class it is nested in,
-// `sv_scope_Top::sv_scope_g::sv_scope_inner`.
-struct ClassPathInUnit {
-  std::string_view unit_name;
-  const support::DefPath* class_path;
-};
-
-inline void WriteOne(TargetText& out, ClassPathInUnit path) {
-  const support::DefPath& class_path = *path.class_path;
-  if (!support::NamesScopeClass(class_path)) {
-    Write(out, CppPublishedClassName(path.unit_name, class_path));
-    return;
-  }
-  Write(out, CppScopeClassName(path.unit_name));
-  for (const CppName& name :
-       CppNestedClassNames(path.unit_name, class_path.data)) {
-    Write(out, "::", name);
-  }
 }
 
 // The name of a class where its unit declares it: the name other units reach it
@@ -812,29 +728,10 @@ class ClassPath {
   return {unit, id};
 }
 
-// The class at `class_path` in the unit defining it, as text anywhere in this
-// unit's namespace names it: relative to this unit where it defines the class,
-// and from the root where another unit does.
-inline void WriteClassAtPath(
-    TargetText& out, const mir::CompilationUnit& unit,
-    const std::optional<std::string>& defining_unit,
-    const support::DefPath& class_path) {
-  if (defining_unit.has_value()) {
-    Write(
-        out, CppUnitScope(*defining_unit), "::",
-        ClassPathInUnit{
-            .unit_name = *defining_unit, .class_path = &class_path});
-    return;
-  }
-  Write(
-      out, ClassPathInUnit{.unit_name = unit.name, .class_path = &class_path});
-}
-
 inline void WriteOne(TargetText& out, const ClassPath& path) {
   const mir::Class& cls = path.Unit().GetClass(path.Id());
-  if (const support::DefPath* class_path = support::PathOf(cls.identity)) {
-    WriteClassAtPath(out, path.Unit(), cls.defining_unit, *class_path);
-    return;
+  if (cls.defining_unit.has_value()) {
+    Write(out, CppUnitScope(*cls.defining_unit), "::");
   }
   Write(out, CppClassName(path.Unit(), path.Id()));
 }
@@ -842,17 +739,16 @@ inline void WriteOne(TargetText& out, const ClassPath& path) {
 // The file that defines a class another unit may name, for text that needs it
 // complete; text that only points at it declares it itself. Every party asks
 // here with the unit and the class's path in it, so the unit writing a class
-// and a unit including it reach the same file. A class nested in another is
-// declared nowhere but inside that one, so text naming it at all includes this.
+// and a unit including it reach the same file.
 //
-// What a unit published of a scope of the design hierarchy (LRM 23.6) stands
-// in the runtime's tree, and no class outside its unit extends it, so those are
-// defined together in the unit's header; a class the source declared (LRM 8.3)
-// is defined in a file of its own, which a class extending it includes.
+// The class of every object of the unit is defined in the unit's header, and
+// every other class in a file of its own: each body writes the files of only
+// the classes it states, and two bodies stating one class state it alike, so no
+// file is written two ways.
 [[nodiscard]] inline auto ClassDefinitionFileOf(
     std::string_view unit_name, const support::DefPath& class_path)
     -> std::string {
-  return support::NamesScopeClass(class_path)
+  return class_path.data.empty()
              ? UnitSignatureFileOf(unit_name)
              : UnitClassFileOf(
                    unit_name, CppPublishedClassName(unit_name, class_path));
@@ -1342,26 +1238,6 @@ inline void WriteOne(TargetText& out, const ClassCallablePath& path) {
       unit.OwnerOf(path.callable));
 }
 
-// The class the class `nested` of a generate block is declared inside,
-// `sv_scope_Top` for `sv_scope_Top::sv_scope_g`, reached through the block's
-// own path, since a unit naming it may hold no identity for the class outside
-// it.
-struct EnclosingClassOf {
-  const mir::CompilationUnit* unit = nullptr;
-  mir::ClassId nested;
-};
-
-inline void WriteOne(TargetText& out, const EnclosingClassOf& of) {
-  const mir::Class& cls = of.unit->GetClass(of.nested);
-  WriteClassAtPath(
-      out, *of.unit, cls.defining_unit,
-      support::EnclosingPath(*support::PathOf(cls.identity)));
-}
-
-// The class whose static data member a variable is, as text outside the class
-// qualifies the member's name.
-using ClassQualifier = std::variant<ClassPath, EnclosingClassOf>;
-
 // The namespace the text naming a variable is written in, which needs no
 // qualifier.
 struct EnclosingNamespace {};
@@ -1374,7 +1250,7 @@ using NamespaceQualifier = std::variant<
     EnclosingNamespace, BodyScope, NamespaceMemberScope, UnitScope>;
 
 struct StaticDataMemberOf {
-  ClassQualifier cls;
+  ClassPath cls;
 };
 
 struct NamespaceVariableOf {
@@ -1401,11 +1277,7 @@ inline void WriteOne(TargetText& out, const ScopedVariableName& variable) {
   std::visit(
       Overloaded{
           [&](const StaticDataMemberOf& of) {
-            std::visit(
-                [&](const auto& cls) {
-                  Write(out, cls, "::", variable.identifier);
-                },
-                of.cls);
+            Write(out, of.cls, "::", variable.identifier);
           },
           [&](const NamespaceVariableOf& of) {
             std::visit(
@@ -1432,12 +1304,10 @@ inline void WriteOne(TargetText& out, const ScopedVariableName& variable) {
 // source is a variable of the body's namespace,
 // `::sv_unit_Top::sv_body_Top::sv_data_3`; what a body accesses is a member of
 // the class or the namespace declaring the body,
-// `::sv_unit_P::sv_class_c1_C::sv_summary_f`; and a class's definition is
-// beside the class, in the scope declaring it -- the class of the scope holding
-// a generate block's class -- since C++ names a member only of a class it has
-// whole
-// ([basic.lookup.qual]) and a definition is named by text that knows the class
-// by its name alone -- a cast toward it (LRM 8.16).
+// `::sv_unit_P::sv_class_c1_C::sv_summary_f`; and a class's definition is a
+// variable beside the class, in the namespace of the unit declaring it,
+// `::sv_unit_P::sv_definition_sv_class_c1_C`, since a definition is named by
+// text that knows the class by its name alone -- a cast toward it (LRM 8.16).
 [[nodiscard]] inline auto CppStaticDatumOf(
     const mir::CompilationUnit& unit, const mir::StaticDataKey& key)
     -> ScopedVariableName {
@@ -1501,20 +1371,14 @@ inline void WriteOne(TargetText& out, const ScopedVariableName& variable) {
           },
           [&](const mir::ClassDefinition& of) {
             const mir::Class& cls = unit.GetClass(of.cls);
-            const support::DefPath* path = support::PathOf(cls.identity);
-            const auto scope = [&]() -> VariableScope {
-              if (path != nullptr && IsNestedClass(*path)) {
-                return StaticDataMemberOf{
-                    .cls = EnclosingClassOf{.unit = &unit, .nested = of.cls}};
-              }
+            const auto scope = [&]() -> NamespaceQualifier {
               if (cls.defining_unit.has_value()) {
-                return NamespaceVariableOf{
-                    .ns = CppUnitScope(*cls.defining_unit)};
+                return CppUnitScope(*cls.defining_unit);
               }
-              return NamespaceVariableOf{.ns = EnclosingNamespace{}};
+              return EnclosingNamespace{};
             };
             return ScopedVariableName{
-                .scope = scope(),
+                .scope = NamespaceVariableOf{.ns = scope()},
                 .identifier = DefinitionName{
                     .of_class = TextOf(CppClassName(unit, of.cls))}};
           }},

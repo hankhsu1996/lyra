@@ -1277,18 +1277,19 @@ auto CreatorOf(support::StartKind kind) -> ThreadCreator {
   throw InternalError("CreatorOf: a kind of starting process has no creator");
 }
 
-// What the process `definition` states runs in: the context `ContextIn`
-// gives, as a root of its program where it is an initial procedure of a
-// program instance, which the program keeps and every thread it starts is one
-// of (LRM 24.3, 24.7), and woken inside each occurrence it waits for where it
-// is an observer (LRM 14.7).
+// What the process `definition` states, written at `written_at`, runs in: the
+// context `ContextIn` gives, as a root of its program where it is an initial
+// procedure of a program instance, which the program keeps and every thread it
+// starts is one of (LRM 24.3, 24.7), and woken inside each occurrence it waits
+// for where it is an observer (LRM 14.7).
 auto StaticContextOf(
-    Runtime& rt, const abi::ProcessDefinition& definition, Scope* owning_scope,
-    Scope* unit_instance, Scope* runs_as) -> ExecutionContext {
+    Runtime& rt, const abi::ProcessDefinition& definition,
+    base::SourceLocation written_at, Scope* owning_scope, Scope* unit_instance,
+    Scope* runs_as) -> ExecutionContext {
   const support::StartKind kind = definition.Kind();
   const ExecutionContext context = ContextIn(
-      rt.NextProcedureId(), owning_scope, unit_instance, runs_as,
-      base::SourceLocation(definition.written_at), CreatorOf(kind));
+      rt.NextProcedureId(), owning_scope, unit_instance, runs_as, written_at,
+      CreatorOf(kind));
   switch (kind) {
     case support::StartKind::kObserver:
       return context.WokenAtTheOccurrence();
@@ -1313,11 +1314,11 @@ auto StaticContextOf(
 
 void RegisterCoroutine(
     Scope* owning_scope, Scope* unit_instance, Scope* runs_as,
-    const abi::ProcessDefinition* definition, void* object,
-    Coroutine<void> coroutine) {
+    const abi::ProcessDefinition* definition, base::SourceLocation written_at,
+    void* object, Coroutine<void> coroutine) {
   Runtime& rt = AsRuntime(current_runtime());
-  const ExecutionContext context =
-      StaticContextOf(rt, *definition, owning_scope, unit_instance, runs_as);
+  const ExecutionContext context = StaticContextOf(
+      rt, *definition, written_at, owning_scope, unit_instance, runs_as);
   auto process = CoroutineProcess::Create(
       context, std::move(coroutine), context.SplitInitializationRng());
   rt.TakeHints(*definition, object, std::weak_ptr<RuntimeProcess>(process));
@@ -1335,11 +1336,11 @@ void RegisterCoroutine(
 // from the start, which the program keeps.
 void RegisterReaction(
     Scope* owning_scope, Scope* unit_instance, Scope* runs_as,
-    const abi::ProcessDefinition* definition, void* object,
-    const abi::ReactionDefinition* reaction) {
+    const abi::ProcessDefinition* definition, base::SourceLocation written_at,
+    void* object, const abi::ReactionDefinition* reaction) {
   Runtime& rt = AsRuntime(current_runtime());
-  const ExecutionContext context =
-      StaticContextOf(rt, *definition, owning_scope, unit_instance, runs_as);
+  const ExecutionContext context = StaticContextOf(
+      rt, *definition, written_at, owning_scope, unit_instance, runs_as);
   Reaction& made = rt.AdoptReaction(
       *reaction, object, context, context.SplitInitializationRng());
   rt.TakeHints(*definition, object, &made);

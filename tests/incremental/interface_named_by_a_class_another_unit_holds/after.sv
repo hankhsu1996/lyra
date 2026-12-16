@@ -5,7 +5,8 @@
 // only holds a handle to the class, which reads nothing of what the class
 // declares; a second creates an object of it and calls through the first
 // interface class, whose table the class still gives the same. So neither
-// means anything else.
+// means anything else, and neither does the design root, which names the body
+// each object runs.
 
 package i;
   interface class I;

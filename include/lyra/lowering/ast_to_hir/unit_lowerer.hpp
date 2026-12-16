@@ -24,6 +24,7 @@
 #include <slang/ast/symbols/ValueSymbol.h>
 #include <slang/ast/symbols/VariableSymbols.h>
 #include <slang/ast/types/Type.h>
+#include <slang/numeric/ConstantValue.h>
 
 #include "lyra/base/id_range.hpp"
 #include "lyra/base/indexed_arena.hpp"
@@ -58,7 +59,6 @@
 #include "lyra/lowering/ast_to_hir/elaborated_instances.hpp"
 #include "lyra/lowering/ast_to_hir/evaluator_answer.hpp"
 #include "lyra/lowering/ast_to_hir/generate_construct.hpp"
-#include "lyra/lowering/ast_to_hir/instance_array_shape.hpp"
 #include "lyra/lowering/ast_to_hir/parameter_value_source.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
@@ -132,8 +132,7 @@ using StructuralDataObjectBindings = std::unordered_map<
     const slang::ast::ValueSymbol*, StructuralDataObjectBinding>;
 
 // Where an interface port stands, as its own unit reaches it: the scope that
-// declares it, and its identity there. Which kind of instance is bound at each
-// of its positions is what the port's type states.
+// declares it, and its identity there.
 struct InterfacePortBinding {
   ScopeFrameId home_frame{};
   hir::InterfacePortId port{};
@@ -228,13 +227,12 @@ struct ScopePublicationRecord {
   struct CovergroupEvent {
     const slang::ast::CovergroupType* symbol = nullptr;
   };
-  // An instance the scope builds, or an array of them, with the unit each is
-  // an instance of and the range of each dimension; a single instance has
-  // none.
+  // An instance the scope builds, or an array of them, with the range of each
+  // dimension, outermost first; a single instance has none.
   struct Instance {
     const slang::ast::Symbol* symbol = nullptr;
     hir::InstanceMemberId id;
-    InstanceArrayShape shape;
+    std::vector<slang::ConstantRange> ranges;
   };
   // An interface port (LRM 25.3).
   struct InterfacePort {
@@ -522,12 +520,13 @@ struct ScopeRoute {
 // name wrote, evaluated in each object the name is read in (LRM 27.4); a block
 // that stands alone or that a conditional chose, by where the source wrote its
 // construct among those of its scope (LRM 27.5); or a named block, a subroutine
-// or a clocking block, none of which is an object (LRM 23.9, 14.7). A block
-// carries the one the front end resolved the name to, which is built where the
-// name is read and says what the block was published as. It is resolved
-// against what the scope standing above it published, which is known only once
-// the whole descent is in hand.
+// or a clocking block, none of which is an object (LRM 23.9, 14.7). An
+// instance and a block carry the declaration the front end resolved the name
+// to, which is built where the name is read and says which class the object
+// is. It is resolved against what the scope standing above it published,
+// which is known only once the whole descent is in hand.
 struct InstanceHop {
+  const slang::ast::Symbol* declared = nullptr;
   std::string name;
   std::vector<std::uint32_t> indices;
 };
@@ -823,6 +822,15 @@ class UnitLowerer {
     return numbering_.Enter(frontend::PointSpanOf(declaration.location));
   }
 
+  // The frame `member`, a member of a scope of this unit, is lowered and
+  // described in. An instance a bind directive inserts (LRM 23.11), with the
+  // connections it writes, and a net those connections declare implicitly
+  // (LRM 6.10) are in a frame whose pieces of source are supplied to the
+  // definition from outside it, since each object may have had them written
+  // somewhere else; every other member is in `frame` itself.
+  [[nodiscard]] auto MemberFrame(
+      const slang::ast::Symbol& member, const WalkFrame& frame) -> WalkFrame;
+
   // A frame for code a walk enters from no frame of its own -- the unit's own
   // scope, a class's bodies, a covergroup's -- numbering what it meets in this
   // lowering, within the unit's own declaration until something it enters
@@ -1020,6 +1028,21 @@ class UnitLowerer {
   auto ScopeClassOfInstance(const slang::ast::InstanceSymbol& instance)
       -> hir::ScopeClassId;
 
+  // The same for the instance `selects` picks out of what `declared` declares
+  // -- an instance, or an instance array, a position in each of its
+  // dimensions. What a scope holding it published says only how many objects
+  // the declaration stands for, so a name reaching one reads which instance
+  // it is off the declaration the front end resolved it to (LRM 23.6).
+  auto ScopeClassOfElement(
+      const slang::ast::Symbol& declared,
+      std::span<const std::uint32_t> selects) -> hir::ScopeClassId;
+
+  // The same for the instance bound at the position `selects` picks out of
+  // the interface port `port` (LRM 25.3).
+  auto ScopeClassBoundTo(
+      const slang::ast::InterfacePortSymbol& port,
+      std::span<const std::uint32_t> selects) -> hir::ScopeClassId;
+
   // The same class named without being read, as a type naming an interface
   // (LRM 25.9) names it: the name alone reads nothing of that unit, and a
   // name reaching into the instance a handle holds reads the class there.
@@ -1039,10 +1062,6 @@ class UnitLowerer {
       const std::string& unit_name, const support::DefPath& class_path)
       -> hir::ScopeClassId;
 
-  // The scope class `scope_class` names, with what its unit published of it
-  // recorded, which a name reaching into it reads.
-  auto RecordedScopeClass(hir::ScopeClassId scope_class) -> hir::ScopeClassId;
-
   // The type of an object of the scope class `scope_class` records.
   [[nodiscard]] auto ScopeClassTypeOf(hir::ScopeClassId scope_class) const
       -> hir::TypeId;
@@ -1060,20 +1079,22 @@ class UnitLowerer {
   // is published, so the answer always exists.
   auto DeclarationOf(hir::ClassId cls) -> const hir::ClassDeclaration&;
 
-  // Which storage the declaration `value` holds. One answer, so what this unit
-  // publishes about a declaration and what a route to it reaches cannot differ.
-  [[nodiscard]] auto DeclarationStorage(
-      const slang::ast::ValueSymbol& value, source::SpanId span) const
+  // Which storage the declaration `value`, a member of a scope of this unit,
+  // holds. One answer, so what this unit publishes about a declaration and
+  // what a route to it reaches cannot differ.
+  [[nodiscard]] auto DeclarationStorage(const slang::ast::ValueSymbol& value)
       -> diag::Result<hir::PublishedStorage>;
 
-  // What the interface port `port` stands for: instances of the unit the
-  // connection named, as many as the range it declares. The connection is read
-  // where this unit's ports are published, so the answer is taken there and
-  // read back here rather than reached for a second time -- what the unit
-  // published about the port and the member it builds for it then cannot
-  // describe different interfaces. Everything a name reached through the port
-  // asks -- which unit, how many coordinates reach one instance -- is a
-  // question about this one type.
+  // What the net `net` is declared as, its position numbered where the text
+  // declaring it lies. A net whose kind no declaration here can hold is
+  // refused there.
+  [[nodiscard]] auto NetDeclarationOf(const slang::ast::NetSymbol& net)
+      -> diag::Result<hir::StructuralNetDecl>;
+
+  // What the interface port `port` stands for: as many interface instances as
+  // the range it declares. The type is made where this unit's ports are
+  // published and read back here, so what the unit published about the port
+  // and the member it builds for it are one type.
   [[nodiscard]] auto InterfacePortType(const slang::ast::Symbol& port) const
       -> hir::TypeId {
     const auto it = interface_port_types_.find(&port);
@@ -1086,8 +1107,7 @@ class UnitLowerer {
   }
 
   // The objects that port stands for, as its own type states them: the
-  // declared range of each dimension, and which kind of instance is bound at
-  // each position.
+  // declared range of each dimension.
   [[nodiscard]] auto InterfacePortObjects(const slang::ast::Symbol& port) const
       -> hir::UnitObjectsType {
     const auto* objects =
@@ -1738,17 +1758,9 @@ class UnitLowerer {
   // wide a value is, where a member lies -- reads those definitions, so the
   // body phase asks this before putting one.
   void ReadTypeDefinitions();
-  // Records every class of a scope the unit publishes, in the order it
-  // publishes them, the blocks only another specialization of the unit built
-  // included: which blocks a construction built is no part of the unit, so
-  // every body of it states every one of its classes alike.
-  void RecordPublishedScopeClasses();
-  // Declares every class, covergroup and type the unit publishes, those a
-  // block only another specialization of the unit built declares included, as
-  // the unit published them: a construction never elaborates a block it did
-  // not build (LRM 27.5), and what the unit declares is one thing to every
-  // body of it.
-  auto ReadOwnUnitDeclarations() -> diag::Result<void>;
+  // Reads, as the unit published it, the declaration of every class and
+  // covergroup of the unit this lowering entered.
+  auto ReadOwnDeclarations() -> diag::Result<void>;
 
   // Builds a HIR Expr referring to the data `route` navigates to.
   // `owner_frame` is the frame whose routes hold it.

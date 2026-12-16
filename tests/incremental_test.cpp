@@ -1,9 +1,9 @@
-// A build after an edit makes again the units that now mean something else,
-// and no others. No program a design simulates can observe which units a build
-// made, and no single build shows it. So each case here is one design twice,
-// before an edit and after it, stating which units the edit gives another
-// meaning; the design is built as it was, then as it is, and the units the
-// second build made are held to that statement.
+// A build after an edit makes again the bodies that now mean something else,
+// and no others. No program a design simulates can observe which bodies a
+// build made, and no single build shows it. So each case here is one design
+// twice, before an edit and after it, stating which bodies the edit gives
+// another meaning; the design is built as it was, then as it is, and the bodies
+// the second build made are held to that statement.
 //
 // A case states one kind of edit, so what its record names is that kind.
 
@@ -13,6 +13,7 @@
 #include <format>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <nlohmann/json.hpp>
@@ -42,8 +43,10 @@ using lyra::test::ReadWholeFile;
 
 namespace {
 
-// The line of a case's first file that names the units its edit gives another
-// meaning, by the names a build reports them under.
+// The line of a case's first file that names the bodies its edit gives another
+// meaning, each by the definition it is a body of, so a definition named twice
+// is two of its bodies. A body's own name is the compiler's and says nothing a
+// case can state; one the edit added is made too, and named among them.
 constexpr std::string_view kRemakes = "// @remakes:";
 
 enum class Backend : std::uint8_t {
@@ -65,7 +68,7 @@ struct IncrementalCase {
   std::string name;
   std::filesystem::path before;
   std::filesystem::path after;
-  std::set<std::string> remakes;
+  std::multiset<std::string> remakes;
   // How this case is recorded as departing from that, for every backend.
   std::map<Backend, std::set<std::string>> recorded;
 };
@@ -110,11 +113,18 @@ auto ReadCompileInput(
   return out;
 }
 
-// What each unit of an emitted project hands its compiler, by the unit's name.
+// What one body of an emitted project hands its compiler, and the definition it
+// is a body of.
+struct EmittedBody {
+  std::string definition;
+  std::string input;
+};
+
+// Each body of an emitted project, by the body's name.
 auto EmittedCompileInputs(
     const std::filesystem::path& lyra, const std::filesystem::path& source,
     const std::filesystem::path& out)
-    -> std::expected<std::map<std::string, std::string>, std::string> {
+    -> std::expected<std::map<std::string, EmittedBody>, std::string> {
   const std::filesystem::path stats = out.string() + ".stats.json";
   const auto emitted =
       Run(lyra, {"emit", "cpp", "--top", "Top", "-o", out.string(),
@@ -126,36 +136,38 @@ auto EmittedCompileInputs(
   if (report.is_discarded()) {
     return std::unexpected("the emit wrote no report of itself");
   }
-  std::map<std::string, std::string> inputs;
-  for (const nlohmann::json& unit : report.at("bodies")) {
-    std::string& input = inputs[unit.at("name").get<std::string>()];
-    for (const nlohmann::json& artifact : unit.at("artifacts")) {
+  std::map<std::string, EmittedBody> bodies;
+  for (const nlohmann::json& reported : report.at("bodies")) {
+    EmittedBody& body = bodies[reported.at("name").get<std::string>()];
+    body.definition = reported.at("definition").get<std::string>();
+    for (const nlohmann::json& artifact : reported.at("artifacts")) {
       if (artifact.at("kind").get<std::string>() == "C++ source") {
         std::set<std::filesystem::path> seen;
-        input +=
+        body.input +=
             ReadCompileInput(out, artifact.at("name").get<std::string>(), seen);
       }
     }
   }
-  return inputs;
+  return bodies;
 }
 
-// The units whose code the build of a design after its edit made again, the
-// build before the edit having left what it made. The static data a unit's
-// code names is an artifact of its own beside the code, which text that moves
-// makes again by design, so it is not asked about.
+// The bodies whose code the build of a design after its edit made, the build
+// before the edit having left what it made, each by the definition it is a
+// body of. The static data a body's code names is an artifact of its own
+// beside the code, which text that moves makes again by design, so it is not
+// asked about.
 //
 // The C++ backend keeps each emitted file's object under what its compile
-// reads, so there a unit is made again where what its translation units are
-// handed differs. The execution backend keeps each
-// unit's object, and its own report says which it made.
-auto UnitsMadeAgain(
+// reads, so there a body is made where what its translation units are handed
+// differs, or where the build before had no body of its name. The execution
+// backend keeps each body's object, and its own report says which it made.
+auto BodiesMadeAgain(
     const std::filesystem::path& lyra, const IncrementalCase& incremental,
     Backend backend, const std::filesystem::path& scratch)
-    -> std::expected<std::set<std::string>, std::string> {
+    -> std::expected<std::multiset<std::string>, std::string> {
   // One path for both, so the file's own name is the same in each build.
   const std::filesystem::path source = scratch / "design.sv";
-  std::set<std::string> made_again;
+  std::multiset<std::string> made_again;
   switch (backend) {
     case Backend::kCpp: {
       std::ofstream(source) << ReadWholeFile(incremental.before);
@@ -168,10 +180,10 @@ auto UnitsMadeAgain(
       if (!after.has_value()) {
         return std::unexpected(after.error());
       }
-      for (const auto& [unit, input] : *after) {
-        const auto was = before->find(unit);
-        if (was == before->end() || was->second != input) {
-          made_again.insert(unit);
+      for (const auto& [name, body] : *after) {
+        const auto was = before->find(name);
+        if (was == before->end() || was->second.input != body.input) {
+          made_again.insert(body.definition);
         }
       }
       return made_again;
@@ -203,11 +215,11 @@ auto UnitsMadeAgain(
       if (report.is_discarded()) {
         return std::unexpected("the build wrote no report of itself");
       }
-      for (const nlohmann::json& unit : report.at("bodies")) {
-        for (const nlohmann::json& artifact : unit.at("artifacts")) {
+      for (const nlohmann::json& body : report.at("bodies")) {
+        for (const nlohmann::json& artifact : body.at("artifacts")) {
           if (artifact.at("kind").get<std::string>() == "object" &&
               artifact.at("made").get<bool>()) {
-            made_again.insert(unit.at("name").get<std::string>());
+            made_again.insert(body.at("definition").get<std::string>());
           }
         }
       }
@@ -226,22 +238,23 @@ auto CheckIncremental(
   if (!scratch.has_value()) {
     return scratch.error();
   }
-  const auto made_again = UnitsMadeAgain(lyra, incremental, backend, *scratch);
+  const auto made_again = BodiesMadeAgain(lyra, incremental, backend, *scratch);
   if (!made_again.has_value()) {
     return made_again.error();
   }
 
   // How the build departs from what the case states, in the words a record
-  // names it by.
+  // names it by: more bodies of a definition made than the case states, or
+  // fewer.
   std::set<std::string> departs;
-  for (const std::string& unit : *made_again) {
-    if (!incremental.remakes.contains(unit)) {
-      departs.insert(std::format("made {}", unit));
+  for (const std::string& definition : *made_again) {
+    if (made_again->count(definition) > incremental.remakes.count(definition)) {
+      departs.insert(std::format("made {}", definition));
     }
   }
-  for (const std::string& unit : incremental.remakes) {
-    if (!made_again->contains(unit)) {
-      departs.insert(std::format("kept {}", unit));
+  for (const std::string& definition : incremental.remakes) {
+    if (made_again->count(definition) < incremental.remakes.count(definition)) {
+      departs.insert(std::format("kept {}", definition));
     }
   }
 
@@ -253,7 +266,8 @@ auto CheckIncremental(
   std::string differs;
   for (const std::string& entry : departures.not_recorded) {
     differs += std::format(
-        "  its edit gave the unit no other meaning, or gave it one: {}\n",
+        "  its edit gave that many bodies of the definition no other meaning, "
+        "or gave them one: {}\n",
         entry);
   }
   for (const std::string& entry : departures.no_longer_found) {
@@ -265,18 +279,18 @@ auto CheckIncremental(
       incremental.name, NameOf(backend), differs);
 }
 
-// The units a case's first file says its edit gives another meaning, or
+// The bodies a case's first file says its edit gives another meaning, or
 // nothing where the file does not say.
 auto RemakesStatedBy(const std::filesystem::path& before)
-    -> std::optional<std::set<std::string>> {
+    -> std::optional<std::multiset<std::string>> {
   std::ifstream in(before);
   std::string line;
   if (!std::getline(in, line) || !line.starts_with(kRemakes)) {
     return std::nullopt;
   }
-  std::istringstream units{line.substr(kRemakes.size())};
-  return std::set<std::string>{
-      std::istream_iterator<std::string>{units},
+  std::istringstream definitions{line.substr(kRemakes.size())};
+  return std::multiset<std::string>{
+      std::istream_iterator<std::string>{definitions},
       std::istream_iterator<std::string>{}};
 }
 

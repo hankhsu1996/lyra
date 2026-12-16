@@ -353,6 +353,7 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_block_entry", &lyra_rt_block_entry);
   add("lyra_rt_block_table", &lyra_rt_block_table);
   add("lyra_rt_elaboration_constant", &lyra_rt_elaboration_constant);
+  add("lyra_rt_supplied_positions", &lyra_rt_supplied_positions);
   add("lyra_rt_sequence_make", &lyra_rt_sequence_make);
   add("lyra_rt_sequence_empty", &lyra_rt_sequence_empty);
   add("lyra_rt_sequence_push", &lyra_rt_sequence_push);
@@ -2498,7 +2499,8 @@ auto BuildUnit(
     sink.Report(std::move(artifacts.error()));
     return std::nullopt;
   }
-  statistics::RecordBody(unit.body_name, *std::move(artifacts));
+  statistics::RecordBody(
+      unit.body_name, unit.source_name, *std::move(artifacts));
   return BuiltUnit{
       .compiled = *std::move(compiled),
       .dpi_fragment = dpi::AbiFragmentOf(unit)};
@@ -2547,7 +2549,8 @@ auto ProgramSink::Finish(
     return std::nullopt;
   }
   artifacts->push_back(*std::move(entry_artifact));
-  statistics::RecordBody(root.body_name, *std::move(artifacts));
+  statistics::RecordBody(
+      root.body_name, root.source_name, *std::move(artifacts));
   AppendObjects(program_.objects, *std::move(compiled));
   program_.objects.push_back(*std::move(entry_object));
   return std::move(program_);

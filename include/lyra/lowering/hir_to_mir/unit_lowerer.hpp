@@ -260,8 +260,8 @@ struct PublishedSubroutine {
 // operation does is the code of the body realizing the scope, so each body
 // overrides the method with the code it compiled, and the class reaches it by
 // dispatching on the instance its object belongs to. Which methods there are
-// follows from the class's declaration alone, so every body of the unit states
-// them alike.
+// follows from the class's declaration alone, so every body stating the class
+// states them alike.
 struct ClassCodeSlot {
   mir::CallableId operation_of;
   mir::CallableId slot;
@@ -299,8 +299,8 @@ struct ExternBinding {
 // places (LRM 27.3) -- so what the signature fixes is held once: where it
 // placed what was published, and each subroutine it published, in the order
 // the signature gave them; then what each class the scopes declare is given
-// alike in every body -- the cells of the static properties the scope does not
-// publish, and a method per operation.
+// alike in every body stating it -- the cells of the static properties the
+// scope does not publish, and a method per operation.
 struct PublishedScope {
   ScopeClassLayout layout;
   base::Translation<hir::PublishedCallableId, PublishedSubroutine> subroutines;
@@ -899,9 +899,9 @@ class UnitLowerer {
       -> std::vector<mir::TypeId>;
 
   // The classes the unit declares in the scope `scope` that belong to its
-  // instance (LRM 6.22), ordered by path: read off the unit's declarations,
-  // so every body of the unit lists them alike whichever blocks its
-  // construction built (LRM 27.5).
+  // instance (LRM 6.22), ordered by path and read off the unit's
+  // declarations, so every body stating the scope's class lists them alike,
+  // whichever blocks its construction built (LRM 27.5).
   [[nodiscard]] auto InstanceClassesOf(const support::DefPath& scope) const
       -> std::vector<hir::ClassId>;
 

@@ -42,8 +42,10 @@ auto Namespace(std::string name) -> UnitSignature {
 
 TEST(SignatureReaderTest, EveryAnswerIsRecordedAndTheReadersOwnIsNot) {
   UnitSignatures published;
-  published.PublishSignature(Namespace("P"));
-  published.PublishSignature(Namespace("Own"));
+  std::vector<UnitSignature> units;
+  units.push_back(Namespace("P"));
+  units.push_back(Namespace("Own"));
+  published.PublishSignatures(std::move(units));
   published.PublishValues("P", LoweringValues{});
 
   SignatureReads reads;
@@ -96,6 +98,16 @@ auto ReadsOf(const std::vector<Lowering>& lowerings, std::string_view name)
     -> std::optional<SignatureReads> {
   for (const Lowering& lowered : lowerings) {
     if (lowered.name == name) return lowered.reads;
+  }
+  return std::nullopt;
+}
+
+// The name of the unit the lowering named `name` is of, or nothing where the
+// design has no such lowering.
+auto UnitOf(const std::vector<Lowering>& lowerings, std::string_view name)
+    -> std::optional<std::string> {
+  for (const Lowering& lowered : lowerings) {
+    if (lowered.name == name) return lowered.body.name;
   }
   return std::nullopt;
 }
@@ -263,9 +275,11 @@ module Top;
   M b();
 endmodule
 )");
+  const std::optional<std::string> top = UnitOf(lowerings, "Top");
+  ASSERT_TRUE(top.has_value());
   EXPECT_EQ(
       ReadsOf(lowerings, "Top.a"),
-      (SignatureReads{UnitSignatureRead{.unit_name = "Top"}}));
+      (SignatureReads{UnitSignatureRead{.unit_name = *top}}));
 }
 
 }  // namespace

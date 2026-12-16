@@ -320,15 +320,15 @@ reference -- destroys a distinction a consumer has to read.
     one.
 
 15. **A class's code is the code of the body that compiled it.** The class itself -- its layout, its
-    tables, one entry per operation -- is stated alike by every body of its unit from the
-    declaration alone. For a class a design element declares, the class the declaring scope
-    published introduces a virtual method per operation of each class of the scope's instance, and
-    each body realizing the scope overrides them with the code it compiled, so an operation reads
-    the instance its run-time class was applied to first and dispatches on it. Two lowerings that
-    differ only in a class's code are two bodies, and a body whose construction built no block holds
-    no code of what the block declares. A specialization of a generic a package or the
-    compilation-unit scope declares is a unit of its own, whatever instances its parameters' types
-    belong to, and specializations differing only in those instances are one code
+    tables, one entry per operation -- is stated alike by every body naming it, from the declaration
+    alone. For a class a design element declares, the class the declaring scope published introduces
+    a virtual method per operation of each class of the scope's instance, and each body realizing
+    the scope overrides them with the code it compiled, so an operation reads the instance its
+    run-time class was applied to first and dispatches on it. Two lowerings that differ only in a
+    class's code are two bodies, and a body whose construction built no block holds no code of what
+    the block declares. A specialization of a generic a package or the compilation-unit scope
+    declares is a unit of its own, whatever instances its parameters' types belong to, and
+    specializations differing only in those instances are one code
     ([specialization_model.md](specialization_model.md)).
 
 16. **Managed reachability is realized by precise tracing.** A managed object is retained while
@@ -424,8 +424,8 @@ downgrade (LRM 8.30).
   own cross-unit resolution.** This doc owns that a cross-unit object reference names a class
   another unit published and what that class promises.
 - **[specialization_model.md](specialization_model.md) owns which body compiles a class's code.**
-  This doc owns that the class is stated alike by every body and that, for a class a design element
-  declares, the declaring instance selects the code.
+  This doc owns that the class is stated alike by every body naming it and that, for a class a
+  design element declares, the declaring instance selects the code.
 - **[lifetime.md](lifetime.md) owns what a managed reference means for lifetime** and that a value
   states its own managed edges.
 - **LIR and the runtime own physical realization.** Object layout, dispatch-table layout, slot

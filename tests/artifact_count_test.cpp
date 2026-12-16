@@ -747,14 +747,15 @@ endmodule
 
 TEST(ArtifactCount, AValueThatDecidesTheChildIsCompiledPerValue) {
   // Each child is handed a value that decides what it is, in a different way:
-  // a width at the scope, which settles the type of what it publishes; a
-  // parameter with no type, whose type is the value's (LRM 6.20.2); and a value
-  // handed on to a grandchild that sizes a declaration with it, which decides
-  // which grandchild is built. A width inside a procedural body settles a type
-  // no other unit sees, so the child is one class compiled to a body per value.
-  // A read through the module's own hierarchical name decides nothing: it
-  // reaches the value the object was built with, as the plain name does (LRM
-  // 23.6).
+  // a width at the scope, which settles the type of what it publishes, and a
+  // parameter with no type, whose type is the value's (LRM 6.20.2). A width
+  // inside a procedural body settles a type no other unit sees, so the child is
+  // one class compiled to a body per value. A value handed on to a grandchild
+  // that sizes a declaration with it decides which grandchild is built, which
+  // is how each object of the child is built and no part of its class or its
+  // code. A read through the module's own hierarchical name decides nothing:
+  // it reaches the value the object was built with, as the plain name does
+  // (LRM 23.6).
   const auto design = LowerDesign(R"(
 module ScopeWidth #(parameter int W = 1);
   logic [W-1:0] w;
@@ -799,10 +800,11 @@ module Top;
 endmodule
 )");
   ASSERT_TRUE(design.has_value());
-  for (const std::string_view definition :
-       {"ScopeWidth", "NoType", "HandedOn", "Sized"}) {
+  for (const std::string_view definition : {"ScopeWidth", "NoType", "Sized"}) {
     EXPECT_EQ(UnitsOf(*design, definition), 2U) << definition;
   }
+  EXPECT_EQ(UnitsOf(*design, "HandedOn"), 1U);
+  EXPECT_EQ(BodiesOf(*design, "HandedOn"), 1U);
   EXPECT_EQ(UnitsOf(*design, "ProcessWidth"), 1U);
   EXPECT_EQ(BodiesOf(*design, "ProcessWidth"), 2U);
   EXPECT_EQ(UnitsOf(*design, "OwnName"), 1U);
@@ -1705,16 +1707,16 @@ auto CallableText(
   return text;
 }
 
-// What `unit` states of every class each body of its unit states, by the
-// class's identity: what it extends, its fields, and what each of its
+// What `unit` states of each class another body of its unit may state too, by
+// the class's identity: what it extends, its fields, and what each of its
 // callables and its construction take and answer.
-auto ClassesEveryBodyStates(const lyra::mir::CompilationUnit& unit)
+auto ClassesBodiesShare(const lyra::mir::CompilationUnit& unit)
     -> std::map<std::string, std::string> {
   std::map<std::string, std::string> stated;
   for (const lyra::mir::ClassId id : unit.classes.Ids()) {
     if (!unit.classes.IsDefined(id) ||
         lyra::mir::IsDefinedElsewhere(unit, id) ||
-        !lyra::mir::IsStatedByEveryBody(unit, id)) {
+        !lyra::mir::IsOneDefinitionAmongBodies(unit, id)) {
       continue;
     }
     const lyra::mir::Class& cls = unit.GetClass(id);
@@ -1750,14 +1752,16 @@ auto ClassesEveryBodyStates(const lyra::mir::CompilationUnit& unit)
   return stated;
 }
 
-TEST(ArtifactCount, EveryBodyOfAUnitStatesItsClassesAlike) {
-  // A unit is compiled to a body per distinct code, and every class another
-  // unit can name of it -- what it published of each of its scopes, and each
-  // class and covergroup it declares -- is stated by every one of those bodies
-  // for the link to keep one. So every body states each alike, including a
-  // body whose construction did not build the block declaring the class (LRM
-  // 27.5): a program built of either body's statement runs the same, and
-  // nothing a simulation does can tell which the link kept.
+TEST(ArtifactCount, BodiesOfAUnitStateAlikeEachClassTheyShare) {
+  // A unit is compiled to a body per distinct code, and a class another unit
+  // can name of it -- what it published of each of its scopes, and each class
+  // and covergroup it declares -- may be stated by several of those bodies, for
+  // the link to keep one. So each body stating it states it alike: a program
+  // built of either body's statement runs the same, and nothing a simulation
+  // does can tell which the link kept. A body whose construction did not build
+  // the block declaring a class (LRM 27.5) names nothing of it, and states
+  // none of it, so another specialization building that block adds a class
+  // and changes no body.
   const std::vector<lyra::mir::CompilationUnit> bodies = LowerBodiesToMir(R"(
 class Base;
 endclass
@@ -1814,23 +1818,33 @@ endmodule
   for (const auto& [name, of_unit] : units) {
     if (of_unit.size() < 2) continue;
     ++compared;
-    const auto first = ClassesEveryBodyStates(*of_unit.front());
-    for (const lyra::mir::CompilationUnit* other : of_unit) {
-      const auto stated = ClassesEveryBodyStates(*other);
-      for (const auto& [cls, text] : first) {
-        const auto found = stated.find(cls);
-        if (found == stated.end()) {
-          ADD_FAILURE() << "body '" << other->body_name << "' of '" << name
-                        << "' does not state the class '" << cls << "'";
-          continue;
+    std::map<std::string, std::string> first_stated;
+    std::map<std::string, std::size_t> stating;
+    for (const lyra::mir::CompilationUnit* body : of_unit) {
+      for (const auto& [cls, text] : ClassesBodiesShare(*body)) {
+        ++stating[cls];
+        const auto [first, entered] = first_stated.emplace(cls, text);
+        if (!entered) {
+          EXPECT_EQ(text, first->second)
+              << "the bodies of '" << name << "' state the class '" << cls
+              << "' differently";
         }
-        EXPECT_EQ(found->second, text)
-            << "the bodies of '" << name << "' state the class '" << cls
-            << "' differently";
       }
-      EXPECT_EQ(stated.size(), first.size())
-          << "the bodies of '" << name << "' state different classes";
     }
+    // How many bodies state the class whose name ends in `cls`.
+    const auto bodies_stating = [&](std::string_view cls) -> std::size_t {
+      const auto found = std::ranges::find_if(stating, [&](const auto& entry) {
+        return entry.first.ends_with(cls);
+      });
+      return found == stating.end() ? 0 : found->second;
+    };
+    // The class every object of the unit is, and the one its own scope
+    // declares outside any block, are stated by both; what only the block
+    // built by `P == 0` declares, by that body alone.
+    EXPECT_EQ(bodies_stating("<instance>"), 2U);
+    EXPECT_EQ(bodies_stating("Kept"), 2U);
+    EXPECT_EQ(bodies_stating("::Held"), 1U);
+    EXPECT_EQ(bodies_stating("::Local"), 1U);
   }
   EXPECT_EQ(compared, 1U)
       << "the design written to have a unit of two bodies no longer has one";
@@ -1924,8 +1938,9 @@ endmodule
   std::map<std::string, std::map<std::string, std::size_t>> class_callables;
   std::map<std::string, std::size_t> namespace_callables;
   for (const lyra::mir::CompilationUnit& body : bodies) {
-    ++bodies_of[body.name];
-    std::map<std::string, std::size_t>& classes = class_callables[body.name];
+    ++bodies_of[body.source_name];
+    std::map<std::string, std::size_t>& classes =
+        class_callables[body.source_name];
     for (const lyra::mir::ClassId id : body.classes.Ids()) {
       if (!body.classes.IsDefined(id) ||
           lyra::mir::IsDefinedElsewhere(body, id)) {
@@ -1933,7 +1948,7 @@ endmodule
       }
       classes[ClassText(body, id)] = body.CallablesOf(id).callables.size();
     }
-    namespace_callables[body.name] = body.NamespaceCallables().size();
+    namespace_callables[body.source_name] = body.NamespaceCallables().size();
   }
   const std::map<std::string, std::map<std::string, std::size_t>>
       kClassCallables = {

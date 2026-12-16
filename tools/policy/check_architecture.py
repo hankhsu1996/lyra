@@ -198,11 +198,9 @@ Rules:
         about each unit is a record the unit publishes, and the record is
         what crosses.
         An admitted entry carries its reason. A linker holds every artifact
-        by right, and an in-process execution session is a linker; so does
-        a step folding equal units by comparing them whole, as a linker
-        folds identical sections, while it holds one unit's at a time.
-        Nothing else has one. An entry whose file no longer matches fails
-        until it goes, so the record only shrinks.
+        by right, and an in-process execution session is a linker; nothing
+        else has one. An entry whose file no longer matches fails until it
+        goes, so the record only shrinks.
         Scope: every .cpp/.hpp under src/lyra and include/lyra.
 
   A023  In the AST-to-HIR lowering, an expression a body states is lowered,
@@ -1208,14 +1206,7 @@ def a022_records(text: str) -> list[str]:
             names.append(opening.group(1))
     return names
 
-A022_ADMITTED: dict[str, str] = {
-    "include/lyra/lowering/ast_to_hir/bodies.hpp": (
-        "two lowerings are one implementation only where everything they "
-        "state is equal, which is found by comparing them whole, as a linker "
-        "folds identical sections; only lowerings of one unit can be equal "
-        "and they are lowered one after another, so what is held is one copy "
-        "of each implementation of one unit at a time"),
-}
+A022_ADMITTED: dict[str, str] = {}
 
 # Rule A023
 # The two ways to reach the answer the front end already has for an expression:

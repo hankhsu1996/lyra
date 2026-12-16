@@ -154,6 +154,11 @@ auto ObjectRootHandle(const TypePool& types) -> TypeId;
 // realizes, as the library and the code a unit compiles hand one over.
 auto ScopePointer(const TypePool& types) -> TypeId;
 
+// A box of an instance of the design hierarchy, whichever scope it realizes:
+// what the code making an object of one unit hands to whoever asked for it,
+// which knows no class of that unit.
+auto ScopeBox(const TypePool& types) -> TypeId;
+
 // A pointer to a class of the design applied to the instances its parts belong
 // to, as the run made it (LRM 6.22, 8.25).
 auto RunTimeClassPointer(const TypePool& types) -> TypeId;
@@ -161,6 +166,13 @@ auto RunTimeClassPointer(const TypePool& types) -> TypeId;
 // The address of the table a constructor of the design hierarchy is handed,
 // through which it is only read.
 auto ConstructionTablePointer(const TypePool& types) -> TypeId;
+
+// Where each of `pieces` pieces of text a bind directive wrote into one object
+// (LRM 23.11) lies, the address of the library's record for each, in order;
+// and what the object holds of it, which only reads it.
+auto SuppliedPositionsType(const TypePool& types, std::size_t pieces) -> TypeId;
+auto SuppliedPositionsPointerType(const TypePool& types, std::size_t pieces)
+    -> TypeId;
 
 // The observable-cell type for a variable of `value_type`: a variable of a
 // data type is value storage (LRM 6.5) and so an observable cell, whose writes
