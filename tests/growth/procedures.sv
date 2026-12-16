@@ -6,10 +6,10 @@
 // record of how its body is called.
 // @each-adds: bytes,
 // @each-adds: mir.fields 1, lir.members 1,
-// @each-adds: mir.callables 2, lir.functions 6, lir.type steps 2,
+// @each-adds: mir.callables 2, lir.functions 4,
 // @each-adds: mir.closures 2, lir.closures 2, mir.captures 4, lir.captures 4,
 // @each-adds: mir.constants 3, lir.constants 3, mir.static data 1,
-// @each-adds: mir.types 6, lir.types 7
+// @each-adds: mir.types 6, lir.types 6
 // @each-adds: mir.statements 22
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
