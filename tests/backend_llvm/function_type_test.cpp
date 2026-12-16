@@ -23,7 +23,7 @@ namespace {
 // storage an answer is built in; and it returns what the arrangement says.
 TEST(FunctionTypeTest, TheTypeIsWhatTheArrangementHandsOver) {
   const lir::CompilationUnit unit;
-  CodeGenModule module(unit);
+  CodeGenModule module(unit, std::nullopt);
   llvm::LLVMContext& ctx = module.Context();
   llvm::Type* const ptr = module.Types().Ptr();
   llvm::Type* const i64 = llvm::Type::getInt64Ty(ctx);
@@ -65,7 +65,7 @@ TEST(FunctionTypeTest, TheTypeIsWhatTheArrangementHandsOver) {
 // already declared is refused, and the same one answers the same function.
 TEST(FunctionTypeTest, ANameDeclaredAtTwoTypesIsRefused) {
   const lir::CompilationUnit unit;
-  CodeGenModule module(unit);
+  CodeGenModule module(unit, std::nullopt);
   llvm::Type* const ptr = module.Types().Ptr();
   const LlvmFnAbi one = CallArranger::Arrange(
       {CallArranger::Direct(ptr)}, ReturnDirect{.type = ptr});

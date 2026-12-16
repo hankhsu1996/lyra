@@ -80,6 +80,7 @@ enum class LyraOption : std::uint8_t {
   kPorts,
   kLocked,
   kOptimization,
+  kDebugInfo,
   kLinkTime,
   kSanitize,
   kRuntimeStatistics,
@@ -127,12 +128,13 @@ class OptionSet {
   }
 
  private:
-  static constexpr auto Bit(LyraOption option) -> std::uint32_t {
-    return std::uint32_t{1} << static_cast<unsigned>(option);
+  static constexpr auto Bit(LyraOption option) -> std::uint64_t {
+    return std::uint64_t{1} << static_cast<unsigned>(option);
   }
 
-  std::uint32_t bits_ = 0;
+  std::uint64_t bits_ = 0;
 };
+static_assert(kLyraOptionCount <= 64, "every option needs a bit of its own");
 
 // What every command reading a design acts on: how its report is coloured,
 // where the design's declaration is and the ports its supported libraries are
@@ -163,14 +165,22 @@ constexpr OptionSet kRewritesMir =
         LyraOption::kMirEnablePasses, LyraOption::kMirVerifyEach};
 // What building the design's program acts on besides.
 constexpr OptionSet kBuildsAProgram =
-    kRewritesMir |
-    OptionSet{LyraOption::kOptimization, LyraOption::kLinkTime,
-              LyraOption::kSanitize,     LyraOption::kRuntimeStatistics,
-              LyraOption::kNoPch,        LyraOption::kCacheDir,
-              LyraOption::kRebuild,      LyraOption::kCxx,
-              LyraOption::kJobs,         LyraOption::kBackend,
-              LyraOption::kDpiLink,      LyraOption::kSvRoot,
-              LyraOption::kSvLib,        LyraOption::kSvLiblist};
+    kRewritesMir | OptionSet{
+                       LyraOption::kOptimization,
+                       LyraOption::kDebugInfo,
+                       LyraOption::kLinkTime,
+                       LyraOption::kSanitize,
+                       LyraOption::kRuntimeStatistics,
+                       LyraOption::kNoPch,
+                       LyraOption::kCacheDir,
+                       LyraOption::kRebuild,
+                       LyraOption::kCxx,
+                       LyraOption::kJobs,
+                       LyraOption::kBackend,
+                       LyraOption::kDpiLink,
+                       LyraOption::kSvRoot,
+                       LyraOption::kSvLib,
+                       LyraOption::kSvLiblist};
 
 // Where a command shows what it is doing when nobody said. The error stream
 // carries it, so the answer follows from what else the command's streams are
@@ -241,20 +251,21 @@ constexpr auto kCommands = std::to_array<CommandSpec>(
       .status = SaysStatus::kNever,
       .takes = kRewritesMir},
      // The project's recipe is written with the compiler, the level it
-     // compiles at and what it checks the program for baked in, and takes its
-     // own width and precompiled header when it is run.
+     // compiles at, what it states for a debugger and what it checks the
+     // program for baked in, and takes its own width and precompiled header
+     // when it is run.
      {.verb = "emit",
       .object = "cpp",
       .kind = CommandKind::kEmitCpp,
       .requires_out = true,
       .status = SaysStatus::kAlways,
-      .takes =
-          kRewritesMir |
-          OptionSet{
-              LyraOption::kFormat, LyraOption::kOptimization,
-              LyraOption::kLinkTime, LyraOption::kSanitize, LyraOption::kCxx,
-              LyraOption::kOut, LyraOption::kDpiLink, LyraOption::kSvRoot,
-              LyraOption::kSvLib, LyraOption::kSvLiblist}},
+      .takes = kRewritesMir |
+               OptionSet{
+                   LyraOption::kFormat, LyraOption::kOptimization,
+                   LyraOption::kDebugInfo, LyraOption::kLinkTime,
+                   LyraOption::kSanitize, LyraOption::kCxx, LyraOption::kOut,
+                   LyraOption::kDpiLink, LyraOption::kSvRoot,
+                   LyraOption::kSvLib, LyraOption::kSvLiblist}},
      {.verb = "build",
       .object = "",
       .kind = CommandKind::kBuild,
@@ -296,6 +307,8 @@ auto Spelling(LyraOption option) -> std::string_view {
       return "--locked";
     case LyraOption::kOptimization:
       return "-O";
+    case LyraOption::kDebugInfo:
+      return "-g";
     case LyraOption::kLinkTime:
       return "--lto";
     case LyraOption::kSanitize:
@@ -376,6 +389,8 @@ auto IsGiven(
       return opts.locked.has_value();
     case LyraOption::kOptimization:
       return opts.optimization.has_value();
+    case LyraOption::kDebugInfo:
+      return opts.debug_info.has_value();
     case LyraOption::kLinkTime:
       return opts.link_time.has_value();
     case LyraOption::kSanitize:
@@ -717,7 +732,7 @@ void RegisterCliOptions(slang::CommandLine& cmd, CliOptions& opts) {
   cmd.add("--no-color", opts.no_color, "disable ANSI color in diagnostics");
   cmd.add(
       "--format", opts.format,
-      "reformat the emitted C++ with clang-format (skipped if absent)");
+      "reformat the emitted C++ with the clang-format on the PATH");
   cmd.add(
       "--assertions", opts.assertions,
       "hold the design to its assertions, or leave them out of the build",
@@ -744,6 +759,10 @@ void RegisterCliOptions(slang::CommandLine& cmd, CliOptions& opts) {
       "how hard the design's code is optimized, as a C++ compiler's -O: a "
       "higher level builds slower and simulates faster; 0 when not given",
       "0|1|2|3");
+  cmd.add(
+      "-g", opts.debug_info,
+      "state the source file and line of the program's code, which a "
+      "debugger, a profiler and a sanitizer's report read");
   cmd.add(
       "--lto", opts.link_time,
       "optimize the design together with the runtime it calls, at the link, "
@@ -1387,8 +1406,11 @@ auto ResolveCliOptions(
           diag::DiagCode::kHostInvalidCliArgs,
           "'{}' given to '-O' is not one of 0, 1, 2 and 3", *opts.optimization);
     }
-    out.optimization = *level;
+    out.code_gen.optimization = *level;
   }
+  out.code_gen.debug_info = opts.debug_info.value_or(false)
+                                ? driver::DebugInfo::kLineTablesOnly
+                                : driver::DebugInfo::kNone;
   out.link_time = opts.link_time.value_or(false)
                       ? driver::LinkTimeOptimization::kThin
                       : driver::LinkTimeOptimization::kNone;
@@ -1399,12 +1421,12 @@ auto ResolveCliOptions(
           diag::DiagCode::kHostInvalidCliArgs,
           "'{}' given to '--sanitize' is not 'address'", *opts.sanitize);
     }
-    out.sanitizer = *sanitizer;
+    out.code_gen.sanitizer = *sanitizer;
   }
   if (opts.runtime_statistics.value_or(false)) {
     // The library built to count is the plain one counting, and the one built
     // for the sanitizer counts nothing.
-    switch (out.sanitizer) {
+    switch (out.code_gen.sanitizer) {
       case support::Sanitizer::kNone:
         break;
       case support::Sanitizer::kAddress:

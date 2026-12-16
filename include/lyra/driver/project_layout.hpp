@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -10,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/source/source_manager.hpp"
 #include "lyra/support/sanitizer.hpp"
 
 namespace lyra::driver {
@@ -29,6 +31,41 @@ enum class OptimizationLevel : std::uint8_t { kO0, kO1, kO2, kO3 };
 // its own, apart from the level: what it buys depends on the design, and what
 // it costs is a whole optimization again at the link.
 enum class LinkTimeOptimization : std::uint8_t { kNone, kThin };
+
+// What a build states of the code it compiles for a debugger, a profiler and a
+// sanitizer's report, as rustc's `-C debuginfo` names its levels: nothing, or
+// the source file and line of every address, and the function holding it. A
+// build stating lines reads where every piece of the code it compiles lies, so
+// text moved within a body changes what that body compiles to.
+enum class DebugInfo : std::uint8_t { kNone, kLineTablesOnly };
+
+// What a lowering of the pieces of source `positions` places states for a
+// debugger under `debug_info`, a file named other than whole starting at
+// `compilation_directory`.
+[[nodiscard]] inline auto LineTablesFor(
+    DebugInfo debug_info, const source::PresumedLocs& positions,
+    const std::filesystem::path& compilation_directory)
+    -> std::optional<source::LineTables> {
+  switch (debug_info) {
+    case DebugInfo::kNone:
+      return std::nullopt;
+    case DebugInfo::kLineTablesOnly:
+      return source::LineTables{
+          .positions = &positions,
+          .compilation_directory = compilation_directory};
+  }
+  std::unreachable();
+}
+
+// What a compile of the design's code, or of code built beside it, is told
+// that changes what it produces: how hard it optimizes and what it states for
+// a debugger, which clang keeps among its `CodeGenOptions`, and what it checks
+// the code for, which clang keeps beside them as its sanitizers.
+struct CodeGenOptions {
+  OptimizationLevel optimization = OptimizationLevel::kO0;
+  DebugInfo debug_info = DebugInfo::kNone;
+  support::Sanitizer sanitizer = support::Sanitizer::kNone;
+};
 
 // A precompiled header and the translation unit including it must be compiled
 // alike, so every level names a flag: a compiler's default is not something
@@ -193,31 +230,52 @@ inline constexpr std::array<std::string_view, 4> kDesignCompileFlags{
   std::unreachable();
 }
 
-// What every compile of the design's own code is told, at `optimization` and
-// checked for `sanitizer`.
-[[nodiscard]] inline auto DesignCompileFlags(
-    OptimizationLevel optimization, support::Sanitizer sanitizer)
+// What a host compile is told to state `debug_info`. `-g1` is the one
+// spelling clang and GCC both read as line tables with no local variable:
+// clang states the lines alone, GCC beside them the functions and external
+// variables.
+[[nodiscard]] inline auto DebugInfoCompileFlags(DebugInfo debug_info)
     -> std::vector<std::string> {
-  std::vector<std::string> flags(
-      kDesignCompileFlags.begin(), kDesignCompileFlags.end());
-  flags.emplace_back(OptimizationFlag(optimization));
+  switch (debug_info) {
+    case DebugInfo::kNone:
+      return {};
+    case DebugInfo::kLineTablesOnly:
+      return {"-g1"};
+  }
+  std::unreachable();
+}
+
+// What a host compile is told by `options`, after whatever says how its
+// language is read.
+[[nodiscard]] inline auto CodeGenCompileFlags(const CodeGenOptions& options)
+    -> std::vector<std::string> {
+  std::vector<std::string> flags{
+      std::string(OptimizationFlag(options.optimization))};
   std::ranges::move(
-      SanitizerCompileFlags(sanitizer), std::back_inserter(flags));
+      DebugInfoCompileFlags(options.debug_info), std::back_inserter(flags));
+  std::ranges::move(
+      SanitizerCompileFlags(options.sanitizer), std::back_inserter(flags));
   return flags;
 }
 
-// What every compile of a C source the runtime carries is told, at
-// `optimization` and checked for `sanitizer`. The host compiler is a C++
-// driver, which reads a `.c` file as C++ unless told its language, and nothing
-// of how the design's own code is read applies to it: it is compiled in the C
-// standard the compiler defaults to, as the runtime's own build compiles it.
-[[nodiscard]] inline auto RuntimeCCompileFlags(
-    OptimizationLevel optimization, support::Sanitizer sanitizer)
+// What every compile of the design's own code is told under `options`.
+[[nodiscard]] inline auto DesignCompileFlags(const CodeGenOptions& options)
     -> std::vector<std::string> {
-  std::vector<std::string> flags{
-      "-x", "c", std::string(OptimizationFlag(optimization))};
-  std::ranges::move(
-      SanitizerCompileFlags(sanitizer), std::back_inserter(flags));
+  std::vector<std::string> flags(
+      kDesignCompileFlags.begin(), kDesignCompileFlags.end());
+  std::ranges::move(CodeGenCompileFlags(options), std::back_inserter(flags));
+  return flags;
+}
+
+// What every compile of a C source the runtime carries is told under
+// `options`. The host compiler is a C++ driver, which reads a `.c` file as C++
+// unless told its language, and nothing of how the design's own code is read
+// applies to it: it is compiled in the C standard the compiler defaults to, as
+// the runtime's own build compiles it.
+[[nodiscard]] inline auto RuntimeCCompileFlags(const CodeGenOptions& options)
+    -> std::vector<std::string> {
+  std::vector<std::string> flags{"-x", "c"};
+  std::ranges::move(CodeGenCompileFlags(options), std::back_inserter(flags));
   return flags;
 }
 

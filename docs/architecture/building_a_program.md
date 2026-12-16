@@ -5,11 +5,11 @@ unit itself and drives the host compiler where the C++ backend needs one, so wha
 the person waiting on it is this command's to owe. This doc owns that part -- the files a command
 claims and what it cleans up however it ends, what it shows while it runs, how it offers the host
 compiler a prepared header, how it optimizes a program together with the runtime under `--lto`, what
-it says when the link finds names nothing defines, how it builds a program that checks its own
-memory, and how it builds one that counts its run. Which artifacts a design compiles into is
-[compiling_a_design.md](compiling_a_design.md)'s, how a result is kept and found again is
-[incremental_build.md](incremental_build.md)'s, what a project declares is
-[project_model.md](project_model.md)'s, and the runtime a program links is
+it says when the link finds names nothing defines, how it builds a program a debugger can read, how
+it builds a program that checks its own memory, and how it builds one that counts its run. Which
+artifacts a design compiles into is [compiling_a_design.md](compiling_a_design.md)'s, how a result
+is kept and found again is [incremental_build.md](incremental_build.md)'s, what a project declares
+is [project_model.md](project_model.md)'s, and the runtime a program links is
 [runtime_distribution.md](runtime_distribution.md)'s.
 
 ## A build answers for what it starts
@@ -199,6 +199,38 @@ ships**, which carries the C code defining every DPI-C import of that package
 ([project_model.md](project_model.md)). Such a design reads UVM from its own sources without that
 code, and the shipped port is a remedy only Lyra knows of; a design taking the shipped UVM has every
 such name defined, and never sees the note.
+
+## A program built for a debugger
+
+A debugger stops at a file and a line, and a profiler, callgrind and a sanitizer's report name the
+line of each address they show; all of them read it from the program's line tables. A program built
+from a design without them names only the functions Lyra generated, which mean nothing to whoever
+wrote the design.
+
+**`-g` builds the program so that its code states the SystemVerilog file and line of the statement
+it was made from.** The file and line are the ones the front end read -- the file an `` `include ``
+read, where a macro was called, and the number a `` `line `` directive gives (LRM 22.12) -- so what
+a debugger shows is what an error message would. It is an invocation property, refused in
+`lyra.toml` like `-O`, and it changes nothing the program computes. Only line tables are stated, as
+clang's `-gline-tables-only` states them: a variable's value as the program holds it is the
+runtime's representation, so describing it to a debugger is a subject of its own. Code no statement
+was written for -- what a build adds around a design's own -- stands at its function's line, or at
+line 0 where clang would put it, never past the end of a file. Text moved above a statement moves
+its line, so under `-g` such an edit compiles the code again
+([incremental_build.md](incremental_build.md)).
+
+**Each backend states the lines as its target's own compiler states them for its source.** The
+execution backend makes a compile unit for each module it compiles and a subprogram for each
+function, and gives each instruction the line of the span it carries, scoped to the file it lies in,
+as clang's `CGDebugInfo` gives each instruction the location of its statement. The C++ backend marks
+the line each statement and definition stands at as it writes them, and once a file's text is final,
+formatted or not, gives each line of it read at another line than it stands at the `#line` it needs:
+a statement written over several lines, and what its nested statements leave after them, stand at
+its line, and what follows a definition stands at the emitted file's own line, as the preprocessed
+output clang writes and the code Bison copies from a grammar keep their lines. Every host compile is
+given `-g1`, which clang reads as `-gline-tables-only` and GCC as line tables with no local
+variable, the user's foreign C sources included, and those name their files relative to the
+project's root, as the compilation directory every unit states.
 
 ## A program built to check its memory
 

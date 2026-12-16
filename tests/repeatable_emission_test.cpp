@@ -97,7 +97,8 @@ auto Emit(
   std::filesystem::create_directories(dir);
   const lyra::mir_transform::PassOptions passes{};
   lyra::driver::CppProjectSink project(
-      dir, lyra::driver::SourceFormatting::kOff,
+      dir, lyra::driver::SourceFormatting::kOff, lyra::driver::DebugInfo::kNone,
+      dir,
       [&](const lyra::mir::CompilationUnit& unit)
           -> lyra::backend::cpp::BodyBuilder {
         return [&](const lyra::mir::TypeOperationTarget& source) {

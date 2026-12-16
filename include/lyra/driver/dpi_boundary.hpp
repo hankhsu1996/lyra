@@ -12,7 +12,6 @@
 #include "lyra/dpi/abi_header.hpp"
 #include "lyra/driver/project_layout.hpp"
 #include "lyra/driver/runtime_export.hpp"
-#include "lyra/support/sanitizer.hpp"
 
 namespace lyra::driver {
 
@@ -104,18 +103,18 @@ auto WriteDpiSurface(
 // What a foreign source is compiled with: the language it is compiled as and
 // the standard where its language has one to name (LRM 35), the macros and
 // include directories its source set states, then `boundary`, the directory
-// the boundary surface was written in, at `optimization` and checked for
-// `sanitizer`. A C source is compiled as C so its symbols keep C linkage, which
-// is what the emitted declaration expects and what a C++ compilation would
-// mangle away. The in-process build and the recipe an emitted project ships
-// both read it here, so the two compile a source alike. How the compiled code
+// the boundary surface was written in, under `options`, so a foreign frame's
+// line is stated wherever the design's are. A C source is compiled as C so its
+// symbols keep C linkage, which is what the emitted declaration expects and
+// what a C++ compilation would mangle away. The in-process build and the
+// recipe an emitted project ships both read it here, so the two compile a
+// source alike. How the compiled code
 // names its source is not among them: the recipe runs in the project it ships
 // and names each source by its path there, and the in-process build, run from
 // wherever the command was, says where to name sources from itself.
 auto ForeignCompileFlags(
     const DpiSource& source, const std::filesystem::path& boundary,
-    OptimizationLevel optimization, support::Sanitizer sanitizer)
-    -> std::vector<std::string>;
+    const CodeGenOptions& options) -> std::vector<std::string>;
 
 // Compiles each DPI-C source to a relocatable object in `work_dir` and answers
 // every input as the link takes it, in input order. Every program links these
@@ -125,15 +124,15 @@ auto ForeignCompileFlags(
 // (LRM 35.4). `header_dir` holds the generated ABI header the sources may
 // include, which is why these compiles wait for every unit: that header is what
 // the units state of the foreign name space. Each is compiled as
-// `ForeignCompileFlags` says, checked for `sanitizer`, the one the compiler
-// links its own runtime for, and with a source under `root_dir` named in what
-// it compiles to by its path from there, as the design's own sources are. As
-// many compile at once as `width` allows, and every one that fails is
+// `ForeignCompileFlags` says under `options`, whose sanitizer is the one the
+// compiler links its own runtime for, and with a source under `root_dir` named
+// in what it compiles to by its path from there, as the design's own sources
+// are. As many compile at once as `width` allows, and every one that fails is
 // reported.
 auto CompileDpiLink(
     std::span<const DpiLinkInput> inputs, const std::filesystem::path& cxx,
-    OptimizationLevel optimization, support::Sanitizer sanitizer,
-    std::size_t width, const std::filesystem::path& root_dir,
+    const CodeGenOptions& options, std::size_t width,
+    const std::filesystem::path& root_dir,
     const std::filesystem::path& header_dir,
     const std::filesystem::path& work_dir)
     -> diag::Result<std::vector<DpiLinked>>;

@@ -11,7 +11,6 @@
 #include "lyra/driver/action_cache.hpp"
 #include "lyra/driver/project_layout.hpp"
 #include "lyra/stable_hash/fingerprint.hpp"
-#include "lyra/support/sanitizer.hpp"
 
 namespace lyra::driver::pch {
 
@@ -109,18 +108,16 @@ auto AcceptedPreparedHeaderFlags(
 // accepts it is the compiler's to answer, and it answers by failing, so a
 // caller passes it only where it can compile again without it -- nothing a
 // build produces, and no reason a build fails, may depend on what this
-// returned. `optimization` and `sanitizer` must be those the including
-// translation unit is compiled under: a header prepared under different options
-// is refused. Returns nullopt when the policy skips it or the compiler
-// prepares no header.
+// returned. `options` must be those the including translation unit is compiled
+// under: a header prepared under different options is refused. Returns nullopt
+// when the policy skips it or the compiler prepares no header.
 //
 // A header the compiler refuses is evicted from the cache, so that whoever
 // asks next prepares it again.
 auto OfferPrelude(
     const std::filesystem::path& cxx, const std::filesystem::path& include_root,
     const stable_hash::Fingerprint& prelude_inputs, Policy policy,
-    ActionCache& actions, OptimizationLevel optimization,
-    support::Sanitizer sanitizer, const std::filesystem::path& dir)
-    -> std::optional<Offer>;
+    ActionCache& actions, const CodeGenOptions& options,
+    const std::filesystem::path& dir) -> std::optional<Offer>;
 
 }  // namespace lyra::driver::pch

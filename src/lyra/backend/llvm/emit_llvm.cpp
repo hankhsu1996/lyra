@@ -50,9 +50,11 @@ auto EmittedModule::Release() && -> Owned {
   return Owned{.context = std::move(context_), .module = std::move(module_)};
 }
 
-auto EmitModule(const lir::CompilationUnit& unit, diag::DiagnosticSink& sink)
+auto EmitModule(
+    const lir::CompilationUnit& unit,
+    const std::optional<source::LineTables>& lines, diag::DiagnosticSink& sink)
     -> std::optional<EmittedModule> {
-  return CodeGenModule(unit).Run(sink);
+  return CodeGenModule(unit, lines).Run(sink);
 }
 
 auto EmitProgramEntry(

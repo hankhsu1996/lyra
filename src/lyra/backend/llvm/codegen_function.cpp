@@ -19,6 +19,7 @@
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Type.h>
 
+#include "lyra/backend/llvm/codegen_debug_info.hpp"
 #include "lyra/backend/llvm/codegen_module.hpp"
 #include "lyra/backend/llvm/codegen_types.hpp"
 #include "lyra/backend/llvm/codegen_value_type.hpp"
@@ -68,8 +69,22 @@ auto CodeGenFunction::BindParameters() -> void {
   }
 }
 
+void CodeGenFunction::ApplyDebugLocation(source::SpanId span) {
+  if (CodeGenDebugInfo* const debug_info = module_->ModuleDebugInfo();
+      debug_info != nullptr) {
+    debug_info->EmitLocation(builder_, *value_, span);
+  }
+}
+
 auto CodeGenFunction::Run() -> diag::Result<void> {
   BindParameters();
+  // What the body does before its first statement -- the ramp of a coroutine,
+  // its frame -- stands at its declaration, as clang's prologue does.
+  if (CodeGenDebugInfo* const debug_info = module_->ModuleDebugInfo();
+      debug_info != nullptr) {
+    debug_info->EmitFunctionStart(*value_, fn_->name, fn_->span);
+  }
+  ApplyDebugLocation(fn_->span);
 
   // Every block exists before any is filled, so a branch resolves its successor
   // regardless of the order the blocks are emitted in.
@@ -146,15 +161,17 @@ auto CodeGenFunction::Run() -> diag::Result<void> {
     const lir::BasicBlock& block = fn_->blocks[i];
     // Each instruction and terminator is generated for the piece of source it
     // was lowered from, so a failure or a refusal while generating it stands
-    // there.
+    // there, and so does the code it is generated as.
     for (const lir::Instr& instr : block.instrs) {
       const diag::FailureContext at(instr.span);
+      ApplyDebugLocation(instr.span);
       auto lowered = diag::WithFallbackSpan(LowerInstrInto(instr), instr.span);
       if (!lowered) {
         return std::unexpected(std::move(lowered.error()));
       }
     }
     const diag::FailureContext at(block.terminator.span);
+    ApplyDebugLocation(block.terminator.span);
     auto terminated = diag::WithFallbackSpan(
         LowerTerminatorInto(block.terminator), block.terminator.span);
     if (!terminated) {

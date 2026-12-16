@@ -22,6 +22,7 @@
 #include "lyra/lir/operator.hpp"
 #include "lyra/lir/type.hpp"
 #include "lyra/lir/type_id.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/integral_operation.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/runtime_object.hpp"
@@ -70,6 +71,9 @@ class CodeGenFunction {
 
   // The LLVM argument each of the body's parameters reads, one for one.
   auto BindParameters() -> void;
+  // Makes what is emitted next stand at `span` for a debugger, where the
+  // module states lines, as clang's `ApplyDebugLocation` does.
+  void ApplyDebugLocation(source::SpanId span);
   auto LowerInstrInto(const lir::Instr& instr) -> diag::Result<void>;
   // An assignment: its value computed and put where its destination says.
   auto LowerAssignInto(const lir::AssignInstr& assign) -> diag::Result<void>;

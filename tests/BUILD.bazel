@@ -55,8 +55,14 @@ _COMPILES_AT_ONCE = 3
 
 cc_library(
     name = "framework",
-    srcs = glob(["framework/*.cpp"]),
-    hdrs = glob(["framework/*.hpp"]),
+    srcs = glob(
+        ["framework/*.cpp"],
+        exclude = ["framework/debug_lines.cpp"],
+    ),
+    hdrs = glob(
+        ["framework/*.hpp"],
+        exclude = ["framework/debug_lines.hpp"],
+    ),
     copts = LYRA_COPTS,
     visibility = ["//tests:__subpackages__"],
     deps = [
@@ -72,6 +78,23 @@ cc_library(
         "@googletest//:gtest",
         "@nlohmann_json//:json",
         "@yaml-cpp//:yaml-cpp",
+    ],
+)
+
+# What a built program states for a debugger, read off its DWARF. Only the
+# cases about `-g` read it, so only they link LLVM's DWARF reader.
+cc_library(
+    name = "debug_lines",
+    srcs = ["framework/debug_lines.cpp"],
+    hdrs = ["framework/debug_lines.hpp"],
+    copts = LYRA_COPTS,
+    deps = [
+        "@googletest//:gtest",
+        "@llvm-project//llvm:BinaryFormat",
+        "@llvm-project//llvm:DebugInfo",
+        "@llvm-project//llvm:DebugInfoDWARF",
+        "@llvm-project//llvm:Object",
+        "@llvm-project//llvm:Support",
     ],
 )
 
@@ -866,6 +889,7 @@ CLI_PATH_DATA = [
 ]
 
 CLI_PATH_DEPS = [
+    ":debug_lines",
     ":framework",
     "//:driver",
     "//:ports",
@@ -1149,6 +1173,7 @@ parallel_cc_test(
         "no-remote-exec",
     ],
     deps = [
+        ":debug_lines",
         ":framework",
         "//:driver",
         "//:ports",

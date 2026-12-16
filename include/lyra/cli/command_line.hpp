@@ -27,7 +27,6 @@
 #include "lyra/support/assertion_policy.hpp"
 #include "lyra/support/combinational_updates.hpp"
 #include "lyra/support/process_hints.hpp"
-#include "lyra/support/sanitizer.hpp"
 
 namespace lyra::cli {
 
@@ -61,9 +60,10 @@ struct ParsedArgs {
   support::AssertionPolicy assertions = support::AssertionPolicy::kCheck;
   support::CombinationalUpdatesByLibrary combinational_updates{};
   driver::SourceFormatting formatting = driver::SourceFormatting::kOff;
-  driver::OptimizationLevel optimization = driver::OptimizationLevel::kO0;
+  // What the caller asked every compile of the program to be told: the level,
+  // the source lines, and the check, whichever compiler carries each out.
+  driver::CodeGenOptions code_gen;
   driver::LinkTimeOptimization link_time = driver::LinkTimeOptimization::kNone;
-  support::Sanitizer sanitizer = support::Sanitizer::kNone;
   driver::RuntimeStatistics runtime_statistics =
       driver::RuntimeStatistics::kNotKept;
   driver::pch::Policy pch = driver::pch::Policy::kAttempt;
@@ -119,6 +119,7 @@ struct CliOptions {
   std::optional<bool> coalesce_comb_updates;
   std::optional<bool> no_pch;
   std::optional<std::string> optimization;
+  std::optional<bool> debug_info;
   std::optional<bool> link_time;
   std::optional<std::string> sanitize;
   std::optional<bool> runtime_statistics;

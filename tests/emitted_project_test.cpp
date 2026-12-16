@@ -32,6 +32,7 @@
 #include "lyra/driver/subprocess.hpp"
 #include "tests/framework/cli_fixture.hpp"
 #include "tests/framework/compiles_at_once.hpp"
+#include "tests/framework/debug_lines.hpp"
 
 namespace {
 
@@ -192,6 +193,57 @@ TEST(LyraEmittedProject, CarriesThePortItTook) {
   EXPECT_THAT(run, ExitedWithCode(0)) << run.stderr_text;
   EXPECT_NE(run.stdout_text.find("greet 42"), std::string::npos)
       << "stdout: " << run.stdout_text;
+}
+
+// A project emitted for a debugger states the line of each statement's code,
+// and formatting it keeps those lines: a statement the formatter writes over
+// several lines still stands at its own line, so no code is at a line of the
+// design that holds no statement, or one past the end of its file.
+TEST(LyraEmittedProject, KeepsTheLineOfItsCodeOnceFormatted) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  if (!lyra::driver::FindOnPath("clang-format")) {
+    GTEST_SKIP() << "no clang-format to format the project with";
+  }
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  std::ofstream(*tmp_or / "test.sv")
+      << "module Test;\n"
+      << "  int first = 1, second = 2, third = 3;\n"
+      << "  initial begin\n"
+      << "    $display(\"a line the formatter has to wrap %0d %0d %0d\", "
+         "first, second, third);\n"
+      << "    $display(\"and one more it has to wrap %0d %0d %0d\", third, "
+         "second, first);\n"
+      << "  end\n"
+      << "endmodule\n";
+  const auto out_dir = *tmp_or / "out";
+  const auto emitted = lyra::test::RunLyraFrom(
+      lyra, *tmp_or,
+      std::format(
+          "emit cpp -g --format --top Test -o '{}' test.sv", out_dir.string()));
+  ASSERT_THAT(emitted, ExitedWithCode(0)) << emitted.stderr_text;
+
+  auto sh_or = lyra::driver::FindOnPath("sh");
+  ASSERT_TRUE(sh_or.has_value()) << sh_or.error().Text();
+  const std::vector<std::string> rebuild = {
+      "-c", "cd '" + out_dir.string() + "' && sh build.sh"};
+  const auto built = RunChildProcess(*sh_or, rebuild);
+  ASSERT_THAT(built, ExitedWithCode(0))
+      << built.stdout_text << built.stderr_text;
+
+  const auto lines = lyra::test::SourceLinesWithCode(out_dir / "program");
+  for (const std::uint32_t line : {4U, 5U}) {
+    EXPECT_TRUE(lines.contains({"test.sv", line}))
+        << "no code at test.sv:" << line;
+  }
+  for (const auto& [file, line] : lines) {
+    EXPECT_TRUE(file == "test.sv" && line >= 1 && line <= 5)
+        << "code at " << file << ":" << line
+        << ", where the design holds no statement";
+  }
+  const auto run = RunChildProcess(out_dir / "program", {});
+  EXPECT_THAT(run, ExitedWithCode(0)) << run.stderr_text;
 }
 
 // Re-emitting one directory at the other optimization must rebuild. The recipe

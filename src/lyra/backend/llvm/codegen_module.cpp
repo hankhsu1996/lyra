@@ -30,6 +30,7 @@
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/Transforms/Utils/ModuleUtils.h>
 
+#include "lyra/backend/llvm/codegen_debug_info.hpp"
 #include "lyra/backend/llvm/codegen_function.hpp"
 #include "lyra/backend/llvm/codegen_types.hpp"
 #include "lyra/backend/llvm/constant_record.hpp"
@@ -59,7 +60,9 @@
 
 namespace lyra::backend::llvm_backend {
 
-CodeGenModule::CodeGenModule(const lir::CompilationUnit& unit)
+CodeGenModule::CodeGenModule(
+    const lir::CompilationUnit& unit,
+    const std::optional<source::LineTables>& lines)
     : context_(std::make_unique<llvm::LLVMContext>()),
       // A module carries the name of the body it holds, because the party
       // composing the program derives names of its own from it -- one that
@@ -69,10 +72,16 @@ CodeGenModule::CodeGenModule(const lir::CompilationUnit& unit)
       // unit are two artifacts.
       module_(std::make_unique<llvm::Module>(unit.body_name, *context_)),
       unit_(&unit),
+      debug_info_(
+          lines.has_value() ? std::make_unique<CodeGenDebugInfo>(
+                                  *module_, unit.body_name, *lines)
+                            : nullptr),
       types_(*this),
       value_types_(*this, types_, unit),
       functions_(unit.functions.size()) {
 }
+
+CodeGenModule::~CodeGenModule() = default;
 
 auto CodeGenModule::Run(diag::DiagnosticSink& sink)
     -> std::optional<EmittedModule> {
@@ -135,6 +144,10 @@ auto CodeGenModule::Run(diag::DiagnosticSink& sink)
     sink.Report(std::move(built.error()));
   }
   if (sink.HasErrors()) return std::nullopt;
+  if (CodeGenDebugInfo* const debug_info = ModuleDebugInfo();
+      debug_info != nullptr) {
+    debug_info->Finalize();
+  }
 
   std::string error;
   llvm::raw_string_ostream os(error);

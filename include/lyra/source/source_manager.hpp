@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 
@@ -56,6 +57,16 @@ class PresumedLocs {
  private:
   const SpanTable* spans_;
   const SourceManager* sources_;
+};
+
+// What a build stating the source line of its code reads of one lowering, for
+// a debugger, a profiler and a sanitizer's report: where each piece of source
+// lies, and the directory a file named other than whole starts at, which a
+// debugger reads such a file from (DWARF's `DW_AT_comp_dir`, clang's
+// `-fdebug-compilation-dir`).
+struct LineTables {
+  const PresumedLocs* positions;
+  std::filesystem::path compilation_directory;
 };
 
 }  // namespace lyra::source

@@ -393,7 +393,7 @@ TEST(LyraManifest, RefusesWhatAFileCannotDeclare) {
     // What the command line says beside the file.
     std::string_view options = {};
   };
-  static constexpr std::array<Refusal, 19> kRefusals = {
+  static constexpr std::array<Refusal, 20> kRefusals = {
       {{.name = "unknown-key.toml",
         .body = "[design]\ntops = [\"a\"]\n",
         .expected = "unknown-key.toml:2:1: error: '[design] tops' is not a "
@@ -455,6 +455,9 @@ TEST(LyraManifest, RefusesWhatAFileCannotDeclare) {
        {.name = "invocation-key.toml",
         .body = "[compile]\nlto = true\n",
         .expected = "note: pass '--lto' on the command line instead"},
+       {.name = "debug-key.toml",
+        .body = "[compile]\ndebug = true\n",
+        .expected = "note: pass '-g' on the command line instead"},
        {.name = "pattern.toml",
         .body = "[library]\nfiles = [\"rtl/*.sv\"]\n",
         .expected = "note: list the files, and find a cell by name with "
@@ -4051,8 +4054,9 @@ printf '#!SV_LIBRARIES\nlibplain\n' > wrong/no_blank
 // Here the reader is the runtime, copying text a foreign function returns
 // after freeing it. Before that the design waits under a foreign call, which
 // runs on a stack of its own; the check stops at its first report, so a switch
-// it mistook for a fault would be the report printed instead. Built without the
-// check, the same program runs to its end.
+// it mistook for a fault would be the report printed instead. Built with line
+// tables, the report names the line of each frame. Built without the check, the
+// same program runs to its end.
 TEST(LyraBuild, AProgramBuiltToCheckItsMemoryReportsAReadOfFreedStorage) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -4175,6 +4179,19 @@ TEST(LyraBuild, AProgramBuiltToCheckItsMemoryReportsAReadOfFreedStorage) {
   EXPECT_THAT(run, ExitedWithCode(Ne(0))) << run.stdout_text << run.stderr_text;
   EXPECT_NE(run.stderr_text.find(" in gone "), std::string::npos)
       << run.stderr_text;
+
+  // Built with `-g` as well, the report names the line of each frame: the
+  // design's statement that called the foreign function, and the line of the
+  // foreign code that freed the text.
+  std::vector<std::string> debug_args = run_args;
+  debug_args.insert(debug_args.end() - 1, "-g");
+  const auto debug_run = RunChildProcess(lyra, debug_args);
+  EXPECT_THAT(debug_run, ExitedWithCode(Ne(0)))
+      << debug_run.stdout_text << debug_run.stderr_text;
+  EXPECT_NE(debug_run.stderr_text.find("test.sv:18:"), std::string::npos)
+      << debug_run.stderr_text;
+  EXPECT_NE(debug_run.stderr_text.find("foreign.c:10:"), std::string::npos)
+      << debug_run.stderr_text;
 
   // One the person running Lyra named stands, here a path with nothing at it.
   std::vector<std::string> named_args = {

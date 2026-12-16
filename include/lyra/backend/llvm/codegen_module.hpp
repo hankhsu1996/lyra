@@ -27,6 +27,7 @@
 #include "lyra/lir/function_id.hpp"
 #include "lyra/lir/type_id.hpp"
 #include "lyra/lir/value_step.hpp"
+#include "lyra/source/source_manager.hpp"
 #include "lyra/support/declared_member_storage.hpp"
 #include "lyra/support/layout.hpp"
 #include "lyra/support/linkage.hpp"
@@ -56,6 +57,8 @@ struct StaticStorage;
 }  // namespace lyra::lir
 
 namespace lyra::backend::llvm_backend {
+
+class CodeGenDebugInfo;
 
 // How a symbol linked as `linkage` says is linked here.
 auto LinkageOf(support::Linkage linkage) -> llvm::GlobalValue::LinkageTypes;
@@ -90,7 +93,14 @@ inline constexpr std::string_view kOperatorNew = "_Znwm";
 // shared internals it needs without exposing the whole module emitter.
 class CodeGenModule {
  public:
-  explicit CodeGenModule(const lir::CompilationUnit& unit);
+  CodeGenModule(
+      const lir::CompilationUnit& unit,
+      const std::optional<source::LineTables>& lines);
+  CodeGenModule(const CodeGenModule&) = delete;
+  CodeGenModule(CodeGenModule&&) = delete;
+  auto operator=(const CodeGenModule&) -> CodeGenModule& = delete;
+  auto operator=(CodeGenModule&&) -> CodeGenModule& = delete;
+  ~CodeGenModule();
 
   // The verified module; or nothing, what it could not generate having been
   // reported into `sink`: every closure layout and storage it cannot lay
@@ -112,6 +122,11 @@ class CodeGenModule {
   }
   auto Unit() const -> const lir::CompilationUnit& {
     return *unit_;
+  }
+  // What the module states for a debugger; nothing where it states no lines,
+  // as clang's `CodeGenModule::getModuleDebugInfo` answers.
+  auto ModuleDebugInfo() -> CodeGenDebugInfo* {
+    return debug_info_.get();
   }
 
   // The LLVM function a unit function was emitted as, reached by the identity a
@@ -416,6 +431,7 @@ class CodeGenModule {
   std::unique_ptr<llvm::LLVMContext> context_;
   std::unique_ptr<llvm::Module> module_;
   const lir::CompilationUnit* unit_;
+  std::unique_ptr<CodeGenDebugInfo> debug_info_;
   CodeGenTypes types_;
   CodeGenValueTypes value_types_;
   base::Translation<lir::FunctionId, llvm::Function*> functions_;

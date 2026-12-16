@@ -219,6 +219,8 @@ void RenderMemberFunctionDef(
     const std::optional<ReceiverSpelling>& receiver, TargetText& out,
     const Qualified&... qualified) {
   const diag::ApplySpanId declared_at(report.span, code.span);
+  const TargetText::ApplyDefinitionLine defined_at(
+      out, SourceLineAt(report, code.span));
   Write(out, SpecifiersOf(defined), "auto ", qualified...);
   WriteMemberSignatureTail(
       unit, code, receiver, code.ParamsAfterReceiver(), out);
@@ -833,6 +835,8 @@ void RenderFreeCallable(
     const mir::CompilationUnit& unit, UnitRenderReport& report,
     mir::CallableId id, const mir::CallableDecl& callable, TargetText& out) {
   const diag::ApplySpanId declared_at(report.span, callable.code.span);
+  const TargetText::ApplyDefinitionLine defined_at(
+      out, SourceLineAt(report, callable.code.span));
   RenderFreeCallableSignature(unit, id, callable, out);
   out += " ";
   WriteBody(out, [&] {
@@ -1037,6 +1041,8 @@ auto RenderUnitClosures(
     }
     out += " {}\n";
 
+    const TargetText::ApplyDefinitionLine defined_at(
+        out, SourceLineAt(report, code.span));
     Write(out, "auto ", name, "::");
     write_function(out);
     out += " ";
@@ -1176,6 +1182,8 @@ void RenderForeignScopeSymbols(
     TargetText& out) {
   for (const mir::ForeignScopeEntry& entry : unit.foreign_scope_entries) {
     const TargetText::Section defined(out);
+    const TargetText::ApplyDefinitionLine defined_at(
+        out, SourceLineAt(report, entry.definition.span));
     const support::Linkage linkage = mir::ForeignScopeEntryLinkage();
     RenderFreeSignature(
         unit,
@@ -1233,6 +1241,8 @@ void RenderFreeFunctionDefinition(
     const mir::CompilationUnit& unit, UnitRenderReport& report,
     std::string_view name, const mir::CallableCode& code, TargetText& out) {
   const diag::ApplySpanId declared_at(report.span, code.span);
+  const TargetText::ApplyDefinitionLine defined_at(
+      out, SourceLineAt(report, code.span));
   RenderFreeSignature(unit, "", VerbatimName{.text = name}, code, out);
   out += " ";
   WriteBody(out, [&] {

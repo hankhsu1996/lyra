@@ -40,6 +40,7 @@
 #include "lyra/ports/port.hpp"
 #include "tests/framework/cli_fixture.hpp"
 #include "tests/framework/conformance_run.hpp"
+#include "tests/framework/debug_lines.hpp"
 
 namespace {
 
@@ -57,16 +58,19 @@ using conformance::framework::RunUnderAddressLimit;
 using conformance::framework::Signalled;
 using conformance::framework::StoppedOnCue;
 using lyra::test::KeptActions;
+using lyra::test::NameIndexesCoveringPart;
 using lyra::test::ReadJson;
 using lyra::test::ReadWholeFile;
 using lyra::test::ResolveDeclaredInput;
 using lyra::test::ResolveLyra;
 using lyra::test::RunLyraFrom;
+using lyra::test::SourceLinesWithCode;
 using lyra::test::WriteFile;
 using lyra::test::WriteLibraryChain;
 using lyra::test::WriteNotedProject;
 using lyra::test::WriteProjectNamingItsFiles;
 using lyra::test::WriteTrivialSource;
+using testing::IsEmpty;
 using testing::Ne;
 
 // The name of the path every case here runs on, which is the backend of that
@@ -2919,6 +2923,142 @@ TEST(LyraRun, AReportFollowsItsStatementWhenTextAboveItMoves) {
           << ": " << run.stderr_text;
     }
   }
+}
+
+// A program built with `-g` states, of every line of the design's code, where
+// that line's code is, so a debugger stops at `file:line`, and a profile or a
+// sanitizer's report names the line of an address. Every kind of body has its
+// lines -- a procedure, each block of a generate loop, a function, a task, a
+// class method, a package's function -- and a line is the one the text says it
+// is: of the file an `include read, where a macro was called, and the number a
+// `line gave. Each level states them, the optimized at the link too, where a
+// call whose callee was copied into it keeps its line as that copy's call, and
+// text moved above a statement moves its line in the next build. Code no
+// statement was written for names no line the text does not have, and the
+// program carries nothing a debugger discards. A program built without `-g`
+// states none.
+TEST(LyraBuild, AProgramBuiltForADebuggerNamesTheLineOfItsCode) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  WriteFile(
+      *tmp_or / "helpers.svh",
+      "function automatic void from_header();\n"
+      "  $display(\"header\");\n"
+      "endfunction\n");
+  constexpr std::string_view kDesign =
+      "`define SHOW(what) $display(what)\n"
+      "package P;\n"
+      "  function automatic void from_package();\n"
+      "    $display(\"package\");\n"
+      "  endfunction\n"
+      "endpackage\n"
+      "module Test;\n"
+      "  class C;\n"
+      "    function void method();\n"
+      "      $display(\"method\");\n"
+      "    endfunction\n"
+      "  endclass\n"
+      "  function automatic void func();\n"
+      "    $display(\"function\");\n"
+      "  endfunction\n"
+      "  task automatic delayed();\n"
+      "    #1 $display(\"task\");\n"
+      "  endtask\n"
+      "`include \"helpers.svh\"\n"
+      "  for (genvar i = 0; i < 2; i++) begin : g\n"
+      "    initial $display(\"block %0d\", i);\n"
+      "  end\n"
+      "  logic clk = 0;\n"
+      "  always_ff @(posedge clk) $display(\"always_ff\");\n"
+      "  initial begin\n"
+      "    C c;\n"
+      "    c = new;\n"
+      "    c.method();\n"
+      "    func();\n"
+      "    P::from_package();\n"
+      "    from_header();\n"
+      "    `SHOW(\"macro\");\n"
+      "    delayed();\n"
+      "    clk = 1;\n"
+      "`line 70 \"elsewhere.sv\" 0\n"
+      "    $display(\"elsewhere\");\n"
+      "  end\n"
+      "endmodule\n";
+  // The lines above that hold a statement, shifted by `moved_by` where the
+  // text moves with what is put above it.
+  const auto expected_lines = [](std::uint32_t moved_by) {
+    std::set<std::pair<std::string, std::uint32_t>> lines = {
+        {"helpers.svh", 2}, {"elsewhere.sv", 70}};
+    for (const std::uint32_t line :
+         {4U, 10U, 14U, 17U, 21U, 24U, 28U, 29U, 30U, 31U, 32U, 33U, 34U}) {
+      lines.emplace("main.sv", line + moved_by);
+    }
+    return lines;
+  };
+  // Code no statement was written for -- what the build adds around the
+  // design's own -- states no line of the design's text, so no line is past
+  // the end of the file it names: `main.sv` ends where `line renames it, at
+  // line 35 before the move, and `elsewhere.sv` at the module's end.
+  const auto expect_lines_the_text_has =
+      [&](const std::set<std::pair<std::string, std::uint32_t>>& lines,
+          std::uint32_t moved_by, std::string_view build_name) {
+        const std::map<std::string, std::uint32_t> last_line = {
+            {"main.sv", 35 + moved_by},
+            {"helpers.svh", 3},
+            {"elsewhere.sv", 72}};
+        for (const auto& [file, line] : lines) {
+          const auto last = last_line.find(file);
+          EXPECT_TRUE(last != last_line.end() && line <= last->second)
+              << backend << " " << build_name << ": code at " << file << ":"
+              << line << ", which the text does not have";
+        }
+      };
+  const auto build = [&](std::string_view options) {
+    return RunLyraFrom(
+        lyra, *tmp_or,
+        std::format(
+            "build --backend {} --top Test -o program --cache-dir store {} "
+            "main.sv",
+            backend, options));
+  };
+
+  WriteFile(*tmp_or / "main.sv", std::string(kDesign));
+  for (const std::string_view level : {"-O0", "-O2", "-O2 --lto"}) {
+    const auto built = build(std::format("-g {}", level));
+    ASSERT_THAT(built, ExitedWithCode(0))
+        << backend << " " << level << ": " << built.stderr_text;
+    const auto lines = SourceLinesWithCode(*tmp_or / "program");
+    for (const auto& line : expected_lines(0)) {
+      EXPECT_TRUE(lines.contains(line))
+          << backend << " " << level << ": no code at " << line.first << ":"
+          << line.second;
+    }
+    expect_lines_the_text_has(lines, 0, level);
+    EXPECT_THAT(NameIndexesCoveringPart(*tmp_or / "program"), IsEmpty())
+        << backend << " " << level
+        << ": indexes of names a debugger cannot take whole";
+    const auto ran = RunChildProcess(*tmp_or / "program", {});
+    EXPECT_THAT(ran, ExitedWithCode(0))
+        << backend << " " << level << ": " << ran.stderr_text;
+  }
+
+  WriteFile(*tmp_or / "main.sv", "\n\n\n" + std::string(kDesign));
+  const auto moved = build("-g");
+  ASSERT_THAT(moved, ExitedWithCode(0)) << backend << ": " << moved.stderr_text;
+  const auto moved_lines = SourceLinesWithCode(*tmp_or / "program");
+  for (const auto& line : expected_lines(3)) {
+    EXPECT_TRUE(moved_lines.contains(line))
+        << backend << " moved by 3: no code at " << line.first << ":"
+        << line.second;
+  }
+  expect_lines_the_text_has(moved_lines, 3, "moved by 3");
+
+  const auto plain = build("");
+  ASSERT_THAT(plain, ExitedWithCode(0)) << backend << ": " << plain.stderr_text;
+  EXPECT_TRUE(SourceLinesWithCode(*tmp_or / "program").empty()) << backend;
 }
 
 // An immediate cover statement is one goal in each instance of the scope

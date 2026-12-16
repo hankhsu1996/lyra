@@ -308,10 +308,12 @@ auto InBodyNamespace(const mir::CompilationUnit& unit, const TargetText& text)
 // recompiles no other unit.
 auto RenderUnitFiles(
     const mir::CompilationUnit& unit, const TypeOperationBodies& bodies,
+    const std::optional<source::LineTables>& lines,
     diag::DiagnosticSink& refusals) -> CppUnitArtifacts {
   // Every body is written before the constants are, since the ones the code
   // file states are the ones those bodies turn out to name.
-  UnitRenderReport report{.refusals = &refusals, .constants_named = {}};
+  UnitRenderReport report{
+      .refusals = &refusals, .constants_named = {}, .lines = lines};
   UnitRecords records = RenderUnitRecords(unit, report);
   const UnitCallables callables = RenderUnitCallables(unit, report);
   const UnitText variables = RenderUnitStaticVariables(unit);
@@ -502,7 +504,8 @@ auto RenderStaticData(
     const base::Translation<mir::StaticDataId, mir::ConstantValue>& values)
     -> CppArtifact {
   diag::DiagnosticSink refusals;
-  UnitRenderReport report{.refusals = &refusals, .constants_named = {}};
+  UnitRenderReport report{
+      .refusals = &refusals, .constants_named = {}, .lines = std::nullopt};
   TargetText defined;
   for (const mir::StaticDataId id : unit.static_data.Ids()) {
     const mir::TypeId type = unit.static_data.Get(id).type;
@@ -533,9 +536,10 @@ auto RenderStaticData(
 
 auto EmitCppUnit(
     const mir::CompilationUnit& unit, const TypeOperationBodies& bodies,
+    const std::optional<source::LineTables>& lines,
     diag::DiagnosticSink& refusals) -> CppUnitArtifacts {
   mir::RequireLegalized(unit, "backend::cpp");
-  return RenderUnitFiles(unit, bodies, refusals);
+  return RenderUnitFiles(unit, bodies, lines, refusals);
 }
 
 auto EmitCppHostMain(const mir::CompilationUnit& root, std::string_view notices)
