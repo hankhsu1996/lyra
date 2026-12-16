@@ -1,0 +1,37 @@
+#include "lyra/hir/timing.hpp"
+
+#include <cstdint>
+#include <utility>
+#include <variant>
+
+#include "lyra/base/overloaded.hpp"
+#include "lyra/support/part_step.hpp"
+
+namespace lyra::hir {
+
+auto PositionsOf(const PrefixPart& part) -> PartPositions {
+  return std::visit(
+      Overloaded{
+          [](const WholeCell&) {
+            return PartPositions{
+                .steps = {},
+                .first = std::int64_t{0},
+                .count = support::kWholePartCount,
+                .inexact = false,
+                .change_told = true};
+          },
+          [](const PrefixSelect& select) { return select.positions; }},
+      part);
+}
+
+auto WriteOf(
+    StaticPrefix prefix, support::WriteLands lands, support::WriteReach reach)
+    -> WrittenPart {
+  const bool inexact = PositionsOf(prefix.part).inexact;
+  return WrittenPart{
+      .prefix = std::move(prefix),
+      .lands = lands,
+      .reach = inexact ? support::WriteReach::kSomewhereInside : reach};
+}
+
+}  // namespace lyra::hir

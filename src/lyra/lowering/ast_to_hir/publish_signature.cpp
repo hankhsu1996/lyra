@@ -1311,10 +1311,17 @@ auto UnitLowerer::TypeDefinitionOf(const hir::TypeDeclarationRef& declaration)
 }
 
 void UnitLowerer::ReadTypeDefinitions() {
-  hir::ForEachNamedDeclaration(
-      unit_.types, [&](const hir::TypeDeclarationRef& declaration) {
-        TypeDefinitionOf(declaration);
-      });
+  for (base::IdRange<hir::TypeId> joined =
+           types_defined_.After(unit_.types.Ids());
+       !joined.empty(); joined = joined.After(unit_.types.Ids())) {
+    for (const hir::TypeId id : joined) {
+      if (const hir::TypeDeclarationRef* declaration =
+              unit_.types.Get(id).NamedDeclaration()) {
+        TypeDefinitionOf(*declaration);
+      }
+    }
+    types_defined_ = joined;
+  }
 }
 
 namespace {

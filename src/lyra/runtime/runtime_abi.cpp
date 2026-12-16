@@ -1930,6 +1930,7 @@ auto FormatArgsAt(void* args, std::uint64_t args_count)
 
 }  // namespace lyra::runtime
 
+using lyra::abi::AccessSummary;
 using lyra::abi::ConstructionTable;
 using lyra::abi::ElaboratedScopeRecord;
 using lyra::abi::ObjectDefinition;
@@ -2098,7 +2099,6 @@ using lyra::runtime::RefGet;
 using lyra::runtime::RefReportsTo;
 using lyra::runtime::RefSampledGet;
 using lyra::runtime::RefSet;
-using lyra::runtime::RefuseReport;
 using lyra::runtime::ResolvedNet;
 using lyra::runtime::ResolvedNetDriverAt;
 using lyra::runtime::ResumeInNbaRegion;
@@ -2120,6 +2120,7 @@ using lyra::runtime::SpawnAll;
 using lyra::runtime::Stacktrace;
 using lyra::runtime::StandingAwaiter;
 using lyra::runtime::STimeInUnit;
+using lyra::runtime::StoreObservation;
 using lyra::runtime::TailRefSampledGet;
 using lyra::runtime::TakeBranches;
 using lyra::runtime::TestPlusargs;
@@ -3610,60 +3611,24 @@ void lyra_rt_access_report_add(
       SpanAt<const std::int64_t>(steps, steps_count), first, count);
 }
 
-void lyra_rt_access_report_add_compared(
-    void* report, void* place, void* steps, std::uint64_t steps_count,
-    std::int64_t first, std::int64_t count, const void* part) noexcept {
-  static_cast<AccessReport*>(report)->AddCompared(
-      WatchedPlace::FromWord(place),
-      SpanAt<const std::int64_t>(steps, steps_count), first, count,
-      Read<Observation>(part));
-}
-
 void lyra_rt_access_report_add_object(void* report, void* object) {
   static_cast<AccessReport*>(report)->AddObject(static_cast<GcObject*>(object));
 }
 
-void lyra_rt_access_report_exclude(
-    void* report, void* place, void* steps, std::uint64_t steps_count,
-    std::int64_t first, std::int64_t count) noexcept {
-  static_cast<AccessReport*>(report)->Exclude(
-      WatchedPlace::FromWord(place),
-      SpanAt<const std::int64_t>(steps, steps_count), first, count);
+void lyra_rt_access_report_report_accesses(
+    void* report, const void* summary, void* on) {
+  static_cast<AccessReport*>(report)->ReportAccesses(
+      static_cast<const AccessSummary*>(summary), on);
 }
 
-void lyra_rt_access_report_add_written(
-    void* report, void* place, void* steps, std::uint64_t steps_count,
-    std::int64_t first, std::int64_t count) noexcept {
-  static_cast<AccessReport*>(report)->AddWritten(
-      WatchedPlace::FromWord(place),
-      SpanAt<const std::int64_t>(steps, steps_count), first, count);
-}
-
-void lyra_rt_access_report_add_written_somewhere_inside(
-    void* report, void* place, void* steps, std::uint64_t steps_count,
-    std::int64_t first, std::int64_t count) noexcept {
-  static_cast<AccessReport*>(report)->AddWrittenSomewhereInside(
-      WatchedPlace::FromWord(place),
-      SpanAt<const std::int64_t>(steps, steps_count), first, count);
+void lyra_rt_access_report_report_cells_read(
+    void* report, const void* summary, void* on) {
+  static_cast<AccessReport*>(report)->ReportCellsRead(
+      static_cast<const AccessSummary*>(summary), on);
 }
 
 void lyra_rt_access_report_settle_as_implicit_list(void* report) {
   static_cast<AccessReport*>(report)->SettleAsImplicitList();
-}
-
-auto lyra_rt_access_report_visit(
-    void* report, const char* form, const void* on) noexcept -> std::int64_t {
-  return static_cast<AccessReport*>(report)->Visit(form, on);
-}
-
-auto lyra_rt_access_report_runs_the_body(const void* report) noexcept
-    -> std::int64_t {
-  return static_cast<const AccessReport*>(report)->RunsTheBody();
-}
-
-auto lyra_rt_access_report_states_reads(const void* report) noexcept
-    -> std::int64_t {
-  return static_cast<const AccessReport*>(report)->StatesReads();
 }
 
 auto lyra_rt_access_report_evaluates_as_constant(const void* report) noexcept
@@ -3691,8 +3656,9 @@ void lyra_rt_access_report_clear(void* report) noexcept {
   static_cast<AccessReport*>(report)->Clear();
 }
 
-void lyra_rt_refuse_report(const void* why, const void* location) {
-  RefuseReport(static_cast<const char*>(why), SourceLocationAt(location));
+void lyra_rt_store_observation(
+    void* observations, std::int64_t index, const void* observation) {
+  StoreObservation(observations, index, Read<Observation>(observation));
 }
 
 auto lyra_rt_resume_in_nba_region(void* out) -> void* {

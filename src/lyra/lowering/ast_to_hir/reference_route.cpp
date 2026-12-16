@@ -34,6 +34,7 @@
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/expr_builders.hpp"
+#include "lyra/hir/param_direction.hpp"
 #include "lyra/hir/published_clocking.hpp"
 #include "lyra/hir/published_modport.hpp"
 #include "lyra/hir/unit_definition.hpp"
@@ -46,16 +47,19 @@
 #include "lyra/lowering/ast_to_hir/generate_construct.hpp"
 #include "lyra/lowering/ast_to_hir/inferred_clocking.hpp"
 #include "lyra/lowering/ast_to_hir/instance_array_shape.hpp"
+#include "lyra/lowering/ast_to_hir/part_positions.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
 #include "lyra/lowering/ast_to_hir/std_classes.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
+#include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span.hpp"
 #include "lyra/support/def_path.hpp"
+#include "lyra/support/event_edge.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -1928,6 +1932,29 @@ auto UnitLowerer::PublishedClockingEntries(
   return entries;
 }
 
+namespace {
+
+// The select a static prefix names its cell's part by, as the text wrote it
+// and as it is lowered, and what of the part its reader is told of: the edge a
+// wait on it waits for where it is that wait's operand, otherwise any change.
+struct NamedSelect {
+  const slang::ast::Expression* written;
+  hir::ExprId lowered;
+  support::EventEdge watched_for;
+};
+
+// The part of a cell an access names: all of it, or what a select names.
+using NamedPart = std::variant<hir::WholeCell, NamedSelect>;
+
+// Whether `symbol` is a formal a call binds to its actual's own storage (LRM
+// 13.5.2).
+auto IsBoundByACall(const slang::ast::ValueSymbol& symbol) -> bool {
+  const auto* formal = symbol.as_if<slang::ast::FormalArgumentSymbol>();
+  return formal != nullptr && hir::BindsByReference(ParamDirectionOf(*formal));
+}
+
+}  // namespace
+
 template <typename PartsOf, typename DeclaredBy>
 auto UnitLowerer::StaticPrefixesWith(
     const std::vector<AccessedPart>& accesses, const WalkFrame& frame,
@@ -1941,6 +1968,31 @@ auto UnitLowerer::StaticPrefixesWith(
   const auto append = [&](hir::StaticPrefix static_prefix) {
     held.insert(static_prefix);
     out.push_back(std::move(static_prefix));
+  };
+  // The part `named` names of a cell whose value is what its select's name
+  // reaches, settled for the object being lowered.
+  const auto part_of =
+      [&](const NamedPart& named,
+          bool bound_by_a_call) -> diag::Result<hir::PrefixPart> {
+    return std::visit(
+        Overloaded{
+            [](const hir::WholeCell& whole) -> diag::Result<hir::PrefixPart> {
+              return whole;
+            },
+            [&](const NamedSelect& select) -> diag::Result<hir::PrefixPart> {
+              ReadTypeDefinitions();
+              auto positions = PartPositionsOf(
+                  *this, frame, *select.written, select.lowered,
+                  bound_by_a_call, select.watched_for);
+              if (!positions) {
+                return std::unexpected(std::move(positions.error()));
+              }
+              return hir::PrefixSelect{
+                  .prefix = select.lowered,
+                  .place = base::ComponentIndex{0},
+                  .positions = *std::move(positions)};
+            }},
+        named);
   };
   // The part was read off the symbol the analyzed text names, and what is
   // stated is the storage that name reaches, which for a name through a port
@@ -1959,8 +2011,10 @@ auto UnitLowerer::StaticPrefixesWith(
     }
     auto parts = parts_of(access);
     if (!parts) return std::unexpected(std::move(parts.error()));
-    for (hir::PrefixPart& part : *parts) {
-      append(hir::StaticPrefix{.cell = cell, .part = std::move(part)});
+    for (const NamedPart& part : *parts) {
+      auto named = part_of(part, false);
+      if (!named) return std::unexpected(std::move(named.error()));
+      append(hir::StaticPrefix{.cell = cell, .part = *std::move(named)});
     }
     return {};
   };
@@ -1991,11 +2045,14 @@ auto UnitLowerer::StaticPrefixesWith(
       }
       auto parts = parts_of(named);
       if (!parts) return std::unexpected(std::move(parts.error()));
-      for (hir::PrefixPart& part : *parts) {
+      const bool bound_by_a_call = IsBoundByACall(*access.symbol);
+      for (const NamedPart& part : *parts) {
+        auto named_part = part_of(part, bound_by_a_call);
+        if (!named_part) return std::unexpected(std::move(named_part.error()));
         append(
             hir::StaticPrefix{
                 .cell = hir::ProceduralVarRef{.var = *var},
-                .part = std::move(part)});
+                .part = *std::move(named_part)});
       }
       continue;
     }
@@ -2028,7 +2085,7 @@ auto UnitLowerer::StaticPrefixesWith(
         if (std::holds_alternative<WholePart>(access.part)) {
           named.part = SelectedParts{.prefixes = access.reached_by};
         }
-        std::optional<std::vector<hir::PrefixPart>> stated;
+        std::optional<std::vector<NamedPart>> stated;
         bool prefixes_watched = false;
         const auto append_new = [&](const hir::StaticPrefix& static_prefix) {
           if (!held.contains(static_prefix)) append(static_prefix);
@@ -2037,8 +2094,9 @@ auto UnitLowerer::StaticPrefixesWith(
           auto observed =
               ObservedThroughModport(offered, frame, std::move(origin));
           if (!observed) return std::unexpected(std::move(observed.error()));
-          if (!std::holds_alternative<hir::ViewDefinedPlace>(
-                  *observed->meaning)) {
+          const auto* meaning =
+              std::get_if<hir::ViewDefinedPlace>(observed->meaning);
+          if (meaning == nullptr) {
             std::ranges::for_each(observed->members, append_new);
             continue;
           }
@@ -2047,22 +2105,31 @@ auto UnitLowerer::StaticPrefixesWith(
             if (!asked) return std::unexpected(std::move(asked.error()));
             stated = *std::move(asked);
           }
-          for (const hir::PrefixPart& part : *stated) {
-            const auto* select = std::get_if<hir::PrefixSelect>(&part);
+          for (const NamedPart& part : *stated) {
+            const auto* select = std::get_if<NamedSelect>(&part);
             if (select == nullptr) {
               std::ranges::for_each(observed->members, append_new);
               continue;
             }
             if (prefixes_watched) continue;
             const hir::ViewPlaceRoute& route =
-                ViewPlaceRouteOf(frame, select->prefix);
+                ViewPlaceRouteOf(frame, select->lowered);
+            ReadTypeDefinitions();
             for (std::uint32_t place = 0; place < route.parts.size(); ++place) {
+              auto positions = ViewPlacePositionsOf(
+                  *this, frame, unit_.scope_classes.Get(route.scope_class),
+                  *meaning, place, *select->written, select->lowered,
+                  select->watched_for);
+              if (!positions) {
+                return std::unexpected(std::move(positions.error()));
+              }
               append_new(
                   hir::StaticPrefix{
                       .cell = hir::ValueTarget{route.parts[place]},
                       .part = hir::PrefixSelect{
-                          .prefix = select->prefix,
-                          .place = base::ComponentIndex{place}}});
+                          .prefix = select->lowered,
+                          .place = base::ComponentIndex{place},
+                          .positions = *std::move(positions)}});
             }
           }
           prefixes_watched = true;
@@ -2143,27 +2210,25 @@ auto UnitLowerer::StaticPrefixesWith(
 namespace {
 
 // The parts of a bit vector `access` reaches: the whole of it, or the part
-// each select names, the select's prefix named by `name_prefix`.
-template <typename NamePrefix>
-auto StatedPartsOf(const AccessedPart& access, NamePrefix name_prefix)
-    -> diag::Result<std::vector<hir::PrefixPart>> {
+// each select names, as `select_of` names it.
+template <typename SelectOf>
+auto StatedPartsOf(const AccessedPart& access, SelectOf select_of)
+    -> diag::Result<std::vector<NamedPart>> {
   return std::visit(
       Overloaded{
-          [](const WholePart&) -> diag::Result<std::vector<hir::PrefixPart>> {
-            return std::vector<hir::PrefixPart>{hir::WholeCell{}};
+          [](const WholePart&) -> diag::Result<std::vector<NamedPart>> {
+            return std::vector<NamedPart>{hir::WholeCell{}};
           },
           [&](const SelectedParts& named)
-              -> diag::Result<std::vector<hir::PrefixPart>> {
-            std::vector<hir::PrefixPart> parts;
+              -> diag::Result<std::vector<NamedPart>> {
+            std::vector<NamedPart> parts;
             parts.reserve(named.prefixes.size());
             for (const slang::ast::Expression* prefix : named.prefixes) {
-              diag::Result<hir::ExprId> named_by = name_prefix(*prefix);
-              if (!named_by) {
-                return std::unexpected(std::move(named_by.error()));
+              diag::Result<NamedSelect> select = select_of(*prefix);
+              if (!select) {
+                return std::unexpected(std::move(select.error()));
               }
-              parts.emplace_back(
-                  hir::PrefixSelect{
-                      .prefix = *named_by, .place = base::ComponentIndex{0}});
+              parts.emplace_back(*select);
             }
             return parts;
           }},
@@ -2194,10 +2259,13 @@ auto UnitLowerer::StaticPrefixesOf(
         return StatedPartsOf(
             access,
             [&](const slang::ast::Expression& prefix)
-                -> diag::Result<hir::ExprId> {
+                -> diag::Result<NamedSelect> {
               auto lowered = lowerer.LowerExpr(prefix, frame);
               if (!lowered) return std::unexpected(std::move(lowered.error()));
-              return frame.Exprs().Add(*std::move(lowered));
+              return NamedSelect{
+                  .written = &prefix,
+                  .lowered = frame.Exprs().Add(*std::move(lowered)),
+                  .watched_for = support::EventEdge::kAnyChange};
             });
       },
       [&](const slang::ast::ValueSymbol& symbol) {
@@ -2209,18 +2277,25 @@ template <typename Lowerer>
 auto UnitLowerer::StaticPrefixesOf(
     Lowerer& lowerer, const std::vector<AccessedPart>& accesses,
     const WalkFrame& frame, const slang::ast::Expression& operand,
-    hir::ExprId signal) -> diag::Result<std::vector<hir::StaticPrefix>> {
+    hir::ExprId signal, support::EventEdge edge)
+    -> diag::Result<std::vector<hir::StaticPrefix>> {
   return StaticPrefixesWith(
       accesses, frame,
       [&](const AccessedPart& access) {
         return StatedPartsOf(
             access,
             [&](const slang::ast::Expression& prefix)
-                -> diag::Result<hir::ExprId> {
-              if (&prefix == &operand) return signal;
+                -> diag::Result<NamedSelect> {
+              if (&prefix == &operand) {
+                return NamedSelect{
+                    .written = &prefix, .lowered = signal, .watched_for = edge};
+              }
               auto lowered = lowerer.LowerExpr(prefix, frame);
               if (!lowered) return std::unexpected(std::move(lowered.error()));
-              return frame.Exprs().Add(*std::move(lowered));
+              return NamedSelect{
+                  .written = &prefix,
+                  .lowered = frame.Exprs().Add(*std::move(lowered)),
+                  .watched_for = support::EventEdge::kAnyChange};
             });
       },
       [&](const slang::ast::ValueSymbol& symbol) {
@@ -2236,11 +2311,11 @@ template auto UnitLowerer::StaticPrefixesOf(
     -> diag::Result<std::vector<hir::StaticPrefix>>;
 template auto UnitLowerer::StaticPrefixesOf(
     ProcessLowerer&, const std::vector<AccessedPart>&, const WalkFrame&,
-    const slang::ast::Expression&, hir::ExprId)
+    const slang::ast::Expression&, hir::ExprId, support::EventEdge)
     -> diag::Result<std::vector<hir::StaticPrefix>>;
 template auto UnitLowerer::StaticPrefixesOf(
     StructuralScopeLowerer&, const std::vector<AccessedPart>&, const WalkFrame&,
-    const slang::ast::Expression&, hir::ExprId)
+    const slang::ast::Expression&, hir::ExprId, support::EventEdge)
     -> diag::Result<std::vector<hir::StaticPrefix>>;
 
 auto UnitLowerer::CellsReachedBy(
@@ -2281,8 +2356,8 @@ auto UnitLowerer::CellsRead(
   // 16.5.1) and is never armed, so every read here is resolved as a cell.
   auto static_prefixes = StaticPrefixesWith(
       watched, frame,
-      [](const AccessedPart&) -> diag::Result<std::vector<hir::PrefixPart>> {
-        return std::vector<hir::PrefixPart>{hir::WholeCell{}};
+      [](const AccessedPart&) -> diag::Result<std::vector<NamedPart>> {
+        return std::vector<NamedPart>{hir::WholeCell{}};
       },
       [](const slang::ast::ValueSymbol&)
           -> std::optional<hir::ProceduralVarId> { return std::nullopt; });

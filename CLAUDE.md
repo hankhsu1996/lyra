@@ -239,9 +239,11 @@ the language defines a throwing allocation function to; nothing else may add a t
 
 ## Approach to changes
 
-Adding a feature: find how the neighbours already do it, and extend the existing abstraction at the
-right level rather than building a parallel one. The result should read as a natural extension, not
-a bolt-on.
+Adding a feature: derive its shape from what it requires and from what each existing part was built
+to answer, as though the code were new, and only then compare with how the neighbours do it. A
+neighbour is an earlier answer to a narrower question, so copying its shape carries its defects
+forward; where the derived shape and an existing abstraction agree, extend that abstraction rather
+than building a parallel one.
 
 Fixing a bug: after finding the immediate cause, ask what allowed it. Fix that, not the symptom -- a
 control branch that hides the condition leaves the codebase weaker than before.

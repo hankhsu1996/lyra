@@ -611,36 +611,48 @@ what the construct means.
   every body. A constant is data each body holds for its own code and its own definitions, and has
   no linkage of its own.
 - Every value settled before the program runs, as the value it is: an integral value's bits, a
-  machine integer, a floating-point value, how far into an object a field the unit lays out lies --
-  named by the field, as clang's `OffsetOfExpr` and rustc's `offset_of` name one, counted from the
-  object's start, where every class the object is of begins ([object_model.md](object_model.md)
-  invariant 3), in the bytes of the target's layout, which no node here states -- a null, a text, an
-  address -- of another constant, of a class's definition, of a variable of a namespace or a class,
-  of code -- a structure of the library or one the source declares (LRM 7.2) a part per member, a
-  machine array or a fixed-size unpacked array (LRM 7.4) an element per position, and a view of an
-  array. A value the front end settles -- a parameter's, a member's default (LRM 7.2.2) -- of a
-  structure or a fixed-size array is such a value where every part is one -- an integral, a real, a
-  structure or an array again -- as the value of a `constexpr` variable is an `APValue` in clang;
-  one holding a part that owns storage, a string or a container, is built where it is read, since
-  its value is no data. The unit holds each value once with the type it is a value of, and a use
-  names the entry, as clang states an evaluated constant as an `APValue` and rustc as a
-  `ConstValue`. A constant's identity is its value and its type together, since the type decides how
-  many bits are read, whether as signed and whether an unknown plane exists; the bits are canonical
-  before they are compared -- one word per 64 bits of the width, those above it clear -- so two
-  spellings of one value are one entry, and two tables holding the same entries are one constant
-  however many makers asked for it. Nothing in one runs, so no consumer evaluates one, and none is a
-  place: nothing writes through a constant. An enumeration's member table and every table a class's
-  definition points at are such values, and a class's definition is one too, held by the class,
-  since every unit names it by the class. The table its objects dispatch through is not: the class
-  states which body answers each behavior, and the table is laid out below MIR, once for every
-  target ([object_model.md](object_model.md) invariant 8).
-- Each static datum a body's code names: data of a type, settled before the program runs and never
-  written, which the code only declares and the build defines beside it, as C++ code names an object
-  declared `extern` that another translation unit defines. The unit holds each once, by its type and
-  the piece of source it records, and a use names the entry; its value is the library's record of
-  where that piece lies (LRM 20.10), which the build reads beside the text and MIR never holds, so
-  text that only moves changes no unit. A datum is numbered by where it stands among one body's own,
-  so a definition every body of a unit states alike names none.
+  machine integer, a floating-point value, how far into an object a field the unit holds of its
+  class lies -- named by the field, as clang's `OffsetOfExpr` and rustc's `offset_of` name one,
+  counted from the object's start, where every class the object is of begins
+  ([object_model.md](object_model.md) invariant 3), in the bytes of the target's layout, which no
+  node here states -- a null, a text, an address -- of another constant, of a static datum, of a
+  variable of a namespace or a class, of code -- a structure of the library or one the source
+  declares (LRM 7.2) a part per member, a machine array or a fixed-size unpacked array (LRM 7.4) an
+  element per position, and a view of an array. A value the front end settles -- a parameter's, a
+  member's default (LRM 7.2.2) -- of a structure or a fixed-size array is such a value where every
+  part is one -- an integral, a real, a structure or an array again -- as the value of a `constexpr`
+  variable is an `APValue` in clang; one holding a part that owns storage, a string or a container,
+  is built where it is read, since its value is no data. The unit holds each value once with the
+  type it is a value of, and a use names the entry, as clang states an evaluated constant as an
+  `APValue` and rustc as a `ConstValue`. A constant's identity is its value and its type together,
+  since the type decides how many bits are read, whether as signed and whether an unknown plane
+  exists; the bits are canonical before they are compared -- one word per 64 bits of the width,
+  those above it clear -- so two spellings of one value are one entry, and two tables holding the
+  same entries are one constant however many makers asked for it. Nothing in one runs, so no
+  consumer evaluates one, and none is a place: nothing writes through a constant. An enumeration's
+  member table and every table a class's definition points at are such values. So is the record of
+  what a body no call names accesses -- a process, a construction -- which nothing outside its unit
+  names, so two records of the same content are one constant. The table a class's objects dispatch
+  through is not: the class states which body answers each behavior, and the table is laid out below
+  MIR, once for every target ([object_model.md](object_model.md) invariant 8).
+- Each static datum a unit's code names or the unit defines: an object settled before the program
+  runs and never written, which the code only declares and its definer defines, as C++ code names an
+  object declared `extern` and rustc names a global allocation by what it is of rather than by its
+  bytes. The unit holds each once, keyed by the entity it is of and the role it plays for it, and
+  its type follows from the role; a use names the entry, and what the unit defines is held apart
+  under the same entry, so whether a unit defines a datum is whether it defines the entity. Where a
+  piece of source lies (LRM 20.10) is one: its value is the library's record of that place, which
+  the build reads beside the text and defines, and MIR never holds, so text that only moves changes
+  no unit; it is numbered by where it stands among one body's own, so a definition every body of a
+  unit states alike names none. What a callable's body accesses, read without running it -- what its
+  text reads, compares, declares static and writes, and the calls it makes
+  ([scheduling.md](scheduling.md)) -- is another, named by the callable as a static a C++ function
+  declares is named under the function's own name, so a call another unit makes reaches it, and
+  defined by the unit defining the body, which alone can state it. A class's definition, which every
+  object of the class carries and LRM 8.16 reads to ask whether an object is of a class, is the
+  third, named by the class as C++ names a class's type information by the class, so every unit
+  reaching the class names one object, and defined by the unit defining the class. Each is defined
+  at the linkage of what it is of.
 
 ### Source spans, caller locations and the dump
 

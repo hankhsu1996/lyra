@@ -149,7 +149,7 @@ auto IntroducedBehaviors(const CompilationUnit& unit, ClassId cls)
     -> std::vector<CallableId> {
   std::vector<CallableId> introduced;
   for (const CallableId callable : unit.CallablesOf(cls).callables) {
-    if (IntroducesSlot(VirtualDispatchOf(unit.callables.Get(callable)))) {
+    if (IntroducesSlot(VirtualDispatchOf(unit, callable))) {
       introduced.push_back(callable);
     }
   }

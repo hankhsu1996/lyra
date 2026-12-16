@@ -30,16 +30,17 @@
 #include "lyra/mir/closure_signature.hpp"
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/constant_value.hpp"
 #include "lyra/mir/dispatch_table.hpp"
+#include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/field.hpp"
 #include "lyra/mir/linkage.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/record_decl.hpp"
 #include "lyra/mir/record_id.hpp"
-#include "lyra/mir/type_builders.hpp"
+#include "lyra/mir/static_data_key.hpp"
 #include "lyra/support/callable_bounds.hpp"
 #include "lyra/support/def_path.hpp"
-#include "lyra/support/library_decl.hpp"
 #include "lyra/support/linkage.hpp"
 #include "lyra/support/value_operation.hpp"
 
@@ -79,17 +80,6 @@ auto ImplItemReceiver(const mir::CallableCode& code)
     -> std::optional<ReceiverSpelling> {
   if (!code.TakesReceiver()) return std::nullopt;
   return ReceiverAsParameter{};
-}
-
-// `static ` for a member function C++ hands no object as `this`.
-auto StaticPrefix(const std::optional<ReceiverSpelling>& receiver)
-    -> std::string_view {
-  if (!receiver.has_value()) return "static ";
-  return std::visit(
-      Overloaded{
-          [](const ReceiverFromThis&) -> std::string_view { return ""; },
-          [](ReceiverAsParameter) -> std::string_view { return "static "; }},
-      *receiver);
 }
 
 // ` noexcept` for code no unwind leaves, which C++ states in the function's
@@ -161,49 +151,10 @@ void RenderMemberDeclaration(
     const mir::CallableCode& code,
     const std::optional<ReceiverSpelling>& receiver, TargetText& out) {
   out.OpenLine();
-  Write(out, StaticPrefix(receiver), "auto ", member);
+  Write(out, StaticMemberFunctionSpecifier(receiver), "auto ", member);
   WriteMemberSignatureTail(
       unit, code, receiver, code.ParamsAfterReceiver(), out);
   out += ";\n";
-}
-
-// Where the definitions of one class or record are written: in the header
-// declaring it, which every file stating it reads, in one code file, or in a
-// code file of their own, which every unit stating them writes alike and the
-// project keeps one of.
-enum class WrittenIn : std::uint8_t { kHeader, kCodeFile, kOwnFile };
-
-// How the definitions of one class or record are written: how the unit links
-// them, and where their text goes.
-struct DefinedAs {
-  support::Linkage linkage;
-  WrittenIn in;
-};
-
-// What C++ spells a definition's linkage with where it is written. A shared
-// one is inline in a header, where every file reading it defines it, weak in
-// a code file, where a file that only declares it still finds the one the
-// link keeps, and nothing in a file of its own, which the project compiles
-// once. What only this file names is in the namespace with no name, which
-// the layout of the file says, and one defined once needs nothing.
-auto SpecifiersOf(DefinedAs defined) -> std::string_view {
-  switch (defined.linkage) {
-    case support::Linkage::kInternal:
-    case support::Linkage::kExternal:
-      return "";
-    case support::Linkage::kShared:
-      switch (defined.in) {
-        case WrittenIn::kHeader:
-          return "inline ";
-        case WrittenIn::kCodeFile:
-          return "[[gnu::weak]] ";
-        case WrittenIn::kOwnFile:
-          return "";
-      }
-      throw InternalError(
-          "backend::cpp: unknown place a definition is written");
-  }
-  throw InternalError("backend::cpp: unknown linkage");
 }
 
 // The definition of a member function -- a class's method (LRM 8.6), static
@@ -233,20 +184,16 @@ void RenderMemberFunctionDef(
   out += "\n";
 }
 
-// Each field is declared as `Type name{};` and nothing more. Its initial value,
-// and any other setup such as how a net resolves its drivers, is done by
-// statements in the constructor body.
+// Each field holds no value; statements in the constructor body give it its
+// initial value and any other setup, such as how a net resolves its drivers.
 void RenderFieldList(
     const mir::CompilationUnit& unit,
     std::span<const mir::NamedField> named_fields,
     const base::Arena<mir::FieldDecl, mir::FieldId>& fields, TargetText& out) {
   for (const mir::FieldId slot : fields.Ids()) {
-    WriteDeclaration(
-        out, VariableDeclaration{
-                 .form = VariableForm::kNonStaticDataMember,
-                 .constness = Constness::kMutable,
-                 .type = CppType(unit, fields.Get(slot).type),
-                 .name = CppFieldName(named_fields, slot)});
+    WriteNonStaticDataMember(
+        out, CppType(unit, fields.Get(slot).type),
+        CppFieldName(named_fields, slot));
   }
 }
 
@@ -263,13 +210,9 @@ void RenderClassStaticProperties(
   for (const mir::StaticPropertyId slot : s.static_properties.Ids()) {
     TargetText& out =
         IsKeptForItsBodies(s.named_static_properties, slot) ? own : declared;
-    WriteDeclaration(
-        out,
-        VariableDeclaration{
-            .form = VariableForm::kInlineStaticDataMember,
-            .constness = Constness::kMutable,
-            .type = CppType(unit, s.static_properties.Get(slot).type),
-            .name = CppStaticPropertyName(s.named_static_properties, slot)});
+    WriteInlineStaticDataMember(
+        out, CppType(unit, s.static_properties.Get(slot).type),
+        CppStaticPropertyName(s.named_static_properties, slot));
   }
 }
 
@@ -401,40 +344,40 @@ void WriteOwnTable(
 // the class and defined beside its bodies with the entries the class states.
 //
 //   static const sv_table sv_methods;
-//   const C::sv_table C::sv_methods{{&B::sv_entry_f}, &C::sv_entry_g};
+//   const C::sv_table C::sv_methods = {{&B::sv_entry_f}, &C::sv_entry_g};
 void RenderDispatchTables(
     const mir::CompilationUnit& unit, mir::ClassId id, const mir::Class& s,
     DefinedAs defined, TargetText& out, TargetText& code) {
-  const std::string_view specifiers = SpecifiersOf(defined);
+  const VariableScope member_of_class =
+      StaticDataMemberOf{.cls = CppClassPath(unit, id)};
   if (!s.is_interface) {
-    out.OpenLine();
-    Write(
-        out, "static const ", CppDispatchTableTypeName(), " ",
-        CppDispatchTableName(), ";\n");
-    code.OpenLine();
-    Write(
-        code, specifiers, "const ", CppClassPath(unit, id),
-        "::", CppDispatchTableTypeName(), " ", CppClassPath(unit, id),
-        "::", CppDispatchTableName());
-    WriteOwnTable(unit, id, s, code);
-    code += ";\n";
+    WriteStaticDeclaration(
+        out, member_of_class, Constness::kConst, CppDispatchTableTypeName(),
+        CppDispatchTableName());
+    WriteStaticDefinition(
+        code, member_of_class, defined, Constness::kConst,
+        CppDispatchTableOf{.of = CppClassRef(unit, mir::ClassRef{id})},
+        CppDispatchTableName(),
+        [&](TargetText& value) { WriteOwnTable(unit, id, s, value); });
   }
   for (std::uint32_t row = 0; row < s.interface_tables.size(); ++row) {
     const mir::InterfaceTable& implemented = s.interface_tables[row];
     const CppDispatchTableOf type{
         .of = CppClassRef(unit, mir::ClassRef{implemented.of})};
-    out.OpenLine();
-    Write(out, "static const ", type, " ", CppInterfaceTableName(row), ";\n");
-    code.OpenLine();
-    Write(
-        code, specifiers, "const ", type, " ", CppClassPath(unit, id),
-        "::", CppInterfaceTableName(row), "{");
-    WriteSeparated(
-        code, implemented.answered_by, ", ",
-        [&](const std::optional<mir::CallableId>& entry) {
-          WriteTableEntry(unit, entry, code);
+    WriteStaticDeclaration(
+        out, member_of_class, Constness::kConst, type,
+        CppInterfaceTableName(row));
+    WriteStaticDefinition(
+        code, member_of_class, defined, Constness::kConst, type,
+        CppInterfaceTableName(row), [&](TargetText& value) {
+          value += "{";
+          WriteSeparated(
+              value, implemented.answered_by, ", ",
+              [&](const std::optional<mir::CallableId>& entry) {
+                WriteTableEntry(unit, entry, value);
+              });
+          value += "}";
         });
-    code += "};\n";
   }
 }
 
@@ -479,60 +422,27 @@ void RenderConstructor(
       ClassCallablePath{.unit = &unit, .callable = ctor});
 }
 
-// The definition every object of class `id` carries (LRM 8.16 reads it), which
-// text naming the class by its name alone reaches: declared beside the class,
-// in the scope declaring it -- the unit's namespace, or for the class of a
-// generate block the class of the scope holding it -- and defined in the code
-// file, after every body it names. Where every body states the class, each
-// code file defines it alike and the link keeps one.
+// The definition every object of class `id` carries (LRM 8.16 reads it),
+// defined in the code file after every body it names. For the class of a
+// generate block it is a static member of the class holding the block, which
+// declares it beside the nested class; for any other it is declared where the
+// class is announced.
 void RenderObjectDefinition(
     const mir::CompilationUnit& unit, UnitRenderReport& report, mir::ClassId id,
     std::optional<mir::ClassId> declared_inside, TargetText& announced,
     TargetText& defined) {
-  const mir::Class& cls = unit.GetClass(id);
-  const CppType type(
-      unit,
-      mir::LibraryTypeOf(unit.types, support::LibraryDecl::kObjectDefinition));
-  if (!cls.definition.has_value()) {
+  const mir::StaticDataKey key = mir::ClassDefinition{.cls = id};
+  const mir::ConstantValue* stated = unit.StaticDataDefinitionOf(key);
+  if (stated == nullptr) {
     throw InternalError(
         "backend::cpp: a class this unit defines has no definition -- please "
         "report this as a bug");
   }
-  const support::Linkage linkage = mir::LinkageOf(unit, id);
-  const auto write_value = [&](TargetText& value) {
-    WriteConstantValue(
-        unit, linkage, report, type.Type(), *cls.definition, value);
-  };
-  const std::string_view specifiers =
-      SpecifiersOf(DefinedAs{.linkage = linkage, .in = WrittenIn::kCodeFile});
-  if (declared_inside.has_value()) {
-    WriteDeclaration(
-        defined,
-        VariableDeclaration{
-            .form = VariableForm::kStaticDataMemberDefinition,
-            .constness = Constness::kConst,
-            .type = type,
-            .name = CppDefinitionName(unit, id),
-            .qualifier = CppClassPath(unit, *declared_inside),
-            .linkage_specifiers = specifiers},
-        write_value);
-    return;
+  if (!declared_inside.has_value()) {
+    RenderVarDecl(unit, key, announced);
   }
-  WriteDeclaration(
-      announced, VariableDeclaration{
-                     .form = VariableForm::kExternDeclaration,
-                     .constness = Constness::kConst,
-                     .type = type,
-                     .name = CppDefinitionName(unit, id)});
-  WriteDeclaration(
-      defined,
-      VariableDeclaration{
-          .form = VariableForm::kExternDefinition,
-          .constness = Constness::kConst,
-          .type = type,
-          .name = CppDefinitionName(unit, id),
-          .linkage_specifiers = specifiers},
-      write_value);
+  RenderVarDefinition(
+      unit, report, key, *stated, WrittenIn::kCodeFile, defined);
 }
 
 // Which classes of a unit C++ declares inside another, by each class's
@@ -677,9 +587,6 @@ void RenderClass(
   TargetText& code = *text.definitions;
   const std::span<const mir::ClassId> declares_inside =
       nesting.declares_inside[id.value];
-  const CppType object_definition_type(
-      unit,
-      mir::LibraryTypeOf(unit.types, support::LibraryDecl::kObjectDefinition));
   Write(out, "class ", CppClassPath(unit, id));
   if (s.is_final) {
     out += " final";
@@ -703,12 +610,7 @@ void RenderClass(
     for (const mir::ClassId inside : declares_inside) {
       out.OpenLine();
       Write(out, "class ", CppClassName(unit, inside), ";\n");
-      WriteDeclaration(
-          out, VariableDeclaration{
-                   .form = VariableForm::kStaticDataMemberDeclaration,
-                   .constness = Constness::kConst,
-                   .type = object_definition_type,
-                   .name = CppDefinitionName(unit, inside)});
+      RenderVarDecl(unit, mir::ClassDefinition{.cls = inside}, out);
     }
     out.OpenLine();
     Write(out, "struct ", CppClassDetailName(), ";\n");
@@ -767,6 +669,14 @@ void RenderClass(
       const TargetText::Section callable_defined(code);
       RenderClassCallableDef(
           unit, report, defined, callable_id, callable, code);
+      const mir::StaticDataKey accesses_key =
+          mir::CallableAccesses{.callable = callable_id};
+      if (const mir::ConstantValue* accesses =
+              unit.StaticDataDefinitionOf(accesses_key)) {
+        RenderVarDecl(unit, accesses_key, out);
+        RenderVarDefinition(
+            unit, report, accesses_key, *accesses, defined.in, code);
+      }
     }
   }
 
@@ -784,48 +694,37 @@ void RenderClass(
       *text.object_definition);
 }
 
-// `extern "C" ` for a body reached by its DPI-C linkage name, whose symbol is
-// global and called from C (LRM 35.4); nothing for one reached any other way.
-auto RenderFreeCallableLinkage(const mir::NamespaceReach& reach)
-    -> std::string_view {
+// C's for a body reached by its DPI-C linkage name, whose symbol is global and
+// called from C (LRM 35.4); C++'s for one reached any other way.
+auto LanguageLinkageOf(const mir::NamespaceReach& reach) -> LanguageLinkage {
   return std::visit(
       Overloaded{
-          [](const mir::ReachedByLinkageName&) -> std::string_view {
-            return R"(extern "C" )";
+          [](const mir::ReachedByLinkageName&) { return LanguageLinkage::kC; },
+          [](const mir::ReachedByName&) { return LanguageLinkage::kCpp; },
+          [](const mir::ReachedByBringUpEntry&) {
+            return LanguageLinkage::kCpp;
           },
-          [](const mir::ReachedByName&) -> std::string_view { return ""; },
-          [](const mir::ReachedByBringUpEntry&) -> std::string_view {
-            return "";
+          [](const mir::ReachedAsObjectEntry&) {
+            return LanguageLinkage::kCpp;
           },
-          [](const mir::ReachedAsObjectEntry&) -> std::string_view {
-            return "";
+          [](const mir::ReachedInAnotherUnit&) {
+            return LanguageLinkage::kCpp;
           },
-          [](const mir::ReachedInAnotherUnit&) -> std::string_view {
-            return "";
-          },
-          [](const mir::ReachedByPosition&) -> std::string_view { return ""; }},
+          [](const mir::ReachedByPosition&) { return LanguageLinkage::kCpp; }},
       reach);
 }
 
-// The signature of a namespace function: `linkage auto name(params) -> R`. A
-// DPI-C import's declaration, an export's entry point, and a package function
-// all write it from here, so they cannot disagree.
+// A namespace function's declaration after its specifiers,
+// `auto name(params) -> R`. Every declaration and definition of one writes it
+// from here, so no two disagree.
 void RenderFreeSignature(
-    const mir::CompilationUnit& unit, std::string_view linkage,
-    const CppName& symbol, const mir::CallableCode& code, TargetText& out) {
-  Write(out, linkage, "auto ", symbol, "(");
+    const mir::CompilationUnit& unit, const CppName& symbol,
+    const mir::CallableCode& code, TargetText& out) {
+  Write(out, "auto ", symbol, "(");
   WriteParameters(unit, code, code.params, out);
   Write(
       out, ")", ExceptionSpecificationOf(code), " -> ",
       CppType(unit, code.result_type));
-}
-
-void RenderFreeCallableSignature(
-    const mir::CompilationUnit& unit, mir::CallableId id,
-    const mir::CallableDecl& callable, TargetText& out) {
-  RenderFreeSignature(
-      unit, RenderFreeCallableLinkage(mir::NamespaceReachOf(unit, id)),
-      CppNamespaceCallableName(unit, id), callable.code, out);
 }
 
 // A function of the unit's namespace, written as a free function. It has no
@@ -837,14 +736,17 @@ void RenderFreeCallable(
   const diag::ApplySpanId declared_at(report.span, callable.code.span);
   const TargetText::ApplyDefinitionLine defined_at(
       out, SourceLineAt(report, callable.code.span));
-  RenderFreeCallableSignature(unit, id, callable, out);
+  const support::Linkage linkage =
+      mir::LinkageOf(unit, mir::CallableTarget{.callable = id});
+  WriteFreeFunctionDefinitionSpecifiers(
+      out, LanguageLinkageOf(mir::NamespaceReachOf(unit, id)),
+      DefinedAs{.linkage = linkage, .in = WrittenIn::kCodeFile});
+  RenderFreeSignature(
+      unit, CppNamespaceCallableName(unit, id), callable.code, out);
   out += " ";
   WriteBody(out, [&] {
     RenderBlockStatements(
-        ScopeView::ForCode(
-            unit, callable.code,
-            mir::LinkageOf(unit, mir::CallableTarget{.callable = id}), report),
-        out);
+        ScopeView::ForCode(unit, callable.code, linkage, report), out);
   });
   out += "\n";
 }
@@ -858,12 +760,8 @@ void RenderCStructure(
   declared.Indent();
   std::uint32_t position = 0;
   for (const mir::TypeId member : mir::ComponentsOf(decl)) {
-    WriteDeclaration(
-        declared, VariableDeclaration{
-                      .form = VariableForm::kNonStaticDataMember,
-                      .constness = Constness::kMutable,
-                      .type = CppType(unit, member),
-                      .name = CppCStructMemberName(position++)});
+    WriteNonStaticDataMember(
+        declared, CppType(unit, member), CppCStructMemberName(position++));
   }
   declared.Outdent();
   declared += "};\n";
@@ -961,6 +859,8 @@ auto RenderUnitClosures(
     const mir::CallableId body = unit.BodyOf(id);
     const mir::CallableCode& code = unit.callables.Get(body).code;
     const MintedName name = CppClosureName(id);
+    const support::Linkage linkage =
+        mir::LinkageOf(unit, mir::CallableTarget{.callable = body});
     const diag::ApplySpanId declared_at(report.span, code.span);
     if (!code.receiver.has_value()) {
       throw InternalError(
@@ -1008,15 +908,12 @@ auto RenderUnitClosures(
       write_constructor_params(out);
       out += ");\n";
       for (const mir::FieldId field : decl.field_order) {
-        WriteDeclaration(
-            out, VariableDeclaration{
-                     .form = VariableForm::kNonStaticDataMember,
-                     .constness = Constness::kMutable,
-                     .type = CppType(unit, decl.fields.Get(field).type),
-                     .name = CppClosureCaptureName(field)});
+        WriteNonStaticDataMember(
+            out, CppType(unit, decl.fields.Get(field).type),
+            CppClosureCaptureName(field));
       }
       out.OpenLine();
-      Write(out, StaticPrefix(receiver), "auto ");
+      Write(out, StaticMemberFunctionSpecifier(receiver), "auto ");
       write_function(out);
       out += ";\n";
       out.Outdent();
@@ -1024,9 +921,13 @@ auto RenderUnitClosures(
       // How the runtime library calls the closure and ends it, which the
       // library reads off the closure's type, as a class's table belongs to
       // the class: it is this file's own, as the type is.
-      Write(
-          out, "constexpr auto ", CppClosureDefinitionName(id), " = ",
-          CppClosureDefinitionOf(), "<", name, ">();\n");
+      WriteStaticDefinition(
+          out, NamespaceVariableOf{.ns = EnclosingNamespace{}},
+          DefinedAs{.linkage = linkage, .in = WrittenIn::kCodeFile},
+          Constness::kConstexpr, std::string_view{"auto"},
+          CppClosureDefinitionName(id), [&](TargetText& value) {
+            Write(value, CppClosureDefinitionOf(), "<", name, ">()");
+          });
     }
 
     TargetText& out = text.definitions;
@@ -1043,17 +944,16 @@ auto RenderUnitClosures(
 
     const TargetText::ApplyDefinitionLine defined_at(
         out, SourceLineAt(report, code.span));
-    Write(out, "auto ", name, "::");
+    Write(
+        out,
+        SpecifiersOf(DefinedAs{.linkage = linkage, .in = WrittenIn::kCodeFile}),
+        "auto ", name, "::");
     write_function(out);
     out += " ";
     WriteBody(out, [&] {
       WriteReceiverBinding(unit, code, receiver, out);
       RenderBlockStatements(
-          ScopeView::ForCode(
-              unit, code,
-              mir::LinkageOf(unit, mir::CallableTarget{.callable = body}),
-              report),
-          out);
+          ScopeView::ForCode(unit, code, linkage, report), out);
     });
     out += "\n";
   }
@@ -1075,6 +975,7 @@ auto RenderUnitCallables(
     const mir::CallableDecl& callable = unit.callables.Get(id);
     // Another unit's header declares a function of its own namespace.
     if (mir::IsDefinedElsewhere(unit, id)) continue;
+    const mir::NamespaceReach reach = mir::NamespaceReachOf(unit, id);
     UnitText& out = std::visit(
         Overloaded{
             [&](const mir::ReachedByLinkageName&) -> UnitText& {
@@ -1097,8 +998,11 @@ auto RenderUnitCallables(
             [&](const mir::ReachedByPosition&) -> UnitText& {
               return text.of_artifact;
             }},
-        mir::NamespaceReachOf(unit, id));
-    RenderFreeCallableSignature(unit, id, callable, out.signature);
+        reach);
+    WriteFreeFunctionDeclarationSpecifiers(
+        out.signature, LanguageLinkageOf(reach));
+    RenderFreeSignature(
+        unit, CppNamespaceCallableName(unit, id), callable.code, out.signature);
     out.signature += ";\n";
     // Only a body this unit defines is written here; an import's definition
     // is the user's C.
@@ -1107,6 +1011,15 @@ auto RenderUnitCallables(
             [&](const mir::DefinedHere&) {
               const TargetText::Section defined(out.code);
               RenderFreeCallable(unit, report, id, callable, out.code);
+              const mir::StaticDataKey accesses_key =
+                  mir::CallableAccesses{.callable = id};
+              if (const mir::ConstantValue* accesses =
+                      unit.StaticDataDefinitionOf(accesses_key)) {
+                RenderVarDecl(unit, accesses_key, out.signature);
+                RenderVarDefinition(
+                    unit, report, accesses_key, *accesses, WrittenIn::kCodeFile,
+                    out.code);
+              }
             },
             [](const mir::DefinedByForeignCode&) {},
             [](const mir::DefinedByAnotherUnit&) {
@@ -1157,20 +1070,40 @@ auto RenderUnitStaticVariables(const mir::CompilationUnit& unit) -> UnitText {
     if (unit.static_variables.Get(id).defining_unit.has_value()) continue;
     const CppType type(unit, unit.static_variables.Get(id).type);
     const CppName name = CppStaticVariableName(unit.named_static_variables, id);
-    WriteDeclaration(
-        text.signature, VariableDeclaration{
-                            .form = VariableForm::kExternDeclaration,
-                            .constness = Constness::kMutable,
-                            .type = type,
-                            .name = name});
-    WriteDeclaration(
-        text.code, VariableDeclaration{
-                       .form = VariableForm::kNamespaceScopeDefinition,
-                       .constness = Constness::kMutable,
-                       .type = type,
-                       .name = name});
+    const VariableScope scope = NamespaceVariableOf{.ns = EnclosingNamespace{}};
+    WriteStaticDeclaration(
+        text.signature, scope, Constness::kMutable, type, name);
+    WriteStaticDefinition(
+        text.code, scope,
+        DefinedAs{
+            .linkage = support::Linkage::kExternal, .in = WrittenIn::kCodeFile},
+        Constness::kMutable, type, name);
   }
   return text;
+}
+
+void RenderVarDecl(
+    const mir::CompilationUnit& unit, const mir::StaticDataKey& key,
+    TargetText& out) {
+  const ScopedVariableName variable = CppStaticDatumOf(unit, key);
+  WriteStaticDeclaration(
+      out, variable.scope, Constness::kConst,
+      CppType(unit, mir::StaticDataTypeOf(unit, key)), variable.identifier);
+}
+
+void RenderVarDefinition(
+    const mir::CompilationUnit& unit, UnitRenderReport& report,
+    const mir::StaticDataKey& key, const mir::ConstantValue& value,
+    WrittenIn in, TargetText& out) {
+  const ScopedVariableName variable = CppStaticDatumOf(unit, key);
+  const mir::TypeId type = mir::StaticDataTypeOf(unit, key);
+  const support::Linkage linkage = mir::LinkageOf(unit, key);
+  WriteStaticDefinition(
+      out, variable.scope, DefinedAs{.linkage = linkage, .in = in},
+      Constness::kConst, CppType(unit, type), variable.identifier,
+      [&](TargetText& written) {
+        WriteConstantValue(unit, linkage, report, type, value, written);
+      });
 }
 
 // Every unit declaring the same foreign scope writes the same definition, which
@@ -1182,17 +1115,16 @@ void RenderForeignScopeSymbols(
     TargetText& out) {
   for (const mir::ForeignScopeEntry& entry : unit.foreign_scope_entries) {
     const TargetText::Section defined(out);
+    const diag::ApplySpanId declared_at(report.span, entry.definition.span);
     const TargetText::ApplyDefinitionLine defined_at(
         out, SourceLineAt(report, entry.definition.span));
     const support::Linkage linkage = mir::ForeignScopeEntryLinkage();
+    WriteFreeFunctionDefinitionSpecifiers(
+        out, LanguageLinkage::kC,
+        DefinedAs{.linkage = linkage, .in = WrittenIn::kCodeFile});
     RenderFreeSignature(
-        unit,
-        TextOf(
-            R"(extern "C" )",
-            SpecifiersOf(
-                DefinedAs{.linkage = linkage, .in = WrittenIn::kCodeFile})),
-        CppForeignSymbolName(entry.linkage.foreign_name), entry.definition,
-        out);
+        unit, CppForeignSymbolName(entry.linkage.foreign_name),
+        entry.definition, out);
     out += " ";
     WriteBody(out, [&] {
       RenderBlockStatements(
@@ -1233,17 +1165,20 @@ void RenderImplItemDefinition(
 void RenderFreeFunctionDeclaration(
     const mir::CompilationUnit& unit, std::string_view name,
     const mir::CallableCode& code, TargetText& out) {
-  RenderFreeSignature(unit, "", VerbatimName{.text = name}, code, out);
+  WriteFreeFunctionDeclarationSpecifiers(out, LanguageLinkage::kCpp);
+  RenderFreeSignature(unit, VerbatimName{.text = name}, code, out);
   out += ";\n";
 }
 
 void RenderFreeFunctionDefinition(
     const mir::CompilationUnit& unit, UnitRenderReport& report,
-    std::string_view name, const mir::CallableCode& code, TargetText& out) {
+    DefinedAs defined, std::string_view name, const mir::CallableCode& code,
+    TargetText& out) {
   const diag::ApplySpanId declared_at(report.span, code.span);
   const TargetText::ApplyDefinitionLine defined_at(
       out, SourceLineAt(report, code.span));
-  RenderFreeSignature(unit, "", VerbatimName{.text = name}, code, out);
+  WriteFreeFunctionDefinitionSpecifiers(out, LanguageLinkage::kCpp, defined);
+  RenderFreeSignature(unit, VerbatimName{.text = name}, code, out);
   out += " ";
   WriteBody(out, [&] {
     RenderBlockStatements(

@@ -2059,18 +2059,13 @@ auto FunctionLowerer::ReferenceValue(
                 .constant = UnitLowerer::TranslateConstant(ref.constant),
                 .type = unit_->TranslateType(type)}};
           },
-          [&](const mir::DefinitionRef&) -> diag::Result<lir::Operand> {
-            throw InternalError(
-                "mir_to_lir: a class's definition is read whole, where only "
-                "its address is ever taken -- please report this as a bug");
-          },
           [&](const mir::StaticDataRef&) -> diag::Result<lir::Operand> {
             throw InternalError(
                 "mir_to_lir: a static datum is read whole, where only its "
                 "address is ever taken -- please report this as a bug");
           },
-          // Only a constant names a body -- a class's definition, a
-          // reaction's -- and a constant is data rather than a body.
+          // Only data settled before the run names a body -- a class's
+          // definition, a reaction's record -- and data is not a body.
           [&](const mir::FunctionRef&) -> diag::Result<lir::Operand> {
             throw InternalError(
                 "mir_to_lir: a body reads the address of a body -- please "
@@ -2161,15 +2156,11 @@ auto FunctionLowerer::ReferencePlace(
           [&](const mir::StaticPropertyRef&) -> diag::Result<lir::Place> {
             return at_address(AddressType(unit_->TranslateType(type)));
           },
-          // A class's definition is a constant the declaring unit emits.
-          [&](const mir::DefinitionRef&) -> diag::Result<lir::Place> {
-            return at_address(read_only_address());
-          },
           [&](const mir::ConstantRef&) -> diag::Result<lir::Place> {
             return at_address(read_only_address());
           },
-          // A static datum is data defined beside the body's code, which the
-          // code only declares.
+          // A static datum is data its definer emits, which the code naming it
+          // only declares.
           [&](const mir::StaticDataRef&) -> diag::Result<lir::Place> {
             return at_address(read_only_address());
           },

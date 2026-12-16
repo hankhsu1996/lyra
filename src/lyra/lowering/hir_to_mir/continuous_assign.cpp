@@ -22,6 +22,7 @@
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/unit_definition.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
+#include "lyra/lowering/hir_to_mir/access_summary.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
 #include "lyra/lowering/hir_to_mir/condition.hpp"
@@ -40,6 +41,7 @@
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/class.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/constant_id.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/field.hpp"
@@ -663,11 +665,12 @@ class ContinuousDriveLowerer {
   [[nodiscard]] auto BuildBody(const WalkFrame& ctor_frame) const
       -> diag::Result<mir::CallableCode>;
 
-  // The hints the drive states to the run before it runs: the places it
-  // writes as each pass of it runs, none for a delayed drive, which writes
-  // them from a timer, or where the unit states no such hint.
-  [[nodiscard]] auto BuildHints(const WalkFrame& ctor_frame) const
-      -> diag::Result<std::optional<mir::CallableCode>>;
+  // The record of what the drive accesses, from which the run reads what it
+  // writes: the places it writes as each pass of it runs. None for a delayed
+  // drive, which writes them from a timer, or where the run is told nothing
+  // ahead.
+  [[nodiscard]] auto BuildSummary(const WalkFrame& ctor_frame) const
+      -> diag::Result<std::optional<mir::ConstantId>>;
 
  private:
   ContinuousDriveLowerer(
@@ -1221,17 +1224,27 @@ auto ContinuousDriveLowerer::BuildBody(const WalkFrame& ctor_frame) const
           -> diag::Result<void> { return AppendBody(entry_frame); });
 }
 
-auto ContinuousDriveLowerer::BuildHints(const WalkFrame& ctor_frame) const
-    -> diag::Result<std::optional<mir::CallableCode>> {
+auto ContinuousDriveLowerer::BuildSummary(const WalkFrame& ctor_frame) const
+    -> diag::Result<std::optional<mir::ConstantId>> {
+  UnitLowerer& unit_lowerer = lowerer_->Owner();
   if (drive_->delay.has_value() ||
-      !lowerer_->Owner().ProcessHints().States(support::ProcessHint::kWrites)) {
+      !unit_lowerer.ProcessHints().States(support::ProcessHint::kWrites)) {
     return std::nullopt;
   }
-  return ProcessHintsCode(
-      Unit(), ctor_frame, ctor_frame.span,
-      [this](const WalkFrame& frame, mir::LocalId report) {
-        return ReportDriveWritten(Unit(), frame, drive_->destination, report);
+  AccessSummaryBuilder record(
+      unit_lowerer, lowerer_, ctor_frame,
+      [&](const WalkFrame& frame, mir::ExprId on) {
+        return RestoreImplicitParameters(
+            unit_lowerer, frame,
+            unit_lowerer.GetClassShape(ctor_frame.current_class.id),
+            CallableForm::kInstanceMember, on);
       });
+  if (auto stated = StateDriveWritten(
+          *lowerer_, record, drive_->destination, drive_->writes);
+      !stated) {
+    return std::unexpected(std::move(stated.error()));
+  }
+  return InternSummary(Unit(), std::move(record).Build());
 }
 
 }  // namespace
@@ -1267,7 +1280,8 @@ auto LowerContinuousAssign(
                             ? TransitionOf::kOutput
                             : TransitionOf::kGivenValue,
           .delay = src.delay,
-          .sensitivity = src.sensitivity_list});
+          .sensitivity = src.sensitivity_list,
+          .writes = std::span<const hir::StaticPrefix>(src.writes)});
 }
 
 auto LowerContinuousDrive(
@@ -1284,11 +1298,11 @@ auto LowerContinuousDrive(
   if (auto told = lowering.TellVariablesDriven(init_frame); !told) {
     return std::unexpected(std::move(told.error()));
   }
-  auto hints = lowering.BuildHints(ctor_frame);
-  if (!hints) return std::unexpected(std::move(hints.error()));
+  auto summary = lowering.BuildSummary(ctor_frame);
+  if (!summary) return std::unexpected(std::move(summary.error()));
   auto body = lowering.BuildBody(ctor_frame);
   if (!body) return std::unexpected(std::move(body.error()));
-  return ProcessCode{.body = *std::move(body), .hints = *std::move(hints)};
+  return ProcessCode{.body = *std::move(body), .summary = *summary};
 }
 
 }  // namespace lyra::lowering::hir_to_mir

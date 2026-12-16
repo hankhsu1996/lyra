@@ -73,13 +73,12 @@ class UnitLowerer {
       const mir::CompilationUnit& mir, diag::DiagnosticSink& sink)
       -> std::optional<UnitLowerer>;
 
-  // The unit defining each static datum the code of `mir` names, at the value
-  // `values` holds for it: read-only data under the symbol that code declares
-  // it by, in a unit of its own, so what the values say changes no unit
-  // holding code.
+  // The unit defining each static datum of `mir` the build defines, at the
+  // value `values` holds for it: read-only data under the symbol the code of
+  // `mir` declares it by, in a unit of its own, so what the values say changes
+  // no unit holding code.
   [[nodiscard]] static auto LowerStaticDataDefinitions(
-      const mir::CompilationUnit& mir,
-      const base::Translation<mir::StaticDataId, mir::ConstantValue>& values)
+      const mir::CompilationUnit& mir, const mir::StaticDataDefinitions& values)
       -> lir::CompilationUnit;
 
   // Marks `operation` as used by the unit, which the language may give its type
@@ -219,8 +218,9 @@ class UnitLowerer {
   [[nodiscard]] auto EnteredAs(mir::CallableId callable) const
       -> CallableEntered;
 
-  // The symbol the unit defining `callable` emits it under.
-  [[nodiscard]] auto SymbolOfElsewhere(mir::CallableId callable) const
+  // The symbol the unit defining `callable` emits it under, which every unit
+  // naming it spells alike, that unit included.
+  [[nodiscard]] auto CallableSymbolOf(mir::CallableId callable) const
       -> std::string;
 
   // The address of `callable`, at `prototype`, entered as `EnteredAs` says.
@@ -324,6 +324,18 @@ class UnitLowerer {
   // The symbol the definition of the class `of` names is linked under,
   // whichever unit defines it.
   [[nodiscard]] auto DefinitionSymbolOf(mir::ClassId of) const -> std::string;
+
+  // The symbol the static datum `data` is linked under: one the build defines
+  // by where it stands among the body's, and one of a callable or a class by
+  // that callable's or class's own.
+  [[nodiscard]] auto StaticDataSymbolOf(mir::StaticDataId data) const
+      -> std::string;
+
+  // The static datum `data` holding `value`: read-only data under the symbol
+  // its key names, at the linkage of what it is of.
+  auto StaticDatumDefinition(
+      mir::StaticDataId data, const mir::ConstantValue& value)
+      -> lir::GlobalConstant;
 
   // The part of a symbol that names the class `id`.
   [[nodiscard]] auto ClassPart(mir::ClassId id) const -> lir::SymbolPart;

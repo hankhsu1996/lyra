@@ -261,6 +261,20 @@ ways.
     intermediate forms are not held to this: each is written only when a person asks for it, and no
     build waits on one.
 
+12. **A declaration is written from what it states, and each specifier in one place.** Whether a
+    declaration is written `static`, `extern`, `inline` or weak follows from three facts of what it
+    declares: what it is a member of, a class or a namespace; how it is linked; and which file its
+    text is written in. A member function's `static` follows from how it is handed its object, and a
+    function's `extern "C"` from whether C code calls it by its own name. clang's `DeclPrinter`
+    prints a `VarDecl`'s specifiers off the `VarDecl` alone, and the same holds here: one writer per
+    target construct takes those facts and writes the specifiers, and no caller chooses one. A
+    render entry is therefore named for the target construct it writes, never for the source concept
+    that reached it, because an entry per concept makes its choices by where it is called, with no
+    branch for any reader or check to see, and every new concept makes them again. What a static
+    datum is a member of and its name there is one answer, which its declaration, its definition and
+    every text naming it read. _Requirement: one MIR means one program on every backend, with no
+    fact decided in more than one place._
+
 ## Boundary to Adjacent Layers
 
 - [`compiler_overview.md`](compiler_overview.md) defines the pipeline (HIR -> MIR -> LIR -> LLVM IR)
@@ -338,6 +352,10 @@ program on every backend, with no fact decided in more than one place.
 - **A render entry that answers with its text, or places text with a formatting call** fails
   invariant 11: each level above it copies the text again, and the format string is parsed while the
   compiler runs though it was fixed when the compiler was built.
+- **A render entry named for a source concept rather than the target construct it writes, or a
+  declaration specifier spelled anywhere but that construct's writer** fails invariant 12: the
+  specifier is then chosen by which caller reached the entry, and two declarations of one construct
+  come out spelled two ways.
 - **A mechanism for one backend alone to realize something MIR states for both** -- a runtime
   formatter walking an aggregate the C++ host compiler can instantiate and the execution backend
   cannot, a description of a type handed to code compiled before the program -- fails invariant 7:
@@ -574,4 +592,6 @@ In the current implementation the C++ backend's render entries write into one de
 answer `void`, so an entry answering text does not compile where it would be written, and
 `tools/policy/check_architecture.py` refuses `std::format` anywhere in the C++ backend. The LLVM
 backend builds its artifact through LLVM's own interface rather than as text, so invariant 11, which
-governs a text backend, does not reach it.
+governs a text backend, does not reach it. The same script refuses a declaration specifier spelled
+in the C++ backend outside `formatting.hpp`, which holds the spelling of every specifier that rule
+lists; whether a render entry is named for a target construct is not machine-checked, and is read.

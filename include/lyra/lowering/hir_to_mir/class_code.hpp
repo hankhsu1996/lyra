@@ -120,7 +120,10 @@ auto CallableFormOf(const hir::MethodDispatch& dispatch) -> CallableForm;
 // instance it is applied to compiled, through the method `published`, the
 // class published of the scope declaring the class, introduced for it. The
 // class of a covergroup a scope declares (LRM 19.3) records the instance itself
-// where `instance` says, and its operation enters that instance's code.
+// where `instance` says, and its operation enters that instance's code. The
+// record of what an entry a call can name accesses is defined here, since it
+// reads the code it enters through the place the entry reaches the instance
+// by, which only the entry built here holds.
 [[nodiscard]] auto EntryOf(
     UnitLowerer& unit_lowerer,
     const std::optional<RunTimeClassThroughMember>& recorded,

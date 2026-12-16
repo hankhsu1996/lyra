@@ -13,7 +13,7 @@
 // @each-adds: lir.classes, lir.constants, lir.definitions, lir.functions,
 // @each-adds: lir.members,
 // @each-adds: lir.type steps, lir.types, mir.static data
-// @each-adds: mir.statements 83
+// @each-adds: mir.statements 81
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
 module Child #(parameter int P = 0) (input logic [63:0] d, output logic [63:0] q);

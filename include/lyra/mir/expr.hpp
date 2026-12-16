@@ -632,17 +632,6 @@ struct WaitExpr {
   ExprId wait;
 };
 
-// The definition every object of one class carries, which the unit defining
-// the class emits as a constant. Only a class some unit declares has one, and
-// whichever unit defines it, it is reached the same way. `Expr::type` is the
-// library's class definition type itself, so a use wanting its address takes
-// it.
-struct DefinitionRef {
-  ClassId of;
-
-  auto operator==(const DefinitionRef&) const -> bool = default;
-};
-
 // A value the unit settled before the program runs, named by the entry holding
 // it: an integral value, an enumeration's member table, a table the library
 // reads. It is shared by every use that reaches it, so a use says which one.
@@ -653,9 +642,12 @@ struct ConstantRef {
   auto operator==(const ConstantRef&) const -> bool = default;
 };
 
-// A static datum of the body, named by the entry declaring it, which the code
-// declares and another artifact defines, as a C++ object declared `extern` is
-// named. `Expr::type` is the datum's own type.
+// A static datum the body's code names, by the entry holding its key, as a C++
+// object declared `extern` is named and as rustc names a global allocation by
+// what it is of. The code only declares it; whoever the key names as its
+// definer defines it. A datum is named by its key, never by its value, so two
+// records that hold each other's address -- those of two subroutines that call
+// each other -- can each be stated. `Expr::type` is the datum's own type.
 struct StaticDataRef {
   StaticDataId data;
 
@@ -766,9 +758,9 @@ struct InterfaceTableRef {
 // that is the referent's business: every one of them reaches storage, a
 // constant or code that exists whether or not this expression names it.
 using ReferenceTarget = std::variant<
-    LocalRef, DefinitionRef, ConstantRef, StaticDataRef, StaticPropertyRef,
-    StaticVariableRef, FunctionRef, DispatchEntryRef, DestructorRef,
-    DispatchTableRef, InterfaceTableRef, ExternalObjectEntryRef>;
+    LocalRef, ConstantRef, StaticDataRef, StaticPropertyRef, StaticVariableRef,
+    FunctionRef, DispatchEntryRef, DestructorRef, DispatchTableRef,
+    InterfaceTableRef, ExternalObjectEntryRef>;
 
 // Names a declared thing. Reading it loads what the name reaches, assigning to
 // it stores there, and taking its address yields a pointer to it -- one node

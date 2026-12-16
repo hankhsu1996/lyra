@@ -82,12 +82,12 @@ struct EmittedCppSources {
 };
 
 // What writing one body of a unit left in the project: the files a build
-// compiles -- the body's code and the static data it names, where it names
-// any -- and the text of what the unit states of the program's foreign name
-// space where it states anything; its declarations, which every body of the
-// unit states alike; and code every unit naming a container type writes
-// alike, which a build compiles once. The last two are written where the
-// bodies are collected, once.
+// compiles -- the body's code and the static data recording the places it
+// names, where it names any -- and the text of what the unit states of the
+// program's foreign name space where it states anything; its declarations,
+// which every body of the unit states alike; and code every unit naming a
+// container type writes alike, which a build compiles once. The last two are
+// written where the bodies are collected, once.
 struct WrittenUnit {
   std::string body_name;
   std::vector<TranslationUnit> translation_units;
@@ -131,7 +131,8 @@ class CppProjectSink {
   }
 
   // Writes the translation unit realizing one body of a unit, and the one
-  // defining the static data that code names, its pieces of source lying where
+  // defining the static data recording the places that code names, its pieces
+  // of source lying where
   // `positions` says, and hands back the unit's declarations, among them the
   // class of each run-time-sized container type it names; or nothing, every
   // construct the unit holds that this target has no form for having been

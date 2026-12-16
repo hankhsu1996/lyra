@@ -13,9 +13,9 @@
 // @each-adds: mir.classes 2, mir.constructors 2, mir.declared classes 3,
 // @each-adds: mir.referenced declarations 1, mir.callables, mir.constants,
 // @each-adds: mir.fields, mir.static properties, mir.statements, mir.types,
-// @each-adds: lir.classes 2, lir.declared classes 3, lir.definitions 2,
+// @each-adds: lir.classes 2, lir.declared classes 3, lir.definitions 3,
 // @each-adds: lir.constants, lir.functions, lir.members, lir.static storage,
-// @each-adds: lir.type steps, lir.types
+// @each-adds: lir.type steps, lir.types, mir.static data 3
 package p;
   typedef enum state_t;
 

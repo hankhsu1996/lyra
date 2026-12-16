@@ -59,14 +59,14 @@ namespace lyra::hir {
 
 namespace {
 
-// What a report of a body's accesses names.
-void ReachAccesses(const Accesses& accesses, const auto& reach) {
-  ReachSensitivity(accesses.read_parts, reach);
-  for (const WrittenPart& written : accesses.written_parts) {
+// What a summary of a body's accesses names.
+void ReachSummary(const AccessSummary& summary, const auto& reach) {
+  ReachSensitivity(summary.reads, reach);
+  for (const WrittenPart& written : summary.writes) {
     ReachStaticPrefix(written.prefix, reach);
   }
-  ReachSensitivity(accesses.declared_statics, reach);
-  for (const ExprId call : accesses.calls) {
+  ReachSensitivity(summary.declared_statics, reach);
+  for (const ExprId call : summary.calls) {
     reach(call, OperandSlot::kReport);
   }
 }
@@ -1273,8 +1273,8 @@ void VerifySubroutine(
   VerifyBody(
       unit, subroutine.body, entered_at,
       [&](ArenaReaches& reaches) {
-        ReachAccesses(
-            subroutine.accesses,
+        ReachSummary(
+            subroutine.summary,
             ReachFrom(reaches, std::nullopt, "a subroutine"));
         reach_from_owner(reaches);
       },
@@ -1622,6 +1622,7 @@ void ReachFromConnections(ArenaReaches& reaches, const StructuralScope& scope) {
                       [](const LeftUnconnected&) {}},
                   data.peer);
               ReachSensitivity(data.sensitivity, from_port);
+              ReachSensitivity(data.writes, from_port);
             },
             [](const InterfacePortConnection&) {}},
         connection.kind);
@@ -1847,31 +1848,34 @@ void VerifyScope(
       reach_delay3(*assign.delay, from_assign);
     }
     ReachSensitivity(assign.sensitivity_list, from_assign);
+    ReachSensitivity(assign.writes, from_assign);
   }
   const auto from_gate = ReachFrom(reaches, std::nullopt, "a gate instance");
+  const auto from_output = [&](const GateOutput& output) {
+    from_gate(output.target, OperandSlot::kOperand);
+    ReachSensitivity(output.writes, from_gate);
+  };
   for (const GateInstance& gate : scope.gate_instances) {
     std::visit(
         Overloaded{
             [&](const NInputGate& g) {
-              from_gate(g.output, OperandSlot::kOperand);
+              from_output(g.output);
               for (const ExprId input : g.inputs) {
                 from_gate(input, OperandSlot::kOperand);
               }
             },
             [&](const NOutputGate& g) {
-              for (const ExprId output : g.outputs) {
-                from_gate(output, OperandSlot::kOperand);
+              for (const GateOutput& output : g.outputs) {
+                from_output(output);
               }
               from_gate(g.input, OperandSlot::kOperand);
             },
             [&](const EnableGate& g) {
-              from_gate(g.output, OperandSlot::kOperand);
+              from_output(g.output);
               from_gate(g.data, OperandSlot::kOperand);
               from_gate(g.control, OperandSlot::kOperand);
             },
-            [&](const PullGate& g) {
-              from_gate(g.output, OperandSlot::kOperand);
-            }},
+            [&](const PullGate& g) { from_output(g.output); }},
         gate.kind);
     if (gate.delay.has_value()) {
       reach_delay3(*gate.delay, from_gate);
@@ -1913,6 +1917,7 @@ void VerifyScope(
                 [&](const NetSignal& nets) {
                   from_clocking(nets.driving, OperandSlot::kOperand);
                   ReachSensitivity(nets.reads, from_clocking);
+                  ReachSensitivity(nets.writes, from_clocking);
                 },
                 [](const VariableSignal&) {}},
             clockvar.output->signal);
@@ -1936,20 +1941,20 @@ void VerifyScope(
           std::visit(
               Overloaded{
                   [&](const InitialProcess& initial) {
-                    ReachAccesses(initial.writes, from_process);
+                    ReachSummary(initial.summary, from_process);
                   },
                   [](const FinalProcess&) {},
                   [&](const AlwaysProcess& always) {
-                    ReachAccesses(always.writes, from_process);
+                    ReachSummary(always.summary, from_process);
                   },
                   [&](const AlwaysFfProcess& always_ff) {
-                    ReachAccesses(always_ff.writes, from_process);
+                    ReachSummary(always_ff.summary, from_process);
                   },
                   [&](const AlwaysCombProcess& comb) {
-                    ReachAccesses(comb.accesses, from_process);
+                    ReachSummary(comb.summary, from_process);
                   },
                   [&](const AlwaysLatchProcess& latch) {
-                    ReachAccesses(latch.accesses, from_process);
+                    ReachSummary(latch.summary, from_process);
                   }},
               process.kind);
         },

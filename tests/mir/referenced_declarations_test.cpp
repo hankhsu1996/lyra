@@ -15,20 +15,20 @@
 #include "lyra/mir/class_id.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/field.hpp"
 #include "lyra/mir/record_decl.hpp"
 #include "lyra/mir/record_id.hpp"
+#include "lyra/mir/static_data_key.hpp"
 #include "lyra/mir/static_property_id.hpp"
 #include "lyra/mir/static_variable_id.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
-#include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/def_path.hpp"
-#include "lyra/support/library_decl.hpp"
 
 namespace lyra::mir {
 namespace {
@@ -257,24 +257,19 @@ TEST(ReferencedDeclarationsTest, AConversionBetweenClassesNamesNeither) {
       });
   EXPECT_TRUE(Classes(ReferencedDeclarationsOf(seen_as)).empty());
 
-  const CompilationUnit cast = UnitWithBody([](CompilationUnit& u, Builder body,
-                                               ClassId derived) {
-    const TypeId base_handle = HandleTo(u, ClassId{.value = 0});
-    const ExprId handle =
-        body.Add(Expr{.data = NullLiteral{}, .type = base_handle});
-    const ExprId definition = body.Add(MakeAddressOfExpr(
-        body.Add(
-            Expr{
-                .data = ReferenceExpr{.target = DefinitionRef{.of = derived}},
-                .type = LibraryTypeOf(
-                    u.types, support::LibraryDecl::kObjectDefinition)}),
-        ClassDefinitionPointer(u.types)));
-    body.AppendStmt(
-        ExprStmt{
-            .expr = body.Add(MakeCallExpr(
-                Direct{.target = support::BuiltinFn::kDynamicCast},
-                {handle, definition}, HandleTo(u, derived)))});
-  });
+  const CompilationUnit cast =
+      UnitWithBody([](CompilationUnit& u, Builder body, ClassId derived) {
+        const TypeId base_handle = HandleTo(u, ClassId{.value = 0});
+        const ExprId handle =
+            body.Add(Expr{.data = NullLiteral{}, .type = base_handle});
+        const ExprId definition = BuildDataAddress(
+            u, StaticDataAddress(u, ClassDefinition{.cls = derived}), body);
+        body.AppendStmt(
+            ExprStmt{
+                .expr = body.Add(MakeCallExpr(
+                    Direct{.target = support::BuiltinFn::kDynamicCast},
+                    {handle, definition}, HandleTo(u, derived)))});
+      });
   EXPECT_TRUE(Classes(ReferencedDeclarationsOf(cast)).empty());
 }
 

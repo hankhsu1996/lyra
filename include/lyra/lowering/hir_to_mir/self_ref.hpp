@@ -55,6 +55,18 @@ auto BindImplicitParameters(
     const UnitLowerer& unit_lowerer, const WalkFrame& frame,
     const ClassShape& owner, CallableForm form) -> BoundImplicitParameters;
 
+// The same bindings, for code that reads a body's text without entering it --
+// what the body accesses (LRM 9.2.2.2.1) -- handed only `on`, an erased
+// address of what the body runs on: each binding is a local of `frame`'s block
+// starting at `on`, and none is a parameter. A body runs on one thing, so `on`
+// restores the one binding entering it would make `runs_on`; a body run on
+// none restores nothing. Nothing holds a share, since nothing the reading
+// computes outlives it.
+auto RestoreImplicitParameters(
+    const UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    const ClassShape& owner, CallableForm form, mir::ExprId on)
+    -> BoundImplicitParameters;
+
 // Makes the place of the current body's `self` binding: a direct `LocalRef` in
 // a directly-invoked body or where a closure took the address from the share
 // it captured, or a field access over the closure receiver where `self`

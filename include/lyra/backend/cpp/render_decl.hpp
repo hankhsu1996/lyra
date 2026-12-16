@@ -4,13 +4,16 @@
 #include <string_view>
 #include <vector>
 
+#include "lyra/backend/cpp/formatting.hpp"
 #include "lyra/backend/cpp/scope_view.hpp"
 #include "lyra/backend/cpp/target_text.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/class_id.hpp"
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/constant_value.hpp"
 #include "lyra/mir/local.hpp"
+#include "lyra/mir/static_data_key.hpp"
 
 namespace lyra::backend::cpp {
 
@@ -37,14 +40,15 @@ void RenderImplItemDefinition(
 
 // A body as a free function of the file writing it, `auto name(params) -> R`,
 // its object, where it takes one, the first of its parameters: declared, and
-// defined, the definition the same text in every file stating it, since it
-// names no constant of one unit.
+// defined as `defined` says, the definition the same text in every file stating
+// it, since it names no constant of one unit.
 void RenderFreeFunctionDeclaration(
     const mir::CompilationUnit& unit, std::string_view name,
     const mir::CallableCode& code, TargetText& out);
 void RenderFreeFunctionDefinition(
     const mir::CompilationUnit& unit, UnitRenderReport& report,
-    std::string_view name, const mir::CallableCode& code, TargetText& out);
+    DefinedAs defined, std::string_view name, const mir::CallableCode& code,
+    TargetText& out);
 
 // Text for the unit's headers, which other units include, and text for its code
 // file.
@@ -151,6 +155,18 @@ auto RenderUnitRecords(
 // The unit's package variables (LRM 26.2): declared in the header, so other
 // units can name them, and defined once in the code file.
 auto RenderUnitStaticVariables(const mir::CompilationUnit& unit) -> UnitText;
+
+// A static datum, a `const` variable of static storage duration: its
+// declaration, written in the scope it is a member of, and its definition,
+// holding `value`, written where `in` says, after every class and body it
+// names.
+void RenderVarDecl(
+    const mir::CompilationUnit& unit, const mir::StaticDataKey& key,
+    TargetText& out);
+void RenderVarDefinition(
+    const mir::CompilationUnit& unit, UnitRenderReport& report,
+    const mir::StaticDataKey& key, const mir::ConstantValue& value,
+    WrittenIn in, TargetText& out);
 
 // The global C symbol for each foreign name the unit declares on a scope. Every
 // unit declaring that scope writes the same definition, and the linker keeps

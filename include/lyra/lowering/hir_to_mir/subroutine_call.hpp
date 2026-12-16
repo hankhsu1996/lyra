@@ -19,7 +19,6 @@
 #include "lyra/lowering/hir_to_mir/passing.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/expr.hpp"
-#include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_id.hpp"
 
@@ -169,19 +168,25 @@ auto LowerSubroutineCallStmtForm(
     const std::optional<std::string>& label, const hir::CallExpr& call,
     mir::TypeId result_type) -> std::optional<diag::Result<mir::Stmt>>;
 
-// Makes the call `call` names, of a function an implicit list follows, so it
-// states what it reads, writes and declares into the report `report` holds a
-// pointer to rather than running (LRM 9.2.2.2.1), appending it to the block
-// `frame` is writing. What the function reads is fixed by its text, so every
-// formal is handed its type's default -- a `ref` one as storage holding it --
-// each argument the call omits is asked of the function its default declares,
-// with the same report and whatever its formal's direction (LRM 13.5.3), and
-// what the function would write back is dropped. A DPI-C import's foreign body
-// is not entered; only its defaults state anything.
+// How a call names the body it enters, and what leads the arguments the source
+// wrote: the object a static method is called through, or the run-time class
+// a body of a class of instances is handed (LRM 8.10, 8.25).
+struct ResolvedCallee {
+  mir::Callee callee;
+  std::optional<mir::ExprId> leading;
+};
+
+// Each body the call `call` enters as what the body accesses is followed
+// without running it (LRM 9.2.2.2.1): the function the call names, and the
+// function evaluating each default it leaves (LRM 13.5.3), each resolved as a
+// call of it is, on the handle it is made on, in the block `frame` is writing.
+// What a body accesses is fixed by its text and what it runs on, so nothing a
+// call hands it is evaluated. A DPI-C import's foreign body reads nothing a
+// list can hold, so only its defaults are entered.
 template <ExprLowerer Lowerer>
-auto EmitReportingCall(
-    Lowerer& lowerer, const WalkFrame& frame, hir::ExprId call,
-    mir::LocalId report) -> diag::Result<void>;
+auto ResolveBodiesEntered(
+    Lowerer& lowerer, const WalkFrame& frame, hir::ExprId call)
+    -> diag::Result<std::vector<ResolvedCallee>>;
 
 // Emits into `frame` the argument an `input` or a `ref` formal of `type` is
 // handed for `actual`: its value, or what it designates (LRM 13.5.2), which is

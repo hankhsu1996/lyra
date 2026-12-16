@@ -14,7 +14,6 @@
 
 #include "lyra/base/arena.hpp"
 #include "lyra/base/component_index.hpp"
-#include "lyra/base/hash.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/interner.hpp"
 #include "lyra/base/overloaded.hpp"
@@ -37,12 +36,12 @@
 #include "lyra/mir/record_decl.hpp"
 #include "lyra/mir/record_id.hpp"
 #include "lyra/mir/static_data_id.hpp"
+#include "lyra/mir/static_data_key.hpp"
 #include "lyra/mir/static_variable_id.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_declaration_ref.hpp"
 #include "lyra/mir/type_id.hpp"
-#include "lyra/source/span_id.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/float_width.hpp"
 #include "lyra/support/layout.hpp"
@@ -72,31 +71,8 @@ struct StaticVariableDecl {
   std::optional<std::string> defining_unit;
 };
 
-// A static datum the body's code names and does not define: read-only data of
-// `type`, declared in the code with no value and defined, with one, by the
-// artifact the build writes beside the code, as a C++ object is declared
-// `extern` where it is used and defined in one translation unit. The value is
-// the library's record of where the piece of source `piece` lies, which the
-// build reads from the lowering's table and no code holds, so text that only
-// moves changes the definition and leaves the code alone. Two requests for the
-// record of one piece at one type are one datum, as two occurrences of one
-// constant are one constant.
-struct StaticDataDecl {
-  TypeId type;
-  source::SpanId piece;
-
-  auto operator==(const StaticDataDecl&) const -> bool = default;
-
-  struct Hash {
-    auto operator()(const StaticDataDecl& decl) const -> std::size_t {
-      std::size_t seed = 0;
-      base::HashField(seed, decl.type.value);
-      base::HashField(seed, decl.piece.owner.value);
-      base::HashField(seed, decl.piece.local_id.value);
-      return seed;
-    }
-  };
-};
+// The value each defined static datum holds, by the entry naming it.
+using StaticDataDefinitions = std::map<StaticDataId, ConstantValue>;
 
 // One entry of the relation between a unit's namespace and the storage it
 // answers by name: the name the source reaches the variable by within the
@@ -354,12 +330,16 @@ struct CompilationUnit {
   // another unit's this unit declares, under the name that unit published it.
   // A cell the compiler adds takes no part.
   std::vector<NamedStaticVariable> named_static_variables;
-  // The static data this body's code names and the build defines beside it,
-  // each held once and named by every occurrence, in the order the body's
-  // lowering first asked for it. Its lowering asks through a unit it holds
-  // `const`, as it does for a constant, so the table fills behind it.
-  base::Interner<StaticDataDecl, StaticDataId, StaticDataDecl::Hash>
-      static_data;
+  // The static data this unit's code names or this unit defines, each held once
+  // and named by every occurrence, in the order the lowering first asked for
+  // it. Its lowering asks through a unit it holds `const`, as it does for a
+  // constant, so the table fills behind it.
+  base::Interner<StaticDataKey, StaticDataId, StaticDataKeyHash> static_data;
+  // The value of each static datum this unit defines: the record of what each
+  // function it defines accesses, and the definition of each class it defines.
+  // A record of where a piece of source lies is the build's to define, never
+  // the unit's.
+  StaticDataDefinitions static_data_definitions;
   // The foreign names this unit declares on a scope (LRM 35.5.3), each named
   // once and in declaration order. A name is program-global and lives in its
   // own name space, and a scope's entry is compiled once per body of its unit,
@@ -690,6 +670,31 @@ struct CompilationUnit {
         id, CallableDecl{
                 .owner = std::move(owner->second), .code = std::move(code)});
     callables.unstated_.erase(owner);
+  }
+
+  // States `value` as what the static datum `key` holds, which this unit
+  // defines.
+  auto DefineStaticData(const StaticDataKey& key, ConstantValue value)
+      -> StaticDataId {
+    const StaticDataId id = static_data.Intern(key);
+    if (!static_data_definitions.emplace(id, std::move(value)).second) {
+      throw InternalError(
+          std::format(
+              "mir: static datum {} is defined twice -- please report this as "
+              "a bug",
+              id.value));
+    }
+    return id;
+  }
+
+  // The value this unit defines the static datum `key` with, or none where it
+  // defines none.
+  [[nodiscard]] auto StaticDataDefinitionOf(const StaticDataKey& key) const
+      -> const ConstantValue* {
+    const std::optional<StaticDataId> id = static_data.Find(key);
+    if (!id.has_value()) return nullptr;
+    const auto found = static_data_definitions.find(*id);
+    return found == static_data_definitions.end() ? nullptr : &found->second;
   }
 
   // The owner `callable` was taken with, whether or not it is stated yet.

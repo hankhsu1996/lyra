@@ -17,14 +17,15 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/packed_layout.hpp"
 #include "lyra/hir/place.hpp"
+#include "lyra/hir/position_map.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/condition.hpp"
 #include "lyra/lowering/hir_to_mir/expression/view_names.hpp"
-#include "lyra/lowering/hir_to_mir/packed_projection.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
@@ -170,7 +171,7 @@ auto QueueSliceStep(
 // names, `shift` positions below it.
 auto SliceStepAt(
     const mir::CompilationUnit& unit, mir::Builder block,
-    const PositionMap& map, std::int64_t shift, mir::ExprId index_id,
+    const hir::PositionMap& map, std::int64_t shift, mir::ExprId index_id,
     mir::TypeId result_type) -> DescentStep {
   const mir::ExprId position =
       WrapIndexAsPosition(unit, block, map, index_id, shift);
@@ -197,23 +198,24 @@ auto RangeStep(
     return QueueSliceStep(lowerer, frame, bounds, result_type);
   }
 
-  const PositionMap map = PositionMapOf(unit_lowerer, receiver_type);
+  const hir::PositionMap map =
+      hir::PositionMapOf(unit_lowerer.Hir(), receiver_type);
   const std::uint64_t count = SliceCount(unit, result_type);
-  const SliceStart start = SliceStartOf(bounds, map, count);
+  const hir::SliceStart start = hir::SliceStartOf(bounds, map, count);
   auto index = lowerer.LowerExpr(lowerer.HirExprs().Get(start.index), frame);
   if (!index) return std::unexpected(std::move(index.error()));
   return SliceStepAt(
       unit, block, map, start.shift, block.Add(*std::move(index)), result_type);
 }
 
-// The tag a member of the packed aggregate `projection` describes needs carried
-// in the aggregate's own bits: none where they carry no tag.
-auto TagInBitsOf(const PackedProjection& projection, base::ComponentIndex index)
+// The tag a member of the packed aggregate `layout` describes needs carried in
+// the aggregate's own bits: none where they carry no tag.
+auto TagInBitsOf(const hir::PackedLayout& layout, base::ComponentIndex index)
     -> std::optional<mir::TagInBits> {
-  if (projection.tag_bits == 0) {
+  if (layout.tag_bits == 0) {
     return std::nullopt;
   }
-  return mir::TagInBits{.tag_bits = projection.tag_bits, .member = index};
+  return mir::TagInBits{.tag_bits = layout.tag_bits, .member = index};
 }
 
 // The step member `index` of a packed aggregate takes: the bits of the
@@ -221,13 +223,13 @@ auto TagInBitsOf(const PackedProjection& projection, base::ComponentIndex index)
 // step needs the aggregate to carry, where it needs one.
 auto PackedMemberStep(
     const mir::CompilationUnit& unit, mir::Builder block,
-    const PackedProjection& projection, base::ComponentIndex index,
+    const hir::PackedLayout& layout, base::ComponentIndex index,
     mir::TypeId part_type, std::optional<mir::TagInBits> required_tag)
     -> DescentStep {
-  if (index.value >= projection.members.size()) {
+  if (index.value >= layout.members.size()) {
     throw InternalError("PackedMemberStep: member index out of range");
   }
-  const ProjectedMember& member = projection.members[index.value];
+  const hir::PackedMemberLayout& member = layout.members[index.value];
   return DescentStep{
       .to =
           StepToBits{
@@ -498,7 +500,8 @@ auto LowerStreamWindow(
     const hir::StreamRange& range) -> diag::Result<StreamWindow> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
-  const PositionMap map = PositionMapOf(lowerer.Owner(), array_type);
+  const hir::PositionMap map =
+      hir::PositionMapOf(lowerer.Owner().Hir(), array_type);
   // A bound written in the array's declared numbering as a position in its own,
   // formed as a select forms one, so a bound holding x or z names none.
   const auto position = [&](hir::ExprId index) -> diag::Result<mir::ExprId> {
@@ -672,11 +675,11 @@ auto MemberStep(
     return DescentStep{
         .to = StepToUnionMember{.position = index}, .part_type = part_type};
   }
-  const PackedProjection projection =
-      ProjectPackedAggregate(unit_lowerer, aggregate);
+  const hir::PackedLayout layout =
+      hir::PackedLayoutOf(unit_lowerer.Hir(), aggregate);
   return PackedMemberStep(
-      unit_lowerer.Unit(), block, projection, index, part_type,
-      TagInBitsOf(projection, index));
+      unit_lowerer.Unit(), block, layout, index, part_type,
+      TagInBitsOf(layout, index));
 }
 
 auto TestedMemberStep(
@@ -711,7 +714,7 @@ auto TagRequiredByMember(
   if (!aggregate.Is<hir::PackedUnionType>()) {
     return std::nullopt;
   }
-  return TagInBitsOf(ProjectPackedAggregate(unit_lowerer, aggregate), index);
+  return TagInBitsOf(hir::PackedLayoutOf(unit_lowerer.Hir(), aggregate), index);
 }
 
 auto BuildHoldsMember(
@@ -753,7 +756,8 @@ auto ElementStep(
       receiver.Is<hir::StringType>()
           ? ConvertToType(unit, block, idx_id, unit.builtins.int_type)
           : idx_id;
-  const PositionMap map = PositionMapOf(unit_lowerer, receiver_type);
+  const hir::PositionMap map =
+      hir::PositionMapOf(unit_lowerer.Hir(), receiver_type);
   const mir::ExprId position = WrapIndexAsPosition(unit, block, map, index, 0);
   if (receiver.IsIntegral()) {
     return BitsStep(position, part_type);
@@ -785,15 +789,15 @@ auto BuildPackedBitsRead(
 
 auto BuildPackedMemberRead(
     UnitLowerer& unit_lowerer, mir::Builder block, mir::ExprId base,
-    const PackedProjection& projection, base::ComponentIndex index,
+    const hir::PackedLayout& layout, base::ComponentIndex index,
     mir::TypeId result_type) -> mir::Expr {
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
   const mir::TypeId natural =
       PartSelectNaturalType(unit, block.Get(base).type, result_type);
   return ReadMember(
       unit_lowerer, block,
-      PackedMemberStep(unit, block, projection, index, natural, std::nullopt),
-      base, result_type);
+      PackedMemberStep(unit, block, layout, index, natural, std::nullopt), base,
+      result_type);
 }
 
 auto PublishedSelectorStep(
@@ -812,9 +816,10 @@ auto PublishedSelectorStep(
           [&](const hir::PublishedSliceSelector& slice) {
             const mir::TypeId part_type =
                 unit_lowerer.TranslateType(slice.projected_type);
-            const PositionMap map = PositionMapOf(unit_lowerer, receiver_type);
+            const hir::PositionMap map =
+                hir::PositionMapOf(unit_lowerer.Hir(), receiver_type);
             const std::uint64_t count = SliceCount(unit, part_type);
-            const auto start = SliceStartOf(slice.range, map, count);
+            const auto start = hir::SliceStartOf(slice.range, map, count);
             return SliceStepAt(
                 unit, block, map, start.shift,
                 mir::BuildIntLiteral(unit, block, start.index), part_type);
@@ -1015,9 +1020,10 @@ auto LowerHirArraySliceWithIndices(
   const hir::Expr& base_expr = lowerer.HirExprs().Get(sel.base_value);
   auto base = lowerer.LowerAccessPath(base_expr, frame);
   if (!base) return std::unexpected(std::move(base.error()));
-  const PositionMap map = PositionMapOf(unit_lowerer, base_expr.type);
+  const hir::PositionMap map =
+      hir::PositionMapOf(unit_lowerer.Hir(), base_expr.type);
   const std::uint64_t count = SliceCount(unit, result_type);
-  const SliceStart start = SliceStartOf(sel.bounds, map, count);
+  const hir::SliceStart start = hir::SliceStartOf(sel.bounds, map, count);
   auto index = lowerer.LowerExpr(lowerer.HirExprs().Get(start.index), frame);
   if (!index) return std::unexpected(std::move(index.error()));
   const mir::ExprId index_id =

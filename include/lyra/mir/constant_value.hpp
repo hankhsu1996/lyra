@@ -55,7 +55,8 @@ struct FloatingValue {
 // the object's start, as a machine integer. It names the field and leaves the
 // number to the target, which lays the class out, as clang's `OffsetOfExpr`
 // and rustc's `offset_of` name a field and leave its offset to the layout.
-// `member` is a field of a class this unit defines.
+// `member` is a field the unit holds of its class, as a body reaching it
+// would, whichever unit defines the class.
 struct OffsetOfValue {
   ClassFieldTarget member;
 
@@ -161,7 +162,7 @@ struct ArrayShape {
     -> std::optional<ArrayShape>;
 
 // Whether a pointer to what `to` names is that name's address taken -- data the
-// program holds before it runs: a constant of the unit, a class's definition,
+// program holds before it runs: a constant of the unit, a static datum,
 // a variable of a namespace or a class -- rather than the name read as a
 // value, which for code and a table a target lays out is already an address.
 // A local has no address a constant could hold.

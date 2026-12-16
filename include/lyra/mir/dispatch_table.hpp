@@ -27,7 +27,8 @@ namespace lyra::mir {
 // (LRM 8.20), or the methods an interface declares itself (LRM 8.26), in the
 // order the class declares them. It is the one order a class's table, an
 // interface's table and every position a dispatch names are read in, whichever
-// layer lays the table out.
+// layer lays the table out. A class settles it before any body lowers, so it
+// can be asked while the class's own code is still being stated.
 [[nodiscard]] auto IntroducedBehaviors(const CompilationUnit& unit, ClassId cls)
     -> std::vector<CallableId>;
 

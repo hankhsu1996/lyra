@@ -1,7 +1,9 @@
 #include "lyra/lowering/hir_to_mir/class_code.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <optional>
 #include <span>
@@ -18,6 +20,7 @@
 #include "lyra/hir/method_id.hpp"
 #include "lyra/hir/published_covergroup.hpp"
 #include "lyra/hir/subroutine_kind.hpp"
+#include "lyra/lowering/hir_to_mir/access_summary.hpp"
 #include "lyra/lowering/hir_to_mir/callee_interface.hpp"
 #include "lyra/lowering/hir_to_mir/class_shape.hpp"
 #include "lyra/lowering/hir_to_mir/library_entry_body.hpp"
@@ -27,8 +30,10 @@
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/callable_id.hpp"
 #include "lyra/mir/class_ref.hpp"
+#include "lyra/mir/dispatch_table.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/local.hpp"
+#include "lyra/mir/static_data_key.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/support/def_path.hpp"
@@ -358,12 +363,14 @@ auto SlotPrototype(const mir::CallableCode& operation, mir::TypeId self)
 
 namespace {
 
-// The entry of `operation_of` into the code the body realizing the scope
-// `published` compiled for it: a call, on the instance `instance_of` reaches
-// from the entry's parameters, of the slot that code overrides.
+// The entry of `operation_of`, of the form `form`, into the code the body
+// realizing the scope `published` compiled for it: a call, on the instance
+// `instance_of` reaches from the entry's parameters, of the slot that code
+// overrides. What it accesses is what that code does, so it is a trampoline
+// into it, found where the entry is entered.
 template <typename InstanceOf>
 auto EntryThrough(
-    UnitLowerer& unit_lowerer, mir::CallableId operation_of,
+    UnitLowerer& unit_lowerer, mir::CallableId operation_of, CallableForm form,
     mir::ClassId published, const InstanceOf& instance_of)
     -> mir::CallableCode {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
@@ -410,6 +417,24 @@ auto EntryThrough(
                   .arguments = std::move(arguments)},
           .type = entry.result_type});
   CompleteWith(unit, block, call, entry.result_type);
+  switch (form) {
+    // What a covergroup's construction is entered with is no call's to name.
+    case CallableForm::kRecordsDeclaringInstance:
+      break;
+    case CallableForm::kTypeAssociated:
+    case CallableForm::kInstanceMember: {
+      const std::vector<mir::CallableId> introduced =
+          mir::IntroducedBehaviors(unit, published);
+      unit.DefineStaticData(
+          mir::CallableAccesses{.callable = operation_of},
+          TrampolineSummary(
+              unit,
+              LocationOf(unit, entry.Body(), handed, entry.params.front()),
+              static_cast<std::uint32_t>(std::ranges::distance(
+                  introduced.begin(), std::ranges::find(introduced, slot)))));
+      break;
+    }
+  }
   return entry;
 }
 
@@ -444,7 +469,7 @@ auto EntryOf(
   // An object records the one it was made of, so a method finds its own class's
   // at that class's super depth in it.
   return EntryThrough(
-      unit_lowerer, operation_of, published,
+      unit_lowerer, operation_of, form, published,
       [&](mir::Builder block, const mir::CallableCode& entry,
           const auto& read) {
         const mir::ExprId run_time_class =
@@ -469,7 +494,7 @@ auto EntryOf(
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
   const mir::ClassId id = mir::DeclaringClassOf(unit, operation_of);
   return EntryThrough(
-      unit_lowerer, operation_of, published,
+      unit_lowerer, operation_of, form, published,
       [&](mir::Builder block, const mir::CallableCode& entry,
           const auto& read) {
         return RecordedFor(form, entry, read, [&](mir::ExprId object) {
@@ -600,6 +625,10 @@ void DefineCompiledClass(
   for (auto& [callable, code] : compiled.callables) {
     unit.StateCallable(callable, std::move(code));
   }
+  for (auto& [callable, accesses] : compiled.accesses) {
+    unit.DefineStaticData(
+        mir::CallableAccesses{.callable = callable}, std::move(accesses));
+  }
   unit.DefineClass(id, std::move(cls));
 }
 
@@ -627,7 +656,7 @@ void MoveCodeIntoBody(
     const mir::LocalId self = code.AddLocal(body.self_pointer_type);
     code.params.insert(code.params.begin(), self);
     code.receiver = self;
-    unit_lowerer.Unit().AddClassCallable(
+    const mir::CallableId landed = unit_lowerer.Unit().AddClassCallable(
         body_id,
         mir::OverridesVirtualSlot{
             .overridden =
@@ -635,6 +664,12 @@ void MoveCodeIntoBody(
                     .introduced_by =
                         unit_lowerer.ClassCodeSlotOf(published, operation_of)}},
         std::move(code));
+    if (const auto accesses = compiled.accesses.find(operation_of);
+        accesses != compiled.accesses.end()) {
+      unit_lowerer.Unit().DefineStaticData(
+          mir::CallableAccesses{.callable = landed},
+          std::move(accesses->second));
+    }
   };
 
   // A copy, since moving code into the body takes callables of the unit.

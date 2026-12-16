@@ -5,10 +5,11 @@
 // and what a body it runs reads and writes outside it and, for a function, the
 // static variables it declares. What any of them reaches through a handle is
 // the evaluation's to state as it reaches it, and needs nothing stated here.
-// Every access set a body states is built here, from one statement of what its
-// code reads, writes, declares and calls, so no kind of code states part of
-// it.
+// Every summary of what a body accesses is built here, from one statement of
+// what its code reads, writes, declares and calls, so no kind of code states
+// part of it.
 
+#include <span>
 #include <vector>
 
 #include "lyra/diag/diagnostic.hpp"
@@ -16,22 +17,36 @@
 #include "lyra/hir/timing.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
+#include "lyra/support/event_edge.hpp"
 
 namespace slang::ast {
 class ClassType;
 class Expression;
+class FormalArgumentSymbol;
 class ProceduralBlockSymbol;
 class SubroutineSymbol;
 }  // namespace slang::ast
 
 namespace lyra::lowering::ast_to_hir {
 
-// The storage elaboration sealed that `expr` reads, which a wait on it watches
-// for as long as it lasts. `lowered` is what lowering `expr` added, which
-// names the part `expr` reads where `expr` is that part's select.
+class StructuralScopeLowerer;
+
+// The storage elaboration sealed that `expr` reads, which a wait for `edge` of
+// it watches for as long as it lasts. `lowered` is what lowering `expr` added,
+// which names the part `expr` reads where `expr` is that part's select.
 template <typename Lowerer>
 auto CellsOfWaitedExpression(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::Expression& expr,
+    hir::ExprId lowered, support::EventEdge edge)
+    -> diag::Result<std::vector<hir::StaticPrefix>>;
+
+// The parts of storage elaboration sealed that a continuous drive of `target`,
+// written in `containing`, writes each time it gives a value (LRM 10.3, 28.3):
+// what `target` names, as an output argument names the place a call writes
+// (LRM 13.5). `lowered` is what lowering `target` added.
+auto CellsOfDrivenTarget(
+    StructuralScopeLowerer& lowerer, WalkFrame frame,
+    const slang::ast::Expression& target, const slang::ast::Symbol& containing,
     hir::ExprId lowered) -> diag::Result<std::vector<hir::StaticPrefix>>;
 
 // The cells a call of `function` reads; what it writes, which an implicit list
@@ -40,7 +55,7 @@ auto CellsOfWaitedExpression(
 // the body lowered in, after it lowered.
 auto AccessesOfFunctionBody(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::SubroutineSymbol& function) -> hir::Accesses;
+    const slang::ast::SubroutineSymbol& function) -> hir::AccessSummary;
 
 // What a call of the function evaluating `expr` for another construct reads,
 // which it states as any function does (LRM 9.4.2, 9.2.2.2.1): the cells its
@@ -50,10 +65,14 @@ auto AccessesOfFunctionBody(
 // for an `output`, and read and written for an `inout` or a `ref`, as the call
 // does (LRM 13.5). A wait asks it wherever it evaluates the value, and a list
 // wherever the call it follows leaves a formal to its default (LRM 13.5.3).
-// `frame` is the evaluating function's.
+// `frame` is the evaluating function's. Each of `parameters` is a formal the
+// evaluating function is handed, bound to what the call passed for it, which
+// the calling text states as it passes it; so naming one states nothing.
 auto AccessesOfEvaluator(
     ProcessLowerer& proc, WalkFrame frame, const slang::ast::Expression& expr,
-    hir::ParamDirection result_direction) -> hir::Accesses;
+    hir::ParamDirection result_direction,
+    std::span<const slang::ast::FormalArgumentSymbol* const> parameters)
+    -> hir::AccessSummary;
 
 // The cells constructing an object of `cls` reads (LRM 9.4.2): its property
 // initializers, the body of `constructor`, which is null for the implicit
@@ -64,7 +83,7 @@ auto AccessesOfEvaluator(
 auto AccessesOfConstruction(
     ProcessLowerer& proc, WalkFrame frame, const slang::ast::ClassType& cls,
     const slang::ast::SubroutineSymbol* constructor,
-    const slang::ast::Expression* base_clause) -> hir::Accesses;
+    const slang::ast::Expression* base_clause) -> hir::AccessSummary;
 
 // What an `always_comb` / `always_latch` accesses, which its implicit list is
 // collected from (LRM 9.2.2.2.1): what its own text reads and writes, and each
@@ -73,7 +92,7 @@ auto AccessesOfConstruction(
 auto AccessesOfProcedure(
     ProcessLowerer& proc, WalkFrame frame,
     const slang::ast::ProceduralBlockSymbol& procedure)
-    -> diag::Result<hir::Accesses>;
+    -> diag::Result<hir::AccessSummary>;
 
 // What an `initial`, a general `always` or an `always_ff` writes as its body
 // runs, for the run to order what those writes wake after it: what its own
@@ -82,6 +101,6 @@ auto AccessesOfProcedure(
 // is marked so.
 auto WritesOfProcedure(
     ProcessLowerer& proc, WalkFrame frame,
-    const slang::ast::ProceduralBlockSymbol& procedure) -> hir::Accesses;
+    const slang::ast::ProceduralBlockSymbol& procedure) -> hir::AccessSummary;
 
 }  // namespace lyra::lowering::ast_to_hir

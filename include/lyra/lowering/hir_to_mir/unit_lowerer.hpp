@@ -789,6 +789,14 @@ class UnitLowerer {
     return data_object_operations_;
   }
 
+  // The function answering where a write of storage of each type is told,
+  // which a record of what a body accesses names for each part of storage of
+  // that type, of each such type a record has named so far.
+  [[nodiscard]] auto ReportsToByType()
+      -> std::unordered_map<mir::TypeId, mir::CallableId>& {
+    return reports_to_;
+  }
+
   // The function answering the assignment-pattern text of one type (LRM
   // 21.2.1.6). Every such text is settled with this unit's declarations, so a
   // site that has established the type has one finds it here; a site that has
@@ -966,6 +974,7 @@ class UnitLowerer {
   std::unordered_map<hir::TypeId, mir::CallableId> unformatted_forms_;
   std::map<std::pair<hir::TypeId, mir::TypeId>, mir::DataObjectOperations>
       data_object_operations_;
+  std::unordered_map<mir::TypeId, mir::CallableId> reports_to_;
 };
 
 }  // namespace lyra::lowering::hir_to_mir

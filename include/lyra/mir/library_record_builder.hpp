@@ -56,6 +56,24 @@ auto LibraryRecordMemberPlace(
       LibraryRecordMemberType(unit, member)));
 }
 
+// The number `value`, as a structure of the library holds one in a member or
+// in a table it views.
+[[nodiscard]] inline auto NumberConstant(std::int64_t value) -> ConstantValue {
+  return ConstantValue{MachineIntValue{.value = value}};
+}
+
+// A member holding no address.
+[[nodiscard]] inline auto NullConstant() -> ConstantValue {
+  return ConstantValue{NullValue{}};
+}
+
+// A member holding the address of what `to` names, which naming it in a body
+// is a value of `type`.
+[[nodiscard]] inline auto AddressConstant(ReferenceTarget to, TypeId type)
+    -> ConstantValue {
+  return ConstantValue{PointerValue{.to = std::move(to), .type = type}};
+}
+
 // An array constant of `elements`, each a value of `element`, and a view of
 // all of it, as a member of a structure of the library holds a table.
 [[nodiscard]] inline auto ViewOf(

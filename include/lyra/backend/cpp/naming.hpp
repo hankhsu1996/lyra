@@ -25,6 +25,7 @@
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/record_decl.hpp"
 #include "lyra/mir/static_data_id.hpp"
+#include "lyra/mir/static_data_key.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/library_callback.hpp"
@@ -255,7 +256,18 @@ struct DefinitionName {
   std::string of_class;
 };
 
-// The name of a static datum, by where it stands among the body's:
+// The name of the static datum recording what a body accesses (LRM
+// 9.2.2.2.1), made from the body's name as C++ spells it: `sv_summary_f` for a
+// body `f`, declared beside it, as a static a function declares is named under
+// the function's own name. Every unit spells a body's name alike, so every unit
+// spells this one alike. Only a body an implicit list follows a call into has
+// one, and a class or a namespace declares every such body.
+struct AccessSummaryName {
+  std::string of_body;
+};
+
+// The name of a static datum recording a place, by where it stands among the
+// body's:
 // `sv_data_3`. Each body counts its own, so the name is the body's, in the
 // body's namespace, and the body's data file defines it there.
 struct StaticDataName {
@@ -266,7 +278,7 @@ struct StaticDataName {
 using CppName = std::variant<
     SourceName, MintedName, MintedWord, VerbatimName, MintedPathName,
     MintedStaticName, MintedAppliedName, EntryName, DefinitionName,
-    StaticDataName>;
+    AccessSummaryName, StaticDataName>;
 
 void WriteOne(TargetText& out, SourceName name);
 void WriteOne(TargetText& out, const MintedName& name);
@@ -277,6 +289,7 @@ void WriteOne(TargetText& out, MintedStaticName name);
 void WriteOne(TargetText& out, const MintedAppliedName& name);
 void WriteOne(TargetText& out, const EntryName& name);
 void WriteOne(TargetText& out, const DefinitionName& name);
+void WriteOne(TargetText& out, const AccessSummaryName& name);
 void WriteOne(TargetText& out, StaticDataName name);
 void WriteOne(TargetText& out, const CppName& name);
 
@@ -394,9 +407,9 @@ inline void WriteOne(TargetText& out, NamespaceMemberScope scope) {
   return TextOf(ToCppName(body_name), ".cpp");
 }
 
-// `Body.data.cpp`: each static datum the body's code names, which that code
-// only declares, so what the data say changes this file and leaves the code's
-// alone.
+// `Body.data.cpp`: each static datum recording a place the body's code names,
+// which that code only declares, so what the data say changes this file and
+// leaves the code's alone.
 [[nodiscard]] inline auto BodyDataFileOf(std::string_view body_name)
     -> std::string {
   return TextOf(ToCppName(body_name), ".data.cpp");
@@ -786,20 +799,28 @@ class ClassPath {
   return {unit, id};
 }
 
-inline void WriteOne(TargetText& out, const ClassPath& path) {
-  const mir::Class& cls = path.Unit().GetClass(path.Id());
-  const support::DefPath* class_path = support::PathOf(cls.identity);
-  if (cls.defining_unit.has_value()) {
+// The class at `class_path` in the unit defining it, as text anywhere in this
+// unit's namespace names it: relative to this unit where it defines the class,
+// and from the root where another unit does.
+inline void WriteClassAtPath(
+    TargetText& out, const mir::CompilationUnit& unit,
+    const std::optional<std::string>& defining_unit,
+    const support::DefPath& class_path) {
+  if (defining_unit.has_value()) {
     Write(
-        out, CppUnitScope(*cls.defining_unit), "::",
+        out, CppUnitScope(*defining_unit), "::",
         ClassPathInUnit{
-            .unit_name = *cls.defining_unit, .class_path = class_path});
+            .unit_name = *defining_unit, .class_path = &class_path});
     return;
   }
-  if (class_path != nullptr) {
-    Write(
-        out, ClassPathInUnit{
-                 .unit_name = path.Unit().name, .class_path = class_path});
+  Write(
+      out, ClassPathInUnit{.unit_name = unit.name, .class_path = &class_path});
+}
+
+inline void WriteOne(TargetText& out, const ClassPath& path) {
+  const mir::Class& cls = path.Unit().GetClass(path.Id());
+  if (const support::DefPath* class_path = support::PathOf(cls.identity)) {
+    WriteClassAtPath(out, path.Unit(), cls.defining_unit, *class_path);
     return;
   }
   Write(out, CppClassName(path.Unit(), path.Id()));
@@ -1139,16 +1160,6 @@ inline void WriteOne(TargetText& out, const ClosureQualifiedName& ref) {
       operation);
 }
 
-// The name of a class's definition, `sv_definition_D` for class `D`. It is
-// declared beside the class, in the scope declaring it, rather than as a member
-// of it, because C++ names a member only of a class it has whole
-// ([basic.lookup.qual]) and a definition is named by text that knows the class
-// by its name alone: a cast toward it (LRM 8.16).
-[[nodiscard]] inline auto CppDefinitionName(
-    const mir::CompilationUnit& unit, mir::ClassId id) -> CppName {
-  return DefinitionName{.of_class = TextOf(CppClassName(unit, id))};
-}
-
 // The name of the part of a class only its own unit's code reads,
 // `sv_detail`: a class nested in it and declared there, defined with the
 // class's code. It holds what the class keeps for its bodies, which follows
@@ -1176,46 +1187,6 @@ inline void WriteOne(TargetText& out, const ClassDetailPath& path) {
     std::span<const mir::NamedStaticProperty> named, mir::StaticPropertyId slot)
     -> bool {
   return mir::NameOf(named, slot) == nullptr;
-}
-
-// The forward declaration of class `id` that text naming it without needing
-// it whole is handed: the namespace of the unit declaring it and the class, as
-// that unit spells them.
-[[nodiscard]] inline auto CppForwardDeclarationOf(
-    const mir::CompilationUnit& unit, mir::ClassId id) -> ForwardDeclaration {
-  return ForwardDeclaration{
-      .cpp_namespace = TextOf(UnitNamespaceOf(
-          mir::DefiningUnitOf(unit, unit.GetClass(id).defining_unit))),
-      .cpp_class = TextOf(CppClassName(unit, id))};
-}
-
-// The definition the objects of class `id` carry, as text anywhere in the
-// unit's namespace names it: beside the class in the scope declaring it,
-// qualified from the root where another unit declares the class --
-// `::P::sv_definition_D` -- and, for the class of a generate block, as a
-// member of the class of the scope holding the block, `Top::sv_definition_g`.
-struct DefinitionPath {
-  const mir::CompilationUnit* unit = nullptr;
-  mir::ClassId id;
-};
-
-inline void WriteOne(TargetText& out, const DefinitionPath& definition) {
-  const mir::CompilationUnit& unit = *definition.unit;
-  const mir::Class& cls = unit.GetClass(definition.id);
-  const std::string& defining_unit =
-      mir::DefiningUnitOf(unit, cls.defining_unit);
-  if (cls.defining_unit.has_value()) {
-    Write(out, CppUnitScope(defining_unit), "::");
-  }
-  if (const support::DefPath* path = support::PathOf(cls.identity);
-      path != nullptr && IsNestedClass(*path)) {
-    const support::DefPath enclosing = support::EnclosingPath(*path);
-    Write(
-        out,
-        ClassPathInUnit{.unit_name = defining_unit, .class_path = &enclosing},
-        "::");
-  }
-  Write(out, CppDefinitionName(unit, definition.id));
 }
 
 // A DPI-C linkage name, written exactly as given. It is a C identifier (LRM
@@ -1356,6 +1327,195 @@ inline void WriteOne(TargetText& out, const ClassCallablePath& path) {
                 "please report this as a bug");
           }},
       unit.OwnerOf(path.callable));
+}
+
+// The class the class `nested` of a generate block is declared inside, `Top`
+// for `Top::g`, reached through the block's own path, since a unit naming it
+// may hold no identity for the class outside it.
+struct EnclosingClassOf {
+  const mir::CompilationUnit* unit = nullptr;
+  mir::ClassId nested;
+};
+
+inline void WriteOne(TargetText& out, const EnclosingClassOf& of) {
+  const mir::Class& cls = of.unit->GetClass(of.nested);
+  WriteClassAtPath(
+      out, *of.unit, cls.defining_unit,
+      support::EnclosingPath(*support::PathOf(cls.identity)));
+}
+
+// The class whose static data member a variable is, as text outside the class
+// qualifies the member's name.
+using ClassQualifier = std::variant<ClassPath, EnclosingClassOf>;
+
+// The namespace the text naming a variable is written in, which needs no
+// qualifier.
+struct EnclosingNamespace {};
+
+// The namespace a variable is declared in, as text elsewhere qualifies a name
+// declared there: the one the text is written in; a body's, `::Top::Body`; or
+// another unit's, `::P`, reached as a member of that unit's namespace or as
+// declared beside one of its classes.
+using NamespaceQualifier = std::variant<
+    EnclosingNamespace, BodyScope, NamespaceMemberScope, UnitScope>;
+
+struct StaticDataMemberOf {
+  ClassQualifier cls;
+};
+
+struct NamespaceVariableOf {
+  NamespaceQualifier ns;
+};
+
+// What a variable of static storage duration is a member of, as clang's
+// `VarDecl` states the context it is declared in: a class, whose static data
+// member it is, or a namespace. That context decides how its declaration that
+// is not a definition is written -- `static` in a class, `extern` in a
+// namespace -- and how text elsewhere qualifies it.
+using VariableScope = std::variant<StaticDataMemberOf, NamespaceVariableOf>;
+
+// A variable of static storage duration: what it is a member of and the
+// unqualified identifier it is declared by there.
+struct ScopedVariableName {
+  VariableScope scope;
+  CppName identifier;
+};
+
+// That variable as text outside its scope names it: `C::sv_summary_f`,
+// `::P::sv_summary_f`, or `sv_definition_D` from inside its namespace.
+inline void WriteOne(TargetText& out, const ScopedVariableName& variable) {
+  std::visit(
+      Overloaded{
+          [&](const StaticDataMemberOf& of) {
+            std::visit(
+                [&](const auto& cls) {
+                  Write(out, cls, "::", variable.identifier);
+                },
+                of.cls);
+          },
+          [&](const NamespaceVariableOf& of) {
+            std::visit(
+                Overloaded{
+                    [&](EnclosingNamespace) {
+                      Write(out, variable.identifier);
+                    },
+                    [&](const BodyScope& ns) {
+                      Write(out, ns, "::", variable.identifier);
+                    },
+                    [&](const NamespaceMemberScope& ns) {
+                      Write(out, ns, "::", variable.identifier);
+                    },
+                    [&](const UnitScope& ns) {
+                      Write(out, ns, "::", variable.identifier);
+                    }},
+                of.ns);
+          }},
+      variable.scope);
+}
+
+// Where the static datum `key` is declared and its name there, which its
+// declaration, its definition and every text naming it read: a place in the
+// source is a variable of the body's namespace, `::Top::Body::sv_data_3`; what
+// a body accesses is a member of the class or the namespace declaring the body,
+// `::P::C::sv_summary_f`; and a class's definition is beside the class, in the
+// scope declaring it -- the class of the scope holding a generate block's class
+// -- since C++ names a member only of a class it has whole
+// ([basic.lookup.qual]) and a definition is named by text that knows the class
+// by its name alone -- a cast toward it (LRM 8.16).
+[[nodiscard]] inline auto CppStaticDatumOf(
+    const mir::CompilationUnit& unit, const mir::StaticDataKey& key)
+    -> ScopedVariableName {
+  return std::visit(
+      Overloaded{
+          [&](const mir::SourceLocation&) {
+            const std::optional<mir::StaticDataId> data =
+                unit.static_data.Find(key);
+            if (!data.has_value()) {
+              throw InternalError(
+                  "backend::cpp: a place in the source is named that the unit "
+                  "never declared -- please report this as a bug");
+            }
+            return ScopedVariableName{
+                .scope =
+                    NamespaceVariableOf{
+                        .ns = CppBodyScope(unit.name, unit.body_name)},
+                .identifier = StaticDataName{.data = *data}};
+          },
+          [&](const mir::CallableAccesses& of) {
+            return std::visit(
+                Overloaded{
+                    [&](const mir::DeclaredByClass& owner)
+                        -> ScopedVariableName {
+                      return ScopedVariableName{
+                          .scope =
+                              StaticDataMemberOf{
+                                  .cls = CppClassPath(unit, owner.cls)},
+                          .identifier = AccessSummaryName{
+                              .of_body = TextOf(
+                                  CppClassCallableName(unit, of.callable))}};
+                    },
+                    [&](const mir::DeclaredByNamespace& owner)
+                        -> ScopedVariableName {
+                      return ScopedVariableName{
+                          .scope =
+                              NamespaceVariableOf{
+                                  .ns = CppNamespaceMemberScope(
+                                      mir::DefiningUnitOf(
+                                          unit, owner.defining_unit))},
+                          .identifier = AccessSummaryName{
+                              .of_body = TextOf(CppNamespaceCallableName(
+                                  unit, of.callable))}};
+                    },
+                    [](const mir::ConstructsClass&) -> ScopedVariableName {
+                      throw InternalError(
+                          "backend::cpp: a construction states what it "
+                          "accesses -- please report this as a bug");
+                    },
+                    [](const mir::DeclaredByClosure&) -> ScopedVariableName {
+                      throw InternalError(
+                          "backend::cpp: a closure's body states what it "
+                          "accesses -- please report this as a bug");
+                    },
+                    [](const mir::DeclaredByRecord&) -> ScopedVariableName {
+                      throw InternalError(
+                          "backend::cpp: a record's method states what it "
+                          "accesses -- please report this as a bug");
+                    }},
+                unit.OwnerOf(of.callable));
+          },
+          [&](const mir::ClassDefinition& of) {
+            const mir::Class& cls = unit.GetClass(of.cls);
+            const support::DefPath* path = support::PathOf(cls.identity);
+            const auto scope = [&]() -> VariableScope {
+              if (path != nullptr && IsNestedClass(*path)) {
+                return StaticDataMemberOf{
+                    .cls = EnclosingClassOf{.unit = &unit, .nested = of.cls}};
+              }
+              if (cls.defining_unit.has_value()) {
+                return NamespaceVariableOf{
+                    .ns = CppUnitScope(*cls.defining_unit)};
+              }
+              return NamespaceVariableOf{.ns = EnclosingNamespace{}};
+            };
+            return ScopedVariableName{
+                .scope = scope(),
+                .identifier = DefinitionName{
+                    .of_class = TextOf(CppClassName(unit, of.cls))}};
+          }},
+      key);
+}
+
+// The forward declaration of class `id` that text naming it without needing
+// it whole is handed: the namespace of the unit declaring it, the class, and
+// the definition its objects carry, each as that unit spells it.
+[[nodiscard]] inline auto CppForwardDeclarationOf(
+    const mir::CompilationUnit& unit, mir::ClassId id) -> ForwardDeclaration {
+  return ForwardDeclaration{
+      .cpp_namespace = TextOf(UnitNamespaceOf(
+          mir::DefiningUnitOf(unit, unit.GetClass(id).defining_unit))),
+      .cpp_class = TextOf(CppClassName(unit, id)),
+      .cpp_definition = TextOf(
+          CppStaticDatumOf(unit, mir::ClassDefinition{.cls = id}).identifier)};
 }
 
 }  // namespace lyra::backend::cpp

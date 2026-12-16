@@ -20,6 +20,7 @@
 #include "lyra/lir/constant_id.hpp"
 #include "lyra/lir/function.hpp"
 #include "lyra/lir/function_id.hpp"
+#include "lyra/lir/referent.hpp"
 #include "lyra/lir/symbol_name.hpp"
 #include "lyra/lir/type.hpp"
 #include "lyra/lowering/mir_to_lir/function_lowerer.hpp"
@@ -34,17 +35,16 @@
 #include "lyra/mir/constant_value.hpp"
 #include "lyra/mir/dispatch_table.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/linkage.hpp"
 #include "lyra/mir/record_decl.hpp"
-#include "lyra/mir/static_data_id.hpp"
+#include "lyra/mir/static_data_key.hpp"
 #include "lyra/mir/static_variable_id.hpp"
-#include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_declaration_ref.hpp"
 #include "lyra/mir/type_interface.hpp"
 #include "lyra/mir/verify.hpp"
 #include "lyra/support/library_callback.hpp"
 #include "lyra/support/library_decl.hpp"
-#include "lyra/support/linkage.hpp"
 #include "lyra/support/value_operation.hpp"
 
 namespace lyra::lowering::mir_to_lir {
@@ -103,8 +103,7 @@ auto UnitLowerer::LowerUnit(
 }
 
 auto UnitLowerer::LowerStaticDataDefinitions(
-    const mir::CompilationUnit& mir,
-    const base::Translation<mir::StaticDataId, mir::ConstantValue>& values)
+    const mir::CompilationUnit& mir, const mir::StaticDataDefinitions& values)
     -> lir::CompilationUnit {
   // A datum's value is the build's own, stating nothing a design could have
   // this target refuse, so a refusal here is the compiler's.
@@ -114,14 +113,9 @@ auto UnitLowerer::LowerStaticDataDefinitions(
   // cannot share a name; no body's name holds a space (LRM 5.6.1).
   lowerer.out_.body_name = std::format("{} data", mir.body_name);
   lowerer.DeclareLibraryRecords();
-  for (const mir::StaticDataId id : mir.static_data.Ids()) {
-    const mir::StaticDataDecl& data = mir.static_data.Get(id);
+  for (const auto& [id, value] : values) {
     lowerer.out_.definitions.push_back(
-        lir::GlobalConstant{
-            .symbol = lir::StaticDataSymbol(mir.body_name, id.value),
-            .linkage = support::Linkage::kExternal,
-            .type = lowerer.TranslateType(data.type),
-            .initializer = lowerer.LowerConstant(data.type, values.Get(id))});
+        lowerer.StaticDatumDefinition(id, value));
   }
   if (sink.HasErrors()) {
     throw InternalError(
@@ -334,6 +328,10 @@ void UnitLowerer::Populate() {
   }
   if (const mir::RootedTree* tree = mir::RootedTreeOf(*mir_)) {
     out_.root = LirClass(tree->root);
+  }
+
+  for (const auto& [id, value] : mir_->static_data_definitions) {
+    out_.definitions.push_back(StaticDatumDefinition(id, value));
   }
 
   for (const mir::ClosureId id : mir_->closures.Ids()) {
@@ -665,17 +663,35 @@ auto UnitLowerer::LowerClass(mir::ClassId owner, const mir::Class& cls)
     fn->linkage = out.linkage;
     out_.functions.Define(*body, *std::move(fn));
   }
-  if (cls.definition.has_value()) {
-    const mir::TypeId definition = mir::LibraryTypeOf(
-        mir_->types, support::LibraryDecl::kObjectDefinition);
-    out_.definitions.push_back(
-        lir::GlobalConstant{
-            .symbol = DefinitionSymbolOf(owner),
-            .linkage = out.linkage,
-            .type = TranslateType(definition),
-            .initializer = LowerConstant(definition, *cls.definition)});
-  }
   return out;
+}
+
+auto UnitLowerer::StaticDataSymbolOf(mir::StaticDataId data) const
+    -> std::string {
+  return std::visit(
+      Overloaded{
+          [&](const mir::SourceLocation&) {
+            return lir::StaticDataSymbol(mir_->body_name, data.value);
+          },
+          [&](const mir::CallableAccesses& of) {
+            return lir::AccessesOfSymbol(CallableSymbolOf(of.callable));
+          },
+          [&](const mir::ClassDefinition& of) {
+            return DefinitionSymbolOf(of.cls);
+          }},
+      mir_->static_data.Get(data));
+}
+
+auto UnitLowerer::StaticDatumDefinition(
+    mir::StaticDataId data, const mir::ConstantValue& value)
+    -> lir::GlobalConstant {
+  const mir::StaticDataKey& key = mir_->static_data.Get(data);
+  const mir::TypeId type = mir::StaticDataTypeOf(*mir_, key);
+  return lir::GlobalConstant{
+      .symbol = StaticDataSymbolOf(data),
+      .linkage = mir::LinkageOf(*mir_, key),
+      .type = TranslateType(type),
+      .initializer = LowerConstant(type, value)};
 }
 
 auto UnitLowerer::DefinitionSymbolOf(mir::ClassId of) const -> std::string {
@@ -810,12 +826,21 @@ auto UnitLowerer::ReferentOf(
             return lir::ConstantReferent{
                 .constant = TranslateConstant(r.constant)};
           },
-          [&](const mir::DefinitionRef& r) -> lir::Referent {
-            return lir::DefinitionReferent{.cls = LirClass(r.of)};
-          },
+          // A class's definition is named by the class, as what ends its
+          // objects and the tables they dispatch through are.
           [&](const mir::StaticDataRef& r) -> lir::Referent {
-            return lir::SharedStorageReferent{
-                .symbol = lir::StaticDataSymbol(mir_->body_name, r.data.value)};
+            const auto by_symbol = [&]() -> lir::Referent {
+              return lir::SharedStorageReferent{
+                  .symbol = StaticDataSymbolOf(r.data)};
+            };
+            return std::visit(
+                Overloaded{
+                    [&](const mir::SourceLocation&) { return by_symbol(); },
+                    [&](const mir::CallableAccesses&) { return by_symbol(); },
+                    [&](const mir::ClassDefinition& of) -> lir::Referent {
+                      return lir::DefinitionReferent{.cls = LirClass(of.cls)};
+                    }},
+                mir_->static_data.Get(r.data));
           },
           [&](const mir::StaticVariableRef& r) -> lir::Referent {
             return lir::SharedStorageReferent{
@@ -948,7 +973,7 @@ auto UnitLowerer::EnteredAs(mir::CallableId callable) const -> CallableEntered {
           },
           // Reached by the symbol the unit defining it emits it under.
           [&](const mir::DefinedByAnotherUnit&) -> CallableEntered {
-            return lir::SymbolTarget{.symbol = SymbolOfElsewhere(callable)};
+            return lir::SymbolTarget{.symbol = CallableSymbolOf(callable)};
           },
           [&](const mir::LeftAbstract&) -> CallableEntered {
             throw InternalError(
@@ -961,7 +986,7 @@ auto UnitLowerer::EnteredAs(mir::CallableId callable) const -> CallableEntered {
       mir::FormOf(decl));
 }
 
-auto UnitLowerer::SymbolOfElsewhere(mir::CallableId callable) const
+auto UnitLowerer::CallableSymbolOf(mir::CallableId callable) const
     -> std::string {
   return std::visit(
       Overloaded{

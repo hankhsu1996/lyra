@@ -25,6 +25,7 @@
 #include <slang/ast/symbols/VariableSymbols.h>
 #include <slang/ast/types/Type.h>
 
+#include "lyra/base/id_range.hpp"
 #include "lyra/base/indexed_arena.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diagnostic.hpp"
@@ -69,6 +70,7 @@
 #include "lyra/stable_hash/fingerprint.hpp"
 #include "lyra/support/assertion_policy.hpp"
 #include "lyra/support/def_path.hpp"
+#include "lyra/support/event_edge.hpp"
 #include "lyra/support/force_targets.hpp"
 #include "lyra/support/lowering_policy.hpp"
 
@@ -1730,8 +1732,11 @@ class UnitLowerer {
   // are read once every body has lowered.
   void ReadDeclarationLater(hir::ClassId cls);
   void ReadPendingDeclarations();
-  // Takes what each declared type this unit names declares, which a later
-  // layer reads off the unit rather than off the declaring one.
+  // Takes what each declared type this unit has named since this was last
+  // asked declares, which a later layer reads off the unit rather than off the
+  // declaring one. A question the unit's types answer about themselves -- how
+  // wide a value is, where a member lies -- reads those definitions, so the
+  // body phase asks this before putting one.
   void ReadTypeDefinitions();
   // Records every class of a scope the unit publishes, in the order it
   // publishes them, the blocks only another specialization of the unit built
@@ -1990,15 +1995,17 @@ class UnitLowerer {
       Lowerer& lowerer, const std::vector<AccessedPart>& accesses,
       const WalkFrame& frame) -> diag::Result<std::vector<hir::StaticPrefix>>;
 
-  // The same for the reads of `operand`, the expression a wait is on, which
-  // lowering already added as `signal`: a part whose select is `operand`
-  // itself is named by `signal` rather than by a second lowering, so a reader
-  // can tell the part is the operand.
+  // The same for the accesses of `operand`, an expression lowering already
+  // added as `signal`: a part whose select is `operand` itself is named by
+  // `signal` rather than by a second lowering, so a reader can tell the part is
+  // the operand, and its reader is told of `edge` of it -- the edge a wait on
+  // the operand waits for (LRM 9.4.2), or any change.
   template <typename Lowerer>
   [[nodiscard]] auto StaticPrefixesOf(
       Lowerer& lowerer, const std::vector<AccessedPart>& accesses,
       const WalkFrame& frame, const slang::ast::Expression& operand,
-      hir::ExprId signal) -> diag::Result<std::vector<hir::StaticPrefix>>;
+      hir::ExprId signal, support::EventEdge edge)
+      -> diag::Result<std::vector<hir::StaticPrefix>>;
 
   // The cells a set of reads names, whatever part of each it reads: what a
   // sampled value arms is the whole cell (LRM 16.5.1). A read naming no cell
@@ -2297,6 +2304,8 @@ class UnitLowerer {
   diag::DiagnosticSink* sink_ = nullptr;
 
   hir::CompilationUnit unit_;
+  // The types of `unit_` whose declarations' definitions it has taken.
+  base::IdRange<hir::TypeId> types_defined_{0};
   // What numbers the pieces of source `unit_` names, each within its owner.
   source::SpanTableBuilder numbering_;
   // Each block body of `unit_`, by a digest of what it states, which sorts

@@ -1022,52 +1022,38 @@ void lyra_rt_reaction_wait_built(void* wait);
 // evaluation hands on, one an implicit list is collected into, and one a
 // constant function call hands on, which nothing is stated into; a place read
 // and the bits of it read, and the same with the observation of a part whose
-// value an implicit list compares; an object a property is read on; a place an
-// implicit list excludes; a part written all of it or somewhere inside; each
-// place with the part of it meant, as a leaf names one; settling it as a
+// value an implicit list compares, each place with the part of it meant, as a
+// leaf names one; an object a property is read on; what a body accesses, run on
+// what it runs on, as the report's purpose asks, its calls followed; the cells
+// the text of a body a waited evaluation runs reads; settling it as a
 // procedure's implicit list once all is reported; one or zero for whether a
-// function collecting into it goes on, which only the first time it is reached
-// on what it runs on does; one or zero for whether a function handed it runs,
-// for whether what it reads is asked, and for whether it runs the body a
-// constant function call runs; the bracket an evaluation takes around itself;
-// and the report of the evaluation in progress, which an exported function
-// foreign code calls is handed; and emptying a waited evaluation's report as
-// its statement is left, so it holds no object past it. A body reading
-// something no wait can watch yet refuses a report that asks what it reads, and
-// the design fails there.
+// function handed it runs the body a constant function call runs; the bracket
+// an evaluation takes around itself; and the report of the evaluation in
+// progress, which an exported function foreign code calls is handed; and
+// emptying a waited evaluation's report as its statement is left, so it holds
+// no object past it. A body reading something no wait can watch yet refuses a
+// report that asks what it reads, and the design fails there. The observation a
+// body makes of a part it compares is stored where the library asked for it.
 auto lyra_rt_access_report_for_waited_evaluation(void* out) -> void*;
 auto lyra_rt_access_report_for_implicit_list(void* out) -> void*;
 auto lyra_rt_access_report_for_constant_evaluation(void* out) -> void*;
 void lyra_rt_access_report_add(
     void* report, void* place, void* steps, std::uint64_t steps_count,
     std::int64_t first, std::int64_t count) noexcept;
-void lyra_rt_access_report_add_compared(
-    void* report, void* place, void* steps, std::uint64_t steps_count,
-    std::int64_t first, std::int64_t count, const void* part) noexcept;
 void lyra_rt_access_report_add_object(void* report, void* object);
-void lyra_rt_access_report_exclude(
-    void* report, void* place, void* steps, std::uint64_t steps_count,
-    std::int64_t first, std::int64_t count) noexcept;
-void lyra_rt_access_report_add_written(
-    void* report, void* place, void* steps, std::uint64_t steps_count,
-    std::int64_t first, std::int64_t count) noexcept;
-void lyra_rt_access_report_add_written_somewhere_inside(
-    void* report, void* place, void* steps, std::uint64_t steps_count,
-    std::int64_t first, std::int64_t count) noexcept;
+void lyra_rt_access_report_report_accesses(
+    void* report, const void* summary, void* on);
+void lyra_rt_access_report_report_cells_read(
+    void* report, const void* summary, void* on);
 void lyra_rt_access_report_settle_as_implicit_list(void* report);
-auto lyra_rt_access_report_visit(
-    void* report, const char* form, const void* on) noexcept -> std::int64_t;
-auto lyra_rt_access_report_runs_the_body(const void* report) noexcept
-    -> std::int64_t;
-auto lyra_rt_access_report_states_reads(const void* report) noexcept
-    -> std::int64_t;
 auto lyra_rt_access_report_evaluates_as_constant(const void* report) noexcept
     -> std::int64_t;
 void lyra_rt_access_report_begin_evaluation(void* report, void* runtime);
 void lyra_rt_access_report_end_evaluation(void* report, void* runtime) noexcept;
 auto lyra_rt_evaluation_in_progress(void* runtime) -> void*;
 void lyra_rt_access_report_clear(void* report) noexcept;
-void lyra_rt_refuse_report(const void* why, const void* location);
+void lyra_rt_store_observation(
+    void* observations, std::int64_t index, const void* observation);
 
 // An event (LRM 15.5), which crosses as the address of its value, a reference
 // to a synchronization object or to none. A wait on one is an ordinary wait put

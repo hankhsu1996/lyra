@@ -49,6 +49,7 @@
 #include "lyra/hir/type_id.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/support/def_path.hpp"
+#include "lyra/support/part_step.hpp"
 #include "lyra/support/strength_level.hpp"
 
 namespace lyra::hir {
@@ -82,7 +83,14 @@ void Assign(
         StaticPrefix{
             .cell = ValueTarget{RoutedValueRef{}},
             .part = PrefixSelect{
-                .prefix = prefix, .place = base::ComponentIndex{0}}});
+                .prefix = prefix,
+                .place = base::ComponentIndex{0},
+                .positions = PartPositions{
+                    .steps = {},
+                    .first = std::int64_t{0},
+                    .count = support::kWholePartCount,
+                    .inexact = false,
+                    .change_told = true}}});
   }
   unit.root_scope.continuous_assigns.Add(
       ContinuousAssign{
@@ -91,7 +99,8 @@ void Assign(
           .rhs = rhs,
           .strength = support::kStrongDrive,
           .delay = std::nullopt,
-          .sensitivity_list = std::move(sensitivity)});
+          .sensitivity_list = std::move(sensitivity),
+          .writes = {}});
 }
 
 void Assign(CompilationUnit& unit, ExprId lhs, ExprId rhs) {

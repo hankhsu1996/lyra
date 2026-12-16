@@ -3,6 +3,7 @@
 #include "lyra/mir/class_id.hpp"
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/record_id.hpp"
+#include "lyra/mir/static_data_key.hpp"
 #include "lyra/support/linkage.hpp"
 
 namespace lyra::mir {
@@ -48,5 +49,12 @@ struct CompilationUnit;
 // declaration is built for the body that needs it, so both are internal.
 [[nodiscard]] auto LinkageOf(const CompilationUnit& unit, const CodeSource& at)
     -> support::Linkage;
+
+// A static datum: linked as what requires it, a class's definition as the
+// class and the record of what a callable accesses as the callable's code. A
+// record of where a piece of source lies is defined in an artifact of its own
+// beside the body's code, so it is external.
+[[nodiscard]] auto LinkageOf(
+    const CompilationUnit& unit, const StaticDataKey& key) -> support::Linkage;
 
 }  // namespace lyra::mir

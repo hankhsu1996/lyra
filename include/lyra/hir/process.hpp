@@ -28,7 +28,7 @@ struct ProcessId {
 // order what those writes wake after them; they state no read. A `final` runs
 // once nothing else will (LRM 9.2.3), so what it writes wakes nothing to order.
 struct InitialProcess {
-  Accesses writes;
+  AccessSummary summary;
 
   auto operator==(const InitialProcess&) const -> bool = default;
 };
@@ -36,22 +36,22 @@ struct FinalProcess {
   auto operator==(const FinalProcess&) const -> bool = default;
 };
 struct AlwaysProcess {
-  Accesses writes;
+  AccessSummary summary;
 
   auto operator==(const AlwaysProcess&) const -> bool = default;
 };
 struct AlwaysFfProcess {
-  Accesses writes;
+  AccessSummary summary;
 
   auto operator==(const AlwaysFfProcess&) const -> bool = default;
 };
 struct AlwaysCombProcess {
-  Accesses accesses;
+  AccessSummary summary;
 
   auto operator==(const AlwaysCombProcess&) const -> bool = default;
 };
 struct AlwaysLatchProcess {
-  Accesses accesses;
+  AccessSummary summary;
 
   auto operator==(const AlwaysLatchProcess&) const -> bool = default;
 };

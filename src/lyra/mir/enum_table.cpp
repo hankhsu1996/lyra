@@ -47,9 +47,7 @@ auto EnumMemberTableConstant(const CompilationUnit& unit, TypeId enumeration)
   std::vector<ConstantValue> words;
   for (const std::uint64_t word : lyra::value::EnumerationPlanes(
            declared->base.bit_width, four_state, member_planes)) {
-    words.push_back(
-        ConstantValue{
-            MachineIntValue{.value = std::bit_cast<std::int64_t>(word)}});
+    words.push_back(NumberConstant(std::bit_cast<std::int64_t>(word)));
   }
   LibraryRecordBuilder<Enumeration> table(unit);
   table.Set(
@@ -64,11 +62,8 @@ auto EnumMemberTableConstant(const CompilationUnit& unit, TypeId enumeration)
           std::move(names)));
   table.Set(
       &Enumeration::width,
-      ConstantValue{MachineIntValue{
-          .value = static_cast<std::int64_t>(declared->base.bit_width)}});
-  table.Set(
-      &Enumeration::four_state,
-      ConstantValue{MachineIntValue{.value = four_state ? 1 : 0}});
+      NumberConstant(static_cast<std::int64_t>(declared->base.bit_width)));
+  table.Set(&Enumeration::four_state, NumberConstant(four_state ? 1 : 0));
   return std::move(table).Intern();
 }
 

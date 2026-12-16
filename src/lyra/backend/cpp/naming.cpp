@@ -192,6 +192,10 @@ void WriteOne(TargetText& out, const DefinitionName& name) {
   Write(out, kMintedPrefix, "definition_", std::string_view{name.of_class});
 }
 
+void WriteOne(TargetText& out, const AccessSummaryName& name) {
+  Write(out, kMintedPrefix, "summary_", std::string_view{name.of_body});
+}
+
 void WriteOne(TargetText& out, StaticDataName name) {
   Write(out, kMintedPrefix, "data_", name.data.value);
 }
@@ -208,6 +212,7 @@ void WriteOne(TargetText& out, const CppName& name) {
           [&out](const MintedAppliedName& n) { WriteOne(out, n); },
           [&out](const EntryName& n) { WriteOne(out, n); },
           [&out](const DefinitionName& n) { WriteOne(out, n); },
+          [&out](const AccessSummaryName& n) { WriteOne(out, n); },
           [&out](StaticDataName n) { WriteOne(out, n); }},
       name);
 }

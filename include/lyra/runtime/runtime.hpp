@@ -203,10 +203,10 @@ class Runtime final : public RuntimeEffects {
   // Public because the free registration functions live outside this class.
   void AdoptProcess(std::shared_ptr<RuntimeProcess> process);
 
-  // Takes the hints `definition` states of the process `writer`, said on
-  // `object`, where something the run does has a use for them: what it writes
-  // as it runs, which orders the reactions those writes reach after it. Public
-  // because the free registration functions live outside this class.
+  // Takes the hints the summary in `definition` gives of the process `writer`,
+  // read on `object`, where something the run does has a use for them: what it
+  // writes as it runs, which orders the reactions those writes reach after it.
+  // Public because the free registration functions live outside this class.
   void TakeHints(
       const abi::ProcessDefinition& definition, void* object,
       ReactionOrder::Writer writer);
@@ -613,7 +613,7 @@ class Runtime final : public RuntimeEffects {
   // The order a pass takes the reactions woken in it in, whose lists of
   // reactions set aside outlive every reaction.
   ReactionOrder order_;
-  // What each static process's hints are said into as it is registered, one
+  // What each static process's summary is read into as it is registered, one
   // after another, emptied for each.
   AccessReport hints_ = AccessReport::ForWrites();
   // Every reaction of the run, released after the processes made for them
@@ -704,8 +704,8 @@ class Runtime final : public RuntimeEffects {
 // the run resumes where it stopped, and a body that runs to its end each time
 // it is triggered, which `reaction` says how the body was split into, and whose
 // parts the run calls on `object`, the object either body runs on. The hints
-// the definition states are taken here, on `object`, where every reference is
-// bound and no process has run yet.
+// the definition's summary gives are taken here, on `object`, where every
+// reference is bound and no process has run yet.
 void RegisterCoroutine(
     Scope* owning_scope, Scope* unit_instance, Scope* runs_as,
     const abi::ProcessDefinition* definition, void* object,

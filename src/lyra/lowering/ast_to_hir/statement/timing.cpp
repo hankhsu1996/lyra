@@ -26,6 +26,7 @@
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/source/span_id.hpp"
+#include "lyra/support/event_edge.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -88,12 +89,13 @@ auto LowerValueChange(
   // What the expression reads is what makes the wait a candidate; the edge
   // belongs to the expression, whose value decides.
   const hir::ExprId signal = frame.Exprs().Add(*std::move(expr_or));
-  auto cells = CellsOfWaitedExpression(lowerer, frame, sig.expr, signal);
+  const support::EventEdge edge = LowerEventEdge(sig.edge);
+  auto cells = CellsOfWaitedExpression(lowerer, frame, sig.expr, signal, edge);
   if (!cells) return std::unexpected(std::move(cells.error()));
 
   return hir::ValueChange{
       .signal = signal,
-      .edge = LowerEventEdge(sig.edge),
+      .edge = edge,
       .cells = *std::move(cells),
   };
 }
@@ -506,7 +508,8 @@ auto LowerWaitStmt(
   if (!body_or) return std::unexpected(std::move(body_or.error()));
   const hir::StmtId body_id =
       frame.current_procedural_body->stmts.Add(*std::move(body_or));
-  auto cells = CellsOfWaitedExpression(proc, frame, w.cond, cond_id);
+  auto cells = CellsOfWaitedExpression(
+      proc, frame, w.cond, cond_id, support::EventEdge::kAnyChange);
   if (!cells) return std::unexpected(std::move(cells.error()));
   return hir::Stmt{
       .label = std::nullopt,

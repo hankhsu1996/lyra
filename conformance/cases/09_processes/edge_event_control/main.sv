@@ -5,7 +5,11 @@
 // edge is detected only on the least significant bit of the expression, so a
 // change confined to the other bits is no edge whatever it does to the value,
 // and the same rule reads a bit-select, a part-select and an indexed
-// part-select through the bits each of them names.
+// part-select through the bits each of them names. An indexed part-select
+// starting below the vector has its least significant bit outside it, which
+// reads x and which no write moves (LRM 11.5.1), so no write to the bits it
+// does hold is an edge of it -- whether the start is the same for every
+// instance of the code or each generate block computes its own.
 // The operand is any integral type (LRM 6.11.1), so an enumeration, a packed
 // structure and a packed union are read for their least significant bit like
 // any vector -- which is why a move to a numerically smaller enumerator can be
@@ -41,6 +45,9 @@ module Top;
   logic [7:0] ranged = 8'h00;
   logic [7:0] ascending_part = 8'h00;
   logic [7:0] descending_part = 8'h00;
+  localparam int Below = -2;
+  logic [7:0] below = 8'h00;
+  logic [7:0] stepped = 8'h00;
 
   code_t code = EVEN_LOW;
   pair_t pair = 8'h00;
@@ -66,6 +73,8 @@ module Top;
   time ranged_at;
   time ascending_part_at;
   time descending_part_at;
+  int below_woke;
+  int stepped_woke[2];
   time code_at;
   time pair_at;
   time either_at;
@@ -168,6 +177,19 @@ module Top;
   end
 
   initial begin
+    @(posedge below[Below +: 4]);
+    below_woke = 1;
+  end
+
+  // The block for k = 0 starts below the vector; the one for k = 1 inside it.
+  for (genvar k = 0; k < 2; k++) begin : stepping
+    initial begin
+      @(posedge stepped[k * 4 + Below +: 4]);
+      stepped_woke[k] = 1;
+    end
+  end
+
+  initial begin
     @(posedge code);
     code_at = $time;
   end
@@ -212,6 +234,9 @@ module Top;
     ranged[4] = 1'b1;
     ascending_part[3] = 1'b1;
     descending_part[3] = 1'b1;
+    below[0] = 1'b1;
+    stepped[0] = 1'b1;
+    stepped[2] = 1'b1;
     code = ODD;
     pair.lower = 4'h1;
     either.whole = 8'h0E;
@@ -261,6 +286,12 @@ module Top;
     if (descending_part_at !== 10)
       $fatal(1, "descending_part_at was %0d, expected 10",
              descending_part_at);
+    if (below_woke !== 0)
+      $fatal(1, "a select starting below the vector woke on a bit it holds");
+    if (stepped_woke[0] !== 0)
+      $fatal(1, "block 0, starting below the vector, woke on a bit it holds");
+    if (stepped_woke[1] !== 1)
+      $fatal(1, "block 1 did not wake on its least significant bit");
     if (code_at !== 10) $fatal(1, "code_at was %0d, expected 10", code_at);
     if (pair_at !== 10) $fatal(1, "pair_at was %0d, expected 10", pair_at);
     if (either_at !== 10)

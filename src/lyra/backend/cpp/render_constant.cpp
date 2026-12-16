@@ -7,6 +7,7 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/backend/cpp/formatting.hpp"
 #include "lyra/backend/cpp/naming.hpp"
 #include "lyra/backend/cpp/precedence.hpp"
 #include "lyra/backend/cpp/render_expr.hpp"
@@ -164,12 +165,13 @@ void WriteReference(
             Write(out, "[]() -> const ", CppType(unit, named.type), "& { ");
             for (const mir::ConstantId held : statics) {
               const mir::ConstantDecl& defined = unit.constants.Get(held);
-              Write(
-                  out, "static const ", CppType(unit, defined.type), " ",
-                  StaticName(statics, held), " = ");
-              WriteValue(
-                  unit, inside, report, defined.type, defined.value, out);
-              out += "; ";
+              WriteStaticLocal(
+                  out, CppType(unit, defined.type), StaticName(statics, held),
+                  [&](TargetText& value) {
+                    WriteValue(
+                        unit, inside, report, defined.type, defined.value,
+                        value);
+                  });
             }
             Write(out, "return ", StaticName(statics, constant), "; }()");
           }},

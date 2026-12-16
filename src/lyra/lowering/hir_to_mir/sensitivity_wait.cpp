@@ -17,8 +17,8 @@
 #include "lyra/hir/timing.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
+#include "lyra/lowering/hir_to_mir/access_summary.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
-#include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
 #include "lyra/lowering/hir_to_mir/endpoint.hpp"
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
@@ -184,36 +184,73 @@ auto SelectOf(const hir::PrefixPart& part) -> std::optional<hir::ExprId> {
 
 // The part a leaf watches, as a wait's trigger and a report are handed it (LRM
 // 9.4.2, 9.4.3, 9.2.2.2.1): one array of machine integers, the steps from the
-// place to the part, empty for the whole place; then the first of the bits of
-// the part where it is a packed value, or of its elements where it is an
-// array, and how many. A count of zero reads the whole of the part, which is
-// also what a named event and an object carry, having no bits at all.
+// place to the part, empty for the whole place; then the run of positions
+// inside what the steps reach. A named event and an object are watched whole,
+// having no bits at all.
 struct PartOperands {
   mir::ExprId steps;
   mir::ExprId first;
   mir::ExprId count;
 };
 
-auto OperandsOf(
+// `part` as machine integers, each position the scope derives for the object
+// read by `derived`.
+template <typename Derived>
+auto OperandsWith(
     const mir::CompilationUnit& unit, mir::Builder block,
-    const WatchedPart& part) -> PartOperands {
+    const hir::PartPositions& part, const Derived& derived) -> PartOperands {
+  const auto operand = [&](const hir::SettledPosition& position) {
+    return std::visit(
+        Overloaded{
+            [&](std::int64_t number) {
+              return mir::BuildMachineIntLiteral(unit, block, number);
+            },
+            [&](hir::DerivedPositionId id) { return derived(id); }},
+        position);
+  };
+  std::vector<mir::ExprId> steps;
+  steps.reserve(part.steps.size());
+  for (const hir::SettledPosition& step : part.steps) {
+    steps.push_back(operand(step));
+  }
   return PartOperands{
-      .steps = mir::BuildMachineIntArray(unit, block, part.steps),
-      .first = part.run.has_value()
-                   ? BuildToInt64Call(unit, block, part.run->first)
-                   : mir::BuildMachineCount(unit, block, 0),
-      .count = mir::BuildMachineCount(
-          unit, block, part.run.has_value() ? part.run->count : 0)};
+      .steps = mir::BuildMachineIntArray(unit, block, std::move(steps)),
+      .first = operand(part.first),
+      .count = operand(part.count)};
 }
 
-// The trigger a wait enrols on the part `part` of what `place` reports to,
-// reaching which is an event as `observation` says, and that waits for `edge`
-// of the part's least significant bit (LRM 9.4.2).
+// `part` as a leaf of the code `lowerer` lowers at `frame` watches it, a
+// position the scope derives read from the object the code runs on.
+template <typename Lowerer>
+auto OperandsOf(
+    Lowerer& lowerer, const WalkFrame& frame, mir::Builder block,
+    const hir::PartPositions& part) -> PartOperands {
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
+  return OperandsWith(unit, block, part, [&](hir::DerivedPositionId derived) {
+    return lowerer.EnclosingScopeLowerer().DerivedPosition(
+        frame.WithBlock(&block.Body()), derived);
+  });
+}
+
+// The whole of a place, which no select names.
+auto WholeOperands(const mir::CompilationUnit& unit, mir::Builder block)
+    -> PartOperands {
+  return OperandsWith(
+      unit, block, hir::PositionsOf(hir::WholeCell{}),
+      [](hir::DerivedPositionId) -> mir::ExprId {
+        throw InternalError(
+            "WholeOperands: the whole of a place has a position a scope "
+            "derives -- please report this as a bug");
+      });
+}
+
+// The trigger a wait enrols on the part `operands` names of what `place`
+// reports to, reaching which is an event as `observation` says, and that waits
+// for `edge` of the part's least significant bit (LRM 9.4.2).
 auto ConstructTrigger(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId place,
-    mir::LocalId observation, const WatchedPart& part, support::EventEdge edge)
-    -> mir::ExprId {
-  const PartOperands operands = OperandsOf(unit, block, part);
+    mir::LocalId observation, const PartOperands& operands,
+    support::EventEdge edge) -> mir::ExprId {
   return block.Add(
       mir::Expr{
           .data =
@@ -229,44 +266,20 @@ auto ConstructTrigger(
           .type = unit.builtins.trigger});
 }
 
-// The part `part` names, with its select lowered.
-template <typename Lowerer>
-auto LowerWatchedPart(
-    mir::Builder block, const WalkFrame& frame,
-    const mir::CompilationUnit& unit, Lowerer& lowerer,
-    const hir::PrefixPart& part) -> diag::Result<WatchedPart> {
-  return std::visit(
-      Overloaded{
-          [&](const hir::WholeCell&) -> diag::Result<WatchedPart> {
-            return WatchedPart{};
-          },
-          [&](const hir::PrefixSelect& select) -> diag::Result<WatchedPart> {
-            const hir::Expr& prefix = lowerer.HirExprs().Get(select.prefix);
-            const WalkFrame block_frame = frame.WithBlock(&block.Body());
-            auto places = PlacesNamed(lowerer, prefix, block_frame);
-            if (!places) return std::unexpected(std::move(places.error()));
-            return WatchedPartOf(unit, block, places->at(select.place.value));
-          },
-      },
-      part);
-}
-
 // The cell `cell` names as a report is told of it and a wait enrols on it --
 // a cell elaboration sealed, or a variable the running body declares: where a
 // write there is reported, which part of it, and the select whose value a
-// leaf compares where no write says whether that part changed. That is a
-// part inside a value whose type states no parts, and any part of the actual
-// of a reference a call bound (LRM 13.5.2), which may lie inside one.
+// leaf compares where no write says whether that part changed.
 struct ReportedCell {
-  mir::ExprId place;
-  WatchedPart part;
+  mir::ExprId storage;
+  hir::PartPositions part;
   std::optional<hir::ExprId> compared;
 };
 
 template <typename Lowerer>
 auto ReportedCellOf(
     Lowerer& lowerer, const WalkFrame& frame, const hir::StaticPrefix& cell)
-    -> diag::Result<ReportedCell> {
+    -> ReportedCell {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
   const mir::ExprId storage = std::visit(
@@ -278,17 +291,11 @@ auto ReportedCellOf(
             return BodyVariablePlace(lowerer, frame, block, var);
           }},
       cell.cell);
-  const auto* library =
-      unit.types.Get(block.Get(storage).type).As<mir::LibraryType>();
-  const bool bound_by_a_call =
-      library != nullptr &&
-      library->decl == support::LibraryDecl::kVariableReference;
-  auto part = LowerWatchedPart(block, frame, unit, lowerer, cell.part);
-  if (!part) return std::unexpected(std::move(part.error()));
-  const bool change_told = part->change_told && !bound_by_a_call;
+  hir::PartPositions part = hir::PositionsOf(cell.part);
+  const bool change_told = part.change_told;
   return ReportedCell{
-      .place = WatchedPlaceOf(unit, block, storage),
-      .part = *part,
+      .storage = storage,
+      .part = std::move(part),
       .compared = change_told ? std::nullopt : SelectOf(cell.part)};
 }
 
@@ -306,23 +313,22 @@ auto BuildTriggerExpr(
     const std::variant<mir::LocalId, ChangeOfItsPart>& decided_by,
     support::EventEdge edge) -> diag::Result<mir::ExprId> {
   const WalkFrame block_frame = frame.WithBlock(&block.Body());
-  auto cell = ReportedCellOf(lowerer, block_frame, static_prefix);
-  if (!cell) return std::unexpected(std::move(cell.error()));
+  const ReportedCell cell = ReportedCellOf(lowerer, block_frame, static_prefix);
   auto observation = std::visit(
       Overloaded{
           [](mir::LocalId given) -> diag::Result<mir::LocalId> {
             return given;
           },
           [&](const ChangeOfItsPart& change) -> diag::Result<mir::LocalId> {
-            if (!cell->compared.has_value()) return change.reaching;
-            return DeclarePartObservation(
-                lowerer, block_frame, *cell->compared);
+            if (!cell.compared.has_value()) return change.reaching;
+            return DeclarePartObservation(lowerer, block_frame, *cell.compared);
           }},
       decided_by);
   if (!observation) return std::unexpected(std::move(observation.error()));
   return ConstructTrigger(
-      unit, block, cell->place, *observation, cell->part,
-      cell->compared.has_value() ? support::EventEdge::kAnyChange : edge);
+      unit, block, WatchedPlaceOf(unit, block, cell.storage), *observation,
+      OperandsOf(lowerer, block_frame, block, cell.part),
+      cell.compared.has_value() ? support::EventEdge::kAnyChange : edge);
 }
 
 // The leaf watching for the event `event` holds to be triggered: the place the
@@ -339,7 +345,7 @@ auto BuildEventTriggerExpr(
           {},
           mir::LibraryTypeOf(unit.types, support::LibraryDecl::kWatchedPlace)));
   return ConstructTrigger(
-      unit, block, reports_to, observation, WatchedPart{},
+      unit, block, reports_to, observation, WholeOperands(unit, block),
       support::EventEdge::kAnyChange);
 }
 
@@ -354,27 +360,34 @@ void ActOnReport(
               unit.builtins.void_type)});
 }
 
-// Tells the report of `cell`, read or written as `entry` says.
-void ReportCell(
+// Tells the report the place `storage` was read, the part `part` names of it.
+void ReportPartRead(
     const mir::CompilationUnit& unit, mir::Builder block, mir::LocalId report,
-    support::BuiltinFn entry, const ReportedCell& cell) {
-  const PartOperands part = OperandsOf(unit, block, cell.part);
+    mir::ExprId storage, const PartOperands& part) {
   ActOnReport(
-      unit, block, report, entry,
-      {cell.place, part.steps, part.first, part.count});
+      unit, block, report, support::BuiltinFn::kAccessReportAdd,
+      {WatchedPlaceOf(unit, block, storage), part.steps, part.first,
+       part.count});
 }
 
-// Whether `written` writes all of the part `cell` names: a write of the whole
-// part its static prefix names, where that prefix names the part exactly.
-auto WritesAllOf(const hir::WrittenPart& written, const ReportedCell& cell)
-    -> bool {
-  switch (written.reach) {
-    case hir::WriteReach::kWhole:
-      return !cell.part.inexact;
-    case hir::WriteReach::kSomewhereInside:
-      return false;
-  }
-  throw InternalError("WritesAllOf: unknown WriteReach");
+// The storage and part `cell` names, as what a body accesses states it. Such
+// a cell is one elaboration sealed: a variable an activation declares lives
+// only as long as the activation, which a record of the body outlasts, and no
+// list of what a body accesses names one.
+template <typename Lowerer>
+auto StatedCellOf(
+    Lowerer& lowerer, const WalkFrame& frame, const hir::StaticPrefix& cell)
+    -> ReportedCell {
+  std::visit(
+      Overloaded{
+          [](const hir::ValueTarget&) {},
+          [](const hir::ProceduralVarRef&) {
+            throw InternalError(
+                "StatedCellOf: what a body accesses names a variable an "
+                "activation of it declares -- please report this as a bug");
+          }},
+      cell.cell);
+  return ReportedCellOf(lowerer, frame, cell);
 }
 
 // `value` as the evaluation `frame` is lowering goes on to read through it,
@@ -525,121 +538,76 @@ auto ReportedPlace(
         const mir::ExprId storage = at.Deref(
             unit.types, held,
             unit.types.Get(at.Get(held).type).Get<mir::PointerType>().pointee);
-        const mir::ExprId watched = WatchedPlaceOf(unit, at, storage);
-        const PartOperands whole = OperandsOf(unit, at, WatchedPart{});
-        ActOnReport(
-            unit, at, report, support::BuiltinFn::kAccessReportAdd,
-            {watched, whole.steps, whole.first, whole.count});
+        ReportPartRead(unit, at, report, storage, WholeOperands(unit, at));
       });
 }
 
 template <typename Lowerer>
-auto ReportCells(
+void ReportCells(
     Lowerer& lowerer, const WalkFrame& frame, mir::LocalId report,
-    std::span<const hir::StaticPrefix> cells) -> diag::Result<void> {
+    std::span<const hir::StaticPrefix> cells) {
+  mir::Builder block = frame.Builder();
   for (const hir::StaticPrefix& cell : cells) {
-    auto read = ReportedCellOf(lowerer, frame, cell);
-    if (!read) return std::unexpected(std::move(read.error()));
-    ReportCell(
-        lowerer.Owner().Unit(), frame.Builder(), report,
-        support::BuiltinFn::kAccessReportAdd, *read);
+    const ReportedCell read = ReportedCellOf(lowerer, frame, cell);
+    ReportPartRead(
+        lowerer.Owner().Unit(), block, report, read.storage,
+        OperandsOf(lowerer, frame, block, read.part));
   }
-  return {};
 }
 
 template <typename Lowerer>
-auto ReportAccesses(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::Accesses& accesses,
-    mir::LocalId report) -> diag::Result<void> {
-  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  for (const hir::StaticPrefix& cell : accesses.read_parts) {
-    auto read = ReportedCellOf(lowerer, frame, cell);
-    if (!read) return std::unexpected(std::move(read.error()));
-    // A part of a cell elaboration sealed whose value its leaf compares is
-    // listed with the watch of that value, which the list keeps for as long as
-    // the procedure runs. A variable a body declares lives only as long as an
-    // activation of the body, which the list outlasts, so its part is listed
-    // as reached.
-    const bool sealed = std::visit(
-        Overloaded{
-            [](const hir::ValueTarget&) { return true; },
-            [](const hir::ProceduralVarRef&) { return false; }},
-        cell.cell);
-    if (!read->compared.has_value() || !sealed) {
-      ReportCell(
-          unit, frame.Builder(), report, support::BuiltinFn::kAccessReportAdd,
-          *read);
+auto StateSummary(
+    Lowerer& lowerer, AccessSummaryBuilder& record,
+    const hir::AccessSummary& summary) -> diag::Result<void> {
+  if (summary.unreportable.has_value()) {
+    record.Refuse(summary.unreportable->why, summary.unreportable->span);
+    return {};
+  }
+  const WalkFrame& frame = record.Frame();
+  for (const hir::StaticPrefix& cell : summary.reads) {
+    const ReportedCell read = StatedCellOf(lowerer, frame, cell);
+    if (!read.compared.has_value()) {
+      record.AddRead(read.storage, read.part);
       continue;
     }
-    auto observation = DeclarePartObservation(lowerer, frame, *read->compared);
-    if (!observation) return std::unexpected(std::move(observation.error()));
-    mir::Builder block = frame.Builder();
-    const PartOperands part = OperandsOf(unit, block, read->part);
-    ActOnReport(
-        unit, block, report, support::BuiltinFn::kAccessReportAddCompared,
-        {read->place, part.steps, part.first, part.count,
-         block.ReadLocal(*observation, unit.builtins.observation)});
+    const hir::ExprId select = *read.compared;
+    auto compared =
+        record.AddCompared(read.storage, read.part, [&](const WalkFrame& at) {
+          return DeclarePartObservation(lowerer, at, select);
+        });
+    if (!compared) return compared;
   }
-  // What is excluded is taken out of what the list reads (LRM 9.2.2.2.1), so
-  // only a static the body declares, or a part it writes all of, is excluded,
-  // and only where it names no larger part than that, which would take out
-  // more than the list excludes. A write that lands as the body runs is stated
-  // written, which excludes it as well.
-  for (const hir::StaticPrefix& static_prefix : accesses.declared_statics) {
-    auto declared = ReportedCellOf(lowerer, frame, static_prefix);
-    if (!declared) return std::unexpected(std::move(declared.error()));
-    if (declared->part.inexact) continue;
-    ReportCell(
-        unit, frame.Builder(), report, support::BuiltinFn::kAccessReportExclude,
-        *declared);
+  for (const hir::StaticPrefix& cell : summary.declared_statics) {
+    const ReportedCell declared = StatedCellOf(lowerer, frame, cell);
+    record.AddDeclaredStatic(declared.storage, declared.part);
   }
-  for (const hir::WrittenPart& written : accesses.written_parts) {
-    switch (written.lands) {
-      case hir::WriteLands::kAsTheBodyRuns:
-        continue;
-      case hir::WriteLands::kInTheNbaRegion:
-        break;
+  for (const hir::WrittenPart& written : summary.writes) {
+    const ReportedCell cell = StatedCellOf(lowerer, frame, written.prefix);
+    record.AddWritten(cell.storage, cell.part, written.lands, written.reach);
+  }
+  for (const hir::ExprId call : summary.calls) {
+    auto entered = ResolveBodiesEntered(lowerer, frame, call);
+    if (!entered) return std::unexpected(std::move(entered.error()));
+    for (const ResolvedCallee& callee : *entered) {
+      record.AddCall(callee);
     }
-    auto cell = ReportedCellOf(lowerer, frame, written.prefix);
-    if (!cell) return std::unexpected(std::move(cell.error()));
-    if (WritesAllOf(written, *cell)) {
-      ReportCell(
-          unit, frame.Builder(), report,
-          support::BuiltinFn::kAccessReportExclude, *cell);
-    }
-  }
-  return ReportWritten(lowerer, frame, accesses, report);
-}
-
-template <typename Lowerer>
-auto ReportWritten(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::Accesses& accesses,
-    mir::LocalId report) -> diag::Result<void> {
-  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  // A static prefix naming a larger part than is written, or a write somewhere
-  // inside one, is stated as a write somewhere inside that part, which orders
-  // every reader of it.
-  for (const hir::WrittenPart& written : accesses.written_parts) {
-    switch (written.lands) {
-      case hir::WriteLands::kAsTheBodyRuns:
-        break;
-      case hir::WriteLands::kInTheNbaRegion:
-        continue;
-    }
-    auto cell = ReportedCellOf(lowerer, frame, written.prefix);
-    if (!cell) return std::unexpected(std::move(cell.error()));
-    ReportCell(
-        unit, frame.Builder(), report,
-        WritesAllOf(written, *cell)
-            ? support::BuiltinFn::kAccessReportAddWritten
-            : support::BuiltinFn::kAccessReportAddWrittenSomewhereInside,
-        *cell);
-  }
-  for (const hir::ExprId call : accesses.calls) {
-    auto made = EmitReportingCall(lowerer, frame, call, report);
-    if (!made) return std::unexpected(std::move(made.error()));
   }
   return {};
+}
+
+void StateBodyAccesses(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::LocalId report,
+    support::BuiltinFn entry, mir::ExprId summary,
+    std::optional<mir::ExprId> on) {
+  const mir::TypeId erased = mir::ErasedPointer(unit.types);
+  ActOnReport(
+      unit, block, report, entry,
+      {summary,
+       on.has_value()
+           ? block.Add(
+                 mir::Expr{
+                     .data = mir::CastExpr{.operand = *on}, .type = erased})
+           : block.Add(mir::Expr{.data = mir::NullLiteral{}, .type = erased})});
 }
 
 auto DeclareObservation(
@@ -806,7 +774,7 @@ auto BuildStorageChangeTrigger(
       unit, frame, block, support::BuiltinFn::kObservationOnReaching, {});
   const mir::ExprId place = WatchedPlaceOf(unit, block, storage);
   return ConstructTrigger(
-      unit, block, place, observation, WatchedPart{},
+      unit, block, place, observation, WholeOperands(unit, block),
       support::EventEdge::kAnyChange);
 }
 
@@ -863,16 +831,16 @@ auto BuildContinuousWaitStmt(
 }
 
 auto HoldImplicitList(
-    const WalkFrame& frame, ProcessLowerer& lowerer,
-    const hir::Accesses& accesses) -> diag::Result<HeldWait> {
+    const WalkFrame& frame, const ProcessLowerer& lowerer,
+    mir::ConstantId summary) -> HeldWait {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
-  // A report no evaluation makes, so a function called to report into it runs
-  // nothing of its body.
   const mir::LocalId pointer = DeclareReport(
       unit, frame, support::BuiltinFn::kAccessReportForImplicitList);
-  auto reported = ReportAccesses(lowerer, frame, accesses, pointer);
-  if (!reported) return std::unexpected(std::move(reported.error()));
+  StateBodyAccesses(
+      unit, block, pointer, support::BuiltinFn::kAccessReportReportAccesses,
+      mir::BuildConstantAddress(unit, summary, block),
+      block.Read(block.Add(MakeSelfRefExpr(frame))));
   ActOnReport(
       unit, block, pointer,
       support::BuiltinFn::kAccessReportSettleAsImplicitList, {});
@@ -897,28 +865,44 @@ auto HoldImplicitList(
       .type = wait_type};
 }
 
-auto ReportDriveWritten(
-    const mir::CompilationUnit& unit, const WalkFrame& frame,
-    const DriveDestination& destination, mir::LocalId report)
+auto StateDriveWritten(
+    const StructuralScopeLowerer& lowerer, AccessSummaryBuilder& record,
+    const DriveDestination& destination, const DriveWrites& writes)
     -> diag::Result<void> {
-  mir::Builder block = frame.Builder();
-  auto named = destination(frame);
-  if (!named) return std::unexpected(std::move(named.error()));
-  for (const AccessPath& place : PlacesWritten(unit, block, *named)) {
-    const auto* storage = std::get_if<mir::ExprId>(&place.owner);
-    if (storage == nullptr) continue;
-    const ReportedCell cell{
-        .place = WatchedPlaceOf(unit, block, *storage),
-        .part = WatchedPartOf(unit, block, place),
-        .compared = std::nullopt};
-    ReportCell(
-        unit, block, report,
-        cell.part.inexact
-            ? support::BuiltinFn::kAccessReportAddWrittenSomewhereInside
-            : support::BuiltinFn::kAccessReportAddWritten,
-        cell);
-  }
-  return {};
+  const WalkFrame& frame = record.Frame();
+  return std::visit(
+      Overloaded{
+          [&](std::span<const hir::StaticPrefix> parts) -> diag::Result<void> {
+            for (const hir::StaticPrefix& part : parts) {
+              const ReportedCell cell = StatedCellOf(lowerer, frame, part);
+              const hir::WrittenPart write = hir::WriteOf(
+                  part, support::WriteLands::kAsTheBodyRuns,
+                  support::WriteReach::kWhole);
+              record.AddWritten(
+                  cell.storage, cell.part, write.lands, write.reach);
+            }
+            return {};
+          },
+          [&](WholeDestination) -> diag::Result<void> {
+            const mir::CompilationUnit& unit = lowerer.Owner().Unit();
+            auto named = destination(frame);
+            if (!named) return std::unexpected(std::move(named.error()));
+            for (const AccessPath& place :
+                 PlacesWritten(unit, frame.Builder(), *named)) {
+              std::visit(
+                  Overloaded{
+                      [&](mir::ExprId storage) {
+                        record.AddWritten(
+                            storage, hir::PositionsOf(hir::WholeCell{}),
+                            support::WriteLands::kAsTheBodyRuns,
+                            support::WriteReach::kWhole);
+                      },
+                      [](const ObjectProperty&) {}},
+                  place.owner);
+            }
+            return {};
+          }},
+      writes);
 }
 
 // One instantiation per lowering a wait is built in.
@@ -928,15 +912,12 @@ template auto BuildObservableCellExpr(
 template auto BuildObservableCellExpr(
     mir::Builder, const WalkFrame&, const mir::CompilationUnit&,
     const StructuralScopeLowerer&, const hir::ValueTarget&) -> mir::ExprId;
-template auto ReportAccesses(
-    ProcessLowerer&, const WalkFrame&, const hir::Accesses&, mir::LocalId)
+template auto StateSummary(
+    ProcessLowerer&, AccessSummaryBuilder&, const hir::AccessSummary&)
     -> diag::Result<void>;
-template auto ReportAccesses(
-    const StructuralScopeLowerer&, const WalkFrame&, const hir::Accesses&,
-    mir::LocalId) -> diag::Result<void>;
-template auto ReportWritten(
-    ProcessLowerer&, const WalkFrame&, const hir::Accesses&, mir::LocalId)
-    -> diag::Result<void>;
+template auto StateSummary(
+    const StructuralScopeLowerer&, AccessSummaryBuilder&,
+    const hir::AccessSummary&) -> diag::Result<void>;
 template auto BuildValueChangeTrigger(
     mir::Builder, const WalkFrame&, ProcessLowerer&, const hir::PrefixCell&)
     -> diag::Result<mir::ExprId>;
@@ -952,12 +933,12 @@ template auto BuildWaitOnStmt(
 template auto BuildWaitOnStmt(
     mir::Builder, mir::Builder, const WalkFrame&, const StructuralScopeLowerer&,
     std::span<const ObservedLeaf>) -> diag::Result<mir::Stmt>;
-template auto ReportCells(
+template void ReportCells(
     ProcessLowerer&, const WalkFrame&, mir::LocalId,
-    std::span<const hir::StaticPrefix>) -> diag::Result<void>;
-template auto ReportCells(
+    std::span<const hir::StaticPrefix>);
+template void ReportCells(
     const StructuralScopeLowerer&, const WalkFrame&, mir::LocalId,
-    std::span<const hir::StaticPrefix>) -> diag::Result<void>;
+    std::span<const hir::StaticPrefix>);
 template auto BuildValueChangeWaitStmt(
     mir::Builder, const WalkFrame&, ProcessLowerer&,
     std::span<const hir::StaticPrefix>) -> diag::Result<mir::Stmt>;

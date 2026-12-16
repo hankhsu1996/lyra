@@ -31,6 +31,7 @@
 #include "lyra/hir/structural_data_object.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/unit_signature.hpp"
+#include "lyra/lowering/ast_to_hir/accesses.hpp"
 #include "lyra/lowering/ast_to_hir/connected_interface.hpp"
 #include "lyra/lowering/ast_to_hir/expression/slang_atoms.hpp"
 #include "lyra/lowering/ast_to_hir/instance_array_shape.hpp"
@@ -553,6 +554,17 @@ auto ConnectDataPort(
         span);
   };
   const auto part_cell = [&] { return frame.Exprs().Add(port_part()); };
+  const auto member_cell = [&] {
+    return unit_lowerer.RoutedMemberCell(child.home_frame, port_route);
+  };
+  // Where an input lands is numbered by the member's type.
+  unit_lowerer.ReadTypeDefinitions();
+  const InputPart input{
+      .unit = &unit_lowerer.Unit(),
+      .route = &port_route,
+      .cell = member_cell,
+      .path = port_path,
+      .part = part_cell};
   // A merged connection is not a directional edge: it states that positions of
   // the nets on both sides are one physical net, resolving over the
   // contributions of all of them (LRM 23.3.3, 23.3.3.7), so it reads nothing,
@@ -575,7 +587,7 @@ auto ConnectDataPort(
         hir::PortConnection{
             .span = span,
             .instance = child.step,
-            .kind = UnconnectedInputConnection(pull, port_route, part_cell)});
+            .kind = UnconnectedInputConnection(pull, input)});
     return {};
   }
 
@@ -583,6 +595,12 @@ auto ConnectDataPort(
   hir::PortEndpoint endpoint;
   hir::ExprId peer{};
   std::vector<hir::StaticPrefix> sensitivity;
+  std::vector<hir::StaticPrefix> writes;
+  const auto land_input = [&] {
+    InputLanding landing = InputPortLanding(input);
+    endpoint = std::move(landing.endpoint);
+    writes = std::move(landing.writes);
+  };
 
   switch (direction) {
     case support::PortDirection::kInput: {
@@ -594,7 +612,7 @@ auto ConnectDataPort(
               "ConnectDataPort: a port the front end filled from its default "
               "publishes the subroutine evaluating it");
         }
-        endpoint = InputPortEndpoint(port_route, part_cell);
+        land_input();
         peer = frame.Exprs().Add(ChildPortDefault(
             unit_lowerer, child, *declared.default_value, span));
         break;
@@ -607,7 +625,7 @@ auto ConnectDataPort(
           unit_lowerer, *port, member.storage, *child.instance, operand, span);
       if (!merges) return std::unexpected(std::move(merges.error()));
       if (*merges) return join(operand);
-      endpoint = InputPortEndpoint(port_route, part_cell);
+      land_input();
       auto peer_or = scope.LowerExpr(*expr, frame);
       if (!peer_or) return std::unexpected(std::move(peer_or.error()));
       peer = frame.Exprs().Add(*std::move(peer_or));
@@ -637,9 +655,12 @@ auto ConnectDataPort(
       auto peer_or = scope.LowerExpr(*target, frame);
       if (!peer_or) return std::unexpected(std::move(peer_or.error()));
       peer = frame.Exprs().Add(*std::move(peer_or));
-      sensitivity = {hir::StaticPrefix{
-          .cell = unit_lowerer.RoutedMemberCell(child.home_frame, port_route),
-          .part = hir::WholeCell{}}};
+      sensitivity = {
+          hir::StaticPrefix{.cell = member_cell(), .part = hir::WholeCell{}}};
+      auto written =
+          CellsOfDrivenTarget(scope, frame, *target, *child.instance, peer);
+      if (!written) return std::unexpected(std::move(written.error()));
+      writes = *std::move(written);
       break;
     }
     case support::PortDirection::kRef: {
@@ -690,7 +711,8 @@ auto ConnectDataPort(
               .direction = direction,
               .endpoint = std::move(endpoint),
               .peer = peer,
-              .sensitivity = std::move(sensitivity)}});
+              .sensitivity = std::move(sensitivity),
+              .writes = std::move(writes)}});
   return {};
 }
 

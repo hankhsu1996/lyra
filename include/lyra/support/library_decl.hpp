@@ -199,6 +199,15 @@ enum class LibraryDecl : std::uint8_t {
   kLexicalScopeRecord,
   kScopeDeclarations,
   kScopeCallable,
+  kLocationOp,
+  kLocation,
+  kPosition,
+  kStaticPrefix,
+  kWrittenPart,
+  kCallSite,
+  kTrampoline,
+  kRefusal,
+  kAccessSummary,
   kProcessDefinition,
   kReactionDefinition,
   kClassObjectInfo,
@@ -1351,7 +1360,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     // handed, and keeps a share only of the objects it was handed whole.
     case LibraryDecl::kAccessReport: {
       static constexpr LibraryDeclData kAccessReport = kPayload(
-          "access report", "access_report", kWordsNeedingEnd(192),
+          "access report", "access_report", kWordsNeedingEnd(216),
           "lyra::runtime::AccessReport", LifetimeCategory::kPointer);
       return &kAccessReport;
     }
@@ -1657,6 +1666,56 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           "scope callable", "lyra::abi::ScopeCallable",
           LifetimeCategory::kNotAPointer);
       return &kScopeCallable;
+    }
+    case LibraryDecl::kLocationOp: {
+      static constexpr LibraryDeclData kLocationOp = kNamedByAddress(
+          "location op", "lyra::abi::LocationOp",
+          LifetimeCategory::kNotAPointer);
+      return &kLocationOp;
+    }
+    case LibraryDecl::kLocation: {
+      static constexpr LibraryDeclData kLocation = kNamedByAddress(
+          "location", "lyra::abi::Location", LifetimeCategory::kNotAPointer);
+      return &kLocation;
+    }
+    case LibraryDecl::kPosition: {
+      static constexpr LibraryDeclData kPosition = kNamedByAddress(
+          "position", "lyra::abi::Position", LifetimeCategory::kNotAPointer);
+      return &kPosition;
+    }
+    case LibraryDecl::kStaticPrefix: {
+      static constexpr LibraryDeclData kStaticPrefix = kNamedByAddress(
+          "static prefix", "lyra::abi::StaticPrefix",
+          LifetimeCategory::kNotAPointer);
+      return &kStaticPrefix;
+    }
+    case LibraryDecl::kWrittenPart: {
+      static constexpr LibraryDeclData kWrittenPart = kNamedByAddress(
+          "written part", "lyra::abi::WrittenPart",
+          LifetimeCategory::kNotAPointer);
+      return &kWrittenPart;
+    }
+    case LibraryDecl::kCallSite: {
+      static constexpr LibraryDeclData kCallSite = kNamedByAddress(
+          "call site", "lyra::abi::CallSite", LifetimeCategory::kNotAPointer);
+      return &kCallSite;
+    }
+    case LibraryDecl::kTrampoline: {
+      static constexpr LibraryDeclData kTrampoline = kNamedByAddress(
+          "trampoline", "lyra::abi::Trampoline",
+          LifetimeCategory::kNotAPointer);
+      return &kTrampoline;
+    }
+    case LibraryDecl::kRefusal: {
+      static constexpr LibraryDeclData kRefusal = kNamedByAddress(
+          "refusal", "lyra::abi::Refusal", LifetimeCategory::kNotAPointer);
+      return &kRefusal;
+    }
+    case LibraryDecl::kAccessSummary: {
+      static constexpr LibraryDeclData kAccessSummary = kNamedByAddress(
+          "access summary", "lyra::abi::AccessSummary",
+          LifetimeCategory::kNotAPointer);
+      return &kAccessSummary;
     }
     case LibraryDecl::kProcessDefinition: {
       static constexpr LibraryDeclData kProcessDefinition = kNamedByAddress(

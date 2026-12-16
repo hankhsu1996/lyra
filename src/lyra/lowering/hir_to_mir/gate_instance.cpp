@@ -184,7 +184,7 @@ auto ValueOnly(BuiltDriveValue value) -> BuiltDrive {
 
 // An output terminal of a gate and what drives it.
 struct DrivenOutput {
-  hir::ExprId output;
+  const hir::GateOutput* output;
   BuiltDrive source;
 };
 
@@ -197,16 +197,16 @@ auto DrivenOutputsOf(
       Overloaded{
           [&](const hir::NInputGate& n) -> std::vector<DrivenOutput> {
             return {DrivenOutput{
-                .output = n.output,
+                .output = &n.output,
                 .source =
                     ValueOnly(LogicOver(lowerer, LogicOf(n.type), n.inputs))}};
           },
           [&](const hir::NOutputGate& n) -> std::vector<DrivenOutput> {
             std::vector<DrivenOutput> outputs;
-            for (const hir::ExprId output : n.outputs) {
+            for (const hir::GateOutput& output : n.outputs) {
               outputs.push_back(
                   DrivenOutput{
-                      .output = output,
+                      .output = &output,
                       .source = ValueOnly(LogicOver(
                           lowerer, LogicOf(n.type), std::span(&n.input, 1)))});
             }
@@ -215,7 +215,7 @@ auto DrivenOutputsOf(
           [&](const hir::EnableGate& e) -> std::vector<DrivenOutput> {
             const EnableLogic logic = LogicOf(e.type);
             return {DrivenOutput{
-                .output = e.output,
+                .output = &e.output,
                 .source = BuiltDrive{
                     .value =
                         LogicOver(lowerer, logic.value, std::span(&e.data, 1)),
@@ -227,9 +227,9 @@ auto DrivenOutputsOf(
           // (LRM 22.9), so its value is already at its target's type.
           [&](const hir::PullGate& p) -> std::vector<DrivenOutput> {
             const mir::TypeId connected = lowerer.Owner().TranslateType(
-                lowerer.HirScope().exprs.Get(p.output).type);
+                lowerer.HirScope().exprs.Get(p.output.target).type);
             return {DrivenOutput{
-                .output = p.output,
+                .output = &p.output,
                 .source = ValueOnly(
                     FilledWith(lowerer, connected, PulledBit(p.type)))}};
           }},
@@ -245,7 +245,8 @@ auto LowerGateInstance(
     -> diag::Result<std::vector<std::optional<ProcessCode>>> {
   std::vector<std::optional<ProcessCode>> drives;
   for (const DrivenOutput& driven : DrivenOutputsOf(lowerer, gate)) {
-    const hir::Expr& target = lowerer.HirScope().exprs.Get(driven.output);
+    const hir::Expr& target =
+        lowerer.HirScope().exprs.Get(driven.output->target);
     auto code = LowerContinuousDrive(
         lowerer, ctor_frame.WithSpan(gate.span),
         resolve_frame.WithSpan(gate.span), init_frame.WithSpan(gate.span),
@@ -258,7 +259,9 @@ auto LowerGateInstance(
             .strength = gate.strength,
             .transition = TransitionOf::kOutput,
             .delay = gate.delay,
-            .sensitivity = gate.sensitivity_list});
+            .sensitivity = gate.sensitivity_list,
+            .writes =
+                std::span<const hir::StaticPrefix>(driven.output->writes)});
     if (!code) return std::unexpected(std::move(code.error()));
     drives.push_back(*std::move(code));
   }

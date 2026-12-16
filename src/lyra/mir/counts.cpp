@@ -47,7 +47,7 @@ auto IsCoroutine(const CompilationUnit& unit, const CallableCode& code)
 // does not compile here until it is said what kind of thing it is, or that it
 // is none.
 void Add(const CompilationUnit& unit, ClassId id, HeldByClasses& held) {
-  const auto& [defining_unit, identity, base, implements, conforming, entries, dispatch, interface_tables, is_final, is_interface, self_pointer_type, scope_declarations, fields, named_fields, contained, static_properties, named_static_properties, named_callables, library_callbacks, run_time_class, declaring_instance_recorder, copy_assignment, link, initialize, exports, definition] =
+  const auto& [defining_unit, identity, base, implements, conforming, entries, dispatch, interface_tables, is_final, is_interface, self_pointer_type, scope_declarations, fields, named_fields, contained, static_properties, named_static_properties, named_callables, library_callbacks, run_time_class, declaring_instance_recorder, copy_assignment, link, initialize, exports] =
       unit.GetClass(id);
   // What another unit defines is declared here, and held there.
   if (defining_unit.has_value()) {
@@ -146,8 +146,9 @@ auto CountsOf(const CompilationUnit& unit) -> std::vector<statistics::Count> {
   // on it are answers to questions asked of it, which no unit states, its
   // phase says where it stands, and its builtin types and the library's
   // structures are the same in every unit, so none of these is counted. The
-  // table of callables is counted through what declares each.
-  const auto& [name, body_name, source_name, types, constants, builtins, library_records, classes, content, callables, named_callables, static_variables, named_static_variables, static_data, foreign_scope_entries, records, closures, layouts, phase] =
+  // table of callables is counted through what declares each, and the static
+  // data the unit defines are counted among the static data it holds.
+  const auto& [name, body_name, source_name, types, constants, builtins, library_records, classes, content, callables, named_callables, static_variables, named_static_variables, static_data, static_data_definitions, foreign_scope_entries, records, closures, layouts, phase] =
       unit;
 
   HeldByClasses in_classes;

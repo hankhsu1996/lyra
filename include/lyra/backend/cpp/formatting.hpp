@@ -10,39 +10,14 @@
 #include "lyra/backend/cpp/target_text.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/support/linkage.hpp"
 
 namespace lyra::backend::cpp {
 
-// Which C++ declaration a variable is written as. Each is one of the forms the
-// language has, named as the language names it:
-//
-//   kNonStaticDataMember                T name{};                       class
-//   kInlineStaticDataMember             inline static T name{};         class
-//   kStaticDataMemberDeclaration        static T name;                  class
-//   kStaticDataMemberDefinition         T Class::name = value; namespace
-//   kInlineStaticDataMemberDefinition   inline T Class::name = value; namespace
-//   kExternDeclaration                  extern T name; namespace
-//   kExternDefinition                   extern T name = value; namespace
-//   kNamespaceScopeDefinition           T name = value; namespace
-//
-// An inline static data member is defined where the class is, however many
-// files include it. One that is not inline is declared in the class and defined
-// once outside it, which is what a member whose value names something only the
-// code file declares has to be; or defined outside it inline, after the class
-// in the header, where every file stating the class defines it alike. A
-// variable of the namespace another unit may name is declared `extern` in the
-// header and defined in the code file; a constant one is defined `extern` too,
-// since a namespace-scope `const` is otherwise one of its file's own.
-enum class VariableForm : std::uint8_t {
-  kNonStaticDataMember,
-  kInlineStaticDataMember,
-  kStaticDataMemberDeclaration,
-  kStaticDataMemberDefinition,
-  kInlineStaticDataMemberDefinition,
-  kExternDeclaration,
-  kExternDefinition,
-  kNamespaceScopeDefinition,
-};
+// These specifiers -- `static`, `extern`, `inline`, `constexpr`, a weak
+// definition's attribute, a language linkage -- are spelled here and nowhere
+// else, each derived from what the declaration states, as clang's
+// `DeclPrinter` prints a declaration's specifiers from the declaration alone.
 
 // Whether a variable may change after it is defined: it may; it may not; or
 // it may not and its value is known while the program is compiled, so the
@@ -53,105 +28,222 @@ enum class Constness : std::uint8_t {
   kConstexpr,
 };
 
-// What qualifies the name of a definition written outside the class declaring
-// it: the class, or the part of it only its unit's code reads.
-using DefinitionQualifier = std::variant<ClassPath, ClassDetailPath>;
-
-// A variable declaration, described by what the caller knows: which form it
-// takes, whether it may change, its type and name, for a definition written
-// outside its class the class that qualifies the name, and how the definition
-// is linked where its linkage is spelled. The specifiers and punctuation those
-// imply are chosen in one place, below, so no two sites write the same
-// declaration differently.
-struct VariableDeclaration {
-  VariableForm form = VariableForm::kNonStaticDataMember;
-  Constness constness = Constness::kMutable;
-  CppType type;
-  CppName name;
-  std::optional<DefinitionQualifier> qualifier = std::nullopt;
-  std::string_view linkage_specifiers = {};
-};
-
-[[nodiscard]] inline auto StorageSpecifiers(VariableForm form)
-    -> std::string_view {
-  switch (form) {
-    case VariableForm::kNonStaticDataMember:
-      return "";
-    case VariableForm::kInlineStaticDataMember:
-      return "inline static ";
-    case VariableForm::kStaticDataMemberDeclaration:
-      return "static ";
-    case VariableForm::kStaticDataMemberDefinition:
-      return "";
-    case VariableForm::kInlineStaticDataMemberDefinition:
-      return "inline ";
-    case VariableForm::kExternDeclaration:
-    case VariableForm::kExternDefinition:
-      return "extern ";
-    case VariableForm::kNamespaceScopeDefinition:
-      return "";
-  }
-  throw InternalError("backend::cpp: unknown variable form");
-}
-
-inline void WriteDeclarationUpToTheValue(
-    TargetText& out, const VariableDeclaration& variable) {
-  out.OpenLine();
-  out += variable.linkage_specifiers;
-  out += StorageSpecifiers(variable.form);
-  switch (variable.constness) {
+inline void WriteConstness(TargetText& out, Constness constness) {
+  switch (constness) {
     case Constness::kMutable:
-      break;
+      return;
     case Constness::kConst:
       out += "const ";
-      break;
+      return;
     case Constness::kConstexpr:
       out += "constexpr ";
-      break;
+      return;
   }
-  Write(out, variable.type, " ");
-  if (variable.qualifier.has_value()) {
-    std::visit(
-        Overloaded{
-            [&](const ClassPath& path) { Write(out, path, "::"); },
-            [&](const ClassDetailPath& path) { Write(out, path, "::"); }},
-        *variable.qualifier);
-  }
-  Write(out, variable.name);
+  throw InternalError("backend::cpp: unknown constness");
 }
 
-// A declaration with no value: `T name;` where it is only a declaration, and
-// `T name{};` where it is a definition, so a scalar starts at zero rather than
-// at whatever the memory held.
-inline void WriteDeclaration(
-    TargetText& out, const VariableDeclaration& variable) {
-  WriteDeclarationUpToTheValue(out, variable);
-  switch (variable.form) {
-    case VariableForm::kStaticDataMemberDeclaration:
-    case VariableForm::kExternDeclaration:
-      break;
-    case VariableForm::kNonStaticDataMember:
-    case VariableForm::kInlineStaticDataMember:
-    case VariableForm::kStaticDataMemberDefinition:
-    case VariableForm::kInlineStaticDataMemberDefinition:
-    case VariableForm::kExternDefinition:
-    case VariableForm::kNamespaceScopeDefinition:
-      out += "{}";
-      break;
+// Where a definition's text is written: in a header, which every file stating
+// what it defines reads, in one code file, or in a code file of its own, which
+// every unit stating it writes alike and the project keeps one of.
+enum class WrittenIn : std::uint8_t { kHeader, kCodeFile, kOwnFile };
+
+// How a definition is written: how the unit links it, and where its text goes.
+struct DefinedAs {
+  support::Linkage linkage;
+  WrittenIn in;
+};
+
+// What C++ spells a definition's linkage with where it is written. A shared
+// one is inline in a header, where every file reading it defines it, weak in
+// a code file, where a file that only declares it still finds the one the
+// link keeps, and nothing in a file of its own, which the project compiles
+// once. What only this file names is in the namespace with no name, which
+// the layout of the file says, and one defined once needs nothing.
+[[nodiscard]] inline auto SpecifiersOf(DefinedAs defined) -> std::string_view {
+  switch (defined.linkage) {
+    case support::Linkage::kInternal:
+    case support::Linkage::kExternal:
+      return "";
+    case support::Linkage::kShared:
+      switch (defined.in) {
+        case WrittenIn::kHeader:
+          return "inline ";
+        case WrittenIn::kCodeFile:
+          return "[[gnu::weak]] ";
+        case WrittenIn::kOwnFile:
+          return "";
+      }
+      throw InternalError(
+          "backend::cpp: unknown place a definition is written");
   }
-  out += ";\n";
+  throw InternalError("backend::cpp: unknown linkage");
 }
 
-// A definition with a value, `T name = value;`, where `write_value` writes the
-// value.
-template <typename WriteValue>
-void WriteDeclaration(
-    TargetText& out, const VariableDeclaration& variable,
+// `static ` for a member function C++ hands no object as `this`.
+[[nodiscard]] inline auto StaticMemberFunctionSpecifier(
+    const std::optional<ReceiverSpelling>& receiver) -> std::string_view {
+  if (!receiver.has_value()) return "static ";
+  return std::visit(
+      Overloaded{
+          [](const ReceiverFromThis&) -> std::string_view { return ""; },
+          [](ReceiverAsParameter) -> std::string_view { return "static "; }},
+      *receiver);
+}
+
+// Which language's rules a function's name and call follow: C++'s, or C's for
+// one C code calls by its own name (LRM 35.4).
+enum class LanguageLinkage : std::uint8_t { kCpp, kC };
+
+// What a namespace function's declaration is written with: its language
+// linkage, which every declaration of it states alike.
+inline void WriteFreeFunctionDeclarationSpecifiers(
+    TargetText& out, LanguageLinkage language) {
+  switch (language) {
+    case LanguageLinkage::kCpp:
+      return;
+    case LanguageLinkage::kC:
+      out += R"(extern "C" )";
+      return;
+  }
+  throw InternalError("backend::cpp: unknown language linkage");
+}
+
+// What its definition is written with: its language linkage, then how it is
+// linked where its text is written.
+inline void WriteFreeFunctionDefinitionSpecifiers(
+    TargetText& out, LanguageLinkage language, DefinedAs defined) {
+  WriteFreeFunctionDeclarationSpecifiers(out, language);
+  out += SpecifiersOf(defined);
+}
+
+// A non-static data member, `T name{};`: a scalar starts at zero rather than at
+// whatever the memory held, and code run when the object is set up gives it
+// its value.
+template <typename Type, typename Name>
+void WriteNonStaticDataMember(
+    TargetText& out, const Type& type, const Name& name) {
+  out.OpenLine();
+  Write(out, type, " ", name, "{};\n");
+}
+
+// A static data member declared and defined where its class is, however many
+// files include it, `inline static T name{};`.
+template <typename Type, typename Name>
+void WriteInlineStaticDataMember(
+    TargetText& out, const Type& type, const Name& name) {
+  out.OpenLine();
+  Write(out, "inline static ", type, " ", name, "{};\n");
+}
+
+// The declaration of a variable of static storage duration that is not its
+// definition, written in the scope it is a member of: `static const T name;`
+// in its class, `extern const T name;` in its namespace.
+template <typename Type, typename Name>
+void WriteStaticDeclaration(
+    TargetText& out, const VariableScope& scope, Constness constness,
+    const Type& type, const Name& name) {
+  out.OpenLine();
+  std::visit(
+      Overloaded{
+          [&](const StaticDataMemberOf&) { out += "static "; },
+          [&](const NamespaceVariableOf&) { out += "extern "; }},
+      scope);
+  WriteConstness(out, constness);
+  Write(out, type, " ", name, ";\n");
+}
+
+// Whether a definition in a namespace is written `extern`: where it is constant
+// and another file names it, since a constant of a namespace is otherwise its
+// file's own ([basic.link]/3.2). A mutable one is named from other files
+// without it, and so is an inline one (3.2.3). It is written even where an
+// earlier declaration already gives the name its linkage (3.2.4), so the
+// definition's linkage does not rest on which declarations its file includes.
+[[nodiscard]] inline auto NeedsExternOnDefinition(
+    Constness constness, DefinedAs defined) -> bool {
+  switch (constness) {
+    case Constness::kMutable:
+      return false;
+    case Constness::kConst:
+    case Constness::kConstexpr:
+      switch (defined.linkage) {
+        case support::Linkage::kInternal:
+          return false;
+        case support::Linkage::kExternal:
+          return true;
+        case support::Linkage::kShared:
+          switch (defined.in) {
+            case WrittenIn::kHeader:
+              return false;
+            case WrittenIn::kCodeFile:
+            case WrittenIn::kOwnFile:
+              return true;
+          }
+          throw InternalError(
+              "backend::cpp: unknown place a definition is written");
+      }
+      throw InternalError("backend::cpp: unknown linkage");
+  }
+  throw InternalError("backend::cpp: unknown constness");
+}
+
+// The definition of a variable of static storage duration up to its value, as
+// `defined` says it is linked: outside its class, `const T C::name`, or in its
+// namespace, `extern const T name`.
+template <typename Type, typename Name>
+void WriteStaticDefinitionHead(
+    TargetText& out, const VariableScope& scope, DefinedAs defined,
+    Constness constness, const Type& type, const Name& name) {
+  out.OpenLine();
+  out += SpecifiersOf(defined);
+  std::visit(
+      Overloaded{
+          [&](const StaticDataMemberOf& of) {
+            WriteConstness(out, constness);
+            Write(out, type, " ");
+            std::visit([&](const auto& cls) { Write(out, cls, "::"); }, of.cls);
+          },
+          [&](const NamespaceVariableOf&) {
+            if (NeedsExternOnDefinition(constness, defined)) {
+              out += "extern ";
+            }
+            WriteConstness(out, constness);
+            Write(out, type, " ");
+          }},
+      scope);
+  Write(out, name);
+}
+
+// Its one definition, holding what `write_value` writes: `... = value;`.
+template <typename Type, typename Name, typename WriteValue>
+void WriteStaticDefinition(
+    TargetText& out, const VariableScope& scope, DefinedAs defined,
+    Constness constness, const Type& type, const Name& name,
     WriteValue write_value) {
-  WriteDeclarationUpToTheValue(out, variable);
+  WriteStaticDefinitionHead(out, scope, defined, constness, type, name);
   out += " = ";
   write_value(out);
   out += ";\n";
+}
+
+// Its one definition with no value, `... name{};`, so a scalar starts at zero
+// and code run as the program is set up gives it its value.
+template <typename Type, typename Name>
+void WriteStaticDefinition(
+    TargetText& out, const VariableScope& scope, DefinedAs defined,
+    Constness constness, const Type& type, const Name& name) {
+  WriteStaticDefinitionHead(out, scope, defined, constness, type, name);
+  out += "{};\n";
+}
+
+// A constant a function holds for itself, `static const T name = value; `,
+// written in the text of an expression, so it ends on the line it starts.
+template <typename Type, typename Name, typename WriteValue>
+void WriteStaticLocal(
+    TargetText& out, const Type& type, const Name& name,
+    WriteValue write_value) {
+  Write(out, "static const ", type, " ", name, " = ");
+  write_value(out);
+  out += "; ";
 }
 
 // `namespace N {` and its closing `}  // namespace N`.

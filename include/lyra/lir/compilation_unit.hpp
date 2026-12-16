@@ -308,8 +308,10 @@ struct CompilationUnit {
   std::vector<StaticStorage> static_storage;
   // Read-only data the unit defines under a symbol: the definition of each
   // class the unit defines, which the runtime library reads of it, under the
-  // class's definition symbol and linked as the class is; and, in the unit a
-  // build writes beside a body's code, each static datum that code names. The
+  // class's definition symbol and linked as the class is; the record of what
+  // each callable the unit defines accesses, linked as the callable is; and,
+  // in the unit a build writes beside a body's code, each static datum
+  // recording a place that code names. The
   // tables a class's objects dispatch through are not among them: the class
   // states what they hold and a target lays them out.
   std::vector<GlobalConstant> definitions;

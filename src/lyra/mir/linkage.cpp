@@ -83,4 +83,16 @@ auto LinkageOf(const CompilationUnit& unit, const CodeSource& at)
       at);
 }
 
+auto LinkageOf(const CompilationUnit& unit, const StaticDataKey& key)
+    -> support::Linkage {
+  return std::visit(
+      Overloaded{
+          [](const SourceLocation&) { return support::Linkage::kExternal; },
+          [&](const CallableAccesses& of) {
+            return LinkageOf(unit, CallableTarget{.callable = of.callable});
+          },
+          [&](const ClassDefinition& of) { return LinkageOf(unit, of.cls); }},
+      key);
+}
+
 }  // namespace lyra::mir

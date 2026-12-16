@@ -7,6 +7,7 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
+#include "lyra/lowering/hir_to_mir/access_summary.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/callee_interface.hpp"
@@ -24,6 +25,7 @@
 #include "lyra/mir/class_ref.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/static_data_key.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
@@ -42,21 +44,24 @@ auto InvokeSlot(const ExternBinding& binding) -> mir::VirtualSlot {
   return mir::VirtualSlot{.introduced_by = binding.invoked};
 }
 
-// A call of the definition `handle` holds, on `arguments`.
-auto CallOfDefinition(
+// The definition `handle` holds, as what a call enters.
+auto DefinitionCallee(
     mir::CompilationUnit& unit, mir::Builder block,
-    const ExternBinding& binding, mir::ExprId handle,
+    const ExternBinding& binding, mir::ExprId handle) -> mir::Callee {
+  return mir::Virtual{
+      .receiver =
+          block.Deref(unit.types, handle, ObjectTypeOf(unit, binding.callback)),
+      .slot = InvokeSlot(binding)};
+}
+
+// A call of `callee`, which `binding` answers, on `arguments`.
+auto CallOf(
+    const ExternBinding& binding, mir::Callee callee,
     std::vector<mir::ExprId> arguments) -> mir::Expr {
   return mir::Expr{
       .data =
           mir::CallExpr{
-              .callee =
-                  mir::Virtual{
-                      .receiver = block.Deref(
-                          unit.types, handle,
-                          ObjectTypeOf(unit, binding.callback)),
-                      .slot = InvokeSlot(binding)},
-              .arguments = std::move(arguments)},
+              .callee = std::move(callee), .arguments = std::move(arguments)},
       .type = binding.invoke.result_type};
 }
 
@@ -191,7 +196,9 @@ auto RunDefinition(
                                   .payload;
   auto completed = BindCompletion(
       unit_lowerer, frame,
-      CallOfDefinition(unit, block, binding, handle, std::move(formals)),
+      CallOf(
+          binding, DefinitionCallee(unit, block, binding, handle),
+          std::move(formals)),
       payload, writebacks);
   if (!completed) return std::unexpected(std::move(completed.error()));
   return {};
@@ -404,10 +411,10 @@ void InitializeExternStorage(
   throw InternalError("hir_to_mir: unknown ExternForm");
 }
 
-auto ExternFunctionCode(
-    UnitLowerer& unit_lowerer, mir::ClassId owner, mir::FieldId storage,
-    const ExternBinding& binding, source::SpanId declared)
-    -> mir::CallableCode {
+void StateExternFunction(
+    UnitLowerer& unit_lowerer, mir::CallableId callable, mir::ClassId owner,
+    mir::FieldId storage, const ExternBinding& binding,
+    source::SpanId declared) {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::CallableCode code =
       BodyOfPrototype(unit_lowerer, binding.invoke, owner, declared);
@@ -418,10 +425,14 @@ auto ExternFunctionCode(
           OwnObject(unit, block, code, owner),
           mir::ClassFieldTarget{.owner = owner, .slot = storage},
           binding.handle)));
+  const mir::Callee callee = DefinitionCallee(unit, block, binding, kept);
   AnswerWithCall(
-      unit, block, code,
-      CallOfDefinition(unit, block, binding, kept, FormalsOf(block, code)));
-  return code;
+      unit, block, code, CallOf(binding, callee, FormalsOf(block, code)));
+  // A call of it reaches the definition through the callback, which states
+  // what that accesses.
+  std::optional<mir::ConstantValue> accesses =
+      CallingSummary(unit, code, callee);
+  StateSubroutine(unit, callable, std::move(code), std::move(accesses));
 }
 
 auto ExternBindCode(
@@ -499,30 +510,29 @@ auto DefineExternCallback(
 
   mir::CallableCode invoke =
       BodyOfPrototype(unit_lowerer, binding.invoke, id, declared_at);
+  std::optional<mir::ConstantValue> accesses;
   {
     mir::Builder block(invoke.Body(), invoke.span);
     const mir::ExprId object_held = block.Read(block.Add(
         mir::MakeFieldAccessExpr(
             OwnObject(unit, block, invoke, id),
             mir::ClassFieldTarget{.owner = id, .slot = held}, owner_pointer)));
-    const mir::ExprId on =
-        block.Deref(unit.types, object_held, ObjectTypeOf(unit, owner));
-    std::vector<mir::ExprId> formals = FormalsOf(block, invoke);
+    const mir::Callee callee = mir::Direct{
+        .target = mir::CallableTarget{.callable = definition},
+        .receiver =
+            block.Deref(unit.types, object_held, ObjectTypeOf(unit, owner))};
     AnswerWithCall(
-        unit, block, invoke,
-        mir::Expr{
-            .data =
-                mir::CallExpr{
-                    .callee =
-                        mir::Direct{
-                            .target =
-                                mir::CallableTarget{.callable = definition},
-                            .receiver = on},
-                    .arguments = std::move(formals)},
-            .type = invoke.result_type});
+        unit, block, invoke, CallOf(binding, callee, FormalsOf(block, invoke)));
+    // What answering accesses is what the definition does, on the object it
+    // holds.
+    accesses = CallingSummary(unit, invoke, callee);
   }
   const mir::CallableId answering = unit.AddClassCallable(
       id, mir::IntroducesVirtualSlot{}, std::move(invoke));
+  if (accesses.has_value()) {
+    unit.DefineStaticData(
+        mir::CallableAccesses{.callable = answering}, *std::move(accesses));
+  }
   cls.named_callables.push_back(
       mir::NamedCallable{.name = "invoke", .body = answering});
   cls.conforming.push_back(

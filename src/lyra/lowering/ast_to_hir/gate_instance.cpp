@@ -21,6 +21,7 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/delay3.hpp"
+#include "lyra/lowering/ast_to_hir/accesses.hpp"
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
 #include "lyra/lowering/ast_to_hir/strength.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
@@ -84,14 +85,20 @@ auto StructuralScopeLowerer::LowerGateInstance(
     if (!lowered) return std::unexpected(std::move(lowered.error()));
     return frame.Exprs().Add(*std::move(lowered));
   };
-  const auto output = [&](std::size_t index) -> diag::Result<hir::ExprId> {
+  const auto output = [&](std::size_t index) -> diag::Result<hir::GateOutput> {
     const slang::ast::Expression& terminal = *terminals[index];
     if (terminal.kind != slang::ast::ExpressionKind::Assignment) {
       throw InternalError(
           "LowerGateInstance: the front end binds a gate's output terminal as "
           "an assignment to it");
     }
-    return lower(terminal.as<slang::ast::AssignmentExpression>().left());
+    const slang::ast::Expression& target =
+        terminal.as<slang::ast::AssignmentExpression>().left();
+    auto lowered = lower(target);
+    if (!lowered) return std::unexpected(std::move(lowered.error()));
+    auto writes = CellsOfDrivenTarget(*this, frame, target, gate, *lowered);
+    if (!writes) return std::unexpected(std::move(writes.error()));
+    return hir::GateOutput{.target = *lowered, .writes = *std::move(writes)};
   };
   const auto input = [&](std::size_t index) -> diag::Result<hir::ExprId> {
     return lower(*terminals[index]);
@@ -111,14 +118,16 @@ auto StructuralScopeLowerer::LowerGateInstance(
               read.push_back(terminals[i]);
             }
             return hir::NInputGate{
-                .type = t, .output = *out, .inputs = std::move(inputs)};
+                .type = t,
+                .output = *std::move(out),
+                .inputs = std::move(inputs)};
           },
           [&](hir::NOutputGateType t) -> diag::Result<hir::GateKind> {
-            std::vector<hir::ExprId> outputs;
+            std::vector<hir::GateOutput> outputs;
             for (std::size_t i = 0; i + 1 < terminals.size(); ++i) {
               auto out = output(i);
               if (!out) return std::unexpected(std::move(out.error()));
-              outputs.push_back(*out);
+              outputs.push_back(*std::move(out));
             }
             auto in = input(terminals.size() - 1);
             if (!in) return std::unexpected(std::move(in.error()));
@@ -136,12 +145,15 @@ auto StructuralScopeLowerer::LowerGateInstance(
             read.push_back(terminals[1]);
             read.push_back(terminals[2]);
             return hir::EnableGate{
-                .type = t, .output = *out, .data = *data, .control = *control};
+                .type = t,
+                .output = *std::move(out),
+                .data = *data,
+                .control = *control};
           },
           [&](hir::PullGateType t) -> diag::Result<hir::GateKind> {
             auto out = output(0);
             if (!out) return std::unexpected(std::move(out.error()));
-            return hir::PullGate{.type = t, .output = *out};
+            return hir::PullGate{.type = t, .output = *std::move(out)};
           }},
       *type);
   if (!kind) return std::unexpected(std::move(kind.error()));

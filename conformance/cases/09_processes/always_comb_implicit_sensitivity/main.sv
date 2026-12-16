@@ -9,8 +9,8 @@
 // usable with no object of that type -- and the exception 9.2.2.2.1 states is
 // for a reference to a class object, which naming one through the class scope
 // resolution operator is not. Where the class itself is declared changes
-// nothing about that, so one outside any design unit and one inside the module
-// are read alike.
+// nothing about that, so a static property or a static method of one outside
+// any design unit and of one inside the module are read alike.
 //
 // What is read within the block is a matter of its text. The clause's three
 // exceptions say nothing of a branch a constant condition never takes, so a
@@ -44,8 +44,18 @@ class Scaled;
 endclass
 
 module Top;
+  int owned_source;
+
   class Owned;
     static int level = 0;
+
+    static function int read_source();
+      return owned_source;
+    endfunction
+
+    static function int read_source_through();
+      return read_source() + 1;
+    endfunction
   endclass
 
   int local_a;
@@ -56,6 +66,7 @@ module Top;
   logic [7:0] from_function;
   int from_shared;
   int from_owned;
+  int from_owned_method;
 
   function automatic logic [7:0] read_enclosing();
     return enclosing;
@@ -65,6 +76,7 @@ module Top;
   always_comb from_function = read_enclosing();
   always_comb from_shared = Shared::level + 100;
   always_comb from_owned = Owned::level + 200;
+  always_comb from_owned_method = Owned::read_source_through();
 
   if (1) begin : src
     logic [7:0] v;
@@ -244,6 +256,7 @@ module Top;
     q.sig = 8'd4;
     Shared::level = 7;
     Owned::level = 8;
+    owned_source = 5;
     sized = new[3];
     stream.push_back(8'd1);
     stream.push_back(8'd2);
@@ -271,6 +284,9 @@ module Top;
       $fatal(1, "from_shared was %0d, expected 107", from_shared);
     if (from_owned !== 208)
       $fatal(1, "from_owned was %0d, expected 208", from_owned);
+    if (from_owned_method !== 6)
+      $fatal(1, "a static method of a class the module declares left %0d, expected 6",
+             from_owned_method);
     if (sized_count !== 3)
       $fatal(1, "the size of a dynamic array was %0d, expected 3", sized_count);
     if (stream_bits !== 16)

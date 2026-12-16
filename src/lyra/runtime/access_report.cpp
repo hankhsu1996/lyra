@@ -12,17 +12,24 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/abi/records.hpp"
 #include "lyra/base/hash.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
+#include "lyra/runtime/class_definition.hpp"
 #include "lyra/runtime/object_change.hpp"
 #include "lyra/runtime/object_ref.hpp"
 #include "lyra/runtime/observation.hpp"
 #include "lyra/runtime/part_path.hpp"
+#include "lyra/runtime/run_time_class.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/trigger.hpp"
+#include "lyra/support/access_summary.hpp"
+#include "lyra/support/part_step.hpp"
+#include "lyra/value/constant_span.hpp"
+#include "lyra/value/value_type.hpp"
 
 namespace lyra::runtime {
 
@@ -101,7 +108,7 @@ void AccessReport::AddObject(GcObject* object) {
   held_.push_back(std::move(owned));
   reached_.emplace_back(
       WatchedPlace{EventSourceOf(object)}, Observation::OnReaching(),
-      std::span<const std::int64_t>{}, 0, 0);
+      std::span<const std::int64_t>{}, 0, support::kWholePartCount);
 }
 
 void AccessReport::AddExpiry(
@@ -307,37 +314,257 @@ void AccessReport::Clear() noexcept {
 auto AccessReport::VisitedHash::operator()(
     const Visited& visited) const noexcept -> std::size_t {
   std::size_t seed = 0;
-  base::HashField(seed, visited.form);
+  base::HashField(seed, visited.summary);
   base::HashField(seed, visited.on);
   return seed;
 }
 
-auto AccessReport::Visit(const char* form, const void* on) -> std::int64_t {
-  return visited_.insert(Visited{.form = form, .on = on}).second ? 1 : 0;
+namespace {
+
+// A body handed a report reads something no wait can watch yet. The body
+// compiled whether or not a wait reaches it, so the design's request fails
+// here, where one does (LRM 9.4.2).
+[[noreturn]] void RefuseReport(std::string_view why, base::SourceLocation at) {
+  const base::SourceLocationScope bound(at);
+  throw SimulationError::LimitOfTheTool(
+      "waiting on an expression that calls this function is not yet "
+      "supported, because {}",
+      why);
 }
 
-auto AccessReport::RunsTheBody() const -> std::int64_t {
-  switch (purpose_) {
-    case Purpose::kWaitedEvaluation:
-    case Purpose::kConstantEvaluation:
-      return 1;
-    case Purpose::kImplicitList:
-    case Purpose::kWrites:
-      return 0;
+// The address `location` names, from `on`, as a debugger reads a variable's
+// location expression: each step is taken on the address the one before it
+// reached.
+auto Locate(const abi::Location& location, void* on) -> void* {
+  void* at = nullptr;
+  switch (location.Base()) {
+    case support::LocationBase::kObject:
+      at = on;
+      break;
+    case support::LocationBase::kAddress:
+      at = location.address;
+      break;
   }
-  throw InternalError("AccessReport::RunsTheBody: unknown purpose");
+  for (const abi::LocationOp& op : location.ops.Entries()) {
+    switch (op.Kind()) {
+      case support::LocationOpKind::kOffset:
+        at = value::Offset(at, static_cast<std::size_t>(op.value));
+        break;
+      case support::LocationOpKind::kDeref:
+        at = *static_cast<void**>(at);
+        break;
+      case support::LocationOpKind::kRunTimeClassStatics:
+        at = RunTimeClassStatics(static_cast<const RunTimeClass*>(at));
+        break;
+      case support::LocationOpKind::kRunTimeClassInstance:
+        at = RunTimeClassInstance(
+            static_cast<const RunTimeClass*>(at), op.value);
+        break;
+      case support::LocationOpKind::kRunTimeClassResolvedClass:
+        at = RunTimeClassResolvedClass(
+            static_cast<const RunTimeClass*>(at), op.value);
+        break;
+      case support::LocationOpKind::kRunTimeClassPrimarySuper:
+        at = RunTimeClassPrimarySuper(
+            static_cast<const RunTimeClass*>(at), op.value);
+        break;
+    }
+  }
+  return at;
 }
 
-auto AccessReport::StatesReads() const -> std::int64_t {
-  switch (purpose_) {
-    case Purpose::kWaitedEvaluation:
-    case Purpose::kImplicitList:
-      return 1;
-    case Purpose::kConstantEvaluation:
-    case Purpose::kWrites:
-      return 0;
+// Where the report lists what a change of the part wakes, the observation of
+// each part of the body's whose value only a comparison tells changed, made
+// on the object it runs on.
+auto ObservedOn(const abi::AccessSummary& summary, void* on)
+    -> std::vector<Observation> {
+  std::vector<Observation> observations(summary.compared_reads.size);
+  if (summary.observe != nullptr) {
+    summary.observe(on, &observations);
   }
-  throw InternalError("AccessReport::StatesReads: unknown purpose");
+  return observations;
+}
+
+// The number `position` stands for on the object `on`: the one it states, or
+// the one that object computed as it was constructed.
+auto ValueOf(const abi::Position& position, void* on) -> std::int64_t {
+  switch (position.Kind()) {
+    case support::PositionKind::kConstant:
+      return position.value;
+    case support::PositionKind::kField:
+      return *static_cast<const std::int64_t*>(Locate(*position.field, on));
+  }
+  throw InternalError("ValueOf: unknown position kind");
+}
+
+// The place a static prefix starts at and the part of it the prefix names, in
+// the operands a report is told a part by.
+struct PrefixOperands {
+  WatchedPlace place;
+  std::span<const std::int64_t> steps;
+  std::int64_t first = 0;
+  std::int64_t count = 0;
+};
+
+// The steps are written into `steps`, which the report keeps from one part to
+// the next, so the operands returned hold only until the next part is told.
+auto OperandsOf(
+    const abi::StaticPrefix& prefix, void* on, std::vector<std::int64_t>& steps)
+    -> PrefixOperands {
+  steps.clear();
+  for (const abi::Position& step : prefix.steps.Entries()) {
+    steps.push_back(ValueOf(step, on));
+  }
+  return PrefixOperands{
+      .place = prefix.reports_to(Locate(prefix.storage, on)),
+      .steps = steps,
+      .first = ValueOf(prefix.first, on),
+      .count = ValueOf(prefix.count, on)};
+}
+
+// The summary of what a body another object's class gives accesses, as that
+// class states it: none is stated only for a body no call of the source names.
+auto RequireSummary(const abi::AccessSummary* summary)
+    -> const abi::AccessSummary* {
+  if (summary == nullptr) {
+    throw InternalError(
+        "AccessReport: a call names a body whose class states nothing of what "
+        "it accesses -- please report this as a bug");
+  }
+  return summary;
+}
+
+// The summary of what the method at `position` among those the scope class of
+// the instance `instance` introduces accesses, as the instance's class gives
+// it.
+auto PublishedSummaryOf(void* instance, std::uint32_t position)
+    -> const abi::AccessSummary* {
+  return RequireSummary(
+      static_cast<const GcObject*>(instance)
+          ->definition->scope->published_summaries.Entries()[position]);
+}
+
+// The summary a call reaches of its callee: the callee's own, or the one the
+// class of the object it is made on states at the callee's position.
+auto CalleeOf(const abi::CallSite& callee, void* on)
+    -> const abi::AccessSummary* {
+  switch (callee.Kind()) {
+    case support::CalleeKind::kNamed:
+      return callee.named;
+    case support::CalleeKind::kPublished:
+      return PublishedSummaryOf(on, callee.position);
+    case support::CalleeKind::kThroughInterface:
+      return RequireSummary(
+          InterfaceRowOf(
+              static_cast<const GcObject*>(on)->definition, callee.interface)
+              .summaries.Entries()[callee.position]);
+  }
+  throw InternalError("CalleeOf: unknown callee kind");
+}
+
+// The summary of what the body a trampoline run on `on` enters accesses. That
+// body reaches what it accesses through what the trampoline was handed, so its
+// summary is read on `on` too; the receiver only says whose class gives the
+// body.
+auto EnteredBy(const abi::Trampoline& trampoline, void* on)
+    -> const abi::AccessSummary* {
+  return PublishedSummaryOf(
+      Locate(trampoline.receiver, on), trampoline.position);
+}
+
+}  // namespace
+
+void AccessReport::ReportAccesses(const abi::AccessSummary* summary, void* on) {
+  if (summary->trampoline != nullptr) {
+    ReportAccesses(EnteredBy(*summary->trampoline, on), on);
+    return;
+  }
+  const bool lists = purpose_ == Purpose::kImplicitList;
+  if (summary->unreportable != nullptr) {
+    if (lists) {
+      RefuseReport(
+          summary->unreportable->why,
+          base::SourceLocation(summary->unreportable->at));
+    }
+    return;
+  }
+  const auto tell = [&](auto statement, const abi::StaticPrefix& prefix) {
+    const PrefixOperands part = OperandsOf(prefix, on, steps_);
+    (this->*statement)(part.place, part.steps, part.first, part.count);
+  };
+  // What is excluded is taken out of what the list reads (LRM 9.2.2.2.1): a
+  // static the body declares, and a part a nonblocking assignment writes all
+  // of. A write that lands as the body runs is stated written, which excludes
+  // it as well where it writes all of its part.
+  if (lists) {
+    for (const abi::StaticPrefix& read : summary->reads.Entries()) {
+      tell(&AccessReport::Add, read);
+    }
+    const std::span<const abi::StaticPrefix> compared =
+        summary->compared_reads.Entries();
+    const std::vector<Observation> observations = ObservedOn(*summary, on);
+    for (std::size_t i = 0; i < compared.size(); ++i) {
+      const PrefixOperands part = OperandsOf(compared[i], on, steps_);
+      AddCompared(
+          part.place, part.steps, part.first, part.count, observations[i]);
+    }
+    for (const abi::StaticPrefix& declared :
+         summary->declared_statics.Entries()) {
+      tell(&AccessReport::Exclude, declared);
+    }
+  }
+  for (const abi::WrittenPart& written : summary->writes.Entries()) {
+    const bool whole = [&] {
+      switch (written.Reach()) {
+        case support::WriteReach::kWhole:
+          return true;
+        case support::WriteReach::kSomewhereInside:
+          return false;
+      }
+      throw InternalError("AccessReport::ReportAccesses: unknown WriteReach");
+    }();
+    switch (written.Lands()) {
+      case support::WriteLands::kAsTheBodyRuns:
+        tell(
+            whole ? &AccessReport::AddWritten
+                  : &AccessReport::AddWrittenSomewhereInside,
+            written.prefix);
+        break;
+      case support::WriteLands::kInTheNbaRegion:
+        if (lists && whole) tell(&AccessReport::Exclude, written.prefix);
+        break;
+    }
+  }
+  // Only a body a call reaches is kept, so a body making no call keeps
+  // nothing. The body the report starts from, were it reached again, would
+  // state again only what it already stated.
+  for (const abi::CallSite& call : summary->calls.Entries()) {
+    void* const callee_on = Locate(call.on, on);
+    const abi::AccessSummary* callee = CalleeOf(call, callee_on);
+    if (visited_.insert(Visited{.summary = callee, .on = callee_on}).second) {
+      ReportAccesses(callee, callee_on);
+    }
+  }
+}
+
+void AccessReport::ReportCellsRead(
+    const abi::AccessSummary* summary, void* on) {
+  if (summary->trampoline != nullptr) {
+    ReportCellsRead(EnteredBy(*summary->trampoline, on), on);
+    return;
+  }
+  if (summary->unreportable != nullptr) {
+    RefuseReport(
+        summary->unreportable->why,
+        base::SourceLocation(summary->unreportable->at));
+  }
+  for (const value::ConstantSpan<abi::StaticPrefix> parts :
+       {summary->reads, summary->compared_reads}) {
+    for (const abi::StaticPrefix& read : parts.Entries()) {
+      const PrefixOperands part = OperandsOf(read, on, steps_);
+      Add(part.place, part.steps, part.first, part.count);
+    }
+  }
 }
 
 auto AccessReport::EvaluatesAsConstant() const -> std::int64_t {
@@ -369,12 +596,10 @@ auto EvaluationInProgress(RuntimeEffects& effects) -> AccessReport* {
   return running == nullptr ? nullptr : running->evaluation_report;
 }
 
-void RefuseReport(std::string_view why, base::SourceLocation at) {
-  const base::SourceLocationScope bound(at);
-  throw SimulationError::LimitOfTheTool(
-      "waiting on an expression that calls this function is not yet "
-      "supported, because {}",
-      why);
+void StoreObservation(
+    void* observations, std::int64_t index, Observation observation) {
+  static_cast<std::vector<Observation>*>(observations)
+      ->at(static_cast<std::size_t>(index)) = std::move(observation);
 }
 
 }  // namespace lyra::runtime

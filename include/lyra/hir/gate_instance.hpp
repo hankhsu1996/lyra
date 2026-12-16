@@ -22,6 +22,16 @@ struct GateInstanceId {
       -> std::strong_ordering = default;
 };
 
+// An output terminal of a gate (LRM 28.3): the net or variable it drives, and
+// the parts of it the terminal names, which the gate writes each time it
+// evaluates.
+struct GateOutput {
+  ExprId target;
+  std::vector<StaticPrefix> writes;
+
+  auto operator==(const GateOutput&) const -> bool = default;
+};
+
 // LRM 28.4: a gate of one output and any number of inputs, whose output is the
 // logic its type names folded over every input.
 enum class NInputGateType : std::uint8_t {
@@ -35,7 +45,7 @@ enum class NInputGateType : std::uint8_t {
 
 struct NInputGate {
   NInputGateType type;
-  ExprId output;
+  GateOutput output;
   std::vector<ExprId> inputs;
 
   auto operator==(const NInputGate&) const -> bool = default;
@@ -50,7 +60,7 @@ enum class NOutputGateType : std::uint8_t {
 
 struct NOutputGate {
   NOutputGateType type;
-  std::vector<ExprId> outputs;
+  std::vector<GateOutput> outputs;
   ExprId input;
 
   auto operator==(const NOutputGate&) const -> bool = default;
@@ -69,7 +79,7 @@ enum class EnableGateType : std::uint8_t {
 
 struct EnableGate {
   EnableGateType type;
-  ExprId output;
+  GateOutput output;
   ExprId data;
   ExprId control;
 
@@ -86,7 +96,7 @@ enum class PullGateType : std::uint8_t {
 
 struct PullGate {
   PullGateType type;
-  ExprId output;
+  GateOutput output;
 
   auto operator==(const PullGate&) const -> bool = default;
 };

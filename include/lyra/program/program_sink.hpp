@@ -38,8 +38,9 @@ auto LlvmLevelOf(driver::OptimizationLevel optimization)
     -> llvm::OptimizationLevel;
 
 // A body's code compiled, and beside it the object defining the static data
-// that code names, which the code only declares and which code naming none
-// does without, as an object whose code has no line has no line table.
+// recording the places that code names, which the code only declares and which
+// code naming none does without, as an object whose code has no line has no
+// line table.
 struct CompiledBody {
   driver::ActionResult code;
   std::optional<driver::ActionResult> data;

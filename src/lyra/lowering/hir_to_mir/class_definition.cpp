@@ -42,10 +42,10 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/library_record_builder.hpp"
+#include "lyra/mir/static_data_key.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/support/data_object.hpp"
-#include "lyra/support/library_decl.hpp"
 #include "lyra/support/scope_kind.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -53,15 +53,9 @@ namespace lyra::lowering::hir_to_mir {
 auto BuildDefinitionRead(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ClassId of)
     -> mir::ExprId {
-  const mir::ExprId definition = block.Add(
-      mir::Expr{
-          .data = mir::ReferenceExpr{.target = mir::DefinitionRef{.of = of}},
-          .type = mir::LibraryTypeOf(
-              unit.types, support::LibraryDecl::kObjectDefinition)});
-  return block.Add(
-      mir::Expr{
-          .data = mir::AddressOfExpr{.operand = definition},
-          .type = mir::ClassDefinitionPointer(unit.types)});
+  return mir::BuildDataAddress(
+      unit, mir::StaticDataAddress(unit, mir::ClassDefinition{.cls = of}),
+      block);
 }
 
 namespace {
@@ -91,30 +85,14 @@ auto ReadOnlyPointerTo(const mir::CompilationUnit& unit, mir::TypeId pointee)
           .mutability = support::Mutability::kReadOnly}});
 }
 
-auto Null() -> mir::ConstantValue {
-  return mir::ConstantValue{mir::NullValue{}};
-}
-
 auto Name(std::string_view text) -> mir::ConstantValue {
   return mir::ConstantValue{mir::CStringValue{.text = std::string{text}}};
-}
-
-auto Number(std::int64_t value) -> mir::ConstantValue {
-  return mir::ConstantValue{mir::MachineIntValue{.value = value}};
-}
-
-// The address of what `to` names, which naming it in a body is a value of
-// `type`.
-auto PointerTo(mir::ReferenceTarget to, mir::TypeId type)
-    -> mir::ConstantValue {
-  return mir::ConstantValue{
-      mir::PointerValue{.to = std::move(to), .type = type}};
 }
 
 // `callable`, as the code it is: `&Mid::bump_entry`.
 auto Function(const mir::CompilationUnit& unit, mir::CallableId callable)
     -> mir::ConstantValue {
-  return PointerTo(
+  return mir::AddressConstant(
       mir::FunctionRef{.callable = callable},
       mir::FunctionTypeOf(unit.types, unit.callables.Get(callable).code));
 }
@@ -127,10 +105,40 @@ auto RecordPointerType(const mir::CompilationUnit& unit) -> mir::TypeId {
       unit, mir::LibraryTypeOf(unit.types, abi::LibraryDeclOf<Record>()));
 }
 
+//   {&Mid::bump_summary, nullptr}
+//
+// A view of the summary of what each of `bodies` accesses, in their order: the
+// record this unit defines for the body, and nothing where it defines none or
+// no body stands at the position. A call an implicit list follows through the
+// table reaches a function of the scope the table is of, which this unit
+// defines with its record; no list follows a method called on an object (LRM
+// 9.2.2.2.1), so the entries of another unit's bodies are never read.
+auto SummaryTable(
+    const mir::CompilationUnit& unit,
+    std::span<const std::optional<mir::CallableId>> bodies)
+    -> mir::ConstantValue {
+  const mir::TypeId record =
+      mir::LibraryTypeOf(unit.types, abi::LibraryDeclOf<abi::AccessSummary>());
+  const mir::TypeId pointer = ReadOnlyPointerTo(unit, record);
+  std::vector<mir::ConstantValue> entries;
+  entries.reserve(bodies.size());
+  for (const std::optional<mir::CallableId> body : bodies) {
+    const bool stated =
+        body.has_value() &&
+        unit.StaticDataDefinitionOf(mir::CallableAccesses{.callable = *body}) !=
+            nullptr;
+    entries.push_back(
+        stated ? mir::ConstantValue{mir::StaticDataAddress(
+                     unit, mir::CallableAccesses{.callable = *body})}
+               : mir::NullConstant());
+  }
+  return mir::ViewOf(unit, pointer, std::move(entries));
+}
+
 // The address of `constant`, a constant of the unit.
 auto AddressOf(const mir::CompilationUnit& unit, mir::ConstantId constant)
     -> mir::ConstantValue {
-  return PointerTo(
+  return mir::AddressConstant(
       mir::ConstantRef{.constant = constant},
       unit.constants.Get(constant).type);
 }
@@ -165,9 +173,9 @@ struct LibraryBody {
 // the member holding it declares as the library's; none where no body answers.
 auto EntryOrNone(const std::optional<LibraryBody>& body) -> mir::ConstantValue {
   if (!body.has_value()) {
-    return Null();
+    return mir::NullConstant();
   }
-  return PointerTo(
+  return mir::AddressConstant(
       mir::DispatchEntryRef{.method = body->body}, body->prototype);
 }
 
@@ -250,7 +258,7 @@ auto DataObjectOperationsConstant(
                         mir::CallableId body,
                         Member DataObjectOperations::* at) {
     record.Set(
-        at, PointerTo(
+        at, mir::AddressConstant(
                 mir::FunctionRef{.callable = body},
                 mir::LibraryRecordMemberType(unit, at)));
   };
@@ -272,8 +280,8 @@ auto LocationRecord(
     const mir::CompilationUnit& unit,
     const std::optional<mir::StorageLocation>& location) -> mir::ConstantValue {
   using abi::StorageLocation;
-  mir::ConstantValue address = Null();
-  mir::ConstantValue offset = Number(0);
+  mir::ConstantValue address = mir::NullConstant();
+  mir::ConstantValue offset = mir::NumberConstant(0);
   if (location.has_value()) {
     std::visit(
         Overloaded{
@@ -281,7 +289,7 @@ auto LocationRecord(
               offset = mir::ConstantValue{mir::OffsetOfValue{.member = field}};
             },
             [&](mir::StaticVariableId variable) {
-              address = PointerTo(
+              address = mir::AddressConstant(
                   mir::StaticVariableRef{.variable = variable},
                   mir::LibraryRecordMemberType(
                       unit, &StorageLocation::address));
@@ -309,18 +317,22 @@ auto DataObjectRecordConstant(
       &DataObjectRecord::enclosing,
       object.enclosing.has_value()
           ? AddressOf(unit, lexical[object.enclosing->value])
-          : Null());
+          : mir::NullConstant());
   record.Set(&DataObjectRecord::typespec, AddressOf(unit, object.typespec));
   record.Set(
       &DataObjectRecord::net_type,
-      Number(
+      mir::NumberConstant(
           static_cast<std::uint8_t>(
               object.net_type.value_or(support::NetType::kWire))));
   record.Set(
       &DataObjectRecord::has_net_type,
-      Number(object.net_type.has_value() ? 1 : 0));
-  record.Set(&DataObjectRecord::constant, Number(object.constant ? 1 : 0));
-  record.Set(&DataObjectRecord::reference, Number(object.reference ? 1 : 0));
+      mir::NumberConstant(object.net_type.has_value() ? 1 : 0));
+  record.Set(
+      &DataObjectRecord::constant,
+      mir::NumberConstant(object.constant ? 1 : 0));
+  record.Set(
+      &DataObjectRecord::reference,
+      mir::NumberConstant(object.reference ? 1 : 0));
   record.Set(
       &DataObjectRecord::operations,
       AddressOf(unit, DataObjectOperationsConstant(unit, object.operations)));
@@ -341,14 +353,16 @@ auto LexicalScopeRecordConstant(
   mir::LibraryRecordBuilder<LexicalScopeRecord> record(unit);
   record.Set(&LexicalScopeRecord::name, Name(scope.name.value_or("")));
   record.Set(
-      &LexicalScopeRecord::enclosing,
-      enclosing.has_value() ? AddressOf(unit, *enclosing) : Null());
-  record.Set(&LexicalScopeRecord::position, Number(position));
+      &LexicalScopeRecord::enclosing, enclosing.has_value()
+                                          ? AddressOf(unit, *enclosing)
+                                          : mir::NullConstant());
+  record.Set(&LexicalScopeRecord::position, mir::NumberConstant(position));
   record.Set(
-      &LexicalScopeRecord::kind, Number(static_cast<std::uint8_t>(scope.kind)));
+      &LexicalScopeRecord::kind,
+      mir::NumberConstant(static_cast<std::uint8_t>(scope.kind)));
   record.Set(
       &LexicalScopeRecord::has_target,
-      Number(scope.disable_target.has_value() ? 1 : 0));
+      mir::NumberConstant(scope.disable_target.has_value() ? 1 : 0));
   record.Set(
       &LexicalScopeRecord::target, LocationRecord(unit, scope.disable_target));
   return std::move(record).Intern();
@@ -364,10 +378,10 @@ auto DescribedPortConstant(
   using abi::DescribedPort;
   mir::LibraryRecordBuilder<DescribedPort> record(unit);
   record.Set(&DescribedPort::name, Name(port.name));
-  record.Set(&DescribedPort::connects, Number(connects));
+  record.Set(&DescribedPort::connects, mir::NumberConstant(connects));
   record.Set(
       &DescribedPort::direction,
-      Number(static_cast<std::uint8_t>(port.direction)));
+      mir::NumberConstant(static_cast<std::uint8_t>(port.direction)));
   return std::move(record).Intern();
 }
 
@@ -459,9 +473,10 @@ auto ScopeDeclarationsRecord(
 
 // What a class of the design hierarchy states of its instances, as a constant
 // of the unit, and its address: what they state of themselves, the bodies its
-// exports name, then the body of each of its phases.
+// exports name, what the body it gives each method its scope's published class
+// introduces accesses, then the body of each of its phases.
 auto ScopeInfoAddress(
-    const mir::CompilationUnit& unit, const mir::Class& cls,
+    const mir::CompilationUnit& unit, mir::ClassId id, const mir::Class& cls,
     const LibraryBodies& bodies) -> mir::ConstantValue {
   using abi::ScopeInfo;
   mir::LibraryRecordBuilder<ScopeInfo> info(unit);
@@ -478,6 +493,16 @@ auto ScopeInfoAddress(
         callable.Set(&ScopeCallable::entry, Function(unit, exported.body));
         return std::move(callable).Build();
       }));
+  std::vector<std::optional<mir::CallableId>> published;
+  if (const std::optional<mir::ClassId> scope_class = mir::DeclaredBase(cls)) {
+    for (const mir::CallableId method :
+         mir::IntroducedBehaviors(unit, *scope_class)) {
+      published.push_back(
+          mir::DispatchedBody(
+              unit, id, mir::VirtualSlot{.introduced_by = method}));
+    }
+  }
+  info.Set(&ScopeInfo::published_summaries, SummaryTable(unit, published));
   SetEntries(info, kScopePhases, bodies);
   return AddressOf(unit, std::move(info).Intern());
 }
@@ -577,7 +602,7 @@ auto TypespecRecord(
     std::uint32_t width, const TypespecFields& fields) -> mir::ConstantId {
   using abi::Typespec;
   const auto address = [&](std::optional<mir::ConstantId> to) {
-    return to.has_value() ? AddressOf(unit, *to) : Null();
+    return to.has_value() ? AddressOf(unit, *to) : mir::NullConstant();
   };
   const support::Range bounds =
       fields.range.value_or(support::Range{.left = 0, .right = 0});
@@ -598,14 +623,19 @@ auto TypespecRecord(
       mir::ViewOf(
           unit, RecordPointerType<abi::TypespecMember>(unit),
           std::move(members)));
-  record.Set(&Typespec::left, Number(bounds.left));
-  record.Set(&Typespec::right, Number(bounds.right));
-  record.Set(&Typespec::width, Number(width));
-  record.Set(&Typespec::kind, Number(static_cast<std::uint8_t>(fields.kind)));
-  record.Set(&Typespec::has_range, Number(fields.range.has_value() ? 1 : 0));
-  record.Set(&Typespec::is_signed, Number(fields.is_signed ? 1 : 0));
-  record.Set(&Typespec::tagged, Number(fields.tagged ? 1 : 0));
-  record.Set(&Typespec::soft, Number(fields.soft ? 1 : 0));
+  record.Set(&Typespec::left, mir::NumberConstant(bounds.left));
+  record.Set(&Typespec::right, mir::NumberConstant(bounds.right));
+  record.Set(&Typespec::width, mir::NumberConstant(width));
+  record.Set(
+      &Typespec::kind,
+      mir::NumberConstant(static_cast<std::uint8_t>(fields.kind)));
+  record.Set(
+      &Typespec::has_range,
+      mir::NumberConstant(fields.range.has_value() ? 1 : 0));
+  record.Set(
+      &Typespec::is_signed, mir::NumberConstant(fields.is_signed ? 1 : 0));
+  record.Set(&Typespec::tagged, mir::NumberConstant(fields.tagged ? 1 : 0));
+  record.Set(&Typespec::soft, mir::NumberConstant(fields.soft ? 1 : 0));
   return std::move(record).Intern();
 }
 
@@ -831,7 +861,7 @@ class TypespecRecords {
     record.Set(&abi::TypespecMember::typespec, AddressOf(*unit_, Of(typespec)));
     record.Set(
         &abi::TypespecMember::random,
-        Number(static_cast<std::uint8_t>(random)));
+        mir::NumberConstant(static_cast<std::uint8_t>(random)));
     return std::move(record).Intern();
   }
 
@@ -1031,25 +1061,32 @@ auto DefinitionRecordConstant(
   record.Set(&DefinitionRecord::name, Name(hir.source_name));
   record.Set(&DefinitionRecord::library, Name(definition.library));
   record.Set(&DefinitionRecord::cell, Name(definition.cell));
-  record.Set(&DefinitionRecord::time_unit_power, Number(time.unit_power));
   record.Set(
-      &DefinitionRecord::time_precision_power, Number(time.precision_power));
+      &DefinitionRecord::time_unit_power, mir::NumberConstant(time.unit_power));
+  record.Set(
+      &DefinitionRecord::time_precision_power,
+      mir::NumberConstant(time.precision_power));
   record.Set(
       &DefinitionRecord::time_stated,
-      Number(hir.root_scope.time_resolution_stated ? 1 : 0));
+      mir::NumberConstant(hir.root_scope.time_resolution_stated ? 1 : 0));
   const RecordedDefinition recorded = RecordedDefinitionOf(definition.form);
   record.Set(
       &DefinitionRecord::kind,
-      Number(static_cast<std::uint8_t>(recorded.kind)));
+      mir::NumberConstant(static_cast<std::uint8_t>(recorded.kind)));
   record.Set(
       &DefinitionRecord::default_net_type,
-      Number(static_cast<std::uint8_t>(recorded.default_net_type)));
+      mir::NumberConstant(
+          static_cast<std::uint8_t>(recorded.default_net_type)));
   record.Set(
       &DefinitionRecord::unconnected_drive,
-      Number(static_cast<std::uint8_t>(recorded.unconnected_drive)));
+      mir::NumberConstant(
+          static_cast<std::uint8_t>(recorded.unconnected_drive)));
   record.Set(
-      &DefinitionRecord::celldefine, Number(recorded.celldefine ? 1 : 0));
-  record.Set(&DefinitionRecord::automatic, Number(recorded.automatic ? 1 : 0));
+      &DefinitionRecord::celldefine,
+      mir::NumberConstant(recorded.celldefine ? 1 : 0));
+  record.Set(
+      &DefinitionRecord::automatic,
+      mir::NumberConstant(recorded.automatic ? 1 : 0));
   return std::move(record).Intern();
 }
 
@@ -1076,10 +1113,11 @@ auto ElaboratedScopeRecordConstant(
   mir::LibraryRecordBuilder<ElaboratedScopeRecord> record(unit);
   record.Set(&ElaboratedScopeRecord::name, Name(name));
   record.Set(
-      &ElaboratedScopeRecord::kind, Number(static_cast<std::uint8_t>(kind)));
+      &ElaboratedScopeRecord::kind,
+      mir::NumberConstant(static_cast<std::uint8_t>(kind)));
   record.Set(
       &ElaboratedScopeRecord::implicitly_named,
-      Number(implicitly_named ? 1 : 0));
+      mir::NumberConstant(implicitly_named ? 1 : 0));
   return std::move(record).Intern();
 }
 
@@ -1103,7 +1141,7 @@ struct BodyRef {
 auto ObjectEntry(
     const BodyRef& made, std::optional<mir::BlockBodyOrdinal> built,
     mir::TypeId entry) -> mir::ConstantValue {
-  return PointerTo(
+  return mir::AddressConstant(
       mir::ExternalObjectEntryRef{
           .unit_name = made.unit, .body_name = made.body, .block = built},
       entry);
@@ -1360,7 +1398,7 @@ class ConstructionTables {
     std::vector<mir::ConstantValue> constants;
     constants.reserve(content.elaboration_constants.size());
     for (const std::int32_t value : content.elaboration_constants) {
-      constants.push_back(Number(value));
+      constants.push_back(mir::NumberConstant(value));
     }
     table.Set(
         &ConstructionTable::elaboration_constants,
@@ -1392,8 +1430,8 @@ class ConstructionTables {
   auto NoEntryRecord() -> mir::ConstantValue {
     using abi::Instantiation;
     mir::LibraryRecordBuilder<Instantiation> record(*unit_);
-    record.Set(&Instantiation::entry, Null());
-    record.Set(&Instantiation::table, Null());
+    record.Set(&Instantiation::entry, mir::NullConstant());
+    record.Set(&Instantiation::table, mir::NullConstant());
     return std::move(record).Build();
   }
 
@@ -1651,9 +1689,8 @@ auto ClassObjectInfoAddress(
 // The address of the definition of `of`, a class of this unit or another.
 auto DefinitionAddress(const mir::CompilationUnit& unit, mir::ClassId of)
     -> mir::ConstantValue {
-  return PointerTo(
-      mir::DefinitionRef{.of = of},
-      mir::LibraryTypeOf(unit.types, support::LibraryDecl::kObjectDefinition));
+  return mir::ConstantValue{
+      mir::StaticDataAddress(unit, mir::ClassDefinition{.cls = of})};
 }
 
 // The definition of class `id`, `cls`, from what its lineage decides.
@@ -1669,50 +1706,55 @@ auto DefinitionOf(
   const std::optional<mir::ClassId> base = mir::DeclaredBase(cls);
   definition.Set(
       &ObjectDefinition::base,
-      base.has_value() ? DefinitionAddress(unit, *base) : Null());
+      base.has_value() ? DefinitionAddress(unit, *base) : mir::NullConstant());
   definition.Set(
-      &ObjectDefinition::scope, cls.scope_declarations.has_value()
-                                    ? ScopeInfoAddress(unit, cls, facts.bodies)
-                                    : Null());
+      &ObjectDefinition::scope,
+      cls.scope_declarations.has_value()
+          ? ScopeInfoAddress(unit, id, cls, facts.bodies)
+          : mir::NullConstant());
   definition.Set(
       &ObjectDefinition::class_object,
       facts.is_class_object ? ClassObjectInfoAddress(unit, facts.bodies)
-                            : Null());
+                            : mir::NullConstant());
   definition.Set(
       &ObjectDefinition::end,
-      facts.is_interface ? Null()
-                         : PointerTo(
+      facts.is_interface ? mir::NullConstant()
+                         : mir::AddressConstant(
                                mir::DestructorRef{.of = id},
                                definition.TypeOf(&ObjectDefinition::end)));
   definition.Set(
       &ObjectDefinition::interfaces,
       Table<InterfaceRow>(
           unit, facts.interface_tables.size(), [&](std::size_t i) {
-            const mir::ClassId iface = facts.interface_tables[i].of;
+            const mir::InterfaceTable& answered = facts.interface_tables[i];
             mir::LibraryRecordBuilder<InterfaceRow> row(unit);
-            row.Set(&InterfaceRow::of, DefinitionAddress(unit, iface));
+            row.Set(&InterfaceRow::of, DefinitionAddress(unit, answered.of));
             row.Set(
                 &InterfaceRow::table,
-                PointerTo(
-                    mir::InterfaceTableRef{.of = id, .iface = iface},
+                mir::AddressConstant(
+                    mir::InterfaceTableRef{.of = id, .iface = answered.of},
                     row.TypeOf(&InterfaceRow::table)));
+            row.Set(
+                &InterfaceRow::summaries,
+                SummaryTable(unit, answered.answered_by));
             return std::move(row).Build();
           }));
   definition.Set(
       &ObjectDefinition::methods,
-      facts.is_interface ? Null()
-                         : PointerTo(
+      facts.is_interface ? mir::NullConstant()
+                         : mir::AddressConstant(
                                mir::DispatchTableRef{.of = id},
                                definition.TypeOf(&ObjectDefinition::methods)));
   definition.Set(
       &ObjectDefinition::run_time_class,
       facts.run_time_class.has_value()
-          ? PointerTo(
+          ? mir::AddressConstant(
                 mir::DispatchEntryRef{.method = *facts.run_time_class},
                 definition.TypeOf(&ObjectDefinition::run_time_class))
-          : Null());
+          : mir::NullConstant());
   const auto function_or_null = [&](std::optional<mir::CallableId> callable) {
-    return callable.has_value() ? Function(unit, *callable) : Null();
+    return callable.has_value() ? Function(unit, *callable)
+                                : mir::NullConstant();
   };
   definition.Set(&ObjectDefinition::link, function_or_null(cls.link));
   definition.Set(
@@ -1765,20 +1807,25 @@ void StateObjectDefinitions(mir::CompilationUnit& unit) {
             ? DeclaredDispatchOf(unit, id)
             : std::vector<mir::DispatchedBehavior>{});
   }
-  unit.classes = std::move(unit.classes)
-                     .TransformValues([&](mir::ClassId id, mir::Class cls) {
-                       const std::optional<LineageFacts>& stated =
-                           facts[id.value];
-                       if (!stated.has_value()) {
-                         cls.dispatch = std::move(declared[id.value]);
-                         return cls;
-                       }
-                       AddEntries(unit, id, cls, prototypes);
-                       cls.dispatch = stated->dispatch;
-                       cls.interface_tables = stated->interface_tables;
-                       cls.definition = DefinitionOf(unit, id, cls, *stated);
-                       return cls;
-                     });
+  std::vector<std::pair<mir::ClassId, mir::ConstantValue>> definitions;
+  unit.classes =
+      std::move(unit.classes)
+          .TransformValues([&](mir::ClassId id, mir::Class cls) {
+            const std::optional<LineageFacts>& stated = facts[id.value];
+            if (!stated.has_value()) {
+              cls.dispatch = std::move(declared[id.value]);
+              return cls;
+            }
+            AddEntries(unit, id, cls, prototypes);
+            cls.dispatch = stated->dispatch;
+            cls.interface_tables = stated->interface_tables;
+            definitions.emplace_back(id, DefinitionOf(unit, id, cls, *stated));
+            return cls;
+          });
+  for (auto& [id, definition] : definitions) {
+    unit.DefineStaticData(
+        mir::ClassDefinition{.cls = id}, std::move(definition));
+  }
 }
 
 auto BlockEntryType(const mir::CompilationUnit& unit, bool handed_its_index)

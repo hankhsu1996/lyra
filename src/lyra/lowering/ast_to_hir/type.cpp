@@ -727,7 +727,7 @@ auto SynthesizeDefaultConstructor(
       .result_var = std::nullopt,
       .body = std::move(body),
       .root_stmt = root_stmt,
-      .accesses = {},
+      .summary = {},
       .track_caller = track_caller,
       .span = class_at};
 }
@@ -895,7 +895,7 @@ auto LowerConstraintBlockDecl(
       .result_var = std::nullopt,
       .body = std::move(body),
       .root_stmt = root_stmt,
-      .accesses = {},
+      .summary = {},
       .span = frame.InternSpan(span)};
 }
 
@@ -1940,7 +1940,7 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
   // reads (LRM 9.4.2), stated for whichever waited evaluation constructs one.
   // They are read off the code above, which a refused member leaves incomplete.
   if (!Reported()) {
-    constructor.accesses = AccessesOfConstruction(
+    constructor.summary = AccessesOfConstruction(
         init_lowerer, init_frame, cls, constructor_sym, base_clause);
   }
   decl.constructor = std::move(constructor);

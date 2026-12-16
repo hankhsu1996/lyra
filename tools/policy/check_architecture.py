@@ -219,7 +219,10 @@ Rules:
         what a type is are exempt: both are part of what tells one class of
         a unit from another, so a value deciding either is already one
         artifact per value; so is a type spelled by what it holds, a member's
-        default among it. A
+        default among it. So are the positions a longest static prefix
+        names, which the standard fixes following elaboration (LRM 11.5.3):
+        one that differs between objects is supplied to each construction,
+        so the body stays one artifact for every value. A
         port's default is not among them -- it is evaluated for each instance
         that leaves the port unconnected (LRM 23.2.2.4). Asking whether an
         expression is a constant expression at all (LRM 11.2.1) -- evaluating
@@ -333,19 +336,22 @@ Rules:
         Scope: src/lyra/runtime/, include/lyra/runtime/, src/lyra/value/,
         include/lyra/value/.
 
-  A033  An access set a body states for a wait, an implicit list or the run's
-        order (LRM 9.4.2, 9.2.2.2.1, 4.7) is built in one place, from one
-        statement of what the body's code reads, writes, declares and calls.
-        An access set put together elsewhere states some of that and silently
-        drops the rest -- a list that follows none of a default's calls, or
+  A033  The summary of what a body accesses, for a wait, an implicit list or
+        the run's order (LRM 9.4.2, 9.2.2.2.1, 4.7), is built in one place,
+        from one statement of what the body's code reads, writes, declares and
+        calls. A summary put together elsewhere states some of that and
+        silently drops the rest -- a list that follows none of a default's calls, or
         excludes no function's own variables -- so nothing outside that place
-        builds one with braces, names its `written_parts` or
-        `declared_statics` field where one is built (the compiler refuses a
-        designated build that omits a field, so every build names them), or
-        adds to what it writes or declares. An empty one, for a body nothing
-        asks, is the default value and is not built.
+        builds one with braces, names its `declared_statics` field where one
+        is built (the compiler refuses a designated build that omits a field,
+        so every build names it), or adds to what a summary held as `summary`
+        reads, writes, declares or calls. An empty one, for a body nothing
+        asks, is the default value and is not built. The record a body
+        carries of that summary for the run is a translation of it, made whole
+        in one place of its own, and is held to the same rule there.
         Scope: src/lyra/, include/lyra/, except
-        src/lyra/lowering/ast_to_hir/accesses.cpp.
+        src/lyra/lowering/ast_to_hir/accesses.cpp and
+        src/lyra/lowering/hir_to_mir/access_summary.cpp.
 
   A034  A test keeps no more compiles going at once than its target reserves
         cores for. Bazel runs tests side by side on as many cores as it has,
@@ -382,6 +388,18 @@ Rules:
         includes no syntax or token header, names no syntax node or token
         kind, and reaches no node's syntax.
         Scope: src/lyra/lowering/, include/lyra/lowering/.
+
+  A037  The C++ backend writes a declaration's specifiers -- `static`,
+        `extern`, `inline`, `constexpr`, `thread_local`, a weak definition's
+        attribute, a language linkage -- in one place, each derived from what
+        the declaration states: what it is a member of, how it is linked,
+        where its text is written, and for a function how it is handed its
+        object and whether C calls it by name. A specifier spelled as a
+        string elsewhere is chosen by which function reached the
+        declaration, which no rule on a branch sees, and every new kind of
+        declaration then chooses it again.
+        Scope: src/lyra/backend/cpp/, include/lyra/backend/cpp/, except
+        include/lyra/backend/cpp/formatting.hpp.
 
 When a rule fires, the printed message includes a fixed reminder that the
 fix is to change the ownership boundary, NOT to rename the function.
@@ -1215,11 +1233,17 @@ A023_CONSTNESS_PATTERN = re.compile(
 # artifact is already one per value and reading the value costs no second one.
 # The same holds where a type is spelled by what it holds, a member's default
 # among it.
+# The positions a longest static prefix names are the standard's own values
+# known following elaboration (LRM 11.5.3). An index every object built from
+# the text reads alike is the text's own, read where the prefix is settled; one
+# that differs is lowered, and each object derives its position from it as it
+# is constructed, so the body is still one artifact for every value.
 # Everything else is the case the rule is for, a port's default included -- it
 # is written in the header, but it is evaluated for each instance that leaves
 # the port unconnected (LRM 23.2.2.4), and so is a body's expression like any
 # other.
 A023_EXEMPT = (
+    "src/lyra/lowering/ast_to_hir/part_positions.cpp",
     "src/lyra/lowering/ast_to_hir/publish_signature.cpp",
     "src/lyra/lowering/ast_to_hir/type.cpp",
 )
@@ -1680,7 +1704,6 @@ HIR_LOOKUPS_BELOW = {
     (HIR_TO_MIR + "expression/selects.cpp", "DefinitionOf"): FOUND_IN_TYPES,
     (HIR_TO_MIR + "pattern.cpp", "DefinitionOf"): FOUND_IN_TYPES,
     (HIR_TO_MIR + "pattern_rendering.cpp", "DefinitionOf"): FOUND_IN_TYPES,
-    (HIR_TO_MIR + "select_position.cpp", "DefinitionOf"): FOUND_IN_TYPES,
     (HIR_TO_MIR + "translate_type.cpp", "DefinitionOf"): FOUND_IN_TYPES,
     (HIR_TO_MIR + "class_code.cpp", "PublishedClassOf"): FOUND_IN_SCOPES,
     (HIR_TO_MIR + "covergroup_lowerer.cpp", "PublishedClassOf"):
@@ -1842,26 +1865,40 @@ def check_a032(repo_root: Path) -> list[str]:
 
 # Rule A033
 A033_HOME = "src/lyra/lowering/ast_to_hir/accesses.cpp"
+A033_RECORD_HOME = "src/lyra/lowering/hir_to_mir/access_summary.cpp"
+# A text is never a build, so what a line quotes is left out of the match.
+A033_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+# What adds to a field: assigning it or an element of it, or a container's own
+# adds.
+A033_ADD = (
+    r"\s*(=[^=]|\[[^\]]*\]\s*=[^=]|\.(push_back|emplace_back|emplace|insert"
+    r"|assign"
+    r"|append_range|insert_range|clear|resize|swap)\b)")
+# `declared_statics` is the summary's own word. What a body reads, writes and
+# calls are words other records use too, so those are matched where a summary
+# holds them, which is named for it.
+A033_FIELD = r"(\.|->)declared_statics|\bsummary(\.|->)(reads|writes|calls)\b"
 A033_PATTERN = re.compile(
     r"(?<!->\s)(?<!->)(?<!::)(?<!struct\s)(?<!class\s)"
-    r"\b(hir::)?Accesses\s*(\w+\s*)?(=\s*)?\{"
-    r"|(\.|->)(written_parts|declared_statics)\s*(=[^=]|\[|\.(push_back"
-    r"|emplace_back|emplace|insert|assign|append_range|insert_range|clear"
-    r"|resize|swap)\b)"
-    r"|\bback_inserter\(\s*[\w.>*-]*(written_parts|declared_statics)\b")
+    r"\b(hir::)?AccessSummary(\s+\w+)?\s*(=\s*)?\{"
+    r"|(" + A033_FIELD + r")" + A033_ADD +
+    r"|\bback_inserter\(\s*[\w.>*-]*?"
+    r"(declared_statics|\bsummary(\.|->)(reads|writes|calls))\b")
 
 
 def check_a033(repo_root: Path) -> list[str]:
     errors = []
     for path, rel in iter_lyra_files(repo_root):
-        if str(rel) == A033_HOME:
+        if str(rel) in (A033_HOME, A033_RECORD_HOME):
             continue
         for lineno, line in enumerate(path.read_text().splitlines(), 1):
-            if A033_PATTERN.search(strip_comment(line)):
+            if A033_PATTERN.search(A033_STRING.sub('""', strip_comment(line))):
                 errors.append(
-                    f"  {rel}:{lineno}: A033 puts an access set together outside "
-                    f"{A033_HOME}; state what the body's code reads, writes, "
-                    f"declares and calls there, so the set is built whole")
+                    f"  {rel}:{lineno}: A033 puts a summary of what a body "
+                    f"accesses together outside {A033_HOME} and "
+                    f"{A033_RECORD_HOME}; state what the body's code reads, "
+                    f"writes, declares and calls there, so the summary is built "
+                    f"whole")
     return errors
 
 
@@ -1973,6 +2010,30 @@ def check_a036(repo_root: Path) -> list[str]:
                     f"tree was built from; read what the bound node states, "
                     f"and where it states nothing, the front end is where "
                     f"that fact is added")
+    return errors
+
+
+# Rule A037
+A037_HOME = "include/lyra/backend/cpp/formatting.hpp"
+A037_ROOTS = ("src/lyra/backend/cpp", "include/lyra/backend/cpp")
+A037_PATTERN = re.compile(
+    r'(?:R"[^(\s"]*\(|")(?:\\[nt]|[\s;{}()])*'
+    r'(?:(?:static|extern|inline|constexpr|thread_local)\s'
+    r'|\[\[gnu::weak\]\])')
+
+
+def check_a037(repo_root: Path) -> list[str]:
+    errors = []
+    for path, rel in iter_files(repo_root, *A037_ROOTS):
+        if rel == A037_HOME:
+            continue
+        for lineno, line in enumerate(path.read_text().splitlines(), 1):
+            if A037_PATTERN.search(strip_comment(line)):
+                errors.append(
+                    f"  {rel}:{lineno}: A037 spells a declaration's specifier "
+                    f"outside {A037_HOME}; write the declaration through the "
+                    f"writer there, which reads it off what the declaration "
+                    f"states")
     return errors
 
 
@@ -2639,28 +2700,32 @@ def run_self_tests() -> bool:
 
     # A033
     for built in (
-            "  hir::Accesses set{.read_parts = {}, .written_parts = {},",
-            "  return hir::Accesses{",
-            "  hir::Accesses set = {.read_parts = r, .written_parts = w,",
-            "  return Accesses{.read_parts = r,",
-            "  return {.read_parts = r, .written_parts = {}, .calls = {},",
+            "  hir::AccessSummary set{.reads = {}, .writes = {},",
+            "  return hir::AccessSummary{",
+            "  hir::AccessSummary set = {.reads = r, .writes = w,",
+            "  return AccessSummary{.reads = r,",
             "      .declared_statics = {},",
-            "  set->written_parts.push_back(entry);",
+            "  process.summary.writes.push_back(entry);",
+            "  summary->reads = {};",
             "  set.declared_statics[0] = entry;",
-            "  set.written_parts.assign(first, last);",
+            "  code.summary.calls.assign(first, last);",
             "  set.declared_statics.append_range(more);",
-            "  std::ranges::move(x, std::back_inserter(set->written_parts));"):
+            "  std::ranges::move(x, std::back_inserter(p->summary.writes));"):
         ok &= expect(A033_PATTERN.search(built), f"A033 builds: {built}")
     for kept in (
-            "  hir::Accesses set;",
-            "  for (const auto& e : set.written_parts) {",
+            "  hir::AccessSummary set;",
+            "  for (const auto& e : summary.writes) {",
+            "  out += Format(summary.calls[i].value);",
             "  if (set.declared_statics == other) {",
-            "auto AccessesOf(Lowerer& lowerer) -> hir::Accesses {",
-            "auto Reach(const Accesses& set) ->Accesses{",
+            "auto SummaryOf(Lowerer& lowerer) -> hir::AccessSummary {",
+            "auto Reach(const AccessSummary& set) ->AccessSummary{",
             "  return hir::UnreportableAccesses{",
-            "struct Accesses {",
+            "struct AccessSummary {",
+            "  AccessSummaryBuilder record{",
+            "  return abi::AccessSummary{",
             "  hir::DeclaredStaticProperties declared_statics;",
-            "  auto written_parts = ReportedCellOf(lowerer, frame, entry);"):
+            "  drive.writes.push_back(prefix);",
+            "  return hir::GateOutput{.target = t, .writes = w};"):
         ok &= expect(not A033_PATTERN.search(kept), f"A033 keeps: {kept}")
 
     # A034
@@ -2734,6 +2799,30 @@ def run_self_tests() -> bool:
             "  const bool syntax_free = true;"):
         ok &= expect(not A036_PATTERN.search(strip_comment(kept)),
                      f"A036 keeps: {kept}")
+
+    # A037
+    for spelled in (
+            '  Write(out, "static const ", type, " ", name, ";\\n");',
+            '            return R"(extern "C" )";',
+            '  out += "inline ";',
+            '      out, "constexpr auto ", name, " = ", value, ";\\n");',
+            '  return "[[gnu::weak]] ";',
+            '  Write(out, "thread_local ", type);',
+            '  Write(out, ";\\n  static ", type);',
+            '  out += "} inline ";',
+            '  return R"x(extern "C" )x";'):
+        ok &= expect(A037_PATTERN.search(strip_comment(spelled)),
+                     f"A037 spells a specifier: {spelled}")
+    for kept in (
+            '  "static", "extern", "inline",',
+            '  // a `static const` member, declared in its class',
+            '  Write(out, "auto ", name, "(");',
+            '  Write(out, "lyra::runtime::InterfaceDispatch<");',
+            '  out += "operator()";',
+            '  Write(out, ") : ", base, "(&", definition, ")");',
+            '      "backend::cpp: a static datum is named that the unit "'):
+        ok &= expect(not A037_PATTERN.search(strip_comment(kept)),
+                     f"A037 keeps: {kept}")
     return ok
 
 
@@ -2776,6 +2865,7 @@ CHECKS = [
     ("A034 test runs more at once than it reserves", check_a034),
     ("A035 scope's members read around the counted entry", check_a035),
     ("A036 lowering reads the front end's syntax", check_a036),
+    ("A037 declaration specifier spelled outside its writer", check_a037),
 ]
 
 

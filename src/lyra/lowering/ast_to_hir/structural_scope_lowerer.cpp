@@ -79,6 +79,7 @@
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/profiling/time_trace.hpp"
 #include "lyra/support/data_object.hpp"
+#include "lyra/support/event_edge.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -1064,15 +1065,17 @@ auto StructuralScopeLowerer::PopulateNetMember(
     auto rhs_or = LowerExpr(*init, frame);
     if (!rhs_or) return std::unexpected(std::move(rhs_or.error()));
     // The net is this scope's own, so the driver reaches it over the route
-    // that climbs no edges.
+    // that climbs no edges, and writes the whole of it.
     auto net_ref =
         owner_->MakeRoutedValueRef(net, frame_, ScopeRoute::Enclosing({}));
     if (!net_ref) return std::unexpected(std::move(net_ref.error()));
     const source::SpanId span = frame.InternSpan(written);
     auto assign = BuildContinuousAssign(
-        span, hir::MakeRefExpr(*net_ref, *type_id_or, span), *std::move(rhs_or),
-        *init, net, TranslateDriveStrength(net.getDriveStrength()),
-        net.getDelay(), frame);
+        span, frame.Exprs().Add(hir::MakeRefExpr(*net_ref, *type_id_or, span)),
+        {hir::StaticPrefix{
+            .cell = hir::ValueTarget{*net_ref}, .part = hir::WholeCell{}}},
+        *std::move(rhs_or), *init, net,
+        TranslateDriveStrength(net.getDriveStrength()), net.getDelay(), frame);
     if (!assign) return std::unexpected(std::move(assign.error()));
     frame.current_structural_scope->continuous_assigns.Add(*std::move(assign));
   }
@@ -1202,11 +1205,11 @@ auto ClockvarInputOf(
 }
 
 // The output half of `clockvar`, which every drive of it writes into `driving`
-// (LRM 14.16).
+// (LRM 14.16). `signal` is the signal the clockvar names, as lowered.
 auto ClockvarOutputOf(
     StructuralScopeLowerer& lowerer, WalkFrame frame,
-    const TypedClockvar& clockvar, hir::StructuralDataObjectId driving)
-    -> diag::Result<hir::ClockingOutput> {
+    const TypedClockvar& clockvar, hir::ExprId signal,
+    hir::StructuralDataObjectId driving) -> diag::Result<hir::ClockingOutput> {
   auto skew = std::visit(
       Overloaded{
           [](const Unskewed&) -> diag::Result<hir::ClockingOutputSkew> {
@@ -1237,12 +1240,16 @@ auto ClockvarOutputOf(
   if (!skew) return std::unexpected(std::move(skew.error()));
   hir::StructuralScope& scope = *frame.current_structural_scope;
   const std::string name = DrivingVariableNamingOf(*clockvar.symbol).name;
-  hir::ClockingOutputSignal signal = std::visit(
+  auto landed = std::visit(
       Overloaded{
           // LRM 14.16: the net's driver is updated as if by a continuous
           // assignment from the variable inside the block, at (strong1,
           // strong0), and is 'z until a drive sets it.
-          [&](const NetSignal&) -> hir::ClockingOutputSignal {
+          [&](const NetSignal&) -> diag::Result<hir::ClockingOutputSignal> {
+            auto writes = CellsOfDrivenTarget(
+                lowerer, frame, *clockvar.symbol->getInitializer(),
+                frame.reader_scope->asSymbol(), signal);
+            if (!writes) return std::unexpected(std::move(writes.error()));
             DefineBlockVariable(
                 scope, driving, name, clockvar.type,
                 frame.Exprs().Add(HighImpedanceOf(
@@ -1265,28 +1272,32 @@ auto ClockvarOutputOf(
                 .driving = frame.Exprs().Add(read),
                 .reads = {hir::StaticPrefix{
                     .cell = hir::ValueTarget{read_ref},
-                    .part = hir::WholeCell{}}}};
+                    .part = hir::WholeCell{}}},
+                .writes = *std::move(writes)};
           },
           // LRM 14.16.2: what the outputs onto a variable put onto it is taken
           // from the variable itself as each pass driving it ends, so this one
           // never shows a value of its own. Every output onto the variable
           // shares it, so the first of them declares it.
-          [&](const VariableSignal&) -> hir::ClockingOutputSignal {
+          [&](const VariableSignal&)
+              -> diag::Result<hir::ClockingOutputSignal> {
             if (!scope.structural_data_objects.IsDefined(driving)) {
               DefineBlockVariable(scope, driving, name, clockvar.type, {});
             }
             return hir::VariableSignal{};
           },
-          [](const UncarriedSignal&) -> hir::ClockingOutputSignal {
+          [](const UncarriedSignal&)
+              -> diag::Result<hir::ClockingOutputSignal> {
             throw InternalError(
                 "ClockvarOutputOf: an output not carried holds no variable of "
                 "the block");
           }},
       OutputSignalOf(*clockvar.symbol));
+  if (!landed) return std::unexpected(std::move(landed.error()));
   return hir::ClockingOutput{
       .skew = *std::move(skew),
       .driving = driving,
-      .signal = std::move(signal)};
+      .signal = *std::move(landed)};
 }
 
 }  // namespace
@@ -1352,8 +1363,8 @@ auto StructuralScopeLowerer::PopulateClockingMember(
     auto lowered = LowerExpr(*signal, frame);
     if (!lowered) return std::unexpected(std::move(lowered.error()));
     const hir::ExprId signal_expr = frame.Exprs().Add(*std::move(lowered));
-    auto signal_reads =
-        CellsOfWaitedExpression(*this, frame, *signal, signal_expr);
+    auto signal_reads = CellsOfWaitedExpression(
+        *this, frame, *signal, signal_expr, support::EventEdge::kAnyChange);
     if (!signal_reads) return std::unexpected(std::move(signal_reads.error()));
     const TypedClockvar typed{
         .symbol = &clockvar, .type = *type, .span = written};
@@ -1365,7 +1376,8 @@ auto StructuralScopeLowerer::PopulateClockingMember(
     }
     std::optional<hir::ClockingOutput> output;
     if (parts.driving.has_value()) {
-      auto half = ClockvarOutputOf(*this, frame, typed, *parts.driving);
+      auto half =
+          ClockvarOutputOf(*this, frame, typed, signal_expr, *parts.driving);
       if (!half) return std::unexpected(std::move(half.error()));
       output = *std::move(half);
     }

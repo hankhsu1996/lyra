@@ -7,12 +7,9 @@
 
 #include "lyra/backend/cpp/artifact.hpp"
 #include "lyra/backend/cpp/type_operation_bodies.hpp"
-#include "lyra/base/translation.hpp"
 #include "lyra/diag/sink.hpp"
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
-#include "lyra/mir/constant_value.hpp"
-#include "lyra/mir/static_data_id.hpp"
 #include "lyra/source/source_manager.hpp"
 
 namespace lyra::backend::cpp {
@@ -63,13 +60,12 @@ auto ResolveLineDirectives(std::string_view file, std::string_view text)
 auto EmitCppHostMain(const mir::CompilationUnit& root, std::string_view notices)
     -> CppArtifact;
 
-// `Body.data.cpp`: each static datum `unit`'s code names, at the value
+// `Body.data.cpp`: each static datum of `unit` the build defines, at the value
 // `values` holds for it, defined in the body's namespace under the name the
 // code declares it by. The code is written first, since the bodies built while
 // writing it may count more.
 auto EmitCppStaticData(
-    const mir::CompilationUnit& unit,
-    const base::Translation<mir::StaticDataId, mir::ConstantValue>& values)
+    const mir::CompilationUnit& unit, const mir::StaticDataDefinitions& values)
     -> CppArtifact;
 
 }  // namespace lyra::backend::cpp

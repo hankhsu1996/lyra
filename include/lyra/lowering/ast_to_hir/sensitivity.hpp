@@ -9,7 +9,7 @@
 #include <vector>
 
 #include "lyra/hir/param_direction.hpp"
-#include "lyra/hir/timing.hpp"
+#include "lyra/support/access_summary.hpp"
 
 namespace slang::analysis {
 class AnalysisContext;
@@ -75,8 +75,8 @@ struct AccessedPart {
 
 // The parts a node writes whose writes land alike and reach alike.
 struct WriteGroup {
-  hir::WriteLands lands{};
-  hir::WriteReach reach{};
+  support::WriteLands lands{};
+  support::WriteReach reach{};
   std::vector<AccessedPart> parts;
 };
 

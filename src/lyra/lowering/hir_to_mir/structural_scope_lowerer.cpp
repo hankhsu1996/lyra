@@ -1180,57 +1180,53 @@ auto StartedBody(
       unit_lowerer.Unit().builtins.coroutine_void);
 }
 
-// The callables of a static process on the scope's class: the body it runs,
-// and the hints it states to the run before it runs, where it states any.
+// A static process on the scope's class: the body it runs, a method of the
+// class, and the summary of what it accesses, from which the run reads what it
+// writes, where the run is told that ahead.
 struct ProcessCallables {
   mir::CallableId body;
-  std::optional<mir::CallableId> hints;
+  std::optional<mir::ConstantId> summary;
 };
 
-// Adds the code of a static process to `owner` as methods of it.
+// Adds the code of a static process to `owner` as a method of it.
 auto AddProcessCallables(
     mir::CompilationUnit& unit, mir::ClassId owner, ProcessCode code)
     -> ProcessCallables {
-  std::optional<mir::CallableId> hints;
-  if (code.hints.has_value()) {
-    hints = unit.AddClassCallable(owner, std::nullopt, *std::move(code.hints));
-  }
   return ProcessCallables{
       .body = unit.AddClassCallable(owner, std::nullopt, std::move(code.body)),
-      .hints = hints};
+      .summary = code.summary};
 }
 
 // The unit's record of a static process it starts: what kind of process it
-// is, where the source writes it and the hints it states. It is a value, which
-// every instance starting the process shares and so does every process alike
-// in all three, so nothing tells one process from another by it.
+// is, where the source writes it and the summary of what it accesses. It is a
+// value, which every instance starting the process shares and so does every
+// process alike in all three, so nothing tells one process from another by it.
 auto InternProcessDefinition(
     UnitLowerer& unit_lowerer, support::StartKind kind,
-    source::SpanId written_at, std::optional<mir::CallableId> hints)
+    source::SpanId written_at, std::optional<mir::ConstantId> summary)
     -> mir::ConstantId {
   using Record = abi::ProcessDefinition;
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::LibraryRecordBuilder<Record> record(unit);
   record.Set(
-      &Record::kind, mir::ConstantValue{mir::MachineIntValue{
-                         .value = static_cast<std::int64_t>(kind)}});
+      &Record::kind, mir::NumberConstant(static_cast<std::int64_t>(kind)));
   record.Set(
       &Record::written_at,
       mir::ConstantValue{mir::SourceLocationAddress(unit, written_at)});
   record.Set(
-      &Record::state_hints,
-      hints.has_value() ? mir::ConstantValue{mir::PointerValue{
-                              .to = mir::FunctionRef{.callable = *hints},
-                              .type = record.TypeOf(&Record::state_hints)}}
-                        : mir::ConstantValue{mir::NullValue{}});
+      &Record::summary, summary.has_value()
+                            ? mir::AddressConstant(
+                                  mir::ConstantRef{.constant = *summary},
+                                  unit.constants.Get(*summary).type)
+                            : mir::NullConstant());
   return std::move(record).Intern();
 }
 
 // Hands `process` to the run, in the scope's `activate` body, as a static
 // process of `kind` that evaluates the code of `runs_as` (LRM 9.2, 24.3.1),
-// with the object its body runs on, which its hints are stated on. Every
-// process is handed over as the coroutine it is; the rewrite of a body that
-// stops only at its head hands it over as a reaction instead.
+// with the object its body runs on, which its summary of accesses is read on.
+// Every process is handed over as the coroutine it is; the rewrite of a body
+// that stops only at its head hands it over as a reaction instead.
 void AppendRegistration(
     UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
     mir::ExprId runs_as, ProcessCallables process, support::StartKind kind,
@@ -1251,7 +1247,7 @@ void AppendRegistration(
                    mir::BuildConstantAddress(
                        unit,
                        InternProcessDefinition(
-                           unit_lowerer, kind, written_at, process.hints),
+                           unit_lowerer, kind, written_at, process.summary),
                        block),
                    object,
                    StartedBody(unit_lowerer, activate_frame, process.body)},
@@ -1291,13 +1287,15 @@ void AppendProcessRegistration(
       written_at);
 }
 
-// The same for a process the tool synthesizes, which states no hints.
+// The same for a process the tool synthesizes, of whose accesses the run is
+// told nothing ahead.
 void AppendProcessRegistration(
     UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
     mir::CallableId body, support::StartKind kind, source::SpanId written_at) {
   AppendProcessRegistration(
       unit_lowerer, activate_frame,
-      ProcessCallables{.body = body, .hints = std::nullopt}, kind, written_at);
+      ProcessCallables{.body = body, .summary = std::nullopt}, kind,
+      written_at);
 }
 
 // Registers `body`, a final procedure of the scope, to be called at the end of
@@ -1899,7 +1897,8 @@ auto BindInputPort(
           .strength = support::kStrongDrive,
           .transition = TransitionOf::kGivenValue,
           .delay = std::nullopt,
-          .sensitivity = data.sensitivity});
+          .sensitivity = data.sensitivity,
+          .writes = WholeDestination{}});
   if (!drive) return std::unexpected(std::move(drive.error()));
   AppendDriverRegistration(
       unit_lowerer, activate_frame, frame.current_class.id,
@@ -1919,7 +1918,8 @@ auto InstallUnconnectedInputPart(
     StructuralScopeLowerer& lowerer, const WalkFrame& frame,
     const WalkFrame& resolve_frame, const WalkFrame& init_frame,
     const WalkFrame& activate_frame, const hir::PortCellEndpoint& cell,
-    support::UnconnectedDrive pull) -> diag::Result<void> {
+    support::UnconnectedDrive pull, std::span<const hir::StaticPrefix> writes)
+    -> diag::Result<void> {
   const std::optional<value::FourStateBit> bit = PulledBit(pull);
   if (!bit.has_value()) return {};
   UnitLowerer& unit_lowerer = lowerer.Owner();
@@ -1944,7 +1944,8 @@ auto InstallUnconnectedInputPart(
           .strength = support::DriveBothAt(support::StrengthLevel::kPull),
           .transition = TransitionOf::kGivenValue,
           .delay = std::nullopt,
-          .sensitivity = {}});
+          .sensitivity = {},
+          .writes = writes});
   if (!drive) return std::unexpected(std::move(drive.error()));
   AppendDriverRegistration(
       unit_lowerer, activate_frame, frame.current_class.id,
@@ -2062,7 +2063,9 @@ void InstallClockingBlocks(
                         .strength = support::kStrongDrive,
                         .transition = TransitionOf::kGivenValue,
                         .delay = std::nullopt,
-                        .sensitivity = nets.reads});
+                        .sensitivity = nets.reads,
+                        .writes =
+                            std::span<const hir::StaticPrefix>(nets.writes)});
                 if (!driver) return std::unexpected(std::move(driver.error()));
                 AppendDriverRegistration(
                     unit_lowerer, frames.activate, frames.ctor.current_class.id,
@@ -2132,7 +2135,8 @@ auto InstallPortConnection(
         return InstallUnconnectedInputPart(
             lowerer, frame.WithSpan(pc.span), resolve_frame.WithSpan(pc.span),
             init_frame.WithSpan(pc.span), activate_frame.WithSpan(pc.span),
-            std::get<hir::PortCellEndpoint>(data.endpoint), left->pull);
+            std::get<hir::PortCellEndpoint>(data.endpoint), left->pull,
+            data.writes);
       }
       break;
     case support::PortDirection::kOutput:
@@ -2211,7 +2215,8 @@ auto InstallPortConnection(
       .rhs = is_input ? peer : cell.cell,
       .strength = support::kStrongDrive,
       .delay = std::nullopt,
-      .sensitivity_list = data.sensitivity};
+      .sensitivity_list = data.sensitivity,
+      .writes = data.writes};
   auto method_or = LowerContinuousAssign(
       lowerer, frame.WithSpan(assign.span), resolve_frame.WithSpan(assign.span),
       init_frame.WithSpan(assign.span), assign);
@@ -3010,6 +3015,24 @@ auto StructuralScopeLowerer::ElaborationConstant(
       unit.builtins.int_type);
 }
 
+auto StructuralScopeLowerer::DerivedPositionPlace(
+    const WalkFrame& frame, hir::DerivedPositionId derived) const
+    -> mir::ExprId {
+  return frame.Builder().Add(BuildStructuralFieldAccessExpr(
+      frame, owner_->Unit(), mir::EnclosingHops{0},
+      derived_positions_.Get(derived)));
+}
+
+auto StructuralScopeLowerer::DerivedPosition(
+    const WalkFrame& frame, hir::DerivedPositionId derived) const
+    -> mir::ExprId {
+  const mir::CompilationUnit& unit = owner_->Unit();
+  mir::Builder block = frame.Builder();
+  const mir::ExprId place = DerivedPositionPlace(frame, derived);
+  return BuildToInt64Call(
+      unit, block, block.Add(mir::MakeCopyExpr(place, block.Get(place).type)));
+}
+
 auto StructuralScopeLowerer::LoweringOf(
     UnitLowerer& unit_lowerer, const hir::StructuralScope& hir_scope,
     std::optional<DesignRootInputs> design_root)
@@ -3301,6 +3324,15 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
   for (std::uint32_t i = 0; i < hir_scope.elaboration_constant_count; ++i) {
     elaboration_constants_.Append(
         shape.AddField(unit_lowerer.Unit().builtins.int_type));
+  }
+  // Each number of a part the scope derives for each object is kept in a
+  // member too, computed once as the object is built and read by the record of
+  // what its bodies access and by every wait naming the part.
+  derived_positions_ = base::Translation<hir::DerivedPositionId, mir::FieldId>(
+      hir_scope.derived_positions.size());
+  for (const hir::DerivedPositionId id : hir_scope.derived_positions.Ids()) {
+    derived_positions_.Append(shape.AddField(unit_lowerer.TranslateType(
+        hir_scope.exprs.Get(hir_scope.derived_positions.Get(id)).type)));
   }
 
   // Every generate construct is published, so what it built is held in the
@@ -3851,6 +3883,24 @@ void StructuralScopeLowerer::PopulateBodies() {
             .type = value_type});
   }
 
+  // A number of a part the scope's code names that differs between its
+  // objects is derived from what construction supplied and the constants the
+  // scope settles from it, the indices of a static prefix being constants
+  // (LRM 11.5.3), so it is computed once those are in their cells.
+  for (const hir::DerivedPositionId derived :
+       hir_scope.derived_positions.Ids()) {
+    auto value = LowerExpr(
+        hir_scope.exprs.Get(hir_scope.derived_positions.Get(derived)),
+        ctor_frame.WithEvaluationContext(ConstantEvaluated{}));
+    if (!value) {
+      Refuse(std::move(value.error()));
+      continue;
+    }
+    FillScopeSlot(
+        unit_lowerer.Unit(), ctor_frame, derived_positions_.Get(derived),
+        ctor_block.Add(*std::move(value)));
+  }
+
   for (const hir::StructuralDataObjectId hir_id :
        hir_scope.structural_data_objects.Ids()) {
     const auto& d = hir_scope.structural_data_objects.Get(hir_id);
@@ -4006,10 +4056,9 @@ void StructuralScopeLowerer::PopulateBodies() {
       if (!unit_lowerer.Unit()
                .types.Get(binding.invoke.result_type)
                .Is<mir::CoroutineType>()) {
-        unit_lowerer.Unit().StateCallable(
-            declared.callable,
-            ExternFunctionCode(
-                unit_lowerer, class_id_, field, binding, src.span));
+        StateExternFunction(
+            unit_lowerer, declared.callable, class_id_, field, binding,
+            src.span);
         subroutine_callables.push_back(declared.callable);
         continue;
       }
@@ -4030,7 +4079,7 @@ void StructuralScopeLowerer::PopulateBodies() {
           return SubroutineStaticOrigin{.variable = declaring};
         });
     auto code_or = subroutine_lowerer.Run(
-        src, CallableForm::kInstanceMember, std::nullopt,
+        src, declared.callable, CallableForm::kInstanceMember, std::nullopt,
         AdmitsConstantCall(src)
             ? std::optional<ConstantForm>{ConstantForm{
                   .made_anew = made_anew, .at = std::nullopt}}
@@ -4040,7 +4089,15 @@ void StructuralScopeLowerer::PopulateBodies() {
       Refuse(std::move(code_or.error()));
       continue;
     }
-    unit_lowerer.Unit().StateCallable(declared.callable, *std::move(code_or));
+    auto accesses_or = subroutine_lowerer.SubroutineAccessesOf(
+        src, CallableForm::kInstanceMember);
+    if (!accesses_or) {
+      Refuse(std::move(accesses_or.error()));
+      continue;
+    }
+    StateSubroutine(
+        unit_lowerer.Unit(), declared.callable, *std::move(code_or),
+        *std::move(accesses_or));
     for (const StaticCellBinding& binding : declared.statics) {
       BringUpStaticCell(
           subroutine_lowerer, src.body,

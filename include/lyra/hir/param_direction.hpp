@@ -37,4 +37,21 @@ enum class ParamDirection : std::uint8_t {
   throw InternalError("hir::RequiresWriteback: unknown ParamDirection");
 }
 
+// LRM 13.5.2: whether a call binds the formal to the actual's own storage, so
+// that the formal is whatever the actual names -- a whole variable, or a part
+// of one.
+[[nodiscard]] constexpr auto BindsByReference(ParamDirection direction)
+    -> bool {
+  switch (direction) {
+    case ParamDirection::kRef:
+    case ParamDirection::kConstRef:
+      return true;
+    case ParamDirection::kInput:
+    case ParamDirection::kOutput:
+    case ParamDirection::kInOut:
+      return false;
+  }
+  throw InternalError("hir::BindsByReference: unknown ParamDirection");
+}
+
 }  // namespace lyra::hir

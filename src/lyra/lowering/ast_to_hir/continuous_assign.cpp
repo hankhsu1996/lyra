@@ -13,6 +13,7 @@
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
+#include "lyra/lowering/ast_to_hir/accesses.hpp"
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
 #include "lyra/lowering/ast_to_hir/strength.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
@@ -74,10 +75,11 @@ auto StructuralScopeLowerer::LowerDelay3(
 }
 
 auto StructuralScopeLowerer::BuildContinuousAssign(
-    source::SpanId span, hir::Expr lhs, hir::Expr rhs,
-    const slang::ast::Expression& driving, const slang::ast::Symbol& containing,
-    support::DriveStrength strength, const slang::ast::TimingControl* delay,
-    WalkFrame frame) -> diag::Result<hir::ContinuousAssign> {
+    source::SpanId span, hir::ExprId lhs, std::vector<hir::StaticPrefix> writes,
+    hir::Expr rhs, const slang::ast::Expression& driving,
+    const slang::ast::Symbol& containing, support::DriveStrength strength,
+    const slang::ast::TimingControl* delay, WalkFrame frame)
+    -> diag::Result<hir::ContinuousAssign> {
   std::optional<hir::Delay3> lowered_delay;
   if (delay != nullptr) {
     auto lowered = LowerDelay3(*delay, frame);
@@ -90,16 +92,15 @@ auto StructuralScopeLowerer::BuildContinuousAssign(
   const auto& reads = owner_->Sensitivity().AnalyzeReads(driving, containing);
   auto sensitivity = owner_->StaticPrefixesOf(*this, reads, frame);
   if (!sensitivity) return std::unexpected(std::move(sensitivity.error()));
-  const hir::ExprId lhs_id = frame.Exprs().Add(std::move(lhs));
   const hir::ExprId rhs_id = frame.Exprs().Add(std::move(rhs));
   return hir::ContinuousAssign{
       .span = span,
-      .lhs = lhs_id,
+      .lhs = lhs,
       .rhs = rhs_id,
       .strength = strength,
       .delay = lowered_delay,
       .sensitivity_list = *std::move(sensitivity),
-  };
+      .writes = std::move(writes)};
 }
 
 auto StructuralScopeLowerer::LowerContinuousAssign(
@@ -121,6 +122,9 @@ auto StructuralScopeLowerer::LowerContinuousAssign(
 
   auto lhs_or = LowerExpr(assign.left(), frame);
   if (!lhs_or) return std::unexpected(std::move(lhs_or.error()));
+  const hir::ExprId lhs = frame.Exprs().Add(*std::move(lhs_or));
+  auto writes = CellsOfDrivenTarget(*this, frame, assign.left(), sym, lhs);
+  if (!writes) return std::unexpected(std::move(writes.error()));
 
   // LRM 7.5.1 admits `new[]` only on the right-hand side of a variable
   // declaration assignment and of a blocking procedural assignment. The front
@@ -138,7 +142,7 @@ auto StructuralScopeLowerer::LowerContinuousAssign(
   if (!rhs_or) return std::unexpected(std::move(rhs_or.error()));
 
   return BuildContinuousAssign(
-      frame.InternSpan(span), *std::move(lhs_or), *std::move(rhs_or),
+      frame.InternSpan(span), lhs, *std::move(writes), *std::move(rhs_or),
       assignment_expr, sym, TranslateDriveStrength(sym.getDriveStrength()),
       sym.getDelay(), frame);
 }
