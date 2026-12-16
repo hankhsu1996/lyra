@@ -1487,19 +1487,23 @@ auto EmplaceCompletion(
 // A value of a type a scan or `$value$plusargs` converts a field to -- an
 // integral value, a real of either precision, a string, or the run of bits an
 // unpacked array of bytes takes text as, which are what the library defines
-// and so what a variable of any type is read at (LRM 21.3.4.3, 21.6) -- held
-// here while a field is stored into it, then laid out where the completion's
-// type puts it. Until a field is stored it is its type's zero, or empty.
+// and so what a variable of any type is read at (LRM 21.3.4.3, 21.6) -- laid
+// out at `at`. Until a field is stored it is its type's zero, or empty. An
+// integral value owns nothing, so it is laid out there from the start and
+// written where it lies; any other is held here while a field is stored into
+// it and laid out once the store is done, so a run the scan stops leaves
+// nothing at `at` to end.
 class ConvertedValue {
  public:
-  explicit ConvertedValue(const value::ValueType& type) : held_(Zero(type)) {
+  ConvertedValue(const value::ValueType& type, void* at)
+      : held_(Zero(type, at)), at_(at) {
   }
 
   [[nodiscard]] auto Target() -> value::ScanTarget {
     return std::visit(
         Overloaded{
-            [](value::WrittenWords& words) -> value::ScanTarget {
-              return words.MutableView();
+            [&](const value::IntegralShape& shape) -> value::ScanTarget {
+              return value::IntegralPlace{.at = at_, .shape = shape};
             },
             [](value::Real& held) -> value::ScanTarget { return &held; },
             [](value::ShortReal& held) -> value::ScanTarget { return &held; },
@@ -1509,19 +1513,19 @@ class ConvertedValue {
         held_);
   }
 
-  void LayOut(void* at) && {
+  void LayOut() && {
     std::visit(
         Overloaded{
-            [&](value::WrittenWords& words) { words.StoreTo(at); },
-            [&](value::Real& held) { Held(std::move(held)).RelocateInto(at); },
+            [](const value::IntegralShape&) {},
+            [&](value::Real& held) { Held(std::move(held)).RelocateInto(at_); },
             [&](value::ShortReal& held) {
-              Held(std::move(held)).RelocateInto(at);
+              Held(std::move(held)).RelocateInto(at_);
             },
             [&](value::String& held) {
-              Held(std::move(held)).RelocateInto(at);
+              Held(std::move(held)).RelocateInto(at_);
             },
             [&](value::BitVec& held) {
-              Held(std::move(held)).RelocateInto(at);
+              Held(std::move(held)).RelocateInto(at_);
             },
         },
         held_);
@@ -1529,12 +1533,13 @@ class ConvertedValue {
 
  private:
   using Storage = std::variant<
-      value::WrittenWords, value::Real, value::ShortReal, value::String,
+      value::IntegralShape, value::Real, value::ShortReal, value::String,
       value::BitVec>;
 
-  static auto Zero(const value::ValueType& type) -> Storage {
+  static auto Zero(const value::ValueType& type, void* at) -> Storage {
     if (const value::IntegralValueType* integral = type.AsIntegral()) {
-      return value::WrittenWords(integral->Shape());
+      value::WrittenWords(integral->Shape()).StoreTo(at);
+      return integral->Shape();
     }
     if (value::SameType(type, value::LibraryTypeOf<value::String>())) {
       return value::String();
@@ -1554,6 +1559,7 @@ class ConvertedValue {
   }
 
   Storage held_;
+  void* at_;
 };
 
 // The count of input items, the count of outputs written, and one value per
@@ -1573,8 +1579,8 @@ auto EmplaceScan(
       stated.subspan(kCounts);
   std::vector<ConvertedValue> held;
   held.reserve(converted.size());
-  for (const value::TupleComponent& component : converted) {
-    held.emplace_back(*component.type);
+  for (std::size_t i = 0; i < converted.size(); ++i) {
+    held.emplace_back(*converted[i].type, type.ComponentAt(out, i + kCounts));
   }
   std::vector<value::ScanTarget> targets;
   targets.reserve(held.size());
@@ -1588,8 +1594,8 @@ auto EmplaceScan(
   Held(
       value::Integer::FromInt(static_cast<std::int64_t>(count.outputs_written)))
       .RelocateInto(type.ComponentAt(out, 1));
-  for (std::size_t i = 0; i < held.size(); ++i) {
-    std::move(held[i]).LayOut(type.ComponentAt(out, i + kCounts));
+  for (ConvertedValue& one : held) {
+    std::move(one).LayOut();
   }
   return out;
 }
@@ -1622,11 +1628,11 @@ auto EmplaceWithWords(
 void EmplacePlusargValue(
     void* at, const value::ValueType& destination,
     const value::ScanField* converted) {
-  ConvertedValue held(destination);
+  ConvertedValue held(destination, at);
   if (converted != nullptr) {
     value::StoreField(*converted, held.Target());
   }
-  std::move(held).LayOut(at);
+  std::move(held).LayOut();
 }
 
 // A completion the runtime already assembled as a pair, laid out component by
