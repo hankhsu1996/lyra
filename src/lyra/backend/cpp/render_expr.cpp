@@ -369,7 +369,7 @@ void WriteNamedEntity(
                           out, ClassCallablePath{
                                    .unit = &unit, .callable = r.callable});
                     },
-                    // `::Pkg::sv_body_3`, as a call names it.
+                    // `::sv_unit_P::sv_body_3`, as a call names it.
                     [&](const mir::DeclaredByNamespace&) {
                       Write(
                           out, NamespaceCallablePath{

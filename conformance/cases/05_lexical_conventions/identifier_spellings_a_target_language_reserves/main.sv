@@ -3,11 +3,12 @@
 // than white space, and nothing in the language reserves a spelling to the
 // implementation (LRM 5.6, 5.6.1). So a declaration keeps its own meaning
 // whatever word it is spelled with, including words another language reserves,
-// and it keeps it at every position a name can be declared at: a design
-// element, a variable, a port, a signal a view offers, an instance, a class and
-// its members, a subroutine and its arguments and locals. A name reached from
-// another compilation unit (LRM 26.3) is the same declaration as the one that
-// unit declared, so both ends denote one object.
+// and words a library of another language declares, and it keeps it at every
+// position a name can be declared at: a design element, a variable, a port, a
+// signal a view offers, an instance, a class and its members, a subroutine and
+// its arguments and locals. A name reached from another compilation unit (LRM
+// 26.3) is the same declaration as the one that unit declared, so both ends
+// denote one object.
 package pkg;
   int delete;
   int \a+b ;
@@ -35,6 +36,38 @@ package pkg;
   endclass
 endpackage
 
+package EOF;
+  class NULL;
+    int v = 21;
+  endclass
+endpackage
+
+package svBit;
+  int x = 3;
+endpackage
+
+// A variable named as a type a value crosses to C as (LRM Annex H), and a
+// type named as the name C calls a function of the same package by (LRM 35.4).
+package crossing;
+  int svBitVecVal = 15;
+  typedef struct {int a;} low_bit;
+  low_bit held;
+
+  function automatic int low_bit_of(bit [63:0] v);
+    return int'(v[0]);
+  endfunction
+
+  export "DPI-C" low_bit = function low_bit_of;
+endpackage
+
+module sync(input logic [7:0] a, output logic [7:0] b);
+  assign b = a + 8'd2;
+endmodule
+
+module svSize(output int y);
+  assign y = svBit::x;
+endmodule
+
 interface Iface;
   logic [7:0] throw;
   modport catch(input throw);
@@ -61,8 +94,33 @@ module Top;
   int through_a_port;
   int from_a_named_block;
 
+  class Watched;
+    int v = 13;
+  endclass
+
+  logic [7:0] sync_in;
+  logic [7:0] sync_out;
+  int from_a_package_named_like_a_header_type;
+  int from_a_class_named_like_a_macro;
+  int from_a_class_named_like_a_library_method;
+  int from_a_variable_named_like_a_crossing_type;
+  int from_a_type_named_like_a_foreign_name;
+
   Iface namespace ();
   inline friend (.register(register), .goto(goto));
+  sync posix_named (.a(sync_in), .b(sync_out));
+  svSize header_named (.y(from_a_package_named_like_a_header_type));
+
+  initial begin
+    automatic EOF::NULL macro_named = new();
+    automatic Watched method_named = new();
+    sync_in = 8'd30;
+    from_a_class_named_like_a_macro = macro_named.v;
+    from_a_class_named_like_a_library_method = method_named.v;
+    crossing::held.a = crossing::low_bit_of(64'd1) + 15;
+    from_a_variable_named_like_a_crossing_type = crossing::svBitVecVal;
+    from_a_type_named_like_a_foreign_name = crossing::held.a;
+  end
 
   initial begin : using
     pkg::template decltype;
@@ -123,6 +181,23 @@ module Top;
       $fatal(1, "through_a_view was %0d, expected 9", through_a_view);
     if (from_a_named_block !== 8)
       $fatal(1, "from_a_named_block was %0d, expected 8", from_a_named_block);
+    if (sync_out !== 8'd32)
+      $fatal(1, "sync_out was %0d, expected 32", sync_out);
+    if (from_a_package_named_like_a_header_type !== 3)
+      $fatal(1, "from_a_package_named_like_a_header_type was %0d, expected 3",
+             from_a_package_named_like_a_header_type);
+    if (from_a_class_named_like_a_macro !== 21)
+      $fatal(1, "from_a_class_named_like_a_macro was %0d, expected 21",
+             from_a_class_named_like_a_macro);
+    if (from_a_class_named_like_a_library_method !== 13)
+      $fatal(1, "from_a_class_named_like_a_library_method was %0d, expected 13",
+             from_a_class_named_like_a_library_method);
+    if (from_a_variable_named_like_a_crossing_type !== 15)
+      $fatal(1, "from_a_variable_named_like_a_crossing_type was %0d, expected 15",
+             from_a_variable_named_like_a_crossing_type);
+    if (from_a_type_named_like_a_foreign_name !== 16)
+      $fatal(1, "from_a_type_named_like_a_foreign_name was %0d, expected 16",
+             from_a_type_named_like_a_foreign_name);
     $display("All checks passed");
   end
 endmodule

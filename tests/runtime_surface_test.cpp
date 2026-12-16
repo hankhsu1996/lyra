@@ -189,19 +189,13 @@ endmodule
 // lambdas its bodies write -- or where a template of the runtime is
 // instantiated over a shape the design chose: a fork's branch count, a packed
 // value of the width the design declared, or a value type composed from the
-// design's declarations. A unit's own names sit in the namespace its file is
-// named for, and are looked for in both spellings, because the names a
-// compiler gives lambdas, and templates constrained by a concept, do not always
-// demangle.
-auto IsTheDesignsOwn(
-    std::string_view mangled, std::string_view demangled,
-    std::span<const std::string> unit_namespaces) -> bool {
-  const bool names_a_unit =
-      std::ranges::any_of(unit_namespaces, [&](const std::string& unit) {
-        return demangled.contains(unit + "::") ||
-               mangled.contains(std::format("{}{}", unit.size(), unit));
-      });
-  if (names_a_unit) {
+// design's declarations. A unit's own names sit in its namespace, whose name
+// starts `sv_unit_` as no name of the runtime does, and are looked for in both
+// spellings, because the names a compiler gives lambdas, and templates
+// constrained by a concept, do not always demangle.
+auto IsTheDesignsOwn(std::string_view mangled, std::string_view demangled)
+    -> bool {
+  if (mangled.contains("sv_unit_") || demangled.contains("sv_unit_")) {
     return true;
   }
   static constexpr std::array<std::string_view, 5> kDesignShaped = {
@@ -394,11 +388,6 @@ TEST(RuntimeSurface, AUnitCarriesNoneOfWhatTheLibraryDefines) {
   std::vector<std::filesystem::path> objects;
   ASSERT_NO_FATAL_FAILURE(CompileUnits(clangxx, project, {}, objects));
 
-  std::vector<std::string> unit_namespaces;
-  for (const auto& object : objects) {
-    unit_namespaces.push_back(object.stem().string());
-  }
-
   std::string carried;
   for (const auto& object : objects) {
     const std::vector<std::string> mangled_args = {
@@ -416,7 +405,7 @@ TEST(RuntimeSurface, AUnitCarriesNoneOfWhatTheLibraryDefines) {
     ASSERT_EQ(mangled.size(), demangled.size());
     for (std::size_t at = 0; at < mangled.size(); ++at) {
       if (IsRuntimeEntity(mangled[at]) &&
-          !IsTheDesignsOwn(mangled[at], demangled[at], unit_namespaces) &&
+          !IsTheDesignsOwn(mangled[at], demangled[at]) &&
           !std::ranges::contains(kFoldedByTheWritePath, demangled[at])) {
         carried += std::format(
             "  {}: {}\n", object.filename().string(), demangled[at]);

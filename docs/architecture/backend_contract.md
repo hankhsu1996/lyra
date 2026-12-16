@@ -578,15 +578,24 @@ every zero byte (LRM 6.16, [`storage.md`](storage.md)); what a zero byte prints 
 
 A source name reaches C++'s identifier space by one total, injective function, since an escaped
 SystemVerilog identifier may hold any printable character (LRM 5.6.1) and C++ allows letters, digits
-and underscores and reserves words and namespaces of its own. A name that already reads as a C++
-identifier, is no reserved word, is no namespace a program may not declare at the global scope (the
-standard library's and the runtime library's) and does not begin with the prefix the backend keeps
-for itself is written as it is; every other name is that prefix, an escape marker and its bytes,
-each spelled so no two names meet. What the compiler mints -- a local, a position where the source
-wrote no name -- is written into a range of that prefix the escaped names never reach. Replacing a
-bad character instead would turn two source names into one C++ name, which no reader of the output
-could catch. A name foreign C code also spells, a DPI-C linkage name (LRM 35.4), is written exactly
-as given.
+and underscores and reserves words of its own. A name that already reads as a C++ identifier, is no
+reserved word, is no name the emitted text writes unqualified for a header's declaration (the
+standard library's and the runtime library's namespaces, and the types the header the standard gives
+DPI-C declares) and does not begin with the prefix the backend keeps for itself is written as it is;
+every other name is that prefix, an escape marker and its bytes, each spelled so no two names meet.
+What the compiler mints -- a local, a position where the source wrote no name -- is written into a
+range of that prefix the escaped names never reach. Replacing a bad character instead would turn two
+source names into one C++ name, which no reader of the output could catch. A name foreign C code
+also spells, a DPI-C linkage name (LRM 35.4), is written exactly as given.
+
+A namespace and a class the backend writes carry that prefix and a word for their kind before the
+source name -- a unit's namespace, a body's, a scope's class, a class the source declared -- because
+they stand where the C library, the header the standard gives DPI-C (LRM Annex H) and the runtime
+declare names and macros of their own, at the global scope and as members of the runtime's classes,
+and no list of those names is closed. A name inside a class or a namespace -- a subroutine, a
+variable, a struct -- keeps the source's spelling, since there only a macro or a name the text
+writes unqualified can reach it, and the output is read against the design; a macro named as one of
+those is not escaped, as compilers that emit C or C++ leave it.
 
 In the current implementation the C++ backend's render entries write into one destination type and
 answer `void`, so an entry answering text does not compile where it would be written, and

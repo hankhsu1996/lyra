@@ -297,7 +297,8 @@ void WriteCallableCallee(
   std::visit(
       Overloaded{
           // Qualified by the owning class, `obj.Base::f()`, or
-          // `obj.::Pkg::C::f()` for a class another unit defines, found once
+          // `obj.::sv_unit_P::sv_class_c1_C::f()` for a class another unit
+          // defines, found once
           // that unit's header is included. For a virtual method called
           // directly (LRM 8.15 `super`) that is what makes C++ skip virtual
           // dispatch; for any other method it changes nothing.
@@ -342,8 +343,8 @@ void WriteCallableCallee(
                 NamespaceCallablePath{.unit = &unit, .callable = callable});
           },
           // A method of a struct or a union, qualified by its type the way a
-          // class method is: `v.::Pkg::sv_types::s::IsBitIdentical(w)` on the
-          // value it is asked of, `::Pkg::sv_types::s::FromBitstream(b)` for a
+          // class method is: `v.::sv_unit_Pkg::s::IsBitIdentical(w)` on the
+          // value it is asked of, `::sv_unit_Pkg::s::FromBitstream(b)` for a
           // question asked of the type.
           [&](const mir::DeclaredByRecord& owner) {
             const mir::TypeDeclarationRef declaration =
@@ -418,7 +419,7 @@ void WriteDirectCallee(
                 "::", CppValueOperationMemberName(t.answers));
           },
           // One of another unit's bring-up entries:
-          // `::Pkg::sv_initialize_namespace_storage`.
+          // `::sv_unit_P::sv_initialize_namespace_storage`.
           [&](const mir::ExternalBringUpTarget& t) {
             callee.Named(
                 ReceiverPlacement::kIntoCalleeName,

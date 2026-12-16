@@ -19,18 +19,16 @@ namespace {
 
 constexpr std::string_view kHexDigits = "0123456789abcdef";
 
-// The namespaces a program may not declare at the global scope, where a unit's
-// namespace is: `std`, `std` followed by digits and `posix` ([namespace.std],
-// [namespace.future], [namespace.posix]), and `lyra`, the namespace of the
-// runtime library the program links. A name is spelled alike wherever it
-// stands, so one of these is escaped everywhere.
-auto IsTakenNamespace(std::string_view name) -> bool {
-  if (name == "posix" || name == "lyra") return true;
-  return name.starts_with("std") &&
-         std::ranges::all_of(name.substr(3), [](char c) {
-           return std::isdigit(static_cast<unsigned char>(c)) != 0;
-         });
-}
+// The names the emitted text writes unqualified for a declaration a header
+// makes at the global scope: the namespaces `std` and `lyra`, as in
+// `std::move` and `lyra::runtime::Scope`, and the types the header the
+// standard gives DPI-C declares (LRM Annex H) that a value crosses to C as.
+// Text inside a unit's namespace or a class finds a declaration of the same
+// name there first ([basic.lookup.unqual], [basic.lookup.qual]), so a source
+// name equal to one is escaped, everywhere, since a name is spelled alike
+// wherever it stands.
+constexpr auto kUnqualifiedHostNames = std::to_array<std::string_view>(
+    {"std", "lyra", "svBitVecVal", "svLogicVecVal", "svOpenArrayHandle"});
 
 auto IsPlainCppName(std::string_view name) -> bool {
   const auto is_word = [](char c) {
@@ -41,7 +39,7 @@ auto IsPlainCppName(std::string_view name) -> bool {
          !name.starts_with(kMintedPrefix) &&
          std::ranges::all_of(name, is_word) &&
          !std::ranges::contains(kCppReservedWords, name) &&
-         !IsTakenNamespace(name);
+         !std::ranges::contains(kUnqualifiedHostNames, name);
 }
 
 }  // namespace
@@ -171,7 +169,7 @@ void WriteOne(TargetText& out, MintedStaticName name) {
 // which of them follows the word is told by its length; and a source name as a
 // C++ identifier never starts with a digit, so a number after the digest is
 // never read as the start of one.
-void WriteOne(TargetText& out, const MintedAppliedName& name) {
+void WriteOne(TargetText& out, const MintedSourceName& name) {
   Write(out, kMintedPrefix, name.what, "_");
   if (name.arguments.has_value()) {
     WriteDigest(out, *name.arguments);
@@ -209,7 +207,7 @@ void WriteOne(TargetText& out, const CppName& name) {
           [&out](VerbatimName n) { WriteOne(out, n); },
           [&out](MintedPathName n) { WriteOne(out, n); },
           [&out](MintedStaticName n) { WriteOne(out, n); },
-          [&out](const MintedAppliedName& n) { WriteOne(out, n); },
+          [&out](const MintedSourceName& n) { WriteOne(out, n); },
           [&out](const EntryName& n) { WriteOne(out, n); },
           [&out](const DefinitionName& n) { WriteOne(out, n); },
           [&out](const AccessSummaryName& n) { WriteOne(out, n); },
@@ -222,11 +220,9 @@ void WriteOne(TargetText& out, UnitScope scope) {
 }
 
 void WriteOne(TargetText& out, BodyScope scope) {
-  Write(out, CppUnitScope(scope.unit_name));
-  if (const std::optional<SourceName> body =
-          BodyNamespaceOf(scope.unit_name, scope.body_name)) {
-    Write(out, "::", *body);
-  }
+  Write(
+      out, CppUnitScope(scope.unit_name),
+      "::", BodyNamespaceOf(scope.body_name));
 }
 
 }  // namespace lyra::backend::cpp

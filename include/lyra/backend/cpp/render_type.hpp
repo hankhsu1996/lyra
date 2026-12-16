@@ -278,11 +278,11 @@ void WriteOne(TargetText& out, const CppCallSignature& signature);
 // a file includes and declares forward is what its own text asked for.
 
 // A class a reference names, as C++: its own name for a class this unit
-// defines, `::Unit::Name` for one another unit defines, and the runtime's name
-// for a library class. An object is reached through a pointer, so the name
-// needs the class declared and no more, which the text holding it declares
-// itself; a class nested in another is declared only inside that one, so its
-// name needs that one's file.
+// defines, `::sv_unit_P::sv_class_c1_C` for one another unit defines, and the
+// runtime's name for a library class. An object is reached through a pointer,
+// so the name needs the class declared and no more, which the text holding it
+// declares itself; a class nested in another is declared only inside that one,
+// so its name needs that one's file.
 class CppClassRef {
  public:
   CppClassRef(const mir::CompilationUnit& unit, mir::ClassRef ref)

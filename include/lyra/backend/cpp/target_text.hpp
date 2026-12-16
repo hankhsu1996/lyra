@@ -14,10 +14,11 @@ namespace lyra::backend::cpp {
 
 // A class some text names without needing it complete, which the file holding
 // the text declares forward together with the definition its objects carry:
-// `namespace P { class D; extern const ObjectDefinition sv_definition_D; }`.
-// It holds the namespace, the class and the definition as C++ spells them where
-// the unit declaring the class writes them, so a file declaring them forward
-// and the file defining them name the same entities.
+// `namespace sv_unit_P { class sv_class_c1_D; extern const ObjectDefinition
+// sv_definition_sv_class_c1_D; }`. It holds the namespace, the class and the
+// definition as C++ spells them where the unit declaring the class writes them,
+// so a file declaring them forward and the file defining them name the same
+// entities.
 struct ForwardDeclaration {
   std::string cpp_namespace;
   std::string cpp_class;
