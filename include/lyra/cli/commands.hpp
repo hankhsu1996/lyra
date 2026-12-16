@@ -62,14 +62,15 @@ class Reporter {
   const diag::DiagnosticRenderer* renderer_;
 };
 
-// A command line whose command is known and whose options that command acts
-// on: everything read before deciding what the command needs. A command that
-// reads a design finds and elaborates it from here; one that reads none never
-// looks for one, so a declaration elsewhere on the machine cannot stop it.
+// A command line whose command is known and whose options are the ones that
+// command acts on, which is everything read before deciding what the command
+// needs. A command that reads a design finds and elaborates it from here; one
+// that reads none never looks for one, so a declaration elsewhere on the
+// machine cannot stop it.
 struct Invocation {
   slang::driver::Driver* driver;
   const CliOptions* options;
-  NamedCommand command;
+  CommandKind command;
   std::vector<std::string> simulation_args;
   std::string_view program_path;
   const Reporter* report;

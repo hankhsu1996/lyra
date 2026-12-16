@@ -50,13 +50,6 @@ enum class CommandKind : std::uint8_t {
   kUpdate,
 };
 
-// A command as its words name it: which command, and the libraries named
-// after it where it takes them.
-struct NamedCommand {
-  CommandKind kind;
-  std::vector<std::string> libraries;
-};
-
 // Which backend turns the design into a program. The C++ backend emits a C++
 // project and builds it with the host compiler; the LLVM backend compiles each
 // unit to a module itself and links them with the host's driver. Either way
@@ -116,10 +109,12 @@ struct ParsedArgs {
   support::ProcessHints process_hints = support::ProcessHints::Every();
 };
 
-// What Lyra adds to the front end's command line. Every field is optional
-// because that is how the parser says "not given", which is a different fact
-// from the default Lyra then chooses.
+// What Lyra's options and its own operands were given. A single-valued option
+// is optional because that is how the parser says "not given", which is a
+// different fact from the default Lyra then chooses.
 struct CliOptions {
+  // The supported libraries `update` names, as `cargo update` names packages.
+  std::vector<std::string> libraries;
   std::optional<bool> color;
   std::optional<bool> no_color;
   std::optional<bool> format;
@@ -137,7 +132,7 @@ struct CliOptions {
   std::optional<std::string> cache_dir;
   std::optional<bool> rebuild;
   std::optional<std::string> cxx;
-  std::optional<int32_t> jobs;
+  std::optional<std::int32_t> jobs;
   std::optional<std::string> out;
   std::optional<std::string> backend;
   std::vector<std::string> dpi_link;
@@ -164,46 +159,38 @@ auto SplitAtSeparator(std::span<char* const> raw) -> SplitArgv;
 
 auto WantsHelp(std::span<char* const> words) -> bool;
 
-// The one merged option list: Lyra's own options and every front-end option
-// inherited alongside them. Asking the parser to render it is what keeps the
-// help honest about which options a build may actually pass.
-void PrintHelp(slang::driver::Driver& driver);
+// Reads the command words, which come first, and removes them from `words`,
+// leaving the options and operands for the command's own line.
+auto TakeCommandWords(std::vector<char*>& words) -> diag::Result<CommandKind>;
 
-// Registers Lyra's own options beside the front end's on one command line, so
-// a build that already knows how to describe a design to slang describes it to
-// Lyra the same way, and one help text covers both.
-void RegisterCliOptions(slang::CommandLine& cmd, CliOptions& opts);
+// Whether the command reads a design: whether its line is the front end's,
+// which holds the front end's options and takes the design's source files.
+// Every other command has a line of its own, so the front end's options are
+// not among what it takes, as Cargo's subcommands each declare their own.
+auto ReadsADesign(CommandKind cmd) -> bool;
 
-// Reads the command words, which are positional and so come first, and removes
-// them from `words`, leaving the options for the parser both halves share. A
-// command taking libraries takes every word after it up to the first option,
-// since a word the parser reads alone is a source file.
-auto TakeCommandWords(std::vector<char*>& words) -> diag::Result<NamedCommand>;
+// Registers on `cmd` Lyra's options `command` acts on, and its operands where
+// they are its own rather than the front end's: every option where no command
+// is named, which is the help that names none.
+void RegisterOptions(
+    slang::CommandLine& cmd, std::optional<CommandKind> command,
+    CliOptions& opts);
+
+// Prints what `cmd` holds as the parser renders it, so a command's help lists
+// exactly what its line takes; the help no command is named for also lists the
+// commands.
+void PrintHelp(slang::CommandLine& cmd, std::optional<CommandKind> command);
+
+// Refuses arguments after a standalone `--` given to a command that runs no
+// simulation, naming the commands that do.
+auto CheckSimulationArgs(CommandKind cmd, std::span<const std::string> args)
+    -> diag::Result<void>;
 
 // Defines the macro naming Lyra for every text this invocation reads, in every
 // library of the build. It goes ahead of what the command line defines: the
 // front end keeps the first definition it is given of a macro, so a `-D` gives
 // the name no other value, while a `-U` still takes it away.
 void PredefineToolIdentity(slang::driver::Driver& driver);
-
-// What the command line gave besides options: whether the front end was given
-// anything to read as a source -- a word naming no file included, which it
-// keeps only as an error until it reads its sources -- and whether anything
-// followed a standalone `--`.
-struct WordsBesideOptions {
-  bool source_files = false;
-  bool simulation_args = false;
-};
-
-// Refuses, by name, every one of Lyra's options the caller gave that the
-// command acts on none of, naming the commands that do, and the words beside
-// them alike. An option a command acts on is never refused for having no effect
-// this time -- `--no-pch` given to a build on the backend that compiles no C++
-// -- because what is refused has to be a function of the command alone for a
-// caller to predict it. Answers one refusal for each such option.
-auto RefuseOptionsNotTaken(
-    const CliOptions& opts, CommandKind cmd, const WordsBesideOptions& words)
-    -> std::vector<diag::Diagnostic>;
 
 // Answered from what the parser recorded, so a command line that fails to
 // resolve can still report why in the colour the caller asked for.

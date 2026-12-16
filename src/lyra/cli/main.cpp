@@ -1,17 +1,16 @@
 #include <cstddef>
 #include <cstdio>
 #include <exception>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <unistd.h>
 #include <utility>
-#include <vector>
 
 #include <fmt/format.h>
 #include <llvm/Support/ErrorHandling.h>
 #include <slang/driver/Driver.h>
-#include <slang/driver/SourceLoader.h>
 #include <slang/text/SourceManager.h>
 
 #include "lyra/base/memory_watch.hpp"
@@ -53,22 +52,29 @@ auto RunLyra(int argc, char** argv) -> int {
   const std::string program_path =
       raw_args.empty() ? std::string{} : std::string(raw_args.front());
   auto argv_split = lyra::cli::SplitAtSeparator(raw_args);
+  auto command = lyra::cli::TakeCommandWords(argv_split.lyra);
+  const std::optional<lyra::cli::CommandKind> named =
+      command ? std::optional{*command} : std::nullopt;
 
+  // The front end's line holds its options whichever command is named, since
+  // a declaration's `[compile]` table states them and `update` reads one.
   slang::driver::Driver driver;
   driver.addStandardArgs();
+  std::optional<slang::driver::Driver> own;
+  slang::driver::Driver& reader =
+      named && !lyra::cli::ReadsADesign(*named) ? own.emplace() : driver;
   lyra::cli::CliOptions cli_options;
-  lyra::cli::RegisterCliOptions(driver.cmdLine, cli_options);
+  lyra::cli::RegisterOptions(reader.cmdLine, named, cli_options);
 
   if (lyra::cli::WantsHelp(argv_split.lyra)) {
-    lyra::cli::PrintHelp(driver);
+    lyra::cli::PrintHelp(reader.cmdLine, named);
     return 0;
   }
 
-  auto command = lyra::cli::TakeCommandWords(argv_split.lyra);
   // The parser prints its own account of what is wrong with the options.
   const bool options_parsed =
-      command.has_value() &&
-      driver.parseCommandLine(
+      named &&
+      reader.parseCommandLine(
           static_cast<int>(argv_split.lyra.size()), argv_split.lyra.data());
 
   const bool use_color = lyra::cli::UseColor(cli_options);
@@ -86,18 +92,9 @@ auto RunLyra(int argc, char** argv) -> int {
   driver.setTerminalColorsEnabled(use_color);
   lyra::cli::PredefineToolIdentity(driver);
 
-  const slang::driver::SourceLoader& sources = driver.sourceLoader;
-  const std::vector<lyra::diag::Diagnostic> refused =
-      lyra::cli::RefuseOptionsNotTaken(
-          cli_options, command->kind,
-          lyra::cli::WordsBesideOptions{
-              .source_files =
-                  sources.hasFiles() || !sources.getErrors().empty(),
-              .simulation_args = !argv_split.child.empty()});
-  for (const lyra::diag::Diagnostic& refusal : refused) {
-    report(refusal);
-  }
-  if (!refused.empty()) {
+  if (auto taken = lyra::cli::CheckSimulationArgs(*command, argv_split.child);
+      !taken) {
+    report(std::move(taken.error()));
     return 1;
   }
 
@@ -106,8 +103,7 @@ auto RunLyra(int argc, char** argv) -> int {
     report(std::move(self_report.error()));
     return 1;
   }
-  const auto look =
-      lyra::cli::StatusLookOf(command->kind, cli_options, use_color);
+  const auto look = lyra::cli::StatusLookOf(*command, cli_options, use_color);
   if (!look) {
     report(look.error());
     return 1;
@@ -117,7 +113,7 @@ auto RunLyra(int argc, char** argv) -> int {
       lyra::cli::Invocation{
           .driver = &driver,
           .options = &cli_options,
-          .command = *std::move(command),
+          .command = *command,
           .simulation_args = std::move(argv_split.child),
           .program_path = program_path,
           .report = &report});

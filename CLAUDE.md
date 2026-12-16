@@ -74,13 +74,14 @@ lyra update [libraries...]            # Move the lock to each named library's la
 ```
 
 A design is named by `--top` and the files on the command line, or by a `lyra.toml` found by walking
-up from the working directory. Everything after the command word is one command line shared with the
-slang driver, and a standalone `--` ends it; what follows is the simulation's own argv, where LRM
-21.6 plusargs go. `--backend cpp|llvm` picks the backend (llvm when not given), `-O0` to `-O3` trade
-build time for simulation speed as a C++ compiler's do, `-g` states the SystemVerilog file and line
-of the program's code for a debugger, a profiler and a sanitizer's report, `--lto` optimizes the
-design together with the runtime, `--sanitize address` builds a program that stops at its first read
-of storage that has ended (`docs/architecture/building_a_program.md`), and `--time-trace` and
+up from the working directory. Everything after the command words is that command's own line, which
+holds only what it acts on and, for a command reading a design, is the slang driver's; a standalone
+`--` ends it, and what follows is the simulation's own argv, where LRM 21.6 plusargs go.
+`--backend cpp|llvm` picks the backend (llvm when not given), `-O0` to `-O3` trade build time for
+simulation speed as a C++ compiler's do, `-g` states the SystemVerilog file and line of the
+program's code for a debugger, a profiler and a sanitizer's report, `--lto` optimizes the design
+together with the runtime, `--sanitize address` builds a program that stops at its first read of
+storage that has ended (`docs/architecture/building_a_program.md`), and `--time-trace` and
 `--stats-file` read where a build's cost went off the build itself, as a program built with
 `--runtime-statistics` and run with `+lyra+stats=<file>` after `--` reads where a simulation's work,
 time and memory went off the simulation (`docs/architecture/scheduling.md`). A build is kept in the

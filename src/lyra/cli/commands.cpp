@@ -1161,8 +1161,8 @@ auto ResolveRequest(const Invocation& invocation) -> std::optional<Request> {
 
   auto parsed = ResolveCliOptions(
       *invocation.options, declared,
-      driver.options.defaultLibName.value_or(std::string{}),
-      invocation.command.kind, invocation.simulation_args);
+      driver.options.defaultLibName.value_or(std::string{}), invocation.command,
+      invocation.simulation_args);
   if (!parsed) {
     report(parsed.error());
     return std::nullopt;
@@ -1364,7 +1364,7 @@ auto RunEmitCommand(const Invocation& invocation) -> int {
 auto RunCacheClear(const Invocation& invocation) -> int {
   const Reporter& report = *invocation.report;
   auto parsed = ResolveCliOptions(
-      *invocation.options, nullptr, std::string_view{}, invocation.command.kind,
+      *invocation.options, nullptr, std::string_view{}, invocation.command,
       invocation.simulation_args);
   if (!parsed) {
     report(parsed.error());
@@ -1386,7 +1386,7 @@ auto RunCacheClear(const Invocation& invocation) -> int {
 // prints each port that moved. It builds nothing.
 auto RunUpdate(const Invocation& invocation) -> int {
   const Reporter& report = *invocation.report;
-  const std::vector<std::string>& named = invocation.command.libraries;
+  const std::vector<std::string>& named = invocation.options->libraries;
   const LibrariesToUpdate to_update =
       named.empty() ? LibrariesToUpdate{EveryLibrary{}}
                     : LibrariesToUpdate{NamedLibraries{.names = named}};
@@ -1429,8 +1429,8 @@ auto RunUpdate(const Invocation& invocation) -> int {
                     absent.started.string(), absent.stopped.string()));
             return 1;
           },
-          // A command line naming sources is refused before any command runs,
-          // so only a working directory that cannot be read reaches this.
+          // The command's line takes no source, so only a working directory
+          // that cannot be read reaches this.
           [&](NoSearchNeeded) {
             report(no_project());
             return 1;
@@ -1441,7 +1441,7 @@ auto RunUpdate(const Invocation& invocation) -> int {
 }  // namespace
 
 auto RunCommand(const Invocation& invocation) -> int {
-  switch (invocation.command.kind) {
+  switch (invocation.command) {
     case CommandKind::kCheck:
       return RunCheck(invocation);
     case CommandKind::kDumpAst:

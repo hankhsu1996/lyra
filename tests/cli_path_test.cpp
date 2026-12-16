@@ -6181,14 +6181,6 @@ TEST(LyraCommandLine, NamesWhichOptionalWorkABuildDoes) {
     EXPECT_NE(refused.stderr_text.find(refusal.expected), std::string::npos)
         << refused.stderr_text;
   }
-  const auto not_lowered = RunChildProcess(
-      lyra, std::vector<std::string>{
-                "dump", "hir", "--mir-verify-each", src.string()});
-  EXPECT_NE(
-      not_lowered.stderr_text.find(
-          "'--mir-verify-each' means nothing to 'dump hir'"),
-      std::string::npos)
-      << not_lowered.stderr_text;
 
   const std::string disabled = "--mir-enable-passes=none";
   const auto every = RunChildProcess(

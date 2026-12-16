@@ -67,11 +67,7 @@ auto QuotedList(
 
 namespace {
 
-// Each option Lyra adds to the command line, as one thing a command either
-// acts on or does not. The words that are no option count too: the source files
-// the front end is given, which a command reading no design has nobody to read,
-// and the simulation's own arguments, which a command running no simulation has
-// nobody to hand.
+// Each of Lyra's options, as one thing a command either acts on or does not.
 enum class LyraOption : std::uint8_t {
   kColor,
   kNoColor,
@@ -104,12 +100,10 @@ enum class LyraOption : std::uint8_t {
   kMirEnablePasses,
   kMirVerifyEach,
   kProcessHints,
-  kSourceFiles,
-  kSimulationArgs,
 };
 
 constexpr std::size_t kLyraOptionCount =
-    static_cast<std::size_t>(LyraOption::kSimulationArgs) + 1;
+    static_cast<std::size_t>(LyraOption::kProcessHints) + 1;
 
 // Which options a command acts on.
 class OptionSet {
@@ -139,16 +133,20 @@ class OptionSet {
 };
 static_assert(kLyraOptionCount <= 64, "every option needs a bit of its own");
 
-// What every command reading a design acts on: its source files, how its
-// report is coloured, where the design's declaration is and the ports its
-// supported libraries are taken from, whether its lock may change, whether the
-// run reports on itself, and how it shows what it is doing meanwhile.
+// What every command reading a design acts on: how its report is coloured,
+// where the design's declaration is and the ports its supported libraries are
+// taken from, whether its lock may change, whether the run reports on itself,
+// and how it shows what it is doing meanwhile.
 constexpr OptionSet kReadsADesign = {
-    LyraOption::kSourceFiles, LyraOption::kColor,
-    LyraOption::kNoColor,     LyraOption::kConfig,
-    LyraOption::kPorts,       LyraOption::kLocked,
-    LyraOption::kTimeTrace,   LyraOption::kTimeTraceGranularity,
-    LyraOption::kStatsFile,   LyraOption::kProgress};
+    LyraOption::kColor,
+    LyraOption::kNoColor,
+    LyraOption::kConfig,
+    LyraOption::kPorts,
+    LyraOption::kLocked,
+    LyraOption::kTimeTrace,
+    LyraOption::kTimeTraceGranularity,
+    LyraOption::kStatsFile,
+    LyraOption::kProgress};
 // What every command lowering the design acts on besides: the policy lowering
 // follows.
 constexpr OptionSet kLowersADesign =
@@ -188,14 +186,26 @@ constexpr OptionSet kBuildsAProgram =
 // show it wherever that stream goes.
 enum class SaysStatus : std::uint8_t { kNever, kOnATerminal, kAlways };
 
+// What the words on a command's line other than its options name, which POSIX
+// calls the command's operands.
+enum class Operands : std::uint8_t {
+  // The design's source files, which the front end reads with its own
+  // options, so the command's line is the front end's.
+  kDesignSources,
+  // Supported libraries, as `cargo update` names packages.
+  kLibraries,
+  kNone,
+};
+
 // Every command in one place: how it is spelled, and the facts a command
 // decides rather than inherits -- whether it needs somewhere to write, where it
-// says how far it has got, which options it acts on, and whether the words
-// after it name libraries. A command is named by a verb and an object, with an
-// empty object for a verb that stands alone. The
-// usage text, the parse, the output check, and the check that refuses an option
-// a command does not act on all read this table, so adding a command is one row
-// that has to say all of it, rather than several lists that drift apart.
+// says how far it has got, and what its line holds: the options it acts on,
+// what its operands name, and whether arguments after `--` are handed to
+// anything. A command is named by a verb and an object, with an empty object
+// for a verb that stands alone. The usage text, the parse, what each command's
+// line holds and the output check all read this table, so adding a command is
+// one row that has to say all of it, rather than several lists that drift
+// apart.
 struct CommandSpec {
   std::string_view verb;
   std::string_view object;
@@ -208,8 +218,9 @@ struct CommandSpec {
       mir_transform::VerifierKind::kOutput;
   SaysStatus status;
   OptionSet takes;
-  // As `cargo update` names packages, rather than the front end's sources.
-  bool names_libraries = false;
+  Operands operands;
+  // Whether the simulation is run and handed its own arguments.
+  bool takes_simulation_args;
 };
 
 // Entries sharing a verb stay adjacent: the usage line groups them by that
@@ -220,38 +231,50 @@ constexpr auto kCommands = std::to_array<CommandSpec>(
       .kind = CommandKind::kCheck,
       .requires_out = false,
       .status = SaysStatus::kAlways,
-      .takes = kReadsADesign},
+      .takes = kReadsADesign,
+      .operands = Operands::kDesignSources,
+      .takes_simulation_args = false},
      {.verb = "dump",
       .object = "ast",
       .kind = CommandKind::kDumpAst,
       .requires_out = false,
       .status = SaysStatus::kNever,
-      .takes = kReadsADesign},
+      .takes = kReadsADesign,
+      .operands = Operands::kDesignSources,
+      .takes_simulation_args = false},
      {.verb = "dump",
       .object = "hir",
       .kind = CommandKind::kDumpHir,
       .requires_out = false,
       .status = SaysStatus::kNever,
-      .takes = kLowersADesign},
+      .takes = kLowersADesign,
+      .operands = Operands::kDesignSources,
+      .takes_simulation_args = false},
      {.verb = "dump",
       .object = "mir",
       .kind = CommandKind::kDumpMir,
       .requires_out = false,
       .mir_verifier = mir_transform::VerifierKind::kNone,
       .status = SaysStatus::kNever,
-      .takes = kRewritesMir},
+      .takes = kRewritesMir,
+      .operands = Operands::kDesignSources,
+      .takes_simulation_args = false},
      {.verb = "dump",
       .object = "lir",
       .kind = CommandKind::kDumpLir,
       .requires_out = false,
       .status = SaysStatus::kNever,
-      .takes = kRewritesMir},
+      .takes = kRewritesMir,
+      .operands = Operands::kDesignSources,
+      .takes_simulation_args = false},
      {.verb = "dump",
       .object = "llvm",
       .kind = CommandKind::kDumpLlvm,
       .requires_out = false,
       .status = SaysStatus::kNever,
-      .takes = kRewritesMir},
+      .takes = kRewritesMir,
+      .operands = Operands::kDesignSources,
+      .takes_simulation_args = false},
      // The project's recipe is written with the compiler, the level it
      // compiles at, what it states for a debugger and what it checks the
      // program for baked in, and takes its own width and precompiled header
@@ -267,26 +290,34 @@ constexpr auto kCommands = std::to_array<CommandSpec>(
                    LyraOption::kDebugInfo, LyraOption::kLinkTime,
                    LyraOption::kSanitize, LyraOption::kCxx, LyraOption::kOut,
                    LyraOption::kDpiLink, LyraOption::kSvRoot,
-                   LyraOption::kSvLib, LyraOption::kSvLiblist}},
+                   LyraOption::kSvLib, LyraOption::kSvLiblist},
+      .operands = Operands::kDesignSources,
+      .takes_simulation_args = false},
      {.verb = "build",
       .object = "",
       .kind = CommandKind::kBuild,
       .requires_out = false,
       .status = SaysStatus::kAlways,
-      .takes = kBuildsAProgram | OptionSet{LyraOption::kOut}},
+      .takes = kBuildsAProgram | OptionSet{LyraOption::kOut},
+      .operands = Operands::kDesignSources,
+      .takes_simulation_args = false},
      {.verb = "run",
       .object = "",
       .kind = CommandKind::kRun,
       .requires_out = false,
       .status = SaysStatus::kOnATerminal,
-      .takes = kBuildsAProgram | OptionSet{LyraOption::kSimulationArgs}},
+      .takes = kBuildsAProgram,
+      .operands = Operands::kDesignSources,
+      .takes_simulation_args = true},
      {.verb = "cache",
       .object = "clear",
       .kind = CommandKind::kCacheClear,
       .requires_out = false,
       .status = SaysStatus::kNever,
       .takes =
-          {LyraOption::kColor, LyraOption::kNoColor, LyraOption::kCacheDir}},
+          {LyraOption::kColor, LyraOption::kNoColor, LyraOption::kCacheDir},
+      .operands = Operands::kNone,
+      .takes_simulation_args = false},
      // Reads the project's declaration and its ports, never the design, and
      // exists to change the lock, which `--locked` forbids.
      {.verb = "update",
@@ -297,164 +328,8 @@ constexpr auto kCommands = std::to_array<CommandSpec>(
       .takes =
           {LyraOption::kColor, LyraOption::kNoColor, LyraOption::kConfig,
            LyraOption::kPorts},
-      .names_libraries = true}});
-
-// How an option is spelled on the command line.
-auto Spelling(LyraOption option) -> std::string_view {
-  switch (option) {
-    case LyraOption::kColor:
-      return "--color";
-    case LyraOption::kNoColor:
-      return "--no-color";
-    case LyraOption::kFormat:
-      return "--format";
-    case LyraOption::kAssertions:
-      return "--assertions";
-    case LyraOption::kCoalesceCombUpdates:
-      return "--coalesce-comb-updates";
-    case LyraOption::kConfig:
-      return "--config";
-    case LyraOption::kPorts:
-      return "--ports";
-    case LyraOption::kLocked:
-      return "--locked";
-    case LyraOption::kOptimization:
-      return "-O";
-    case LyraOption::kDebugInfo:
-      return "-g";
-    case LyraOption::kLinkTime:
-      return "--lto";
-    case LyraOption::kSanitize:
-      return "--sanitize";
-    case LyraOption::kRuntimeStatistics:
-      return "--runtime-statistics";
-    case LyraOption::kNoPch:
-      return "--no-pch";
-    case LyraOption::kCacheDir:
-      return "--cache-dir";
-    case LyraOption::kRebuild:
-      return "--rebuild";
-    case LyraOption::kCxx:
-      return "--cxx";
-    case LyraOption::kJobs:
-      return "--jobs";
-    case LyraOption::kOut:
-      return "--out";
-    case LyraOption::kBackend:
-      return "--backend";
-    case LyraOption::kDpiLink:
-      return "--dpi-link";
-    case LyraOption::kSvRoot:
-      return "-sv_root";
-    case LyraOption::kSvLib:
-      return "-sv_lib";
-    case LyraOption::kSvLiblist:
-      return "-sv_liblist";
-    case LyraOption::kTimeTrace:
-      return "--time-trace";
-    case LyraOption::kTimeTraceGranularity:
-      return "--time-trace-granularity";
-    case LyraOption::kStatsFile:
-      return "--stats-file";
-    case LyraOption::kProgress:
-      return "--progress";
-    case LyraOption::kMirEnablePasses:
-      return "--mir-enable-passes";
-    case LyraOption::kMirVerifyEach:
-      return "--mir-verify-each";
-    case LyraOption::kProcessHints:
-      return "--process-hints";
-    case LyraOption::kSimulationArgs:
-      return "--";
-    case LyraOption::kSourceFiles:
-      break;
-  }
-  throw InternalError("an option has no spelling");
-}
-
-// Whether the caller gave any `Switch` of LRM Annex J.
-template <class Switch>
-auto GivesObjectCodeSwitch(const CliOptions& opts) -> bool {
-  return std::ranges::any_of(
-      opts.object_code_switches, [](const ObjectCodeSwitch& given) {
-        return std::holds_alternative<Switch>(given);
-      });
-}
-
-// Whether the caller gave the option.
-auto IsGiven(
-    LyraOption option, const CliOptions& opts, const WordsBesideOptions& words)
-    -> bool {
-  switch (option) {
-    case LyraOption::kColor:
-      return opts.color.has_value();
-    case LyraOption::kNoColor:
-      return opts.no_color.has_value();
-    case LyraOption::kFormat:
-      return opts.format.has_value();
-    case LyraOption::kAssertions:
-      return opts.assertions.has_value();
-    case LyraOption::kCoalesceCombUpdates:
-      return opts.coalesce_comb_updates.has_value();
-    case LyraOption::kConfig:
-      return opts.config.has_value();
-    case LyraOption::kPorts:
-      return opts.ports.has_value();
-    case LyraOption::kLocked:
-      return opts.locked.has_value();
-    case LyraOption::kOptimization:
-      return opts.optimization.has_value();
-    case LyraOption::kDebugInfo:
-      return opts.debug_info.has_value();
-    case LyraOption::kLinkTime:
-      return opts.link_time.has_value();
-    case LyraOption::kSanitize:
-      return opts.sanitize.has_value();
-    case LyraOption::kRuntimeStatistics:
-      return opts.runtime_statistics.has_value();
-    case LyraOption::kNoPch:
-      return opts.no_pch.has_value();
-    case LyraOption::kCacheDir:
-      return opts.cache_dir.has_value();
-    case LyraOption::kRebuild:
-      return opts.rebuild.has_value();
-    case LyraOption::kCxx:
-      return opts.cxx.has_value();
-    case LyraOption::kJobs:
-      return opts.jobs.has_value();
-    case LyraOption::kOut:
-      return opts.out.has_value();
-    case LyraOption::kBackend:
-      return opts.backend.has_value();
-    case LyraOption::kDpiLink:
-      return !opts.dpi_link.empty();
-    case LyraOption::kSvRoot:
-      return GivesObjectCodeSwitch<SvRoot>(opts);
-    case LyraOption::kSvLib:
-      return GivesObjectCodeSwitch<SvLib>(opts);
-    case LyraOption::kSvLiblist:
-      return GivesObjectCodeSwitch<SvLiblist>(opts);
-    case LyraOption::kTimeTrace:
-      return opts.time_trace.has_value();
-    case LyraOption::kTimeTraceGranularity:
-      return opts.time_trace_granularity.has_value();
-    case LyraOption::kStatsFile:
-      return opts.stats_file.has_value();
-    case LyraOption::kProgress:
-      return opts.progress.has_value();
-    case LyraOption::kMirEnablePasses:
-      return opts.mir_enable_passes.has_value();
-    case LyraOption::kMirVerifyEach:
-      return opts.mir_verify_each.has_value();
-    case LyraOption::kProcessHints:
-      return opts.process_hints.has_value();
-    case LyraOption::kSourceFiles:
-      return words.source_files;
-    case LyraOption::kSimulationArgs:
-      return words.simulation_args;
-  }
-  throw InternalError("an option has no reading");
-}
+      .operands = Operands::kLibraries,
+      .takes_simulation_args = false}});
 
 // The spelling of each backend on the command line. Returns nullopt
 // for a name outside the table, which is a user typing a value the command
@@ -712,36 +587,15 @@ auto NoSuchCommand(std::string_view verb) -> diag::Diagnostic {
       QuotedList(CommandNames(), "or"));
 }
 
-// The command the leading words name, and how many leading words it takes.
+// The command the leading words name, and how many leading words name it.
 struct ParsedCommand {
-  NamedCommand command;
+  CommandKind kind;
   std::size_t words = 0;
 };
 
-// The command `spec` names, read from `words` after the `named_by` words that
-// name it: with the libraries that follow, up to the first option, where it
-// takes libraries.
-auto CommandOf(
-    const CommandSpec& spec, std::span<char* const> words, std::size_t named_by)
-    -> ParsedCommand {
-  ParsedCommand parsed{
-      .command = {.kind = spec.kind, .libraries = {}}, .words = named_by};
-  if (!spec.names_libraries) {
-    return parsed;
-  }
-  for (const char* word : words.subspan(named_by)) {
-    if (std::string_view(word).starts_with('-')) {
-      break;
-    }
-    parsed.command.libraries.emplace_back(word);
-    ++parsed.words;
-  }
-  return parsed;
-}
-
-// Reads the leading words that name the command. They are positional and
-// consumed here rather than registered as options, because a command chooses
-// which options even apply.
+// Reads the leading words that name the command. They are consumed here rather
+// than read by the command's line, because the command decides what its line
+// holds.
 auto ParseCommand(std::span<char* const> words) -> diag::Result<ParsedCommand> {
   const auto word = [&](std::size_t i) -> std::string_view {
     return i < words.size() ? std::string_view(words[i]) : std::string_view{};
@@ -754,8 +608,12 @@ auto ParseCommand(std::span<char* const> words) -> diag::Result<ParsedCommand> {
     if (spec.verb != verb) {
       continue;
     }
-    if (spec.object.empty()) return CommandOf(spec, words, 1);
-    if (spec.object == object) return CommandOf(spec, words, 2);
+    if (spec.object.empty()) {
+      return ParsedCommand{.kind = spec.kind, .words = 1};
+    }
+    if (spec.object == object) {
+      return ParsedCommand{.kind = spec.kind, .words = 2};
+    }
     objects.emplace_back(spec.object);
   }
   if (objects.empty()) {
@@ -766,159 +624,262 @@ auto ParseCommand(std::span<char* const> words) -> diag::Result<ParsedCommand> {
       QuotedList(objects, "or"));
 }
 
+// Keeps each occurrence of an LRM Annex J switch in the order given, since a
+// root applies only to the paths after it.
+template <class Switch>
+auto KeepEach(CliOptions& opts) {
+  return [&opts](std::string_view value) {
+    opts.object_code_switches.emplace_back(Switch{std::string(value)});
+    return std::string();
+  };
+}
+
+// Registers `option` on `cmd`, which writes what it is given into `opts`.
+void Register(LyraOption option, slang::CommandLine& cmd, CliOptions& opts) {
+  switch (option) {
+    case LyraOption::kColor:
+      cmd.add(
+          "--color", opts.color,
+          "force ANSI color in diagnostics, overriding TTY detection");
+      return;
+    case LyraOption::kNoColor:
+      cmd.add("--no-color", opts.no_color, "disable ANSI color in diagnostics");
+      return;
+    case LyraOption::kFormat:
+      cmd.add(
+          "--format", opts.format,
+          "reformat the emitted C++ with the clang-format on the PATH");
+      return;
+    case LyraOption::kAssertions:
+      cmd.add(
+          "--assertions", opts.assertions,
+          "hold the design to its assertions, or leave them out of the build",
+          "check|skip");
+      return;
+    case LyraOption::kCoalesceCombUpdates:
+      cmd.add(
+          "--coalesce-comb-updates", opts.coalesce_comb_updates,
+          "trigger an always_comb or always_latch by the net change an "
+          "execution of another leaves, not by each change it makes, so a "
+          "value written and written back is no change");
+      return;
+    case LyraOption::kConfig:
+      cmd.add(
+          "--config", opts.config,
+          "read this lyra.toml instead of searching for one", "<file>",
+          slang::CommandLineFlags::FilePath);
+      return;
+    case LyraOption::kPorts:
+      cmd.add(
+          "--ports", opts.ports,
+          "take the ports of supported libraries from this store instead of "
+          "the one Lyra ships",
+          "<dir>", slang::CommandLineFlags::FilePath);
+      return;
+    case LyraOption::kLocked:
+      cmd.add(
+          "--locked", opts.locked,
+          "refuse to build where the project's lyra.lock would have to "
+          "change");
+      return;
+    case LyraOption::kOptimization:
+      cmd.add(
+          "-O", opts.optimization,
+          "how hard the design's code is optimized, as a C++ compiler's -O: a "
+          "higher level builds slower and simulates faster; 0 when not given",
+          "0|1|2|3");
+      return;
+    case LyraOption::kDebugInfo:
+      cmd.add(
+          "-g", opts.debug_info,
+          "state the source file and line of the program's code, which a "
+          "debugger, a profiler and a sanitizer's report read");
+      return;
+    case LyraOption::kLinkTime:
+      cmd.add(
+          "--lto", opts.link_time,
+          "optimize the design together with the runtime it calls, at the "
+          "link, at the level -O gives");
+      return;
+    case LyraOption::kSanitize:
+      cmd.add(
+          "--sanitize", opts.sanitize,
+          "build the program to check its memory as it runs: a read or write "
+          "of storage that has ended, or was never its own, ends the run with "
+          "a report",
+          "address");
+      return;
+    case LyraOption::kRuntimeStatistics:
+      cmd.add(
+          "--runtime-statistics", opts.runtime_statistics,
+          "link the runtime built to count its run -- its scheduling work, "
+          "and the time and memory each procedure and scope took -- which a "
+          "run writes to the file its +lyra+stats=<file> names");
+      return;
+    case LyraOption::kNoPch:
+      cmd.add(
+          "--no-pch", opts.no_pch,
+          "compile the C++ backend's output without a precompiled header");
+      return;
+    case LyraOption::kCacheDir:
+      cmd.add(
+          "--cache-dir", opts.cache_dir,
+          "where built programs, compiled units and prepared headers are kept "
+          "for reuse",
+          "<dir>", slang::CommandLineFlags::FilePath);
+      return;
+    case LyraOption::kRebuild:
+      cmd.add(
+          "--rebuild", opts.rebuild,
+          "build as though nothing were kept, and keep what is built");
+      return;
+    case LyraOption::kCxx:
+      cmd.add(
+          "--cxx", opts.cxx,
+          "host C++ compiler a program is compiled and linked with: a path, or "
+          "a name found on PATH; clang++, then c++, when not given",
+          "<program>");
+      return;
+    case LyraOption::kJobs:
+      cmd.add(
+          "-j,--jobs", opts.jobs,
+          "how many of the design's units to build at once; "
+          "0 asks for one per processor",
+          "<count>");
+      return;
+    case LyraOption::kOut:
+      cmd.add(
+          "-o,--out", opts.out,
+          "where to write the output: the program for `build`, the project "
+          "directory for `emit cpp`",
+          "<path>", slang::CommandLineFlags::FilePath);
+      return;
+    case LyraOption::kBackend:
+      cmd.add(
+          "--backend", opts.backend,
+          "which backend turns the design into a program; llvm when not given",
+          "cpp|llvm");
+      return;
+    case LyraOption::kDpiLink:
+      cmd.add(
+          "--dpi-link", opts.dpi_link,
+          "foreign code a DPI-C import is defined in: a C or C++ source, which "
+          "is compiled, or an object, archive or shared library, linked as it "
+          "is",
+          "<file>", slang::CommandLineFlags::FilePath);
+      return;
+    // LRM Annex J spells these with one dash, which the parser also reads as
+    // the long name.
+    case LyraOption::kSvRoot:
+      cmd.add(
+          "--sv_root", KeepEach<SvRoot>(opts),
+          "the directory each later relative '-sv_lib' and '-sv_liblist' path "
+          "is taken from; the working directory before any",
+          "<dir>");
+      return;
+    case LyraOption::kSvLib:
+      cmd.add(
+          "--sv_lib", KeepEach<SvLib>(opts),
+          "a shared library of DPI-C foreign code, named without its '.so'",
+          "<path>");
+      return;
+    case LyraOption::kSvLiblist:
+      cmd.add(
+          "--sv_liblist", KeepEach<SvLiblist>(opts),
+          "a bootstrap file naming shared libraries of DPI-C foreign code, one "
+          "a line after '#!SV_LIBRARIES'",
+          "<file>");
+      return;
+    case LyraOption::kTimeTrace:
+      cmd.add(
+          "--time-trace", opts.time_trace,
+          "write where this run's time went, per stage, unit, scope and "
+          "function, as a Chrome trace",
+          "<file>", slang::CommandLineFlags::FilePath);
+      return;
+    case LyraOption::kTimeTraceGranularity:
+      cmd.add(
+          "--time-trace-granularity", opts.time_trace_granularity,
+          "leave out of the time trace any span shorter than this many "
+          "microseconds; 500 when not given",
+          "<us>");
+      return;
+    case LyraOption::kStatsFile:
+      cmd.add(
+          "--stats-file", opts.stats_file,
+          "write this run's numbers as JSON: each stage's peak memory, what "
+          "each unit wrote, and how long each tool the build ran took",
+          "<file>", slang::CommandLineFlags::FilePath);
+      return;
+    case LyraOption::kProgress:
+      cmd.add(
+          "--progress", opts.progress,
+          "how the command shows what it is doing: redrawn in place on a "
+          "terminal and a line at intervals elsewhere (auto), lines wherever "
+          "it is written (plain), or nothing (none)",
+          "auto|plain|none");
+      return;
+    case LyraOption::kMirEnablePasses:
+      cmd.add(
+          "--mir-enable-passes", opts.mir_enable_passes,
+          "run (+Name) or skip (-Name) each named optional rewrite of MIR, or "
+          "skip every one (none), for finding which one changed an answer",
+          "<+Name|-Name,...>|none");
+      return;
+    case LyraOption::kMirVerifyEach:
+      cmd.add(
+          "--mir-verify-each", opts.mir_verify_each,
+          "check MIR with every check, as lowered, after every optional "
+          "rewrite and on reaching each phase, rather than with what every "
+          "build checks, once after the last");
+      return;
+    case LyraOption::kProcessHints:
+      cmd.add(
+          "--process-hints", opts.process_hints,
+          "state (+Name) or leave out (-Name) each named hint a process gives "
+          "the run before it runs, which the run may use to do less work, or "
+          "leave out every one (none); every one is stated unless left out",
+          "<+Name|-Name,...>|none");
+      return;
+  }
+  throw InternalError("an option is registered nowhere");
+}
+
 }  // namespace
 
-void RegisterCliOptions(slang::CommandLine& cmd, CliOptions& opts) {
-  cmd.add(
-      "--color", opts.color,
-      "force ANSI color in diagnostics, overriding TTY detection");
-  cmd.add("--no-color", opts.no_color, "disable ANSI color in diagnostics");
-  cmd.add(
-      "--format", opts.format,
-      "reformat the emitted C++ with the clang-format on the PATH");
-  cmd.add(
-      "--assertions", opts.assertions,
-      "hold the design to its assertions, or leave them out of the build",
-      "check|skip");
-  cmd.add(
-      "--coalesce-comb-updates", opts.coalesce_comb_updates,
-      "trigger an always_comb or always_latch by the net change an execution "
-      "of another leaves, not by each change it makes, so a value written and "
-      "written back is no change");
-  cmd.add(
-      "--config", opts.config,
-      "read this lyra.toml instead of searching for one", "<file>",
-      slang::CommandLineFlags::FilePath);
-  cmd.add(
-      "--ports", opts.ports,
-      "take the ports of supported libraries from this store instead of the "
-      "one Lyra ships",
-      "<dir>", slang::CommandLineFlags::FilePath);
-  cmd.add(
-      "--locked", opts.locked,
-      "refuse to build where the project's lyra.lock would have to change");
-  cmd.add(
-      "-O", opts.optimization,
-      "how hard the design's code is optimized, as a C++ compiler's -O: a "
-      "higher level builds slower and simulates faster; 0 when not given",
-      "0|1|2|3");
-  cmd.add(
-      "-g", opts.debug_info,
-      "state the source file and line of the program's code, which a "
-      "debugger, a profiler and a sanitizer's report read");
-  cmd.add(
-      "--lto", opts.link_time,
-      "optimize the design together with the runtime it calls, at the link, "
-      "at the level -O gives");
-  cmd.add(
-      "--sanitize", opts.sanitize,
-      "build the program to check its memory as it runs: a read or write of "
-      "storage that has ended, or was never its own, ends the run with a "
-      "report",
-      "address");
-  cmd.add(
-      "--runtime-statistics", opts.runtime_statistics,
-      "link the runtime built to count its run -- its scheduling work, and "
-      "the time and memory each procedure and scope took -- which a run "
-      "writes to the file its +lyra+stats=<file> names");
-  cmd.add(
-      "--no-pch", opts.no_pch,
-      "compile the C++ backend's output without a precompiled header");
-  cmd.add(
-      "--cache-dir", opts.cache_dir,
-      "where built programs, compiled units and prepared headers are kept for "
-      "reuse",
-      "<dir>", slang::CommandLineFlags::FilePath);
-  cmd.add(
-      "--rebuild", opts.rebuild,
-      "build as though nothing were kept, and keep what is built");
-  cmd.add(
-      "--cxx", opts.cxx,
-      "host C++ compiler a program is compiled and linked with: a path, or a "
-      "name found on PATH; clang++, then c++, when not given",
-      "<program>");
-  cmd.add(
-      "-j,--jobs", opts.jobs,
-      "how many of the design's units to build at once; "
-      "0 asks for one per processor",
-      "<count>");
-  cmd.add(
-      "-o,--out", opts.out,
-      "where to write the output: the program for `build`, the project "
-      "directory for `emit cpp`",
-      "<path>", slang::CommandLineFlags::FilePath);
-  cmd.add(
-      "--backend", opts.backend,
-      "which backend turns the design into a program; llvm when not given",
-      "cpp|llvm");
-  cmd.add(
-      "--dpi-link", opts.dpi_link,
-      "foreign code a DPI-C import is defined in: a C or C++ source, which is "
-      "compiled, or an object, archive or shared library, linked as it is",
-      "<file>", slang::CommandLineFlags::FilePath);
-  // LRM Annex J spells these with one dash, which the parser also reads as
-  // the long name. A root applies only to the paths after it, so each
-  // occurrence is kept in the order given.
-  const auto keep = [&opts](auto make) {
-    return [&opts, make](std::string_view value) {
-      opts.object_code_switches.emplace_back(make(std::string(value)));
-      return std::string();
-    };
-  };
-  cmd.add(
-      "--sv_root",
-      keep([](std::string value) { return SvRoot{std::move(value)}; }),
-      "the directory each later relative '-sv_lib' and '-sv_liblist' path is "
-      "taken from; the working directory before any",
-      "<dir>");
-  cmd.add(
-      "--sv_lib",
-      keep([](std::string value) { return SvLib{std::move(value)}; }),
-      "a shared library of DPI-C foreign code, named without its '.so'",
-      "<path>");
-  cmd.add(
-      "--sv_liblist",
-      keep([](std::string value) { return SvLiblist{std::move(value)}; }),
-      "a bootstrap file naming shared libraries of DPI-C foreign code, one a "
-      "line after '#!SV_LIBRARIES'",
-      "<file>");
-  cmd.add(
-      "--time-trace", opts.time_trace,
-      "write where this run's time went, per stage, unit, scope and function, "
-      "as a Chrome trace",
-      "<file>", slang::CommandLineFlags::FilePath);
-  cmd.add(
-      "--time-trace-granularity", opts.time_trace_granularity,
-      "leave out of the time trace any span shorter than this many "
-      "microseconds; 500 when not given",
-      "<us>");
-  cmd.add(
-      "--stats-file", opts.stats_file,
-      "write this run's numbers as JSON: each stage's peak memory, what each "
-      "unit wrote, and how long each tool the build ran took",
-      "<file>", slang::CommandLineFlags::FilePath);
-  cmd.add(
-      "--progress", opts.progress,
-      "how the command shows what it is doing: redrawn in place on a "
-      "terminal and a line at intervals elsewhere (auto), lines wherever it "
-      "is written (plain), or nothing (none)",
-      "auto|plain|none");
-  cmd.add(
-      "--mir-enable-passes", opts.mir_enable_passes,
-      "run (+Name) or skip (-Name) each named optional rewrite of MIR, or "
-      "skip every one (none), for finding which one changed an answer",
-      "<+Name|-Name,...>|none");
-  cmd.add(
-      "--process-hints", opts.process_hints,
-      "state (+Name) or leave out (-Name) each named hint a process gives the "
-      "run before it runs, which the run may use to do less work, or leave "
-      "out every one (none); every one is stated unless left out",
-      "<+Name|-Name,...>|none");
-  cmd.add(
-      "--mir-verify-each", opts.mir_verify_each,
-      "check MIR with every check, as lowered, after every optional rewrite "
-      "and on reaching each phase, rather than with what every build checks, "
-      "once after the last");
+auto ReadsADesign(CommandKind cmd) -> bool {
+  switch (FindCommand(cmd).operands) {
+    case Operands::kDesignSources:
+      return true;
+    case Operands::kLibraries:
+    case Operands::kNone:
+      return false;
+  }
+  throw InternalError("a command's operands name nothing");
+}
+
+void RegisterOptions(
+    slang::CommandLine& cmd, std::optional<CommandKind> command,
+    CliOptions& opts) {
+  for (std::size_t i = 0; i < kLyraOptionCount; ++i) {
+    const auto option = static_cast<LyraOption>(i);
+    if (!command || FindCommand(*command).takes.Contains(option)) {
+      Register(option, cmd, opts);
+    }
+  }
+  if (!command) {
+    return;
+  }
+  switch (FindCommand(*command).operands) {
+    case Operands::kLibraries:
+      cmd.setPositional(opts.libraries, "libraries");
+      return;
+    // The front end's own line reads the design's sources.
+    case Operands::kDesignSources:
+    case Operands::kNone:
+      return;
+  }
+  throw InternalError("a command's operands name nothing");
 }
 
 auto SplitAtSeparator(std::span<char* const> raw) -> SplitArgv {
@@ -941,122 +902,60 @@ auto WantsHelp(std::span<char* const> words) -> bool {
   });
 }
 
-void PrintHelp(slang::driver::Driver& driver) {
+void PrintHelp(slang::CommandLine& cmd, std::optional<CommandKind> command) {
   // The usage line is rendered from the program name, so naming the program
-  // "lyra <command>" is what puts the command word where a reader expects it.
-  driver.cmdLine.setProgramName("lyra <command>");
-  fmt::print(
-      "{}", driver.cmdLine.getHelpText(
-                std::format(
-                    "lyra -- a SystemVerilog simulator\n\ncommands: {}\n\n"
-                    "Everything after a standalone `--` is the simulation's "
-                    "own argv, "
-                    "which is where\nplusargs go.",
-                    CommandList())));
+  // after the command is what puts the command words where a reader expects
+  // them.
+  cmd.setProgramName(
+      std::format(
+          "lyra {}", command ? CommandSpelling(*command) : "<command>"));
+  constexpr std::string_view kSimulationArgs =
+      "Everything after a standalone `--` is the simulation's own argv, which "
+      "is where\nplusargs go.";
+  std::string overview;
+  if (!command) {
+    overview = std::format(
+        "lyra -- a SystemVerilog simulator\n\ncommands: {}\n\n{}",
+        CommandList(), kSimulationArgs);
+  } else if (FindCommand(*command).takes_simulation_args) {
+    overview = kSimulationArgs;
+  }
+  fmt::print("{}", cmd.getHelpText(overview));
 }
 
-auto TakeCommandWords(std::vector<char*>& words) -> diag::Result<NamedCommand> {
+auto TakeCommandWords(std::vector<char*>& words) -> diag::Result<CommandKind> {
   auto parsed = ParseCommand(
       std::span<char* const>(words).subspan(words.empty() ? 0 : 1));
   if (!parsed) {
     return std::unexpected(std::move(parsed.error()));
   }
-  // What the parser sees is the program name followed by options and sources.
+  // What the command's line reads is the program name followed by its
+  // options and operands.
   words.erase(
       std::next(words.begin()),
       std::next(words.begin(), 1 + static_cast<std::ptrdiff_t>(parsed->words)));
-  return std::move(parsed->command);
+  return parsed->kind;
+}
+
+auto CheckSimulationArgs(CommandKind cmd, std::span<const std::string> args)
+    -> diag::Result<void> {
+  if (args.empty() || FindCommand(cmd).takes_simulation_args) {
+    return {};
+  }
+  std::vector<std::string> takers;
+  for (const CommandSpec& spec : kCommands) {
+    if (spec.takes_simulation_args) {
+      takers.push_back(CommandSpelling(spec.kind));
+    }
+  }
+  return diag::Fail(
+      diag::DiagCode::kHostInvalidCliArgs,
+      "arguments after '--' mean nothing to '{}'; they are taken by {}",
+      CommandSpelling(cmd), QuotedList(takers, "and"));
 }
 
 void PredefineToolIdentity(slang::driver::Driver& driver) {
   driver.options.defines.emplace(driver.options.defines.begin(), "__lyra__=1");
-}
-
-namespace {
-
-// The refusal of `option`, given to `cmd`, which the commands `taken_by` act
-// on.
-auto RefusalOf(LyraOption option, CommandKind cmd, const std::string& taken_by)
-    -> diag::Diagnostic {
-  switch (option) {
-    case LyraOption::kSimulationArgs:
-      return diag::Make(
-          diag::DiagCode::kHostInvalidCliArgs,
-          "arguments after '{}' mean nothing to '{}'; they are taken by {}",
-          Spelling(option), CommandSpelling(cmd), taken_by);
-    case LyraOption::kSourceFiles: {
-      auto refused = diag::Make(
-          diag::DiagCode::kHostInvalidCliArgs,
-          "source files mean nothing to '{}'; they are taken by {}",
-          CommandSpelling(cmd), taken_by);
-      // A word after an option is a source to the front end, so a library
-      // named there reads as one.
-      if (FindCommand(cmd).names_libraries) {
-        return std::move(refused).WithNote(
-            "name the libraries right after '{}'", CommandSpelling(cmd));
-      }
-      return refused;
-    }
-    case LyraOption::kColor:
-    case LyraOption::kNoColor:
-    case LyraOption::kFormat:
-    case LyraOption::kAssertions:
-    case LyraOption::kCoalesceCombUpdates:
-    case LyraOption::kConfig:
-    case LyraOption::kPorts:
-    case LyraOption::kLocked:
-    case LyraOption::kOptimization:
-    case LyraOption::kDebugInfo:
-    case LyraOption::kLinkTime:
-    case LyraOption::kSanitize:
-    case LyraOption::kRuntimeStatistics:
-    case LyraOption::kNoPch:
-    case LyraOption::kCacheDir:
-    case LyraOption::kRebuild:
-    case LyraOption::kCxx:
-    case LyraOption::kJobs:
-    case LyraOption::kOut:
-    case LyraOption::kBackend:
-    case LyraOption::kDpiLink:
-    case LyraOption::kSvRoot:
-    case LyraOption::kSvLib:
-    case LyraOption::kSvLiblist:
-    case LyraOption::kTimeTrace:
-    case LyraOption::kTimeTraceGranularity:
-    case LyraOption::kStatsFile:
-    case LyraOption::kProgress:
-    case LyraOption::kMirEnablePasses:
-    case LyraOption::kMirVerifyEach:
-    case LyraOption::kProcessHints:
-      return diag::Make(
-          diag::DiagCode::kHostInvalidCliArgs,
-          "'{}' means nothing to '{}'; it is taken by {}", Spelling(option),
-          CommandSpelling(cmd), taken_by);
-  }
-  throw InternalError("an option has no refusal");
-}
-
-}  // namespace
-
-auto RefuseOptionsNotTaken(
-    const CliOptions& opts, CommandKind cmd, const WordsBesideOptions& words)
-    -> std::vector<diag::Diagnostic> {
-  std::vector<diag::Diagnostic> refused;
-  for (std::size_t i = 0; i < kLyraOptionCount; ++i) {
-    const auto option = static_cast<LyraOption>(i);
-    if (!IsGiven(option, opts, words) ||
-        FindCommand(cmd).takes.Contains(option)) {
-      continue;
-    }
-    std::vector<std::string> takers;
-    for (const CommandSpec& spec : kCommands) {
-      if (spec.takes.Contains(option)) {
-        takers.push_back(CommandSpelling(spec.kind));
-      }
-    }
-    refused.push_back(RefusalOf(option, cmd, QuotedList(takers, "and")));
-  }
-  return refused;
 }
 
 auto UseColor(const CliOptions& opts) -> bool {

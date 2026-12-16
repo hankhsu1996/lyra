@@ -276,18 +276,28 @@ invocation is not a real operation.** A flag that only sets true cannot unset wh
 so `--assertions` takes a named value and `--coalesce-comb-updates` takes `=false`; `single_unit`
 needs no negative spelling, since a design is written for one compilation-unit model.
 
-The merge of Lyra's own fields is per field, over parsed values. Lyra's options share the front
-end's command line, where a single-valued option keeps the first value it is given, so splicing a
-value of the manifest's in front of the invocation's would make the manifest win every selection,
-and splicing one after would land its material after the caller's where order is significant. An
-option that is the front end's alone is the exception, and is handed to the front end's own parser
-as a command file is, after the invocation's words. The front end then keeps the invocation's value
-of a single-valued option, a mode such as `compat` included, as it keeps the command line's over a
-command file's, and adds the file's values to a list, where order does not matter. A warning's level
-is handed as the `-W` options spelling it, ahead of the invocation's, since of two naming one
-warning the front end keeps the later. A value a library's file gives an option of the front end's
-that the front end does not take is refused where the file wrote it, in every library and whatever
-the invocation gives, since which values an option takes is the front end's to say.
+**A command's command line holds what the command acts on, and nothing else.** A command reading a
+design is read on the front end's command line, which holds the front end's options and takes the
+design's source files, beside the options of Lyra's that command acts on. `update` and `cache clear`
+read no design, so each has a line of its own holding only Lyra's options it acts on and, for
+`update`, the libraries it names, anywhere on the line. Any other option or word is refused by the
+parser, as one no part of the tool defines is, so a path it names is never read, and what is refused
+depends on the command alone, as Cargo's subcommands each declare their own arguments.
+`lyra <command> --help` lists what that command's line holds, and `lyra --help` every option.
+
+The merge of Lyra's own fields is per field, over parsed values. A command reading a design reads
+Lyra's options on the front end's command line, where a single-valued option keeps the first value
+it is given, so splicing a value of the manifest's in front of the invocation's would make the
+manifest win every selection, and splicing one after would land its material after the caller's
+where order is significant. An option that is the front end's alone is the exception, and is handed
+to the front end's own parser as a command file is, after the invocation's words. The front end then
+keeps the invocation's value of a single-valued option, a mode such as `compat` included, as it
+keeps the command line's over a command file's, and adds the file's values to a list, where order
+does not matter. A warning's level is handed as the `-W` options spelling it, ahead of the
+invocation's, since of two naming one warning the front end keeps the later. A value a library's
+file gives an option of the front end's that the front end does not take is refused where the file
+wrote it, in every library and whatever the invocation gives, since which values an option takes is
+the front end's to say.
 
 ## Where the file is, and what a path in it means
 
