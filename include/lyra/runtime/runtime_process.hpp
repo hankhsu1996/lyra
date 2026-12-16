@@ -82,7 +82,7 @@ struct DeferredReportValidity {
 // running state outlives a stop. Nothing is asked of it once it is released.
 class ProcessExecution : public Runner {
  public:
-  ProcessExecution();
+  explicit ProcessExecution(const ExecutionContext& context);
   ProcessExecution(const ProcessExecution&) = delete;
   auto operator=(const ProcessExecution&) -> ProcessExecution& = delete;
   ProcessExecution(ProcessExecution&&) = delete;
@@ -476,11 +476,6 @@ class CoroutineThread final : public ProcessExecution {
     return running_;
   }
 
-  [[nodiscard]] auto Context() const noexcept
-      -> const ExecutionContext& override {
-    return context_;
-  }
-
   [[nodiscard]] auto Leaf() -> Activation* override {
     return current_leaf_;
   }
@@ -495,7 +490,7 @@ class CoroutineThread final : public ProcessExecution {
     return nullptr;
   }
   void SetCombinationalUpdates(support::CombinationalUpdates updates) override {
-    context_.combinational_updates = updates;
+    MutableContext().combinational_updates = updates;
   }
 
   // The final procedures are calls one thread makes in turn (LRM 9.2.3), each
@@ -504,10 +499,10 @@ class CoroutineThread final : public ProcessExecution {
   // restore; nothing the thread itself is changes.
   [[nodiscard]] auto EnterProcedure(const ExecutionContext& context)
       -> ExecutionContext {
-    return std::exchange(context_, context);
+    return std::exchange(MutableContext(), context);
   }
   void LeaveProcedure(const ExecutionContext& left) {
-    context_ = left;
+    MutableContext() = left;
   }
 
   // The top-level frame's activation, which is what the engine schedules to
@@ -591,7 +586,6 @@ class CoroutineThread final : public ProcessExecution {
   auto DriveForeignVehicle(ForeignExecution& fe) -> bool;
 
   RuntimeProcess* process_;
-  ExecutionContext context_;
   Coroutine<void> coroutine_;
   RunningState running_;
   ProcessExecutionState activity_ = ProcessExecutionState::kCreated;

@@ -56,13 +56,14 @@ using StepKind = std::variant<
 [[nodiscard]] auto IsLaidOutByItsType(const Type& type) -> bool;
 
 // Whether ending a value of `type` does anything: it holds something the
-// library ends, an object, a closure, or storage it owns. A value laid out by
-// its type does exactly where one of its parts does.
+// library ends, an object, or storage it owns. A value laid out by its type
+// does exactly where one of its parts does, and a closure where one of its
+// captures does, as rustc's `needs_drop` answers for an aggregate.
 [[nodiscard]] auto NeedsEnd(const CompilationUnit& unit, TypeId type) -> bool;
 
 // How `step` of a value of `type` is carried out in `unit`. Where the answer is
 // a function, it is the one the unit states for it, which every value laid out
-// by its type with something to end and every closure has.
+// by its type or closure with something to end has.
 [[nodiscard]] auto StepOf(
     const CompilationUnit& unit, TypeId type, support::ValueStep step)
     -> StepKind;

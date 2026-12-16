@@ -22,7 +22,6 @@
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
-#include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -31,15 +30,23 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/mir/type_builders.hpp"
+#include "lyra/support/mutability.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
 namespace {
 
 // The owner of a target as the body reaches it, evaluated once at submit time
-// and captured (LRM 10.4.2). A place is captured as a reference to it. A
-// property of an object is captured as its object, so the write the body makes
-// is opened on that object then and is the one that tells it.
+// and captured (LRM 10.4.2). A target may not be automatic, so the storage it
+// names lives for the whole run, and the body writes it as an assignment
+// written there would. What reaches that storage may not: a `ref static`
+// argument of an automatic subroutine is a reference its frame holds (LRM
+// 13.5.2). So a place that is a reference is captured as the reference itself,
+// as a move closure captures the pointer it would dereference, and any other
+// place is captured as its address. A property of an object is captured as its
+// object, so the write the body makes is opened on that object then and is the
+// one that tells it.
 auto FrozenOwner(
     UnitLowerer& unit_lowerer, const WalkFrame& outer_frame,
     ClosureBuilder& closure, const PathOwner& owner) -> PathOwner {
@@ -51,10 +58,18 @@ auto FrozenOwner(
   return std::visit(
       Overloaded{
           [&](mir::ExprId place) -> PathOwner {
-            return SnapshotPlaceIntoClosure(
-                unit_lowerer, outer_frame, closure,
-                BuildReferenceArg(
-                    unit, outer_block, place, outer_block.Get(place).type));
+            const mir::TypeId type = outer_block.Get(place).type;
+            if (unit.types.Get(type).Borrows()) {
+              return SnapshotPlaceIntoClosure(
+                  unit_lowerer, outer_frame, closure,
+                  outer_block.AsValue(unit.types, place));
+            }
+            const mir::ExprId address = outer_block.Add(
+                mir::MakeAddressOfExpr(
+                    place,
+                    mir::BorrowedPointerTo(
+                        unit.types, type, support::Mutability::kMutable)));
+            return closure.Body().Deref(unit.types, captured(address), type);
           },
           [&](const ObjectProperty& property) -> PathOwner {
             return ObjectProperty{
@@ -83,7 +98,7 @@ auto FreezeTarget(
 // What a deferred update writes, and where it writes it, once both are frozen
 // into a closure's environment: the value is snapshotted, then the navigation
 // to the place's owner is evaluated where the statement is reached and
-// captured as a reference, and the descent above it is restated over that
+// captured as the owner above, and the descent above it is restated over that
 // capture with its coordinates snapshotted. LRM 10.4.2 settles both there,
 // however much later the update runs, in an order it leaves open, and the
 // value runs first as it does for every other write.

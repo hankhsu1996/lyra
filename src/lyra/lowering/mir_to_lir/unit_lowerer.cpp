@@ -225,6 +225,21 @@ void UnitLowerer::Populate() {
             [](const mir::CLayout&) {}},
         decl.layout);
   }
+  // What every closure captures is settled before any body lowers as well,
+  // since a body holding a closure's value asks whether ending it ends any of
+  // its captures. Its invoke is a function like any other body's, reading them
+  // through the receiver it takes, and lowers with the bodies below.
+  for (const mir::ClosureId id : mir_->closures.Ids()) {
+    const mir::ClosureDecl& decl = mir_->GetClosure(id);
+    lir::Closure closure;
+    closure.captures.reserve(decl.fields.size());
+    for (const mir::FieldId field : decl.fields.Ids()) {
+      closure.captures.push_back(
+          lir::Member{.type = TranslateType(decl.fields.Get(field).type)});
+    }
+    closure.invoke = FunctionOf(mir_->BodyOf(id));
+    out_.closures.Define(ClosureDeclaration(id), std::move(closure));
+  }
   // A variable the unit's namespace owns -- a package's (LRM 26.2), a
   // `$unit` scope's (LRM 3.12.1) -- is one cell for the whole program that no
   // instance holds, so the unit publishes it under a symbol instead. Every
@@ -321,18 +336,8 @@ void UnitLowerer::Populate() {
     out_.root = LirClass(tree->root);
   }
 
-  // A closure's captures are the storage its values own, and its invoke is a
-  // function like any other body's, reading them through the receiver it takes.
   for (const mir::ClosureId id : mir_->closures.Ids()) {
-    const mir::ClosureDecl& decl = mir_->GetClosure(id);
-    lir::Closure closure;
-    closure.captures.reserve(decl.fields.size());
-    for (const mir::FieldId field : decl.fields.Ids()) {
-      closure.captures.push_back(
-          lir::Member{.type = TranslateType(decl.fields.Get(field).type)});
-    }
     const mir::CallableId body = mir_->BodyOf(id);
-    closure.invoke = FunctionOf(body);
     auto fn = FunctionLowerer(
                   *this, id, lir::ClosureInvokeSymbol(out_.body_name, id.value))
                   .Run();
@@ -341,8 +346,7 @@ void UnitLowerer::Populate() {
       continue;
     }
     fn->linkage = mir::LinkageOf(*mir_, mir::CallableTarget{.callable = body});
-    out_.functions.Define(closure.invoke, *std::move(fn));
-    out_.closures.Define(ClosureDeclaration(id), std::move(closure));
+    out_.functions.Define(FunctionOf(body), *std::move(fn));
   }
 }
 

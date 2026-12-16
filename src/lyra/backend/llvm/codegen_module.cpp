@@ -1447,12 +1447,6 @@ auto CodeGenModule::EmitClosureDefinition(lir::ClosureId id)
   using runtime::ClosureCommonEntries;
   const lir::Closure& closure = unit_->closures.Get(id);
   const std::string symbol = lir::DefinitionSymbol(*unit_, id);
-  // What ends a value of the closure is the function the unit states for it.
-  llvm::Function* end = UnitFunction(
-      lir::StepFunctionOf(
-          *unit_,
-          unit_->types.Intern(lir::Type{lir::ClosureType{.closure_id = id}}),
-          support::ValueStep::kEnd));
 
   // A body taking its closure over is started where it is made rather than
   // called, so its definition is the common entries alone. Any other is called
@@ -1480,7 +1474,17 @@ auto CodeGenModule::EmitClosureDefinition(lir::ClosureId id)
   const std::size_t size = takes_closure_over ? sizeof(ClosureCommonEntries)
                                               : sizeof(CalledDefinition);
   ConstantRecord out(*context_, size);
-  out.Place(offsetof(ClosureCommonEntries, end), end);
+  // What ends a value of the closure is the function the unit states for it,
+  // and none where its captures have nothing to end.
+  const lir::TypeId closure_type =
+      unit_->types.Intern(lir::Type{lir::ClosureType{.closure_id = id}});
+  if (lir::NeedsEnd(*unit_, closure_type)) {
+    out.Place(
+        offsetof(ClosureCommonEntries, end),
+        UnitFunction(
+            lir::StepFunctionOf(
+                *unit_, closure_type, support::ValueStep::kEnd)));
+  }
   if (!takes_closure_over) {
     out.Place(offsetof(CalledDefinition, call), UnitFunction(closure.invoke));
   }

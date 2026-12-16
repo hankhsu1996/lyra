@@ -310,8 +310,9 @@ field's type (`T` versus `T&`) is the only difference. Rust closures are structs
 fields, a field's type being `T` (by value) or `&T` / `&mut T` (a borrow). Python, JavaScript, and
 TypeScript have one mode -- they close over the enclosing cell -- because a garbage-collected
 language keeps a cell alive as long as a closure refers to it. SystemVerilog is value-semantic, so a
-captured snapshot (a value-typed field) is the default and an alias (a reference-typed field) is the
-explicit case used when a body must share mutable storage with its environment.
+captured snapshot (a value-typed field) is the default and an alias (a borrowed pointer or a
+reference-typed field) is the explicit case used when a body must share mutable storage with its
+environment.
 
 A closure value is an anonymous concrete callable value
 ([compiler_generated_storage.md](compiler_generated_storage.md)): a per-closure-site `ClosureType`

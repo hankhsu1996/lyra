@@ -63,8 +63,11 @@ class Reaction final : public ProcessExecution, public Schedulable {
   auto operator=(Reaction&&) -> Reaction& = delete;
   ~Reaction() override;
 
+  // What it runs in is what it is queued and woken in as well.
   [[nodiscard]] auto Context() const noexcept
-      -> const ExecutionContext& override;
+      -> const ExecutionContext& override {
+    return Runner::Context();
+  }
 
   // Taken off its queue, it is evaluated: its pending deferred reports are
   // withdrawn first where its wait is a flush point and it has a process to
@@ -205,7 +208,7 @@ class Reaction final : public ProcessExecution, public Schedulable {
   // The wait its setup builds tells this process.
   [[nodiscard]] auto ToldDirectly() -> Reaction* override;
   void SetCombinationalUpdates(support::CombinationalUpdates updates) override {
-    context_.combinational_updates = updates;
+    MutableContext().combinational_updates = updates;
     KeepWhetherPassAlone();
   }
 
@@ -342,7 +345,6 @@ class Reaction final : public ProcessExecution, public Schedulable {
   // The wait its setup built in that storage; none before the setup builds it,
   // or once it has ended.
   Awaiter* wait_ = nullptr;
-  ExecutionContext context_;
   // The current slot's queue of the region its context wakes it into, which
   // lasts the whole run, so a wake writes there directly. None where it is
   // run at the occurrence instead.

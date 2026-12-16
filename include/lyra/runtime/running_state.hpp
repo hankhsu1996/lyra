@@ -276,7 +276,7 @@ struct RunningState {
 // to put back.
 class Runner {
  public:
-  Runner();
+  explicit Runner(const ExecutionContext& context);
   Runner(const Runner&) = delete;
   auto operator=(const Runner&) -> Runner& = delete;
   Runner(Runner&&) = delete;
@@ -286,10 +286,12 @@ class Runner {
   // What is in force while it runs.
   [[nodiscard]] virtual auto State() -> RunningState& = 0;
   // What it runs in: its region set, its procedure, what created its thread.
-  // Read by a run stopped from outside and by a crash's report, so it may not
+  // Read by every nonblocking assignment, for its region and its procedure,
+  // and by a run stopped from outside and a crash's report, so it may not
   // throw.
-  [[nodiscard]] virtual auto Context() const noexcept
-      -> const ExecutionContext& = 0;
+  [[nodiscard]] auto Context() const noexcept -> const ExecutionContext& {
+    return context_;
+  }
   // The process it runs as, where that has an object: none for code on no
   // thread, and none yet for a reaction the language has not asked about.
   [[nodiscard]] virtual auto ProcessIfMade() -> RuntimeProcess* = 0;
@@ -320,7 +322,16 @@ class Runner {
     departure_may_be_due_ = false;
   }
 
+ protected:
+  // What it runs in, for a kind whose context changes while it runs: a thread
+  // calling the final procedures in turn, and a process taking on the dialect
+  // its `always_comb` or `always_latch` states as it begins.
+  [[nodiscard]] auto MutableContext() noexcept -> ExecutionContext& {
+    return context_;
+  }
+
  private:
+  ExecutionContext context_;
   bool departure_may_be_due_ = false;
 };
 
@@ -336,9 +347,9 @@ class NoThreadRun final : public Runner {
   NoThreadRun(
       DrawRng generator, InitializationRng* object_seeds,
       const ExecutionContext& context, Runner* displaced)
-      : generator_(generator),
+      : Runner(context),
+        generator_(generator),
         state_(generator_, object_seeds, nullptr),
-        context_(context),
         displaced_(displaced) {
   }
   NoThreadRun(const NoThreadRun&) = delete;
@@ -348,10 +359,6 @@ class NoThreadRun final : public Runner {
   ~NoThreadRun() override;
 
   [[nodiscard]] auto State() -> RunningState& override;
-  // What a deferred assertion it reaches takes its action's context from. No
-  // initial or always procedure created it and it belongs to no program.
-  [[nodiscard]] auto Context() const noexcept
-      -> const ExecutionContext& override;
   [[nodiscard]] auto ProcessIfMade() -> RuntimeProcess* override;
   [[nodiscard]] auto Process() -> RuntimeProcess* override;
   [[nodiscard]] auto ToldDirectly() -> Reaction* override;
@@ -364,7 +371,6 @@ class NoThreadRun final : public Runner {
  private:
   DrawRng generator_;
   RunningState state_;
-  ExecutionContext context_;
   Runner* displaced_;
 };
 

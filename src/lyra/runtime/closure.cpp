@@ -14,7 +14,9 @@ ClosureValue::ClosureValue(const ClosureCommonEntries* definition)
 }
 
 void ClosureValue::End() {
-  definition_->end(this);
+  if (definition_->end != nullptr) {
+    definition_->end(this);
+  }
 }
 
 template ClosureValue::ClosureValue(

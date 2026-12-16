@@ -5299,8 +5299,12 @@ TEST(LyraRun, ARunStoppedFromOutsideWritesNothingPastTheTimeItSays) {
     }
     return counts;
   };
-  const std::vector<std::uint64_t> said =
+  // A stop that lands between two time slots finds no procedure running, so
+  // its note names the time and no scope.
+  std::vector<std::uint64_t> said =
       counts_in(run.stderr_text, "note: in 'Test' at time ");
+  std::ranges::copy(
+      counts_in(run.stderr_text, "note: at time "), std::back_inserter(said));
   ASSERT_EQ(said.size(), 1U) << backend << ": " << run.stderr_text;
   const std::uint64_t stopped_at = said.front();
   const std::vector<std::uint64_t> traced =

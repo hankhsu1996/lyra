@@ -25,11 +25,11 @@ namespace lyra::runtime {
 Reaction::Reaction(
     const abi::ReactionDefinition& definition, void* object, void* wait_storage,
     const ExecutionContext& context, DrawRng generator, RegionQueue* woken_into)
-    : definition_(&definition),
+    : ProcessExecution(context),
+      definition_(&definition),
       pass_(definition.pass),
       object_(object),
       wait_storage_(wait_storage),
-      context_(context),
       woken_into_(woken_into),
       process_(NotAskedFor{.seeded = generator}),
       running_(std::get<NotAskedFor>(process_).seeded, nullptr, nullptr) {
@@ -113,17 +113,13 @@ auto ReactionTable::WaitStorage(std::size_t size, std::size_t alignment)
       .data();
 }
 
-auto Reaction::Context() const noexcept -> const ExecutionContext& {
-  return context_;
-}
-
 auto Reaction::PlacesWatched() const noexcept -> std::size_t {
   return wait_ == nullptr ? 0 : wait_->PlacesWatched();
 }
 
 void Reaction::KeepWhetherPassAlone() {
   const bool alone = set_up_ && std::holds_alternative<NotAskedFor>(process_) &&
-                     !context_.RunsCombinationalLogicPerInterval();
+                     !Context().RunsCombinationalLogicPerInterval();
   pass_alone = alone ? this : nullptr;
 }
 
@@ -206,7 +202,7 @@ void Reaction::StopAtItsWait(RuntimeEffects& effects) {
       // A wait nothing reached since it began has nothing to say as it begins
       // again, except where each evaluation is an interval, which beginning
       // the wait ends.
-      if (!context_.RunsCombinationalLogicPerInterval()) {
+      if (!Context().RunsCombinationalLogicPerInterval()) {
         disposition_ = Disposition::kBlocked;
         return;
       }
@@ -217,13 +213,13 @@ void Reaction::StopAtItsWait(RuntimeEffects& effects) {
   }
   // Asked while this still executes, so what beginning the wait tells -- the
   // net change of an interval it ends -- is no event for it (LRM 9.4.2).
-  Stopping stopping(effects, *this, context_.regions, reached);
+  Stopping stopping(effects, *this, Context().regions, reached);
   Waited().Stop(stopping);
   CarryOnAsPlaced(effects, stopping);
 }
 
 void Reaction::StopAgainAtItsWait(RuntimeEffects& effects) {
-  Stopping stopping(effects, *this, context_.regions);
+  Stopping stopping(effects, *this, Context().regions);
   Waited().StopAgain(stopping);
   CarryOnAsPlaced(effects, stopping);
 }
@@ -251,7 +247,7 @@ void Reaction::CarryOnAsPlaced(
 
 void Reaction::Wake(RuntimeEffects& effects) {
   disposition_ = Disposition::kRunnable;
-  effects.PlaceWoken(*this, context_);
+  effects.PlaceWoken(*this, Context());
 }
 
 auto Reaction::ProcessIfMade() -> RuntimeProcess* {
