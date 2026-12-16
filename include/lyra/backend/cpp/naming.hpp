@@ -44,9 +44,8 @@ inline constexpr std::string_view kMintedPrefix = "sv_";
 // table 4). SystemVerilog reserves none of them, so a design may declare any.
 // The last group would compile as a name and is listed anyway: escaping one
 // only makes it read worse, while missing one breaks the build. `main` is
-// listed as well: the program's entry function takes it at the global scope
-// ([basic.start.main]), where a unit's namespace is declared and after which
-// its file is named.
+// listed as well: the program's entry function is defined in `main.cpp`, and a
+// body's code file is named after the body.
 inline constexpr auto kCppReservedWords = std::to_array<std::string_view>(
     {"alignas",
      "alignof",
@@ -159,11 +158,13 @@ inline constexpr auto kCppReservedWords = std::to_array<std::string_view>(
 // A name from the source, as a C++ identifier. SystemVerilog allows any
 // printable non-space character in an escaped identifier (LRM 5.6.1), while C++
 // allows letters, digits and underscores and reserves some words. A name C++
-// accepts, and that does not start with `sv_`, is written as is: `count` stays
-// `count`. Anything else becomes `sv_esc_` and its bytes, each letter or digit
-// as itself, an underscore doubled and any other byte as an underscore and two
-// hex digits, so `\a.b ` becomes `sv_esc_a_2eb_20` and a unit's second body
-// `Leaf#1` becomes `sv_esc_Leaf_231`. Replacing the bad characters instead
+// accepts, that does not start with `sv_` and that is not a name the emitted
+// text writes unqualified for a header's declaration, `std` or `svBitVecVal`,
+// is written as is: `count` stays `count`. Anything else becomes `sv_esc_` and
+// its bytes, each letter or digit as itself, an underscore doubled and any
+// other byte as an underscore and two hex digits, so `\a.b ` becomes
+// `sv_esc_a_2eb_20` and a unit's second body `Leaf#1` becomes
+// `sv_esc_Leaf_231`. Replacing the bad characters instead
 // (`a.b` -> `a_b`) could turn two different source names into one C++ name,
 // and the escaped form can collide with neither a plain name nor a made-up
 // one.
@@ -222,13 +223,16 @@ struct MintedStaticName {
   std::string_view variable;
 };
 
-// The name of a declaration whose source name alone does not tell it from the
-// others of its scope: a generate block that is not the first of its scope
-// under its label (LRM 27.5), `sv_gen_1_g`; an application of one the design
-// fixed something for (LRM 27.3), `sv_gen_<digest>_g`; a specialization of a
-// generic class (LRM 8.25), `sv_spec_<digest>_Box`. What tells it apart comes
-// first, and the source name follows so the output reads like the design.
-struct MintedAppliedName {
+// A source name behind a word saying what kind of declaration it names, for a
+// declaration the source names but whose name alone would not do: one declared
+// where a header or the runtime declares names of its own, `sv_unit_Top` for
+// the namespace of unit `Top`; and one its name alone does not tell from the
+// others of its scope, a generate block that is not the first of its scope
+// under its label (LRM 27.5), `sv_gen_1_g`, or an application of one the
+// design fixed something for (LRM 27.3), `sv_gen_<digest>_g`. What tells it
+// apart comes first, and the source name follows so the output reads like the
+// design.
+struct MintedSourceName {
   std::string_view what;
   std::uint32_t disambiguator;
   std::optional<std::uint64_t> arguments;
@@ -277,7 +281,7 @@ struct StaticDataName {
 // Any of the above, for a declaration whose kind decides which.
 using CppName = std::variant<
     SourceName, MintedName, MintedWord, VerbatimName, MintedPathName,
-    MintedStaticName, MintedAppliedName, EntryName, DefinitionName,
+    MintedStaticName, MintedSourceName, EntryName, DefinitionName,
     AccessSummaryName, StaticDataName>;
 
 void WriteOne(TargetText& out, SourceName name);
@@ -286,7 +290,7 @@ void WriteOne(TargetText& out, MintedWord name);
 void WriteOne(TargetText& out, VerbatimName name);
 void WriteOne(TargetText& out, MintedPathName name);
 void WriteOne(TargetText& out, MintedStaticName name);
-void WriteOne(TargetText& out, const MintedAppliedName& name);
+void WriteOne(TargetText& out, const MintedSourceName& name);
 void WriteOne(TargetText& out, const EntryName& name);
 void WriteOne(TargetText& out, const DefinitionName& name);
 void WriteOne(TargetText& out, const AccessSummaryName& name);
@@ -297,18 +301,28 @@ void WriteOne(TargetText& out, const CppName& name);
   return SourceName{.name = name};
 }
 
-// The namespace a unit's declarations live in, named after the unit: unit `Top`
-// is `namespace Top`. Sites call this rather than spelling the unit name, so
-// the reader can tell a namespace from a class.
-[[nodiscard]] inline auto UnitNamespaceOf(std::string_view unit_name)
-    -> SourceName {
-  return ToCppName(unit_name);
+// The source name `source` behind the word `what`, `sv_<what>_<source>`.
+[[nodiscard]] inline auto MintedCppSourceName(
+    std::string_view what, std::string_view source) -> MintedSourceName {
+  return MintedSourceName{
+      .what = what,
+      .disambiguator = 0,
+      .arguments = std::nullopt,
+      .source = source};
 }
 
-// The qualifier for a reference into a unit's namespace, `::Top`, used even
-// from inside the unit itself. It starts at the global scope because the class
-// at the root of the unit's hierarchy is also called `Top`, and inside that
-// class a plain `Top` names the class, not the namespace.
+// The namespace a unit's declarations live in, `sv_unit_Top` for unit `Top`.
+// It is declared at the global scope, where the C library, the header the
+// standard gives DPI-C (LRM Annex H) and the runtime declare names and macros
+// of their own -- `sync`, `svBit`, `EOF` -- which a unit's name may be, so it
+// carries the prefix none of them declares.
+[[nodiscard]] inline auto UnitNamespaceOf(std::string_view unit_name)
+    -> MintedSourceName {
+  return MintedCppSourceName("unit", unit_name);
+}
+
+// The qualifier for a reference into a unit's namespace, `::sv_unit_Top`,
+// written from the global scope in every text, the unit's own included.
 struct UnitScope {
   std::string_view unit_name;
 };
@@ -320,20 +334,16 @@ void WriteOne(TargetText& out, UnitScope scope);
   return UnitScope{.unit_name = unit_name};
 }
 
-// The namespace what only one body of a unit states is in: one inside the
-// unit's, named after the body, so the body's own text sees the unit's
-// declarations and another body's stands apart from it. A body named as the
-// unit is -- the first distinct body of the unit in the design's order -- has
-// the unit's namespace, since a namespace inside it of the same name would be
-// taken by the class of the unit's instance.
-[[nodiscard]] inline auto BodyNamespaceOf(
-    std::string_view unit_name, std::string_view body_name)
-    -> std::optional<SourceName> {
-  if (body_name == unit_name) return std::nullopt;
-  return ToCppName(body_name);
+// The namespace what only one body of a unit states is in, `sv_body_Top`: one
+// inside the unit's, named after the body, so the body's own text sees the
+// unit's declarations and another body's stands apart from it.
+[[nodiscard]] inline auto BodyNamespaceOf(std::string_view body_name)
+    -> MintedSourceName {
+  return MintedCppSourceName("body", body_name);
 }
 
-// The qualifier for a reference into that namespace, `::Top` or `::Top::Body`.
+// The qualifier for a reference into that namespace,
+// `::sv_unit_Top::sv_body_Top`.
 struct BodyScope {
   std::string_view unit_name;
   std::string_view body_name;
@@ -374,10 +384,10 @@ void WriteOne(TargetText& out, BodyScope scope);
   return TextOf(ToCppName(unit_name), ".opening.hpp");
 }
 
-// The scope a member of a unit's namespace is named from, `::P`, where text
-// names a function, a variable or a bring-up entry the namespace declares:
-// the text then needs those declarations, so it includes the namespace's
-// header as it names one.
+// The scope a member of a unit's namespace is named from, `::sv_unit_P`, where
+// text names a function, a variable or a bring-up entry the namespace declares:
+// the text then needs those declarations, so it includes the namespace's header
+// as it names one.
 struct NamespaceMemberScope {
   std::string_view unit_name;
 };
@@ -596,26 +606,37 @@ inline void WriteOne(TargetText& out, NamespaceMemberScope scope) {
   return MintedCppName("variable", variable.value);
 }
 
+// The name of a class realizing a scope of the design hierarchy (LRM 23.6),
+// `sv_scope_Top` for an instance of unit `Top`. Text inside a class of the
+// design names the unit's classes unqualified, and every such class inherits
+// the members of the runtime's class it extends, `Watched` among them, which
+// lookup finds first; so the name carries the prefix no member of the
+// runtime's classes has.
+[[nodiscard]] inline auto CppScopeClassName(std::string_view name)
+    -> MintedSourceName {
+  return MintedCppSourceName("scope", name);
+}
+
 // The name the class of the generate block `block` has inside the class of the
 // scope holding it, which is named `enclosing`, as the step `depth` steps down
-// its path. A block its label alone does not tell from the others of that
-// scope -- one that is not the first under the label, or an application the
-// design fixed something for -- takes a name carrying what does. C++ gives a
-// class's own name to the class inside itself, so a nested class cannot take
-// it, while a generate block may be named as the scope holding it is -- the
-// same label, and the same declarations under it; such a one is
-// `sv_block_<depth>_<name>`. The depth is what keeps a run of blocks named
-// alike from each taking the name of the one before it.
+// its path: `sv_scope_g` for block `g`. A block its label alone does not tell
+// from the others of that scope -- one that is not the first under the label,
+// or an application the design fixed something for -- takes a name carrying
+// what does. C++ gives a class's own name to the class inside itself, so a
+// nested class cannot take it, while a generate block may be named as the
+// scope holding it is -- the same label, and the same declarations under it;
+// such a one is `sv_block_<depth>_<name>`. The depth is what keeps a run of
+// blocks named alike from each taking the name of the one before it.
 [[nodiscard]] inline auto CppNestedClassName(
     const CppName& enclosing, const support::GenerateBlockStep& block,
     std::size_t depth) -> CppName {
   CppName named = block.disambiguator != 0 || block.distinguisher.has_value()
-                      ? CppName{MintedAppliedName{
+                      ? CppName{MintedSourceName{
                             .what = "gen",
                             .disambiguator = block.disambiguator,
                             .arguments = block.distinguisher,
                             .source = block.label}}
-                      : ToCppName(block.label);
+                      : CppName{CppScopeClassName(block.label)};
   if (TextOf(named) == TextOf(enclosing)) {
     return MintedCppNameWith(
         "block", static_cast<std::uint32_t>(depth), block.label);
@@ -657,7 +678,7 @@ inline void WriteOne(TargetText& out, NamespaceMemberScope scope) {
   names.reserve(steps.size());
   for (std::size_t depth = 0; depth < steps.size(); ++depth) {
     names.push_back(CppNestedClassName(
-        depth == 0 ? ToCppName(unit_name) : names.back(),
+        depth == 0 ? CppName{CppScopeClassName(unit_name)} : names.back(),
         BlockStepAt(steps[depth]), depth));
   }
   return names;
@@ -667,38 +688,29 @@ inline void WriteOne(TargetText& out, NamespaceMemberScope scope) {
 // declared under. The declaring unit and every unit naming the class ask here
 // with the same two facts, so they spell it alike with no record between them.
 //
-// The class an instance of the unit is takes the unit's name, and the class of
-// a generate block the name the block has inside the class of the scope
-// holding it. A class the source declared (LRM 8.3) is declared in the unit's
-// namespace whichever scope of the unit wrote it, since a class of another
-// unit may extend it; it keeps its own name where the unit itself declares it
-// and that name is not the unit's, which the instance's class has taken; a
-// specialization of a generic class (LRM 8.25) declared so takes a name
-// carrying the digest of its bindings; and every other, the class keeping a
-// class's static properties among them, takes one made from its whole path.
+// The class an instance of the unit is takes the unit's name as a scope's
+// class, and the class of a generate block the name the block has inside the
+// class of the scope holding it. A class the source declared (LRM 8.3) is
+// declared in the unit's namespace whichever scope of the unit wrote it, since
+// a class of another unit may extend it, and takes a name made from its whole
+// path, `sv_class_c5_Quiet`, with the digest of its bindings for a
+// specialization of a generic class (LRM 8.25): the path tells it from a class
+// of the same name another scope declares, and the prefix from a member the
+// runtime's classes declare under that name. So does the class keeping a
+// class's static properties.
 [[nodiscard]] inline auto CppPublishedClassName(
     std::string_view unit_name, const support::DefPath& class_path) -> CppName {
   const std::span<const support::DefPathData> steps{class_path.data};
   if (steps.empty()) {
-    return ToCppName(unit_name);
+    return CppScopeClassName(unit_name);
   }
   return std::visit(
       Overloaded{
           [&](const support::GenerateBlockStep&) -> CppName {
             return CppNestedClassNames(unit_name, steps).back();
           },
-          [&](const support::ClassStep& cls) -> CppName {
-            if (steps.size() != 1 || cls.name == unit_name) {
-              return MintedPathName{.what = "class", .steps = steps};
-            }
-            if (cls.arguments.has_value()) {
-              return MintedAppliedName{
-                  .what = "spec",
-                  .disambiguator = 0,
-                  .arguments = cls.arguments,
-                  .source = cls.name};
-            }
-            return ToCppName(cls.name);
+          [&](const support::ClassStep&) -> CppName {
+            return MintedPathName{.what = "class", .steps = steps};
           },
           [](const support::SubroutineStep&) -> CppName {
             ThrowNamesNoClass();
@@ -735,7 +747,8 @@ inline void WriteOne(TargetText& out, NamespaceMemberScope scope) {
 }
 
 // A class another unit may name as text anywhere in its unit's namespace names
-// it: its own name, after that of each class it is nested in, `Top::g::inner`.
+// it: its own name, after that of each class it is nested in,
+// `sv_scope_Top::sv_scope_g::sv_scope_inner`.
 struct ClassPathInUnit {
   std::string_view unit_name;
   const support::DefPath* class_path;
@@ -747,7 +760,7 @@ inline void WriteOne(TargetText& out, ClassPathInUnit path) {
     Write(out, CppPublishedClassName(path.unit_name, class_path));
     return;
   }
-  Write(out, ToCppName(path.unit_name));
+  Write(out, CppScopeClassName(path.unit_name));
   for (const CppName& name :
        CppNestedClassNames(path.unit_name, class_path.data)) {
     Write(out, "::", name);
@@ -888,18 +901,17 @@ inline void WriteOne(TargetText& out, const ClassPath& path) {
 }
 
 // The namespace inside a unit's own that the structs and unions the source
-// declares are declared in, `sv_types`. Each takes its name from the type names
-// of the scope declaring it, and the unit's namespace also holds the class an
-// instance of the unit is, which takes the unit's name from the name space of
-// design elements (LRM 3.13); keeping the two apart is what lets a module
-// declare a type under its own name.
+// declares are declared in, `sv_types`. The unit's namespace also declares the
+// functions its DPI-C names reach (LRM 35.4), whose names are of a name space
+// apart from the unit's types and are written as the user's C spells them; a
+// type of the same name declared beside one would be hidden by it.
 [[nodiscard]] inline auto CppRecordTypesNamespace() -> MintedWord {
   return MintedWord{.word = "types"};
 }
 
-// A struct or a union as every unit names it, `::Unit::sv_types::Name`. A
-// value of it is held whole, so text naming it needs the type defined ahead of
-// it, and writing the name says which file that is.
+// A struct or a union as every unit names it, `::sv_unit_Top::sv_types::Name`.
+// A value of it is held whole, so text naming it needs the type defined ahead
+// of it, and writing the name says which file that is.
 struct RecordQualifiedName {
   std::string_view unit_name;
   CppName name;
@@ -925,7 +937,7 @@ inline void WriteOne(TargetText& out, const RecordQualifiedName& ref) {
   return MintedCppName("closure", id.value);
 }
 
-// A closure's type as every text names it, `::Unit::sv_closure_<n>`: a
+// A closure's type as every text names it, `::sv_unit_Top::sv_closure_<n>`: a
 // function the unit's types are given is declared outside every namespace, and
 // one taken at a closure names the closure's type there.
 struct ClosureQualifiedName {
@@ -1260,8 +1272,8 @@ inline void WriteOne(TargetText& out, const ClassDetailPath& path) {
 }
 
 // A callable of a unit's namespace as code outside that namespace spells it:
-// qualified by the unit's namespace from the global scope, `::Top::f`, this
-// unit's own included, or, for a name in the DPI-C name space, which is
+// qualified by the unit's namespace from the global scope, `::sv_unit_P::f`,
+// this unit's own included, or, for a name in the DPI-C name space, which is
 // program-global (LRM 35.4), unqualified.
 struct NamespaceCallablePath {
   const mir::CompilationUnit* unit = nullptr;
@@ -1290,8 +1302,9 @@ inline void WriteOne(TargetText& out, const NamespaceCallablePath& path) {
 }
 
 // A callable of a class, its construction among them, qualified by the class
-// declaring it, `::Pkg::C::f` or `::Pkg::C::sv_construct`, as a direct call and
-// an address of one both spell it.
+// declaring it, `::sv_unit_P::sv_class_c1_C::f` or
+// `::sv_unit_P::sv_class_c1_C::sv_construct`, as a direct call and an address
+// of one both spell it.
 struct ClassCallablePath {
   const mir::CompilationUnit* unit = nullptr;
   mir::CallableId callable;
@@ -1329,9 +1342,10 @@ inline void WriteOne(TargetText& out, const ClassCallablePath& path) {
       unit.OwnerOf(path.callable));
 }
 
-// The class the class `nested` of a generate block is declared inside, `Top`
-// for `Top::g`, reached through the block's own path, since a unit naming it
-// may hold no identity for the class outside it.
+// The class the class `nested` of a generate block is declared inside,
+// `sv_scope_Top` for `sv_scope_Top::sv_scope_g`, reached through the block's
+// own path, since a unit naming it may hold no identity for the class outside
+// it.
 struct EnclosingClassOf {
   const mir::CompilationUnit* unit = nullptr;
   mir::ClassId nested;
@@ -1353,9 +1367,9 @@ using ClassQualifier = std::variant<ClassPath, EnclosingClassOf>;
 struct EnclosingNamespace {};
 
 // The namespace a variable is declared in, as text elsewhere qualifies a name
-// declared there: the one the text is written in; a body's, `::Top::Body`; or
-// another unit's, `::P`, reached as a member of that unit's namespace or as
-// declared beside one of its classes.
+// declared there: the one the text is written in; a body's,
+// `::sv_unit_Top::sv_body_Top`; or another unit's, `::sv_unit_P`, reached as a
+// member of that unit's namespace or as declared beside one of its classes.
 using NamespaceQualifier = std::variant<
     EnclosingNamespace, BodyScope, NamespaceMemberScope, UnitScope>;
 
@@ -1382,7 +1396,7 @@ struct ScopedVariableName {
 };
 
 // That variable as text outside its scope names it: `C::sv_summary_f`,
-// `::P::sv_summary_f`, or `sv_definition_D` from inside its namespace.
+// `::sv_unit_P::sv_summary_f`, or `sv_definition_D` from inside its namespace.
 inline void WriteOne(TargetText& out, const ScopedVariableName& variable) {
   std::visit(
       Overloaded{
@@ -1415,11 +1429,13 @@ inline void WriteOne(TargetText& out, const ScopedVariableName& variable) {
 
 // Where the static datum `key` is declared and its name there, which its
 // declaration, its definition and every text naming it read: a place in the
-// source is a variable of the body's namespace, `::Top::Body::sv_data_3`; what
-// a body accesses is a member of the class or the namespace declaring the body,
-// `::P::C::sv_summary_f`; and a class's definition is beside the class, in the
-// scope declaring it -- the class of the scope holding a generate block's class
-// -- since C++ names a member only of a class it has whole
+// source is a variable of the body's namespace,
+// `::sv_unit_Top::sv_body_Top::sv_data_3`; what a body accesses is a member of
+// the class or the namespace declaring the body,
+// `::sv_unit_P::sv_class_c1_C::sv_summary_f`; and a class's definition is
+// beside the class, in the scope declaring it -- the class of the scope holding
+// a generate block's class -- since C++ names a member only of a class it has
+// whole
 // ([basic.lookup.qual]) and a definition is named by text that knows the class
 // by its name alone -- a cast toward it (LRM 8.16).
 [[nodiscard]] inline auto CppStaticDatumOf(

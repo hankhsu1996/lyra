@@ -138,9 +138,9 @@ void WriteRequiredIncludes(
 
 // Declares, into `file`, each class `text` named without needing it whole,
 // with the definition its objects carry, in the namespace of the unit declaring
-// it: `namespace P { class D; extern const ObjectDefinition sv_definition_D;
-// }`. Each is spelled as that unit spells it, so the file reads nothing of that
-// unit to name it.
+// it: `namespace sv_unit_P { class sv_class_c1_D; extern const
+// ObjectDefinition sv_definition_sv_class_c1_D; }`. Each is spelled as that
+// unit spells it, so the file reads nothing of that unit to name it.
 void WriteForwardDeclarations(
     ProjectFile& file, const TargetText& text,
     const mir::CompilationUnit& unit) {
@@ -226,7 +226,8 @@ auto LayOut(
 }
 
 // `text` inside the namespace `name`, as a text of its own.
-auto InNamespace(const SourceName& name, const TargetText& text) -> TargetText {
+auto InNamespace(const MintedSourceName& name, const TargetText& text)
+    -> TargetText {
   TargetText placed;
   OpenNamespace(placed, name);
   placed += text;
@@ -237,7 +238,8 @@ auto InNamespace(const SourceName& name, const TargetText& text) -> TargetText {
 // Lays out `text` as the header `relpath`, in the unit's namespace.
 auto HeaderOf(
     const mir::CompilationUnit& unit, std::string relpath,
-    const SourceName& unit_namespace, const TargetText& text) -> CppArtifact {
+    const MintedSourceName& unit_namespace, const TargetText& text)
+    -> CppArtifact {
   ProjectFile file;
   file.text += "#pragma once\n";
   return LayOut(
@@ -245,21 +247,18 @@ auto HeaderOf(
       InNamespace(unit_namespace, text));
 }
 
-// `text` placed where what only this body states is, within the unit's
-// namespace: inside the body's own where it has one.
+// `text` placed where what only this body states is, in the body's namespace
+// within the unit's.
 auto InBodyNamespace(const mir::CompilationUnit& unit, const TargetText& text)
     -> TargetText {
-  const std::optional<SourceName> body =
-      BodyNamespaceOf(unit.name, unit.body_name);
-  if (!body.has_value()) return text;
   TargetText placed;
-  AppendSectionInNamespace(placed, *body, text);
+  AppendSectionInNamespace(placed, BodyNamespaceOf(unit.body_name), text);
   return placed;
 }
 
-// A unit becomes one C++ namespace, named after it, and each body of it is
-// written across these files, `Body` being the body's name, which is the
-// unit's for the unit's first body:
+// A unit becomes one C++ namespace, named after it, each body of it a namespace
+// inside that one, and each body is written across these files, `Body` being
+// the body's name, which is the unit's for the unit's first body:
 //
 //   Top.<Record>.types.hpp  one per struct or union the unit declares
 //   Top.opening.hpp         namespace functions and variables
@@ -333,7 +332,7 @@ auto RenderUnitFiles(
   }
   const NamedConstants constants = RenderNamedConstants(unit, report);
   const TargetText data = RenderStaticDataDeclarations(unit);
-  const SourceName unit_namespace = UnitNamespaceOf(unit.name);
+  const MintedSourceName unit_namespace = UnitNamespaceOf(unit.name);
 
   std::vector<CppArtifact> declarations;
   std::vector<CppArtifact> shared_code;
@@ -491,11 +490,11 @@ auto RenderHostMain(const mir::CompilationUnit& root, std::string_view notices)
   return std::move(out).Into("main.cpp");
 }
 
-// `namespace Top { extern const T sv_data_0 = {...}; }`, each datum defined
-// `extern` so the code naming it links to it, its value written as any
-// constant's is. A value is the build's own: it names no constant of the unit,
-// which only the code file defines, and nothing a design could have this target
-// refuse, so either is the compiler's fault.
+// `namespace sv_unit_Top { namespace sv_body_Top { extern const T sv_data_0 =
+// {...}; } }`, each datum defined `extern` so the code naming it links to it,
+// its value written as any constant's is. A value is the build's own: it names
+// no constant of the unit, which only the code file defines, and nothing a
+// design could have this target refuse, so either is the compiler's fault.
 auto RenderStaticData(
     const mir::CompilationUnit& unit, const mir::StaticDataDefinitions& values)
     -> CppArtifact {
