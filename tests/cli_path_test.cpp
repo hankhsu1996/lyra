@@ -3596,8 +3596,8 @@ TEST(LyraRun, TheRunsOptionsChooseWhatIsDumped) {
 
 // A program built with the runtime that counts its scheduling work says how
 // many times it did each kind, so where a run's cost goes is read off one run.
-// The counts are the runtime's, so a program of any path writes the file one of
-// the path Lyra ships writes; a program built without asking carries none of
+// The counts are the runtime's, so a program of any path writes the counts one
+// of the path Lyra ships writes; a program built without asking carries none of
 // the counting.
 TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   const std::string& backend = ThePathName();
@@ -3863,7 +3863,7 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   const auto shipped = run_on("llvm", "work.sv", shipped_file.string());
   ASSERT_THAT(shipped, ExitedWithCode(0))
       << shipped.stdout_text << shipped.stderr_text;
-  EXPECT_EQ(stats, ReadJson(shipped_file));
+  EXPECT_EQ(work, ReadJson(shipped_file)["work"]);
 
   const std::filesystem::path chain_file = dir / "chain.json";
   const auto chained = run("chain.sv", chain_file.string());
@@ -4019,6 +4019,136 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   EXPECT_TRUE(both.stderr_text.contains(
       "'--runtime-statistics' and '--sanitize' cannot be given together"))
       << both.stderr_text;
+}
+
+// A counting run also says which procedure each run, each wake, and the run's
+// time and memory went to, named by the instance it belongs to and the place
+// its source is written, and what building each instance took. Two instances
+// of one procedure are two procedures (LRM 9.2), so each has its own entry.
+// What a procedure forks is its own work, and what it writes wakes is the
+// woken one's run, so every entry is a procedure the source writes. An action
+// an assertion's attempt decides runs as the procedure that decided it, which
+// keeps its own name; one the end of the run decides is a procedure of its own.
+TEST(LyraRun, TheRunChargesItsTimeAndMemoryToEachProcedureWhenAsked) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path dir = *tmp_or;
+
+  WriteFile(
+      dir / "procedures.sv",
+      "module Leaf (input logic clk, output logic q);\n"
+      "  initial q = 0;\n"
+      "  always @(posedge clk) q <= ~q;\n"
+      "endmodule\n"
+      "module Test;\n"
+      "  logic clk = 0;\n"
+      "  logic q0, q1;\n"
+      "  wire both;\n"
+      "  assign both = q0 & q1;\n"
+      "  Leaf a (.clk(clk), .q(q0));\n"
+      "  Leaf b (.clk(clk), .q(q1));\n"
+      "  int kept [$];\n"
+      "  initial repeat (8) #1 clk = ~clk;\n"
+      "  initial begin\n"
+      "    for (int i = 0; i < 1000; i++) kept.push_back(i);\n"
+      "    fork #1; #2; join\n"
+      "  end\n"
+      "  final $display(\"%0d\", kept.size());\n"
+      "  int rises = 0;\n"
+      "  always @(posedge clk) begin\n"
+      "    rises++;\n"
+      "    assert property (rises > 9) else begin #2; end\n"
+      "  end\n"
+      "  assert property (@(posedge clk)\n"
+      "    rises == 1 |-> strong(##[1:20] rises == 99)) else rises = 0;\n"
+      "endmodule\n");
+
+  const std::filesystem::path file = dir / "procedures.json";
+  const auto ran = RunLyraFrom(
+      lyra, dir,
+      std::format(
+          "run --backend {} --runtime-statistics --top Test procedures.sv -- "
+          "+lyra+stats={}",
+          backend, file.string()));
+  ASSERT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+  const nlohmann::json stats = ReadJson(file);
+  ASSERT_TRUE(stats.contains("procedures")) << stats.dump(2);
+  const nlohmann::json& procedures = stats["procedures"];
+
+  const auto entries_at = [&](std::string_view scope, int line) {
+    std::vector<nlohmann::json> found;
+    for (const nlohmann::json& entry : procedures) {
+      if (entry.value("scope", "") == scope && entry.value("line", 0) == line &&
+          entry.value("file", "").ends_with("procedures.sv")) {
+        found.push_back(entry);
+      }
+    }
+    return found;
+  };
+  const auto entry_at = [&](std::string_view scope, int line) {
+    const std::vector<nlohmann::json> found = entries_at(scope, line);
+    EXPECT_EQ(found.size(), 1U) << scope << ":" << line << "\n"
+                                << procedures.dump(2);
+    return found.empty() ? nlohmann::json::object() : found.front();
+  };
+
+  // Each instance's clocked procedure is woken by each of the four rises of
+  // `clk`, and runs at each of them.
+  for (const std::string_view instance : {"Test.a", "Test.b"}) {
+    SCOPED_TRACE(instance);
+    const nlohmann::json clocked = entry_at(instance, 3);
+    EXPECT_EQ(clocked.value("woken", -1), 4) << clocked.dump(2);
+    EXPECT_GE(clocked.value("runs", -1), 4) << clocked.dump(2);
+    EXPECT_TRUE(clocked.contains("busy_ns")) << clocked.dump(2);
+    EXPECT_EQ(entry_at(instance, 2).value("runs", -1), 1);
+  }
+  EXPECT_GE(entry_at("Test", 9).value("runs", -1), 1);
+  EXPECT_GE(entry_at("Test", 13).value("runs", -1), 9);
+  // The procedure that fills the queue allocated at least the queue's
+  // elements, and its fork's threads are its own runs.
+  const nlohmann::json filling = entry_at("Test", 14);
+  EXPECT_GE(filling.value("bytes_allocated", -1), 4000) << filling.dump(2);
+  EXPECT_GE(filling.value("runs", -1), 3) << filling.dump(2);
+  EXPECT_EQ(entry_at("Test", 18).value("runs", -1), 1);
+  // The drive across each instance's output port is a continuous assignment
+  // the instantiation creates (LRM 4.9.6, 23.3.3), written where the instance
+  // is.
+  EXPECT_GE(entry_at("Test", 10).value("runs", -1), 1);
+  EXPECT_GE(entry_at("Test", 11).value("runs", -1), 1);
+  // The clocked procedure's assertion fails at each rise, and the action that
+  // waits runs as that procedure, still named where it is written; the
+  // assertion is a procedure of its own (LRM 16.14.6).
+  EXPECT_GE(entry_at("Test", 20).value("runs", -1), 8);
+  EXPECT_GE(entry_at("Test", 22).value("runs", -1), 1);
+  // The one attempt still in flight at the end fails then, a strong sequence
+  // holding only where it matched (LRM 16.12.2), and its action is a
+  // procedure the end of the run made, beside the assertion.
+  const std::vector<nlohmann::json> settled = entries_at("Test", 24);
+  ASSERT_EQ(settled.size(), 2U) << procedures.dump(2);
+  for (const nlohmann::json& entry : settled) {
+    EXPECT_GE(entry.value("runs", -1), 1) << entry.dump(2);
+  }
+  // Fourteen procedures: two in each instance, eight in `Test`, and the two
+  // drives.
+  EXPECT_EQ(procedures.size(), 14U) << procedures.dump(2);
+
+  ASSERT_TRUE(stats.contains("scopes")) << stats.dump(2);
+  std::set<std::string> scopes;
+  for (const nlohmann::json& entry : stats["scopes"]) {
+    EXPECT_TRUE(entry.contains("bytes_allocated")) << entry.dump(2);
+    EXPECT_TRUE(entry.contains("busy_ns")) << entry.dump(2);
+    scopes.insert(entry.value("scope", ""));
+  }
+  EXPECT_TRUE(scopes.contains("Test.a")) << stats["scopes"].dump(2);
+  EXPECT_TRUE(scopes.contains("Test.b")) << stats["scopes"].dump(2);
+  EXPECT_TRUE(scopes.contains("Test")) << stats["scopes"].dump(2);
+  EXPECT_TRUE(scopes.contains("$root")) << stats["scopes"].dump(2);
+  ASSERT_TRUE(stats.contains("run")) << stats.dump(2);
+  EXPECT_TRUE(stats["run"].contains("busy_ns")) << stats.dump(2);
+  EXPECT_TRUE(stats["run"].contains("bytes_allocated")) << stats.dump(2);
 }
 
 // A reaction is ranked only where one pass can run it twice: one change

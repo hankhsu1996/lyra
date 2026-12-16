@@ -1,17 +1,25 @@
 #pragma once
 
 #include <array>
+#include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <deque>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
 #include <unordered_set>
+#include <utility>
+#include <vector>
 
+#include "lyra/runtime/running_state.hpp"
 #include "lyra/support/region.hpp"
 
 namespace lyra::runtime {
 
 class Schedulable;
+class Scope;
 
 // What the passes of one region did over the whole run.
 struct RegionWork {
@@ -54,14 +62,50 @@ struct RunWork {
   std::uint64_t net_names_folded = 0;
 };
 
-// What a counting run keeps: its counts, and the region whose execution is
-// under way with what has run in it. The process holds one, as a compiler
-// holds its statistics, because what ends has to leave it and reaches no run
-// to do so.
+// What one owner of the run's work took of the run's time and memory: a
+// procedure while it runs, a scope while it is built or one of its phases
+// runs, and the run itself in between. The time is the owner's own, since
+// what another owner ran inside it is charged to that one, and the memory is
+// what it allocated, whether or not it is still held.
+struct Usage {
+  std::chrono::steady_clock::duration busy{};
+  std::uint64_t bytes_allocated = 0;
+};
+
+// What one procedure the run made did: how many times one of its executions
+// ran, how many times one was woken, and what it used.
+struct ProcedureWork {
+  ProcedureContext procedure;
+  std::uint64_t runs = 0;
+  std::uint64_t woken = 0;
+  Usage usage;
+};
+
+// What a counting run keeps: its counts, the region whose execution is under
+// way with what has run in it, and what each owner of its work spent. The
+// process holds one, as a compiler holds its statistics, because what ends has
+// to leave it and reaches no run to do so.
 struct KeptWork {
   RunWork counts;
   std::optional<support::Region> executing;
   std::unordered_set<const Schedulable*> ran_in_execution;
+  // Each procedure's work at its identity's number, so the first is the run's
+  // own, which belongs to no procedure. A deque, because an allocation charged
+  // while it grows is charged to an entry it already holds.
+  std::deque<ProcedureWork> procedures = std::deque<ProcedureWork>(1);
+  std::map<const Scope*, Usage> scopes;
+  // The scopes being built, innermost last, each with what was charged before
+  // it: a scope's construction begins and ends in two calls with no frame of
+  // the library spanning them.
+  std::vector<std::pair<const Scope*, Usage*>> being_built;
+
+  // What is charged holds addresses into it, so it stays where it was made.
+  KeptWork() = default;
+  KeptWork(const KeptWork&) = delete;
+  auto operator=(const KeptWork&) -> KeptWork& = delete;
+  KeptWork(KeptWork&&) = delete;
+  auto operator=(KeptWork&&) -> KeptWork& = delete;
+  ~KeptWork() = default;
 
   // A time slot begins, and with it the slot's first execution of a region,
   // since none spans two slots.
@@ -74,17 +118,79 @@ struct KeptWork {
   // in this execution of the region.
   auto RunsAgain(const Schedulable& scheduled) -> bool;
   [[nodiscard]] auto WorkOf(support::Region region) -> RegionWork&;
+  [[nodiscard]] auto WorkOf(const ProcedureContext& procedure)
+      -> ProcedureWork&;
+  // What each owner used. Work no procedure runs is its scope's where it has
+  // one -- what a declaration's initializer started -- and otherwise the
+  // run's own.
+  [[nodiscard]] auto UsageOf(const ProcedureContext& procedure) -> Usage&;
+  [[nodiscard]] auto UsageOf(const Scope& scope) -> Usage&;
+  // `scope`'s construction begins, and ends; what runs between is its own.
+  void BuildingBegins(const Scope& scope);
+  void BuildingEnds(const Scope& scope);
 };
 
 [[nodiscard]] auto TheKeptWork() -> KeptWork&;
+
+// What the run's time and memory are charged to on this thread, and since
+// when. A scheduler charges a task's time as it switches tasks, so the time
+// each owner is charged is its own however owners nest, and every allocation
+// is charged to the owner in force as it is made.
+class Charging {
+ public:
+  // Charging begins, to `run`, on the thread the program starts on.
+  static void Begin(Usage& run);
+  // Charged to `next` from now on; answers what was charged until now.
+  // Called only on the thread charging began on.
+  static auto SwitchTo(Usage& next) -> Usage&;
+  // `size` bytes were allocated: charged to nothing before charging begins,
+  // or on another thread.
+  static void Allocated(std::size_t size);
+
+ private:
+  // Read by every allocation, so it needs no initialization at run time, which
+  // an allocation made before it could not wait for.
+  static constinit thread_local Usage* charged_;
+  static constinit thread_local std::chrono::steady_clock::time_point since_;
+};
+
+// Charges the run's time and memory to `owner` while it stands, and to what
+// they were charged to before once it is left, however it is left. Built where
+// `kCharges` is false it does nothing, so the library built to run pays nothing
+// for the one built to count.
+template <bool kCharges>
+class ChargedTo {
+ public:
+  template <class Owner>
+  explicit ChargedTo(const Owner& owner) {
+    if constexpr (kCharges) {
+      outer_ = &Charging::SwitchTo(TheKeptWork().UsageOf(owner));
+    }
+  }
+  ~ChargedTo() {
+    if constexpr (kCharges) {
+      Charging::SwitchTo(*outer_);
+    }
+  }
+
+  ChargedTo(const ChargedTo&) = delete;
+  auto operator=(const ChargedTo&) -> ChargedTo& = delete;
+  ChargedTo(ChargedTo&&) = delete;
+  auto operator=(ChargedTo&&) -> ChargedTo& = delete;
+
+ private:
+  Usage* outer_ = nullptr;
+};
 
 // The file the run's options ask its statistics to be written to, the last of
 // them where several do.
 [[nodiscard]] auto RunStatisticsFile(std::span<const std::string> plusargs)
     -> std::optional<std::string>;
 
-// The statistics as a run writes them: its work, each kind by name, read as the
-// compiler's own statistics are read.
-[[nodiscard]] auto RunStatisticsText(const RunWork& work) -> std::string;
+// The statistics as a run writes them, read as the compiler's own statistics
+// are read: its work, each kind by name, then what the run itself, each
+// procedure and each scope used, a procedure named by its scope and the place
+// its source is written.
+[[nodiscard]] auto RunStatisticsText(const KeptWork& kept) -> std::string;
 
 }  // namespace lyra::runtime

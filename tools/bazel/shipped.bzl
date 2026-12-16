@@ -34,7 +34,7 @@ load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 # rather than inheriting the enclosing build's.
 _ADDRESS_SANITIZER = str(Label("@llvm//config:asan"))
 
-# Whether the runtime is built to count its own scheduling work. Only a shipped
+# Whether the runtime is built to count its run. Only a shipped
 # artifact sets it, so nothing else the build compiles ever counts.
 _KEEPS_STATISTICS = str(Label("//tools/bazel:keeps_statistics"))
 
@@ -95,7 +95,7 @@ shipped_artifact = rule(
     implementation = _shipped_artifact_impl,
     doc = """Re-exports `lib` as `out`, built optimized and with no option the
 enclosing build added, unless `sanitizer` names one the artifact is built to
-run under, or `statistics` asks that it count its own scheduling work.""",
+run under, or `statistics` asks that it count its run.""",
     attrs = {
         "lib": attr.label(
             allow_single_file = True,
@@ -112,7 +112,7 @@ run under, or `statistics` asks that it count its own scheduling work.""",
             values = ["", "address"],
         ),
         "statistics": attr.bool(
-            doc = "Whether the runtime counts its own scheduling work.",
+            doc = "Whether the runtime counts its run.",
             default = False,
         ),
         "_allowlist_function_transition": attr.label(
@@ -262,7 +262,7 @@ include directories, and the macros every compile defines.""",
             mandatory = True,
         ),
         "statistics": attr.bool(
-            doc = "Whether the runtime counts its own scheduling work.",
+            doc = "Whether the runtime counts its run.",
             default = False,
         ),
         "_allowlist_function_transition": attr.label(

@@ -22,7 +22,10 @@
 #include "lyra/runtime/ambient_run_context.hpp"
 #include "lyra/runtime/design.hpp"
 #include "lyra/runtime/hierarchy_segment.hpp"
+#include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/plusargs.hpp"
+#include "lyra/runtime/run_work.hpp"
+#include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/signal_watcher.hpp"
@@ -138,6 +141,11 @@ constexpr std::string_view kLicensesOption = "lyra+licenses";
 auto RunDesignRoot(
     int argc, char** argv, const RootFactory& make, std::string_view notices)
     -> int {
+  // A program built to count charges its run from its start: to the run itself
+  // until a scope or a procedure takes over, so its own setting up is in it.
+  if constexpr (kKeepsStatistics) {
+    Charging::Begin(TheKeptWork().UsageOf(kNoProcedure));
+  }
   // Every ending the process can still act on -- a fault, a report of the
   // checker, a refused request for memory, and, for as long as the run lasts,
   // a stop from outside -- delivers what the run had finished before it ends.

@@ -1010,14 +1010,33 @@ it set aside to run by rank, the deferred effects it ran and the timers it fired
 at an occurrence; the changes told, the memberships they reached, and the executions woken; how many
 reactions the last ranking ranked, and how many waits and lists of waits every ranking visited; and
 how many names' contributions the resolutions of physical nets folded, so connecting the design's
-nets before time zero is counted too (LRM 23.3.3.7). Run with `+lyra+stats=<file>`, it writes them
-as it ends, as a JSON object whose `work` maps each kind to its count, the shape of the compiler's
-own `--stats-file`, and `tools/trace/report.py` reads and compares either. A file it cannot write
-fails the run as the tool's failure.
+nets before time zero is counted too (LRM 23.3.3.7).
+
+It also charges the run's time and memory to whoever the work is for, so a person can see which part
+of a design the run went to without a sampler, which cannot charge the wakes a write starts to the
+procedure that wrote. The owner is a procedure while one of its executions runs, a deferred effect
+or timer it made runs, an action its assertion decided runs, or a final procedure is called; a scope
+while it is built -- from its placing to its handing over to its parent -- or while one of its
+phases runs, and while what a declaration's initializer started there runs, which no procedure runs;
+and the run itself otherwise, from the program's start. A procedure is the one the run made (LRM
+9.2), so two instances of one `always` are two owners, and is named as the run made it, though an
+action it decides is written elsewhere. Time is read as the owner changes, as a scheduler charges a
+task's time at each switch, so each owner's time is its own however executions nest; an allocation
+is charged to the owner in force as it is made, through the counting build's own allocation
+functions, so it is what each allocated, not what it holds. A scope's own object is allocated before
+its construction begins, and so is charged to its parent, or for the root to the run. For each
+procedure the run also counts its executions run and woken. A write that changed nothing is not
+counted: that is decided in the design's own code, which asks the library nothing, and its cost is
+already the writer's time.
+
+Run with `+lyra+stats=<file>`, it writes all of it as it ends, as a JSON object whose `work` maps
+each kind to its count, the shape of the compiler's own `--stats-file`; `run`, `procedures` and
+`scopes` hold what each owner used, a procedure named by its scope and the place its source is
+written. `tools/trace/report.py` reads and compares either file. A file it cannot write fails the
+run as the tool's failure.
 
 Only a program built to count carries any counting, because a count is work on every event
-([building_a_program.md](building_a_program.md)). The counts are kept by region, never by the
-construct an execution came from, and nothing the engine decides reads them.
+([building_a_program.md](building_a_program.md)), and nothing the engine decides reads any of it.
 
 ## What a deferred closure may refer to
 

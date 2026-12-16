@@ -61,13 +61,16 @@ auto Times(std::size_t count) -> std::string {
 }
 
 // A procedure no process is running in force for as long as what it asked for
-// runs, however that is left. What runs reports for that procedure.
+// runs, however that is left. What runs reports for that procedure, and is
+// charged to it.
 class RunningAnEffect {
  public:
   RunningAnEffect(
       std::atomic<const ProcedureContext*>& in_force,
       const ProcedureContext& made_by)
-      : in_force_(&in_force), outer_(in_force.load(std::memory_order_relaxed)) {
+      : in_force_(&in_force),
+        outer_(in_force.load(std::memory_order_relaxed)),
+        charged_(made_by) {
     in_force.store(&made_by, std::memory_order_release);
   }
   ~RunningAnEffect() {
@@ -82,6 +85,7 @@ class RunningAnEffect {
  private:
   std::atomic<const ProcedureContext*>* in_force_;
   const ProcedureContext* outer_;
+  ChargedTo<kKeepsStatistics> charged_;
 };
 
 // Kept apart from the one call that can reach it, which every delay asks, so
@@ -212,6 +216,11 @@ void Runtime::BindDesign(std::unique_ptr<Design> design) {
   }
   bound_ = true;
   design_ = std::move(design);
+  // The root is handed over here, as every other scope is handed to its
+  // parent, which is where its construction ends.
+  if constexpr (kKeepsStatistics) {
+    TheKeptWork().BuildingEnds(design_->Root());
+  }
   // The whole tree already exists: the generated `$root` constructor built
   // the top-level units as its owned children, and each child built its
   // own subtree. Resolving is one top-down walk from the root that recurses
@@ -544,8 +553,11 @@ void Runtime::WriteStatistics() {
   if (!file.has_value() || operation.OutputCut()) {
     return;
   }
+  // The run's own share runs up to now, which nothing has charged yet.
+  KeptWork& kept = TheKeptWork();
+  Charging::SwitchTo(kept.UsageOf(kNoProcedure));
   std::ofstream out(*file);
-  out << RunStatisticsText(TheKeptWork().counts);
+  out << RunStatisticsText(kept);
   out.flush();
   if (!out) {
     ReportHostError(
@@ -611,6 +623,10 @@ void Runtime::RunAction(
   auto action = CoroutineProcess::Create(context, std::move(coroutine), rng);
   Activation* const top = action->Thread().TopActivation();
   roots_.Adopt(std::move(action));
+  if constexpr (kKeepsStatistics) {
+    ++TheKeptWork().WorkOf(context.procedure).runs;
+  }
+  const ChargedTo<kKeepsStatistics> charged(context.procedure);
   top->Run(*this);
 }
 
@@ -1026,7 +1042,9 @@ void Runtime::RunExecutions(
       if (kept.RunsAgain(scheduled)) {
         ++work.executions_run_again;
       }
+      ++kept.WorkOf(scheduled.Context().procedure).runs;
     }
+    const ChargedTo<kKeepsStatistics> charged(scheduled.Context().procedure);
     if (Reaction* const reaction = scheduled.pass_alone) {
       running_.store(reaction, std::memory_order_release);
       reaction->RunPassAlone(*this, evaluating);
@@ -1141,12 +1159,14 @@ void Runtime::TellExpired() {
 
 namespace {
 
-// One final procedure's own facts in force on the thread calling it, for as
-// long as the call lasts, whichever way it is left.
+// One final procedure's own facts in force on the thread calling it, and the
+// run charged to it, for as long as the call lasts, whichever way it is left.
 class InFinalProcedure {
  public:
   InFinalProcedure(CoroutineThread& thread, const ExecutionContext& context)
-      : thread_(&thread), left_(thread.EnterProcedure(context)) {
+      : thread_(&thread),
+        left_(thread.EnterProcedure(context)),
+        charged_(context.procedure) {
   }
   ~InFinalProcedure() {
     thread_->LeaveProcedure(left_);
@@ -1160,6 +1180,7 @@ class InFinalProcedure {
  private:
   CoroutineThread* thread_;
   ExecutionContext left_;
+  ChargedTo<kKeepsStatistics> charged_;
 };
 
 }  // namespace
@@ -1190,6 +1211,9 @@ auto Runtime::CallingFinalProcedures() -> Coroutine<void> {
       // or a run-time error, reported in the procedure's own scope -- stops
       // there.
       const InFinalProcedure in_it(thread, registered.context);
+      if constexpr (kKeepsStatistics) {
+        ++TheKeptWork().WorkOf(registered.context.procedure).runs;
+      }
       RunAsLanding(*this, registered.call);
     }
     // LRM 9.2.3: a `$finish` reached inside a final procedure ends the

@@ -276,7 +276,7 @@ cc_library(
     ],
 )
 
-# Whether this build of the runtime counts its own scheduling work, as a
+# Whether this build of the runtime counts its run, as a
 # constant its code reads at compile time: every count is code only the copy
 # shipped for counting carries, so a program built without asking for it pays
 # nothing for them.
@@ -286,7 +286,7 @@ genrule(
     cmd = "{ " +
           "printf '#pragma once\\n\\n'; " +
           "printf 'namespace lyra::runtime {\\n\\n'; " +
-          "printf '// Whether this build of the runtime counts its own scheduling work.\\n'; " +
+          "printf '// Whether this build of the runtime counts its run.\\n'; " +
           "printf 'inline constexpr bool kKeepsStatistics = %s;\\n\\n' " +
           select({
               "//tools/bazel:keeping_statistics": "true",
@@ -296,14 +296,30 @@ genrule(
           "} > $@",
 )
 
+# The allocation functions that charge each allocation to whoever the run's
+# work is for replace the C++ library's, so only the build that counts holds
+# them and the C they take blocks from; any other keeps the C++ library's, or
+# the sanitizer's.
 cc_library(
     name = "runtime",
-    srcs = glob([
-        "src/lyra/runtime/*.c",
-        "src/lyra/runtime/*.cpp",
-    ]) + [
+    srcs = glob(
+        [
+            "src/lyra/runtime/*.c",
+            "src/lyra/runtime/*.cpp",
+        ],
+        exclude = [
+            "src/lyra/runtime/counted_allocation.cpp",
+            "src/lyra/runtime/counted_allocation_host.c",
+        ],
+    ) + [
         ":runtime_keeps_statistics",
-    ],
+    ] + select({
+        "//tools/bazel:keeping_statistics": [
+            "src/lyra/runtime/counted_allocation.cpp",
+            "src/lyra/runtime/counted_allocation_host.c",
+        ],
+        "//conditions:default": [],
+    }),
     hdrs = glob(["include/lyra/runtime/*.hpp"]),
     copts = LYRA_COPTS,
     includes = ["include"],
@@ -366,7 +382,7 @@ shipped_sources(
     visibility = ["//visibility:public"],
 )
 
-# The same sources built to count the runtime's own scheduling work, for a
+# The same sources built to count the run, for a
 # program built with `--runtime-statistics`.
 shipped_sources(
     name = "runtime_sources_statistics",
@@ -398,7 +414,7 @@ shipped_artifact(
     visibility = ["//visibility:public"],
 )
 
-# The same library built to count its own scheduling work, which a program
+# The same library built to count the run, which a program
 # built with `--runtime-statistics` links in its place. Every unit's object is
 # the same either way, so asking for it only links again.
 shipped_artifact(

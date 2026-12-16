@@ -4,13 +4,16 @@
 A run asked with `--time-trace` and `--stats-file` writes where its time went
 and its numbers; the compiler prints no summary of either, because which
 reading is wanted depends on who is reading. This is two of those readings. A
-program run with `+lyra+stats=<file>` writes its own numbers, which are only
-work: how many times it did each kind of scheduling work.
+program run with `+lyra+stats=<file>` writes its own numbers: how many times it
+did each kind of scheduling work, and the time and memory the run itself, each
+procedure and each scope took.
 
 `summary` prints one run: the stages that ran alone with their time and peak
 memory, the time each per-unit stage took summed over units with the slowest
-unit, the bodies by what they left behind, how often each kind of work ran, and
-how long each tool the build ran took.
+unit, the bodies by what they left behind, how often each kind of work ran, how
+long each tool the build ran took, and for a program's run the procedures that
+took the most time, the same added up over every instance of the place they are
+written, and the scopes that allocated the most.
 
 `compare` holds a run against a base and exits with the number of regressions,
 so a check can be built on it. Counts -- bodies, files per body, how many of
@@ -48,6 +51,9 @@ PER_UNIT_SPANS = (
 DEFAULT_PERCENT = 5.0
 DEFAULT_FLOOR_BYTES = 1 << 20
 
+# How many procedures, places and scopes a summary names, the most costly first.
+SHOWN_OWNERS = 20
+
 
 def load(path):
     with Path(path).open() as handle:
@@ -84,6 +90,64 @@ def per_unit_times(trace):
         if name not in slowest or event["dur"] > slowest[name][1]:
             slowest[name] = (unit, event["dur"])
     return summed, slowest
+
+
+def place(procedure):
+    return f"{procedure['file']}:{procedure['line']}:{procedure['column']}"
+
+
+def usage(owner):
+    return (
+        f"{owner['busy_ns'] / 1e9:>12.6f} s"
+        f"{owner['bytes_allocated']:>14} bytes allocated"
+    )
+
+
+def owners(stats):
+    """What a program's run used: itself, each procedure, each place, each scope."""
+    if "run" not in stats:
+        return
+    print()
+    print(f"the run itself{usage(stats['run'])}")
+
+    procedures = sorted(stats["procedures"], key=lambda p: p["busy_ns"], reverse=True)
+    print()
+    print("procedures, by time")
+    for procedure in procedures[:SHOWN_OWNERS]:
+        print(
+            f"  {procedure['scope'] + ' ' + place(procedure):<48}"
+            f"{procedure['runs']:>10} runs{procedure['woken']:>10} woken"
+            f"{usage(procedure)}"
+        )
+
+    # One place written once is as many procedures as it has instances (LRM
+    # 9.2), so what the source line costs is their sum.
+    by_place = {}
+    for procedure in procedures:
+        total = by_place.setdefault(
+            place(procedure),
+            {"instances": 0, "runs": 0, "busy_ns": 0, "bytes_allocated": 0},
+        )
+        total["instances"] += 1
+        total["runs"] += procedure["runs"]
+        total["busy_ns"] += procedure["busy_ns"]
+        total["bytes_allocated"] += procedure["bytes_allocated"]
+    print()
+    print("places, by time summed over their instances")
+    for written_at, total in sorted(
+        by_place.items(), key=lambda item: item[1]["busy_ns"], reverse=True
+    )[:SHOWN_OWNERS]:
+        print(
+            f"  {written_at:<48}{total['instances']:>10} instances"
+            f"{total['runs']:>10} runs{usage(total)}"
+        )
+
+    print()
+    print("scopes, by memory allocated")
+    for scope in sorted(
+        stats["scopes"], key=lambda s: s["bytes_allocated"], reverse=True
+    )[:SHOWN_OWNERS]:
+        print(f"  {scope['scope']:<48}{usage(scope)}")
 
 
 def summary(args):
@@ -138,6 +202,8 @@ def summary(args):
         print("work")
         for kind, count in stats["work"].items():
             print(f"  {kind:<40}{count:>12}")
+
+    owners(stats)
 
     if stats.get("children"):
         print()

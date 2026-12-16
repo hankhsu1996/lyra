@@ -160,6 +160,7 @@ void Observable::WakeReachedAlone() {
       ++kept.counts.memberships_reached;
       if (was_woken) {
         ++kept.counts.executions_woken;
+        ++kept.WorkOf(membership.woken_by_reaching->Context().procedure).woken;
       }
     }
   });

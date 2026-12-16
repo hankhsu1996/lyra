@@ -23,9 +23,10 @@ struct AddressSanitizerRuntime {
 };
 
 // Which build of the runtime a program links: the one every program links, or
-// the one that also counts its own scheduling work, which a run of the program
-// writes where its `+lyra+stats=<file>` says. Only the second carries any of
-// that counting, so a program built without asking pays nothing for it.
+// the one that also counts its run -- its scheduling work, and the time and
+// memory each procedure and scope took -- which a run of the program writes
+// where its `+lyra+stats=<file>` says. Only the second carries any of that
+// counting, so a program built without asking pays nothing for it.
 enum class RuntimeStatistics : std::uint8_t {
   kNotKept,
   kKept,

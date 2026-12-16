@@ -8,6 +8,8 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/output_stream.hpp"
 #include "lyra/runtime/class_definition.hpp"
+#include "lyra/runtime/keeps_statistics.hpp"
+#include "lyra/runtime/run_work.hpp"
 
 namespace lyra::runtime {
 
@@ -15,9 +17,15 @@ Scope::Scope() = default;
 
 Scope::~Scope() = default;
 
+// Placing a scope is the first thing its construction does, and handing it to
+// its parent the last, so what runs between -- its own construction and that
+// of its children -- is what building it took.
 void Scope::SetPlace(Scope* parent, HierarchySegment segment) {
   parent_ = parent;
   segment_ = std::move(segment);
+  if constexpr (kKeepsStatistics) {
+    TheKeptWork().BuildingBegins(*this);
+  }
 }
 
 auto Scope::Attach(OwnedObject<Scope> child) -> Scope* {
@@ -26,6 +34,9 @@ auto Scope::Attach(OwnedObject<Scope> child) -> Scope* {
     throw InternalError(
         "Scope::Attach: a scope was attached that was placed under no parent "
         "-- please report this as a bug");
+  }
+  if constexpr (kKeepsStatistics) {
+    TheKeptWork().BuildingEnds(*child);
   }
   Scope* handle = child.get();
   parent->attached_children_.push_back(std::move(child));
@@ -79,6 +90,7 @@ void Scope::PrintHierarchicalPath(base::OutputStream& out) const {
 }
 
 void Scope::Enter(abi::ScopePhase abi::ScopeInfo::* phase) {
+  const ChargedTo<kKeepsStatistics> charged(*this);
   (Info().*phase)(this);
 }
 

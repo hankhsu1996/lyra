@@ -5,8 +5,9 @@ Rules:
   E001: No std::runtime_error or std::logic_error
   E002: No catch(...) except at the entry point
   E003: No throw except InternalError (a compiler-invariant violation),
-        SimulationError (a failure of the simulated design), or the runtime's
-        control effect; rethrow 'throw;' also banned outside the entry point
+        SimulationError (a failure of the simulated design), the runtime's
+        control effect, or a counting build's allocation failing; rethrow
+        'throw;' also banned outside the entry point
   E004: No assert() or <cassert>/<assert.h> (use InternalError for invariants)
   E005: Bug report messages only in internal_error.hpp (prevents duplicates)
 
@@ -42,6 +43,14 @@ CATCH_ALL_ALLOWLIST = ("src/lyra/cli",)
 # exception already in flight, and the catch-all beside it is what carries a
 # fault back out. Both are confined to the same file for the same reason.
 CONTROL_EFFECT_ALLOWLIST = ("src/lyra/runtime/cancellation.cpp",)
+# The allocation functions a program built to count its run links in place of
+# the C++ library's fail as the language defines a throwing allocation function
+# to, by `std::bad_alloc` ([new.delete.single]), which is what the C++
+# library's own raise in every other build; no error Lyra reports could be
+# built there, since building its message allocates. Confined to that one file,
+# by name.
+ALLOCATION_FAILURE_ALLOWLIST = ("src/lyra/runtime/counted_allocation.cpp",)
+RE_ALLOCATION_FAILURE = re.compile(r'^std::bad_alloc\(\)$')
 FULL_ALLOWLIST = frozenset({
     "include/lyra/base/internal_error.hpp",
     "src/lyra/base/internal_error.cpp",
@@ -145,6 +154,7 @@ def check_file(filepath: str, repo_root: Path) -> list[str]:
     at_entry_point = any(filepath.startswith(a) for a in CATCH_ALL_ALLOWLIST)
     raises_control_effect = any(
         filepath.startswith(a) for a in CONTROL_EFFECT_ALLOWLIST)
+    raises_allocation_failure = filepath in ALLOCATION_FAILURE_ALLOWLIST
 
     try:
         original = full_path.read_text(encoding="utf-8", errors="replace")
@@ -167,8 +177,8 @@ def check_file(filepath: str, repo_root: Path) -> list[str]:
                 f"{filepath}:{line}: "
                 "E002 catch(...) banned outside the entry point")
 
-    # E003: No throw except InternalError, SimulationError, or the runtime's
-    # control effect
+    # E003: No throw except InternalError, SimulationError, the runtime's
+    # control effect, or a counting build's allocation failing
     for match in RE_THROW_STMT.finditer(content):
         thrown_expr = match.group(1).strip()
         if RE_INTERNAL_ERROR.search(thrown_expr):
@@ -176,6 +186,9 @@ def check_file(filepath: str, repo_root: Path) -> list[str]:
         if RE_SIMULATION_ERROR.search(thrown_expr):
             continue
         if raises_control_effect and RE_CONTROL_EFFECT.search(thrown_expr):
+            continue
+        if raises_allocation_failure and RE_ALLOCATION_FAILURE.match(
+                thrown_expr):
             continue
         line = offset_to_line(original, match.start())
         snippet = thrown_expr.replace('\n', ' ')[:40]
@@ -269,8 +282,9 @@ def main() -> int:
         print("  E001: Use std::expected<T, Diagnostic> instead of std exceptions")
         print("  E002: catch(...) allowed only in "
               f"{', '.join(a + '/' for a in CATCH_ALL_ALLOWLIST)}")
-        print("  E003: Only throw common::InternalError for compiler bugs, or "
-              "the runtime's control effect")
+        print("  E003: Only throw InternalError for compiler bugs, "
+              "SimulationError for the design's failures, the runtime's "
+              "control effect, or a counting build's allocation failure")
         print("  E004: Use InternalError for invariants, not assert()")
         print("  E005: Bug report messages only in internal_error.hpp")
         return 1
