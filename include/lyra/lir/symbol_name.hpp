@@ -174,12 +174,20 @@ auto NamespaceVariableSymbol(std::string_view unit_name, SymbolPart variable)
 auto ClosureInvokeSymbol(std::string_view unit_name, std::uint32_t ordinal)
     -> std::string;
 
-// A static datum, which the code of the body `body_name` declares and the
-// artifact beside that code defines, by where it stands among the body's. Each
+// A static datum recording a place, which the code of the body `body_name`
+// declares and the artifact beside that code defines, by where it stands among
+// the body's. Each
 // body counts its own, so the body qualifies the count, as a translation unit
 // qualifies a symbol it promotes out of its own scope.
 auto StaticDataSymbol(std::string_view body_name, std::uint32_t ordinal)
     -> std::string;
+
+// The static datum recording what the callable linked under `callable`
+// accesses (LRM 9.2.2.2.1), which the unit defining the callable defines
+// beside it. It is composed over the callable's symbol, as Itanium composes a
+// static a function declares over the function's own name, so a unit reaching
+// the callable reaches the datum the same way.
+auto AccessesOfSymbol(std::string_view callable) -> std::string;
 
 // What a type contributes to a symbol: what it is -- its kind, what fixes it,
 // and the types it is made of, each in turn -- and a declaration it names by

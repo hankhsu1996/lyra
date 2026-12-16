@@ -1210,7 +1210,7 @@ void ClassDeclLowerer::PopulateBodies(
   DeclareCallerLocation(
       unit_lowerer.Unit(), ctor.track_caller, ctor_bindings, ctor_code,
       ctor_params);
-  lowered(ctor_lowerer.BuildConstructionReport(frame, ctor.accesses, report));
+  lowered(ctor_lowerer.BuildConstructionReport(frame, ctor.summary, report));
   const WalkFrame reporting =
       frame.WithEvaluationContext(ReportingEvaluation{.report = report});
 
@@ -1370,14 +1370,21 @@ void ClassDeclLowerer::PopulateBodies(
     const std::optional<TakenForm> constant_at =
         taken_for(taken.constant_forms);
     auto method_code_or = method_lowerer.Run(
-        method, form, taken_for(taken.reporting_forms),
+        method, callable, form, taken_for(taken.reporting_forms),
         constant_at.transform([&](const TakenForm& at) {
           return ConstantForm{.made_anew = kept, .at = at};
         }));
     if (!method_code_or) {
       return std::unexpected(std::move(method_code_or.error()));
     }
+    auto accesses_or = method_lowerer.SubroutineAccessesOf(method, form);
+    if (!accesses_or) {
+      return std::unexpected(std::move(accesses_or.error()));
+    }
     compiled.callables.emplace(callable, *std::move(method_code_or));
+    if (accesses_or->has_value()) {
+      compiled.accesses.emplace(callable, **std::move(accesses_or));
+    }
     return {};
   };
   for (const hir::MethodId method_id : hir_class.methods.Ids()) {

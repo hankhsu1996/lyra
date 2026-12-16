@@ -56,9 +56,9 @@ auto DynamicCast(const value::ObjectRef& ref, const abi::ObjectDefinition* cls)
   return ref;
 }
 
-auto InterfaceTableOf(
+auto InterfaceRowOf(
     const abi::ObjectDefinition* object_class,
-    const abi::ObjectDefinition* iface) -> const void* {
+    const abi::ObjectDefinition* iface) -> const abi::InterfaceRow& {
   const abi::InterfaceRow* row = RowOf(RequireDefinition(object_class), iface);
   if (row == nullptr) {
     throw InternalError(
@@ -66,7 +66,13 @@ auto InterfaceTableOf(
         "object whose class does not implement it -- please report this as a "
         "bug");
   }
-  return row->table;
+  return *row;
+}
+
+auto InterfaceTableOf(
+    const abi::ObjectDefinition* object_class,
+    const abi::ObjectDefinition* iface) -> const void* {
+  return InterfaceRowOf(object_class, iface).table;
 }
 
 void EndObject(GcObject* object) noexcept {

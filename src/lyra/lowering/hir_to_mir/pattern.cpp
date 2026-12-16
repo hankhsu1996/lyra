@@ -12,6 +12,7 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/case_keyword.hpp"
+#include "lyra/hir/packed_layout.hpp"
 #include "lyra/hir/pattern.hpp"
 #include "lyra/hir/pattern_id.hpp"
 #include "lyra/hir/type.hpp"
@@ -26,7 +27,6 @@
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
-#include "lyra/lowering/hir_to_mir/packed_projection.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
@@ -73,13 +73,13 @@ auto SubjectMember(
   if (const auto* overlay = ty.As<hir::UnpackedUnionType>()) {
     return unpacked(owner.Hir().DefinitionOf(*overlay).fields);
   }
-  const PackedProjection projection = ProjectPackedAggregate(owner, ty);
-  if (index.value >= projection.members.size()) {
+  const hir::PackedLayout layout = hir::PackedLayoutOf(owner.Hir(), ty);
+  if (index.value >= layout.members.size()) {
     throw InternalError("SubjectMember: member index out of range");
   }
   return block.Add(BuildPackedMemberRead(
-      owner, block, subject, projection, index,
-      owner.TranslateType(projection.members[index.value].type)));
+      owner, block, subject, layout, index,
+      owner.TranslateType(layout.members[index.value].type)));
 }
 
 // The value a level of a pattern is matched against: what the construct matches

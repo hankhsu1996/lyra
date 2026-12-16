@@ -30,6 +30,7 @@
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/integral_operation.hpp"
+#include "lyra/support/library_decl.hpp"
 #include "lyra/value/integral_words.hpp"
 
 namespace lyra::mir {
@@ -89,6 +90,31 @@ auto MakeIntegralLiteral(
               unit.types.Get(type).Integral(), value)}});
 }
 
+auto StaticDataTypeOf(const CompilationUnit& unit, const StaticDataKey& key)
+    -> TypeId {
+  return std::visit(
+      Overloaded{
+          [&](const SourceLocation&) {
+            return unit.builtins.source_location_record;
+          },
+          [&](const CallableAccesses&) {
+            return LibraryTypeOf(
+                unit.types, support::LibraryDecl::kAccessSummary);
+          },
+          [&](const ClassDefinition&) {
+            return LibraryTypeOf(
+                unit.types, support::LibraryDecl::kObjectDefinition);
+          }},
+      key);
+}
+
+auto StaticDataAddress(const CompilationUnit& unit, const StaticDataKey& key)
+    -> PointerValue {
+  return PointerValue{
+      .to = StaticDataRef{.data = unit.static_data.Intern(key)},
+      .type = StaticDataTypeOf(unit, key)};
+}
+
 auto SourceLocationAddress(const CompilationUnit& unit, source::SpanId piece)
     -> PointerValue {
   if (!piece.IsValid()) {
@@ -96,24 +122,32 @@ auto SourceLocationAddress(const CompilationUnit& unit, source::SpanId piece)
         "mir: an operation a program reports at names no piece of the source "
         "-- please report this as a bug");
   }
-  const TypeId record = unit.builtins.source_location_record;
-  return PointerValue{
-      .to =
-          StaticDataRef{
-              .data = unit.static_data.Intern(
-                  StaticDataDecl{.type = record, .piece = piece})},
-      .type = record};
+  return StaticDataAddress(unit, SourceLocation{.piece = piece});
 }
 
-auto StaticDataValues(
+auto SourceLocationDefinitions(
     const CompilationUnit& unit, const source::PresumedLocs& positions)
-    -> base::Translation<StaticDataId, ConstantValue> {
+    -> StaticDataDefinitions {
   using Record = base::SourceLocation::Impl;
-  base::Translation<StaticDataId, ConstantValue> values(
-      unit.static_data.size());
+  StaticDataDefinitions values;
   for (const StaticDataId id : unit.static_data.Ids()) {
-    std::optional<source::PresumedLoc> at =
-        positions.PresumedLocOf(unit.static_data.Get(id).piece);
+    // Every other datum is defined by the unit defining what requires it.
+    const std::optional<source::SpanId> piece = std::visit(
+        Overloaded{
+            [](const SourceLocation& at) -> std::optional<source::SpanId> {
+              return at.piece;
+            },
+            [](const CallableAccesses&) -> std::optional<source::SpanId> {
+              return std::nullopt;
+            },
+            [](const ClassDefinition&) -> std::optional<source::SpanId> {
+              return std::nullopt;
+            }},
+        unit.static_data.Get(id));
+    if (!piece.has_value()) {
+      continue;
+    }
+    std::optional<source::PresumedLoc> at = positions.PresumedLocOf(*piece);
     if (!at.has_value()) {
       throw InternalError(
           "mir: a piece of source a program reports at lies nowhere the front "
@@ -123,11 +157,9 @@ auto StaticDataValues(
     record.Set(
         &Record::file,
         ConstantValue{CStringValue{.text = std::move(at->file)}});
-    record.Set(
-        &Record::line, ConstantValue{MachineIntValue{.value = at->line}});
-    record.Set(
-        &Record::column, ConstantValue{MachineIntValue{.value = at->column}});
-    values.Append(std::move(record).Build());
+    record.Set(&Record::line, NumberConstant(at->line));
+    record.Set(&Record::column, NumberConstant(at->column));
+    values.emplace(id, std::move(record).Build());
   }
   return values;
 }

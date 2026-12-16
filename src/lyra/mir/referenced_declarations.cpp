@@ -19,6 +19,8 @@
 #include "lyra/mir/constant_id.hpp"
 #include "lyra/mir/constant_value.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_builders.hpp"
+#include "lyra/mir/static_data_key.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
@@ -221,13 +223,22 @@ class Names {
   void NameReference(const ReferenceTarget& target) {
     std::visit(
         Overloaded{
-            [](const LocalRef&) {},
-            // A definition's address is a symbol its class's identity names,
-            // as a handle's type is; it names nothing the class declares.
-            [](const DefinitionRef&) {}, [](const ConstantRef&) {},
-            // A static datum is defined beside the body's own code, so it
-            // names no other unit.
-            [](const StaticDataRef&) {},
+            [](const LocalRef&) {}, [](const ConstantRef&) {},
+            // A datum the build defines lies beside the body's own code, so it
+            // names no other unit; the record of what a callable accesses is
+            // declared beside the callable, by the unit declaring it; and a
+            // class's definition is a symbol its class's identity names, as a
+            // handle's type is, so it names nothing the class declares.
+            [&](const StaticDataRef& data) {
+              std::visit(
+                  Overloaded{
+                      [](const SourceLocation&) {},
+                      [&](const CallableAccesses& of) {
+                        NameCallable(of.callable);
+                      },
+                      [](const ClassDefinition&) {}},
+                  unit_->static_data.Get(data.data));
+            },
             [&](const StaticPropertyRef& property) {
               NameClass(property.owner);
             },
@@ -277,17 +288,16 @@ auto ReferencedDeclarationsOf(const CompilationUnit& unit)
     const Class& cls = unit.GetClass(id);
     if (cls.defining_unit.has_value()) continue;
     names.NameClass(id);
-    if (cls.definition.has_value()) {
-      names.NameConstant(
-          LibraryTypeOf(unit.types, support::LibraryDecl::kObjectDefinition),
-          *cls.definition);
-    }
   }
-  // Every constant of the unit is walked, since whichever body or definition
-  // names it, the artifact holding it names what it points at.
+  // Every constant and every static datum the unit defines is walked, since
+  // whichever body or definition names it, the artifact holding it names what
+  // it points at.
   for (const ConstantId id : unit.constants.Ids()) {
     const ConstantDecl& constant = unit.constants.Get(id);
     names.NameConstant(constant.type, constant.value);
+  }
+  for (const auto& [id, value] : unit.static_data_definitions) {
+    names.NameConstant(StaticDataTypeOf(unit, unit.static_data.Get(id)), value);
   }
   ForEachCode(unit, [&](const CodeSource&, const CallableCode& code) {
     names.NameCode(code);

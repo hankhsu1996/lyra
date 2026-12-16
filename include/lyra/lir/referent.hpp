@@ -29,7 +29,7 @@ struct ConstantReferent {
 };
 
 // The definition every object of the class `cls` carries, which the unit
-// declaring the class emits.
+// defining the class emits.
 struct DefinitionReferent {
   ClassId cls;
 };
@@ -37,7 +37,8 @@ struct DefinitionReferent {
 // Storage no instance owns, linked under `symbol`: a variable the whole
 // program shares (LRM 26.2, 3.12.1) or one a class shares among its objects
 // (LRM 8.9), which the unit declaring it defines, or a static datum a body's
-// code reads, which the artifact beside that code defines.
+// code reads, which the artifact beside that code defines or, for a datum of a
+// callable, the unit defining that callable.
 struct SharedStorageReferent {
   std::string symbol;
 };

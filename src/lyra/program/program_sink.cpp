@@ -33,6 +33,7 @@
 #include "lyra/driver/project_layout.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/expr_builders.hpp"
 #include "lyra/profiling/time_trace.hpp"
 #include "lyra/runtime/runtime_abi.hpp"
 #include "lyra/source/source_manager.hpp"
@@ -247,20 +248,13 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_access_report_for_constant_evaluation",
       &lyra_rt_access_report_for_constant_evaluation);
   add("lyra_rt_access_report_add", &lyra_rt_access_report_add);
-  add("lyra_rt_access_report_add_compared",
-      &lyra_rt_access_report_add_compared);
   add("lyra_rt_access_report_add_object", &lyra_rt_access_report_add_object);
-  add("lyra_rt_access_report_exclude", &lyra_rt_access_report_exclude);
-  add("lyra_rt_access_report_add_written", &lyra_rt_access_report_add_written);
-  add("lyra_rt_access_report_add_written_somewhere_inside",
-      &lyra_rt_access_report_add_written_somewhere_inside);
+  add("lyra_rt_access_report_report_accesses",
+      &lyra_rt_access_report_report_accesses);
+  add("lyra_rt_access_report_report_cells_read",
+      &lyra_rt_access_report_report_cells_read);
   add("lyra_rt_access_report_settle_as_implicit_list",
       &lyra_rt_access_report_settle_as_implicit_list);
-  add("lyra_rt_access_report_visit", &lyra_rt_access_report_visit);
-  add("lyra_rt_access_report_runs_the_body",
-      &lyra_rt_access_report_runs_the_body);
-  add("lyra_rt_access_report_states_reads",
-      &lyra_rt_access_report_states_reads);
   add("lyra_rt_access_report_evaluates_as_constant",
       &lyra_rt_access_report_evaluates_as_constant);
   add("lyra_rt_access_report_begin_evaluation",
@@ -269,7 +263,7 @@ void BindEngineEntries(const auto& add) {
       &lyra_rt_access_report_end_evaluation);
   add("lyra_rt_access_report_clear", &lyra_rt_access_report_clear);
   add("lyra_rt_evaluation_in_progress", &lyra_rt_evaluation_in_progress);
-  add("lyra_rt_refuse_report", &lyra_rt_refuse_report);
+  add("lyra_rt_store_observation", &lyra_rt_store_observation);
   add("lyra_rt_event_new", &lyra_rt_event_new);
   add("lyra_rt_triggered", &lyra_rt_triggered);
   add("lyra_rt_trigger", &lyra_rt_trigger);
@@ -2406,8 +2400,9 @@ auto ArtifactOf(
       .made = object.performed};
 }
 
-// `emitted`, the code of `unit`, compiled, and the static data it names
-// compiled beside it, its pieces of source lying where `positions` says.
+// `emitted`, the code of `unit`, compiled, and the static data recording the
+// places it names compiled beside it, its pieces of source lying where
+// `positions` says.
 // Whatever stops either is reported into `sink`, and nothing comes back.
 auto CompileBody(
     const mir::CompilationUnit& unit, UnitModule emitted,
@@ -2420,11 +2415,13 @@ auto CompileBody(
     return std::nullopt;
   }
   CompiledBody compiled{.code = *std::move(code), .data = std::nullopt};
-  if (unit.static_data.empty()) {
+  const mir::StaticDataDefinitions values =
+      mir::SourceLocationDefinitions(unit, positions);
+  if (values.empty()) {
     return compiled;
   }
   auto module = backend::llvm_backend::EmitModule(
-      compiler::LowerStaticData(unit, positions), std::nullopt, sink);
+      compiler::LowerStaticData(unit, values), std::nullopt, sink);
   if (!module) {
     return std::nullopt;
   }

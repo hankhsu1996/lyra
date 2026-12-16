@@ -220,7 +220,11 @@ divided out.
   form after each rewrite, and one that fails it fails as a compiler bug.
 - A cost a design's build leaves that has to stay flat as the design grows is a question of growth
   against a bound, which the growth tests ask; it is not a benchmark, since a relative change of a
-  quantity near zero says nothing at any amount.
+  quantity near zero says nothing at any amount. What they count is the code a build compiles --
+  functions, statements, units -- which follows the text the design writes and never how many
+  objects are built from it. A value each object differs by is computed by the code that constructs
+  it, which costs the run once per object and the build nothing more, so a mechanism that instead
+  states such a value in the build once per object is what these tests exist to stop.
 
 ## Forbidden Shapes
 

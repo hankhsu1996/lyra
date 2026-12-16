@@ -197,26 +197,35 @@ any state, since what it waits on is the function's value (LRM 9.4.3). Read from
   is evaluated where the subroutine is declared (LRM 13.5.3, [callable.md](callable.md) invariant
   12), so an `@*` and a continuous assignment, which read only the text they hold (LRM 9.4.2.2,
   10.3.2), read no default, and a wait hears one through the evaluation that reaches it.
-- **A called function reports what it reads where the call reaches it.** Ahead of the procedure's
-  first run, each call it makes is handed the report parameter a wait hands (below), told to run
-  nothing: the function states what its text reads, what it writes and every static variable it
-  declares, and makes each call the list follows, with every formal bound to what it starts as. What
-  a function states this way depends on nothing but its text and what it runs on -- its object, or,
-  for a function run on none, the instances its class belongs to (LRM 6.22) -- so it states it the
-  first time the report reaches it on that, and reached again -- through a cycle of calls or by a
-  second path -- it states nothing more: collecting costs what the functions reached state, never
-  how many paths reach them. Each default the call leaves is part of what the call reads and writes,
-  so the function evaluating it is asked the same way, whatever its formal's direction: it states
-  what its text reads, the place an `output`, `inout` or `ref` default names, read or written as the
-  call does, and the calls it makes. A DPI-C import is a function the list follows: its foreign body
-  states nothing, and its defaults are its declaring scope's (LRM 35.5.4). A call on a class object
-  or through a virtual interface adds only the arguments its caller wrote (LRM 9.2.2.2.1): the
-  clause analyzes such a call as no function, so its body adds nothing and nothing it declares is
-  left out, and its defaults, which the object evaluates, add nothing, as a task's and a
-  construction's do not, a reading the standard does not settle
-  ([language_conformance.md](language_conformance.md)). The list follows no handle, so it is
-  collected once at time zero, each place listed once, and no unit reads another's body
-  (`north_star.md` invariants 4 and 5).
+- **What a body accesses is a summary of its definition, read without running it.** Each procedure,
+  drive and function states once, as data its unit emits with its code, what its text reads,
+  compares, declares static and writes, and the calls it makes; the run reads that summary against
+  the object the body runs on, as a debugger reads a location expression against a frame. A call
+  names its callee directly, or by its place among the functions the callee's scope publishes or an
+  interface class requires, so a callee another instance realizes is found as a dispatch finds it.
+  Each part is stated by the positions that number it, settled where the body is lowered by the rule
+  its own selects are numbered by (LRM 7.4.5, 11.5.1), each a number or, where the objects built
+  from one text each name their own -- through a genvar, a parameter of a shared body -- the member
+  each object computes it into from its own values as it is constructed, which the walk and a wait
+  read there. The one code a summary names is the observation of a part only a comparison of its
+  value tells changed, which a list of what wakes a procedure watches, and only a body that compares
+  a part has one. What a summary states depends on nothing but its text and what it runs on -- its
+  object, or, for a function run on none, the instances its class belongs to (LRM 6.22) -- so it is
+  read the first time the walk reaches it on that, and reached again -- through a cycle of calls or
+  by a second path -- it states nothing more: collecting costs what the functions reached state,
+  never how many paths reach them. Each default the call leaves is part of what the call reads and
+  writes, so the summary of the body evaluating it is read the same way, whatever its formal's
+  direction: it states what its text reads, the place an `output`, `inout` or `ref` default names,
+  read or written as the call does, and the calls it makes. A task has no summary: its body
+  suspends, and neither a wait's evaluation nor an implicit list follows a call into it (LRM 9.4.2,
+  9.2.2.2.1). A DPI-C import is a function the list follows: its foreign body states nothing, and
+  its defaults are its declaring scope's (LRM 35.5.4). A call on a class object or through a virtual
+  interface adds only the arguments its caller wrote (LRM 9.2.2.2.1): the clause analyzes such a
+  call as no function, so its body adds nothing and nothing it declares is left out, and its
+  defaults, which the object evaluates, add nothing, as a task's and a construction's do not, a
+  reading the standard does not settle ([language_conformance.md](language_conformance.md)). The
+  list follows no handle, so it is collected once at time zero, each place listed once, and no unit
+  reads another's body (`north_star.md` invariants 4 and 5).
 
 ### Who evaluates
 
@@ -245,13 +254,14 @@ a call writing what it watches re-enters its own evaluation.
 The one evaluation states what it reaches, because a second evaluation runs a function's effects
 twice. Every function and class constructor takes one more parameter, the report of the evaluation
 it runs in, and hands it to each call and construction it makes; an ordinary call hands none. Handed
-one, a body states the cells its text reads as it is entered -- whole, however it branches, which
-LRM 9.4.2's permission to reevaluate covers -- and each object it reads a property on and each
-interface variable it reads through a handle as it reaches it. A function is compiled from its body
-in two forms, and in a third where a constant function call (LRM 13.4.3) may call it: the one every
-call, dispatch slot and export reaches, which states nothing and, handed a report, defers to the
-form that report asks for; the recording form; and the form a constant function call runs, which
-acts on nothing but its value and is asked for by the report such a call hands, one into which
+one, a body states the cells its text reads as it is entered, from the summary of what it accesses
+(above) -- whole, however it branches, which LRM 9.4.2's permission to reevaluate covers, and none
+of its callees', since a callee that runs states its own -- and each object it reads a property on
+and each interface variable it reads through a handle as it reaches it. A function is compiled from
+its body in two forms, and in a third where a constant function call (LRM 13.4.3) may call it: the
+one every call, dispatch slot and export reaches, which states nothing and, handed a report, defers
+to the form that report asks for; the recording form; and the form a constant function call runs,
+which acts on nothing but its value and is asked for by the report such a call hands, one into which
 nothing is stated (`mir.md`). Only the first is reached by name, so the others have no name of their
 own anywhere a call is resolved. Units compile apart, so what a callee reads can only be stated by
 the callee as it runs (`north_star.md` invariants 4 and 5). Foreign code is reached only through the
@@ -276,7 +286,7 @@ resolved at run time where the place goes through a handle or a reference. The u
 part it reached. A part of a variable is named by the path of steps that reach it -- a member of an
 unpacked structure by its index, an element of an unpacked array by its ordinal (LRM 7.2, 7.4) --
 ending at a range of bits inside a packed value and at a range of elements for a slice (LRM 7.4.1,
-7.4.6). Two paths concern the same storage exactly where one is a prefix of the other. A path holds
+7.4.5). Two paths concern the same storage exactly where one is a prefix of the other. A path holds
 a bounded number of steps; past the bound, at a select no step stands for (an associative array's
 index, LRM 7.8), and from a queue or dynamic array a reference points into -- whose element is not
 its position (LRM 13.5.2, 7.10.3) -- the path ends and is inexact, covering more than the source
@@ -324,13 +334,16 @@ part keeps its waits apart by what each waits for -- any change of the part, or 
 or either edge of its least significant bit (LRM 9.4.2) -- as a signal keeps an event for each, and
 a change visits the waits for an edge only where that bit made it. An edge wait is enrolled on the
 part its control names, and the rule that it reads that part's least significant bit is applied once
-per part, as a change is told to it. A write tells part by part -- each part holding the one
-written, that part, its ranges, the parts inside it -- and each wait keeps when it enrolled, so the
-waits a change visits at one part are told in that order whatever each waits for. The order across
-parts is the tool's to choose (LRM 4.7). So a change costs a constant at each part that holds waits
-and one for each wait it visits: whether a wait for an edge is visited is a test of the one bit, a
-part holding no wait of its own is passed over, and the enrolments are compared only while two kinds
-at the part still have waits to visit, as a merge of sorted runs copies the rest of the last one.
+per part, as a change is told to it. Where a select reaches below what it selects within, that bit
+lies outside the storage, where no write moves it (LRM 11.5.1), so the wait is enrolled on none of
+the part, which is settled with the part's other numbers. A write tells part by part -- each part
+holding the one written, that part, its ranges, the parts inside it -- and each wait keeps when it
+enrolled, so the waits a change visits at one part are told in that order whatever each waits for.
+The order across parts is the tool's to choose (LRM 4.7). So a change costs a constant at each part
+that holds waits and one for each wait it visits: whether a wait for an edge is visited is a test of
+the one bit, a part holding no wait of its own is passed over, and the enrolments are compared only
+while two kinds at the part still have waits to visit, as a merge of sorted runs copies the rest of
+the last one.
 
 What the write compares, and where it can say only that a part may have changed, is
 [`storage.md`](storage.md) invariant 13; a write of bits of a packed value tells each wait which of
@@ -714,9 +727,9 @@ every ranked one.
 
 Each static process states what it writes as it runs as a hint the run takes as the process is
 registered, before any process runs and once every reference the process reaches through is bound:
-its definition carries a function the run calls on the process's object, which says into an access
-report what the text writes -- a blocking write's target, the actual of an `output` or `inout`
-formal -- and, for each call the process makes, what the function states it writes (above). A
+its definition carries the summary of what it accesses (above), which the run reads against the
+process's object for what the text writes -- a blocking write's target, the actual of an `output` or
+`inout` formal -- and, for each call the process makes, what the callee's summary says it writes. A
 continuous assignment or a port's drive with no delay states its target. Every process states it,
 whether it runs as a reaction, a reaction that runs once, or an activation that waits anywhere but
 at the head of its loop, since a process the run never ranks can still wake one it does. A `final`
@@ -730,10 +743,8 @@ storage it reaches is known only as the pass runs (LRM 11.5.3). Nor is a write o
 options, which no wait watches (LRM 19.7): a wait on them is not yet supported. A function whose
 accesses cannot be stated yet, one reading those options say, states nothing either: it refuses a
 wait or an implicit list that asks what it reads, never a process asking what it writes. Stating a
-process's writes runs nothing of it -- a function called states what its text writes and returns the
-defaults its result starts at, one returning a reference handing back a reference bound to nothing,
-which no caller stating writes reads -- so a default with an effect has it only when a call
-evaluates it (LRM 13.5.3).
+process's writes runs nothing of it or of what it calls, since the summaries are read and not run,
+so a default with an effect has it only when a call evaluates it (LRM 13.5.3).
 
 From those hints the run finds the waits each write reaches, and so which reactions each process
 wakes, across the whole design. A hint names the storage as the writer's text names it, and the run

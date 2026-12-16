@@ -6,10 +6,10 @@
 // kind of read does follows N.
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
-// @each-adds: bytes, mir.callables 7, mir.constants 4, mir.coroutines 1,
-// @each-adds: mir.fields 5, mir.statements 51, lir.functions 6,
-// @each-adds: lir.constants 4, lir.coroutines 1, lir.members 5,
-// @each-adds: mir.static data 2
+// @each-adds: bytes, mir.callables 6, mir.constants 9, mir.coroutines 1,
+// @each-adds: mir.fields 5, mir.statements 42, lir.functions 5,
+// @each-adds: lir.constants 9, lir.coroutines 1, lir.definitions 1,
+// @each-adds: lir.members 5, mir.static data 2
 module Child #(parameter int N = 4);
 [[  int v{i};
   function automatic int f{i}();

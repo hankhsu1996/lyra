@@ -1605,7 +1605,7 @@ auto PositionsAlong(
   };
   mir::ExprId first = mir::BuildMachineCount(unit, block, 0);
   // The positions the part reached so far may land in: those inside every part
-  // a step reaches, which a select's position may leave (LRM 7.4.6, 11.5.1).
+  // a step reaches, which a select's position may leave (LRM 7.4.5, 11.5.1).
   mir::ExprId low = first;
   mir::ExprId high = positions_of(within);
   std::vector<mir::ExprId> conditions;
@@ -1622,22 +1622,22 @@ auto PositionsAlong(
     }
     within = step.part_type;
   }
-  // The part reaches the positions the window keeps, and none where a step
-  // names no part or the window keeps none.
+  // What is left once narrowed to the positions from `low` up to `high`, none
+  // where a select names no part or no position is left.
   const mir::ExprId width = held(
       mir::BuildMachineIntBinary(unit, block, mir::BinaryOp::kSub, high, low));
   const mir::ExprId none = mir::BuildMachineCount(unit, block, 0);
   conditions.push_back(
       mir::BuildMachineIntComparison(
           unit, block, mir::BinaryOp::kGreaterThan, width, none));
-  const mir::ExprId reaches = held(AllHold(unit, block, conditions));
+  const mir::ExprId kept = held(AllHold(unit, block, conditions));
   return PositionsOfPart{
       .first = first,
       .count = mir::PositionCountOf(unit, within),
       .reached_first =
-          mir::BuildMachineIntConditional(unit, block, reaches, low, none),
-      .reached_count =
-          mir::BuildMachineIntConditional(unit, block, reaches, width, none)};
+          held(mir::BuildMachineIntConditional(unit, block, kept, low, none)),
+      .reached_count = held(
+          mir::BuildMachineIntConditional(unit, block, kept, width, none))};
 }
 
 }  // namespace
@@ -1719,105 +1719,6 @@ auto WatchedStepOf(
     return std::nullopt;
   }
   return selected->number;
-}
-
-namespace {
-
-// Whether each of `steps`, taken from a value of type `within`, selects a part
-// that type states, so a write along them is told as the part it reaches.
-auto PartsStatedAlong(
-    const mir::CompilationUnit& unit, mir::TypeId within,
-    std::span<const DescentStep> steps) -> bool {
-  for (const DescentStep& step : steps) {
-    const bool fixed_array =
-        unit.types.Get(within).As<mir::UnpackedArrayType>() != nullptr;
-    const bool stated = std::visit(
-        Overloaded{
-            [&](const StepToElement&) { return fixed_array; },
-            [&](const StepToWindow&) { return fixed_array; },
-            [](const StepToComponent&) { return true; },
-            [](const StepToBits&) { return true; },
-            [](const StepToCharacter&) { return false; },
-            [](const StepToUnionMember&) { return false; },
-            [](const StepToTaggedMember&) { return false; },
-            [](const StepToAssocElement&) { return false; },
-            [](const StepToQueueWindow&) { return false; },
-            [](const StepToArrayRange&) { return false; }},
-        step.to);
-    if (!stated) {
-      return false;
-    }
-    within = step.part_type;
-  }
-  return true;
-}
-
-// The part `path` names as a wait watches it, before saying whether a write
-// tells its change.
-auto WatchedStepsOf(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    const AccessPath& path) -> WatchedPart {
-  WatchedPart named;
-  // Each step to storage by its number, where a wait's path names it; one no
-  // such path names leaves the part the larger one the steps before it reach.
-  for (const DescentStep& step : path.descent.ToStorage()) {
-    const std::optional<mir::ExprId> number = WatchedStepOf(unit, block, step);
-    if (!number.has_value()) {
-      named.inexact = true;
-      return named;
-    }
-    named.steps.push_back(*number);
-  }
-  std::span<const DescentStep> within = path.descent.WithinValue();
-  // A character lies within the string's value, and a wait's path still
-  // names it by its number.
-  if (!within.empty() &&
-      std::holds_alternative<StepToCharacter>(within.front().to)) {
-    named.steps.push_back(*WatchedStepOf(unit, block, within.front()));
-    within = within.subspan(1);
-  }
-  if (within.empty()) {
-    return named;
-  }
-  // A window ending the path is those elements of the array the steps reach
-  // (LRM 7.4.6).
-  if (const auto* window = std::get_if<StepToWindow>(&within.front().to);
-      window != nullptr && within.size() == 1) {
-    named.run = PositionRun{
-        .first = window->start,
-        .count = unit.types.Get(within.front().part_type)
-                     .Get<mir::UnpackedArrayType>()
-                     .Size()};
-    return named;
-  }
-  // What is left names bits of the packed value reached, each step from the
-  // start of the one before it, or goes on in a way no name follows.
-  mir::ExprId first = BuildConstantPosition(unit, block, 0);
-  for (const DescentStep& step : within) {
-    const auto* bits = std::get_if<StepToBits>(&step.to);
-    if (bits == nullptr) {
-      named.inexact = true;
-      return named;
-    }
-    first = BuildPositionSum(unit, block, first, bits->start);
-  }
-  const mir::TypeId part = PathValueType(unit, block.Body(), path);
-  named.run = PositionRun{
-      .first = first, .count = unit.types.Get(part).Integral().bit_width};
-  return named;
-}
-
-}  // namespace
-
-auto WatchedPartOf(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    const AccessPath& path) -> WatchedPart {
-  WatchedPart named = WatchedStepsOf(unit, block, path);
-  named.change_told = !named.inexact &&
-                      PartsStatedAlong(
-                          unit, OwnerValueType(unit, block.Body(), path.owner),
-                          path.descent.Steps());
-  return named;
 }
 
 namespace {

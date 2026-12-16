@@ -1309,12 +1309,14 @@ auto CppProjectSink::Write(
   if (refusals.HasErrors()) {
     return std::nullopt;
   }
-  // The static data the body's code names, which code naming none does
-  // without; the code is written first, since what it built may count more.
+  // The static data recording the places the body's code names, which code
+  // naming none does without; the code is written first, since what it built
+  // may count more.
   std::optional<backend::cpp::CppArtifact> data;
-  if (!unit.static_data.empty()) {
-    data = backend::cpp::EmitCppStaticData(
-        unit, mir::StaticDataValues(unit, positions));
+  const mir::StaticDataDefinitions values =
+      mir::SourceLocationDefinitions(unit, positions);
+  if (!values.empty()) {
+    data = backend::cpp::EmitCppStaticData(unit, values);
   }
   std::vector<
       std::pair<const backend::cpp::CppArtifact*, statistics::ArtifactKind>>

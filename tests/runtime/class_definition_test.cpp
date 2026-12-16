@@ -49,6 +49,7 @@ constexpr ScopeInfo kScopeInfo{
          .data_objects = {},
          .ports = {}},
     .exports = {},
+    .published_summaries = {},
     .resolve = nullptr,
     .initialize = nullptr,
     .create_processes = nullptr};
@@ -191,6 +192,7 @@ const ScopeInfo kOwnClassScopeInfo{
          .data_objects = {},
          .ports = {}},
     .exports = {},
+    .published_summaries = {},
     .resolve = &Resolve,
     .initialize = &Initialize,
     .create_processes = &CreateProcesses};

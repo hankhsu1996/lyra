@@ -13,11 +13,11 @@
 #include "lyra/hir/case_keyword.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/packed_layout.hpp"
 #include "lyra/hir/published_target.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
-#include "lyra/lowering/hir_to_mir/packed_projection.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
@@ -145,12 +145,12 @@ template <ExprLowerer Lowerer>
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId base,
     std::uint64_t bit_offset, mir::TypeId result_type) -> mir::Expr;
 
-// Member `index` of the aggregate `projection` describes, at `result_type`.
+// Member `index` of the aggregate `layout` describes, at `result_type`.
 // Nothing is checked: a caller reaching a member of a tagged union this way
 // has already tested the tag names it (LRM 11.9, 12.6).
 [[nodiscard]] auto BuildPackedMemberRead(
     UnitLowerer& unit_lowerer, mir::Builder block, mir::ExprId base,
-    const PackedProjection& projection, base::ComponentIndex index,
+    const hir::PackedLayout& layout, base::ComponentIndex index,
     mir::TypeId result_type) -> mir::Expr;
 
 // A select's meaning is independent of the enclosing scope, so one template

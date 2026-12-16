@@ -37,6 +37,7 @@
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
+#include "lyra/support/access_summary.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -52,7 +53,7 @@ struct NameInText {
   const slang::ast::Expression* start = nullptr;
   bool ends_at_prefix = false;
   bool written = false;
-  hir::WriteLands lands = hir::WriteLands::kAsTheBodyRuns;
+  support::WriteLands lands = support::WriteLands::kAsTheBodyRuns;
 };
 
 // A static class property is where a path through it starts (LRM 8.9).
@@ -119,8 +120,8 @@ class NameCollector : public slang::ast::ASTVisitor<
               .start = path.rootExpr,
               .ends_at_prefix = path.fullExpr == prefix,
               .written = written,
-              .lands = nonblocking_ ? hir::WriteLands::kInTheNbaRegion
-                                    : hir::WriteLands::kAsTheBodyRuns});
+              .lands = nonblocking_ ? support::WriteLands::kInTheNbaRegion
+                                    : support::WriteLands::kAsTheBodyRuns});
     }
     const bool outer_writing = std::exchange(writing_, false);
     const bool outer_nonblocking = std::exchange(nonblocking_, false);
@@ -477,11 +478,12 @@ auto PartNamed(const NameInText& name) -> StatedPart {
 // past a prefix that is a select into a value whose parts are stated by
 // selects -- an entry of an associative array, an element at an index the
 // program computes -- writes only somewhere inside what the prefix names.
-auto WriteReachOf(const NameInText& name) -> hir::WriteReach {
+auto WriteReachOf(const NameInText& name) -> support::WriteReach {
   const bool inside =
       name.prefix != name.start && !name.ends_at_prefix &&
       PartAddressingOf(name.symbol->getType()) == PartAddressing::kSelects;
-  return inside ? hir::WriteReach::kSomewhereInside : hir::WriteReach::kWhole;
+  return inside ? support::WriteReach::kSomewhereInside
+                : support::WriteReach::kWhole;
 }
 
 // One access per declaration of the `names` `kept` keeps, in the order the
@@ -549,10 +551,11 @@ auto AccessesCollected(
       .reads = AccessesOf(
           names, [](const NameInText& name) { return !name.written; }),
       .writes = {}};
-  for (const hir::WriteLands lands :
-       {hir::WriteLands::kAsTheBodyRuns, hir::WriteLands::kInTheNbaRegion}) {
-    for (const hir::WriteReach reach :
-         {hir::WriteReach::kWhole, hir::WriteReach::kSomewhereInside}) {
+  for (const support::WriteLands lands :
+       {support::WriteLands::kAsTheBodyRuns,
+        support::WriteLands::kInTheNbaRegion}) {
+    for (const support::WriteReach reach :
+         {support::WriteReach::kWhole, support::WriteReach::kSomewhereInside}) {
       accesses.writes.push_back(
           WriteGroup{
               .lands = lands,

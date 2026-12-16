@@ -1109,7 +1109,9 @@ void UnitLowerer::PopulateModuleRoot(
   // Two-sweep structural lowering: the first sweep settles every class's
   // declaration; the second lowers every body and commits the composed class
   // to the unit. A body reads the declarations, so a declaration refused stops
-  // the unit before its bodies.
+  // the unit before its bodies. What the unit published is stated from its
+  // signature alone, so it is complete before any body reads it, as the class
+  // another unit published is.
   auto top_r = root.DeclareShape();
   if (!top_r) Report(std::move(top_r.error()));
   for (const std::unique_ptr<StructuralScopeLowerer>& block : tree.blocks) {
@@ -1118,12 +1120,12 @@ void UnitLowerer::PopulateModuleRoot(
     }
   }
   if (Reported()) return;
+  StructuralScopeLowerer::DefinePublishedClasses(*this);
   root.PopulateBodies();
   for (const std::unique_ptr<StructuralScopeLowerer>& block : tree.blocks) {
     block->PopulateBodies();
   }
   if (Reported()) return;
-  StructuralScopeLowerer::DefinePublishedClasses(*this);
 
   std::map<mir::CallableId, mir::BlockBodyOrdinal> block_entries;
   for (const hir::BlockBodyId id : hir_->block_bodies.Ids()) {
@@ -1342,7 +1344,7 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
                   .variable = variable_declaring.at(declared)}};
         });
     auto code_or = subroutine_lowerer.Run(
-        src, std::nullopt, std::nullopt,
+        src, subroutine_callables.Get(id), std::nullopt, std::nullopt,
         AdmitsConstantCall(src)
             ? std::optional<ConstantForm>{ConstantForm{
                   .made_anew = made_anew, .at = std::nullopt}}
@@ -1351,7 +1353,15 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
       Report(std::move(code_or.error()));
       continue;
     }
-    unit_.StateCallable(subroutine_callables.Get(id), *std::move(code_or));
+    auto accesses_or =
+        subroutine_lowerer.SubroutineAccessesOf(src, std::nullopt);
+    if (!accesses_or) {
+      Report(std::move(accesses_or.error()));
+      continue;
+    }
+    StateSubroutine(
+        unit_, subroutine_callables.Get(id), *std::move(code_or),
+        *std::move(accesses_or));
   }
   if (Reported()) return std::nullopt;
 

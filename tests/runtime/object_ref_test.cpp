@@ -273,10 +273,10 @@ constexpr NamedTable kNamedMethods{.name = &BaseName};
 constexpr RankedTable kRankedMethods{.rank = &HeirRank};
 
 constexpr std::array kBaseRows{
-    InterfaceRow{.of = &kNamed, .table = &kNamedMethods}};
+    InterfaceRow{.of = &kNamed, .table = &kNamedMethods, .summaries = {}}};
 constexpr std::array kHeirRows{
-    InterfaceRow{.of = &kNamed, .table = &kNamedMethods},
-    InterfaceRow{.of = &kRanked, .table = &kRankedMethods}};
+    InterfaceRow{.of = &kNamed, .table = &kNamedMethods, .summaries = {}},
+    InterfaceRow{.of = &kRanked, .table = &kRankedMethods, .summaries = {}}};
 
 const ObjectDefinition kBase = DefinitionOf<Base>(
     nullptr, ConstantSpan<InterfaceRow>(&kBaseRows), &kBaseMethods);

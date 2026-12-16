@@ -156,12 +156,13 @@ below LIR, at LIR-to-LLVM.
 - How far into a value of its class a member lies, which a constant may hold as a machine integer.
   LIR names the member, and the target answers the number from how it lays the class out.
 - What an address fixed before the program runs names -- a function of this unit or of another, a
-  constant of the unit, a class's definition, what ends its objects, the tables they dispatch
-  through, storage no instance owns, a text -- stated one way wherever such an address stands: as an
-  operand, as the base of a place, as a part of a constant, as the body a table's slot holds. It
-  names what it reaches by the identity this layer gives it, as rustc's `GlobalAlloc` and clang's
-  `LValueBase` do; storage no instance owns and another unit's entry are named by the symbol they
-  link under, since this layer declares neither.
+  constant of the unit, a static datum -- a class's definition among them -- what ends a class's
+  objects, the tables they dispatch through, storage no instance owns, a text -- stated one way
+  wherever such an address stands: as an operand, as the base of a place, as a part of a constant,
+  as the body a table's slot holds. It names what it reaches by the identity this layer gives it, as
+  rustc's `GlobalAlloc` and clang's `LValueBase` do; storage no instance owns, a static datum other
+  than a class's definition, and another unit's entry are named by the symbol they link under, since
+  this layer declares none of them.
 - Symbols a call reaches by name: a body of this program that another artifact holds, and a foreign
   symbol -- the linkage name of a callable defined outside the program. LIR states the name and the
   machine types the call crosses on -- scalars, arrays, and structures of them, a structure being
@@ -205,12 +206,19 @@ below LIR, at LIR-to-LLVM.
   the function alone.
 - Where a call that can fail the design was written: the address of the static datum recording where
   it starts, read as a value of the library's location type, the one word the value is, as the
-  call's last operand, ahead of what the target adds after every operand. A static datum is storage
-  linked under a symbol the body and the datum's number compose, as a shared variable is; the code
-  only declares it, and a unit of its own beside the code defines each datum as read-only data, so
-  text that only moves changes no function outside a program built for a debugger. A statement's
-  location may also be an ordinary operand, which describes an assertion's control or names a
-  procedure.
+  call's last operand, ahead of what the target adds after every operand. That static datum is
+  storage linked under a symbol the body and the datum's number compose, as a shared variable is;
+  the code only declares it, and a unit of its own beside the code defines each datum as read-only
+  data, so text that only moves changes no function outside a program built for a debugger. A
+  statement's location may also be an ordinary operand, which describes an assertion's control or
+  names a procedure.
+- A static datum of a callable or a class -- the record of what a callable accesses, a class's
+  definition -- linked under a symbol composed from the callable's or the class's own, as Itanium
+  composes a static a function declares over the function's name and a class's type information over
+  the class's, and defined as read-only data by the unit defining the callable or the class, at that
+  entity's linkage. The record of a callable is named by that symbol, which every unit naming it
+  declares; a class's definition is named by the class, as what ends its objects and the tables they
+  dispatch through are, and the target composes its symbol.
 
 ## Does Not Own
 

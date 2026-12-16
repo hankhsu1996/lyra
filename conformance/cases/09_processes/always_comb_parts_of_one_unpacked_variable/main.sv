@@ -8,17 +8,25 @@
 // overrides it is sensitive to nothing of that part, a procedure reading one
 // part is not run again by a write to a sibling part, and that holds whether
 // the part is an element, a member, an element of an inner dimension, bits of
-// one element, a member of an element, or a part read inside a function the
-// block calls. An enumeration's value is integral (LRM 6.19), so a bit of it
-// extends a static prefix as a bit of any vector does: a procedure giving one
-// bit a value still reads another. A slice is one assignment to the elements
-// it names (LRM 7.6), so an element it leaves as it was is no update of that
-// element. Each procedure below counts its runs, and the count moves only when
-// something on its own list changed. An unpacked union is one storage
-// (LRM 7.3), so a write to a member runs a reader of the whole, unless it
-// leaves the member as it was; how its members lie in that storage the
-// standard does not require, so what a reader of another member sees is left
-// alone.
+// one element, a member of an element, an element a generate loop's index
+// names, or a part read inside a function the block calls. The same holds of
+// an element of a packed array, at one dimension or two, that a generate
+// loop's index or a module's parameter names, directly, through a constant
+// function, through a constant the outer of two loops settles, or inside a
+// function the loop's block declares, and of a window an event control in
+// such a loop waits on. A select outside
+// what it selects from, or with an x in its index, is invalid (LRM 7.4.5) and
+// names nothing, so a write beside it runs no reader of it, and a part-select
+// partly outside names only the bits inside (LRM 11.5.1). An enumeration's
+// value is integral (LRM 6.19), so a bit of it extends a static prefix as a bit
+// of any vector does: a procedure giving one bit a value still reads another. A
+// slice is one assignment to the elements it names (LRM 7.6), so an element it
+// leaves as it was is no update of that element. Each procedure below counts
+// its runs, and the count moves only when something on its own list changed.
+// An unpacked union is one storage (LRM 7.3), so a write to a member runs a
+// reader of the whole, unless it leaves the member as it was; how its members
+// lie in that storage the standard does not require, so what a reader of
+// another member sees is left alone.
 module Top;
   typedef struct {
     logic [3:0] x;
@@ -151,6 +159,14 @@ module Top;
       end
       lane_out[i] = lane[i];
     end
+  end
+
+  // A chain of stages written once, each reading the element its loop's index
+  // names and writing the next, so each is on the list of the stage after it.
+  logic [3:0] chain [4];
+  always_comb chain[0] = in1;
+  for (genvar i = 0; i < 3; i++) begin : each_stage
+    always_comb chain[i + 1] = chain[i] + 4'h1;
   end
 
   // A part read inside a function the block calls.
@@ -292,6 +308,131 @@ module Top;
   int overlay_whole_after_member;
   int overlay_whole_after_same;
 
+  // Parts each object of a generate loop names by its own index.
+  logic [3:0][7:0] bus;
+  int bus_runs [4];
+  for (genvar i = 0; i < 4; i++) begin : each_bus
+    logic [7:0] seen;
+    always_comb begin
+      seen = bus[i];
+      bus_runs[i] = bus_runs[i] + 1;
+    end
+  end
+
+  logic [1:0][1:0][3:0] tile;
+  int tile_runs [4];
+  for (genvar i = 0; i < 2; i++) begin : tile_row
+    for (genvar j = 0; j < 2; j++) begin : tile_col
+      logic [3:0] seen;
+      always_comb begin
+        seen = tile[i][j];
+        tile_runs[i * 2 + j] = tile_runs[i * 2 + j] + 1;
+      end
+    end
+  end
+
+  function automatic int mirrored(int k);
+    return 3 - k;
+  endfunction
+  logic [3:0][7:0] flip;
+  int flip_runs [4];
+  for (genvar i = 0; i < 4; i++) begin : each_flip
+    logic [7:0] seen;
+    always_comb begin
+      seen = flip[mirrored(i)];
+      flip_runs[i] = flip_runs[i] + 1;
+    end
+  end
+
+  logic [3:0] source [4];
+  int source_runs [4];
+  for (genvar i = 0; i < 4; i++) begin : each_source
+    logic [3:0] seen;
+    function automatic logic [3:0] own();
+      return source[i];
+    endfunction
+    always_comb begin
+      seen = own();
+      source_runs[i] = source_runs[i] + 1;
+    end
+  end
+
+  Picker #(.P(1)) pick1 ();
+  Picker #(.P(2)) pick2 ();
+
+  // Three windows of four bits from 2, 5 and 8 of one byte: the second has
+  // three bits inside it, the third none.
+  logic [7:0] spans;
+  int span_runs [3];
+  for (genvar k = 0; k < 3; k++) begin : each_span
+    logic [3:0] seen;
+    always_comb begin
+      seen = spans[k * 3 + 2 +: 4];
+      span_runs[k] = span_runs[k] + 1;
+    end
+  end
+
+  // A part an inner block names by a constant its outer block settles from
+  // the outer index, and one more of its own.
+  logic [3:0][7:0] rows;
+  int row_runs [4];
+  for (genvar i = 0; i < 2; i++) begin : each_row
+    localparam int First = i * 2;
+    for (genvar j = 0; j < 2; j++) begin : each_column
+      logic [7:0] seen;
+      always_comb begin
+        seen = rows[First + j];
+        row_runs[First + j] = row_runs[First + j] + 1;
+      end
+    end
+  end
+
+  // An event control each object waits with on the window its own index
+  // names, which is an event only when a bit inside it changes (LRM 9.4.2).
+  logic [7:0] watched;
+  int watch_hits [2];
+  for (genvar k = 0; k < 2; k++) begin : each_watch
+    always @(watched[k * 4 +: 4]) watch_hits[k] = watch_hits[k] + 1;
+  end
+
+  // Selects that name nothing of what they select from.
+  logic [3:0][7:0] wrapped;
+  logic beyond;
+  int beyond_runs;
+  always_comb begin
+    beyond = wrapped[1][8];
+    beyond_runs = beyond_runs + 1;
+  end
+
+  localparam logic [1:0] kUnknown = 2'bx;
+  logic [3:0][7:0] unknown_at;
+  logic [7:0] unknown_seen;
+  int unknown_runs;
+  always_comb begin
+    unknown_seen = unknown_at[kUnknown];
+    unknown_runs = unknown_runs + 1;
+  end
+
+  logic [3:0][7:0] straddle;
+  logic [3:0] straddle_seen;
+  int straddle_runs;
+  always_comb begin
+    straddle_seen = straddle[1][6 +: 4];
+    straddle_runs = straddle_runs + 1;
+  end
+
+  int bus_before [4], bus_after [4];
+  int tile_before [4], tile_after [4];
+  int flip_before [4], flip_after [4];
+  int source_before [4], source_after [4];
+  int pick1_before, pick1_after, pick2_before, pick2_after;
+  int span_before [3], span_after_high [3], span_after_low [3];
+  int beyond_before, beyond_after;
+  int unknown_before, unknown_after;
+  int straddle_before, straddle_after_next, straddle_after_own;
+  int row_before [4], row_after [4];
+  int watch_before [2], watch_after_high [2], watch_after_low [2];
+
   int event_after_sibling, event_after_own;
   int later0_before, later0_after;
   int kept_before, kept_after;
@@ -396,7 +537,110 @@ module Top;
     overlay_whole_after_same = overlay_whole_runs;
   end
 
+  initial begin
+    #50;
+    bus_before = bus_runs;
+    tile_before = tile_runs;
+    flip_before = flip_runs;
+    source_before = source_runs;
+    pick1_before = pick1.runs;
+    pick2_before = pick2.runs;
+    span_before = span_runs;
+    beyond_before = beyond_runs;
+    unknown_before = unknown_runs;
+    straddle_before = straddle_runs;
+    row_before = row_runs;
+    rows[3][0] = 1'b1;
+    watched = 8'h00;
+    #1;
+    row_after = row_runs;
+    watch_before = watch_hits;
+    watched[6] = 1'b1;
+    #1;
+    watch_after_high = watch_hits;
+    watched[1] = 1'b1;
+    #1;
+    watch_after_low = watch_hits;
+    bus[2][5] = 1'b1;
+    tile[1][0][2] = 1'b1;
+    flip[1][0] = 1'b1;
+    source[3] = 4'h1;
+    pick1.store[2] = 8'h1;
+    pick2.store[2] = 8'h1;
+    spans[7] = 1'b1;
+    wrapped[2][0] = 1'b1;
+    unknown_at[1] = 8'h5;
+    straddle[2][0] = 1'b1;
+    #1;
+    bus_after = bus_runs;
+    tile_after = tile_runs;
+    flip_after = flip_runs;
+    source_after = source_runs;
+    pick1_after = pick1.runs;
+    pick2_after = pick2.runs;
+    span_after_high = span_runs;
+    beyond_after = beyond_runs;
+    unknown_after = unknown_runs;
+    straddle_after_next = straddle_runs;
+    spans[2] = 1'b1;
+    straddle[1][7] = 1'b1;
+    #1;
+    span_after_low = span_runs;
+    straddle_after_own = straddle_runs;
+  end
+
   final begin
+    for (int i = 0; i < 4; i++) begin
+      if (bus_after[i] !== bus_before[i] + (i == 2))
+        $fatal(1, "a write to element 2 of a packed array ran object %0d %0d times",
+               i, bus_after[i] - bus_before[i]);
+      if (tile_after[i] !== tile_before[i] + (i == 2))
+        $fatal(1, "a write to tile[1][0] ran object %0d %0d times", i,
+               tile_after[i] - tile_before[i]);
+      if (flip_after[i] !== flip_before[i] + (i == 2))
+        $fatal(1, "a write to the element a constant function picks ran object %0d %0d times",
+               i, flip_after[i] - flip_before[i]);
+      if (source_after[i] !== source_before[i] + (i == 3))
+        $fatal(1, "a write a function in a generate block reads ran object %0d %0d times",
+               i, source_after[i] - source_before[i]);
+    end
+    for (int i = 0; i < 4; i++) begin
+      if (row_after[i] !== row_before[i] + (i == 3))
+        $fatal(1, "a write to rows[3] ran the reader of element %0d %0d times",
+               i, row_after[i] - row_before[i]);
+    end
+    for (int k = 0; k < 2; k++) begin
+      if (watch_after_high[k] !== watch_before[k] + (k == 1))
+        $fatal(1, "a change of bit 6 was %0d events for the window from %0d",
+               watch_after_high[k] - watch_before[k], k * 4);
+      if (watch_after_low[k] !== watch_after_high[k] + (k == 0))
+        $fatal(1, "a change of bit 1 was %0d events for the window from %0d",
+               watch_after_low[k] - watch_after_high[k], k * 4);
+    end
+    if (pick1_after !== pick1_before || pick2_after !== pick2_before + 1)
+      $fatal(1, "a write to element 2 ran the readers of elements 1 and 2 %0d and %0d times",
+             pick1_after - pick1_before, pick2_after - pick2_before);
+    for (int k = 0; k < 3; k++) begin
+      if (span_after_high[k] !== span_before[k] + (k == 1))
+        $fatal(1, "a write to bit 7 ran the window from %0d %0d times", k * 3 + 2,
+               span_after_high[k] - span_before[k]);
+      if (span_after_low[k] !== span_after_high[k] + (k == 0))
+        $fatal(1, "a write to bit 2 ran the window from %0d %0d times", k * 3 + 2,
+               span_after_low[k] - span_after_high[k]);
+    end
+    if (beyond_after !== beyond_before)
+      $fatal(1, "a write to the next element ran a reader of a bit outside its own %0d times",
+             beyond_after - beyond_before);
+    if (unknown_after !== unknown_before)
+      $fatal(1, "a write ran a reader of an element at an unknown index %0d times",
+             unknown_after - unknown_before);
+    if (straddle_after_next !== straddle_before)
+      $fatal(1, "a write to the next element ran a reader of a window partly outside %0d times",
+             straddle_after_next - straddle_before);
+    if (straddle_after_own !== straddle_after_next + 1)
+      $fatal(1, "a write inside a window partly outside ran its reader %0d times",
+             straddle_after_own - straddle_after_next);
+
     if (overlay_whole_after_member !== overlay_whole_before + 1)
       $fatal(1, "a write to a union member ran a reader of the union %0d times",
              overlay_whole_after_member - overlay_whole_before);
@@ -496,6 +740,8 @@ module Top;
       if (lane_out[i] !== 4'h5 + 4'(i))
         $fatal(1, "lane %0d was %h, expected %h", i, lane_out[i], 4'h5 + 4'(i));
     end
+    if (chain[3] !== 4'hf)
+      $fatal(1, "the last stage of a chain was %h, expected f", chain[3]);
 
     if (held_out !== 4'h7) $fatal(1, "held_out was %h, expected 7", held_out);
     if (held_after_sibling !== held_before)
@@ -523,5 +769,19 @@ module Top;
       $fatal(1, "a reader of the whole held %h after a part was written",
              taken_copy[1]);
     $display("All checks passed");
+  end
+endmodule
+
+// One body for every object, each reading the element its own parameter
+// names.
+module Picker #(
+    parameter int P = 0
+);
+  logic [3:0][7:0] store;
+  logic [7:0] seen;
+  int runs;
+  always_comb begin
+    seen = store[P];
+    runs = runs + 1;
   end
 endmodule

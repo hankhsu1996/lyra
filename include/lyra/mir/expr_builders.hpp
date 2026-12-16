@@ -8,7 +8,6 @@
 #include <utility>
 #include <vector>
 
-#include "lyra/base/translation.hpp"
 #include "lyra/mir/binary_op.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -17,7 +16,7 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/integral_constant.hpp"
-#include "lyra/mir/static_data_id.hpp"
+#include "lyra/mir/static_data_key.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/unary_op.hpp"
@@ -132,20 +131,28 @@ template <std::ranges::sized_range Ranges>
     const CompilationUnit& unit, TypeId type, const IntegralConstant& value)
     -> Expr;
 
+// The library record the static datum `key` is.
+[[nodiscard]] auto StaticDataTypeOf(
+    const CompilationUnit& unit, const StaticDataKey& key) -> TypeId;
+
+// The address of the static datum `key`, as a value the program holds before
+// it runs.
+[[nodiscard]] auto StaticDataAddress(
+    const CompilationUnit& unit, const StaticDataKey& key) -> PointerValue;
+
 // The address of the library's record of where `piece` was written (LRM
-// 20.10), a static datum of the body, as a value the program holds before it
-// runs. A piece that is none is a producer that lost one, since an operation
+// 20.10). A piece that is none is a producer that lost one, since an operation
 // the design wrote has one.
 [[nodiscard]] auto SourceLocationAddress(
     const CompilationUnit& unit, source::SpanId piece) -> PointerValue;
 
-// The value a build defines each static datum of `unit` with, one for each
-// datum: the library's record of where the piece the datum names lies, by
-// `positions`. The code only declares each, so this is the one place a datum's
-// value is stated, and what it says changes no code.
-[[nodiscard]] auto StaticDataValues(
+// The value of each record of where a piece of source lies that `unit` names:
+// the library's record of where the piece lies, by `positions`. The build
+// defines these beside the body's code, which only declares each, so what they
+// say changes no code.
+[[nodiscard]] auto SourceLocationDefinitions(
     const CompilationUnit& unit, const source::PresumedLocs& positions)
-    -> base::Translation<StaticDataId, ConstantValue>;
+    -> StaticDataDefinitions;
 
 // The address `address` names, data the program holds before it runs, through
 // which it is only read, each step added to `into`, a builder or a rebuild.

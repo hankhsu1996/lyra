@@ -6,9 +6,9 @@
 // of one of them is that one, so the work each kind of read does follows N.
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
-// @each-adds: bytes, mir.callables 5, mir.constants 1, mir.fields 5,
-// @each-adds: mir.statements 39, lir.functions 4, lir.constants 1,
-// @each-adds: lir.members 5, mir.static data 2
+// @each-adds: bytes, mir.callables 5, mir.constants 5, mir.fields 5,
+// @each-adds: mir.statements 33, lir.functions 4, lir.constants 5,
+// @each-adds: lir.definitions 1, lir.members 5, mir.static data 2
 interface bus(input logic clk);
   logic [7:0] [[d{i}|, ]];
   modport mp([[input d{i}|, ]], [[input .e{i}(d{i} + 8'd1)|, ]]);

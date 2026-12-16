@@ -7,6 +7,7 @@
 
 #include "lyra/base/source_location.hpp"
 #include "lyra/base/time.hpp"
+#include "lyra/support/access_summary.hpp"
 #include "lyra/support/data_object.hpp"
 #include "lyra/support/port_direction.hpp"
 #include "lyra/support/random_qualifier.hpp"
@@ -31,7 +32,6 @@
 // is handed over whole.
 
 namespace lyra::runtime {
-class AccessReport;
 class GcObject;
 struct RunTimeClass;
 class Scope;
@@ -40,10 +40,12 @@ class SelectionSettler;
 class Subscriber;
 class ValueDeserializer;
 class ValueSerializer;
+class WatchedPlace;
 }  // namespace lyra::runtime
 
 namespace lyra::abi {
 
+struct AccessSummary;
 struct ObjectDefinition;
 struct ConstructionTable;
 
@@ -350,9 +352,19 @@ struct ScopeDeclarations {
 // entered on the instance, as every entry of a class's definition is. What a
 // unit publishes of its object has none of this, since no instance is built of
 // it.
+//
+// The summary of what each method the scope's published class introduces
+// accesses is listed at the method's position there, as the body the
+// instance's class gives it does: each subroutine the scope publishes first,
+// at its position in the scope's signature, for a call made on the instance
+// from another scope (LRM 23.8, 25.7), then the code the body compiled for
+// each class the scope declares, for the entry of that class into it. A method
+// no call of the source names -- what lands a clocking block's drives, what a
+// definer binds -- states nothing.
 struct ScopeInfo {
   ScopeDeclarations scope_declarations;
   value::ConstantSpan<ScopeCallable> exports;
+  value::ConstantSpan<const AccessSummary*> published_summaries;
   ScopePhase resolve = nullptr;
   ScopePhase initialize = nullptr;
   ScopePhase create_processes = nullptr;
@@ -361,10 +373,15 @@ struct ScopeInfo {
 // One interface class an object's class implements (LRM 8.26), directly or
 // through what it extends, and the table of the bodies answering what that
 // interface class declares itself, which only the code calling one reads. An
-// interface class's own definition is its identity.
+// interface class's own definition is its identity. Beside the table, at the
+// same position, is the summary of what each of those bodies accesses, for a
+// call through the interface that LRM 9.2.2.2.1 follows -- the one a
+// definition a connected module binds is reached by (LRM 25.7) -- and nothing
+// where no such call names it.
 struct InterfaceRow {
   const ObjectDefinition* of = nullptr;
   const void* table = nullptr;
+  value::ConstantSpan<const AccessSummary*> summaries;
 };
 
 // What the language asks of an object of a class that only the class can
@@ -492,26 +509,162 @@ struct ConstructionTable {
   value::ConstantSpan<std::int32_t> elaboration_constants;
 };
 
-// What the compiler can tell the run of a static process before it runs, said
-// into `report`, entered on the object the process belongs to, erased, since
-// one run serves the processes of every class. The storage the process may
-// write as it runs is one such hint. What it says is a subset of what holds: a
-// hint the run may leave unused, and one left unsaid costs the run what it
-// would have saved, never an answer.
-using StateProcessHints =
-    void (*)(void* receiver, runtime::AccessReport* report);
+// One step of a location. The kind is held as the number a constant record
+// writes; the value is the number of bytes an offset steps on, the position or
+// the depth a step into a run-time class names, and nothing for the others.
+struct LocationOp {
+  std::uint8_t kind = 0;
+  std::int64_t value = 0;
+
+  [[nodiscard]] auto Kind() const -> support::LocationOpKind {
+    return static_cast<support::LocationOpKind>(kind);
+  }
+};
+
+// Where storage a body names lies, as a debugger reads a variable's location
+// (DWARF's location expressions, LLVM's stack map locations): an address to
+// start from -- the object the body runs on, or `address` -- and the steps
+// from there. Inside a class of the design hierarchy every step is fixed by
+// how its unit lays the class out, so one location serves every instance.
+struct Location {
+  std::uint8_t base = 0;
+  void* address = nullptr;
+  value::ConstantSpan<LocationOp> ops;
+
+  [[nodiscard]] auto Base() const -> support::LocationBase {
+    return static_cast<support::LocationBase>(base);
+  }
+};
+
+// A position of a part path or of a run of positions: the number itself, or,
+// where the objects running one body each have their own, through a genvar or
+// a parameter (LRM 27.4, 23.10), the
+// 64-bit number the object the body runs on computed as it was constructed,
+// which `field` locates in that object. The kind is held as the number a
+// constant record writes.
+struct Position {
+  std::uint8_t kind = 0;
+  std::int64_t value = 0;
+  const Location* field = nullptr;
+
+  [[nodiscard]] auto Kind() const -> support::PositionKind {
+    return static_cast<support::PositionKind>(kind);
+  }
+};
+
+// The longest static prefix of a name a body reads, writes or declares (LRM
+// 11.5.3): where the storage it starts at lies, the body reaching the place
+// that storage reports occurrences to -- one for each type of storage a unit
+// names, whatever lays it out -- the steps of the part of it the prefix names,
+// and the run of positions of that part, given as a report is told a part.
+struct StaticPrefix {
+  Location storage;
+  runtime::WatchedPlace (*reports_to)(void* storage) = nullptr;
+  value::ConstantSpan<Position> steps;
+  Position first;
+  Position count;
+};
+
+// The static prefix of a write a body makes, when the write lands, and whether
+// it reaches all of the part the prefix names or only somewhere inside it. Each
+// enumeration is held as the number a constant record writes.
+struct WrittenPart {
+  StaticPrefix prefix;
+  std::uint8_t lands = 0;
+  std::uint8_t reach = 0;
+
+  [[nodiscard]] auto Lands() const -> support::WriteLands {
+    return static_cast<support::WriteLands>(lands);
+  }
+  [[nodiscard]] auto Reach() const -> support::WriteReach {
+    return static_cast<support::WriteReach>(reach);
+  }
+};
+
+// A call a body makes of a function LRM 9.2.2.2.1 analyzes as one -- the
+// function the source calls, or the one evaluating a default the call leaves
+// to it (LRM 13.5.3), which the caller calls as well: where the object it is
+// made on lies, none for a callee run on nothing, and what the callee
+// accesses. That is the callee's own, `named`; or, where the object says which
+// body runs, the one of the body at `position` -- among the methods the scope
+// class of the object introduces, which the object's class gives, or among the
+// methods of the interface class `interface`, which the object's class states
+// beside the table answering them. The kind is held as the number a constant
+// record writes.
+struct CallSite {
+  Location on;
+  std::uint8_t kind = 0;
+  const AccessSummary* named = nullptr;
+  const ObjectDefinition* interface = nullptr;
+  std::uint32_t position = 0;
+
+  [[nodiscard]] auto Kind() const -> support::CalleeKind {
+    return static_cast<support::CalleeKind>(kind);
+  }
+};
+
+// Where a body only passes control on to the body another object's class gives
+// it -- the entry of a class a design element declares, into the code the body
+// realizing the element compiled for it -- the body it enters, which runs on
+// the same object, so what that body accesses is what this one does: the
+// method at `position` among those the scope class of the object `receiver`
+// locates introduces. A debugger reads a trampoline's target the same way
+// (DWARF's `DW_AT_trampoline`), to step through it rather than into it.
+struct Trampoline {
+  Location receiver;
+  std::uint32_t position = 0;
+};
+
+// Why what a body reads cannot be stated, and where the text reading it is
+// written, which a report asking what the body reads is refused with (LRM
+// 9.4.2).
+struct Refusal {
+  const char* why = nullptr;
+  const base::SourceLocation::Impl* at = nullptr;
+};
+
+// A summary of what a body accesses, read without running it (LRM 9.2.2.2.1):
+// the static prefixes of what it reads, those of them whose value only a
+// comparison tells changed, the static variables it declares, the parts it
+// writes, and the calls it makes, each stated outright. A watch of a compared
+// part's value needs the value read on the object the body runs on, so
+// `observe` makes one on that object for each compared part, in the order the
+// parts are listed, into a sequence of the library's observations handed over
+// erased, since one signature serves every body; it is asked only by a report
+// listing what wakes a procedure, and is absent where the body compares
+// nothing. Where what the body reads cannot be stated, `unreportable` says why
+// and where, and the lists are empty. Where the body is a trampoline,
+// `trampoline` says into what, and the lists are empty. Every instance running
+// the body shares it, since a unit holds each distinct constant once.
+//
+// A variable an activation of the body declares is not stated: no walk of the
+// constant has an activation to find it in, and the one such a body can be
+// handed from outside, a `ref` formal, is an actual the calling text states
+// as both read and written itself (LRM 13.5.2).
+struct AccessSummary {
+  value::ConstantSpan<StaticPrefix> reads;
+  value::ConstantSpan<StaticPrefix> compared_reads;
+  value::ConstantSpan<StaticPrefix> declared_statics;
+  value::ConstantSpan<WrittenPart> writes;
+  value::ConstantSpan<CallSite> calls;
+  void (*observe)(void* on, void* observations) = nullptr;
+  const Refusal* unreportable = nullptr;
+  const Trampoline* trampoline = nullptr;
+};
 
 // A static process as compiled (Annex P): what kind of process it is, which
 // says when it starts with its instance and what created its thread (LRM 9.2,
-// 9.7), where the source writes it, and the hints it states, none where the
-// build states none. Every instance starting the process shares it, as does
-// every process alike in kind, place and hints, since a unit holds each
-// distinct constant once. The kind is held as the number a constant record
-// writes.
+// 9.7), where the source writes it, and the summary of what its body accesses,
+// which the run reads where the process is registered, none where the build
+// states none: a hint the run may leave unused, and one left unsaid costs the
+// run what it would have saved, never an answer. Every instance starting the
+// process shares it, as does every process alike in kind, place and summary,
+// since a unit holds each distinct constant once. The kind is held as the
+// number a constant record writes.
 struct ProcessDefinition {
   std::uint8_t kind = 0;
   const base::SourceLocation::Impl* written_at = nullptr;
-  StateProcessHints state_hints = nullptr;
+  const AccessSummary* summary = nullptr;
 
   [[nodiscard]] auto Kind() const -> support::StartKind {
     return static_cast<support::StartKind>(kind);
@@ -683,12 +836,91 @@ constexpr void ForEachField(const ScopeCallable& record, const Visit& visit) {
 }
 
 template <typename Visit>
+constexpr void ForEachField(const LocationOp& record, const Visit& visit) {
+  const auto& [kind, value] = record;
+  visit(kind);
+  visit(value);
+}
+
+template <typename Visit>
+constexpr void ForEachField(const Location& record, const Visit& visit) {
+  const auto& [base, address, ops] = record;
+  visit(base);
+  visit(address);
+  visit(ops);
+}
+
+template <typename Visit>
+constexpr void ForEachField(const Position& record, const Visit& visit) {
+  const auto& [kind, value, field] = record;
+  visit(kind);
+  visit(value);
+  visit(field);
+}
+
+template <typename Visit>
+constexpr void ForEachField(const StaticPrefix& record, const Visit& visit) {
+  const auto& [storage, reports_to, steps, first, count] = record;
+  visit(storage);
+  visit(reports_to);
+  visit(steps);
+  visit(first);
+  visit(count);
+}
+
+template <typename Visit>
+constexpr void ForEachField(const WrittenPart& record, const Visit& visit) {
+  const auto& [prefix, lands, reach] = record;
+  visit(prefix);
+  visit(lands);
+  visit(reach);
+}
+
+template <typename Visit>
+constexpr void ForEachField(const CallSite& record, const Visit& visit) {
+  const auto& [on, kind, named, interface, position] = record;
+  visit(on);
+  visit(kind);
+  visit(named);
+  visit(interface);
+  visit(position);
+}
+
+template <typename Visit>
+constexpr void ForEachField(const Trampoline& record, const Visit& visit) {
+  const auto& [receiver, position] = record;
+  visit(receiver);
+  visit(position);
+}
+
+template <typename Visit>
+constexpr void ForEachField(const Refusal& record, const Visit& visit) {
+  const auto& [why, at] = record;
+  visit(why);
+  visit(at);
+}
+
+template <typename Visit>
+constexpr void ForEachField(const AccessSummary& record, const Visit& visit) {
+  const auto& [reads, compared_reads, declared_statics, writes, calls, observe, unreportable, trampoline] =
+      record;
+  visit(reads);
+  visit(compared_reads);
+  visit(declared_statics);
+  visit(writes);
+  visit(calls);
+  visit(observe);
+  visit(unreportable);
+  visit(trampoline);
+}
+
+template <typename Visit>
 constexpr void ForEachField(
     const ProcessDefinition& record, const Visit& visit) {
-  const auto& [kind, written_at, state_hints] = record;
+  const auto& [kind, written_at, summary] = record;
   visit(kind);
   visit(written_at);
-  visit(state_hints);
+  visit(summary);
 }
 
 template <typename Visit>
@@ -704,10 +936,11 @@ constexpr void ForEachField(
 
 template <typename Visit>
 constexpr void ForEachField(const ScopeInfo& record, const Visit& visit) {
-  const auto& [scope_declarations, exports, resolve, initialize, create_processes] =
+  const auto& [scope_declarations, exports, published_summaries, resolve, initialize, create_processes] =
       record;
   visit(scope_declarations);
   visit(exports);
+  visit(published_summaries);
   visit(resolve);
   visit(initialize);
   visit(create_processes);
@@ -715,9 +948,10 @@ constexpr void ForEachField(const ScopeInfo& record, const Visit& visit) {
 
 template <typename Visit>
 constexpr void ForEachField(const InterfaceRow& record, const Visit& visit) {
-  const auto& [of, table] = record;
+  const auto& [of, table, summaries] = record;
   visit(of);
   visit(table);
+  visit(summaries);
 }
 
 template <typename Visit>

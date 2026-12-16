@@ -92,29 +92,39 @@ void OmitEveryInput(
               .member = reached.member,
               .storage = member.storage,
               .type = member.type}};
-      const auto part_cell = [&] {
-        const hir::RoutedValueRefId cell =
-            root.root_scope.routes.values.Intern(route);
-        return root.root_scope.exprs.Add(
-            lowering::ast_to_hir::ProjectPublishedPath(
-                root.root_scope.exprs, root.builtins.int_type, reached.path,
-                hir::MakeRefExpr(
-                    hir::RoutedValueRef{.id = cell}, member.type, span),
-                span));
+      const hir::RoutedValueRef cell{
+          .id = root.root_scope.routes.values.Intern(route)};
+      const lowering::ast_to_hir::InputPart input{
+          .unit = &root,
+          .route = &route,
+          .cell = [&] { return cell; },
+          .path = reached.path,
+          .part =
+              [&] {
+                return root.root_scope.exprs.Add(
+                    lowering::ast_to_hir::ProjectPublishedPath(
+                        root.root_scope.exprs, root.builtins.int_type,
+                        reached.path, hir::MakeRefExpr(cell, member.type, span),
+                        span));
+              }};
+      const auto defaulted = [&] {
+        lowering::ast_to_hir::InputLanding landing =
+            lowering::ast_to_hir::InputPortLanding(input);
+        return hir::DataPortConnection{
+            .direction = support::PortDirection::kInput,
+            .endpoint = std::move(landing.endpoint),
+            .peer = root.root_scope.exprs.Add(
+                lowering::ast_to_hir::PortDefault(
+                    imported, scope_class, *port.default_value, onto_top(),
+                    span)),
+            .sensitivity = {},
+            .writes = std::move(landing.writes)};
       };
       hir::DataPortConnection connection =
           port.default_value.has_value()
-              ? hir::DataPortConnection{
-                    .direction = support::PortDirection::kInput,
-                    .endpoint = lowering::ast_to_hir::InputPortEndpoint(
-                        route, part_cell),
-                    .peer = root.root_scope.exprs.Add(
-                        lowering::ast_to_hir::PortDefault(
-                            imported, scope_class, *port.default_value,
-                            onto_top(), span)),
-                    .sensitivity = {}}
+              ? defaulted()
               : lowering::ast_to_hir::UnconnectedInputConnection(
-                    element.unconnected_drive, route, part_cell);
+                    element.unconnected_drive, input);
       root.root_scope.port_connections.Add(
           hir::PortConnection{
               .span = span, .instance = step, .kind = std::move(connection)});

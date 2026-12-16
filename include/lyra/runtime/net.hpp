@@ -1676,8 +1676,7 @@ class ResolvedNet<T> : public PositionalNet<ResolvedNet<T>, T> {
     sampled_ = std::make_unique<SampledValueOf<TakenShown>>(
         TakenShown(*this),
         [&] { return FilledOver<T>(count_, value::FourStateBit::kUnknown); },
-        Trigger(
-            WatchedPlace::Through(this->Member()), Observation{}, {}, 0, 0));
+        Trigger::OfWhole(WatchedPlace::Through(this->Member())));
   }
   [[nodiscard]] auto SampledGet(base::SourceLocation at) const -> const T& {
     const base::SourceLocationScope bound(at);
@@ -1831,8 +1830,7 @@ class ResolvedNet<T> : public PositionalNet<ResolvedNet<T>, T> {
               0, PositionCount());
           return unknown;
         },
-        Trigger(
-            WatchedPlace::Through(this->Member()), Observation{}, {}, 0, 0));
+        Trigger::OfWhole(WatchedPlace::Through(this->Member())));
   }
   [[nodiscard]] auto SampledGet(base::SourceLocation at) const -> const T& {
     const base::SourceLocationScope bound(at);
@@ -1980,7 +1978,7 @@ class UnresolvedNet : public Observable {
     }
     sampled_ = std::make_unique<SampledValueOf<TakenShown>>(
         TakenShown(*this), [&] { return nondriving_; },
-        Trigger(WatchedPlace::Through(Member()), Observation{}, {}, 0, 0));
+        Trigger::OfWhole(WatchedPlace::Through(Member())));
   }
   [[nodiscard]] auto SampledGet(base::SourceLocation at) const -> const T& {
     const base::SourceLocationScope bound(at);

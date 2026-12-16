@@ -18,7 +18,6 @@
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
-#include "lyra/mir/type_builders.hpp"
 #include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -67,44 +66,6 @@ auto ScopeCoroutine(
   code.params = std::move(locals);
   code.result_type =
       unit.types.Intern(mir::Type{mir::CoroutineType{.payload = payload}});
-  return code;
-}
-
-// The hints a static process states to the run before it runs
-// (`abi::StateProcessHints`): one signature serves the processes of every
-// class, so the function is handed the process's object erased, then the
-// report the hints are said into. It restores the object to the type `frame`'s
-// class gives it, and `state` says into the report, appending to the block of
-// the frame it is handed.
-template <typename State>
-auto ProcessHintsCode(
-    const mir::CompilationUnit& unit, const WalkFrame& frame,
-    source::SpanId span, State state) -> diag::Result<mir::CallableCode> {
-  mir::CallableCode code = mir::CallableCode::Defined(span);
-  CallableBindings bindings(unit, code);
-  const mir::TypeId erased = mir::ErasedPointer(unit.types);
-  const mir::LocalId object = bindings.DeclareAnonymous(erased);
-  const mir::LocalId report =
-      bindings.DeclareAnonymous(unit.builtins.access_report_ptr);
-  const mir::TypeId self_type = frame.current_class.cls->self_pointer_type;
-  const mir::LocalId self = bindings.DeclareRestoredObject(self_type);
-  const WalkFrame body =
-      frame.WithSpan(span).WithBindings(&bindings).WithBlock(&code.Body());
-  mir::Builder block = body.Builder();
-  block.AppendStmt(
-      mir::LocalDeclStmt{
-          .target = self,
-          .init = block.Add(
-              mir::Expr{
-                  .data =
-                      mir::CastExpr{.operand = block.ReadLocal(object, erased)},
-                  .type = self_type})});
-  if (auto said = state(body, report); !said) {
-    return std::unexpected(std::move(said.error()));
-  }
-  block.AppendStmt(mir::ReturnStmt{.value = std::nullopt});
-  code.params = {object, report};
-  code.result_type = unit.builtins.void_type;
   return code;
 }
 

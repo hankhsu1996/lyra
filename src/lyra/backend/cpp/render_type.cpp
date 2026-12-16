@@ -847,6 +847,18 @@ void WriteOne(TargetText& out, const CppObjectEnd& end) {
   Write(out, "lyra::runtime::EndObjectOf<", end.of, ">");
 }
 
+void WriteOne(TargetText& out, const CppStaticDatumRef& datum) {
+  std::visit(
+      Overloaded{
+          [](const mir::SourceLocation&) {},
+          [](const mir::CallableAccesses&) {},
+          [&](const mir::ClassDefinition& of) {
+            DeclareClass(out, *datum.unit, of.cls);
+          }},
+      datum.key);
+  Write(out, CppStaticDatumOf(*datum.unit, datum.key));
+}
+
 void WriteOne(TargetText& out, const CppDefinitionOf& definition) {
   const mir::CompilationUnit& unit = definition.of.Unit();
   const auto no_definition = [] {
@@ -857,8 +869,10 @@ void WriteOne(TargetText& out, const CppDefinitionOf& definition) {
   std::visit(
       Overloaded{
           [&](const mir::ClassId& id) {
-            DeclareClass(out, unit, id);
-            Write(out, DefinitionPath{.unit = &unit, .id = id});
+            Write(
+                out,
+                CppStaticDatumRef{
+                    .unit = &unit, .key = mir::ClassDefinition{.cls = id}});
           },
           [&](const mir::ObjectTreeRootRef&) { no_definition(); },
           [&](const mir::ClassObjectRootRef&) { no_definition(); },

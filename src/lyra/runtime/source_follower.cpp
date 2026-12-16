@@ -12,7 +12,7 @@ namespace lyra::runtime {
 SourceFollower::SourceFollower(
     const ErasedReference& source, OwnedCall changed, WrittenStorage gives)
     : changed_(std::move(changed)), gives_(gives) {
-  Trigger watched(WatchedPlace{source.ReportsTo()}, Observation{}, {}, 0, 0);
+  Trigger watched = Trigger::OfWhole(WatchedPlace{source.ReportsTo()});
   watched.through = &source;
   watched.part.path = source.path;
   EnrolOnPlace(membership_, this, WritesTold::kEach, watched);

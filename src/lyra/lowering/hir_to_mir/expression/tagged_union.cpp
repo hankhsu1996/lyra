@@ -8,11 +8,11 @@
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/packed_layout.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/concatenation.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
-#include "lyra/lowering/hir_to_mir/packed_projection.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -37,7 +37,7 @@ namespace {
 // a single member needs no tag to tell its members apart.
 template <ExprLowerer Lowerer>
 auto BuildPackedTaggedValue(
-    Lowerer& lowerer, WalkFrame frame, const PackedProjection& layout,
+    Lowerer& lowerer, WalkFrame frame, const hir::PackedLayout& layout,
     const hir::TaggedUnionExpr& t, std::optional<mir::ExprId> payload,
     mir::TypeId result_type) -> mir::Expr {
   auto& unit = lowerer.Owner().Unit();
@@ -92,7 +92,7 @@ auto LowerHirTaggedUnionExpr(
 
   if (hir_type.Is<hir::PackedUnionType>()) {
     return BuildPackedTaggedValue(
-        lowerer, frame, ProjectPackedAggregate(lowerer.Owner(), hir_type), t,
+        lowerer, frame, hir::PackedLayoutOf(lowerer.Owner().Hir(), hir_type), t,
         payload, result_type);
   }
 

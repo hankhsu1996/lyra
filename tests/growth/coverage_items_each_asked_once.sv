@@ -9,8 +9,8 @@
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
 // @each-adds: bytes, files 1 along cpp, mir.callables 30, mir.classes 1,
 // @each-adds: mir.closures 1, mir.constants, mir.constructors 1, mir.fields 9,
-// @each-adds: mir.statements 94, mir.types 14, lir.classes 1, lir.closures 1,
-// @each-adds: lir.constants, lir.definitions 1, lir.functions 33,
+// @each-adds: mir.statements 93, mir.types 14, lir.classes 1, lir.closures 1,
+// @each-adds: lir.constants, lir.definitions 6, lir.functions 33,
 // @each-adds: lir.members 9, lir.type steps 4, lir.types 11,
 // @each-adds: mir.static data
 module Top #(parameter int N = 4);

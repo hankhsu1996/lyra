@@ -998,11 +998,11 @@ void Runtime::FireTimers(support::Region region) {
 void Runtime::TakeHints(
     const abi::ProcessDefinition& definition, void* object,
     ReactionOrder::Writer writer) {
-  if (definition.state_hints == nullptr || !order_.KeepsWrites()) {
+  if (definition.summary == nullptr || !order_.KeepsWrites()) {
     return;
   }
   hints_.Clear();
-  definition.state_hints(object, &hints_);
+  hints_.ReportAccesses(definition.summary, object);
   order_.AddWrites(std::move(writer), hints_.Written());
 }
 

@@ -505,14 +505,6 @@ struct ReadThenWritten {
     const mir::CompilationUnit& unit, const WalkFrame& frame, AccessPath place)
     -> ReadThenWritten;
 
-// Positions in a row within a value, in the position type: where they start
-// and how many there are. They are bits of a packed value, counted from its
-// least significant bit, or elements of an array, counted from its first.
-struct PositionRun {
-  mir::ExprId first;
-  std::uint64_t count = 0;
-};
-
 // Positions of a value in a row, numbered as a net and a procedural continuous
 // assignment number them (LRM 6.6.7, 10.6.2): the first, a machine integer
 // because a step's position may be a value a construction supplies, and how
@@ -582,44 +574,6 @@ struct StepPosition {
 [[nodiscard]] auto PositionsWithinNet(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
     const AccessPath& path) -> PositionsOfPart;
-
-// Which part of its owner a path names, as a wait or a report is told of it,
-// the form `hir::PrefixPart` takes once its select is lowered. A part of an
-// unpacked value is named by the steps that reach it: an element or a
-// character of a string by its ordinal and a component by its index (LRM 7.4,
-// 6.16, 7.2). Where the path goes on into a packed value, the part is bits of
-// the value those steps reach; where it ends in a window of elements (LRM
-// 7.4.6), it is those elements of the array they reach.
-struct WatchedPart {
-  // One machine integer for each step to an element, a character or a
-  // component, in order.
-  std::vector<mir::ExprId> steps;
-  // The bits or the elements named within the value the steps reach, none
-  // where the part is the whole of it.
-  std::optional<PositionRun> run;
-  // Whether it is a larger part than the path names: where the path goes on
-  // in a way no step stands for, as by an associative index, it is the last
-  // part the steps name, which holds the path's part and more.
-  bool inexact = false;
-  // Whether a write reaching the part says whether the part changed. It does
-  // where every step selects a part its value's type states -- an element of a
-  // fixed-size array, a component of a struct, bits of a packed value -- and
-  // the part is the one the path names; a write inside a value whose parts
-  // move or are not stated (a queue, a dynamic or an associative array, a
-  // string, a union) says only that the whole of that value may have changed,
-  // so a wait whose event is a change in the part's value compares it itself.
-  bool change_told = true;
-};
-
-// The part `path` names as a wait watches it. Its steps to storage are named
-// by the number each has in the path a wait watches, and the steps within the
-// value that storage holds by the positions they reach; the two differ from
-// the path's own halves only where a wait's path does -- an entry of an
-// associative array, which no such path names, and a character of a string,
-// which one does.
-[[nodiscard]] auto WatchedPartOf(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    const AccessPath& path) -> WatchedPart;
 
 // The number one step of a path is named by in the path a wait watches, none
 // where the step selects a part no such path names -- an entry of an

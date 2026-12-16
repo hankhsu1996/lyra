@@ -7,10 +7,11 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/hir/compilation_unit.hpp"
+#include "lyra/hir/packed_layout.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_definition.hpp"
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
-#include "lyra/lowering/hir_to_mir/packed_projection.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -46,32 +47,17 @@ auto TranslateSignedness(hir::Signedness s) -> mir::Signedness {
                                        : mir::Signedness::kUnsigned;
 }
 
-// A packed array is one vector of bits (LRM 7.4.1): as many elements as its
-// dimension spans, each as wide as its element type. The bits take as many
-// values as the element's do.
-auto IntegralOfPackedArray(
-    const UnitLowerer& unit_lowerer, const hir::PackedArrayType& packed)
-    -> mir::IntegralType {
-  const mir::IntegralType element =
-      unit_lowerer.Unit()
-          .types.Get(unit_lowerer.TranslateType(packed.element_type))
-          .Integral();
+// A packed array, structure or union is one vector of bits (LRM 7.4.1, 7.2.1,
+// 7.3.1), as wide as its declaration lays it out.
+auto IntegralOfPacked(
+    const hir::CompilationUnit& hir, const hir::Type& packed,
+    hir::Signedness signedness) -> mir::IntegralType {
   return mir::IntegralType{
-      .bit_width = packed.dim.ElementCount() * element.bit_width,
-      .signedness = TranslateSignedness(packed.signedness),
-      .state_kind = element.state_kind,
-  };
-}
-
-// The vector a packed aggregate's members project onto (LRM 7.2.1 / 7.3.1 /
-// 7.3.2): as wide as its members place it, `logic` iff any member is 4-state.
-auto IntegralOfPackedAggregate(
-    const PackedProjection& layout, hir::Signedness signedness)
-    -> mir::IntegralType {
-  return mir::IntegralType{
-      .bit_width = layout.bit_width,
+      .bit_width = hir::BitWidthOf(hir, packed),
       .signedness = TranslateSignedness(signedness),
-      .state_kind = layout.state_kind,
+      .state_kind = hir::IsFourState(hir, packed)
+                        ? mir::IntegralStateKind::kFourState
+                        : mir::IntegralStateKind::kTwoState,
   };
 }
 
@@ -255,18 +241,16 @@ auto UnitLowerer::TranslateType(const hir::Type& type)
             }};
           },
           [&](const hir::PackedArrayType& src) -> std::optional<mir::Type> {
-            return mir::Type{IntegralOfPackedArray(*this, src)};
+            return mir::Type{IntegralOfPacked(Hir(), type, src.signedness)};
           },
           // A packed aggregate is the vector its members project onto: every
           // value operation runs on that vector, and a member is reached as a
           // part-select of it, placed where the select is lowered.
           [&](const hir::PackedStructType& src) -> std::optional<mir::Type> {
-            return mir::Type{IntegralOfPackedAggregate(
-                ProjectPackedAggregate(*this, type), src.signedness)};
+            return mir::Type{IntegralOfPacked(Hir(), type, src.signedness)};
           },
           [&](const hir::PackedUnionType& src) -> std::optional<mir::Type> {
-            return mir::Type{IntegralOfPackedAggregate(
-                ProjectPackedAggregate(*this, type), src.signedness)};
+            return mir::Type{IntegralOfPacked(Hir(), type, src.signedness)};
           },
           [&](const hir::EnumType& declared) -> std::optional<mir::Type> {
             // An enumeration keeps a MIR type of its own, carrying its base

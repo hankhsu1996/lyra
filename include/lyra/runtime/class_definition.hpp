@@ -33,9 +33,14 @@ struct ObjectHeader {
     const value::ObjectRef& ref, const abi::ObjectDefinition* cls)
     -> value::ObjectRef;
 
-// The table of the bodies answering what the interface class `iface` declares
-// itself, on an object of the class `object_class` defines, which implements
-// it (LRM 8.26.5).
+// What the class `object_class` defines states of the interface class `iface`,
+// which it implements (LRM 8.26.5): the table of the bodies answering what
+// `iface` declares itself, and beside it what each of them accesses.
+[[nodiscard]] auto InterfaceRowOf(
+    const abi::ObjectDefinition* object_class,
+    const abi::ObjectDefinition* iface) -> const abi::InterfaceRow&;
+
+// The table of that row, which a call through the interface dispatches on.
 [[nodiscard]] auto InterfaceTableOf(
     const abi::ObjectDefinition* object_class,
     const abi::ObjectDefinition* iface) -> const void*;

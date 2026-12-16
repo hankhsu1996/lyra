@@ -22,7 +22,7 @@ auto BoundFramesOnBody(
     -> std::optional<mir::CallableCode>;
 
 // The same for what a unit declares that no body is: a closure's fields, the
-// unit's constants and each class's definition, which come first because a
+// unit's constants and each static datum it defines, which come first because a
 // closure is as large as its captures as it holds them, so no body may ask
 // before this.
 auto BoundFramesOfDeclarations(mir::CompilationUnit unit)

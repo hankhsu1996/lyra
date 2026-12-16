@@ -498,13 +498,6 @@ struct EmittedCall {
   std::vector<CompletionWriteback> writebacks;
 };
 
-// A callee once its operands exist: how the call names it, and the engine
-// handle leading the arguments the source wrote where the callee takes one.
-struct ResolvedCallee {
-  mir::Callee callee;
-  std::optional<mir::ExprId> leading;
-};
-
 // The borrowed pointer an instance method's body reads as its `self`. `this`
 // is the running body's own self binding, which is already such a pointer;
 // any other handle is evaluated and the managed wrapper opened to reach the
@@ -896,35 +889,29 @@ void HeldActuals::HoldStartValue(
       type);
 }
 
+namespace {
+
+// The function the scope declaring the import `ref` names evaluates the default
+// of its formal at `position` with (LRM 13.5.3, 35.5.4).
 template <ExprLowerer Lowerer>
-auto EvaluateImportDefault(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::ForeignImportRef& ref,
-    std::size_t position, const HeldActuals& held)
-    -> diag::Result<EvaluatedDefault> {
+auto ImportDefaultEvaluation(
+    Lowerer& lowerer, const hir::ForeignImportRef& ref, std::size_t position)
+    -> DefaultEvaluation {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   if (!ref.declaring_scope.has_value()) {
     throw InternalError(
-        "EvaluateImportDefault: a call leaving a formal to its default names "
+        "ImportDefaultEvaluation: a call leaving a formal to its default names "
         "the scope evaluating it");
-  }
-  const hir::ForeignImportDecl& import =
-      unit_lowerer.Hir().foreign_imports.Get(ref.id);
-  std::vector<mir::ExprId> earlier;
-  const std::span<const mir::ExprId> before = held.Before(position);
-  for (std::size_t j = 0; j < before.size(); ++j) {
-    if (support::CrossesAtFormalType(import.params[j].passing)) {
-      earlier.push_back(before[j]);
-    }
   }
   const auto named = [&](const auto& defaults) -> const auto& {
     if (position >= defaults.size() || !defaults[position].has_value()) {
       throw InternalError(
-          "EvaluateImportDefault: a formal left to its default has one its "
+          "ImportDefaultEvaluation: a formal left to its default has one its "
           "scope evaluates");
     }
     return *defaults[position];
   };
-  const DefaultEvaluation evaluation = std::visit(
+  return std::visit(
       Overloaded{
           [&](const hir::OwnDeclaringScope& own) {
             const hir::StructuralSubroutineId evaluator = named(own.defaults);
@@ -970,6 +957,27 @@ auto EvaluateImportDefault(
                 .passing = ResultPassingOf(prototype.result_direction)};
           }},
       *ref.declaring_scope);
+}
+
+}  // namespace
+
+template <ExprLowerer Lowerer>
+auto EvaluateImportDefault(
+    Lowerer& lowerer, const WalkFrame& frame, const hir::ForeignImportRef& ref,
+    std::size_t position, const HeldActuals& held)
+    -> diag::Result<EvaluatedDefault> {
+  UnitLowerer& unit_lowerer = lowerer.Owner();
+  const hir::ForeignImportDecl& import =
+      unit_lowerer.Hir().foreign_imports.Get(ref.id);
+  std::vector<mir::ExprId> earlier;
+  const std::span<const mir::ExprId> before = held.Before(position);
+  for (std::size_t j = 0; j < before.size(); ++j) {
+    if (support::CrossesAtFormalType(import.params[j].passing)) {
+      earlier.push_back(before[j]);
+    }
+  }
+  const DefaultEvaluation evaluation =
+      ImportDefaultEvaluation(lowerer, ref, position);
   auto handle = EvaluateHandle(lowerer, frame, evaluation.form);
   if (!handle) return std::unexpected(std::move(handle.error()));
   return EvaluatedDefault{
@@ -1424,198 +1432,74 @@ auto LowerSubroutineCall(
 
 namespace {
 
-// What a function an implicit list follows reports, made the way a wait hands
-// a call its report: every formal bound to what it starts as, each default the
-// call leaves asked of the function evaluating it, and the body entered with
-// the report, which runs nothing of it.
+// The bodies a call of a function enters: the function, and the function
+// evaluating each default the call leaves to it, which is made on the handle
+// the function is (LRM 13.5.3).
 template <ExprLowerer Lowerer>
-auto EmitReportingFunctionCall(
+auto FunctionBodiesEntered(
     Lowerer& lowerer, const WalkFrame& frame, const hir::Expr& hir_call,
-    const hir::CallExpr& call, mir::LocalId report) -> diag::Result<void> {
-  mir::CompilationUnit& unit = lowerer.Owner().Unit();
+    const hir::CallExpr& call) -> diag::Result<std::vector<ResolvedCallee>> {
   const std::optional<SubroutineCallee> planned = PlanSubroutineCall(
       lowerer, call, lowerer.Owner().TranslateType(hir_call.type));
   if (!planned.has_value() || planned->kind != hir::SubroutineKind::kFunction) {
     throw InternalError(
-        "EmitReportingFunctionCall: a call an implicit list follows names "
+        "FunctionBodiesEntered: a call an implicit list follows names "
         "something other than a function");
   }
-  const SubroutineCallee& plan = *planned;
-  // Built from the call the list follows, so a callee that reports where it
-  // was called is told that call.
-  mir::Builder block = frame.Builder().At(hir_call.span);
-
-  const mir::TypeId payload_type =
-      CompletionPayloadType(unit, plan.completion.components);
-  const mir::TypeId call_result_type =
-      SubroutineCallType(unit, plan.kind, payload_type);
-  const std::vector<hir::ExprId> operands = RequiredOperands(call);
-  const bool omits_any = OmitsAny(lowerer.HirExprs(), operands);
-  // What the function reads is fixed by its text, so the order the call's
-  // operands run in decides nothing here, and the object is formed first.
-  auto handle =
-      omits_any ? EvaluateSharedHandle(
-                      lowerer, frame, plan.form,
-                      HeldHandleOf(lowerer.HirExprs(), plan.form, omits_any))
-                : EvaluateHandle(lowerer, frame, plan.form);
+  auto handle = EvaluateHandle(lowerer, frame, planned->form);
   if (!handle) return std::unexpected(std::move(handle.error()));
-  ResolvedCallee resolved =
-      ResolveCalleeOn(lowerer.Owner(), block, plan.form, *handle);
-
-  std::vector<mir::ExprId> call_args;
-  if (resolved.leading.has_value()) {
-    call_args.push_back(*resolved.leading);
-  }
-  if (operands.size() != plan.completion.formals.size()) {
-    throw InternalError(
-        "EmitReportingFunctionCall: argument / formal count mismatch");
-  }
-  HeldActuals held(unit, operands.size(), omits_any);
-  for (std::size_t i = 0; i < operands.size(); ++i) {
-    const CompletionLayout::Formal& formal = plan.completion.formals[i];
-    const hir::TypeId actual_type = lowerer.HirExprs().Get(operands[i]).type;
-    switch (formal.direction) {
-      // What the function would write back is no part of the list, which
-      // writes nothing back.
-      case hir::ParamDirection::kOutput:
-        held.HoldStartValue(frame, i, formal.type);
-        break;
-      // A formal starts at its own type's default, which it can always hold,
-      // as an actual of another type -- an `inout` one of another number of
-      // elements -- need not convert to it. One taking a value of any type
-      // keeps the type it is handed, so it starts at the actual's default.
-      case hir::ParamDirection::kInput:
-      case hir::ParamDirection::kInOut: {
-        const mir::ExprId value =
-            TakenAsAny(lowerer.Owner(), formal.type, actual_type)
-                ? MadeAny(
-                      lowerer.Owner(), block, actual_type,
-                      block.Add(BuildDefaultValueFromHir(
-                          lowerer.Owner(), block, actual_type)),
-                      formal.type)
-                : block.Add(BuildDefaultValueExpr(unit, block, formal.type));
-        call_args.push_back(held.HoldValue(frame, i, value));
-        break;
-      }
-      // What the function reads through a `ref` formal is what the call binds
-      // there, which the caller's text states, or, where the call leaves the
-      // formal to its default, the function evaluating that default. A
-      // reference to a value of any type refers to nothing here, since the
-      // function writes nothing through it.
-      case hir::ParamDirection::kRef:
-      case hir::ParamDirection::kConstRef: {
-        const mir::TypeId reference =
-            *ParamTypeOf(unit, formal.type, formal.direction);
-        if (unit.types.Get(formal.type)
-                .IsDeclaredBy(support::LibraryDecl::kAny)) {
-          call_args.push_back(held.HoldReference(
-              frame, i,
-              block.Add(
-                  mir::Expr{
-                      .data =
-                          mir::CallExpr{
-                              .callee = mir::Construct{}, .arguments = {}},
-                      .type = reference})));
-          break;
-        }
-        const mir::TypeId value_type =
-            lowerer.Owner().TranslateType(actual_type);
-        const mir::LocalId temporary = DeclareLocal(
-            frame, block.Add(BuildDefaultValueFromHir(
-                       lowerer.Owner(), block, actual_type)));
-        call_args.push_back(held.HoldReference(
-            frame, i,
-            AtType(
-                unit, block,
-                BuildReferenceArg(
-                    unit, block,
-                    block.Add(mir::MakeLocalRefExpr(temporary, value_type)),
-                    value_type),
-                reference)));
-        break;
-      }
-    }
-  }
-  // A default is part of what the call reads and writes (LRM 13.5.3), so the
-  // function evaluating each one the call leaves is asked too, handed what
-  // every formal before it starts as.
+  mir::Builder block = frame.Builder();
+  std::vector<ResolvedCallee> entered{
+      ResolveCalleeOn(lowerer.Owner(), block, planned->form, *handle)};
+  const std::vector<hir::ExprId> operands = RequiredOperands(call);
   for (std::size_t i = 0; i < operands.size(); ++i) {
     if (!std::holds_alternative<hir::CalleeDefaultExpr>(
             lowerer.HirExprs().Get(operands[i]).data)) {
       continue;
     }
-    block.AppendStmt(
-        mir::ExprStmt{
-            .expr = EvaluateOmitted(
-                        lowerer.Owner(),
-                        frame.WithEvaluationContext(
-                            ReportingEvaluation{.report = report}),
-                        plan, i, *handle, held.Before(i))
-                        .answer});
+    if (i >= planned->defaults.size() || !planned->defaults[i].has_value()) {
+      throw InternalError(
+          "FunctionBodiesEntered: an omitted formal has a default its callee "
+          "evaluates");
+    }
+    entered.push_back(ResolveCalleeOn(
+        lowerer.Owner(), block, planned->defaults[i]->form, *handle));
   }
-  call_args.push_back(block.ReadLocal(report, unit.builtins.access_report_ptr));
-  block.AppendStmt(
-      mir::ExprStmt{
-          .expr = block.Add(
-              mir::Expr{
-                  .data =
-                      mir::CallExpr{
-                          .callee = std::move(resolved.callee),
-                          .arguments = std::move(call_args)},
-                  .type = call_result_type})});
-  return {};
+  return entered;
 }
 
-// What a DPI-C import an implicit list follows reports: nothing of its foreign
-// body, which reads nothing a list can hold, and what each default the call
-// leaves reads and writes, asked of the function the declaring scope evaluates
-// it with (LRM 35.5.4, 13.5.3), handed what every formal before it starts as.
+// The bodies a call of a DPI-C import enters: none of its foreign body, which
+// reads nothing a list can hold, and the function the declaring scope evaluates
+// each default the call leaves with (LRM 35.5.4, 13.5.3).
 template <ExprLowerer Lowerer>
-auto EmitReportingImportCall(
+auto ImportBodiesEntered(
     Lowerer& lowerer, const WalkFrame& frame, const hir::CallExpr& call,
-    const hir::ForeignImportRef& ref, mir::LocalId report)
-    -> diag::Result<void> {
-  UnitLowerer& unit_lowerer = lowerer.Owner();
-  const hir::ForeignImportDecl& import =
-      unit_lowerer.Hir().foreign_imports.Get(ref.id);
-  const std::vector<hir::ExprId> operands = RequiredOperands(call);
-  if (operands.size() != import.params.size()) {
-    throw InternalError(
-        "EmitReportingImportCall: argument / formal count mismatch");
-  }
-  HeldActuals held(
-      unit_lowerer.Unit(), operands.size(),
-      OmitsAny(lowerer.HirExprs(), operands));
-  // An open array has no type of its own to start at, and no default's
-  // function takes it.
-  for (std::size_t i = 0; i < operands.size(); ++i) {
-    if (support::CrossesAtFormalType(import.params[i].passing)) {
-      held.HoldStartValue(
-          frame, i, unit_lowerer.TranslateType(import.params[i].sv_type));
-    }
-  }
+    const hir::ForeignImportRef& ref)
+    -> diag::Result<std::vector<ResolvedCallee>> {
   mir::Builder block = frame.Builder();
+  std::vector<ResolvedCallee> entered;
+  const std::vector<hir::ExprId> operands = RequiredOperands(call);
   for (std::size_t i = 0; i < operands.size(); ++i) {
     if (!std::holds_alternative<hir::CalleeDefaultExpr>(
             lowerer.HirExprs().Get(operands[i]).data)) {
       continue;
     }
-    auto answered = EvaluateImportDefault(
-        lowerer,
-        frame.WithEvaluationContext(ReportingEvaluation{.report = report}), ref,
-        i, held);
-    if (!answered) return std::unexpected(std::move(answered.error()));
-    block.AppendStmt(mir::ExprStmt{.expr = answered->answer});
+    const DefaultEvaluation evaluation =
+        ImportDefaultEvaluation(lowerer, ref, i);
+    auto handle = EvaluateHandle(lowerer, frame, evaluation.form);
+    if (!handle) return std::unexpected(std::move(handle.error()));
+    entered.push_back(
+        ResolveCalleeOn(lowerer.Owner(), block, evaluation.form, *handle));
   }
-  return {};
+  return entered;
 }
 
 }  // namespace
 
 template <ExprLowerer Lowerer>
-auto EmitReportingCall(
-    Lowerer& lowerer, const WalkFrame& frame, hir::ExprId call_id,
-    mir::LocalId report) -> diag::Result<void> {
+auto ResolveBodiesEntered(
+    Lowerer& lowerer, const WalkFrame& frame, hir::ExprId call_id)
+    -> diag::Result<std::vector<ResolvedCallee>> {
   // What the base a static method is called through reads is the list's own,
   // from the text; the call is what the list follows.
   const hir::Expr& hir_call =
@@ -1623,16 +1507,16 @@ auto EmitReportingCall(
   const auto* call = std::get_if<hir::CallExpr>(&hir_call.data);
   if (call == nullptr) {
     throw InternalError(
-        "EmitReportingCall: a call an implicit list follows names an "
+        "ResolveBodiesEntered: a call an implicit list follows names an "
         "expression that is not a call");
   }
   const auto function = [&] {
-    return EmitReportingFunctionCall(lowerer, frame, hir_call, *call, report);
+    return FunctionBodiesEntered(lowerer, frame, hir_call, *call);
   };
-  const auto none = []() -> diag::Result<void> {
+  const auto none = []() -> diag::Result<std::vector<ResolvedCallee>> {
     throw InternalError(
-        "EmitReportingCall: a call an implicit list follows names something "
-        "other than a function");
+        "ResolveBodiesEntered: a call an implicit list follows names "
+        "something other than a function");
   };
   return std::visit(
       Overloaded{
@@ -1642,7 +1526,7 @@ auto EmitReportingCall(
           [&](const hir::MethodCallRef&) { return function(); },
           [&](const hir::StaticMethodCallRef&) { return function(); },
           [&](const hir::ForeignImportRef& ref) {
-            return EmitReportingImportCall(lowerer, frame, *call, ref, report);
+            return ImportBodiesEntered(lowerer, frame, *call, ref);
           },
           [&](const hir::SystemSubroutineRef&) { return none(); },
           [&](const hir::BuiltinMethodRef&) { return none(); },
@@ -1721,12 +1605,12 @@ template auto EmitConstructionActuals(
     std::span<const hir::ExprId>, const std::function<mir::ExprId()>&)
     -> diag::Result<std::vector<mir::ExprId>>;
 
-template auto EmitReportingCall(
-    ProcessLowerer&, const WalkFrame&, hir::ExprId, mir::LocalId)
-    -> diag::Result<void>;
-template auto EmitReportingCall(
-    const StructuralScopeLowerer&, const WalkFrame&, hir::ExprId, mir::LocalId)
-    -> diag::Result<void>;
+template auto ResolveBodiesEntered(
+    ProcessLowerer&, const WalkFrame&, hir::ExprId)
+    -> diag::Result<std::vector<ResolvedCallee>>;
+template auto ResolveBodiesEntered(
+    const StructuralScopeLowerer&, const WalkFrame&, hir::ExprId)
+    -> diag::Result<std::vector<ResolvedCallee>>;
 
 template auto LowerSubroutineCall(
     ProcessLowerer&, WalkFrame, const hir::CallExpr&, mir::TypeId)

@@ -16,7 +16,9 @@
 #include "lyra/hir/binary_op.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/operands.hpp"
+#include "lyra/hir/packed_layout.hpp"
 #include "lyra/hir/place.hpp"
+#include "lyra/hir/position_map.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/with_clause_depth.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
@@ -30,7 +32,6 @@
 #include "lyra/lowering/hir_to_mir/expression/inside.hpp"
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/inside_predicate.hpp"
-#include "lyra/lowering/hir_to_mir/packed_projection.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
@@ -309,8 +310,9 @@ class PositionTermArithmetic {
 };
 
 // The receiver a select of `base` numbers its parts by.
-auto MapOfSelected(const ConstraintWriter& w, hir::ExprId base) -> PositionMap {
-  return PositionMapOf(w.Lowerer().Owner(), HirExpr(w, base).type);
+auto MapOfSelected(const ConstraintWriter& w, hir::ExprId base)
+    -> hir::PositionMap {
+  return hir::PositionMapOf(w.Lowerer().Owner().Hir(), HirExpr(w, base).type);
 }
 
 auto SelectTerm(
@@ -318,14 +320,14 @@ auto SelectTerm(
     -> diag::Result<mir::ExprId> {
   auto whole = TermOf(w, sel.base_value);
   if (!whole) return whole;
-  const PositionMap map = MapOfSelected(w, sel.base_value);
-  const SliceStart<hir::ExprId> start =
-      SliceStartOf(sel.bounds, map, SliceCount(w.Unit(), MirTypeOf(w, id)));
+  const hir::PositionMap map = MapOfSelected(w, sel.base_value);
+  const hir::SliceStart<hir::ExprId> start = hir::SliceStartOf(
+      sel.bounds, map, SliceCount(w.Unit(), MirTypeOf(w, id)));
   auto index = PositionTerm(w, start.index);
   if (!index) return index;
   return PartTerm(
       w, *whole,
-      PositionOfIndex(map, *index, start.shift, PositionTermArithmetic(w)),
+      hir::PositionOfIndex(map, *index, start.shift, PositionTermArithmetic(w)),
       WidthOf(w, id));
 }
 
@@ -907,15 +909,15 @@ auto ReductionTerm(
 // one, as a member through a null handle at a position the call may take is.
 auto TaggedMemberTerm(
     const ConstraintWriter& w, hir::ExprId id, mir::LocalId whole,
-    const PackedProjection& projection, base::ComponentIndex member,
+    const hir::PackedLayout& layout, base::ComponentIndex member,
     mir::ExprId bits) -> diag::Result<mir::ExprId> {
-  const auto tag_width = static_cast<std::int64_t>(projection.tag_bits);
+  const auto tag_width = static_cast<std::int64_t>(layout.tag_bits);
   const mir::LocalId tag = w.Bind(
       w.Unit().builtins.machine_int64,
       PartTerm(
           w, w.ReadTerm(whole),
           NumberTerm(
-              w, static_cast<std::int64_t>(projection.bit_width) - tag_width),
+              w, static_cast<std::int64_t>(layout.bit_width) - tag_width),
           tag_width));
   auto other = TermStated(w, [&](mir::LocalId result) {
     return WhereHolds(
@@ -1183,7 +1185,7 @@ auto TermOf(const ConstraintWriter& w, hir::ExprId id)
             if (!index) return index;
             return PartTerm(
                 w, *whole,
-                PositionOfIndex(
+                hir::PositionOfIndex(
                     MapOfSelected(w, e.base_value), *index, 0,
                     PositionTermArithmetic(w)),
                 WidthOf(w, id));
@@ -1196,31 +1198,30 @@ auto TermOf(const ConstraintWriter& w, hir::ExprId id)
           // the random variables its arguments are written with are chosen
           // first, so the call reads them as chosen.
           [&](const hir::CallExpr&) { return ComputedFirst(w, id, ValueTerm); },
-          // A member lies where the packed aggregate's projection puts it
-          // (LRM 7.2.1, 7.3.1).
+          // A member lies where the packed aggregate's layout puts it (LRM
+          // 7.2.1, 7.3.1).
           [&](const hir::MemberAccessExpr& e) -> diag::Result<mir::ExprId> {
-            const PackedProjection projection = ProjectPackedAggregate(
-                w.Lowerer().Owner(), w.Lowerer().Owner().Hir().types.Get(
-                                         HirExpr(w, e.base_value).type));
+            const hir::CompilationUnit& hir = w.Lowerer().Owner().Hir();
+            const hir::PackedLayout layout = hir::PackedLayoutOf(
+                hir, hir.types.Get(HirExpr(w, e.base_value).type));
             auto whole = TermOf(w, e.base_value);
             if (!whole) return whole;
             const auto bits_of = [&](mir::ExprId value) {
               return PartTerm(
                   w, value,
                   NumberTerm(
-                      w, static_cast<std::int64_t>(
-                             projection.members.at(e.field_index.value)
-                                 .bit_offset)),
+                      w,
+                      static_cast<std::int64_t>(
+                          layout.members.at(e.field_index.value).bit_offset)),
                   WidthOf(w, id));
             };
-            if (projection.tag_bits == 0) {
+            if (layout.tag_bits == 0) {
               return bits_of(*whole);
             }
             const mir::LocalId held =
                 w.Bind(w.Unit().builtins.machine_int64, *whole);
             return TaggedMemberTerm(
-                w, id, held, projection, e.field_index,
-                bits_of(w.ReadTerm(held)));
+                w, id, held, layout, e.field_index, bits_of(w.ReadTerm(held)));
           },
           // A name, a constant and a property are either a variable of the
           // problem or a value the constraint reads, which are answered above.
@@ -1402,11 +1403,12 @@ auto ElementsInserted(
   const mir::LocalId value = w.Bind(
       w.Unit().builtins.machine_int64,
       fill.has_value() ? fill->term : NumberTermOfWidth(w, 0, width));
-  const PositionMap map = PositionMapOf(w.Lowerer().Owner(), array_type);
+  const hir::PositionMap map =
+      hir::PositionMapOf(w.Lowerer().Owner().Hir(), array_type);
   for (const auto& [index, element] : inserts) {
     const mir::LocalId position = w.Bind(
         w.Unit().builtins.machine_int64,
-        PositionOfIndex(
+        hir::PositionOfIndex(
             map, AsPosition(w, index), 0, PositionTermArithmetic(w)));
     const auto placed = [&](mir::ExprId bits) {
       return w.Term(

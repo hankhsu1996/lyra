@@ -10,7 +10,6 @@
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir_transform/pass.hpp"
-#include "lyra/source/source_manager.hpp"
 #include "lyra/support/combinational_updates.hpp"
 #include "lyra/support/process_hints.hpp"
 
@@ -67,14 +66,13 @@ auto LowerUnitToExecutable(
     const TypeOperationCollection& collection, diag::DiagnosticSink& sink)
     -> std::optional<lir::CompilationUnit>;
 
-// The form defining each static datum the code of `unit` names, which a target
-// compiles beside that code, its pieces of source lying where `positions`
-// says. The code only declares each datum, so the code's form reads no
-// position, and text that only moves changes this form alone. It reads the
-// data the unit counts once its code is lowered, which the bodies built while
-// lowering it may add to.
+// The form defining each static datum of `unit` the build defines, at the
+// value `values` gives it, which a target compiles beside the unit's code. The
+// code only declares each datum, so the code's form reads no position, and
+// text that only moves changes this form alone. The values are read once the
+// code is lowered, since the bodies built while lowering it may add data.
 auto LowerStaticData(
-    const mir::CompilationUnit& unit, const source::PresumedLocs& positions)
+    const mir::CompilationUnit& unit, const mir::StaticDataDefinitions& values)
     -> lir::CompilationUnit;
 
 }  // namespace lyra::compiler

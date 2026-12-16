@@ -20,11 +20,6 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-// What a continuous drive writes, named in the body it is asked for: the
-// drive is stated once and written into its Resolve step, its Initialize step
-// and its own body, each a body of its own.
-using DriveDestination = std::function<diag::Result<Lvalue>(const WalkFrame&)>;
-
 // A continuous assignment of the scope, lowered as the drive it states (LRM
 // 10.3).
 auto LowerContinuousAssign(
@@ -66,7 +61,8 @@ using DriveSource = std::variant<const hir::Expr*, BuiltDrive>;
 
 // A continuous drive as its caller states it: where it writes, what it gives,
 // the strengths it gives a 0 and a 1 at (LRM 28.11), what its transitions are
-// of, the delays they take (LRM 10.3.3, 28.16), and what it waits on.
+// of, the delays they take (LRM 10.3.3, 28.16), what it waits on, and the
+// parts it writes.
 struct ContinuousDrive {
   DriveDestination destination;
   DriveSource source;
@@ -74,6 +70,7 @@ struct ContinuousDrive {
   TransitionOf transition;
   std::optional<hir::Delay3> delay;
   std::span<const hir::StaticPrefix> sensitivity;
+  DriveWrites writes;
 };
 
 // Lowers `drive` (LRM 10.3.2), answering the code of the process it runs,

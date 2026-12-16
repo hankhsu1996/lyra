@@ -250,8 +250,7 @@ auto ReadingOfValueChange(
     if (!reported_to.has_value()) {
       return watched_part(evaluation);
     }
-    auto reported = ReportCells(lowerer, evaluation, *reported_to, cells);
-    if (!reported) return std::unexpected(std::move(reported.error()));
+    ReportCells(lowerer, evaluation, *reported_to, cells);
     return EvaluatedReporting(
         lowerer.Owner(), evaluation, *reported_to, watched_part);
   }();
@@ -1151,8 +1150,7 @@ auto LowerWaitStmt(
   BlockBuilder test(loop_frame);
   const WalkFrame test_frame =
       test.Frame().WithEvaluationContext(ReportingEvaluation{.report = report});
-  auto cells = ReportCells(process, test_frame, report, w.cells);
-  if (!cells) return std::unexpected(std::move(cells.error()));
+  ReportCells(process, test_frame, report, w.cells);
   auto cond_id = EvaluatedReporting(
       process.Owner(), test_frame, report,
       [&](const WalkFrame& at) -> diag::Result<mir::ExprId> {

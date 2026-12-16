@@ -41,6 +41,13 @@ struct StepFollowing {
   bool written;
 };
 
+// A part is handed to the library as the steps that reach it and a run of
+// positions within the value they reach: its first position and how many there
+// are. A run of none names nothing, as a select lying wholly outside what it
+// selects from does (LRM 7.4.5, 11.5.1); this count names no run at all, the
+// whole of what the steps reach.
+inline constexpr std::int64_t kWholePartCount = -1;
+
 [[nodiscard]] constexpr auto FollowingOf(PartStep step) -> StepFollowing {
   switch (step) {
     case PartStep::kElement:

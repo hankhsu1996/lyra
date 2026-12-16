@@ -243,6 +243,12 @@ auto StaticDataSymbol(std::string_view body_name, std::uint32_t ordinal)
       {SymbolPart::Name(body_name), SymbolPart::Ordinal(ordinal)});
 }
 
+auto AccessesOfSymbol(std::string_view callable) -> std::string {
+  return SymbolName(
+      SymbolCategory::kStaticData,
+      {SymbolPart::Name(callable), SymbolPart::Name("accesses")});
+}
+
 namespace {
 
 // `type` spelled onto `out`: a letter for its kind, then each fact that fixes

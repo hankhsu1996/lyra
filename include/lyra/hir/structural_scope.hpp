@@ -25,6 +25,7 @@
 #include "lyra/hir/continuous_assign.hpp"
 #include "lyra/hir/covergroup.hpp"
 #include "lyra/hir/covergroup_ref.hpp"
+#include "lyra/hir/derived_position_id.hpp"
 #include "lyra/hir/described_data_object.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/foreign_export.hpp"
@@ -592,7 +593,11 @@ struct LeftUnconnected {
 // expression, or, only for an input, what it receives left unconnected;
 // `sensitivity` is the read set the implied continuous assignment waits on
 // (the peer's reads for an input port, the child port for an output port;
-// empty for a `ref` port). HIR holds it verbatim and HIR-to-MIR realizes it.
+// empty for a `ref` port), and `writes` the parts it writes (the part of the
+// child's member the port stands for, for an input port; the peer's, for an
+// output port). An input whose member owns no cell writes a cell HIR-to-MIR
+// keeps for it, which no expression names, so its `writes` are empty. HIR
+// holds it verbatim and HIR-to-MIR realizes it.
 //
 // A bidirectional port is not one of these, nor is an input or an output that
 // merges the nets it connects (LRM 23.3.3.7). Nothing crosses either in any
@@ -603,6 +608,7 @@ struct DataPortConnection {
   PortEndpoint endpoint;
   std::variant<ExprId, LeftUnconnected> peer;
   std::vector<StaticPrefix> sensitivity;
+  std::vector<StaticPrefix> writes;
 
   auto operator==(const DataPortConnection&) const -> bool = default;
 };
@@ -956,6 +962,12 @@ struct StructuralScope {
   // code reads as an elaboration constant; each object's own are its
   // construction's.
   std::uint32_t elaboration_constant_count = 0;
+  // The numbers of parts its code names that differ between its objects, each
+  // a `longint` expression over the values the object is constructed with and
+  // the constants it settles from them, evaluated once as the object is built
+  // and held for as long as it lives (LRM 11.5.3: the indices of a static
+  // prefix are constants). Equal expressions are one.
+  base::Arena<ExprId, DerivedPositionId> derived_positions;
 
   // The arenas holding every tree this scope's expressions name: its patterns
   // alone, since no property, sequence or constraint is written in a scope.

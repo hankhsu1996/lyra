@@ -1099,45 +1099,39 @@ enum class BuiltinFn : std::uint16_t {
   kWaitUntilWatch,
   // What an evaluation states the places it reached in (LRM 9.4.2): the report
   // a waited evaluation hands on; one no evaluation makes, a procedure's
-  // implicit list, whose calls state what they read and never run; one a
-  // constant function call hands on (LRM 13.4.3), which nothing is stated
-  // into; a place it reads and the bits it reads there, and the same with the
-  // watch of a part whose value an implicit list compares; an object a
-  // property is read on, which the wait watches without keeping it; a place
-  // the list excludes that no write landing as the body runs reaches -- a
-  // static it declares, a nonblocking target; a part the body writes as it
-  // runs, all of it or somewhere inside; settling what was reported as a
-  // procedure's implicit list (LRM 9.2.2.2.1), which keeps what was read less
-  // what it excludes; whether a function collecting into a report, by its name
-  // and what it runs on, goes on at all, which only the first time it is
-  // reached does; whether a function handed a report runs -- one an evaluation
-  // or a constant function call handed it does -- whether what it reads is
-  // asked, and whether it runs the body a constant function call runs; and the
-  // extent of the evaluation itself, while which an exported function foreign
-  // code calls reports into it, together with the report that exported
+  // implicit list; one a constant function call hands on (LRM 13.4.3), which
+  // nothing is stated into; a place it reads and the bits it reads there, and
+  // the same with the watch of a part whose value an implicit list compares;
+  // an object a property is read on, which the wait watches without keeping
+  // it; what a body accesses -- the constant stating it, and what the body runs
+  // on -- as the report's purpose asks, every function its calls reach
+  // followed; the cells the text of a body a waited evaluation runs reads, as
+  // it is entered; settling what was reported as a procedure's implicit list
+  // (LRM 9.2.2.2.1), which keeps what was read less what it excludes; whether
+  // a function handed a report runs the body a constant function call runs;
+  // and the extent of the evaluation itself, while which an exported function
+  // foreign code calls reports into it, together with the report that exported
   // function asks for (LRM 35.5.3); and emptying a waited evaluation's report
   // as its statement is left, so what it was handed whole is not kept past the
   // statement. A body reading something no wait can watch yet refuses a report
-  // that asks what it reads.
+  // that asks what it reads. What a body's own computation of what it accesses
+  // works out from the object it runs on is stored where the library asked for
+  // it: a position its text leaves to that object, and the observation of a
+  // part whose value only a comparison tells changed.
   kAccessReportForWaitedEvaluation,
   kAccessReportForImplicitList,
   kAccessReportForConstantEvaluation,
   kAccessReportAdd,
-  kAccessReportAddCompared,
   kAccessReportAddObject,
-  kAccessReportExclude,
-  kAccessReportAddWritten,
-  kAccessReportAddWrittenSomewhereInside,
+  kAccessReportReportAccesses,
+  kAccessReportReportCellsRead,
   kAccessReportSettleAsImplicitList,
-  kAccessReportVisit,
-  kAccessReportRunsTheBody,
-  kAccessReportStatesReads,
   kAccessReportEvaluatesAsConstant,
   kAccessReportBeginEvaluation,
   kAccessReportEndEvaluation,
   kAccessReportClear,
   kEvaluationInProgress,
-  kRefuseReport,
+  kStoreObservation,
   // LRM 20.3 simulation-time read functions. Each takes the runtime handle
   // and the calling scope's unit power; the runtime scales the design-global
   // tick down to that unit. `$time` rounds and yields a 64-bit `time`,

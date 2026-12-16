@@ -135,26 +135,34 @@ that identity is the suspect, not the analysis.
    the one layer that publishes types across a boundary, and a unit's identities depend on nothing
    outside it, so units lower in parallel and a cached unit is read back with its own._
 9. A part of a value is the select the source wrote. A select whose index is a genvar or a parameter
-   stays an ordinary select of that expression, evaluated by each construction with its own value,
-   and so does what a body reads or waits on: the longest static prefixes its text writes. A
-   part-select's type is a vector as wide as the select, numbered from zero in the direction of the
-   value it selects from, since LRM 11.5.1 holds only its width constant and the front end settles
-   its range for each instance; which bits it reached belongs to the select. What else an operation
-   yields, a conversion the context makes and a `const` cast included, is numbered the same way. A
-   type numbered from zero is the value's shape, not the indices the program names its elements by,
-   which count in the range the front end types the value with for each object. So an index the
-   program writes into such a value is moved to the value's own numbering by that range's lowest
-   index, and that lowest index, like the bound a range query of the value answers (LRM 20.7), is an
-   elaboration constant: a value the front end settled for the object, which the scope's
-   construction supplies. An index an array method answers of such a value (LRM 7.12.1, 7.12.4) is
-   moved back by the same constant, and one the front end built itself is moved where it is lowered,
-   the one number it then is in every object. Code no object of the hierarchy runs -- a class's, a
-   covergroup's, a package's -- is written with the value itself. A pattern's key is a designator
-   naming a position, as a structure pattern's key names a member, and HIR carries the position.
-   _Source-faithful consequence: one body serves every construction that wrote the same text, an
-   index means in every object what the front end's reading of that object's text says, and a wait
-   on a part and a read of it are turned into a position by the same step, so they cannot disagree
-   about where it lies._
+   stays an ordinary select of that expression, evaluated by each construction with its own value.
+   What a body reads, writes or waits on is the longest static prefixes its text writes, each
+   carrying beside its selects the positions that number the part it names -- the steps into the
+   value, then the first position and the count of a run of them -- settled by the one rule that
+   numbers a select's index in a value's type (LRM 7.4.5, 11.5.1), and clipped where an index lies
+   outside the value or holds an unknown bit. Each is a number where every object built from the
+   text names the same one, and otherwise a position the scope derives: a `longint` expression of
+   the scope that applies the same rule to the indices the object was constructed with, which each
+   object evaluates once as it is built, since the indices of a static prefix are constants (LRM
+   11.5.3). What shared construction can compute from what it is handed is computed there, never
+   stated once per object. A part-select's type is a vector as wide as the select, numbered from
+   zero in the direction of the value it selects from, since LRM 11.5.1 holds only its width
+   constant and the front end settles its range for each instance; which bits it reached belongs to
+   the select. What else an operation yields, a conversion the context makes and a `const` cast
+   included, is numbered the same way. A type numbered from zero is the value's shape, not the
+   indices the program names its elements by, which count in the range the front end types the value
+   with for each object. So an index the program writes into such a value is moved to the value's
+   own numbering by that range's lowest index, and that lowest index, like the bound a range query
+   of the value answers (LRM 20.7), is an elaboration constant: a value the front end settled for
+   the object, which the scope's construction supplies. An index an array method answers of such a
+   value (LRM 7.12.1, 7.12.4) is moved back by the same constant, and one the front end built itself
+   is moved where it is lowered, the one number it then is in every object. Code no object of the
+   hierarchy runs -- a class's, a covergroup's, a package's -- is written with the value itself. A
+   pattern's key is a designator naming a position, as a structure pattern's key names a member, and
+   HIR carries the position. _Source-faithful consequence: one body serves every construction that
+   wrote the same text, an index means in every object what the front end's reading of that object's
+   text says, and a wait on a part and a read of it are turned into a position by the same step, so
+   they cannot disagree about where it lies._
 10. Containment in a procedural body's scope tree is stated once, downward, from the body's root. A
     variable of static lifetime written in a scope is no declaration of the body: it belongs to the
     structural scope, class or namespace around the body and records the scope it is written in, as

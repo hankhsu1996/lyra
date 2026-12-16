@@ -18,6 +18,7 @@
 #include "lyra/mir/canonical_type_name.hpp"
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/linkage.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/type_interface.hpp"
@@ -151,14 +152,17 @@ auto RenderTypeOperations(
   // A file's free functions are its own, each declared ahead of every body
   // that may call it and defined after them.
   const auto functions = [&](std::span<const mir::TypeOperationBody> defined,
-                             TargetText& declarations,
+                             WrittenIn in, TargetText& declarations,
                              TargetText& definitions) {
     TargetText declared;
     TargetText written;
     for (const mir::TypeOperationBody& body : defined) {
       const std::string name = TypeFunctionName(unit, body.source);
       RenderFreeFunctionDeclaration(unit, name, body.code, declared);
-      RenderFreeFunctionDefinition(unit, report, name, body.code, written);
+      RenderFreeFunctionDefinition(
+          unit, report,
+          DefinedAs{.linkage = mir::LinkageOf(unit, body.source), .in = in},
+          name, body.code, written);
     }
     AppendSectionInUnnamedNamespace(declarations, declared);
     AppendSectionInUnnamedNamespace(definitions, written);
@@ -179,7 +183,7 @@ auto RenderTypeOperations(
     TargetText code;
     code.Require(ImplHeaderFile(unit, type));
     TargetText definitions;
-    functions(of.functions, code, definitions);
+    functions(of.functions, WrittenIn::kOwnFile, code, definitions);
     for (const mir::TypeOperationBody& item : of.items) {
       RenderImplItemDefinition(unit, report, item, code);
     }
@@ -188,7 +192,9 @@ auto RenderTypeOperations(
         TypeOperationFileText{
             .relpath = ImplCodeFile(unit, type), .text = std::move(code)});
   }
-  functions(bodies.functions, texts.declarations, texts.definitions);
+  functions(
+      bodies.functions, WrittenIn::kCodeFile, texts.declarations,
+      texts.definitions);
   return texts;
 }
 

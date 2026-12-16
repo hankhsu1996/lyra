@@ -1270,21 +1270,16 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kAccessReportForImplicitList:
     case support::BuiltinFn::kAccessReportForConstantEvaluation:
     case support::BuiltinFn::kAccessReportAdd:
-    case support::BuiltinFn::kAccessReportAddCompared:
     case support::BuiltinFn::kAccessReportAddObject:
-    case support::BuiltinFn::kAccessReportExclude:
-    case support::BuiltinFn::kAccessReportAddWritten:
-    case support::BuiltinFn::kAccessReportAddWrittenSomewhereInside:
+    case support::BuiltinFn::kAccessReportReportAccesses:
+    case support::BuiltinFn::kAccessReportReportCellsRead:
     case support::BuiltinFn::kAccessReportSettleAsImplicitList:
-    case support::BuiltinFn::kAccessReportVisit:
-    case support::BuiltinFn::kAccessReportRunsTheBody:
-    case support::BuiltinFn::kAccessReportStatesReads:
     case support::BuiltinFn::kAccessReportEvaluatesAsConstant:
     case support::BuiltinFn::kAccessReportBeginEvaluation:
     case support::BuiltinFn::kAccessReportEndEvaluation:
     case support::BuiltinFn::kAccessReportClear:
     case support::BuiltinFn::kEvaluationInProgress:
-    case support::BuiltinFn::kRefuseReport:
+    case support::BuiltinFn::kStoreObservation:
     case support::BuiltinFn::kSimTime:
     case support::BuiltinFn::kSTime:
     case support::BuiltinFn::kRealTime:

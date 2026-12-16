@@ -88,15 +88,15 @@ auto ProcessLowerer::KindOf(
     const slang::ast::ProceduralBlockSymbol& proc, const WalkFrame& frame)
     -> diag::Result<hir::ProcessKind> {
   const auto always_comb = [&]() -> diag::Result<hir::ProcessKind> {
-    auto accesses = AccessesOfProcedure(*this, frame, proc);
-    if (!accesses) return std::unexpected(std::move(accesses.error()));
+    auto summary = AccessesOfProcedure(*this, frame, proc);
+    if (!summary) return std::unexpected(std::move(summary.error()));
     return hir::ProcessKind{
-        hir::AlwaysCombProcess{.accesses = *std::move(accesses)}};
+        hir::AlwaysCombProcess{.summary = *std::move(summary)}};
   };
   switch (proc.procedureKind) {
     case slang::ast::ProceduralBlockKind::Initial:
-      return hir::ProcessKind{
-          hir::InitialProcess{.writes = WritesOfProcedure(*this, frame, proc)}};
+      return hir::ProcessKind{hir::InitialProcess{
+          .summary = WritesOfProcedure(*this, frame, proc)}};
     case slang::ast::ProceduralBlockKind::Final:
       return hir::ProcessKind{hir::FinalProcess{}};
     case slang::ast::ProceduralBlockKind::Always:
@@ -106,17 +106,17 @@ auto ProcessLowerer::KindOf(
       // for that assertion.
       if (proc.isFromAssertion) return always_comb();
       return hir::ProcessKind{
-          hir::AlwaysProcess{.writes = WritesOfProcedure(*this, frame, proc)}};
+          hir::AlwaysProcess{.summary = WritesOfProcedure(*this, frame, proc)}};
     case slang::ast::ProceduralBlockKind::AlwaysFF:
       return hir::ProcessKind{hir::AlwaysFfProcess{
-          .writes = WritesOfProcedure(*this, frame, proc)}};
+          .summary = WritesOfProcedure(*this, frame, proc)}};
     case slang::ast::ProceduralBlockKind::AlwaysComb:
       return always_comb();
     case slang::ast::ProceduralBlockKind::AlwaysLatch: {
-      auto accesses = AccessesOfProcedure(*this, frame, proc);
-      if (!accesses) return std::unexpected(std::move(accesses.error()));
+      auto summary = AccessesOfProcedure(*this, frame, proc);
+      if (!summary) return std::unexpected(std::move(summary.error()));
       return hir::ProcessKind{
-          hir::AlwaysLatchProcess{.accesses = *std::move(accesses)}};
+          hir::AlwaysLatchProcess{.summary = *std::move(summary)}};
     }
   }
   throw InternalError("ProcessLowerer::KindOf: unknown ProceduralBlockKind");

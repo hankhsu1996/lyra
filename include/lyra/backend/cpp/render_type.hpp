@@ -14,6 +14,7 @@
 #include "lyra/mir/class_ref.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/constant_value.hpp"
+#include "lyra/mir/static_data_key.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
 
@@ -341,12 +342,19 @@ struct CppObjectEnd {
 
 void WriteOne(TargetText& out, const CppObjectEnd& end);
 
+// The static datum `key` as text in the unit names it, qualified by the scope
+// it is a member of. Naming a class's definition needs it declared and no
+// more, as naming the class does, so the text declares the two forward as the
+// unit declaring the class spells them.
+struct CppStaticDatumRef {
+  const mir::CompilationUnit* unit = nullptr;
+  mir::StaticDataKey key;
+};
+
+void WriteOne(TargetText& out, const CppStaticDatumRef& datum);
+
 // The definition every object of the class `of` carries (LRM 8.16 asks it
-// whether an object is of a class), named beside the class in the scope that
-// declares it: `::P::sv_definition_D` for a class of a unit's namespace, which
-// the text then needs declared and no more, as it needs the class;
-// `Top::sv_definition_g` for the class of a generate block, declared in the
-// class of the scope holding the block.
+// whether an object is of a class).
 struct CppDefinitionOf {
   CppClassRef of;
 };

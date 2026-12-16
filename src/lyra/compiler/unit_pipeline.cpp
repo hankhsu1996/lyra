@@ -18,7 +18,6 @@
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/counts.hpp"
-#include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir_transform/transform.hpp"
 #include "lyra/profiling/time_trace.hpp"
 #include "lyra/statistics/statistics.hpp"
@@ -141,11 +140,11 @@ auto LowerUnitToExecutable(
 }
 
 auto LowerStaticData(
-    const mir::CompilationUnit& unit, const source::PresumedLocs& positions)
+    const mir::CompilationUnit& unit, const mir::StaticDataDefinitions& values)
     -> lir::CompilationUnit {
   lir::CompilationUnit data =
       lowering::mir_to_lir::UnitLowerer::LowerStaticDataDefinitions(
-          unit, mir::StaticDataValues(unit, positions));
+          unit, values);
   lir::Verify(data);
   return data;
 }

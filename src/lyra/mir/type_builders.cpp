@@ -245,15 +245,6 @@ auto AllocatedType(const TypePool& types, TypeId owner)
   return pointer->pointee;
 }
 
-auto ClassDefinitionPointer(const TypePool& types) -> TypeId {
-  return types.Intern(
-      Type{PointerType{
-          .pointee =
-              LibraryTypeOf(types, support::LibraryDecl::kObjectDefinition),
-          .ownership = PointerOwnership::kBorrowed,
-          .mutability = support::Mutability::kReadOnly}});
-}
-
 auto FunctionTypeOf(const TypePool& types, const CallableCode& code) -> TypeId {
   std::vector<TypeId> params;
   params.reserve(code.params.size());

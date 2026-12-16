@@ -11,7 +11,6 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/mir/callable_code.hpp"
-#include "lyra/mir/class.hpp"
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/constant_id.hpp"
@@ -391,14 +390,9 @@ auto BoundFramesOfDeclarations(mir::CompilationUnit unit)
             return closure;
           });
   unit.constants = BoxedConstants(unit);
-  unit.classes = std::move(unit.classes)
-                     .TransformValues([&](mir::ClassId, mir::Class cls) {
-                       if (cls.definition.has_value()) {
-                         cls.definition =
-                             Boxed(unit, *std::move(cls.definition));
-                       }
-                       return cls;
-                     });
+  for (auto& [id, value] : unit.static_data_definitions) {
+    value = Boxed(unit, std::move(value));
+  }
   return unit;
 }
 

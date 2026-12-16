@@ -13,16 +13,18 @@ once at construction) and the backend code that must obey it.
 
 Both backends exist, and the rules here are stated for any backend. Each unit is emitted as the
 declarations a referrer compiles against and a code artifact realizing each body of it, beside which
-lies the static data that body's code names; the program is formed by compiling each artifact and
-linking the results, so no unit's bodies are read while another is compiled, and each compile is an
-action kept under the digest of what it reads ([`incremental_build.md`](incremental_build.md)), so a
-build compiles again only what came out different.
+lies the static data recording the places that body's code names; the program is formed by compiling
+each artifact and linking the results, so no unit's bodies are read while another is compiled, and
+each compile is an action kept under the digest of what it reads
+([`incremental_build.md`](incremental_build.md)), so a build compiles again only what came out
+different.
 
 ## Owns
 
 - The rule that a backend emits, per compilation unit, a signature artifact, and per body a code
-  artifact and an artifact defining the static data its code names, and that the program is
-  assembled by linking those artifacts -- never by a single artifact that aggregates many units.
+  artifact and an artifact defining the static data recording the places its code names, and that
+  the program is assembled by linking those artifacts -- never by a single artifact that aggregates
+  many units.
 - The set of inputs one unit's emission may depend on: its own MIR, the signatures of the units it
   references, and the runtime SDK.
 - The contract that a reference into another unit is a typed access against the class that unit
@@ -80,21 +82,25 @@ build compiles again only what came out different.
    circular. Which file a declaration is written in is the backend's own business and no consumer of
    the signature reads it.
 
-   **A body's static data is an artifact beside its code.** A report prints the file and line of the
-   statement that made it (LRM 20.10), while where a piece of text lies says nothing of what the
-   code does. So the code names each place it reports at as a static datum of the body, which it
-   only declares, as C++ code names an object declared `extern`, and a second artifact of the body
-   defines each datum, saying where its piece lies as this build read the text. Text that only moves
-   changes that artifact and never the code, as a class file keeps its line table apart from its
-   bytecode. The data is the body's rather than the design's because a moved line moves the places
-   of the bodies written after it and of no other. Both backends define a datum as they define any
-   constant of its type, so neither knows what it records. A program built for a debugger (`-g`)
-   reads one place more, the line each statement's code stands at, which is the code's own and
+   **The places a body reports at are an artifact beside its code.** A report prints the file and
+   line of the statement that made it (LRM 20.10), while where a piece of text lies says nothing of
+   what the code does. So the code names each place it reports at as a static datum of the body,
+   which it only declares, as C++ code names an object declared `extern`, and a second artifact of
+   the body defines each datum, saying where its piece lies as this build read the text. Text that
+   only moves changes that artifact and never the code, as a class file keeps its line table apart
+   from its bytecode. The data is the body's rather than the design's because a moved line moves the
+   places of the bodies written after it and of no other. Both backends define a datum as they
+   define any constant of its type, so neither knows what it records. A program built for a debugger
+   (`-g`) reads one place more, the line each statement's code stands at, which is the code's own and
    travels with it, as a class file compiled with `-g` carries its line table: the execution backend
    states it as the debug location of each instruction from the instruction's span, as clang does,
    and the C++ backend as the `#line` each line of a statement's text needs to be read at that line,
    worked out once the file's text is final, as a generator such as Bison writes one before the code
-   it copies from a grammar.
+   it copies from a grammar. The record of what a callable accesses and a class's definition are
+   static data too, but they say what the code means rather than where the text lies, so the unit
+   defining the callable or the class defines each, under a name composed from that callable's or
+   class's own, as a static a function declares is named over the function and a class's type
+   information over the class.
 
 2. **A unit's emission depends only on itself, the signatures of the units it references, and the
    SDK.** The inputs to emitting unit U are: U's own MIR; the signature of each unit U references;
@@ -104,8 +110,9 @@ build compiles again only what came out different.
    another unit's code, or on a declaration that unit did not publish
    ([`compilation_unit_model.md`](compilation_unit_model.md) invariant 8). Because those are the
    only inputs, a fact absent from every signature cannot have reached U, so it cannot invalidate U
-   ([`compilation_unit_model.md`](compilation_unit_model.md) invariant 11). A body's static data
-   reads one input more, where each piece of source a datum records lies, and nothing else.
+   ([`compilation_unit_model.md`](compilation_unit_model.md) invariant 11). The artifact defining
+   the places a body reports at reads one input more, where each piece of source a datum records
+   lies, and nothing else.
 3. **The runtime SDK is the link-time-resolution substrate.** Cross-unit operations the referrer
    cannot resolve from its own inputs are expressed as SDK operations. In the C++ backend the SDK is
    the runtime library; under LLVM its operations become intrinsics the linker resolves. A backend

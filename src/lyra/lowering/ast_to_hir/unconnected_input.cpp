@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <span>
+#include <utility>
 #include <variant>
 
 #include <slang/ast/symbols/PortSymbols.h>
@@ -9,6 +10,7 @@
 #include <slang/ast/types/AllTypes.h>
 #include <slang/ast/types/Type.h>
 
+#include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
@@ -21,7 +23,9 @@
 #include "lyra/hir/scope_class_id.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
+#include "lyra/hir/timing.hpp"
 #include "lyra/hir/value_ref.hpp"
+#include "lyra/lowering/ast_to_hir/part_positions.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/port_direction.hpp"
 #include "lyra/support/scope_kind.hpp"
@@ -96,35 +100,49 @@ auto PullOfAValueWithoutBits(
       port.name, type.toString(), missed.toString());
 }
 
-auto InputPortEndpoint(
-    const hir::ValueRoute& port, const std::function<hir::ExprId()>& part)
-    -> hir::PortEndpoint {
-  const auto cell = [&]() -> hir::PortEndpoint {
-    return hir::PortCellEndpoint{.cell = part()};
+auto InputPortLanding(const InputPart& input) -> InputLanding {
+  const hir::DataCell member = hir::CellOf(input.route->leaf);
+  const auto cell = [&]() -> InputLanding {
+    const hir::ExprId landed = input.part();
+    hir::PrefixPart written = hir::WholeCell{};
+    if (!input.path.empty()) {
+      written = hir::PrefixSelect{
+          .prefix = landed,
+          .place = base::ComponentIndex{0},
+          .positions =
+              PublishedPathPositionsOf(*input.unit, member.type, input.path)};
+    }
+    return InputLanding{
+        .endpoint = hir::PortCellEndpoint{.cell = landed},
+        .writes = {hir::StaticPrefix{
+            .cell = hir::ValueTarget{input.cell()},
+            .part = std::move(written)}}};
   };
   return std::visit(
       Overloaded{
-          [&](const hir::ReferenceStorage&) -> hir::PortEndpoint {
-            return port;
+          [&](const hir::ReferenceStorage&) -> InputLanding {
+            return InputLanding{.endpoint = *input.route, .writes = {}};
           },
           [&](const hir::VariableStorage&) { return cell(); },
           [&](const hir::NetStorage&) { return cell(); },
-          [](const hir::BorrowedObjectStorage&) -> hir::PortEndpoint {
+          [](const hir::BorrowedObjectStorage&) -> InputLanding {
             throw InternalError(
-                "InputPortEndpoint: an input port's member holds a value, "
+                "InputPortLanding: an input port's member holds a value, "
                 "never an instance of another unit");
           }},
-      hir::CellOf(port.leaf).storage);
+      member.storage);
 }
 
 auto UnconnectedInputConnection(
-    support::UnconnectedDrive pull, const hir::ValueRoute& port,
-    const std::function<hir::ExprId()>& part) -> hir::DataPortConnection {
+    support::UnconnectedDrive pull, const InputPart& input)
+    -> hir::DataPortConnection {
+  InputLanding landing = InputPortLanding(input);
   return hir::DataPortConnection{
       .direction = support::PortDirection::kInput,
-      .endpoint = InputPortEndpoint(port, part),
+      .endpoint = std::move(landing.endpoint),
       .peer = hir::LeftUnconnected{.pull = pull},
-      .sensitivity = {}};
+      .sensitivity = {},
+      .writes = std::move(landing.writes)};
 }
 
 auto PortDefault(

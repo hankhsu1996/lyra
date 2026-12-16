@@ -14,6 +14,7 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/observation.hpp"
 #include "lyra/support/event_edge.hpp"
+#include "lyra/support/part_step.hpp"
 #include "lyra/value/integral_value_type.hpp"
 #include "lyra/value/integral_words.hpp"
 #include "lyra/value/value_type.hpp"
@@ -90,12 +91,11 @@ Trigger::~Trigger() = default;
 
 auto RunInPart(std::int64_t first, std::int64_t count)
     -> std::optional<PositionRun> {
-  if (count == 0) {
+  if (count == support::kWholePartCount) {
     return std::nullopt;
   }
-  if (first < 0) {
-    return PositionRun{
-        .first = 0, .count = std::max<std::int64_t>(first + count, 0)};
+  if (count == 0) {
+    return PositionRun{};
   }
   return PositionRun{.first = first, .count = count};
 }
@@ -105,12 +105,13 @@ Trigger::Trigger(
     std::span<const std::int64_t> steps, std::int64_t first, std::int64_t count)
     : observable(place.ReportedTo()),
       through(place.Member()),
-      part{.path = place.PathOf(steps), .run = std::nullopt},
+      part{.path = place.PathOf(steps), .run = RunInPart(first, count)},
       observation(std::move(observation)) {
   // A path that stops short of the part watches all of what it reaches, since
-  // the positions given are the part's and not that.
-  if (!part.path.IsInexact()) {
-    part.run = RunInPart(first, count);
+  // the positions given are the part's and not that; a part naming nothing
+  // watches nothing however far its path goes.
+  if (part.path.IsInexact() && count != 0) {
+    part.run = std::nullopt;
   }
 }
 
@@ -126,12 +127,10 @@ Trigger::Trigger(
     return;
   }
   this->edge = named;
-  // An edge is of the part's least significant bit (LRM 9.4.2), which a select
-  // reaching below the storage leaves outside it, where no write moves it
-  // (LRM 11.5.1); a change of the part is a change of any bit it holds there.
-  if (support::IsAnEdge(named) && first < 0) {
-    part.run = PositionRun{};
-  }
+}
+
+auto Trigger::OfWhole(WatchedPlace place) -> Trigger {
+  return {place, Observation{}, {}, 0, support::kWholePartCount};
 }
 
 Change::Change(Shape shape) : shape_(std::move(shape)) {

@@ -30,14 +30,17 @@ void InitializeExternStorage(
     mir::CompilationUnit& unit, const WalkFrame& frame, mir::ClassId owner,
     mir::FieldId storage, const ExternBinding& binding);
 
-// The code of such a function of class `owner`: a call of what the object keeps
-// in its field `storage`, with the function's own formals, answering what that
-// answers. A function cannot be disabled, and only one module defines it, so
-// that is all it does. It is lowered from `declared`, where the function is
-// declared, since it has no body of its own.
-[[nodiscard]] auto ExternFunctionCode(
-    UnitLowerer& unit_lowerer, mir::ClassId owner, mir::FieldId storage,
-    const ExternBinding& binding, source::SpanId declared) -> mir::CallableCode;
+// States the code of such a function, the callable `callable` of class
+// `owner`: a call of what the object keeps in its field `storage`, with the
+// function's own formals, answering what that answers. A function cannot be
+// disabled, and only one module defines it, so that is all it does. It is
+// lowered from `declared`, where the function is declared, since it has no body
+// of its own. What it accesses is what the definition it calls does, which is
+// known only from the call the code makes, so the record is stated with it.
+void StateExternFunction(
+    UnitLowerer& unit_lowerer, mir::CallableId callable, mir::ClassId owner,
+    mir::FieldId storage, const ExternBinding& binding,
+    source::SpanId declared);
 
 // The body of such a task, in `frame`: it runs what the object keeps in its
 // field `storage`, and every definition at once where there may be several

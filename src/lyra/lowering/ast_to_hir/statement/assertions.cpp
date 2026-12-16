@@ -30,6 +30,7 @@
 #include "lyra/lowering/ast_to_hir/statement/timing.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/source/span_id.hpp"
+#include "lyra/support/event_edge.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -897,7 +898,8 @@ auto LowerPropertySpec(
     if (!cond_or) return std::unexpected(std::move(cond_or.error()));
     const hir::ExprId condition = frame.Exprs().Add(*std::move(cond_or));
     auto sensitivity_or = CellsOfWaitedExpression(
-        proc, frame, *parts.disable_condition, condition);
+        proc, frame, *parts.disable_condition, condition,
+        support::EventEdge::kAnyChange);
     if (!sensitivity_or) {
       return std::unexpected(std::move(sensitivity_or.error()));
     }

@@ -7,9 +7,10 @@
 // holds, a member of the object the method runs on or of one a handle reaches,
 // and what a subroutine it calls reads in turn -- and a wait on it is not
 // limited to the call's arguments. It holds however the function is reached:
-// a method or a static method, a package function, an interface's function
-// through a virtual interface, one named hierarchically, and a virtual method,
-// which reads what the implementation that runs reads. The same holds of
+// a method or a static method, of a class declared outside any design element
+// or inside the module, a package function, an interface's function through a
+// virtual interface, one named hierarchically, and a virtual method, which
+// reads what the implementation that runs reads. The same holds of
 // `wait (cond)`.
 //
 // Which object a method reads is the one the call is made on when the wait
@@ -222,6 +223,21 @@ module Top;
   int sized[];
   byte stream[$];
   int seed = 3;
+  int local_level = 0;
+
+  class Local;
+    static function int read_level();
+      return local_level;
+    endfunction
+
+    function int read_level_twice();
+      return 2 * local_level;
+    endfunction
+  endclass
+
+  Local local_object;
+  time local_static_woke = 0;
+  time local_method_woke = 0;
 
   function automatic int read_through_ref(ref int r);
     return r;
@@ -353,6 +369,7 @@ module Top;
     rebound = new;
     level = new;
     vb = bus;
+    local_object = new;
     begin
       automatic Node first = new;
       automatic Node second = new;
@@ -398,6 +415,8 @@ module Top;
       begin wait ($bits(stream) > 8); bits_woke = $time; end
       begin @(high_of_stream()); high_in_function_woke = $time; end
       begin wait (fresh_status() == 1); fresh_woke = $time; end
+      begin @(Local::read_level()); local_static_woke = $time; end
+      begin @(local_object.read_level_twice()); local_method_woke = $time; end
     join_none
     #5 g = 1;
     #5 arr[2] = 3;
@@ -445,6 +464,7 @@ module Top;
     #5 g = 2;
     #5 bag[1].status = 4;
     #5 counters::clause_from = 1;
+    #5 local_level = 1;
   end
 
   final begin
@@ -494,6 +514,8 @@ module Top;
     if (counters::counted_calls !== 1)
       $fatal(1, "a function a constructor calls ran %0d times in one evaluation, expected 1",
              counters::counted_calls);
+    if (local_static_woke !== 160) $fatal(1, "a static method of a class the module declares ended the wait at %0t, expected 160", local_static_woke);
+    if (local_method_woke !== 160) $fatal(1, "a method of a class the module declares ended the wait at %0t, expected 160", local_method_woke);
     if (fresh_woke !== 0)
       $fatal(1, "a wait on an object only its evaluation made ended at %0t", fresh_woke);
     if (counters::fresh_calls !== 1)

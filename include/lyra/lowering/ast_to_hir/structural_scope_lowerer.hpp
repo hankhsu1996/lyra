@@ -28,6 +28,7 @@
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/lowering/ast_to_hir/evaluator_answer.hpp"
+#include "lyra/lowering/ast_to_hir/part_positions.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span_id.hpp"
@@ -119,6 +120,12 @@ class StructuralScopeLowerer {
   // assigns, structural var initializers).
   auto LowerExpr(const slang::ast::Expression& expr, WalkFrame frame)
       -> diag::Result<hir::Expr>;
+
+  // What this scope has built of the numbers of parts its code names that
+  // differ between its objects.
+  [[nodiscard]] auto Derived() -> DerivedNumbers& {
+    return derived_;
+  }
 
  private:
   void DeclareDifferingParameters(hir::StructuralScope& scope, WalkFrame frame);
@@ -232,8 +239,11 @@ class StructuralScopeLowerer {
   auto LowerContinuousAssign(
       const slang::ast::ContinuousAssignSymbol& sym, WalkFrame frame)
       -> diag::Result<hir::ContinuousAssign>;
+  // A continuous assignment to `lhs`, already lowered, writing `writes` each
+  // time it runs, of what `driving` gives.
   auto BuildContinuousAssign(
-      source::SpanId span, hir::Expr lhs, hir::Expr rhs,
+      source::SpanId span, hir::ExprId lhs,
+      std::vector<hir::StaticPrefix> writes, hir::Expr rhs,
       const slang::ast::Expression& driving,
       const slang::ast::Symbol& containing, support::DriveStrength strength,
       const slang::ast::TimingControl* delay, WalkFrame frame)
@@ -256,6 +266,7 @@ class StructuralScopeLowerer {
   const slang::ast::Scope* slang_scope_;
   ScopeFrameId frame_;
   hir::ScopeConstruction construction_;
+  DerivedNumbers derived_;
   // Whether a member of this scope was refused, which may leave one of its
   // declarations undefined.
   bool refused_ = false;

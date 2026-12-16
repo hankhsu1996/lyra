@@ -28,7 +28,6 @@ void HashTarget(std::size_t& seed, const ReferenceTarget& target) {
   std::visit(
       Overloaded{
           [&](const LocalRef& r) { base::HashField(seed, r.var.value); },
-          [&](const DefinitionRef& r) { base::HashField(seed, r.of.value); },
           [&](const ConstantRef& r) {
             base::HashField(seed, r.constant.value);
           },
@@ -130,7 +129,6 @@ auto PointsAtData(const ReferenceTarget& to) -> bool {
           },
           [](const ConstantRef&) { return true; },
           [](const StaticDataRef&) { return true; },
-          [](const DefinitionRef&) { return true; },
           [](const StaticPropertyRef&) { return true; },
           [](const StaticVariableRef&) { return true; },
           [](const FunctionRef&) { return false; },

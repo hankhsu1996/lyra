@@ -381,7 +381,7 @@ class CellRareState final : public RareWriteState {
     }
     sampled_ = std::make_unique<SampledValueOf<TakenHeld>>(
         TakenHeld(*this), [&] -> Owned { return cell_->Held().AsOwned(); },
-        Trigger(cell_->ReportsTo(), Observation{}, {}, 0, 0));
+        Trigger::OfWhole(cell_->ReportsTo()));
   }
   [[nodiscard]] auto Sampled() const -> const SampledValueOf<TakenHeld>* {
     return sampled_.get();

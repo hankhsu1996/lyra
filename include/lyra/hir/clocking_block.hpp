@@ -54,11 +54,12 @@ struct ClockingInput {
 
 // An output whose signal is nets drives them as if by a continuous assignment
 // from its driving variable at (strong1, strong0), which is 'z until the first
-// drive (LRM 14.16). `driving` reads the variable, and `reads` is what that
-// read watches.
+// drive (LRM 14.16). `driving` reads the variable, `reads` is what that read
+// watches, and `writes` the parts of the nets the clockvar's signal names.
 struct NetSignal {
   ExprId driving;
   std::vector<StaticPrefix> reads;
+  std::vector<StaticPrefix> writes;
 
   auto operator==(const NetSignal&) const -> bool = default;
 };

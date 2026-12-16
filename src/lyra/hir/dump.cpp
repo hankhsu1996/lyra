@@ -46,6 +46,7 @@
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/unary_op.hpp"
 #include "lyra/hir/value_ref.hpp"
+#include "lyra/support/access_summary.hpp"
 #include "lyra/support/data_object.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/port_direction.hpp"
@@ -1012,12 +1013,40 @@ class HirDumper {
         storage);
   }
 
+  static auto FormatSettledPosition(const SettledPosition& position)
+      -> std::string {
+    return std::visit(
+        Overloaded{
+            [](std::int64_t number) { return std::format("{}", number); },
+            [](DerivedPositionId derived) {
+              return std::format("DerivedPosition[{}]", derived.value);
+            }},
+        position);
+  }
+
+  static auto FormatPartPositions(const PartPositions& positions)
+      -> std::string {
+    std::string steps;
+    for (const SettledPosition& step : positions.steps) {
+      steps += std::format(
+          "{}{}", steps.empty() ? "" : ",", FormatSettledPosition(step));
+    }
+    return std::format(
+        "steps=[{}] first={} count={}{}{}", steps,
+        FormatSettledPosition(positions.first),
+        FormatSettledPosition(positions.count),
+        positions.inexact ? " inexact" : "",
+        positions.change_told ? " change_told" : "");
+  }
+
   static auto FormatPrefixPart(const PrefixPart& part) -> std::string {
     return std::visit(
         Overloaded{
             [](const WholeCell&) -> std::string { return "whole"; },
             [](const PrefixSelect& s) -> std::string {
-              return std::format("Expr[{}].{}", s.prefix.value, s.place.value);
+              return std::format(
+                  "Expr[{}].{} {}", s.prefix.value, s.place.value,
+                  FormatPartPositions(s.positions));
             }},
         part);
   }
@@ -1044,21 +1073,21 @@ class HirDumper {
     return std::format("cells={}", FormatSensitivityList(cells));
   }
 
-  static auto FormatWriteLands(WriteLands lands) -> std::string_view {
+  static auto FormatWriteLands(support::WriteLands lands) -> std::string_view {
     switch (lands) {
-      case WriteLands::kAsTheBodyRuns:
+      case support::WriteLands::kAsTheBodyRuns:
         return "as-run";
-      case WriteLands::kInTheNbaRegion:
+      case support::WriteLands::kInTheNbaRegion:
         return "nba";
     }
     throw InternalError("HirDumper::FormatWriteLands: unknown WriteLands");
   }
 
-  static auto FormatWriteReach(WriteReach reach) -> std::string_view {
+  static auto FormatWriteReach(support::WriteReach reach) -> std::string_view {
     switch (reach) {
-      case WriteReach::kWhole:
+      case support::WriteReach::kWhole:
         return "whole";
-      case WriteReach::kSomewhereInside:
+      case support::WriteReach::kSomewhereInside:
         return "inside";
     }
     throw InternalError("HirDumper::FormatWriteReach: unknown WriteReach");
@@ -1078,19 +1107,18 @@ class HirDumper {
     return out;
   }
 
-  static auto FormatAccesses(const Accesses& accesses) -> std::string {
+  static auto FormatSummary(const AccessSummary& summary) -> std::string {
     std::string out = std::format(
-        "reads={} written={} declared={} calls=[",
-        FormatSensitivityList(accesses.read_parts),
-        FormatWritten(accesses.written_parts),
-        FormatSensitivityList(accesses.declared_statics));
-    for (std::size_t i = 0; i < accesses.calls.size(); ++i) {
+        "reads={} writes={} declared={} calls=[",
+        FormatSensitivityList(summary.reads), FormatWritten(summary.writes),
+        FormatSensitivityList(summary.declared_statics));
+    for (std::size_t i = 0; i < summary.calls.size(); ++i) {
       if (i != 0) out += ", ";
-      out += std::format("Expr[{}]", accesses.calls[i].value);
+      out += std::format("Expr[{}]", summary.calls[i].value);
     }
     out += "]";
-    if (accesses.unreportable.has_value()) {
-      out += std::format(" unreportable=\"{}\"", accesses.unreportable->why);
+    if (summary.unreportable.has_value()) {
+      out += std::format(" unreportable=\"{}\"", summary.unreportable->why);
     }
     return out;
   }
@@ -2770,6 +2798,12 @@ class HirDumper {
     }
     Line(std::format("Published: {}", FormatPublication(s.published)));
     Line(std::format("ElaborationConstants: {}", s.elaboration_constant_count));
+    for (const DerivedPositionId id : s.derived_positions.Ids()) {
+      Line(
+          std::format(
+              "DerivedPosition[{}] = Expr[{}]", id.value,
+              s.derived_positions.Get(id).value));
+    }
     for (const StructuralSubroutineId id : s.structural_subroutines.Ids()) {
       DumpSubroutine(
           "StructuralSubroutine", id.value, s.structural_subroutines.Get(id),
@@ -2861,7 +2895,9 @@ class HirDumper {
                   Overloaded{
                       [](const NetSignal& nets) {
                         return std::format(
-                            "onto nets from Expr[{}]", nets.driving.value);
+                            "onto nets from Expr[{}] writes={}",
+                            nets.driving.value,
+                            FormatSensitivityList(nets.writes));
                       },
                       [](const VariableSignal&) {
                         return std::string{"onto its variable at pass end"};
@@ -2954,13 +2990,15 @@ class HirDumper {
                     Overloaded{
                         [&](ExprId peer) -> std::string {
                           return std::format(
-                              "{} {} peer=Expr[{}]", direction, endpoint,
-                              peer.value);
+                              "{} {} peer=Expr[{}] writes={}", direction,
+                              endpoint, peer.value,
+                              FormatSensitivityList(d.writes));
                         },
                         [&](const LeftUnconnected& left) -> std::string {
                           return std::format(
-                              "{} {} unconnected{}", direction, endpoint,
-                              PullLabel(left.pull));
+                              "{} {} unconnected{} writes={}", direction,
+                              endpoint, PullLabel(left.pull),
+                              FormatSensitivityList(d.writes));
                         }},
                     d.peer);
               },
@@ -3034,7 +3072,7 @@ class HirDumper {
     if (d.result_var.has_value()) {
       Line(std::format("Result var={}", format_variable(*d.result_var)));
     }
-    Line(FormatAccesses(d.accesses));
+    Line(FormatSummary(d.summary));
     // A pure virtual method is a prototype with no implementation (LRM 8.21):
     // its formals and the scope owning them are real declarations, but there
     // is no statement tree behind the signature to walk.
@@ -3112,31 +3150,31 @@ class HirDumper {
             [&](const InitialProcess& initial) {
               Line(
                   std::format(
-                      "Process (Initial) {}", FormatAccesses(initial.writes)));
+                      "Process (Initial) {}", FormatSummary(initial.summary)));
             },
             [&](const FinalProcess&) { Line("Process (Final)"); },
             [&](const AlwaysProcess& always) {
               Line(
                   std::format(
-                      "Process (Always) {}", FormatAccesses(always.writes)));
+                      "Process (Always) {}", FormatSummary(always.summary)));
             },
             [&](const AlwaysFfProcess& always_ff) {
               Line(
                   std::format(
                       "Process (AlwaysFf) {}",
-                      FormatAccesses(always_ff.writes)));
+                      FormatSummary(always_ff.summary)));
             },
             [&](const AlwaysCombProcess& comb) {
               Line(
                   std::format(
                       "Process (AlwaysComb) implicit {}",
-                      FormatAccesses(comb.accesses)));
+                      FormatSummary(comb.summary)));
             },
             [&](const AlwaysLatchProcess& latch) {
               Line(
                   std::format(
                       "Process (AlwaysLatch) implicit {}",
-                      FormatAccesses(latch.accesses)));
+                      FormatSummary(latch.summary)));
             }},
         p.kind);
     Indent();
@@ -3356,10 +3394,11 @@ class HirDumper {
         StrengthLevelLabel(strength.strength1));
   }
 
-  void DumpSensitivityList(std::span<const StaticPrefix> list) {
+  void DumpStaticPrefixes(
+      std::string_view label, std::span<const StaticPrefix> list) {
     if (list.empty()) return;
     Indent();
-    Line("SensitivityList:");
+    Line(std::format("{}:", label));
     Indent();
     for (const auto& r : list) {
       Line(FormatStaticPrefix(r));
@@ -3374,39 +3413,54 @@ class HirDumper {
             "ContinuousAssign lhs=Expr[{}] rhs=Expr[{}] {}{}", ca.lhs.value,
             ca.rhs.value, FormatDriveStrength(ca.strength),
             FormatDelay3(ca.delay)));
-    DumpSensitivityList(ca.sensitivity_list);
+    DumpStaticPrefixes("SensitivityList", ca.sensitivity_list);
+    DumpStaticPrefixes("Writes", ca.writes);
   }
 
   void DumpGateInstance(const GateInstance& gate) {
+    std::vector<const GateOutput*> outputs;
     const std::string terminals = std::visit(
         Overloaded{
-            [](const NInputGate& g) {
+            [&](const NInputGate& g) {
+              outputs.push_back(&g.output);
               return std::format(
                   "{} output=Expr[{}] inputs=({})", NInputGateTypeName(g.type),
-                  g.output.value, FormatExprIds(g.inputs));
+                  g.output.target.value, FormatExprIds(g.inputs));
             },
-            [](const NOutputGate& g) {
+            [&](const NOutputGate& g) {
+              std::vector<ExprId> targets;
+              for (const GateOutput& output : g.outputs) {
+                outputs.push_back(&output);
+                targets.push_back(output.target);
+              }
               return std::format(
                   "{} outputs=({}) input=Expr[{}]", NOutputGateTypeName(g.type),
-                  FormatExprIds(g.outputs), g.input.value);
+                  FormatExprIds(targets), g.input.value);
             },
-            [](const EnableGate& g) {
+            [&](const EnableGate& g) {
+              outputs.push_back(&g.output);
               return std::format(
                   "{} output=Expr[{}] data=Expr[{}] control=Expr[{}]",
-                  EnableGateTypeName(g.type), g.output.value, g.data.value,
-                  g.control.value);
+                  EnableGateTypeName(g.type), g.output.target.value,
+                  g.data.value, g.control.value);
             },
-            [](const PullGate& g) {
+            [&](const PullGate& g) {
+              outputs.push_back(&g.output);
               return std::format(
                   "{} output=Expr[{}]", PullGateTypeName(g.type),
-                  g.output.value);
+                  g.output.target.value);
             }},
         gate.kind);
     Line(
         std::format(
             "GateInstance {} {}{}", terminals,
             FormatDriveStrength(gate.strength), FormatDelay3(gate.delay)));
-    DumpSensitivityList(gate.sensitivity_list);
+    DumpStaticPrefixes("SensitivityList", gate.sensitivity_list);
+    for (const GateOutput* output : outputs) {
+      DumpStaticPrefixes(
+          std::format("Writes of Expr[{}]", output->target.value),
+          output->writes);
+    }
   }
 
   void DumpVarDeclStmtNode(StmtId id, const VarDeclStmt& v) {

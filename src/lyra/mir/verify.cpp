@@ -48,6 +48,7 @@
 #include "lyra/mir/object_operand.hpp"
 #include "lyra/mir/operand_use.hpp"
 #include "lyra/mir/record_decl.hpp"
+#include "lyra/mir/static_data_key.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/storage_part.hpp"
 #include "lyra/mir/type.hpp"
@@ -1752,7 +1753,6 @@ auto CodeNamed(
           [&](const DispatchTableRef& r) { return none(r); },
           [&](const InterfaceTableRef& r) { return none(r); },
           [&](const LocalRef& r) { return none(r); },
-          [&](const DefinitionRef& r) { return none(r); },
           [&](const ConstantRef& r) { return none(r); },
           [&](const StaticDataRef& r) { return none(r); },
           [&](const StaticPropertyRef& r) { return none(r); },
@@ -1844,7 +1844,8 @@ void VerifyExprsMeetTheirTypes(
         }
       }
       if (const auto* named = std::get_if<StaticDataRef>(&reference->target)) {
-        const TypeId held = unit.static_data.Get(named->data).type;
+        const TypeId held =
+            StaticDataTypeOf(unit, unit.static_data.Get(named->data));
         if (held != expr.type) {
           refuse("a static datum it names", held, expr.type);
         }
@@ -2172,15 +2173,15 @@ void VerifyConstantMeetsItsType(
               refuse("a machine integer");
             }
           },
-          // The target lays out only a class this unit defines.
+          // The target lays a class out from the fields the unit holds of it,
+          // as it does where a body reaches one of them.
           [&](const OffsetOfValue& v) {
             if (!held.Is<MachineIntType>()) {
               refuse("the offset of a field");
             }
             const Class& owner = unit.GetClass(v.member.owner);
-            if (owner.defining_unit.has_value() ||
-                v.member.slot.value >= owner.fields.size()) {
-              refuse("the offset of a field no class of the unit lays out");
+            if (v.member.slot.value >= owner.fields.size()) {
+              refuse("the offset of a field the unit holds no layout of");
             }
           },
           [&](const NullValue&) {
@@ -2204,7 +2205,8 @@ void VerifyConstantMeetsItsType(
             }
             if (const auto* named = std::get_if<StaticDataRef>(&v.to);
                 named != nullptr &&
-                unit.static_data.Get(named->data).type != v.type) {
+                StaticDataTypeOf(unit, unit.static_data.Get(named->data)) !=
+                    v.type) {
               refuse(
                   "the address of a static datum at another type than its own");
             }
@@ -2257,8 +2259,8 @@ void VerifyConstantMeetsItsType(
       value.value);
 }
 
-// Every constant of the unit is a value of its type, and the definition of
-// every class it defines is the library's structure for one.
+// Every constant of the unit is a value of its type, and every static datum it
+// defines is a value of the library record its key says the datum is.
 void VerifyConstantsMeetTheirTypes(
     const CompilationUnit& unit, std::string_view when) {
   for (const ConstantId id : unit.constants.Ids()) {
@@ -2267,16 +2269,12 @@ void VerifyConstantsMeetTheirTypes(
       return std::format("constant {} of the unit, {}", id.value, when);
     });
   }
-  const TypeId definition =
-      LibraryTypeOf(unit.types, support::LibraryDecl::kObjectDefinition);
-  for (const ClassId id : unit.classes.Ids()) {
-    const std::optional<ConstantValue>& stated = unit.GetClass(id).definition;
-    if (stated.has_value()) {
-      VerifyConstantMeetsItsType(unit, definition, *stated, [&] {
-        return std::format(
-            "the definition of {}, {}", DescribeClass(unit, id), when);
-      });
-    }
+  for (const auto& [id, value] : unit.static_data_definitions) {
+    VerifyConstantMeetsItsType(
+        unit, StaticDataTypeOf(unit, unit.static_data.Get(id)), value, [&] {
+          return std::format(
+              "the definition of static datum {}, {}", id.value, when);
+        });
   }
 }
 
@@ -3645,9 +3643,15 @@ void VerifyCallerLocationsStated(
   };
   const auto names_a_location = [&](const Expr& expr) {
     const auto* named = std::get_if<ReferenceExpr>(&expr.data);
-    return named != nullptr &&
-           std::holds_alternative<StaticDataRef>(named->target) &&
-           expr.type == unit.builtins.source_location_record;
+    const auto* datum =
+        named == nullptr ? nullptr : std::get_if<StaticDataRef>(&named->target);
+    return datum != nullptr &&
+           std::visit(
+               Overloaded{
+                   [](const SourceLocation&) { return true; },
+                   [](const CallableAccesses&) { return false; },
+                   [](const ClassDefinition&) { return false; }},
+               unit.static_data.Get(datum->data));
   };
   for (const ExprId id : block.exprs.Ids()) {
     const Expr& expr = block.exprs.Get(id);
@@ -4388,6 +4392,40 @@ void VerifyMembers(const CompilationUnit& unit, std::string_view when) {
   }
 }
 
+// A static datum is defined by the one its key names: the build, for where a
+// piece of source lies, and otherwise the unit defining the entity the datum
+// is of. So this unit defines a datum exactly where it defines that entity, and
+// a datum of such an entity that the unit names is defined here, or it would be
+// linked to nothing.
+void VerifyStaticDataDefined(
+    const CompilationUnit& unit, std::string_view when) {
+  const auto defined_here = [&](const StaticDataKey& key) {
+    return std::visit(
+        Overloaded{
+            [](const SourceLocation&) { return false; },
+            [&](const CallableAccesses& of) {
+              return IsDefinedHere(unit.callables.Get(of.callable));
+            },
+            [&](const ClassDefinition& of) {
+              return !IsDefinedElsewhere(unit, of.cls);
+            }},
+        key);
+  };
+  for (const StaticDataId id : unit.static_data.Ids()) {
+    const bool defined = unit.static_data_definitions.contains(id);
+    if (defined == defined_here(unit.static_data.Get(id))) {
+      continue;
+    }
+    throw InternalError(
+        std::format(
+            "mir verify: unit '{}', {}, {} static datum {}, which {} -- please "
+            "report this as a bug",
+            unit.name, when, defined ? "defines" : "names but does not define",
+            id.value,
+            defined ? "another defines" : "only this unit can define"));
+  }
+}
+
 // An entry has one identity here however the name reaching it was written:
 // one this unit defines is never declared as another unit's, and one another
 // unit defines is declared once, by the unit and the name it published it
@@ -4435,7 +4473,7 @@ void VerifyDeclaredEntries(const CompilationUnit& unit, std::string_view when) {
         std::ranges::any_of(declared_callables.callables, has_body) ||
         (declared_callables.constructor.has_value() &&
          has_body(*declared_callables.constructor));
-    if (holds_code || !cls.contained.empty() || cls.definition.has_value()) {
+    if (holds_code || !cls.contained.empty()) {
       refuse(*class_path, "holds code or data of its own for the class");
     }
   }
@@ -4585,9 +4623,10 @@ auto InternalCallable(const CompilationUnit& unit, CallableId callable)
 // What `target` names that is one body's own, or nothing. A constant of the
 // unit is the value it is, which every artifact holding it holds alike, so
 // naming one names nothing one body has alone; what it holds is followed
-// instead. An object entry is named by the body it makes. A static datum is
-// named by where it stands among the body's own, and another body counts its
-// own otherwise.
+// instead. An object entry is named by the body it makes. A static datum the
+// build defines is named by where it stands among the body's own, and another
+// body counts its own otherwise; one a callable declares is named by the
+// callable.
 auto InternalNamedBy(const CompilationUnit& unit, const ReferenceTarget& target)
     -> Named {
   const auto of_class = [&](ClassId owner) {
@@ -4596,10 +4635,20 @@ auto InternalNamedBy(const CompilationUnit& unit, const ReferenceTarget& target)
   return std::visit(
       Overloaded{
           [](const LocalRef&) -> Named { return std::nullopt; },
-          [&](const DefinitionRef& r) { return of_class(r.of); },
           [](const ConstantRef&) -> Named { return std::nullopt; },
-          [](const StaticDataRef&) -> Named {
-            return "a static datum only one body has";
+          [&](const StaticDataRef& r) {
+            return std::visit(
+                Overloaded{
+                    [](const SourceLocation&) -> Named {
+                      return "a static datum only one body has";
+                    },
+                    [&](const CallableAccesses& of) {
+                      return InternalCallable(unit, of.callable);
+                    },
+                    [&](const ClassDefinition& of) {
+                      return of_class(of.cls);
+                    }},
+                unit.static_data.Get(r.data));
           },
           [&](const StaticPropertyRef& r) { return of_class(r.owner); },
           [](const StaticVariableRef&) -> Named { return std::nullopt; },
@@ -4696,26 +4745,25 @@ void VerifyNamesNothingInternal(
 
 // A definition every artifact stating it defines alike is kept in place of
 // the others, so it has to mean the same in each: it names nothing whose
-// content is one body's own. That covers its code, a class's definition, and
-// every constant either reaches.
+// content is one body's own. That covers its code, every static datum it
+// defines at its owner's linkage, and every constant any of them reaches.
 void VerifySharedCodeNamesNothingInternal(
     const CompilationUnit& unit, std::string_view when) {
   ForEachCode(unit, [&](const CodeSource& at, const CallableCode& code) {
-    if (IsShared(LinkageOf(unit, at)) && code.body.has_value()) {
-      VerifyNamesNothingInternal(unit, *code.body, [&] {
-        return std::format("{}, {}", Describe(unit, at), when);
-      });
+    if (!IsShared(LinkageOf(unit, at)) || !code.body.has_value()) {
+      return;
     }
+    VerifyNamesNothingInternal(unit, *code.body, [&] {
+      return std::format("{}, {}", Describe(unit, at), when);
+    });
   });
-  for (const ClassId id : unit.classes.Ids()) {
-    const std::optional<ConstantValue>& definition =
-        unit.GetClass(id).definition;
-    if (!definition.has_value() || !IsShared(LinkageOf(unit, id))) {
+  for (const auto& [id, value] : unit.static_data_definitions) {
+    if (!IsShared(LinkageOf(unit, unit.static_data.Get(id)))) {
       continue;
     }
-    VerifyValueNamesNothingInternal(unit, *definition, [&] {
+    VerifyValueNamesNothingInternal(unit, value, [&] {
       return std::format(
-          "the definition of {}, {}", DescribeClass(unit, id), when);
+          "the definition of static datum {}, {}", id.value, when);
     });
   }
 }
@@ -4759,6 +4807,7 @@ void Verify(const CompilationUnit& unit, std::string_view when, Checks checks) {
   VerifyMembers(unit, when);
   VerifyLibraryTypes(unit, when);
   VerifyDeclaredEntries(unit, when);
+  VerifyStaticDataDefined(unit, when);
   VerifySharedCodeNamesNothingInternal(unit, when);
   const auto describer = [&](const CodeSource& at) {
     return [&unit, &at, when] {

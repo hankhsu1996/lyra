@@ -229,6 +229,58 @@ auto BindImplicitParameters(
   return bound;
 }
 
+auto RestoreImplicitParameters(
+    const UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    const ClassShape& owner, CallableForm form, mir::ExprId on)
+    -> BoundImplicitParameters {
+  CallableBindings& bindings = *frame.bindings;
+  mir::Builder block = frame.Builder();
+  BoundImplicitParameters bound{
+      .params = {}, .runs_on = std::nullopt, .frame = frame};
+  const auto restore = [&](mir::LocalId local, mir::TypeId type) {
+    block.AppendStmt(
+        mir::LocalDeclStmt{
+            .target = local,
+            .init = block.Add(
+                mir::Expr{
+                    .data = mir::CastExpr{.operand = on}, .type = type})});
+    bound.runs_on = local;
+  };
+  switch (form) {
+    case CallableForm::kInstanceMember:
+      restore(
+          bindings.DeclareRestoredObject(owner.self_pointer_type),
+          owner.self_pointer_type);
+      return bound;
+    case CallableForm::kTypeAssociated:
+      break;
+    case CallableForm::kRecordsDeclaringInstance:
+      throw InternalError(
+          "RestoreImplicitParameters: what records a covergroup's instance in "
+          "a new object is a construction, whose text nothing reads without "
+          "entering it -- please report this as a bug");
+  }
+  if (owner.declaring_instance.has_value() && owner.of_instances) {
+    throw InternalError(
+        "RestoreImplicitParameters: a body run on no object is handed both "
+        "the instance its covergroup belongs to and its run-time class -- "
+        "please report this as a bug");
+  }
+  if (owner.declaring_instance.has_value()) {
+    const mir::TypeId type = owner.declaring_instance->type;
+    restore(bindings.Declare(DeclaringInstanceOrigin{}, type), type);
+    bound.frame = bound.frame.WithStructuralBase(ScopeThroughParameter{});
+  }
+  if (owner.of_instances) {
+    const mir::TypeId type =
+        mir::RunTimeClassPointer(unit_lowerer.Unit().types);
+    restore(bindings.Declare(RunTimeClassOrigin{}, type), type);
+    bound.frame =
+        bound.frame.WithOwnRunTimeClass(RunTimeClassThroughParameter{});
+  }
+  return bound;
+}
+
 auto BuildOwnRunTimeClass(
     const WalkFrame& frame, const mir::CompilationUnit& unit) -> mir::ExprId {
   if (!frame.own_run_time_class.has_value()) {

@@ -23,10 +23,12 @@
 #include "lyra/mir/constant_id.hpp"
 #include "lyra/mir/constant_value.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/field.hpp"
 #include "lyra/mir/integral_constant.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/record_decl.hpp"
+#include "lyra/mir/static_data_key.hpp"
 #include "lyra/mir/static_property_id.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
@@ -35,7 +37,6 @@
 #include "lyra/support/data_object.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/float_width.hpp"
-#include "lyra/support/library_decl.hpp"
 #include "lyra/support/port_direction.hpp"
 #include "lyra/support/value_operation.hpp"
 
@@ -153,16 +154,36 @@ class MirDumper {
               FormatConstantValue(constant.value)));
     }
     Dedent();
-    // The data another artifact defines, which a reference names by position as
-    // it names a constant; what each holds is not the unit's to print.
+    // The static data the unit names, which a reference names by position as it
+    // names a constant, each with the value it holds where the unit defines it.
     Line("Static data:");
     Indent();
     for (const StaticDataId id : unit.static_data.Ids()) {
-      const StaticDataDecl& data = unit.static_data.Get(id);
+      const StaticDataKey& key = unit.static_data.Get(id);
+      const std::string named = std::visit(
+          Overloaded{
+              [](const SourceLocation& at) {
+                return std::format(
+                    "source location of piece {}.{}", at.piece.owner.value,
+                    at.piece.local_id.value);
+              },
+              [this](const CallableAccesses& of) {
+                return std::format(
+                    "accesses of {}", FormatCallable(of.callable));
+              },
+              [this](const ClassDefinition& of) {
+                return std::format("definition of {}", FormatClassRef(of.cls));
+              }},
+          key);
+      const auto defined = unit.static_data_definitions.find(id);
       Line(
           std::format(
-              "[{}] Type[{}] piece {}.{}", id.value, data.type.value,
-              data.piece.owner.value, data.piece.local_id.value));
+              "[{}] Type[{}] {}{}", id.value, StaticDataTypeOf(unit, key).value,
+              named,
+              defined == unit.static_data_definitions.end()
+                  ? std::string{}
+                  : std::format(
+                        " = {}", FormatConstantValue(defined->second))));
     }
     Dedent();
     Line("Class:");
@@ -652,9 +673,6 @@ class MirDumper {
                   "LocalRef[var={}]{}", r.var.value,
                   FormatName(NameOf(code_->named_locals, r.var)));
             },
-            [this](const DefinitionRef& r) -> std::string {
-              return std::format("DefinitionRef of={}", FormatClassRef(r.of));
-            },
             [](const ConstantRef& r) -> std::string {
               return std::format("ConstantRef Const[{}]", r.constant.value);
             },
@@ -983,12 +1001,6 @@ class MirDumper {
                 answer(body)));
       }
     }
-    if (s.definition.has_value()) {
-      Line(
-          std::format(
-              "ObjectDefinition = {}", FormatConstantValue(*s.definition)));
-    }
-
     Line("Contained:");
     Indent();
     for (const ClassId child : s.contained) {

@@ -97,7 +97,7 @@ struct EnumType {
 // A named member of a packed aggregate (struct or union), identified by its
 // declaration position. Where the member sits in the aggregate's vector and
 // how wide it is both follow from the member list and the members' own types,
-// so they are projected at HIR-to-MIR rather than carried here -- a stored
+// so they are asked of the type's layout rather than carried here -- a stored
 // position could disagree with the declaration it came from.
 struct PackedAggregateField {
   std::string name;
@@ -109,7 +109,7 @@ struct PackedAggregateField {
 // LRM 7.2.1: a packed struct is a heterogeneous set of bit-fields packed into
 // one vector, the first member declared occupying the most significant bits.
 // `signedness` is declared (`struct packed signed`); the struct's width and
-// its 4-state-ness follow from the fields and are projected at HIR-to-MIR.
+// its 4-state-ness follow from the fields, and are asked of its layout.
 struct PackedStructType {
   std::vector<PackedAggregateField> fields;
   Signedness signedness;
@@ -123,7 +123,7 @@ struct PackedStructType {
 // dot-notation access is checked against it (LRM 11.9), where an untagged
 // union lets a member written as another be read back. `signedness` is
 // declared; the union's width, its tag width, and its 4-state-ness follow from
-// the members and are projected at HIR-to-MIR.
+// the members, and are asked of its layout.
 struct PackedUnionType {
   std::vector<PackedAggregateField> fields;
   Signedness signedness;

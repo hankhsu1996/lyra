@@ -1,0 +1,632 @@
+#include "lyra/lowering/hir_to_mir/access_summary.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <expected>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include "lyra/abi/records.hpp"
+#include "lyra/base/internal_error.hpp"
+#include "lyra/base/overloaded.hpp"
+#include "lyra/hir/derived_position_id.hpp"
+#include "lyra/hir/timing.hpp"
+#include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
+#include "lyra/mir/builder.hpp"
+#include "lyra/mir/class_ref.hpp"
+#include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/constant_value.hpp"
+#include "lyra/mir/dispatch_table.hpp"
+#include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_builders.hpp"
+#include "lyra/mir/library_record_builder.hpp"
+#include "lyra/mir/local_ref.hpp"
+#include "lyra/mir/static_data_key.hpp"
+#include "lyra/mir/stmt.hpp"
+#include "lyra/mir/type_builders.hpp"
+#include "lyra/source/span_id.hpp"
+#include "lyra/support/access_summary.hpp"
+#include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/library_decl.hpp"
+#include "lyra/support/mutability.hpp"
+
+namespace lyra::lowering::hir_to_mir {
+
+namespace {
+
+template <typename Enum>
+auto NumberOf(Enum value) -> mir::ConstantValue {
+  return mir::NumberConstant(std::to_underlying(value));
+}
+
+// A location as it is built up: where it starts, and its steps so far.
+struct LocationSteps {
+  support::LocationBase base = support::LocationBase::kObject;
+  std::optional<mir::ConstantValue> address;
+  std::vector<mir::ConstantValue> ops;
+
+  void Step(
+      const mir::CompilationUnit& unit, support::LocationOpKind kind,
+      mir::ConstantValue value) {
+    mir::LibraryRecordBuilder<abi::LocationOp> op(unit);
+    op.Set(&abi::LocationOp::kind, NumberOf(kind));
+    op.Set(&abi::LocationOp::value, std::move(value));
+    ops.push_back(std::move(op).Build());
+  }
+
+  [[nodiscard]] auto Build(
+      const mir::CompilationUnit& unit) && -> mir::ConstantValue {
+    mir::LibraryRecordBuilder<abi::Location> location(unit);
+    location.Set(&abi::Location::base, NumberOf(base));
+    location.Set(
+        &abi::Location::address,
+        std::move(address).value_or(mir::NullConstant()));
+    location.Set(
+        &abi::Location::ops,
+        mir::ViewOf(
+            unit,
+            mir::LibraryTypeOf(unit.types, support::LibraryDecl::kLocationOp),
+            std::move(ops)));
+    return std::move(location).Build();
+  }
+};
+
+[[noreturn]] void NoStep() {
+  throw InternalError(
+      "LocationOf: what a body names is reached by more than the steps a "
+      "location takes -- please report this as a bug");
+}
+
+class LocationBuilder {
+ public:
+  LocationBuilder(
+      const mir::CompilationUnit& unit, const mir::Block& body,
+      std::optional<mir::LocalId> on)
+      : unit_(&unit), body_(&body), on_(on) {
+  }
+
+  // The steps to the value `pointer` is, an address. A place the lowering
+  // builds reaches its storage by a closed set of forms, each a step, as LLVM's
+  // debug-info salvage turns only the address computations it knows into
+  // location operations; any other form is refused.
+  void ToValue(mir::ExprId pointer) {
+    const mir::ExprData& data = body_->exprs.Get(pointer).data;
+    if (const auto* copy = std::get_if<mir::CopyExpr>(&data)) {
+      if (const auto* local = LocalNamedBy(copy->place)) {
+        if (local->var != on_) NoStep();
+        return;
+      }
+      ToPlace(copy->place);
+      steps_.Step(
+          *unit_, support::LocationOpKind::kDeref, mir::NumberConstant(0));
+    } else if (const auto* cast = std::get_if<mir::CastExpr>(&data)) {
+      ToValue(cast->operand);
+    } else if (const auto* address = std::get_if<mir::AddressOfExpr>(&data)) {
+      ToPlace(address->operand);
+    } else if (const auto* call = std::get_if<mir::CallExpr>(&data)) {
+      ToRunTimeClassStep(*call);
+    } else {
+      NoStep();
+    }
+  }
+
+  // The steps to the address of the place `place` names.
+  void ToPlace(mir::ExprId place) {
+    const mir::Expr& expr = body_->exprs.Get(place);
+    if (const auto* deref = std::get_if<mir::DerefExpr>(&expr.data)) {
+      ToValue(deref->pointer);
+    } else if (
+        const auto* field = std::get_if<mir::FieldAccessExpr>(&expr.data)) {
+      const auto* member = std::get_if<mir::ClassFieldTarget>(&field->field);
+      if (member == nullptr) NoStep();
+      ToPlace(field->receiver);
+      steps_.Step(
+          *unit_, support::LocationOpKind::kOffset,
+          mir::ConstantValue{mir::OffsetOfValue{.member = *member}});
+    } else if (const auto* reference =
+                   std::get_if<mir::ReferenceExpr>(&expr.data);
+               reference != nullptr &&
+               (std::holds_alternative<mir::StaticVariableRef>(
+                    reference->target) ||
+                std::holds_alternative<mir::StaticPropertyRef>(
+                    reference->target))) {
+      StartAt(reference->target, expr.type);
+    } else {
+      NoStep();
+    }
+  }
+
+  [[nodiscard]] auto Build() && -> mir::ConstantValue {
+    return std::move(steps_).Build(*unit_);
+  }
+
+ private:
+  [[nodiscard]] auto LocalNamedBy(mir::ExprId place) const
+      -> const mir::LocalRef* {
+    const auto* reference =
+        std::get_if<mir::ReferenceExpr>(&body_->exprs.Get(place).data);
+    return reference == nullptr
+               ? nullptr
+               : std::get_if<mir::LocalRef>(&reference->target);
+  }
+
+  void StartAt(const mir::ReferenceTarget& target, mir::TypeId type) {
+    steps_.base = support::LocationBase::kAddress;
+    steps_.address = mir::AddressConstant(target, type);
+  }
+
+  // The number a step into a run-time class names, which the text fixes.
+  [[nodiscard]] auto FixedNumber(mir::ExprId number) const
+      -> mir::ConstantValue {
+    const auto* literal =
+        std::get_if<mir::MachineIntLiteral>(&body_->exprs.Get(number).data);
+    if (literal == nullptr) NoStep();
+    return mir::NumberConstant(literal->value);
+  }
+
+  // A step into what the library keeps for a run-time class, as the library
+  // entry `call` names takes it: on the run-time class its first argument
+  // points at, and at the number its second names where it names one.
+  void ToRunTimeClassStep(const mir::CallExpr& call) {
+    struct RunTimeClassStep {
+      support::BuiltinFn entry;
+      support::LocationOpKind step;
+      bool numbered;
+    };
+    static constexpr std::array kSteps{
+        RunTimeClassStep{
+            .entry = support::BuiltinFn::kRunTimeClassInstance,
+            .step = support::LocationOpKind::kRunTimeClassInstance,
+            .numbered = true},
+        RunTimeClassStep{
+            .entry = support::BuiltinFn::kRunTimeClassResolvedClass,
+            .step = support::LocationOpKind::kRunTimeClassResolvedClass,
+            .numbered = true},
+        RunTimeClassStep{
+            .entry = support::BuiltinFn::kRunTimeClassPrimarySuper,
+            .step = support::LocationOpKind::kRunTimeClassPrimarySuper,
+            .numbered = true},
+        RunTimeClassStep{
+            .entry = support::BuiltinFn::kRunTimeClassStatics,
+            .step = support::LocationOpKind::kRunTimeClassStatics,
+            .numbered = false}};
+    const auto* direct = std::get_if<mir::Direct>(&call.callee);
+    const auto* builtin =
+        direct == nullptr ? nullptr
+                          : std::get_if<support::BuiltinFn>(&direct->target);
+    if (builtin == nullptr) NoStep();
+    const auto* step =
+        std::ranges::find(kSteps, *builtin, &RunTimeClassStep::entry);
+    if (step == kSteps.end() ||
+        call.arguments.size() != (step->numbered ? 2U : 1U)) {
+      NoStep();
+    }
+    ToValue(call.arguments.front());
+    steps_.Step(
+        *unit_, step->step,
+        step->numbered ? FixedNumber(call.arguments[1])
+                       : mir::NumberConstant(0));
+  }
+
+  const mir::CompilationUnit* unit_;
+  const mir::Block* body_;
+  std::optional<mir::LocalId> on_;
+  LocationSteps steps_;
+};
+
+// What a value of `type` is watched at: what the library reaches a write to it
+// through, read off the storage the erased address it is handed holds. One per
+// type the unit watches, shared by every record naming storage of that type.
+auto ReportsToFunction(UnitLowerer& unit_lowerer, mir::TypeId type)
+    -> mir::ConstantValue {
+  mir::CompilationUnit& unit = unit_lowerer.Unit();
+  std::unordered_map<mir::TypeId, mir::CallableId>& made =
+      unit_lowerer.ReportsToByType();
+  auto found = made.find(type);
+  if (found == made.end()) {
+    mir::CallableCode code = mir::CallableCode::Defined(source::SpanId{});
+    const mir::TypeId erased = mir::ErasedPointer(unit.types);
+    const mir::LocalId storage = code.AddLocal(erased);
+    code.params.push_back(storage);
+    code.result_type =
+        mir::LibraryTypeOf(unit.types, support::LibraryDecl::kWatchedPlace);
+    mir::Builder block(code.Body(), source::SpanId{});
+    const mir::TypeId pointer =
+        mir::BorrowedPointerTo(unit.types, type, support::Mutability::kMutable);
+    const mir::ExprId place = block.Deref(
+        unit.types,
+        block.Add(
+            mir::Expr{
+                .data =
+                    mir::CastExpr{.operand = block.ReadLocal(storage, erased)},
+                .type = pointer}),
+        type);
+    block.AppendStmt(
+        mir::ReturnStmt{
+            .value = block.Add(
+                mir::MakeCallExpr(
+                    mir::Direct{
+                        .target = support::BuiltinFn::kReportsTo,
+                        .receiver = place},
+                    {}, code.result_type))});
+    found =
+        made.emplace(type, unit.AddNamespaceCallable(std::move(code))).first;
+  }
+  return mir::AddressConstant(
+      mir::FunctionRef{.callable = found->second},
+      mir::FunctionTypeOf(unit.types, unit.callables.Get(found->second).code));
+}
+
+auto RecordOf(const mir::CompilationUnit& unit, AccessSummaryParts parts)
+    -> mir::ConstantValue {
+  using abi::AccessSummary;
+  const auto table = [&](support::LibraryDecl element,
+                         std::vector<mir::ConstantValue> entries) {
+    return mir::ViewOf(
+        unit, mir::LibraryTypeOf(unit.types, element), std::move(entries));
+  };
+  mir::LibraryRecordBuilder<AccessSummary> summary(unit);
+  summary.Set(
+      &AccessSummary::reads,
+      table(support::LibraryDecl::kStaticPrefix, std::move(parts.reads)));
+  summary.Set(
+      &AccessSummary::compared_reads, table(
+                                          support::LibraryDecl::kStaticPrefix,
+                                          std::move(parts.compared_reads)));
+  summary.Set(
+      &AccessSummary::declared_statics, table(
+                                            support::LibraryDecl::kStaticPrefix,
+                                            std::move(parts.declared_statics)));
+  summary.Set(
+      &AccessSummary::writes,
+      table(support::LibraryDecl::kWrittenPart, std::move(parts.writes)));
+  summary.Set(
+      &AccessSummary::calls,
+      table(support::LibraryDecl::kCallSite, std::move(parts.calls)));
+  summary.Set(&AccessSummary::observe, std::move(parts.observe));
+  summary.Set(&AccessSummary::unreportable, std::move(parts.unreportable));
+  summary.Set(&AccessSummary::trampoline, std::move(parts.trampoline));
+  return std::move(summary).Build();
+}
+
+// A location from nothing, for a body entered on no object.
+auto NoLocation(const mir::CompilationUnit& unit) -> mir::ConstantValue {
+  LocationSteps steps;
+  steps.base = support::LocationBase::kAddress;
+  return std::move(steps).Build(unit);
+}
+
+[[noreturn]] void NotEnteredByNameOrDispatch() {
+  throw InternalError(
+      "CallSiteOf: a body an implicit list follows is entered other than by "
+      "name or by dispatch -- please report this as a bug");
+}
+
+// The call `entered` names, made in `body`, whose expressions it reads, on
+// what the body runs on, `on`: the object the callee is entered on, and which
+// body that is, named where the call fixes it and otherwise by where the
+// callee's object publishes it.
+auto CallSiteOf(
+    const mir::CompilationUnit& unit, const mir::Block& body,
+    std::optional<mir::LocalId> on, const ResolvedCallee& entered)
+    -> mir::ConstantValue {
+  using abi::CallSite;
+  mir::LibraryRecordBuilder<CallSite> site(unit);
+  const auto entered_on = [&](std::optional<mir::ExprId> object) {
+    site.Set(
+        &CallSite::on, object.has_value() ? LocationOf(unit, body, *object, on)
+                                          : NoLocation(unit));
+  };
+  std::visit(
+      Overloaded{
+          [&](const mir::Direct& direct) {
+            const auto* target =
+                std::get_if<mir::CallableTarget>(&direct.target);
+            if (target == nullptr) {
+              throw InternalError(
+                  "CallSiteOf: a body an implicit list follows is named by no "
+                  "callable -- please report this as a bug");
+            }
+            entered_on(
+                direct.receiver.has_value() ? direct.receiver
+                                            : entered.leading);
+            site.Set(&CallSite::kind, NumberOf(support::CalleeKind::kNamed));
+            site.Set(
+                &CallSite::named,
+                mir::ConstantValue{mir::StaticDataAddress(
+                    unit,
+                    mir::CallableAccesses{.callable = target->callable})});
+            site.Set(&CallSite::interface, mir::NullConstant());
+            site.Set(&CallSite::position, mir::NumberConstant(0));
+          },
+          [&](const mir::Virtual& dispatched) {
+            entered_on(dispatched.receiver);
+            const mir::ClassId introducing =
+                mir::DeclaringClassOf(unit, dispatched.slot.introduced_by);
+            site.Set(&CallSite::named, mir::NullConstant());
+            if (unit.GetClass(introducing).is_interface) {
+              const std::vector<mir::VirtualSlot> required =
+                  mir::RequirementsOf(unit, introducing);
+              site.Set(
+                  &CallSite::kind,
+                  NumberOf(support::CalleeKind::kThroughInterface));
+              site.Set(
+                  &CallSite::interface,
+                  mir::ConstantValue{mir::StaticDataAddress(
+                      unit, mir::ClassDefinition{.cls = introducing})});
+              site.Set(
+                  &CallSite::position,
+                  mir::NumberConstant(
+                      std::ranges::distance(
+                          required.begin(),
+                          std::ranges::find(required, dispatched.slot))));
+              return;
+            }
+            const std::vector<mir::CallableId> introduced =
+                mir::IntroducedBehaviors(unit, introducing);
+            site.Set(
+                &CallSite::kind, NumberOf(support::CalleeKind::kPublished));
+            site.Set(&CallSite::interface, mir::NullConstant());
+            site.Set(
+                &CallSite::position,
+                mir::NumberConstant(
+                    std::ranges::distance(
+                        introduced.begin(),
+                        std::ranges::find(
+                            introduced, dispatched.slot.introduced_by))));
+          },
+          [](const mir::Indirect&) { NotEnteredByNameOrDispatch(); },
+          [](const mir::Construct&) { NotEnteredByNameOrDispatch(); }},
+      entered.callee);
+  return std::move(site).Build();
+}
+
+}  // namespace
+
+auto LocationOf(
+    const mir::CompilationUnit& unit, const mir::Block& body,
+    mir::ExprId reached, std::optional<mir::LocalId> on) -> mir::ConstantValue {
+  LocationBuilder location(unit, body, on);
+  if (mir::IsPlace(body.exprs.Get(reached).data)) {
+    location.ToPlace(reached);
+  } else {
+    location.ToValue(reached);
+  }
+  return std::move(location).Build();
+}
+
+auto TrampolineSummary(
+    const mir::CompilationUnit& unit, mir::ConstantValue receiver,
+    std::uint32_t position) -> mir::ConstantValue {
+  mir::LibraryRecordBuilder<abi::Trampoline> trampoline(unit);
+  trampoline.Set(&abi::Trampoline::receiver, std::move(receiver));
+  trampoline.Set(&abi::Trampoline::position, mir::NumberConstant(position));
+  const mir::ConstantId entered = std::move(trampoline).Intern();
+  AccessSummaryParts parts;
+  parts.trampoline = mir::AddressConstant(
+      mir::ConstantRef{.constant = entered}, unit.constants.Get(entered).type);
+  return RecordOf(unit, std::move(parts));
+}
+
+auto CallingSummary(
+    const mir::CompilationUnit& unit, const mir::CallableCode& code,
+    const mir::Callee& callee) -> std::optional<mir::ConstantValue> {
+  if (unit.types.Get(code.result_type).Is<mir::CoroutineType>()) {
+    return std::nullopt;
+  }
+  AccessSummaryParts parts;
+  parts.calls.push_back(CallSiteOf(
+      unit, code.Body(), code.receiver,
+      ResolvedCallee{.callee = callee, .leading = std::nullopt}));
+  return RecordOf(unit, std::move(parts));
+}
+
+AccessSummaryBuilder::AccessSummaryBuilder(
+    UnitLowerer& unit_lowerer, const StructuralScopeLowerer* scope,
+    const WalkFrame& root, const Restore& restore)
+    : unit_lowerer_(&unit_lowerer),
+      scope_(scope),
+      observe_(mir::CallableCode::Defined(root.span)),
+      bindings_(unit_lowerer.Unit(), observe_),
+      on_(observe_.AddLocal(mir::ErasedPointer(unit_lowerer.Unit().types))),
+      observations_(
+          observe_.AddLocal(mir::ErasedPointer(unit_lowerer.Unit().types))),
+      restored_(Restored(root, restore)) {
+}
+
+auto AccessSummaryBuilder::Restored(
+    const WalkFrame& root, const Restore& restore) -> BoundImplicitParameters {
+  observe_.params = {on_, observations_};
+  observe_.result_type = unit_lowerer_->Unit().builtins.void_type;
+  const WalkFrame frame =
+      root.WithBlock(&observe_.Body()).WithBindings(&bindings_);
+  return restore(
+      frame, frame.Builder().ReadLocal(
+                 on_, mir::ErasedPointer(unit_lowerer_->Unit().types)));
+}
+
+auto AccessSummaryBuilder::PositionOf(const hir::SettledPosition& position)
+    -> mir::ConstantValue {
+  const mir::CompilationUnit& unit = unit_lowerer_->Unit();
+  mir::LibraryRecordBuilder<abi::Position> stated(unit);
+  std::visit(
+      Overloaded{
+          [&](std::int64_t number) {
+            stated.Set(
+                &abi::Position::kind,
+                NumberOf(support::PositionKind::kConstant));
+            stated.Set(&abi::Position::value, mir::NumberConstant(number));
+            stated.Set(&abi::Position::field, mir::NullConstant());
+          },
+          [&](hir::DerivedPositionId derived) {
+            if (scope_ == nullptr) {
+              throw InternalError(
+                  "AccessSummaryBuilder::PositionOf: a body inside no scope of "
+                  "the design hierarchy names a position a scope derives for "
+                  "each of its objects -- please report this as a bug");
+            }
+            mir::Builder block = Frame().Builder();
+            const mir::ConstantId field = unit.constants.Intern(
+                mir::ConstantDecl{
+                    .type = mir::LibraryTypeOf(
+                        unit.types, support::LibraryDecl::kLocation),
+                    .value = LocationOf(
+                        unit, block.Body(),
+                        scope_->DerivedPositionPlace(Frame(), derived),
+                        restored_.runs_on)});
+            stated.Set(
+                &abi::Position::kind, NumberOf(support::PositionKind::kField));
+            stated.Set(&abi::Position::value, mir::NumberConstant(0));
+            stated.Set(
+                &abi::Position::field, mir::AddressConstant(
+                                           mir::ConstantRef{.constant = field},
+                                           unit.constants.Get(field).type));
+          }},
+      position);
+  return std::move(stated).Build();
+}
+
+auto AccessSummaryBuilder::PrefixOf(
+    mir::ExprId storage, const hir::PartPositions& part) -> mir::ConstantValue {
+  const mir::CompilationUnit& unit = unit_lowerer_->Unit();
+  mir::Builder block = Frame().Builder();
+  std::vector<mir::ConstantValue> steps;
+  steps.reserve(part.steps.size());
+  for (const hir::SettledPosition& step : part.steps) {
+    steps.push_back(PositionOf(step));
+  }
+  mir::LibraryRecordBuilder<abi::StaticPrefix> prefix(unit);
+  prefix.Set(
+      &abi::StaticPrefix::storage,
+      LocationOf(unit, block.Body(), storage, restored_.runs_on));
+  prefix.Set(
+      &abi::StaticPrefix::reports_to,
+      ReportsToFunction(*unit_lowerer_, block.Get(storage).type));
+  prefix.Set(
+      &abi::StaticPrefix::steps,
+      mir::ViewOf(
+          unit, mir::LibraryTypeOf(unit.types, support::LibraryDecl::kPosition),
+          std::move(steps)));
+  prefix.Set(&abi::StaticPrefix::first, PositionOf(part.first));
+  prefix.Set(&abi::StaticPrefix::count, PositionOf(part.count));
+  return std::move(prefix).Build();
+}
+
+void AccessSummaryBuilder::AddRead(
+    mir::ExprId storage, const hir::PartPositions& part) {
+  parts_.reads.push_back(PrefixOf(storage, part));
+}
+
+auto AccessSummaryBuilder::AddCompared(
+    mir::ExprId storage, const hir::PartPositions& part, const Observe& observe)
+    -> diag::Result<void> {
+  const mir::CompilationUnit& unit = unit_lowerer_->Unit();
+  const auto index = static_cast<std::int64_t>(parts_.compared_reads.size());
+  parts_.compared_reads.push_back(PrefixOf(storage, part));
+  // Only a report listing what wakes a procedure watches the part, so only
+  // one hands the observation somewhere to put the watch.
+  mir::Builder block = Frame().Builder();
+  const mir::TypeId erased = mir::ErasedPointer(unit.types);
+  mir::Block observing;
+  mir::Builder observing_block = block.Into(observing);
+  auto observation = observe(Frame().WithBlock(&observing));
+  if (!observation) return std::unexpected(std::move(observation.error()));
+  observing_block.AppendStmt(
+      mir::ExprStmt{
+          .expr = observing_block.Add(
+              mir::MakeCallExpr(
+                  mir::Direct{.target = support::BuiltinFn::kStoreObservation},
+                  {observing_block.ReadLocal(observations_, erased),
+                   mir::BuildMachineIntLiteral(unit, observing_block, index),
+                   observing_block.ReadLocal(
+                       *observation, unit.builtins.observation)},
+                  unit.builtins.void_type))});
+  block.AppendIfThen(
+      block.Add(
+          mir::MakeBinary(
+              unit, block.Body(), mir::BinaryOp::kInequality,
+              block.ReadLocal(observations_, erased),
+              block.Add(mir::Expr{.data = mir::NullLiteral{}, .type = erased}),
+              unit.builtins.machine_bool)),
+      std::move(observing));
+  return {};
+}
+
+void AccessSummaryBuilder::AddDeclaredStatic(
+    mir::ExprId storage, const hir::PartPositions& part) {
+  parts_.declared_statics.push_back(PrefixOf(storage, part));
+}
+
+void AccessSummaryBuilder::AddWritten(
+    mir::ExprId storage, const hir::PartPositions& part,
+    support::WriteLands lands, support::WriteReach reach) {
+  const mir::CompilationUnit& unit = unit_lowerer_->Unit();
+  mir::LibraryRecordBuilder<abi::WrittenPart> written(unit);
+  written.Set(&abi::WrittenPart::prefix, PrefixOf(storage, part));
+  written.Set(&abi::WrittenPart::lands, NumberOf(lands));
+  written.Set(&abi::WrittenPart::reach, NumberOf(reach));
+  parts_.writes.push_back(std::move(written).Build());
+}
+
+void AccessSummaryBuilder::AddCall(const ResolvedCallee& entered) {
+  parts_.calls.push_back(CallSiteOf(
+      unit_lowerer_->Unit(), Frame().Builder().Body(), restored_.runs_on,
+      entered));
+}
+
+void AccessSummaryBuilder::Refuse(std::string_view why, source::SpanId at) {
+  const mir::CompilationUnit& unit = unit_lowerer_->Unit();
+  mir::LibraryRecordBuilder<abi::Refusal> refusal(unit);
+  refusal.Set(
+      &abi::Refusal::why,
+      mir::ConstantValue{mir::CStringValue{.text = std::string{why}}});
+  refusal.Set(
+      &abi::Refusal::at,
+      mir::ConstantValue{mir::SourceLocationAddress(unit, at)});
+  const mir::ConstantId refused = std::move(refusal).Intern();
+  unreportable_ = mir::AddressConstant(
+      mir::ConstantRef{.constant = refused}, unit.constants.Get(refused).type);
+}
+
+auto AccessSummaryBuilder::Build() && -> mir::ConstantValue {
+  mir::CompilationUnit& unit = unit_lowerer_->Unit();
+  if (unreportable_.has_value()) {
+    // Nothing else is stated of a body whose reads cannot be.
+    AccessSummaryParts refused;
+    refused.unreportable = *std::move(unreportable_);
+    return RecordOf(unit, std::move(refused));
+  }
+  // The observation is made only where the body compares a part, so a body
+  // that compares nothing costs the build no code.
+  if (!parts_.compared_reads.empty()) {
+    Frame().Builder().AppendStmt(mir::ReturnStmt{.value = std::nullopt});
+    const WalkFrame& root = restored_.frame;
+    const mir::CallableId observe =
+        root.current_class.cls != nullptr
+            ? unit.AddClassCallable(
+                  root.current_class.id, std::nullopt, std::move(observe_))
+            : unit.AddNamespaceCallable(std::move(observe_));
+    parts_.observe = mir::AddressConstant(
+        mir::FunctionRef{.callable = observe},
+        mir::FunctionTypeOf(unit.types, unit.callables.Get(observe).code));
+  }
+  return RecordOf(unit, std::move(parts_));
+}
+
+auto InternSummary(const mir::CompilationUnit& unit, mir::ConstantValue record)
+    -> mir::ConstantId {
+  return unit.constants.Intern(
+      mir::ConstantDecl{
+          .type = mir::LibraryTypeOf(
+              unit.types, support::LibraryDecl::kAccessSummary),
+          .value = std::move(record)});
+}
+
+}  // namespace lyra::lowering::hir_to_mir

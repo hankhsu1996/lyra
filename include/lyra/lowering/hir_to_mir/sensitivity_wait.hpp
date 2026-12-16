@@ -17,6 +17,7 @@
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/constant_id.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
@@ -25,8 +26,10 @@
 
 namespace lyra::lowering::hir_to_mir {
 
+class AccessSummaryBuilder;
 class ClosureBuilder;
 class ProcessLowerer;
+class StructuralScopeLowerer;
 class UnitLowerer;
 
 // What a leaf watching for an event to be triggered watches: the
@@ -64,9 +67,18 @@ struct ObservedLeaf {
 
 // What a continuous drive writes, named in the body it is asked for: the
 // drive is stated once and written into its Resolve step, its Initialize step
-// and its own body, each a body of its own, and named again in the hints the
-// drive states of what it writes.
+// and its own body, each a body of its own.
 using DriveDestination = std::function<diag::Result<Lvalue>(const WalkFrame&)>;
+
+// The whole of each storage a drive's destination lies in, for a destination
+// no expression names: a cell the lowering keeps for a port whose member owns
+// none.
+struct WholeDestination {};
+
+// The parts a continuous drive writes, as the record of what it writes states
+// them: those its target's text names, or the whole of its destination.
+using DriveWrites =
+    std::variant<std::span<const hir::StaticPrefix>, WholeDestination>;
 
 // Each wait builder below is templated over the lowering the wait is built in
 // -- a procedural body's or a scope's own -- except an implicit list's, which
@@ -130,30 +142,29 @@ template <typename Lowerer>
 // States each of `cells` as read in the report `report` holds a pointer to,
 // appending to the block `frame` is writing.
 template <typename Lowerer>
-auto ReportCells(
+void ReportCells(
     Lowerer& lowerer, const WalkFrame& frame, mir::LocalId report,
-    std::span<const hir::StaticPrefix> cells) -> diag::Result<void>;
+    std::span<const hir::StaticPrefix> cells);
 
-// States into the report `report` holds a pointer to what an implicit list
-// takes of `accesses` (LRM 9.2.2.2.1), appending to the block `frame` is
-// writing: each cell and the bits read of it, with the watch of the part's
-// value where no write says whether the part changed, each cell and the bits
-// written of it, each static declared, and each call, made so it states its
-// own into the same report without running.
+// States in `record` everything `summary` names of a body (LRM 9.2.2.2.1),
+// each lowered in the record's frame: each part read, with the watch of its
+// value where no write says whether the part changed; each static declared;
+// each part written, landing as the body runs or in the region nonblocking
+// updates land in (LRM 4.4.2.4); and each body a call enters, which the record
+// follows without running it. A body whose reads cannot be stated says why,
+// and states nothing else.
 template <typename Lowerer>
-auto ReportAccesses(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::Accesses& accesses,
-    mir::LocalId report) -> diag::Result<void>;
+auto StateSummary(
+    Lowerer& lowerer, AccessSummaryBuilder& record,
+    const hir::AccessSummary& summary) -> diag::Result<void>;
 
-// The same for what a body writes as it runs, and nothing else: each part a
-// write landing as the body runs reaches, all of it or somewhere inside, and
-// each call, made so it states its own into the same report without running.
-// A nonblocking assignment's update lands in a region of its own (LRM
-// 4.4.2.4), and is not stated.
-template <typename Lowerer>
-auto ReportWritten(
-    Lowerer& lowerer, const WalkFrame& frame, const hir::Accesses& accesses,
-    mir::LocalId report) -> diag::Result<void>;
+// Tells the report `report` holds a pointer to, as `entry` asks -- everything
+// the body accesses or only what it reads -- of the body whose record
+// `summary` is the address of, run on the object `on` points at, or on none.
+void StateBodyAccesses(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::LocalId report,
+    support::BuiltinFn entry, mir::ExprId summary,
+    std::optional<mir::ExprId> on);
 
 // `entry(arguments)` acting on the report `report` holds a pointer to,
 // answering `type`, added to `block`'s expressions.
@@ -303,23 +314,23 @@ auto BuildContinuousWaitStmt(
     -> diag::Result<mir::Stmt>;
 
 // The wait on an implicit list, collected once into a report ahead of the
-// procedure's first run (LRM 9.2.2.2.1): everything `accesses` names is
-// recorded, each call reporting what its function reads, writes and declares
-// without running, the report is settled as the list, and the wait is built on
-// it. Every statement lands in the block `frame` is writing; the answer is the
-// wait as the body holds it.
+// procedure's first run (LRM 9.2.2.2.1): what the procedure accesses, the
+// record `summary` states of it on the procedure's own object, each call
+// followed without running, is reported, the report is settled as the list,
+// and the wait is built on it. Every statement lands in the block `frame` is
+// writing; the answer is the wait as the body holds it.
 auto HoldImplicitList(
-    const WalkFrame& frame, ProcessLowerer& lowerer,
-    const hir::Accesses& accesses) -> diag::Result<HeldWait>;
+    const WalkFrame& frame, const ProcessLowerer& lowerer,
+    mir::ConstantId summary) -> HeldWait;
 
-// States into the report `report` holds a pointer to what a continuous drive
-// writes as it runs: the places `destination` names and nothing else, each as
-// much as its path names, appending to the block `frame` is writing. A place
-// on an object is no variable or net a process reads by name, and is not
-// stated.
-auto ReportDriveWritten(
-    const mir::CompilationUnit& unit, const WalkFrame& frame,
-    const DriveDestination& destination, mir::LocalId report)
+// States in `record` what a continuous drive of `lowerer`'s scope writes as it
+// runs, `writes`, and nothing else, each part all of it: where that is the
+// whole of the destination, the storage each place `destination` names lies
+// in, lowered in the record's frame. A place on an object is no variable or
+// net a process reads by name, and is not stated.
+auto StateDriveWritten(
+    const StructuralScopeLowerer& lowerer, AccessSummaryBuilder& record,
+    const DriveDestination& destination, const DriveWrites& writes)
     -> diag::Result<void>;
 
 }  // namespace lyra::lowering::hir_to_mir

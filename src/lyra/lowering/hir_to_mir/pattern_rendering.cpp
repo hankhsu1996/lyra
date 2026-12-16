@@ -12,6 +12,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/hir/case_keyword.hpp"
+#include "lyra/hir/packed_layout.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_definition.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
@@ -24,7 +25,6 @@
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 #include "lyra/lowering/hir_to_mir/expression/enum_method.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
-#include "lyra/lowering/hir_to_mir/packed_projection.hpp"
 #include "lyra/lowering/hir_to_mir/print_items.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
@@ -120,9 +120,8 @@ class Renderer {
       base::ComponentIndex index) -> mir::ExprId;
   auto PackedMember(
       const WalkFrame& frame, mir::LocalId value, mir::TypeId mir_type,
-      const PackedProjection& projection,
-      const hir::PackedAggregateField& field, base::ComponentIndex index)
-      -> mir::ExprId;
+      const hir::PackedLayout& layout, const hir::PackedAggregateField& field,
+      base::ComponentIndex index) -> mir::ExprId;
   // The text of the member its tag names, one of `members`, of the tagged union
   // held in `value`, as `member_text` renders that member in the frame it is
   // handed.
@@ -377,7 +376,7 @@ auto Renderer::UnpackedMember(
 // structure's, the first of a union's, the one a tag names (LRM 21.2.1.6).
 auto Renderer::PackedMember(
     const WalkFrame& frame, mir::LocalId value, mir::TypeId mir_type,
-    const PackedProjection& projection, const hir::PackedAggregateField& field,
+    const hir::PackedLayout& layout, const hir::PackedAggregateField& field,
     base::ComponentIndex index) -> mir::ExprId {
   // LRM 7.3.2 allows a tagged union member declared `void`, which is all
   // information in the tag: the name is the whole of what there is to print,
@@ -386,10 +385,10 @@ auto Renderer::PackedMember(
     return Text(frame, field.name);
   }
   mir::Builder block = frame.Builder();
-  const ProjectedMember& projected = projection.members.at(index.value);
+  const hir::PackedMemberLayout& member_layout = layout.members.at(index.value);
   const mir::ExprId subject = frame.Builder().LocalPlace(value, mir_type);
   const mir::ExprId member = block.Add(BuildPackedBitsRead(
-      Owner().Unit(), block, subject, projected.bit_offset,
+      Owner().Unit(), block, subject, member_layout.bit_offset,
       Owner().TranslateType(field.type)));
   return Named(frame, field.name, Render(frame, member, field.type));
 }
@@ -442,7 +441,7 @@ auto Renderer::BuildPackedAggregate(
       is_union ? t.Get<hir::PackedUnionType>().fields
                : t.Get<hir::PackedStructType>().fields;
   const mir::TypeId mir_type = Owner().TranslateType(type);
-  const PackedProjection projection = ProjectPackedAggregate(Owner(), t);
+  const hir::PackedLayout layout = hir::PackedLayoutOf(Owner().Hir(), t);
 
   std::vector<mir::ExprId> parts;
   parts.push_back(Text(frame, kOpen));
@@ -451,7 +450,7 @@ auto Renderer::BuildPackedAggregate(
         frame, value, mir_type, type, fields.size(),
         [&](const WalkFrame& at, base::ComponentIndex index) {
           return PackedMember(
-              at, value, mir_type, projection, fields[index.value], index);
+              at, value, mir_type, layout, fields[index.value], index);
         }));
   } else {
     const std::size_t count = is_union ? std::size_t{1} : fields.size();
@@ -459,7 +458,7 @@ auto Renderer::BuildPackedAggregate(
       if (i != 0) parts.push_back(Text(frame, kSeparator));
       const auto index = base::ComponentIndex{static_cast<std::uint32_t>(i)};
       parts.push_back(
-          PackedMember(frame, value, mir_type, projection, fields[i], index));
+          PackedMember(frame, value, mir_type, layout, fields[i], index));
     }
   }
   parts.push_back(Text(frame, kClose));

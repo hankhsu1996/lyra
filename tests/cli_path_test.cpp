@@ -3790,6 +3790,19 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
       "  always @(posedge wide[0]) runs[18]++;\n"
       "  initial repeat (10) #1 wide[8 +: 4] = wide[8 +: 4] + 1;\n"
       "endmodule\n");
+  // Waits on bits of one element of a packed array that its own range leaves
+  // out, and ten writes of the next element: a select outside the element
+  // names nothing of it, and a part-select partly outside names only the bits
+  // inside (LRM 7.4.5, 11.5.1), so no write reaches either wait.
+  WriteFile(
+      dir / "outside.sv",
+      "module Test;\n"
+      "  logic [3:0][7:0] bus = 0;\n"
+      "  int runs [2];\n"
+      "  always @(bus[1][8]) runs[0]++;\n"
+      "  always @(bus[1][6 +: 4]) runs[1]++;\n"
+      "  initial repeat (10) #1 bus[2][0] = ~bus[2][0];\n"
+      "endmodule\n");
   // Each assignment reads only the one before it.
   WriteFile(
       dir / "chain.sv",
@@ -4138,6 +4151,14 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
       << bits_work.dump(2);
   EXPECT_EQ(bits_work.value("executions woken", -1), 30) << bits_work.dump(2);
 
+  const std::filesystem::path outside_file = dir / "outside.json";
+  const auto outside = run("outside.sv", outside_file.string());
+  ASSERT_THAT(outside, ExitedWithCode(0))
+      << outside.stdout_text << outside.stderr_text;
+  const nlohmann::json outside_stats = ReadJson(outside_file);
+  EXPECT_EQ(outside_stats["work"].value("memberships reached", -1), 0)
+      << outside_stats.dump(2);
+
   // A file the run cannot write is the tool's failure, and fails the run.
   const auto refused = run("chain.sv", "/dev/full");
   EXPECT_THAT(refused, ExitedWithCode(1)) << refused.stderr_text;
@@ -4397,6 +4418,217 @@ TEST(LyraRun, OnlyAReactionOnePassCanRunTwiceIsRanked) {
       << uneven.dump(2);
   const nlohmann::json peers = work_of("peers.sv");
   EXPECT_EQ(peers.value("reactions ranked", -1), 3) << peers.dump(2);
+}
+
+// Each reader here waits on storage an initial procedure writes at the start
+// of a pass and a reaction writes again one reaction later, so it is ranked
+// after the reaction and runs once for the change -- which takes the
+// procedure stating its write, however it reaches that storage: by the
+// storage's own name, by a hierarchical name upward or downward, through a
+// `ref` port, a package or a class scope, by a part a constant or a genvar
+// selects, and through a call of a function of its own scope, an enclosing
+// one, a package, a class, a child instance, an interface through a port, a
+// definition a connected module gives an `extern` function, a default's
+// function, and one calling itself. Built with no process stating what it
+// writes, every reader runs twice.
+TEST(LyraRun, AProcessStatesWhatItWritesHoweverItReachesIt) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path dir = *tmp_or;
+
+  WriteFile(
+      dir / "reach.sv",
+      "package P;\n"
+      "  int v2 = 0, v3 = 0;\n"
+      "  function automatic void put3(int v);\n"
+      "    v3 = v;\n"
+      "  endfunction\n"
+      "  class C;\n"
+      "    static int s4 = 0, s5 = 0;\n"
+      "    static function void put5(int v);\n"
+      "      s5 = v;\n"
+      "    endfunction\n"
+      "  endclass\n"
+      "endpackage\n"
+      "interface Bus;\n"
+      "  int x11 = 0, v11 = 0;\n"
+      "  function automatic void put11(int v);\n"
+      "    v11 = v;\n"
+      "  endfunction\n"
+      "  extern function void put12(int v);\n"
+      "  modport provider(export put12);\n"
+      "endinterface\n"
+      "module Dev (Bus.provider b);\n"
+      "  int v12 = 0;\n"
+      "  function void b.put12(int v);\n"
+      "    v12 = v;\n"
+      "  endfunction\n"
+      "endmodule\n"
+      "module User (Bus b);\n"
+      "  initial #1 begin\n"
+      "    b.put11(5);\n"
+      "    b.x11 = 1;\n"
+      "  end\n"
+      "endmodule\n"
+      "module Child;\n"
+      "  int v10 = 0;\n"
+      "  function automatic void put10(int v);\n"
+      "    v10 = v;\n"
+      "  endfunction\n"
+      "endmodule\n"
+      "module Up;\n"
+      "  initial #1 begin\n"
+      "    Test.y9 = 5;\n"
+      "    Test.x[9] = 1;\n"
+      "  end\n"
+      "endmodule\n"
+      "module Refw (ref int rr, ref int rx);\n"
+      "  initial #1 begin\n"
+      "    rr = 5;\n"
+      "    rx = 1;\n"
+      "  end\n"
+      "endmodule\n"
+      "module Test;\n"
+      "  localparam int K = 23;\n"
+      "  int n [K];\n"
+      "  int x [K];\n"
+      "  class M;\n"
+      "    static int s6 = 0, s22 = 0;\n"
+      "    static function void put6(int v);\n"
+      "      s6 = v;\n"
+      "    endfunction\n"
+      "  endclass\n"
+      "  Bus bus ();\n"
+      "  Dev dev (bus.provider);\n"
+      "  User user (bus);\n"
+      "  Child child ();\n"
+      "  Up up ();\n"
+      "  int y0 = 0, y1 = 0, y8 = 0, y9 = 0, y13 = 0, y14 = 0, y19 = 0;\n"
+      "  int arr16 [3];\n"
+      "  int ya17 [3];\n"
+      "  struct { int a [2]; } s20;\n"
+      "  logic [15:0] w21 = 0;\n"
+      "  int j = 0;\n"
+      "  function automatic void put1(int v);\n"
+      "    y1 = v;\n"
+      "  endfunction\n"
+      "  function automatic void put8(int v);\n"
+      "    y8 = v;\n"
+      "  endfunction\n"
+      "  function automatic int bump13();\n"
+      "    y13 = 5;\n"
+      "    return 0;\n"
+      "  endfunction\n"
+      "  function automatic void takes13(int a = bump13());\n"
+      "  endfunction\n"
+      "  function automatic void rec14(int k, int v);\n"
+      "    if (k <= 0) y14 = v;\n"
+      "    else rec14(k - 1, v);\n"
+      "  endfunction\n"
+      "  function void put15(int v);\n"
+      "    static int st = 0;\n"
+      "    st = v;\n"
+      "  endfunction\n"
+      "  if (1) begin : g\n"
+      "    int v7 = 0;\n"
+      "  end\n"
+      "  int x19 = 0;\n"
+      "  Refw rw (.rr(y19), .rx(x19));\n"
+      "  initial #1 begin y0 = 5; x[0] = 1; end\n"
+      "  initial #1 begin put1(5); x[1] = 1; end\n"
+      "  initial #1 begin P::v2 = 5; x[2] = 1; end\n"
+      "  initial #1 begin P::put3(5); x[3] = 1; end\n"
+      "  initial #1 begin P::C::s4 = 5; x[4] = 1; end\n"
+      "  initial #1 begin P::C::put5(5); x[5] = 1; end\n"
+      "  initial #1 begin M::put6(5); x[6] = 1; end\n"
+      "  initial #1 begin g.v7 = 5; x[7] = 1; end\n"
+      "  if (1) begin : b8\n"
+      "    initial #1 begin put8(5); x[8] = 1; end\n"
+      "  end\n"
+      "  initial #1 begin child.put10(5); x[10] = 1; end\n"
+      "  initial #1 begin bus.put12(5); x[12] = 1; end\n"
+      "  initial #1 begin takes13(); x[13] = 1; end\n"
+      "  initial #1 begin rec14(3, 5); x[14] = 1; end\n"
+      "  initial #1 begin put15(5); x[15] = 1; end\n"
+      "  initial #1 begin arr16[1] = 5; x[16] = 1; end\n"
+      "  for (genvar i = 0; i < 2; i++) begin : l17\n"
+      "    initial #1 begin ya17[i + 1] = 5; x[17 + i] = 1; end\n"
+      "    always @(x[17 + i]) ya17[i + 1] = x[17 + i] + 1;\n"
+      "  end\n"
+      "  initial #1 begin s20.a[1] = 5; x[20] = 1; end\n"
+      "  initial #1 begin w21[j +: 4] = 5; x[21] = 1; end\n"
+      "  initial #1 begin M::s22 = 5; x[22] = 1; end\n"
+      "  always @(x[0]) y0 = x[0] + 1;\n"
+      "  always @(x[1]) y1 = x[1] + 1;\n"
+      "  always @(x[2]) P::v2 = x[2] + 1;\n"
+      "  always @(x[3]) P::v3 = x[3] + 1;\n"
+      "  always @(x[4]) P::C::s4 = x[4] + 1;\n"
+      "  always @(x[5]) P::C::s5 = x[5] + 1;\n"
+      "  always @(x[6]) M::s6 = x[6] + 1;\n"
+      "  always @(x[7]) g.v7 = x[7] + 1;\n"
+      "  always @(x[8]) y8 = x[8] + 1;\n"
+      "  always @(x[9]) y9 = x[9] + 1;\n"
+      "  always @(x[10]) child.v10 = x[10] + 1;\n"
+      "  always @(bus.x11) bus.v11 = bus.x11 + 1;\n"
+      "  always @(x[12]) dev.v12 = x[12] + 1;\n"
+      "  always @(x[13]) y13 = x[13] + 1;\n"
+      "  always @(x[14]) y14 = x[14] + 1;\n"
+      "  always @(x[15]) put15.st = x[15] + 1;\n"
+      "  always @(x[16]) arr16[1] = x[16] + 1;\n"
+      "  always @(x19) y19 = x19 + 1;\n"
+      "  always @(x[20]) s20.a[1] = x[20] + 1;\n"
+      "  always @(x[21]) w21[3:0] = x[21] + 1;\n"
+      "  always @(x[22]) M::s22 = x[22] + 1;\n"
+      "  always @(y0) n[0]++;\n"
+      "  always @(y1) n[1]++;\n"
+      "  always @(P::v2) n[2]++;\n"
+      "  always @(P::v3) n[3]++;\n"
+      "  always @(P::C::s4) n[4]++;\n"
+      "  always @(P::C::s5) n[5]++;\n"
+      "  always @(M::s6) n[6]++;\n"
+      "  always @(g.v7) n[7]++;\n"
+      "  always @(y8) n[8]++;\n"
+      "  always @(y9) n[9]++;\n"
+      "  always @(child.v10) n[10]++;\n"
+      "  always @(bus.v11) n[11]++;\n"
+      "  always @(dev.v12) n[12]++;\n"
+      "  always @(y13) n[13]++;\n"
+      "  always @(y14) n[14]++;\n"
+      "  always @(put15.st) n[15]++;\n"
+      "  always @(arr16[1]) n[16]++;\n"
+      "  always @(ya17[1]) n[17]++;\n"
+      "  always @(ya17[2]) n[18]++;\n"
+      "  always @(y19) n[19]++;\n"
+      "  always @(s20.a[1]) n[20]++;\n"
+      "  always @(w21) n[21]++;\n"
+      "  always @(M::s22) n[22]++;\n"
+      "  initial #3 begin\n"
+      "    $write(\"runs\");\n"
+      "    foreach (n[k]) $write(\" %0d\", n[k]);\n"
+      "    $write(\"\\n\");\n"
+      "  end\n"
+      "endmodule\n");
+
+  constexpr int kReaders = 23;
+  const auto each_ran = [](int times) {
+    std::string line = "runs";
+    for (int k = 0; k < kReaders; ++k) {
+      line += std::format(" {}", times);
+    }
+    return line + "\n";
+  };
+  for (const auto& [build, times] :
+       {std::pair{"", 1}, std::pair{"--process-hints=none", 2}}) {
+    SCOPED_TRACE(build);
+    const auto ran = RunLyraFrom(
+        lyra, dir,
+        std::format("run --backend {} {} --top Test reach.sv", backend, build));
+    ASSERT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+    EXPECT_EQ(ran.stdout_text, each_ran(times));
+  }
 }
 
 // Ranking the reactions costs what the design states: the writes, the waits
@@ -5299,8 +5531,8 @@ TEST(LyraRun, ARunStoppedFromOutsideWritesNothingPastTheTimeItSays) {
     }
     return counts;
   };
-  // A stop that lands between two time slots finds no procedure running, so
-  // its note names the time and no scope.
+  // The stop names the procedure running when it lands, and the time alone
+  // where it lands between two of them.
   std::vector<std::uint64_t> said =
       counts_in(run.stderr_text, "note: in 'Test' at time ");
   std::ranges::copy(

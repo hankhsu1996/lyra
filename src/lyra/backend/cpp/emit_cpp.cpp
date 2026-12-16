@@ -22,14 +22,14 @@
 #include "lyra/backend/cpp/target_text.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/base/translation.hpp"
 #include "lyra/diag/sink.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/constant_id.hpp"
 #include "lyra/mir/constant_value.hpp"
 #include "lyra/mir/referenced_declarations.hpp"
 #include "lyra/mir/static_data_id.hpp"
-#include "lyra/mir/type_id.hpp"
+#include "lyra/mir/static_data_key.hpp"
+#include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/verify.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/linkage.hpp"
@@ -90,38 +90,37 @@ auto RenderNamedConstants(
       defined.emplace(named, std::move(value));
     }
   }
+  const VariableScope scope = NamespaceVariableOf{.ns = EnclosingNamespace{}};
   for (const auto& [id, value] : defined) {
     const mir::ConstantDecl& constant = unit.constants.Get(id);
-    WriteDeclaration(
-        text.declarations, VariableDeclaration{
-                               .form = VariableForm::kExternDeclaration,
-                               .constness = Constness::kConst,
-                               .type = CppType(unit, constant.type),
-                               .name = CppConstantName(id)});
-    WriteDeclaration(
-        text.definitions,
-        VariableDeclaration{
-            .form = VariableForm::kNamespaceScopeDefinition,
-            .constness = Constness::kConst,
-            .type = CppType(unit, constant.type),
-            .name = CppConstantName(id)},
+    const CppType type(unit, constant.type);
+    WriteStaticDeclaration(
+        text.declarations, scope, Constness::kConst, type, CppConstantName(id));
+    WriteStaticDefinition(
+        text.definitions, scope,
+        DefinedAs{
+            .linkage = support::Linkage::kInternal, .in = WrittenIn::kCodeFile},
+        Constness::kConst, type, CppConstantName(id),
         [&](TargetText& out) { out += value; });
   }
   return text;
 }
 
-// Each static datum the unit's code names, declared for the body's namespace,
-// since the body's data file defines it there: `extern const T sv_data_0;`.
+// Each place in the source the unit's code names, declared for the body's
+// namespace, since the body's data file defines it there: `extern const T
+// sv_data_0;`. A datum of a callable or a class is declared with the callable
+// or the class.
 auto RenderStaticDataDeclarations(const mir::CompilationUnit& unit)
     -> TargetText {
   TargetText text;
   for (const mir::StaticDataId id : unit.static_data.Ids()) {
-    WriteDeclaration(
-        text, VariableDeclaration{
-                  .form = VariableForm::kExternDeclaration,
-                  .constness = Constness::kConst,
-                  .type = CppType(unit, unit.static_data.Get(id).type),
-                  .name = StaticDataName{.data = id}});
+    const mir::StaticDataKey& key = unit.static_data.Get(id);
+    std::visit(
+        Overloaded{
+            [&](const mir::SourceLocation&) { RenderVarDecl(unit, key, text); },
+            [](const mir::CallableAccesses&) {},
+            [](const mir::ClassDefinition&) {}},
+        key);
   }
   return text;
 }
@@ -159,12 +158,10 @@ void WriteForwardDeclarations(
       OpenNamespace(file.text, cpp_namespace);
     }
     Write(file.text, "class ", VerbatimName{.text = declared.cpp_class}, ";\n");
-    WriteDeclaration(
-        file.text, VariableDeclaration{
-                       .form = VariableForm::kExternDeclaration,
-                       .constness = Constness::kConst,
-                       .type = definition_type,
-                       .name = DefinitionName{.of_class = declared.cpp_class}});
+    WriteStaticDeclaration(
+        file.text, NamespaceVariableOf{.ns = EnclosingNamespace{}},
+        Constness::kConst, definition_type,
+        VerbatimName{.text = declared.cpp_definition});
   }
   if (open.has_value()) CloseNamespace(file.text, VerbatimName{.text = *open});
 }
@@ -273,9 +270,9 @@ auto InBodyNamespace(const mir::CompilationUnit& unit, const TargetText& text)
 //                           block declared inside the class of the scope
 //                           holding it, each defined there
 //   Body.cpp                every other class, and every other definition
-//   Body.data.cpp           each static datum the body's code names, which
-//                           that code only declares; none for a body naming
-//                           none
+//   Body.data.cpp           each static datum recording a place the body's
+//                           code names, which that code only declares; none
+//                           for a body naming none
 //   impl.<hash>.hpp         one per run-time-sized container type the unit
 //                           names, outside every namespace: the struct
 //                           holding its implementation of the library's
@@ -500,27 +497,16 @@ auto RenderHostMain(const mir::CompilationUnit& root, std::string_view notices)
 // which only the code file defines, and nothing a design could have this target
 // refuse, so either is the compiler's fault.
 auto RenderStaticData(
-    const mir::CompilationUnit& unit,
-    const base::Translation<mir::StaticDataId, mir::ConstantValue>& values)
+    const mir::CompilationUnit& unit, const mir::StaticDataDefinitions& values)
     -> CppArtifact {
   diag::DiagnosticSink refusals;
   UnitRenderReport report{
       .refusals = &refusals, .constants_named = {}, .lines = std::nullopt};
   TargetText defined;
-  for (const mir::StaticDataId id : unit.static_data.Ids()) {
-    const mir::TypeId type = unit.static_data.Get(id).type;
-    WriteDeclaration(
-        defined,
-        VariableDeclaration{
-            .form = VariableForm::kExternDefinition,
-            .constness = Constness::kConst,
-            .type = CppType(unit, type),
-            .name = StaticDataName{.data = id}},
-        [&](TargetText& out) {
-          WriteConstantValue(
-              unit, support::Linkage::kExternal, report, type, values.Get(id),
-              out);
-        });
+  for (const auto& [id, value] : values) {
+    RenderVarDefinition(
+        unit, report, unit.static_data.Get(id), value, WrittenIn::kOwnFile,
+        defined);
   }
   if (!report.constants_named.empty() || refusals.HasErrors()) {
     throw InternalError(
@@ -549,8 +535,7 @@ auto EmitCppHostMain(const mir::CompilationUnit& root, std::string_view notices)
 }
 
 auto EmitCppStaticData(
-    const mir::CompilationUnit& unit,
-    const base::Translation<mir::StaticDataId, mir::ConstantValue>& values)
+    const mir::CompilationUnit& unit, const mir::StaticDataDefinitions& values)
     -> CppArtifact {
   mir::RequireLegalized(unit, "backend::cpp");
   return RenderStaticData(unit, values);

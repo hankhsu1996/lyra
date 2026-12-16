@@ -18,6 +18,7 @@
 #include "lyra/mir/class_id.hpp"
 #include "lyra/mir/class_ref.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/constant_value.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/field.hpp"
@@ -76,9 +77,12 @@ struct DeclaringInstance {
 // a tree, as the methods of the body realizing the scope declaring the class,
 // which every place a generate block is built at compiles anew (LRM 27.3)
 // while the class itself is stated once. Who declares each callable and the
-// part it takes in dispatch the unit recorded when the class took it.
+// part it takes in dispatch the unit recorded when the class took it. A
+// function's record of what it accesses goes where its code goes, defined under
+// the identity the code lands as.
 struct CompiledClassCode {
   std::map<mir::CallableId, mir::CallableCode> callables;
+  std::map<mir::CallableId, mir::ConstantValue> accesses;
 };
 
 // The structural portion of a class declaration: the facts a peer needs to read

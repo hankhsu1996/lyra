@@ -2115,59 +2115,27 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = Method{"Add"},
           .takes_the_location = false,
           .can_unwind = false};
-    case BuiltinFn::kAccessReportAddCompared:
-      return {
-          .name = "access_report_add_compared",
-          .declaration = Method{"AddCompared"},
-          .takes_the_location = false,
-          .can_unwind = false};
     case BuiltinFn::kAccessReportAddObject:
       return {
           .name = "access_report_add_object",
           .declaration = Method{"AddObject"},
           .acts_on_object_as = LibraryDecl::kObjectRoot,
           .takes_the_location = false};
-    case BuiltinFn::kAccessReportExclude:
+    case BuiltinFn::kAccessReportReportAccesses:
       return {
-          .name = "access_report_exclude",
-          .declaration = Method{"Exclude"},
-          .takes_the_location = false,
-          .can_unwind = false};
-    case BuiltinFn::kAccessReportAddWritten:
+          .name = "access_report_report_accesses",
+          .declaration = Method{"ReportAccesses"},
+          .takes_the_location = false};
+    case BuiltinFn::kAccessReportReportCellsRead:
       return {
-          .name = "access_report_add_written",
-          .declaration = Method{"AddWritten"},
-          .takes_the_location = false,
-          .can_unwind = false};
-    case BuiltinFn::kAccessReportAddWrittenSomewhereInside:
-      return {
-          .name = "access_report_add_written_somewhere_inside",
-          .declaration = Method{"AddWrittenSomewhereInside"},
-          .takes_the_location = false,
-          .can_unwind = false};
+          .name = "access_report_report_cells_read",
+          .declaration = Method{"ReportCellsRead"},
+          .takes_the_location = false};
     case BuiltinFn::kAccessReportSettleAsImplicitList:
       return {
           .name = "access_report_settle_as_implicit_list",
           .declaration = Method{"SettleAsImplicitList"},
           .takes_the_location = false};
-    case BuiltinFn::kAccessReportVisit:
-      return {
-          .name = "access_report_visit",
-          .declaration = Method{"Visit"},
-          .takes_the_location = false,
-          .can_unwind = false};
-    case BuiltinFn::kAccessReportRunsTheBody:
-      return {
-          .name = "access_report_runs_the_body",
-          .declaration = Method{"RunsTheBody"},
-          .takes_the_location = false,
-          .can_unwind = false};
-    case BuiltinFn::kAccessReportStatesReads:
-      return {
-          .name = "access_report_states_reads",
-          .declaration = Method{"StatesReads"},
-          .takes_the_location = false,
-          .can_unwind = false};
     case BuiltinFn::kAccessReportEvaluatesAsConstant:
       return {
           .name = "access_report_evaluates_as_constant",
@@ -2199,10 +2167,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = RuntimeFunction("EvaluationInProgress"),
           .takes_the_runtime_handle = true,
           .takes_the_location = false};
-    case BuiltinFn::kRefuseReport:
+    case BuiltinFn::kStoreObservation:
       return {
-          .name = "refuse_report",
-          .declaration = RuntimeFunction("RefuseReport")};
+          .name = "store_observation",
+          .declaration = RuntimeFunction("StoreObservation"),
+          .takes_the_location = false};
     case BuiltinFn::kSimTime:
       return {
           .name = "sim_time",

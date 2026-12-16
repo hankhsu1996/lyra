@@ -138,11 +138,6 @@ auto BoxOf(const TypePool& types, TypeId value) -> TypeId;
 auto AllocatedType(const TypePool& types, TypeId owner)
     -> std::optional<TypeId>;
 
-// The address of the definition every object of one class carries, which the
-// unit declaring the class emits as a constant, whichever class it is of,
-// through which it is only read.
-auto ClassDefinitionPointer(const TypePool& types) -> TypeId;
-
 // The machine function type `code` has, named as code: every parameter it
 // takes, its receiver among them, and what it results in.
 auto FunctionTypeOf(const TypePool& types, const CallableCode& code) -> TypeId;

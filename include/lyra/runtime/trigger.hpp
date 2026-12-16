@@ -65,13 +65,10 @@ class WatchedPlace {
 };
 
 // The run of positions a leaf or a report is told of within the storage its
-// path reaches, from its first position and how many there are, a count of
-// zero meaning the whole of that storage. A select over a name a view joins
-// several declarations under names the same positions in each, so in the less
-// significant ones it may begin below the storage, as a write of it does and
-// lands only on what lies within (LRM 11.5.1): only the positions at or above
-// the first are named, and a run lying wholly below names none, so nothing
-// written there reaches it.
+// path reaches, from its first position and how many there are: none where the
+// count names the whole of that storage, and an empty run, naming nothing,
+// where the count is zero. The positions are already kept to those the storage
+// holds (LRM 11.5.1), so the run lies within it.
 [[nodiscard]] auto RunInPart(std::int64_t first, std::int64_t count)
     -> std::optional<PositionRun>;
 
@@ -129,6 +126,9 @@ struct Trigger {
       WatchedPlace place, Observation observation,
       std::span<const std::int64_t> steps, std::int64_t first,
       std::int64_t count, std::int64_t edge);
+
+  // The leaf watching all of what `place` reports to.
+  [[nodiscard]] static auto OfWhole(WatchedPlace place) -> Trigger;
 };
 
 // What a write that changed a part of an observable did to that part, as far

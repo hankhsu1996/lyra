@@ -561,10 +561,10 @@ auto LowerSubroutineDeclImpl(
   // by a procedure whose implicit list is collected (LRM 9.2.2.2.1), so it
   // states the cells it reads. A task never is, and a construction states its
   // own, from the class.
-  hir::Accesses accesses;
+  hir::AccessSummary summary;
   if (sym.subroutineKind == slang::ast::SubroutineKind::Function &&
       !sym.flags.has(slang::ast::MethodFlags::Constructor)) {
-    accesses = AccessesOfFunctionBody(lowerer, body_frame, sym);
+    summary = AccessesOfFunctionBody(lowerer, body_frame, sym);
   }
 
   // The registry the root is defined in belongs to whichever declaration scope
@@ -582,7 +582,7 @@ auto LowerSubroutineDeclImpl(
               .result_var = result_var,
               .body = std::move(body),
               .root_stmt = root_stmt,
-              .accesses = std::move(accesses),
+              .summary = std::move(summary),
               .track_caller = TracksCaller(sym),
               .span = declared_at},
       .base_arguments = std::move(base_arguments)};
@@ -780,8 +780,8 @@ auto LowerEvaluatorDecl(
   // does an implicit list where the value is the default of a formal the call
   // it follows omits (LRM 13.5.3, 9.2.2.2.1); an expression a scope evaluates
   // reads that scope's own storage.
-  hir::Accesses accesses =
-      AccessesOfEvaluator(lowerer, body_frame, evaluated, result_direction);
+  hir::AccessSummary summary = AccessesOfEvaluator(
+      lowerer, body_frame, evaluated, result_direction, parameters);
   hir::ExprId returned = body.exprs.Add(*std::move(value));
   switch (answer) {
     case EvaluatorAnswer::kValue:
@@ -812,7 +812,7 @@ auto LowerEvaluatorDecl(
       .result_var = result_var,
       .body = std::move(body),
       .root_stmt = root_stmt,
-      .accesses = std::move(accesses),
+      .summary = std::move(summary),
       .span = declared_at};
 }
 
@@ -950,7 +950,7 @@ auto LowerMethodPrototypeDecl(
       .result_var = std::nullopt,
       .body = std::move(body),
       .root_stmt = std::nullopt,
-      .accesses = {},
+      .summary = {},
       .track_caller = DeclaredInLibraryText(proto),
       .span = declared_at,
   };

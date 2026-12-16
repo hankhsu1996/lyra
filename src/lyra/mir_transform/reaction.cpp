@@ -717,26 +717,27 @@ auto InternReactionDefinition(
     std::optional<mir::CallableId> pass, std::optional<mir::TypeId> wait,
     support::ReactionForm form) -> mir::ConstantId {
   using Record = abi::ReactionDefinition;
-  const auto code = [](mir::CallableId callable, mir::TypeId type) {
-    return mir::ConstantValue{mir::PointerValue{
-        .to = mir::FunctionRef{.callable = callable}, .type = type}};
-  };
-  const auto number = [](std::uint64_t value) {
-    return mir::ConstantValue{
-        mir::MachineIntValue{.value = static_cast<std::int64_t>(value)}};
-  };
   const support::Layout storage = wait.has_value()
                                       ? WaitStorageOf(unit, *wait)
                                       : support::Layout{.size = 0, .align = 1};
   mir::LibraryRecordBuilder<Record> record(unit);
-  record.Set(&Record::setup, code(setup, record.TypeOf(&Record::setup)));
   record.Set(
-      &Record::pass, pass.has_value()
-                         ? code(*pass, record.TypeOf(&Record::pass))
-                         : mir::ConstantValue{mir::NullValue{}});
-  record.Set(&Record::form, number(static_cast<std::uint64_t>(form)));
-  record.Set(&Record::wait_size, number(storage.size));
-  record.Set(&Record::wait_alignment, number(storage.align));
+      &Record::setup,
+      mir::AddressConstant(
+          mir::FunctionRef{.callable = setup}, record.TypeOf(&Record::setup)));
+  record.Set(
+      &Record::pass, pass.has_value() ? mir::AddressConstant(
+                                            mir::FunctionRef{.callable = *pass},
+                                            record.TypeOf(&Record::pass))
+                                      : mir::NullConstant());
+  record.Set(
+      &Record::form, mir::NumberConstant(static_cast<std::int64_t>(form)));
+  record.Set(
+      &Record::wait_size,
+      mir::NumberConstant(static_cast<std::int64_t>(storage.size)));
+  record.Set(
+      &Record::wait_alignment,
+      mir::NumberConstant(static_cast<std::int64_t>(storage.align)));
   return std::move(record).Intern();
 }
 

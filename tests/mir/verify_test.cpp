@@ -40,6 +40,7 @@
 #include "lyra/mir/library_record_builder.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/record_decl.hpp"
+#include "lyra/mir/static_data_key.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/storage_part.hpp"
 #include "lyra/mir/type.hpp"
@@ -146,9 +147,72 @@ auto UnitWithBody(const Fill& fill) -> CompilationUnit {
 
 // Declares, as the record `record`'s one method, the one answering equality,
 // whose code is `code`.
-void DeclareEquality(
-    CompilationUnit& unit, RecordId record, CallableCode code) {
-  unit.AddRecordMethod(record, support::EqualityItem::kEqual, std::move(code));
+auto DeclareEquality(CompilationUnit& unit, RecordId record, CallableCode code)
+    -> CallableId {
+  return unit.AddRecordMethod(
+      record, support::EqualityItem::kEqual, std::move(code));
+}
+
+// An empty table of the library's `Entry`s.
+template <typename Entry>
+auto NoneOf(const CompilationUnit& unit) -> ConstantValue {
+  return ViewOf(
+      unit, LibraryTypeOf(unit.types, abi::LibraryDeclOf<Entry>()), {});
+}
+
+// The record of what a body accesses where it accesses nothing, or, where
+// `refused_at` names a piece of source, where what it reads cannot be stated
+// for a reason written there.
+auto AccessSummaryOf(
+    const CompilationUnit& unit, std::optional<source::SpanId> refused_at)
+    -> ConstantValue {
+  ConstantValue unreportable = NullConstant();
+  if (refused_at.has_value()) {
+    LibraryRecordBuilder<abi::Refusal> refusal(unit);
+    refusal.Set(
+        &abi::Refusal::why, ConstantValue{CStringValue{.text = "refused"}});
+    refusal.Set(
+        &abi::Refusal::at,
+        ConstantValue{SourceLocationAddress(unit, *refused_at)});
+    const ConstantId refused = std::move(refusal).Intern();
+    unreportable = AddressConstant(
+        ConstantRef{.constant = refused}, unit.constants.Get(refused).type);
+  }
+  LibraryRecordBuilder<abi::AccessSummary> summary(unit);
+  summary.Set(&abi::AccessSummary::reads, NoneOf<abi::StaticPrefix>(unit));
+  summary.Set(
+      &abi::AccessSummary::compared_reads, NoneOf<abi::StaticPrefix>(unit));
+  summary.Set(
+      &abi::AccessSummary::declared_statics, NoneOf<abi::StaticPrefix>(unit));
+  summary.Set(&abi::AccessSummary::writes, NoneOf<abi::WrittenPart>(unit));
+  summary.Set(&abi::AccessSummary::calls, NoneOf<abi::CallSite>(unit));
+  summary.Set(&abi::AccessSummary::observe, NullConstant());
+  summary.Set(&abi::AccessSummary::unreportable, std::move(unreportable));
+  summary.Set(&abi::AccessSummary::trampoline, NullConstant());
+  return std::move(summary).Build();
+}
+
+// The definition of a class that extends nothing and states nothing for the
+// library, its interfaces those `interfaces` lists.
+auto ObjectDefinitionOf(
+    const CompilationUnit& unit, std::vector<ConstantValue> interfaces)
+    -> ConstantValue {
+  LibraryRecordBuilder<abi::ObjectDefinition> definition(unit);
+  definition.Set(&abi::ObjectDefinition::base, NullConstant());
+  definition.Set(&abi::ObjectDefinition::scope, NullConstant());
+  definition.Set(&abi::ObjectDefinition::class_object, NullConstant());
+  definition.Set(&abi::ObjectDefinition::end, NullConstant());
+  definition.Set(
+      &abi::ObjectDefinition::interfaces,
+      ViewOf(
+          unit,
+          LibraryTypeOf(unit.types, abi::LibraryDeclOf<abi::InterfaceRow>()),
+          std::move(interfaces)));
+  definition.Set(&abi::ObjectDefinition::methods, NullConstant());
+  definition.Set(&abi::ObjectDefinition::run_time_class, NullConstant());
+  definition.Set(&abi::ObjectDefinition::link, NullConstant());
+  definition.Set(&abi::ObjectDefinition::initialize, NullConstant());
+  return std::move(definition).Build();
 }
 
 // The verifier refuses `unit` as every backend reads it, and its refusal says
@@ -3688,6 +3752,35 @@ TEST(MirVerifyTest, ADefinitionEveryBodyStatesNamesNothingOneBodyHas) {
         DeclareEquality(u, RecordId{0}, std::move(method));
       }),
       "names a static datum only one body has");
+
+  // The record of what the method accesses is defined at the method's linkage,
+  // so it is held to the same.
+  const auto unit_whose_method_records = [](bool a_place_in_the_source) {
+    return UnitWithCode(
+        [a_place_in_the_source](CompilationUnit& u, CallableCode&) {
+          CallableCode method = CallableCode::Defined(source::SpanId{});
+          method.result_type = u.builtins.void_type;
+          u.records.Add(
+              RecordDecl{
+                  .defining_unit = std::nullopt,
+                  .path = {},
+                  .shape = StructRecord{}});
+          const CallableId equality =
+              DeclareEquality(u, RecordId{0}, std::move(method));
+          u.DefineStaticData(
+              CallableAccesses{.callable = equality},
+              AccessSummaryOf(
+                  u, a_place_in_the_source
+                         ? std::optional{source::SpanId{
+                               .owner = source::OwnerId{0},
+                               .local_id = source::LocalSpanId{1}}}
+                         : std::nullopt));
+        });
+  };
+  EXPECT_NO_THROW(Verify(unit_whose_method_records(false)));
+  ExpectRefused(
+      unit_whose_method_records(true),
+      "names a static datum only one body has");
 }
 
 // What a class every body states holds for the library is stated alike with
@@ -3712,38 +3805,34 @@ TEST(MirVerifyTest, WhatEveryBodyStatesReachesNoClassOneBodyHas) {
       const ClassId shared = u.DeclareClass();
       u.DefineClass(
           own, class_named(support::UnnamedClass{.disambiguator = 0}));
-      Class stated = class_named(stated_by_every_body());
+      u.DefineStaticData(
+          ClassDefinition{.cls = own}, ObjectDefinitionOf(u, {}));
       // What its definition names is reached through a constant of the unit,
       // the table of the interfaces it implements, which every body stating
       // the class states alike.
-      const ConstantValue null{NullValue{}};
       LibraryRecordBuilder<abi::InterfaceRow> row(u);
       row.Set(
           &abi::InterfaceRow::of,
-          ConstantValue{PointerValue{
-              .to = DefinitionRef{.of = its_own_class ? shared : own},
-              .type = LibraryTypeOf(
-                  u.types, support::LibraryDecl::kObjectDefinition)}});
-      row.Set(&abi::InterfaceRow::table, null);
-      LibraryRecordBuilder<abi::ObjectDefinition> definition(u);
-      definition.Set(&abi::ObjectDefinition::base, null);
-      definition.Set(&abi::ObjectDefinition::scope, null);
-      definition.Set(&abi::ObjectDefinition::class_object, null);
-      definition.Set(&abi::ObjectDefinition::end, null);
-      std::vector<ConstantValue> rows;
-      rows.push_back(std::move(row).Build());
-      definition.Set(
-          &abi::ObjectDefinition::interfaces,
+          ConstantValue{StaticDataAddress(
+              u, ClassDefinition{.cls = its_own_class ? shared : own})});
+      row.Set(&abi::InterfaceRow::table, NullConstant());
+      row.Set(
+          &abi::InterfaceRow::summaries,
           ViewOf(
               u,
-              LibraryTypeOf(u.types, abi::LibraryDeclOf<abi::InterfaceRow>()),
-              std::move(rows)));
-      definition.Set(&abi::ObjectDefinition::methods, null);
-      definition.Set(&abi::ObjectDefinition::run_time_class, null);
-      definition.Set(&abi::ObjectDefinition::link, null);
-      definition.Set(&abi::ObjectDefinition::initialize, null);
-      stated.definition = std::move(definition).Build();
-      u.DefineClass(shared, std::move(stated));
+              u.types.Intern(
+                  Type{PointerType{
+                      .pointee = LibraryTypeOf(
+                          u.types, abi::LibraryDeclOf<abi::AccessSummary>()),
+                      .ownership = PointerOwnership::kBorrowed,
+                      .mutability = support::Mutability::kReadOnly}}),
+              {}));
+      std::vector<ConstantValue> rows;
+      rows.push_back(std::move(row).Build());
+      u.DefineClass(shared, class_named(stated_by_every_body()));
+      u.DefineStaticData(
+          ClassDefinition{.cls = shared},
+          ObjectDefinitionOf(u, std::move(rows)));
     });
   };
   const auto refusal_of = [](const CompilationUnit& unit) {
@@ -3815,10 +3904,10 @@ TEST(MirVerifyTest, ADeclaredClassHoldsNothingAndAnOwnBodyIsHere) {
           u.AddClassCallable(
               id, std::nullopt, CallableCode::Defined(source::SpanId{}));
         }
-        if (declared.object_record) {
-          cls.definition = ConstantValue{NullValue{}};
-        }
         u.DefineClass(id, std::move(cls));
+        if (declared.object_record) {
+          u.DefineStaticData(ClassDefinition{.cls = id}, NullConstant());
+        }
       };
       declare();
       if (declared.twice) declare();
@@ -3852,7 +3941,7 @@ TEST(MirVerifyTest, ADeclaredClassHoldsNothingAndAnOwnBodyIsHere) {
       "holds code or data of its own for the class");
   ExpectRefused(
       unit_declaring({.object_record = true}),
-      "holds code or data of its own for the class");
+      "defines static datum 0, which another defines");
   ExpectRefused(
       unit_declaring({.own_method_without_body = true}),
       "leaves with no body a method of a class it defines");
@@ -3951,6 +4040,78 @@ TEST(MirVerifyTest, ARecordThisUnitDefinesStatesEveryMethod) {
   EXPECT_NO_THROW(Verify(unit_with_method(true)));
   ExpectRefused(
       unit_with_method(false), "leaves with no body a method of a record");
+}
+
+// A static datum is defined by the unit defining what it is of: the record of
+// what a callable this unit defines accesses, and the definition of a class it
+// defines, are defined here once they are named; the record of a callable
+// another unit defines is not, and nor is where a piece of source lies, which
+// the build defines.
+TEST(MirVerifyTest, AStaticDatumIsDefinedWhereItsEntityIs) {
+  enum class Datum : std::uint8_t {
+    kAccessesOfAnOwnCallableDefined,
+    kAccessesOfAnOwnCallableOnlyNamed,
+    kAccessesOfAnotherUnitsCallableDefined,
+    kDefinitionOfAnOwnClassOnlyNamed,
+    kPlaceInTheSourceDefined,
+  };
+  const auto unit_with = [](Datum datum) {
+    return UnitWithBody([datum](CompilationUnit& u, Builder body) {
+      const auto own_function = [&] {
+        CallableCode code = CallableCode::Defined(source::SpanId{});
+        code.result_type = u.builtins.void_type;
+        return CallableAccesses{
+            .callable = u.AddNamespaceCallable(std::move(code))};
+      };
+      const auto name = [&](const StaticDataKey& key) {
+        body.AppendStmt(
+            ExprStmt{
+                .expr = BuildDataAddress(u, StaticDataAddress(u, key), body)});
+      };
+      switch (datum) {
+        case Datum::kAccessesOfAnOwnCallableDefined:
+          u.DefineStaticData(own_function(), AccessSummaryOf(u, std::nullopt));
+          break;
+        case Datum::kAccessesOfAnOwnCallableOnlyNamed:
+          name(own_function());
+          break;
+        case Datum::kAccessesOfAnotherUnitsCallableDefined: {
+          const CallableId declared = u.AddSubroutineOfUnit("Pkg");
+          u.named_callables.push_back(
+              NamedCallable{.name = "g", .body = declared});
+          u.DefineStaticData(
+              CallableAccesses{.callable = declared},
+              AccessSummaryOf(u, std::nullopt));
+          break;
+        }
+        case Datum::kDefinitionOfAnOwnClassOnlyNamed: {
+          const ClassId own = u.DeclareClass();
+          u.DefineClass(own, Class{});
+          name(ClassDefinition{.cls = own});
+          break;
+        }
+        case Datum::kPlaceInTheSourceDefined:
+          u.DefineStaticData(
+              SourceLocation{.piece = source::SpanId{}}, NullConstant());
+          break;
+      }
+    });
+  };
+  EXPECT_NO_THROW(Verify(unit_with(Datum::kAccessesOfAnOwnCallableDefined)));
+  ExpectRefused(
+      unit_with(Datum::kAccessesOfAnOwnCallableOnlyNamed),
+      "names but does not define static datum 0, which only this unit can "
+      "define");
+  ExpectRefused(
+      unit_with(Datum::kAccessesOfAnotherUnitsCallableDefined),
+      "defines static datum 0, which another defines");
+  ExpectRefused(
+      unit_with(Datum::kDefinitionOfAnOwnClassOnlyNamed),
+      "names but does not define static datum 0, which only this unit can "
+      "define");
+  ExpectRefused(
+      unit_with(Datum::kPlaceInTheSourceDefined),
+      "defines static datum 0, which another defines");
 }
 
 // A behavior a class leaves to what extends it has no body anywhere (LRM

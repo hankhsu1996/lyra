@@ -27,6 +27,15 @@ constexpr void ForEachLibraryRecord(const Visit& visit) {
   visit.template operator()<LexicalScopeRecord>(Decl::kLexicalScopeRecord);
   visit.template operator()<ScopeDeclarations>(Decl::kScopeDeclarations);
   visit.template operator()<ScopeCallable>(Decl::kScopeCallable);
+  visit.template operator()<LocationOp>(Decl::kLocationOp);
+  visit.template operator()<Location>(Decl::kLocation);
+  visit.template operator()<Position>(Decl::kPosition);
+  visit.template operator()<StaticPrefix>(Decl::kStaticPrefix);
+  visit.template operator()<WrittenPart>(Decl::kWrittenPart);
+  visit.template operator()<CallSite>(Decl::kCallSite);
+  visit.template operator()<Trampoline>(Decl::kTrampoline);
+  visit.template operator()<Refusal>(Decl::kRefusal);
+  visit.template operator()<AccessSummary>(Decl::kAccessSummary);
   visit.template operator()<ProcessDefinition>(Decl::kProcessDefinition);
   visit.template operator()<ReactionDefinition>(Decl::kReactionDefinition);
   visit.template operator()<ClassObjectInfo>(Decl::kClassObjectInfo);

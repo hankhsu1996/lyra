@@ -87,8 +87,7 @@ auto ClassShape::OpenClass() const -> mir::Class {
       .copy_assignment = std::nullopt,
       .link = std::nullopt,
       .initialize = std::nullopt,
-      .exports = {},
-      .definition = std::nullopt};
+      .exports = {}};
   return cls;
 }
 
