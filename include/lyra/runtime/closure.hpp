@@ -2,6 +2,7 @@
 
 #include <concepts>
 #include <memory>
+#include <type_traits>
 
 #include "lyra/base/function_ref.hpp"
 #include "lyra/support/callable_bounds.hpp"
@@ -11,7 +12,9 @@ namespace lyra::runtime {
 // What every closure's definition begins with: the body ending the closure,
 // the one thing any holder may ask of a closure whatever its signature, as
 // every rustc vtable begins with the entries any `dyn` type has before the
-// methods of its trait.
+// methods of its trait. A closure whose captures have nothing to end has
+// none, as a rustc vtable holds no drop entry for a type that needs no drop,
+// so ending it costs no call.
 //
 // The captures lie in the closure value, after what this library keeps there,
 // where the code building the closure placed them and fills them. So of the
@@ -244,13 +247,16 @@ template <typename Signature, std::derived_from<ClosureValue> Closure>
       &detail::CallAt<Closure, Signature>::Call};
 }
 
-// The definition of the closure type `Closure`: the body ending it, and the
-// call its call operator is entered through, at that operator's signature. A
-// closure with no call operator is entered where it is started, and its
-// definition is the common entries alone.
+// The definition of the closure type `Closure`: the body ending it, where
+// ending it does anything, and the call its call operator is entered through,
+// at that operator's signature. A closure with no call operator is entered
+// where it is started, and its definition is the common entries alone.
 template <std::derived_from<ClosureValue> Closure>
 consteval auto DefinitionOf() {
-  constexpr ClosureCommonEntries kCommon{.end = &detail::EndAt<Closure>};
+  constexpr ClosureCommonEntries kCommon{
+      .end = std::is_trivially_destructible_v<Closure>
+                 ? nullptr
+                 : &detail::EndAt<Closure>};
   if constexpr (requires { &Closure::operator(); }) {
     using Signature = SignatureOf<Closure>;
     return ClosureDefinition<Signature>{

@@ -1100,13 +1100,18 @@ pointer. What MIR does not carry is storage _layout_ -- offsets, byte sizes, ali
 belongs to LIR; the engine, not MIR, owns where storage lives.
 
 The deferred-write pattern -- "this place, written later" for an NBA commit, a postponed strobe, a
-callback -- is still expressed as a closure whose capture list owns the place. Whether a captured
-field is a snapshot or an alias is the field's _type_: a value-typed field is a snapshot, a
-reference-typed field aliases the live storage (LRM 6.21). The discipline is that a place held
-across a suspension or a region boundary is a reference-typed capture field, not raw pointer
-arithmetic threaded by hand. The C++ backend realizes such a field as an owned reference value (the
-library's reference captured by value, never a `&` lambda capture), so a write through it still
-wakes the cell's subscribers and nothing dangles when the closure outlives the frame that built it.
+callback -- is expressed as a closure whose capture list holds what names the place for as long as
+the closure can run. Whether a captured field is a snapshot or an alias is the field's _type_: a
+value-typed field is a snapshot, a borrowed pointer or a reference-typed field aliases the live
+storage (LRM 6.21). A nonblocking assignment never targets an automatic (LRM 10.4.2), so the storage
+it writes lives the whole run, as the table above requires of a detached closure; what reaches that
+storage may not, since a `ref static` argument is a reference an automatic subroutine's frame holds
+(LRM 13.5.2). So the closure captures the reference itself where the target is reached through one
+-- a `ref static` argument, a `ref` port -- as a moving closure in Rust captures the pointer it
+would dereference, the target's address where it is a variable, and the object whose property it
+writes. The write it makes when it lands is the one an assignment written there makes, so it wakes
+whatever waits on the place, and a force or a procedural continuous assignment holding the place
+holds it against the update too (LRM 10.6).
 
 MIR states waiting as a source language writes it, with no decomposition, and two constructs as two
 nodes: awaiting an execution, which ends when another body completes and hands back what it

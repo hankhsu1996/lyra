@@ -42,7 +42,9 @@ constexpr abi::ObjectDefinition kProcessObjectDefinition{
 
 }  // namespace
 
-ProcessExecution::ProcessExecution() = default;
+ProcessExecution::ProcessExecution(const ExecutionContext& context)
+    : Runner(context) {
+}
 ProcessExecution::~ProcessExecution() = default;
 
 RuntimeProcess::RuntimeProcess(
@@ -102,8 +104,8 @@ CoroutineProcess::~CoroutineProcess() = default;
 CoroutineThread::CoroutineThread(
     RuntimeProcess& process, ExecutionContext context,
     Coroutine<void> coroutine)
-    : process_(&process),
-      context_(context),
+    : ProcessExecution(context),
+      process_(&process),
       coroutine_(std::move(coroutine)),
       running_(process.Generator(), nullptr, &process),
       // Before the body runs, the top frame is the active leaf (what the engine

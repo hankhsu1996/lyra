@@ -7,7 +7,6 @@
 #include <new>
 #include <span>
 
-#include "lyra/base/internal_error.hpp"
 #include "lyra/runtime/closure.hpp"
 #include "lyra/runtime/effect_storage.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
@@ -18,11 +17,6 @@ namespace {
 
 // The place in front of the effect made at `made`.
 auto PlaceOf(void* made) -> detail::EffectPlace* {
-  if (made == nullptr) {
-    throw InternalError(
-        "DeferredEffects: an effect is kept at no address -- please report "
-        "this as a bug");
-  }
   return std::prev(static_cast<detail::EffectPlace*>(made));
 }
 

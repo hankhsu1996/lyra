@@ -3,13 +3,27 @@
 // executed last is the one whose value the variable keeps (LRM 4.6, 10.4.2).
 // What the order follows is execution, not the text: one statement reached
 // several times schedules one update per execution and they land in that same
-// sequence.
+// sequence. Each update is an update event of its own (LRM 4.3), so a variable
+// set to 0 and then back to the 1 it held has changed twice, and a process
+// waiting on it is woken though the step ends with the value it started with.
 module Top;
   int written;
   int written_before_step_end;
 
   int looped;
   int looped_before_step_end;
+
+  bit pulsed = 1'b1;
+  bit woken_by_pulse = 1'b0;
+
+  initial begin
+    @(pulsed) woken_by_pulse = 1'b1;
+  end
+
+  initial begin
+    pulsed <= 1'b0;
+    pulsed <= 1'b1;
+  end
 
   initial begin
     written <= 1;
@@ -32,6 +46,9 @@ module Top;
       $fatal(1, "looped_before_step_end was %0d, expected 0",
              looped_before_step_end);
     if (looped !== 30) $fatal(1, "looped was %0d, expected 30", looped);
+    if (pulsed !== 1'b1) $fatal(1, "pulsed was %b, expected 1", pulsed);
+    if (woken_by_pulse !== 1'b1)
+      $fatal(1, "a wait on pulsed was not woken by its two updates");
     $display("All checks passed");
   end
 endmodule

@@ -96,6 +96,14 @@ class RunningAnEffect {
       "slot -- please report this as a bug");
 }
 
+// The same for asking what runs, which every nonblocking assignment and every
+// delayed drive does.
+[[noreturn]] [[gnu::cold]] [[gnu::noinline]] void NothingRunning() {
+  throw InternalError(
+      "Runtime::RunningContext: generated code runs only inside a process "
+      "or on no thread, and neither is running");
+}
+
 // The regions LRM 4.5 executes, each of which runs its own events and those of
 // the regions it moves into itself.
 enum class Execution : std::uint8_t {
@@ -712,17 +720,14 @@ void Runtime::EnterNoThread(const NoThreadContext& taken) {
   InstallNoThreadRun(taken, nullptr);
 }
 
-Runner::Runner() = default;
+Runner::Runner(const ExecutionContext& context) : context_(context) {
+}
 Runner::~Runner() = default;
 
 NoThreadRun::~NoThreadRun() = default;
 
 auto NoThreadRun::State() -> RunningState& {
   return state_;
-}
-
-auto NoThreadRun::Context() const noexcept -> const ExecutionContext& {
-  return context_;
 }
 
 auto NoThreadRun::ProcessIfMade() -> RuntimeProcess* {
@@ -746,10 +751,8 @@ void Runtime::InstallNoThreadRun(
 
 auto Runtime::RunningContext() const -> const ExecutionContext& {
   const Runner* const running = RunningExecution();
-  if (running == nullptr) {
-    throw InternalError(
-        "Runtime::RunningContext: generated code runs only inside a process "
-        "or on no thread, and neither is running");
+  if (running == nullptr) [[unlikely]] {
+    NothingRunning();
   }
   return running->Context();
 }

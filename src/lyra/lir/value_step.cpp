@@ -145,7 +145,15 @@ auto NeedsEnd(const CompilationUnit& unit, TypeId type) -> bool {
             });
           },
           [](const OwnedStorageAddress&) { return true; },
-          [](const ClosureStorage&) { return true; },
+          // A closure ends as its captures do, where any has anything to end.
+          [&](const ClosureStorage&) {
+            const ClosureId id =
+                unit.types.Get(type).As<ClosureType>()->closure_id;
+            return std::ranges::any_of(
+                unit.closures.Get(id).captures, [&](const Member& capture) {
+                  return NeedsEnd(unit, capture.type);
+                });
+          },
           [](const support::RuntimeObject& object) {
             return LibraryNeedsEnd(object);
           }},
@@ -211,10 +219,13 @@ auto StepOf(const CompilationUnit& unit, TypeId type, support::ValueStep step)
             return BoxStep{};
           },
           // A closure is built where it lies and ended there, by the body
-          // its declaration's captures make.
+          // its declaration's captures make, where any has anything to end.
           [&](const ClosureStorage&) -> StepKind {
             if (step != support::ValueStep::kEnd) {
               return DeletedStep{};
+            }
+            if (!NeedsEnd(unit, type)) {
+              return TrivialStep{};
             }
             return GlueStep{};
           },
