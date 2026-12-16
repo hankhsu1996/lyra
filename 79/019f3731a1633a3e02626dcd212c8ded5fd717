@@ -1,0 +1,226 @@
+{
+ "base": "c2261a565f64936c52ae4f9e15ab3176203a338a",
+ "note_version": 1,
+ "results": {
+  "base": [
+   {
+    "backend": "llvm",
+    "case": "HammerBlade:2x1:hello",
+    "family": "designs",
+    "instructions_per_unit": 212426342333.0,
+    "measure": "build",
+    "stages": {
+     "declare units": 1047175333,
+     "emit LLVM IR": 11120958303,
+     "front end": 2186635424,
+     "generate object": 146685554039,
+     "lower to HIR": 3994927068,
+     "lower to LIR": 6432293721,
+     "lower to MIR": 16989892899,
+     "rest": 23968905546
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "HammerBlade:2x1:hello",
+    "family": "designs",
+    "instructions_per_unit": 4618553450.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "VeeR-EH1:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 183527082440.0,
+    "measure": "build",
+    "stages": {
+     "declare units": 541450412,
+     "emit LLVM IR": 11035665580,
+     "front end": 932005091,
+     "generate object": 121410609885,
+     "lower to HIR": 3754250557,
+     "lower to LIR": 6718289346,
+     "lower to MIR": 18126043147,
+     "rest": 21008768422
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "VeeR-EH1:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 2665881233.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "VeeR-EL2:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 283770611805.0,
+    "measure": "build",
+    "stages": {
+     "declare units": 1114120970,
+     "emit LLVM IR": 17062891071,
+     "front end": 1577257062,
+     "generate object": 191647297196,
+     "lower to HIR": 5777194642,
+     "lower to LIR": 9381279167,
+     "lower to MIR": 24806193740,
+     "rest": 32404377957
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "VeeR-EL2:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 7815379703.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "XuanTie-E902:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 84801892343.0,
+    "measure": "build",
+    "stages": {
+     "declare units": 1101989703,
+     "emit LLVM IR": 5963548673,
+     "front end": 880740353,
+     "generate object": 48122632482,
+     "lower to HIR": 3370657865,
+     "lower to LIR": 3918952158,
+     "lower to MIR": 10172898169,
+     "rest": 11270472940
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "XuanTie-E902:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 5717231229.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   }
+  ],
+  "head": [
+   {
+    "backend": "llvm",
+    "case": "HammerBlade:2x1:hello",
+    "family": "designs",
+    "instructions_per_unit": 212421134898.0,
+    "measure": "build",
+    "stages": {
+     "declare units": 1047210376,
+     "emit LLVM IR": 11120033085,
+     "front end": 2186636379,
+     "generate object": 146675835785,
+     "lower to HIR": 3997219532,
+     "lower to LIR": 6432842648,
+     "lower to MIR": 16991928758,
+     "rest": 23969428335
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "HammerBlade:2x1:hello",
+    "family": "designs",
+    "instructions_per_unit": 4618553450.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "VeeR-EH1:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 183540102911.0,
+    "measure": "build",
+    "stages": {
+     "declare units": 541539759,
+     "emit LLVM IR": 11035236762,
+     "front end": 932010644,
+     "generate object": 121419917098,
+     "lower to HIR": 3754678400,
+     "lower to LIR": 6718110795,
+     "lower to MIR": 18128575557,
+     "rest": 21010033896
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "VeeR-EH1:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 2665881233.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "VeeR-EL2:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 283800099456.0,
+    "measure": "build",
+    "stages": {
+     "declare units": 1114202795,
+     "emit LLVM IR": 17059500277,
+     "front end": 1577264339,
+     "generate object": 191651316792,
+     "lower to HIR": 5778094400,
+     "lower to LIR": 9384841812,
+     "lower to MIR": 24817924488,
+     "rest": 32416954553
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "VeeR-EL2:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 7815379703.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "XuanTie-E902:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 84798504207.0,
+    "measure": "build",
+    "stages": {
+     "declare units": 1102107687,
+     "emit LLVM IR": 5963735347,
+     "front end": 880738706,
+     "generate object": 48119350695,
+     "lower to HIR": 3367962520,
+     "lower to LIR": 3919197574,
+     "lower to MIR": 10172244752,
+     "rest": 11273166926
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "XuanTie-E902:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 5717231229.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   }
+  ]
+ }
+}
