@@ -115,7 +115,7 @@ auto ShippedBuildOf(RuntimeStatistics statistics) -> ShippedRuntimeBuild {
       return {
           .library = "_main/libcpp_runtime_statistics.a",
           .sources = "_main/runtime_sources_statistics",
-          .named = "the Lyra runtime built to count its scheduling work"};
+          .named = "the Lyra runtime built to count its run"};
   }
   std::unreachable();
 }

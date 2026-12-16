@@ -80,11 +80,11 @@ build time for simulation speed as a C++ compiler's do, `--lto` optimizes the de
 the runtime, `--sanitize address` builds a program that stops at its first read of storage that has
 ended (`docs/architecture/building_a_program.md`), and `--time-trace` and `--stats-file` read where
 a build's cost went off the build itself, as a program built with `--runtime-statistics` and run
-with `+lyra+stats=<file>` after `--` reads where a simulation's scheduling went off the simulation
-(`docs/architecture/scheduling.md`). A build is kept in the user's cache directory by what it read,
-so `--rebuild` is how to build as though nothing were kept. `-j` says how many units are lowered and
-compiled at once, one by default (`docs/architecture/compiling_a_design.md`), and every text Lyra
-reads finds `__lyra__` defined as 1 beside the front end's `__slang__`
+with `+lyra+stats=<file>` after `--` reads where a simulation's work, time and memory went off the
+simulation (`docs/architecture/scheduling.md`). A build is kept in the user's cache directory by
+what it read, so `--rebuild` is how to build as though nothing were kept. `-j` says how many units
+are lowered and compiled at once, one by default (`docs/architecture/compiling_a_design.md`), and
+every text Lyra reads finds `__lyra__` defined as 1 beside the front end's `__slang__`
 (`docs/architecture/project_model.md`). `lyra --help` is the authoritative option list; how each
 behaves, and why, is in `docs/architecture/`, and `docs/decisions/` holds only the choices of
 direction behind it.
@@ -231,7 +231,8 @@ it stops reaches no end the language defines and runs no `final` procedure.
 Avoid `assert()` and `<cassert>`; `catch(...)` is allowed only in the command's own top frame, where
 an escaped throw becomes an exit status instead of an abort (`src/lyra/cli/`). A control effect --
 leaving a disabled scope (LRM 9.6.2) -- is not an error and is thrown by the runtime that defines
-it; nothing else may add a thrown type.
+it, and the allocation functions a program built to count its run links fail by `std::bad_alloc`, as
+the language defines a throwing allocation function to; nothing else may add a thrown type.
 
 ## Approach to changes
 

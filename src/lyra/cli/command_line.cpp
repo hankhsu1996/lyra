@@ -756,7 +756,8 @@ void RegisterCliOptions(slang::CommandLine& cmd, CliOptions& opts) {
       "address");
   cmd.add(
       "--runtime-statistics", opts.runtime_statistics,
-      "link the runtime built to count its own scheduling work, which a run "
+      "link the runtime built to count its run -- its scheduling work, and "
+      "the time and memory each procedure and scope took -- which a run "
       "writes to the file its +lyra+stats=<file> names");
   cmd.add(
       "--no-pch", opts.no_pch,

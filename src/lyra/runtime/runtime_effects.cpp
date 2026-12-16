@@ -192,7 +192,9 @@ void RuntimeEffects::Wake(Activation* activation) {
 void RuntimeEffects::PlaceWoken(
     Schedulable& woken, const ExecutionContext& context) {
   if constexpr (kKeepsStatistics) {
-    ++TheKeptWork().counts.executions_woken;
+    KeptWork& kept = TheKeptWork();
+    ++kept.counts.executions_woken;
+    ++kept.WorkOf(context.procedure).woken;
   }
   if (RegionQueue* const queue = WokenQueueOf(context)) {
     queue->Place(woken);
@@ -482,8 +484,12 @@ void RuntimeEffects::RunEachWokenAtTheOccurrence() {
           Overloaded{
               [&](Schedulable* scheduled) {
                 if constexpr (kKeepsStatistics) {
-                  ++TheKeptWork().counts.executions_run_at_the_occurrence;
+                  KeptWork& kept = TheKeptWork();
+                  ++kept.counts.executions_run_at_the_occurrence;
+                  ++kept.WorkOf(scheduled->Context().procedure).runs;
                 }
+                const ChargedTo<kKeepsStatistics> charged(
+                    scheduled->Context().procedure);
                 scheduled->RunAtTheOccurrence(rt);
               },
               [](VpiCallbacks* callbacks) { callbacks->RunDue(); }},
@@ -617,7 +623,9 @@ void RuntimeEffects::WakeParkedOn(IntrusiveList<WaitMembership>& enrolled) {
         }
         CountReached();
         if constexpr (kKeepsStatistics) {
-          ++TheKeptWork().counts.executions_woken;
+          KeptWork& kept = TheKeptWork();
+          ++kept.counts.executions_woken;
+          ++kept.WorkOf(reaction->Context().procedure).woken;
         }
         return true;
       });

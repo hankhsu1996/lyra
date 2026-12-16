@@ -1,5 +1,7 @@
 #include "lyra/runtime/run_work.hpp"
 
+#include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -10,7 +12,10 @@
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/source_location.hpp"
+#include "lyra/runtime/scope.hpp"
 #include "lyra/support/region.hpp"
+#include "lyra/support/scope_kind.hpp"
 
 namespace lyra::runtime {
 
@@ -96,7 +101,119 @@ auto CountsOf(const RunWork& work) -> std::vector<Count> {
   return counts;
 }
 
+// `text` as a JSON string (RFC 8259 section 7): a scope's path holds whatever
+// an escaped identifier may, and a file's name whatever the host allows.
+auto JsonString(std::string_view text) -> std::string {
+  std::string quoted = "\"";
+  for (const char c : text) {
+    if (c == '"' || c == '\\') {
+      quoted += '\\';
+      quoted += c;
+    } else if (static_cast<unsigned char>(c) < 0x20) {
+      quoted += std::format(R"(\u{:04x})", static_cast<unsigned char>(c));
+    } else {
+      quoted += c;
+    }
+  }
+  quoted += '"';
+  return quoted;
+}
+
+// A scope as a report names it: its hierarchical path, the implicit root's own
+// name for the top of the tree (LRM 23.3.1), and nothing for no scope -- a
+// namespace's initializer runs in none.
+auto ScopeName(const Scope* scope) -> std::string {
+  if (scope == nullptr) {
+    return "";
+  }
+  if (scope->Parent() == nullptr) {
+    return support::kDesignRootName;
+  }
+  return std::string{scope->HierarchicalPath().View()};
+}
+
+// In nanoseconds, since one execution often takes less than a microsecond.
+auto UsageText(const Usage& usage) -> std::string {
+  return std::format(
+      R"("busy_ns": {}, "bytes_allocated": {})",
+      std::chrono::duration_cast<std::chrono::nanoseconds>(usage.busy).count(),
+      usage.bytes_allocated);
+}
+
+// `rows` as the members of a JSON array, one to a line.
+auto ArrayText(std::span<const std::string> rows) -> std::string {
+  std::string text = "[";
+  std::string_view separator;
+  for (const std::string& row : rows) {
+    text += std::format("{}\n    {}", separator, row);
+    separator = ",";
+  }
+  return text + "\n  ]";
+}
+
+auto ProceduresText(const KeptWork& kept) -> std::string {
+  std::vector<std::string> rows;
+  // The first is the run's own share, and a number no procedure was charged
+  // under holds none.
+  for (const ProcedureWork& work : kept.procedures) {
+    if (work.procedure.id == kNoProcedure.id) {
+      continue;
+    }
+    const base::SourceLocation at = work.procedure.written_at;
+    rows.push_back(
+        std::format(
+            "{{\"scope\": {}, \"file\": {}, \"line\": {}, \"column\": {}, "
+            "\"runs\": {}, \"woken\": {}, {}}}",
+            JsonString(ScopeName(work.procedure.scope)),
+            JsonString(at.IsValid() ? at.File() : ""),
+            at.IsValid() ? at.Line() : 0, at.IsValid() ? at.Column() : 0,
+            work.runs, work.woken, UsageText(work.usage)));
+  }
+  return ArrayText(rows);
+}
+
+// Each scope by its path, so a run writes them in one order however its
+// scopes were laid out in memory.
+auto ScopesText(const KeptWork& kept) -> std::string {
+  std::vector<std::pair<std::string, const Usage*>> named;
+  for (const auto& [scope, usage] : kept.scopes) {
+    named.emplace_back(ScopeName(scope), &usage);
+  }
+  std::ranges::sort(named, {}, &std::pair<std::string, const Usage*>::first);
+  std::vector<std::string> rows;
+  for (const auto& [name, usage] : named) {
+    rows.push_back(
+        std::format(
+            "{{\"scope\": {}, {}}}", JsonString(name), UsageText(*usage)));
+  }
+  return ArrayText(rows);
+}
+
 }  // namespace
+
+constinit thread_local Usage* Charging::charged_ = nullptr;
+constinit thread_local std::chrono::steady_clock::time_point Charging::since_{};
+
+void Charging::Begin(Usage& run) {
+  charged_ = &run;
+  since_ = std::chrono::steady_clock::now();
+}
+
+auto Charging::SwitchTo(Usage& next) -> Usage& {
+  const std::chrono::steady_clock::time_point now =
+      std::chrono::steady_clock::now();
+  Usage& outer = *charged_;
+  outer.busy += now - since_;
+  charged_ = &next;
+  since_ = now;
+  return outer;
+}
+
+void Charging::Allocated(std::size_t size) {
+  if (charged_ != nullptr) {
+    charged_->bytes_allocated += size;
+  }
+}
 
 void KeptWork::SlotBegins() {
   ++counts.time_slots;
@@ -120,6 +237,51 @@ auto KeptWork::WorkOf(support::Region region) -> RegionWork& {
   return counts.regions.at(static_cast<std::size_t>(region));
 }
 
+// The run numbers its procedures densely as it makes them, so the table grows
+// to the highest number charged. A procedure is named as the run made it, by
+// the context it is first seen in: an assertion's action runs as the
+// procedure that decided it, written where the assertion is.
+auto KeptWork::WorkOf(const ProcedureContext& procedure) -> ProcedureWork& {
+  const std::size_t at = procedure.id.value;
+  if (at >= procedures.size()) {
+    procedures.resize(at + 1);
+  }
+  ProcedureWork& work = procedures[at];
+  if (work.procedure.id != procedure.id) {
+    work.procedure = procedure;
+  }
+  return work;
+}
+
+auto KeptWork::UsageOf(const ProcedureContext& procedure) -> Usage& {
+  if (procedure.id == kNoProcedure.id && procedure.scope != nullptr) {
+    return UsageOf(*procedure.scope);
+  }
+  return WorkOf(procedure).usage;
+}
+
+auto KeptWork::UsageOf(const Scope& scope) -> Usage& {
+  return scopes[&scope];
+}
+
+void KeptWork::BuildingBegins(const Scope& scope) {
+  Usage& outer = Charging::SwitchTo(UsageOf(scope));
+  being_built.emplace_back(&scope, &outer);
+}
+
+// A scope's construction ends as it is handed over, to its parent or, for the
+// root, to the run, and scopes are built one inside another; one handed over
+// out of that order is a defect of the code that built it.
+void KeptWork::BuildingEnds(const Scope& scope) {
+  if (being_built.empty() || being_built.back().first != &scope) {
+    throw InternalError(
+        "KeptWork::BuildingEnds: a scope was handed over that is not the one "
+        "being built -- please report this as a bug");
+  }
+  Charging::SwitchTo(*being_built.back().second);
+  being_built.pop_back();
+}
+
 auto TheKeptWork() -> KeptWork& {
   static KeptWork kept;
   return kept;
@@ -136,15 +298,19 @@ auto RunStatisticsFile(std::span<const std::string> plusargs)
   return file;
 }
 
-// Every kind is named by this file in plain text, so none needs escaping and
-// the object is written as it reads.
-auto RunStatisticsText(const RunWork& work) -> std::string {
+// Every kind of work is named by this file in plain text, so none needs
+// escaping.
+auto RunStatisticsText(const KeptWork& kept) -> std::string {
   std::string members;
-  for (const Count& one : CountsOf(work)) {
+  for (const Count& one : CountsOf(kept.counts)) {
     members += std::format(
         "{}    \"{}\": {}", members.empty() ? "" : ",\n", one.kind, one.count);
   }
-  return std::format("{{\n  \"work\": {{\n{}\n  }}\n}}\n", members);
+  return std::format(
+      "{{\n  \"work\": {{\n{}\n  }},\n  \"run\": {{{}}},\n"
+      "  \"procedures\": {},\n  \"scopes\": {}\n}}\n",
+      members, UsageText(kept.procedures.front().usage), ProceduresText(kept),
+      ScopesText(kept));
 }
 
 }  // namespace lyra::runtime
