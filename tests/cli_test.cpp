@@ -1031,6 +1031,147 @@ TEST(LyraSupportedLibrary, AProjectKeepsThePortItLockedAcrossAnUpgrade) {
   EXPECT_FALSE(std::filesystem::exists(nested / "mid" / "lyra.lock"));
 }
 
+// A project moves to a newer port of a release it locked only when its user
+// asks: the libraries named, or every one where none is named, each taken as
+// though the lock recorded nothing of it. What moved is printed and nothing
+// else, and a name the project takes no port of is refused, a library taken by
+// its path among them.
+TEST(LyraSupportedLibrary, AProjectMovesToANewerPortWhenItsUserAsks) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const auto before = *tmp_or / "before";
+  const auto after = *tmp_or / "after";
+  for (const auto& store : {before, after}) {
+    WritePort(store, "greet", "1.0", "1", "greet port 1");
+    WritePort(store, "wave", "1.0", "1", "wave port 1");
+  }
+  WritePort(after, "greet", "1.0", "2", "greet port 2");
+  WritePort(after, "wave", "1.0", "2", "wave port 2");
+  WritePort(after, "greet", "2.0", "1", "greet 2.0 port 1");
+  const std::string newer = std::format("--ports '{}'", after.string());
+
+  const auto project = *tmp_or / "project";
+  const auto declare = [&](std::string_view greet_version) {
+    WriteFile(
+        project / "lyra.toml",
+        std::format(
+            "[library]\nname = \"app\"\nfiles = [\"top.sv\"]\n"
+            "\n[design]\ntop = [\"Top\"]\n"
+            "\n[dependencies]\ngreet = {{ version = \"{}\" }}\n"
+            "wave = {{ version = \"1.0\" }}\nlocal = {{ path = \"local\" }}\n",
+            greet_version));
+  };
+  declare("1.0");
+  WriteFile(
+      project / "local" / "lyra.toml",
+      "[library]\nname = \"local\"\nfiles = []\n");
+  WriteFile(
+      project / "top.sv",
+      "module Top;\n  greeter g ();\n  waveer w ();\nendmodule\n");
+  ASSERT_THAT(
+      RunLyraFrom(
+          lyra, project, std::format("check --ports '{}'", before.string())),
+      ExitedWithCode(0));
+  const std::string lock = ReadWholeFile(project / "lyra.lock");
+  const auto ran = [&](std::string_view expected_greet,
+                       std::string_view expected_wave) {
+    const auto run =
+        RunLyraFrom(lyra, project, std::format("run --backend llvm {}", newer));
+    ASSERT_THAT(run, ExitedWithCode(0)) << run.stderr_text;
+    EXPECT_NE(run.stdout_text.find(expected_greet), std::string::npos)
+        << run.stdout_text;
+    EXPECT_NE(run.stdout_text.find(expected_wave), std::string::npos)
+        << run.stdout_text;
+  };
+
+  // An update exists to change the lock, which '--locked' forbids.
+  const auto told_locked =
+      RunLyraFrom(lyra, project, std::format("update --locked {}", newer));
+  EXPECT_THAT(told_locked, ExitedWithCode(Ne(0)));
+  EXPECT_NE(
+      told_locked.stderr_text.find("'--locked' means nothing to 'update'"),
+      std::string::npos)
+      << told_locked.stderr_text;
+  EXPECT_EQ(ReadWholeFile(project / "lyra.lock"), lock);
+
+  const auto one =
+      RunLyraFrom(lyra, project, std::format("update greet {}", newer));
+  ASSERT_THAT(one, ExitedWithCode(0)) << one.stderr_text;
+  EXPECT_EQ(one.stdout_text, "port 2 of greet 1.0 (was port 1 of greet 1.0)\n");
+  ran("greet port 2", "wave port 1");
+
+  const auto every =
+      RunLyraFrom(lyra, project, std::format("update {}", newer));
+  ASSERT_THAT(every, ExitedWithCode(0)) << every.stderr_text;
+  EXPECT_EQ(every.stdout_text, "port 2 of wave 1.0 (was port 1 of wave 1.0)\n");
+  ran("greet port 2", "wave port 2");
+
+  const auto again =
+      RunLyraFrom(lyra, project, std::format("update {}", newer));
+  ASSERT_THAT(again, ExitedWithCode(0)) << again.stderr_text;
+  EXPECT_EQ(again.stdout_text, "");
+
+  const std::string moved = ReadWholeFile(project / "lyra.lock");
+  for (const std::string_view name : {"nope", "local"}) {
+    const auto unknown = RunLyraFrom(
+        lyra, project, std::format("update greet {} {}", name, newer));
+    EXPECT_THAT(unknown, ExitedWithCode(Ne(0))) << name;
+    EXPECT_NE(
+        unknown.stderr_text.find(
+            std::format(
+                "'{}' names no supported library this project takes", name)),
+        std::string::npos)
+        << unknown.stderr_text;
+  }
+  EXPECT_EQ(ReadWholeFile(project / "lyra.lock"), moved);
+
+  // A word after an option is the front end's, a source file, which names a
+  // design of its own rather than the project whose lock is moved, whether or
+  // not a file of that name exists.
+  for (const std::string_view word : {"greet", "top.sv"}) {
+    const auto late =
+        RunLyraFrom(lyra, project, std::format("update {} {}", newer, word));
+    EXPECT_THAT(late, ExitedWithCode(Ne(0))) << word;
+    EXPECT_NE(
+        late.stderr_text.find("source files mean nothing to 'update'"),
+        std::string::npos)
+        << late.stderr_text;
+    EXPECT_NE(
+        late.stderr_text.find("name the libraries right after 'update'"),
+        std::string::npos)
+        << late.stderr_text;
+  }
+  EXPECT_EQ(ReadWholeFile(project / "lyra.lock"), moved);
+
+  // A release the manifest moved to is named beside the one it moved from.
+  declare("2.0");
+  const auto released =
+      RunLyraFrom(lyra, project, std::format("update greet {}", newer));
+  ASSERT_THAT(released, ExitedWithCode(0)) << released.stderr_text;
+  EXPECT_EQ(
+      released.stdout_text, "port 1 of greet 2.0 (was port 2 of greet 1.0)\n");
+
+  const auto fresh = *tmp_or / "fresh";
+  WriteGreetedProject(fresh, "1.0");
+  const auto first = RunLyraFrom(lyra, fresh, std::format("update {}", newer));
+  ASSERT_THAT(first, ExitedWithCode(0)) << first.stderr_text;
+  EXPECT_EQ(first.stdout_text, "port 2 of greet 1.0\n");
+  EXPECT_NE(
+      ReadWholeFile(fresh / "lyra.lock").find("port_version = 2"),
+      std::string::npos);
+
+  const auto nowhere = *tmp_or / "nowhere";
+  std::filesystem::create_directories(nowhere / ".git");
+  const auto undeclared =
+      RunLyraFrom(lyra, nowhere, std::format("update {}", newer));
+  EXPECT_THAT(undeclared, ExitedWithCode(Ne(0)));
+  EXPECT_NE(
+      undeclared.stderr_text.find("found no 'lyra.toml'"), std::string::npos)
+      << undeclared.stderr_text;
+}
+
 // A port is taken only as it was prepared and as the lock recorded it, a lock
 // is read only as Lyra writes one, a published release reaches only what is
 // published too, and a build that cannot resolve every dependency, or would
@@ -4456,7 +4597,11 @@ TEST(LyraCommandLine, RefusesAnOptionTheCommandDoesNotActOn) {
             "+trace"},
        .expected = "arguments after '--' mean nothing to 'build'"},
       {.args = {"cache", "clear", "--rebuild"},
-       .expected = "'--rebuild' means nothing to 'cache clear'"}};
+       .expected = "'--rebuild' means nothing to 'cache clear'"},
+      {.args = {"cache", "clear", src.string()},
+       .expected = "source files mean nothing to 'cache clear'"},
+      {.args = {"update", "--progress", "plain"},
+       .expected = "'--progress' means nothing to 'update'"}};
   for (const Refusal& refusal : refusals) {
     const auto refused = RunChildProcess(lyra, refusal.args);
     EXPECT_THAT(refused, ExitedWithCode(Ne(0)))

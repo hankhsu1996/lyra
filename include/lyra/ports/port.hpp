@@ -22,6 +22,9 @@ struct PortIdentity {
   auto operator==(const PortIdentity&) const -> bool = default;
 };
 
+// A port as every message names it: `port 2 of uvm 2020.3.1`.
+auto ShownPort(const PortIdentity& identity) -> std::string;
+
 // What a prepared tree states of itself, in the file of this name at its
 // root: its identity, and the digest of the rest of its content, written by
 // the build that prepared it.

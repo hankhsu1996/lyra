@@ -69,7 +69,7 @@ class Reporter {
 struct Invocation {
   slang::driver::Driver* driver;
   const CliOptions* options;
-  CommandKind command;
+  NamedCommand command;
   std::vector<std::string> simulation_args;
   std::string_view program_path;
   const Reporter* report;

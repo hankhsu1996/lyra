@@ -188,6 +188,15 @@ modified installation is refused even where nothing is locked yet and is never w
 The lock states its format, because a later Lyra may change what an existing key means. A run told
 `--locked` refuses where the lock would have to change, and writes nothing.
 
+**A project moves to a newer port only when its user asks, and no build says one exists.**
+`lyra update` resolves the project as a build does, with the lock's records of the libraries it
+names set aside, or every record where it names none, so each of them is taken at the latest port of
+its release; it writes the lock, prints each port that moved, and builds nothing, as `cargo update`
+does. A name the project takes no port of is refused. A build stays silent about a newer port, as
+Cargo, npm and Go stay silent about a newer release, since what a project builds against is its
+lock's to say; telling a project that a version it took is unfit to use is the publisher's mark on
+that version, which Cargo and the Bazel Central Registry call yanking.
+
 **The store a port is taken from is a property of the run.** By default the ports are those shipped
 beside the Lyra binary ([runtime_distribution.md](runtime_distribution.md)). `--ports <dir>`
 replaces that store for one run -- an organization's own prepared ports, or a test's -- and is not a
