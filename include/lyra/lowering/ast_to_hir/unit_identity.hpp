@@ -157,10 +157,11 @@ class InstanceNames {
       const slang::ast::InstanceSymbol& inst) const -> std::string = 0;
 
   // What a type naming the interface `iface` (LRM 25.9) names it by in this
-  // stage. Such a type names a unit and holds no instance: the front end stands
-  // one instance in for every type naming an interface with the same
-  // parameters, and places it under whichever declaration it met first, so
-  // where that instance stands says nothing of the type.
+  // stage, `iface` being the virtual interface instance the front end made for
+  // the type or, for the type of an instance written as a value, that instance.
+  // Such a type names a unit and not a place: the front end makes one virtual
+  // interface instance for every type naming an interface with the same
+  // parameters, and places it under whichever declaration it met first.
   [[nodiscard]] virtual auto InterfaceNameOf(
       const slang::ast::InstanceSymbol& iface) const -> std::string = 0;
 

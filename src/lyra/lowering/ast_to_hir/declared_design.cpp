@@ -81,9 +81,9 @@ namespace {
 // (LRM 25.9), and code reaching through one compiles against that unit's
 // signature whether or not any instance of it exists -- a declaration of a
 // parameterization no instance has is legal, only never assignable. So the
-// instance the front end makes to stand for the type is collected too, for the
-// unit it is of. Only declarations are read for it, which is what the walk
-// reaches anyway.
+// virtual interface instance the front end makes for the type is collected
+// too, for the unit it is of. Only declarations are read for it, which is what
+// the walk reaches anyway.
 struct UnitCollector : slang::ast::ASTVisitor<UnitCollector> {
   // The bodies met so far. An instance met again -- through a second virtual
   // interface naming it, or as the occurrence its body was elaborated for --
@@ -150,50 +150,29 @@ auto CollectLowerings(const LowerCompilationFacts& facts)
 }
 
 // The lowerings the units are declared and lowered from: every instance of the
-// design, and one of what the front end made to stand for a virtual interface's
-// type, or holds inside that, for each unit no instance is of. What a unit
-// publishes is written out by a lowering of it, and a handle of the type
-// compiles against that whether or not an object exists; nothing standing in
-// is an object, so where an instance exists it adds nothing.
+// design, and one virtual interface instance, or an instance inside one, for
+// each unit no instance of the design is of. What a unit publishes is written
+// out by a lowering of it, and a handle of the type compiles against that
+// whether or not an object exists; a virtual interface instance is no object,
+// so where an instance of the design exists it adds nothing.
 auto LoweringsOfUnits(
     const std::vector<const slang::ast::InstanceSymbol*>& collected,
     const UnitNames& names) -> std::vector<const slang::ast::InstanceSymbol*> {
-  const auto stands_in = [](const slang::ast::InstanceSymbol* inst) {
-    return VirtualInterfaceStandInOf(*inst) != nullptr;
+  const auto in_the_design = [](const slang::ast::InstanceSymbol* inst) {
+    return VirtualInterfaceInstanceOf(*inst) == nullptr;
   };
   std::unordered_set<std::string> lowered_units;
   for (const slang::ast::InstanceSymbol* inst : collected) {
-    if (!stands_in(inst)) lowered_units.insert(names.NameOf(*inst));
+    if (in_the_design(inst)) lowered_units.insert(names.NameOf(*inst));
   }
   std::vector<const slang::ast::InstanceSymbol*> lowerings;
   for (const slang::ast::InstanceSymbol* inst : collected) {
-    if (!stands_in(inst) || lowered_units.insert(names.NameOf(*inst)).second) {
+    if (in_the_design(inst) ||
+        lowered_units.insert(names.NameOf(*inst)).second) {
       lowerings.push_back(inst);
     }
   }
   return lowerings;
-}
-
-// A virtual interface's type holds any instance of its interface under the
-// same parameters (LRM 25.9), and code holding one compiles against what the
-// type's unit publishes, so each such instance is of that unit.
-void RequireOneUnitPerVirtualInterfaceType(
-    const std::vector<const slang::ast::InstanceSymbol*>& collected,
-    const UnitNames& names) {
-  for (const slang::ast::InstanceSymbol* stand_in : collected) {
-    if (VirtualInterfaceStandInOf(*stand_in) != stand_in) continue;
-    const std::string unit = names.NameOf(*stand_in);
-    for (const slang::ast::InstanceSymbol* held : collected) {
-      if (held->body.hasSameType(stand_in->body) &&
-          names.NameOf(*held) != unit) {
-        throw InternalError(
-            std::format(
-                "'{}' may be held by a virtual interface of '{}' and is of "
-                "another unit -- please report this as a bug",
-                held->getHierarchicalPath(), DefinitionNameOf(*stand_in)));
-      }
-    }
-  }
 }
 
 auto CollectPackages(const LowerCompilationFacts& facts)
@@ -746,7 +725,6 @@ auto DeclaredDesign::Declare(
   if (sink.HasErrors()) {
     return std::nullopt;
   }
-  RequireOneUnitPerVirtualInterfaceType(lowered, *units->unit_names);
   units->specialization_units =
       CollectSpecializationUnits(facts, *units->unit_names);
   units->facts.emplace(

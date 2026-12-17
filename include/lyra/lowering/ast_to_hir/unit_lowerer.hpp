@@ -2288,7 +2288,7 @@ class UnitLowerer {
   [[nodiscard]] auto Holds(const slang::ast::Scope& scope) const -> bool;
 
   // Whether anything builds an object of the scope this lowering is made for:
-  // not of one standing for a virtual interface's type, or inside one.
+  // not of a virtual interface instance, or of one inside it.
   [[nodiscard]] auto BuildsObjects() const -> bool;
 
   // The unit's own scope, and how its objects build their children; nothing

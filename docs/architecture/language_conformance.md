@@ -546,6 +546,41 @@ The front end Lyra pins refuses an output of such a type as an invalid argument,
 names, as it refuses one of `$value$plusargs`. Scan into a variable of an integral, floating-point
 or string type, or into an unpacked array of bytes, and copy from there.
 
+#### An interface instance a defparam or a bind changes inside, as a virtual interface's value
+
+```systemverilog
+interface inner #(parameter int W = 1);
+  logic [W-1:0] data;
+endinterface
+
+interface outer;
+  inner n ();
+endinterface
+
+module top;
+  outer a (), b ();
+  virtual outer v;
+  defparam b.n.W = 4;
+  initial begin
+    v = a;
+    v = b;
+  end
+endmodule
+```
+
+25.9: "It shall be illegal to assign an interface instance to a virtual interface if there is a
+defparam to a parameter of that interface instance or interface hierarchy and that defparam
+statement is declared outside the interface." So `v = b` is forbidden, and `v = a` is allowed. A
+bind directive that puts an instance inside `b` (23.11) changes its hierarchy the same way, and no
+clause says whether that is allowed.
+
+The front end refuses both, and accepts them under `--allow-virtual-iface-with-override` and
+`--compat all`. Under that option Lyra refuses the assignment where it is written, wherever the
+change makes the instance build differently from the interface its type names: code reaching through
+the handle is compiled once for the type, and `b` is not built as the type is. Lyra does not yet
+carry this out. Another instance of the interface that no defparam or bind reaches into is assigned
+as the standard allows, as `a` is above.
+
 ### Forbidden, run as an extension when asked
 
 Refused by default and run when the caller asks for it by name, with the meaning stated here. The
@@ -1206,6 +1241,58 @@ sizes, which the call then chooses in a step of their own, as it draws a size be
 holds (18.4). In a soft constraint's own expression the same `a[k]` stands for every element of `a`,
 and names `k` as well, since whichever element the answer takes, `a` and `k` appear there directly.
 Name the elements in turn, or hold the index.
+
+#### An interface instance a configuration changes inside, as a virtual interface's value
+
+```systemverilog
+interface inner #(parameter int W = 1);
+  logic [W-1:0] data;
+endinterface
+
+interface outer;
+  inner n ();
+endinterface
+
+module top;
+  outer a (), b ();
+  virtual outer v;
+  initial begin
+    v = a;
+    v = b;
+  end
+endmodule
+
+config cfg;
+  design work.top;
+  instance top.b.n use #(.W(4));
+endconfig
+```
+
+25.9: "The type of an interface shall include actual parameters, default or overridden, used in the
+instantiation of an interface or the declaration of a virtual interface variable. The actual values
+and types of those parameters shall match for an interface and virtual interface to be of the same
+type". By that sentence `b` is of the type of `v`, since its own parameters are the defaults. But
+code reaching through `v` reads `v.n.data` as one bit, while `b.n.data` has four. 25.9 forbids the
+same difference when a defparam makes it (see the ruling above). Clause 33 never mentions virtual
+interfaces, and no clause says whether a configuration rule that reaches inside an instance makes a
+difference the type includes. Not settled.
+
+The front end refuses `v = b`, because a rule picks the parameters of an instance inside `b`, and
+accepts `v = a`. It refuses wherever a rule picks the definition or the parameters of an instance
+inside the interface instance, whether or not the result differs, and accepts every instance no such
+rule reaches inside: one no rule names, one inside a module a rule sets a parameter of, one inside a
+module handed to another configuration. A rule on the interface instance itself changes its own
+parameters or its cell, which the type comparison of 25.9 already covers. The type of a virtual
+interface names its interface as the source declares it, since a configuration is "a set of rules to
+apply when searching for library cells to which to bind instances" (33.4), and a virtual interface
+declaration binds no instance. `--allow-virtual-iface-with-override` and `--compat all` let the
+refused assignment through, and Lyra then refuses it where it is written, as for a defparam (see the
+ruling above).
+
+A library list that binds an instance inside the interface to another description than the interface
+names without a configuration makes the same difference, and the front end Lyra pins refuses that
+assignment too, under the same option. Leave the cells and parameters inside an interface a virtual
+interface holds as the interface's definition makes them.
 
 ### Not settled by the standard, accepted by the front end
 

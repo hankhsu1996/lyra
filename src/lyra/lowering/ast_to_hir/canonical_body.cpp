@@ -118,7 +118,7 @@ auto CanonicalInstanceOf(const slang::ast::InstanceSymbol& inst)
   return InstantiationOf(CanonicalBodyOf(inst));
 }
 
-auto VirtualInterfaceStandInOf(const slang::ast::InstanceSymbol& inst)
+auto VirtualInterfaceInstanceOf(const slang::ast::InstanceSymbol& inst)
     -> const slang::ast::InstanceSymbol* {
   for (const slang::ast::InstanceBodySymbol* body = &inst.body; body != nullptr;
        body =
@@ -134,17 +134,16 @@ auto LoweringNameOf(
     const slang::ast::InstanceSymbol& inst, const GenerateConstructs& generates)
     -> std::string {
   const slang::ast::InstanceSymbol& lowered_for = CanonicalInstanceOf(inst);
-  // A stand-in for a virtual interface's type stands nowhere in the hierarchy,
-  // whatever path it was given, and is the interface under the type's
-  // parameters (LRM 25.9). A space is in no identifier (LRM 5.6.1), so no path
-  // is spelt alike.
-  const slang::ast::InstanceSymbol* stand_in =
-      VirtualInterfaceStandInOf(lowered_for);
-  if (stand_in == nullptr) return lowered_for.getHierarchicalPath();
+  // A virtual interface instance stands nowhere in the hierarchy, whatever
+  // path it was given, and is the interface under the type's parameters (LRM
+  // 25.9). A space is in no identifier (LRM 5.6.1), so no path is spelt alike.
+  const slang::ast::InstanceSymbol* virtual_instance =
+      VirtualInterfaceInstanceOf(lowered_for);
+  if (virtual_instance == nullptr) return lowered_for.getHierarchicalPath();
   std::string below = lowered_for.getHierarchicalPath();
-  below.erase(0, stand_in->getHierarchicalPath().size());
-  return "virtual " + InterfaceIdentity(*stand_in, PathNames(generates)) +
-         below;
+  below.erase(0, virtual_instance->getHierarchicalPath().size());
+  return "virtual " +
+         InterfaceIdentity(*virtual_instance, PathNames(generates)) + below;
 }
 
 }  // namespace lyra::lowering::ast_to_hir

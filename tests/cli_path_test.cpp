@@ -1716,6 +1716,124 @@ TEST(LyraRun, AVirtualInterfaceNamingOutsideItsInterfaceIsRefusedPastCode) {
   }
 }
 
+// An interface instance whose hierarchy something other than its interface and
+// parameters changed -- a defparam or a bind reaching inside it (LRM 25.9,
+// 23.11), a configuration rule or a library list binding an instance inside it
+// (LRM 33.4) -- is elaborated apart from the type of a virtual interface naming
+// its interface. The front end refuses it as a value of the type; asked to let
+// it through, Lyra refuses it where it is written, since code reaching through
+// the handle is compiled for the type and the instance is not built as the
+// type is.
+TEST(LyraRun, AnInterfaceInstanceChangedInsideIsNoValueOfItsVirtualInterface) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "lib.map",
+      "library lib1 lib1_cells.sv;\nlibrary lib2 lib2_cells.sv;\n");
+  WriteFile(
+      *tmp_or / "lib1_cells.sv",
+      "interface Inner;\n  logic data;\nendinterface\n");
+  WriteFile(
+      *tmp_or / "lib2_cells.sv",
+      "interface Inner;\n  logic [1:0] data;\nendinterface\n");
+  constexpr std::string_view kParameterized =
+      "interface Inner #(parameter int W = 1);\n"
+      "  logic [W-1:0] data;\n"
+      "endinterface\n";
+  struct Change {
+    std::string_view name;
+    std::string_view inner;
+    std::string_view in_test;
+    std::string_view config;
+    std::string_view line;
+    std::string_view front_end;
+  };
+  for (const Change& change :
+       {Change{
+            .name = "defparam",
+            .inner = kParameterized,
+            .in_test = "  defparam changed.n.W = 4;\n",
+            .config = "",
+            .line = "--top Test",
+            .front_end = "the target of a defparam or bind directive"},
+        Change{
+            .name = "bind",
+            .inner = kParameterized,
+            .in_test = "  bind Test.changed Extra extra ();\n",
+            .config = "",
+            .line = "--top Test",
+            .front_end = "the target of a defparam or bind directive"},
+        Change{
+            .name = "rule",
+            .inner = kParameterized,
+            .in_test = "",
+            .config = "  instance Test.changed.n use #(.W(4));\n",
+            .line = "--top cfg",
+            .front_end = "a config rule changes an instance inside it"},
+        Change{
+            .name = "liblist",
+            .inner = "",
+            .in_test = "",
+            .config = "  default liblist work lib1 lib2;\n"
+                      "  instance Test.changed liblist work lib2 lib1;\n",
+            .line = "--libmap lib.map --top cfg",
+            .front_end = "a library list binds an instance inside it"}}) {
+    WriteFile(
+        *tmp_or / "changed.sv",
+        std::format(
+            "{}"
+            "interface Extra;\n"
+            "  logic e;\n"
+            "endinterface\n"
+            "interface Outer;\n"
+            "  Inner n ();\n"
+            "endinterface\n"
+            "module Test;\n"
+            "  Outer changed ();\n"
+            "  virtual Outer v;\n"
+            "{}"
+            "  initial v = changed;\n"
+            "endmodule\n"
+            "config cfg;\n"
+            "  design work.Test;\n"
+            "{}"
+            "endconfig\n",
+            change.inner, change.in_test, change.config));
+    const auto strict = RunLyraFrom(
+        lyra, *tmp_or, std::format("check {} changed.sv", change.line));
+    EXPECT_THAT(strict, ExitedWithCode(Ne(0)))
+        << change.name << ": the default reading accepted it";
+    EXPECT_NE(strict.stderr_text.find(change.front_end), std::string::npos)
+        << change.name << ": " << strict.stderr_text;
+
+    const auto tolerant = RunLyraFrom(
+        lyra, *tmp_or,
+        std::format(
+            "run --backend {} --compat all {} changed.sv", backend,
+            change.line));
+    EXPECT_THAT(tolerant, ExitedWithCode(Ne(0)))
+        << change.name << ": " << tolerant.stdout_text;
+    EXPECT_NE(
+        tolerant.stderr_text.find(
+            "as a virtual interface's value, is not yet supported"),
+        std::string::npos)
+        << change.name << ": " << tolerant.stderr_text;
+    const auto assignment_line = std::ranges::count(change.inner, '\n') + 9 +
+                                 std::ranges::count(change.in_test, '\n') + 1;
+    EXPECT_NE(
+        tolerant.stderr_text.find(
+            std::format("changed.sv:{}:", assignment_line)),
+        std::string::npos)
+        << change.name << ": " << tolerant.stderr_text;
+    EXPECT_EQ(tolerant.stderr_text.find("internal error"), std::string::npos)
+        << change.name << ": " << tolerant.stderr_text;
+  }
+}
+
 // A parameter is a constant fixed before the run (LRM 6.20), so an optimized
 // build may compile a read of one every object of its unit holds alike as that
 // value, and leave one its objects hold differently to each object. Every read

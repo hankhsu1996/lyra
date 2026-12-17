@@ -901,7 +901,20 @@ auto LowerArbitrarySymbol(
   // The type names the instance the name reached, whether it was written
   // directly, through a port bound to it, or with a modport selected; a
   // modport narrows what is reached through the value and not which instance
-  // it is.
+  // it is. Code holding a virtual interface compiles against the unit its type
+  // names, so an instance of another unit -- one whose hierarchy a defparam, a
+  // bind, a configuration rule or a library list changed, which the front end
+  // lets a handle hold under a compatibility option or for a library list
+  // alone -- is one no such code fits.
+  const InstanceNames& names = unit_lowerer.Names();
+  if (names.NameOf(handle_type->iface) !=
+      names.InterfaceNameOf(handle_type->iface)) {
+    return diag::Fail(
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
+        "an interface instance whose hierarchy a defparam, a bind or a "
+        "configuration changed, as a virtual interface's value, is not yet "
+        "supported");
+  }
   auto route = unit_lowerer.RouteToScopeOrRefuse(
       frame, handle_type->iface.body, origin, span);
   if (!route) return std::unexpected(std::move(route.error()));

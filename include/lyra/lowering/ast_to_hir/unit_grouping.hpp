@@ -19,8 +19,9 @@
 //
 // A type naming an interface (LRM 25.9) names none of these: it names the
 // interface and its parameters, and is written by them. So it reads alike
-// wherever the front end placed the instance standing for the type, and in a
-// lowering of that interface itself, whose unit is not found yet.
+// wherever the front end placed the virtual interface instance it made for the
+// type, and in a lowering of that interface itself, whose unit is not found
+// yet.
 //
 // A generate block's class is a class of its own, written the same way from
 // what the block itself declares, so another alternative or another block of
@@ -72,10 +73,13 @@ class UnitNames final : public InstanceNames {
           const slang::ast::InstanceBodySymbol*,
           const slang::ast::InstanceBodySymbol*>
           serving_body_of,
+      std::vector<const slang::ast::InstanceSymbol*>
+          virtual_interface_instances,
       const GenerateConstructs& generates)
       : unit_of_(std::move(unit_of)),
         block_class_of_(std::move(block_class_of)),
         serving_body_of_(std::move(serving_body_of)),
+        virtual_interface_instances_(std::move(virtual_interface_instances)),
         generates_(&generates) {
   }
 
@@ -100,13 +104,16 @@ class UnitNames final : public InstanceNames {
       std::pair<const slang::ast::InstanceBodySymbol*, support::DefPath>,
       std::uint64_t>
       block_class_of_;
-  // The body of the instance of the design serving each body that stands for
-  // a virtual interface's type, or inside one, where the design holds an
-  // instance of the type; such a body is lowered by none.
+  // The body of the instance of the design serving each body of a virtual
+  // interface instance, or inside one, where the design holds an instance
+  // elaborated alike; such a body is lowered by none.
   std::unordered_map<
       const slang::ast::InstanceBodySymbol*,
       const slang::ast::InstanceBodySymbol*>
       serving_body_of_;
+  // The virtual interface instance the front end made for each virtual
+  // interface type the design names.
+  std::vector<const slang::ast::InstanceSymbol*> virtual_interface_instances_;
   const GenerateConstructs* generates_;
 };
 

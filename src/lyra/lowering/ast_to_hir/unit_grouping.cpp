@@ -17,6 +17,7 @@
 #include <variant>
 #include <vector>
 
+#include <slang/ast/Compilation.h>
 #include <slang/ast/Scope.h>
 #include <slang/ast/Symbol.h>
 #include <slang/ast/symbols/BlockSymbols.h>
@@ -64,6 +65,16 @@ auto Inside(
   return false;
 }
 
+// Whether the interface instance `iface` is elaborated as its interface's
+// declaration and its parameters alone make it: no defparam or bind reached it
+// or an instance it holds (LRM 25.9, 23.11), and no configuration changed an
+// instance it holds (LRM 33.4). Nothing else changes an interface's insides,
+// and what follows from its parameters is the type's.
+auto ElaboratedAsDeclared(const slang::ast::InstanceBodySymbol& iface) -> bool {
+  return iface.hierarchyOverrideNode == nullptr &&
+         !iface.getCompilation().hasInstanceChangedByConfig(iface);
+}
+
 // The instances declaring a type `type` names, by its declaration or through
 // the elements it holds.
 void InstancesDeclaring(
@@ -102,9 +113,8 @@ class Grouping;
 // instance being described and every other instance of its lowering by one
 // mark, one outside it that its text reaches by where it stands among those,
 // and any other by its unit; and an interface a type names by all the type
-// names of it, which holds whichever of these the front end's instance
-// standing for the type is. What a lowering publishes names no instance it
-// holds.
+// names of it, which holds whichever of these the virtual interface instance
+// made for the type is. What a lowering publishes names no instance it holds.
 class GroupingNames final : public InstanceNames {
  public:
   GroupingNames(
@@ -179,25 +189,29 @@ using Body = const slang::ast::InstanceBodySymbol*;
 
 class Grouping {
  public:
-  // What the front end made to stand for a virtual interface's type is served
-  // by an instance of that type wherever the design holds one: the type is the
-  // unit of its instances (LRM 25.9), and what stands for it has no code bound,
-  // so it cannot say what an instance's code says of the unit, such as which
-  // parameters an object is handed.
+  // A virtual interface instance is served by an instance of the design
+  // wherever the design holds one elaborated alike: the type is the unit of the
+  // instances it can hold (LRM 25.9), and the virtual interface instance has no
+  // code bound, so it cannot say what an instance's code says of the unit,
+  // such as which parameters an object is handed. An instance whose hierarchy
+  // a defparam, a bind or a configuration changed is of the type's interface
+  // and parameters but elaborated apart, so it is no such instance.
   Grouping(
       const ElaboratedInstances& instances, const GenerateConstructs& generates,
       std::span<const slang::ast::InstanceSymbol* const> lowered,
+      std::span<const slang::ast::InstanceSymbol* const> virtual_instances,
       const DeclareLowering& declare)
       : instances_(&instances), generates_(&generates), declare_(&declare) {
-    for (const slang::ast::InstanceSymbol* stand_in : lowered) {
-      if (VirtualInterfaceStandInOf(*stand_in) != stand_in) continue;
+    for (const slang::ast::InstanceSymbol* virtual_instance :
+         virtual_instances) {
       const auto of_the_type =
           std::ranges::find_if(lowered, [&](const auto* inst) {
-            return VirtualInterfaceStandInOf(*inst) == nullptr &&
-                   inst->body.hasSameType(stand_in->body);
+            return VirtualInterfaceInstanceOf(*inst) == nullptr &&
+                   inst->body.hasSameType(virtual_instance->body) &&
+                   ElaboratedAsDeclared(inst->body);
           });
       if (of_the_type != lowered.end()) {
-        serving_instance_of_.emplace(stand_in, *of_the_type);
+        serving_instance_of_.emplace(virtual_instance, *of_the_type);
       }
     }
   }
@@ -423,17 +437,18 @@ class Grouping {
 
  private:
   // The instance whose lowering serves `inst`: `inst` itself, or, at or inside
-  // what stands for a virtual interface's type that an instance of the design
-  // serves, the instance at the same place in that one.
+  // a virtual interface instance that an instance of the design serves, the
+  // instance at the same place in that one.
   auto Serving(const slang::ast::InstanceSymbol* inst) const
       -> const slang::ast::InstanceSymbol* {
-    const slang::ast::InstanceSymbol* stand_in =
-        VirtualInterfaceStandInOf(*inst);
-    if (stand_in == nullptr) return inst;
-    const auto served = serving_instance_of_.find(stand_in);
+    const slang::ast::InstanceSymbol* virtual_instance =
+        VirtualInterfaceInstanceOf(*inst);
+    if (virtual_instance == nullptr) return inst;
+    const auto served = serving_instance_of_.find(virtual_instance);
     if (served == serving_instance_of_.end()) return inst;
-    if (inst == stand_in) return served->second;
-    return &CounterpartUnder(*inst, stand_in->body, served->second->body);
+    if (inst == virtual_instance) return served->second;
+    return &CounterpartUnder(
+        *inst, virtual_instance->body, served->second->body);
   }
 
   static auto InstanceAt(const slang::ast::Scope& scope)
@@ -448,7 +463,8 @@ class Grouping {
   const ElaboratedInstances* instances_;
   const GenerateConstructs* generates_;
   const DeclareLowering* declare_;
-  // The instance of the design serving each stand-in that has one.
+  // The instance of the design serving each virtual interface instance that
+  // has one.
   std::unordered_map<
       const slang::ast::InstanceSymbol*, const slang::ast::InstanceSymbol*>
       serving_instance_of_;
@@ -471,11 +487,11 @@ class Grouping {
 auto GroupingNames::NameOf(const slang::ast::InstanceSymbol& inst) const
     -> std::string {
   if (&CanonicalBodyOf(inst) == &CanonicalBodyOf(*described_)) return "s";
-  // What stands for a virtual interface's type is held by no instance of the
-  // design, whichever scope the front end placed it in.
+  // A virtual interface instance is held by no instance of the design,
+  // whichever scope the front end placed it in.
   if (!Inside(inst, *described_) ||
-      VirtualInterfaceStandInOf(inst) !=
-          VirtualInterfaceStandInOf(*described_)) {
+      VirtualInterfaceInstanceOf(inst) !=
+          VirtualInterfaceInstanceOf(*described_)) {
     return OutsideNameOf(inst);
   }
   // A scope publishes how many objects each declaration it holds stands for,
@@ -524,8 +540,20 @@ auto UnitNames::NameOf(const slang::ast::InstanceSymbol& inst) const
   return unit->second;
 }
 
+// An instance of the design names the type of its interface and parameters,
+// whose unit is that of the virtual interface instance made for the type
+// where the design names one; elsewhere no code holds the type, and the
+// instance's own unit is the answer.
 auto UnitNames::InterfaceNameOf(const slang::ast::InstanceSymbol& iface) const
     -> std::string {
+  if (VirtualInterfaceInstanceOf(iface) == nullptr) {
+    for (const slang::ast::InstanceSymbol* virtual_instance :
+         virtual_interface_instances_) {
+      if (virtual_instance->body.hasSameType(iface.body)) {
+        return NameOf(*virtual_instance);
+      }
+    }
+  }
   return NameOf(iface);
 }
 
@@ -561,7 +589,14 @@ auto GroupLowerings(
     const ElaboratedInstances& instances, const GenerateConstructs& generates,
     const std::vector<const slang::ast::InstanceSymbol*>& lowered,
     const DeclareLowering& declare) -> std::unique_ptr<UnitNames> {
-  Grouping grouping(instances, generates, lowered, declare);
+  std::vector<const slang::ast::InstanceSymbol*> virtual_interface_instances;
+  for (const slang::ast::InstanceSymbol* inst : lowered) {
+    if (VirtualInterfaceInstanceOf(*inst) == inst) {
+      virtual_interface_instances.push_back(inst);
+    }
+  }
+  Grouping grouping(
+      instances, generates, lowered, virtual_interface_instances, declare);
   for (const slang::ast::InstanceSymbol* inst : lowered) {
     grouping.UnitOf(*inst);
   }
@@ -573,7 +608,7 @@ auto GroupLowerings(
   }
   return std::make_unique<UnitNames>(
       std::move(unit_of), grouping.Blocks(), grouping.ServingBodies(),
-      generates);
+      std::move(virtual_interface_instances), generates);
 }
 
 }  // namespace lyra::lowering::ast_to_hir
