@@ -314,6 +314,10 @@ auto UnitLowerer::LowerOwnBodies(Bodies& implementations)
     unit_.builds_objects = false;
     unit_.root_scope.span = EnterOwner(scope_->asSymbol()).declared_at;
     StateTimeResolution(*scope_, unit_.root_scope);
+    // An interface nothing instantiates is still the type of a virtual
+    // interface (LRM 25.9), whose holder reaches its members through the class
+    // every object of it would be, so this body states that class too.
+    ScopeClassOf(unit_.name);
   }
   if (auto declared = ReadOwnDeclarations(); !declared) {
     Report(std::move(declared.error()));

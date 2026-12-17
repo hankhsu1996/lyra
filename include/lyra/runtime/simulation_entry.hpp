@@ -2,7 +2,6 @@
 
 #include <functional>
 #include <string_view>
-#include <utility>
 
 #include "lyra/runtime/hierarchy_segment.hpp"
 #include "lyra/runtime/scope.hpp"
@@ -46,17 +45,9 @@ auto RunDesignRoot(
     int argc, char** argv, const RootFactory& make, std::string_view notices)
     -> int;
 
-// The same for a root a target builds as its own class `T`, which is how the
-// entry an emitted program names answers.
-template <typename T>
+// The same for the entry an emitted program names, a function of its own.
 auto RunDesignRoot(
-    int argc, char** argv, OwnedObject<T> (*make)(Scope*, HierarchySegment),
-    std::string_view notices) -> int {
-  return RunDesignRoot(
-      argc, argv, RootFactory([make](Scope* parent, HierarchySegment segment) {
-        return OwnedObject<Scope>(make(parent, std::move(segment)));
-      }),
-      notices);
-}
+    int argc, char** argv, OwnedObject<Scope> (*make)(Scope*, HierarchySegment),
+    std::string_view notices) -> int;
 
 }  // namespace lyra::runtime
