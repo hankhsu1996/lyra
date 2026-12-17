@@ -1,6 +1,7 @@
 #include "lyra/runtime/net.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -74,6 +75,11 @@ auto LevelBit(support::StrengthLevel level) -> OccupiedLevels {
 
 namespace {
 
+// The most names whose changes a showing keeps in its own frame: one for a net
+// no connection joins and for nets a port joins whole, which show one name,
+// and two for a part a port connects, its own name and the port's.
+constexpr std::size_t kNamesKeptInFrame = 2;
+
 // The levels a contribution's two values sit at.
 auto LevelBits(support::DriveStrength strength) -> OccupiedLevels {
   return LevelBit(strength.strength0) | LevelBit(strength.strength1);
@@ -146,6 +152,9 @@ auto RetainedCharge::operator=(const RetainedCharge&)
 auto RetainedCharge::operator=(RetainedCharge&&) noexcept
     -> RetainedCharge& = default;
 RetainedCharge::~RetainedCharge() = default;
+
+UntoldChange::UntoldChange() = default;
+UntoldChange::~UntoldChange() = default;
 
 NetName::NetName() = default;
 NetName::~NetName() = default;
@@ -358,48 +367,68 @@ auto NetName::Count() const -> std::uint32_t {
 }
 
 auto NetName::DecidesAlone(std::uint32_t index) const -> bool {
-  const NetContribution& contribution = contributions_.at(index);
-  if (LevelBit(contribution.strength.strength0) == 0U ||
-      LevelBit(contribution.strength.strength1) == 0U ||
-      contribution.enable.has_value()) {
-    return false;
-  }
-  const auto [begin, end] = ReachesWithin(
-      {.lsb = contribution.first, .width = contribution.positions.Count()});
+  const auto [begin, end] = reaches_of_contributions_.at(index);
   for (std::size_t r = begin; r < end; ++r) {
-    // This contribution drives every position of the reach, so where it is
-    // the one contribution there, nothing else drives them.
+    // This contribution drives every position of the reach, so a physical net
+    // there shown by its one driver is shown by this one.
     const PhysicalNet& physical = *reaches_[r].physical;
     const bool every_name_shows_this =
         physical.placements_.size() == 1 || physical.shown_by_ == this;
-    if (physical.driving_ != 1 || !every_name_shows_this ||
-        physical.RetainsCharge() || LevelBit(physical.own_strength_) != 0U) {
+    if (!physical.deciding_.has_value() || !every_name_shows_this) {
       return false;
     }
   }
   return true;
 }
 
+void NetName::Gave(RuntimeEffects& runtime, std::uint32_t index) {
+  const auto [begin, end] = reaches_of_contributions_[index];
+  ShowReaches(runtime, begin, end);
+}
+
 void NetName::Reresolve(RuntimeEffects& runtime, value::BitPositions within) {
   const auto [begin, end] = ReachesWithin(within);
+  ShowReaches(runtime, begin, end);
+}
+
+void NetName::ShowReaches(
+    RuntimeEffects& runtime, std::size_t begin, std::size_t end) {
+  std::size_t names = 0;
   for (std::size_t r = begin; r < end; ++r) {
-    reaches_[r].physical->Reresolve(runtime);
+    names += reaches_[r].physical->NamesLaidInto();
   }
+  // A showing writes few names, so what each moved is kept in the frame, and
+  // only one writing more keeps it on the heap.
+  std::array<UntoldChange, kNamesKeptInFrame> in_frame;
+  std::vector<UntoldChange> apart(names > kNamesKeptInFrame ? names : 0);
+  const std::span<UntoldChange> untold =
+      apart.empty() ? std::span(in_frame).first(names) : std::span(apart);
+  std::size_t laid = 0;
+  for (std::size_t r = begin; r < end; ++r) {
+    PhysicalNet& physical = *reaches_[r].physical;
+    const std::size_t count = physical.NamesLaidInto();
+    physical.Show(untold.subspan(laid, count));
+    laid += count;
+  }
+  auto tell = [&] {
+    std::size_t told = 0;
+    for (std::size_t r = begin; r < end; ++r) {
+      PhysicalNet& physical = *reaches_[r].physical;
+      const std::size_t count = physical.NamesLaidInto();
+      physical.Tell(runtime, untold.subspan(told, count));
+      told += count;
+    }
+  };
+  runtime.TellOneOccurrence({&tell, [](void* callable) {
+                               (*static_cast<decltype(tell)*>(callable))();
+                             }});
 }
 
 auto NetName::Overridden() const -> bool {
-  return OverriddenWithin({.lsb = 0, .width = Count()});
-}
-
-auto NetName::OverriddenWithin(value::BitPositions within) const -> bool {
-  const auto [begin, end] = ReachesWithin(within);
-  for (std::size_t r = begin; r < end; ++r) {
-    const PhysicalNet& physical = *reaches_[r].physical;
-    if (physical.takeovers_ != nullptr && physical.takeovers_->Shows()) {
-      return true;
-    }
-  }
-  return false;
+  return std::ranges::any_of(reaches_, [](const NetReach& reach) {
+    const PhysicalNet& physical = *reach.physical;
+    return physical.takeovers_ != nullptr && physical.takeovers_->Shows();
+  });
 }
 
 void NetName::FoldContributions(
@@ -461,6 +490,15 @@ auto CoveredByReach(const NetReach& reach, value::BitPositions within)
   const std::uint64_t high = std::min<std::uint64_t>(
       within.lsb + within.width, std::uint64_t{reach.net_offset} + reach.count);
   return {.lsb = low - reach.net_offset, .width = high - low};
+}
+
+// Every give of a driver checks for this, so the throw lives out of line: the
+// check costs the give one compare, and building and throwing the error stays
+// out of its code.
+[[noreturn]] [[gnu::cold]] [[gnu::noinline]] void LaidBeforeSettled() {
+  throw InternalError(
+      "PhysicalNet: positions show something once the design has resolved, "
+      "which is after the names reaching them have settled");
 }
 
 }  // namespace
@@ -604,19 +642,36 @@ void PhysicalNet::Settle(const NetName& asking) {
   }
   names_settled_ = true;
   NetName* driving_name = nullptr;
+  std::optional<DecidingContribution> driving;
   for (const NetPlacement& placement : placements_) {
     NetName& name = *placement.net;
-    const std::size_t covering =
-        name.reaches_[name.ReachHolding(placement.net_offset)].covering.size();
-    driving_ += covering;
-    if (covering != 0) {
+    const std::vector<std::uint32_t>& covering =
+        name.reaches_[name.ReachHolding(placement.net_offset)].covering;
+    driving_ += covering.size();
+    if (!covering.empty()) {
       driving_name = &name;
+      const std::uint32_t index = covering.front();
+      driving = DecidingContribution{
+          .name = &name,
+          .index = index,
+          .at = static_cast<std::int64_t>(name.contributions_[index].first) -
+                static_cast<std::int64_t>(placement.net_offset)};
     }
   }
-  if (!whole_and_alike_) {
+  if (driving.has_value() && driving_ == 1) {
+    const NetContribution& lone = driving->name->contributions_[driving->index];
+    if (LevelBit(lone.strength.strength0) != 0U &&
+        LevelBit(lone.strength.strength1) != 0U && !lone.enable.has_value() &&
+        !RetainsCharge() && LevelBit(own_strength_) == 0U) {
+      deciding_ = driving;
+    }
+  }
+  if (whole_and_alike_) {
+    shown_by_ = driving_ == 1 ? driving_name : placements_.front().net;
+  }
+  if (shown_by_ == nullptr) {
     return;
   }
-  shown_by_ = driving_ == 1 ? driving_name : placements_.front().net;
   for (const NetPlacement& placement : placements_) {
     if (placement.net != &asking) {
       placement.net->SettleDecision();
@@ -692,7 +747,18 @@ auto PhysicalNet::ResolveStrengthRangeEnd(
   return resolved;
 }
 
-void PhysicalNet::Reresolve(RuntimeEffects& runtime) {
+auto PhysicalNet::NamesLaidInto() const -> std::size_t {
+  return shown_by_ != nullptr ? 1 : placements_.size();
+}
+
+void PhysicalNet::Show(std::span<UntoldChange> untold) {
+  if (deciding_.has_value() &&
+      (takeovers_ == nullptr || !takeovers_->Shows())) {
+    const NetContribution& lone =
+        deciding_->name->contributions_[deciding_->index];
+    Lay(lone.positions.View(), deciding_->at, untold);
+    return;
+  }
   if constexpr (kKeepsStatistics) {
     TheKeptWork().counts.net_names_folded += placements_.size();
   }
@@ -711,12 +777,35 @@ void PhysicalNet::Reresolve(RuntimeEffects& runtime) {
   if (takeovers_ != nullptr) {
     takeovers_->Overlay(next);
   }
+  Lay(next.View(), 0, untold);
+}
+
+void PhysicalNet::Lay(
+    const value::ConstIntegralView& positions, std::int64_t at,
+    std::span<UntoldChange> untold) {
+  if (!names_settled_) {
+    LaidBeforeSettled();
+  }
   if (shown_by_ != nullptr) {
-    shown_by_->ShowPositions(runtime, 0, next);
+    shown_by_->LayPositions(
+        positions, at, {.lsb = 0, .width = count_}, untold.front());
     return;
   }
-  for (const NetPlacement& placement : placements_) {
-    placement.net->ShowPositions(runtime, placement.net_offset, next);
+  for (std::size_t i = 0; i < placements_.size(); ++i) {
+    const NetPlacement& placement = placements_[i];
+    placement.net->LayPositions(
+        positions, static_cast<std::int64_t>(placement.net_offset) + at,
+        {.lsb = placement.net_offset, .width = count_}, untold[i]);
+  }
+}
+
+void PhysicalNet::Tell(
+    RuntimeEffects& runtime, std::span<UntoldChange> untold) {
+  for (std::size_t i = 0; i < untold.size(); ++i) {
+    if (untold[i].change.has_value()) {
+      NetName& name = shown_by_ != nullptr ? *shown_by_ : *placements_[i].net;
+      name.Tell(runtime, *untold[i].change);
+    }
   }
 }
 
@@ -810,6 +899,11 @@ void NetName::LayOutReaches() {
     reaches_.push_back(std::move(reach));
   }
   reach_set_.clear();
+  reaches_of_contributions_.reserve(contributions_.size());
+  for (const NetContribution& contribution : contributions_) {
+    reaches_of_contributions_.push_back(ReachesWithin(
+        {.lsb = contribution.first, .width = contribution.positions.Count()}));
+  }
 }
 
 void NetName::Join(

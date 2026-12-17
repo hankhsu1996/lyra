@@ -20,7 +20,7 @@ SourceFollower::SourceFollower(
 
 SourceFollower::~SourceFollower() = default;
 
-void SourceFollower::Reached() {
+void SourceFollower::Follow() {
   changed_();
 }
 

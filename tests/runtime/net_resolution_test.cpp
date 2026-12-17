@@ -225,6 +225,69 @@ auto RandomGateBit(std::mt19937& random) -> FourStateBit {
 constexpr std::array<StrengthLevel, 3> kStrengths{
     StrengthLevel::kStrong, StrengthLevel::kPull, StrengthLevel::kWeak};
 
+constexpr std::array<NetKind, 5> kNetKinds{
+    NetKind::kWire, NetKind::kWand, NetKind::kWor, NetKind::kTri0,
+    NetKind::kTrireg};
+
+// What a net of `kind` contributes to its own resolution at every position:
+// nothing on a wire and the wired nets, a pull 0 on a tri0 (LRM 6.6.5), and on
+// a trireg the x it holds until a driver decides it (LRM 6.6.4).
+auto OwnContributionOf(NetKind kind) -> Contribution {
+  switch (kind) {
+    case NetKind::kWire:
+    case NetKind::kWand:
+    case NetKind::kWor:
+      break;
+    case NetKind::kTri0:
+      return {
+          .bit = FourStateBit::kZero,
+          .strength = DriveBothAt(StrengthLevel::kPull)};
+    case NetKind::kTrireg:
+      return {
+          .bit = FourStateBit::kUnknown,
+          .strength = DriveBothAt(StrengthLevel::kMedium)};
+  }
+  return {
+      .bit = FourStateBit::kHighImpedance,
+      .strength = DriveBothAt(StrengthLevel::kHighImpedance)};
+}
+
+// Declares `net` as a net of `kind`.
+template <typename Net>
+void InitializeAs(NetKind kind, Net& net) {
+  const auto fill = [](FourStateBit bit) {
+    return static_cast<std::int64_t>(bit);
+  };
+  const auto level = [](StrengthLevel at) {
+    return static_cast<std::int64_t>(at);
+  };
+  switch (kind) {
+    case NetKind::kWire:
+      net.InitializeTriState(
+          fill(FourStateBit::kHighImpedance),
+          level(StrengthLevel::kHighImpedance));
+      break;
+    case NetKind::kWand:
+      net.InitializeWiredAnd(
+          fill(FourStateBit::kHighImpedance),
+          level(StrengthLevel::kHighImpedance));
+      break;
+    case NetKind::kWor:
+      net.InitializeWiredOr(
+          fill(FourStateBit::kHighImpedance),
+          level(StrengthLevel::kHighImpedance));
+      break;
+    case NetKind::kTri0:
+      net.InitializeTriState(
+          fill(FourStateBit::kZero), level(StrengthLevel::kPull));
+      break;
+    case NetKind::kTrireg:
+      net.InitializeRetaining(
+          fill(FourStateBit::kUnknown), level(StrengthLevel::kMedium));
+      break;
+  }
+}
+
 // The levels a driver giving its two values at different strengths takes each
 // of them at; high impedance it may take for one of them but not both (LRM
 // 28.11).
@@ -240,30 +303,9 @@ class Harness {
  public:
   Harness(NetKind kind, std::uint32_t seed, bool strengths_differ)
       : kind_(kind), strengths_differ_(strengths_differ), random_(seed) {
-    own_.fill(
-        Contribution{
-            .bit = FourStateBit::kHighImpedance,
-            .strength = DriveBothAt(StrengthLevel::kHighImpedance)});
-    Initialize(net_);
-    Initialize(other_);
-    switch (kind) {
-      case NetKind::kWire:
-      case NetKind::kWand:
-      case NetKind::kWor:
-        break;
-      case NetKind::kTri0:
-        own_.fill(
-            Contribution{
-                .bit = FourStateBit::kZero,
-                .strength = DriveBothAt(StrengthLevel::kPull)});
-        break;
-      case NetKind::kTrireg:
-        own_.fill(
-            Contribution{
-                .bit = FourStateBit::kUnknown,
-                .strength = DriveBothAt(StrengthLevel::kMedium)});
-        break;
-    }
+    own_.fill(OwnContributionOf(kind));
+    InitializeAs(kind, net_);
+    InitializeAs(kind, other_);
   }
 
   // Drivers of random parts of either net, the two nets joined once half of
@@ -305,38 +347,6 @@ class Harness {
   }
 
  private:
-  static auto Fill(FourStateBit bit) -> std::int64_t {
-    return static_cast<std::int64_t>(bit);
-  }
-  static auto Level(std::size_t level) -> std::int64_t {
-    return static_cast<std::int64_t>(level);
-  }
-
-  template <typename Net>
-  void Initialize(Net& net) {
-    switch (kind_) {
-      case NetKind::kWire:
-        net.InitializeTriState(Fill(FourStateBit::kHighImpedance), Level(0));
-        break;
-      case NetKind::kWand:
-        net.InitializeWiredAnd(Fill(FourStateBit::kHighImpedance), Level(0));
-        break;
-      case NetKind::kWor:
-        net.InitializeWiredOr(Fill(FourStateBit::kHighImpedance), Level(0));
-        break;
-      case NetKind::kTri0:
-        net.InitializeTriState(
-            Fill(FourStateBit::kZero),
-            static_cast<std::int64_t>(StrengthLevel::kPull));
-        break;
-      case NetKind::kTrireg:
-        net.InitializeRetaining(
-            Fill(FourStateBit::kUnknown),
-            static_cast<std::int64_t>(StrengthLevel::kMedium));
-        break;
-    }
-  }
-
   template <std::size_t W>
   void AttachTo(bool on_other) {
     if (on_other) {
@@ -500,10 +510,124 @@ TEST_P(NetResolution, EveryPositionIsWhatItsDriversResolveTo) {
 INSTANTIATE_TEST_SUITE_P(
     EveryNetType, NetResolution,
     ::testing::Combine(
-        ::testing::Values(
-            NetKind::kWire, NetKind::kWand, NetKind::kWor, NetKind::kTri0,
-            NetKind::kTrireg),
+        ::testing::ValuesIn(kNetKinds),
         ::testing::Range<std::uint32_t>(0, 12)));
+
+// One driver, over positions of the bus from two before where the join begins
+// to two past where it ends, alone on them under each net type, at each pair
+// of strengths it may give a 0 and a 1 at, and with an enable or with none.
+// Each value it can give takes each position in turn, and for a three-state
+// driver each value of the enable does too (LRM 28.6). After each, every
+// position of both names shows what the definition makes of the lone driver
+// and what the net type contributes. A position one driver decides may be
+// shown without resolving it, which is what this holds to the definition
+// wherever that is done.
+TEST(LoneDriver, EveryPositionIsWhatTheLoneDriverResolvesTo) {
+  constexpr std::uint32_t kFirst = kJoinedHere - 2;
+  constexpr std::size_t kDriven = kJoinedCount + 4;
+  constexpr std::array<FourStateBit, 4> kValues{
+      FourStateBit::kZero, FourStateBit::kOne, FourStateBit::kUnknown,
+      FourStateBit::kHighImpedance};
+  constexpr std::array<FourStateBit, 3> kGateValues{
+      FourStateBit::kZero, FourStateBit::kOne, FourStateBit::kUnknown};
+  for (const NetKind kind : kNetKinds) {
+    for (const StrengthLevel zero : kEitherStrengths) {
+      for (const StrengthLevel one : kEitherStrengths) {
+        if (zero == StrengthLevel::kHighImpedance &&
+            one == StrengthLevel::kHighImpedance) {
+          continue;
+        }
+        for (const bool three_state : {false, true}) {
+          SCOPED_TRACE(
+              std::format(
+                  "net kind {}, strengths {} {}, {}", static_cast<int>(kind),
+                  static_cast<int>(zero), static_cast<int>(one),
+                  three_state ? "three-state" : "plain"));
+          lyra::runtime::Runtime run;
+          ResolvedNet<Bus> net;
+          ResolvedNet<OtherBus> other;
+          InitializeAs(kind, net);
+          InitializeAs(kind, other);
+          net.Join(
+              &other, kJoinedHere, kJoinedThere, kJoinedCount, kJoinedHere,
+              kJoinedCount, kJoinedThere, kJoinedCount, lyra::test::kWrittenAt);
+          using Driven = lyra::value::LogicVector<kDriven>;
+          const auto strength0 = static_cast<std::int64_t>(zero);
+          const auto strength1 = static_cast<std::int64_t>(one);
+          std::function<void(
+              const std::array<FourStateBit, kDriven>&,
+              const std::array<FourStateBit, kDriven>&)>
+              give;
+          if (three_state) {
+            auto driver = net.AttachThreeStateDriver<Driven>(
+                strength0, strength1, kFirst, kFirst, kDriven,
+                lyra::test::kWrittenAt);
+            give = [driver](const auto& bits, const auto& enable) {
+              driver.Set(ValueOf(bits), ValueOf(enable));
+            };
+          } else {
+            auto driver = net.AttachDriver<Driven>(
+                strength0, strength1, kFirst, kFirst, kDriven,
+                lyra::test::kWrittenAt);
+            give = [driver](const auto& bits, const auto&) {
+              driver.Set(ValueOf(bits));
+            };
+          }
+          run.EndResolution();
+          std::array<Contribution, kPhysicalCount> own{};
+          own.fill(OwnContributionOf(kind));
+          const std::size_t values =
+              three_state ? kGateValues.size() : kValues.size();
+          const std::size_t enables = three_state ? kValues.size() : 1;
+          for (std::size_t r = 0; r < values; ++r) {
+            for (std::size_t e = 0; e < enables; ++e) {
+              std::array<FourStateBit, kDriven> bits{};
+              std::array<FourStateBit, kDriven> enable{};
+              for (std::size_t i = 0; i < kDriven; ++i) {
+                bits.at(i) = three_state ? kGateValues.at((i + r) % values)
+                                         : kValues.at((i + r) % values);
+                enable.at(i) = three_state ? kValues.at((i + e) % enables)
+                                           : FourStateBit::kOne;
+              }
+              give(bits, enable);
+              std::array<FourStateBit, kPhysicalCount> expected{};
+              for (std::uint32_t p = 0; p < kPhysicalCount; ++p) {
+                std::vector<Contribution> reaching{own.at(p)};
+                for (std::uint32_t i = 0; i < kDriven; ++i) {
+                  if (PhysicalOfBus(kFirst + i) == p) {
+                    reaching.push_back(
+                        Contribution{
+                            .bit = bits.at(i),
+                            .strength = {.strength0 = zero, .strength1 = one},
+                            .enable = enable.at(i)});
+                  }
+                }
+                expected.at(p) = Resolve(kind, reaching);
+              }
+              // Charge takes what the drivers decided (LRM 6.6.4).
+              if (kind == NetKind::kTrireg) {
+                for (std::uint32_t p = 0; p < kPhysicalCount; ++p) {
+                  own.at(p).bit = expected.at(p);
+                }
+              }
+              for (std::uint32_t p = 0; p < kWidth; ++p) {
+                ASSERT_EQ(BitOf(net.Get(), p), expected.at(PhysicalOfBus(p)))
+                    << "position " << p << " of the bus, values turned " << r
+                    << ", enable turned " << e;
+              }
+              for (std::uint32_t p = 0; p < kOtherWidth; ++p) {
+                ASSERT_EQ(
+                    BitOf(other.Get(), p), expected.at(PhysicalOfOther(p)))
+                    << "position " << p << " of the joined net, values turned "
+                    << r << ", enable turned " << e;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
 
 // A value a driver gives at high impedance is a z (LRM 28.11), so a net's one
 // driver giving its 0s there shows a z for each, and an x from high impedance

@@ -572,6 +572,9 @@ class Runtime final : public RuntimeEffects {
   std::vector<std::variant<Schedulable*, VpiCallbacks*>>
       woken_at_the_occurrence_;
   int occurrences_being_told_ = 0;
+  // The followers an occurrence told, held likewise and run before any of
+  // those, in the order they were told.
+  std::deque<SourceFollower*> followers_told_;
   // The timers due as the slot time next moves to begins (LRM 38.36.2).
   IntrusiveList<Timer> due_at_next_slot_;
   // The design's processes start in the active region set, and a program's in

@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -33,6 +34,7 @@
 #include "lyra/value/frame_bound.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_words.hpp"
+#include "lyra/value/kept_copy.hpp"
 #include "lyra/value/positions.hpp"
 #include "lyra/value/small_box.hpp"
 #include "lyra/value/value_type.hpp"
@@ -194,14 +196,6 @@ class NetPositions {
   // The value plane's words, then the unknown plane's.
   base::FixedArray<std::uint64_t, 2> words_;
 };
-
-// A net value with the positions from `offset` replaced by `positions`, every
-// other position left as it stands.
-template <BitAddressed T>
-void WritePositions(
-    T& into, std::uint32_t offset, const NetPositions& positions) {
-  value::Insert(into.MutableView(), positions.View(), offset);
-}
 
 // A net type that retains nothing: its contribution to its own resolution
 // holds what the declaration gave it at every position however the net is
@@ -605,11 +599,31 @@ struct NetContribution {
   std::optional<NetPositions> enable;
 };
 
+// What writing some positions into one name changed, kept from when the name
+// holds them until whoever waits on it is told, so that every name an
+// occurrence changes holds what it now shows before any wait reads one (LRM
+// 10.11, 23.3.3.7): the change, none where nothing moved, and, where the
+// change reads the value before and after where each lies, the value the name
+// showed before, which has to stay until the change is told.
+struct UntoldChange {
+  // Defined in the library, as a change's are.
+  UntoldChange();
+  UntoldChange(const UntoldChange&) = delete;
+  auto operator=(const UntoldChange&) -> UntoldChange& = delete;
+  UntoldChange(UntoldChange&&) = delete;
+  auto operator=(UntoldChange&&) -> UntoldChange& = delete;
+  ~UntoldChange();
+
+  std::optional<Change> change;
+  std::optional<value::KeptCopy> before;
+};
+
 // A declared net as the physical nets it reaches see it: which of them it
 // reaches and over which of its own positions, what each of its own drivers
-// contributes, and the two things a resolution asks of it -- its contributions
-// as they stand over some of its positions, and to show what those positions
-// resolved to. Where the design made several names one simulated net, it is
+// contributes, and the three things showing positions asks of it -- its
+// contributions as they stand over some of its positions, to hold what those
+// positions now show, and to tell whoever waits on it once every name holds
+// what it shows. Where the design made several names one simulated net, it is
 // also how the others reach the one whose value they all show. What type the
 // net's own value is does not appear, which is what lets nets of different
 // types reach one physical net.
@@ -618,7 +632,8 @@ struct NetContribution {
 // (LRM 6.6.7 resolves each on its own): a connection placing some of them in
 // a resolution with another name's cuts the reaches where its positions end,
 // and so does a driver of some of them, so a write by one driver recomputes
-// only the positions it drives, from only what else drives them.
+// only the positions it drives, from only what else drives them, and where it
+// is the only thing driving them, recomputes nothing.
 class NetName {
  public:
   NetName(const NetName&) = delete;
@@ -647,7 +662,8 @@ class NetName {
 
   // Fixes what this name reaches as the design resolved it: every connection
   // and every driver of it has been stated, so the reaches are kept in order
-  // for what the run reads of them.
+  // for what the run reads of them, and each contribution keeps which of them
+  // its positions are.
   void LayOutReaches();
 
   // Adds `contribution`, whose positions hold high impedance until its driver
@@ -672,16 +688,10 @@ class NetName {
   // (LRM 23.3.3.7), and this name otherwise. Read once settled.
   [[nodiscard]] auto ShownBy() -> NetName&;
 
-  // Whether the contribution `index` alone decides every position it drives:
-  // it gives neither value at high impedance, which would show that value as a
-  // z (LRM 28.11), and drives every position it gives, where a three-state
-  // driver's value or z shows as neither its value nor a z (LRM 28.12.2);
-  // nothing else drives them, the net type contributes there at high
-  // impedance, which takes no part (LRM 28.12.1), and keeps nothing it was
-  // driven with (LRM 6.6.4). Every fold leaves a lone contribution as it
-  // stands, so such positions show it as it is, and every name reaching them
-  // has to show what this one does: none other reaches them, or every name
-  // shows this one's value. Read once settled.
+  // Whether the contribution `index` alone decides every position it drives --
+  // each physical net those positions are shows its one driver -- and every
+  // name reaching them reads them where this one holds them: none other
+  // reaches them, or every name shows this one's value. Read once settled.
   [[nodiscard]] auto DecidesAlone(std::uint32_t index) const -> bool;
 
   // Where the value this name shows lies, as a member another name showing the
@@ -700,7 +710,14 @@ class NetName {
   // How many positions this name has.
   [[nodiscard]] auto Count() const -> std::uint32_t;
 
-  // Recomputes every resolution some of `within` takes part in.
+  // Shows again, under every name reaching them, the positions the
+  // contribution `index` drives, which it has just given. Every name holds
+  // what it now shows before any wait on one is told, as one change of one net
+  // (LRM 10.11, 23.3.3.7).
+  void Gave(RuntimeEffects& runtime, std::uint32_t index);
+
+  // Shows again every physical net some of `within` is, as a contribution's
+  // giving is shown, once what covers them has changed.
   void Reresolve(RuntimeEffects& runtime, value::BitPositions within);
 
   // Visits each list of waits a write of `written` of this name reaches, as one
@@ -722,9 +739,8 @@ class NetName {
       base::FunctionRef<void(WaitsReached)> visit) = 0;
 
   // Whether a procedural continuous assignment in force covers any of the
-  // positions this name reaches, or any of `within` (LRM 10.6.2).
+  // positions this name reaches (LRM 10.6.2).
   [[nodiscard]] auto Overridden() const -> bool;
-  [[nodiscard]] auto OverriddenWithin(value::BitPositions within) const -> bool;
 
   // Puts `held` of this name's positions under a procedural continuous
   // assignment at `level`, drives it with `forced`, a value as wide as the
@@ -774,6 +790,10 @@ class NetName {
   std::map<std::uint32_t, NetReach> reach_set_;
   std::vector<NetReach> reaches_;
   std::vector<NetContribution> contributions_;
+  // Which of the reaches each contribution's positions are, as the first and
+  // one past the last, laid out with the reaches, so a driver giving finds
+  // them without searching.
+  std::vector<std::pair<std::size_t, std::size_t>> reaches_of_contributions_;
   // Whether any of this net's own contributions sits at a given level, which a
   // resolution reads from every name reaching it. Recording it per name is what
   // leaves a driver attached after a connection needing nothing propagated, and
@@ -812,11 +832,22 @@ class NetName {
   // release ended it, whether or not its evaluation runs again (LRM 10.6.2).
   void ForgetEndedTakeovers(support::TakeoverLevel level);
 
-  // Shows `positions` over this name's own from `offset`, publishing under
-  // this name if what it shows moved (LRM 23.3.3.7).
-  virtual void ShowPositions(
-      RuntimeEffects& runtime, std::uint32_t offset,
-      const NetPositions& positions) = 0;
+  // Writes those of `positions` that land `within` this name's own into the
+  // value it shows, the first of them standing at its position `start`, and
+  // keeps in `untold` what that moved.
+  virtual void LayPositions(
+      const value::ConstIntegralView& positions, std::int64_t start,
+      value::BitPositions within, UntoldChange& untold) = 0;
+
+  // Tells whoever waits on this name of `change`, which laying positions into
+  // it made (LRM 9.4.2).
+  virtual void Tell(RuntimeEffects& runtime, const Change& change) = 0;
+
+  // Shows the reaches from `begin` to `end` under every name reaching them, and
+  // only then tells whoever waits on any of them, as one occurrence. What each
+  // name moved is kept apart for each reach, from its first write to its
+  // telling, since two reaches can be parts of one physical net.
+  void ShowReaches(RuntimeEffects& runtime, std::size_t begin, std::size_t end);
 
   // Settles what decides the value this name shows, which a physical net whose
   // names are one simulated net asks of every other name as the first settles.
@@ -917,12 +948,22 @@ class PhysicalNet {
   // net's table picks.
   [[nodiscard]] auto Resolve() const -> NetPositions;
 
-  // Recomputes these positions and gives every name reaching them what they
-  // produced over the positions it reaches, each publishing under its own name
-  // if what it shows moved (LRM 23.3.3.7) -- or only the name every name shows,
-  // where there is one. One resolution serves every name, however many a
-  // connection joined, because what resolves is this rather than any of them.
-  void Reresolve(RuntimeEffects& runtime);
+  // How many names showing these positions writes into: every name reaching
+  // them, or only the one every name shows, where there is one. Read once
+  // settled.
+  [[nodiscard]] auto NamesLaidInto() const -> std::size_t;
+
+  // Shows these positions under every name reaching them, keeping in `untold`,
+  // one for each name written into, what that moved: where one contribution
+  // decides them and nothing covers them, that contribution as it is, and
+  // otherwise what they resolve to. One resolution serves every name, however
+  // many a connection joined, because what resolves is this rather than any of
+  // them.
+  void Show(std::span<UntoldChange> untold);
+
+  // Tells whoever waits on each name showing these positions wrote into what
+  // `untold` kept of it.
+  void Tell(RuntimeEffects& runtime, std::span<UntoldChange> untold);
 
   // Puts these positions under a procedural continuous assignment and takes
   // them back out (LRM 10.6.2). What a force overrides is the drivers of the
@@ -942,11 +983,12 @@ class PhysicalNet {
 
   // Fixes, once and for every name reaching these positions, what decides
   // them: no name joins them and they are not cut from here on, how many
-  // contributions drive them is counted, and where every name is exactly them
-  // laid out alike, one name is chosen for every name to show -- the one whose
-  // contribution is the only one, so that contribution lands where every name
-  // reads it, or else the first. Where one is chosen, every name other than
-  // `asking` then settles too, before any value it shows moves.
+  // contributions drive them is counted, and whether the one there is decides
+  // them as it stands. Where every name is exactly them laid out alike, one
+  // name is chosen for every name to show -- the one whose contribution is the
+  // only one, so that contribution lands where every name reads it, or else
+  // the first. Where one is chosen, every name other than `asking` then
+  // settles too, before any value it shows moves.
   void Settle(const NetName& asking);
 
   // What the net type contributes at each of these positions: what it was
@@ -958,6 +1000,13 @@ class PhysicalNet {
   // Whether the net type's contribution retains what the drivers last decided
   // (LRM 6.6.4).
   [[nodiscard]] auto RetainsCharge() const -> bool;
+
+  // Writes `positions`, the first of which stands at position `at` of these,
+  // into every name reaching them, over the positions it reaches (LRM
+  // 23.3.3.7) -- or only into the name every name shows, where there is one.
+  void Lay(
+      const value::ConstIntegralView& positions, std::int64_t at,
+      std::span<UntoldChange> untold);
 
   // Visits each list of waits a change of `positions` of these positions
   // reaches, under every name over them, each at its own positions.
@@ -1014,6 +1063,21 @@ class PhysicalNet {
   // How many contributions, of every name reaching these positions, drive
   // them, counted as they settle.
   std::size_t driving_ = 0;
+  // The one contribution driving these positions, where it decides them as it
+  // stands, settled with the count: it gives neither value at high impedance,
+  // which would show that value as a z (LRM 28.11), and drives every position
+  // it gives, where a three-state driver's value or z shows as neither its
+  // value nor a z (LRM 28.12.2); and the net type contributes at high
+  // impedance, which takes no part (LRM 28.12.1), and keeps nothing it was
+  // driven with (LRM 6.6.4). Every fold leaves a lone contribution as it
+  // stands, so these positions then show it as it is. It is named by its name
+  // and index, with where its first position stands among these.
+  struct DecidingContribution {
+    const NetName* name;
+    std::uint32_t index;
+    std::int64_t at;
+  };
+  std::optional<DecidingContribution> deciding_;
   // The name every name reaching these positions shows, where each is exactly
   // them laid out alike, chosen as they settle; none otherwise.
   NetName* shown_by_ = nullptr;
@@ -1343,10 +1407,13 @@ class PositionalNet : public ConnectableNet {
     }
 
    private:
-    void ShowPositions(
-        RuntimeEffects& runtime, std::uint32_t offset,
-        const NetPositions& positions) override {
-      net_->ShowPositions(runtime, offset, positions);
+    void LayPositions(
+        const value::ConstIntegralView& positions, std::int64_t start,
+        value::BitPositions within, UntoldChange& untold) override {
+      net_->LayPositions(positions, start, within, untold);
+    }
+    void Tell(RuntimeEffects& runtime, const Change& change) override {
+      runtime.WakeParkedOn(*net_, PartPath{}, change);
     }
     void SettleDecision() override {
       net_->Settle();
@@ -1407,23 +1474,22 @@ class PositionalNet : public ConnectableNet {
           "ResolvedNet: the net's declaration is installed twice");
     }
     installed_ = true;
-    // Nothing is yet enrolled to be told of it.
-    Itself().LayPositions(
-        0,
-        name_.Declare(
-            static_cast<support::StrengthLevel>(strength), NetFillOf(fill),
-            resolution, std::move(charge), Itself().PositionCount()),
-        [](const Change&) {});
+    const NetPositions declared = name_.Declare(
+        static_cast<support::StrengthLevel>(strength), NetFillOf(fill),
+        resolution, std::move(charge), Itself().PositionCount());
+    // Nothing is yet enrolled to be told of what it moved.
+    UntoldChange untold;
+    LayPositions(
+        declared.View(), 0, {.lsb = 0, .width = declared.Count()}, untold);
   }
 
-  // Shows `positions` over the net's own from `offset`, telling whoever waits
-  // on the net what moved (LRM 9.4.2).
-  void ShowPositions(
-      RuntimeEffects& runtime, std::uint32_t offset,
-      const NetPositions& positions) {
-    Itself().LayPositions(offset, positions, [&](const Change& change) {
-      runtime.WakeParkedOn(*this, PartPath{}, change);
-    });
+  // Writes those of `positions` landing `within` the net's own into the value
+  // it shows, the first standing at its position `start`, keeping in `untold`
+  // what moved.
+  void LayPositions(
+      const value::ConstIntegralView& positions, std::int64_t start,
+      value::BitPositions within, UntoldChange& untold) {
+    Itself().LayPositions(positions, start, within, untold);
   }
 
   // Which of the net's own positions a write of `written` lands in, and the
@@ -1533,11 +1599,12 @@ class PositionalNet : public ConnectableNet {
 
   // Settles, once, what decides this net: the object its one driver carries,
   // where that driver alone decides every position of the net and carries one;
-  // otherwise what its contributions resolve to, which a contribution alone
-  // deciding its positions gives as it is. Where the design made this net one
-  // simulated net with others and the value it shows is another's, its member
-  // is bound to that one's at once: the other's member names what it shows
-  // from its construction on, so nothing waits for a driver's turn.
+  // otherwise what its contributions resolve to, which positions one
+  // contribution decides show as that contribution is. Where the design made
+  // this net one simulated net with others and the value it shows is
+  // another's, its member is bound to that one's at once: the other's member
+  // names what it shows from its construction on, so nothing waits for a
+  // driver's turn.
   void Settle() {
     if (decision_.has_value()) {
       return;
@@ -1547,13 +1614,9 @@ class PositionalNet : public ConnectableNet {
       showing_.RecordSource(shown.ShownMember());
       showing_.Start(false);
     }
-    alone_.resize(name_.ContributionCount());
-    for (std::uint32_t index = 0; index < alone_.size(); ++index) {
-      alone_[index] = name_.DecidesAlone(index);
-    }
     const bool one_driver =
         name_.ContributionCount() == 1 && name_.FirstOf(0) == 0 &&
-        name_.PositionsOf(0).Count() == name_.Count() && alone_.front();
+        name_.PositionsOf(0).Count() == name_.Count() && name_.DecidesAlone(0);
     decision_ = showing_.Decide(one_driver);
   }
 
@@ -1593,9 +1656,8 @@ class PositionalNet : public ConnectableNet {
     Gave(runtime, index);
   }
 
-  // The contribution `index` holds what its driver last gave. Its positions
-  // show at once where it alone decides them and nothing covers them, and
-  // otherwise resolve again with whatever else drives them (LRM 6.6.7).
+  // The contribution `index` holds what its driver last gave, which every name
+  // reaching its positions then shows as their resolution makes it.
   void Gave(RuntimeEffects& runtime, std::uint32_t index) {
     switch (Decision()) {
       case NetDecision::kShowsSource:
@@ -1606,14 +1668,7 @@ class PositionalNet : public ConnectableNet {
       case NetDecision::kResolution:
         break;
     }
-    const NetPositions& contribution = name_.PositionsOf(index);
-    const value::BitPositions drives{
-        .lsb = name_.FirstOf(index), .width = contribution.Count()};
-    if (alone_[index] && !name_.OverriddenWithin(drives)) {
-      ShowPositions(runtime, name_.FirstOf(index), contribution);
-      return;
-    }
-    name_.Reresolve(runtime, drives);
+    name_.Gave(runtime, index);
   }
 
   // The three-state driver of the contribution `index` gives `given` where
@@ -1631,9 +1686,6 @@ class PositionalNet : public ConnectableNet {
   NetShowing<HeldAs> showing_{*this, static_cast<NetName*>(&name_)};
   bool installed_ = false;
   std::optional<NetDecision> decision_;
-  // Whether each contribution alone decides the positions it drives, settled
-  // with the decision.
-  std::vector<bool> alone_;
 };
 
 // A net of an integral type, whose positions are its value's bits.
@@ -1713,18 +1765,15 @@ class ResolvedNet<T> : public PositionalNet<ResolvedNet<T>, T> {
     return count_;
   }
 
-  // Writes the positions into the net's value where they lie, and has `tell`
-  // tell what moved, which what is kept of them from before says.
-  template <class Tell>
+  // Writes the positions into the net's value where they lie, and keeps in
+  // `untold` what moved, which what is kept of them from before says.
   void LayPositions(
-      std::uint32_t offset, const NetPositions& positions, Tell tell) {
+      const value::ConstIntegralView& positions, std::int64_t start,
+      value::BitPositions within, UntoldChange& untold) {
     auto&& own = Own();
-    WriteOriginal<std::remove_cvref_t<decltype(own)>> kept(
-        own, value::BitPositions{.lsb = offset, .width = positions.Count()});
-    WritePositions(own, offset, positions);
-    if (const std::optional<Change> change = kept.ChangeTo(own)) {
-      tell(*change);
-    }
+    WriteOriginal<std::remove_cvref_t<decltype(own)>> kept(own, within);
+    value::InsertWithin(own.MutableView(), positions, start, within);
+    untold.change = kept.ChangeTo(own);
   }
 
   // Sets the contribution `index`, which drives every position of the net, to
@@ -1870,27 +1919,35 @@ class ResolvedNet<T> : public PositionalNet<ResolvedNet<T>, T> {
   }
 
   // Lays the positions into the aggregate where it lies, reaching only the
-  // parts they lie in, which says whether what it shows moved, and has `tell`
-  // tell what did: where a wait watches a part of it, the aggregate it showed
-  // is kept until that is told, so each such wait is told whether its own part
-  // changed.
-  template <class Tell>
+  // parts they lie in, which says whether what it shows moved, and keeps in
+  // `untold` what did: where a wait watches a part of it, the aggregate it
+  // showed is kept with it, so each such wait is told whether its own part
+  // changed. The type writes a run of positions it is handed whole, so where
+  // they reach past `within`, the ones within are taken apart first.
   void LayPositions(
-      std::uint32_t offset, const NetPositions& positions, Tell tell) {
+      const value::ConstIntegralView& positions, std::int64_t start,
+      value::BitPositions within, UntoldChange& untold) {
     const auto lay = [&] {
+      const auto first = static_cast<std::int64_t>(within.lsb);
+      const auto count = static_cast<std::int64_t>(within.width);
+      if (start == first && positions.width == within.width) {
+        return numbering_.WritePositions(OwnBytes(), positions, first, count);
+      }
+      NetPositions reached(
+          static_cast<std::uint32_t>(within.width),
+          value::FourStateBit::kHighImpedance);
+      value::Extract(reached.MutableView(), positions, first - start);
       return numbering_.WritePositions(
-          OwnBytes(), positions.View(), offset, positions.Count());
+          OwnBytes(), reached.View(), first, count);
     };
     if (!this->WatchedInside(PartPath{})) {
-      if (lay()) tell(Change::Whole());
+      if (lay()) untold.change = Change::Whole();
       return;
     }
     const value::ValueType& type = held_.Type();
-    const value::KeptCopy before(type, OwnBytes());
-    if (!lay()) return;
-    if (const std::optional<Change> change =
-            Change::Between(type, before.Bytes(), OwnBytes())) {
-      tell(*change);
+    const value::KeptCopy& before = untold.before.emplace(type, OwnBytes());
+    if (lay()) {
+      untold.change = Change::Between(type, before.Bytes(), OwnBytes());
     }
   }
 
