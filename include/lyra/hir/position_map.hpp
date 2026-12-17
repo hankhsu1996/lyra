@@ -20,8 +20,9 @@ namespace lyra::hir {
 // into one is already its position.
 //
 // The rule is the type's, so every layer that turns a select into a position
-// asks it here: elaboration, where each object's own numbers are settled, and
-// each lowering that computes one as the program runs.
+// asks it here: elaboration, where the numbers every object names alike are
+// settled, an object's constructor, where its own are computed, and each
+// lowering that computes one as the program runs.
 struct PositionMap {
   // The declared index that stands at position zero.
   std::int64_t origin;
@@ -59,7 +60,8 @@ struct PositionMap {
 // the slice starts `w - 1` steps below the base.
 //
 // A coordinate is what the source wrote: an expression where a body wrote the
-// select, a number where a signature carries it or elaboration settled it.
+// select, a number where a signature carries it or elaboration settled it, or
+// the index each object reads where the objects built from one text differ.
 // Each layer that turns a select into a position applies this in its own
 // arithmetic, as clang's constant evaluator and its code generation each apply
 // one record layout.

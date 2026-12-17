@@ -196,16 +196,11 @@ auto DeclaredStorageOf(
           [&](const lir::TupleType& t) { return value_of(t); },
           [&](const lir::RecordType& t) { return value_of(t); },
           // A machine integer is a computed value rather than a declaration's
-          // storage, so no variable is one; a closure built with one holds it
-          // as that integer, which is what a read of the capture hands back.
+          // storage: an object that computed one as it was built, or a closure
+          // built with one, holds it as that integer, which is what a read of
+          // the member hands back.
           [&](const lir::MachineIntType&) -> Declared {
-            switch (role) {
-              case MemberSlotRole::kVariable:
-                return std::nullopt;
-              case MemberSlotRole::kSnapshot:
-                return support::InlineBytesMember{};
-            }
-            throw InternalError("llvm codegen: unknown member slot role");
+            return support::InlineBytesMember{};
           },
           // The rest name no storage a member can be. Any other machine
           // primitive is a computed value no owner holds; an object-tree node,

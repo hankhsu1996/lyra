@@ -16,8 +16,11 @@
 // function the loop's block declares, and of a window an event control in
 // such a loop waits on. A select outside
 // what it selects from, or with an x in its index, is invalid (LRM 7.4.5) and
-// names nothing, so a write beside it runs no reader of it, and a part-select
-// partly outside names only the bits inside (LRM 11.5.1). An enumeration's
+// names nothing, so a write beside it runs no reader of it -- whether every
+// object names the same index or each its own, and however wide the index --
+// and a part-select partly outside names only the bits inside (LRM 11.5.1).
+// An entry of an associative array each object names by its own key is read
+// as that entry (LRM 7.8). An enumeration's
 // value is integral (LRM 6.19), so a bit of it extends a static prefix as a bit
 // of any vector does: a procedure giving one bit a value still reads another. A
 // slice is one assignment to the elements it names (LRM 7.6), so an element it
@@ -360,6 +363,17 @@ module Top;
   Picker #(.P(1)) pick1 ();
   Picker #(.P(2)) pick2 ();
 
+  // One body for objects whose index is wider than any integer: one names
+  // element 2, one a position past every element whose low bits say 2, and one
+  // holds an x.
+  PickerBy #(.P(70'd2)) by_small ();
+  PickerBy #(.P({4'b0100, 66'd2})) by_large ();
+  PickerBy #(.P({68'd0, 2'b1x})) by_unknown ();
+
+  // One body for objects naming an entry by their own key.
+  PickerByKey #(.I(0), .K("a")) by_key_a ();
+  PickerByKey #(.I(1), .K("b")) by_key_b ();
+
   // Three windows of four bits from 2, 5 and 8 of one byte: the second has
   // three bits inside it, the third none.
   logic [7:0] spans;
@@ -421,15 +435,25 @@ module Top;
     straddle_runs = straddle_runs + 1;
   end
 
+  logic [3:0] straddle_low_seen;
+  int straddle_low_runs;
+  always_comb begin
+    straddle_low_seen = straddle[1][-2 +: 4];
+    straddle_low_runs = straddle_low_runs + 1;
+  end
+
   int bus_before [4], bus_after [4];
   int tile_before [4], tile_after [4];
   int flip_before [4], flip_after [4];
   int source_before [4], source_after [4];
   int pick1_before, pick1_after, pick2_before, pick2_after;
+  int by_small_before, by_large_before, by_unknown_before;
+  int by_small_after, by_large_after, by_unknown_after;
   int span_before [3], span_after_high [3], span_after_low [3];
   int beyond_before, beyond_after;
   int unknown_before, unknown_after;
   int straddle_before, straddle_after_next, straddle_after_own;
+  int straddle_low_before, straddle_low_after_next, straddle_low_after_own;
   int row_before [4], row_after [4];
   int watch_before [2], watch_after_high [2], watch_after_low [2];
 
@@ -545,10 +569,14 @@ module Top;
     source_before = source_runs;
     pick1_before = pick1.runs;
     pick2_before = pick2.runs;
+    by_small_before = by_small.runs;
+    by_large_before = by_large.runs;
+    by_unknown_before = by_unknown.runs;
     span_before = span_runs;
     beyond_before = beyond_runs;
     unknown_before = unknown_runs;
     straddle_before = straddle_runs;
+    straddle_low_before = straddle_low_runs;
     row_before = row_runs;
     rows[3][0] = 1'b1;
     watched = 8'h00;
@@ -567,10 +595,16 @@ module Top;
     source[3] = 4'h1;
     pick1.store[2] = 8'h1;
     pick2.store[2] = 8'h1;
+    by_small.store[2] = 8'h1;
+    by_large.store[2] = 8'h1;
+    for (int k = 0; k < 4; k++) by_unknown.store[k] = 8'h1;
+    by_key_a.entries[0]["a"] = 3;
+    by_key_b.entries[1]["b"] = 7;
     spans[7] = 1'b1;
     wrapped[2][0] = 1'b1;
     unknown_at[1] = 8'h5;
     straddle[2][0] = 1'b1;
+    straddle[0][7] = 1'b1;
     #1;
     bus_after = bus_runs;
     tile_after = tile_runs;
@@ -578,15 +612,21 @@ module Top;
     source_after = source_runs;
     pick1_after = pick1.runs;
     pick2_after = pick2.runs;
+    by_small_after = by_small.runs;
+    by_large_after = by_large.runs;
+    by_unknown_after = by_unknown.runs;
     span_after_high = span_runs;
     beyond_after = beyond_runs;
     unknown_after = unknown_runs;
     straddle_after_next = straddle_runs;
+    straddle_low_after_next = straddle_low_runs;
     spans[2] = 1'b1;
     straddle[1][7] = 1'b1;
+    straddle[1][0] = 1'b1;
     #1;
     span_after_low = span_runs;
     straddle_after_own = straddle_runs;
+    straddle_low_after_own = straddle_low_runs;
   end
 
   final begin
@@ -620,6 +660,18 @@ module Top;
     if (pick1_after !== pick1_before || pick2_after !== pick2_before + 1)
       $fatal(1, "a write to element 2 ran the readers of elements 1 and 2 %0d and %0d times",
              pick1_after - pick1_before, pick2_after - pick2_before);
+    if (by_small_after !== by_small_before + 1)
+      $fatal(1, "a write to element 2 ran the reader of a wide index 2 %0d times",
+             by_small_after - by_small_before);
+    if (by_large_after !== by_large_before)
+      $fatal(1, "a write to element 2 ran a reader past every element %0d times",
+             by_large_after - by_large_before);
+    if (by_unknown_after !== by_unknown_before)
+      $fatal(1, "writes ran a reader at an index holding an x %0d times",
+             by_unknown_after - by_unknown_before);
+    if (by_key_a.seen !== 3 || by_key_b.seen !== 7)
+      $fatal(1, "readers of entries named by key held %0d and %0d, expected 3 and 7",
+             by_key_a.seen, by_key_b.seen);
     for (int k = 0; k < 3; k++) begin
       if (span_after_high[k] !== span_before[k] + (k == 1))
         $fatal(1, "a write to bit 7 ran the window from %0d %0d times", k * 3 + 2,
@@ -640,6 +692,12 @@ module Top;
     if (straddle_after_own !== straddle_after_next + 1)
       $fatal(1, "a write inside a window partly outside ran its reader %0d times",
              straddle_after_own - straddle_after_next);
+    if (straddle_low_after_next !== straddle_low_before)
+      $fatal(1, "a write to the element below ran a reader of a window partly below %0d times",
+             straddle_low_after_next - straddle_low_before);
+    if (straddle_low_after_own !== straddle_low_after_next + 1)
+      $fatal(1, "a write inside a window partly below ran its reader %0d times",
+             straddle_low_after_own - straddle_low_after_next);
 
     if (overlay_whole_after_member !== overlay_whole_before + 1)
       $fatal(1, "a write to a union member ran a reader of the union %0d times",
@@ -784,4 +842,28 @@ module Picker #(
     seen = store[P];
     runs = runs + 1;
   end
+endmodule
+
+// The same, by an index wider than any integer.
+module PickerBy #(
+    parameter logic [69:0] P = 0
+);
+  logic [3:0][7:0] store;
+  logic [7:0] seen;
+  int runs;
+  always_comb begin
+    seen = store[P];
+    runs = runs + 1;
+  end
+endmodule
+
+// The same, reading an entry of an associative array its parameters name, by
+// an element index and a key (LRM 7.8).
+module PickerByKey #(
+    parameter int I = 0,
+    parameter string K = ""
+);
+  int entries [2][string] = '{'{"a": 0, "b": 0}, '{"a": 0, "b": 0}};
+  int seen;
+  always_comb seen = entries[I][K];
 endmodule

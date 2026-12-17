@@ -22,6 +22,7 @@
 #include "lyra/hir/constant_value.hpp"
 #include "lyra/hir/continuous_assign.hpp"
 #include "lyra/hir/delay3.hpp"
+#include "lyra/hir/derived_part.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/foreign_import_id.hpp"
 #include "lyra/hir/gate_instance.hpp"
@@ -1149,6 +1150,64 @@ class HirDumper {
               return std::format("DerivedPosition[{}]", derived.value);
             }},
         position);
+  }
+
+  static auto FormatSelectIndex(const SelectIndex& index) -> std::string {
+    return std::visit(
+        Overloaded{
+            [](const std::optional<std::int64_t>& number) -> std::string {
+              return number.has_value() ? std::format("{}", *number) : "none";
+            },
+            [](const PerObjectIndexId& id) -> std::string {
+              return std::format("PerObjectIndex[{}]", id.value);
+            }},
+        index);
+  }
+
+  static auto FormatDerivedPart(const DerivedPart& part) -> std::string {
+    std::string selects;
+    for (const PartSelect& select : part.selects) {
+      selects += std::format(
+          "{}{}:Type[{}]", selects.empty() ? "" : ", ",
+          std::visit(
+              Overloaded{
+                  [](const ElementPartSelect& element) -> std::string {
+                    return std::format(
+                        "element {}", FormatSelectIndex(element.index));
+                  },
+                  [](const RangePartSelect& range) -> std::string {
+                    return std::format(
+                        "range {}{:+}", FormatSelectIndex(range.index),
+                        range.shift);
+                  },
+                  [](const MemberPartSelect& member) -> std::string {
+                    return std::format("member {}", member.index.value);
+                  },
+                  [](const JoinedPartSelect& joined) -> std::string {
+                    return std::format(
+                        "joined Type[{}] {}{:+}-{}", joined.join_type.value,
+                        FormatSelectIndex(joined.index), joined.shift,
+                        joined.bits_below);
+                  },
+                  [](const UnnumberedPartSelect&) -> std::string {
+                    return "unnumbered";
+                  }},
+              select.select),
+          select.part_type.value);
+    }
+    return std::format("Type[{}] [{}]", part.root.value, selects);
+  }
+
+  static auto FormatPartNumber(const PartNumber& number) -> std::string {
+    return std::visit(
+        Overloaded{
+            [](const StepNumber& step) -> std::string {
+              return std::format("step[{}]", step.step);
+            },
+            [](const FirstNumber&) -> std::string { return "first"; },
+            [](const CountNumber&) -> std::string { return "count"; },
+            [](const EdgeCountNumber&) -> std::string { return "edge_count"; }},
+        number);
   }
 
   static auto FormatPartPositions(const PartPositions& positions)
@@ -2955,11 +3014,24 @@ class HirDumper {
     }
     Line(std::format("Published: {}", FormatPublication(s.published)));
     Line(std::format("ElaborationConstants: {}", s.elaboration_constant_count));
-    for (const DerivedPositionId id : s.derived_positions.Ids()) {
+    for (const PerObjectIndexId id : s.per_object_indices.Ids()) {
       Line(
           std::format(
-              "DerivedPosition[{}] = Expr[{}]", id.value,
-              s.derived_positions.Get(id).value));
+              "PerObjectIndex[{}] = Expr[{}]", id.value,
+              s.per_object_indices.Get(id).value));
+    }
+    for (const DerivedPartId id : s.derived_parts.Ids()) {
+      Line(
+          std::format(
+              "DerivedPart[{}] {}", id.value,
+              FormatDerivedPart(s.derived_parts.Get(id))));
+    }
+    for (const DerivedPositionId id : s.derived_positions.Ids()) {
+      const DerivedPosition& position = s.derived_positions.Get(id);
+      Line(
+          std::format(
+              "DerivedPosition[{}] = DerivedPart[{}].{}", id.value,
+              position.part.value, FormatPartNumber(position.number)));
     }
     for (const StructuralSubroutineId id : s.structural_subroutines.Ids()) {
       DumpSubroutine(

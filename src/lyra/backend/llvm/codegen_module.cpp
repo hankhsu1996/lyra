@@ -1220,17 +1220,21 @@ auto CodeGenModule::BeginMember(
           builder.getInt8Ty(), value, placed.offsets[i]));
 }
 
-// Storage holding a value as its own bytes has no value until one is copied
-// in, which is how the one value holding such members -- a closure's captures
-// -- is filled, so nothing builds it; any other is the library's to build.
+// Storage holding a value as its own bytes begins with every byte zero, as
+// C++ value-initializes a member of a scalar type ([dcl.init]): the machine
+// integer an object fills once it is built is zero until then, and a pointer
+// owning what it points at owns nothing, so ending it ends nothing. Any other
+// storage is the library's to build.
 auto CodeGenModule::BeginStorageAt(
     llvm::IRBuilderBase& builder, lir::TypeId type,
     support::DeclaredMemberStorage storage, llvm::Value* at)
     -> diag::Result<void> {
   if (HoldsItsBytesInline(type, storage)) {
-    throw InternalError(
-        "llvm codegen: a value held as its bytes is built by copying a value "
-        "in, never default-built -- please report this as a bug");
+    const support::ObjectLayout layout = types_.LayoutOf(type);
+    builder.CreateMemSet(
+        at, builder.getInt8(0), layout.layout.size,
+        llvm::Align(layout.layout.align));
+    return {};
   }
   return BuildMemberStorage(builder, type, storage, at);
 }
