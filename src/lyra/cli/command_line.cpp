@@ -1333,6 +1333,12 @@ auto ApplyDeclarations(
   for (const auto& dir : driver.sourceManager.getUserDirectories()) {
     invocation.incdir.push_back(dir.string());
   }
+  // Which compilation-unit model (LRM 3.12.1) a library's text is read under is
+  // selection, so the command line's answer replaces every library's own.
+  const auto single_unit = [&](const Manifest& library) {
+    return driver.options.singleUnit.value_or(
+        library.single_unit.value_or(false));
+  };
 
   // Every cell compiled here belongs to the declared library: it is this
   // build's default library (LRM 33.3.1).
@@ -1345,8 +1351,7 @@ auto ApplyDeclarations(
           {.declaration = &root,
            .sets = {&root.library.sources, &root.design.sources},
            .front_end_library = "",
-           .single_unit = driver.options.singleUnit.value_or(
-               root.single_unit.value_or(false))},
+           .single_unit = single_unit(root)},
           invocation, driver, numbering);
       !ok) {
     return std::unexpected(std::move(ok.error()));
@@ -1358,7 +1363,7 @@ auto ApplyDeclarations(
             {.declaration = &reached,
              .sets = {&reached.library.sources},
              .front_end_library = name,
-             .single_unit = reached.single_unit.value_or(false)},
+             .single_unit = single_unit(reached)},
             invocation, driver, numbering);
         !ok) {
       return std::unexpected(std::move(ok.error()));

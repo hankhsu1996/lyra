@@ -48,17 +48,19 @@ never a failure: `lyra check` with no arguments and no manifest answers "no inpu
 ## What a library of a build is
 
 A named body of SystemVerilog is used by another through its name, and what its cells are is decided
-by its own declaration alone, whoever uses it and whatever is used beside it; a library whose cells
-change with their user can be neither published nor compiled once for two users. The standard's
-configuration language cannot extend a library list per library (LRM 33.4.1.4, 33.4.1.5), and with
-no configuration every instance searches the libraries in one order for the whole build (LRM
-33.6.1), so the search order per library is the tool's to supply, which LRM 33.8.1 expects of a
-tool. A library of a build, the one being built and one it depends on alike, is:
+by its own declaration and the command line building it, never by whoever uses it or whatever is
+used beside it; a library whose cells change with their user can be neither published nor compiled
+once for two users. The standard's configuration language cannot extend a library list per library
+(LRM 33.4.1.4, 33.4.1.5), and with no configuration every instance searches the libraries in one
+order for the whole build (LRM 33.6.1), so the search order per library is the tool's to supply,
+which LRM 33.8.1 expects of a tool. A library of a build, the one being built and one it depends on
+alike, is:
 
 ```text
 its cells           in a library of its own name
-its text            read in compilation units of its own (LRM 3.12.1): one for all its files where it
-                    declares single_unit, else one per file
+its text            read in compilation units of its own (LRM 3.12.1): one for all its files where the
+                    command line's --single-unit, or where it gives none the library's single_unit,
+                    says so, else one per file
 read under          the macro naming the tool, the command line's defines and include directories,
                     then its own
 never under         another library's defines or incdir, or a macro another unit defined
@@ -111,9 +113,11 @@ end reads otherwise is refused rather than read as a different library from the 
 makes, and one leaving any of them undeclared is read under the build's. A library that needs its
 own time unit states it in its text with `timeunit` or `` `timescale ``, since a design element
 stating none takes the tool's default (LRM 3.14.2.3, 22.7); one that needs its own keyword version
-states it with `` `begin_keywords `` (LRM 22.14). `coalesce_comb_updates` is each library's own:
-each unit is lowered under its own library's answer ([scheduling.md](scheduling.md)). `assertions`
-is the root's, since eliding an assertion changes nothing the design computes.
+states it with `` `begin_keywords `` (LRM 22.14). `single_unit` and `coalesce_comb_updates` are each
+library's own, the first deciding the units its text is read in and the second the dialect each of
+its units is lowered in ([scheduling.md](scheduling.md)); where the command line gives either, its
+answer is every library's. `assertions` is the root's, since eliding an assertion changes nothing
+the design computes.
 
 A cell is named `cell` in the build's default library and `library.cell` in any other, so a
 library's cell has one name where the library is built and another where it is depended on, and the
@@ -273,8 +277,8 @@ statement of how it is to be read.
 
 **A field is admitted only if the command line can express both of its values, or flipping it per
 invocation is not a real operation.** A flag that only sets true cannot unset what a manifest set,
-so `--assertions` takes a named value and `--coalesce-comb-updates` takes `=false`; `single_unit`
-needs no negative spelling, since a design is written for one compilation-unit model.
+so `--assertions` takes a named value, and `--coalesce-comb-updates` and `--single-unit` take
+`=false`.
 
 **A command's command line holds what the command acts on, and nothing else.** A command reading a
 design is read on the front end's command line, which holds the front end's options and takes the
@@ -456,7 +460,7 @@ port names its release's.
   compiler: every invocation would carry the flag.
 - **A dependency's `[design]`, defines or `[compile]` settings reaching its dependent, or a cell
   found in a library the instantiating one did not declare.** It fails the requirement that a
-  library's cells are decided by its own declaration alone.
+  library's cells are decided by its own declaration, never by another library's.
 - **A version range, or a resolver choosing among releases.** It fails a project keeping the port it
   built against: a range resolves differently as releases appear.
 - **A supported library patched in the project, or the user asked to patch it.** It fails using a

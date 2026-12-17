@@ -1667,6 +1667,83 @@ TEST(LyraNotices, AnArtifactCarriesTheNoticesOfWhatItHolds) {
       << missing.stderr_text;
 }
 
+// Each library is read in compilation units of its own (LRM 3.12.1): one for
+// all its files where it states `single_unit`, else one per file, and a
+// library's statement reaches no other library. The command line's answer,
+// either way, is every library's. Each library here defines a macro in one
+// file and reads it in another, which only a single unit sees.
+TEST(LyraManifest, EachLibraryIsReadInTheUnitsItStates) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  WriteFile(*tmp_or / "dep" / "a.sv", "`define DEP_WIDTH 8\n");
+  WriteFile(
+      *tmp_or / "dep" / "b.sv",
+      "module Leaf(output logic [`DEP_WIDTH-1:0] q);\n"
+      "  assign q = '1;\n"
+      "endmodule\n");
+  WriteFile(*tmp_or / "app" / "a.sv", "`define APP_WIDTH 8\n");
+  WriteFile(
+      *tmp_or / "app" / "top.sv",
+      "module Top;\n"
+      "  logic [`APP_WIDTH-1:0] q;\n"
+      "  Leaf leaf (.q(q));\n"
+      "endmodule\n");
+  constexpr std::string_view kSingleUnit = "\n[compile]\nsingle_unit = true\n";
+
+  struct Build {
+    std::string_view app;
+    std::string_view dep;
+    std::string_view option;
+    // The file that reads a macro it cannot see, or empty where each library
+    // is read as a single unit.
+    std::string_view unread;
+  };
+  static constexpr std::array<Build, 5> kBuilds = {
+      {{.app = kSingleUnit, .dep = kSingleUnit, .option = "", .unread = ""},
+       {.app = kSingleUnit, .dep = "", .option = "", .unread = "b.sv"},
+       {.app = "", .dep = kSingleUnit, .option = "", .unread = "top.sv"},
+       {.app = "", .dep = "", .option = "--single-unit", .unread = ""},
+       {.app = kSingleUnit,
+        .dep = kSingleUnit,
+        .option = "--single-unit=false",
+        .unread = "b.sv"}}};
+
+  for (const Build& build : kBuilds) {
+    WriteFile(
+        *tmp_or / "dep" / "lyra.toml",
+        std::format(
+            "[library]\nname = \"dep\"\nfiles = [\"a.sv\", \"b.sv\"]\n{}",
+            build.dep));
+    WriteFile(
+        *tmp_or / "app" / "lyra.toml",
+        std::format(
+            "[library]\nname = \"app\"\nfiles = [\"a.sv\", \"top.sv\"]\n"
+            "\n[design]\ntop = [\"Top\"]\n{}"
+            "\n[dependencies]\ndep = {{ path = \"../dep\" }}\n",
+            build.app));
+    const auto checked = RunLyraFrom(
+        lyra, *tmp_or / "app", std::format("check {}", build.option));
+    const std::string what = std::format(
+        "app '{}', dep '{}', '{}'", build.app, build.dep, build.option);
+    if (build.unread.empty()) {
+      EXPECT_THAT(checked, ExitedWithCode(0))
+          << what << ": " << checked.stderr_text;
+    } else {
+      EXPECT_THAT(checked, ExitedWithCode(Ne(0))) << what << ": read";
+      EXPECT_NE(
+          checked.stderr_text.find(std::format("{}:", build.unread)),
+          std::string::npos)
+          << what << ": " << checked.stderr_text;
+      EXPECT_NE(
+          checked.stderr_text.find("unknown macro or compiler directive"),
+          std::string::npos)
+          << what << ": " << checked.stderr_text;
+    }
+  }
+}
+
 // One build is read under one language version, one default time scale and one
 // value of each option the front end reads over the whole build, the command
 // line's where it gives one, else the root's, and for the language version
