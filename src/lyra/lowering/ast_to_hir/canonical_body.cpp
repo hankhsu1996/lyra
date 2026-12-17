@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include <slang/ast/Compilation.h>
 #include <slang/ast/Scope.h>
 #include <slang/ast/Symbol.h>
 #include <slang/ast/symbols/InstanceSymbols.h>
@@ -128,6 +129,11 @@ auto VirtualInterfaceInstanceOf(const slang::ast::InstanceSymbol& inst)
     }
   }
   return nullptr;
+}
+
+auto ElaboratedAsDeclared(const slang::ast::InstanceBodySymbol& iface) -> bool {
+  return iface.hierarchyOverrideNode == nullptr &&
+         !iface.getCompilation().hasInstanceChangedByConfig(iface);
 }
 
 auto LoweringNameOf(

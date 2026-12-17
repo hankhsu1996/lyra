@@ -29,6 +29,7 @@
 #include "lyra/hir/primary.hpp"
 #include "lyra/hir/type_definition.hpp"
 #include "lyra/hir/value_ref.hpp"
+#include "lyra/lowering/ast_to_hir/canonical_body.hpp"
 #include "lyra/lowering/ast_to_hir/clocking_block.hpp"
 #include "lyra/lowering/ast_to_hir/constant_value.hpp"
 #include "lyra/lowering/ast_to_hir/covergroup_access.hpp"
@@ -901,14 +902,12 @@ auto LowerArbitrarySymbol(
   // The type names the instance the name reached, whether it was written
   // directly, through a port bound to it, or with a modport selected; a
   // modport narrows what is reached through the value and not which instance
-  // it is. Code holding a virtual interface compiles against the unit its type
-  // names, so an instance of another unit -- one whose hierarchy a defparam, a
-  // bind, a configuration rule or a library list changed, which the front end
-  // lets a handle hold under a compatibility option or for a library list
-  // alone -- is one no such code fits.
-  const InstanceNames& names = unit_lowerer.Names();
-  if (names.NameOf(handle_type->iface) !=
-      names.InterfaceNameOf(handle_type->iface)) {
+  // it is. Code reaching through a virtual interface reads what the instance
+  // holds as the type's interface declares it, so an instance whose insides a
+  // defparam, a bind, a configuration rule or a library list changed, which the
+  // front end lets a handle hold only under a compatibility option, holds what
+  // no such code reads correctly.
+  if (!ElaboratedAsDeclared(handle_type->iface.body)) {
     return diag::Fail(
         frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
         "an interface instance whose hierarchy a defparam, a bind or a "

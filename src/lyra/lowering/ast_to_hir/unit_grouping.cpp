@@ -17,7 +17,6 @@
 #include <variant>
 #include <vector>
 
-#include <slang/ast/Compilation.h>
 #include <slang/ast/Scope.h>
 #include <slang/ast/Symbol.h>
 #include <slang/ast/symbols/BlockSymbols.h>
@@ -63,16 +62,6 @@ auto Inside(
     if (at == &root) return true;
   }
   return false;
-}
-
-// Whether the interface instance `iface` is elaborated as its interface's
-// declaration and its parameters alone make it: no defparam or bind reached it
-// or an instance it holds (LRM 25.9, 23.11), and no configuration changed an
-// instance it holds (LRM 33.4). Nothing else changes an interface's insides,
-// and what follows from its parameters is the type's.
-auto ElaboratedAsDeclared(const slang::ast::InstanceBodySymbol& iface) -> bool {
-  return iface.hierarchyOverrideNode == nullptr &&
-         !iface.getCompilation().hasInstanceChangedByConfig(iface);
 }
 
 // The instances declaring a type `type` names, by its declaration or through

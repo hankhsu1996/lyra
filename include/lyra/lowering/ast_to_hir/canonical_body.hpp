@@ -38,6 +38,15 @@ class GenerateConstructs;
     const slang::ast::InstanceSymbol& inst)
     -> const slang::ast::InstanceSymbol*;
 
+// Whether the interface instance body `iface` is elaborated as its interface's
+// declaration and its parameters alone make it: no defparam or bind reached it
+// or an instance it holds (LRM 25.9, 23.11), and no configuration changed an
+// instance it holds (LRM 33.4). Nothing else changes an interface's insides,
+// and what follows from its parameters is the type's, so only such an instance
+// holds what code reaching through a virtual interface's type reads it as.
+[[nodiscard]] auto ElaboratedAsDeclared(
+    const slang::ast::InstanceBodySymbol& iface) -> bool;
+
 // The instance standing at the same place under `body` as `inst` stands under
 // `under`, two bodies that elaborated alike, so the member at each site on the
 // way down is the same declaration in both.

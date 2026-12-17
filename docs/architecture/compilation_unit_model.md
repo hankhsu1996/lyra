@@ -158,17 +158,18 @@ signature and from nothing else.
     differs from the one the interface elaborates to outside the design -- a defparam, a bind, a
     configuration rule or a library list reached inside it -- is elaborated apart and is no instance
     the type holds. The front end refuses it as a value of the type, and Lyra refuses whatever
-    reaches it anyway under a compatibility option, since code holding the type is compiled for the
-    type's unit and the instance is of another. The virtual interface instance the front end makes
-    for the type is no instance of the design and no object, and its code is not resolved, so it
-    cannot say what an instance's code says of the unit, such as which parameters an object is
-    handed. Where the design holds an instance the type holds, that instance's unit is the type's,
-    and the type of an instance written as a value names that unit too; only where none exists is
-    the type's unit read off the virtual interface instance and lowered from it, since the unit's
-    artifacts come out of a lowering of it. Such a lowering builds no object, so it states the
-    unit's declarations and no code: a value of the type is never anything but null, and code needs
-    an instance for a name in it that leaves the interface to land on, as a class's methods are
-    compiled where an object of it is made and nowhere else.
+    reaches it anyway under a compatibility option, since code reaching through the type reads what
+    an instance holds as the type's interface declares it, and this one holds something else,
+    whether or not it publishes alike. The virtual interface instance the front end makes for the
+    type is no instance of the design and no object, and its code is not resolved, so it cannot say
+    what an instance's code says of the unit, such as which parameters an object is handed. Where
+    the design holds an instance the type holds, that instance's unit is the type's, and the type of
+    an instance written as a value names that unit too; only where none exists is the type's unit
+    read off the virtual interface instance and lowered from it, since the unit's artifacts come out
+    of a lowering of it. Such a lowering builds no object, so it states the unit's declarations and
+    no code: a value of the type is never anything but null, and code needs an instance for a name
+    in it that leaves the interface to land on, as a class's methods are compiled where an object of
+    it is made and nowhere else.
 18. A published member states which storage it is -- a variable's observable cell, a net's resolved
     cell, a reference bound to another's storage, or a borrowed reference to another unit's object,
     which an interface port and an instance the scope declares both are -- and one function of that
