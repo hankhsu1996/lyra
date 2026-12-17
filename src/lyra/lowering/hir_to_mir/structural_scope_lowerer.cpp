@@ -22,8 +22,10 @@
 #include "lyra/abi/records.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/base/translation.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/construction_table.hpp"
+#include "lyra/hir/derived_part.hpp"
 #include "lyra/hir/procedural_scope.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/subroutine.hpp"
@@ -45,6 +47,7 @@
 #include "lyra/lowering/hir_to_mir/data_object_operations.hpp"
 #include "lyra/lowering/hir_to_mir/declared_initial_value.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
+#include "lyra/lowering/hir_to_mir/derived_positions.hpp"
 #include "lyra/lowering/hir_to_mir/design_root_inputs.hpp"
 #include "lyra/lowering/hir_to_mir/endpoint.hpp"
 #include "lyra/lowering/hir_to_mir/expression/dpi_call.hpp"
@@ -2998,11 +3001,9 @@ auto StructuralScopeLowerer::DerivedPositionPlace(
 auto StructuralScopeLowerer::DerivedPosition(
     const WalkFrame& frame, hir::DerivedPositionId derived) const
     -> mir::ExprId {
-  const mir::CompilationUnit& unit = owner_->Unit();
   mir::Builder block = frame.Builder();
   const mir::ExprId place = DerivedPositionPlace(frame, derived);
-  return BuildToInt64Call(
-      unit, block, block.Add(mir::MakeCopyExpr(place, block.Get(place).type)));
+  return block.Add(mir::MakeCopyExpr(place, block.Get(place).type));
 }
 
 auto StructuralScopeLowerer::LoweringOf(
@@ -3302,9 +3303,9 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
   // what its bodies access and by every wait naming the part.
   derived_positions_ = base::Translation<hir::DerivedPositionId, mir::FieldId>(
       hir_scope.derived_positions.size());
-  for (const hir::DerivedPositionId id : hir_scope.derived_positions.Ids()) {
-    derived_positions_.Append(shape.AddField(unit_lowerer.TranslateType(
-        hir_scope.exprs.Get(hir_scope.derived_positions.Get(id)).type)));
+  for (std::size_t i = 0; i < hir_scope.derived_positions.size(); ++i) {
+    derived_positions_.Append(
+        shape.AddField(unit_lowerer.Unit().builtins.machine_int64));
   }
   // Where the text supplied to the definition from outside it lies is the
   // object's too, since a bind directive may write it apart for each object
@@ -3896,18 +3897,29 @@ void StructuralScopeLowerer::PopulateBodies() {
   // objects is derived from what construction supplied and the constants the
   // scope settles from it, the indices of a static prefix being constants
   // (LRM 11.5.3), so it is computed once those are in their cells.
-  for (const hir::DerivedPositionId derived :
-       hir_scope.derived_positions.Ids()) {
+  std::vector<mir::ExprId> indices;
+  indices.reserve(hir_scope.per_object_indices.size());
+  for (const hir::ExprId read : hir_scope.per_object_indices) {
     auto value = LowerExpr(
-        hir_scope.exprs.Get(hir_scope.derived_positions.Get(derived)),
+        hir_scope.exprs.Get(read),
         ctor_frame.WithEvaluationContext(ConstantEvaluated{}));
     if (!value) {
       Refuse(std::move(value.error()));
       continue;
     }
-    FillScopeSlot(
-        unit_lowerer.Unit(), ctor_frame, derived_positions_.Get(derived),
-        ctor_block.Add(*std::move(value)));
+    indices.push_back(ctor_block.Add(*std::move(value)));
+  }
+  if (indices.size() == hir_scope.per_object_indices.size()) {
+    const base::Translation<hir::DerivedPositionId, mir::ExprId> positions =
+        BuildDerivedPositions(
+            unit_lowerer.Unit(), ctor_frame, unit_lowerer.Hir(), hir_scope,
+            base::Translation<hir::PerObjectIndexId, mir::ExprId>(
+                hir_scope.per_object_indices.size(), std::move(indices)));
+    for (const hir::DerivedPositionId derived : positions.Ids()) {
+      FillScopeSlot(
+          unit_lowerer.Unit(), ctor_frame, derived_positions_.Get(derived),
+          positions.Get(derived));
+    }
   }
 
   for (const hir::StructuralDataObjectId hir_id :

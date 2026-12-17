@@ -1922,6 +1922,57 @@ endmodule
   EXPECT_TRUE(DeclaresAClassNamed(*design, kCoverageRegistry));
 }
 
+// How many indices the one body of `definition` reads in each object as the
+// object is built.
+auto IndicesEachObjectReads(
+    const LoweredUnits& design, std::string_view definition) -> std::size_t {
+  for (const lyra::hir::Lowering& lowered : design) {
+    if (IsOf(lowered.body, definition)) {
+      return lowered.body.root_scope.per_object_indices.size();
+    }
+  }
+  ADD_FAILURE() << "no unit of " << definition << " was compiled";
+  return 0;
+}
+
+TEST(ArtifactCount, AnObjectReadsAsItIsBuiltOnlyTheIndicesPlacingItsParts) {
+  // An index of a static prefix that differs between the objects of one text
+  // places a part differently in each, so each object reads it as it is built
+  // (LRM 11.5.3). The members of an unpacked union are one piece of storage
+  // (LRM 7.3), so a bit of a member is read as the whole union wherever the
+  // index lands, and no object reads that index.
+  const auto design = LowerDesign(R"(
+typedef union {
+  logic [7:0] a;
+  int b;
+} shared_t;
+
+module Placed #(parameter int P = 0);
+  logic [3:0][7:0] store;
+  logic [7:0] seen;
+  always_comb seen = store[P];
+endmodule
+
+module Shared #(parameter int P = 0);
+  shared_t store [4];
+  logic seen;
+  always_comb seen = store[1].a[P];
+endmodule
+
+module Top;
+  Placed #(.P(1)) placed_1 ();
+  Placed #(.P(2)) placed_2 ();
+  Shared #(.P(1)) shared_1 ();
+  Shared #(.P(2)) shared_2 ();
+endmodule
+)");
+  ASSERT_TRUE(design.has_value());
+  EXPECT_EQ(BodiesOf(*design, "Placed"), 1U);
+  EXPECT_EQ(BodiesOf(*design, "Shared"), 1U);
+  EXPECT_EQ(IndicesEachObjectReads(*design, "Placed"), 1U);
+  EXPECT_EQ(IndicesEachObjectReads(*design, "Shared"), 0U);
+}
+
 TEST(ArtifactCount, ADesignWritingNothingOptionalCompilesItsFloor) {
   // What every design compiles whatever it writes: each unit, how many bodies
   // it is compiled to, the classes it defines with how many callables each

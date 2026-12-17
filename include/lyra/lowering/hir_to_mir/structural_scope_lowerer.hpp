@@ -354,9 +354,8 @@ class StructuralScopeLowerer {
       -> mir::Expr;
 
   // The member the object the reader at `frame` stands on keeps the number
-  // `derived` in, a `longint` its constructor computed, as a place, and the
-  // number read from it as a machine integer. Each appends to
-  // `frame.current_block`.
+  // `derived` in, a machine integer its constructor computed, as a place, and
+  // the number read from it. Each appends to `frame.current_block`.
   [[nodiscard]] auto DerivedPositionPlace(
       const WalkFrame& frame, hir::DerivedPositionId derived) const
       -> mir::ExprId;

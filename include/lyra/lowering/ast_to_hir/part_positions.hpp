@@ -1,14 +1,13 @@
 #pragma once
 
-#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <span>
-#include <unordered_map>
 #include <vector>
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/compilation_unit.hpp"
+#include "lyra/hir/derived_part.hpp"
 #include "lyra/hir/derived_position_id.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/published_modport.hpp"
@@ -27,20 +26,19 @@ namespace lyra::lowering::ast_to_hir {
 
 class UnitLowerer;
 
-// What a scope under construction has built of the numbers its code's static
-// prefixes name that differ between its objects: each index read, by the
-// selector it reads, so a selector the front end holds equivalent to one
-// already read is that one; each expression, by a hash of what it computes,
-// so one computing what another already does is that one; and each number it
-// derives.
+// What a scope under construction has built of the parts its code's static
+// prefixes name whose numbers differ between its objects: each index it lists,
+// by the selector it reads, so a selector the front end holds equivalent to
+// one already listed is that one; and each part and each number of one it
+// derives, so a part named twice is derived once.
 struct DerivedNumbers {
   struct IndexRead {
     const slang::ast::Expression* selector = nullptr;
-    hir::ExprId index;
+    hir::PerObjectIndexId index;
   };
   std::vector<IndexRead> indices;
-  std::unordered_multimap<std::size_t, hir::ExprId> built;
-  std::map<hir::ExprId, hir::DerivedPositionId> derived;
+  std::map<hir::DerivedPart, hir::DerivedPartId> parts;
+  std::map<hir::DerivedPosition, hir::DerivedPositionId> positions;
 };
 
 // The part of its cell the static prefix `written` names (LRM 11.5.3), lowered

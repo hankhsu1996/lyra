@@ -25,6 +25,7 @@
 #include "lyra/hir/continuous_assign.hpp"
 #include "lyra/hir/covergroup.hpp"
 #include "lyra/hir/covergroup_ref.hpp"
+#include "lyra/hir/derived_part.hpp"
 #include "lyra/hir/derived_position_id.hpp"
 #include "lyra/hir/described_data_object.hpp"
 #include "lyra/hir/expr.hpp"
@@ -960,12 +961,16 @@ struct StructuralScope {
   // code reads as an elaboration constant; each object's own are its
   // construction's.
   std::uint32_t elaboration_constant_count = 0;
-  // The numbers of parts its code names that differ between its objects, each
-  // a `longint` expression over the values the object is constructed with and
-  // the constants it settles from them, evaluated once as the object is built
-  // and held for as long as it lives (LRM 11.5.3: the indices of a static
-  // prefix are constants). Equal expressions are one.
-  base::Arena<ExprId, DerivedPositionId> derived_positions;
+  // The parts its code names whose numbers differ between its objects, each by
+  // the selects naming it and the indices those read from what the object is
+  // constructed with, and the numbers of them that differ. Each object reads
+  // each index once, as the expression here reads it, and computes the numbers
+  // once as it is built, holding them for as long as it lives (LRM 11.5.3: the
+  // indices of a static prefix are constants). Equal indices are one, and so
+  // are equal parts and equal numbers.
+  base::Arena<ExprId, PerObjectIndexId> per_object_indices;
+  base::Arena<DerivedPart, DerivedPartId> derived_parts;
+  base::Arena<DerivedPosition, DerivedPositionId> derived_positions;
 
   // The arenas holding every tree this scope's expressions name: its patterns
   // alone, since no property, sequence or constraint is written in a scope.

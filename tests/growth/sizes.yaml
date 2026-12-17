@@ -66,6 +66,7 @@ record_members: 160
 record_members_owning_storage: 160
 records_holding_records: 3
 scan_outputs: 1000
+select_depth_by_index: 64
 tagged_union_members: 520
 task_outputs: 512
 union_members: 256
