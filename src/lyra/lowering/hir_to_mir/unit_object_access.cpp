@@ -9,7 +9,6 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/hir/published_member.hpp"
 #include "lyra/hir/published_scope_ref.hpp"
-#include "lyra/hir/scope_class.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
@@ -18,7 +17,6 @@
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
-#include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
@@ -59,9 +57,9 @@ auto ReachLoopBlock(
 // The field of the scope class `scope_class` records, on the object `object`
 // points at, at the place `place_of` reads out of where this unit's record of
 // the class laid out what its scope published. The access names the class, so
-// the object is reached as one of it: a set whose objects are of several kinds
-// holds each as the scope every one of them is, and which kind this one is,
-// is what the route stated by naming the class here.
+// the object is reached as one of it: a set of objects holds each as the scope
+// every one of them is, and which class this one is, is what the route stated
+// by naming the class here.
 template <typename PlaceOf>
 auto AccessPublishedSlot(
     UnitLowerer& unit_lowerer, mir::Builder block, mir::ExprId object,

@@ -639,8 +639,8 @@ struct DeclaredDesign::Units {
   }
 
   // Declares every unit the design has in the units grouping found. Every
-  // lowering of a class publishes what the class does, and the class takes in
-  // the class of each generate block only a later one built; one stating
+  // lowering of a unit publishes what the unit does, and the unit takes in the
+  // class of each generate block only a later one built; one stating
   // anything else means grouping compared less than a lowering publishes,
   // which is this compiler's defect, and every compile looks for it. Whether
   // any failed is the sink's answer.
@@ -668,10 +668,10 @@ struct DeclaredDesign::Units {
               hir::LoweringRef::OfNamespace(
                   CompilationUnitName(*spec, *unit_names))));
     }
-    // The lowerings of one class stand side by side, in the design's order,
+    // The lowerings of one unit stand side by side, in the design's order,
     // so whatever holds what one of them came out as, to tell whether a later
-    // one came out the same, holds it only until the class's last one has
-    // been lowered.
+    // one came out the same, holds it only until the unit's last one has been
+    // lowered.
     std::vector<std::unique_ptr<UnitLowerer>> of_design_elements;
     of_design_elements.reserve(lowered.size());
     for (const slang::ast::InstanceSymbol* found : lowered) {
@@ -701,13 +701,15 @@ struct DeclaredDesign::Units {
     // This is the design-scope reading of the same ordering a single unit
     // already applies to its own declarations. A declaration reads only its own
     // unit, so nothing orders this pass and no cycle among units can arise.
+    std::vector<hir::UnitSignature> published;
     for (const auto& lowerer : lowerers) {
       if (!lowerer->Declare(sink)) {
         continue;
       }
       signatures.PublishValues(lowerer->LoweringName(), lowerer->TakeValues());
-      signatures.PublishSignature(lowerer->TakeSignature());
+      published.push_back(lowerer->TakeSignature());
     }
+    signatures.PublishSignatures(std::move(published));
   }
 };
 

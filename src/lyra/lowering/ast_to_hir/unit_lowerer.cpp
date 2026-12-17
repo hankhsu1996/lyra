@@ -19,6 +19,7 @@
 #include <slang/ast/TimingControl.h>
 #include <slang/ast/statements/MiscStatements.h>
 #include <slang/ast/symbols/BlockSymbols.h>
+#include <slang/ast/symbols/CheckerSymbols.h>
 #include <slang/ast/symbols/ClassSymbols.h>
 #include <slang/ast/symbols/CompilationUnitSymbols.h>
 #include <slang/ast/symbols/CoverSymbols.h>
@@ -116,6 +117,29 @@ auto SourceNameOf(const slang::ast::Symbol& home) -> std::string {
   return std::string(home.name);
 }
 
+// Whether a bind directive (LRM 23.11) inserted `member` into its scope, which
+// the front end states on the body of each instance one inserts and on each
+// net its connections declare implicitly (LRM 6.10); an array of instances is
+// inserted whole.
+auto AddedByBind(const slang::ast::Symbol& member) -> bool {
+  if (const auto* net = member.as_if<slang::ast::NetSymbol>()) {
+    return net->isFromBind;
+  }
+  if (const auto* instance = member.as_if<slang::ast::InstanceSymbol>()) {
+    return instance->body.flags.has(slang::ast::InstanceFlags::FromBind);
+  }
+  if (const auto* checker = member.as_if<slang::ast::CheckerInstanceSymbol>()) {
+    return checker->body.flags.has(slang::ast::InstanceFlags::FromBind);
+  }
+  if (const auto* array = member.as_if<slang::ast::InstanceArraySymbol>()) {
+    return std::ranges::any_of(
+        array->elements, [](const slang::ast::Symbol* element) {
+          return AddedByBind(*element);
+        });
+  }
+  return false;
+}
+
 }  // namespace
 
 UnitLowerer::UnitLowerer(
@@ -138,6 +162,13 @@ auto UnitLowerer::Owns(const slang::ast::Symbol& decl) const -> bool {
   return &UnitHomeOf(decl) == &home_->asSymbol();
 }
 
+auto UnitLowerer::MemberFrame(
+    const slang::ast::Symbol& member, const WalkFrame& frame) -> WalkFrame {
+  if (!AddedByBind(member)) return frame;
+  return frame.WithSourceOwner(
+      numbering_.EnterSupplied(frontend::PointSpanOf(member.location)).owner);
+}
+
 template <typename Work>
 auto UnitLowerer::RunPhase(diag::DiagnosticSink& sink, Work work)
     -> std::invoke_result_t<Work> {
@@ -154,7 +185,7 @@ auto UnitLowerer::Declare(diag::DiagnosticSink& sink) -> bool {
   const profiling::TimeTraceScope traced(
       "declare unit", [&] { return unit_.name; });
   return RunPhase(sink, [&] {
-    const auto in_unit = diag::FailureContext::InUnit(unit_.name);
+    const auto in_unit = diag::FailureContext::InUnit(unit_.source_name);
     return DeclareOwn();
   });
 }
@@ -257,18 +288,17 @@ auto UnitLowerer::LowerBodies(
   signatures_.emplace(signatures, unit_.name, reads_);
   held_alike_ = &held_alike;
   return RunPhase(sink, [&] {
-    const auto in_unit = diag::FailureContext::InUnit(unit_.name);
+    const auto in_unit = diag::FailureContext::InUnit(unit_.source_name);
     return LowerOwnBodies(implementations);
   });
 }
 
 auto UnitLowerer::LowerOwnBodies(Bodies& implementations)
     -> std::optional<hir::Lowering> {
-  if (auto declared = ReadOwnUnitDeclarations(); !declared) {
-    Report(std::move(declared.error()));
-    return std::nullopt;
+  if (std::holds_alternative<hir::NamespaceDeclaration>(
+          Signatures().Find(unit_.name)->unit)) {
+    DeclareOwnNamespace();
   }
-  RecordPublishedScopeClasses();
   hir::ScopeConstruction construction;
   if (BuildsObjects()) {
     auto own = LowerOwnScope();
@@ -284,6 +314,14 @@ auto UnitLowerer::LowerOwnBodies(Bodies& implementations)
     unit_.builds_objects = false;
     unit_.root_scope.span = EnterOwner(scope_->asSymbol()).declared_at;
     StateTimeResolution(*scope_, unit_.root_scope);
+    // An interface nothing instantiates is still the type of a virtual
+    // interface (LRM 25.9), whose holder reaches its members through the class
+    // every object of it would be, so this body states that class too.
+    ScopeClassOf(unit_.name);
+  }
+  if (auto declared = ReadOwnDeclarations(); !declared) {
+    Report(std::move(declared.error()));
+    return std::nullopt;
   }
   if (auto covergroups = ReadSignaturesOfNamedCovergroups(); !covergroups) {
     Report(std::move(covergroups.error()));
@@ -293,6 +331,7 @@ auto UnitLowerer::LowerOwnBodies(Bodies& implementations)
   ReadPendingDeclarations();
   ReadTypeDefinitions();
   hir::Verify(unit_, construction);
+  unit_.supplied_pieces = numbering_.Table()->SuppliedPieces();
   InternedBody interned = implementations.Intern(unit_, numbering_.Table());
   unit_.body_name = std::move(interned.name);
   // The record leaves with the lowering, so a read after this point would be
@@ -422,12 +461,12 @@ void UnitLowerer::DeclareMemberIdentities(
     ScopePublicationRecord& published, ScopeFrameId frame) {
   using slang::ast::SymbolKind;
   // An instance is reached by a hierarchical name stepping onto it (LRM 23.6).
-  const auto declare_instance = [&](InstanceArrayShape shape) {
+  const auto declare_instance = [&](std::vector<slang::ConstantRange> ranges) {
     const hir::InstanceMemberId id = decls.instance_members.Declare();
     MapOwnedChildBinding(member, frame, id);
     published.members.Add(
         ScopePublicationRecord::Instance{
-            .symbol = &member, .id = id, .shape = std::move(shape)});
+            .symbol = &member, .id = id, .ranges = std::move(ranges)});
   };
   switch (member.kind) {
     case SymbolKind::GenerateBlock:
@@ -441,10 +480,7 @@ void UnitLowerer::DeclareMemberIdentities(
           frame);
       return;
     case SymbolKind::Instance:
-      declare_instance(
-          InstanceArrayShape{
-              .ranges = {},
-              .elements = {&member.as<slang::ast::InstanceSymbol>()}});
+      declare_instance({});
       return;
     // A zero-element array (LRM 23.3.2) and an array of primitive instances
     // construct no instance of a design element, so neither is a member or
@@ -452,7 +488,7 @@ void UnitLowerer::DeclareMemberIdentities(
     case SymbolKind::InstanceArray:
       if (auto shape = ResolveInstanceArrayShape(
               member.as<slang::ast::InstanceArraySymbol>())) {
-        declare_instance(*std::move(shape));
+        declare_instance(std::move(shape->ranges));
       }
       return;
     case SymbolKind::Subroutine:
@@ -1191,7 +1227,7 @@ auto UnitLowerer::TakePublication(const slang::ast::Scope& scope)
   const std::size_t published_loops = stated->second.loops.size();
   const std::size_t published_choices = stated->second.choices.size();
   const hir::ScopeClassId scope_class =
-      unit_.scope_classes.DeclareOwn(stated->second.class_path);
+      ScopeClassOf(unit_.name, stated->second.class_path);
   hir::ScopePublication publication{
       .scope_class = scope_class,
       .signature = std::move(stated->second),

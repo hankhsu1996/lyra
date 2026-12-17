@@ -1,16 +1,16 @@
 #include "lyra/lowering/ast_to_hir/bodies.hpp"
 
-#include <cstddef>
+#include <cstdint>
 #include <format>
 #include <memory>
 #include <string>
 #include <utility>
-#include <vector>
 
+#include "lyra/base/internal_error.hpp"
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/dump.hpp"
+#include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/source/span_table.hpp"
-#include "lyra/stable_hash/fingerprint.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -19,23 +19,32 @@ auto Bodies::Intern(
     std::shared_ptr<const source::SpanTable> spans) -> InternedBody {
   if (lowered.name != unit_) {
     unit_ = lowered.name;
-    held_.clear();
-    by_text_.clear();
+    by_code_.clear();
   }
-  const stable_hash::Fingerprint text =
-      stable_hash::FingerprintOfText(hir::DumpImplementation(lowered));
-  std::vector<std::size_t>& alike = by_text_[text];
-  for (const std::size_t held : alike) {
-    if (held_[held].body == lowered && *held_[held].spans == *spans) {
-      return InternedBody{.name = held_[held].name, .compiles_its_body = false};
+  std::string code = hir::DumpImplementation(lowered);
+  const std::uint64_t digest = NameDigest(code);
+  if (const auto held = by_code_.find(digest); held != by_code_.end()) {
+    if (held->second.code != code) {
+      throw InternalError(
+          std::format(
+              "Bodies: two lowerings of '{}' that state different code reached "
+              "one digest -- please report this as a bug",
+              lowered.source_name));
     }
+    if (*held->second.spans != *spans) {
+      throw InternalError(
+          std::format(
+              "Bodies: two lowerings of '{}' state the same code from text of "
+              "the definition lying in different places -- please report this "
+              "as a bug",
+              lowered.source_name));
+    }
+    return InternedBody{.name = held->second.name, .compiles_its_body = false};
   }
-  std::string name = held_.empty()
-                         ? lowered.name
-                         : std::format("{}#{}", lowered.name, held_.size());
-  alike.push_back(held_.size());
-  held_.push_back(
-      Held{.body = lowered, .spans = std::move(spans), .name = name});
+  std::string name = std::format("{}#{:016x}", lowered.name, digest);
+  by_code_.emplace(
+      digest,
+      Held{.code = std::move(code), .spans = std::move(spans), .name = name});
   return InternedBody{.name = std::move(name), .compiles_its_body = true};
 }
 

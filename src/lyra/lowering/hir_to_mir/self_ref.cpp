@@ -77,6 +77,33 @@ auto BuildOwnCallExpr(
           {}, result));
 }
 
+auto BuildOwnSuppliedPositions(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    const mir::SuppliedPositions& supplied) -> mir::ExprId {
+  if (frame.current_class.id != supplied.member.owner) {
+    throw InternalError(
+        "hir_to_mir: text supplied to the definition from outside it is "
+        "lowered in a body of no object of the unit's own scope -- please "
+        "report this as a bug");
+  }
+  mir::Builder block = frame.Builder();
+  return block.Read(BuildOwnFieldExpr(
+      unit, block, frame, supplied.member,
+      mir::SuppliedPositionsPointerType(unit.types, supplied.pieces.size())));
+}
+
+auto BuildSourceLocationIn(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    source::SpanId piece) -> mir::ExprId {
+  mir::Builder block = frame.Builder();
+  return mir::BuildSourceLocation(
+      unit, piece,
+      [&] {
+        return BuildOwnSuppliedPositions(unit, frame, *unit.supplied_positions);
+      },
+      block);
+}
+
 auto BuildObjectPointer(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId reaches)
     -> mir::ExprId {

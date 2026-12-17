@@ -14,9 +14,7 @@
 #include <slang/ast/symbols/VariableSymbols.h>
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/structural_data_object.hpp"
-#include "lyra/lowering/ast_to_hir/net_type.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 
@@ -69,8 +67,7 @@ auto NetsOfOperands(
       nets.emplace_back();
       continue;
     }
-    auto declared = NetDeclOf(
-        *net, unit_lowerer.InternSpan(frontend::PointSpanOf(net->location)));
+    auto declared = unit_lowerer.NetDeclarationOf(*net);
     if (!declared) return std::unexpected(std::move(declared.error()));
     nets.emplace_back(*std::move(declared));
   }

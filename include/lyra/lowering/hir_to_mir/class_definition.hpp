@@ -91,10 +91,12 @@ auto BlockEntryType(const mir::CompilationUnit& unit, bool handed_its_index)
 // the same entries are one constant. An instantiation's entry holds the object
 // entry of the body that lowering is, at the type `entry_types` gives its
 // unit's entry, and a block's the entry that body publishes for the block body
-// built there, each with its prototype erased.
+// built there, each with its prototype erased. Where each piece of the text
+// supplied to a lowering lies is a static datum of the root, which a table
+// holds the address of: `supplied` names each piece as the root numbers it.
 auto StateConstructionTables(
     const mir::CompilationUnit& unit, const hir::LoweringRef& root,
-    const DesignInstantiations& instantiations,
+    const DesignInstantiations& instantiations, const SuppliedPieces& supplied,
     const std::map<std::string, mir::TypeId, std::less<>>& entry_types)
     -> mir::ConstantId;
 

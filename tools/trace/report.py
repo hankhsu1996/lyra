@@ -16,13 +16,13 @@ took the most time, the same added up over every instance of the place they are
 written, and the scopes that allocated the most.
 
 `compare` holds a run against a base and exits with the number of regressions,
-so a check can be built on it. Counts -- bodies, files per body, how many of
-each kind of thing a body holds in each of its forms, and how often each kind
-of work ran -- are exact and any growth is a regression. A size or a peak
-regresses only past both a percentage and an absolute floor, so noise on a
-small number is not reported.
-Time is not compared: it moves with the machine, and a regression in it is
-found by measuring instructions outside the run.
+so a check can be built on it. Counts -- bodies, and for each definition its
+bodies, their files, how many of each kind of thing they hold in each of their
+forms, and how often each kind of work ran -- are exact and any growth is a
+regression. A size or a peak regresses only past both a percentage and an
+absolute floor, so noise on a small number is not reported. Time is not
+compared: it moves with the machine, and a regression in it is found by
+measuring instructions outside the run.
 
 Usage:
     python3 tools/trace/report.py summary --stats STATS [--trace TRACE]
@@ -184,15 +184,16 @@ def summary(args):
     if stats.get("bodies"):
         print()
         print("bodies")
-    for unit in sorted(
+    for body in sorted(
         stats.get("bodies", []),
-        key=lambda u: sum(a["bytes"] for a in u["artifacts"]),
+        key=lambda b: sum(a["bytes"] for a in b["artifacts"]),
         reverse=True,
     ):
-        artifacts = unit["artifacts"]
+        artifacts = body["artifacts"]
         made = sum(1 for a in artifacts if a["made"])
         print(
-            f"  {unit['name']:<40}{len(artifacts):>6} files"
+            f"  {body.get('definition', body['name']):<24}"
+            f"{body['name']:<48}{len(artifacts):>6} files"
             f"{sum(a['bytes'] for a in artifacts):>12} bytes"
             f"   {made} made"
         )
@@ -220,34 +221,55 @@ def grew(base, now, percent, floor):
     return now - base > floor and now > base * (1 + percent / 100)
 
 
+def by_definition(stats):
+    """The bodies of each definition, taken together.
+
+    A body is named by the code it states, so a body whose code changed is a
+    body of another name, and no body of one run can be paired with one of
+    another; what one run is held against in another is all the bodies of one
+    definition. A base written before runs named the definition holds each
+    body under its own name.
+    """
+    held = {}
+    for body in stats.get("bodies", []):
+        total = held.setdefault(
+            body.get("definition", body["name"]),
+            {"bodies": 0, "files": 0, "bytes": 0, "counts": {}},
+        )
+        total["bodies"] += 1
+        total["files"] += len(body["artifacts"])
+        total["bytes"] += sum(a["bytes"] for a in body["artifacts"])
+        for form, counts in body.get("counts", {}).items():
+            summed = total["counts"].setdefault(form, {})
+            for kind, count in counts.items():
+                summed[kind] = summed.get(kind, 0) + count
+    return held
+
+
 def compare(args):
     base = load(args.base)
     now = load(args.stats)
     regressions = []
 
-    base_bodies = {u["name"]: u for u in base.get("bodies", [])}
-    now_bodies = {u["name"]: u for u in now.get("bodies", [])}
-    if len(now_bodies) > len(base_bodies):
-        regressions.append(f"bodies: {len(base_bodies)} -> {len(now_bodies)}")
-    for name, unit in now_bodies.items():
-        before = base_bodies.get(name)
+    base_bodies = len(base.get("bodies", []))
+    now_bodies = len(now.get("bodies", []))
+    if now_bodies > base_bodies:
+        regressions.append(f"bodies: {base_bodies} -> {now_bodies}")
+    base_definitions = by_definition(base)
+    for name, held in by_definition(now).items():
+        before = base_definitions.get(name)
         if before is None:
             continue
-        artifacts = unit["artifacts"]
-        if len(artifacts) > len(before["artifacts"]):
-            regressions.append(
-                f"{name}: files {len(before['artifacts'])} -> {len(artifacts)}"
-            )
-        size_before = sum(a["bytes"] for a in before["artifacts"])
-        size_now = sum(a["bytes"] for a in artifacts)
-        if grew(size_before, size_now, args.percent, args.floor_bytes):
-            regressions.append(f"{name}: bytes {size_before} -> {size_now}")
+        for what in ("bodies", "files"):
+            if held[what] > before[what]:
+                regressions.append(f"{name}: {what} {before[what]} -> {held[what]}")
+        if grew(before["bytes"], held["bytes"], args.percent, args.floor_bytes):
+            regressions.append(f"{name}: bytes {before['bytes']} -> {held['bytes']}")
         # A form or a kind only one side reports is nothing to compare, and a
         # base written before runs reported any has none.
-        counts_before = before.get("counts", {})
-        for form, held in unit.get("counts", {}).items():
-            for kind, count in held.items():
-                held_before = counts_before.get(form, {}).get(kind)
+        for form, counts in held["counts"].items():
+            for kind, count in counts.items():
+                held_before = before["counts"].get(form, {}).get(kind)
                 if held_before is not None and count > held_before:
                     regressions.append(
                         f"{name}: {form} {kind} {held_before} -> {count}"

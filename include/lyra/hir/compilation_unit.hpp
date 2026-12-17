@@ -4,6 +4,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "lyra/base/arena.hpp"
 #include "lyra/base/interner.hpp"
@@ -21,6 +22,7 @@
 #include "lyra/hir/type_id.hpp"
 #include "lyra/hir/typespec.hpp"
 #include "lyra/hir/unit_definition.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/force_targets.hpp"
 
 namespace lyra::hir {
@@ -47,10 +49,8 @@ struct BuiltinHirTypes {
 struct CompilationUnit {
   // The unit, which is what it publishes and what every referrer names.
   std::string name;
-  // Which body of the unit this is: the unit's name for the first distinct
-  // body of the unit in the design's order, and for each later one the unit's
-  // name with the body's ordinal after; lowerings whose code comes out alike
-  // are one body.
+  // Which body of the unit this is, named by the unit and by the code it
+  // states; lowerings whose code comes out alike are one body.
   std::string body_name;
   // The identifier the source declares this unit's design element, package or
   // class under, which is what its author knows it by; `$unit` for a
@@ -106,6 +106,11 @@ struct CompilationUnit {
   // entry in each. Two declarations stating the same import are one entry.
   base::Interner<ForeignImportDecl, ForeignImportId, ForeignImportDecl::Hash>
       foreign_imports;
+  // Every piece of source the code names that is supplied to the definition
+  // from outside it -- what a bind directive connects (LRM 23.11) -- in the
+  // order the lowering numbered them. Where each lies is a fact of each
+  // object, which an object is handed in this order.
+  std::vector<source::SpanId> supplied_pieces;
 
   CompilationUnit(std::string name, std::string body_name)
       : name(std::move(name)),

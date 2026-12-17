@@ -1,4 +1,4 @@
-// @remakes: p Top
+// @remakes: $root p Top
 //
 // A package's class gains a virtual method before the one a module's class
 // overrides, on a line it already has, so the overridden method is the class's
@@ -6,7 +6,8 @@
 // the module dispatches through it, both by that position, so the module means
 // something else although its own text did not change. A second module only
 // holds a handle to the class, which reads nothing of what the class declares,
-// so it means what it did.
+// so it means what it did. The design root names the body each object runs, so
+// it is made again too.
 
 package p;
   class B;

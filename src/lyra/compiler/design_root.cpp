@@ -1,6 +1,5 @@
 #include "lyra/compiler/design_root.hpp"
 
-#include <array>
 #include <functional>
 #include <map>
 #include <optional>
@@ -138,10 +137,12 @@ void OmitEveryInput(
 // submodule, so no code path is special-cased for the top level. Its HIR
 // carries only this source-faithful structure; reaching the packages' bring-up
 // entries is settled at lowering, not HIR content. It is its unit's one
-// lowering, building each top's one lowering.
+// lowering, building each top's one lowering. Its pieces of source are
+// numbered by `numbering`, which goes on to number what else the root states.
 auto BuildDesignRootHir(
     std::span<const lowering::ast_to_hir::TopLevelUnit> tops,
-    const hir::SignatureReader& signatures) -> hir::Lowering {
+    const hir::SignatureReader& signatures, source::SpanTableBuilder& numbering)
+    -> hir::Lowering {
   hir::Lowering lowered{
       .name = std::string{support::kDesignRootName},
       .construction = {},
@@ -152,6 +153,7 @@ auto BuildDesignRootHir(
       .spans = {},
       .reads = {}};
   hir::CompilationUnit& root = lowered.body;
+  root.source_name = support::kDesignRootName;
   root.definition =
       hir::UnitDefinition{.library = {}, .cell = {}, .form = hir::DesignRoot{}};
   // Like any module, its object is published as the class an instance of the
@@ -167,7 +169,6 @@ auto BuildDesignRootHir(
       .modports = {},
       .clocking_blocks = {}};
   std::vector<hir::PublishedDecl> instances;
-  source::SpanTableBuilder numbering;
   const source::OwnerId owner = numbering.Enter(source::Span{}).owner;
   for (const lowering::ast_to_hir::TopLevelUnit& top : tops) {
     // The root reaches a top the way any parent reaches a child it builds:
@@ -207,7 +208,6 @@ auto BuildDesignRootHir(
                       .instantiated = top.instantiated,
                       .array_dims = {},
                       .alternatives = {hir::InstanceAlternative{
-                          .scope_class = scope_class,
                           .assignments = std::move(left_to_default)}},
                       .taken = {0}});
     lowered.construction.instances.push_back(
@@ -215,12 +215,12 @@ auto BuildDesignRootHir(
     OmitEveryInput(
         root, element, importer, scope_class, instance,
         numbering.Intern(owner, top.span));
-    const std::array kind{hir::UnitObjectType{.scope_class = scope_class}};
     published.members.Add(
         hir::PublishedMember{
             .name = top.instance_name,
             .holder = published.class_path,
-            .type = root.types.Intern(hir::Type{hir::ObjectsOf({}, kind)}),
+            .type = root.types.Intern(
+                hir::Type{hir::UnitObjectsType{.ranges = {}}}),
             .storage = hir::BorrowedObjectStorage{}});
     instances.emplace_back(instance);
   }
@@ -236,6 +236,27 @@ auto BuildDesignRootHir(
       .callables = {}};
   lowered.spans = numbering.Table();
   return lowered;
+}
+
+// Each piece of the text supplied to each lowering of `instantiations`,
+// numbered by `numbering` as the root's own, in the order of the lowerings'
+// names and each lowering's in the order its body reads them. The root states
+// where each lies, and numbers it by that order rather than by where it lies,
+// so moving the text numbers it alike.
+auto NumberSuppliedText(
+    const lowering::hir_to_mir::DesignInstantiations& instantiations,
+    source::SpanTableBuilder& numbering)
+    -> lowering::hir_to_mir::SuppliedPieces {
+  const source::OwnerId owner = numbering.Enter(source::Span{}).owner;
+  lowering::hir_to_mir::SuppliedPieces supplied;
+  for (const auto& [lowering, made] : instantiations.by_lowering) {
+    std::vector<source::SpanId>& pieces = supplied[lowering];
+    pieces.reserve(made.supplied_text.size());
+    for (const source::Span written : made.supplied_text) {
+      pieces.push_back(numbering.Intern(owner, written));
+    }
+  }
+  return supplied;
 }
 
 // Hands `take` the unit of every lowering made at an instantiation of the
@@ -269,18 +290,11 @@ auto PublishedObjectEntries(
     const hir::UnitSignature& signature = signatures.Instantiated(unit);
     const hir::PublishedDesignElement& element =
         hir::DesignElementOf(signature);
-    // The entry answers an owning pointer to the class, which names it and
-    // needs nothing of what it holds in view.
-    const hir::ScopeClassId published_class = scope_classes.Import(
-        hir::ScopeClassKey{
-            .unit_name = unit,
-            .class_path = element.instance_class.class_path});
     hir::TypeImportMemo memo;
     hir::TypeImporter importer = hir::ReaderImporter(
         signature, into, classes, covergroups, scope_classes, memo);
     entries.emplace(
         unit, lowering::hir_to_mir::PublishedObjectEntry{
-                  .published_class = published_class,
                   .handed = hir::ImportTypes(importer, element.handed)});
   };
   for (const auto& [_, lowering] : instantiations.by_lowering) {
@@ -325,10 +339,14 @@ auto SynthesizeDesignRoot(
   const base::WorkStage building_hir("hir");
   const hir::SignatureReader signatures = hir::SignatureReader::Untracked(
       published, std::string{support::kDesignRootName});
-  hir::Lowering root_hir = BuildDesignRootHir(tops, signatures);
+  source::SpanTableBuilder numbering;
+  hir::Lowering root_hir = BuildDesignRootHir(tops, signatures, numbering);
   instantiations.by_lowering.emplace(
-      root_hir.name, lowering::hir_to_mir::LoweringMade::Of(
-                         root_hir.body, root_hir.construction));
+      root_hir.name,
+      lowering::hir_to_mir::LoweringMade::Of(
+          root_hir.body, root_hir.construction, *root_hir.spans));
+  lowering::hir_to_mir::SuppliedPieces supplied =
+      NumberSuppliedText(instantiations, numbering);
   hir::LoweringRef root{.unit = root_hir.body.name, .lowering = root_hir.name};
   hir::CompilationUnit& root_unit = root_hir.body;
   auto object_entries = PublishedObjectEntries(
@@ -349,6 +367,7 @@ auto SynthesizeDesignRoot(
                     lowering::hir_to_mir::DesignNamespaces{
                         .units = signatures.NamespaceUnitNames()},
                 .instantiations = std::move(instantiations),
+                .supplied = std::move(supplied),
                 .root = std::move(root),
                 .object_entries = std::move(object_entries)});
         if (!root_mir) {

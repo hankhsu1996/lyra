@@ -3061,6 +3061,72 @@ TEST(LyraBuild, AProgramBuiltForADebuggerNamesTheLineOfItsCode) {
   EXPECT_TRUE(SourceLinesWithCode(*tmp_or / "program").empty()) << backend;
 }
 
+// Text a bind directive writes is part of the object it binds into, as if
+// written there (LRM 23.11), and is placed where the directive wrote it, in
+// each object a directive of its own bound into, though both objects run one
+// code: a connection whose format fails fails at its own directive, and each
+// connection's drive is charged to its own directive's line.
+TEST(LyraRun, BoundTextIsPlacedWhereItsDirectiveWroteItInEachObject) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path dir = *tmp_or;
+  WriteFile(
+      dir / "bound.sv",
+      "module Checker (input string x);\n"
+      "  initial #2 $display(\"%s\", x);\n"
+      "endmodule\n"
+      "module Target;\n"
+      "  string fmt = \"%0d\";\n"
+      "  int v = 15;\n"
+      "endmodule\n"
+      "module Test;\n"
+      "  Target a ();\n"
+      "  Target b ();\n"
+      "  initial #1 if ($test$plusargs(\"fail\")) b.fmt = \"%q\";\n"
+      "endmodule\n"
+      "bind Test.a Checker c (.x($sformatf(fmt, v)));\n"
+      "\n"
+      "bind Test.b Checker c (.x($sformatf(fmt, v)));\n");
+
+  const auto failed = RunLyraFrom(
+      lyra, dir,
+      std::format("run --backend {} --top Test bound.sv -- +fail", backend));
+  EXPECT_THAT(failed, ExitedWithCode(1)) << failed.stdout_text;
+  EXPECT_NE(
+      failed.stderr_text.find(
+          "bound.sv:15:27: error: the format string is malformed"),
+      std::string::npos)
+      << failed.stderr_text;
+  EXPECT_NE(failed.stderr_text.find("in 'Test.b'"), std::string::npos)
+      << failed.stderr_text;
+
+  const std::filesystem::path file = dir / "bound.json";
+  const auto counted = RunLyraFrom(
+      lyra, dir,
+      std::format(
+          "run --backend {} --runtime-statistics --top Test bound.sv -- "
+          "+lyra+stats={}",
+          backend, file.string()));
+  ASSERT_THAT(counted, ExitedWithCode(0))
+      << counted.stdout_text << counted.stderr_text;
+  const nlohmann::json stats = ReadJson(file);
+  ASSERT_TRUE(stats.contains("procedures")) << stats.dump(2);
+  std::set<std::pair<std::string, int>> drives;
+  for (const nlohmann::json& entry : stats["procedures"]) {
+    const std::string scope = entry.value("scope", "");
+    if (scope == "Test.a" || scope == "Test.b") {
+      drives.emplace(scope, entry.value("line", 0));
+    }
+  }
+  EXPECT_EQ(
+      drives,
+      (std::set<std::pair<std::string, int>>{{"Test.a", 13}, {"Test.b", 15}}))
+      << stats["procedures"].dump(2);
+}
+
 // An immediate cover statement is one goal in each instance of the scope
 // declaring it, as LRM clause 39 gives each assertion one handle per instance,
 // a class a module declares among them, and one for the class or the program

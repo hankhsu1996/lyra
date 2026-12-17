@@ -44,6 +44,7 @@
 #include "lyra/hir/lowering_values.hpp"
 #include "lyra/hir/published_callable.hpp"
 #include "lyra/hir/published_clocking.hpp"
+#include "lyra/hir/published_covergroup.hpp"
 #include "lyra/hir/published_modport.hpp"
 #include "lyra/hir/published_target.hpp"
 #include "lyra/hir/scope_class.hpp"
@@ -697,7 +698,7 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
     const source::Span span = frontend::PointSpanOf(declared.location);
     auto interned = InternType(declared.getType(), span);
     if (!interned) return std::unexpected(std::move(interned.error()));
-    auto storage = DeclarationStorage(declared, InternSpan(span));
+    auto storage = DeclarationStorage(declared);
     if (!storage) return std::unexpected(std::move(storage.error()));
     return hir::PublishedMember{
         .name = std::string{declared.name},
@@ -707,34 +708,18 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
   };
 
   // What a member standing for instances of another unit is, as this unit's
-  // type: the set of the objects `elements` are, in row-major order of their
-  // positions, under the dimensions `ranges` declares, each element's kind
-  // read off that element (LRM 23.3.2, 23.10.1).
-  const auto objects_type =
-      [&](std::span<const slang::ast::InstanceSymbol* const> elements,
-          std::span<const slang::ConstantRange> ranges) {
-        std::vector<hir::UnitObjectType> per_position;
-        per_position.reserve(elements.size());
-        for (const slang::ast::InstanceSymbol* element : elements) {
-          // Named, not read: the element's unit may publish its signature
-          // only once this one has.
-          per_position.push_back(
-              hir::UnitObjectType{
-                  .scope_class = unit_.scope_classes.Import(
-                      hir::ScopeClassKey{
-                          .unit_name = Names().NameOf(*element),
-                          .class_path = {}})});
-        }
-        return unit_.types.Intern(
-            hir::Type{hir::ObjectsOf(DeclaredRanges(ranges), per_position)});
-      };
+  // type: a set of objects under the dimensions `ranges` declares (LRM
+  // 23.3.2, 25.3).
+  const auto objects_type = [&](std::span<const slang::ConstantRange> ranges) {
+    return unit_.types.Intern(
+        hir::Type{hir::UnitObjectsType{.ranges = DeclaredRanges(ranges)}});
+  };
 
   // A member standing for instances of another unit: an interface port, whose
   // instances the parent binds (LRM 25.3), or an instance this scope builds,
   // which a hierarchical name steps onto (LRM 23.6). From a referrer's side the
-  // two are one thing -- which kind of instance belongs at each position, how
-  // many, and a borrowed pointer to each -- and which side builds the instance
-  // is not a fact a referrer reads.
+  // two are one thing -- how many objects, and a borrowed pointer to each --
+  // and which side builds the instance is not a fact a referrer reads.
   const auto objects = [&](const slang::ast::Symbol& member, hir::TypeId own) {
     return hir::PublishedMember{
         .name = std::string{member.name},
@@ -744,10 +729,7 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
   };
 
   // An interface port names instances of another unit that this one neither
-  // owns nor builds (LRM 25.3). What the unit publishes about it is a type
-  // naming which kind of instance belongs at each of its positions -- which is
-  // what lets the parent's connection be checked where the parent compiles
-  // rather than while the design elaborates.
+  // owns nor builds (LRM 25.3), and publishes how many it stands for.
   const auto interface_port = [&](const slang::ast::InterfacePortSymbol& port)
       -> diag::Result<hir::PublishedMember> {
     const auto span = frontend::PointSpanOf(port.location);
@@ -762,22 +744,21 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
           "an interface port whose range is not constant is not yet "
           "supported");
     }
-    // Which interface the port carries is settled during elaboration, so the
-    // unit reads it here and publishes it; a header that leaves it unnamed
-    // (LRM 25.3.3) is read the same way. A unit whose ports name different
-    // interfaces publishes differently, and is another class by that.
-    // A modport restricts which members a referrer may name and in which
-    // direction (LRM 25.5), which is settled where that referrer compiles; what
-    // a connection binds is the whole interface instance under any of its
-    // views, so the port publishes the same member whichever one names it.
-    const auto& connected = environment_.BindingOf(port).instances;
-    if (connected.empty()) {
+    // Which interface instance is bound at each position is settled during
+    // elaboration and read where a name reaches through the port, so this
+    // unit's code reading a member of the interface is what depends on which
+    // interface that is; a header that leaves it unnamed (LRM 25.3.3) is read
+    // the same way. A modport restricts which members a referrer may name and
+    // in which direction (LRM 25.5), which is settled where that referrer
+    // compiles; what a connection binds is the whole interface instance under
+    // any of its views, so the port publishes the same member whichever one
+    // names it.
+    if (environment_.BindingOf(port).instances.empty()) {
       return refuse("an unconnected interface port is not yet supported");
     }
     // A port carrying a range stands for as many instances as the range has
-    // elements (LRM 25.3), each the one bound at its position, which is a fact
-    // about what the member is and so travels on its type.
-    const hir::TypeId own = objects_type(connected, *declared);
+    // elements (LRM 25.3).
+    const hir::TypeId own = objects_type(*declared);
     interface_port_types_.emplace(&port, own);
     return objects(port, own);
   };
@@ -800,9 +781,7 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
             },
             [&](const ScopePublicationRecord::Instance& instance)
                 -> diag::Result<hir::PublishedMember> {
-              return objects(
-                  *instance.symbol,
-                  objects_type(instance.shape.elements, instance.shape.ranges));
+              return objects(*instance.symbol, objects_type(instance.ranges));
             },
             [&](const ScopePublicationRecord::InterfacePort& port) {
               return interface_port(*port.symbol);
@@ -1048,18 +1027,24 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
   return cls;
 }
 
-auto UnitLowerer::DeclarationStorage(
-    const slang::ast::ValueSymbol& value, source::SpanId span) const
+auto UnitLowerer::DeclarationStorage(const slang::ast::ValueSymbol& value)
     -> diag::Result<hir::PublishedStorage> {
   if (const auto binding = ReferenceBindingOf(value)) {
     return hir::PublishedStorage{hir::ReferenceStorage{.binding = *binding}};
   }
   if (const auto* net = value.as_if<slang::ast::NetSymbol>()) {
-    auto declared = NetDeclOf(*net, span);
+    auto declared = NetDeclarationOf(*net);
     if (!declared) return std::unexpected(std::move(declared.error()));
     return hir::PublishedStorage{hir::NetStorage{.declaration = *declared}};
   }
   return hir::PublishedStorage{hir::VariableStorage{}};
+}
+
+auto UnitLowerer::NetDeclarationOf(const slang::ast::NetSymbol& net)
+    -> diag::Result<hir::StructuralNetDecl> {
+  return NetDeclOf(
+      net, MemberFrame(net, OutermostFrame())
+               .InternSpan(frontend::PointSpanOf(net.location)));
 }
 
 auto UnitLowerer::ImportSignatureType(
@@ -1097,6 +1082,36 @@ auto UnitLowerer::ScopeClassOfInstance(
   return ScopeClassOf(Names().NameOf(instance));
 }
 
+auto UnitLowerer::ScopeClassOfElement(
+    const slang::ast::Symbol& declared, std::span<const std::uint32_t> selects)
+    -> hir::ScopeClassId {
+  if (const auto* instance = declared.as_if<slang::ast::InstanceSymbol>()) {
+    return ScopeClassOfInstance(*instance);
+  }
+  const auto shape =
+      ResolveInstanceArrayShape(declared.as<slang::ast::InstanceArraySymbol>());
+  if (!shape.has_value()) {
+    throw InternalError(
+        "UnitLowerer::ScopeClassOfElement: a name reaching one instance of an "
+        "array reaches an array that builds instances");
+  }
+  return ScopeClassOfInstance(
+      ElementAt(shape->ranges, shape->elements, selects));
+}
+
+auto UnitLowerer::ScopeClassBoundTo(
+    const slang::ast::InterfacePortSymbol& port,
+    std::span<const std::uint32_t> selects) -> hir::ScopeClassId {
+  const auto declared = port.getDeclaredRange();
+  if (!declared.has_value()) {
+    throw InternalError(
+        "UnitLowerer::ScopeClassBoundTo: a port reached by name was published, "
+        "which a constant range is");
+  }
+  return ScopeClassOfInstance(
+      ElementAt(*declared, environment_.BindingOf(port).instances, selects));
+}
+
 auto UnitLowerer::InterfaceClassOf(const slang::ast::InstanceSymbol& instance)
     -> hir::ScopeClassId {
   return unit_.scope_classes.Import(
@@ -1110,12 +1125,6 @@ auto UnitLowerer::ScopeClassOf(const std::string& unit_name)
   return ScopeClassOf(
       unit_name, hir::DesignElementOf(Signatures().Instantiated(unit_name))
                      .instance_class.class_path);
-}
-
-auto UnitLowerer::RecordedScopeClass(hir::ScopeClassId scope_class)
-    -> hir::ScopeClassId {
-  const hir::ScopeClassKey& key = unit_.scope_classes.KeyOf(scope_class);
-  return ScopeClassOf(key.unit_name, key.class_path);
 }
 
 auto UnitLowerer::ScopeClassTypeOf(hir::ScopeClassId scope_class) const
@@ -1148,45 +1157,37 @@ auto UnitLowerer::ScopeClassOf(
   return scope_class;
 }
 
-void UnitLowerer::RecordPublishedScopeClasses() {
-  const auto* element = std::get_if<hir::PublishedDesignElement>(
-      &Signatures().Find(unit_.name)->unit);
-  // A namespace publishes no scope.
-  if (element == nullptr) return;
-  ScopeClassOf(unit_.name, element->instance_class.class_path);
-  for (const hir::ScopeClassSignature& block : element->blocks) {
-    ScopeClassOf(unit_.name, block.class_path);
-  }
-}
-
-auto UnitLowerer::ReadOwnUnitDeclarations() -> diag::Result<void> {
-  const hir::UnitSignature& signature = *Signatures().Find(unit_.name);
-  // Every identity first, since a declaration read names the others it
-  // extends or holds; then each one this specialization's own walk did not
-  // declare, read as the unit published it, which is what that walk would
-  // have stated had the construction built its block.
-  std::vector<hir::ClassId> classes;
-  for (const hir::ClassDeclaration& declared : signature.classes) {
-    classes.push_back(unit_.classes.DeclareOwn(declared.class_path));
-  }
-  std::vector<hir::CovergroupId> covergroups;
-  for (const hir::PublishedCovergroup& declared : signature.covergroups) {
-    covergroups.push_back(unit_.covergroups.DeclareOwn(declared.path));
-  }
-  for (const hir::ClassId cls : classes) {
-    DeclarationOf(cls);
-  }
-  for (const hir::CovergroupId covergroup : covergroups) {
-    if (auto named = NameCoverageLibrary(source::Span{}); !named) {
-      return std::unexpected(std::move(named.error()));
+auto UnitLowerer::ReadOwnDeclarations() -> diag::Result<void> {
+  // Each class and covergroup of this unit the lowering entered -- declared
+  // by its walk, or named by what it read -- is read as the unit published it,
+  // so every body reaching one states it alike. Reading one can enter more, so
+  // this runs until it meets none it has not read. One that only a block this
+  // construction did not build declares is never entered (LRM 27.5), so the
+  // body states nothing of it. One an instance declares is entered on that
+  // instance's object (LRM 8.25), so its entries name the instance's class,
+  // which is entered with it, whether or not any code here reaches it.
+  const auto enter_instance_class =
+      [&](const std::optional<support::DefPath>& instance_scope) {
+        if (instance_scope.has_value()) {
+          ScopeClassOf(unit_.name, *instance_scope);
+        }
+      };
+  base::IdRange<hir::ClassId> classes = unit_.classes.Ids();
+  base::IdRange<hir::CovergroupId> covergroups = unit_.covergroups.Ids();
+  while (!classes.empty() || !covergroups.empty()) {
+    for (const hir::ClassId cls : classes) {
+      if (!unit_.classes.IsOwn(cls)) continue;
+      enter_instance_class(DeclarationOf(cls).instance_scope);
     }
-    CovergroupDeclarationOf(covergroup);
-  }
-  for (const auto& [declaration, _] : signature.type_definitions) {
-    TypeDefinitionOf(declaration);
-  }
-  if (std::holds_alternative<hir::NamespaceDeclaration>(signature.unit)) {
-    DeclareOwnNamespace();
+    for (const hir::CovergroupId covergroup : covergroups) {
+      if (!unit_.covergroups.IsOwn(covergroup)) continue;
+      if (auto named = NameCoverageLibrary(source::Span{}); !named) {
+        return std::unexpected(std::move(named.error()));
+      }
+      enter_instance_class(CovergroupDeclarationOf(covergroup).instance_scope);
+    }
+    classes = classes.After(unit_.classes.Ids());
+    covergroups = covergroups.After(unit_.covergroups.Ids());
   }
   return {};
 }

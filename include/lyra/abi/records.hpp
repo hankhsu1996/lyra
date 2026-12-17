@@ -499,14 +499,19 @@ struct GeneratePlaces {
 // object of each instantiation the scope declares is made, the instantiations
 // in the order the scope declares them and each one's objects in row-major
 // order; the places of each of its generates, in the order it declares them;
-// and the value of each elaboration constant the scope's code reads, which
-// elaboration settles for this object. A scope's code names only positions of
-// its own table, so it is the same code wherever the scope stands. The tables
-// are constants of the assembled program.
+// the value of each elaboration constant the scope's code reads, which
+// elaboration settles for this object; and the record of where each piece of
+// the text supplied to the scope's definition from outside it lies for this
+// object -- what a bind directive connects (LRM 23.11) -- in the order the code
+// names them. A scope's code names only positions of its own table, so it is
+// the same code wherever the scope stands. The tables are constants of the
+// assembled program, and each record they name is its static data, so moving
+// supplied text rewrites the record and no table.
 struct ConstructionTable {
   value::ConstantSpan<Instantiation> instantiations;
   value::ConstantSpan<GeneratePlaces> generates;
   value::ConstantSpan<std::int32_t> elaboration_constants;
+  value::ConstantSpan<const base::SourceLocation::Impl*> supplied_positions;
 };
 
 // One step of a location. The kind is held as the number a constant record
@@ -654,16 +659,16 @@ struct AccessSummary {
 
 // A static process as compiled (Annex P): what kind of process it is, which
 // says when it starts with its instance and what created its thread (LRM 9.2,
-// 9.7), where the source writes it, and the summary of what its body accesses,
-// which the run reads where the process is registered, none where the build
-// states none: a hint the run may leave unused, and one left unsaid costs the
-// run what it would have saved, never an answer. Every instance starting the
-// process shares it, as does every process alike in kind, place and summary,
-// since a unit holds each distinct constant once. The kind is held as the
-// number a constant record writes.
+// 9.7), and the summary of what its body accesses, which the run reads where
+// the process is registered, none where the build states none: a hint the run
+// may leave unused, and one left unsaid costs the run what it would have saved,
+// never an answer. Every instance starting the process shares it, as does
+// every process alike in kind and summary, since a unit holds each distinct
+// constant once; where the source writes it is handed beside it, since a bind
+// directive may write it apart for each object (LRM 23.11). The kind is held
+// as the number a constant record writes.
 struct ProcessDefinition {
   std::uint8_t kind = 0;
-  const base::SourceLocation::Impl* written_at = nullptr;
   const AccessSummary* summary = nullptr;
 
   [[nodiscard]] auto Kind() const -> support::StartKind {
@@ -917,9 +922,8 @@ constexpr void ForEachField(const AccessSummary& record, const Visit& visit) {
 template <typename Visit>
 constexpr void ForEachField(
     const ProcessDefinition& record, const Visit& visit) {
-  const auto& [kind, written_at, summary] = record;
+  const auto& [kind, summary] = record;
   visit(kind);
-  visit(written_at);
   visit(summary);
 }
 
@@ -998,10 +1002,12 @@ constexpr void ForEachField(const GeneratePlaces& record, const Visit& visit) {
 template <typename Visit>
 constexpr void ForEachField(
     const ConstructionTable& record, const Visit& visit) {
-  const auto& [instantiations, generates, elaboration_constants] = record;
+  const auto& [instantiations, generates, elaboration_constants, supplied_positions] =
+      record;
   visit(instantiations);
   visit(generates);
   visit(elaboration_constants);
+  visit(supplied_positions);
 }
 
 template <typename Visit>

@@ -741,10 +741,10 @@ auto InternReactionDefinition(
   return std::move(record).Intern();
 }
 
-// `register_coroutine(scope, instance, runs_as, &definition, object,
-// body(*self))` becomes `register_reaction(scope, instance, runs_as,
-// &definition, object, &reaction)`: the same process, handed to the run as the
-// parts its body was split into.
+// `register_coroutine(scope, instance, runs_as, &definition, written_at,
+// object, body(*self))` becomes `register_reaction(scope, instance, runs_as,
+// &definition, written_at, object, &reaction)`: the same process, handed to the
+// run as the parts its body was split into.
 auto RewriteRegistrations(
     const mir::CompilationUnit& unit, const mir::CallableCode& code,
     const RewrittenProcesses& rewritten) -> mir::CallableCode {

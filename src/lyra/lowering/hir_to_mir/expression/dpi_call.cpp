@@ -1551,6 +1551,7 @@ auto MakeForeignSignature(
       .body = std::nullopt,
       .span = {},
       .caller_location = std::nullopt,
+      .supplied_positions = std::nullopt,
       .can_unwind = true};
   CallableBindings bindings(unit, code);
   code.params.reserve(params.size());

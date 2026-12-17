@@ -276,6 +276,10 @@ auto ScopePointer(const TypePool& types) -> TypeId {
           .ownership = PointerOwnership::kBorrowed}});
 }
 
+auto ScopeBox(const TypePool& types) -> TypeId {
+  return BoxOf(types, LibraryTypeOf(types, support::LibraryDecl::kScope));
+}
+
 auto RunTimeClassPointer(const TypePool& types) -> TypeId {
   return types.Intern(
       Type{PointerType{
@@ -288,6 +292,28 @@ auto ConstructionTablePointer(const TypePool& types) -> TypeId {
       Type{PointerType{
           .pointee =
               LibraryTypeOf(types, support::LibraryDecl::kConstructionTable),
+          .ownership = PointerOwnership::kBorrowed,
+          .mutability = support::Mutability::kReadOnly}});
+}
+
+auto SuppliedPositionsType(const TypePool& types, std::size_t pieces)
+    -> TypeId {
+  return types.Intern(
+      Type{MachineArrayType{
+          .element = types.Intern(
+              Type{PointerType{
+                  .pointee = LibraryTypeOf(
+                      types, support::LibraryDecl::kSourceLocationRecord),
+                  .ownership = PointerOwnership::kBorrowed,
+                  .mutability = support::Mutability::kReadOnly}}),
+          .size = static_cast<std::uint32_t>(pieces)}});
+}
+
+auto SuppliedPositionsPointerType(const TypePool& types, std::size_t pieces)
+    -> TypeId {
+  return types.Intern(
+      Type{PointerType{
+          .pointee = SuppliedPositionsType(types, pieces),
           .ownership = PointerOwnership::kBorrowed,
           .mutability = support::Mutability::kReadOnly}});
 }

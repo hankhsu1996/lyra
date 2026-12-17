@@ -1465,8 +1465,8 @@ void ClassDeclLowerer::PopulateBodies(
   }
 
   // A class a design element's unit declares keeps its code in the body
-  // realizing the scope declaring it, and is itself what every
-  // body of the unit states alike.
+  // realizing the scope declaring it, and is itself stated alike by every
+  // body stating it.
   if (hir::RootsAnObject(unit_lowerer.Hir().definition)) {
     MoveCodeIntoBody(
         unit_lowerer, class_id_, std::move(compiled), declaring_frame,

@@ -148,12 +148,6 @@ auto Type::Hash::operator()(const Type& type) const -> std::size_t {
             for (const UnpackedRange& range : t.ranges) {
               h = Combine(Combine(h, range.left), range.right);
             }
-            for (const UnitObjectType& kind : t.kinds) {
-              h = Combine(h, kind.scope_class.value);
-            }
-            for (const std::uint32_t taken : t.taken) {
-              h = Combine(h, static_cast<std::size_t>(taken));
-            }
             return h;
           },
           [seed](const VirtualInterfaceType& t) {

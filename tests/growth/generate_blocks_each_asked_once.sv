@@ -4,10 +4,11 @@
 // 6.21, 9.3.1). Each step adds one of each. Which alternatives make up a
 // construct, which of them a label counts first, and which procedure lists a
 // block as its own are each a question about one construct or one block, so
-// the work each kind of read does follows N.
+// the work each kind of read does follows N. A chosen block's class is
+// declared apart from the module's, in a file of its own on the C++ path.
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
-// @each-adds: bytes, mir.callables 8, mir.classes 2, mir.constants 17,
+// @each-adds: bytes, files 1 along cpp, mir.callables 8, mir.classes 2, mir.constants 17,
 // @each-adds: mir.constructors 2, mir.fields 8, mir.statements 56,
 // @each-adds: mir.types 5, lir.classes 2, lir.constants 17,
 // @each-adds: mir.static data 4,

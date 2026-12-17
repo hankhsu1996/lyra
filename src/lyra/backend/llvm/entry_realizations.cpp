@@ -1308,6 +1308,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kBlockEntry:
     case support::BuiltinFn::kBlockTable:
     case support::BuiltinFn::kElaborationConstant:
+    case support::BuiltinFn::kSuppliedPositions:
     case support::BuiltinFn::kSequencePush:
     case support::BuiltinFn::kSequenceMake:
     case support::BuiltinFn::kSequenceEmpty:

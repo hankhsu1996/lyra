@@ -211,7 +211,7 @@ auto ValueStepSymbol(
     -> std::string;
 
 // The name the class `name` of `unit` is qualified by: the unit's own for a
-// class another unit names, which every body of the unit states alike; the
+// class another unit names, which every body stating it states alike; the
 // body's for a class built for one body's own use, which no other body states
 // and whose position is its only identity.
 auto QualifierOf(const CompilationUnit& unit, const support::ClassName& name)

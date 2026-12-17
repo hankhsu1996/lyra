@@ -304,6 +304,7 @@ auto RebuildCode(const mir::CallableCode& code, const RebuildRules& rules)
       .body = std::move(body),
       .span = code.span,
       .caller_location = code.caller_location,
+      .supplied_positions = code.supplied_positions,
       .can_unwind = code.can_unwind};
 }
 

@@ -790,21 +790,12 @@ auto ClassOfObject(const CppType& built) -> CppClassRef {
 }
 
 // What text naming the class `id` needs to have the class declared. A class
-// some other unit may name is declared forward by the text naming it, class and
-// definition both, as the unit declaring it spells them; one nested in another
-// is declared only inside that one, so the text includes the file defining that
-// one; one no other unit names is declared in the unit's code file, the one
-// file that names it.
+// some other unit may name is declared forward by the text naming it, as the
+// unit declaring it spells it; one no other unit names is declared in the
+// unit's code file, the one file that names it.
 void DeclareClass(
     TargetText& out, const mir::CompilationUnit& unit, mir::ClassId id) {
-  const mir::Class& cls = unit.GetClass(id);
-  const support::DefPath* path = support::PathOf(cls.identity);
-  if (path == nullptr) return;
-  if (IsNestedClass(*path)) {
-    out.Require(ClassDefinitionFileOf(
-        mir::DefiningUnitOf(unit, cls.defining_unit), *path));
-    return;
-  }
+  if (support::PathOf(unit.GetClass(id).identity) == nullptr) return;
   out.DeclareForward(CppForwardDeclarationOf(unit, id));
 }
 

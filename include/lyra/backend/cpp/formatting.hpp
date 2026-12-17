@@ -200,7 +200,7 @@ void WriteStaticDefinitionHead(
           [&](const StaticDataMemberOf& of) {
             WriteConstness(out, constness);
             Write(out, type, " ");
-            std::visit([&](const auto& cls) { Write(out, cls, "::"); }, of.cls);
+            Write(out, of.cls, "::");
           },
           [&](const NamespaceVariableOf&) {
             if (NeedsExternOnDefinition(constness, defined)) {

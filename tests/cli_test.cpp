@@ -159,18 +159,20 @@ auto WriteParentAndChild(const std::filesystem::path& path, ChildEdit edit)
       << "endmodule\n";
 }
 
-// Everything a referrer of `unit` compiles against, read out of `dir` as one
-// text. A unit's declarations are spread over several headers and which of them
-// a piece of text sits in is the backend's own business, so the claim below is
-// made against the whole of what a referrer reads.
-auto ReadDeclarationsOf(const std::filesystem::path& dir, std::string_view unit)
+// Everything a referrer of the unit of the definition `definition` compiles
+// against, read out of `dir` as one text. That unit is named by its definition
+// and the digest of what it publishes, and its declarations are spread over
+// several headers;
+// which of them a piece of text sits in is the backend's own business, so the
+// claim below is made against the whole of what a referrer reads.
+auto ReadDeclarationsOf(
+    const std::filesystem::path& dir, std::string_view definition)
     -> std::string {
   std::vector<std::filesystem::path> files;
   for (const auto& entry : std::filesystem::directory_iterator(dir)) {
     const std::string name = entry.path().filename().string();
     if (entry.path().extension() == ".hpp" &&
-        (name == std::format("{}.hpp", unit) ||
-         name.starts_with(std::format("{}.", unit)))) {
+        name.starts_with(std::format("{}__", definition))) {
       files.push_back(entry.path());
     }
   }
@@ -4896,8 +4898,9 @@ constexpr std::size_t kActionsBuildingOneModule = 6;
 
 // Every step of a build is kept under what it read, so building a design again
 // performs nothing new; compiling it at another level changes what every step
-// reads, and changing the module's text changes only what its unit's compile
-// and the link read. How wide it was built changes nothing any step reads, so
+// reads, and changing the module's code changes only what its body's two
+// compiles, the design root, which names the body each object runs, and the
+// link read. How wide it was built changes nothing any step reads, so
 // that keeps none. `build` writes the one file it was asked for and `run`
 // writes nothing, and nothing kept can be reached through what a command handed
 // back: clearing the store leaves both the built program and a later run whole.
@@ -4951,7 +4954,7 @@ TEST(LyraBuild, KeepsAProgramByWhatBuiltIt) {
   EXPECT_NE(changed.stdout_text.find("value=2"), std::string::npos)
       << "a changed design ran the program kept for the old one: "
       << changed.stdout_text;
-  EXPECT_EQ(KeptActions(store), (2 * kActionsBuildingOneModule) + 2)
+  EXPECT_EQ(KeptActions(store), (2 * kActionsBuildingOneModule) + 4)
       << "a change to the module's text performed anew a step that does not "
          "read it";
 
@@ -5019,17 +5022,17 @@ TEST(LyraBuild, AProjectMovedWholeMakesAgainOnlyWhatNamesASourceOutsideIt) {
   const nlohmann::json report = ReadJson(stats);
   ASSERT_FALSE(report.is_discarded()) << "the run wrote no report of itself";
   std::set<std::string> made_again;
-  for (const nlohmann::json& unit : report.at("bodies")) {
-    for (const nlohmann::json& artifact : unit.at("artifacts")) {
+  for (const nlohmann::json& body : report.at("bodies")) {
+    for (const nlohmann::json& artifact : body.at("artifacts")) {
       if (artifact.at("made").get<bool>()) {
-        made_again.insert(unit.at("name").get<std::string>());
+        made_again.insert(body.at("definition").get<std::string>());
       }
     }
   }
-  EXPECT_EQ(made_again, std::set<std::string>{"prim.stage"})
-      << "moving the project with its dependency made again a unit other than "
-         "the dependency's, the one unit that names a source outside the "
-         "project";
+  EXPECT_EQ(made_again, std::set<std::string>{"stage"})
+      << "moving the project with its dependency made again a body of a "
+         "definition other than the dependency's, the one definition that "
+         "names a source outside the project";
 }
 
 // A command leaves behind what it was asked for and nothing else. What a build
@@ -5172,7 +5175,7 @@ auto ArrayOperationsBuiltFor(const std::string& design) -> std::uint64_t {
   EXPECT_THAT(built, ExitedWithCode(0)) << built.stderr_text;
   std::uint64_t operations = 0;
   for (const nlohmann::json& body : ReadJson(stats_path).at("bodies")) {
-    if (body.at("name") != "Test") continue;
+    if (body.at("definition") != "Test") continue;
     operations += body.at("counts")
                       .at("lir")
                       .at("type operations of arrays")
@@ -5654,6 +5657,19 @@ auto SpanDetails(const nlohmann::json& trace)
   return details;
 }
 
+// The units `bodies` belong to. A body is named by its unit and the digest of
+// its code, joined by a character no simple identifier holds (LRM 5.6), so the
+// last one ends the unit's name even where an escaped identifier holds it; the
+// design root's one body is named by its unit alone.
+auto UnitsOfBodies(const std::set<std::string>& bodies)
+    -> std::set<std::string> {
+  std::set<std::string> units;
+  for (const std::string& body : bodies) {
+    units.insert(body.substr(0, body.rfind('#')));
+  }
+  return units;
+}
+
 // A design of two units, one of which a generate loop instantiates twice.
 auto WriteTwoUnitDesign(const std::filesystem::path& path) -> void {
   std::ofstream(path) << "module Leaf (input logic a, output logic y);\n"
@@ -5736,34 +5752,41 @@ TEST(LyraBuild, ARunReportsWhereItsCostWent) {
     }
 
     // The design's own units, and the unit `std` every design holds, are the
-    // ones the front end declared; the design root is composed from them
-    // afterwards and reaches only the stages below MIR.
+    // ones the front end declared, a unit of the design named by its
+    // definition; the design root is composed from them afterwards and reaches
+    // only the stages below MIR, where the work is per body.
     ASSERT_TRUE(spans.contains("declare unit"));
     const std::set<std::string> declared = spans.at("declare unit");
     EXPECT_EQ(declared.size(), 3U);
-    EXPECT_TRUE(declared.contains("Test"));
+    EXPECT_TRUE(std::ranges::any_of(declared, [](const std::string& unit) {
+      return unit.starts_with("Test__");
+    }));
     EXPECT_TRUE(declared.contains("std"));
-    for (const std::string_view per_unit :
-         {"lower to HIR", "lower to MIR", "generate object"}) {
-      ASSERT_TRUE(spans.contains(std::string(per_unit))) << per_unit;
-      EXPECT_EQ(spans.at(std::string(per_unit)), declared) << per_unit;
+    ASSERT_TRUE(spans.contains("lower to HIR"));
+    EXPECT_EQ(spans.at("lower to HIR"), declared);
+    for (const std::string_view per_body :
+         {"lower to MIR", "generate object"}) {
+      ASSERT_TRUE(spans.contains(std::string(per_body))) << per_body;
+      EXPECT_EQ(UnitsOfBodies(spans.at(std::string(per_body))), declared)
+          << per_body;
     }
 
     // Every body left objects behind, the design root's among them -- its
     // code, and the static data that code names, where it names any -- and
     // each was made by the first build and taken from the store by the second.
     const std::set<std::string> objects = {"object", "static data object"};
-    std::set<std::string> units;
-    for (const nlohmann::json& unit : stats.at("bodies")) {
-      units.insert(unit.at("name").get<std::string>());
-      EXPECT_FALSE(unit.at("artifacts").empty()) << unit.at("name");
-      for (const nlohmann::json& object : unit.at("artifacts")) {
+    std::set<std::string> bodies;
+    for (const nlohmann::json& body : stats.at("bodies")) {
+      bodies.insert(body.at("name").get<std::string>());
+      EXPECT_FALSE(body.at("artifacts").empty()) << body.at("name");
+      for (const nlohmann::json& object : body.at("artifacts")) {
         EXPECT_TRUE(objects.contains(object.at("kind").get<std::string>()))
-            << unit.at("name") << ": " << object.at("kind");
+            << body.at("name") << ": " << object.at("kind");
         EXPECT_GT(object.at("bytes").get<std::uint64_t>(), 0U);
-        EXPECT_EQ(object.at("made").get<bool>(), first) << unit.at("name");
+        EXPECT_EQ(object.at("made").get<bool>(), first) << body.at("name");
       }
     }
+    const std::set<std::string> units = UnitsOfBodies(bodies);
     EXPECT_EQ(units.size(), declared.size() + 1);
     EXPECT_TRUE(std::ranges::includes(units, declared));
 

@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 #include <memory>
+#include <vector>
 
 #include "lyra/source/span.hpp"
 #include "lyra/source/span_id.hpp"
@@ -69,6 +70,35 @@ TEST(SpanTable, NoTextIsNoPiece) {
       numbering.Intern(numbering.Enter(kProcedure).owner, Span{});
   EXPECT_FALSE(none.IsValid());
   EXPECT_EQ(numbering.Table()->SpanOf(none), Span{});
+}
+
+// Two lowerings of one definition lie alike where the definition's own text
+// lies alike, wherever each one's supplied text lies, so long as each supplies
+// as much; the pieces supplied are listed in the order they were numbered.
+TEST(SpanTable, SuppliedTextLiesWhereverEachLoweringPutsIt) {
+  constexpr Span kModule{.start = 1, .end = 2};
+  constexpr Span kStatement{.start = 3, .end = 9};
+  const auto lowered = [&](Span bound, Span operand, Span statement) {
+    SpanTableBuilder numbering;
+    numbering.Intern(numbering.Enter(kModule).owner, statement);
+    const OwnerId supplied = numbering.EnterSupplied(bound).owner;
+    numbering.Intern(supplied, operand);
+    return numbering.Table();
+  };
+  const auto first =
+      lowered({.start = 40, .end = 41}, {.start = 45, .end = 46}, kStatement);
+  const auto moved =
+      lowered({.start = 70, .end = 71}, {.start = 75, .end = 76}, kStatement);
+  const auto edited = lowered(
+      {.start = 40, .end = 41}, {.start = 45, .end = 46},
+      {.start = 4, .end = 9});
+  EXPECT_EQ(*first, *moved);
+  EXPECT_NE(*first, *edited);
+
+  const std::vector<SpanId> pieces = moved->SuppliedPieces();
+  ASSERT_EQ(pieces.size(), 2U);
+  EXPECT_EQ(moved->SpanOf(pieces[0]), (Span{.start = 70, .end = 71}));
+  EXPECT_EQ(moved->SpanOf(pieces[1]), (Span{.start = 75, .end = 76}));
 }
 
 // A message raised while a lowering runs holds the table before the lowering

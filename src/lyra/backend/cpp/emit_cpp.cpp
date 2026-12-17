@@ -258,16 +258,14 @@ auto InBodyNamespace(const mir::CompilationUnit& unit, const TargetText& text)
 
 // A unit becomes one C++ namespace, named after it, each body of it a namespace
 // inside that one, and each body is written across these files, `Body` being
-// the body's name, which is the unit's for the unit's first body:
+// the body's name:
 //
 //   Top.<Record>.types.hpp  one per struct or union the unit declares
 //   Top.opening.hpp         namespace functions and variables
 //   Body.body.hpp           the entry that makes an object of this body
-//   Top.<Class>.class.hpp   one per class the source declared
-//   Top.hpp                 what the unit published of its scopes: the class
-//                           of its instance, and the class of each generate
-//                           block declared inside the class of the scope
-//                           holding it, each defined there
+//   Top.<Class>.class.hpp   one per class the source declared, and one per
+//                           generate block's class, named by the block's path
+//   Top.hpp                 the class every object of the unit is
 //   Body.cpp                every other class, and every other definition
 //   Body.data.cpp           each static datum recording a place the body's
 //                           code names, which that code only declares; none
@@ -280,16 +278,16 @@ auto InBodyNamespace(const mir::CompilationUnit& unit, const TargetText& text)
 //                           free functions they call, which the project
 //                           compiles once
 //
-// Every body states the unit's declarations alike, so every file but those
-// named after the body is the same text from each, and a container type's
-// two files are the same text from every unit naming the type.
+// A body states only the declarations its code reaches, and every body stating
+// one states it alike, so every file but those named after the body is the
+// same text from each body writing it, and a container type's two files are
+// the same text from every unit naming the type.
 //
-// A declaration has a file of its own only where a declaration of another unit
-// needs it complete ahead of its own: a class another class may extend, a
-// struct or union another holds by value. Nothing outside a unit extends the
-// class of one of its scopes, so those are written together in the file that
-// carries the unit's name, and no file is named after a path through the
-// hierarchy.
+// A declaration has a file of its own where a declaration of another unit
+// needs it complete ahead of its own -- a class another class may extend, a
+// struct or union another holds by value -- or where only some bodies of the
+// unit state it, as a generate block's class only the bodies building that
+// block do (LRM 27.5), which no file every body writes can hold.
 //
 // Every file includes what its own text asked for as it named things: the
 // header of a base, the header of a record held by value, the header of a

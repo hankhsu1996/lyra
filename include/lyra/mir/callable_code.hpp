@@ -67,6 +67,13 @@ struct CallableCode {
   // something that reports there hands this on. Absent for a body that reports
   // at its own lines.
   std::optional<LocalId> caller_location;
+  // Where the text supplied to the unit's definition from outside it lies for
+  // the object, for a closure built in a body of the unit's own scope: a local
+  // holding what the closure captured of the object's member, read ahead of
+  // every statement, since the closure reaches its object through what it
+  // captured. A body entered on the object reads the member through its
+  // receiver, and holds none.
+  std::optional<LocalId> supplied_positions;
   // Whether a call of the callable can be unwound out of, as clang's exception
   // specification, rustc's `fn_can_unwind` and LLVM's `nounwind` say it. One
   // that cannot promises that no unwind leaves it, which the unit's

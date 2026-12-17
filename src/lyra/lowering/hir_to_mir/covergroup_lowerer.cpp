@@ -2256,8 +2256,8 @@ void CovergroupLowerer::PopulateBodies(
       compiled, class_id_, owner, type_event_);
   if (!writer.Write()) return;
   // A covergroup a design element's unit declares keeps its code in the body
-  // realizing the scope its object's instance is, and its class is what every
-  // body of the unit states alike.
+  // realizing the scope its object's instance is, and its class is stated
+  // alike by every body stating it.
   if (hir::RootsAnObject(unit_lowerer.Hir().definition)) {
     MoveCodeIntoBody(
         unit_lowerer, class_id_, std::move(compiled), declaring_frame,

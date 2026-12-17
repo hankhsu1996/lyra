@@ -502,13 +502,13 @@ struct ParameterValueAssignment {
   auto operator==(const ParameterValueAssignment&) const -> bool = default;
 };
 
-// One way the objects of an instance declaration are built: the unit they are
-// instances of, standing on this unit's record of the class that unit's
-// instances are, and what each instantiation says of each parameter the unit
-// takes at construction, in the order the unit declares them. Which
-// specialization of that unit is made there is the object's construction.
+// One way the objects of an instance declaration are built: what each
+// instantiation says of each parameter the instantiated unit takes at
+// construction, in the order the unit declares them. Which unit and which
+// specialization of it is made there is the object's construction, and what
+// is made is held as the scope every object of the design is, so the
+// declaration names no class of it.
 struct InstanceAlternative {
-  ScopeClassId scope_class;
   std::vector<ParameterValueAssignment> assignments;
 
   auto operator==(const InstanceAlternative&) const -> bool = default;
@@ -526,9 +526,8 @@ struct InstanceAlternative {
 // Every element of an array takes what its instantiation wrote (LRM 23.3.2),
 // so its elements differ only where something written elsewhere reached one of
 // them. `alternatives` are the distinct ways its objects are built and `taken`
-// says which each object is, one entry per object in row-major order: alike
-// objects share one alternative, so instances handed different values by the
-// instantiation are one unit and this scope states the same thing for each.
+// says which each object is, one entry per object in row-major order: objects
+// handed their values alike share one alternative, whichever unit each is.
 struct InstanceMemberDecl {
   std::string instance_name;
   DesignElementKind instantiated = DesignElementKind::kModule;
@@ -545,8 +544,7 @@ struct InstanceMemberDecl {
 // variable. `array_dims` is empty for a port standing for one instance and
 // holds the range each dimension declares, outermost first, for a port
 // carrying one: the port is one member however many instances it stands for,
-// holding a handle on each. Which kind of instance is bound at each position
-// is what the type this scope published for the port states.
+// holding a handle on each.
 struct InterfacePortDecl {
   std::string name;
   std::vector<UnpackedRange> array_dims;

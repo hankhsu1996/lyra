@@ -1,9 +1,10 @@
 # Specialization Model
 
 The compiler does not yet realize one of the rules below. A lowering on a cycle of units, each of
-whose published structure names another on the cycle, is a unit of its own written by its instance's
-hierarchical path rather than by what it publishes (invariants 7 and 9). It loses a share and never
-an answer, and the rule binds regardless.
+which publishes a type another on the cycle declares -- two interfaces holding virtual interfaces of
+each other -- is a unit of its own written by its instance's hierarchical path rather than by what
+it publishes (invariants 7 and 10). It loses a share and never an answer, and the rule binds
+regardless.
 
 ## Purpose
 
@@ -20,12 +21,12 @@ are retained, which is a correct outcome (an optimization miss, not a failure).
 
 Four words carry the model, each for one thing:
 
-| Word     | What it is                                                                                         | Named by                                                          |
-| -------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Instance | an occurrence of a definition in the hierarchy (LRM 23.3)                                          | its hierarchical path (LRM 23.6)                                  |
-| Lowering | one body the frontend elaborated and did not share, lowered for the instance it was elaborated for | that instance's hierarchical path                                 |
-| Unit     | the lowerings whose published structure reads alike                                                | the definition, with the digest of what it publishes where needed |
-| Body     | the lowerings of one unit whose code comes out equal                                               | the unit's name, with an ordinal after the first                  |
+| Word     | What it is                                                                                         | Named by                                               |
+| -------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Instance | an occurrence of a definition in the hierarchy (LRM 23.3)                                          | its hierarchical path (LRM 23.6)                       |
+| Lowering | one body the frontend elaborated and did not share, lowered for the instance it was elaborated for | that instance's hierarchical path                      |
+| Unit     | the lowerings whose published structure reads alike                                                | the definition, with the digest of what it publishes   |
+| Body     | the lowerings of one unit whose code comes out equal                                               | the unit's name, with the digest of the code it states |
 
 ## The two questions
 
@@ -269,26 +270,37 @@ unequal.
    table is stated per lowering, by its instance's hierarchical path.
 6. **One unit compiles once per distinct body.** A unit is the lowerings whose declarations publish
    alike, and each distinct code they come out as is a body of it, found by comparing their HIR
-   whole, a digest only narrowing which are compared, and compiled once, shared by every lowering
-   and instance it serves. Two instances served by one body are indistinguishable at compile time;
-   two of one unit and different bodies are objects of one published class that a referrer cannot
-   tell apart. What a body's code states of anything outside itself is what that thing published and
+   whole, and compiled once, shared by every lowering and instance it serves. Two lowerings whose
+   code differs and reaches one digest are reported, never taken for one body, as two units are
+   (invariant 10). Text a `bind` writes into an instance (LRM 23.11) -- the instance it inserts, the
+   connections it writes and any net those declare implicitly (LRM 6.10) -- is code of the body it
+   lands in, compared by what it states; where it lies is no part of the code, since the same
+   directive text can stand at another place for each instance it binds, and each object is handed
+   where its own lies through its construction table, as it is handed its elaboration constants
+   (invariant 12). Two instances served by one body are indistinguishable at compile time; two of
+   one unit and different bodies are objects of one published class that a referrer cannot tell
+   apart. What a body's code states of anything outside itself is what that thing published and
    where the source wrote it, never which body it compiled to: a reach leaving the reader's own
    scope, into a block or up to an enclosing scope, goes through the class that scope published, a
    subroutine of another scope is called through the slot its published class introduces, and which
-   body each child and block is belongs to the object's construction table. So two bodies that do
-   the same thing state the same code. A class a structural scope declares is stated alike by every
-   body of its unit, from the declaration alone; its code is the code of the scope body that
-   compiled it, so two lowerings differing only there are two bodies
-   ([`object_model.md`](object_model.md) invariant 15).
-7. **A unit's name is a function of its definition and what it publishes.** It depends on no
-   traversal order and no instance enumeration: the definition alone where the definition has one
-   unit in the design, else the definition and the digest of what the unit publishes. A body is
-   named for the first lowering, in the design's order, that came out as it -- the unit's name for
-   the first body, the unit's name and the body's ordinal after -- so a body's name alone follows
-   that order, and a new distinct body coming out earlier renames later ones, which
-   [`identity_and_ownership.md`](identity_and_ownership.md) invariant 7 counts as a shortfall. A
-   lowering is named by its instance's hierarchical path, inside one run.
+   class and which body each child and block is belongs to the object's construction table. So two
+   bodies that do the same thing state the same code. A class a structural scope declares is stated
+   from the declaration alone, alike by every body that states it, and a body states the classes its
+   objects are and build and none other; its code is the code of the scope body that compiled it, so
+   two lowerings differing only there are two bodies ([`object_model.md`](object_model.md) invariant
+   15).
+7. **A unit's name is a function of its definition and what it publishes, and a body's of its unit
+   and the code it states.** Neither depends on traversal order, instance enumeration, or which
+   other units and bodies the design holds. A design element's unit is named by the definition and
+   the digest of what it publishes, whether or not the design holds another unit of it, since
+   whether it does is a fact about the rest of the design; a package, which is one unit wherever it
+   is, by its name alone. A body is named by its unit's name and the digest of its code, so adding,
+   dropping or reordering another body of the unit renames none. The code is digested in a form
+   naming every class and declaration it reaches by its key where it is used, and holding no
+   position the unit numbered anything at, as rustc hashes a definition by its path and a type by
+   its structure; so a body whose code did not change keeps its name when the content of what it
+   reads changes, which the compile reading that content still sees. The design root is one body,
+   named as its unit. A lowering is named by its instance's hierarchical path, inside one run.
 8. **A lowering is read from the body elaborated for it, and from nothing else.** What the design
    fixed for an instance -- what its parent wrote, what was written elsewhere that reaches it or an
    instance below it (LRM 23.10.1, 23.11, 33.4), where each hierarchical name written in it or below
@@ -303,22 +315,28 @@ unequal.
    is a function of what every lowering publishes, all of which exists before any unit's later
    stages run, so the parent naming a child's unit and the child's own artifact carry one name with
    no table between them -- which is what lets units compile in any order and in isolation after
-   that point. The comparison of what is published is what decides whether two lowerings are one
-   unit, and a name that no longer tells two units apart is a defect in the naming, not a second
-   definition of the unit.
-10. **What is published is compared with every reference to another instance written by what it
-    reaches.** An instance the lowering holds is written by what that one publishes and where each
-    instance that names stands, so units are found bottom-up, and where a name in its code lands is
-    no part of it, since no referrer compiles against code; an instance outside it that its
-    environment reaches is written by its place among those its environment reaches, so two
-    lowerings reaching different instances of one class read alike, and the class of each such
-    instance is added to the name once it is known, since an ancestor's class depends on this one's;
-    any other instance is written by its unit. A generate block's class is found the same way inside
-    its unit, a path inside the block written from the block and one reaching a block around it by
-    how far out that block stands, so blocks of a loop that declare alike are one class whatever
-    their index. A unit is of one definition, so two cells of one name in two libraries (LRM 33.2.1)
-    are two whatever they publish, and two different writings reaching one digest are reported,
-    never taken for one unit.
+   that point. No unit's name reads the name of a scope it holds (invariant 10), so nothing orders
+   the naming down the hierarchy. The comparison of what is published is what decides whether two
+   lowerings are one unit, and a name that no longer tells two units apart is a defect in the
+   naming, not a second definition of the unit.
+10. **What is published is compared with every scope it holds written by its name and dimensions,
+    and every other instance it reaches by where that one stands.** A scope the lowering holds -- a
+    child instance, an instance array, a generate construct, an interface port -- is written by its
+    name and its dimensions, never by which class each object of it turns out to be: that is a fact
+    of how the object is built (invariant 6), and a reader reaching into a held object views it as
+    the class its own environment says it is, as javac erases a field typed by a type variable to
+    its bound and casts where the use knows the argument. So an edit to what a child publishes
+    renames the child's unit and no holder's. Where a name in its code lands is no part of it, since
+    no referrer compiles against code; an instance outside it that a type it publishes reaches is
+    written by its place among those its environment reaches, so two lowerings reaching different
+    instances of one class read alike, and the unit of each such instance is added to the name once
+    it is known. A generate block is a class of its own, named by its unit, its construct's path and
+    the digest of what the block declares, a path inside the block written from the block and one
+    reaching a block around it by how far out that block stands, so blocks of a loop that declare
+    alike are one class whatever their index, and a lowering that builds another alternative adds a
+    class and renames none. A unit is of one definition, so two cells of one name in two libraries
+    (LRM 33.2.1) are two whatever they publish, and two different writings reaching one digest are
+    reported, never taken for one unit.
 11. **A definition, a value and a type are spelled by what is stable about each, and a name is
     folded from that spelling once.** A definition is its cell as a person writes one -- `cell` in
     the default library, `library.cell` in any other -- and a design element declared inside another
@@ -380,9 +398,11 @@ something other than computing the same function (its invariant 5)?
 - In the optimized steady state, leaving every lowering as its own unit without comparing what the
   lowerings publish. It fails [`north_star.md`](north_star.md) invariant 2; the concrete baseline of
   invariant 1 does exactly this and is correct, and the sharing optimization must not stop there.
-- A unit name derived from instance path, instance ordinal, or instance enumeration. It fails
-  invariant 9: the child's artifact and every parent must compute one name without a table. A body's
-  name and a lowering's follow the design's order and the instance's path (invariant 7).
+- A unit or body name derived from instance path, instance ordinal, instance enumeration, or the
+  order bodies come out in. It fails invariant 9: the child's artifact and every parent must compute
+  one name without a table; and a name that moves when another unit or body appears makes a build
+  remake what did not change ([`north_star.md`](north_star.md) invariant 4). A lowering, which never
+  crosses a run, is named by its instance's path (invariant 7).
 - A second answer, beside the frontend's record, to which elaborations are alike: a key worked out
   before lowering that says two instances may share one lowering, or a lowering of an instance the
   frontend left pointing at another's body through its own body, to check the frontend. It fails

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <vector>
@@ -8,6 +10,7 @@
 #include <slang/ast/symbols/InstanceSymbols.h>
 #include <slang/numeric/ConstantValue.h>
 
+#include "lyra/base/internal_error.hpp"
 #include "lyra/hir/type.hpp"
 
 namespace lyra::lowering::ast_to_hir {
@@ -85,6 +88,30 @@ inline auto ResolveInstanceArrayShape(
   InstanceArrayShape shape{.ranges = std::move(ranges), .elements = {}};
   detail::CollectElements(array, shape.elements);
   return shape;
+}
+
+// The one of `elements`, listed in row-major order of their positions under
+// `ranges`, that `selects` picks out, a position in each dimension counted from
+// the first element of that dimension.
+inline auto ElementAt(
+    std::span<const slang::ConstantRange> ranges,
+    std::span<const slang::ast::InstanceSymbol* const> elements,
+    std::span<const std::uint32_t> selects)
+    -> const slang::ast::InstanceSymbol& {
+  if (selects.size() != ranges.size()) {
+    throw InternalError(
+        "ElementAt: one element of a set is picked out by a position in every "
+        "dimension");
+  }
+  std::size_t position = 0;
+  for (std::size_t d = 0; d < selects.size(); ++d) {
+    position = position * ranges[d].width() + selects[d];
+  }
+  if (position >= elements.size()) {
+    throw InternalError(
+        "ElementAt: a position picks out an element the set holds");
+  }
+  return *elements[position];
 }
 
 // The ranges a set of instances is declared over -- an instance array's, or an

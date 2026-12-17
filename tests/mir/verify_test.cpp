@@ -231,6 +231,21 @@ auto AddCall(const CompilationUnit& unit, Builder block) -> ExprId {
   return block.Add(MakeCurrentRuntimeCallExpr(unit.builtins.effects));
 }
 
+// Where a piece of the unit's own text was written, added to `block`. A unit
+// built here holds no text a bind directive wrote, so no object's own record
+// of where such text lies is ever read.
+auto AddOwnSourceLocation(const CompilationUnit& unit, Builder block)
+    -> ExprId {
+  return BuildSourceLocation(
+      unit,
+      source::SpanId{
+          .owner = source::OwnerId{0}, .local_id = source::LocalSpanId{1}},
+      []() -> ExprId {
+        throw InternalError("the unit holds no text a bind directive wrote");
+      },
+      block);
+}
+
 auto AddSum(const CompilationUnit& unit, Builder block, ExprId lhs, ExprId rhs)
     -> ExprId {
   return block.Add(
@@ -3693,12 +3708,12 @@ TEST(MirVerifyTest, AnEntryAnotherUnitDefinesHoldsNothingOfItsOwn) {
       "declares with no name a subroutine another unit defines");
 }
 
-// A definition every body of a unit states alike -- a record's method here --
+// A definition several bodies each state alike -- a record's method here --
 // stands in for the others where the program is linked, so it names nothing a
 // body has for itself alone: a call of a function only its position reaches is
 // refused, and so is a static datum, which each body counts among its own; the
 // same call of a function reached by its name stands.
-TEST(MirVerifyTest, ADefinitionEveryBodyStatesNamesNothingOneBodyHas) {
+TEST(MirVerifyTest, ASharedDefinitionNamesNothingOneBodyHas) {
   const auto unit_whose_method_calls = [](bool a_named_function) {
     return UnitWithCode([&](CompilationUnit& u, CallableCode&) {
       CallableCode callee = CallableCode::Defined(source::SpanId{});
@@ -3736,14 +3751,7 @@ TEST(MirVerifyTest, ADefinitionEveryBodyStatesNamesNothingOneBodyHas) {
         CallableCode method = CallableCode::Defined(source::SpanId{});
         method.result_type = u.builtins.void_type;
         Builder body(method.Body(), source::SpanId{});
-        body.AppendStmt(
-            ExprStmt{
-                .expr = BuildSourceLocation(
-                    u,
-                    source::SpanId{
-                        .owner = source::OwnerId{0},
-                        .local_id = source::LocalSpanId{1}},
-                    body)});
+        body.AppendStmt(ExprStmt{.expr = AddOwnSourceLocation(u, body)});
         u.records.Add(
             RecordDecl{
                 .defining_unit = std::nullopt,
@@ -3783,18 +3791,18 @@ TEST(MirVerifyTest, ADefinitionEveryBodyStatesNamesNothingOneBodyHas) {
       "names a static datum only one body has");
 }
 
-// What a class every body states holds for the library is stated alike with
-// the rest of it, and a method reaches another class by a member as well as by
-// a call: a class only one body has is refused in each, and the class itself
-// stands in the first.
-TEST(MirVerifyTest, WhatEveryBodyStatesReachesNoClassOneBodyHas) {
+// What a class several bodies each state holds for the library is stated alike
+// with the rest of it, and a method reaches another class by a member as well
+// as by a call: a class only one body has is refused in each, and the class
+// itself stands in the first.
+TEST(MirVerifyTest, WhatSeveralBodiesStateReachesNoClassOneBodyHas) {
   const auto class_named = [](support::ClassName name) {
     Class cls;
     cls.identity = std::move(name);
     cls.base = ClassRef{ClassObjectRootRef{}};
     return cls;
   };
-  const auto stated_by_every_body = [] {
+  const auto stated_by_several_bodies = [] {
     return support::DefPath{
         .data = {support::ClassStep{.name = "C", .arguments = std::nullopt}}};
   };
@@ -3829,7 +3837,7 @@ TEST(MirVerifyTest, WhatEveryBodyStatesReachesNoClassOneBodyHas) {
               {}));
       std::vector<ConstantValue> rows;
       rows.push_back(std::move(row).Build());
-      u.DefineClass(shared, class_named(stated_by_every_body()));
+      u.DefineClass(shared, class_named(stated_by_several_bodies()));
       u.DefineStaticData(
           ClassDefinition{.cls = shared},
           ObjectDefinitionOf(u, std::move(rows)));
@@ -4279,13 +4287,6 @@ TEST(MirVerifyTest, CodeNamedAsAValueIsAMethodOrANamespaceBody) {
 // its own caller, the location that body was handed, which then states none
 // of its own.
 TEST(MirVerifyTest, ACallReportingAtItsCallerIsHandedWhereThatIs) {
-  const auto location_of_its_own = [](const CompilationUnit& u, Builder body) {
-    return BuildSourceLocation(
-        u,
-        source::SpanId{
-            .owner = source::OwnerId{0}, .local_id = source::LocalSpanId{1}},
-        body);
-  };
   const auto finish = [](const CompilationUnit& u, Builder body,
                          std::optional<ExprId> place) {
     std::vector<ExprId> arguments{
@@ -4314,14 +4315,14 @@ TEST(MirVerifyTest, ACallReportingAtItsCallerIsHandedWhereThatIs) {
               body.Add(MakeLocalRefExpr(handed, u.builtins.source_location)),
               u.builtins.source_location)));
       if (states_its_own) {
-        body.AppendStmt(ExprStmt{.expr = location_of_its_own(u, body)});
+        body.AppendStmt(ExprStmt{.expr = AddOwnSourceLocation(u, body)});
       }
     });
   };
 
   EXPECT_NO_THROW(
       Verify(UnitWithBody([&](const CompilationUnit& u, Builder body) {
-        finish(u, body, location_of_its_own(u, body));
+        finish(u, body, AddOwnSourceLocation(u, body));
       })));
   const auto handed_nothing =
       UnitWithBody([&](const CompilationUnit& u, Builder body) {

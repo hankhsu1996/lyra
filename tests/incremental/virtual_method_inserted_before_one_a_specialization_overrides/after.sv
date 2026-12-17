@@ -1,4 +1,4 @@
-// @remakes: p p__E__b36d455c5164030e
+// @remakes: p E
 //
 // A package's class gains a virtual method before the one a specialization of
 // the package's generic class overrides, on a line it already has, so the

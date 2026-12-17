@@ -186,6 +186,18 @@ class MirDumper {
                         " = {}", FormatConstantValue(defined->second))));
     }
     Dedent();
+    if (unit.supplied_positions.has_value()) {
+      const SuppliedPositions& supplied = *unit.supplied_positions;
+      std::string pieces;
+      for (const source::SpanId piece : supplied.pieces) {
+        pieces +=
+            std::format(" {}.{}", piece.owner.value, piece.local_id.value);
+      }
+      Line(
+          std::format(
+              "Supplied positions: Class[{}]::Field[{}] pieces{}",
+              supplied.member.owner.value, supplied.member.slot.value, pieces));
+    }
     Line("Class:");
     Indent();
     if (const RootedTree* tree = RootedTreeOf(unit)) {
@@ -1273,6 +1285,11 @@ class MirDumper {
       Line(
           std::format(
               "CallerLocation: Local[{}]", code.caller_location->value));
+    }
+    if (code.supplied_positions.has_value()) {
+      Line(
+          std::format(
+              "SuppliedPositions: Local[{}]", code.supplied_positions->value));
     }
   }
 

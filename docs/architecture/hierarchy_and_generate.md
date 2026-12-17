@@ -40,17 +40,19 @@ names a scope of the running design.
    wrote for its effect on the index (LRM 27.4); and the conditionals of a conditional generate as
    the source nested them, each condition or `case` selector stated once, with what stands on each
    side (LRM 27.5). Which generate blocks an instance built, how many a loop counts out and which
-   alternative stands are no part of its unit, which publishes every block class any of its
-   instances built ([`compiling_a_design.md`](compiling_a_design.md)). Which body each block it
-   builds is, is stated in the construction table the object's constructor is handed -- one entry
-   per alternative the source wrote, per block a loop counts out, and for a block standing alone --
-   and each entry carries, beside the body, the table that block is constructed with in turn, as an
-   instance's entry carries its child's. A table also holds the elaboration constants its object's
-   code reads ([`specialization_model.md`](specialization_model.md) invariant 12). The constructor
-   builds every block through the entry there, as it builds an instance, so the unit's code names no
-   block's body and no table but its own, and is the same code wherever the object stands. A loop's
-   block is handed the value its index stood at, the one argument a block receives, and its implicit
-   `localparam` is a declaration of the block filled from it.
+   alternative stands are no part of its unit, and each block's class is a class of its own, named
+   by what the block declares ([`compiling_a_design.md`](compiling_a_design.md)). Which class and
+   which body each block it builds is, is stated in the construction table the object's constructor
+   is handed -- one entry per alternative the source wrote, per block a loop counts out, and for a
+   block standing alone -- and each entry carries, beside the body, the table that block is
+   constructed with in turn, as an instance's entry carries its child's. A table also holds the
+   elaboration constants its object's code reads
+   ([`specialization_model.md`](specialization_model.md) invariant 12) and, for an object a `bind`
+   wrote text into, where that text lies (invariant 6 there). The constructor builds every block
+   through the entry there, as it builds an instance, so the unit's code names no block's body and
+   no table but its own, and is the same code wherever the object stands. A loop's block is handed
+   the value its index stood at, the one argument a block receives, and its implicit `localparam` is
+   a declaration of the block filled from it.
 3. A generate scope is a first-class constructed object whether or not the source named it. One the
    source gave no name is named as LRM 27.6 names it (`genblk<n>`, counted among the generate
    constructs of the scope declaring it), and its declaration says the name was given rather than
@@ -59,9 +61,10 @@ names a scope of the running design.
    object tree. The base scope keeps one list of the scopes attached under it, filled by one
    attachment operation per child once the child is built; that list owns them, and it is what the
    elaboration phases, a dump and a traversal descend. A scalar child -- an instance or a generate
-   block -- is also held by its parent through a borrowed handle typed to the child's own class,
+   block -- is also held by its parent through a borrowed handle typed as the scope every object is,
    filled from what the child's construction returns, so a class's layout states every object the
-   runtime builds under it and a name reaching a child is a typed step checked where its referrer
+   runtime builds under it and names no class a child turns out to be; a name reaching a child views
+   it as the class its own environment says the child is, a typed step checked where its referrer
    compiles ([`reference_resolution.md`](reference_resolution.md) invariant 2); an instance array's
    member holds one such handle per element. No second list of child pointers is maintained in
    parallel, and the parent never restates a child's identity that the child already carries. A

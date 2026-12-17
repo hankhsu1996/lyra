@@ -1,7 +1,6 @@
 #include "lyra/backend/cpp/render_decl.hpp"
 
 #include <cstdint>
-#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -40,7 +39,6 @@
 #include "lyra/mir/record_id.hpp"
 #include "lyra/mir/static_data_key.hpp"
 #include "lyra/support/callable_bounds.hpp"
-#include "lyra/support/def_path.hpp"
 #include "lyra/support/linkage.hpp"
 #include "lyra/support/value_operation.hpp"
 
@@ -422,15 +420,14 @@ void RenderConstructor(
       ClassCallablePath{.unit = &unit, .callable = ctor});
 }
 
-// The definition every object of class `id` carries (LRM 8.16 reads it),
-// defined in the code file after every body it names. For the class of a
-// generate block it is a static member of the class holding the block, which
-// declares it beside the nested class; for any other it is declared where the
-// class is announced.
+// The definition every object of class `id` carries (LRM 8.16 reads it), which
+// text naming the class by its name alone reaches: declared beside the class,
+// in the unit's namespace, and defined in the code file, after every body it
+// names. Where several bodies state the class, each code file defines it alike
+// and the link keeps one.
 void RenderObjectDefinition(
     const mir::CompilationUnit& unit, UnitRenderReport& report, mir::ClassId id,
-    std::optional<mir::ClassId> declared_inside, TargetText& announced,
-    TargetText& defined) {
+    TargetText& announced, TargetText& defined) {
   const mir::StaticDataKey key = mir::ClassDefinition{.cls = id};
   const mir::ConstantValue* stated = unit.StaticDataDefinitionOf(key);
   if (stated == nullptr) {
@@ -438,53 +435,9 @@ void RenderObjectDefinition(
         "backend::cpp: a class this unit defines has no definition -- please "
         "report this as a bug");
   }
-  if (!declared_inside.has_value()) {
-    RenderVarDecl(unit, key, announced);
-  }
+  RenderVarDecl(unit, key, announced);
   RenderVarDefinition(
       unit, report, key, *stated, WrittenIn::kCodeFile, defined);
-}
-
-// Which classes of a unit C++ declares inside another, by each class's
-// position in the unit: the class each is declared inside, and the classes
-// each declares inside itself, in the unit's order. A generate block is a
-// declaration nested in the scope holding it (LRM 27.3), so the class of one
-// is declared inside the class the unit published under its path short of the
-// last step.
-struct ClassNesting {
-  std::vector<std::optional<mir::ClassId>> declared_inside;
-  std::vector<std::vector<mir::ClassId>> declares_inside;
-};
-
-auto NestingOf(const mir::CompilationUnit& unit) -> ClassNesting {
-  std::map<support::DefPath, mir::ClassId> published_at;
-  for (const mir::ClassId id : unit.classes.Ids()) {
-    if (mir::IsDefinedElsewhere(unit, id)) continue;
-    if (const support::DefPath* path =
-            support::PathOf(unit.GetClass(id).identity)) {
-      published_at.emplace(*path, id);
-    }
-  }
-  ClassNesting nesting{
-      .declared_inside =
-          std::vector<std::optional<mir::ClassId>>(unit.classes.size()),
-      .declares_inside =
-          std::vector<std::vector<mir::ClassId>>(unit.classes.size())};
-  for (const mir::ClassId id : unit.classes.Ids()) {
-    if (mir::IsDefinedElsewhere(unit, id)) continue;
-    const support::DefPath* path = support::PathOf(unit.GetClass(id).identity);
-    if (path == nullptr || !IsNestedClass(*path)) continue;
-    const auto enclosing = published_at.find(support::EnclosingPath(*path));
-    if (enclosing == published_at.end()) {
-      throw InternalError(
-          "backend::cpp: the unit published the class of a generate block and "
-          "not the class of the scope holding it -- please report this as a "
-          "bug");
-    }
-    nesting.declared_inside[id.value] = enclosing->second;
-    nesting.declares_inside[enclosing->second.value].push_back(id);
-  }
-  return nesting;
 }
 
 // Where the text of one class goes: its declaration; its own part, which
@@ -500,42 +453,35 @@ struct ClassText {
 
 void RenderClass(
     const mir::CompilationUnit& unit, UnitRenderReport& report, mir::ClassId id,
-    const mir::Class& s, const ClassNesting& nesting, DefinedAs defined,
-    ClassText text);
+    const mir::Class& s, DefinedAs defined, ClassText text);
 
-// Writes a class after every class of this unit it derives from or is
-// declared inside, which the unit's class list does not guarantee, marking
-// written classes in `emitted`. The order matters wherever several classes
-// share a file: the code file, and the header a unit's scope classes share.
+// Writes a class after every class of this unit it derives from, which the
+// unit's class list does not guarantee, marking written classes in `emitted`.
+// The order matters where several classes share a file, the code file.
 void AppendClassInDependencyOrder(
-    const mir::CompilationUnit& unit, UnitRenderReport& report,
-    const ClassNesting& nesting, mir::ClassId id, std::vector<bool>& emitted,
-    UnitClasses& text) {
+    const mir::CompilationUnit& unit, UnitRenderReport& report, mir::ClassId id,
+    std::vector<bool>& emitted, UnitClasses& text) {
   // A class another unit defines is declared in that unit's own header, which
   // the file declaring a class resting on it includes.
   if (emitted[id.value] || mir::IsDefinedElsewhere(unit, id)) return;
   emitted[id.value] = true;
   const mir::Class& cls = unit.GetClass(id);
-  if (const auto& enclosing = nesting.declared_inside[id.value]) {
-    AppendClassInDependencyOrder(
-        unit, report, nesting, *enclosing, emitted, text);
-  }
   for (const mir::ClassId rests_on : mir::RestsOnDeclaredClasses(cls)) {
-    AppendClassInDependencyOrder(
-        unit, report, nesting, rests_on, emitted, text);
+    AppendClassInDependencyOrder(unit, report, rests_on, emitted, text);
   }
   const TargetText::Section defined(text.definitions);
   const TargetText::Section detailed(text.details);
   const support::Linkage linkage = mir::LinkageOf(unit, id);
   switch (linkage) {
-    // A class every body states alike is defined beside its declaration, in
-    // the header every body reads, since a referrer reads its definition too.
+    // A class each body stating it states alike is defined beside its
+    // declaration, in its own header, since a referrer reads its definition
+    // too.
     case support::Linkage::kShared: {
       const TargetText::Section object_defined(text.object_definitions);
       PublishedClass published{.id = id, .text = TargetText{}};
       TargetText definitions;
       RenderClass(
-          unit, report, id, cls, nesting,
+          unit, report, id, cls,
           DefinedAs{.linkage = linkage, .in = WrittenIn::kHeader},
           ClassText{
               .declaration = &published.text,
@@ -550,7 +496,7 @@ void AppendClassInDependencyOrder(
       const TargetText::Section object_defined(text.object_definitions);
       PublishedClass published{.id = id, .text = TargetText{}};
       RenderClass(
-          unit, report, id, cls, nesting,
+          unit, report, id, cls,
           DefinedAs{.linkage = linkage, .in = WrittenIn::kCodeFile},
           ClassText{
               .declaration = &published.text,
@@ -565,7 +511,7 @@ void AppendClassInDependencyOrder(
       const TargetText::Section object_defined(
           text.internal_object_definitions);
       RenderClass(
-          unit, report, id, cls, nesting,
+          unit, report, id, cls,
           DefinedAs{.linkage = linkage, .in = WrittenIn::kCodeFile},
           ClassText{
               .declaration = &text.internal,
@@ -580,13 +526,10 @@ void AppendClassInDependencyOrder(
 
 void RenderClass(
     const mir::CompilationUnit& unit, UnitRenderReport& report, mir::ClassId id,
-    const mir::Class& s, const ClassNesting& nesting, DefinedAs defined,
-    ClassText text) {
+    const mir::Class& s, DefinedAs defined, ClassText text) {
   TargetText& out = *text.declaration;
   TargetText& detail = *text.detail;
   TargetText& code = *text.definitions;
-  const std::span<const mir::ClassId> declares_inside =
-      nesting.declares_inside[id.value];
   Write(out, "class ", CppClassPath(unit, id));
   if (s.is_final) {
     out += " final";
@@ -602,16 +545,10 @@ void RenderClass(
   out += " public:\n";
   out.Indent();
 
-  // A class declared inside this one is declared here, with the definition its
-  // objects carry beside it, and defined after it, outside, so each reads as a
-  // class of its own. So is the class's own part.
+  // The class's own part is declared here and defined after it, outside, so it
+  // reads as a class of its own.
   {
-    const TargetText::Section nested(out);
-    for (const mir::ClassId inside : declares_inside) {
-      out.OpenLine();
-      Write(out, "class ", CppClassName(unit, inside), ";\n");
-      RenderVarDecl(unit, mir::ClassDefinition{.cls = inside}, out);
-    }
+    const TargetText::Section own_part(out);
     out.OpenLine();
     Write(out, "struct ", CppClassDetailName(), ";\n");
   }
@@ -689,9 +626,7 @@ void RenderClass(
   out.Outdent();
   out += "};\n";
 
-  RenderObjectDefinition(
-      unit, report, id, nesting.declared_inside[id.value], out,
-      *text.object_definition);
+  RenderObjectDefinition(unit, report, id, out, *text.object_definition);
 }
 
 // C's for a body reached by its DPI-C linkage name, whose symbol is global and
@@ -777,10 +712,10 @@ void RenderLanguageRecord(
     mir::RecordId id, const mir::RecordDecl& decl, TargetText& declared,
     TargetText& defined) {
   const CppName name = CppRecordName(decl);
-  // Every body's code file defines the methods, and another unit calls them
-  // with only the declaration in hand, so each is defined in the code file:
-  // an `inline` one would be emitted only by a file that calls it, which none
-  // of these need to.
+  // Every code file stating the record defines its methods, each alike, and
+  // another unit calls them with only the declaration in hand, so each is
+  // defined in the code file: an `inline` one would be emitted only by a file
+  // that calls it, which none of these need to.
   const DefinedAs defined_as{
       .linkage = mir::LinkageOf(unit, id), .in = WrittenIn::kCodeFile};
   const CppRecordBase library_type{.unit = &unit, .of = &decl};
@@ -842,10 +777,9 @@ auto RenderUnitInternalForwardDeclarations(const mir::CompilationUnit& unit)
 auto RenderUnitClasses(
     const mir::CompilationUnit& unit, UnitRenderReport& report) -> UnitClasses {
   UnitClasses text;
-  const ClassNesting nesting = NestingOf(unit);
   std::vector<bool> emitted(unit.classes.size(), false);
   for (const mir::ClassId id : unit.classes.Ids()) {
-    AppendClassInDependencyOrder(unit, report, nesting, id, emitted, text);
+    AppendClassInDependencyOrder(unit, report, id, emitted, text);
   }
   return text;
 }

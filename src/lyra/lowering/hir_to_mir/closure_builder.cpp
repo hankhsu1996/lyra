@@ -1,15 +1,19 @@
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
 
+#include <algorithm>
 #include <optional>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
+#include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/callable.hpp"
+#include "lyra/mir/caller_location.hpp"
 #include "lyra/mir/closure.hpp"
 #include "lyra/mir/closure_decl.hpp"
 #include "lyra/mir/closure_signature.hpp"
@@ -64,6 +68,24 @@ auto Unsized(
           {held}, type));
 }
 
+// Whether `block`, or a block nested in it, makes a call that hands over where
+// it was written and was written in one of the pieces of `supplied`.
+auto ReportsInSuppliedText(
+    const mir::CompilationUnit& unit, const mir::Block& block,
+    const mir::SuppliedPositions& supplied) -> bool {
+  return std::ranges::any_of(
+             block.exprs,
+             [&](const mir::Expr& expr) {
+               const auto* call = std::get_if<mir::CallExpr>(&expr.data);
+               return call != nullptr &&
+                      mir::TakesCallerLocation(unit, *call, expr.type) &&
+                      supplied.IndexOf(expr.span).has_value();
+             }) ||
+         std::ranges::any_of(block.child_scopes, [&](const mir::Block& child) {
+           return ReportsInSuppliedText(unit, child, supplied);
+         });
+}
+
 }  // namespace
 
 ClosureBuilder::ClosureBuilder(
@@ -108,6 +130,29 @@ auto ClosureBuilder::Finish(mir::TypeId result_type) -> mir::Expr {
                 .target = held, .init = body.Read(captured)}});
     root.root_stmts.insert(root.root_stmts.begin(), declared);
     invoke_.caller_location = held;
+  }
+  // A closure making such a call in text a bind directive wrote into the
+  // object it was built on reads where that text lies off the object, ahead of
+  // every statement too. It reaches the object through the pointer it captured
+  // of it, which nothing has to be read before: an object of the unit's own
+  // scope is held by its parent for the whole run, so no share keeps it.
+  if (const std::optional<mir::SuppliedPositions>& supplied =
+          unit_->supplied_positions;
+      supplied.has_value() &&
+      frame_.current_class.id == supplied->member.owner &&
+      ReportsInSuppliedText(*unit_, invoke_.Body(), *supplied)) {
+    const mir::ExprId positions =
+        BuildOwnSuppliedPositions(*unit_, frame_, *supplied);
+    const mir::LocalId held = bindings_.DeclareAnonymous(
+        mir::SuppliedPositionsPointerType(
+            unit_->types, supplied->pieces.size()));
+    mir::Block& root = invoke_.Body();
+    const mir::StmtId declared = root.stmts.Add(
+        mir::Stmt{
+            .label = std::nullopt,
+            .data = mir::LocalDeclStmt{.target = held, .init = positions}});
+    root.root_stmts.insert(root.root_stmts.begin(), declared);
+    invoke_.supplied_positions = held;
   }
   invoke_.result_type = result_type;
   invoke_.params = invocation_params_;

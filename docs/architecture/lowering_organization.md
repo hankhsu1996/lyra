@@ -349,8 +349,7 @@ construct needs the staging is not "is it complex" but "can something name it fr
   entities** fails the stability a name exists for: the result shifts when an entity under another
   parent is added. A pool holding exactly the same-named children of one parent, in the order the
   parent gives them, counts the disambiguator
-  [`identity_and_ownership.md`](identity_and_ownership.md) invariant 7 allows -- the bodies one
-  unit's lowerings come out as, in the design's order, are such a pool.
+  [`identity_and_ownership.md`](identity_and_ownership.md) invariant 7 allows.
 - **Reading another walker's in-progress state to answer a lateral question** fails order
   independence: what it finds depends on how far that walker has got. The declaration table is the
   only lateral channel.

@@ -691,8 +691,10 @@ class Runtime final : public RuntimeEffects {
 // Reached by the generated registration builtins: creates a static process
 // bound to `owning_scope` and registers it in the ambient runtime. LRM 9.2
 // lifecycle: every kind starts at time zero, in the turn its kind has, which
-// its `definition` states with where the source writes it, a constant of the
-// program's that lasts the whole run. The scope handle arrives as a pointer
+// its `definition` states, a constant of the program's that lasts the whole
+// run; `written_at` is where the source writes it, which text supplied to the
+// definition from outside puts apart for each object. The scope handle arrives
+// as a pointer
 // because the generated call site is holding the `self` pointer from its
 // enclosing body. `unit_instance` is the module, interface, or program instance
 // whose text creates the process, which holds the seeds LRM 18.14.1 starts a
@@ -711,12 +713,12 @@ class Runtime final : public RuntimeEffects {
 // reference is bound and no process has run yet.
 void RegisterCoroutine(
     Scope* owning_scope, Scope* unit_instance, Scope* runs_as,
-    const abi::ProcessDefinition* definition, void* object,
-    Coroutine<void> coroutine);
+    const abi::ProcessDefinition* definition, base::SourceLocation written_at,
+    void* object, Coroutine<void> coroutine);
 void RegisterReaction(
     Scope* owning_scope, Scope* unit_instance, Scope* runs_as,
-    const abi::ProcessDefinition* definition, void* object,
-    const abi::ReactionDefinition* reaction);
+    const abi::ProcessDefinition* definition, base::SourceLocation written_at,
+    void* object, const abi::ReactionDefinition* reaction);
 
 // Reached by the generated registration of a final procedure: keeps `call`, a
 // final procedure bound to its instance, to be called at the end of

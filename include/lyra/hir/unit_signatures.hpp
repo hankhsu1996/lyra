@@ -35,17 +35,27 @@ namespace lyra::hir {
 // means and leave nothing of the unit it read in what is written.
 class UnitSignatures {
  public:
-  // Records what one lowering of a unit publishes, under the unit's name. The
-  // first one the design declares publishes for the unit, and each later one
-  // adds the generate blocks its objects built that none before it did.
-  void PublishSignature(UnitSignature signature) {
-    const auto published = by_name_.find(signature.unit_name);
-    if (published == by_name_.end()) {
-      std::string name = signature.unit_name;
-      by_name_.emplace(std::move(name), std::move(signature));
-      return;
+  // Records what every lowering of the design publishes, under its unit's
+  // name. A unit publishes what each of its lowerings does alike, and the
+  // class of every generate block any of them built (LRM 27) with what is
+  // declared in it: the first lowering of a unit publishes for it, each later
+  // one adds the blocks it built that none before it did, and the whole is
+  // then listed by path, so which lowering the design happened to list first
+  // does not show in what the unit publishes.
+  void PublishSignatures(std::vector<UnitSignature> published) {
+    std::unordered_map<std::string, UnitSignature> merged;
+    for (UnitSignature& signature : published) {
+      const auto held = merged.find(signature.unit_name);
+      if (held == merged.end()) {
+        std::string name = signature.unit_name;
+        merged.emplace(std::move(name), std::move(signature));
+      } else {
+        PublishBlocksBuiltBy(held->second, signature);
+      }
     }
-    PublishBlocksBuiltBy(published->second, signature);
+    for (auto& [name, signature] : merged) {
+      by_name_.emplace(name, InPathOrder(std::move(signature)));
+    }
   }
 
   // Records the values the lowering named `lowering` holds.

@@ -185,4 +185,10 @@ auto RunDesignRoot(
 
   return RunSimulation(runtime);
 }
+
+auto RunDesignRoot(
+    int argc, char** argv, OwnedObject<Scope> (*make)(Scope*, HierarchySegment),
+    std::string_view notices) -> int {
+  return RunDesignRoot(argc, argv, RootFactory(make), notices);
+}
 }  // namespace lyra::runtime

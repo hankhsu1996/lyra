@@ -6,11 +6,10 @@
 //
 // A referrer compiles against exactly what an instance publishes, so the unit
 // a lowering is, is the unit of every lowering publishing alike. What it
-// publishes names three kinds of other instance, and each is written by what
-// tells two such references apart:
+// publishes names no instance it holds -- a held scope is written by its name
+// and its dimensions, never by what that one publishes -- and two kinds of
+// other instance, each written by what tells two such references apart:
 //
-// - one it holds, by what that one publishes in turn and where each instance
-//   that names stands, so units are found bottom-up;
 // - one outside it that its text reaches -- an ancestor declaring a type it is
 //   handed, an interface it is bound to, a scope a name lands in -- by where it
 //   stands among those, so that two lowerings reaching different instances of
@@ -23,9 +22,10 @@
 // wherever the front end placed the instance standing for the type, and in a
 // lowering of that interface itself, whose unit is not found yet.
 //
-// A generate block's class is found the same way inside its unit. A unit is
-// named by its definition, with the digest of all of it where the definition
-// has more than one unit, so the name moves only where what referrers compile
+// A generate block's class is a class of its own, written the same way from
+// what the block itself declares, so another alternative or another block of
+// the unit renames no class but its own. A unit is named by its definition and
+// the digest of all of it, so the name moves only where what referrers compile
 // against moves.
 
 #include <cstdint>

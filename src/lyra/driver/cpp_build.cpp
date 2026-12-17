@@ -1327,6 +1327,7 @@ auto CppProjectSink::Write(
   }
   WrittenUnit written{
       .body_name = unit.body_name,
+      .source_name = unit.source_name,
       .translation_units = {},
       .dpi_fragment = dpi::AbiFragmentOf(unit),
       .declarations = artifacts.declarations,
@@ -1349,7 +1350,7 @@ auto CppProjectSink::Write(
             .source_name = unit.source_name,
             .includes = file->includes});
   }
-  statistics::RecordBody(unit.body_name, std::move(recorded));
+  statistics::RecordBody(unit.body_name, unit.source_name, std::move(recorded));
   return written;
 }
 
@@ -1391,7 +1392,8 @@ void CppProjectSink::WriteSharedCode(WrittenUnit& written) {
             .bytes = code.content.size(),
             .made = true});
   }
-  statistics::RecordBody(written.body_name, std::move(recorded));
+  statistics::RecordBody(
+      written.body_name, written.source_name, std::move(recorded));
 }
 
 void CppProjectSink::WriteDeclarations(WrittenUnit& written) {
@@ -1413,7 +1415,8 @@ void CppProjectSink::WriteDeclarations(WrittenUnit& written) {
             .bytes = declaration.content.size(),
             .made = true});
   }
-  statistics::RecordBody(written.body_name, std::move(recorded));
+  statistics::RecordBody(
+      written.body_name, written.source_name, std::move(recorded));
 }
 
 void CppProjectSink::Collect(WrittenUnit written) {
@@ -1449,6 +1452,7 @@ void CppProjectSink::Finish(
   Collect(
       WrittenUnit{
           .body_name = root.body_name,
+          .source_name = root.source_name,
           .translation_units = {TranslationUnit{
               .relpath = host_main.relpath,
               .source_name = {},

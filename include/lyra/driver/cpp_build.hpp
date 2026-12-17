@@ -81,15 +81,17 @@ struct EmittedCppSources {
   std::vector<dpi::AbiFragment> dpi_fragments;
 };
 
-// What writing one body of a unit left in the project: the files a build
+// What writing one body of a unit left in the project: which body it is, and
+// the identifier the source declares its unit under; the files a build
 // compiles -- the body's code and the static data recording the places it
 // names, where it names any -- and the text of what the unit states of the
 // program's foreign name space where it states anything; its declarations,
-// which every body of the unit states alike; and code every unit naming a
+// each stated alike by every body stating it; and code every unit naming a
 // container type writes alike, which a build compiles once. The last two are
 // written where the bodies are collected, once.
 struct WrittenUnit {
   std::string body_name;
+  std::string source_name;
   std::vector<TranslationUnit> translation_units;
   std::optional<std::string> dpi_fragment;
   std::vector<backend::cpp::CppArtifact> declarations;
@@ -186,7 +188,7 @@ class CppProjectSink {
   std::filesystem::path compilation_directory_;
   BodyBuilderFor body_builder_for_;
   diag::DiagnosticSink* sink_;
-  // Each file every body states alike written so far -- a declaration, or
+  // Each file several bodies may state written so far -- a declaration, or
   // shared code -- by its path, as a digest of what it says.
   std::unordered_map<std::string, stable_hash::Fingerprint> stated_;
   // The files of the project each declaration written so far includes, by its

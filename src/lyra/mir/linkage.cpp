@@ -13,7 +13,7 @@ auto LinkageOf(const CompilationUnit& unit, ClassId id) -> support::Linkage {
   if (unit.GetClass(id).defining_unit.has_value()) {
     return support::Linkage::kExternal;
   }
-  if (IsStatedByEveryBody(unit, id)) return support::Linkage::kShared;
+  if (IsOneDefinitionAmongBodies(unit, id)) return support::Linkage::kShared;
   if (IsPublished(unit, id)) return support::Linkage::kExternal;
   return support::Linkage::kInternal;
 }

@@ -292,56 +292,12 @@ auto ConstructionOf(
   return built;
 }
 
-// What the code building an element of one instantiation is: an object of one
-// unit, handed its values from these places. Which specialization an element
-// makes is the object's construction and no part of that code. Each element
-// has parameters of its own, so its arguments are told by where each gets its
-// value, and two elements with equal code are built by one alternative.
-struct AlternativeKey {
-  std::string unit;
-  std::vector<ArgumentFrom> sources;
-
-  auto operator==(const AlternativeKey&) const -> bool = default;
-
-  struct Hash {
-    auto operator()(const AlternativeKey& code) const -> std::size_t {
-      std::size_t seed = 0;
-      base::HashField(seed, code.unit);
-      for (const ArgumentFrom& from : code.sources) {
-        base::HashField(seed, from.index());
-        if (const auto* given = std::get_if<GivenElsewhere>(&from)) {
-          base::HashField(seed, given->settled);
-        }
-      }
-      return seed;
-    }
-  };
-};
-
-auto AlternativeKeyOf(const InstanceConstruction& built) -> AlternativeKey {
-  AlternativeKey code{.unit = built.made.unit, .sources = {}};
-  code.sources.reserve(built.arguments.size());
-  for (const ArgumentSource& argument : built.arguments) {
-    code.sources.push_back(argument.from);
-  }
-  return code;
-}
-
-// What `child`'s instantiation says of each parameter it takes at
-// construction, as `built` says. The front end binds the instantiation's own
-// assignment where it is written (LRM 23.10.2), so that is lowered here,
-// against this scope's names. A value given elsewhere was written in another
-// scope and is part of what this unit is, so it is handed as the constant it
-// settled to. A default is the child's own expression, so for one this scope
-// states only that no value was assigned.
-auto LowerParameterAssignments(
-    StructuralScopeLowerer& lowerer, const InstanceConstruction& built,
-    const slang::ast::InstanceSymbol& child, WalkFrame frame)
-    -> diag::Result<std::vector<hir::ParameterValueAssignment>> {
-  UnitLowerer& owner = lowerer.Owner();
-  const auto span = frontend::PointSpanOf(child.location);
-  // Each value is handed at the type the child's unit published for it, which
-  // is what its object entry is declared with.
+// The type each value `child`'s instantiation hands is handed at, as the
+// child's unit published it, in this unit's types: what the child's object
+// entry is declared with.
+auto HandedTypes(
+    UnitLowerer& owner, const InstanceConstruction& built,
+    const slang::ast::InstanceSymbol& child) -> std::vector<hir::TypeId> {
   const hir::UnitSignature& signature =
       owner.Signatures().Instantiated(built.made.unit);
   const std::vector<hir::TypeId>& handed =
@@ -353,10 +309,71 @@ auto LowerParameterAssignments(
             "{} -- please report this as a bug",
             child.name, built.arguments.size(), handed.size()));
   }
+  std::vector<hir::TypeId> types;
+  types.reserve(handed.size());
+  for (const hir::TypeId type : handed) {
+    types.push_back(owner.ImportSignatureType(signature, type));
+  }
+  return types;
+}
+
+// What the code building an element of one instantiation is: a call of an
+// object entry taking values of these types, handed from these places. Which
+// unit and which specialization an element makes is the object's construction
+// and no part of that code. Each element has parameters of its own, so its
+// arguments are told by where each gets its value, and two elements with equal
+// code are built by one alternative.
+struct AlternativeKey {
+  std::vector<hir::TypeId> types;
+  std::vector<ArgumentFrom> sources;
+
+  auto operator==(const AlternativeKey&) const -> bool = default;
+
+  struct Hash {
+    auto operator()(const AlternativeKey& code) const -> std::size_t {
+      std::size_t seed = 0;
+      for (const hir::TypeId type : code.types) {
+        base::HashField(seed, type.value);
+      }
+      for (const ArgumentFrom& from : code.sources) {
+        base::HashField(seed, from.index());
+        if (const auto* given = std::get_if<GivenElsewhere>(&from)) {
+          base::HashField(seed, given->settled);
+        }
+      }
+      return seed;
+    }
+  };
+};
+
+auto AlternativeKeyOf(
+    const InstanceConstruction& built, std::vector<hir::TypeId> types)
+    -> AlternativeKey {
+  AlternativeKey code{.types = std::move(types), .sources = {}};
+  code.sources.reserve(built.arguments.size());
+  for (const ArgumentSource& argument : built.arguments) {
+    code.sources.push_back(argument.from);
+  }
+  return code;
+}
+
+// What `child`'s instantiation says of each parameter it takes at
+// construction, as `built` says, each at the type `types` gives it. The front
+// end binds the instantiation's own assignment where it is written (LRM
+// 23.10.2), so that is lowered here, against this scope's names. A value given
+// elsewhere was written in another scope and is part of what this unit is, so
+// it is handed as the constant it settled to. A default is the child's own
+// expression, so for one this scope states only that no value was assigned.
+auto LowerParameterAssignments(
+    StructuralScopeLowerer& lowerer, const InstanceConstruction& built,
+    std::span<const hir::TypeId> types, const slang::ast::InstanceSymbol& child,
+    WalkFrame frame)
+    -> diag::Result<std::vector<hir::ParameterValueAssignment>> {
+  const auto span = frontend::PointSpanOf(child.location);
   std::vector<hir::ParameterValueAssignment> assignments;
   for (std::size_t i = 0; i < built.arguments.size(); ++i) {
     const ArgumentSource& source = built.arguments[i];
-    const hir::TypeId type = owner.ImportSignatureType(signature, handed[i]);
+    const hir::TypeId type = types[i];
     auto value = std::visit(
         Overloaded{
             [&](const WrittenAtInstantiation&)
@@ -406,14 +423,13 @@ auto NamesDeclarations(const slang::ast::Symbol& member) -> bool {
 // The declaration of the child objects `elements` are, in row-major order of
 // their positions, under the name `declared` was given; `dims` carries the
 // range each dimension of an array declares, a scalar instance being the empty
-// case rather than a shape of its own. What each is comes off this unit's
-// record of the class its unit's instances are, never from the unit's own
-// name.
+// case rather than a shape of its own.
 //
 // Every element is described by how it is built, and elements built alike are
 // one alternative. Each alternative's assignments are lowered once and stored
 // among this scope's expressions, which is where the construction reads them;
-// which specialization each element makes is this object's construction.
+// which unit and which specialization each element makes is this object's
+// construction.
 auto StructuralScopeLowerer::BuildInstanceMember(
     const slang::ast::Symbol& declared,
     std::span<const slang::ast::InstanceSymbol* const> elements,
@@ -437,17 +453,17 @@ auto StructuralScopeLowerer::BuildInstanceMember(
     InstanceConstruction built = ConstructionOf(
         *element, owner_->Names(), owner_->Instances(), owner_->Generates());
     built_member.made.push_back(built.made);
+    std::vector<hir::TypeId> types = HandedTypes(*owner_, built, *element);
     const auto [known, first] = alternative_of.try_emplace(
-        AlternativeKeyOf(built),
+        AlternativeKeyOf(built, types),
         static_cast<std::uint32_t>(member.alternatives.size()));
     member.taken.push_back(known->second);
     if (!first) continue;
-    auto assignments = LowerParameterAssignments(*this, built, *element, frame);
+    auto assignments =
+        LowerParameterAssignments(*this, built, types, *element, frame);
     if (!assignments) return std::unexpected(std::move(assignments.error()));
     member.alternatives.push_back(
-        hir::InstanceAlternative{
-            .scope_class = owner_->ScopeClassOf(built.made.unit),
-            .assignments = *std::move(assignments)});
+        hir::InstanceAlternative{.assignments = *std::move(assignments)});
   }
   return built_member;
 }
@@ -509,7 +525,8 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
     if (NamesDeclarations(member)) {
       continue;
     }
-    if (auto r = PopulateMember(member, frame); !r) {
+    if (auto r = PopulateMember(member, owner_->MemberFrame(member, frame));
+        !r) {
       Refuse(std::move(r.error()));
     }
   }
@@ -540,7 +557,8 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
     if (!NamesDeclarations(member)) {
       continue;
     }
-    if (auto r = PopulateMember(member, frame); !r) {
+    if (auto r = PopulateMember(member, owner_->MemberFrame(member, frame));
+        !r) {
       Refuse(std::move(r.error()));
     }
   }
@@ -1699,7 +1717,8 @@ auto StructuralScopeLowerer::CollectDescribed(
   for (const slang::ast::Symbol& member : owner_->OwnMembersOf(*slang_scope_)) {
     const auto* value = member.as_if<slang::ast::ValueSymbol>();
     if (value == nullptr) continue;
-    auto entry = DescribedEntryOf(*value, ports, frame);
+    auto entry =
+        DescribedEntryOf(*value, ports, owner_->MemberFrame(member, frame));
     if (!entry) {
       Refuse(std::move(entry.error()));
       continue;
