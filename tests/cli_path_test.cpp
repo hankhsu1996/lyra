@@ -3934,6 +3934,36 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   };
   WriteFile(dir / "joined8.sv", joined(8));
   WriteFile(dir / "joined16.sv", joined(16));
+  // A bus each part of which one assignment drives and the input port of one
+  // of N instances reads, and a second bus one assignment drives whole while
+  // each of its halves is joined to a port of its own. Each position has one
+  // driver, so a change of that driver is what each name shows and nothing
+  // resolves, however many parts and names there are.
+  const auto parted = [](int parts) {
+    return std::format(
+        "module Leaf (input wire [7:0] d);\n"
+        "endmodule\n"
+        "module Test;\n"
+        "  logic [7:0] src [{0}];\n"
+        "  wire [{0}*8-1:0] bus;\n"
+        "  for (genvar i = 0; i < {0}; i++) begin : g\n"
+        "    assign bus[i*8 +: 8] = src[i];\n"
+        "    Leaf l (.d(bus[i*8 +: 8]));\n"
+        "  end\n"
+        "  logic [15:0] whole = 0;\n"
+        "  wire [15:0] halves;\n"
+        "  assign halves = whole;\n"
+        "  Leaf lo (.d(halves[7:0]));\n"
+        "  Leaf hi (.d(halves[15:8]));\n"
+        "  initial repeat (4) begin\n"
+        "    #1 foreach (src[i]) src[i] = src[i] + 8'(i + 1);\n"
+        "    whole = whole + 16'h0101;\n"
+        "  end\n"
+        "endmodule\n",
+        parts);
+  };
+  WriteFile(dir / "parted8.sv", parted(8));
+  WriteFile(dir / "parted16.sv", parted(16));
   // Moving the Inactive region's events into Active begins an execution of
   // Active, which runs the work they place there too (LRM 4.5): `p` and `q`
   // are moved together and run in the order they were placed, so `p` waits
@@ -4115,6 +4145,8 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
       count_of("readers3.sv", "Active executions run again"));
   EXPECT_EQ(count_of("joined8.sv", "net names folded"), 0);
   EXPECT_EQ(count_of("joined16.sv", "net names folded"), 0);
+  EXPECT_EQ(count_of("parted8.sv", "net names folded"), 0);
+  EXPECT_EQ(count_of("parted16.sv", "net names folded"), 0);
 
   const std::filesystem::path moved_file = dir / "moved.json";
   const auto moved = run("moved.sv", moved_file.string());

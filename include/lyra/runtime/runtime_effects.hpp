@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "lyra/base/diag_message.hpp"
+#include "lyra/base/function_ref.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/base/time.hpp"
 #include "lyra/runtime/closure.hpp"
@@ -45,6 +46,7 @@ class PartWaits;
 class ProcessExecution;
 class RuntimeProcess;
 class Scope;
+class SourceFollower;
 class Timer;
 class ValueDumps;
 class VpiCallbacks;
@@ -110,6 +112,14 @@ class RuntimeEffects {
   // run at the occurrence as an execution woken there does (LRM 38.36.1).
   void RunCallbacksAtTheOccurrence(VpiCallbacks& callbacks);
 
+  // `follower` was told of a change of the place it follows, and writes what
+  // follows from it once the occurrence has been told to every wait it
+  // reaches, before anything the occurrence woke runs there: its write is an
+  // update of its own (LRM 4.5, 10.3.2), so a wait the occurrence reaches
+  // reads what the occurrence left (LRM 9.4.2.3), and whatever runs at it
+  // reads the place's stand-in as it now is.
+  void FollowAtTheOccurrence(SourceFollower& follower);
+
   // Something has happened where the waits enrolled on `enrolled` watch, and
   // reached every one of them whatever it was -- a named event triggered, a
   // process terminated, an object expiring, or a change of the whole of a
@@ -138,6 +148,13 @@ class RuntimeEffects {
   // an event triggered, any write a variable's own write path did not make.
   void WakeParkedOn(
       Observable& place, const PartPath& written, const Change& change);
+
+  // Tells one occurrence that changed several places, by `tell`, which tells
+  // each of them as the change of a single place is told. What any of them
+  // woke to run at the occurrence runs once every one has been told, so
+  // nothing of the design runs between two of them: several names of one net
+  // changing at once are one change of it (LRM 10.11, 23.3.3.7).
+  void TellOneOccurrence(base::FunctionRef<void()> tell);
 
   // Asks each wait on `enrolled`, the waits on one part of a place `change`
   // may have changed, whether the change was an event for it, and runs nothing

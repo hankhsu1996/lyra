@@ -470,7 +470,11 @@ made. A clocking block's drives rely on exactly this to land, of those maturing 
 order they were made (LRM 14.16.2; [verification_constructs.md](verification_constructs.md)).
 Running it only once the waits have all been asked is what an event library does when it copies its
 listeners before calling them: no code of the design runs while the list it was reached through is
-walked.
+walked. What follows a place it does not show -- a driver giving a net the whole of an object the
+net does not show, or the storage standing for a place while a procedural continuous assignment
+covers part of it -- writes there too, before any execution the occurrence woke: its write is an
+update of its own, so a wait the occurrence reached judges the occurrence by what it left, an `iff`
+included (LRM 9.4.2.3), and everything run at it reads what follows from it.
 
 ## Deferred work is a closure submit, not a suspension
 
@@ -756,9 +760,10 @@ by bit reaches a reader of the part of the parent's net it is joined to, and an 
 reader of the other name. The written positions are the bits written of an integral net, those of
 them the net has (LRM 11.5.1), and every position of an aggregate one, whose type alone numbers its
 positions while a write names elements (LRM 7.4.5) -- a reader more, never one fewer. Storage that
-copies a place at each change of it, at once -- a net a drive the run carries gives an object's
-value to, where the net does not show that object, or the storage a force gives a port -- is written
-whenever the place is, so a write of the place reaches that storage's readers as well.
+copies a place at each change of it -- a net a drive the run carries gives an object's value to,
+where the net does not show that object, or the storage a force gives a port -- is written whenever
+the place is, before anything that write woke runs, so a write of the place reaches that storage's
+readers as well.
 
 A pass runs a reaction again where what it waits on changes after it ran. A pass begins with what
 changed before it; a reaction no rank orders runs one step after what woke it, in the order it was

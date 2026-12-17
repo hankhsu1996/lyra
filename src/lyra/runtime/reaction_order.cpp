@@ -206,9 +206,9 @@ class GraphBuilder {
   }
 
   // The edges out of waits already numbered: from a list, to each reaction
-  // waiting in it, and to whatever a follower copying the place into storage
-  // of its own writes there, at once and as part of the same write; from a
-  // whole, to every list it stands for.
+  // waiting in it, and to whatever waits on the storage a follower copying the
+  // place writes, which it writes within the same occurrence, before anything
+  // the occurrence woke runs; from a whole, to every list it stands for.
   void LayOut(WaitsReached waits) {
     std::visit(
         Overloaded{

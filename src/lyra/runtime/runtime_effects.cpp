@@ -1,6 +1,7 @@
 #include "lyra/runtime/runtime_effects.hpp"
 
 #include <cstdint>
+#include <deque>
 #include <exception>
 #include <optional>
 #include <string>
@@ -459,16 +460,45 @@ void RuntimeEffects::AssertControlOfLoop(
   });
 }
 
+namespace {
+
+// The extent of telling one occurrence to the waits it reaches, which ends
+// however the telling does. What it wakes to run at it runs once the outermost
+// such extent has ended.
+class TellingAnOccurrence {
+ public:
+  explicit TellingAnOccurrence(int& depth) : depth_(depth) {
+    ++depth_;
+  }
+  TellingAnOccurrence(const TellingAnOccurrence&) = delete;
+  auto operator=(const TellingAnOccurrence&) -> TellingAnOccurrence& = delete;
+  TellingAnOccurrence(TellingAnOccurrence&&) = delete;
+  auto operator=(TellingAnOccurrence&&) -> TellingAnOccurrence& = delete;
+  ~TellingAnOccurrence() {
+    --depth_;
+  }
+
+ private:
+  int& depth_;
+};
+
+}  // namespace
+
 // What an occurrence woke to run at it runs in the order it was woken, which is
 // the order its waits were reached in, and what waits again while running
 // waits behind every wait already reached; so executions that began to wait on
 // one event in some order run in that order at each occurrence they wait out.
 // A clocking block's drives land in the order they were made by this (LRM
 // 14.16.2). The callbacks of foreign code an occurrence made due run in that
-// order too, from the place the first of them was reached.
+// order too, from the place the first of them was reached. Before any of
+// them, every follower the occurrence told writes, in the order told, and
+// what those writes tell is told within the same extent, so that each of them
+// runs after every follower has written and none runs inside a follower's
+// write.
 void RuntimeEffects::RunWokenAtTheOccurrence() {
   Runtime& rt = AsRuntime(*this);
-  if (rt.occurrences_being_told_ != 0 || rt.woken_at_the_occurrence_.empty()) {
+  if (rt.occurrences_being_told_ != 0 ||
+      (rt.followers_told_.empty() && rt.woken_at_the_occurrence_.empty())) {
     return;
   }
   RunEachWokenAtTheOccurrence();
@@ -476,6 +506,14 @@ void RuntimeEffects::RunWokenAtTheOccurrence() {
 
 void RuntimeEffects::RunEachWokenAtTheOccurrence() {
   Runtime& rt = AsRuntime(*this);
+  {
+    const TellingAnOccurrence telling(rt.occurrences_being_told_);
+    while (!rt.followers_told_.empty()) {
+      SourceFollower* const follower = rt.followers_told_.front();
+      rt.followers_told_.pop_front();
+      follower->Follow();
+    }
+  }
   while (!rt.woken_at_the_occurrence_.empty()) {
     std::vector<std::variant<Schedulable*, VpiCallbacks*>> woken;
     woken.swap(rt.woken_at_the_occurrence_);
@@ -503,27 +541,12 @@ void RuntimeEffects::RunCallbacksAtTheOccurrence(VpiCallbacks& callbacks) {
   RunWokenAtTheOccurrence();
 }
 
+void RuntimeEffects::FollowAtTheOccurrence(SourceFollower& follower) {
+  AsRuntime(*this).followers_told_.push_back(&follower);
+  RunWokenAtTheOccurrence();
+}
+
 namespace {
-
-// The extent of telling one occurrence to the waits it reaches, which ends
-// however the telling does. What it wakes to run at it runs once the outermost
-// such extent has ended.
-class TellingAnOccurrence {
- public:
-  explicit TellingAnOccurrence(int& depth) : depth_(depth) {
-    ++depth_;
-  }
-  TellingAnOccurrence(const TellingAnOccurrence&) = delete;
-  auto operator=(const TellingAnOccurrence&) -> TellingAnOccurrence& = delete;
-  TellingAnOccurrence(TellingAnOccurrence&&) = delete;
-  auto operator=(TellingAnOccurrence&&) -> TellingAnOccurrence& = delete;
-  ~TellingAnOccurrence() {
-    --depth_;
-  }
-
- private:
-  int& depth_;
-};
 
 // Tells the observer of `membership` that an occurrence reached it, which what
 // the occurrence was does not show to have passed it by.
@@ -537,7 +560,9 @@ void Reach(RuntimeEffects& effects, WaitMembership& membership) {
           },
           [&](Reaction* reaction) { reaction->Reached(effects, membership); },
           [](SampledValue* sampled) { sampled->Reached(); },
-          [](SourceFollower* follower) { follower->Reached(); },
+          [&](SourceFollower* follower) {
+            effects.FollowAtTheOccurrence(*follower);
+          },
           [&](ProgramThreads* program) { program->RootEnded(effects); },
           [&](PropertyEvaluation* evaluation) {
             evaluation->Reached(membership);
@@ -674,6 +699,14 @@ void RuntimeEffects::WakeParkedOn(
   {
     const TellingAnOccurrence telling(AsRuntime(*this).occurrences_being_told_);
     place.TellChange(*this, written, change, accumulated);
+  }
+  RunWokenAtTheOccurrence();
+}
+
+void RuntimeEffects::TellOneOccurrence(base::FunctionRef<void()> tell) {
+  {
+    const TellingAnOccurrence telling(AsRuntime(*this).occurrences_being_told_);
+    tell();
   }
   RunWokenAtTheOccurrence();
 }

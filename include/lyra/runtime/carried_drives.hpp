@@ -57,7 +57,7 @@ class CarriedDriveNet {
 // carry it (LRM 4.8 leaves open when the target of an assignment sees the
 // update), unless the object already shows the net. Every other drive gives
 // its net the object's value as it then stands, and again at each change of
-// the object, at once, as the object's own write would have shown it.
+// the object, as an update of its own once that change has been told.
 class CarriedDrives final : public Schedulable {
  public:
   CarriedDrives();

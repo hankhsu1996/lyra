@@ -189,27 +189,36 @@ topology assembled as the design is built, never a list the net's unit gathers.
     driver's update is the net's change there, published as invariant 3 requires. One driver decides
     the positions it drives where it is the only driver reaching them, gives neither value at the
     high-impedance strength and is no three-state driver, which leaves to the net type every
-    position it does not drive (LRM 28.6), the net type contributes there at that strength and keeps
-    nothing, and every other name a connection placed them in a resolution with shows this net's
-    value. That is so where the connection made the names one simulated net (LRM 23.3.3.7): where
-    every name of a physical net is exactly its positions and holds them laid out alike, one name
-    holds the value and every other shows it where it lies, whatever drives it, so a resolution is
+    position it does not drive (LRM 28.6), and the net type contributes there at that strength and
+    keeps nothing. Which names a connection placed the positions under does not enter it: the
+    contribution is laid into every name reaching them, over the positions each holds, as a
+    resolution's result would be. Whatever lays positions -- a driver's change, a resolution, a
+    force or a release -- lays them into every name it reaches before anything waiting on any of
+    them is told, and what those waits wake to run at the occurrence runs once all are told, so no
+    name is read with its old value while another holds the new (LRM 10.11, 23.3.3.7, 9.4.2). A
+    write that telling sets off -- a driver following the name it was just told of -- is an update
+    of its own and is made once the telling is done. Each laying keeps what it moved in each name
+    apart until it has told it, since one laying can reach a physical net twice, through two parts
+    of one name that a connection made one net; so every change is told once, against what the name
+    showed before it. Where the connection made the names one simulated net (LRM 23.3.3.7), every
+    name of a physical net being exactly its positions and holding them laid out alike, one name
+    holds the value and every other shows it where it lies, whatever drives it, so positions are
     laid into that one name alone, what covers any name covers it, and nothing runs for the others.
     That name is the one whose driver is the only one, where one is, so a driver deciding the
-    positions alone writes where every name reads; it is chosen once, as the positions settle. Which
-    positions a driver decides is settled per driver over the elaborated design, once every driver
-    has attached and every connection has joined, and never where a unit is compiled. Under a
-    procedural continuous assignment the driver's writes land in its contribution, which the net
-    resolves under the assignment as any net does, so the positions it does not hold show the
-    driver's value and the rest show it once released (LRM 10.6.2). Where one driver decides the
-    whole net and carries the whole of a variable, another net, or a port declared as a variable, of
-    the net's own type, unchanged, the contribution is that object's value, so the net shows the
-    object where it lies, a wait on the net is a wait on the object, and nothing runs to carry it
-    (LRM 23.3.3, 4.8). Such a driver beside others gives the object's value at its turn and again at
-    each change of the object, and its unit compiles nothing for it in either case beyond stating
-    the drive, since what it gives is never computed. The net shows its own undriven value until the
-    driver's turn at time zero, so the first value is a change as any driver's first value is; a
-    procedural continuous assignment puts it back on its own storage, which never reaches the
+    positions alone writes where every name reads; it is chosen once, as the positions settle.
+    Whether one driver decides a physical net's positions is settled over the elaborated design,
+    once every driver has attached and every connection has joined, and never where a unit is
+    compiled. Under a procedural continuous assignment the driver's writes land in its contribution,
+    which the net resolves under the assignment as any net does, so the positions it does not hold
+    show the driver's value and the rest show it once released (LRM 10.6.2). Where one driver
+    decides the whole net and carries the whole of a variable, another net, or a port declared as a
+    variable, of the net's own type, unchanged, the contribution is that object's value, so the net
+    shows the object where it lies, a wait on the net is a wait on the object, and nothing runs to
+    carry it (LRM 23.3.3, 4.8). Such a driver beside others gives the object's value at its turn and
+    again at each change of the object, and its unit compiles nothing for it in either case beyond
+    stating the drive, since what it gives is never computed. The net shows its own undriven value
+    until the driver's turn at time zero, so the first value is a change as any driver's first value
+    is; a procedural continuous assignment puts it back on its own storage, which never reaches the
     object; and a net that shows another net shows whatever that one comes to show. Where that one
     already shows this net, directly or through others, showing it back would leave neither holding
     a value, so this net is decided by its driver as any net is. A force on the other reaches this

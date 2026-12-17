@@ -13,8 +13,10 @@ namespace lyra::runtime {
 // itself, with nothing running to carry it (LRM 23.3.3) -- or the driver of a
 // net that gives it the whole of an object where the net does not show that
 // object. It is told of every change the place sees and runs `changed` for
-// each, at once, as the place itself would have shown it, for as long as it
-// lives; it wakes nothing itself, and ending it ends what it watches. What
+// each, for as long as it lives, once the change has been told to every wait
+// it reaches and before anything the change woke runs, so that a wait reads
+// the change as it happened and everything run after it reads what follows
+// from it; it wakes nothing itself, and ending it ends what it watches. What
 // `changed` writes wakes whoever reads that, so a write to the place reaches
 // them through it.
 class SourceFollower {
@@ -31,8 +33,8 @@ class SourceFollower {
   auto operator=(SourceFollower&&) -> SourceFollower& = delete;
   ~SourceFollower();
 
-  // A change reached the place.
-  void Reached();
+  // Writes what follows from the change of the place it was told of.
+  void Follow();
 
   // The storage each change it is told of writes, as the design names it.
   [[nodiscard]] auto Gives() const -> WrittenStorage {
