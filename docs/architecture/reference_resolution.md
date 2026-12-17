@@ -264,8 +264,9 @@ Each shape below fails a requirement this doc or [`north_star.md`](north_star.md
   same code, when what changes the code is the class the climb lands on and how many scopes of that
   class it passes.
 - A referrer's unit told apart by where an upward name in its code lands. It fails invariant 8: the
-  instances of one interface under one set of parameters publish alike and are one type (LRM 25.9),
-  and a split puts some of them outside the unit a virtual interface of that type compiles against.
+  instances of one interface under one set of parameters are one type (LRM 25.9), those that
+  elaborate alike publish alike, and a split puts some of them outside the unit a virtual interface
+  of that type compiles against.
 - A route keyed or resolved by a design-global coordinate, ordinal, or instance id. It fails
   [`north_star.md`](north_star.md) invariant 5: every unit would depend on the numbering.
 - A reference whose failure to bind is silently swallowed at run time. It fails invariant 4: a

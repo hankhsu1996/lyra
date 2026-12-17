@@ -29,6 +29,7 @@
 #include "lyra/hir/primary.hpp"
 #include "lyra/hir/type_definition.hpp"
 #include "lyra/hir/value_ref.hpp"
+#include "lyra/lowering/ast_to_hir/canonical_body.hpp"
 #include "lyra/lowering/ast_to_hir/clocking_block.hpp"
 #include "lyra/lowering/ast_to_hir/constant_value.hpp"
 #include "lyra/lowering/ast_to_hir/covergroup_access.hpp"
@@ -901,7 +902,18 @@ auto LowerArbitrarySymbol(
   // The type names the instance the name reached, whether it was written
   // directly, through a port bound to it, or with a modport selected; a
   // modport narrows what is reached through the value and not which instance
-  // it is.
+  // it is. Code reaching through a virtual interface reads what the instance
+  // holds as the type's interface declares it, so an instance whose insides a
+  // defparam, a bind, a configuration rule or a library list changed, which the
+  // front end lets a handle hold only under a compatibility option, holds what
+  // no such code reads correctly.
+  if (!ElaboratedAsDeclared(handle_type->iface.body)) {
+    return diag::Fail(
+        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
+        "an interface instance whose hierarchy a defparam, a bind or a "
+        "configuration changed, as a virtual interface's value, is not yet "
+        "supported");
+  }
   auto route = unit_lowerer.RouteToScopeOrRefuse(
       frame, handle_type->iface.body, origin, span);
   if (!route) return std::unexpected(std::move(route.error()));

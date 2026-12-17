@@ -359,8 +359,8 @@ auto UnitLowerer::InternClockingAnswerType(
   switch (clocking.answer) {
     case EvaluatorAnswer::kValue:
       // An expression resolving to nothing is a name outside the interface,
-      // which what stands for a virtual interface's type leaves unresolved
-      // (LRM 25.9), so it has no type to publish.
+      // which a virtual interface instance leaves unresolved (LRM 25.9), so it
+      // has no type to publish.
       if (clocking.expression->bad()) {
         return diag::Fail(
             InternSpan(span), diag::DiagCode::kUnsupportedStructuralMember,

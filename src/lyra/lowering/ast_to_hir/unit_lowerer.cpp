@@ -349,7 +349,7 @@ auto UnitLowerer::LowerOwnBodies(Bodies& implementations)
 auto UnitLowerer::BuildsObjects() const -> bool {
   const auto* body = home_->asSymbol().as_if<slang::ast::InstanceBodySymbol>();
   return body == nullptr ||
-         VirtualInterfaceStandInOf(InstantiationOf(*body)) == nullptr;
+         VirtualInterfaceInstanceOf(InstantiationOf(*body)) == nullptr;
 }
 
 namespace {
