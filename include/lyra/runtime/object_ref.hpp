@@ -13,7 +13,7 @@ class RandomizationModes;
 class Observable;
 struct WaitMembership;
 template <class Node>
-class IntrusiveList;
+class IntrusiveHList;
 
 // The root every object the runtime holds is derived from. Whoever holds an
 // object holds it as this class, without knowing which class it is of, and
@@ -59,7 +59,7 @@ class GcObject : public ObjectHeader,
   // The waits that reached this object through a weak reference (LRM 8.30.3),
   // which its expiry does change: what the weak reference answers. They are
   // told once it has expired, never while it is being destroyed.
-  [[nodiscard]] auto Expiry() -> IntrusiveList<WaitMembership>&;
+  [[nodiscard]] auto Expiry() -> IntrusiveHList<WaitMembership>&;
 
   // Whether a write to one of this object's properties has anyone to tell.
   [[nodiscard]] auto Watched() const -> bool;

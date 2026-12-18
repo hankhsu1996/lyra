@@ -693,7 +693,7 @@ class Cell : public VariableCell {
     if (already_held()) {
       return;
     }
-    if (IntrusiveList<WaitMembership>* const waits =
+    if (IntrusiveHList<WaitMembership>* const waits =
             this->WaitsAllReadingTheWhole()) {
       overwrite();
       current_runtime().WakeParkedOn(*waits);

@@ -1,12 +1,16 @@
 #include "lyra/runtime/observable.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -39,24 +43,55 @@ struct Observable::Children {
 // when a wait first reads it and kept where it is made, since the waits
 // enrolled on it point into it.
 //
-// The runs holding a position a change moved are found as a split interval map
-// finds them: the positions are cut into pieces at both ends of every run, each
-// piece listing the runs covering it, and from each moved position the walk
-// goes to its piece, tells the runs there, and goes on from the piece's end. A
-// run read for the first time splits only the pieces holding its two ends and
-// joins the lists of the pieces it covers. What a change costs so follows the
-// pieces holding a moved position and the runs over them, and what a run costs
-// to add, the pieces it covers.
+// A run of one position -- one bit, one element -- is what nearly every such
+// wait reads, so those are kept apart from longer runs, by the position, in
+// pages of consecutive positions made when a wait first reads one of them: a
+// set of pages for each kind of wait, since the waits on one position are
+// nearly always of one kind. A position's waits so cost one list head of the
+// kind they are, and a page its share of the positions it holds. A change goes
+// from each position it moved that some page holds to the next, and tells the
+// waits there.
+//
+// The longer runs holding a position a change moved are found as a split
+// interval map finds them: the positions are cut into pieces at both ends of
+// every run, each piece listing the runs covering it, and from each moved
+// position the walk goes to its piece, tells the runs there, and goes on from
+// the piece's end. A run read for the first time splits only the pieces
+// holding its two ends and joins the lists of the pieces it covers. What a
+// change costs so follows the pieces holding a moved position and the runs
+// over them, and what a run costs to add, the pieces it covers.
 struct Observable::Runs {
-  using Entry = std::map<PositionRun, PartWaits>::value_type;
+  using Entry = std::map<PositionRun, EdgeLists>::value_type;
   using Pieces = std::map<std::int64_t, std::vector<Entry*>>;
 
-  std::map<PositionRun, PartWaits> by_run;
+  static constexpr std::int64_t kPositionsPerPage = 16;
+  struct Page {
+    std::array<IntrusiveHList<WaitMembership>, kPositionsPerPage> lists;
+  };
+  // Each kind's pages, by the first position each holds over the positions a
+  // page holds.
+  ByEdge<std::map<std::int64_t, Page>> pages;
+
+  std::map<PositionRun, EdgeLists> by_run;
   // Each piece, by where it begins, reaching to where the next one begins. The
   // last begins where the last run ends, and no run covers it.
   Pieces pieces;
 
-  [[nodiscard]] auto WaitsOn(PositionRun run) -> PartWaits& {
+  // Where `position` stands in the page holding it.
+  [[nodiscard]] static auto SlotOf(std::int64_t position) -> std::size_t {
+    return static_cast<std::uint64_t>(position) % kPositionsPerPage;
+  }
+  [[nodiscard]] static auto PageOf(std::int64_t position) -> std::int64_t {
+    return (position - static_cast<std::int64_t>(SlotOf(position))) /
+           kPositionsPerPage;
+  }
+
+  [[nodiscard]] auto WaitsOn(PositionRun run, support::EventEdge edge)
+      -> IntrusiveHList<WaitMembership>& {
+    if (run.count == 1) {
+      Page& page = pages.For(edge)[PageOf(run.first)];
+      return std::span(page.lists)[SlotOf(run.first)];
+    }
     const auto [entry, made] = by_run.try_emplace(run);
     if (made && run.count > 0) {
       const auto past = PieceBeginningAt(EndOf(run));
@@ -64,7 +99,95 @@ struct Observable::Runs {
         piece->second.push_back(&*entry);
       }
     }
-    return entry->second;
+    return entry->second.For(edge);
+  }
+
+  // The waits on `position` of each kind a page holding it keeps.
+  [[nodiscard]] auto AtPosition(std::int64_t position) -> PartWaits {
+    ByEdge<IntrusiveHList<WaitMembership>*> lists;
+    for (const support::EventEdge edge : kEveryEdge) {
+      std::map<std::int64_t, Page>& kind = pages.For(edge);
+      const auto page = kind.find(PageOf(position));
+      if (page != kind.end()) {
+        lists.For(edge) = &std::span(page->second.lists)[SlotOf(position)];
+      }
+    }
+    return PartWaits(lists);
+  }
+
+  // The first position at or after `from` some page holds, none where no page
+  // holds any.
+  [[nodiscard]] auto NextPaged(std::int64_t from) const
+      -> std::optional<std::int64_t> {
+    std::optional<std::int64_t> next;
+    for (const support::EventEdge edge : kEveryEdge) {
+      const std::map<std::int64_t, Page>& kind = pages.For(edge);
+      const auto page = kind.lower_bound(PageOf(from));
+      if (page == kind.end()) {
+        continue;
+      }
+      const std::int64_t held =
+          page->first == PageOf(from) ? from : page->first * kPositionsPerPage;
+      next = std::min(next.value_or(held), held);
+    }
+    return next;
+  }
+
+  // Visits each position some wait reads alone, in order, with its waits.
+  template <class Fn>
+  void ForEachPosition(Fn fn) {
+    for (std::optional<std::int64_t> at = FirstPaged(); at.has_value();
+         at = NextPaged(*at + 1)) {
+      const PartWaits waits = AtPosition(*at);
+      if (!waits.Empty()) {
+        fn(*at, waits);
+      }
+    }
+  }
+
+  // The first position some page holds, none where there is no page.
+  [[nodiscard]] auto FirstPaged() const -> std::optional<std::int64_t> {
+    return NextPaged(std::numeric_limits<std::int64_t>::min());
+  }
+
+  // The position past the last some page holds, of a part with a page.
+  [[nodiscard]] auto PastPaged() const -> std::int64_t {
+    std::int64_t past = std::numeric_limits<std::int64_t>::min();
+    for (const support::EventEdge edge : kEveryEdge) {
+      const std::map<std::int64_t, Page>& kind = pages.For(edge);
+      if (!kind.empty()) {
+        past = std::max(past, (kind.rbegin()->first + 1) * kPositionsPerPage);
+      }
+    }
+    return past;
+  }
+
+  // Has `tell` tell the waits on each run and each position `change` may have
+  // changed, once, with the run's first position: its least significant bit,
+  // where its positions are bits. Never folded into telling a node, which every
+  // write a wait watches goes through and most with no run to walk; the walk's
+  // registers would otherwise be saved on each.
+  template <class Tell>
+  [[gnu::noinline]] void TellMoved(const Change& change, const Tell& tell) {
+    TellMovedPositions(change, tell);
+    TellMovedRuns(change, tell);
+  }
+
+  template <class Tell>
+  void TellMovedPositions(const Change& change, const Tell& tell) {
+    const std::int64_t past = PastPaged();
+    for (std::optional<std::int64_t> from = FirstPaged(); from.has_value();) {
+      const std::optional<std::int64_t> moved = change.FirstMovedIn(
+          PositionRun{.first = *from, .count = past - *from});
+      if (!moved.has_value()) {
+        return;
+      }
+      const PartWaits waits = AtPosition(*moved);
+      if (!waits.Empty()) {
+        tell(waits, *moved, change);
+      }
+      from = NextPaged(*moved + 1);
+    }
   }
 
   // The piece beginning at `position`, made by splitting the piece holding it
@@ -82,13 +205,8 @@ struct Observable::Runs {
     return pieces.emplace_hint(after, position, holding->second);
   }
 
-  // Has `tell` tell each run holding a position `change` may have changed,
-  // once, with the run's first position: its least significant bit, where its
-  // positions are bits. Never folded into telling a node, which every write a
-  // wait watches goes through and most with no run to walk; the walk's
-  // registers would otherwise be saved on each.
   template <class Tell>
-  [[gnu::noinline]] void TellMoved(const Change& change, const Tell& tell) {
+  void TellMovedRuns(const Change& change, const Tell& tell) {
     if (pieces.empty()) {
       return;
     }
@@ -105,7 +223,7 @@ struct Observable::Runs {
       const auto piece = std::prev(pieces.upper_bound(*moved));
       for (Entry* const entry : piece->second) {
         if (!last_moved.has_value() || *last_moved < entry->first.first) {
-          tell(entry->second, entry->first.first, change);
+          tell(entry->second.Waits(), entry->first.first, change);
         }
       }
       last_moved = moved;
@@ -122,9 +240,10 @@ auto Only(std::uint32_t step) -> PositionRun {
 }
 
 // What the next wait to enrol is enrolled as. A run is the thread running it,
-// and every count this hands out is above every one it handed out before.
-auto NextEnrolment() -> std::uint64_t {
-  thread_local std::uint64_t enrolled = 0;
+// and each count this hands out is above the ones it handed out before, until
+// it wraps.
+auto NextEnrolment() -> std::uint32_t {
+  thread_local std::uint32_t enrolled = 0;
   return ++enrolled;
 }
 
@@ -152,21 +271,25 @@ void Observable::WakeReachedAlone() {
     ++TheKeptWork().counts.changes_told;
   }
   IntrusiveList<Schedulable>::BackInserter woken =
-      reached_alone_.Front().woken_by_reaching->WokenInto().PlaceInOrder();
+      current_runtime()
+          .WokenQueueIn(reached_alone_.Front().WokenByReaching()->Regions())
+          .PlaceInOrder();
   reached_alone_.ForEach([&](WaitMembership& membership) {
-    const bool was_woken = membership.woken_by_reaching->ReachedAlone(woken);
+    Reaction& reaction = *membership.WokenByReaching();
+    const bool was_woken = reaction.ReachedAlone(woken);
     if constexpr (kKeepsStatistics) {
       KeptWork& kept = TheKeptWork();
       ++kept.counts.memberships_reached;
       if (was_woken) {
         ++kept.counts.executions_woken;
-        ++kept.WorkOf(membership.woken_by_reaching->Context().procedure).woken;
+        ++kept.WorkOf(reaction.Context().procedure).woken;
       }
     }
   });
 }
 
-auto Observable::EnrolledAt(const VariablePart& part) -> PartWaits& {
+auto Observable::EnrolledAt(const VariablePart& part, support::EventEdge edge)
+    -> IntrusiveHList<WaitMembership>& {
   Node* node = &TheExtension().root;
   for (const std::uint32_t step : part.path.Steps()) {
     if (node->children == nullptr) {
@@ -175,12 +298,12 @@ auto Observable::EnrolledAt(const VariablePart& part) -> PartWaits& {
     node = &node->children->by_step[step];
   }
   if (!part.run.has_value()) {
-    return node->whole;
+    return node->whole.For(edge);
   }
   if (node->runs == nullptr) {
     node->runs = std::make_unique<Runs>();
   }
-  return node->runs->WaitsOn(*part.run);
+  return node->runs->WaitsOn(*part.run, edge);
 }
 
 // Tells the waits at `node` of `change`, what happened to its part: the waits
@@ -191,7 +314,7 @@ auto Observable::EnrolledAt(const VariablePart& part) -> PartWaits& {
 template <class Tell>
 void Observable::TellNode(Node& node, const Change& change, const Tell& tell) {
   if (!node.whole.Empty() && !change.ReachesNothing()) {
-    tell(node.whole, std::int64_t{0}, change);
+    tell(node.whole.Waits(), std::int64_t{0}, change);
   }
   if (node.runs != nullptr) {
     node.runs->TellMoved(change, tell);
@@ -271,10 +394,10 @@ void Observable::TellChange(
     RuntimeEffects& effects, const PartPath& written, const Change& change,
     bool accumulated) {
   const auto tell = Overloaded{
-      [&](IntrusiveList<WaitMembership>& enrolled) {
+      [&](IntrusiveHList<WaitMembership>& enrolled) {
         effects.TellChange(enrolled, accumulated);
       },
-      [&](PartWaits& enrolled, std::int64_t lowest, const Change& there) {
+      [&](const PartWaits& enrolled, std::int64_t lowest, const Change& there) {
         effects.TellChange(enrolled, lowest, there, accumulated);
       }};
   // A path that ends inexactly says only that the write landed somewhere
@@ -287,14 +410,15 @@ void Observable::TellChange(
 }
 
 auto Observable::WaitsAllReadingTheWhole() noexcept
-    -> IntrusiveList<WaitMembership>* {
+    -> IntrusiveHList<WaitMembership>* {
   Extension& extension = *extension_;
   Node& root = extension.root;
   if (root.children != nullptr || root.runs != nullptr ||
       root.whole.WaitsForAnEdge() || extension.accumulator != nullptr) {
     return nullptr;
   }
-  IntrusiveList<WaitMembership>& enrolled = root.whole.ForAnyChange();
+  IntrusiveHList<WaitMembership>& enrolled =
+      root.whole.For(support::EventEdge::kAnyChange);
   return enrolled.Empty() ? &reached_alone_ : &enrolled;
 }
 
@@ -303,10 +427,11 @@ void Observable::TellIntervalChange(
   TellAround(
       at, change,
       Overloaded{
-          [&](IntrusiveList<WaitMembership>& enrolled) {
+          [&](IntrusiveHList<WaitMembership>& enrolled) {
             effects.TellIntervalChange(enrolled);
           },
-          [&](PartWaits& enrolled, std::int64_t lowest, const Change& there) {
+          [&](const PartWaits& enrolled, std::int64_t lowest,
+              const Change& there) {
             effects.TellIntervalChange(enrolled, lowest, there);
           }});
 }
@@ -314,12 +439,12 @@ void Observable::TellIntervalChange(
 void Observable::Enrol(const VariablePart& part, WaitMembership& membership) {
   membership.enrolled_as = NextEnrolment();
   const bool reached_alone =
-      membership.woken_by_reaching != nullptr && part.path.IsWhole() &&
+      membership.woken_by_reaching && part.path.IsWhole() &&
       !part.run.has_value() && !support::IsAnEdge(membership.edge) &&
       !ToldPerInterval(membership) &&
       (reached_alone_.Empty() ||
-       &reached_alone_.Front().woken_by_reaching->WokenInto() ==
-           &membership.woken_by_reaching->WokenInto());
+       reached_alone_.Front().WokenByReaching()->Regions() ==
+           membership.WokenByReaching()->Regions());
   if (reached_alone && (extension_ == nullptr || !extension_->HoldsWaits())) {
     reached_alone_.PushBack(membership);
     return;
@@ -328,8 +453,9 @@ void Observable::Enrol(const VariablePart& part, WaitMembership& membership) {
   // reactions reached alone while a wait enrols, since walking them runs
   // nothing that could enrol one.
   Extension& extension = TheExtension();
-  extension.root.whole.ForAnyChange().Append(reached_alone_);
-  EnrolledAt(part).PushBack(membership);
+  extension.root.whole.For(support::EventEdge::kAnyChange)
+      .Append(reached_alone_);
+  EnrolledAt(part, membership.edge).PushBack(membership);
   if (ToldPerInterval(membership) && extension.accumulator == nullptr) {
     extension.accumulator = std::make_unique<IntervalAccumulator>();
     extension.accumulator->place = this;
@@ -459,12 +585,21 @@ auto Observable::EveryEnrolled() -> std::vector<Enrolled> {
   };
   const auto collect = [&](const PartPath& path, Node& node) {
     const auto every_edge = [](support::EventEdge) { return true; };
-    node.whole.ForEach(
+    node.whole.Waits().ForEach(
         every_edge,
         collect_one(VariablePart{.path = path, .run = std::nullopt}));
     if (node.runs != nullptr) {
+      node.runs->ForEachPosition(
+          [&](std::int64_t position, const PartWaits& waits) {
+            waits.ForEach(
+                every_edge,
+                collect_one(
+                    VariablePart{
+                        .path = path,
+                        .run = PositionRun{.first = position, .count = 1}}));
+          });
       for (auto& [run, waits] : node.runs->by_run) {
-        waits.ForEach(
+        waits.Waits().ForEach(
             every_edge, collect_one(VariablePart{.path = path, .run = run}));
       }
     }
@@ -502,14 +637,14 @@ void Observable::ForEachWaitListReachedBy(
   TellAround(
       written.path, change,
       Overloaded{
-          [&](IntrusiveList<WaitMembership>& enrolled) {
+          [&](IntrusiveHList<WaitMembership>& enrolled) {
             if (!enrolled.Empty()) {
               visit(&enrolled);
             }
           },
-          [&](PartWaits& enrolled, std::int64_t, const Change&) {
+          [&](const PartWaits& enrolled, std::int64_t, const Change&) {
             enrolled.ForEachList(
-                [&](IntrusiveList<WaitMembership>& waits) { visit(&waits); });
+                [&](IntrusiveHList<WaitMembership>& waits) { visit(&waits); });
           }});
 }
 
@@ -520,14 +655,17 @@ void Observable::ForEachWaitList(base::FunctionRef<void(WaitsReached)> visit) {
   if (extension_ == nullptr) {
     return;
   }
-  const auto visit_list = [&](IntrusiveList<WaitMembership>& waits) {
+  const auto visit_list = [&](IntrusiveHList<WaitMembership>& waits) {
     visit(&waits);
   };
   const auto visit_node = [&](const auto& self, Node& node) -> void {
-    node.whole.ForEachList(visit_list);
+    node.whole.Waits().ForEachList(visit_list);
     if (node.runs != nullptr) {
-      for (auto& [run, waits] : node.runs->by_run) {
+      node.runs->ForEachPosition([&](std::int64_t, const PartWaits& waits) {
         waits.ForEachList(visit_list);
+      });
+      for (auto& [run, waits] : node.runs->by_run) {
+        waits.Waits().ForEachList(visit_list);
       }
     }
     if (node.children != nullptr) {

@@ -659,17 +659,19 @@ struct AccessSummary {
 
 // A static process as compiled (Annex P): what kind of process it is, which
 // says when it starts with its instance and what created its thread (LRM 9.2,
-// 9.7), and the summary of what its body accesses, which the run reads where
-// the process is registered, none where the build states none: a hint the run
-// may leave unused, and one left unsaid costs the run what it would have saved,
-// never an answer. Every instance starting the process shares it, as does
-// every process alike in kind and summary, since a unit holds each distinct
-// constant once; where the source writes it is handed beside it, since a bind
-// directive may write it apart for each object (LRM 23.11). The kind is held
-// as the number a constant record writes.
+// 9.7), the summary of what its body accesses, which the run reads where the
+// process is registered, none where the build states none: a hint the run may
+// leave unused, and one left unsaid costs the run what it would have saved,
+// never an answer; and where the source writes it, where every object starting
+// it shares that. Every instance starting the process shares it, since a unit
+// holds each distinct constant once. Where the source writes it is handed
+// beside it as well, and is that alone where a bind directive wrote it apart
+// for each object (LRM 23.11), so the record states none. The kind is held as
+// the number a constant record writes.
 struct ProcessDefinition {
   std::uint8_t kind = 0;
   const AccessSummary* summary = nullptr;
+  const base::SourceLocation::Impl* written_at = nullptr;
 
   [[nodiscard]] auto Kind() const -> support::StartKind {
     return static_cast<support::StartKind>(kind);
@@ -678,28 +680,25 @@ struct ProcessDefinition {
 
 // The parts of a process that stops only at the head of its loop, each entered
 // on the object the process belongs to, erased, since one run serves the
-// processes of every class. The setup is entered on the storage the run keeps
-// for the wait too, which it builds the wait in; the pass is the loop's
+// processes of every class. The setup is entered on the process too, which it
+// has wait where the body would build its wait; the pass is the loop's
 // statements without the stop at its head, the one statement naming the wait,
 // so it is entered on the object alone. Neither stops: the run stops the
 // process at its wait once a part returns. The setup answers whether the body
 // reaches its loop, which it does unless it returns before it.
-using ReactionSetup = bool (*)(void* receiver, void* wait);
+using ReactionSetup = bool (*)(void* receiver, void* reaction);
 using ReactionPass = void (*)(void* receiver);
 
 // How a static process whose body runs to its end each time it is triggered
-// is compiled: the setup that builds the wait it stops at, the pass that runs
+// is compiled: the setup that has it wait where it stops, the pass that runs
 // the loop's statements once, the form saying how the run calls them, and the
-// storage the run keeps for the wait, which is the size and alignment of the
-// awaiter the setup builds there. A body that never stops is its setup alone,
-// and states no pass and no storage. The form is held as the number a constant
-// record writes.
+// process it is. A body that never stops is its setup alone, and states no
+// pass. The form is held as the number a constant record writes.
 struct ReactionDefinition {
   ReactionSetup setup = nullptr;
   ReactionPass pass = nullptr;
   std::uint8_t form = 0;
-  std::uint32_t wait_size = 0;
-  std::uint32_t wait_alignment = 1;
+  const ProcessDefinition* process = nullptr;
 
   [[nodiscard]] auto Form() const -> support::ReactionForm {
     return static_cast<support::ReactionForm>(form);
@@ -922,20 +921,20 @@ constexpr void ForEachField(const AccessSummary& record, const Visit& visit) {
 template <typename Visit>
 constexpr void ForEachField(
     const ProcessDefinition& record, const Visit& visit) {
-  const auto& [kind, summary] = record;
+  const auto& [kind, summary, written_at] = record;
   visit(kind);
   visit(summary);
+  visit(written_at);
 }
 
 template <typename Visit>
 constexpr void ForEachField(
     const ReactionDefinition& record, const Visit& visit) {
-  const auto& [setup, pass, form, wait_size, wait_alignment] = record;
+  const auto& [setup, pass, form, process] = record;
   visit(setup);
   visit(pass);
   visit(form);
-  visit(wait_size);
-  visit(wait_alignment);
+  visit(process);
 }
 
 template <typename Visit>

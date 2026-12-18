@@ -27,6 +27,13 @@ CheckOptions:
   - key: misc-include-cleaner.IgnoreHeaders
     value: "slang/.*;fmt/.*;spdlog/.*;toml\\+\\+/.*;yaml-cpp/.*;sys/.*"
 
+  # A downcast is checked where the class has a table of virtual functions,
+  # which `dynamic_cast` can read instead. A closed hierarchy that states which
+  # kind an object is in a field of its own, as LLVM's values do, has no such
+  # table, so its downcast is the switch over that field and nothing else.
+  - key: cppcoreguidelines-pro-type-static-cast-downcast.StrictMode
+    value: false
+
   # Google's naming conventions.
   # See: https://gist.github.com/airglow923/1fa3bda42f2b193920d7f46ee8345e04
   - key: readability-identifier-naming.ClassCase

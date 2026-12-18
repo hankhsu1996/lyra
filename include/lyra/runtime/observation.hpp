@@ -98,12 +98,18 @@ class ArmedObservation {
   }
 
  private:
+  friend class Observation;
+
   // Runs the watch, arming it or asking it as `arming` says, as its reader
   // reads.
   auto Watch(bool arming) -> bool;
 
   OwnedClosure<support::WatchSignature> watch_;
   std::optional<OwnedClosure<support::ConditionSignature>> condition_;
+  // How many observations hold it, as Rust's `Rc` counts its holders in the
+  // allocation it points at: a run is one thread, so a plain count serves,
+  // and each holder is one pointer.
+  std::uint32_t holders_ = 0;
   Reader reader_;
   bool armed_ = false;
 };
@@ -130,8 +136,8 @@ class ArmedObservation {
 class Observation {
  public:
   Observation();
-  Observation(const Observation&);
-  auto operator=(const Observation&) -> Observation&;
+  Observation(const Observation&) noexcept;
+  auto operator=(const Observation&) noexcept -> Observation&;
   Observation(Observation&&) noexcept;
   auto operator=(Observation&&) noexcept -> Observation&;
   ~Observation();
@@ -178,10 +184,27 @@ class Observation {
     return held_ == nullptr;
   }
 
- private:
-  explicit Observation(std::shared_ptr<ArmedObservation> held);
+  // The share this holds, as the object shared, leaving this holding none:
+  // for a holder keeping it in a word with other things, which makes it a
+  // share again with `FromRaw`, as Rust's `Rc::into_raw` and `Rc::from_raw`
+  // do. None where being reached decides.
+  [[nodiscard]] auto IntoRaw() && noexcept -> ArmedObservation*;
+  [[nodiscard]] static auto FromRaw(ArmedObservation* share) noexcept
+      -> Observation;
 
-  std::shared_ptr<ArmedObservation> held_;
+ private:
+  // The first share of `made`, or another share of `shared`.
+  explicit Observation(std::unique_ptr<ArmedObservation> made) noexcept;
+  explicit Observation(ArmedObservation* shared) noexcept;
+
+  // Lets go of its share, ending what it held where it was the last.
+  void Release() noexcept;
+
+  ArmedObservation* held_ = nullptr;
 };
+
+// Every place every waiting process watches holds one, so it is one pointer,
+// the share counted in what it points at.
+static_assert(sizeof(Observation) == 8);
 
 }  // namespace lyra::runtime

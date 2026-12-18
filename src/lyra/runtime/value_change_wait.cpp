@@ -2,13 +2,12 @@
 
 #include <cstddef>
 #include <span>
+#include <utility>
 
-#include "lyra/base/internal_error.hpp"
 #include "lyra/runtime/access_report.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/observation.hpp"
 #include "lyra/runtime/region.hpp"
-#include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/runtime_process.hpp"
 #include "lyra/runtime/trigger.hpp"
@@ -19,65 +18,73 @@ namespace lyra::runtime {
 
 namespace {
 
-// What an occurrence on `standing`, a wait `waiting` builds to stand for its
-// whole life, tells: the reaction where it is told directly, and otherwise the
-// wait, which wakes the frame parked on it.
-auto ObserverOf(WatchingAwaiter& standing, Runner& waiting) -> Observer {
-  if (Reaction* reaction = waiting.ToldDirectly()) {
-    return reaction;
+// Takes what each of `watched` watches now as what later changes are measured
+// from (LRM 9.4.2): where a wait begins, and again where a stopped execution
+// waits afresh (LRM 9.7).
+void ArmEach(std::span<const WaitMembership> watched) {
+  for (const WaitMembership& membership : watched) {
+    ArmItsObservation(membership);
   }
-  return &standing;
-}
-
-// The execution building a wait that stands for its whole life, which is what
-// waits on it.
-auto WaitingExecution() -> Runner& {
-  Runner* const running = current_runtime().RunningExecution();
-  if (running == nullptr) {
-    throw InternalError(
-        "WaitingExecution: a wait is built only by what runs, and nothing "
-        "runs -- please report this as a bug");
-  }
-  return *running;
 }
 
 }  // namespace
 
-StandingAwaiter::StandingAwaiter(
-    Runner& waiting, std::span<const Trigger> triggers)
-    : StandingAwaiter(waiting, triggers, WritesTold::kEach) {
+void BeginStandingWait(
+    std::span<const WaitMembership> watched, bool reached, Stopping& stopping) {
+  if (reached) {
+    ArmEach(watched);
+  }
+  stopping.UntilAnOccurrence();
 }
 
-StandingAwaiter::StandingAwaiter(
-    Runner& waiting, std::span<const Trigger* const> triggers)
+void BeginPerIntervalWait(
+    std::span<const WaitMembership> watched, bool reached, Stopping& stopping) {
+  current_runtime().EndInterval();
+  BeginStandingWait(watched, reached, stopping);
+}
+
+void SuspendPerIntervalWait() {
+  current_runtime().EndInterval();
+}
+
+void BeginContinuousWait(
+    std::span<const WaitMembership> watched, bool reached, Stopping& stopping) {
+  ArmEach(watched);
+  if (reached) {
+    stopping.LaterInThisTimeStep(RegionInSet::kActive);
+  } else {
+    stopping.UntilAnOccurrence();
+  }
+}
+
+StandingAwaiter::StandingAwaiter(std::span<const Trigger> triggers)
+    : StandingAwaiter(triggers, WritesTold::kEach) {
+}
+
+StandingAwaiter::StandingAwaiter(std::span<const Trigger* const> triggers)
     : WatchingAwaiter(OnResuming::kFlushesPendingReports, triggers.size()) {
-  const Observer observer = ObserverOf(*this, waiting);
   for (const Trigger* trigger : triggers) {
-    EnrolOnLeafAs(observer, WritesTold::kEach, *trigger);
+    EnrolOnLeaf(*trigger);
   }
 }
 
 StandingAwaiter::StandingAwaiter(
-    Runner& waiting, std::span<const Trigger> triggers, WritesTold told)
+    std::span<const Trigger> triggers, WritesTold told)
     : WatchingAwaiter(OnResuming::kFlushesPendingReports, triggers.size()) {
-  const Observer observer = ObserverOf(*this, waiting);
   for (const Trigger& trigger : triggers) {
-    EnrolOnLeafAs(observer, told, trigger);
+    EnrolOnLeaf(trigger, told);
   }
 }
 
 StandingAwaiter::~StandingAwaiter() = default;
 
-// What a change is measured from is what the expression was worth where the
-// wait begins (LRM 9.4.2). Each occurrence that reaches the wait while the
-// execution waits here moves that baseline as it is asked, so it is already
-// current unless something reached the wait while it did not.
+auto StandingAwaiter::TakeReached(const Stopping& stopping) -> bool {
+  return std::exchange(reached_while_not_waiting_, false) ||
+         stopping.WasReached();
+}
+
 void StandingAwaiter::Stop(Stopping& stopping) {
-  if (reached_while_not_waiting_ || stopping.WasReached()) {
-    ArmObservations();
-    reached_while_not_waiting_ = false;
-  }
-  stopping.UntilAnOccurrence();
+  BeginStandingWait(Enrolled(), TakeReached(stopping), stopping);
 }
 
 // Whatever moved while the process was stopped is not an occurrence this wait
@@ -92,32 +99,26 @@ void StandingAwaiter::ReachedWhileNotWaiting() {
   reached_while_not_waiting_ = true;
 }
 
-PerIntervalAwaiter::PerIntervalAwaiter(
-    Runner& waiting, std::span<const Trigger> triggers)
-    : StandingAwaiter(waiting, triggers, WritesTold::kNetChangePerInterval) {
+PerIntervalAwaiter::PerIntervalAwaiter(std::span<const Trigger> triggers)
+    : StandingAwaiter(triggers, WritesTold::kNetChangePerInterval) {
 }
 
 PerIntervalAwaiter::~PerIntervalAwaiter() = default;
 
-// It begins as the procedure's own execution ends, whose writes are no event
-// for it (LRM 9.4.2), and as it is started again, which waits afresh (LRM 9.7):
-// either way the interval under way ends first.
 void PerIntervalAwaiter::Stop(Stopping& stopping) {
-  current_runtime().EndInterval();
-  StandingAwaiter::Stop(stopping);
+  BeginPerIntervalWait(Enrolled(), TakeReached(stopping), stopping);
 }
 
 void PerIntervalAwaiter::Suspending() {
-  current_runtime().EndInterval();
+  SuspendPerIntervalWait();
 }
 
 ContinuousAwaiter::ContinuousAwaiter(
     ProcessExecution& waiting, std::span<const Trigger> triggers)
     : WatchingAwaiter(OnResuming::kKeepsPendingReports, triggers.size()),
       waiting_(&waiting) {
-  const Observer told = ObserverOf(*this, waiting);
   for (const Trigger& trigger : triggers) {
-    EnrolOnLeafAs(told, WritesTold::kEach, trigger);
+    EnrolOnLeaf(trigger);
   }
 }
 
@@ -125,24 +126,19 @@ ContinuousAwaiter::ContinuousAwaiter(
     ProcessExecution& waiting, std::span<const Trigger* const> triggers)
     : WatchingAwaiter(OnResuming::kKeepsPendingReports, triggers.size()),
       waiting_(&waiting) {
-  const Observer told = ObserverOf(*this, waiting);
   for (const Trigger* trigger : triggers) {
-    EnrolOnLeafAs(told, WritesTold::kEach, *trigger);
+    EnrolOnLeaf(*trigger);
   }
 }
 
 ContinuousAwaiter::~ContinuousAwaiter() = default;
 
-// A part whose value its leaf compares is measured from what the evaluation
-// just made read.
 void ContinuousAwaiter::Stop(Stopping& stopping) {
-  ArmObservations();
-  if (reached_while_executing_ || stopping.WasReachedWhileExecuting()) {
-    reached_while_executing_ = false;
-    stopping.LaterInThisTimeStep(RegionInSet::kActive);
-  } else {
-    stopping.UntilAnOccurrence();
-  }
+  BeginContinuousWait(
+      Enrolled(),
+      std::exchange(reached_while_executing_, false) ||
+          stopping.WasReachedWhileExecuting(),
+      stopping);
 }
 
 // A change made while the process executes may follow the evaluation's
@@ -176,7 +172,7 @@ void ReachedPlacesAwaiter::WatchReached(
     for (const Trigger& trigger : report->Reached()) {
       EnrolOnLeaf(trigger);
     }
-    for (IntrusiveList<WaitMembership>* expiry : report->Expiries()) {
+    for (IntrusiveHList<WaitMembership>* expiry : report->Expiries()) {
       EnrolOn(*expiry);
     }
     report->Clear();
@@ -217,41 +213,38 @@ void RecollectingEventAwaiter::StopAgain(Stopping& stopping) {
 }
 
 auto WaitOn(std::span<const Trigger> triggers) -> StandingAwaiter {
-  return StandingAwaiter{WaitingExecution(), triggers};
+  return StandingAwaiter{triggers};
 }
 
 auto WaitOn(std::span<const Trigger* const> triggers) -> StandingAwaiter {
-  return StandingAwaiter{WaitingExecution(), triggers};
+  return StandingAwaiter{triggers};
 }
 
 // Each wait is made where the procedure begins, before it first runs, by the
-// process the procedure runs as, which from then on runs combinational logic
+// thread the procedure runs as, which from then on runs combinational logic
 // in the dialect the wait states.
 auto WaitPerChangeOnImplicitList(const AccessReport* report)
     -> StandingAwaiter {
-  ProcessExecution& execution = current_runtime().RunningProcessExecution();
-  execution.SetCombinationalUpdates(support::CombinationalUpdates::kPerChange);
-  return StandingAwaiter{execution, report->ImplicitList()};
+  current_runtime().RunningThread().SetCombinationalUpdates(
+      support::CombinationalUpdates::kPerChange);
+  return StandingAwaiter{report->ImplicitList()};
 }
 
 auto WaitPerIntervalOnImplicitList(const AccessReport* report)
     -> PerIntervalAwaiter {
-  ProcessExecution& execution = current_runtime().RunningProcessExecution();
-  execution.SetCombinationalUpdates(
+  current_runtime().RunningThread().SetCombinationalUpdates(
       support::CombinationalUpdates::kPerInterval);
-  return PerIntervalAwaiter{execution, report->ImplicitList()};
+  return PerIntervalAwaiter{report->ImplicitList()};
 }
 
 auto WaitContinuouslyOn(std::span<const Trigger> triggers)
     -> ContinuousAwaiter {
-  return ContinuousAwaiter{
-      current_runtime().RunningProcessExecution(), triggers};
+  return ContinuousAwaiter{current_runtime().RunningThread(), triggers};
 }
 
 auto WaitContinuouslyOn(std::span<const Trigger* const> triggers)
     -> ContinuousAwaiter {
-  return ContinuousAwaiter{
-      current_runtime().RunningProcessExecution(), triggers};
+  return ContinuousAwaiter{current_runtime().RunningThread(), triggers};
 }
 
 auto WaitRecollecting() -> RecollectingEventAwaiter {

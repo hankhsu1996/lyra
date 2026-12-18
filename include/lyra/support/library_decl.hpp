@@ -1342,14 +1342,14 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     case LibraryDecl::kTrigger: {
       static constexpr LibraryDeclData kTrigger = kBuiltBy(
           kPayload(
-              "trigger", "trigger", kWordsNeedingEnd(96),
+              "trigger", "trigger", kWordsNeedingEnd(88),
               "lyra::runtime::Trigger", LifetimeCategory::kPointer),
           LibraryConstructor{.entry = BuiltinFn::kTriggerMake});
       return &kTrigger;
     }
     case LibraryDecl::kObservation: {
       static constexpr LibraryDeclData kObservation = kPayload(
-          "observation", "observation", kWordsNeedingEnd(16),
+          "observation", "observation", kWordsNeedingEnd(8),
           "lyra::runtime::Observation", LifetimeCategory::kNotAPointer);
       return &kObservation;
     }
@@ -1433,7 +1433,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     }
     case LibraryDecl::kPropertyEvaluationWait: {
       static constexpr LibraryDeclData kPropertyEvaluationWait = kWait(
-          "property evaluation wait", "property_evaluation_wait", 984,
+          "property evaluation wait", "property_evaluation_wait", 976,
           "lyra::runtime::PropertyEvaluationAwaiter");
       return &kPropertyEvaluationWait;
     }
@@ -1461,7 +1461,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     }
     case LibraryDecl::kNoThreadContext: {
       static constexpr LibraryDeclData kNoThreadContext = kPayload(
-          "no-thread context", "no_thread_context", kWordsNeedingNoEnd(96),
+          "no-thread context", "no_thread_context", kWordsNeedingNoEnd(88),
           "lyra::runtime::NoThreadContext", LifetimeCategory::kNotAPointer,
           OwnObjectMember{});
       return &kNoThreadContext;

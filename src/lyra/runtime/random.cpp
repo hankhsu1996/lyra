@@ -15,12 +15,13 @@
 namespace lyra::runtime {
 
 auto Urandom(RuntimeEffects& runtime) -> value::IntUnsigned {
-  return value::IntUnsigned::FromInt(runtime.Running().generator->NextValue());
+  return value::IntUnsigned::FromInt(
+      runtime.Running().generator.Get().NextValue());
 }
 
 auto UrandomSeeded(RuntimeEffects& runtime, std::int64_t seed)
     -> value::IntUnsigned {
-  DrawRng& rng = *runtime.Running().generator;
+  DrawRng& rng = runtime.Running().generator.Get();
   rng.Reseed(RandomSeed{static_cast<std::uint32_t>(seed)});
   return value::IntUnsigned::FromInt(rng.NextValue());
 }
@@ -35,13 +36,13 @@ auto UrandomRange(
   const std::uint64_t span = std::uint64_t{upper} - lower + 1;
   return value::IntUnsigned::FromInt(
       static_cast<std::uint32_t>(
-          lower + DrawBelow(*runtime.Running().generator, span)));
+          lower + DrawBelow(runtime.Running().generator.Get(), span)));
 }
 
 void ShufflePositions(value::DynamicArrayCore& order, RuntimeEffects& runtime) {
   const std::span positions(
       static_cast<std::uint64_t*>(order.data), order.count);
-  DrawRng& rng = *runtime.Running().generator;
+  DrawRng& rng = runtime.Running().generator.Get();
   for (std::size_t i = 0; i < positions.size(); ++i) {
     std::swap(positions[i], positions[DrawBelow(rng, i + 1)]);
   }

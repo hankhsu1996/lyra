@@ -27,6 +27,13 @@
 // wrote, so one tree gives one answer. What a run spent -- a stage's time, its
 // peak -- is read off the machine running it, and a busy one moves it from one
 // run of a tree to the next, so it is no part of this test.
+//
+// A design that speaks of what its program holds as it runs is also run, built
+// to count its run: such a program counts every block it takes and gives back,
+// as the C library measures it, so what it held after the reactions were
+// ranked, and the most it held while ranking and at any other moment, are
+// counts too. Each is held under a number of bytes a step, which is what a
+// bound on memory says.
 
 #include <algorithm>
 #include <array>
@@ -99,7 +106,13 @@ struct ThisMany {
 // bytes a unit leaves follow how much its bodies say.
 struct SomeAmount {};
 
-using Added = std::variant<ThisMany, SomeAmount>;
+// A step adds to a kind no more than this many, as a program holds no more
+// than a bound's bytes for each process it runs.
+struct AtMost {
+  std::uint64_t count = 0;
+};
+
+using Added = std::variant<ThisMany, SomeAmount, AtMost>;
 
 // What one more step of a design's size adds, by kind.
 using Adds = std::map<std::string, Added>;
@@ -138,6 +151,9 @@ constexpr std::string_view kBytes = "bytes";
 constexpr std::string_view kDeepestNesting = "deepest nesting";
 // How deep one form of a unit nests at the deepest, over every unit.
 constexpr std::string_view kNestingDepth = "nesting depth";
+// The form of what a design's program holds as it runs, which only a design
+// that speaks of it is run for.
+constexpr std::string_view kHeld = "held";
 
 // What one compile left behind and did, as the run itself recorded it: how
 // many of each kind of thing its bodies left and hold, taken together, and how
@@ -146,9 +162,11 @@ constexpr std::string_view kNestingDepth = "nesting depth";
 // body holds in one of its forms is named `form.kind`.
 using Reading = std::map<std::string, std::uint64_t>;
 
+// The command compiling `design` at `size` into `dir`, building a program that
+// counts its run where `runs`.
 auto CommandFor(
     Path path, const std::filesystem::path& design, std::uint64_t size,
-    const std::filesystem::path& dir) -> std::vector<std::string> {
+    const std::filesystem::path& dir, bool runs) -> std::vector<std::string> {
   std::vector<std::string> command;
   switch (path) {
     case Path::kCpp:
@@ -163,6 +181,9 @@ auto CommandFor(
           (dir / "program").string(),
           "--cache-dir",
           (dir / "cache").string()};
+      if (runs) {
+        command.emplace_back("--runtime-statistics");
+      }
       break;
   }
   const std::vector<std::string> common = {
@@ -250,9 +271,37 @@ struct Left {
   std::set<std::string> work;
 };
 
+// What the program built into `dir` held as it ran, each as `held.<what>`, read
+// off the statistics it writes.
+auto RunProgram(const std::filesystem::path& dir, Reading& reading)
+    -> std::expected<void, std::string> {
+  const std::filesystem::path program = dir / "program";
+  const std::vector<std::string> args = {
+      std::format("+lyra+stats={}", (dir / "run.json").string())};
+  const auto ran = RunChildProcess(program, args, std::nullopt, dir);
+  if (ExitCodeOf(ran) != 0) {
+    return std::unexpected(
+        std::format(
+            "{} {} did not run to its end:\n{}{}", program.string(), args[0],
+            ran.stdout_text, ran.stderr_text));
+  }
+  const nlohmann::json stats = ReadJson(dir / "run.json");
+  if (stats.is_discarded()) {
+    return std::unexpected(
+        std::format("{} wrote no statistics of its run", program.string()));
+  }
+  for (const auto& [what, bytes] : stats.at("held").items()) {
+    reading[std::format("{}.{}", kHeld, what)] = bytes.get<std::uint64_t>();
+  }
+  return {};
+}
+
+// What a compile left behind and did, and where `runs`, what the program it
+// built held as it ran.
 auto Compile(
     const std::filesystem::path& lyra, const std::vector<std::string>& command,
-    const std::filesystem::path& dir) -> std::expected<Left, std::string> {
+    const std::filesystem::path& dir, bool runs)
+    -> std::expected<Left, std::string> {
   std::filesystem::remove_all(dir);
   std::filesystem::create_directories(dir);
   const auto ran = RunChildProcess(lyra, command);
@@ -308,6 +357,11 @@ auto Compile(
   for (const auto& [kind, count] : stats.at("work").items()) {
     reading[kind] += count.get<std::uint64_t>();
     left.work.insert(kind);
+  }
+  if (runs) {
+    if (auto run = RunProgram(dir, reading); !run.has_value()) {
+      return std::unexpected(run.error());
+    }
   }
   return left;
 }
@@ -456,6 +510,18 @@ auto DepartedInWhatWasLeft(
                     many.count, expected);
               }
             },
+            [&](const AtMost& most) {
+              const std::uint64_t allowed = before + (most.count * growth.size);
+              if (after > allowed) {
+                departed[kind] = std::format(
+                    "{} -> {}, {:.2f} a step, where at most {} a step makes it "
+                    "at most {}",
+                    before, after,
+                    (static_cast<double>(after) - static_cast<double>(before)) /
+                        static_cast<double>(growth.size),
+                    most.count, allowed);
+              }
+            },
             [&](const SomeAmount&) {
               if (after <= before) {
                 departed[kind] = std::format(
@@ -486,26 +552,32 @@ auto CheckGrowth(
   if (!scratch.has_value()) {
     return scratch.error();
   }
+  // Only the execution backend's path builds a program to run.
+  const bool runs =
+      path == Path::kLlvm &&
+      std::ranges::any_of(growth.each_adds.at(path), [](const auto& said) {
+        return FormOf(said.first) == kHeld;
+      });
   const std::vector<std::string> small_command = CommandFor(
       path, WrittenAt(growth.design, growth.size, *scratch / "small.sv"),
-      growth.size, *scratch / "small");
+      growth.size, *scratch / "small", runs);
   const std::uint64_t middle_size = MiddleSizeOf(growth.size);
   const std::vector<std::string> middle_command = CommandFor(
       path, WrittenAt(growth.design, middle_size, *scratch / "middle.sv"),
-      middle_size, *scratch / "middle");
+      middle_size, *scratch / "middle", runs);
   const std::vector<std::string> large_command = CommandFor(
       path, WrittenAt(growth.design, 2 * growth.size, *scratch / "large.sv"),
-      2 * growth.size, *scratch / "large");
+      2 * growth.size, *scratch / "large", runs);
 
-  auto small = Compile(lyra, small_command, *scratch / "small");
+  auto small = Compile(lyra, small_command, *scratch / "small", runs);
   if (!small.has_value()) {
     return small.error();
   }
-  auto middle = Compile(lyra, middle_command, *scratch / "middle");
+  auto middle = Compile(lyra, middle_command, *scratch / "middle", runs);
   if (!middle.has_value()) {
     return middle.error();
   }
-  auto large = Compile(lyra, large_command, *scratch / "large");
+  auto large = Compile(lyra, large_command, *scratch / "large", runs);
   if (!large.has_value()) {
     return large.error();
   }
@@ -586,9 +658,10 @@ auto Trimmed(std::string_view text) -> std::string_view {
 
 // What a design's file says one more step of its size adds, along each path:
 // the kinds on its `// @each-adds:` lines, separated by commas, each followed
-// by how many where the source shows how many, and each added along every path
-// unless it ends `along <path>`, which one path makes and the other does not --
-// a file the C++ path writes for each type a design names. A design with no
+// by how many where the source shows how many, or by `at most` and how many
+// where a bound says it, and each added along every path unless it ends
+// `along <path>`, which one path makes and the other does not -- a file the
+// C++ path writes for each type a design names. A design with no
 // such line says a step adds nothing. A line that names nothing is reported
 // into `problems`, since it would read as that.
 auto EachAddsOf(
@@ -622,13 +695,23 @@ auto EachAddsOf(
       const auto [past, error] =
           std::from_chars(std::to_address(number.begin()), number_end, count);
       const bool counted = error == std::errc{} && past == number_end;
-      const std::string_view kind =
+      std::string_view kind =
           counted ? Trimmed(item.substr(0, last_word)) : item;
+      constexpr std::string_view kAtMost = " at most";
+      const bool bounded = counted && kind.ends_with(kAtMost);
+      if (bounded) {
+        kind = Trimmed(kind.substr(0, kind.size() - kAtMost.size()));
+      }
       if (!kind.empty()) {
+        Added added = SomeAmount{};
+        if (bounded) {
+          added = AtMost{.count = count};
+        } else if (counted) {
+          added = ThisMany{.count = count};
+        }
         for (const Path path : kPaths) {
           if (!along.has_value() || *along == path) {
-            adds.at(path)[std::string(kind)] =
-                counted ? Added{ThisMany{.count = count}} : Added{SomeAmount{}};
+            adds.at(path)[std::string(kind)] = added;
           }
         }
         named = true;

@@ -1,38 +1,120 @@
 #pragma once
 
-#include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "lyra/abi/records.hpp"
+#include "lyra/base/source_location.hpp"
 #include "lyra/runtime/cancellation.hpp"
+#include "lyra/runtime/region.hpp"
 #include "lyra/runtime/rng.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_process.hpp"
 #include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/time_slot.hpp"
 #include "lyra/runtime/wait.hpp"
+#include "lyra/support/scope_execution.hpp"
 
 namespace lyra::runtime {
 
+class AccessReport;
+class Runtime;
 class RuntimeEffects;
+class Reaction;
+class Scope;
+
+// The construct whose wait a reaction stops at, which its setup names as it
+// has the reaction wait: an event control a change decides (LRM 9.4.2), the
+// implicit list of an `always_comb` or `always_latch`, told each change or the
+// net change of an interval (LRM 9.2.2.2), or the sensitivity of a continuous
+// process (LRM 4.9.1). How the reaction stops there, whether resuming is a
+// report flush point, and the dialect it runs combinational logic in each
+// follow from it.
+enum class ReactionWait : std::uint8_t {
+  kEventControl,
+  kImplicitListPerChange,
+  kImplicitListPerInterval,
+  kContinuous,
+};
+
+// What is in force during one evaluation of a reaction, held by whoever runs
+// the evaluation for its length, since none of it outlives one. A reaction run
+// at an occurrence is evaluated inside another's evaluation, so the run names
+// the innermost going on, and each names the one it began inside.
+class ReactionEvaluation {
+ public:
+  // Goes on inside whatever `runtime` has going on, the innermost until it
+  // ends.
+  explicit ReactionEvaluation(Runtime& runtime) noexcept;
+  ReactionEvaluation(const ReactionEvaluation&) = delete;
+  auto operator=(const ReactionEvaluation&) -> ReactionEvaluation& = delete;
+  ReactionEvaluation(ReactionEvaluation&&) = delete;
+  auto operator=(ReactionEvaluation&&) -> ReactionEvaluation& = delete;
+  ~ReactionEvaluation();
+
+  // An evaluation of `evaluated` begins here, where the one before it ended.
+  void Begin(Reaction& evaluated) noexcept {
+    evaluated_ = &evaluated;
+    state_.BeginEvaluationOf(evaluated);
+  }
+
+  // The evaluation of `reaction` going on, here or in one this began inside;
+  // none where none is.
+  [[nodiscard]] auto Of(const Reaction& reaction) noexcept
+      -> ReactionEvaluation* {
+    ReactionEvaluation* going = this;
+    while (going != nullptr && going->evaluated_ != &reaction) {
+      going = going->outer_;
+    }
+    return going;
+  }
+
+  [[nodiscard]] auto State() noexcept -> RunningState& {
+    return state_;
+  }
+
+  // `made` is the evaluated reaction's process, made during it: held to its
+  // end, since its own ending may drop every other hold on it, and drawn from
+  // for the rest of it.
+  void Made(std::shared_ptr<RuntimeProcess> made);
+
+  // Whether a process was made during it, which is let go of only once the
+  // evaluated reaction is no longer what runs.
+  [[nodiscard]] auto HoldsWhatItMade() const noexcept -> bool {
+    return made_ != nullptr;
+  }
+  void LetGoOfWhatItMade() noexcept {
+    made_.reset();
+  }
+
+ private:
+  Runtime* runtime_;
+  ReactionEvaluation* outer_;
+  Reaction* evaluated_ = nullptr;
+  RunningState state_;
+  std::shared_ptr<RuntimeProcess> made_;
+};
 
 // A reaction: a static process whose body stops only at the head of its loop
 // (LRM 4.9.1, Annex P), each evaluation of which runs the loop's body from its
 // start. It needs a lasting identity and an evaluation the scheduler can
 // queue, and no continuation, since it always carries on from the start of its
 // body; so it is no activation, and nothing of it is a frame. It holds what
-// never changes once its setup has run -- the code of its parts, the object
-// they run on, its region set, and the wait its setup builds in the storage the
-// run keeps for it, which stands for its whole life and tells this process
-// directly -- its generator (LRM 18.14.1), and one disposition: blocked on
-// that wait, runnable, executing, stopped from outside, or terminated. Its
+// never changes once its setup has run -- the compiled definition every
+// object starting the process shares, the scope its parts run on, its number
+// among the run's procedures, the region set it runs in, and the wait its
+// setup has it stop at: which construct's, and the memberships it is enrolled
+// with, in storage the run keeps for it, which stand for its whole life and
+// tell this process directly -- the seed of its generator (LRM 18.14.1), and
+// one disposition: blocked on that wait, runnable, executing, stopped from
+// outside, or terminated. Everything else it runs in follows from those. Its
 // first evaluation calls the setup, and the first pass too where its loop runs
 // before it stops; each one after it calls a pass, a plain call returning
 // before the evaluation does; the evaluation is what stops it at its wait
@@ -45,35 +127,40 @@ class RuntimeEffects;
 // language can see: it only gives an existing process its object, which from
 // then on holds its generator, and which process control acts on through it.
 //
-// What runs is published as a runner, and the engine's loop publishes a
-// reaction as each evaluation of its pass alone begins, so its runner is its
-// first base: publishing it stores the address the loop holds.
-class Reaction final : public ProcessExecution, public Schedulable {
+// What is in force while it is evaluated is held by the run for the
+// evaluation, never by the reaction, since none of it outlives one.
+class Reaction final : public Schedulable, public ProcessExecution {
  public:
-  // `woken_into` is the queue a wake places it in, as `context` places what is
-  // woken; none where a wake runs it at the occurrence instead. `wait_storage`
-  // is where its setup builds its wait, as large as the definition states.
+  // A reaction compiled as `definition` says, the run's procedure
+  // `procedure`, which `procedure` also says the scope and the place of, in
+  // the region set of `runs_in`, a root of `program` where that is not none.
+  // `seed` starts its generator, which is made the first time it draws.
   Reaction(
-      const abi::ReactionDefinition& definition, void* object,
-      void* wait_storage, const ExecutionContext& context, DrawRng generator,
-      RegionQueue* woken_into);
+      const abi::ReactionDefinition& definition,
+      const ProcedureContext& procedure, support::ScopeExecution runs_in,
+      ProgramThreads* program, SplitSeed seed);
   Reaction(const Reaction&) = delete;
   auto operator=(const Reaction&) -> Reaction& = delete;
   Reaction(Reaction&&) = delete;
   auto operator=(Reaction&&) -> Reaction& = delete;
-  ~Reaction() override;
+  ~Reaction();
 
   // What it runs in is what it is queued and woken in as well.
-  [[nodiscard]] auto Context() const noexcept
-      -> const ExecutionContext& override {
-    return Runner::Context();
+  [[nodiscard]] auto Context() const noexcept -> ExecutionContext;
+  // The procedure it runs as, which a report names, read off what it holds
+  // for as long as the run keeps it, ended or not.
+  [[nodiscard]] auto AsProcedure() const noexcept -> ProcedureContext;
+
+  // The region set it runs in.
+  [[nodiscard]] auto Regions() const noexcept -> RegionSet {
+    return RegionsOf(runs_in_);
   }
 
   // Taken off its queue, it is evaluated: its pending deferred reports are
   // withdrawn first where its wait is a flush point and it has a process to
   // keep them (LRM 12.4.2.1, 16.4.2), since every evaluation after the first
   // resumes it from that wait.
-  auto RunQueued(RuntimeEffects& effects) -> bool override;
+  auto RunQueued(RuntimeEffects& effects) -> bool;
 
   // The same, where an evaluation is a call of its pass and nothing else,
   // which is the whole of what nearly every evaluation costs. Defined where
@@ -85,15 +172,9 @@ class Reaction final : public ProcessExecution, public Schedulable {
   void RunPassAlone(RuntimeEffects& effects, Reaction*& evaluating);
   void LandUnwound(RuntimeEffects& effects, const Unwound& unwound);
 
-  // Whether the pass just run asked for its process, which is then held to
-  // the evaluation's end, and lets go of it there, with nothing running: the
-  // evaluation's own ending may drop every other hold on it.
-  [[nodiscard]] auto HoldsWhatItsRunMade() const noexcept -> bool {
-    return made_in_run_ != nullptr;
-  }
-  void LetGoOfWhatItsRunMade() noexcept {
-    made_in_run_.reset();
-  }
+  // The generator it draws from, made now where it has none: its process's,
+  // once that is made.
+  [[nodiscard]] auto Generator() -> DrawRng&;
 
   // An occurrence reached `membership`, one of its wait's. Blocked, it is
   // woken where the occurrence is an event for that wait (LRM 9.4.2), and
@@ -113,7 +194,7 @@ class Reaction final : public ProcessExecution, public Schedulable {
       case Disposition::kSuspendedBlocked:
       case Disposition::kSuspendedRunnable:
       case Disposition::kTerminal:
-        last_reached_while_ = disposition_;
+        reached_since_wait_began_ = ReachedWhile(disposition_);
         return;
     }
     std::unreachable();
@@ -135,58 +216,50 @@ class Reaction final : public ProcessExecution, public Schedulable {
       case Disposition::kSuspendedBlocked:
       case Disposition::kSuspendedRunnable:
       case Disposition::kTerminal:
-        last_reached_while_ = disposition_;
+        reached_since_wait_began_ = ReachedWhile(disposition_);
         return false;
     }
     std::unreachable();
   }
 
-  // The queue a wake places it in, of one a wake places in a queue.
-  [[nodiscard]] auto WokenInto() const noexcept -> RegionQueue& {
-    return *woken_into_;
-  }
-
-  // Whether a wake places it in a queue, rather than running it at the
+  // Whether a wake places it in a queue, the one the run keeps for the
+  // active region of its region set, rather than running it at the
   // occurrence.
-  [[nodiscard]] auto WokenIntoAQueue() const noexcept -> bool {
-    return woken_into_ != nullptr;
+  [[nodiscard]] auto WokenIntoAQueue() const -> bool;
+
+  // Its number among the run's procedures.
+  [[nodiscard]] auto Procedure() const noexcept -> ProcedureId {
+    return ProcedureId{procedure_};
   }
 
-  // Its number among the nodes of the graph the order ranks over, which the
-  // order believes only where the node of that number is this reaction, so a
-  // number left by an earlier ranking needs no clearing.
-  [[nodiscard]] auto OrderNode() const noexcept -> std::uint32_t {
-    return order_node_;
+  // What its text accesses, read on its object; none where nothing is stated.
+  [[nodiscard]] auto Summary() const noexcept -> const abi::AccessSummary* {
+    return definition_->process->summary;
   }
-  void SetOrderNode(std::uint32_t node) noexcept {
-    order_node_ = node;
+  [[nodiscard]] auto Object() const noexcept -> Scope* {
+    return scope_;
   }
 
-  // How many places its wait watches, none before its setup builds one.
-  [[nodiscard]] auto PlacesWatched() const noexcept -> std::size_t;
+  // How many places its wait watches, none before its setup has it wait.
+  [[nodiscard]] auto PlacesWatched() const noexcept -> std::size_t {
+    return Watched().size();
+  }
 
   // Whether it has ended, after which nothing runs it again.
   [[nodiscard]] auto HasEnded() const noexcept -> bool {
     return disposition_ == Disposition::kTerminal;
   }
 
-  // Whether being reached through a membership `observation` decides for is
-  // all that wakes it there, and a wake places it in a queue: what a
-  // membership answers once as it is enrolled.
-  [[nodiscard]] auto WokenByReachingAlone(
-      const Observation& observation) const noexcept -> bool {
-    return WokenIntoAQueue() && observation.DecidesNothing();
-  }
-
   // Wakes it as an occurrence reaching such a membership does where it is
-  // blocked, which asks nothing that calls out. Answers whether it did; where
-  // it did not, nothing of it changed, and the occurrence is told it as every
+  // blocked, into `woken_into`, the queue of the active region of its region
+  // set, which asks nothing that calls out. Answers whether it did; where it
+  // did not, nothing of it changed, and the occurrence is told it as every
   // other is.
-  auto WakeIfBlocked() -> bool {
+  auto WakeIfBlocked(RegionQueue& woken_into) -> bool {
     switch (disposition_) {
       case Disposition::kBlocked:
         disposition_ = Disposition::kRunnable;
-        woken_into_->Place(*this);
+        woken_into.Place(*this);
         return true;
       case Disposition::kRunnable:
       case Disposition::kExecuting:
@@ -198,46 +271,34 @@ class Reaction final : public ProcessExecution, public Schedulable {
     std::unreachable();
   }
 
-  // Asked only while it executes, which holds what is in force for the run.
-  [[nodiscard]] auto State() -> RunningState& override;
-  // It never stops: its evaluation is what stops it.
-  [[nodiscard]] auto Leaf() -> Activation* override;
-  [[nodiscard]] auto ProcessIfMade() -> RuntimeProcess* override;
+  // Asked only while it executes: what its evaluation holds.
+  [[nodiscard]] auto State() -> RunningState&;
+  [[nodiscard]] auto ProcessIfMade() -> RuntimeProcess*;
   // Its process, made now where it has none, and kept by the run.
-  [[nodiscard]] auto Process() -> RuntimeProcess* override;
-  // The wait its setup builds tells this process.
-  [[nodiscard]] auto ToldDirectly() -> Reaction* override;
-  void SetCombinationalUpdates(support::CombinationalUpdates updates) override {
-    MutableContext().combinational_updates = updates;
-    KeepWhetherPassAlone();
-  }
+  [[nodiscard]] auto Process() -> RuntimeProcess*;
 
   // Its process, made now and handed to whoever is to keep it: an initial
   // procedure of a program is one of the program's roots (LRM 24.3).
   [[nodiscard]] auto MakeProcess() -> std::shared_ptr<RuntimeProcess>;
 
-  // Its setup has built its wait, which it holds from here on and ends with
-  // its execution.
-  void WaitBuilt(Awaiter& wait) noexcept {
-    wait_ = &wait;
-  }
+  // Its setup has it wait at the wait of `construct`, with `watched`, which
+  // are enrolled telling it and which it holds from here on and ends with its
+  // execution.
+  void WaitAt(ReactionWait construct, std::span<WaitMembership> watched);
 
   // Nothing of it runs again, the wait it held ends, and what it writes no
   // longer orders the reactions.
-  void ReleaseExecution(RuntimeEffects& effects) override;
+  void ReleaseExecution(RuntimeEffects& effects);
   // Blocked, its wait is told it stops listening; runnable, it leaves its
   // queue.
-  void StopFromOutside() override;
+  void StopFromOutside();
   // Stopped runnable, or owed a departure, it is queued; stopped blocked, its
   // wait is asked afresh (LRM 9.7).
-  void StartAgain(RuntimeEffects& effects, bool departure_due) override;
-  void TakeOffWhatRunsIt() noexcept override;
-  // An imported task's call is the foreign call that may stop, and only a body
-  // that can stop makes one.
-  [[nodiscard]] auto HasLiveForeignCall() const -> bool override;
+  void StartAgain(RuntimeEffects& effects, bool departure_due);
+  void TakeOffWhatRunsIt() noexcept;
   // Nothing of a pass outlives it, so only an evaluation holds any.
-  [[nodiscard]] auto HeldState() const -> const RunningState* override;
-  [[nodiscard]] auto Activity() const -> ProcessExecutionState override;
+  [[nodiscard]] auto HeldState() const -> const RunningState*;
+  [[nodiscard]] auto Activity() const -> ProcessExecutionState;
 
  private:
   // How it takes part in execution, the one authoritative state of it. Its
@@ -254,17 +315,76 @@ class Reaction final : public ProcessExecution, public Schedulable {
     kTerminal,
   };
 
-  // Its process, as far as the language has asked for it: not yet, the
-  // reaction holding the generator it was seeded with; made, the process
-  // holding it from then on; or ended with the reaction, after which nothing
-  // asks.
-  struct NotAskedFor {
-    DrawRng seeded;
+  // What few reactions hold: the generator it draws from, made from its seed,
+  // until its process is made and holds it, and that process from then on,
+  // which the language asks for of few; the program whose initial procedure it
+  // is, which keeps it (LRM 24.3); and where the source writes it, where a bind
+  // directive wrote that apart for each object (LRM 23.11), so its definition
+  // states none.
+  struct Extension {
+    explicit Extension(SplitSeed seed) : generator(std::in_place, seed) {
+    }
+
+    std::optional<DrawRng> generator;
+    RuntimeProcess* process = nullptr;
+    ProgramThreads* program = nullptr;
+    base::SourceLocation written_at;
   };
-  struct Made {
-    RuntimeProcess* process;
+
+  // The seed its generator starts from until something only an extension
+  // holds is asked for, and the extension, made from that seed, from then on:
+  // a lazy cell, as Rust's `LazyCell` holds what it is made from until it is
+  // made. A seed and an address share one word, as LLVM's `PointerUnion` holds
+  // a `PointerEmbeddedInt` beside a pointer: the seed gives up a bit to say
+  // which, set in the low place an aligned address leaves clear.
+  class OnDemand {
+   public:
+    // Holds `made` where it is not none, and `seed` until asked otherwise.
+    OnDemand(SplitSeed seed, std::unique_ptr<Extension> made) noexcept
+        : word_(
+              made != nullptr ? std::bit_cast<std::uintptr_t>(made.release())
+                              : (seed.value << 1U) | kHoldsSeed) {
+    }
+    OnDemand(const OnDemand&) = delete;
+    auto operator=(const OnDemand&) -> OnDemand& = delete;
+    OnDemand(OnDemand&&) = delete;
+    auto operator=(OnDemand&&) -> OnDemand& = delete;
+    ~OnDemand() {
+      const std::unique_ptr<Extension> made(IfMade());
+    }
+
+    // The extension, made now where it was not.
+    [[nodiscard]] auto Get() -> Extension& {
+      if ((word_ & kHoldsSeed) != 0) {
+        word_ = std::bit_cast<std::uintptr_t>(
+            std::make_unique<Extension>(SplitSeed{word_ >> 1U}).release());
+      }
+      return *std::bit_cast<Extension*>(word_);
+    }
+
+    // The extension, none where none was made.
+    [[nodiscard]] auto IfMade() const noexcept -> Extension* {
+      return (word_ & kHoldsSeed) != 0 ? nullptr
+                                       : std::bit_cast<Extension*>(word_);
+    }
+
+   private:
+    static constexpr std::uint64_t kHoldsSeed = 1;
+    static_assert(alignof(Extension) > kHoldsSeed);
+
+    std::uint64_t word_;
   };
-  struct Ended {};
+
+  // The extension a reaction compiled as `definition` holds from the start,
+  // where it is a root of `program` or its definition does not state where
+  // `procedure` is written; none otherwise.
+  [[nodiscard]] static auto ExtensionAtStart(
+      const abi::ReactionDefinition& definition,
+      const ProcedureContext& procedure, ProgramThreads* program,
+      SplitSeed seed) -> std::unique_ptr<Extension>;
+
+  // Where the source writes it.
+  [[nodiscard]] auto WrittenAt() const noexcept -> base::SourceLocation;
 
   // What a reach that did not wake it, made while it stood as `disposition`,
   // calls for at its next stop: while it executes, the change may have followed
@@ -310,12 +430,11 @@ class Reaction final : public ProcessExecution, public Schedulable {
   // made while it executed calls for another evaluation (LRM 4.9.1).
   void StopAtItsWait(RuntimeEffects& effects);
 
+  // Its wait begins for `stopping`, as its construct begins one.
+  void BeginItsWait(Stopping& stopping) const;
+
   // Stopped from outside as it stands now, blocked or runnable, keeping which.
   void StopAsItStands();
-
-  // Stops at its wait again once started again after being stopped from
-  // outside, which asks its construct afresh (LRM 9.7).
-  void StopAgainAtItsWait(RuntimeEffects& effects);
 
   // Carries on as its wait placed it: at once, queued to run again, or
   // blocked until an occurrence wakes it.
@@ -329,58 +448,119 @@ class Reaction final : public ProcessExecution, public Schedulable {
   // and an error that left it is reported once it has, under its procedure.
   void Land(RuntimeEffects& effects, const Unwound& unwound);
 
-  // Ends its wait, and every membership the wait made, where its setup built
-  // one.
+  // Ends every membership of its wait, where its setup had it wait.
   void EndWait() noexcept;
 
-  // Its wait, which a reaction reaching its loop has built.
-  [[nodiscard]] auto Waited() const -> Awaiter&;
+  // The construct whose wait it stops at, which it has once its setup has had
+  // it wait.
+  [[nodiscard]] auto Wait() const -> ReactionWait;
 
-  const abi::ReactionDefinition* definition_;
-  // Its definition's pass, held beside the object it is called on, since every
-  // evaluation but the first calls it and nothing else of the definition.
-  abi::ReactionPass pass_;
-  void* object_;
-  void* wait_storage_;
-  // The wait its setup built in that storage; none before the setup builds it,
-  // or once it has ended.
-  Awaiter* wait_ = nullptr;
-  // The current slot's queue of the region its context wakes it into, which
-  // lasts the whole run, so a wake writes there directly. None where it is
-  // run at the occurrence instead.
-  RegionQueue* woken_into_;
-  std::variant<NotAskedFor, Made, Ended> process_;
-  // What is in force while it executes. An evaluation leaves it as it found it
-  // -- every target entered is left, every foreign call returns, an
-  // evaluation of a waited expression ends before the part does -- so one
-  // serves every evaluation, and is in force only while one goes on.
-  RunningState running_;
-  // Its process where an evaluation made it, held to the evaluation's end as
-  // one made before is, since the evaluation's own ending may drop every other
-  // hold on it.
-  std::shared_ptr<RuntimeProcess> made_in_run_;
-  std::uint32_t order_node_ = 0;
+  // Whether resuming from its wait is a report flush point (LRM 12.4.2.1,
+  // 16.4.2), which no wait is before its setup has it wait.
+  [[nodiscard]] auto ResumesAtFlushPoint() const noexcept -> bool;
+
+  // The dialect of the `always_comb` or `always_latch` whose wait it stops at
+  // (LRM 9.2.2.2, 9.2.2.3); none for every other wait, and before its setup
+  // has it wait.
+  [[nodiscard]] auto Dialect() const noexcept
+      -> std::optional<support::CombinationalUpdates>;
+
+  // Whether each of its evaluations is an interval whose net change what it
+  // reads tells its wait (LRM 9.2.2.2); none is before its setup has it wait.
+  [[nodiscard]] auto EachEvaluationIsAnInterval() const noexcept -> bool;
+
+  // The memberships of its wait, from the first to the one last in its row;
+  // none before its setup has it wait, once it has ended, or where it watches
+  // nothing.
+  [[nodiscard]] auto Watched() const noexcept -> std::span<WaitMembership>;
+
+  // The evaluation of it going on, none where it does not execute.
+  [[nodiscard]] auto Evaluation() const -> ReactionEvaluation*;
+
+  // How far its body has come: its setup not yet called; called, and having
+  // it wait nowhere yet; or having it wait at the wait of one construct. One
+  // byte, as Rust lays out an `Option<Option<ReactionWait>>`, the first two in
+  // values no construct takes.
+  class BodyProgress {
+   public:
+    [[nodiscard]] auto SetUp() const noexcept -> bool {
+      return value_ != kNotSetUp;
+    }
+    // The construct whose wait the setup had it wait at, none before it has.
+    [[nodiscard]] auto Wait() const noexcept -> std::optional<ReactionWait> {
+      if (value_ >= kSetUpWaitingNowhere) {
+        return std::nullopt;
+      }
+      return static_cast<ReactionWait>(value_);
+    }
+
+    void BeginSetup() noexcept {
+      value_ = kSetUpWaitingNowhere;
+    }
+    void WaitAt(ReactionWait construct) noexcept {
+      value_ = std::to_underlying(construct);
+    }
+
+   private:
+    static constexpr std::uint8_t kSetUpWaitingNowhere = 0xfe;
+    static constexpr std::uint8_t kNotSetUp = 0xff;
+    static_assert(
+        std::to_underlying(ReactionWait::kContinuous) < kSetUpWaitingNowhere);
+
+    std::uint8_t value_ = kNotSetUp;
+  };
+
+  // Its number among the run's procedures. Every static process is numbered
+  // as the run brings it up, before any thread can spawn another, so its
+  // number is among the first and fits here.
+  std::uint32_t procedure_;
   // Queued to start, as every static process is (LRM Annex P).
   Disposition disposition_ = Disposition::kRunnable;
-  bool set_up_ = false;
-  // Fixed once the setup has built the wait. Whether resuming from it is a
-  // report flush point (LRM 12.4.2.1, 16.4.2).
-  bool resumes_at_flush_point_ = false;
-  // How it stood the last time an occurrence reached its wait while it was not
-  // blocked there, since the wait began; none where nothing has. It is told
-  // directly, so the wait never is, and noting how it stood is all such a
-  // reach does; the wait is handed what the note calls for as it next stops.
-  // Within one wait it executes, if at all, last before it stops, so the last
-  // reach says the most. Nothing has measured a baseline before the first
-  // stop, which is as though something had reached it while it was queued.
-  std::optional<Disposition> last_reached_while_ = Disposition::kRunnable;
+  // Whether the definition of the instance whose code it evaluates is a
+  // program's, which says the region set it runs in (LRM 24.3.1).
+  support::ScopeExecution runs_in_;
+  // What a reach of its wait made since the wait began, while it was not
+  // blocked there, calls for at its next stop; nothing where none has. It is
+  // told directly, so the wait never is, and noting this is all such a reach
+  // does; the wait is handed it as it next stops. Within one wait it
+  // executes, if at all, last before it stops, so the last reach says the
+  // most. Nothing has measured a baseline before the first stop, which is as
+  // though something had reached it while it was queued.
+  ReachSinceWaitBegan reached_since_wait_began_ =
+      ReachSinceWaitBegan::kWhileNotExecuting;
+  BodyProgress progress_;
+  const abi::ReactionDefinition* definition_;
+  // The scope its parts run on, which is the object they are called on.
+  Scope* scope_;
+  // The first membership of its wait, none before its setup has it wait, once
+  // it has ended, or where it watches nothing.
+  WaitMembership* watched_ = nullptr;
+  OnDemand on_demand_;
 };
 
-// The running reaction's setup built its wait at `wait`, in the storage the run
-// keeps for it.
-void ReactionWaitBuilt(void* wait);
+// One stands for every static process whose body stops only at the head of its
+// loop, so its size is a cost per process of the whole design; it is held to
+// it here, and changing the number is a decision the change states.
+static_assert(sizeof(Reaction) == 64);
 
-// Every reaction of the run and the storage of each one's wait, each in
+// A reaction's setup has `reaction` wait from here on as a frame holding the
+// wait of the same name would: on `triggers`, as an event control (LRM 9.4.2);
+// on the implicit list `report` settled, told each change or the net change of
+// an interval (LRM 9.2.2.2.1); or on `triggers` as a continuous process (LRM
+// 4.9.1). The triggers are read here and not kept, laid out in one array or
+// each where its builder left it.
+void ReactionWaitsOn(void* reaction, std::span<const Trigger> triggers);
+void ReactionWaitsOn(void* reaction, std::span<const Trigger* const> triggers);
+void ReactionWaitsPerChangeOnImplicitList(
+    void* reaction, const AccessReport* report);
+void ReactionWaitsPerIntervalOnImplicitList(
+    void* reaction, const AccessReport* report);
+void ReactionWaitsContinuouslyOn(
+    void* reaction, std::span<const Trigger> triggers);
+void ReactionWaitsContinuouslyOn(
+    void* reaction, std::span<const Trigger* const> triggers);
+
+// Every reaction of the run and the memberships of each one's wait, each in
 // storage that never moves, made a page at a time so that a design of millions
 // of them makes no allocation for each. They live for the run, as static
 // processes do.
@@ -393,27 +573,46 @@ class ReactionTable {
   auto operator=(ReactionTable&&) -> ReactionTable& = delete;
   ~ReactionTable();
 
+  // A reaction made as its constructor makes one from the same.
   auto Add(
-      const abi::ReactionDefinition& definition, void* object,
-      const ExecutionContext& context, DrawRng generator,
-      RegionQueue* woken_into) -> Reaction&;
+      const abi::ReactionDefinition& definition,
+      const ProcedureContext& procedure, support::ScopeExecution runs_in,
+      ProgramThreads* program, SplitSeed seed) -> Reaction&;
+
+  // `places` memberships for one reaction's wait, unlinked: from the last page
+  // where they fit there, or from a page of their own where more than a page
+  // holds.
+  auto Memberships(std::size_t places) -> std::span<WaitMembership>;
+
+  // Calls `visit` on every reaction, in the order they were added.
+  template <typename Visit>
+  void ForEach(const Visit& visit) {
+    for (std::size_t page = 0; page < pages_.size(); ++page) {
+      for (Reaction& reaction : Made(page)) {
+        visit(reaction);
+      }
+    }
+  }
 
  private:
   static constexpr std::size_t kPerPage = 256;
-  using Page = std::array<std::optional<Reaction>, kPerPage>;
-  // The bytes a page of waits' storage holds, and the alignment it starts at,
-  // which no awaiter's exceeds.
-  static constexpr std::size_t kWaitPageBytes = 16384;
-  static constexpr std::size_t kWaitPageAlignment = 16;
+  static constexpr std::size_t kMembershipsPerPage = 256;
 
-  // `size` bytes at a multiple of `alignment` for a wait, from the last page
-  // where they fit there.
-  auto WaitStorage(std::size_t size, std::size_t alignment) -> void*;
+  // The reactions page `page` holds: all it has room for, but for the last
+  // page, those made in it so far.
+  [[nodiscard]] auto Made(std::size_t page) const -> std::span<Reaction>;
 
-  std::vector<void*> wait_pages_;
-  // How many bytes of the last page of waits' storage are taken.
-  std::size_t wait_page_used_ = 0;
-  std::vector<std::unique_ptr<Page>> pages_;
+  // Declared before the reactions, so the reactions, which end the
+  // memberships they were handed, end first. A page is never resized, so a
+  // membership never moves.
+  std::vector<std::vector<WaitMembership>> membership_pages_;
+  // How many memberships of the last page are taken.
+  std::size_t memberships_used_ = 0;
+  // Storage for `kPerPage` reactions each, a reaction made in place as it is
+  // added and ended with the table, as LLVM's `SpecificBumpPtrAllocator` and
+  // rustc's `TypedArena` hold objects of one type, so a reaction takes its own
+  // size and no more.
+  std::vector<Reaction*> pages_;
   // How many reactions the last page holds.
   std::size_t used_ = 0;
 };

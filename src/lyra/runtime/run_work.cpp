@@ -192,10 +192,12 @@ auto ScopesText(const KeptWork& kept) -> std::string {
 }  // namespace
 
 constinit thread_local Usage* Charging::charged_ = nullptr;
+constinit thread_local HeldBytes* Charging::held_ = nullptr;
 constinit thread_local std::chrono::steady_clock::time_point Charging::since_{};
 
-void Charging::Begin(Usage& run) {
+void Charging::Begin(Usage& run, HeldBytes& held) {
   charged_ = &run;
+  held_ = &held;
   since_ = std::chrono::steady_clock::now();
 }
 
@@ -209,9 +211,23 @@ auto Charging::SwitchTo(Usage& next) -> Usage& {
   return outer;
 }
 
-void Charging::Allocated(std::size_t size) {
+void Charging::Allocated(std::size_t size, std::size_t block) {
   if (charged_ != nullptr) {
     charged_->bytes_allocated += size;
+  }
+  if (held_ == nullptr) {
+    return;
+  }
+  HeldBytes& held = *held_;
+  held.now += static_cast<std::int64_t>(block);
+  std::int64_t& most =
+      held.ranking ? held.most_while_ranking : held.most_while_not_ranking;
+  most = std::max(most, held.now);
+}
+
+void Charging::Released(std::size_t block) {
+  if (held_ != nullptr) {
+    held_->now -= static_cast<std::int64_t>(block);
   }
 }
 
@@ -282,6 +298,18 @@ void KeptWork::BuildingEnds(const Scope& scope) {
   being_built.pop_back();
 }
 
+// What a ranking holds as it begins is held while it runs, though it takes
+// nothing.
+void KeptWork::RankingBegins() {
+  held.ranking = true;
+  held.most_while_ranking = std::max(held.most_while_ranking, held.now);
+}
+
+void KeptWork::RankingEnds() {
+  held.ranking = false;
+  held.after_ranking = held.now;
+}
+
 auto TheKeptWork() -> KeptWork& {
   static KeptWork kept;
   return kept;
@@ -301,6 +329,8 @@ auto RunStatisticsFile(std::span<const std::string> plusargs)
 // Every kind of work is named by this file in plain text, so none needs
 // escaping.
 auto RunStatisticsText(const KeptWork& kept) -> std::string {
+  // Read before the text is made, which takes blocks of its own.
+  const HeldBytes held = kept.held;
   std::string members;
   for (const Count& one : CountsOf(kept.counts)) {
     members += std::format(
@@ -308,9 +338,13 @@ auto RunStatisticsText(const KeptWork& kept) -> std::string {
   }
   return std::format(
       "{{\n  \"work\": {{\n{}\n  }},\n  \"run\": {{{}}},\n"
+      "  \"held\": {{\"bytes after ranking\": {}, \"most bytes while "
+      "ranking\": "
+      "{}, \"most bytes while not ranking\": {}}},\n"
       "  \"procedures\": {},\n  \"scopes\": {}\n}}\n",
-      members, UsageText(kept.procedures.front().usage), ProceduresText(kept),
-      ScopesText(kept));
+      members, UsageText(kept.procedures.front().usage), held.after_ranking,
+      held.most_while_ranking, held.most_while_not_ranking,
+      ProceduresText(kept), ScopesText(kept));
 }
 
 }  // namespace lyra::runtime

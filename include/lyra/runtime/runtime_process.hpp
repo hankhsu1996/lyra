@@ -74,25 +74,25 @@ struct DeferredReportValidity {
   }
 };
 
-// What executes a process -- the frames of a thread, or a reaction's
-// evaluation. It is something that runs, and it carries out what process
-// control asks of it besides: being stopped and started again from outside,
-// being taken off whatever would run it, being released; and it answers
-// whether it is running, whether a foreign call holds it, and what of its
-// running state outlives a stop. Nothing is asked of it once it is released.
+// What executes a process -- the frames of a coroutine's thread, or a
+// reaction's evaluation, which are the two kinds of runner that run as a
+// process. It is something that runs, and it carries out what process control
+// asks of it besides: being stopped and started again from outside, being
+// taken off whatever would run it, being released; and it answers whether it
+// is running, whether a foreign call holds it, and what of its running state
+// outlives a stop. Nothing is asked of it once it is released. Each entry is a
+// switch over which of the two its runner's kind says it is.
 class ProcessExecution : public Runner {
  public:
-  explicit ProcessExecution(const ExecutionContext& context);
   ProcessExecution(const ProcessExecution&) = delete;
   auto operator=(const ProcessExecution&) -> ProcessExecution& = delete;
   ProcessExecution(ProcessExecution&&) = delete;
   auto operator=(ProcessExecution&&) -> ProcessExecution& = delete;
-  ~ProcessExecution() override;
 
   // Whether it has still to start, is running, or waits, which is what
   // `status()` reports of its process while that is neither suspended nor
   // ended (LRM 9.7).
-  [[nodiscard]] virtual auto Activity() const -> ProcessExecutionState = 0;
+  [[nodiscard]] auto Activity() const -> ProcessExecutionState;
 
   // Whether it is under way now: from being resumed or evaluated until it
   // hands control back, whatever runs inside an occurrence it makes included.
@@ -111,44 +111,43 @@ class ProcessExecution : public Runner {
 
   // Its innermost frame, which is what a process stopped or woken from outside
   // acts on. None for a reaction, which has no frame of its own.
-  [[nodiscard]] virtual auto Leaf() -> Activation* = 0;
+  [[nodiscard]] auto Leaf() -> Activation*;
 
   // Releases it, once its process has terminated: nothing of it runs or is
   // resumed again, and every wait it held ends.
-  virtual void ReleaseExecution(RuntimeEffects& effects) = 0;
+  void ReleaseExecution(RuntimeEffects& effects);
 
   // LRM 9.7 `suspend`: it stops listening for what it waits for -- what it
   // waits on told first, while it still listens -- and comes off whatever
   // would run it, keeping what it waits on, since starting it again waits for
   // that same thing. Asked only of one not running, since a process may not
   // suspend itself.
-  virtual void StopFromOutside() = 0;
+  void StopFromOutside();
 
   // LRM 9.7 `resume`: it waits again for what it was waiting for, and runs in
   // the current time step where that has already happened or it had nothing
   // left to wait for when it was stopped -- woken, but not yet run. Where a
   // departure is due it has nothing left to wait for either: it runs only to
   // take it.
-  virtual void StartAgain(RuntimeEffects& effects, bool departure_due) = 0;
+  void StartAgain(RuntimeEffects& effects, bool departure_due);
 
   // Takes it off whatever would run it, once its termination is requested:
   // nothing may run it before it settles.
-  virtual void TakeOffWhatRunsIt() noexcept = 0;
+  void TakeOffWhatRunsIt() noexcept;
 
   // Whether a foreign call it made has still to return. Such an execution
   // cannot be torn down where it stands: the frames between it and its own are
   // another language's, and they end only by running.
-  [[nodiscard]] virtual auto HasLiveForeignCall() const -> bool = 0;
+  [[nodiscard]] auto HasLiveForeignCall() const -> bool;
 
   // What is in force for it that outlives a stop: the disable targets it is
   // inside and whether it ended the run. None where nothing of it outlives
   // one.
-  [[nodiscard]] virtual auto HeldState() const -> const RunningState* = 0;
+  [[nodiscard]] auto HeldState() const -> const RunningState*;
 
-  // Takes on the dialect the wait of the `always_comb` or `always_latch` it
-  // executes states, as that procedure begins (LRM 9.2.2.2, 9.2.2.3).
-  virtual void SetCombinationalUpdates(
-      support::CombinationalUpdates updates) = 0;
+ protected:
+  using Runner::Runner;
+  ~ProcessExecution() = default;
 };
 
 // A process (LRM 9.5, 9.7): a node of the dynamic process lineage, the object
@@ -195,7 +194,7 @@ class RuntimeProcess : public ClassObject {
   // What its execution runs in, where process control reads what created its
   // thread before it acts (LRM 9.7). Read by a run stopped from outside, so it
   // may not throw.
-  [[nodiscard]] auto Context() const noexcept -> const ExecutionContext& {
+  [[nodiscard]] auto Context() const noexcept -> ExecutionContext {
     return execution_->Context();
   }
 
@@ -245,7 +244,7 @@ class RuntimeProcess : public ClassObject {
   // This process's termination (LRM 9.3.2 `join`, 9.7 `await`): what a wait
   // for it enrols on. Whatever is parked there is asked once this process
   // settles any terminal state -- normal completion or a kill.
-  [[nodiscard]] auto Termination() -> IntrusiveList<WaitMembership>& {
+  [[nodiscard]] auto Termination() -> IntrusiveHList<WaitMembership>& {
     return termination_;
   }
 
@@ -445,7 +444,7 @@ class RuntimeProcess : public ClassObject {
   // Every wait for this process to terminate -- a `join` of the fork that
   // spawned it, an `await` of it (LRM 9.3.2, 9.7) -- asked when this process
   // settles a terminal state.
-  IntrusiveList<WaitMembership> termination_;
+  IntrusiveHList<WaitMembership> termination_;
 };
 
 // A thread that is a stack of coroutine frames: its body, which it owns while
@@ -464,7 +463,7 @@ class CoroutineThread final : public ProcessExecution {
   // Ends the foreign calls still suspended when the run ends, innermost first,
   // as nested extents end, because a call made inside another is part of it.
   // Out of line, because the vehicle that carries one is only named here.
-  ~CoroutineThread() override;
+  ~CoroutineThread();
 
   // What is in force while this thread runs: the generator its randomization
   // calls draw from and a process spawned from here takes its seed out of (LRM
@@ -472,25 +471,28 @@ class CoroutineThread final : public ProcessExecution {
   // calls report through (LRM 35.5.3). It belongs to the thread rather than to
   // the run so that two foreign calls suspended on different threads never
   // share a chain.
-  [[nodiscard]] auto State() -> RunningState& override {
+  [[nodiscard]] auto State() -> RunningState& {
     return running_;
   }
 
-  [[nodiscard]] auto Leaf() -> Activation* override {
+  [[nodiscard]] auto Context() const noexcept -> ExecutionContext {
+    return context_;
+  }
+
+  [[nodiscard]] auto Leaf() -> Activation* {
     return current_leaf_;
   }
 
-  [[nodiscard]] auto ProcessIfMade() -> RuntimeProcess* override {
+  [[nodiscard]] auto ProcessIfMade() -> RuntimeProcess* {
     return process_;
   }
-  [[nodiscard]] auto Process() -> RuntimeProcess* override {
+  [[nodiscard]] auto Process() -> RuntimeProcess* {
     return process_;
   }
-  [[nodiscard]] auto ToldDirectly() -> Reaction* override {
-    return nullptr;
-  }
-  void SetCombinationalUpdates(support::CombinationalUpdates updates) override {
-    MutableContext().combinational_updates = updates;
+  // Takes on the dialect the wait of the `always_comb` or `always_latch` it
+  // executes states, as that procedure begins (LRM 9.2.2.2, 9.2.2.3).
+  void SetCombinationalUpdates(support::CombinationalUpdates updates) {
+    context_.combinational_updates = updates;
   }
 
   // The final procedures are calls one thread makes in turn (LRM 9.2.3), each
@@ -499,10 +501,10 @@ class CoroutineThread final : public ProcessExecution {
   // restore; nothing the thread itself is changes.
   [[nodiscard]] auto EnterProcedure(const ExecutionContext& context)
       -> ExecutionContext {
-    return std::exchange(MutableContext(), context);
+    return std::exchange(context_, context);
   }
   void LeaveProcedure(const ExecutionContext& left) {
-    MutableContext() = left;
+    context_ = left;
   }
 
   // The top-level frame's activation, which is what the engine schedules to
@@ -529,21 +531,21 @@ class CoroutineThread final : public ProcessExecution {
 
   // Releasing a frame destroys it, and with it every wait it held and its place
   // in any queue.
-  void ReleaseExecution(RuntimeEffects& effects) override;
+  void ReleaseExecution(RuntimeEffects& effects);
   // Its innermost frame comes off the awaiter it is parked on, which is told
   // first, or off the queue it sits in.
-  void StopFromOutside() override;
+  void StopFromOutside();
   // Its innermost frame stops again at the awaiter it was parked on, which
   // places it, or is woken where it was parked on none.
-  void StartAgain(RuntimeEffects& effects, bool departure_due) override;
-  void TakeOffWhatRunsIt() noexcept override;
-  [[nodiscard]] auto HasLiveForeignCall() const -> bool override {
+  void StartAgain(RuntimeEffects& effects, bool departure_due);
+  void TakeOffWhatRunsIt() noexcept;
+  [[nodiscard]] auto HasLiveForeignCall() const -> bool {
     return !foreign_calls_.empty();
   }
-  [[nodiscard]] auto HeldState() const -> const RunningState* override {
+  [[nodiscard]] auto HeldState() const -> const RunningState* {
     return &running_;
   }
-  [[nodiscard]] auto Activity() const -> ProcessExecutionState override {
+  [[nodiscard]] auto Activity() const -> ProcessExecutionState {
     return activity_;
   }
 
@@ -586,6 +588,7 @@ class CoroutineThread final : public ProcessExecution {
   auto DriveForeignVehicle(ForeignExecution& fe) -> bool;
 
   RuntimeProcess* process_;
+  ExecutionContext context_;
   Coroutine<void> coroutine_;
   RunningState running_;
   ProcessExecutionState activity_ = ProcessExecutionState::kCreated;

@@ -159,10 +159,10 @@ auto ClassifyUnwind() -> Unwound {
   }
 }
 
-auto CatchUnwind(abi::ReactionSetup part, void* receiver, void* wait)
+auto CatchUnwind(abi::ReactionSetup part, void* receiver, void* reaction)
     -> std::expected<bool, Unwound> {
   try {
-    return part(receiver, wait);
+    return part(receiver, reaction);
   } catch (...) {
     return std::unexpected(ClassifyUnwind());
   }

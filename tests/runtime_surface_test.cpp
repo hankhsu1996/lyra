@@ -218,14 +218,14 @@ auto IsTheDesignsOwn(std::string_view mangled, std::string_view demangled)
 // type its design shaped therefore carries these; each is a few comparisons.
 // The list is what makes that a decision rather than a drift: an entry is added
 // only with the reason it has to be read where it is used.
-constexpr std::array<std::string_view, 10> kFoldedByTheWritePath = {
+constexpr std::array<std::string_view, 11> kFoldedByTheWritePath = {
     // Asked by every store of a cell or a net as it opens, whether the write
     // has anything to consult beyond the reactions it wakes with nothing
     // asked; where it has not, which is nearly every write, the second is all
     // the write asks before its compare.
     "lyra::runtime::Observable::Extended() const",
     "lyra::runtime::Observable::HasReachedAlone() const",
-    "lyra::runtime::IntrusiveList<lyra::runtime::WaitMembership>::Empty() "
+    "lyra::runtime::IntrusiveHList<lyra::runtime::WaitMembership>::Empty() "
     "const",
     // Asked by every write of a net, and by every store of a cell with
     // anything else to consult, whether any wait is enrolled; and what that
@@ -233,7 +233,8 @@ constexpr std::array<std::string_view, 10> kFoldedByTheWritePath = {
     // by the edge each waits for.
     "lyra::runtime::Observable::HasEnrolled() const",
     "lyra::runtime::Observable::Extension::HoldsWaits() const",
-    "lyra::runtime::PartWaits::Empty() const",
+    "lyra::runtime::EdgeLists::Empty() const",
+    "lyra::runtime::EdgeLists::WaitsForAnEdge() const",
     // Whether a procedural continuous assignment overrides a cell's writes,
     // which a store of a cell with anything else to consult asks, and what
     // that question reads.

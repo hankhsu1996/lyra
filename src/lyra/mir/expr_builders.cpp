@@ -129,6 +129,12 @@ auto SourceLocationAddress(const CompilationUnit& unit, source::SpanId piece)
   return StaticDataAddress(unit, SourceLocation{.piece = piece});
 }
 
+auto SuppliedPositionIndex(const CompilationUnit& unit, source::SpanId piece)
+    -> std::optional<std::size_t> {
+  const std::optional<SuppliedPositions>& supplied = unit.supplied_positions;
+  return supplied.has_value() ? supplied->IndexOf(piece) : std::nullopt;
+}
+
 auto SourceLocationPieces(const CompilationUnit& unit)
     -> std::vector<source::SpanId> {
   std::vector<source::SpanId> pieces;

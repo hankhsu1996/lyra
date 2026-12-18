@@ -133,7 +133,9 @@ void BoundMembers::Move(
     };
     for (const Observable::Enrolled& enrolled : from->EveryEnrolled()) {
       WaitMembership& membership = *enrolled.membership;
-      if (!follows(membership.through)) {
+      const ErasedReference* const through =
+          membership.deciding_and_through.Through();
+      if (!follows(through)) {
         continue;
       }
       // A per-interval observer stops listening here and starts listening
@@ -142,8 +144,7 @@ void BoundMembers::Move(
       if (ToldPerInterval(membership)) {
         current_runtime().EndInterval();
       }
-      const PartPath watched =
-          enrolled.part.path.StripPrefix(membership.through->path);
+      const PartPath watched = enrolled.part.path.StripPrefix(through->path);
       membership.Unlink();
       if (to != nullptr) {
         to->Enrol(

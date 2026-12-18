@@ -10,6 +10,7 @@
 #include <optional>
 #include <span>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -53,17 +54,54 @@ constexpr auto AfterRankedComponent(std::uint32_t numbered) -> Arrival {
   return Arrival{numbered} << 32U;
 }
 
-// A writer that is a process run as a coroutine, whose writes are taken to
-// arrive at the start of a pass: taking them as arriving apart from every
-// other change would rank every reaction one writes beside another source, a
-// flop whose clock and reset two procedures write among them, which costs each
-// run of those a step to save a run again only where the coroutine was woken
-// in the middle of the pass.
-struct Coroutine {};
+// A node of the graph the ranking walks: a reaction, whose edges are what it
+// writes, or waits some write reaches.
+using Node = std::variant<Reaction*, WaitsReached>;
 
-// A node of the graph the ranking walks: a writer, a reaction, or waits some
-// write reaches. A reaction is a writer as well where it states writes.
-using Node = std::variant<Coroutine, Reaction*, WaitsReached>;
+// The steps out of `waits`: to each reaction waiting in a list, handed to
+// `reader`; to whatever waits on the storage a follower copying the place
+// writes, which it writes within the same occurrence, before anything the
+// occurrence woke runs; and from a whole to every list it stands for. The last
+// two are handed to `reach`. Nothing else a wait tells writes anything the
+// order sees.
+template <class Reader>
+void ForEachStepOut(
+    const WaitsReached& waits, const Reader& reader,
+    base::FunctionRef<void(WaitsReached)> reach) {
+  std::visit(
+      Overloaded{
+          [&](IntrusiveHList<WaitMembership>* list) {
+            list->ForEach([&](WaitMembership& membership) {
+              std::visit(
+                  Overloaded{
+                      [&](Reaction* waiting) { reader(*waiting); },
+                      [&](SourceFollower* follower) {
+                        std::visit(
+                            Overloaded{
+                                [](std::monostate) {},
+                                [&](Observable* place) {
+                                  reach(WholePlace{.place = place});
+                                },
+                                [&](NetName* net) {
+                                  reach(WholeNet{.net = net});
+                                }},
+                            follower->Gives());
+                      },
+                      [](WatchingAwaiter*) {}, [](SampledValue*) {},
+                      [](ProgramThreads*) {}, [](PropertyEvaluation*) {},
+                      [](DumpWatch*) {}, [](CallbackWatch*) {}},
+                  membership.observer.Get());
+            });
+          },
+          [&](const WholePlace& whole) { whole.place->ForEachWaitList(reach); },
+          [&](const WholeNameAlone& whole) {
+            whole.name->ForEachWaitListUnderThisNameAlone(reach);
+          },
+          [&](const WholeNet& whole) {
+            whole.net->ForEachWaitListOfWhole(reach);
+          }},
+      waits);
+}
 
 // The graph from writers through the waits their writes reach to the
 // reactions waiting there, by number, each node's successors one run of
@@ -167,15 +205,10 @@ class GraphBuilder {
   explicit GraphBuilder(Graph& graph) : graph_(&graph) {
   }
 
-  // A writer's node: the reaction, which keeps its number, or a coroutine.
-  void NumberWriter(const ReactionOrder::Writer& writer) {
-    std::visit(
-        Overloaded{
-            [&](Reaction* reaction) {
-              reaction->SetOrderNode(Number(reaction));
-            },
-            [&](const std::weak_ptr<RuntimeProcess>&) { Number(Coroutine{}); }},
-        writer);
+  // Numbers `reaction`, a writer no write has reached, once every node
+  // numbered before it has begun its edges, and begins its edges.
+  void BeginWriter(Reaction& reaction) {
+    Begin(NodeOf(&reaction));
   }
 
   // Begins the edges of the next node in number order, answering it; none
@@ -186,10 +219,40 @@ class GraphBuilder {
     if (node == graph_->nodes.size()) {
       return std::nullopt;
     }
-    graph_->first_successor.push_back(
-        static_cast<std::uint32_t>(graph_->successors.size()));
-    from_ = node;
+    Begin(node);
     return node;
+  }
+
+  // Whether `reaction` is numbered, as a writer or as a write reached it.
+  [[nodiscard]] auto Holds(const Reaction& reaction) const -> bool {
+    const auto procedure = static_cast<std::size_t>(reaction.Procedure().value);
+    return procedure < reactions_.size() && reactions_[procedure] != kNone;
+  }
+
+  // The node numbered for `reached`, none where no write reached it.
+  [[nodiscard]] auto Find(const WaitsReached& reached) const
+      -> std::optional<std::uint32_t> {
+    const auto numbered = [](const auto& by_key,
+                             const auto* key) -> std::optional<std::uint32_t> {
+      const auto entry = by_key.find(key);
+      if (entry == by_key.end()) {
+        return std::nullopt;
+      }
+      return entry->second;
+    };
+    return std::visit(
+        Overloaded{
+            [&](IntrusiveHList<WaitMembership>* list) {
+              return numbered(lists_, list);
+            },
+            [&](const WholePlace& whole) {
+              return numbered(places_, whole.place);
+            },
+            [&](const WholeNameAlone& whole) {
+              return numbered(names_, whole.name);
+            },
+            [&](const WholeNet& whole) { return numbered(nets_, whole.net); }},
+        reached);
   }
 
   void Finish() {
@@ -205,29 +268,17 @@ class GraphBuilder {
             }};
   }
 
-  // The edges out of waits already numbered: from a list, to each reaction
-  // waiting in it, and to whatever waits on the storage a follower copying the
-  // place writes, which it writes within the same occurrence, before anything
-  // the occurrence woke runs; from a whole, to every list it stands for.
-  void LayOut(WaitsReached waits) {
-    std::visit(
-        Overloaded{
-            [&](IntrusiveList<WaitMembership>* list) {
-              list->ForEach([&](WaitMembership& membership) {
-                ++visits_;
-                LayOutMembership(membership);
-              });
-            },
-            [&](const WholePlace& whole) {
-              whole.place->ForEachWaitList(Reach());
-            },
-            [&](const WholeNameAlone& whole) {
-              whole.name->ForEachWaitListUnderThisNameAlone(Reach());
-            },
-            [&](const WholeNet& whole) {
-              whole.net->ForEachWaitListOfWhole(Reach());
-            }},
-        waits);
+  // The edges out of waits already numbered, one for each step out of them.
+  void LayOut(const WaitsReached& waits) {
+    ForEachStepOut(
+        waits,
+        [&](Reaction& reader) {
+          ++visits_;
+          const std::uint32_t to = NodeOf(&reader);
+          ++memberships_reached_[to];
+          EdgeTo(to);
+        },
+        Reach());
   }
 
   // How many memberships of the reaction numbered `node` the walk reached.
@@ -241,31 +292,10 @@ class GraphBuilder {
   }
 
  private:
-  // The edge out of a list to what one wait in it tells: a reaction, or the
-  // storage a follower of the place writes. Nothing else a wait tells writes
-  // anything the order sees.
-  void LayOutMembership(const WaitMembership& membership) {
-    std::visit(
-        Overloaded{
-            [&](Reaction* reader) {
-              const std::uint32_t to = NodeOf(reader);
-              ++memberships_reached_[to];
-              EdgeTo(to);
-            },
-            [&](SourceFollower* follower) {
-              std::visit(
-                  Overloaded{
-                      [](std::monostate) {},
-                      [&](Observable* place) {
-                        EdgeToWaits(WholePlace{.place = place});
-                      },
-                      [&](NetName* net) { EdgeToWaits(WholeNet{.net = net}); }},
-                  follower->Gives());
-            },
-            [](WatchingAwaiter*) {}, [](SampledValue*) {},
-            [](ProgramThreads*) {}, [](PropertyEvaluation*) {},
-            [](DumpWatch*) {}, [](CallbackWatch*) {}},
-        membership.observer);
+  void Begin(std::uint32_t node) {
+    graph_->first_successor.push_back(
+        static_cast<std::uint32_t>(graph_->successors.size()));
+    from_ = node;
   }
 
   void EdgeToWaits(WaitsReached reached) {
@@ -281,21 +311,18 @@ class GraphBuilder {
     return number;
   }
 
-  // A reaction's number: the one it keeps, believed only where the node of
-  // that number is the reaction, since it was numbered by an earlier ranking
-  // otherwise.
+  // A reaction's number, found by its number among the run's procedures.
   auto NodeOf(Reaction* reaction) -> std::uint32_t {
-    const std::uint32_t node = reaction->OrderNode();
-    if (node < graph_->nodes.size()) {
-      if (Reaction* const* numbered =
-              std::get_if<Reaction*>(&graph_->nodes[node]);
-          numbered != nullptr && *numbered == reaction) {
-        return node;
-      }
+    const auto procedure =
+        static_cast<std::size_t>(reaction->Procedure().value);
+    if (procedure >= reactions_.size()) {
+      reactions_.resize(procedure + 1, kNone);
     }
-    const std::uint32_t numbered = Number(reaction);
-    reaction->SetOrderNode(numbered);
-    return numbered;
+    std::uint32_t& node = reactions_[procedure];
+    if (node == kNone) {
+      node = Number(reaction);
+    }
+    return node;
   }
 
   auto NodeOf(const WaitsReached& reached) -> std::uint32_t {
@@ -308,7 +335,7 @@ class GraphBuilder {
     };
     return std::visit(
         Overloaded{
-            [&](IntrusiveList<WaitMembership>* list) {
+            [&](IntrusiveHList<WaitMembership>* list) {
               return numbered(lists_, list);
             },
             [&](const WholePlace& whole) {
@@ -334,11 +361,15 @@ class GraphBuilder {
   // The node whose edges last gained one into each node.
   std::vector<std::uint32_t> last_source_;
   std::vector<std::uint32_t> memberships_reached_;
+  // The node numbered for each reaction, by its number among the run's
+  // procedures, which every static process takes as the run brings it up, so
+  // the reactions' are among the first; none for one not numbered.
+  std::vector<std::uint32_t> reactions_;
   // The node numbered for each list of waits and for each whole, one map per
   // kind, since one address can stand for two nodes: a place holds its first
   // list of waits at its own address, and a name of a net stands both for the
   // net written whole and for the waits under it alone.
-  std::unordered_map<const IntrusiveList<WaitMembership>*, std::uint32_t>
+  std::unordered_map<const IntrusiveHList<WaitMembership>*, std::uint32_t>
       lists_;
   std::unordered_map<const Observable*, std::uint32_t> places_;
   std::unordered_map<const NetName*, std::uint32_t> names_;
@@ -346,100 +377,170 @@ class GraphBuilder {
   std::uint64_t visits_ = 0;
 };
 
+// Takes each node a write of a process run as a coroutine reaches to be reached
+// at the start of a pass, which is when such a write is taken to arrive:
+// taking it as arriving apart from every other change would rank every
+// reaction one writes beside another source, a flop whose clock and reset two
+// procedures write among them, which costs each run of those a step to save a
+// run again only where the coroutine was woken in the middle of the pass.
+// Waits the graph does not hold are reached by no reaction's write, so a
+// reaction waiting there already takes what reaches it there to arrive at the
+// start; the walk goes on past them only through a follower waiting there, to
+// the waits it writes, and expands each whole once.
+class StartMarker {
+ public:
+  StartMarker(const GraphBuilder& builder, std::span<Arrival> earliest)
+      : builder_(&builder), earliest_(earliest) {
+  }
+
+  [[nodiscard]] auto Reach() -> base::FunctionRef<void(WaitsReached)> {
+    return {this, [](void* marker, WaitsReached reached) {
+              static_cast<StartMarker*>(marker)->Mark(reached);
+            }};
+  }
+
+  [[nodiscard]] auto Visits() const -> std::uint64_t {
+    return visits_;
+  }
+
+ private:
+  void Mark(const WaitsReached& reached) {
+    ++visits_;
+    if (const std::optional<std::uint32_t> node = builder_->Find(reached)) {
+      earliest_[*node] = kAtTheStart;
+      return;
+    }
+    const bool first_time = std::visit(
+        Overloaded{
+            [](IntrusiveHList<WaitMembership>*) { return true; },
+            [&](const WholePlace& whole) {
+              return places_.insert(whole.place).second;
+            },
+            [&](const WholeNameAlone& whole) {
+              return names_.insert(whole.name).second;
+            },
+            [&](const WholeNet& whole) {
+              return nets_.insert(whole.net).second;
+            }},
+        reached);
+    if (first_time) {
+      ForEachStepOut(reached, [](const Reaction&) {}, Reach());
+    }
+  }
+
+  const GraphBuilder* builder_;
+  std::span<Arrival> earliest_;
+  // The wholes expanded, one set per kind, since one address can stand for
+  // two: a name of a net stands both for the net written whole and for the
+  // waits under it alone.
+  std::unordered_set<const Observable*> places_;
+  std::unordered_set<const NetName*> names_;
+  std::unordered_set<const NetName*> nets_;
+  std::uint64_t visits_ = 0;
+};
+
 }  // namespace
 
-ReactionOrder::ReactionOrder(bool enabled) : keeps_writes_(enabled) {
+ReactionOrder::ReactionOrder(bool enabled) : orders_(enabled) {
 }
 
-void ReactionOrder::AddWrites(
-    Writer writer, std::span<const AccessReport::PartOfStorage> written) {
-  if (!keeps_writes_) {
+void ReactionOrder::AddCoroutine(
+    std::weak_ptr<RuntimeProcess> process, const abi::AccessSummary* summary,
+    void* object) {
+  if (!orders_) {
     return;
   }
-  writers_.push_back(
-      WriterWrites{.writer = std::move(writer), .count = written.size()});
-  writes_.insert(writes_.end(), written.begin(), written.end());
+  coroutines_.push_back(
+      CoroutineWriter{
+          .process = std::move(process), .summary = summary, .object = object});
   stale_ = true;
 }
 
-void ReactionOrder::RankAfresh() {
+void ReactionOrder::RankAfresh(ReactionTable& reactions) {
   stale_ = false;
+  if (!orders_) {
+    return;
+  }
+  const RankingUnderWay<kKeepsStatistics> ranking;
   for (Reaction* const reaction : ranked_reactions_) {
-    reaction->rank = 0;
+    reaction->SetRank(0);
   }
   ranked_reactions_.clear();
 
-  // A writer that has ended writes nothing more, so it goes with its writes,
-  // and the writes of those kept move down to follow one another again.
-  std::size_t kept_writers = 0;
-  std::size_t kept_writes = 0;
-  std::size_t next_write = 0;
-  for (std::size_t at = 0; at < writers_.size(); ++at) {
-    const std::size_t first = next_write;
-    next_write += writers_[at].count;
-    const bool ended = std::visit(
-        Overloaded{
-            [](Reaction* reaction) { return reaction->HasEnded(); },
-            [](const std::weak_ptr<RuntimeProcess>& process) {
-              const std::shared_ptr<RuntimeProcess> held = process.lock();
-              return held == nullptr || held->IsTerminated();
-            }},
-        writers_[at].writer);
-    if (ended) {
-      continue;
-    }
-    if (kept_writes != first) {
-      std::move(
-          writes_.begin() + static_cast<std::ptrdiff_t>(first),
-          writes_.begin() + static_cast<std::ptrdiff_t>(next_write),
-          writes_.begin() + static_cast<std::ptrdiff_t>(kept_writes));
-    }
-    kept_writes += writers_[at].count;
-    if (kept_writers != at) {
-      writers_[kept_writers] = std::move(writers_[at]);
-    }
-    ++kept_writers;
-  }
-  writers_.erase(
-      writers_.begin() + static_cast<std::ptrdiff_t>(kept_writers),
-      writers_.end());
-  writes_.erase(
-      writes_.begin() + static_cast<std::ptrdiff_t>(kept_writes),
-      writes_.end());
+  // A coroutine that has ended writes nothing more, so it goes.
+  std::erase_if(coroutines_, [](const CoroutineWriter& coroutine) {
+    const std::shared_ptr<RuntimeProcess> held = coroutine.process.lock();
+    return held == nullptr || held->IsTerminated();
+  });
 
-  // The writers take the first numbers, in order, and every other node the
-  // next one as an edge first reaches it.
+  // Hands the waits each write `writes_` holds reaches to `reach`.
+  const auto walk_written = [&](base::FunctionRef<void(WaitsReached)> reach) {
+    for (const AccessReport::PartOfStorage& write : writes_.Written()) {
+      std::visit(
+          Overloaded{
+              [](std::monostate) {},
+              [&](Observable* place) {
+                place->ForEachWaitListReachedBy(write.part, reach);
+              },
+              [&](NetName* net) {
+                net->ForEachWaitListReachedBy(write.part, reach);
+              }},
+          write.storage);
+    }
+  };
+  // What `reaction` writes as it runs, read off its definition's summary on
+  // its object into `writes_`; nothing once it has ended.
+  const auto report_writes = [&](const Reaction& reaction) {
+    writes_.Clear();
+    if (!reaction.HasEnded() && reaction.Summary() != nullptr) {
+      writes_.ReportAccesses(reaction.Summary(), reaction.Object());
+    }
+  };
+
+  // The graph is what the reactions' writes reach, since only a reaction's
+  // write can arrive after the start of a pass: a reaction takes a node as its
+  // first write is found or as a write reaches it, and waits as an edge first
+  // reaches them. A reaction whose writes and whose waits no such write
+  // reaches can be ranked by nothing, and takes no node.
   Graph graph;
   GraphBuilder builder(graph);
-  for (const WriterWrites& entry : writers_) {
-    builder.NumberWriter(entry.writer);
-  }
-  next_write = 0;
-  while (const std::optional<std::uint32_t> node = builder.BeginNext()) {
-    if (*node < writers_.size()) {
-      for (const AccessReport::PartOfStorage& write :
-           std::span(writes_).subspan(next_write, writers_[*node].count)) {
-        std::visit(
-            Overloaded{
-                [](std::monostate) {},
-                [&](Observable* place) {
-                  place->ForEachWaitListReachedBy(write.part, builder.Reach());
-                },
-                [&](NetName* net) {
-                  net->ForEachWaitListReachedBy(write.part, builder.Reach());
-                }},
-            write.storage);
-      }
-      next_write += writers_[*node].count;
-      continue;
+  const auto lay_out_reached = [&] {
+    while (const std::optional<std::uint32_t> node = builder.BeginNext()) {
+      const Node reached = graph.nodes[*node];
+      std::visit(
+          Overloaded{
+              [&](Reaction* reaction) {
+                report_writes(*reaction);
+                walk_written(builder.Reach());
+              },
+              [&](const WaitsReached& waits) { builder.LayOut(waits); }},
+          reached);
     }
-    if (const WaitsReached* const waits =
-            std::get_if<WaitsReached>(&graph.nodes[*node])) {
-      builder.LayOut(*waits);
+  };
+  reactions.ForEach([&](Reaction& reaction) {
+    if (builder.Holds(reaction)) {
+      return;
     }
-  }
+    report_writes(reaction);
+    if (writes_.Written().empty()) {
+      return;
+    }
+    builder.BeginWriter(reaction);
+    walk_written(builder.Reach());
+    lay_out_reached();
+  });
   builder.Finish();
   const auto count = static_cast<std::uint32_t>(graph.nodes.size());
+
+  // A coroutine that has not ended writes what its summary states, each write
+  // taken to arrive at the start of a pass.
+  std::vector<Arrival> earliest(count, kWithoutEnd);
+  StartMarker start(builder, earliest);
+  for (const CoroutineWriter& coroutine : coroutines_) {
+    writes_.Clear();
+    writes_.ReportAccesses(coroutine.summary, coroutine.object);
+    walk_written(start.Reach());
+  }
 
   // A reaction runs again in a pass where what it waits on changes after it
   // ran, which is where one change reaches it along two ways that arrive at
@@ -460,7 +561,6 @@ void ReactionOrder::RankAfresh() {
   // of one, and which storage it reaches is known only as the pass runs (LRM
   // 11.5.3).
   const Components components = StronglyConnectedComponents(graph);
-  std::vector<Arrival> earliest(count, kWithoutEnd);
   std::vector<Arrival> latest(count, kAtTheStart);
   std::vector<std::uint32_t> below(count, 0);
   std::vector<std::uint32_t> ranked_heights;
@@ -534,7 +634,7 @@ void ReactionOrder::RankAfresh() {
     rank_at[at] += rank_at[at - 1];
   }
   for (std::size_t at = 0; at < ranked_reactions_.size(); ++at) {
-    ranked_reactions_[at]->rank = rank_at[ranked_heights[at]];
+    ranked_reactions_[at]->SetRank(rank_at[ranked_heights[at]]);
   }
 
   const std::uint32_t ranks = rank_at.back();
@@ -544,7 +644,7 @@ void ReactionOrder::RankAfresh() {
   if constexpr (kKeepsStatistics) {
     RunWork& counts = TheKeptWork().counts;
     counts.reactions_ranked = ranked_reactions_.size();
-    counts.ranking_visits += builder.Visits();
+    counts.ranking_visits += builder.Visits() + start.Visits();
   }
 }
 

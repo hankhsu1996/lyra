@@ -97,11 +97,6 @@ inline constexpr ProcedureContext kNoProcedure{};
 // takes on each one's of these as it calls it (LRM 9.2.3).
 struct ExecutionContext {
   ProcedureContext procedure;
-  // The initialization RNG of the module, interface or program instance, or of
-  // the package, its declaration belongs to, which seeds the static processes
-  // and static initializers there and the objects those initializers make
-  // (LRM 18.14.1). Borrowed, and held for the run.
-  InitializationRng* seeds = nullptr;
   // The region set the execution is placed in, which is the one its thread
   // started in, whatever the code it runs was declared in (LRM 24.3.1, 24.5).
   RegionSet regions = kActiveRegionSet;
@@ -156,13 +151,6 @@ struct ExecutionContext {
     return observing;
   }
 
-  // The next generator of the initialization RNG here (LRM 18.14.1): a static
-  // process's, a static initializer's, and that of an assertion's action the
-  // end of the run starts, which nothing hands one over to.
-  [[nodiscard]] auto SplitInitializationRng() const -> DrawRng {
-    return seeds->Split();
-  }
-
   // Whether it runs an `always_comb` or `always_latch` told each change of
   // what it reads (LRM 9.2.2.2).
   [[nodiscard]] auto RunsCombinationalLogicPerChange() const -> bool {
@@ -194,6 +182,42 @@ struct ExecutionContext {
   }
 };
 
+// The generator what runs draws from: one that exists, or that of a reaction
+// being evaluated, which is made the first time it is drawn from, since most
+// static processes never draw.
+class GeneratorInForce {
+ public:
+  GeneratorInForce() = default;
+  explicit GeneratorInForce(DrawRng& generator) : generator_(&generator) {
+  }
+
+  [[nodiscard]] auto Get() -> DrawRng& {
+    if (generator_ == nullptr) [[unlikely]] {
+      generator_ = &GeneratorOf(*drawn_for_);
+    }
+    return *generator_;
+  }
+
+  // The generator of `evaluated`, made where first drawn from.
+  void DrawFor(Reaction& evaluated) noexcept {
+    generator_ = nullptr;
+    drawn_for_ = &evaluated;
+  }
+
+  // `generator` from here on: a reaction's process made while it runs holds
+  // the reaction's generator from then on.
+  void DrawFrom(DrawRng& generator) noexcept {
+    generator_ = &generator;
+  }
+
+ private:
+  // The generator of `reaction`, made now where it has none.
+  [[nodiscard]] static auto GeneratorOf(Reaction& reaction) -> DrawRng&;
+
+  DrawRng* generator_ = nullptr;
+  Reaction* drawn_for_ = nullptr;
+};
+
 // What is in force while something runs. Five things are: the generator a
 // randomization call draws from (LRM 18.14), the disable targets it is inside
 // (LRM 9.6.2), the DPI-C import calls it is inside (LRM 35.5.3), the
@@ -204,29 +228,33 @@ struct ExecutionContext {
 // each is read from whatever is running rather than passed in.
 //
 // A thread of frames owns one for its whole life, so two foreign calls
-// suspended on different threads never share a chain. A reaction holds one
-// that is in force only while it runs, and code that runs on no thread one for
-// its single run, which is why this is not state of a process: a variable
-// declaration assignment runs before any procedure starts (LRM 10.5, 26.2),
-// and a `$strobe` argument is evaluated after every process of its time step
-// has run (LRM 21.2.2), and both can reach every one of them.
+// suspended on different threads never share a chain. An evaluation of a
+// reaction takes one the run keeps for each evaluation going on at once, since
+// nothing of it outlives the evaluation, and code that runs on no thread holds
+// one for its single run, which is why this is not state of a process: a
+// variable declaration assignment runs before any procedure starts (LRM 10.5,
+// 26.2), and a `$strobe` argument is evaluated after every process of its time
+// step has run (LRM 21.2.2), and both can reach every one of them.
 //
 // The generator is not among what this owns. A process's is the generator of
 // the object the process is, which its `srandom()` seeds (LRM 18.13.3), so it
 // survives a suspension with the process; code on no thread keeps its own
-// beside this.
+// beside this. A reaction's is made the first time it is drawn from.
 struct RunningState {
   // What runs draws from `generator`, and an object it makes takes the next
   // split of `object_seeds` where there is one -- a static initializer's
   // object is seeded from its instance's initialization RNG (LRM 18.14.1) --
   // and of `generator` otherwise, as a thread seeds the objects it makes.
-  // `owner` is the process whose thread this is the state of, or null for what
-  // never stops inside a disable target: a reaction's run, and code on
-  // no thread.
+  // `owner` is the process whose thread this is the state of, or null for code
+  // on no thread, which never stops inside a disable target.
   RunningState(
       DrawRng& generator, InitializationRng* object_seeds,
       RuntimeProcess* owner)
-      : generator(&generator), object_seeds(object_seeds), targets(owner) {
+      : generator(generator), object_seeds(object_seeds), targets(owner) {
+  }
+  // What one evaluation of a reaction holds: it stops inside no disable
+  // target, and is no static initializer.
+  RunningState() : object_seeds(nullptr), targets(nullptr) {
   }
   RunningState(const RunningState&) = delete;
   auto operator=(const RunningState&) -> RunningState& = delete;
@@ -234,9 +262,18 @@ struct RunningState {
   auto operator=(RunningState&&) -> RunningState& = delete;
   ~RunningState() = default;
 
+  // Holds what an evaluation of `evaluated` begins with. An evaluation leaves
+  // the targets it entered and the foreign calls it made as it found them, so
+  // only what it draws from and whether it ended the run are set afresh.
+  void BeginEvaluationOf(Reaction& evaluated) noexcept {
+    generator.DrawFor(evaluated);
+    ended_the_run = false;
+  }
+
   // The generator of an object made now (LRM 18.14.1).
-  [[nodiscard]] auto ObjectGenerator() const -> DrawRng {
-    return object_seeds != nullptr ? object_seeds->Split() : generator->Split();
+  [[nodiscard]] auto ObjectGenerator() -> DrawRng {
+    return object_seeds != nullptr ? object_seeds->Split()
+                                   : generator.Get().Split();
   }
 
   // The generator of work handed over now to run where no thread runs it -- a
@@ -244,12 +281,11 @@ struct RunningState {
   // action. It depends only on what runs and how many it has handed over, so
   // the order other threads run in does not move it (LRM 18.14.2), and handing
   // it over moves nothing what runs draws next (LRM 18.14).
-  [[nodiscard]] auto HandOff() const -> DrawRng {
-    return generator->HandOff();
+  [[nodiscard]] auto HandOff() -> DrawRng {
+    return generator.Get().HandOff();
   }
 
-  // Never null.
-  DrawRng* generator;
+  GeneratorInForce generator;
   // Null where an object takes its generator from `generator`.
   InitializationRng* object_seeds;
   EnclosingTargets targets;
@@ -265,43 +301,51 @@ struct RunningState {
   bool ended_the_run = false;
 };
 
-// What is running: the frames of a process's thread, a reaction's
-// evaluation, or code on no thread. The runtime holds one at a time, and the
-// code running reads from it what is in force, what it runs in and the process
-// it is (LRM 9.5). Each is installed where it starts to run, and one that can
-// start inside another puts back what it displaced where it stops, so a run
-// started inside another -- a frame a reaction's pass starts, code on no thread
-// an effect enters -- leaves the outer one in place on its return. A reaction's
-// pass alone, which the engine's loop calls with nothing around it, has nothing
-// to put back.
+// What is running: the frames of a coroutine's thread, a reaction's
+// evaluation, or code on no thread.
+enum class RunnerKind : std::uint8_t {
+  kCoroutineThread,
+  kReaction,
+  kNoThreadRun,
+};
+
+// What is running. The runtime holds one at a time, and the code running reads
+// from it what is in force, what it runs in and the process it is (LRM 9.5).
+// Each is installed where it starts to run, and one that can start inside
+// another puts back what it displaced where it stops, so a run started inside
+// another -- a frame a reaction's pass starts, code on no thread an effect
+// enters -- leaves the outer one in place on its return. A reaction's pass
+// alone, which the engine's loop calls with nothing around it, has nothing to
+// put back.
+//
+// The kinds are three and fixed, and one stands for every static process, so
+// it states which it is in a byte rather than through a table of functions, as
+// an LLVM value states its subclass; each entry below is a switch over that
+// byte.
 class Runner {
  public:
-  explicit Runner(const ExecutionContext& context);
   Runner(const Runner&) = delete;
   auto operator=(const Runner&) -> Runner& = delete;
   Runner(Runner&&) = delete;
   auto operator=(Runner&&) -> Runner& = delete;
-  virtual ~Runner();
+
+  [[nodiscard]] auto Kind() const noexcept -> RunnerKind {
+    return kind_;
+  }
 
   // What is in force while it runs.
-  [[nodiscard]] virtual auto State() -> RunningState& = 0;
+  [[nodiscard]] auto State() -> RunningState&;
   // What it runs in: its region set, its procedure, what created its thread.
   // Read by every nonblocking assignment, for its region and its procedure,
   // and by a run stopped from outside and a crash's report, so it may not
-  // throw.
-  [[nodiscard]] auto Context() const noexcept -> const ExecutionContext& {
-    return context_;
-  }
+  // throw. A value, since a reaction holds only what tells it apart from the
+  // reactions written alike and answers the rest from what they share.
+  [[nodiscard]] auto Context() const noexcept -> ExecutionContext;
   // The process it runs as, where that has an object: none for code on no
   // thread, and none yet for a reaction the language has not asked about.
-  [[nodiscard]] virtual auto ProcessIfMade() -> RuntimeProcess* = 0;
+  [[nodiscard]] auto ProcessIfMade() -> RuntimeProcess*;
   // The same, its object made now where the language asks for it.
-  [[nodiscard]] virtual auto Process() -> RuntimeProcess* = 0;
-  // This, where it is a reaction, which an occurrence on the wait it builds
-  // to stand for its whole life tells directly, since it waits on nothing
-  // else; none for a thread, whose wait wakes the frame parked on it, and for
-  // code on no thread.
-  [[nodiscard]] virtual auto ToldDirectly() -> Reaction* = 0;
+  [[nodiscard]] auto Process() -> RuntimeProcess*;
 
   // Whether a departure may have been made due for it since it was last found
   // to owe none (LRM 9.6.2, 9.7, 20.2). Whatever makes one due -- a disable of
@@ -323,15 +367,14 @@ class Runner {
   }
 
  protected:
-  // What it runs in, for a kind whose context changes while it runs: a thread
-  // calling the final procedures in turn, and a process taking on the dialect
-  // its `always_comb` or `always_latch` states as it begins.
-  [[nodiscard]] auto MutableContext() noexcept -> ExecutionContext& {
-    return context_;
+  // Nothing is ever destroyed through this class, since whatever holds one
+  // holds what it is.
+  explicit Runner(RunnerKind kind) : kind_(kind) {
   }
+  ~Runner() = default;
 
  private:
-  ExecutionContext context_;
+  RunnerKind kind_;
   bool departure_may_be_due_ = false;
 };
 
@@ -347,7 +390,8 @@ class NoThreadRun final : public Runner {
   NoThreadRun(
       DrawRng generator, InitializationRng* object_seeds,
       const ExecutionContext& context, Runner* displaced)
-      : Runner(context),
+      : Runner(RunnerKind::kNoThreadRun),
+        context_(context),
         generator_(generator),
         state_(generator_, object_seeds, nullptr),
         displaced_(displaced) {
@@ -356,12 +400,14 @@ class NoThreadRun final : public Runner {
   auto operator=(const NoThreadRun&) -> NoThreadRun& = delete;
   NoThreadRun(NoThreadRun&&) = delete;
   auto operator=(NoThreadRun&&) -> NoThreadRun& = delete;
-  ~NoThreadRun() override;
+  ~NoThreadRun();
 
-  [[nodiscard]] auto State() -> RunningState& override;
-  [[nodiscard]] auto ProcessIfMade() -> RuntimeProcess* override;
-  [[nodiscard]] auto Process() -> RuntimeProcess* override;
-  [[nodiscard]] auto ToldDirectly() -> Reaction* override;
+  [[nodiscard]] auto State() -> RunningState& {
+    return state_;
+  }
+  [[nodiscard]] auto Context() const noexcept -> ExecutionContext {
+    return context_;
+  }
 
   // What was running before this started, none where nothing was.
   [[nodiscard]] auto Displaced() const -> Runner* {
@@ -369,6 +415,7 @@ class NoThreadRun final : public Runner {
   }
 
  private:
+  ExecutionContext context_;
   DrawRng generator_;
   RunningState state_;
   Runner* displaced_;

@@ -12,7 +12,7 @@
 namespace lyra::runtime {
 
 ProgramThreads::ProgramThreads() {
-  roots_ending_.observer = this;
+  roots_ending_.observer = Observer(this);
   roots_.AllEndedCondition().PushBack(roots_ending_);
 }
 

@@ -2,16 +2,26 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <iterator>
 #include <memory>
 #include <new>
 #include <span>
+#include <type_traits>
+#include <variant>
 
+#include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/closure.hpp"
 #include "lyra/runtime/effect_storage.hpp"
+#include "lyra/runtime/reaction.hpp"
+#include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 
 namespace lyra::runtime {
+
+// A copy of what made an effect is given back with the effect's bytes and
+// never ended, which only a type with nothing to end allows.
+static_assert(std::is_trivially_destructible_v<ProcedureContext>);
 
 namespace {
 
@@ -32,15 +42,45 @@ auto EffectAt(detail::EffectPlace* place) -> ClosureValue* {
   return static_cast<ClosureValue*>(MadeBehind(place));
 }
 
+// The first multiple of `alignment` at or past `offset`.
+auto AlignedUp(std::size_t offset, std::size_t alignment) -> std::size_t {
+  return (offset + alignment - 1) / alignment * alignment;
+}
+
+// How far past the start of its bytes an effect handed out at `alignment`
+// begins: the first multiple of that alignment past a whole place, which lies
+// right in front of it.
+auto EffectOffset(std::size_t alignment) -> std::size_t {
+  return AlignedUp(sizeof(detail::EffectPlace), alignment);
+}
+
+// Where the bytes holding `place` and its effect begin.
+auto StartOf(detail::EffectPlace* place) -> void* {
+  return std::prev(
+      static_cast<std::byte*>(MadeBehind(place)),
+      static_cast<std::ptrdiff_t>(EffectOffset(place->alignment)));
+}
+
 }  // namespace
+
+auto detail::ProcedureOf(const EffectMaker& maker) noexcept
+    -> ProcedureContext {
+  return std::visit(
+      Overloaded{
+          [](const Reaction* reaction) { return reaction->AsProcedure(); },
+          [](const ProcedureContext* copy) { return *copy; }},
+      maker.Get());
+}
 
 OwnedEffect::~OwnedEffect() {
   if (place_ == nullptr) {
     return;
   }
-  const detail::EffectPlace place = *place_;
+  void* const start = StartOf(place_);
+  const std::size_t bytes = place_->bytes;
+  const std::size_t alignment = place_->alignment;
   EffectAt(place_)->End();
-  storage_->Release(place.start, place.bytes, place.alignment);
+  storage_->Release(start, bytes, alignment);
 }
 
 void OwnedEffect::Call() const {
@@ -55,22 +95,40 @@ DeferredEffects::~DeferredEffects() {
 auto DeferredEffects::Allocate(std::size_t size, std::size_t alignment)
     -> void* {
   // The place lies right in front of the effect, so the effect starts at the
-  // first multiple of its alignment, and of the place's, past a whole place.
+  // first multiple of its alignment, and of the place's, past a whole place;
+  // a copy of what made it, where it holds one, follows the effect.
   const std::size_t aligned = std::max(alignment, alignof(detail::EffectPlace));
-  const std::size_t offset =
-      (sizeof(detail::EffectPlace) + aligned - 1) / aligned * aligned;
-  const std::size_t bytes = offset + size;
-  void* const start = storage_->Allocate(bytes, aligned);
-  void* const made =
-      std::span{static_cast<std::byte*>(start), bytes}.subspan(offset).data();
-  std::construct_at(
-      PlaceOf(made), detail::EffectPlace{
-                         .next = nullptr,
-                         .start = start,
-                         .bytes = bytes,
-                         .alignment = aligned,
-                         .made_by = ProcedureMakingEffects()});
-  return made;
+  const std::size_t offset = EffectOffset(aligned);
+  const auto hold = [&](std::size_t bytes) -> std::span<std::byte> {
+    return {static_cast<std::byte*>(storage_->Allocate(bytes, aligned)), bytes};
+  };
+  const auto place = [&](std::span<std::byte> held,
+                         detail::EffectMaker made_by) -> void* {
+    void* const made = held.subspan(offset).data();
+    std::construct_at(
+        PlaceOf(made), detail::EffectPlace{
+                           .next = nullptr,
+                           .made_by = made_by,
+                           .bytes = static_cast<std::uint32_t>(held.size()),
+                           .alignment = static_cast<std::uint32_t>(aligned)});
+    return made;
+  };
+  return std::visit(
+      Overloaded{
+          [&](const Reaction* reaction) {
+            return place(hold(offset + size), detail::EffectMaker(*reaction));
+          },
+          [&](const ProcedureContext& procedure) {
+            const std::size_t copy_at =
+                AlignedUp(offset + size, alignof(ProcedureContext));
+            const std::span<std::byte> held =
+                hold(copy_at + sizeof(ProcedureContext));
+            void* const copy_in = held.subspan(copy_at).data();
+            const ProcedureContext& copy = *std::construct_at(
+                static_cast<ProcedureContext*>(copy_in), procedure);
+            return place(held, detail::EffectMaker(copy));
+          }},
+      WhatMakesEffects());
 }
 
 void DeferredEffects::Commit(void* made) {

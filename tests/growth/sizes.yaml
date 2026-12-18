@@ -29,10 +29,12 @@ concatenation_operands: 256
 condition_series: 256
 coverage_items_each_asked_once: 32
 enum_members: 256
+flops_in_one_scope: 256
 format_items: 192
 generate_blocks_each_asked_once: 64
 instance_array: 512
 interface_names_each_asked_once: 32
+latches_in_one_scope: 256
 listed_operands: 520
 loop_choosing_by_outer_index: 100
 loop_counted_by_outer_index: 128

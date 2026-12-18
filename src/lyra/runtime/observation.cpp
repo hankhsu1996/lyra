@@ -36,11 +36,61 @@ auto ArmedObservation::Watch(bool arming) -> bool {
 }
 
 Observation::Observation() = default;
-Observation::Observation(const Observation&) = default;
-auto Observation::operator=(const Observation&) -> Observation& = default;
-Observation::Observation(Observation&&) noexcept = default;
-auto Observation::operator=(Observation&&) noexcept -> Observation& = default;
-Observation::~Observation() = default;
+
+Observation::Observation(const Observation& other) noexcept
+    : Observation(other.held_) {
+}
+
+auto Observation::operator=(const Observation& other) noexcept -> Observation& {
+  if (this != &other) {
+    Release();
+    *this = Observation(other.held_);
+  }
+  return *this;
+}
+
+Observation::Observation(Observation&& other) noexcept
+    : held_(std::exchange(other.held_, nullptr)) {
+}
+
+auto Observation::operator=(Observation&& other) noexcept -> Observation& {
+  if (this != &other) {
+    Release();
+    held_ = std::exchange(other.held_, nullptr);
+  }
+  return *this;
+}
+
+Observation::~Observation() {
+  Release();
+}
+
+Observation::Observation(std::unique_ptr<ArmedObservation> made) noexcept
+    : Observation(made.release()) {
+}
+
+Observation::Observation(ArmedObservation* shared) noexcept : held_(shared) {
+  if (held_ != nullptr) {
+    ++held_->holders_;
+  }
+}
+
+void Observation::Release() noexcept {
+  if (held_ != nullptr && --held_->holders_ == 0) {
+    const std::unique_ptr<ArmedObservation> last(held_);
+  }
+  held_ = nullptr;
+}
+
+auto Observation::IntoRaw() && noexcept -> ArmedObservation* {
+  return std::exchange(held_, nullptr);
+}
+
+auto Observation::FromRaw(ArmedObservation* share) noexcept -> Observation {
+  Observation adopted;
+  adopted.held_ = share;
+  return adopted;
+}
 
 auto Observation::OnReaching() -> Observation {
   return Observation{};
@@ -48,21 +98,21 @@ auto Observation::OnReaching() -> Observation {
 
 auto Observation::OfWatch(OwnedClosure<support::WatchSignature> watch)
     -> Observation {
-  return Observation{std::make_shared<ArmedObservation>(
+  return Observation{std::make_unique<ArmedObservation>(
       std::move(watch), std::nullopt, ArmedObservation::Reader::kTheDesign)};
 }
 
 auto Observation::OfWatchQualified(
     OwnedClosure<support::WatchSignature> watch,
     OwnedClosure<support::ConditionSignature> condition) -> Observation {
-  return Observation{std::make_shared<ArmedObservation>(
+  return Observation{std::make_unique<ArmedObservation>(
       std::move(watch), std::move(condition),
       ArmedObservation::Reader::kTheDesign)};
 }
 
 auto Observation::OfPart(OwnedClosure<support::WatchSignature> watch)
     -> Observation {
-  return Observation{std::make_shared<ArmedObservation>(
+  return Observation{std::make_unique<ArmedObservation>(
       std::move(watch), std::nullopt, ArmedObservation::Reader::kTheTool)};
 }
 
@@ -84,10 +134,6 @@ auto Observation::Fires() const -> bool {
 
 auto Observation::QualifierHolds() const -> bool {
   return held_ == nullptr || held_->QualifierHolds();
-}
-
-Observation::Observation(std::shared_ptr<ArmedObservation> held)
-    : held_(std::move(held)) {
 }
 
 }  // namespace lyra::runtime

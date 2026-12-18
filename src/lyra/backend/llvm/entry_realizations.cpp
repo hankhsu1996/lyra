@@ -1368,7 +1368,10 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kDisable:
     case support::BuiltinFn::kRegisterCoroutine:
     case support::BuiltinFn::kRegisterReaction:
-    case support::BuiltinFn::kReactionWaitBuilt:
+    case support::BuiltinFn::kReactionWaitsOn:
+    case support::BuiltinFn::kReactionWaitsPerChangeOnImplicitList:
+    case support::BuiltinFn::kReactionWaitsPerIntervalOnImplicitList:
+    case support::BuiltinFn::kReactionWaitsContinuouslyOn:
     case support::BuiltinFn::kRegisterFinal:
     case support::BuiltinFn::kRunAssertionAction:
     case support::BuiltinFn::kEnterScopeStaticInit:

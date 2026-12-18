@@ -9,31 +9,64 @@
 
 namespace lyra::runtime {
 
-// The waits enrolled at one part of a place, kept apart by what each waits
-// for -- any change of the part, or a posedge, a negedge or either edge of its
-// least significant bit (LRM 9.4.2) -- as a signal keeps an event for each. A
-// change visits the waits for an edge only where that bit made it, and visits
-// the ones it does in the order they were enrolled, whatever each waits for.
+// What each wait on a part may wait for: any change of the part, or a posedge,
+// a negedge or either edge of its least significant bit (LRM 9.4.2).
+inline constexpr std::array kEveryEdge{
+    support::EventEdge::kAnyChange, support::EventEdge::kPosedge,
+    support::EventEdge::kNegedge, support::EventEdge::kBothEdges};
+
+// The one of `by_edge` for `edge`, as constant as `by_edge` is.
+template <class ByEdgeOf>
+[[nodiscard]] auto ForEdge(ByEdgeOf& by_edge, support::EventEdge edge) noexcept
+    -> auto& {
+  switch (edge) {
+    case support::EventEdge::kAnyChange:
+      return by_edge.any_change;
+    case support::EventEdge::kPosedge:
+      return by_edge.posedge;
+    case support::EventEdge::kNegedge:
+      return by_edge.negedge;
+    case support::EventEdge::kBothEdges:
+      return by_edge.both_edges;
+  }
+  std::unreachable();
+}
+
+// One `T` for each of those, which a part keeps apart as a signal keeps an
+// event for each, so a change visits the waits for an edge only where that bit
+// made it.
+template <class T>
+struct ByEdge {
+  T any_change{};
+  T posedge{};
+  T negedge{};
+  T both_edges{};
+
+  [[nodiscard]] auto For(support::EventEdge edge) noexcept -> T& {
+    return ForEdge(*this, edge);
+  }
+  [[nodiscard]] auto For(support::EventEdge edge) const noexcept -> const T& {
+    return ForEdge(*this, edge);
+  }
+};
+
+// The waits enrolled at one part of a place, each kind in a list of its own
+// where any wait of that kind is kept. A change visits the ones it does in the
+// order they were enrolled, whatever each waits for. It names the lists and
+// holds none, since where they are kept depends on the part: together for a
+// part a node stands for, and by kind for a single position, whose waits are
+// nearly always of one kind.
 class PartWaits {
  public:
+  // Each list, none where no list of its kind is kept.
+  explicit PartWaits(const ByEdge<IntrusiveHList<WaitMembership>*>& lists)
+      : lists_(lists) {
+  }
+
   [[nodiscard]] auto Empty() const noexcept -> bool {
-    return any_change_.Empty() && posedge_.Empty() && negedge_.Empty() &&
-           both_edges_.Empty();
-  }
-
-  [[nodiscard]] auto WaitsForAnEdge() const noexcept -> bool {
-    return !posedge_.Empty() || !negedge_.Empty() || !both_edges_.Empty();
-  }
-
-  // The waits for any change of what each reads.
-  [[nodiscard]] auto ForAnyChange() noexcept -> IntrusiveList<WaitMembership>& {
-    return any_change_;
-  }
-
-  // Keeps `membership`, enrolled after every wait kept here, with the waits
-  // for what it waits for.
-  void PushBack(WaitMembership& membership) noexcept {
-    For(membership.edge).PushBack(membership);
+    bool empty = true;
+    ForEachList([&](const IntrusiveHList<WaitMembership>&) { empty = false; });
+    return empty;
   }
 
   // Visits each wait for any change, and each wait for an edge `visits`
@@ -41,15 +74,16 @@ class PartWaits {
   // only of an edge some wait here waits for. `fn` may unlink the wait it is
   // handed, but no other.
   template <class Visits, class Fn>
-  void ForEach(Visits visits, Fn fn) {
+  void ForEach(Visits visits, Fn fn) const {
     const auto visited =
-        [&](support::EventEdge edge) -> IntrusiveList<WaitMembership>* {
-      IntrusiveList<WaitMembership>& waits = For(edge);
-      return !waits.Empty() && visits(edge) ? &waits : nullptr;
+        [&](support::EventEdge edge) -> IntrusiveHList<WaitMembership>* {
+      IntrusiveHList<WaitMembership>* const waits = lists_.For(edge);
+      return waits != nullptr && !waits->Empty() && visits(edge) ? waits
+                                                                 : nullptr;
     };
-    IntrusiveList<WaitMembership>::ForEachInOrder(
+    IntrusiveHList<WaitMembership>::ForEachInOrder(
         std::array{
-            &any_change_, visited(support::EventEdge::kPosedge),
+            lists_.any_change, visited(support::EventEdge::kPosedge),
             visited(support::EventEdge::kNegedge),
             visited(support::EventEdge::kBothEdges)},
         [](const WaitMembership& membership) { return membership.enrolled_as; },
@@ -58,35 +92,46 @@ class PartWaits {
 
   // Visits each list holding a wait, whatever the waits in it wait for.
   template <class Fn>
-  void ForEachList(Fn fn) {
-    for (IntrusiveList<WaitMembership>* const waits :
-         std::array{&any_change_, &posedge_, &negedge_, &both_edges_}) {
-      if (!waits->Empty()) {
+  void ForEachList(Fn fn) const {
+    for (const support::EventEdge edge : kEveryEdge) {
+      IntrusiveHList<WaitMembership>* const waits = lists_.For(edge);
+      if (waits != nullptr && !waits->Empty()) {
         fn(*waits);
       }
     }
   }
 
  private:
-  [[nodiscard]] auto For(support::EventEdge edge) noexcept
-      -> IntrusiveList<WaitMembership>& {
-    switch (edge) {
-      case support::EventEdge::kAnyChange:
-        return any_change_;
-      case support::EventEdge::kPosedge:
-        return posedge_;
-      case support::EventEdge::kNegedge:
-        return negedge_;
-      case support::EventEdge::kBothEdges:
-        return both_edges_;
-    }
-    std::unreachable();
+  ByEdge<IntrusiveHList<WaitMembership>*> lists_;
+};
+
+// The waits on a part kept together, one list for each kind.
+class EdgeLists {
+ public:
+  [[nodiscard]] auto Empty() const noexcept -> bool {
+    return lists_.any_change.Empty() && !WaitsForAnEdge();
   }
 
-  IntrusiveList<WaitMembership> any_change_;
-  IntrusiveList<WaitMembership> posedge_;
-  IntrusiveList<WaitMembership> negedge_;
-  IntrusiveList<WaitMembership> both_edges_;
+  [[nodiscard]] auto WaitsForAnEdge() const noexcept -> bool {
+    return !lists_.posedge.Empty() || !lists_.negedge.Empty() ||
+           !lists_.both_edges.Empty();
+  }
+
+  [[nodiscard]] auto For(support::EventEdge edge) noexcept
+      -> IntrusiveHList<WaitMembership>& {
+    return lists_.For(edge);
+  }
+
+  [[nodiscard]] auto Waits() noexcept -> PartWaits {
+    return PartWaits(
+        {.any_change = &lists_.any_change,
+         .posedge = &lists_.posedge,
+         .negedge = &lists_.negedge,
+         .both_edges = &lists_.both_edges});
+  }
+
+ private:
+  ByEdge<IntrusiveHList<WaitMembership>> lists_;
 };
 
 }  // namespace lyra::runtime

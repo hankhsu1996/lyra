@@ -484,7 +484,7 @@ void Runtime::ReportSimulationControl(
 }
 
 auto Runtime::ReportContext() const noexcept -> DiagnosticDispatcher::Context {
-  const ProcedureContext& procedure = RunningProcedure();
+  const ProcedureContext procedure = RunningProcedure();
   return {
       .scope = procedure.scope,
       .time = now_.load(),
@@ -615,18 +615,28 @@ void Runtime::AdoptProcess(std::shared_ptr<RuntimeProcess> process) {
 }
 
 auto Runtime::AdoptReaction(
-    const abi::ReactionDefinition& definition, void* object,
-    const ExecutionContext& context, DrawRng generator) -> Reaction& {
-  return reactions_.Add(
-      definition, object, context, generator, WokenQueueOf(context));
+    const abi::ReactionDefinition& definition,
+    const ProcedureContext& procedure, support::ScopeExecution runs_in,
+    ProgramThreads* program, SplitSeed seed) -> Reaction& {
+  Reaction& adopted =
+      reactions_.Add(definition, procedure, runs_in, program, seed);
+  MarkReactionOrderStale();
+  return adopted;
 }
 
 void Runtime::RunAction(
     const ExecutionContext& context, Coroutine<void> coroutine, DrawRng rng) {
-  if (dynamic_cast<const ProcessExecution*>(RunningExecution()) != nullptr) {
-    throw InternalError(
-        "Runtime::RunAction: an action starts from the region it is due in, "
-        "between executions, and one is executing");
+  if (const Runner* const running = RunningExecution(); running != nullptr) {
+    switch (running->Kind()) {
+      case RunnerKind::kNoThreadRun:
+        break;
+      case RunnerKind::kCoroutineThread:
+      case RunnerKind::kReaction:
+        throw InternalError(
+            "Runtime::RunAction: an action starts from the region it is due "
+            "in, between executions, and one is executing -- please report "
+            "this as a bug");
+    }
   }
   auto action = CoroutineProcess::Create(context, std::move(coroutine), rng);
   Activation* const top = action->Thread().TopActivation();
@@ -709,38 +719,66 @@ auto Runtime::NamespaceSeeds(std::string_view name) -> InitializationRng& {
   return found->second;
 }
 
-void Runtime::EnterStaticInit(const ExecutionContext& context) {
+void Runtime::EnterStaticInit(
+    const ExecutionContext& context, InitializationRng& seeds) {
   InstallNoThreadRun(
-      NoThreadContext{
-          .context = context, .generator = context.SplitInitializationRng()},
-      context.seeds);
+      NoThreadContext{.context = context, .generator = seeds.Split()}, &seeds);
 }
 
 void Runtime::EnterNoThread(const NoThreadContext& taken) {
   InstallNoThreadRun(taken, nullptr);
 }
 
-Runner::Runner(const ExecutionContext& context) : context_(context) {
+auto Runner::State() -> RunningState& {
+  switch (kind_) {
+    case RunnerKind::kCoroutineThread:
+      return static_cast<CoroutineThread&>(*this).State();
+    case RunnerKind::kReaction:
+      return static_cast<Reaction&>(*this).State();
+    case RunnerKind::kNoThreadRun:
+      return static_cast<NoThreadRun&>(*this).State();
+  }
+  std::unreachable();
 }
-Runner::~Runner() = default;
+
+auto Runner::Context() const noexcept -> ExecutionContext {
+  switch (kind_) {
+    case RunnerKind::kCoroutineThread:
+      return static_cast<const CoroutineThread&>(*this).Context();
+    case RunnerKind::kReaction:
+      return static_cast<const Reaction&>(*this).Context();
+    case RunnerKind::kNoThreadRun:
+      return static_cast<const NoThreadRun&>(*this).Context();
+  }
+  std::unreachable();
+}
+
+// Code on no thread runs as no process.
+auto Runner::ProcessIfMade() -> RuntimeProcess* {
+  switch (kind_) {
+    case RunnerKind::kCoroutineThread:
+      return static_cast<CoroutineThread&>(*this).ProcessIfMade();
+    case RunnerKind::kReaction:
+      return static_cast<Reaction&>(*this).ProcessIfMade();
+    case RunnerKind::kNoThreadRun:
+      return nullptr;
+  }
+  std::unreachable();
+}
+
+auto Runner::Process() -> RuntimeProcess* {
+  switch (kind_) {
+    case RunnerKind::kCoroutineThread:
+      return static_cast<CoroutineThread&>(*this).Process();
+    case RunnerKind::kReaction:
+      return static_cast<Reaction&>(*this).Process();
+    case RunnerKind::kNoThreadRun:
+      return nullptr;
+  }
+  std::unreachable();
+}
 
 NoThreadRun::~NoThreadRun() = default;
-
-auto NoThreadRun::State() -> RunningState& {
-  return state_;
-}
-
-auto NoThreadRun::ProcessIfMade() -> RuntimeProcess* {
-  return nullptr;
-}
-
-auto NoThreadRun::Process() -> RuntimeProcess* {
-  return nullptr;
-}
-
-auto NoThreadRun::ToldDirectly() -> Reaction* {
-  return nullptr;
-}
 
 void Runtime::InstallNoThreadRun(
     const NoThreadContext& taken, InitializationRng* objects_from) {
@@ -749,7 +787,7 @@ void Runtime::InstallNoThreadRun(
   running_.store(&no_thread_runs_.back(), std::memory_order_release);
 }
 
-auto Runtime::RunningContext() const -> const ExecutionContext& {
+auto Runtime::RunningContext() const -> ExecutionContext {
   const Runner* const running = RunningExecution();
   if (running == nullptr) [[unlikely]] {
     NothingRunning();
@@ -757,11 +795,26 @@ auto Runtime::RunningContext() const -> const ExecutionContext& {
   return running->Context();
 }
 
-auto Runtime::RunningProcedure() const noexcept -> const ProcedureContext& {
+auto Runtime::RunningProcedure() const noexcept -> ProcedureContext {
   const Runner* const running = running_.load(std::memory_order_acquire);
   return running == nullptr
              ? *procedure_in_force_.load(std::memory_order_acquire)
              : running->Context().procedure;
+}
+
+auto Runtime::RunningMaker() const noexcept -> MakingEffects {
+  const Runner* const running = running_.load(std::memory_order_acquire);
+  if (running == nullptr) {
+    return *procedure_in_force_.load(std::memory_order_acquire);
+  }
+  switch (running->Kind()) {
+    case RunnerKind::kReaction:
+      return &static_cast<const Reaction&>(*running);
+    case RunnerKind::kCoroutineThread:
+    case RunnerKind::kNoThreadRun:
+      return running->Context().procedure;
+  }
+  std::unreachable();
 }
 
 void Runtime::LeaveNoThread() {
@@ -785,7 +838,7 @@ auto Runtime::AdvanceToNextSlot() -> bool {
   event_queue_.Current()[support::Region::kPreActive].PlaceAll(
       due_at_next_slot_);
   executions_before_checking_ = kExecutionsBeforeChecking;
-  order_.RankIfStale();
+  order_.RankIfStale(reactions_);
   return true;
 }
 
@@ -997,13 +1050,11 @@ void Runtime::FireTimers(support::Region region) {
 
 void Runtime::TakeHints(
     const abi::ProcessDefinition& definition, void* object,
-    ReactionOrder::Writer writer) {
-  if (definition.summary == nullptr || !order_.KeepsWrites()) {
+    std::weak_ptr<RuntimeProcess> process) {
+  if (definition.summary == nullptr) {
     return;
   }
-  hints_.Clear();
-  hints_.ReportAccesses(definition.summary, object);
-  order_.AddWrites(std::move(writer), hints_.Written());
+  order_.AddCoroutine(std::move(process), definition.summary, object);
 }
 
 void Runtime::MarkReactionOrderStale() noexcept {
@@ -1029,6 +1080,8 @@ void Runtime::RunExecutions(
     executions_before_checking_ = 1;
   }
   Reaction* evaluating = nullptr;
+  // What each evaluation of a pass alone holds, one after another.
+  ReactionEvaluation evaluation_alone(*this);
   // What runs is published as each execution begins and nowhere else: an
   // evaluation of a pass alone stops nowhere, so nothing it runs needs what ran
   // before it back, and the next execution publishes its own. Whatever runs
@@ -1048,12 +1101,15 @@ void Runtime::RunExecutions(
       ++kept.WorkOf(scheduled.Context().procedure).runs;
     }
     const ChargedTo<kKeepsStatistics> charged(scheduled.Context().procedure);
-    if (Reaction* const reaction = scheduled.pass_alone) {
+    if (scheduled.PassesAlone()) {
+      Reaction* const reaction = &static_cast<Reaction&>(scheduled);
+      evaluation_alone.Begin(*reaction);
       running_.store(reaction, std::memory_order_release);
       reaction->RunPassAlone(*this, evaluating);
-      if (reaction->HoldsWhatItsRunMade() || !expired_.Empty()) [[unlikely]] {
+      if (evaluation_alone.HoldsWhatItMade() || !expired_.Empty())
+          [[unlikely]] {
         running_.store(nullptr, std::memory_order_release);
-        reaction->LetGoOfWhatItsRunMade();
+        evaluation_alone.LetGoOfWhatItMade();
         EndEventExecution();
       }
     } else {
@@ -1077,7 +1133,7 @@ void Runtime::RunExecutions(
     if (noting != nullptr) {
       // A procedure is noted as it runs, since its run may be the one that
       // keeps the slot going.
-      const ExecutionContext& context = scheduled.Context();
+      const ExecutionContext context = scheduled.Context();
       noting->ran.push_back(context.procedure);
       noting->ran_per_change_combinational_logic |=
           context.RunsCombinationalLogicPerChange();
@@ -1094,7 +1150,7 @@ void Runtime::RunExecutions(
         if (scheduled == nullptr) {
           return;
         }
-      } else if (scheduled->rank != 0) [[unlikely]] {
+      } else if (scheduled->Rank() != 0) [[unlikely]] {
         order_.SetAside(*scheduled);
         if constexpr (kKeepsStatistics) {
           ++TheKeptWork().WorkOf(region).executions_set_aside;
@@ -1124,6 +1180,7 @@ void Runtime::RunExecutions(
       ResumeUnwind(ran.error());
     }
     std::exchange(evaluating, nullptr)->LandUnwound(*this, ran.error());
+    evaluation_alone.LetGoOfWhatItMade();
     EndEventExecution();
   }
   if (!ran_in_pass_.empty()) {
@@ -1154,7 +1211,7 @@ void Runtime::EndEventExecution() {
 // list holds it.
 void Runtime::TellExpired() {
   while (!expired_.Empty()) {
-    IntrusiveList<WaitMembership> telling;
+    IntrusiveHList<WaitMembership> telling;
     telling.Append(expired_);
     WakeParkedOn(telling);
   }
@@ -1197,7 +1254,6 @@ void Runtime::ExecuteFinalProcedures() {
   auto thread = CoroutineProcess::Create(
       ExecutionContext{
           .procedure = kNoProcedure,
-          .seeds = &root.InitializationSeeds(),
           .creator = ThreadCreator::kAnotherConstruct},
       CallingFinalProcedures(), root.InitializationSeeds().Split());
   Activation* const top = thread->Thread().TopActivation();
@@ -1232,30 +1288,17 @@ auto Runtime::CallingFinalProcedures() -> Coroutine<void> {
 
 namespace {
 
-// Where the design's code runs and where a program's does (LRM 24.3.1).
-auto RegionsOf(support::ScopeExecution execution) -> RegionSet {
-  switch (execution) {
-    case support::ScopeExecution::kDesign:
-      return kActiveRegionSet;
-    case support::ScopeExecution::kProgram:
-      return kReactiveRegionSet;
-  }
-  throw InternalError("RegionsOf: an instance run no way");
-}
-
-// What an execution runs in: the procedure it runs, the seeds of the instance
-// whose text holds it (LRM 18.14.1), the region set the definition of the
-// instance whose code it evaluates runs in (LRM 24.3.1), and what created its
-// thread. It belongs to no program; an initial procedure of one is made a
-// member where it registers.
+// What an execution runs in: the procedure it runs, the region set the
+// definition of the instance whose code it evaluates runs in (LRM 24.3.1), and
+// what created its thread. It belongs to no program; an initial procedure of
+// one is made a member where it registers.
 auto ContextIn(
-    ProcedureId procedure, Scope* owning_scope, Scope* unit_instance,
-    Scope* runs_as, base::SourceLocation written_at, ThreadCreator creator)
+    ProcedureId procedure, Scope* owning_scope, Scope* runs_as,
+    base::SourceLocation written_at, ThreadCreator creator)
     -> ExecutionContext {
   return ExecutionContext{
       .procedure =
           {.id = procedure, .scope = owning_scope, .written_at = written_at},
-      .seeds = &unit_instance->InitializationSeeds(),
       .regions = RegionsOf(runs_as->Definition().Execution()),
       .creator = creator};
 }
@@ -1263,7 +1306,7 @@ auto ContextIn(
 // A continuous assignment's driver is a thread of its own (LRM 10.3) that no
 // procedure created; every other kind that starts at time zero is an initial or
 // always procedure (LRM 9.2).
-auto CreatorOf(support::StartKind kind) -> ThreadCreator {
+auto CreatorOf(support::StartKind kind) noexcept -> ThreadCreator {
   switch (kind) {
     case support::StartKind::kAlwaysWaitingFirst:
     case support::StartKind::kInitialProcedure:
@@ -1274,54 +1317,86 @@ auto CreatorOf(support::StartKind kind) -> ThreadCreator {
     case support::StartKind::kObserver:
       return ThreadCreator::kAnotherConstruct;
   }
-  throw InternalError("CreatorOf: a kind of starting process has no creator");
+  std::unreachable();
 }
 
-// What the process `definition` states, written at `written_at`, runs in: the
-// context `ContextIn` gives, as a root of its program where it is an initial
-// procedure of a program instance, which the program keeps and every thread it
-// starts is one of (LRM 24.3, 24.7), and woken inside each occurrence it waits
-// for where it is an observer (LRM 14.7).
+// The program a static process of `kind` created by the text of
+// `unit_instance` is a root of: the program instance whose initial procedure
+// it is, which keeps it and every thread it starts (LRM 24.3, 24.7); none for
+// every other.
+auto ProgramRootedIn(Runtime& rt, support::StartKind kind, Scope& unit_instance)
+    -> ProgramThreads* {
+  switch (kind) {
+    case support::StartKind::kInitialProcedure:
+      switch (unit_instance.Definition().Execution()) {
+        case support::ScopeExecution::kDesign:
+          return nullptr;
+        case support::ScopeExecution::kProgram:
+          return &rt.ProgramOf(unit_instance);
+      }
+      std::unreachable();
+    case support::StartKind::kObserver:
+    case support::StartKind::kAlwaysWaitingFirst:
+    case support::StartKind::kContinuousDriver:
+    case support::StartKind::kAlwaysExecutingFirst:
+    case support::StartKind::kTriggeredProcedure:
+      return nullptr;
+  }
+  std::unreachable();
+}
+
+// What the process `definition` states, written at `written_at`, runs in.
 auto StaticContextOf(
     Runtime& rt, const abi::ProcessDefinition& definition,
     base::SourceLocation written_at, Scope* owning_scope, Scope* unit_instance,
     Scope* runs_as) -> ExecutionContext {
   const support::StartKind kind = definition.Kind();
-  const ExecutionContext context = ContextIn(
-      rt.NextProcedureId(), owning_scope, unit_instance, runs_as, written_at,
-      CreatorOf(kind));
+  return StaticProcessContext(
+      kind,
+      ProcedureContext{
+          .id = rt.NextProcedureId(),
+          .scope = owning_scope,
+          .written_at = written_at},
+      runs_as->Definition().Execution(),
+      ProgramRootedIn(rt, kind, *unit_instance));
+}
+
+}  // namespace
+
+auto StaticProcessContext(
+    support::StartKind kind, ProcedureContext procedure,
+    support::ScopeExecution runs_in, ProgramThreads* program) noexcept
+    -> ExecutionContext {
+  const ExecutionContext context{
+      .procedure = procedure,
+      .regions = RegionsOf(runs_in),
+      .creator = CreatorOf(kind)};
   switch (kind) {
     case support::StartKind::kObserver:
       return context.WokenAtTheOccurrence();
     case support::StartKind::kInitialProcedure:
-      switch (unit_instance->Definition().Execution()) {
-        case support::ScopeExecution::kDesign:
-          return context;
-        case support::ScopeExecution::kProgram:
-          return context.InProgram(rt.ProgramOf(*unit_instance));
-      }
-      throw InternalError("StaticContextOf: an instance run no way");
+      return program != nullptr ? context.InProgram(*program) : context;
     case support::StartKind::kAlwaysWaitingFirst:
     case support::StartKind::kContinuousDriver:
     case support::StartKind::kAlwaysExecutingFirst:
     case support::StartKind::kTriggeredProcedure:
       return context;
   }
-  throw InternalError("StaticContextOf: a kind of process runs nowhere");
+  std::unreachable();
 }
-
-}  // namespace
 
 void RegisterCoroutine(
     Scope* owning_scope, Scope* unit_instance, Scope* runs_as,
     const abi::ProcessDefinition* definition, base::SourceLocation written_at,
-    void* object, Coroutine<void> coroutine) {
+    Coroutine<void> coroutine) {
   Runtime& rt = AsRuntime(current_runtime());
   const ExecutionContext context = StaticContextOf(
       rt, *definition, written_at, owning_scope, unit_instance, runs_as);
   auto process = CoroutineProcess::Create(
-      context, std::move(coroutine), context.SplitInitializationRng());
-  rt.TakeHints(*definition, object, std::weak_ptr<RuntimeProcess>(process));
+      context, std::move(coroutine),
+      unit_instance->InitializationSeeds().Split());
+  rt.TakeHints(
+      *definition, owning_scope, std::weak_ptr<RuntimeProcess>(process));
   rt.QueueStart(definition->Kind(), process->Thread().TopActivation());
   if (context.program != nullptr) {
     context.program->AdoptRoot(std::move(process));
@@ -1336,17 +1411,21 @@ void RegisterCoroutine(
 // from the start, which the program keeps.
 void RegisterReaction(
     Scope* owning_scope, Scope* unit_instance, Scope* runs_as,
-    const abi::ProcessDefinition* definition, base::SourceLocation written_at,
-    void* object, const abi::ReactionDefinition* reaction) {
+    base::SourceLocation written_at, const abi::ReactionDefinition* reaction) {
   Runtime& rt = AsRuntime(current_runtime());
-  const ExecutionContext context = StaticContextOf(
-      rt, *definition, written_at, owning_scope, unit_instance, runs_as);
+  const support::StartKind kind = reaction->process->Kind();
+  ProgramThreads* const program = ProgramRootedIn(rt, kind, *unit_instance);
   Reaction& made = rt.AdoptReaction(
-      *reaction, object, context, context.SplitInitializationRng());
-  rt.TakeHints(*definition, object, &made);
-  rt.QueueStart(definition->Kind(), &made);
-  if (context.program != nullptr) {
-    context.program->AdoptRoot(made.MakeProcess());
+      *reaction,
+      ProcedureContext{
+          .id = rt.NextProcedureId(),
+          .scope = owning_scope,
+          .written_at = written_at},
+      runs_as->Definition().Execution(), program,
+      unit_instance->InitializationSeeds().SplitToSeed());
+  rt.QueueStart(kind, &made);
+  if (program != nullptr) {
+    program->AdoptRoot(made.MakeProcess());
   }
 }
 
@@ -1373,8 +1452,8 @@ void RegisterFinalProcedure(
   rt.RegisterFinal(
       RegisteredFinal{
           .context = ContextIn(
-              rt.NextProcedureId(), owning_scope, unit_instance, unit_instance,
-              written_at, ThreadCreator::kAnotherConstruct),
+              rt.NextProcedureId(), owning_scope, unit_instance, written_at,
+              ThreadCreator::kAnotherConstruct),
           .call = std::move(call)});
 }
 
@@ -1386,7 +1465,7 @@ void RunAssertionAction(
   const ExecutionContext context = ContextIn(
       deciding_procedure == kNoProcedure.id ? rt.NextProcedureId()
                                             : deciding_procedure,
-      owning_scope, unit_instance, unit_instance, written_at,
+      owning_scope, unit_instance, written_at,
       ThreadCreator::kAnotherConstruct);
   // No thread creates the action, so its generator is one the tick that
   // decided it hands over (LRM 18.14). At the end of the run nothing decides
@@ -1397,15 +1476,15 @@ void RunAssertionAction(
   rt.RunAction(
       context, std::move(coroutine),
       deciding != nullptr ? deciding->HandOff()
-                          : context.SplitInitializationRng());
+                          : unit_instance->InitializationSeeds().Split());
 }
 
 void EnterScopeStaticInit(RuntimeEffects& runtime, Scope* unit_instance) {
   AsRuntime(runtime).EnterStaticInit(
       ExecutionContext{
           .procedure = {.id = kNoProcedure.id, .scope = unit_instance},
-          .seeds = &unit_instance->InitializationSeeds(),
-          .creator = ThreadCreator::kAnotherConstruct});
+          .creator = ThreadCreator::kAnotherConstruct},
+      unit_instance->InitializationSeeds());
 }
 
 void EnterNamespaceStaticInit(RuntimeEffects& runtime, const char* name) {
@@ -1413,8 +1492,8 @@ void EnterNamespaceStaticInit(RuntimeEffects& runtime, const char* name) {
   rt.EnterStaticInit(
       ExecutionContext{
           .procedure = kNoProcedure,
-          .seeds = &rt.NamespaceSeeds(name),
-          .creator = ThreadCreator::kAnotherConstruct});
+          .creator = ThreadCreator::kAnotherConstruct},
+      rt.NamespaceSeeds(name));
 }
 
 auto ClaimNamespaceInitialization(RuntimeEffects& runtime, const char* name)

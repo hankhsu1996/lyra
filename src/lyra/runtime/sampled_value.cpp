@@ -8,7 +8,7 @@
 namespace lyra::runtime {
 
 SampledValue::SampledValue(const Trigger& watched) {
-  EnrolOnPlace(membership_, this, WritesTold::kEach, watched);
+  EnrolOnPlace(membership_, Observer(this), WritesTold::kEach, watched);
 }
 
 SampledValue::~SampledValue() = default;

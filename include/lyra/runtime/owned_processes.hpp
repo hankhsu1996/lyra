@@ -57,7 +57,7 @@ class OwnedProcesses {
 
   // What a `wait fork` of the owner enrols on (LRM 9.6.1), and what a program
   // observes its initial procedures by (LRM 24.3).
-  [[nodiscard]] auto AllEndedCondition() -> IntrusiveList<WaitMembership>& {
+  [[nodiscard]] auto AllEndedCondition() -> IntrusiveHList<WaitMembership>& {
     return all_ended_;
   }
 
@@ -79,7 +79,7 @@ class OwnedProcesses {
   RuntimeProcess* parent_;
   IntrusiveList<OwnedPlace> live_;
   IntrusiveList<OwnedPlace> ended_;
-  IntrusiveList<WaitMembership> all_ended_;
+  IntrusiveHList<WaitMembership> all_ended_;
 };
 
 }  // namespace lyra::runtime

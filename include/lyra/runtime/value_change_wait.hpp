@@ -11,7 +11,6 @@
 namespace lyra::runtime {
 
 class ProcessExecution;
-class Runner;
 
 // The waits woken by what happens on storage: an event control (LRM 9.4.2,
 // 15.5.2), an implicit sensitivity (LRM 9.2.2.2.1, 9.4.2.2), a `wait`
@@ -22,6 +21,39 @@ class Runner;
 // whether each write is one or only the net change an interval leaves, whether
 // resuming from them is a report flush point (LRM 12.4.2.1, 16.4.2), and what
 // starting a stopped process again asks of them (LRM 9.7).
+//
+// What each of the waits fixed where they are built does as it begins is
+// stated once below, whatever holds the memberships it is enrolled with: a
+// frame's awaiter, or a static process told directly, which holds them
+// itself.
+
+// A wait on storage that stands for the body's whole life begins (LRM 9.4.2):
+// what each change is measured from is what the expression was worth where it
+// begins, and each occurrence that reaches it while the execution waits there
+// moves that baseline as it is asked, so it is already current unless
+// something reached the wait while the execution did not wait, `reached`. The
+// execution waits for an occurrence.
+void BeginStandingWait(
+    std::span<const WaitMembership> watched, bool reached, Stopping& stopping);
+
+// The same, told per interval: it begins as the procedure's own execution
+// ends, whose writes are no event for it (LRM 9.4.2), and as it is started
+// again, which waits afresh (LRM 9.7), so either way the interval under way
+// ends first.
+void BeginPerIntervalWait(
+    std::span<const WaitMembership> watched, bool reached, Stopping& stopping);
+
+// The same wait stops listening, its execution stopped from outside (LRM 9.7),
+// which ends the interval under way as beginning does.
+void SuspendPerIntervalWait();
+
+// The sensitivity of a continuous process begins (LRM 4.9.1): a part whose
+// value its leaf compares is measured from what the evaluation just made read,
+// and a change that reached it while the process executed, `reached`, may have
+// followed that reading, so the process is evaluated again in this time step
+// rather than waiting.
+void BeginContinuousWait(
+    std::span<const WaitMembership> watched, bool reached, Stopping& stopping);
 
 // A wait on storage that stays the same for as long as the body holding it
 // runs: an event control a change decides (LRM 9.4.2), `@*` among them (LRM
@@ -35,8 +67,8 @@ class Runner;
 // (LRM 12.4.2.1).
 class StandingAwaiter : public WatchingAwaiter {
  public:
-  StandingAwaiter(Runner& waiting, std::span<const Trigger> triggers);
-  StandingAwaiter(Runner& waiting, std::span<const Trigger* const> triggers);
+  explicit StandingAwaiter(std::span<const Trigger> triggers);
+  explicit StandingAwaiter(std::span<const Trigger* const> triggers);
   StandingAwaiter(const StandingAwaiter&) = delete;
   auto operator=(const StandingAwaiter&) -> StandingAwaiter& = delete;
   StandingAwaiter(StandingAwaiter&&) = delete;
@@ -48,8 +80,11 @@ class StandingAwaiter : public WatchingAwaiter {
 
  protected:
   // Told of the writes of each place as `told` says.
-  StandingAwaiter(
-      Runner& waiting, std::span<const Trigger> triggers, WritesTold told);
+  StandingAwaiter(std::span<const Trigger> triggers, WritesTold told);
+
+  // Whether anything reached it since it last began, `stopping` included,
+  // which it begins again from now.
+  [[nodiscard]] auto TakeReached(const Stopping& stopping) -> bool;
 
  private:
   void ReachedWhileNotWaiting() override;
@@ -74,7 +109,7 @@ class StandingAwaiter : public WatchingAwaiter {
 // wake for the others where an interval is cut short.
 class PerIntervalAwaiter final : public StandingAwaiter {
  public:
-  PerIntervalAwaiter(Runner& waiting, std::span<const Trigger> triggers);
+  explicit PerIntervalAwaiter(std::span<const Trigger> triggers);
   PerIntervalAwaiter(const PerIntervalAwaiter&) = delete;
   auto operator=(const PerIntervalAwaiter&) -> PerIntervalAwaiter& = delete;
   PerIntervalAwaiter(PerIntervalAwaiter&&) = delete;

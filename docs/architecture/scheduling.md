@@ -31,22 +31,22 @@ engine does not introspect. A body that stops only at the head of its loop is no
 it is a setup and a pass, plain bodies the run calls on the object they belong to, and it runs as a
 reaction, a static process that is no activation -- a lasting identity and an evaluation the
 scheduler queues, with no continuation, since each evaluation carries on from the start of its body
-(`activation.md`). The setup is called on the storage it builds the wait in as well, and the pass on
-nothing else, since only the stop names the wait. Neither part stops: the loop's stop is no
-statement of the pass, and the evaluation stops the process at the wait its setup built once a part
-returns, as the loop would have at its head. A body that never stops is its setup alone. What a
-region's queue holds is an execution of either kind, or work of the run's own that belongs to no
-procedure, such as the drives the run carries taking the continuous drivers' turn at time zero, in
-one queue, so every kind keeps the order it was placed in, but for the reactions a pass takes by
-rank (below). The engine runs each through one entry -- a frame resumed, a reaction evaluated, the
-run's own work done -- except the evaluation nearly every reaction makes, a call of its pass and
-nothing else, which the engine's loop makes itself, as a kernel calls a process that never suspends
-directly and dispatches only those that do. What unwinds out of such a pass ends that reaction, and
-the region goes on, as for any evaluation. Such a process is still one (Annex P): its object, which
-`process::self()` returns and process control acts on, is made the first time the language asks for
-it, and its generator is drawn as it is created (LRM 18.14.1). The runtime holds one thing as
-running at a time -- a thread of frames, a reaction's evaluation, or code on no thread. The code
-running reads what is in force from it, and a stop parks it.
+(`activation.md`). The setup is also handed the reaction, which it tells what the loop's stop waits
+on, and the pass is handed nothing else, since only the stop names the wait. Neither part stops: the
+loop's stop is no statement of the pass, and the evaluation stops the process at the wait its setup
+named once a part returns, as the loop would have at its head. A body that never stops is its setup
+alone. What a region's queue holds is an execution of either kind, or work of the run's own that
+belongs to no procedure, such as the drives the run carries taking the continuous drivers' turn at
+time zero, in one queue, so every kind keeps the order it was placed in, but for the reactions a
+pass takes by rank (below). The engine runs each through one entry -- a frame resumed, a reaction
+evaluated, the run's own work done -- except the evaluation nearly every reaction makes, a call of
+its pass and nothing else, which the engine's loop makes itself, as a kernel calls a process that
+never suspends directly and dispatches only those that do. What unwinds out of such a pass ends that
+reaction, and the region goes on, as for any evaluation. Such a process is still one (Annex P): its
+object, which `process::self()` returns and process control acts on, is made the first time the
+language asks for it, and its generator is drawn as it is created (LRM 18.14.1). The runtime holds
+one thing as running at a time -- a thread of frames, a reaction's evaluation, or code on no thread.
+The code running reads what is in force from it, and a stop parks it.
 
 Every wait is part of that state too. A body stops in exactly one way, at a wait it holds, through
 the one entry every timing control shares, which is handed the frame stopping, as a C++ awaiter is
@@ -70,12 +70,12 @@ it. A wait is its construct's own awaiter, a class of the library's at a type of
 value where the body holds it, as a C++ awaiter is a temporary of the frame at its own type and a
 Rust future a field of its task at its own; building one allocates nothing, and a frame keeps only
 as much as the constructs it stops at take. The places an awaiter enrols on point at it, so a wait
-is formed where it is held and never moves: a reaction's setup builds its wait in storage the
-reaction holds for it, of the size and alignment its process's definition states for that construct,
-and hands it to the reaction, which ends it with itself. A wait on a standing state is reached by
-each change on the way there and asked whether the state holds now: a `join` watches each branch's
-termination, which a killed branch reaches as surely as one that ran out (LRM 9.3.2), `wait fork`
-the process's children (LRM 9.6.1), an `await` its target's termination (LRM 9.7).
+is formed where it is held and never moves: a reaction's setup names what its stop waits on, and the
+reaction enrols itself there, holds the memberships for its whole life, and ends them with itself. A
+wait on a standing state is reached by each change on the way there and asked whether the state
+holds now: a `join` watches each branch's termination, which a killed branch reaches as surely as
+one that ran out (LRM 9.3.2), `wait fork` the process's children (LRM 9.6.1), an `await` its
+target's termination (LRM 9.7).
 
 A procedure's timing control asks afresh at its next stop, since it waits only for what happens once
 it is reached (LRM 9.4.2); a continuous assignment or a procedural continuous assignment is
@@ -102,6 +102,14 @@ stack multiplies memory by orders of magnitude for any nontrivial design, where 
 holds only the locals live across a suspension. A hand-rolled state machine fails `mir.md`'s
 structured form: HIR-to-MIR lowering would thread resumption state through every statement that
 might suspend.
+
+A record the run keeps once for every process, or once for every place a process watches -- a
+reaction, a membership -- is a cost of every design in proportion to its processes, so its size is
+fixed where the record is declared, at exactly what it is. A change that makes one larger, or that
+keeps a new record for every process, changes what every design holds, and says so and why in the
+change that makes it. What these records cost a design is read off a run built to count its own
+work, as the bytes the run holds (below), and a design of many clocked and latched processes is held
+to a bound of bytes for each.
 
 ## What a wait watches, and what a write tells it
 
@@ -1045,11 +1053,18 @@ procedure the run also counts its executions run and woken. A write that changed
 counted: that is decided in the design's own code, which asks the library nothing, and its cost is
 already the writer's time.
 
+It also counts the bytes the run holds: every block its allocation functions hand out and take back,
+at the size the C library made it, so the count is the same on every run of one build. It keeps what
+was held as the last ranking ended, the most held while a ranking ran, and the most held at any
+other moment, as a heap profiler keeps a heap's live and peak bytes; the counting keeps its own
+records off the heap it counts. Each is a count from the program's start, so what a design holds for
+one more of something is read as the difference between two runs.
+
 Run with `+lyra+stats=<file>`, it writes all of it as it ends, as a JSON object whose `work` maps
-each kind to its count, the shape of the compiler's own `--stats-file`; `run`, `procedures` and
-`scopes` hold what each owner used, a procedure named by its scope and the place its source is
-written. `tools/trace/report.py` reads and compares either file. A file it cannot write fails the
-run as the tool's failure.
+each kind to its count, the shape of the compiler's own `--stats-file`; `held` holds the bytes held;
+`run`, `procedures` and `scopes` hold what each owner used, a procedure named by its scope and the
+place its source is written. `tools/trace/report.py` reads and compares either file. A file it
+cannot write fails the run as the tool's failure.
 
 Only a program built to count carries any counting, because a count is work on every event
 ([building_a_program.md](building_a_program.md)), and nothing the engine decides reads any of it.

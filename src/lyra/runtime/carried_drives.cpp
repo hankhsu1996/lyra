@@ -16,7 +16,8 @@ namespace lyra::runtime {
 CarriedDriveNet::CarriedDriveNet() = default;
 CarriedDriveNet::~CarriedDriveNet() = default;
 
-CarriedDrives::CarriedDrives() = default;
+CarriedDrives::CarriedDrives() : Schedulable(SchedulableKind::kCarriedDrives) {
+}
 CarriedDrives::~CarriedDrives() = default;
 
 auto CarriedDrives::Add(
@@ -40,7 +41,7 @@ auto CarriedDrives::Add(
   return *drive.object;
 }
 
-auto CarriedDrives::Context() const -> const ExecutionContext& {
+auto CarriedDrives::Context() const -> ExecutionContext {
   return context_;
 }
 

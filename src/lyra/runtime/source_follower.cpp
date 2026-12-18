@@ -15,7 +15,7 @@ SourceFollower::SourceFollower(
   Trigger watched = Trigger::OfWhole(WatchedPlace{source.ReportsTo()});
   watched.through = &source;
   watched.part.path = source.path;
-  EnrolOnPlace(membership_, this, WritesTold::kEach, watched);
+  EnrolOnPlace(membership_, Observer(this), WritesTold::kEach, watched);
 }
 
 SourceFollower::~SourceFollower() = default;

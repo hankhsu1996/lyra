@@ -13,7 +13,8 @@
 
 namespace lyra::runtime {
 
-Activation::Activation() = default;
+Activation::Activation() : Schedulable(SchedulableKind::kActivation) {
+}
 Activation::~Activation() = default;
 
 auto Activation::RunQueued(RuntimeEffects& effects) -> bool {

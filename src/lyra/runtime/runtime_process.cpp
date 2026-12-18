@@ -11,6 +11,7 @@
 #include "lyra/runtime/coroutine.hpp"
 #include "lyra/runtime/foreign_execution.hpp"
 #include "lyra/runtime/object_ref.hpp"
+#include "lyra/runtime/reaction.hpp"
 #include "lyra/runtime/region.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
@@ -42,10 +43,115 @@ constexpr abi::ObjectDefinition kProcessObjectDefinition{
 
 }  // namespace
 
-ProcessExecution::ProcessExecution(const ExecutionContext& context)
-    : Runner(context) {
+// Code on no thread is a runner that executes no process, so each entry below
+// is asked only of the other two.
+
+auto ProcessExecution::Activity() const -> ProcessExecutionState {
+  switch (Kind()) {
+    case RunnerKind::kCoroutineThread:
+      return static_cast<const CoroutineThread&>(*this).Activity();
+    case RunnerKind::kReaction:
+      return static_cast<const Reaction&>(*this).Activity();
+    case RunnerKind::kNoThreadRun:
+      break;
+  }
+  std::unreachable();
 }
-ProcessExecution::~ProcessExecution() = default;
+
+// A reaction never stops: its evaluation is what stops it.
+auto ProcessExecution::Leaf() -> Activation* {
+  switch (Kind()) {
+    case RunnerKind::kCoroutineThread:
+      return static_cast<CoroutineThread&>(*this).Leaf();
+    case RunnerKind::kReaction:
+      return nullptr;
+    case RunnerKind::kNoThreadRun:
+      break;
+  }
+  std::unreachable();
+}
+
+void ProcessExecution::ReleaseExecution(RuntimeEffects& effects) {
+  switch (Kind()) {
+    case RunnerKind::kCoroutineThread:
+      static_cast<CoroutineThread&>(*this).ReleaseExecution(effects);
+      return;
+    case RunnerKind::kReaction:
+      static_cast<Reaction&>(*this).ReleaseExecution(effects);
+      return;
+    case RunnerKind::kNoThreadRun:
+      break;
+  }
+  std::unreachable();
+}
+
+void ProcessExecution::StopFromOutside() {
+  switch (Kind()) {
+    case RunnerKind::kCoroutineThread:
+      static_cast<CoroutineThread&>(*this).StopFromOutside();
+      return;
+    case RunnerKind::kReaction:
+      static_cast<Reaction&>(*this).StopFromOutside();
+      return;
+    case RunnerKind::kNoThreadRun:
+      break;
+  }
+  std::unreachable();
+}
+
+void ProcessExecution::StartAgain(RuntimeEffects& effects, bool departure_due) {
+  switch (Kind()) {
+    case RunnerKind::kCoroutineThread:
+      static_cast<CoroutineThread&>(*this).StartAgain(effects, departure_due);
+      return;
+    case RunnerKind::kReaction:
+      static_cast<Reaction&>(*this).StartAgain(effects, departure_due);
+      return;
+    case RunnerKind::kNoThreadRun:
+      break;
+  }
+  std::unreachable();
+}
+
+void ProcessExecution::TakeOffWhatRunsIt() noexcept {
+  switch (Kind()) {
+    case RunnerKind::kCoroutineThread:
+      static_cast<CoroutineThread&>(*this).TakeOffWhatRunsIt();
+      return;
+    case RunnerKind::kReaction:
+      static_cast<Reaction&>(*this).TakeOffWhatRunsIt();
+      return;
+    case RunnerKind::kNoThreadRun:
+      break;
+  }
+  std::unreachable();
+}
+
+// An imported task's call is the foreign call that may stop, and only a body
+// that can stop makes one, which a reaction's never does.
+auto ProcessExecution::HasLiveForeignCall() const -> bool {
+  switch (Kind()) {
+    case RunnerKind::kCoroutineThread:
+      return static_cast<const CoroutineThread&>(*this).HasLiveForeignCall();
+    case RunnerKind::kReaction:
+      return false;
+    case RunnerKind::kNoThreadRun:
+      break;
+  }
+  std::unreachable();
+}
+
+auto ProcessExecution::HeldState() const -> const RunningState* {
+  switch (Kind()) {
+    case RunnerKind::kCoroutineThread:
+      return static_cast<const CoroutineThread&>(*this).HeldState();
+    case RunnerKind::kReaction:
+      return static_cast<const Reaction&>(*this).HeldState();
+    case RunnerKind::kNoThreadRun:
+      break;
+  }
+  std::unreachable();
+}
 
 RuntimeProcess::RuntimeProcess(
     const abi::ObjectDefinition& definition, ProcessExecution& execution,
@@ -104,8 +210,9 @@ CoroutineProcess::~CoroutineProcess() = default;
 CoroutineThread::CoroutineThread(
     RuntimeProcess& process, ExecutionContext context,
     Coroutine<void> coroutine)
-    : ProcessExecution(context),
+    : ProcessExecution(RunnerKind::kCoroutineThread),
       process_(&process),
+      context_(context),
       coroutine_(std::move(coroutine)),
       running_(process.Generator(), nullptr, &process),
       // Before the body runs, the top frame is the active leaf (what the engine
@@ -150,7 +257,7 @@ void CoroutineThread::LeaveLeaf() {
   outer_leaves_.pop_back();
 }
 
-auto Activation::Context() const -> const ExecutionContext& {
+auto Activation::Context() const -> ExecutionContext {
   return Thread().Context();
 }
 

@@ -321,7 +321,7 @@ struct Unwound {
 // unwinding, what left it, received there as a frame's promise receives what
 // leaves the body it drives.
 [[nodiscard]] auto CatchUnwind(
-    abi::ReactionSetup part, void* receiver, void* wait)
+    abi::ReactionSetup part, void* receiver, void* reaction)
     -> std::expected<bool, Unwound>;
 [[nodiscard]] auto CatchUnwind(abi::ReactionPass part, void* receiver)
     -> std::expected<void, Unwound>;

@@ -340,15 +340,15 @@ A static process whose body stops only at the head of its loop runs as a reactio
 activation. It needs a lasting identity and an evaluation the scheduler can queue, and no
 continuation, since each evaluation carries on from the start of its body -- the shape of a SystemC
 method process with static sensitivity, where an activation is the shape of a thread process. It is
-held by the run with the object its parts run on, its region set, and the wait its setup builds,
-which stands for its whole life and tells the process directly rather than waking anything parked on
-it; and it holds its disposition of invariant 7 as one state, which its wait, its queue place and
-its being in force agree with. A region's queue holds both kinds, and work of the run's own that
-belongs to no procedure, so a reaction and an activation run in the order they were placed, through
-one entry, except that an evaluation which is a call of the reaction's pass alone is made by the
-engine's loop itself ([scheduling.md](scheduling.md)). An occurrence on its wait wakes it where it
-is blocked and the occurrence is an event there, and places it as its context places what is woken,
-which is in its Active region or, for an observer such as a clocking block's sampling, at the
+held by the run with the object its parts run on, its region set, and the memberships its setup has
+it enrol, which stands for its whole life and tells the process directly rather than waking anything
+parked on it; and it holds its disposition of invariant 7 as one state, which its wait, its queue
+place and its being in force agree with. A region's queue holds both kinds, and work of the run's
+own that belongs to no procedure, so a reaction and an activation run in the order they were placed,
+through one entry, except that an evaluation which is a call of the reaction's pass alone is made by
+the engine's loop itself ([scheduling.md](scheduling.md)). An occurrence on its wait wakes it where
+it is blocked and the occurrence is an event there, and places it as its context places what is
+woken, which is in its Active region or, for an observer such as a clocking block's sampling, at the
 occurrence itself. Otherwise the occurrence places nothing, since one already runnable reads the
 change as it runs and one stopped from outside listens for nothing (LRM 9.7); the reaction notes how
 it stood instead, and its next stop hands the note to the wait, which decides there whether a change

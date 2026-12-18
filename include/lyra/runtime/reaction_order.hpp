@@ -7,17 +7,20 @@
 #include <deque>
 #include <limits>
 #include <memory>
-#include <span>
-#include <variant>
 #include <vector>
 
 #include "lyra/runtime/access_report.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/schedulable.hpp"
 
+namespace lyra::abi {
+struct AccessSummary;
+}  // namespace lyra::abi
+
 namespace lyra::runtime {
 
 class Reaction;
+class ReactionTable;
 class RuntimeProcess;
 
 // The order a pass of a region run until it is empty takes the reactions woken
@@ -29,17 +32,21 @@ class RuntimeProcess;
 // reaction writing what it reads, unless they wake each other. Any other runs
 // once a change however it is ordered, and pays nothing for the order.
 //
-// What each process writes is a hint its definition states, which the run
-// takes as the process is registered, and counts until the process ends. A
-// writer is a reaction or a process run as a coroutine, but only a reaction is
-// ranked: a coroutine stops where its body says, which no order moves, and
-// waits wherever it has reached, which no ranking between two slots sees, so
-// its writes are taken to arrive at the start of a pass. From those writes the
+// What each process writes is a hint its definition states, which the ranking
+// reads afresh against the process's object each time it ranks, so the run
+// keeps none of it, and counts until the process ends. A writer is a reaction
+// or a static process run as a coroutine, but only a reaction is ranked: a
+// coroutine stops where its body says, which no order moves, and waits
+// wherever it has reached, which no ranking between two slots sees, so its
+// writes are taken to arrive at the start of a pass. From those writes the
 // reactions a write wakes are found through the waits the write reaches -- for
 // a net, under every name of the physical nets the write lands in, whichever
 // of them the writer and the reader each named, since the ports joining them
 // are settled only once the design has been built (LRM 23.3.3.7, 10.11) -- so
-// the graph runs from writers through waits to readers across the whole run.
+// the graph runs from the reactions' writes through waits to readers across
+// the whole run, and a coroutine's writes only mark what they reach in it as
+// reached at the start. A run whose reactions write nothing as they run, every
+// write of theirs landing in the NBA region, builds no graph.
 // Each node takes the earliest and the latest arrival of what reaches it, and
 // a ranked reaction takes the height of its strongly connected component over
 // the condensation of that graph. A reaction no rank orders stays where it was
@@ -57,53 +64,46 @@ class RuntimeProcess;
 //
 // The order is no meaning of any construct: a missing edge costs a run more,
 // and an extra one a rank that need not be, never a value. So a run that turns
-// it off keeps no write, ranks nothing, and takes each execution in the order
-// it was queued (`RunOptimization::kOrderWakeups`).
+// it off ranks nothing, and takes each execution in the order it was queued
+// (`RunOptimization::kOrderWakeups`).
 class ReactionOrder {
  public:
-  // What writes a process: a reaction, which the run keeps for the whole run
-  // and asks whether it has ended, or a process run as a coroutine, which is
-  // released as it ends like any other, so the order holds it weakly.
-  using Writer = std::variant<Reaction*, std::weak_ptr<RuntimeProcess>>;
-
   explicit ReactionOrder(bool enabled);
 
-  // Whether it orders anything, and so has a use for what a process writes.
-  [[nodiscard]] auto KeepsWrites() const noexcept -> bool {
-    return keeps_writes_;
-  }
-
-  // `writer` writes each of `written` as it runs, which is all it writes.
-  void AddWrites(
-      Writer writer, std::span<const AccessReport::PartOfStorage> written);
+  // `process`, a static process run as a coroutine, writes as it runs what
+  // `summary` states read on `object`, which is all it writes. It is released
+  // as it ends like any other, so the order holds it weakly.
+  void AddCoroutine(
+      std::weak_ptr<RuntimeProcess> process, const abi::AccessSummary* summary,
+      void* object);
 
   // What the reactions watch, or which of them run, changed: a reaction's wait
-  // is built, so the writes reported may reach places they did not, or a
+  // is built, so the writes stated may reach places they did not, or a
   // reaction ended, so it writes nothing more. A coroutine that ends writes
   // nothing more either, which the next ranking reads off it.
   void MarkStale() noexcept {
     stale_ = true;
   }
 
-  // Ranks the reactions afresh if a write was added, or the order was marked
-  // stale, since they last were, by the writes of the writers that have not
-  // ended. Asked between two time slots, with nothing set aside: ranking
-  // afresh walks every write stated and the waits it reaches, each whole once
-  // however many writes reach it, and the reactions build their waits across
-  // the passes of time zero, so each slot runs under the order the slots
-  // before it left, and time zero under none. A wait watching what an
-  // evaluation reaches (LRM 9.4.2) enrols afresh each pass, so it is ranked by
-  // what it watched when the reactions last were: a write it misses costs a
+  // Ranks `reactions` afresh if a coroutine that writes was added, or the
+  // order was marked stale, since they last were, by the writes of the writers
+  // that have not ended. Asked between two time slots, with nothing set aside:
+  // ranking afresh walks every write stated and the waits it reaches, each
+  // whole once however many writes reach it, and the reactions build their
+  // waits across the passes of time zero, so each slot runs under the order
+  // the slots before it left, and time zero under none. A wait watching what
+  // an evaluation reaches (LRM 9.4.2) enrols afresh each pass, so it is ranked
+  // by what it watched when the reactions last were: a write it misses costs a
   // run more.
-  void RankIfStale() {
+  void RankIfStale(ReactionTable& reactions) {
     if (stale_) [[unlikely]] {
-      RankAfresh();
+      RankAfresh(reactions);
     }
   }
 
   // Sets `reaction`, taken off its queue, aside under its rank.
   void SetAside(Schedulable& reaction) noexcept {
-    const std::uint32_t rank = reaction.rank;
+    const std::uint32_t rank = reaction.Rank();
     by_rank_[rank].PushBack(reaction);
     const std::size_t word = rank / kRanksPerWord;
     nonempty_ranks_[word] |= std::uint64_t{1} << (rank % kRanksPerWord);
@@ -152,18 +152,21 @@ class ReactionOrder {
   static constexpr std::size_t kNothingSetAside =
       std::numeric_limits<std::size_t>::max();
 
-  void RankAfresh();
+  void RankAfresh(ReactionTable& reactions);
 
-  // A writer, and how many of the writes after those of the writers before it
-  // are its.
-  struct WriterWrites {
-    Writer writer;
-    std::size_t count;
+  // A static process run as a coroutine that writes, and what its writes are
+  // read off as the reactions are ranked.
+  struct CoroutineWriter {
+    std::weak_ptr<RuntimeProcess> process;
+    const abi::AccessSummary* summary;
+    void* object;
   };
 
-  bool keeps_writes_ = true;
-  std::vector<WriterWrites> writers_;
-  std::vector<AccessReport::PartOfStorage> writes_;
+  bool orders_ = true;
+  std::vector<CoroutineWriter> coroutines_;
+  // What one writer writes, read into it afresh for each writer as the
+  // reactions are ranked.
+  AccessReport writes_ = AccessReport::ForWrites();
   bool stale_ = false;
   // The reactions holding a rank, each given none again before ranking afresh.
   std::vector<Reaction*> ranked_reactions_;

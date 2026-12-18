@@ -1,7 +1,10 @@
 #pragma once
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <span>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -143,9 +146,62 @@ class WatchingAwaiter;
 // and records the change at the end of the time step (LRM 21.7.1.4); or a
 // callback foreign code placed on the place, told of each write as it lands
 // and called at the occurrence (LRM 38.36.1).
-using Observer = std::variant<
-    WatchingAwaiter*, Reaction*, SampledValue*, SourceFollower*,
-    ProgramThreads*, PropertyEvaluation*, DumpWatch*, CallbackWatch*>;
+//
+// One is held for every place every waiting process watches, so it takes one
+// word: which kind it is lies in the low bits of the pointer, which every kind,
+// being aligned to a word, leaves clear, as LLVM's `PointerUnion` keeps it. It
+// is read as the variant of the kinds, so each reader still says what every
+// kind means to it.
+class Observer {
+ public:
+  using Kind = std::variant<
+      WatchingAwaiter*, Reaction*, SampledValue*, SourceFollower*,
+      ProgramThreads*, PropertyEvaluation*, DumpWatch*, CallbackWatch*>;
+
+  Observer() = default;
+
+  template <class T>
+  explicit Observer(T* held) noexcept
+      : word_(std::bit_cast<std::uintptr_t>(held) | kKindOf<T>) {
+    static_assert(alignof(T) > kKindBits);
+  }
+
+  [[nodiscard]] auto Get() const noexcept -> Kind {
+    Kind kind;
+    const std::uintptr_t word = word_;
+    [&]<std::size_t... I>(std::index_sequence<I...>) {
+      (TakeIfKind<I>(kind, word), ...);
+    }(std::make_index_sequence<std::variant_size_v<Kind>>{});
+    return kind;
+  }
+
+  // The observer where it is a `T`, none otherwise.
+  template <class T>
+  [[nodiscard]] auto GetIf() const noexcept -> T* {
+    return (word_ & kKindBits) == kKindOf<T>
+               ? std::bit_cast<T*>(word_ & ~kKindBits)
+               : nullptr;
+  }
+
+ private:
+  static constexpr std::uintptr_t kKindBits = 0b111;
+  static_assert(std::variant_size_v<Kind> <= kKindBits + 1);
+
+  template <class T>
+  static constexpr std::uintptr_t kKindOf =
+      Kind(std::in_place_type<T*>, nullptr).index();
+
+  // Makes `kind` the observer `word` holds, where it is of the kind `I`.
+  template <std::size_t I>
+  static void TakeIfKind(Kind& kind, std::uintptr_t word) noexcept {
+    if ((word & kKindBits) == I) {
+      kind.emplace<I>(std::bit_cast<std::variant_alternative_t<I, Kind>>(
+          word & ~kKindBits));
+    }
+  }
+
+  std::uintptr_t word_ = 0;
+};
 
 // How the writes of a place reach a membership: each as it lands; or, for the
 // wait of an `always_comb` or `always_latch` in a design built to coalesce
@@ -156,20 +212,85 @@ enum class WritesTold : std::uint8_t {
   kNetChangePerInterval,
 };
 
+// What decides whether reaching a membership is an event for its wait
+// (LRM 9.4.2), and the member of a scope the place was reached through, where
+// it was reached through a reference bound into one (LRM 23.3.3): a force on
+// that member makes it name other storage (LRM 10.6.2), and what was enrolled
+// through it is then enrolled there.
+//
+// A membership holds one of the two at most nearly always -- nearly every wait
+// on a net is reached through a member and decided by being reached -- so the
+// one it holds is one word, which of them in its low bits, as LLVM's
+// `PointerUnion` keeps one of several pointers; the two are held apart, and
+// pointed at, only where both are.
+class DecidingAndThrough {
+ public:
+  DecidingAndThrough() = default;
+  DecidingAndThrough(const DecidingAndThrough&) = delete;
+  auto operator=(const DecidingAndThrough&) -> DecidingAndThrough& = delete;
+  DecidingAndThrough(DecidingAndThrough&&) = delete;
+  auto operator=(DecidingAndThrough&&) -> DecidingAndThrough& = delete;
+  ~DecidingAndThrough();
+
+  // Holds `deciding` and `through` in place of what it held.
+  void Hold(Observation deciding, const ErasedReference* through);
+
+  // What decides whether reaching it is an event; none where being reached
+  // decides -- an implicit sensitivity on a part a write tells of, or for a
+  // per-interval observer the net change an interval left and being reached
+  // by any other write; a join; an edge with no qualifier, which the write
+  // decides. A share of it is held, so it lives as long as anything watching
+  // for that wait does.
+  [[nodiscard]] auto Deciding() const noexcept -> ArmedObservation*;
+
+  // The member it was reached through, none where it was reached directly.
+  [[nodiscard]] auto Through() const noexcept -> const ErasedReference*;
+
+ private:
+  // Both, each as the word would hold it alone: a share of what decides, and
+  // the member.
+  struct Both {
+    ArmedObservation* deciding;
+    const ErasedReference* through;
+  };
+  // What the word is the address of.
+  enum Kind : std::uintptr_t {
+    kThrough = 0,
+    kDeciding = 1,
+    kBoth = 2,
+  };
+  static constexpr std::uintptr_t kKindBits = 0b11;
+
+  [[nodiscard]] auto KindHeld() const noexcept -> Kind {
+    return static_cast<Kind>(word_ & kKindBits);
+  }
+  template <class T>
+  [[nodiscard]] auto Address() const noexcept -> T* {
+    return std::bit_cast<T*>(word_ & ~kKindBits);
+  }
+
+  void Release() noexcept;
+
+  std::uintptr_t word_ = 0;
+};
+
 // One place an observer watches: an observable, a join, a `wait fork`
 // condition, a process's termination. It stands until its observer ends or is
 // set to watch other places, so a wait whose places are fixed enrols on each
 // once however often the execution stops there.
+//
+// One stands for every place every waiting process watches, so its size is a
+// cost per place of the whole design; it is held to it below.
 struct WaitMembership : IntrusiveListNode<WaitMembership> {
-  Observer observer = static_cast<WatchingAwaiter*>(nullptr);
+  Observer observer;
 
-  WritesTold told = WritesTold::kEach;
+  DecidingAndThrough deciding_and_through;
 
-  // The member of a scope the place was reached through, where it was reached
-  // through a reference bound into one (LRM 23.3.3). A force on that member
-  // makes it name other storage (LRM 10.6.2), and what was enrolled through it
-  // is then enrolled there.
-  const ErasedReference* through = nullptr;
+  // When it was enrolled, as a count no earlier enrolment reached: a part's
+  // waits, kept apart by edge, are told in this order. The order is the
+  // tool's (LRM 4.7), so a count that wraps in a run long enough to enrol
+  // four billion waits only tells some of them in another order.
+  std::uint32_t enrolled_as = 0;
 
   // The edge of the least significant bit of the part it is enrolled on that
   // the wait is for (LRM 9.4.2), or any change of the part. A part keeps its
@@ -179,42 +300,48 @@ struct WaitMembership : IntrusiveListNode<WaitMembership> {
   // compares nothing.
   support::EventEdge edge = support::EventEdge::kAnyChange;
 
-  // When it was enrolled, as a count no earlier enrolment in the run reached:
-  // a part's waits, kept apart by edge, are told in this order.
-  std::uint64_t enrolled_as = 0;
+  WritesTold told = WritesTold::kEach;
 
-  // What decides whether reaching this membership is an event for the wait
-  // (LRM 9.4.2): reaching it is a candidacy, and this decides. It holds nothing
-  // where it decides nothing -- an implicit sensitivity on a part a write tells
-  // of, which being reached decides, or for a per-interval observer the net
-  // change an interval left and being reached by any other write; a join. It
-  // is held rather than pointed at, so it lives as long as anything watching
-  // for that wait does.
-  Observation observation;
+  // Whether being reached is all this decides for the reaction it tells, and
+  // a wake places that reaction in a queue, which is what nearly every
+  // occurrence meets. Each of those is fixed once the membership is enrolled,
+  // so this is answered then, and an occurrence asks it alone.
+  bool woken_by_reaching = false;
 
-  // The reaction told here, where being reached is all this decides and a wake
-  // places the reaction in a queue, which is what nearly every occurrence
-  // meets; none otherwise. Each of those is fixed once the membership is
-  // enrolled, so this is answered then, and an occurrence asks it alone.
-  Reaction* woken_by_reaching = nullptr;
+  // Whether it is the last of the memberships a reaction's wait holds, which
+  // lie in a row, so the reaction finds where they end by it rather than by a
+  // count of its own, as a C string ends at its terminator.
+  bool last_in_its_row = false;
+
+  // The reaction told here where being reached alone wakes it; none
+  // otherwise.
+  [[nodiscard]] auto WokenByReaching() const noexcept -> Reaction* {
+    return woken_by_reaching ? observer.GetIf<Reaction>() : nullptr;
+  }
 };
+
+static_assert(sizeof(WaitMembership) == 40);
 
 // Whether the occurrence that reached `membership` is an event for its wait
 // (LRM 9.4.2): of a wait on an edge, the write found the edge already and only
 // the qualifier is still to read (LRM 9.4.2.3); of any other, its observation
-// decides.
+// decides. Being reached decides where nothing else does.
 [[nodiscard]] inline auto ReachingIsAnEvent(const WaitMembership& membership)
     -> bool {
-  return support::IsAnEdge(membership.edge)
-             ? membership.observation.QualifierHolds()
-             : membership.observation.Fires();
+  ArmedObservation* const deciding = membership.deciding_and_through.Deciding();
+  if (deciding == nullptr) {
+    return true;
+  }
+  return support::IsAnEdge(membership.edge) ? deciding->QualifierHolds()
+                                            : deciding->Fires();
 }
 
 // Arms what decides `membership` where the wait begins, where it compares
 // anything: a wait on an edge compares nothing of its own.
 inline void ArmItsObservation(const WaitMembership& membership) {
-  if (!support::IsAnEdge(membership.edge)) {
-    membership.observation.Arm();
+  ArmedObservation* const deciding = membership.deciding_and_through.Deciding();
+  if (deciding != nullptr && !support::IsAnEdge(membership.edge)) {
+    deciding->Arm();
   }
 }
 
@@ -314,12 +441,6 @@ class Awaiter {
   virtual void ReachedWhileNotWaiting() {
   }
 
-  // How many places it is enrolled on: none for a wait on time or on a region
-  // being reached.
-  [[nodiscard]] virtual auto PlacesWatched() const noexcept -> std::size_t {
-    return 0;
-  }
-
  protected:
   explicit Awaiter(OnResuming on_resuming) : on_resuming_(on_resuming) {
   }
@@ -343,9 +464,7 @@ class Awaiter {
 // unless it is set to watch other places. Reaching one asks it whether the
 // activation parked on it, if any, is woken -- so a change while the execution
 // runs, or while it is stopped from outside, wakes nothing, and nothing has to
-// be withdrawn for that to hold. A reaction's wait tells the reaction instead,
-// which holds whether it waits, and asks the wait only what its construct
-// decides.
+// be withdrawn for that to hold.
 class WatchingAwaiter : public Awaiter {
  public:
   // The activation an occurrence reaching `membership` wakes: the one parked
@@ -365,10 +484,6 @@ class WatchingAwaiter : public Awaiter {
     return parked;
   }
 
-  [[nodiscard]] auto PlacesWatched() const noexcept -> std::size_t final {
-    return enrolled_;
-  }
-
  protected:
   // An awaiter that watches up to `places` places, its memberships made here
   // all at once: how many is settled by what it is built from -- the list an
@@ -379,23 +494,18 @@ class WatchingAwaiter : public Awaiter {
   // Enrols on the place `trigger` watches, until this awaiter ends or is set
   // to watch other places.
   void EnrolOnLeaf(const Trigger& trigger);
-  // The same, told as `observer` and of writes as `told` says: a wait that
-  // stands for the whole life of what built it tells whatever that execution
-  // says it is told as.
-  void EnrolOnLeafAs(
-      Observer observer, WritesTold told, const Trigger& trigger);
+  // The same, told of writes as `told` says.
+  void EnrolOnLeaf(const Trigger& trigger, WritesTold told);
 
   // Enrols on `target`, which fires unconditionally, until this awaiter ends
   // or is set to watch other places.
-  void EnrolOn(IntrusiveList<WaitMembership>& target);
+  void EnrolOn(IntrusiveHList<WaitMembership>& target);
 
-  // Takes what the observation of each leaf enrolled on watches now as what
-  // later changes are measured from (LRM 9.4.2): where the wait begins, and
-  // again where a stopped execution waits afresh (LRM 9.7). A leaf that being
-  // reached decides holds nothing to arm. Each membership holds its leaf's
-  // observation already, so that is what is armed, and a wait that never arms
-  // holds nothing more for it.
-  void ArmObservations();
+  // The memberships it is enrolled with.
+  [[nodiscard]] auto Enrolled() const noexcept
+      -> std::span<const WaitMembership> {
+    return std::span{memberships_}.first(enrolled_);
+  }
 
   // Sets it to watch other places: leaves every place enrolled on, each
   // membership as it was before any enrolment, and makes room for up to
@@ -440,20 +550,18 @@ class StateAwaiter : public WatchingAwaiter {
   [[nodiscard]] auto Holds() const -> bool override = 0;
 };
 
-// A body holds the wait of each timing control it reaches -- in its frame, or
-// a reaction in storage of its own -- as an object of the class of awaiter
-// its construct builds, laid out at that class's own size, as a C++ awaiter is
-// a temporary of the frame at its own type and a Rust future a field of its
-// task. Each is built where it is held and never moves, since the places it
-// enrols on point at it, and ending it ends every membership it made, on
-// every way out of the scope holding it.
+// A body holds the wait of each timing control it reaches in its frame, as an
+// object of the class of awaiter its construct builds, laid out at that
+// class's own size, as a C++ awaiter is a temporary of the frame at its own
+// type and a Rust future a field of its task. Each is built where it is held
+// and never moves, since the places it enrols on point at it, and ending it
+// ends every membership it made, on every way out of the scope holding it.
 //
 // The awaiter a wait built in `storage` is. Every class of awaiter derives
 // from `Awaiter` alone, through classes deriving from nothing else, so the
 // `Awaiter` is the primary base of every one and lies at the start of it (the
 // Itanium C++ ABI, 2.4 II): code that knows only where a wait lies -- the
-// execution backend's frame, and a reaction's storage -- reaches its awaiter
-// here.
+// execution backend's frame -- reaches its awaiter here.
 [[nodiscard]] inline auto AwaiterAt(void* storage) -> Awaiter& {
   return *static_cast<Awaiter*>(storage);
 }
