@@ -228,11 +228,16 @@ auto ConnectableNet::Overridden() const -> bool {
   return name_ != nullptr && name_->Overridden();
 }
 
+auto ConnectableNet::DrivenFromProgram() const -> bool {
+  return driven_from_program_;
+}
+
 auto ConnectableNet::AttachDriverOfPositions(
     std::int64_t strength0, std::int64_t strength1, std::int64_t first,
     std::int64_t reached_first, std::int64_t reached_count,
     base::SourceLocation at) -> AttachedDriver {
   const base::SourceLocationScope bound(at);
+  driven_from_program_ |= current_runtime().ResolvingProgramScope();
   const PositionRun driven = DrivenRun(reached_first, reached_count);
   const support::DriveStrength strength = DriveStrengthOf(strength0, strength1);
   if (KeepsNoName(driven, strength)) {
@@ -258,6 +263,7 @@ auto ConnectableNet::AttachThreeStateDriverOfPositions(
     std::int64_t reached_first, std::int64_t reached_count,
     base::SourceLocation at) -> AttachedDriver {
   const base::SourceLocationScope bound(at);
+  driven_from_program_ |= current_runtime().ResolvingProgramScope();
   const PositionRun driven = DrivenRun(reached_first, reached_count);
   return Issued(
       Name().Attach(

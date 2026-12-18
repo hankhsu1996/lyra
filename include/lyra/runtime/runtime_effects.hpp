@@ -216,6 +216,11 @@ class RuntimeEffects {
   // type, which the run carries itself (LRM 23.3.3, 10.3).
   [[nodiscard]] auto Carried() -> CarriedDrives&;
 
+  // Whether the scope resolving now is a program's, whose continuous
+  // assignments update their targets in the reactive region set (LRM 24.3.1),
+  // so that a driver attached as it resolves runs there.
+  [[nodiscard]] auto ResolvingProgramScope() const -> bool;
+
   // States that a continuous assignment drives `variable` (LRM 10.3). A
   // variable does not say so itself: the fact is asked only as a procedural
   // continuous assignment comes to cover one (LRM 10.6.2), so it is kept here

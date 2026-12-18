@@ -4581,11 +4581,11 @@ void lyra_rt_bind_own_value(void* member, const void* own) {
 }
 
 void lyra_rt_deposit(const void* reference) {
-  lyra::runtime::current_runtime().Bound().Deposit(ErasedAt(reference));
+  lyra::runtime::current_runtime().Carried().Deposit(ErasedAt(reference));
 }
 
 auto lyra_rt_pin(const void* reference, void* out) -> void* {
-  lyra::runtime::current_runtime().Bound().Pin(ErasedAt(reference));
+  lyra::runtime::current_runtime().Carried().Pin(ErasedAt(reference));
   return BuildReference(out, ErasedAt(reference));
 }
 
@@ -5082,11 +5082,11 @@ auto lyra_rt_managedref_sampled_history_at(
 
 void lyra_rt_evaluation_attempts_install(
     void* attempts, void* effects, void* program, std::uint64_t program_count,
-    void* control, std::uint64_t outcomes_with_statement) {
+    void* control) {
   static_cast<EvaluationAttempts*>(attempts)->Install(
       *static_cast<RuntimeEffects*>(effects),
       SpanAt<const std::int64_t>(program, program_count),
-      static_cast<AssertionControl*>(control), outcomes_with_statement);
+      static_cast<AssertionControl*>(control));
 }
 
 auto lyra_rt_evaluation_attempts_allocate(

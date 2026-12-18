@@ -33,6 +33,8 @@ auto Schedulable::Context() const -> ExecutionContext {
       return static_cast<const Reaction&>(*this).Context();
     case SchedulableKind::kCarriedDrives:
       return static_cast<const CarriedDrives&>(*this).Context();
+    case SchedulableKind::kCarriedDrive:
+      return CarriedDrives::Drive::Context();
   }
   std::unreachable();
 }
@@ -45,6 +47,8 @@ auto Schedulable::RunQueued(RuntimeEffects& effects) -> bool {
       return static_cast<Reaction&>(*this).RunQueued(effects);
     case SchedulableKind::kCarriedDrives:
       return static_cast<CarriedDrives&>(*this).RunQueued(effects);
+    case SchedulableKind::kCarriedDrive:
+      return static_cast<CarriedDrives::Drive&>(*this).RunQueued(effects);
   }
   std::unreachable();
 }

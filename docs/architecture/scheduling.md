@@ -321,37 +321,37 @@ so a member's write reports the union, and a character's write reports the strin
 therefore a prefix of every watched path it can change, and the walk reaches every wait the write
 can affect.
 
-Nearly every wait is a reaction that any change of the whole variable wakes into a queue with
-nothing asked, so where those are every wait a place has, all woken into one queue, the place keeps
-them in a list of their own and nothing more. A write then asks one pointer whether it has anything
-else to consult -- other waits, the originals a per-interval observer is told from, a takeover or a
-sampled value -- and otherwise compares and overwrites where the value is and walks that list,
-placing each blocked reaction and asking nothing, as an async runtime's change notification compares
-and writes in place and notifies with no value. A place where that list is empty as well has nothing
-to tell, and that is asked first, by every write, however it reaches the place -- a whole write, a
-write into a part in progress, a write through a reference -- so such a write is the steps to its
-part and the store: it keeps nothing and tells nothing, as a borrow guard whose flag says no borrow
-is out is a test and a store (Rust's `RefCell::borrow_mut`), and as LLVM tests `HasValueHandle`
-before it tells any handle of a value. The test stands where the write is made, so each target has
-the library's answer to it written there rather than called: the C++ backend by the library's own
-templates, the execution backend by the library's entries, which an optimized build with the
-library's bodies in reach inlines. The walk links the reactions it wakes onto the back of that queue
-one after another and closes the queue once, at its end. The tree and the rest are made the first
-time one is needed, and once any other wait enrols, the reactions join it at the root ahead of it. A
-part keeps its waits apart by what each waits for -- any change of the part, or a posedge, a negedge
-or either edge of its least significant bit (LRM 9.4.2) -- as a signal keeps an event for each, and
-a change visits the waits for an edge only where that bit made it. An edge wait is enrolled on the
-part its control names, and the rule that it reads that part's least significant bit is applied once
-per part, as a change is told to it. Where a select reaches below what it selects within, that bit
-lies outside the storage, where no write moves it (LRM 11.5.1), so the wait is enrolled on none of
-the part, which is settled with the part's other numbers. A write tells part by part -- each part
-holding the one written, that part, its ranges, the parts inside it -- and each wait keeps when it
-enrolled, so the waits a change visits at one part are told in that order whatever each waits for.
-The order across parts is the tool's to choose (LRM 4.7). So a change costs a constant at each part
-that holds waits and one for each wait it visits: whether a wait for an edge is visited is a test of
-the one bit, a part holding no wait of its own is passed over, and the enrolments are compared only
-while two kinds at the part still have waits to visit, as a merge of sorted runs copies the rest of
-the last one.
+Nearly every wait puts something in a queue whenever the whole variable changes, with nothing asked
+-- a reaction, or the update of a drive the run carries -- so where those are every wait a place
+has, all placed into one queue, the place keeps them in a list of their own and nothing more. A
+write then asks one pointer whether it has anything else to consult -- other waits, the originals a
+per-interval observer is told from, a takeover or a sampled value -- and otherwise compares and
+overwrites where the value is and walks that list, placing each that is not already queued and
+asking nothing, as an async runtime's change notification compares and writes in place and notifies
+with no value. A place where that list is empty as well has nothing to tell, and that is asked
+first, by every write, however it reaches the place -- a whole write, a write into a part in
+progress, a write through a reference -- so such a write is the steps to its part and the store: it
+keeps nothing and tells nothing, as a borrow guard whose flag says no borrow is out is a test and a
+store (Rust's `RefCell::borrow_mut`), and as LLVM tests `HasValueHandle` before it tells any handle
+of a value. The test stands where the write is made, so each target has the library's answer to it
+written there rather than called: the C++ backend by the library's own templates, the execution
+backend by the library's entries, which an optimized build with the library's bodies in reach
+inlines. The walk links the reactions it wakes onto the back of that queue one after another and
+closes the queue once, at its end. The tree and the rest are made the first time one is needed, and
+once any other wait enrols, the reactions join it at the root ahead of it. A part keeps its waits
+apart by what each waits for -- any change of the part, or a posedge, a negedge or either edge of
+its least significant bit (LRM 9.4.2) -- as a signal keeps an event for each, and a change visits
+the waits for an edge only where that bit made it. An edge wait is enrolled on the part its control
+names, and the rule that it reads that part's least significant bit is applied once per part, as a
+change is told to it. Where a select reaches below what it selects within, that bit lies outside the
+storage, where no write moves it (LRM 11.5.1), so the wait is enrolled on none of the part, which is
+settled with the part's other numbers. A write tells part by part -- each part holding the one
+written, that part, its ranges, the parts inside it -- and each wait keeps when it enrolled, so the
+waits a change visits at one part are told in that order whatever each waits for. The order across
+parts is the tool's to choose (LRM 4.7). So a change costs a constant at each part that holds waits
+and one for each wait it visits: whether a wait for an edge is visited is a test of the one bit, a
+part holding no wait of its own is passed over, and the enrolments are compared only while two kinds
+at the part still have waits to visit, as a merge of sorted runs copies the rest of the last one.
 
 What the write compares, and where it can say only that a part may have changed, is
 [`storage.md`](storage.md) invariant 13; a write of bits of a packed value tells each wait which of
@@ -877,31 +877,32 @@ starts its processes in the same turns (`elaboration_lifecycle.md`, Activate), t
 once the active set's have settled; an execution of a scope woken inside each occurrence of what it
 waits for, which is no procedure, starts in the turn of the procedures waiting for a change.
 
-A target that shows the object its continuous driver gives it whole
-([`net_resolution.md`](net_resolution.md) invariant 10,
-[`reference_resolution.md`](reference_resolution.md) invariant 6) sees each write of the object the
-moment it is made, which is the update that driver makes in the active set, run as early as the
-standard lets it (LRM 4.8). The driver is a design's, so outside the active set that update has to
-wait until the set runs again (LRM 4.5, 4.9.1): a program's write, an assertion's action, a clocking
-block's drive in Re-NBA (LRM 14.16), foreign code's write in Pre-Active or Pre-Postponed reaches no
-such target until then, and one set back before then reaches it not at all. Once the simulation is
-over no region runs again (LRM 9.2.3), so what a final procedure writes reaches no such target at
-all, as it reaches no computing driver's. The slot loop asks whether anything may write while the
-active set is not executing before the first pass that may -- Reactive, Pre-Active and
-Pre-Postponed; Preponed and Postponed only read -- and the first time it may, every such target
-stops showing its object for the rest of the run and follows it instead: it names its own value,
-which holds what it showed, and each change of the object gives it the object's value, at once while
-the active set executes and otherwise by one update placed in the Active region, which reads the
-object when it runs. The end of the simulation converts them the same way, before an assertion's
-action settled at the end or a final procedure runs. A design whose run never executes outside the
-active set keeps showing throughout -- one whose assertions hold and have no pass statement is such
-a design, since an outcome with no statement places nothing in Reactive
-([`assertions.md`](assertions.md)) -- and one that does pays the conversion once and then a wake and
-a copy per change, as every computing driver pays. A target that a reference bound past its
-statement pins ([`reference_resolution.md`](reference_resolution.md) invariant 6) stops showing its
-object in the same way, alone, from the moment it is pinned. What a program instance evaluates --
-its continuous assignments and the drives across its output ports -- updates in the reactive set, so
-it is never shown.
+A continuous drive the run carries ([`net_resolution.md`](net_resolution.md) invariant 10,
+[`reference_resolution.md`](reference_resolution.md) invariant 6) gives its target what the
+assignment gives once the object's writers have stopped: its update is an execution of its own,
+queued in the Active region by each change of the object, run once however many changes come first,
+and ranked after whatever writes the object, so a value the object held only within one execution,
+or a change made outside the active set, reaches the target only once that update runs (LRM 4.5,
+4.9.1). Once the simulation is over no region runs again (LRM 9.2.3), so an update queued by a final
+procedure's write never runs. Where the object is written by one design driver alone and by nothing
+else -- a net one driver decides, or a variable that is itself the target of a drive the run carries
+-- the target shows the object where it lies instead (LRM 4.8), since that driver writes once per
+evaluation and only a change, so no observer tells the two apart. A variable that a computed
+continuous assignment drives is not recognized, since that assignment may write only part of it and
+another writer the rest (LRM 6.5), and the run does not know which. Those conditions are a
+conservative screen read off the drivers and waiters the object has once its connections are made,
+not a proof over every program. A case they do not recognize is updated, and showing is never
+required for an answer to be right. Where the object is not written so, one of the object's drives
+is updated as above, and the target of every other drive of that object shows that drive's target,
+which that update alone writes, since its own update would give it the same value at the same point;
+so a change of the object runs one update however many connections it has. A target stops showing,
+keeping what it shows without an event, and is updated as any other target from then on, the moment
+one could: before a force, a release or a write from foreign code lands on what it shows, and as a
+waiter run at the occurrence -- a covergroup's sampling event (LRM 19.3), a value-change callback
+(LRM 38.36.1) -- comes to watch what it shows, since such a waiter would see the target changed
+before the update could have run. A target that a reference bound past its statement pins stops
+showing its object in the same way, alone. What a program instance evaluates updates in the reactive
+set, so it is never carried, and a net any program drives is not shown.
 
 ### The current slot and the later ones
 

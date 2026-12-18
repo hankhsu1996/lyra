@@ -298,6 +298,8 @@ using StepFormed = std::variant<ElementThere, ElementNowhere, ElementMade>;
 template <class Sink>
 class ScopedMutation;
 
+class CarriedDriveTarget;
+
 template <value::LyraValue T>
 class VariableRef;
 
@@ -1054,14 +1056,16 @@ void StoreInto(T& storage, const T& value) {
 }
 
 // What a net keeps of itself, once, for the references to its own value: where
-// its waits are told, and what a write to it lands in, which is the net. What
-// a driver of a resolved net writes is positions of physical nets, which every
-// name reaching them shows (LRM 23.3.3.7, 10.11), so the net is named as one
-// that answers for them; one with no resolution is decided by its one driver
-// and joined to nothing (LRM 6.6.7), so it is named as the place it reports.
+// its waits are told, what a write to it lands in, which is the net, and the
+// net as a drive the run carries asks who writes the value. What a driver of a
+// resolved net writes is positions of physical nets, which every name reaching
+// them shows (LRM 23.3.3.7, 10.11), so the net is named as one that answers for
+// them; one with no resolution is decided by its one driver and joined to
+// nothing (LRM 6.6.7), so it is named as the place it reports.
 struct NetHolding {
   Observable* reports_to;
   WrittenStorage written_to;
+  CarriedDriveTarget* carried;
 };
 
 // The value a net shows of its own, held by that net (LRM 6.5). Only the net

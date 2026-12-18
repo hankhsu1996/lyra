@@ -4264,45 +4264,57 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   };
   WriteFile(dir / "readers1.sv", readers(1));
   WriteFile(dir / "readers3.sv", readers(3));
-  // A variable a continuous assignment gives the whole of `a`, and an input
-  // port declared as a variable connected to `a`, with nothing reading either.
-  // Each shows `a` where it lies, so a change of `a` tells nothing and runs
-  // nothing for them, however often `a` changes -- until code that may change
-  // storage runs outside the active region set, from which point each follows
-  // `a` instead (LRM 4.5). A property evaluation is no such code, and neither
-  // is a pass statement an assertion does not have (LRM 16.14.1), nor a fail
-  // statement of one that never fails; a pass statement that runs is, and so
-  // is a program. The assertions read `ok` on each tick of `t`, never `a`, so
-  // nothing they keep follows `a`.
+  // A variable a continuous assignment gives the whole of an object, and an
+  // input port declared as a variable connected to it, with nothing reading
+  // either. Given `n`, a net one continuous assignment alone writes, each shows
+  // `n` where it lies, so a change runs nothing more than the design without
+  // them does, however often it changes, and whatever runs outside the active
+  // region set -- a program here. Given `a`, which a procedure writes, an
+  // update gives one of them `a`'s value at each change (LRM 4.9.1), and every
+  // other shows that one, since each would be given the same value at the same
+  // point; so a change runs one update, however many connections `a` has.
   const auto shown = [](int changes, std::string_view beside) {
     return std::format(
         "module Sink (input var logic [3:0] i);\n"
+        "endmodule\n"
+        "module NetSink (input wire [3:0] w);\n"
         "endmodule\n"
         "program Prog;\n"
         "  initial #10 $display(\"reactive\");\n"
         "endprogram\n"
         "module Test;\n"
         "  logic [3:0] a = 0;\n"
-        "  logic [3:0] b;\n"
-        "  logic t = 0;\n"
-        "  logic ok = 1;\n"
-        "  int passes = 0;\n"
-        "  assign b = a;\n"
-        "  Sink s (.i(a));\n"
+        "  wire [3:0] n;\n"
+        "  assign n = a | 4'd0;\n"
         "{}"
         "  initial repeat ({}) #1 a = a + 1;\n"
-        "  initial repeat (4) #1 t = ~t;\n"
         "endmodule\n",
         beside, changes);
   };
   const std::array<std::pair<std::string_view, std::string_view>, 6> beside{{
-      {"alone", ""},
-      {"asserted", "  assert property (@(posedge t) ok);\n"},
-      {"failing_never",
-       "  assert property (@(posedge t) ok) else $error(\"never\");\n"},
-      {"deferred", "  always @(t) assert #0 (ok);\n"},
-      {"passing", "  assert property (@(posedge t) ok) passes++;\n"},
-      {"programmed", "  Prog p ();\n"},
+      {"none", ""},
+      {"none_programmed", "  Prog p ();\n"},
+      {"net",
+       "  logic [3:0] b;\n"
+       "  assign b = n;\n"
+       "  Sink s (.i(n));\n"},
+      {"net_programmed",
+       "  logic [3:0] b;\n"
+       "  assign b = n;\n"
+       "  Sink s (.i(n));\n"
+       "  Prog p ();\n"},
+      {"written",
+       "  logic [3:0] b;\n"
+       "  assign b = a;\n"
+       "  Sink s (.i(a));\n"},
+      {"fanned",
+       "  logic [3:0] b, c;\n"
+       "  assign b = a;\n"
+       "  assign c = a;\n"
+       "  Sink s (.i(a));\n"
+       "  Sink t (.i(a));\n"
+       "  NetSink u (.w(a));\n"
+       "  NetSink v (.w(a));\n"},
   }};
   for (const auto& [name, text] : beside) {
     WriteFile(dir / std::format("shown_{}1.sv", name), shown(1, text));
@@ -4534,16 +4546,21 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   EXPECT_EQ(
       count_of("readers1.sv", "Active executions run again"),
       count_of("readers3.sv", "Active executions run again"));
-  const auto told_for = [&](std::string_view name, int changes) {
+  const auto ran_for = [&](std::string_view name, int changes) {
     return count_of(
-        std::format("shown_{}{}.sv", name, changes), "changes told");
+        std::format("shown_{}{}.sv", name, changes), "Active executions run");
   };
-  for (const std::string_view name :
-       {"alone", "asserted", "failing_never", "deferred"}) {
-    EXPECT_EQ(told_for(name, 1), told_for(name, 3)) << name;
+  for (const int changes : {1, 3}) {
+    EXPECT_EQ(ran_for("net", changes), ran_for("none", changes)) << changes;
+    EXPECT_EQ(
+        ran_for("net_programmed", changes), ran_for("none_programmed", changes))
+        << changes;
   }
-  for (const std::string_view name : {"passing", "programmed"}) {
-    EXPECT_LT(told_for(name, 1), told_for(name, 3)) << name;
+  for (const std::string_view written : {"written", "fanned"}) {
+    EXPECT_EQ(
+        ran_for(written, 3) - ran_for(written, 1),
+        ran_for("none", 3) - ran_for("none", 1) + 2)
+        << written;
   }
   EXPECT_EQ(count_of("joined8.sv", "net names folded"), 0);
   EXPECT_EQ(count_of("joined16.sv", "net names folded"), 0);

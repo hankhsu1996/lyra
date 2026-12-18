@@ -104,11 +104,9 @@ both accessing the target's value and observing its changes.
 6. Connectivity is linkage between objects, and what one unit connects to another never changes how
    the other's members are realized: a unit cannot know its actuals, so its code is one whatever
    each instance is wired to. A port connection that merges no nets (LRM 23.3.3.7) is a continuous
-   assignment of source to sink (LRM 23.3.3), and the standard lets the sink see the source's value
-   the moment it is written (LRM 4.8), so where the connection is a whole variable of the port's
-   type the sink names the source's storage and nothing runs. Each side is decided by the unit that
-   owns the sink, where it compiles, except that a sink which is a net cannot know where it compiles
-   whether another driver joins it, so it is decided by the net once every driver has attached
+   assignment of source to sink (LRM 23.3.3). Each side is decided by the unit that owns the sink,
+   where it compiles, except that a sink which is a net cannot know where it compiles whether
+   another driver joins it, so it is decided by the net once every driver has attached
    (`net_resolution.md` invariant 10); either way the connection is stated once, as the drive it is,
    and nothing of it is compiled beyond that. An input port of a variable kind (LRM 23.3.3.2) is a
    member of its unit in every instance, and so is a variable whose one continuous driver in its own
@@ -116,25 +114,24 @@ both accessing the target's value and observing its changes.
    value of its own, its declared storage, which the member names from construction on. A connection
    or assignment that gives the whole of an object of the type, unchanged, with no delay, and that a
    design instance evaluates, is carried by the run: at the drivers' turn at time zero the own value
-   takes the object's value, so the first value is a change as any driver's is, and the member then
-   names the object's storage and nothing runs; a force, or a write from foreign code, puts it back
-   on its own value, and leaves the object alone (LRM 10.6.2, 38.34). A reference bound to such a
-   variable for longer than the statement binding it -- a `ref` argument of a call, which may run
-   for any length of time, or one a covergroup keeps (LRM 13.5.2, 19.3) -- is a copy that nothing
-   moves, so binding one pins the member: it names its own value for the rest of the run, and its
-   connection follows the object as a computing one does. Pinning costs one call where the reference
-   is bound, and leaves every read of the variable as it was. Every other connection -- one that
-   computes, or one a program instance evaluates -- writes the own value through the member as any
-   continuous assignment writes a variable, and where nothing is connected the own value holds the
-   data type's default or, under a pull, the value the pull places on each bit (LRM 22.9). Each
-   connection draws its seed where it is registered, whichever way it is carried (LRM 18.14.1).
-   Showing the object is an update made the moment the object is written, which the standard allows
-   only while the active region set runs, since that is where a design's continuous assignment
-   updates its target (LRM 4.8, 4.9.1, 24.3.2); so from the first execution that may write while the
-   active set is not executing, every carried connection follows its object instead
-   ([`scheduling.md`](scheduling.md)). Every variable's storage exists from the moment its scope is
-   built, so binding is free of order. Nets are no exception to linkage: joining two of them into
-   one resolution leaves both nets' storage and addressing exactly as they were.
+   takes the object's value, so the first value is a change as any driver's is. Where the object is
+   written by one design driver alone and by nothing else, the member then names the object's
+   storage and nothing runs; otherwise each change of the object queues one update giving the own
+   value the object's value, and every other such connection of the same object names that own
+   value, which its update alone writes ([`scheduling.md`](scheduling.md)). A force, or a write from
+   foreign code, puts the member back on its own value, and leaves the object alone (LRM 10.6.2,
+   38.34). A reference bound to such a variable for longer than the statement binding it -- a `ref`
+   argument of a call, which may run for any length of time, or one a covergroup keeps (LRM 13.5.2,
+   19.3) -- is a copy that nothing moves, so binding one pins the member: it names its own value for
+   the rest of the run, and its connection follows the object as a computing one does. Pinning costs
+   one call where the reference is bound, and leaves every read of the variable as it was. Every
+   other connection -- one that computes, or one a program instance evaluates -- writes the own
+   value through the member as any continuous assignment writes a variable, and where nothing is
+   connected the own value holds the data type's default or, under a pull, the value the pull places
+   on each bit (LRM 22.9). Each connection draws its seed where it is registered, whichever way it
+   is carried (LRM 18.14.1). Every variable's storage exists from the moment its scope is built, so
+   binding is free of order. Nets are no exception to linkage: joining two of them into one
+   resolution leaves both nets' storage and addressing exactly as they were.
 7. The endpoint inherits the access protocol of the target it reaches. A reference to an observable
    storage cell reads and writes through the cell's protocol; a reference to an event participates
    in the event's protocol. The endpoint is not a new access category; it is the target's access

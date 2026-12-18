@@ -53,7 +53,6 @@
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
-#include "lyra/support/assertion_control.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/callable_bounds.hpp"
 #include "lyra/support/library_decl.hpp"
@@ -160,31 +159,6 @@ auto FailArmOf(
     return RunsDefaultReport{.directive = *dispositions.reports_as};
   }
   return RunsNothing{};
-}
-
-// The outcomes whose arm runs something, as `support::kAssertion*` bits: a
-// pass statement selected by a success, vacuous or not, and a failure's
-// statement or report.
-auto OutcomesWithStatement(
-    const hir::ProceduralBody& body, const AssertionDispositions& dispositions)
-    -> std::uint64_t {
-  const auto runs_something = [](const ActionArm& arm) {
-    return std::visit(
-        Overloaded{
-            [](const RunsStatements&) { return true; },
-            [](const RunsDefaultReport&) { return true; },
-            [](const RunsNothing&) { return false; }},
-        arm);
-  };
-  std::uint64_t outcomes = 0;
-  if (runs_something(PassArmOf(body, dispositions))) {
-    outcomes |= support::kAssertionPassesVacuously |
-                support::kAssertionPassesNonvacuously;
-  }
-  if (runs_something(FailArmOf(body, dispositions))) {
-    outcomes |= support::kAssertionFails;
-  }
-  return outcomes;
 }
 
 // What a call on the storage holding an assertion's attempts, or on one of
@@ -1081,8 +1055,6 @@ auto LowerMachinery(
       .processes = std::move(processes),
       .program = support::EncodePropertyProgram(analyzed.compiled.program),
       .control = action.ControlCellOf(dispositions.control),
-      .outcomes_with_statement =
-          OutcomesWithStatement(action.HirBody(), dispositions),
       .attempts = attempts};
 }
 
@@ -1311,10 +1283,7 @@ void AppendConcurrentAssertionInstall(
                        BuildCurrentRuntimeCallExpr(lowerer.Owner().Unit())),
                    ProgramArray(unit, block, installed.program),
                    block.Add(BuildStaticStorageAddress(
-                       unit, block, activate_frame, installed.control)),
-                   Word(
-                       block, unit.builtins.machine_word,
-                       installed.outcomes_with_statement)},
+                       unit, block, activate_frame, installed.control))},
                   unit.builtins.void_type))});
 }
 

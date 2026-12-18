@@ -25,6 +25,7 @@
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/scope_exit.hpp"
+#include "lyra/runtime/source_follower.hpp"
 #include "lyra/runtime/time_slot.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/wait.hpp"
@@ -275,14 +276,14 @@ void Observable::WakeReachedAlone() {
           .WokenQueueIn(reached_alone_.Front().WokenByReaching()->Regions())
           .PlaceInOrder();
   reached_alone_.ForEach([&](WaitMembership& membership) {
-    Reaction& reaction = *membership.WokenByReaching();
-    const bool was_woken = reaction.ReachedAlone(woken);
+    QueuedByReaching queued = *membership.WokenByReaching();
+    const bool was_woken = queued.ReachedAlone(woken);
     if constexpr (kKeepsStatistics) {
       KeptWork& kept = TheKeptWork();
       ++kept.counts.memberships_reached;
       if (was_woken) {
         ++kept.counts.executions_woken;
-        ++kept.WorkOf(reaction.Context().procedure).woken;
+        ++kept.WorkOf(queued.Context().procedure).woken;
       }
     }
   });
@@ -326,8 +327,8 @@ void Observable::TellNode(Node& node, const Change& change, const Tell& tell) {
 // it is told which of its elements or members that was, and each part inside
 // it what the change says became of that part, a part it shows unchanged and
 // everything inside that part passed over. `tell` tells the memberships of one
-// part what can be said of what moved there, and the reactions reached alone,
-// which read the whole place, that it changed.
+// part what can be said of what moved there, and what is reached alone, which
+// reads the whole place, that it changed.
 template <class Tell>
 void Observable::TellAround(
     const PartPath& at, const Change& change, const Tell& tell) {
@@ -449,9 +450,9 @@ void Observable::Enrol(const VariablePart& part, WaitMembership& membership) {
     reached_alone_.PushBack(membership);
     return;
   }
-  // Every wait enrolled before this one goes ahead of it. Nothing walks the
-  // reactions reached alone while a wait enrols, since walking them runs
-  // nothing that could enrol one.
+  // Every wait enrolled before this one goes ahead of it. Nothing walks what
+  // is reached alone while a wait enrols, since walking it runs nothing that
+  // could enrol one.
   Extension& extension = TheExtension();
   extension.root.whole.For(support::EventEdge::kAnyChange)
       .Append(reached_alone_);

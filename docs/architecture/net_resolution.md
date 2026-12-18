@@ -229,13 +229,13 @@ topology assembled as the design is built, never a list the net's unit gathers.
     that one comes to show. Where that one already shows this net, directly or through others,
     showing it back would leave neither holding a value, so this net is decided by its driver as any
     net is. A force on the other reaches this net through that driver, and a force on this net
-    reaches the other, which shows it. Showing the object is the update the driver would make the
-    moment the object is written, which only the active region set may see (LRM 4.9.1, 24.3.2), so
-    it lasts while nothing writes outside that set: from the first execution that may, the net is
-    decided by that driver as any net one driver decides, and a change of the object made outside
-    the active set reaches the net once that set runs ([`scheduling.md`](scheduling.md)). A net
-    names what it shows the way a variable a continuous assignment gives a whole object names it, so
-    the two follow binding, forcing and that change by one rule.
+    reaches the other, which shows it. The net shows the object only where that object is written by
+    one design driver alone and by nothing else, so showing it gives what the driver's update would;
+    otherwise the driver gives the object's value by an update queued at each change of it, ranked
+    after the object's writers, or the net shows the target of another such drive of the same object
+    where that drive's update alone writes it ([`scheduling.md`](scheduling.md)). A net names what
+    it shows the way a variable a continuous assignment gives a whole object names it, so the two
+    follow binding, forcing and that rule as one.
 11. A driver's contribution starts at high impedance and the driver gives its first value at time
     zero, in its turn after every procedure that starts by waiting for a change is waiting
     (`elaboration_lifecycle.md`), so the net's first value is a change a waiting procedure sees (LRM

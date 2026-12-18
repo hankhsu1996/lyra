@@ -570,9 +570,7 @@ void Reach(RuntimeEffects& effects, WaitMembership& membership) {
           },
           [&](Reaction* reaction) { reaction->Reached(effects, membership); },
           [](SampledValue* sampled) { sampled->Reached(); },
-          [&](SourceFollower* follower) {
-            effects.FollowAtTheOccurrence(*follower);
-          },
+          [&](SourceFollower* follower) { follower->Reached(effects); },
           [&](ProgramThreads* program) { program->RootEnded(effects); },
           [&](PropertyEvaluation* evaluation) {
             evaluation->Reached(membership);
@@ -642,7 +640,7 @@ void RuntimeEffects::TellChange(
   TellEach(*this, Every(enrolled), ToldOfWrite(accumulated));
 }
 
-// The reactions woken by being reached alone are woken in the walk itself,
+// What being reached alone places in a queue is placed in the walk itself,
 // which then runs nothing of the design and places nothing at the occurrence,
 // so it needs no extent of telling. The first wait that asks for more is told
 // with every one after it as any occurrence tells them.
@@ -652,16 +650,16 @@ void RuntimeEffects::WakeParkedOn(IntrusiveHList<WaitMembership>& enrolled) {
   }
   WaitMembership* const rest =
       enrolled.ForEachWhile([this](WaitMembership& membership) {
-        Reaction* const reaction = membership.WokenByReaching();
-        if (reaction == nullptr ||
-            !reaction->WakeIfBlocked(WokenQueueIn(reaction->Regions()))) {
+        std::optional<QueuedByReaching> queued = membership.WokenByReaching();
+        if (!queued.has_value() ||
+            !queued->WakeIfBlocked(WokenQueueIn(queued->Regions()))) {
           return false;
         }
         CountReached();
         if constexpr (kKeepsStatistics) {
           KeptWork& kept = TheKeptWork();
           ++kept.counts.executions_woken;
-          ++kept.WorkOf(reaction->Context().procedure).woken;
+          ++kept.WorkOf(queued->Context().procedure).woken;
         }
         return true;
       });
@@ -783,6 +781,10 @@ auto RuntimeEffects::Bound() -> BoundMembers& {
 
 auto RuntimeEffects::Carried() -> CarriedDrives& {
   return AsRuntime(*this).carried_drives_;
+}
+
+auto RuntimeEffects::ResolvingProgramScope() const -> bool {
+  return AsRuntime(*this).resolving_program_scope_;
 }
 
 void RuntimeEffects::DriveContinuously(const VariableCell& variable) {

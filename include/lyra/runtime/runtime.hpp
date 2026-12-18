@@ -317,17 +317,6 @@ class Runtime final : public RuntimeEffects {
     return phase_ != Phase::kInPostponed && !slot_given_up_;
   }
 
-  // Whether what runs now runs where a continuous assignment of the design
-  // updates its target, the active region set (LRM 4.9.1): so it does before
-  // the regions begin and while a slot executes that set, and not once the
-  // simulation is over. A change made while a slot executes anything else --
-  // the reactive set, or a region of foreign code outside both -- reaches such
-  // a target only once the active set runs again (LRM 4.5, 24.3.2), and one
-  // made once the simulation is over never does (LRM 9.2.3).
-  [[nodiscard]] auto ExecutingActiveRegionSet() const -> bool {
-    return executing_active_region_set_;
-  }
-
   // Places `timer` in the Pre-Active region of the slot time next moves to,
   // whichever that is (LRM 38.36.2 cbNextSimTime, Table 4-1). It makes no slot
   // of its own, so a run that has nothing later ends without it firing.
@@ -647,7 +636,8 @@ class Runtime final : public RuntimeEffects {
   AssertionControls assertion_controls_;
   BoundMembers bound_members_;
   CarriedDrives carried_drives_;
-  bool executing_active_region_set_ = true;
+  // Whether the scope resolving now is a program's.
+  bool resolving_program_scope_ = false;
   std::unordered_set<const VariableCell*> driven_continuously_;
   // What the run may do to cost less, as its command line leaves it.
   RunOptimizations optimizations_;

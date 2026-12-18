@@ -17,7 +17,6 @@
 #include "lyra/runtime/takeover.hpp"
 #include "lyra/runtime/var.hpp"
 #include "lyra/runtime/wait.hpp"
-#include "lyra/support/region.hpp"
 #include "lyra/support/takeover_level.hpp"
 #include "lyra/value/object_ref.hpp"
 #include "lyra/value/real.hpp"
@@ -35,13 +34,17 @@ class BoundMembers::CarriedDrivePart final : public CarriedDriveTarget {
       : bound_(&bound), member_(&member) {
   }
 
-  auto ShowSource() -> bool override {
-    return bound_->StartShowing(*member_);
+  auto ShowSource(const ErasedReference& shown) -> bool override {
+    return bound_->StartShowing(*member_, shown);
   }
 
-  auto FollowSource(const ErasedReference& object) -> bool override {
-    bound_->FollowSource(*member_, object);
+  auto FollowSource() -> bool override {
+    bound_->FollowSource(*member_);
     return true;
+  }
+
+  auto WrittenByOneDesignDriver() -> bool override {
+    return bound_->WrittenByOneDesignDriver(*member_);
   }
 
  private:
@@ -67,6 +70,7 @@ void BoundMembers::Bind(ErasedReference& member, const ErasedReference& bound) {
   const bool bound_later = bound.storage == nullptr;
   if (from != nullptr) {
     members_[from].bound_from_it.push_back(&member);
+    members_[&member].bound_under = from;
   }
   if (bound_later) {
     return;
@@ -97,6 +101,7 @@ void BoundMembers::Alias(ErasedReference& alias, const ErasedReference& bound) {
   // what it is a name of once `bound` is bound.
   if (const ErasedReference* from = RecordedUnder(bound); from != nullptr) {
     members_[from].bound_from_it.push_back(&alias);
+    members_[&alias].bound_under = from;
   }
   if (bound.storage == nullptr) {
     return;
@@ -235,51 +240,49 @@ void BoundMembers::ShowFrom(
   own.DriveContinuously();
   state.take = take;
   state.carried_drive_part = std::make_unique<CarriedDrivePart>(*this, member);
-  state.drive = &current_runtime().Carried().Add(
-      *state.carried_drive_part,
+  current_runtime().Carried().Add(
+      *state.carried_drive_part, member,
       [take, &own](RuntimeEffects&, const void* bytes) { take(own, bytes); },
       std::move(source), own.WrittenTo());
 }
 
-auto BoundMembers::StartShowing(ErasedReference& member) -> bool {
+auto BoundMembers::StartShowing(
+    ErasedReference& member, const ErasedReference& shown) -> bool {
   Member& state = members_.at(&member);
-  const ErasedReference& source = state.drive->Object();
   // In a ring each member is given the next, and the last to take its turn
   // would name itself. A member something covers already -- forced from a
   // callback at the start of simulation -- keeps its own value, which the
   // force holds. Either goes on naming its own value, which takes the
   // source's value at each change of it.
-  if (Follows(source, member) || state.own->OverridesWrites()) {
+  if (Follows(shown, member) || state.own->OverridesWrites()) {
     return false;
   }
-  state.take(*state.own, source.storage);
-  Bind(member, source);
+  state.take(*state.own, shown.storage);
+  Bind(member, shown);
   return true;
 }
 
-void BoundMembers::FollowSource(
-    ErasedReference& member, const ErasedReference& source) {
+void BoundMembers::FollowSource(ErasedReference& member) {
   Member& state = members_.at(&member);
   const ErasedReference& own = *state.own;
   if (state.driver == nullptr && !NamesOwn(member)) {
     state.take(own, member.storage);
   }
-  StopShowing(member, source, own);
+  StopShowing(member, own);
 }
 
 void BoundMembers::StopShowing(
-    ErasedReference& member, const ErasedReference& source,
-    const ErasedReference& own) {
-  if (const auto at = members_.find(RecordedUnder(source));
-      at != members_.end()) {
-    std::erase(at->second.bound_from_it, &member);
-  }
+    ErasedReference& member, const ErasedReference& own) {
   // A force already had the member name `own`; what it covers is `own`'s from
   // here on, which takes the source's changes beneath it as it takes any
   // continuous driver's (LRM 10.6.2), so the member no longer stands for it.
   if (const auto at = members_.find(&member); at != members_.end()) {
     Member& state = at->second;
-    state.next_evaluation.reset();
+    if (const auto under = members_.find(state.bound_under);
+        under != members_.end()) {
+      std::erase(under->second.bound_from_it, &member);
+    }
+    state.bound_under = nullptr;
     state.follower.reset();
     state.driver.reset();
   }
@@ -288,65 +291,64 @@ void BoundMembers::StopShowing(
   }
 }
 
-void BoundMembers::Deposit(const ErasedReference& reference) {
-  // A reference that is no member, or names one that no connection naming
-  // storage drives, or one naming its own value already, is written where it
-  // names.
-  if (reference.member == nullptr) {
-    return;
-  }
-  ErasedReference& member = *reference.member;
-  const auto at = members_.find(&member);
-  if (at == members_.end() || at->second.drive == nullptr || NamesOwn(member)) {
-    return;
-  }
-  Member& state = at->second;
-  const ErasedReference& own = *state.own;
-  const ErasedReference& source = state.drive->Object();
-  state.take(own, member.storage);
-  StopShowing(member, source, own);
-  state.next_evaluation = std::make_unique<SourceFollower>(
-      source, OwnedCall([this, &member] {
-        RuntimeEffects& runtime = current_runtime();
-        runtime.Submit(
-            runtime.Now(), support::Region::kActive,
-            [this, &member] { ShowAgain(member); });
-      }),
-      own.WrittenTo());
+// Only a connection of the design is carried, which runs in the active region
+// set (LRM 24.3.1).
+auto BoundMembers::WrittenByOneDesignDriver(const ErasedReference& member) const
+    -> bool {
+  return current_runtime().Carried().DriveOf(member) != nullptr &&
+         !Forced(member);
 }
 
-void BoundMembers::Pin(const ErasedReference& reference) {
-  // A reference that is no member, or names one that no connection naming
-  // storage drives, names storage that stays where it is.
-  if (reference.member == nullptr) {
-    return;
-  }
-  const auto at = members_.find(reference.member);
-  if (at == members_.end() || at->second.drive == nullptr) {
-    return;
-  }
-  current_runtime().Carried().FollowSource(*at->second.drive);
+auto BoundMembers::ShowingThrough(const ErasedReference& member) const
+    -> std::vector<const ErasedReference*> {
+  return CollectShowing(member, {});
 }
 
-void BoundMembers::ShowAgain(ErasedReference& member) {
-  Member& state = members_.at(&member);
-  // A change already evaluated it again.
-  if (state.next_evaluation == nullptr) {
-    return;
+// What `member` names is shown by the member it is bound from, and so on up
+// to the member that names it of its own; everything bound from those shows
+// it, and only that chain and `member` are walked through whatever they are.
+auto BoundMembers::ShowingBesides(const ErasedReference& member) const
+    -> std::vector<const ErasedReference*> {
+  std::vector<const ErasedReference*> chain{&member};
+  for (auto at = members_.find(&member);
+       at != members_.end() && at->second.bound_under != nullptr;
+       at = members_.find(chain.back())) {
+    chain.push_back(at->second.bound_under);
   }
-  // The evaluation lands beneath whatever covers the own value, as any
-  // continuous driver's does, so a release shows it (LRM 10.6.2); the member
-  // goes on naming the own value until a change finds nothing covering it.
-  const ErasedReference& source = state.drive->Object();
-  state.take(*state.own, source.storage);
-  if (state.own->OverridesWrites()) {
-    return;
+  return CollectShowing(*chain.back(), chain);
+}
+
+auto BoundMembers::CollectShowing(
+    const ErasedReference& from,
+    std::span<const ErasedReference* const> walked_through) const
+    -> std::vector<const ErasedReference*> {
+  const CarriedDrives& carried = current_runtime().Carried();
+  std::vector<const ErasedReference*> showing;
+  std::vector<const ErasedReference*> pending{&from};
+  while (!pending.empty()) {
+    const ErasedReference* const node = pending.back();
+    pending.pop_back();
+    const auto at = members_.find(node);
+    if (at == members_.end()) {
+      continue;
+    }
+    for (const ErasedReference* follower : at->second.bound_from_it) {
+      if (std::ranges::contains(walked_through, follower)) {
+        pending.push_back(follower);
+      } else if (Forced(*follower)) {
+        continue;
+      } else if (carried.DriveOf(*follower) != nullptr) {
+        showing.push_back(follower);
+      } else {
+        pending.push_back(follower);
+      }
+    }
   }
-  state.next_evaluation.reset();
-  Bind(member, source);
+  return showing;
 }
 
 void BoundMembers::Cover(ErasedReference& member) {
+  current_runtime().Carried().StopShowingBelow(member);
   if (NamesOwn(member)) {
     return;
   }
@@ -368,6 +370,7 @@ void BoundMembers::Uncover(ErasedReference& member) {
 void BoundMembers::Force(
     ErasedReference& member, const ErasedReference& forced,
     const std::function<OwnedCall(const ErasedReference& driver)>& follow) {
+  current_runtime().Carried().StopShowingBelow(member);
   Member& state = members_[&member];
   state.driver = std::make_unique<ErasedReference>(member);
   Move(Following(member), member.ReportsTo(), forced);

@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -29,12 +30,16 @@ using TakeWhole = void (*)(const ErasedReference& own, const void* bytes);
 // and holds a value of its own: the variable its declaration makes, which the
 // member names from its construction on and which an assignment computing its
 // value writes. An assignment that gives it the whole of another object of its
-// type, unchanged, binds the member to that object at the assignment's turn,
-// so nothing runs to carry the object across; the own value takes the object's
-// value first, so whoever waits on the member sees its first value arrive (LRM
-// 4.8). Binding records nothing but what was bound from the member in turn -- a
-// port handed on to a child's port, or a `ref` port connected to it -- so a
-// design that forces nothing keeps a list per port handed on and nothing else.
+// type, unchanged, gives the own value the object's value at the assignment's
+// turn, so whoever waits on the member sees its first value arrive, and where
+// one design driver alone writes the object, binds the member to that object,
+// so nothing runs to carry the object across (LRM 4.8); where one does not,
+// it binds the member to another target the same object is given to, whose
+// update alone writes it, so one update carries the object to both. Binding
+// records nothing
+// but what was bound from the member in turn -- a port handed on to a child's
+// port, or a `ref` port connected to it -- so a design that forces nothing
+// keeps a list per port handed on and nothing else.
 //
 // A force of a member bound to another object gives it its own value to name
 // again, together with every member bound from it and every wait enrolled
@@ -43,9 +48,16 @@ using TakeWhole = void (*)(const ErasedReference& own, const void* bytes);
 // untouched, and the own value follows it wherever the force holds no position,
 // as the assignment would carry it; a release makes them all name the object
 // again (LRM 10.6.2). A force of a member naming its own value takes that value
-// over as any variable's. A write from foreign code of a member showing the
-// object likewise has it name its own value, until the object's next change
-// evaluates the assignment again (LRM 38.34, 10.3.2).
+// over as any variable's. A write from foreign code of a member has it name its
+// own value and follow the object from then on, the write landing on the
+// member alone (LRM 38.34, 10.3.2).
+//
+// What a member shows another member may show in turn only while one driver
+// alone writes it, so before a force or a write from foreign code lands on a
+// member, or as a waiter run at the occurrence comes to watch it, every member
+// showing it through a connection of its own stops, and
+// follows what it showed from then on: the connection then gives it the
+// override as an update of its own, as it would have, rather than at once.
 //
 // A reference bound to such a variable for longer than the statement binding
 // it -- a `ref` argument of a call, which may outlast any number of forces
@@ -93,36 +105,36 @@ class BoundMembers {
   // Keeps, while the design resolves, a connection that gives `member` the
   // whole of `source`, an object of the member's own type, unchanged and with
   // no delay (LRM 23.3.3, 10.3). At the continuous drivers' turn at time zero
-  // the member's own value takes what `source` holds, through `take`, and the
-  // member names `source` from then on. Where `source` already follows the
-  // member, as each of a ring connected so does, or something covers the own
-  // value then, the member goes on naming its own value, which takes `source`'s
-  // value then and again at each change of it.
+  // the member's own value takes what `source` holds, through `take`, and where
+  // the run lets it show `source`, the member names `source` from then on.
+  // Where `source` already follows the member, as each of a ring connected so
+  // does, or something covers the own value then, the member goes on naming its
+  // own value, which takes `source`'s value then and again at each change of
+  // it.
   void ShowFrom(ErasedReference& member, CarriedObject source, TakeWhole take);
 
-  // `member`, which a connection had show `source`, names `own`, the value it
-  // holds of its own, and so does whatever follows it, until it is bound to
-  // `source` again: a member showing `source` moves to `own`, which the caller
-  // has had take what it showed, and one that a force had move there already
-  // stays, the force then acting on `own` alone, as on any variable a
-  // continuous driver writes. No move of `source` reaches it meanwhile.
-  void StopShowing(
-      ErasedReference& member, const ErasedReference& source,
-      const ErasedReference& own);
+  // `member`, which a connection had show what it is bound from, names `own`,
+  // the value it holds of its own, and so does whatever follows it: a member
+  // showing something moves to `own`, which the caller has had take what it
+  // showed, and one that a force had move there already stays, the force then
+  // acting on `own` alone, as on any variable a continuous driver writes. No
+  // move of what it showed reaches it from then on.
+  void StopShowing(ErasedReference& member, const ErasedReference& own);
 
-  // Foreign code is about to write what `reference` names (LRM 38.34). Where
-  // that is a member showing the object its connection gives it, the member
-  // names its own value again, which first takes what the member showed, so
-  // the write lands on the member and leaves the object alone. The next change
-  // of the object evaluates the connection again (LRM 10.3.2), and the member
-  // shows the object once more.
-  void Deposit(const ErasedReference& reference);
+  // Whether what `member` names is written by the one connection that gives
+  // it an object, a connection of the design, and by nothing else now.
+  [[nodiscard]] auto WrittenByOneDesignDriver(
+      const ErasedReference& member) const -> bool;
 
-  // A reference to what `reference` names is bound for longer than the
-  // statement binding it. Where that is a member a connection may have show
-  // another object, the member names its own value from here on, whatever
-  // happens to it after, and the connection follows the object instead.
-  void Pin(const ErasedReference& reference);
+  // The members bound from `member`, directly or through other names of it,
+  // that show what it names through a connection of their own.
+  [[nodiscard]] auto ShowingThrough(const ErasedReference& member) const
+      -> std::vector<const ErasedReference*>;
+
+  // The members naming what `member` names through a connection of their own,
+  // but `member` and the members it is bound from.
+  [[nodiscard]] auto ShowingBesides(const ErasedReference& member) const
+      -> std::vector<const ErasedReference*>;
 
   // Whether a force is in effect on `member`.
   [[nodiscard]] auto Forced(const ErasedReference& member) const -> bool;
@@ -160,17 +172,15 @@ class BoundMembers {
   struct Member {
     // The members and the `ref` ports bound from this one.
     std::vector<ErasedReference*> bound_from_it;
+    // The member this one is bound from, where it is.
+    const ErasedReference* bound_under = nullptr;
     // The value the member holds of its own, where its declaration makes one.
     std::optional<ErasedReference> own;
-    // The connection naming storage that gives the member an object, and how
-    // the own value takes that object's value; none where no such connection
-    // drives the member.
-    CarriedDrives::Drive* drive = nullptr;
+    // How the own value takes the object a connection naming storage gives the
+    // member, and the member as that connection's target; none where no such
+    // connection drives the member.
     TakeWhole take = nullptr;
     std::unique_ptr<CarriedDrivePart> carried_drive_part;
-    // What evaluates the connection again at the next change of its source,
-    // while a write from foreign code has the member name its own value.
-    std::unique_ptr<SourceFollower> next_evaluation;
     // What the member named before a force made it name its own value again;
     // the force is in effect exactly while this holds one.
     std::unique_ptr<ErasedReference> driver;
@@ -180,18 +190,25 @@ class BoundMembers {
   };
 
   // The connection's turn has come at time zero: answers whether `member`
-  // names the object the connection gives it from here on.
-  auto StartShowing(ErasedReference& member) -> bool;
+  // names what `shown` names from here on.
+  auto StartShowing(ErasedReference& member, const ErasedReference& shown)
+      -> bool;
 
-  // The connection of `member` follows `source` from here on rather than
-  // showing it: the member names its own value, which holds what it showed.
-  void FollowSource(ErasedReference& member, const ErasedReference& source);
+  // The connection of `member` follows its object from here on rather than
+  // having it show anything: the member names its own value, which holds what
+  // it showed.
+  void FollowSource(ErasedReference& member);
 
-  // The connection of `member`, which a write from foreign code had name its
-  // own value, is evaluated again: its own value takes what the source holds,
-  // as any write, and the member shows the source once more. While something
-  // covers the own value, the member keeps naming it until the next change.
-  void ShowAgain(ErasedReference& member);
+  // The members bound from `from`, and from those in turn, that show what it
+  // names through a connection of their own. A follower among `walked_through`
+  // is walked whatever it is. Of the rest, one a force covers names the
+  // force's storage and is left alone; one with a connection of its own shows
+  // through it, its followers left alone; and one with none names what the
+  // member names as another name of it, and is walked.
+  [[nodiscard]] auto CollectShowing(
+      const ErasedReference& from,
+      std::span<const ErasedReference* const> walked_through) const
+      -> std::vector<const ErasedReference*>;
 
   // What a change of what `member` names reaches. A member bound from it names
   // the same storage and follows, and so on down; one that a force of its own
@@ -256,7 +273,7 @@ void BindOwnValue(VariableRef<T>& member, const VariableRef<T>& own) {
 // it runs under.
 template <value::LyraValue T>
 void Deposit(const VariableRef<T>& reference) {
-  current_runtime().Bound().Deposit(reference.Erased());
+  current_runtime().Carried().Deposit(reference.Erased());
 }
 
 // What generated code binds in place of a member, where a reference to what it
@@ -264,15 +281,17 @@ void Deposit(const VariableRef<T>& reference) {
 // runs under: the member pinned.
 template <value::LyraValue T>
 auto Pin(const VariableRef<T>& reference) -> VariableRef<T> {
-  current_runtime().Bound().Pin(reference.Erased());
+  current_runtime().Carried().Pin(reference.Erased());
   return reference;
 }
 
 // How a variable holding a value of type `T` takes the whole of one lying at
-// `bytes`, where a reference to such a value names it.
+// `bytes`, where a reference to the whole of the variable names it: as the
+// cell's own write, which an assignment to the variable makes.
 template <value::LyraValue T>
 void TakeWholeValue(const ErasedReference& own, const void* bytes) {
-  VariableRef<T>{own}.Set(*static_cast<const T*>(bytes));
+  WholeVariable<typename VariableOf<T>::Type>(own).Set(
+      *static_cast<const T*>(bytes));
 }
 
 // The member a procedural continuous assignment at `level` on `reference`

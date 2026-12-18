@@ -34,8 +34,9 @@ class RuntimeProcess;
 //
 // What each process writes is a hint its definition states, which the ranking
 // reads afresh against the process's object each time it ranks, so the run
-// keeps none of it, and counts until the process ends. A writer is a reaction
-// or a static process run as a coroutine, but only a reaction is ranked: a
+// keeps none of it, and counts until the process ends. A writer is a reaction,
+// the update of a drive the run carries, which writes its target whole, or a
+// static process run as a coroutine, but only the first two are ranked: a
 // coroutine stops where its body says, which no order moves, and waits
 // wherever it has reached, which no ranking between two slots sees, so its
 // writes are taken to arrive at the start of a pass. From those writes the
@@ -101,10 +102,10 @@ class ReactionOrder {
     }
   }
 
-  // Sets `reaction`, taken off its queue, aside under its rank.
-  void SetAside(Schedulable& reaction) noexcept {
-    const std::uint32_t rank = reaction.Rank();
-    by_rank_[rank].PushBack(reaction);
+  // Sets `execution`, taken off its queue, aside under its rank.
+  void SetAside(Schedulable& execution) noexcept {
+    const std::uint32_t rank = execution.Rank();
+    by_rank_[rank].PushBack(execution);
     const std::size_t word = rank / kRanksPerWord;
     nonempty_ranks_[word] |= std::uint64_t{1} << (rank % kRanksPerWord);
     lowest_word_ = std::min(lowest_word_, word);
@@ -168,8 +169,9 @@ class ReactionOrder {
   // reactions are ranked.
   AccessReport writes_ = AccessReport::ForWrites();
   bool stale_ = false;
-  // The reactions holding a rank, each given none again before ranking afresh.
-  std::vector<Reaction*> ranked_reactions_;
+  // The executions holding a rank, each given none again before ranking
+  // afresh.
+  std::vector<Schedulable*> ranked_;
   // The reactions set aside under each rank, the first unused: an unranked
   // reaction holds rank zero.
   std::deque<IntrusiveList<Schedulable>> by_rank_;

@@ -1403,8 +1403,8 @@ auto lyra_rt_refer_property(void* object, void* storage, void* out) -> void*;
 // it holds of its own (LRM 10.3.2).
 void lyra_rt_bind_own_value(void* member, const void* own);
 // Foreign code about to write what `reference` names, which, where it is a
-// member showing what its continuous assignment gives it, names its own value
-// until the assignment is evaluated again (LRM 38.34, 10.3.2).
+// member showing what its continuous assignment gives it, names its own value,
+// which the assignment gives the object's next change (LRM 38.34, 10.3.2).
 void lyra_rt_deposit(const void* reference);
 // `reference`, built into `out`, for a reference to what it names that is
 // bound for longer than the statement binding it (LRM 13.5.2); where it is a
@@ -1652,7 +1652,7 @@ auto lyra_rt_managedref_sampled_history_at(
 // statement holds came to and whether the arm it selects may run.
 void lyra_rt_evaluation_attempts_install(
     void* attempts, void* effects, void* program, std::uint64_t program_count,
-    void* control, std::uint64_t outcomes_with_statement);
+    void* control);
 auto lyra_rt_evaluation_attempts_allocate(
     void* attempts, std::uint64_t size, std::uint64_t alignment) -> void*;
 void lyra_rt_evaluation_attempts_commit(void* attempts, void* made);

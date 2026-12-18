@@ -562,8 +562,8 @@ enum class BuiltinFn : std::uint16_t {
   kBindOwnValue,
   // Readying a member for a write from foreign code of what it names (LRM
   // 38.34): where it shows the object its assignment gives it, it names its
-  // own value again, so the write leaves that object alone, until the
-  // assignment is evaluated again (LRM 10.3.2).
+  // own value again, so the write leaves that object alone, and the assignment
+  // gives it the object's next change (LRM 10.3.2).
   kDeposit,
   // A member pinned, answered as itself, for a reference to what it names that
   // is bound for longer than the statement binding it (LRM 13.5.2): where it
@@ -609,13 +609,12 @@ enum class BuiltinFn : std::uint16_t {
   // the member standing for it, of the net's own type, unchanged, with no delay
   // (LRM 23.3.3, 10.3): a net's method taking the variable's cell, the other
   // net, or the member, and for a net resolving positions the strengths the
-  // driver drives a 0 and a 1 at. The run carries the drive from there: a net
-  // that driver alone decides shows the object where it lies (LRM 4.8), and
-  // any other is given the object's value at the drivers' turn and at each
-  // change of it. A variable a continuous assignment drives the same way, named
-  // by the member standing for it, takes the object's value at the drivers'
-  // turn and shows the object where it lies from then on, while nothing
-  // overrides it.
+  // driver drives a 0 and a 1 at. A variable a continuous assignment drives
+  // the same way is named by the member standing for it. The run carries the
+  // drive from there: the target takes the object's value at the drivers' turn
+  // and by an update queued at each change of it, or, where that driver alone
+  // decides the target and one design driver alone writes the object, shows
+  // the object where it lies (LRM 4.8).
   kDriveFromVariable,
   kDriveFromNet,
   kDriveFromReference,
