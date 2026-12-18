@@ -72,8 +72,10 @@ struct Observable::Runs {
   using Pieces = std::map<std::int64_t, std::vector<Entry*>>;
 
   // Which of a page's positions a wait has read, a bit for each, so a page
-  // holds as many positions as the mark has bits.
-  using ReadMarks = std::uint16_t;
+  // holds as many positions as the mark has bits. A page holds enough of them
+  // that what it costs beside its list heads -- its node and the block holding
+  // a kind's heads -- is a small share of what each position costs.
+  using ReadMarks = std::uint32_t;
   static constexpr std::int64_t kPositionsPerPage =
       std::numeric_limits<ReadMarks>::digits;
   using PositionLists =
@@ -152,7 +154,12 @@ struct Observable::Runs {
     for (; page != pages.end(); ++page) {
       const std::int64_t first = FirstPositionOf(page);
       const std::int64_t skipped = from > first ? from - first : 0;
-      const unsigned read = page->second.read & (~0U << skipped);
+      // `from` lies at most one past the page, so the shift stays below the
+      // width of the mask it is made in.
+      static_assert(
+          kPositionsPerPage < std::numeric_limits<std::uint64_t>::digits);
+      const std::uint64_t read =
+          page->second.read & (~std::uint64_t{0} << skipped);
       if (read != 0U) {
         return {page, first + std::countr_zero(read)};
       }
