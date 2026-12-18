@@ -1,11 +1,9 @@
 #pragma once
 
-#include <compare>
-#include <cstdint>
 #include <string>
 
+#include "lyra/base/id.hpp"
 #include "lyra/base/indexed_arena.hpp"
-#include "lyra/base/pool_id.hpp"
 #include "lyra/hir/by_declaration.hpp"
 #include "lyra/hir/constant_value.hpp"
 #include "lyra/support/def_path.hpp"
@@ -24,12 +22,7 @@ struct PublishedParameter {
 };
 
 // Where a parameter's value sits among those its lowering published.
-struct PublishedParameterId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const PublishedParameterId&) const
-      -> std::strong_ordering = default;
-};
+using PublishedParameterId = base::Id<struct PublishedParameterIdTag>;
 
 // What a lowering holds that the unit it belongs to does not: the value
 // of each parameter it declares, found by the declaration. Lowerings of one

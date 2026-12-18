@@ -2,13 +2,12 @@
 
 #include <compare>
 #include <cstddef>
-#include <cstdint>
 #include <variant>
 #include <vector>
 
 #include "lyra/base/hash.hpp"
+#include "lyra/base/id.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/base/pool_id.hpp"
 #include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/namespace.hpp"
 #include "lyra/hir/pattern_id.hpp"
@@ -37,12 +36,10 @@ namespace lyra::hir {
 // value, computed on the instance it ends at; the object a call is made on; and
 // what a `disable` ends. Which of the two a view's name takes is what the view
 // declared it to be (LRM 25.5.4), and not where the source wrote it.
-struct RoutedValueRefId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const RoutedValueRefId&) const
-      -> std::strong_ordering = default;
+struct RoutedValueRefIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using RoutedValueRefId = base::Id<RoutedValueRefIdTag>;
 
 struct RoutedValueRef {
   RoutedValueRefId id;
@@ -51,12 +48,10 @@ struct RoutedValueRef {
       -> std::strong_ordering = default;
 };
 
-struct RoutedViewPlaceRefId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const RoutedViewPlaceRefId&) const
-      -> std::strong_ordering = default;
+struct RoutedViewPlaceRefIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using RoutedViewPlaceRefId = base::Id<RoutedViewPlaceRefIdTag>;
 
 struct RoutedViewPlaceRef {
   RoutedViewPlaceRefId id;
@@ -65,12 +60,10 @@ struct RoutedViewPlaceRef {
       -> std::strong_ordering = default;
 };
 
-struct RoutedViewValueRefId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const RoutedViewValueRefId&) const
-      -> std::strong_ordering = default;
+struct RoutedViewValueRefIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using RoutedViewValueRefId = base::Id<RoutedViewValueRefIdTag>;
 
 struct RoutedViewValueRef {
   RoutedViewValueRefId id;
@@ -79,12 +72,10 @@ struct RoutedViewValueRef {
       -> std::strong_ordering = default;
 };
 
-struct RoutedObjectRefId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const RoutedObjectRefId&) const
-      -> std::strong_ordering = default;
+struct RoutedObjectRefIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using RoutedObjectRefId = base::Id<RoutedObjectRefIdTag>;
 
 struct RoutedObjectRef {
   RoutedObjectRefId id;
@@ -107,19 +98,15 @@ using InstanceReach = std::variant<StructuralHops, RoutedObjectRef>;
 // holds has no scope to stand in, so its run-time class resolves, as it is
 // linked, each one its bodies reference, from the instances it is applied to,
 // as a JVM resolves a class's symbolic references to other classes.
-struct RunTimeClassSlotId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const RunTimeClassSlotId&) const
-      -> std::strong_ordering = default;
+struct RunTimeClassSlotIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using RunTimeClassSlotId = base::Id<RunTimeClassSlotIdTag>;
 
-struct RunTimeClassReferenceId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const RunTimeClassReferenceId&) const
-      -> std::strong_ordering = default;
+struct RunTimeClassReferenceIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using RunTimeClassReferenceId = base::Id<RunTimeClassReferenceIdTag>;
 
 struct ScopeRunTimeClass {
   RunTimeClassSlotId slot;
@@ -165,12 +152,10 @@ struct ScopeRunTimeClassSlot {
   };
 };
 
-struct RoutedDisableTargetRefId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const RoutedDisableTargetRefId&) const
-      -> std::strong_ordering = default;
+struct RoutedDisableTargetRefIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using RoutedDisableTargetRefId = base::Id<RoutedDisableTargetRefIdTag>;
 
 struct RoutedDisableTargetRef {
   RoutedDisableTargetRefId id;

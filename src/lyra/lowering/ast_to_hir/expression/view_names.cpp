@@ -25,7 +25,7 @@ auto PublishedViewNameOf(
     -> hir::PublishedViewNameId {
   const std::optional<hir::PublishedViewNameId> published =
       unit_lowerer.Unit()
-          .scope_classes.Get(scope_class)
+          .scope_classes.Signature(scope_class)
           .FindViewName(modport, name);
   if (!published.has_value()) {
     throw InternalError(
@@ -39,7 +39,7 @@ auto PublishedViewNameType(
     const UnitLowerer& unit_lowerer, hir::ScopeClassId scope_class,
     hir::PublishedViewNameId name) -> hir::TypeId {
   const hir::ScopeClassSignature& scope =
-      unit_lowerer.Unit().scope_classes.Get(scope_class);
+      unit_lowerer.Unit().scope_classes.Signature(scope_class);
   return std::visit(
       Overloaded{
           [](const hir::ViewDefinedPlace& place) { return place.type; },
@@ -96,7 +96,7 @@ auto LowerRoutedViewName(
                     frame.Current(), *through, scope_class, name),
                 type, span);
           }},
-      unit_lowerer.Unit().scope_classes.Get(scope_class).ViewName(name));
+      unit_lowerer.Unit().scope_classes.Signature(scope_class).ViewName(name));
 }
 
 }  // namespace lyra::lowering::ast_to_hir

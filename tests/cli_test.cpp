@@ -4968,16 +4968,17 @@ TEST(LyraCommandLine, AMessageIsInColorExactlyWhereItIsAskedFor) {
 }
 
 // The actions building a design of one module on the LLVM backend performs:
-// compiling the module's unit and the static data its code names -- where its
-// process was written -- the unit `std` every design holds, the design root
+// lowering the module's body to its object and compiling that object and the
+// static data its code names -- where its process was written -- lowering
+// and compiling the unit `std` every design holds, compiling the design root
 // and the program's entry, and linking what they produced.
-constexpr std::size_t kActionsBuildingOneModule = 6;
+constexpr std::size_t kActionsBuildingOneModule = 8;
 
 // Every step of a build is kept under what it read, so building a design again
 // performs nothing new; compiling it at another level changes what every step
-// reads, and changing the module's code changes only what its body's two
-// compiles, the design root, which names the body each object runs, and the
-// link read. How wide it was built changes nothing any step reads, so
+// reads, and changing the module's code changes only what its body's lowering
+// and two compiles, the design root, which names the body each object runs,
+// and the link read. How wide it was built changes nothing any step reads, so
 // that keeps none. `build` writes the one file it was asked for and `run`
 // writes nothing, and nothing kept can be reached through what a command handed
 // back: clearing the store leaves both the built program and a later run whole.
@@ -5031,7 +5032,7 @@ TEST(LyraBuild, KeepsAProgramByWhatBuiltIt) {
   EXPECT_NE(changed.stdout_text.find("value=2"), std::string::npos)
       << "a changed design ran the program kept for the old one: "
       << changed.stdout_text;
-  EXPECT_EQ(KeptActions(store), (2 * kActionsBuildingOneModule) + 4)
+  EXPECT_EQ(KeptActions(store), (2 * kActionsBuildingOneModule) + 5)
       << "a change to the module's text performed anew a step that does not "
          "read it";
 
@@ -5771,8 +5772,9 @@ auto WriteTwoUnitDesign(const std::filesystem::path& path) -> void {
 // cannot: each stage's peak memory, what each unit left behind and whether
 // this run made it or took it from the store, how often each kind of work
 // ran, and how long each tool the build ran took. Building the same design
-// again takes every object and the program from the store, so no unit is made
-// and nothing is spawned.
+// again takes every body's lowering, every object and the program from the
+// store, so no body is lowered past HIR, no unit is made and nothing is
+// spawned.
 TEST(LyraBuild, ARunReportsWhereItsCostWent) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -5839,10 +5841,16 @@ TEST(LyraBuild, ARunReportsWhereItsCostWent) {
       return unit.starts_with("Test__");
     }));
     EXPECT_TRUE(declared.contains("std"));
+    // Past HIR the work is per body, and the second build takes each body's
+    // lowering from what the first kept.
     ASSERT_TRUE(spans.contains("lower to HIR"));
     EXPECT_EQ(spans.at("lower to HIR"), declared);
     for (const std::string_view per_body :
          {"lower to MIR", "generate object"}) {
+      if (!first) {
+        EXPECT_FALSE(spans.contains(std::string(per_body))) << per_body;
+        continue;
+      }
       ASSERT_TRUE(spans.contains(std::string(per_body))) << per_body;
       EXPECT_EQ(UnitsOfBodies(spans.at(std::string(per_body))), declared)
           << per_body;

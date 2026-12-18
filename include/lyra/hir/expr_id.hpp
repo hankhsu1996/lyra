@@ -1,16 +1,12 @@
 #pragma once
 
-#include <compare>
-#include <cstdint>
-
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 
 namespace lyra::hir {
 
-struct ExprId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const ExprId&) const -> std::strong_ordering = default;
+struct ExprIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using ExprId = base::Id<ExprIdTag>;
 
 }  // namespace lyra::hir

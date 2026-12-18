@@ -37,6 +37,7 @@
 #include "lyra/driver/project_layout.hpp"
 #include "lyra/driver/runtime_export.hpp"
 #include "lyra/driver/subprocess.hpp"
+#include "lyra/hir/compilation_unit.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/profiling/time_trace.hpp"
 #include "lyra/source/source_manager.hpp"
@@ -52,8 +53,7 @@ namespace {
 // Replace every `@KEY@` occurrence in `tpl` with its mapped substitution.
 // Tokens left unbound are passed through unchanged (build.sh shell syntax
 // uses `${VAR}` and `$VAR`, never the `@...@` form, so unbound tokens here
-// are author bugs rather than legal shell). Kept inline because the script
-// is the only caller; promoting to a public utility waits for a second use.
+// are author bugs rather than legal shell).
 auto SubstituteTokens(
     std::string_view tpl,
     std::span<const std::pair<std::string_view, std::string_view>> bindings)
@@ -1077,6 +1077,26 @@ auto ReadUndefinedNames(std::string_view report) -> UndefinedNames {
       .names = {names.begin(), names.end()}, .rest = std::move(rest)};
 }
 
+// The action of rendering `body` as C++: what its lowering reads, which `body`
+// states as one fingerprint, the code generator doing it, and where the text
+// states lines, where each of the body's pieces of source lies. Text is the
+// same at every level a host compiler is asked for, so none is an input.
+auto RenderingAction(
+    const compiler::BodyToLower& body,
+    const std::optional<source::LineTables>& lines,
+    const std::filesystem::path& code_generator) -> Action {
+  const hir::CompilationUnit& hir = body.Hir();
+  Action action("render a body as C++");
+  action.Input("unit", hir.name);
+  action.Input("body", hir.body_name);
+  action.InputDigest("lowering", body.InputsFingerprint());
+  action.InputExecutable("code generator", code_generator);
+  if (lines.has_value()) {
+    action.InputDigest("lines", DigestOfLineTables(*lines));
+  }
+  return action;
+}
+
 }  // namespace
 
 auto FindUsualCompiler() -> std::optional<std::filesystem::path> {
@@ -1297,26 +1317,82 @@ auto LinkProgram(
           .WithNote("{}", result_or->stderr_text));
 }
 
-auto CppProjectSink::Write(
+auto CppProjectSink::Render(
     const mir::CompilationUnit& unit, const source::PresumedLocs& positions,
-    diag::DiagnosticSink& refusals) const -> std::optional<WrittenUnit> {
+    diag::DiagnosticSink& refusals) const -> std::optional<RenderedBody> {
   const profiling::TimeTraceScope traced(
       "emit C++", [&] { return unit.body_name; });
-  const base::WorkStage stage("cpp");
-  const backend::cpp::CppUnitArtifacts artifacts = backend::cpp::EmitCppUnit(
+  backend::cpp::CppUnitArtifacts artifacts = backend::cpp::EmitCppUnit(
       unit, backend::cpp::TypeOperationBodiesOf(unit, body_builder_for_(unit)),
       LineTablesFor(debug_info_, positions, compilation_directory_), refusals);
   if (refusals.HasErrors()) {
     return std::nullopt;
   }
+  return RenderedBody{
+      .artifacts = std::move(artifacts),
+      .pieces = mir::SourceLocationPieces(unit),
+      .foreign = dpi::AbiFragmentOf(unit)};
+}
+
+auto CppProjectSink::LowerAndRender(
+    const compiler::BodyToLower& body, const source::PresumedLocs& positions,
+    diag::DiagnosticSink& refusals) const -> std::optional<RenderedBody> {
+  auto unit = body.Lower(refusals);
+  if (!unit) {
+    return std::nullopt;
+  }
+  return Render(*unit, positions, refusals);
+}
+
+auto CppProjectSink::Write(
+    const compiler::BodyToLower& body, const source::PresumedLocs& positions,
+    diag::DiagnosticSink& refusals) const -> std::optional<WrittenUnit> {
+  const base::WorkStage stage("cpp");
+  auto rendered = [&]() -> std::optional<RenderedBody> {
+    if (!store_.has_value()) {
+      return LowerAndRender(body, positions, refusals);
+    }
+    return store_->actions->Execute<RenderedBody>(
+        RenderingAction(
+            body, LineTablesFor(debug_info_, positions, compilation_directory_),
+            store_->code_generator),
+        refusals, [&] { return LowerAndRender(body, positions, refusals); });
+  }();
+  if (!rendered.has_value()) {
+    return std::nullopt;
+  }
+  const hir::CompilationUnit& hir = body.Hir();
+  return WriteRendered(
+      hir.name, hir.body_name, hir.source_name, *std::move(rendered), positions,
+      refusals);
+}
+
+auto CppProjectSink::WriteRoot(
+    const mir::CompilationUnit& root, const source::PresumedLocs& positions,
+    diag::DiagnosticSink& refusals) const -> std::optional<WrittenUnit> {
+  const base::WorkStage stage("cpp");
+  std::optional<RenderedBody> rendered = Render(root, positions, refusals);
+  if (!rendered.has_value()) {
+    return std::nullopt;
+  }
+  return WriteRendered(
+      root.name, root.body_name, root.source_name, *std::move(rendered),
+      positions, refusals);
+}
+
+auto CppProjectSink::WriteRendered(
+    const std::string& unit_name, const std::string& body_name,
+    const std::string& source_name, RenderedBody rendered,
+    const source::PresumedLocs& positions, diag::DiagnosticSink& refusals) const
+    -> std::optional<WrittenUnit> {
+  backend::cpp::CppUnitArtifacts& artifacts = rendered.artifacts;
   // The static data recording the places the body's code names, which code
-  // naming none does without; the code is written first, since what it built
-  // may count more.
+  // naming none does without.
   std::optional<backend::cpp::CppArtifact> data;
-  const mir::StaticDataDefinitions values =
-      mir::SourceLocationDefinitions(unit, positions);
-  if (!values.empty()) {
-    data = backend::cpp::EmitCppStaticData(unit, values);
+  if (!rendered.pieces.empty()) {
+    data = backend::cpp::EmitCppStaticData(
+        mir::SourceLocationUnit(
+            unit_name, body_name, rendered.pieces, positions));
   }
   std::vector<
       std::pair<const backend::cpp::CppArtifact*, statistics::ArtifactKind>>
@@ -1326,12 +1402,12 @@ auto CppProjectSink::Write(
         &*data, statistics::ArtifactKind::kCppStaticDataSource);
   }
   WrittenUnit written{
-      .body_name = unit.body_name,
-      .source_name = unit.source_name,
+      .body_name = body_name,
+      .source_name = source_name,
       .translation_units = {},
-      .dpi_fragment = dpi::AbiFragmentOf(unit),
-      .declarations = artifacts.declarations,
-      .shared_code = artifacts.shared_code};
+      .dpi_fragment = std::move(rendered.foreign),
+      .declarations = std::move(artifacts.declarations),
+      .shared_code = std::move(artifacts.shared_code)};
   std::vector<statistics::Artifact> recorded;
   for (const auto& [file, kind] : compiled) {
     if (auto r = WriteArtifact(*file); !r) {
@@ -1347,10 +1423,10 @@ auto CppProjectSink::Write(
     written.translation_units.push_back(
         TranslationUnit{
             .relpath = file->relpath,
-            .source_name = unit.source_name,
+            .source_name = source_name,
             .includes = file->includes});
   }
-  statistics::RecordBody(unit.body_name, unit.source_name, std::move(recorded));
+  statistics::RecordBody(body_name, source_name, std::move(recorded));
   return written;
 }
 

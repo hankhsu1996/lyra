@@ -3,14 +3,14 @@
 #include <compare>
 #include <cstddef>
 #include <functional>
-#include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
+#include "lyra/base/fields.hpp"
 #include "lyra/base/hash.hpp"
 #include "lyra/base/id_range.hpp"
-#include "lyra/base/registry.hpp"
-#include "lyra/hir/keyed_identities.hpp"
+#include "lyra/hir/keyed_registry.hpp"
 #include "lyra/hir/published_scope.hpp"
 #include "lyra/hir/scope_class_id.hpp"
 #include "lyra/support/def_path.hpp"
@@ -53,7 +53,7 @@ struct ScopeClassKey {
 class ScopeClassRegistry {
  public:
   explicit ScopeClassRegistry(std::string unit_name)
-      : identities_(std::move(unit_name)) {
+      : entries_(std::move(unit_name)) {
   }
 
   // The class this unit publishes its scopes at `path` as -- one for every
@@ -61,60 +61,65 @@ class ScopeClassRegistry {
   auto DeclareOwn(support::DefPath path) -> ScopeClassId {
     return Import(
         ScopeClassKey{
-            .unit_name = identities_.UnitName(),
-            .class_path = std::move(path)});
+            .unit_name = entries_.UnitName(), .class_path = std::move(path)});
   }
 
   // The scope class `key` names, given an identity the first time it enters.
   auto Import(const ScopeClassKey& key) -> ScopeClassId {
-    const auto [id, entered] = identities_.Enter(key);
-    if (entered) {
-      records_.Declare();
-    }
-    return id;
+    return entries_.Enter(key).first;
   }
 
   // What the unit defining the class published of it, every type it names
   // taken into this unit's pool, so nothing reading it reads a signature or a
   // type this unit does not own.
-  void Record(ScopeClassId id, ScopeClassSignature record) {
-    records_.Define(id, std::move(record));
+  void SetSignature(ScopeClassId id, ScopeClassSignature signature) {
+    entries_.SetContent(id, std::move(signature));
   }
 
-  [[nodiscard]] auto IsRecorded(ScopeClassId id) const -> bool {
-    return records_.IsDefined(id);
+  [[nodiscard]] auto HasSignature(ScopeClassId id) const -> bool {
+    return entries_.HasContent(id);
   }
 
-  [[nodiscard]] auto Get(ScopeClassId id) const -> const ScopeClassSignature& {
-    return records_.Get(id);
+  [[nodiscard]] auto Signature(ScopeClassId id) const
+      -> const ScopeClassSignature& {
+    return entries_.ContentOf(id);
   }
 
   [[nodiscard]] auto KeyOf(ScopeClassId id) const -> const ScopeClassKey& {
-    return identities_.KeyOf(id);
+    return entries_.KeyOf(id);
   }
 
   // Whether this unit publishes the class, rather than reaching it in another.
   [[nodiscard]] auto IsOwn(ScopeClassId id) const -> bool {
-    return identities_.IsOwn(id);
+    return entries_.IsOwn(id);
+  }
+
+  // What this unit publishes, in the order it entered.
+  [[nodiscard]] auto OwnIds() const -> std::vector<ScopeClassId> {
+    return entries_.OwnIds();
   }
 
   [[nodiscard]] auto Ids() const -> base::IdRange<ScopeClassId> {
-    return identities_.Ids();
+    return entries_.Ids();
   }
 
   [[nodiscard]] auto size() const -> std::size_t {
-    return identities_.size();
+    return entries_.size();
   }
 
   [[nodiscard]] auto empty() const -> bool {
-    return identities_.empty();
+    return entries_.empty();
   }
 
   auto operator==(const ScopeClassRegistry&) const -> bool = default;
 
+  // A structural walk reads what equality compares.
+  static constexpr std::size_t kFieldCount = 1;
+
  private:
-  KeyedIdentities<ScopeClassKey, ScopeClassId> identities_;
-  base::Registry<ScopeClassSignature, ScopeClassId> records_;
+  friend struct base::FieldAccess;
+
+  KeyedRegistry<ScopeClassKey, ScopeClassId, ScopeClassSignature> entries_;
 };
 
 }  // namespace lyra::hir

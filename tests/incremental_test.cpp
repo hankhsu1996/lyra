@@ -7,6 +7,7 @@
 //
 // A case states one kind of edit, so what its record names is that kind.
 
+#include <algorithm>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -157,10 +158,18 @@ auto EmittedCompileInputs(
 // beside the code, which text that moves makes again by design, so it is not
 // asked about.
 //
-// The C++ backend keeps each emitted file's object under what its compile
-// reads, so there a body is made where what its translation units are handed
-// differs, or where the build before had no body of its name. The execution
-// backend keeps each body's object, and its own report says which it made.
+// On the C++ backend the case compares what two emits write, and an emit
+// keeps nothing; a build compiles an emitted file again only where what it is
+// handed differs, so there a body is made where what its translation units are
+// handed differs, or where the build before had no body of its name. The
+// execution backend keeps what each body's lowering past HIR made under the HIR
+// it was lowered from, and each object under the code it compiles; its own
+// report says which objects it compiled. A body lowered again from HIR naming a
+// changed declaration it does not read compiles to the object it had, so it is
+// not made again. A body found kept is one whose HIR states the same thing as
+// before, so the program built from it is the one a build keeping nothing
+// writes, byte for byte; a program that differs is reported, whatever the
+// record says.
 auto BodiesMadeAgain(
     const std::filesystem::path& lyra, const IncrementalCase& incremental,
     Backend backend, const std::filesystem::path& scratch)
@@ -215,12 +224,35 @@ auto BodiesMadeAgain(
       if (report.is_discarded()) {
         return std::unexpected("the build wrote no report of itself");
       }
+      // What a build takes from what the one before it kept is what it would
+      // have made, so the program is the one a build keeping nothing writes.
+      const std::vector<std::string> afresh = {
+          "build",
+          "--backend",
+          "llvm",
+          "--top",
+          "Top",
+          "-o",
+          (scratch / "program-afresh").string(),
+          "--cache-dir",
+          (scratch / "cache-afresh").string(),
+          source.string()};
+      if (const auto built = Run(lyra, afresh); !built.has_value()) {
+        return std::unexpected(built.error());
+      }
+      if (ReadWholeFile(scratch / "program") !=
+          ReadWholeFile(scratch / "program-afresh")) {
+        return std::unexpected(
+            "the program built after the edit from what the build before kept "
+            "differs from the one built keeping nothing");
+      }
       for (const nlohmann::json& body : report.at("bodies")) {
-        for (const nlohmann::json& artifact : body.at("artifacts")) {
-          if (artifact.at("kind").get<std::string>() == "object" &&
-              artifact.at("made").get<bool>()) {
-            made_again.insert(body.at("definition").get<std::string>());
-          }
+        const auto compiled = [](const nlohmann::json& artifact) {
+          return artifact.at("kind").get<std::string>() == "object" &&
+                 artifact.at("made").get<bool>();
+        };
+        if (std::ranges::any_of(body.at("artifacts"), compiled)) {
+          made_again.insert(body.at("definition").get<std::string>());
         }
       }
       return made_again;

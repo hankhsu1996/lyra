@@ -1138,7 +1138,7 @@ auto UnitLowerer::ScopeClassOf(
     -> hir::ScopeClassId {
   const hir::ScopeClassId scope_class = unit_.scope_classes.Import(
       hir::ScopeClassKey{.unit_name = unit_name, .class_path = class_path});
-  if (unit_.scope_classes.IsRecorded(scope_class)) {
+  if (unit_.scope_classes.HasSignature(scope_class)) {
     return scope_class;
   }
   const hir::UnitSignature& signature = Signatures().Instantiated(unit_name);
@@ -1152,7 +1152,7 @@ auto UnitLowerer::ScopeClassOf(
             unit_name, support::DisplayOf(class_path)));
   }
   hir::TypeImporter importer = ReadingImporter(signature);
-  unit_.scope_classes.Record(
+  unit_.scope_classes.SetSignature(
       scope_class, hir::ImportScopeClass(importer, *published));
   return scope_class;
 }

@@ -49,6 +49,26 @@ module Chooser #(
   end
 endmodule
 
+// They are two blocks even where they are written alike but for the name of a
+// variable local to a process.
+module Alike #(
+    parameter bit P = 0
+);
+  if (P) begin : alike
+    int r;
+    initial begin
+      automatic int x = P + 40;
+      r = x;
+    end
+  end else begin : alike
+    int r;
+    initial begin
+      automatic int y = P + 40;
+      r = y;
+    end
+  end
+endmodule
+
 module Top;
   if (1) begin : \g::h
     int x = 1;
@@ -83,6 +103,8 @@ module Top;
   Counts counts ();
   Chooser #(.P(0)) took_else ();
   Chooser #(.P(1)) took_if ();
+  Alike #(.P(0)) alike_else ();
+  Alike #(.P(1)) alike_if ();
 
   // The blocks of one loop are told apart by what their index decides (LRM
   // 27.4), here the width of what each holds, and a block beside the loop
@@ -147,6 +169,11 @@ module Top;
       $fatal(1, "the else alternative holds %0d second", took_else.g.w);
     if (took_if.g.v !== 31)
       $fatal(1, "the if alternative holds %0d", took_if.g.v);
+    #1;
+    if (alike_else.alike.r !== 40)
+      $fatal(1, "the else alternative's process wrote %0d", alike_else.alike.r);
+    if (alike_if.alike.r !== 41)
+      $fatal(1, "the if alternative's process wrote %0d", alike_if.alike.r);
     if (took_else.\g#1.1 .v !== 34)
       $fatal(1, "the first escaped block holds %0d", took_else.\g#1.1 .v);
     if (took_if.\g#1.1 .v !== 34)

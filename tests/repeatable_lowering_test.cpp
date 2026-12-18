@@ -88,7 +88,8 @@ auto Describe(const LoweredUnits& first, const LoweredUnits& second)
     if (one.name == other.name && one.construction == other.construction &&
         one.body == other.body && *one.spans == *other.spans &&
         one.reads == other.reads &&
-        one.compiles_its_body == other.compiles_its_body) {
+        one.compiles_its_body == other.compiles_its_body &&
+        one.fingerprint == other.fingerprint) {
       continue;
     }
     return fmt::format(

@@ -73,13 +73,11 @@ class UnitLowerer {
       const mir::CompilationUnit& mir, diag::DiagnosticSink& sink)
       -> std::optional<UnitLowerer>;
 
-  // The unit defining each static datum of `mir` the build defines, at the
-  // value `values` holds for it: read-only data under the symbol the code of
-  // `mir` declares it by, in a unit of its own, so what the values say changes
-  // no unit holding code.
+  // The unit defining each static datum `mir` defines: read-only data under
+  // the symbol the code naming it declares it by, in a unit of its own, so what
+  // the values say changes no unit holding code.
   [[nodiscard]] static auto LowerStaticDataDefinitions(
-      const mir::CompilationUnit& mir, const mir::StaticDataDefinitions& values)
-      -> lir::CompilationUnit;
+      const mir::CompilationUnit& mir) -> lir::CompilationUnit;
 
   // Marks `operation` as used by the unit, which the language may give its type
   // no such thing as. What is found used below MIR is asked of a value of one
@@ -326,8 +324,8 @@ class UnitLowerer {
   [[nodiscard]] auto DefinitionSymbolOf(mir::ClassId of) const -> std::string;
 
   // The symbol the static datum `data` is linked under: one the build defines
-  // by where it stands among the body's, and one of a callable or a class by
-  // that callable's or class's own.
+  // by the body and the piece of source it records, and one of a callable or a
+  // class by that callable's or class's own.
   [[nodiscard]] auto StaticDataSymbolOf(mir::StaticDataId data) const
       -> std::string;
 

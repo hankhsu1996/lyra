@@ -1,9 +1,8 @@
 #pragma once
 
 #include <compare>
-#include <cstdint>
 
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 
 namespace lyra::source {
 
@@ -12,19 +11,17 @@ namespace lyra::source {
 // from renumbering the pieces of another, as rustc numbers the nodes of each
 // item from its own counter. Owners are numbered in the order a lowering meets
 // them.
-struct OwnerId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const OwnerId&) const -> std::strong_ordering = default;
+struct OwnerIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using OwnerId = base::Id<OwnerIdTag>;
 
 // A piece of source within its owner, numbered in the order the lowering meets
 // it, as rustc's `ItemLocalId` numbers a node within its item.
-struct LocalSpanId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const LocalSpanId&) const -> std::strong_ordering = default;
+struct LocalSpanIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using LocalSpanId = base::Id<LocalSpanIdTag>;
 
 // A piece of source as every form past the front end names it, by its owner
 // and its number there, as rustc's `HirId` names a node. What it means never

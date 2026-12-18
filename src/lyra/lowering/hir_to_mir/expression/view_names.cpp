@@ -32,7 +32,7 @@ namespace {
 
 auto SignatureOf(const UnitLowerer& unit_lowerer, const ViewNameUse& use)
     -> const hir::ScopeClassSignature& {
-  return unit_lowerer.Hir().scope_classes.Get(use.scope_class);
+  return unit_lowerer.Hir().scope_classes.Signature(use.scope_class);
 }
 
 // The storage `use` stands for, or nothing where it is a value.

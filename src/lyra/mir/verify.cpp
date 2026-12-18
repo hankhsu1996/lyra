@@ -4624,8 +4624,8 @@ auto InternalCallable(const CompilationUnit& unit, CallableId callable)
 // unit is the value it is, which every artifact holding it holds alike, so
 // naming one names nothing one body has alone; what it holds is followed
 // instead. An object entry is named by the body it makes. A static datum the
-// build defines is named by where it stands among the body's own, and another
-// body counts its own otherwise; one a callable declares is named by the
+// build defines is named by the body and the piece of source it records, which
+// another body numbers otherwise; one a callable declares is named by the
 // callable.
 auto InternalNamedBy(const CompilationUnit& unit, const ReferenceTarget& target)
     -> Named {

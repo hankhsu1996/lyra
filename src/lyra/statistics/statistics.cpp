@@ -47,6 +47,7 @@ struct FormDepth {
 
 struct BodyRecord {
   std::string definition;
+  bool lowered = false;
   std::vector<Artifact> artifacts;
   // In the order the body passed through its forms.
   std::vector<FormCounts> forms;
@@ -206,6 +207,15 @@ void RecordBody(
       std::make_move_iterator(artifacts.end()));
 }
 
+void RecordLowered(std::string_view body) {
+  if (!Enabled()) {
+    return;
+  }
+  State& state = TheState();
+  const std::scoped_lock lock(state.lock);
+  BodyNamed(state, body).lowered = true;
+}
+
 void RecordCounts(
     std::string_view body, std::string_view form, std::vector<Count> counts) {
   if (!Enabled()) {
@@ -279,6 +289,7 @@ auto Write(const std::filesystem::path& path)
     bodies.push_back(
         {{"name", name},
          {"definition", body.definition},
+         {"lowered", body.lowered},
          {"artifacts", std::move(artifacts)},
          {"counts", std::move(counts)},
          {"nesting_depth", std::move(nesting_depth)}});

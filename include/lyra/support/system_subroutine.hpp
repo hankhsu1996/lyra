@@ -1,7 +1,6 @@
 #pragma once
 
 #include <array>
-#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -9,19 +8,17 @@
 #include <string_view>
 #include <variant>
 
+#include "lyra/base/id.hpp"
 #include "lyra/base/internal_error.hpp"
-#include "lyra/base/pool_id.hpp"
 #include "lyra/support/assertion_control.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::support {
 
-struct SystemSubroutineId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const SystemSubroutineId&) const
-      -> std::strong_ordering = default;
+struct SystemSubroutineIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using SystemSubroutineId = base::Id<SystemSubroutineIdTag>;
 
 enum class SystemSubroutineKind : std::uint8_t {
   kTask,

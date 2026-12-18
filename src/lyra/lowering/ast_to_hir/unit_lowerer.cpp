@@ -43,10 +43,10 @@
 #include "lyra/frontend/library_texts.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/compilation_unit.hpp"
-#include "lyra/hir/dump.hpp"
 #include "lyra/hir/lowering.hpp"
 #include "lyra/hir/lowering_ref.hpp"
 #include "lyra/hir/scope_class.hpp"
+#include "lyra/hir/structural_identity.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/unit_definition.hpp"
 #include "lyra/hir/unit_signature.hpp"
@@ -343,7 +343,8 @@ auto UnitLowerer::LowerOwnBodies(Bodies& implementations)
       .body = std::move(unit_),
       .spans = numbering_.Table(),
       .reads = std::move(reads_),
-      .compiles_its_body = interned.compiles_its_body};
+      .compiles_its_body = interned.compiles_its_body,
+      .fingerprint = interned.fingerprint};
 }
 
 auto UnitLowerer::BuildsObjects() const -> bool {
@@ -370,8 +371,7 @@ auto UnitLowerer::LowerOwnScope() -> std::optional<BuiltScope> {
 auto UnitLowerer::InternBlockBody(hir::StructuralScope scope)
     -> hir::BlockBodyId {
   std::vector<hir::BlockBodyId>& alike =
-      block_bodies_by_text_[stable_hash::FingerprintOfText(
-          hir::DumpScope(unit_, scope))];
+      block_bodies_by_identity_[hir::IdentityOf(scope)];
   for (const hir::BlockBodyId body : alike) {
     if (unit_.block_bodies.Get(body).scope == scope) return body;
   }
@@ -1205,10 +1205,10 @@ void UnitLowerer::MapInterfacePortBinding(
 }
 
 auto UnitLowerer::TakePublication(const slang::ast::Scope& scope)
-    -> hir::ScopePublication {
+    -> std::optional<hir::ScopePublication> {
   // A namespace roots no object, so no class lays out what it publishes;
   // another unit reaches its declarations by name (LRM 26.3).
-  if (!hir::RootsAnObject(unit_.definition)) return {};
+  if (!hir::RootsAnObject(unit_.definition)) return std::nullopt;
   const ScopePublicationRecord& published = PublicationOf(scope);
   const auto unbound = [] [[noreturn]] (std::string_view what) {
     throw InternalError(

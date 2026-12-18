@@ -1,14 +1,9 @@
 #pragma once
 
-#include <compare>
-#include <cstdint>
+#include "lyra/base/id.hpp"
 
 namespace lyra::lir {
 
-struct RecordId {
-  std::uint32_t value;
-
-  auto operator<=>(const RecordId&) const -> std::strong_ordering = default;
-};
+using RecordId = base::Id<struct RecordIdTag>;
 
 }  // namespace lyra::lir

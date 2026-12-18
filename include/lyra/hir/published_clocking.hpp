@@ -1,13 +1,11 @@
 #pragma once
 
-#include <compare>
-#include <cstdint>
 #include <optional>
 #include <string>
 #include <variant>
 #include <vector>
 
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 #include "lyra/hir/published_callable.hpp"
 #include "lyra/hir/published_member.hpp"
 #include "lyra/support/event_edge.hpp"
@@ -55,11 +53,6 @@ struct PublishedClockingBlock {
 };
 
 // Which of the clocking blocks a scope published, by its position among them.
-struct PublishedClockingBlockId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const PublishedClockingBlockId&) const
-      -> std::strong_ordering = default;
-};
+using PublishedClockingBlockId = base::Id<struct PublishedClockingBlockIdTag>;
 
 }  // namespace lyra::hir

@@ -1,6 +1,5 @@
 #pragma once
 
-#include <compare>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -8,7 +7,7 @@
 #include <vector>
 
 #include "lyra/base/arena.hpp"
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 #include "lyra/mir/block_id.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/local.hpp"
@@ -20,21 +19,13 @@ namespace lyra::mir {
 struct Stmt;
 struct Block;
 
-struct StmtId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const StmtId&) const -> std::strong_ordering = default;
-};
+using StmtId = base::Id<struct StmtIdTag>;
 
 // Names a statement a `break` leaves: a loop, or a block, whose continuation
 // is the statement after it, as a Rust label names a loop or a block. The C++
 // backend renders it as a label after the statement, which a `break` naming it
 // reaches by `goto`; an LLVM backend as a branch.
-struct LabelId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const LabelId&) const -> std::strong_ordering = default;
-};
+using LabelId = base::Id<struct LabelIdTag>;
 
 struct EmptyStmt {};
 

@@ -3013,7 +3013,7 @@ auto StructuralScopeLowerer::LoweringOf(
   auto lowerer = std::make_unique<StructuralScopeLowerer>(
       unit_lowerer, hir_scope, std::move(design_root));
   lowerer->published_class_id_ =
-      unit_lowerer.ScopeClassIdentity(hir_scope.published.scope_class);
+      unit_lowerer.ScopeClassIdentity(hir_scope.Publication().scope_class);
   return lowerer;
 }
 
@@ -3035,14 +3035,14 @@ auto StructuralScopeLowerer::ForRoot(
         tree.blocks.emplace_back(LoweringOf(
             unit_lowerer, unit.block_bodies.Get(id).scope, std::nullopt));
     published_at.emplace(
-        lowering->hir_scope_->published.signature.class_path,
+        lowering->hir_scope_->Publication().signature.class_path,
         lowering->published_class_id_);
   }
   // A block body stands inside the scope its class's path leads out of, and
   // that one inside the next, up to the unit's own scope.
   for (std::unique_ptr<StructuralScopeLowerer>& block : tree.blocks) {
     const support::DefPath& path =
-        block->hir_scope_->published.signature.class_path;
+        block->hir_scope_->Publication().signature.class_path;
     for (std::size_t length = 0; length < path.data.size(); ++length) {
       const support::DefPath around{
           .data = {
@@ -3099,8 +3099,8 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
   // publication was given. Everything else is placed in this scope's own
   // class, after them.
   const mir::ClassId owner = published_class_id_;
-  const PublishedScopeLayout& layout =
-      unit_lowerer.SettlePublishedScope(owner, hir_scope.published.signature);
+  const PublishedScopeLayout& layout = unit_lowerer.SettlePublishedScope(
+      owner, hir_scope.Publication().signature);
   const auto on_published = [&](mir::FieldId slot) {
     return mir::ClassFieldTarget{.owner = owner, .slot = slot};
   };
@@ -3122,7 +3122,7 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
       hir_scope.procedural_scopes.size());
 
   std::uint32_t published_member = 0;
-  for (const hir::PublishedDecl& decl : hir_scope.published.members) {
+  for (const hir::PublishedDecl& decl : hir_scope.Publication().members) {
     const mir::ClassFieldTarget field = on_published(
         layout.members.Get(hir::PublishedMemberId{published_member++}));
     std::visit(
@@ -3144,17 +3144,18 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
         decl);
   }
   std::uint32_t published_loop = 0;
-  for (const hir::GenerateId id : hir_scope.published.loops) {
+  for (const hir::GenerateId id : hir_scope.Publication().loops) {
     generate_handles[id.value] =
         on_published(layout.loops.Get(hir::PublishedLoopId{published_loop++}));
   }
   std::uint32_t published_choice = 0;
-  for (const hir::GenerateId id : hir_scope.published.choices) {
+  for (const hir::GenerateId id : hir_scope.Publication().choices) {
     generate_handles[id.value] = on_published(
         layout.choices.Get(hir::PublishedChoiceId{published_choice++}));
   }
   std::uint32_t published_disable_target = 0;
-  for (const hir::ProceduralScopeId id : hir_scope.published.disable_targets) {
+  for (const hir::ProceduralScopeId id :
+       hir_scope.Publication().disable_targets) {
     disable_cells[id.value] = on_published(layout.disable_targets.Get(
         hir::PublishedDisableTargetId{published_disable_target++}));
   }
@@ -3398,9 +3399,9 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
   std::vector<std::optional<mir::VirtualDispatchRole>> dispatch(
       hir_scope.structural_subroutines.size());
   for (const hir::PublishedCallableId published :
-       hir_scope.published.callables.Ids()) {
+       hir_scope.Publication().callables.Ids()) {
     if (const auto* subroutine = std::get_if<hir::StructuralSubroutineId>(
-            &hir_scope.published.callables.Get(published))) {
+            &hir_scope.Publication().callables.Get(published))) {
       dispatch[subroutine->value] = mir::OverridesVirtualSlot{
           .overridden = mir::VirtualSlot{
               .introduced_by = unit_lowerer.PublishedMethodOf(
@@ -3446,9 +3447,9 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
   // without the source having written it, which overrides the one the
   // published class introduced for it (LRM 14.16).
   for (const hir::PublishedCallableId published :
-       hir_scope.published.callables.Ids()) {
+       hir_scope.Publication().callables.Ids()) {
     const auto* landing = std::get_if<hir::ClockingOutputLanding>(
-        &hir_scope.published.callables.Get(published));
+        &hir_scope.Publication().callables.Get(published));
     if (landing == nullptr) continue;
     clockvar_fields.at(landing->block.value)
         .at(landing->clockvar.value)
@@ -4070,7 +4071,8 @@ void StructuralScopeLowerer::PopulateBodies() {
     // is a body of its own, which a `disable` of it ends.
     ProcessLowerer::BodyWriter write_body;
     if (!src.root_stmt.has_value()) {
-      const hir::PublishedExternId of = ExternOf(hir_scope.published, sub_id);
+      const hir::PublishedExternId of =
+          ExternOf(hir_scope.Publication(), sub_id);
       const ExternBinding& binding =
           unit_lowerer.ExternBindingsOf(published_class_id_)[of.value];
       const mir::FieldId field = extern_realizations_[of.value].field;
@@ -4143,8 +4145,9 @@ void StructuralScopeLowerer::PopulateBodies() {
             extern_bindings[i],
             hir_scope.structural_subroutines
                 .Get(PublishedSubroutineOf(
-                    hir_scope.published,
-                    hir_scope.published.signature.externs
+                    hir_scope.Publication(),
+                    hir_scope.Publication()
+                        .signature.externs
                         .Get(
                             hir::PublishedExternId{
                                 .value = static_cast<std::uint32_t>(i)})

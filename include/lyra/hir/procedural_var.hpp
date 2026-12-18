@@ -1,22 +1,18 @@
 #pragma once
 
-#include <compare>
-#include <cstdint>
 #include <optional>
 #include <string>
 
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/type_id.hpp"
 
 namespace lyra::hir {
 
-struct ProceduralVarId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const ProceduralVarId&) const
-      -> std::strong_ordering = default;
+struct ProceduralVarIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using ProceduralVarId = base::Id<ProceduralVarIdTag>;
 
 // A variable a body declares, allocated fresh for each activation (LRM 6.21,
 // 13.3.1). A static one is a declaration of the scope or class around the body

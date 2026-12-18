@@ -60,12 +60,8 @@ auto ResolveLineDirectives(std::string_view file, std::string_view text)
 auto EmitCppHostMain(const mir::CompilationUnit& root, std::string_view notices)
     -> CppArtifact;
 
-// `Body.data.cpp`: each static datum of `unit` the build defines, at the value
-// `values` holds for it, defined in the body's namespace under the name the
-// code declares it by. The code is written first, since the bodies built while
-// writing it may count more.
-auto EmitCppStaticData(
-    const mir::CompilationUnit& unit, const mir::StaticDataDefinitions& values)
-    -> CppArtifact;
+// `Body.data.cpp`: each static datum `data` defines, in the namespace of the
+// body naming it, under the name the code declares it by.
+auto EmitCppStaticData(const mir::CompilationUnit& data) -> CppArtifact;
 
 }  // namespace lyra::backend::cpp

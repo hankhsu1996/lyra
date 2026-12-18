@@ -1,14 +1,13 @@
 #pragma once
 
-#include <compare>
 #include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
 
+#include "lyra/base/id.hpp"
 #include "lyra/base/indexed_arena.hpp"
-#include "lyra/base/pool_id.hpp"
 #include "lyra/hir/by_declaration.hpp"
 #include "lyra/hir/published_callable.hpp"
 #include "lyra/hir/published_clocking.hpp"
@@ -61,21 +60,17 @@ struct ByConstruct {
 };
 
 // Which of the loops a scope published, by its position among them.
-struct PublishedLoopId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const PublishedLoopId&) const
-      -> std::strong_ordering = default;
+struct PublishedLoopIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using PublishedLoopId = base::Id<PublishedLoopIdTag>;
 
 // Which of the constructs building at most one block a scope published, by its
 // position among them.
-struct PublishedChoiceId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const PublishedChoiceId&) const
-      -> std::strong_ordering = default;
+struct PublishedChoiceIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using PublishedChoiceId = base::Id<PublishedChoiceIdTag>;
 
 // What a `disable` of a named block or task terminates (LRM 9.6.2): which
 // block or task of the unit it is.
@@ -110,12 +105,10 @@ struct ByClassPath {
 };
 
 // Which of the disable targets a scope published, by its position among them.
-struct PublishedDisableTargetId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const PublishedDisableTargetId&) const
-      -> std::strong_ordering = default;
+struct PublishedDisableTargetIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using PublishedDisableTargetId = base::Id<PublishedDisableTargetIdTag>;
 
 // How many modules connected to an interface instance define a subroutine the
 // interface leaves to them (LRM 25.7): exactly one for an `extern` one, and
@@ -152,12 +145,10 @@ struct ByDefinedCallable {
 
 // Which of the subroutines a scope leaves to a connected module, by its
 // position among them.
-struct PublishedExternId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const PublishedExternId&) const
-      -> std::strong_ordering = default;
+struct PublishedExternIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using PublishedExternId = base::Id<PublishedExternIdTag>;
 
 // A subroutine a scope published, with which of the scope's published
 // subroutines evaluates each formal's default.

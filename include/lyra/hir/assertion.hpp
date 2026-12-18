@@ -1,31 +1,26 @@
 #pragma once
 
-#include <compare>
 #include <cstdint>
 #include <optional>
 #include <variant>
 #include <vector>
 
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/source/span_id.hpp"
 
 namespace lyra::hir {
 
-struct SequenceExprId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const SequenceExprId&) const
-      -> std::strong_ordering = default;
+struct SequenceExprIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using SequenceExprId = base::Id<SequenceExprIdTag>;
 
-struct PropertyExprId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const PropertyExprId&) const
-      -> std::strong_ordering = default;
+struct PropertyExprIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using PropertyExprId = base::Id<PropertyExprIdTag>;
 
 // A window of clock ticks, counted from the tick a sequence element is measured
 // against (LRM 16.7). Both bounds are numbers: the `$` bound names a window

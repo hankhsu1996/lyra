@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "lyra/source/span.hpp"
 #include "lyra/source/span_id.hpp"
@@ -52,6 +53,11 @@ class PresumedLocs {
   [[nodiscard]] auto PresumedLocOf(SpanId id) const
       -> std::optional<PresumedLoc> {
     return sources_->PresumedLocOf(spans_->SpanOf(id));
+  }
+
+  // Every piece of the lowering's source, as the span table lists them.
+  [[nodiscard]] auto Pieces() const -> std::vector<SpanId> {
+    return spans_->Pieces();
   }
 
  private:

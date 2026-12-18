@@ -149,7 +149,13 @@ class Registry {
   // compared on it without anyone remembering to.
   auto operator==(const Registry&) const -> bool = default;
 
+  // A structural walk reads what equality compares, an undefined identity
+  // included.
+  static constexpr std::size_t kFieldCount = 1;
+
  private:
+  friend struct FieldAccess;
+
   // An id this registry never minted was minted for another one or carried
   // past this one's life.
   [[nodiscard]] auto Slot(Id id) const -> const std::optional<T>& {

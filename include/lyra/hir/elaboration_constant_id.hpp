@@ -1,9 +1,6 @@
 #pragma once
 
-#include <compare>
-#include <cstdint>
-
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 
 namespace lyra::hir {
 
@@ -11,11 +8,9 @@ namespace lyra::hir {
 // scope is constructed with, settled by the front end as it elaborated the
 // object: its position among them. Each read has a position of its own, in the
 // order the code states the reads, so equal code numbers them alike.
-struct ElaborationConstantId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const ElaborationConstantId&) const
-      -> std::strong_ordering = default;
+struct ElaborationConstantIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using ElaborationConstantId = base::Id<ElaborationConstantIdTag>;
 
 }  // namespace lyra::hir

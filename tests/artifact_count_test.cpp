@@ -1620,9 +1620,12 @@ auto LowerBodiesToMir(std::string_view source)
                   lyra::diag::DiagnosticSink& sink) {
         const auto semantic = lyra::compiler::LowerToSemantic(
             design, lyra::mir_transform::PassOptions{}, sink, 1,
-            [](lyra::mir::CompilationUnit unit,
-               const lyra::source::PresumedLocs&, lyra::diag::DiagnosticSink&)
-                -> std::optional<lyra::mir::CompilationUnit> { return unit; },
+            [](const lyra::compiler::BodyToLower& body,
+               const lyra::source::PresumedLocs&,
+               lyra::diag::DiagnosticSink& refusals)
+                -> std::optional<lyra::mir::CompilationUnit> {
+              return body.Lower(refusals);
+            },
             [&bodies](lyra::mir::CompilationUnit unit) {
               bodies.push_back(std::move(unit));
             });

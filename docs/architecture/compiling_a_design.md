@@ -101,8 +101,10 @@ one body, as a linker folds identical sections. The body is named by its unit an
 HIR, and two lowerings reaching one digest are compared whole, where unequal code is reported rather
 than merged. So a body is known by its name as soon as it is lowered to HIR, before anything costly,
 an edit renames only the body whose code it changed, and the first lowering in the design's order
-that came out as it is the one compiled further. Every generate block is lowered on its own and is a
-body of its own, shared with every block of the same body that comes out alike; which body stands
+that came out as it is the one compiled further -- unless an earlier build, asked for the same, kept
+what that body was compiled to, which is then taken instead
+([`incremental_build.md`](incremental_build.md)). Every generate block is lowered on its own and is
+a body of its own, shared with every block of the same body that comes out alike; which body stands
 where is the object's construction.
 
 **An optimized build reads a value every object of a unit holds alike as that value.** Every

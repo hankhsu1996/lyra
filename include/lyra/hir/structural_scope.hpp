@@ -11,11 +11,11 @@
 
 #include "lyra/base/arena.hpp"
 #include "lyra/base/hash.hpp"
+#include "lyra/base/id.hpp"
 #include "lyra/base/indexed_arena.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/interner.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/base/pool_id.hpp"
 #include "lyra/base/registry.hpp"
 #include "lyra/base/time.hpp"
 #include "lyra/base/translation.hpp"
@@ -56,12 +56,10 @@ namespace lyra::hir {
 
 struct StructuralScope;
 
-struct InterfacePortId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const InterfacePortId&) const
-      -> std::strong_ordering = default;
+struct InterfacePortIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using InterfacePortId = base::Id<InterfacePortIdTag>;
 
 // What one element of a route names: an instance a scope of this unit
 // declares, an interface port of a scope on the path (LRM 25.3) -- a borrowed
@@ -455,12 +453,7 @@ struct ScopeRoutes {
   auto operator==(const ScopeRoutes&) const -> bool = default;
 };
 
-struct ConcurrentAssertionId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const ConcurrentAssertionId&) const
-      -> std::strong_ordering = default;
-};
+using ConcurrentAssertionId = base::Id<struct ConcurrentAssertionIdTag>;
 
 // A concurrent assertion whose enabling condition is 1: an attempt begins at
 // every tick of its clock, for the whole of the run, and nothing has to be true
@@ -568,12 +561,7 @@ struct PortCellEndpoint {
 };
 using PortEndpoint = std::variant<PortCellEndpoint, ValueRoute>;
 
-struct PortConnectionId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const PortConnectionId&) const
-      -> std::strong_ordering = default;
-};
+using PortConnectionId = base::Id<struct PortConnectionIdTag>;
 
 // An input an instance leaves unconnected (LRM 23.3.2), with the pull the
 // child's definition gives it (LRM 22.9). With none, it holds what an
@@ -709,12 +697,10 @@ struct BlocksRepeat {
   auto operator==(const BlocksRepeat&) const -> bool = default;
 };
 
-struct SelectionChoiceId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const SelectionChoiceId&) const
-      -> std::strong_ordering = default;
+struct SelectionChoiceIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using SelectionChoiceId = base::Id<SelectionChoiceIdTag>;
 
 // Nothing stands on this side: an `if` the source gave no `else`, or a `case`
 // it gave no `default`.
@@ -822,12 +808,7 @@ struct ReplicatedClass {
 };
 
 // Where a replicated class stands among those its scope replicates.
-struct ReplicatedClassId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const ReplicatedClassId&) const
-      -> std::strong_ordering = default;
-};
+using ReplicatedClassId = base::Id<struct ReplicatedClassIdTag>;
 
 using ReplicatedClasses =
     base::IndexedArena<ReplicatedClass, ReplicatedClassId, base::ById<ClassId>>;
@@ -842,12 +823,7 @@ struct ReplicatedCovergroup {
 };
 
 // Where a replicated covergroup stands among those its scope replicates.
-struct ReplicatedCovergroupId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const ReplicatedCovergroupId&) const
-      -> std::strong_ordering = default;
-};
+using ReplicatedCovergroupId = base::Id<struct ReplicatedCovergroupIdTag>;
 
 using ReplicatedCovergroups = base::IndexedArena<
     ReplicatedCovergroup, ReplicatedCovergroupId, base::ById<CovergroupId>>;
@@ -885,7 +861,7 @@ struct StructuralScope {
   // What this scope published. Every scope a name can step into publishes --
   // a unit's instance and each generate block inside it (LRM 23.6) -- and a
   // namespace unit's root scope, which no name steps into, publishes nothing.
-  ScopePublication published;
+  std::optional<ScopePublication> published;
   base::Arena<Expr, ExprId> exprs;
   base::Arena<Pattern, PatternId> patterns;
   base::Registry<Process, ProcessId> processes;
@@ -980,6 +956,18 @@ struct StructuralScope {
         .properties = nullptr,
         .sequences = nullptr,
         .constraints = nullptr};
+  }
+
+  // What the scope published, for a scope of a unit rooting an object, which
+  // is every scope but a namespace unit's root.
+  [[nodiscard]] auto Publication() const -> const ScopePublication& {
+    if (!published.has_value()) {
+      throw InternalError(
+          "hir::StructuralScope::Publication: a namespace unit's root scope "
+          "publishes nothing, and was read as a scope that does -- please "
+          "report this as a bug");
+    }
+    return *published;
   }
 
   // Two scopes are equal when everything they state is equal. Derived rather

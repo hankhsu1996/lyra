@@ -108,8 +108,8 @@ auto RenderNamedConstants(
 
 // Each place in the source the unit's code names, declared for the body's
 // namespace, since the body's data file defines it there: `extern const T
-// sv_data_0;`. A datum of a callable or a class is declared with the callable
-// or the class.
+// sv_data_0_3;`. A datum of a callable or a class is declared with the
+// callable or the class.
 auto RenderStaticDataDeclarations(const mir::CompilationUnit& unit)
     -> TargetText {
   TargetText text;
@@ -488,19 +488,17 @@ auto RenderHostMain(const mir::CompilationUnit& root, std::string_view notices)
   return std::move(out).Into("main.cpp");
 }
 
-// `namespace sv_unit_Top { namespace sv_body_Top { extern const T sv_data_0 =
-// {...}; } }`, each datum defined `extern` so the code naming it links to it,
-// its value written as any constant's is. A value is the build's own: it names
-// no constant of the unit, which only the code file defines, and nothing a
-// design could have this target refuse, so either is the compiler's fault.
-auto RenderStaticData(
-    const mir::CompilationUnit& unit, const mir::StaticDataDefinitions& values)
-    -> CppArtifact {
+// `namespace sv_unit_Top { namespace sv_body_Top { extern const T sv_data_0_3
+// = {...}; } }`, each datum defined `extern` so the code naming it links to
+// it, its value written as any constant's is. A value is the build's own: it
+// names no constant of the unit, which only the code file defines, and nothing
+// a design could have this target refuse, so either is the compiler's fault.
+auto RenderStaticData(const mir::CompilationUnit& unit) -> CppArtifact {
   diag::DiagnosticSink refusals;
   UnitRenderReport report{
       .refusals = &refusals, .constants_named = {}, .lines = std::nullopt};
   TargetText defined;
-  for (const auto& [id, value] : values) {
+  for (const auto& [id, value] : unit.static_data_definitions) {
     RenderVarDefinition(
         unit, report, unit.static_data.Get(id), value, WrittenIn::kOwnFile,
         defined);
@@ -531,11 +529,8 @@ auto EmitCppHostMain(const mir::CompilationUnit& root, std::string_view notices)
   return RenderHostMain(root, notices);
 }
 
-auto EmitCppStaticData(
-    const mir::CompilationUnit& unit, const mir::StaticDataDefinitions& values)
-    -> CppArtifact {
-  mir::RequireLegalized(unit, "backend::cpp");
-  return RenderStaticData(unit, values);
+auto EmitCppStaticData(const mir::CompilationUnit& data) -> CppArtifact {
+  return RenderStaticData(data);
 }
 
 }  // namespace lyra::backend::cpp

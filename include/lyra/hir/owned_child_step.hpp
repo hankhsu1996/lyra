@@ -1,34 +1,26 @@
 #pragma once
 
-#include <compare>
 #include <cstdint>
 #include <vector>
 
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 
 namespace lyra::hir {
 
-struct GenerateId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const GenerateId&) const -> std::strong_ordering = default;
+struct GenerateIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using GenerateId = base::Id<GenerateIdTag>;
 
 // A body a generate block of this unit compiles to, by its place among the
 // unit's block bodies. Blocks stating the same thing are one body, whichever
 // object builds them.
-struct BlockBodyId {
-  std::uint32_t value = base::kUnassignedId;
+using BlockBodyId = base::Id<struct BlockBodyIdTag>;
 
-  auto operator<=>(const BlockBodyId&) const -> std::strong_ordering = default;
+struct InstanceMemberIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
-
-struct InstanceMemberId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const InstanceMemberId&) const
-      -> std::strong_ordering = default;
-};
+using InstanceMemberId = base::Id<InstanceMemberIdTag>;
 
 // One element of a hierarchical path (LRM 23.6): what it names, and the
 // instance selects written after it. Each select picks one instance out of

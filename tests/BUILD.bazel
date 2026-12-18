@@ -145,6 +145,26 @@ cc_test(
 )
 
 cc_test(
+    name = "base_codec_test",
+    srcs = ["base/codec_test.cpp"],
+    copts = LYRA_COPTS,
+    deps = [
+        "//:base",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "base_structural_walk_test",
+    srcs = ["base/structural_walk_test.cpp"],
+    copts = LYRA_COPTS,
+    deps = [
+        "//:base",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "value_integral_test",
     srcs = ["value/integral_test.cpp"],
     copts = LYRA_COPTS,
@@ -237,6 +257,18 @@ cc_test(
     copts = LYRA_COPTS,
     deps = [
         "//:value",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "hir_structural_identity_test",
+    srcs = ["hir/structural_identity_test.cpp"],
+    copts = LYRA_COPTS,
+    deps = [
+        "//:hir",
+        "//:source",
+        "//:support",
         "@googletest//:gtest_main",
     ],
 )
@@ -965,10 +997,11 @@ cc_test(
     ],
 )
 
-# Each case is built before its edit and after it on both backends. The
-# execution backend links a program each time, with the host C++ compiler,
-# whichever one the executing machine has, so the cost is two small builds per
-# case and is spread over shards.
+# Each case is built before its edit and after it on both backends, and on the
+# execution backend after it again keeping nothing. That backend links a
+# program each time, with the host C++ compiler, whichever one the executing
+# machine has, so the cost is three small builds per case and is spread over
+# shards.
 cc_test(
     name = "incremental_tests",
     size = "medium",

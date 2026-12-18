@@ -224,7 +224,7 @@ auto UnitLowerer::PublishedLoopOf(
     const slang::ast::GenerateBlockArraySymbol& loop)
     -> std::pair<hir::ScopeClassId, hir::PublishedLoopId> {
   const hir::ScopeClassId holder = PublishedClassOf(*loop.getParentScope());
-  const auto& loops = unit_.scope_classes.Get(holder).loops;
+  const auto& loops = unit_.scope_classes.Signature(holder).loops;
   if (const auto at = loops.IdOf(std::string{loop.name})) return {holder, *at};
   throw InternalError(
       "UnitLowerer::PublishedLoopOf: a scope holding a named loop generate "
@@ -319,7 +319,7 @@ auto UnitLowerer::PublishedMemberLeafOf(
   // The member's type is already in this unit's pool, because the record
   // brought it there.
   const hir::PublishedMember& published =
-      unit_.scope_classes.Get(scope_class).members.Get(member);
+      unit_.scope_classes.Signature(scope_class).members.Get(member);
   return hir::PublishedMemberLeaf{
       .scope_class = scope_class,
       .member = member,
@@ -348,7 +348,7 @@ auto UnitLowerer::ResolveRouteTarget(
           // does not publish yet.
           [&](const InPublishedScope& on) -> diag::Result<hir::DataLeaf> {
             const hir::ScopeClassSignature& published =
-                unit_.scope_classes.Get(on.scope_class);
+                unit_.scope_classes.Signature(on.scope_class);
             const auto member = published.FindMember(
                 value.name, support::Extended(published.class_path, on.within));
             if (!member.has_value()) return unsupported();
@@ -575,7 +575,7 @@ auto UnitLowerer::DisableTargetFrom(
     if (!route.has_value()) return refuse();
     if (const auto* on = std::get_if<InPublishedScope>(&route->place)) {
       const hir::ScopeClassSignature& signature =
-          unit_.scope_classes.Get(on->scope_class);
+          unit_.scope_classes.Signature(on->scope_class);
       const std::optional<hir::PublishedDisableTargetId> published =
           signature.disable_targets.IdOf(
               support::Extended(signature.class_path, on->within));
@@ -907,7 +907,8 @@ auto UnitLowerer::ReachOfPort(
   hir::PathStep step{.names = binding->port, .selects = {}};
   if (hops->value > 0) {
     const hir::ScopeClassId holder = PublishedClassOf(*port.getParentScope());
-    const hir::ScopeClassSignature& published = unit_.scope_classes.Get(holder);
+    const hir::ScopeClassSignature& published =
+        unit_.scope_classes.Signature(holder);
     const auto member = published.FindMember(port.name, published.class_path);
     if (!member.has_value()) {
       throw InternalError(
@@ -1279,7 +1280,7 @@ auto UnitLowerer::DescendPublishedFrom(
   const auto onto_instance = [&](const InPublishedScope& on,
                                  InstanceHop& instance) -> bool {
     const hir::ScopeClassSignature& record =
-        unit_.scope_classes.Get(on.scope_class);
+        unit_.scope_classes.Signature(on.scope_class);
     const auto member = record.FindMember(instance.name, record.class_path);
     if (!member.has_value()) return false;
     const auto* objects = unit_.types.Get(record.members.Get(*member).type)
@@ -1349,7 +1350,7 @@ auto UnitLowerer::DescendPublishedFrom(
               if (past_procedural) return false;
               // The loop is published under its name (LRM 27.4).
               const auto found =
-                  unit_.scope_classes.Get(on->scope_class)
+                  unit_.scope_classes.Signature(on->scope_class)
                       .loops.IdOf(
                           std::string{
                               block.block->getParentScope()->asSymbol().name});
@@ -1370,7 +1371,7 @@ auto UnitLowerer::DescendPublishedFrom(
               if (past_procedural) return false;
               // The construct is published by where the source wrote it (LRM
               // 27.5).
-              const auto found = unit_.scope_classes.Get(on->scope_class)
+              const auto found = unit_.scope_classes.Signature(on->scope_class)
                                      .choices.IdOf(block.block->constructIndex);
               if (!found.has_value()) return false;
               const hir::ScopeClassId result_class =
@@ -1791,7 +1792,7 @@ auto UnitLowerer::ObservedThroughModport(
   const ScopeRoute& route = *reached;
   const hir::ScopeClassId scope_class = on->scope_class;
   const hir::ViewDefinedName& meaning =
-      unit_.scope_classes.Get(scope_class)
+      unit_.scope_classes.Signature(scope_class)
           .ViewName(PublishedViewNameOf(
               *this, scope_class, view->asSymbol().name, offered.name));
   return ObservedViewName{
@@ -1874,7 +1875,7 @@ auto UnitLowerer::PublishedClockingEntries(
   const ScopeRoute& route = *reached;
   const hir::ScopeClassId scope_class = on->scope_class;
   const hir::ScopeClassSignature& declaring =
-      unit_.scope_classes.Get(scope_class);
+      unit_.scope_classes.Signature(scope_class);
   const std::optional<hir::PublishedClockingBlockId> published =
       declaring.clocking_blocks.IdOf(std::string{clock.block->name});
   if (!published.has_value()) {
@@ -2118,8 +2119,9 @@ auto UnitLowerer::StaticPrefixesWith(
             ReadTypeDefinitions();
             for (std::uint32_t place = 0; place < route.parts.size(); ++place) {
               auto positions = ViewPlacePositionsOf(
-                  *this, frame, unit_.scope_classes.Get(route.scope_class),
-                  *meaning, place, *select->written, select->lowered,
+                  *this, frame,
+                  unit_.scope_classes.Signature(route.scope_class), *meaning,
+                  place, *select->written, select->lowered,
                   select->watched_for);
               if (!positions) {
                 return std::unexpected(std::move(positions.error()));

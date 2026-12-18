@@ -13,8 +13,10 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/backend/cpp/api.hpp"
 #include "lyra/backend/cpp/artifact.hpp"
 #include "lyra/backend/cpp/type_operation_bodies.hpp"
+#include "lyra/compiler/unit_pipeline.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/sink.hpp"
 #include "lyra/driver/action_cache.hpp"
@@ -25,6 +27,7 @@
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/source/source_manager.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/stable_hash/fingerprint.hpp"
 
 namespace lyra::driver {
@@ -98,6 +101,24 @@ struct WrittenUnit {
   std::vector<backend::cpp::CppArtifact> shared_code;
 };
 
+// What rendering one body's semantic form made, which is all writing its files
+// needs of it: the files of its code and declarations, every piece of source
+// whose record its code names, and what it states of the foreign name space.
+struct RenderedBody {
+  backend::cpp::CppUnitArtifacts artifacts;
+  std::vector<source::SpanId> pieces;
+  std::optional<std::string> foreign;
+};
+
+// Where a build keeps what rendering each body made, so a later build writes a
+// body whose lowering reads nothing new without lowering it: the store, and
+// the code generator, this compiler's own executable, which made every result
+// kept there.
+struct RenderingStore {
+  ActionCache* actions;
+  std::filesystem::path code_generator;
+};
+
 // Writes the emitted C++ sources of a project into a directory. A body's code
 // is written and released as soon as it is rendered, and its declarations as
 // soon as it is collected, so what an emit holds is the bodies in flight
@@ -119,30 +140,40 @@ class CppProjectSink {
   // because files short of the design are not a program. What `debug_info`
   // asks of the build the text states; the design's sources are named from
   // `compilation_directory`, which is where a debugger reads one the text
-  // names.
+  // names. Given `store`, what rendering each body makes is kept there and
+  // taken from there; without it every body is lowered.
   CppProjectSink(
       std::filesystem::path dir, SourceFormatting formatting,
       DebugInfo debug_info, std::filesystem::path compilation_directory,
-      BodyBuilderFor body_builder_for, diag::DiagnosticSink& sink)
+      BodyBuilderFor body_builder_for, std::optional<RenderingStore> store,
+      diag::DiagnosticSink& sink)
       : dir_(std::move(dir)),
         formatting_(formatting),
         debug_info_(debug_info),
         compilation_directory_(std::move(compilation_directory)),
         body_builder_for_(std::move(body_builder_for)),
+        store_(std::move(store)),
         sink_(&sink) {
   }
 
-  // Writes the translation unit realizing one body of a unit, and the one
-  // defining the static data recording the places that code names, its pieces
-  // of source lying where
-  // `positions` says, and hands back the unit's declarations, among them the
-  // class of each run-time-sized container type it names; or nothing, every
-  // construct the unit holds that this target has no form for having been
-  // reported into `refusals`. Every file a body writes is named for it,
-  // and nothing here reads what the sink collects, so several bodies may be
-  // written at once. The design root is written the same way.
+  // Writes the translation unit realizing one body, and the one defining the
+  // static data recording the places that code names, its pieces of source
+  // lying where `positions` says, and hands back the unit's declarations, among
+  // them the class of each run-time-sized container type it names; or nothing,
+  // every construct the body holds that this target has no form for having
+  // been reported into `refusals`. Where rendering a body is kept, it is one
+  // action whose inputs are what the body's lowering reads, and what an earlier
+  // build kept of it is taken instead of lowering the body. Every file a body
+  // writes is named for it, and nothing here reads what the sink collects, so
+  // several bodies may be written at once.
   [[nodiscard]] auto Write(
-      const mir::CompilationUnit& unit, const source::PresumedLocs& positions,
+      const compiler::BodyToLower& body, const source::PresumedLocs& positions,
+      diag::DiagnosticSink& refusals) const -> std::optional<WrittenUnit>;
+
+  // Writes the design root as a body is written, from its semantic form, which
+  // every build composes.
+  [[nodiscard]] auto WriteRoot(
+      const mir::CompilationUnit& root, const source::PresumedLocs& positions,
       diag::DiagnosticSink& refusals) const -> std::optional<WrittenUnit>;
 
   // Collects what writing a body left, in the order it is called, which is the
@@ -165,6 +196,19 @@ class CppProjectSink {
   [[nodiscard]] auto TakeSources() -> EmittedCppSources;
 
  private:
+  [[nodiscard]] auto Render(
+      const mir::CompilationUnit& unit, const source::PresumedLocs& positions,
+      diag::DiagnosticSink& refusals) const -> std::optional<RenderedBody>;
+  [[nodiscard]] auto LowerAndRender(
+      const compiler::BodyToLower& body, const source::PresumedLocs& positions,
+      diag::DiagnosticSink& refusals) const -> std::optional<RenderedBody>;
+  // Writes the files of `rendered`, the body `body_name` of the unit
+  // `unit_name`, and those of the static data its code names.
+  [[nodiscard]] auto WriteRendered(
+      const std::string& unit_name, const std::string& body_name,
+      const std::string& source_name, RenderedBody rendered,
+      const source::PresumedLocs& positions,
+      diag::DiagnosticSink& refusals) const -> std::optional<WrittenUnit>;
   [[nodiscard]] auto WriteArtifact(const backend::cpp::CppArtifact& file) const
       -> diag::Result<void>;
   // Gives every file written the `#line` directives its marks of source lines
@@ -187,6 +231,7 @@ class CppProjectSink {
   DebugInfo debug_info_;
   std::filesystem::path compilation_directory_;
   BodyBuilderFor body_builder_for_;
+  std::optional<RenderingStore> store_;
   diag::DiagnosticSink* sink_;
   // Each file several bodies may state written so far -- a declaration, or
   // shared code -- by its path, as a digest of what it says.

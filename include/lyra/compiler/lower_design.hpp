@@ -19,7 +19,6 @@
 #include "lyra/hir/lowering.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lowering/hir_to_mir/design_instantiations.hpp"
-#include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir_transform/pass.hpp"
 #include "lyra/profiling/time_trace.hpp"
 #include "lyra/source/source_manager.hpp"
@@ -134,16 +133,19 @@ void LowerToHir(
 }
 
 // Models the whole design semantically, each unit rewritten as `passes` asks,
-// then composes the one step no unit produces. Nothing comes back when any unit
-// failed: what is short of the design is not the design, and holding it to the
-// checks a complete one answers would report a stated gap as a bug.
+// then composes the one step no unit produces. Each body reaches `produce`
+// still to be lowered, holding everything that lowering reads, so a consumer
+// that keeps what it makes may take an earlier build's instead; the root is
+// composed in every build. Nothing comes back when any unit failed: what is
+// short of the design is not the design, and holding it to the checks a
+// complete one answers would report a stated gap as a bug.
 template <typename Produce, typename Consume>
 auto LowerToSemantic(
     ElaboratedDesign& design, const mir_transform::PassOptions& passes,
     diag::DiagnosticSink& sink, std::size_t width, Produce produce,
     Consume consume) -> std::optional<SemanticDesign> {
   using Produced = std::invoke_result_t<
-      Produce, mir::CompilationUnit, const source::PresumedLocs&,
+      Produce, const BodyToLower&, const source::PresumedLocs&,
       diag::DiagnosticSink&>;
   // What a lowering builds is the one fact of it the design root reads,
   // so it travels with what the consumer made of its body, where it
@@ -171,14 +173,11 @@ auto LowerToSemantic(
                 }(),
             .produced = std::nullopt};
         if (!lowered.compiles_its_body) return out;
-        auto unit = LowerUnitToSemantic(
-            lowered.body,
+        const BodyToLower body(
+            lowered,
             design.combinational_updates.Of(lowered.body.definition.library),
-            design.process_hints, passes, diagnostics);
-        if (!unit) {
-          return std::nullopt;
-        }
-        out.produced = produce(*std::move(unit), positions, diagnostics);
+            design.process_hints, passes);
+        out.produced = produce(body, positions, diagnostics);
         if (!out.produced) {
           return std::nullopt;
         }
@@ -217,10 +216,14 @@ auto LowerToExecutable(
       diag::DiagnosticSink&>;
   auto semantic = LowerToSemantic(
       design, passes, sink, width,
-      [&](mir::CompilationUnit unit, const source::PresumedLocs& positions,
+      [&](const BodyToLower& body, const source::PresumedLocs& positions,
           diag::DiagnosticSink& diagnostics) -> Produced {
+        auto unit = body.Lower(diagnostics);
+        if (!unit) {
+          return std::nullopt;
+        }
         auto executable =
-            LowerUnitToExecutable(unit, passes, collection, diagnostics);
+            LowerUnitToExecutable(*unit, passes, collection, diagnostics);
         if (!executable) {
           return std::nullopt;
         }

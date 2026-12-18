@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -153,13 +154,20 @@ template <std::ranges::sized_range Ranges>
 [[nodiscard]] auto SourceLocationAddress(
     const CompilationUnit& unit, source::SpanId piece) -> PointerValue;
 
-// The value of each record of where a piece of source lies that `unit` names:
-// the library's record of where the piece lies, by `positions`. The build
-// defines these beside the body's code, which only declares each, so what they
-// say changes no code.
-[[nodiscard]] auto SourceLocationDefinitions(
-    const CompilationUnit& unit, const source::PresumedLocs& positions)
-    -> StaticDataDefinitions;
+// Every piece of source whose record `unit` names, in the order the unit first
+// named it: what the build defines beside the body's code, which only declares
+// each, so where those pieces lie changes no code.
+[[nodiscard]] auto SourceLocationPieces(const CompilationUnit& unit)
+    -> std::vector<source::SpanId>;
+
+// The unit defining the record of where each of `pieces` lies, by `positions`,
+// for the body `body_name` of the unit `unit_name` whose code names them. It is
+// made from those three alone, never from the code, so a build that took the
+// code from an earlier one makes it the same way.
+[[nodiscard]] auto SourceLocationUnit(
+    std::string unit_name, std::string body_name,
+    std::span<const source::SpanId> pieces,
+    const source::PresumedLocs& positions) -> CompilationUnit;
 
 // The address `address` names, data the program holds before it runs, through
 // which it is only read, each step added to `into`, a builder or a rebuild.

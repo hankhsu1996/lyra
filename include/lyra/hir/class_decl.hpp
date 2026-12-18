@@ -1,11 +1,11 @@
 #pragma once
 
 #include <cstddef>
-#include <cstdint>
 #include <optional>
 #include <vector>
 
 #include "lyra/base/hash.hpp"
+#include "lyra/base/id.hpp"
 #include "lyra/base/interner.hpp"
 #include "lyra/base/registry.hpp"
 #include "lyra/hir/class_id.hpp"
@@ -75,12 +75,10 @@ struct BaseCall {
 
 // The position of one instance among those a run-time class is applied to
 // (LRM 6.22, 8.25), the instance declaring the class first where one does.
-struct InstancePosition {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const InstancePosition&) const
-      -> std::strong_ordering = default;
+struct InstancePositionTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using InstancePosition = base::Id<InstancePositionTag>;
 
 inline constexpr InstancePosition kDeclaringInstancePosition{0};
 

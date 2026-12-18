@@ -1,58 +1,70 @@
 #pragma once
 
-#include <cstdint>
+#include <cstddef>
 #include <map>
 #include <memory>
 #include <string>
 
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/source/span_table.hpp"
+#include "lyra/stable_hash/fingerprint.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
-// What interning one lowering's HIR answered: the name of the body it is, and
+// What interning one lowering's HIR answered: the name of the body it is,
 // whether this is the first lowering of its unit to come out as that body,
-// which is the one that goes on to be compiled.
+// which is the one that goes on to be compiled, and the fingerprint of that
+// first lowering's HIR whole, the declarations of other units it holds
+// included.
 struct InternedBody {
   std::string name;
   bool compiles_its_body = false;
+  stable_hash::Fingerprint fingerprint;
 };
 
 // The bodies the lowerings of one unit have come out as, each held once under
-// the digest of the stable form of its code, which is what tells one body from
-// another; the form itself is held beside it, so two codes reaching one digest
-// are reported rather than taken for one. Where the definition's own text lies
-// is the same for every lowering stating the same code, since one text lowered
-// alike was read from one place; text a bind directive wrote into an object
-// (LRM 23.11) lies wherever that directive is, which the object is handed, so
-// it parts no two bodies. The lowerings of one unit are interned one after
-// another, so a lowering of another unit lets go of everything held, and what
-// is held is one unit's at a time.
+// its name, which is its unit and the leading digits of the fingerprint of the
+// code it states. Two lowerings stating the same code are one body, and hold
+// the same HIR, since what the code names of other units is what it reads of
+// them; each fingerprint is held beside the name, so a lowering that reaches a
+// held name with either one different is reported rather than taken for the
+// body held. Where the definition's own text lies is the same for every
+// lowering stating the same code, since one text lowered alike was read from
+// one place; text a bind directive wrote into an object (LRM 23.11) lies
+// wherever that directive is, which the object is handed, so it parts no two
+// bodies. The lowerings of one unit are interned one after another, so a
+// lowering of another unit lets go of everything held, and what is held is one
+// unit's at a time.
 //
-// A body is named by its unit and the digest of its code, joined by a
-// character no simple identifier holds (LRM 5.6), so that no design element's
-// name reads as a body of another's.
+// The name joins the unit and the digits by a character no simple identifier
+// holds (LRM 5.6), so that no design element's name reads as a body of
+// another's.
 class Bodies {
  public:
   // The body `lowered`, whose pieces of source lie where `spans` says, comes
-  // out as: the one held under the digest of its code, where there is one,
+  // out as: the one held under the name its code gives it, where there is one,
   // and otherwise a new one, under which it is then held.
   auto Intern(
       const hir::CompilationUnit& lowered,
       std::shared_ptr<const source::SpanTable> spans) -> InternedBody;
 
  private:
-  // The stable form of a body held, where the pieces of source it names lie,
-  // and its name.
+  // How many hex digits of the fingerprint of its code a body's name carries:
+  // 64 bits, where two codes of one unit meeting by chance is not a case to
+  // answer, and a name a reader can still take in.
+  static constexpr std::size_t kNameDigits = 16;
+
+  // The fingerprints of a body held, of its code and of its HIR whole, and
+  // where the pieces of source it names lie.
   struct Held {
-    std::string code;
+    stable_hash::Fingerprint named;
+    stable_hash::Fingerprint identity;
     std::shared_ptr<const source::SpanTable> spans;
-    std::string name;
   };
 
   // The unit whose bodies are held.
   std::string unit_;
-  std::map<std::uint64_t, Held> by_code_;
+  std::map<std::string, Held> by_name_;
 };
 
 }  // namespace lyra::lowering::ast_to_hir

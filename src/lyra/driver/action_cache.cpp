@@ -24,6 +24,8 @@
 
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/driver/file_output.hpp"
+#include "lyra/source/source_manager.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/stable_hash/fingerprint.hpp"
 #include "lyra/stable_hash/stable_hasher.hpp"
 
@@ -105,6 +107,20 @@ auto DigestOfFile(const std::filesystem::path& file)
   return stable_hash::FingerprintOfText(ReadWholeFile(file)->getBuffer());
 }
 
+// The bytes the content-addressable storage keeps under `digest`, if it still
+// keeps them.
+auto KeptContent(
+    const std::filesystem::path& store, const stable_hash::Fingerprint& digest)
+    -> std::optional<ActionResult> {
+  const auto path = EntryPath(store, kContentDir, digest);
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(path, ec)) {
+    return std::nullopt;
+  }
+  MarkUsed(path);
+  return ActionResult{.digest = digest, .path = path, .performed = false};
+}
+
 // The output the action cache records for `digest`, if it is still in the
 // content-addressable storage. One whose output has been trimmed or discarded
 // is a miss.
@@ -121,13 +137,11 @@ auto Kept(
   if (!output) {
     return std::nullopt;
   }
-  const auto path = EntryPath(store, kContentDir, *output);
-  if (!std::filesystem::is_regular_file(path, ec)) {
-    return std::nullopt;
+  std::optional<ActionResult> kept = KeptContent(store, *output);
+  if (kept.has_value()) {
+    MarkUsed(entry);
   }
-  MarkUsed(entry);
-  MarkUsed(path);
-  return ActionResult{.digest = *output, .path = path, .performed = false};
+  return kept;
 }
 
 // Keeps `bytes` in the store under `path`, written whole or not at all, and
@@ -354,6 +368,25 @@ auto DigestOfTree(const std::filesystem::path& root)
   return DigestOfFiles(root, files);
 }
 
+auto DigestOfLineTables(const source::LineTables& lines)
+    -> stable_hash::Fingerprint {
+  stable_hash::StableHasher hasher;
+  hasher.AddText(lines.compilation_directory.generic_string());
+  const std::vector<source::SpanId> pieces = lines.positions->Pieces();
+  hasher.AddNumber(pieces.size());
+  for (const source::SpanId piece : pieces) {
+    const std::optional<source::PresumedLoc> at =
+        lines.positions->PresumedLocOf(piece);
+    hasher.AddNumber(at.has_value() ? 1 : 0);
+    if (at.has_value()) {
+      hasher.AddText(at->file);
+      hasher.AddNumber(at->line);
+      hasher.AddNumber(at->column);
+    }
+  }
+  return hasher.Finish();
+}
+
 // A thread's claim on performing one action. Settling it hands what the
 // action came to to every thread waiting on it; a claim never settled, because
 // the step threw, is withdrawn instead, so a waiting thread claims the action
@@ -417,6 +450,19 @@ auto ActionCache::Execute(const Action& action, ActionStep step)
       Perform(store_, scratch_, digest, std::move(step));
   claim.Settle(result);
   return result;
+}
+
+auto ActionCache::Find(const Action& action) const
+    -> std::optional<ActionResult> {
+  if (!reuse_kept_) {
+    return std::nullopt;
+  }
+  return Kept(store_, action.Digest());
+}
+
+auto ActionCache::Content(const stable_hash::Fingerprint& digest) const
+    -> std::optional<ActionResult> {
+  return KeptContent(store_, digest);
 }
 
 // The entry for `digest` is looked for afresh on every wake, because a claim

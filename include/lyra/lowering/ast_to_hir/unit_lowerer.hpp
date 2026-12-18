@@ -1650,10 +1650,10 @@ class UnitLowerer {
 
   // What `scope` published, in this unit's own identities: asked once the walk
   // lowering the scope has given every declaration it published its identity.
-  // A scope this unit published nothing of -- a namespace unit's -- takes the
-  // empty publication.
+  // A scope this unit published nothing of -- a namespace unit's -- takes
+  // none.
   [[nodiscard]] auto TakePublication(const slang::ast::Scope& scope)
-      -> hir::ScopePublication;
+      -> std::optional<hir::ScopePublication>;
 
   // Records the identity a declaration scope minted for one of its procedural
   // scopes, or one a block the source gave no name minted as it lowered, keyed
@@ -2320,10 +2320,10 @@ class UnitLowerer {
   base::IdRange<hir::TypeId> types_defined_{0};
   // What numbers the pieces of source `unit_` names, each within its owner.
   source::SpanTableBuilder numbering_;
-  // Each block body of `unit_`, by a digest of what it states, which sorts
-  // them so a block is held against only those that could equal it.
+  // Each block body of `unit_`, by the fingerprint of what it holds, which
+  // sorts them so a block is held against only those that could equal it.
   std::map<stable_hash::Fingerprint, std::vector<hir::BlockBodyId>>
-      block_bodies_by_text_;
+      block_bodies_by_identity_;
   // The specialization this unit is lowered as.
   std::string lowering_;
 

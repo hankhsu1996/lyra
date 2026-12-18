@@ -16,6 +16,7 @@
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/type.hpp"
 #include "lyra/lir/value_step.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/float_width.hpp"
 #include "lyra/support/library_callback.hpp"
@@ -236,11 +237,12 @@ auto ClosureInvokeSymbol(std::string_view unit_name, std::uint32_t ordinal)
       {SymbolPart::Name(unit_name), SymbolPart::Ordinal(ordinal)});
 }
 
-auto StaticDataSymbol(std::string_view body_name, std::uint32_t ordinal)
+auto StaticDataSymbol(std::string_view body_name, source::SpanId piece)
     -> std::string {
   return SymbolName(
       SymbolCategory::kStaticData,
-      {SymbolPart::Name(body_name), SymbolPart::Ordinal(ordinal)});
+      {SymbolPart::Name(body_name), SymbolPart::Ordinal(piece.owner.value),
+       SymbolPart::Ordinal(piece.local_id.value)});
 }
 
 auto AccessesOfSymbol(std::string_view callable) -> std::string {

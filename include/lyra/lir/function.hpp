@@ -1,9 +1,6 @@
 #pragma once
 
-#include <compare>
-#include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -13,8 +10,8 @@
 
 #include "lyra/base/arena.hpp"
 #include "lyra/base/component_index.hpp"
+#include "lyra/base/id.hpp"
 #include "lyra/base/internal_error.hpp"
-#include "lyra/base/pool_id.hpp"
 #include "lyra/lir/constant_id.hpp"
 #include "lyra/lir/function_id.hpp"
 #include "lyra/lir/integral_constant.hpp"
@@ -32,17 +29,9 @@ struct CompilationUnit;
 // A value of a body: a parameter, a transient an assignment defines, or a
 // place local naming storage. Values are numbered per function in the
 // function's value arena.
-struct ValueId {
-  std::uint32_t value = base::kUnassignedId;
+using ValueId = base::Id<struct ValueIdTag>;
 
-  auto operator<=>(const ValueId&) const -> std::strong_ordering = default;
-};
-
-struct BlockId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const BlockId&) const -> std::strong_ordering = default;
-};
+using BlockId = base::Id<struct BlockIdTag>;
 
 // How a value is realized. A parameter arrives in the callable's signature; a
 // temporary is a transient computed once and consumed. A place local is named
@@ -231,12 +220,7 @@ struct FunctionTarget {
 // that class introduces them. Peer of `MemberSlot`: each is an ordinal within
 // one declaration, and where it lands in a whole value is a layout question
 // answered from the lineage rather than carried here.
-struct DispatchOrdinal {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const DispatchOrdinal&) const
-      -> std::strong_ordering = default;
-};
+using DispatchOrdinal = base::Id<struct DispatchOrdinalTag>;
 
 // One behavior a value answers, named the way a member is: the declaration that
 // introduced it, and which of that declaration's introductions it is. Every
@@ -532,11 +516,7 @@ struct TaggedUnionInstr {
 // field it lowers from. It is meaningless alone -- slot 0 of one declaration is
 // unrelated to slot 0 of another -- which is why every use of one names the
 // declaration beside it. Never a physical index or byte offset.
-struct MemberSlot {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const MemberSlot&) const -> std::strong_ordering = default;
-};
+using MemberSlot = base::Id<struct MemberSlotTag>;
 
 // Reaches the storage a reference-like value refers to. A projection chain may
 // only cross a pointer through this step: a member step never implicitly
@@ -714,12 +694,7 @@ struct CastInstr {
 
 // Which of a body's declared variables: the position the body's statement of
 // its variables gave it. Meaningless outside that body.
-struct VariablePosition {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const VariablePosition&) const
-      -> std::strong_ordering = default;
-};
+using VariablePosition = base::Id<struct VariablePositionTag>;
 
 // The storage a body's declared variables live in, reserved where the body
 // begins and lasting the whole body, as clang makes a local's storage in the
@@ -1023,12 +998,3 @@ struct Function {
 auto OperandType(const Function& fn, const Operand& operand) -> TypeId;
 
 }  // namespace lyra::lir
-
-// A `ValueId` is a value identity, so it keys hashed containers directly rather
-// than being unwrapped to its raw integer at the use site.
-template <>
-struct std::hash<lyra::lir::ValueId> {
-  auto operator()(lyra::lir::ValueId id) const noexcept -> std::size_t {
-    return std::hash<std::uint32_t>{}(id.value);
-  }
-};

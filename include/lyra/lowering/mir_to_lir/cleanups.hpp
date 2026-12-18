@@ -1,6 +1,5 @@
 #pragma once
 
-#include <compare>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -8,7 +7,7 @@
 #include <variant>
 #include <vector>
 
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 #include "lyra/lir/function.hpp"
 #include "lyra/mir/block_id.hpp"
 #include "lyra/mir/stmt.hpp"
@@ -58,18 +57,9 @@ struct ReleaseStorage {
 using Cleanup = std::variant<
     RunFinally, EndValue, EndSlot, StorageDead, EndVariable, ReleaseStorage>;
 
-struct CleanupId {
-  std::uint32_t value = base::kUnassignedId;
+using CleanupId = base::Id<struct CleanupIdTag>;
 
-  auto operator<=>(const CleanupId&) const -> std::strong_ordering = default;
-};
-
-struct CleanupNodeId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const CleanupNodeId&) const
-      -> std::strong_ordering = default;
-};
+using CleanupNodeId = base::Id<struct CleanupNodeIdTag>;
 
 // The cleanups a body owes, and what every way out of it runs: a node is one
 // cleanup and the node it continues to, ending at a root, where the way out

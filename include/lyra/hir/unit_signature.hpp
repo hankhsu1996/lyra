@@ -1,17 +1,15 @@
 #pragma once
 
-#include <compare>
-#include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
 #include <variant>
 #include <vector>
 
+#include "lyra/base/id.hpp"
 #include "lyra/base/indexed_arena.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/interner.hpp"
-#include "lyra/base/pool_id.hpp"
 #include "lyra/hir/class_declaration.hpp"
 #include "lyra/hir/class_id.hpp"
 #include "lyra/hir/class_ref.hpp"
@@ -88,12 +86,7 @@ struct PortDecl {
 };
 
 // Where the class of a generate block sits among those its unit published.
-struct PublishedBlockId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const PublishedBlockId&) const
-      -> std::strong_ordering = default;
-};
+using PublishedBlockId = base::Id<struct PublishedBlockIdTag>;
 
 // What a design element (LRM 23.2.1) publishes beside its classes, which exists
 // to be instantiated and wired: its ports and what an input an instance leaves
@@ -132,20 +125,11 @@ struct PublishedDesignElement {
 };
 
 // Where a class of the source language sits among those its unit published.
-struct PublishedClassDeclarationId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const PublishedClassDeclarationId&) const
-      -> std::strong_ordering = default;
-};
+using PublishedClassDeclarationId =
+    base::Id<struct PublishedClassDeclarationIdTag>;
 
 // Where a covergroup sits among those its unit published.
-struct PublishedCovergroupId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const PublishedCovergroupId&) const
-      -> std::strong_ordering = default;
-};
+using PublishedCovergroupId = base::Id<struct PublishedCovergroupIdTag>;
 
 // What a unit publishes: the declarations another unit may name. Derived by the
 // unit from its own declarations alone, so nothing it states can contradict

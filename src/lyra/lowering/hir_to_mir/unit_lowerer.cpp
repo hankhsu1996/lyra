@@ -982,8 +982,8 @@ auto UnitLowerer::PublishUnitDeclarations() -> diag::Result<void> {
   // an object a type names, never reached into -- is declared with nothing of
   // what it holds.
   for (const hir::ScopeClassId id : hir_->scope_classes.Ids()) {
-    if (hir_->scope_classes.IsRecorded(id)) {
-      DeclarePublishedScopeClass(id, hir_->scope_classes.Get(id));
+    if (hir_->scope_classes.HasSignature(id)) {
+      DeclarePublishedScopeClass(id, hir_->scope_classes.Signature(id));
     } else if (!hir_->scope_classes.IsOwn(id)) {
       const hir::ScopeClassKey& key = hir_->scope_classes.KeyOf(id);
       DeclareIncompleteClass(

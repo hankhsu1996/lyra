@@ -7,6 +7,7 @@
 #include "lyra/hir/scope_construction.hpp"
 #include "lyra/hir/signature_reads.hpp"
 #include "lyra/source/span_table.hpp"
+#include "lyra/stable_hash/fingerprint.hpp"
 
 namespace lyra::hir {
 
@@ -34,6 +35,13 @@ struct Lowering {
   // so it is the one everything after HIR runs on. The body is held for every
   // lowering because the design root reads what each one builds off it.
   bool compiles_its_body = false;
+  // The fingerprint of the HIR the body is lowered from, whole: its code and
+  // every declaration of another unit it holds, as rustc takes a codegen
+  // unit's result again only where every query it read answers as before. It
+  // is equal exactly where that HIR is, at a width where two meeting by chance
+  // is not a case to answer, so whatever is made from the body alone may be
+  // found again by it.
+  stable_hash::Fingerprint fingerprint;
 };
 
 }  // namespace lyra::hir

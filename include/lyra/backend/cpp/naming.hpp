@@ -23,8 +23,8 @@
 #include "lyra/mir/field.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/record_decl.hpp"
-#include "lyra/mir/static_data_id.hpp"
 #include "lyra/mir/static_data_key.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/library_callback.hpp"
@@ -269,12 +269,12 @@ struct AccessSummaryName {
   std::string of_body;
 };
 
-// The name of a static datum recording a place, by where it stands among the
-// body's:
-// `sv_data_3`. Each body counts its own, so the name is the body's, in the
-// body's namespace, and the body's data file defines it there.
+// The name of a static datum recording where a piece of source lies, by the
+// piece's owner and its number there: `sv_data_2_5`. A piece is numbered
+// within the body's own lowering, so the name is the body's, in the body's
+// namespace, and the body's data file defines it there.
 struct StaticDataName {
-  mir::StaticDataId data;
+  source::SpanId piece;
 };
 
 // Any of the above, for a declaration whose kind decides which.
@@ -1302,8 +1302,8 @@ inline void WriteOne(TargetText& out, const ScopedVariableName& variable) {
 // Where the static datum `key` is declared and its name there, which its
 // declaration, its definition and every text naming it read: a place in the
 // source is a variable of the body's namespace,
-// `::sv_unit_Top::sv_body_Top::sv_data_3`; what a body accesses is a member of
-// the class or the namespace declaring the body,
+// `::sv_unit_Top::sv_body_Top::sv_data_2_5`; what a body accesses is a member
+// of the class or the namespace declaring the body,
 // `::sv_unit_P::sv_class_c1_C::sv_summary_f`; and a class's definition is a
 // variable beside the class, in the namespace of the unit declaring it,
 // `::sv_unit_P::sv_definition_sv_class_c1_C`, since a definition is named by
@@ -1313,19 +1313,12 @@ inline void WriteOne(TargetText& out, const ScopedVariableName& variable) {
     -> ScopedVariableName {
   return std::visit(
       Overloaded{
-          [&](const mir::SourceLocation&) {
-            const std::optional<mir::StaticDataId> data =
-                unit.static_data.Find(key);
-            if (!data.has_value()) {
-              throw InternalError(
-                  "backend::cpp: a place in the source is named that the unit "
-                  "never declared -- please report this as a bug");
-            }
+          [&](const mir::SourceLocation& at) {
             return ScopedVariableName{
                 .scope =
                     NamespaceVariableOf{
                         .ns = CppBodyScope(unit.name, unit.body_name)},
-                .identifier = StaticDataName{.data = *data}};
+                .identifier = StaticDataName{.piece = at.piece}};
           },
           [&](const mir::CallableAccesses& of) {
             return std::visit(

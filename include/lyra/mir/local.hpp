@@ -1,22 +1,16 @@
 #pragma once
 
-#include <compare>
-#include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 #include "lyra/mir/type_id.hpp"
 
 namespace lyra::mir {
 
-struct LocalId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const LocalId&) const -> std::strong_ordering = default;
-};
+using LocalId = base::Id<struct LocalIdTag>;
 
 // It carries no name. A body's own storage is reached by the position it sits
 // at and by nothing else -- no name outside the body resolves to a local, which

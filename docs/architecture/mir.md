@@ -642,17 +642,18 @@ what the construct means.
   its type follows from the role; a use names the entry, and what the unit defines is held apart
   under the same entry, so whether a unit defines a datum is whether it defines the entity. Where a
   piece of source lies (LRM 20.10) is one: its value is the library's record of that place, which
-  the build reads beside the text and defines, and MIR never holds, so text that only moves changes
-  no unit; it is numbered by where it stands among one body's own, so a definition several bodies of
-  a unit state alike names none. What a callable's body accesses, read without running it -- what
-  its text reads, compares, declares static and writes, and the calls it makes
-  ([scheduling.md](scheduling.md)) -- is another, named by the callable as a static a C++ function
-  declares is named under the function's own name, so a call another unit makes reaches it, and
-  defined by the unit defining the body, which alone can state it. A class's definition, which every
-  object of the class carries and LRM 8.16 reads to ask whether an object is of a class, is the
-  third, named by the class as C++ names a class's type information by the class, so every unit
-  reaching the class names one object, and defined by the unit defining the class. Each is defined
-  at the linkage of what it is of.
+  the build reads beside the text and defines in a unit of its own, made from the body, the pieces
+  its code names and where each lies, so text that only moves changes no unit holding code; it is
+  named by the piece, within the body whose lowering numbered it, so it is the same whichever of the
+  body's data was named first, and a definition several bodies of a unit state alike names none.
+  What a callable's body accesses, read without running it -- what its text reads, compares,
+  declares static and writes, and the calls it makes ([scheduling.md](scheduling.md)) -- is another,
+  named by the callable as a static a C++ function declares is named under the function's own name,
+  so a call another unit makes reaches it, and defined by the unit defining the body, which alone
+  can state it. A class's definition, which every object of the class carries and LRM 8.16 reads to
+  ask whether an object is of a class, is the third, named by the class as C++ names a class's type
+  information by the class, so every unit reaching the class names one object, and defined by the
+  unit defining the class. Each is defined at the linkage of what it is of.
 
 ### Source spans, caller locations and the dump
 

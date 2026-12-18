@@ -1,18 +1,11 @@
 #pragma once
 
-#include <compare>
-#include <cstdint>
-
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 #include "lyra/mir/type_id.hpp"
 
 namespace lyra::mir {
 
-struct ParamId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const ParamId&) const -> std::strong_ordering = default;
-};
+using ParamId = base::Id<struct ParamIdTag>;
 
 // It carries no name. Every one of these is a parameter the construction
 // protocol takes rather than one the source wrote -- a class the source

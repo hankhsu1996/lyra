@@ -31,12 +31,14 @@
 #include "lyra/dpi/abi_header.hpp"
 #include "lyra/driver/action_cache.hpp"
 #include "lyra/driver/project_layout.hpp"
+#include "lyra/hir/compilation_unit.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/profiling/time_trace.hpp"
 #include "lyra/runtime/runtime_abi.hpp"
 #include "lyra/source/source_manager.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/stable_hash/fingerprint.hpp"
 #include "lyra/statistics/statistics.hpp"
 #include "lyra/status/status.hpp"
@@ -2358,6 +2360,19 @@ auto OutputFor(driver::LinkTimeOptimization link_time)
   std::unreachable();
 }
 
+// What the code generator is asked for under `build`, which every action whose
+// output it makes reads.
+void AddCodeGeneration(driver::Action& action, const ObjectBuild& build) {
+  action.InputExecutable("code generator", build.code_generator);
+  action.Input(
+      "output",
+      std::format("{}", std::to_underlying(OutputFor(build.link_time))));
+  action.Input("level", driver::OptimizationFlag(build.code_gen.optimization));
+  action.Input(
+      "sanitizer",
+      std::format("{}", std::to_underlying(build.code_gen.sanitizer)));
+}
+
 // What a module compiles to under this build: the output of the action
 // compiling it, performed now or found kept.
 auto CompileObject(
@@ -2368,12 +2383,7 @@ auto CompileObject(
       LlvmLevelOf(build.code_gen.optimization);
   driver::Action action("compile LLVM module");
   action.Input("module", module.Print());
-  action.InputExecutable("code generator", build.code_generator);
-  action.Input("output", std::format("{}", std::to_underlying(form)));
-  action.Input("level", driver::OptimizationFlag(build.code_gen.optimization));
-  action.Input(
-      "sanitizer",
-      std::format("{}", std::to_underlying(build.code_gen.sanitizer)));
+  AddCodeGeneration(action, build);
   return actions.Execute(
       action, [&](const std::filesystem::path& output) -> diag::Result<void> {
         return backend::llvm_backend::CompileModule(
@@ -2401,28 +2411,27 @@ auto ArtifactOf(
       .made = object.performed};
 }
 
-// `emitted`, the code of `unit`, compiled, and the static data recording the
-// places it names compiled beside it, its pieces of source lying where
-// `positions` says.
-// Whatever stops either is reported into `sink`, and nothing comes back.
+// `code`, the compiled code of the body `body_name` of the unit `unit_name`,
+// and beside it the static data recording where each of `pieces` lies, which
+// that code names, compiled from where `positions` says. The data is made from
+// those alone, so a body whose code an earlier build kept is given its data
+// the same way as one lowered now. Whatever stops it is reported into `sink`,
+// and nothing comes back.
 auto CompileBody(
-    const mir::CompilationUnit& unit, UnitModule emitted,
+    driver::ActionResult code, std::string unit_name, std::string body_name,
+    std::span<const source::SpanId> pieces,
     const source::PresumedLocs& positions, const ObjectBuild& build,
     driver::ActionCache& actions, diag::DiagnosticSink& sink)
     -> std::optional<CompiledBody> {
-  auto code = CompileObject(std::move(emitted.module), build, actions);
-  if (!code) {
-    sink.Report(std::move(code.error()));
-    return std::nullopt;
-  }
-  CompiledBody compiled{.code = *std::move(code), .data = std::nullopt};
-  const mir::StaticDataDefinitions values =
-      mir::SourceLocationDefinitions(unit, positions);
-  if (values.empty()) {
+  CompiledBody compiled{.code = std::move(code), .data = std::nullopt};
+  if (pieces.empty()) {
     return compiled;
   }
   auto module = backend::llvm_backend::EmitModule(
-      compiler::LowerStaticData(unit, values), std::nullopt, sink);
+      compiler::LowerStaticData(
+          mir::SourceLocationUnit(
+              std::move(unit_name), std::move(body_name), pieces, positions)),
+      std::nullopt, sink);
   if (!module) {
     return std::nullopt;
   }
@@ -2471,23 +2480,84 @@ void AppendObjects(
   }
 }
 
-}  // namespace
+// What lowering a body past HIR made, which is all a build needs of it once
+// its code is compiled: that code's object, every piece of source whose
+// record the code names, and what the body states of the foreign name space.
+struct LoweredBody {
+  driver::ActionResult code;
+  std::vector<source::SpanId> pieces;
+  std::optional<std::string> foreign;
+};
 
-auto BuildUnit(
-    const mir::CompilationUnit& unit, const source::PresumedLocs& positions,
+// The action of taking `body` from HIR to its object under this build: what
+// the lowering reads, which `body` states as one fingerprint, what the code
+// generator is asked for, and in a build stating lines for a debugger, where
+// each of the body's pieces of source lies. As rustc reuses a codegen unit
+// whose inputs are all unchanged, a body whose action is the same is not
+// lowered again.
+auto LoweringAction(
+    const compiler::BodyToLower& body, const source::PresumedLocs& positions,
+    const ObjectBuild& build) -> driver::Action {
+  const hir::CompilationUnit& hir = body.Hir();
+  driver::Action action("lower a body to its object");
+  action.Input("unit", hir.name);
+  action.Input("body", hir.body_name);
+  action.InputDigest("lowering", body.InputsFingerprint());
+  AddCodeGeneration(action, build);
+  const std::optional<source::LineTables> lines = driver::LineTablesFor(
+      build.code_gen.debug_info, positions, build.compilation_directory);
+  if (lines.has_value()) {
+    action.InputDigest("lines", driver::DigestOfLineTables(*lines));
+  }
+  return action;
+}
+
+// `body` lowered past HIR and its code compiled, now. Whatever stops it is
+// reported into `sink`, and nothing comes back.
+auto LowerBody(
+    const compiler::BodyToLower& body, const source::PresumedLocs& positions,
     const ObjectBuild& build, driver::ActionCache& actions,
-    diag::DiagnosticSink& sink) -> std::optional<BuiltUnit> {
-  const base::WorkStage stage("llvm");
-  auto emitted = EmitUnitModule(unit, positions, build, sink);
+    diag::DiagnosticSink& sink) -> std::optional<LoweredBody> {
+  auto unit = body.Lower(sink);
+  if (!unit) {
+    return std::nullopt;
+  }
+  auto emitted = EmitUnitModule(*unit, positions, build, sink);
   if (!emitted) {
     return std::nullopt;
   }
-  auto compiled = [&] {
+  auto code = [&] {
     const profiling::TimeTraceScope traced(
-        "generate object", [&] { return unit.body_name; });
-    return CompileBody(
-        unit, *std::move(emitted), positions, build, actions, sink);
+        "generate object", [&] { return unit->body_name; });
+    return CompileObject(std::move(emitted->module), build, actions);
   }();
+  if (!code) {
+    sink.Report(std::move(code.error()));
+    return std::nullopt;
+  }
+  return LoweredBody{
+      .code = *std::move(code),
+      .pieces = mir::SourceLocationPieces(*unit),
+      .foreign = dpi::AbiFragmentOf(*unit)};
+}
+
+}  // namespace
+
+auto BuildUnit(
+    const compiler::BodyToLower& body, const source::PresumedLocs& positions,
+    const ObjectBuild& build, driver::ActionCache& actions,
+    diag::DiagnosticSink& sink) -> std::optional<BuiltUnit> {
+  const base::WorkStage stage("llvm");
+  const hir::CompilationUnit& hir = body.Hir();
+  std::optional<LoweredBody> lowered = actions.Execute<LoweredBody>(
+      LoweringAction(body, positions, build), sink,
+      [&] { return LowerBody(body, positions, build, actions, sink); });
+  if (!lowered.has_value()) {
+    return std::nullopt;
+  }
+  auto compiled = CompileBody(
+      std::move(lowered->code), hir.name, hir.body_name, lowered->pieces,
+      positions, build, actions, sink);
   if (!compiled) {
     return std::nullopt;
   }
@@ -2499,11 +2569,10 @@ auto BuildUnit(
     sink.Report(std::move(artifacts.error()));
     return std::nullopt;
   }
-  statistics::RecordBody(
-      unit.body_name, unit.source_name, *std::move(artifacts));
+  statistics::RecordBody(hir.body_name, hir.source_name, *std::move(artifacts));
   return BuiltUnit{
       .compiled = *std::move(compiled),
-      .dpi_fragment = dpi::AbiFragmentOf(unit)};
+      .dpi_fragment = std::move(lowered->foreign)};
 }
 
 void ProgramSink::Collect(BuiltUnit unit) {
@@ -2530,8 +2599,14 @@ auto ProgramSink::Finish(
     sink.Report(std::move(checked.error()));
     return std::nullopt;
   }
-  auto compiled =
-      CompileBody(root, *std::move(emitted), positions, build, actions, sink);
+  auto code = CompileObject(std::move(emitted->module), build, actions);
+  if (!code) {
+    sink.Report(std::move(code.error()));
+    return std::nullopt;
+  }
+  auto compiled = CompileBody(
+      *std::move(code), root.name, root.body_name,
+      mir::SourceLocationPieces(root), positions, build, actions, sink);
   if (!compiled) {
     return std::nullopt;
   }

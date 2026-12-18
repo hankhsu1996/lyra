@@ -1,12 +1,11 @@
 #pragma once
 
-#include <compare>
 #include <cstdint>
 #include <optional>
 #include <variant>
 #include <vector>
 
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 #include "lyra/hir/delay3.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/timing.hpp"
@@ -15,12 +14,7 @@
 
 namespace lyra::hir {
 
-struct GateInstanceId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const GateInstanceId&) const
-      -> std::strong_ordering = default;
-};
+using GateInstanceId = base::Id<struct GateInstanceIdTag>;
 
 // An output terminal of a gate (LRM 28.3): the net or variable it drives, and
 // the parts of it the terminal names, which the gate writes each time it

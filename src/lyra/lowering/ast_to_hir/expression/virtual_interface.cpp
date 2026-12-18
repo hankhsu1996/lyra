@@ -105,7 +105,7 @@ auto ReachThroughHandle(
 
   const hir::ScopeClassId scope_class = descent->place.scope_class;
   const hir::ScopeClassSignature& scope =
-      unit_lowerer.Unit().scope_classes.Get(scope_class);
+      unit_lowerer.Unit().scope_classes.Signature(scope_class);
   const auto published = scope.FindMember(
       item->name, support::Extended(scope.class_path, descent->place.within));
   if (!published.has_value()) {

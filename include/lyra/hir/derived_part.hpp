@@ -7,29 +7,25 @@
 #include <vector>
 
 #include "lyra/base/component_index.hpp"
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 #include "lyra/hir/type_id.hpp"
 
 namespace lyra::hir {
 
 // A part a scope's code names whose numbers differ between the objects built
 // from the scope: its place among those the scope derives.
-struct DerivedPartId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const DerivedPartId&) const
-      -> std::strong_ordering = default;
+struct DerivedPartIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using DerivedPartId = base::Id<DerivedPartIdTag>;
 
 // An index a select reads that differs between the objects built from a
 // scope, computed from what each was constructed with: its place among the
 // indices the scope lists.
-struct PerObjectIndexId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const PerObjectIndexId&) const
-      -> std::strong_ordering = default;
+struct PerObjectIndexIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using PerObjectIndexId = base::Id<PerObjectIndexIdTag>;
 
 // The index a select of a static prefix names its part by (LRM 11.5.3): a
 // number every object reads alike -- none where it holds an unknown bit or

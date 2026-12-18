@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -123,6 +124,9 @@ struct CompilationUnit {
   }
 
   auto operator==(const CompilationUnit&) const -> bool = default;
+
+  // A structural walk reads what equality compares, which is every member.
+  static constexpr std::size_t kFieldCount = 21;
 
   // Whether a reference to the unit named `unit_name` is one to this unit: a
   // hierarchical name reaching another instance of this same application names

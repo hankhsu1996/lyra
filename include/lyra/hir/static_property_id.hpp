@@ -1,11 +1,6 @@
 #pragma once
 
-#include <compare>
-#include <cstddef>
-#include <cstdint>
-#include <functional>
-
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 
 namespace lyra::hir {
 
@@ -14,19 +9,9 @@ namespace lyra::hir {
 // type-associated storage cell, separate from an instance field; its arena is
 // distinct from `ClassDecl.fields`, and a `StaticPropertyId` never crosses
 // from one to the other.
-struct StaticPropertyId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const StaticPropertyId&) const
-      -> std::strong_ordering = default;
+struct StaticPropertyIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using StaticPropertyId = base::Id<StaticPropertyIdTag>;
 
 }  // namespace lyra::hir
-
-template <>
-struct std::hash<lyra::hir::StaticPropertyId> {
-  auto operator()(lyra::hir::StaticPropertyId id) const noexcept
-      -> std::size_t {
-    return std::hash<std::uint32_t>{}(id.value);
-  }
-};
