@@ -878,16 +878,19 @@ once the active set's have settled; an execution of a scope woken inside each oc
 waits for, which is no procedure, starts in the turn of the procedures waiting for a change.
 
 A continuous drive the run carries ([`net_resolution.md`](net_resolution.md) invariant 10,
-[`reference_resolution.md`](reference_resolution.md) invariant 6) gives its target what the
-assignment gives once the object's writers have stopped: its update is an execution of its own,
-queued in the Active region by each change of the object, run once however many changes come first,
-and ranked after whatever writes the object, so a value the object held only within one execution,
-or a change made outside the active set, reaches the target only once that update runs (LRM 4.5,
-4.9.1). Once the simulation is over no region runs again (LRM 9.2.3), so an update queued by a final
-procedure's write never runs. Where the object is written by one design driver alone and by nothing
-else -- a net one driver decides, or a variable that is itself the target of a drive the run carries
--- the target shows the object where it lies instead (LRM 4.8), since that driver writes once per
-evaluation and only a change, so no observer tells the two apart. A variable that a computed
+[`reference_resolution.md`](reference_resolution.md) invariant 6) gives its target the value the
+object holds when the drive's update runs, and a change of the object overwritten before then does
+not reach the target. The update is an execution of its own, queued in the Active region by each
+change of the object, run once however many changes come first, and ranked after whatever writes the
+object, so a value the object held only within one execution, or a change made outside the active
+set, reaches the target only once that update runs (LRM 4.5, 4.8, 4.9.1). It promises no point
+nearer than that: a writer that runs again later in the time slot queues the update again. Once the
+simulation is over no region runs again (LRM 9.2.3), so an update queued by a final procedure's
+write never runs. Where the object is written by one design driver alone and by nothing else -- a
+net one driver decides, or a variable that is itself the target of a drive the run carries -- the
+target shows the object where it lies instead (LRM 4.8). What allows that is how the driver writes,
+not that it is one: it writes once per evaluation and only a change, so each change it makes is one
+the update would also give, and no observer tells the two apart. A variable that a computed
 continuous assignment drives is not recognized, since that assignment may write only part of it and
 another writer the rest (LRM 6.5), and the run does not know which. Those conditions are a
 conservative screen read off the drivers and waiters the object has once its connections are made,

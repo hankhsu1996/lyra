@@ -74,22 +74,23 @@ class CarriedDriveTarget {
 // 10.3) -- for which nothing is compiled beyond stating them. They take the
 // continuous drivers' turn at time zero as one execution (LRM 4.9.1).
 //
-// Each drive gives its target what an assignment evaluated once the object's
-// writers have stopped gives: no value the object held only within one
-// execution, and every read of the target and every event on it from one
-// settled state. So a drive whose object is written by one design driver alone
-// and by nothing else -- a net that one driver decides, or a variable that is
-// itself the target of a drive the run carries -- has its target show the
-// object where it lies
-// (LRM 4.8 leaves open when the target sees the update), since no observer can
-// tell that from such an update: that driver writes once per evaluation, and
-// only a change. Of the drives of any other object, one gives its target the
-// object's value as it stands at the turn, and again as an update of its own,
-// queued in the active region set by each change of the object and run once
-// however many come first, ranked after whatever writes the object; every
-// other drive of that object has its target show that drive's target, which
-// that update alone writes, since its own update would give it the same value
-// at the same point.
+// Each drive gives its target the value the object holds when the drive's
+// update runs, as an assignment evaluated then gives it: a change overwritten
+// before then does not reach the target, so no value the object held only
+// within one execution does, and every read of the target and every event on
+// it comes from one settled state. So a drive whose object is written by one
+// design driver alone and by nothing else -- a net that one driver decides, or
+// a variable that is itself the target of a drive the run carries -- has its
+// target show the object where it lies (LRM 4.8 leaves open when the target
+// sees the update). What allows that is how that driver writes, not that it is
+// one: it writes once per evaluation, and only a change, so no observer can
+// tell its writes from such an update. Of the drives of any other object, one
+// gives its target the object's value as it stands at the turn, and again as an
+// update of its own, queued in the active region set by each change of the
+// object and run once however many come first, ranked after whatever writes the
+// object; every other drive of that object has its target show that drive's
+// target, which that update alone writes, since its own update would give it
+// the same value at the same point.
 //
 // A target stops showing, keeping what it shows without an event, and follows
 // its object from then on, the moment that equivalence would break: before
