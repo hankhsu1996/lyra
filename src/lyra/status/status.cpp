@@ -85,7 +85,6 @@ struct State {
   std::vector<PhaseState> phases;
   // The phases that are over, in the order they ended.
   std::vector<PhaseDone> done;
-  std::size_t errors = 0;
   std::uint64_t pieces_begun = 0;
   // How many lines of the terminal the status takes up, the cursor resting at
   // the end of the last.
@@ -124,7 +123,6 @@ auto SnapshotOf(const State& state, Clock::time_point now) -> Snapshot {
       .pieces = phase.pieces,
       .pieces_done = phase.pieces_done,
       .up_to_date = phase.up_to_date,
-      .errors = state.errors,
       .under_way = {},
       .widest_name = phase.widest_name};
   for (const PieceState& piece : phase.under_way) {
@@ -361,10 +359,15 @@ void UpToDate() {
   }
 }
 
-void Errors(std::size_t count) {
+void Print(std::string_view text) {
+  // Nothing to write leaves the status where it is.
+  if (text.empty()) {
+    return;
+  }
   State& state = TheState();
   const std::scoped_lock lock(state.lock);
-  state.errors += count;
+  TakeOff(state);
+  Write(text);
 }
 
 void Clear() {

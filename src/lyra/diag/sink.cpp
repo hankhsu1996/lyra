@@ -35,6 +35,19 @@ auto ShownAlike(const DiagnosticSink::Entry& a, const DiagnosticSink::Entry& b)
              });
 }
 
+// What a run says in place of the first error past its reader's limit, as
+// clang says it in place of the error that crossed its own. It is counted with
+// none of the errors, so the count is of what the reader was shown.
+auto StoppedAtTheLimit() -> DiagnosticSink::Entry {
+  return DiagnosticSink::Entry{
+      .spans = nullptr,
+      .diagnostic =
+          Make(
+              DiagCode::kErrorTooManyErrors,
+              "too many errors emitted, stopping now")
+              .WithNote("give '--error-limit 0' to show every error")};
+}
+
 }  // namespace
 
 auto DiagnosticSink::Entry::SpanOf(source::SpanId id) const -> source::Span {
@@ -70,6 +83,7 @@ void DiagnosticSink::Keep(Entry entry) {
       if (!too_many_errors_ && error_limit_ != 0 &&
           error_count_ == error_limit_) {
         too_many_errors_ = true;
+        Emit(StoppedAtTheLimit());
       }
       if (too_many_errors_) return;
       ++error_count_;
@@ -87,7 +101,12 @@ void DiagnosticSink::Keep(Entry entry) {
       break;
   }
   alike.push_back(entries_.size());
+  Emit(std::move(entry));
+}
+
+void DiagnosticSink::Emit(Entry entry) {
   entries_.push_back(std::move(entry));
+  consumer_(entries_.back());
 }
 
 }  // namespace lyra::diag

@@ -83,8 +83,10 @@ class Piece {
 // and cost this one nothing.
 void UpToDate();
 
-// The command has `count` more errors to report when it ends.
-void Errors(std::size_t count);
+// Writes `text` to the error stream above the status, which is taken off the
+// terminal first and drawn again at the next look, as a build tool prints a
+// compiler's message and redraws its progress under it.
+void Print(std::string_view text);
 
 // Takes the status off the terminal, so that what is printed next starts on a
 // line of its own. Nothing is shown again until another phase begins.

@@ -9,7 +9,6 @@
 #include <utility>
 #include <vector>
 
-#include <fmt/format.h>
 #include <slang/driver/Driver.h>
 
 #include "lyra/cli/command_line.hpp"
@@ -44,18 +43,13 @@ class Reporter {
   void operator()(
       std::shared_ptr<const source::SpanTable> spans,
       diag::Diagnostic raised) const {
-    status::Clear();
-    fmt::print(
-        stderr, "{}",
-        diag::RenderDiagnostic(
-            diag::DiagnosticSink::Entry{
-                .spans = std::move(spans), .diagnostic = std::move(raised)},
-            *renderer_));
+    (*this)(diag::DiagnosticSink::Entry{
+        .spans = std::move(spans), .diagnostic = std::move(raised)});
   }
 
-  void operator()(const diag::DiagnosticSink& sink) const {
-    status::Clear();
-    fmt::print(stderr, "{}", diag::RenderDiagnostics(sink, *renderer_));
+  // A message as a sink keeps it, shown the moment it is kept.
+  void operator()(const diag::DiagnosticSink::Entry& entry) const {
+    status::Print(diag::RenderDiagnostic(entry, *renderer_));
   }
 
  private:

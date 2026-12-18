@@ -134,9 +134,12 @@ auto ShowFailure(const std::exception& failure) -> int {
   const lyra::frontend::SlangDiagnosticRenderer renderer(nothing_read, false);
   lyra::diag::Diagnostic report = lyra::diag::InternalFailure(failure);
   report.span = lyra::source::SpanId{};
-  lyra::diag::DiagnosticSink sink;
+  lyra::diag::DiagnosticSink sink(
+      0, [&](const lyra::diag::DiagnosticSink::Entry& entry) {
+        fmt::print(stderr, "{}", lyra::diag::RenderDiagnostic(entry, renderer));
+      });
   sink.Report(std::move(report));
-  fmt::print(stderr, "{}", lyra::diag::RenderDiagnostics(sink, renderer));
+  fmt::print(stderr, "{}", lyra::diag::RenderSummary(sink));
   return lyra::cli::kCompilerFailureExit;
 }
 

@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -22,11 +23,16 @@ namespace lyra::diag {
 // so a report already kept is not kept again, as the front end keeps one of a
 // diagnostic every instance raises alike.
 //
-// A run's sink keeps as many errors as its reader asked to see: the one
-// after the last is not kept, and from then on no error or warning is, as a C++
-// compiler stops reporting once it has said there are too many. The
-// compiler's own failure is kept whatever the limit, since it is no error of
-// the design the reader is bounding and the run has to say it happened.
+// A run's sink keeps as many errors as its reader asked to see. In place of
+// the one after the last it keeps a message saying it stopped, and from then
+// on no error or warning is kept, as a C++ compiler stops reporting once it
+// has said there are too many. The compiler's own failure is kept whatever the
+// limit, since it is no error of the design the reader is bounding and the run
+// has to say it happened.
+//
+// A run's sink also tells its consumer of each message the moment it is kept,
+// as clang's diagnostic engine hands each one to its consumer, so the reader
+// sees a message when the run has it.
 class DiagnosticSink {
  public:
   // A message as it is kept: the message, and the spans of the numbering it
@@ -39,6 +45,8 @@ class DiagnosticSink {
     [[nodiscard]] auto SpanOf(source::SpanId id) const -> source::Span;
   };
 
+  using Consumer = std::function<void(const Entry&)>;
+
   // A sink keeping every error, for work whose messages stand at no piece of
   // source.
   DiagnosticSink() = default;
@@ -47,6 +55,11 @@ class DiagnosticSink {
   // zero, which is what the front end's option of that name means.
   explicit DiagnosticSink(std::uint32_t error_limit)
       : error_limit_(error_limit) {
+  }
+
+  // The same, telling `consumer` of each message as it is kept.
+  DiagnosticSink(std::uint32_t error_limit, Consumer consumer)
+      : consumer_(std::move(consumer)), error_limit_(error_limit) {
   }
 
   // A sink for work that numbers the source it reports on in `spans`: a
@@ -104,6 +117,12 @@ class DiagnosticSink {
  private:
   void Keep(Entry entry);
 
+  // Keeps `entry` and tells the consumer of it.
+  void Emit(Entry entry);
+
+  // A sink nothing reads as it goes, such as one unit's, which joins a run's
+  // sink later, tells nobody.
+  Consumer consumer_ = [](const Entry&) {};
   std::shared_ptr<const source::SpanTable> spans_;
   std::vector<Entry> entries_;
   // The entries kept so far by what they say, so a message raised again at

@@ -14,8 +14,10 @@ auto RenderDiagnostic(
     const DiagnosticSink::Entry& entry, const DiagnosticRenderer& renderer)
     -> std::string;
 
-auto RenderDiagnostics(
-    const DiagnosticSink& sink, const DiagnosticRenderer& renderer)
-    -> std::string;
+// What closes the account of everything `sink` kept, once each message has been
+// shown. It counts the warnings and errors, as clang closes a compile with its
+// count, and asks the reader to report the compiler's own failure where one was
+// kept.
+auto RenderSummary(const DiagnosticSink& sink) -> std::string;
 
 }  // namespace lyra::diag

@@ -55,6 +55,9 @@ enum class DiagCode : std::uint32_t {
   // design, so the design reads something that exists only while it is
   // checked, which leaving assertions out promised it does not.
   kErrorNamesWhatAnAssertionLeftOutDeclares,
+  // Said in place of the first error past the reader's limit, after which the
+  // run shows no more of them.
+  kErrorTooManyErrors,
 
   kHostInvalidCliArgs,
   kHostInvalidManifest,

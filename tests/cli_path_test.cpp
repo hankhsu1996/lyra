@@ -6753,6 +6753,41 @@ TEST(LyraRun, AReportFollowsWhatTheDesignPrintedBeforeIt) {
       << backend;
 }
 
+// What the build of a run reports is shown as the build finds it, and the
+// build's account of itself is closed before the program starts, so none of
+// it lands among what the program prints, as Cargo's `run` ends its build's
+// output before it starts the program.
+TEST(LyraRun, WhatTheBuildReportsComesBeforeWhatTheProgramPrints) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  const auto src = *tmp_or / "test.sv";
+  std::ofstream(src) << "module Leaf(input uwire a);\n"
+                     << "endmodule\n"
+                     << "module Test;\n"
+                     << "  wire w = 1'b1;\n"
+                     << "  Leaf leaf(w);\n"
+                     << "  initial $warning(\"from the program\");\n"
+                     << "endmodule\n";
+  const auto run = RunLyraFrom(
+      lyra, *tmp_or,
+      std::format("run --backend {} --no-color --top Test test.sv", backend));
+  EXPECT_THAT(run, ExitedWithCode(0)) << backend << ": " << run.stderr_text;
+  const std::size_t built = run.stderr_text.find(
+      "test.sv:5:8: warning: port 'a' connects a 'uwire' net");
+  const std::size_t closed = run.stderr_text.find("1 warning generated.\n");
+  const std::size_t printed =
+      run.stderr_text.find("test.sv:6:11: warning: from the program");
+  ASSERT_NE(built, std::string::npos) << backend << ": " << run.stderr_text;
+  ASSERT_NE(closed, std::string::npos) << backend << ": " << run.stderr_text;
+  ASSERT_NE(printed, std::string::npos) << backend << ": " << run.stderr_text;
+  EXPECT_LT(built, closed) << backend << ": " << run.stderr_text;
+  EXPECT_LT(closed, printed) << backend << ": " << run.stderr_text;
+}
+
 // A build may skip an optional rewrite of MIR and check the unit after each
 // one, and a program comes out the same with every optional rewrite skipped,
 // since none changes what it does. A rewrite the program needs, a name no
