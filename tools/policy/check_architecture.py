@@ -399,6 +399,17 @@ Rules:
         Scope: src/lyra/backend/cpp/, include/lyra/backend/cpp/, except
         include/lyra/backend/cpp/formatting.hpp.
 
+  A038  An identity is a `base::Id`. A body's name reads an identity by its
+        number only where its kind says the number holds still within the
+        body, and the name does not compile over an identity whose kind says
+        nothing. A struct written by hand to hold one number is not an
+        identity to that walk but a plain number, so a kind declared that way
+        would be read by its position without anyone having said its position
+        is what it means, and no build would notice. So no struct named as an
+        identity holds one number of its own.
+        Scope: the compiler's layers -- src/lyra and include/lyra under hir,
+        mir, lir, source and support.
+
 When a rule fires, the printed message includes a fixed reminder that the
 fix is to change the ownership boundary, NOT to rename the function.
 
@@ -2028,6 +2039,31 @@ def check_a037(repo_root: Path) -> list[str]:
     return errors
 
 
+# Rule A038
+A038_LAYERS = ("hir", "mir", "lir", "source", "support")
+A038_PATTERN = re.compile(
+    r"\bstruct\s+(\w+Id)\s*\{\s*(?://[^\n]*\n\s*)*std::u?int\d+_t\s+value\b")
+
+
+def a038_violations(text: str) -> list[tuple[int, str]]:
+    return [(text.count("\n", 0, match.start()) + 1, match.group(1))
+            for match in A038_PATTERN.finditer(text)]
+
+
+def check_a038(repo_root: Path) -> list[str]:
+    errors = []
+    roots = [f"{top}/lyra/{layer}"
+             for top in ("src", "include") for layer in A038_LAYERS]
+    for path, rel in iter_files(repo_root, *roots):
+        for lineno, name in a038_violations(path.read_text()):
+            errors.append(
+                f"  {rel}:{lineno}: A038 {name} holds one number by hand; "
+                f"declare it as a base::Id of a tag of its own, and state "
+                f"kStableWithinBody on the tag where its number holds still "
+                f"within a body")
+    return errors
+
+
 # Self-tests
 def run_self_tests() -> bool:
     def expect(cond, msg):
@@ -2814,6 +2850,22 @@ def run_self_tests() -> bool:
             '      "backend::cpp: a static datum is named that the unit "'):
         ok &= expect(not A037_PATTERN.search(strip_comment(kept)),
                      f"A037 keeps: {kept}")
+
+    # A038
+    for written in (
+            "struct DerivedPartId {\n  std::uint32_t value = 0;\n};",
+            "struct XId {\n  // Its place.\n  std::uint64_t value;\n};",
+            "struct LocalId { std::int32_t value; };"):
+        ok &= expect(a038_violations(written),
+                     f"A038 holds one number by hand: {written}")
+    for kept in (
+            "struct DerivedPartIdTag {\n"
+            "  static constexpr bool kStableWithinBody = true;\n};",
+            "struct SpanId {\n  OwnerId owner;\n  LocalSpanId local_id;\n};",
+            "struct WithClauseDepth {\n  std::uint32_t value = 0;\n};",
+            "using DerivedPartId = base::Id<DerivedPartIdTag>;",
+            "struct ExprId;"):
+        ok &= expect(not a038_violations(kept), f"A038 keeps: {kept}")
     return ok
 
 
@@ -2857,6 +2909,7 @@ CHECKS = [
     ("A035 scope's members read around the counted entry", check_a035),
     ("A036 lowering reads the front end's syntax", check_a036),
     ("A037 declaration specifier spelled outside its writer", check_a037),
+    ("A038 identity holding one number by hand", check_a038),
 ]
 
 
