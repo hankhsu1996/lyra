@@ -3613,39 +3613,19 @@ TEST(MirVerifyTest, AClosureAnObjectKeepsRefersToNothingEndingBeforeIt) {
           captured = BorrowOfAMadeValue(code, steps_at, value, reference);
           break;
       }
-      const TypeId int64 = u.builtins.machine_int64;
-      const OneFieldClosure step = DeclareAClosure(
-          u, reference, support::ClosureKind::kFn, {}, u.builtins.void_type);
-      const TypeId address = u.types.Intern(
-          Type{PointerType{
-              .pointee = value,
-              .ownership = PointerOwnership::kBorrowed,
-              .mutability = support::Mutability::kMutable}});
+      const TypeId word = u.builtins.machine_word;
       const OneFieldClosure attempt = DeclareAClosure(
-          u, value, support::ClosureKind::kFnMut, {int64, address}, int64);
-      // The attempt is held in a local and moved out of it, as the lowering
-      // holds one operand of two that each make a value.
-      const ExprId attempt_made = BoxedAndUnsized(
-          u, steps_at, attempt, steps_at.ReadLocal(outer, value));
-      const TypeId attempt_box = steps_at.Get(attempt_made).type;
-      const LocalId attempt_held = code.AddLocal(attempt_box);
-      steps_at.AppendStmt(
-          LocalDeclStmt{.target = attempt_held, .init = attempt_made});
-      const ExprId attempt_handed = steps_at.Add(
-          Expr{
-              .data =
-                  MoveExpr{
-                      .operand =
-                          steps_at.LocalPlace(attempt_held, attempt_box)},
-              .type = attempt_box});
-      const ExprId step_handed = BoxedAndUnsized(u, steps_at, step, captured);
+          u, reference, support::ClosureKind::kFnMut, {word, word, word, word},
+          word);
+      const ExprId attempt_handed =
+          BoxedAndUnsized(u, steps_at, attempt, captured);
       steps_at.AppendStmt(
           ExprStmt{
               .expr = steps_at.Add(MakeCallExpr(
                   Direct{
                       .target = support::BuiltinFn::kBindPropertyEvaluation,
                       .receiver = steps_at.LocalPlace(keeper, wait)},
-                  {step_handed, attempt_handed}, u.builtins.void_type))});
+                  {attempt_handed}, u.builtins.void_type))});
       const ExprId yielded = steps_at.ReadLocal(outer, value);
       const BlockId scope = body.AddScope(std::move(steps));
       body.AppendStmt(

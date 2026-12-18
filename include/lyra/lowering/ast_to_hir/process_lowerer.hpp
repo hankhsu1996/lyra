@@ -15,7 +15,6 @@
 #include <slang/ast/symbols/VariableSymbols.h>
 
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/hir/constraint_id.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_var.hpp"
@@ -26,6 +25,7 @@
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 
 namespace slang::ast {
+class AssertionInstanceExpression;
 class ConcurrentAssertionStatement;
 class Constraint;
 class StatementBlockSymbol;
@@ -124,8 +124,28 @@ class ProcessLowerer {
       const slang::ast::VariableSymbol& var, hir::TypeId type)
       -> hir::ProceduralVarId;
 
+  // A local variable a sequence or property instance declares (LRM 16.10): a
+  // variable of the body, which the instantiation declaring it states rather
+  // than a block's, since each thread evaluating the instance holds its own
+  // copy.
+  auto AddAssertionLocal(
+      hir::ProceduralBody& body, const slang::ast::LocalAssertionVarSymbol& var,
+      hir::TypeId type) -> hir::ProceduralVarId;
+
   [[nodiscard]] auto LookupProceduralVar(const slang::ast::ValueSymbol& var)
       const -> std::optional<hir::ProceduralVarId>;
+
+  // The identity of what a property instance being expanded enters, minted
+  // before its body is lowered, as a variable's identity is minted before its
+  // initializer, since a recursive instance in the body names it (LRM
+  // 16.12.17).
+  auto DeclarePropertyInstantiation(
+      hir::ProceduralBody& body,
+      const slang::ast::AssertionInstanceExpression& expansion)
+      -> hir::PropertyInstantiationId;
+  [[nodiscard]] auto PropertyInstantiationOf(
+      const slang::ast::AssertionInstanceExpression& expansion) const
+      -> hir::PropertyInstantiationId;
 
   [[nodiscard]] auto Owner() -> UnitLowerer& {
     return *owner_;
@@ -175,6 +195,10 @@ class ProcessLowerer {
   std::unordered_map<const slang::ast::ValueSymbol*, hir::ProceduralVarId>
       procedural_var_bindings_;
   std::unordered_set<const slang::ast::VariableSymbol*> lifetime_extended_;
+  std::unordered_map<
+      const slang::ast::AssertionInstanceExpression*,
+      hir::PropertyInstantiationId>
+      property_instantiations_;
 };
 
 }  // namespace lyra::lowering::ast_to_hir

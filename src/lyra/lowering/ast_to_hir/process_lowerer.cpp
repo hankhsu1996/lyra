@@ -228,11 +228,52 @@ auto ProcessLowerer::AddEvaluatorParameter(
   return id;
 }
 
+auto ProcessLowerer::AddAssertionLocal(
+    hir::ProceduralBody& body, const slang::ast::LocalAssertionVarSymbol& var,
+    hir::TypeId type) -> hir::ProceduralVarId {
+  const hir::ProceduralVarId id = body.procedural_vars.Declare();
+  const auto [_, inserted] = procedural_var_bindings_.emplace(&var, id);
+  if (!inserted) {
+    throw InternalError(
+        "ProcessLowerer::AddAssertionLocal: the front end makes an instance's "
+        "local variables afresh for each instance it expands");
+  }
+  body.procedural_vars.Define(
+      id, hir::ProceduralVarDecl{
+              .name = std::string{var.name},
+              .type = type,
+              .lifetime_extended = false,
+              .init = std::nullopt});
+  return id;
+}
+
 auto ProcessLowerer::LookupProceduralVar(const slang::ast::ValueSymbol& var)
     const -> std::optional<hir::ProceduralVarId> {
   const auto it = procedural_var_bindings_.find(&var);
   if (it == procedural_var_bindings_.end()) {
     return std::nullopt;
+  }
+  return it->second;
+}
+
+auto ProcessLowerer::DeclarePropertyInstantiation(
+    hir::ProceduralBody& body,
+    const slang::ast::AssertionInstanceExpression& expansion)
+    -> hir::PropertyInstantiationId {
+  const hir::PropertyInstantiationId declared =
+      body.property_instantiations.Declare();
+  property_instantiations_.emplace(&expansion, declared);
+  return declared;
+}
+
+auto ProcessLowerer::PropertyInstantiationOf(
+    const slang::ast::AssertionInstanceExpression& expansion) const
+    -> hir::PropertyInstantiationId {
+  const auto it = property_instantiations_.find(&expansion);
+  if (it == property_instantiations_.end()) {
+    throw InternalError(
+        "PropertyInstantiationOf: a property instance whose expansion was not "
+        "entered");
   }
   return it->second;
 }

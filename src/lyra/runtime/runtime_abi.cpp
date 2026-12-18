@@ -3557,15 +3557,17 @@ auto lyra_rt_wait_continuously_on(
 }
 
 auto lyra_rt_wait_on_property_evaluation(
-    void* runtime, void* clock, std::uint64_t clock_count, void* disable_reads,
-    std::uint64_t disable_reads_count, void* start, std::uint64_t start_count,
-    const void* control, void* out) -> void* {
+    void* runtime, void* clock, std::uint64_t clock_count,
+    void* read_between_ticks, std::uint64_t read_between_ticks_count,
+    void* program, std::uint64_t program_count, const void* control, void* out)
+    -> void* {
   BuildWait<PropertyEvaluationAwaiter>(out, [&] {
     return WaitOnPropertyEvaluation(
         *static_cast<RuntimeEffects*>(runtime),
         SpanAt<const Trigger* const>(clock, clock_count),
-        SpanAt<const Trigger* const>(disable_reads, disable_reads_count),
-        SpanAt<const std::uint64_t>(start, start_count),
+        SpanAt<const Trigger* const>(
+            read_between_ticks, read_between_ticks_count),
+        SpanAt<const std::int64_t>(program, program_count),
         static_cast<const AssertionControl*>(control));
   });
   return out;
@@ -3575,9 +3577,8 @@ auto lyra_rt_attempts_of(void* wait) -> void* {
   return static_cast<PropertyEvaluationAwaiter*>(wait)->Attempts();
 }
 
-void lyra_rt_bind_property_evaluation(void* wait, void* step, void* closure) {
+void lyra_rt_bind_property_evaluation(void* wait, void* closure) {
   static_cast<PropertyEvaluationAwaiter*>(wait)->Bind(
-      AdoptClosure<lyra::support::EffectSignature>(step),
       lyra::runtime::EvaluationAttempt::Closure(
           static_cast<lyra::runtime::ClosureValue*>(closure)));
 }
@@ -5047,12 +5048,11 @@ auto lyra_rt_managedref_sampled_history_at(
 }
 
 void lyra_rt_evaluation_attempts_install(
-    void* attempts, void* effects, void* start, std::uint64_t start_count,
-    void* step, void* control) {
+    void* attempts, void* effects, void* program, std::uint64_t program_count,
+    void* control) {
   static_cast<EvaluationAttempts*>(attempts)->Install(
       *static_cast<RuntimeEffects*>(effects),
-      SpanAt<const std::uint64_t>(start, start_count),
-      AdoptClosure<lyra::support::EffectSignature>(step),
+      SpanAt<const std::int64_t>(program, program_count),
       static_cast<AssertionControl*>(control));
 }
 
@@ -5070,19 +5070,12 @@ void lyra_rt_evaluation_attempts_tick(void* attempts) {
   static_cast<EvaluationAttempts*>(attempts)->Tick();
 }
 
-void lyra_rt_evaluation_attempts_run(
-    void* attempts, void* shared, std::uint64_t shared_count) {
-  static_cast<EvaluationAttempts*>(attempts)->Run(
-      SpanAt<const std::uint64_t>(shared, shared_count));
-}
-
 void lyra_rt_evaluation_attempts_test_disable(void* attempts) {
   static_cast<EvaluationAttempts*>(attempts)->TestDisable();
 }
 
-auto lyra_rt_evaluation_attempts_live_word(
-    const void* attempts, std::uint64_t word) -> std::uint64_t {
-  return static_cast<const EvaluationAttempts*>(attempts)->LiveWord(word);
+void lyra_rt_evaluation_attempts_abort_condition_changed(void* attempts) {
+  static_cast<EvaluationAttempts*>(attempts)->AbortConditionChanged();
 }
 
 auto lyra_rt_evaluation_attempts_answer(const void* attempts) -> std::uint64_t {
@@ -5091,75 +5084,6 @@ auto lyra_rt_evaluation_attempts_answer(const void* attempts) -> std::uint64_t {
 
 auto lyra_rt_evaluation_attempts_action_runs(const void* attempts) -> bool {
   return static_cast<const EvaluationAttempts*>(attempts)->ActionRuns();
-}
-
-auto lyra_rt_evaluation_attempt_shared_word(
-    const void* attempt, std::uint64_t word) -> std::uint64_t {
-  return static_cast<const EvaluationAttempt*>(attempt)->SharedWord(word);
-}
-
-auto lyra_rt_evaluation_attempt_live_word(
-    const void* attempt, std::uint64_t word) -> std::uint64_t {
-  return static_cast<const EvaluationAttempt*>(attempt)->LiveWord(word);
-}
-
-auto lyra_rt_evaluation_attempt_next_unstepped(void* attempt) -> std::int64_t {
-  return static_cast<EvaluationAttempt*>(attempt)->NextUnstepped();
-}
-
-auto lyra_rt_evaluation_attempt_bits_at(
-    const void* attempt, std::int64_t index, std::uint64_t word)
-    -> std::uint64_t {
-  return static_cast<const EvaluationAttempt*>(attempt)->BitsAt(index, word);
-}
-
-void lyra_rt_evaluation_attempt_set_word(
-    void* attempt, std::int64_t index, std::uint64_t word, std::uint64_t bits) {
-  static_cast<EvaluationAttempt*>(attempt)->SetWord(index, word, bits);
-}
-
-void lyra_rt_evaluation_attempt_step(void* attempt, std::int64_t index) {
-  static_cast<EvaluationAttempt*>(attempt)->Step(index);
-}
-
-void lyra_rt_evaluation_attempt_seed_word(
-    void* attempt, std::uint64_t word, std::uint64_t bits) {
-  static_cast<EvaluationAttempt*>(attempt)->SeedWord(word, bits);
-}
-
-void lyra_rt_evaluation_attempt_seed(
-    void* attempt, std::int64_t index, std::uint64_t implication,
-    std::uint64_t part) {
-  static_cast<EvaluationAttempt*>(attempt)->Seed(index, implication, part);
-}
-
-auto lyra_rt_evaluation_attempt_count(const void* attempt) -> std::int64_t {
-  return static_cast<const EvaluationAttempt*>(attempt)->Count();
-}
-
-auto lyra_rt_evaluation_attempt_part_of(const void* attempt, std::int64_t index)
-    -> std::uint64_t {
-  return static_cast<const EvaluationAttempt*>(attempt)->PartOf(index);
-}
-
-auto lyra_rt_evaluation_attempt_implication_answer(
-    const void* attempt, std::int64_t index, std::uint64_t implication)
-    -> std::uint64_t {
-  return static_cast<const EvaluationAttempt*>(attempt)->ImplicationAnswer(
-      index, implication);
-}
-
-auto lyra_rt_evaluation_attempt_implication_nonvacuous(
-    const void* attempt, std::int64_t index, std::uint64_t implication)
-    -> std::uint64_t {
-  return static_cast<const EvaluationAttempt*>(attempt)->ImplicationNonvacuous(
-      index, implication);
-}
-
-void lyra_rt_evaluation_attempt_resolve(
-    void* attempt, std::int64_t index, std::uint64_t answer,
-    std::uint64_t nonvacuous) {
-  static_cast<EvaluationAttempt*>(attempt)->Resolve(index, answer, nonvacuous);
 }
 
 // A store overwrites the cell in place -- the first store installs the declared

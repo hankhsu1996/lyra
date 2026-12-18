@@ -22,14 +22,12 @@ namespace lyra::lowering::hir_to_mir {
 struct InstalledConcurrentAssertion {
   // The processes the design has to register for this assertion: the one that
   // hands each tick of its clock to the Observed region, and -- where the
-  // source wrote a `disable iff` -- the one watching that condition between
-  // ticks.
+  // source wrote a `disable iff` or an asynchronous abort -- the one watching
+  // those conditions between ticks (LRM 16.12, 16.12.14).
   std::vector<mir::CallableId> processes;
-  // What a tick runs over the attempts.
-  mir::CallableId step;
-  // The positions of the assertion's automaton the whole property starts at,
-  // a word of them at a time.
-  std::vector<std::uint64_t> start;
+  // The property's program, as the machine integers the design carries it in
+  // (Annex F).
+  std::vector<std::int64_t> program;
   // The cell of the assertion's control (LRM 20.11), which decides whether an
   // attempt begins and which statement its outcome runs.
   StaticCellBinding control;
@@ -37,11 +35,12 @@ struct InstalledConcurrentAssertion {
   StaticCellBinding attempts;
 };
 
-// Lowers one concurrent assertion the scope declares into the callables it
-// takes -- what a tick runs; the process of its clock, at each tick of which
-// the statement the assertion stands for is reached and its attempt matures
-// (LRM 16.14.5, 16.14.6); and where it is written, the process watching its
-// `disable iff` -- each declared by the class `ctor_frame` constructs.
+// Lowers one concurrent assertion the scope declares into its program and the
+// callables it takes -- the process of its clock, at each tick of which the
+// statement the assertion stands for is reached and its attempt matures (LRM
+// 16.14.5, 16.14.6); and where it writes a `disable iff` or an asynchronous
+// abort, the process watching those conditions -- each declared by the class
+// `ctor_frame` constructs.
 // `statics` are the cells its action block keeps past an activation, which
 // `bring_up` brings up.
 [[nodiscard]] auto LowerConcurrentAssertion(
@@ -50,8 +49,8 @@ struct InstalledConcurrentAssertion {
     const StaticCellBindings& statics, const hir::ConcurrentAssertionDecl& decl)
     -> diag::Result<InstalledConcurrentAssertion>;
 
-// Fills the storage where the design activates: the positions the property
-// starts at and what a tick runs.
+// Fills the storage where the design activates: the property's program and its
+// control.
 // Nothing about an assertion needs an earlier phase -- what it reads is reached
 // through cells bound in Resolve -- and Activate is where the sampling those
 // cells answer from is armed.

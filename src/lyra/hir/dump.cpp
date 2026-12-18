@@ -3378,6 +3378,18 @@ class HirDumper {
       DumpControlledAssertions(body);
       Dedent();
     }
+    if (body.sequence_instantiations.size() != 0) {
+      Line("SequenceInstantiations:");
+      Indent();
+      DumpSequenceInstantiations(body);
+      Dedent();
+    }
+    if (body.property_instantiations.size() != 0) {
+      Line("PropertyInstantiations:");
+      Indent();
+      DumpPropertyInstantiations(body);
+      Dedent();
+    }
     Line("ProceduralScopes:");
     Indent();
     DumpProceduralScope(scopes, body.root_scope);
@@ -3696,10 +3708,74 @@ class HirDumper {
   }
 
   static auto FormatTickRange(const TickRange& range) -> std::string {
-    if (range.max == range.min) {
+    if (!range.max.has_value()) {
+      return std::format("[{}:$]", range.min);
+    }
+    if (*range.max == range.min) {
       return std::format("[{}]", range.min);
     }
-    return std::format("[{}:{}]", range.min, range.max);
+    return std::format("[{}:{}]", range.min, *range.max);
+  }
+
+  static auto StrengthName(Strength strength) -> std::string_view {
+    switch (strength) {
+      case Strength::kWeak:
+        return "weak";
+      case Strength::kStrong:
+        return "strong";
+    }
+    throw InternalError("StrengthName: unknown hir::Strength");
+  }
+
+  static auto BooleanRepetitionName(BooleanRepetition kind)
+      -> std::string_view {
+    switch (kind) {
+      case BooleanRepetition::kGoto:
+        return "Goto";
+      case BooleanRepetition::kNonconsecutive:
+        return "Nonconsecutive";
+    }
+    throw InternalError(
+        "BooleanRepetitionName: unknown hir::BooleanRepetition");
+  }
+
+  static auto SequenceOperatorName(SequenceOperator op) -> std::string_view {
+    switch (op) {
+      case SequenceOperator::kAnd:
+        return "And";
+      case SequenceOperator::kIntersect:
+        return "Intersect";
+      case SequenceOperator::kOr:
+        return "Or";
+      case SequenceOperator::kWithin:
+        return "Within";
+    }
+    throw InternalError("SequenceOperatorName: unknown hir::SequenceOperator");
+  }
+
+  static auto PropertyRangeOperatorName(PropertyRangeOperator op)
+      -> std::string_view {
+    switch (op) {
+      case PropertyRangeOperator::kAlways:
+        return "Always";
+      case PropertyRangeOperator::kEventually:
+        return "Eventually";
+    }
+    throw InternalError(
+        "PropertyRangeOperatorName: unknown hir::PropertyRangeOperator");
+  }
+
+  static auto AbortName(const PropertyAbort& abort) -> std::string {
+    std::string_view outcome;
+    switch (abort.outcome) {
+      case AbortOutcome::kAccept:
+        outcome = "accept_on";
+        break;
+      case AbortOutcome::kReject:
+        outcome = "reject_on";
+        break;
+    }
+    return std::format("{}{}", abort.synchronous ? "sync_" : "", outcome);
   }
 
   void DumpSequenceExpr(const ProceduralBody& p, SequenceExprId id) {
@@ -3729,8 +3805,90 @@ class HirDumper {
               Indent();
               DumpSequenceExpr(p, r.body);
               Dedent();
+            },
+            [&](const SequenceBooleanRepetition& r) {
+              Line(
+                  std::format(
+                      "Sequence[{}] {}Repetition {} Expr[{}] {}", id.value,
+                      BooleanRepetitionName(r.kind), FormatTickRange(r.count),
+                      r.condition.value, FormatProcExpr(p, r.condition)));
+            },
+            [&](const SequenceBinary& b) {
+              Line(
+                  std::format(
+                      "Sequence[{}] {}", id.value, SequenceOperatorName(b.op)));
+              Indent();
+              DumpSequenceExpr(p, b.lhs);
+              DumpSequenceExpr(p, b.rhs);
+              Dedent();
+            },
+            [&](const SequenceThroughout& t) {
+              Line(
+                  std::format(
+                      "Sequence[{}] Throughout Expr[{}] {}", id.value,
+                      t.condition.value, FormatProcExpr(p, t.condition)));
+              Indent();
+              DumpSequenceExpr(p, t.sequence);
+              Dedent();
+            },
+            [&](const SequenceFirstMatch& f) {
+              Line(std::format("Sequence[{}] FirstMatch", id.value));
+              Indent();
+              DumpSequenceExpr(p, f.sequence);
+              Dedent();
+            },
+            [&](const SequenceMatchItems& m) {
+              Line(std::format("Sequence[{}] MatchItems", id.value));
+              Indent();
+              DumpSequenceExpr(p, m.sequence);
+              DumpAssertionExprs(p, "item", m.items);
+              Dedent();
+            },
+            [&](const SequenceInstance& s) {
+              Line(
+                  std::format(
+                      "Sequence[{}] Instance of SequenceInstantiation[{}]",
+                      id.value, s.instantiation.value));
+              Indent();
+              DumpLocalArguments(p, s.arguments);
+              DumpAssertionExprs(p, "output", s.outputs);
+              Dedent();
             }},
         p.sequence_exprs.Get(id).data);
+  }
+
+  static auto FormatLocals(
+      const ProceduralBody& p, std::span<const ProceduralVarId> locals)
+      -> std::string {
+    std::string text;
+    for (const ProceduralVarId local : locals) {
+      if (!text.empty()) text += ", ";
+      text += std::format(
+          "{}#{}", p.procedural_vars.Get(local).name.value_or(""), local.value);
+    }
+    return text;
+  }
+
+  void DumpLocalArguments(
+      const ProceduralBody& p, std::span<const LocalArgument> arguments) {
+    for (const LocalArgument& argument : arguments) {
+      Line(
+          std::format(
+              "argument {}#{} = Expr[{}] {}",
+              p.procedural_vars.Get(argument.formal).name.value_or(""),
+              argument.formal.value, argument.actual.value,
+              FormatProcExpr(p, argument.actual)));
+    }
+  }
+
+  void DumpAssertionExprs(
+      const ProceduralBody& p, std::string_view role,
+      std::span<const ExprId> exprs) {
+    for (const ExprId expr : exprs) {
+      Line(
+          std::format(
+              "{} Expr[{}] {}", role, expr.value, FormatProcExpr(p, expr)));
+    }
   }
 
   void DumpPropertyExpr(const ProceduralBody& p, PropertyExprId id) {
@@ -3740,8 +3898,7 @@ class HirDumper {
               Line(
                   std::format(
                       "Property[{}] Sequence ({})", id.value,
-                      s.strength == SequenceStrength::kStrong ? "strong"
-                                                              : "weak"));
+                      StrengthName(s.strength)));
               Indent();
               DumpSequenceExpr(p, s.sequence);
               Dedent();
@@ -3826,8 +3983,85 @@ class HirDumper {
                 Dedent();
               }
               Dedent();
+            },
+            [&](const PropertyNextTime& n) {
+              Line(
+                  std::format(
+                      "Property[{}] NextTime[{}] ({})", id.value, n.count,
+                      StrengthName(n.strength)));
+              Indent();
+              DumpPropertyExpr(p, n.operand);
+              Dedent();
+            },
+            [&](const PropertyRange& r) {
+              Line(
+                  std::format(
+                      "Property[{}] {}{} ({})", id.value,
+                      PropertyRangeOperatorName(r.op), FormatTickRange(r.range),
+                      StrengthName(r.strength)));
+              Indent();
+              DumpPropertyExpr(p, r.operand);
+              Dedent();
+            },
+            [&](const PropertyUntil& u) {
+              Line(
+                  std::format(
+                      "Property[{}] {} ({})", id.value,
+                      u.overlapping ? "UntilWith" : "Until",
+                      StrengthName(u.strength)));
+              Indent();
+              DumpPropertyExpr(p, u.lhs);
+              DumpPropertyExpr(p, u.rhs);
+              Dedent();
+            },
+            [&](const PropertyAbort& a) {
+              Line(
+                  std::format(
+                      "Property[{}] {} Expr[{}] {} watching={}", id.value,
+                      AbortName(a), a.condition.value,
+                      FormatProcExpr(p, a.condition), a.sensitivity.size()));
+              Indent();
+              DumpPropertyExpr(p, a.operand);
+              Dedent();
+            },
+            [&](const PropertyInstance& i) {
+              Line(
+                  std::format(
+                      "Property[{}] Instance of PropertyInstantiation[{}]",
+                      id.value, i.instantiation.value));
+              Indent();
+              DumpLocalArguments(p, i.arguments);
+              Dedent();
             }},
         p.property_exprs.Get(id).data);
+  }
+
+  void DumpSequenceInstantiations(const ProceduralBody& p) {
+    for (const SequenceInstantiationId id : p.sequence_instantiations.Ids()) {
+      const SequenceInstantiation& entered = p.sequence_instantiations.Get(id);
+      Line(
+          std::format(
+              "SequenceInstantiation[{}] declares=({})", id.value,
+              FormatLocals(p, entered.locals)));
+      Indent();
+      DumpAssertionExprs(p, "initializer", entered.initializers);
+      DumpSequenceExpr(p, entered.body);
+      Dedent();
+    }
+  }
+
+  void DumpPropertyInstantiations(const ProceduralBody& p) {
+    for (const PropertyInstantiationId id : p.property_instantiations.Ids()) {
+      const PropertyInstantiation& entered = p.property_instantiations.Get(id);
+      Line(
+          std::format(
+              "PropertyInstantiation[{}] declares=({})", id.value,
+              FormatLocals(p, entered.locals)));
+      Indent();
+      DumpAssertionExprs(p, "initializer", entered.initializers);
+      DumpPropertyExpr(p, entered.body);
+      Dedent();
+    }
   }
 
   void DumpPropertySpec(const ProceduralBody& p, const PropertySpec& spec) {

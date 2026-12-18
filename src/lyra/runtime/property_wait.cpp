@@ -8,7 +8,7 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/runtime/evaluation_attempts.hpp"
-#include "lyra/runtime/owned_call.hpp"
+#include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/wait.hpp"
@@ -19,36 +19,37 @@ namespace lyra::runtime {
 
 PropertyEvaluation::PropertyEvaluation(
     RuntimeEffects& effects, std::span<const Trigger* const> clock,
-    std::span<const Trigger* const> disable_reads,
-    std::span<const std::uint64_t> start, const AssertionControl* control)
+    std::span<const Trigger* const> read_between_ticks,
+    std::span<const std::int64_t> program, const AssertionControl* control)
     : effects_(&effects),
-      memberships_(clock.size() + disable_reads.size()),
+      memberships_(clock.size() + read_between_ticks.size()),
       clock_watched_(clock.size()),
-      start_(start.begin(), start.end()),
+      program_(program.begin(), program.end()),
       control_(control) {
   for (const Trigger* trigger : clock) {
     Watch(*trigger);
   }
-  for (const Trigger* trigger : disable_reads) {
+  for (const Trigger* trigger : read_between_ticks) {
     Watch(*trigger);
   }
   // What a tick is measured from is what each clock expression is worth where
-  // the evaluation begins (LRM 9.4.2), and so is a change of a part the
-  // disable condition reads whose value its leaf compares (LRM 16.12).
+  // the evaluation begins (LRM 9.4.2), and so is a change of a part a
+  // condition tested between ticks reads whose value its leaf compares (LRM
+  // 16.12, 16.12.14).
   for (const WaitMembership& membership : memberships_) {
     ArmItsObservation(membership);
   }
   stepping_.Bind([this] { Step(); });
   testing_.Bind([this] { Test(); });
+  aborting_.Bind([this] { Abort(); });
 }
 
 void PropertyEvaluation::Watch(const Trigger& trigger) {
   EnrolOnPlace(memberships_[watched_++], this, WritesTold::kEach, trigger);
 }
 
-void PropertyEvaluation::Bind(
-    OwnedCall step, EvaluationAttempt::Closure closure) {
-  attempts_.Hold(start_, control_, std::move(step));
+void PropertyEvaluation::Bind(EvaluationAttempt::Closure closure) {
+  attempts_.Hold(program_, control_);
   attempts_.Mature(std::move(closure));
 }
 
@@ -100,6 +101,24 @@ void PropertyEvaluation::Test() {
   }
   attempts_.TestDisable();
   Settled();
+  // An abort condition is read from sampled values (LRM 16.12.14), which see
+  // the change at the next time step.
+  Runtime& run = AsRuntime(current_runtime());
+  if (abort_pending_ || Disabled() ||
+      !run.CanSchedule(run.Now() + 1, support::Region::kPreActive)) {
+    return;
+  }
+  abort_pending_ = true;
+  run.ScheduleAtNextSlot(aborting_);
+}
+
+void PropertyEvaluation::Abort() {
+  abort_pending_ = false;
+  if (Disabled() || Answered()) {
+    return;
+  }
+  attempts_.TestAborts();
+  Settled();
 }
 
 void PropertyEvaluation::Settled() {
@@ -109,6 +128,8 @@ void PropertyEvaluation::Settled() {
     pending_ticks_ = 0;
     stepping_.Unlink();
     testing_.Unlink();
+    aborting_.Unlink();
+    abort_pending_ = false;
     return;
   }
   if (Answered()) {
@@ -118,10 +139,10 @@ void PropertyEvaluation::Settled() {
 
 PropertyEvaluationAwaiter::PropertyEvaluationAwaiter(
     RuntimeEffects& effects, std::span<const Trigger* const> clock,
-    std::span<const Trigger* const> disable_reads,
-    std::span<const std::uint64_t> start, const AssertionControl* control)
+    std::span<const Trigger* const> read_between_ticks,
+    std::span<const std::int64_t> program, const AssertionControl* control)
     : StateAwaiter(OnResuming::kKeepsPendingReports, 1),
-      evaluation_(effects, clock, disable_reads, start, control) {
+      evaluation_(effects, clock, read_between_ticks, program, control) {
   EnrolOn(evaluation_.Answers());
 }
 
@@ -131,9 +152,8 @@ auto PropertyEvaluationAwaiter::Attempts() -> EvaluationAttempts* {
   return &evaluation_.Attempts();
 }
 
-void PropertyEvaluationAwaiter::Bind(
-    OwnedCall step, EvaluationAttempt::Closure closure) {
-  evaluation_.Bind(std::move(step), std::move(closure));
+void PropertyEvaluationAwaiter::Bind(EvaluationAttempt::Closure closure) {
+  evaluation_.Bind(std::move(closure));
 }
 
 auto PropertyEvaluationAwaiter::Holds() const -> bool {
@@ -142,28 +162,28 @@ auto PropertyEvaluationAwaiter::Holds() const -> bool {
 
 auto WaitOnPropertyEvaluation(
     RuntimeEffects& effects, std::span<const Trigger> clock,
-    std::span<const Trigger> disable_reads,
-    std::span<const std::uint64_t> start, const AssertionControl* control)
+    std::span<const Trigger> read_between_ticks,
+    std::span<const std::int64_t> program, const AssertionControl* control)
     -> PropertyEvaluationAwaiter {
   std::vector<const Trigger*> clock_leaves;
   for (const Trigger& trigger : clock) {
     clock_leaves.push_back(&trigger);
   }
-  std::vector<const Trigger*> disable_leaves;
-  for (const Trigger& trigger : disable_reads) {
-    disable_leaves.push_back(&trigger);
+  std::vector<const Trigger*> between_ticks_leaves;
+  for (const Trigger& trigger : read_between_ticks) {
+    between_ticks_leaves.push_back(&trigger);
   }
   return WaitOnPropertyEvaluation(
-      effects, clock_leaves, disable_leaves, start, control);
+      effects, clock_leaves, between_ticks_leaves, program, control);
 }
 
 auto WaitOnPropertyEvaluation(
     RuntimeEffects& effects, std::span<const Trigger* const> clock,
-    std::span<const Trigger* const> disable_reads,
-    std::span<const std::uint64_t> start, const AssertionControl* control)
+    std::span<const Trigger* const> read_between_ticks,
+    std::span<const std::int64_t> program, const AssertionControl* control)
     -> PropertyEvaluationAwaiter {
   return PropertyEvaluationAwaiter{
-      effects, clock, disable_reads, start, control};
+      effects, clock, read_between_ticks, program, control};
 }
 
 }  // namespace lyra::runtime

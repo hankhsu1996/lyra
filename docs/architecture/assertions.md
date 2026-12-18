@@ -1,13 +1,8 @@
 # Assertions
 
-The compiler does not yet carry out the whole of the concurrent assertion model below. Its automaton
-gives every position exactly one tick and has no cycle, so lowering refuses by name what needs more:
-a property with more than one clocking event, which it does not rewrite as F.5.1 defines; an
-assertion local variable (LRM 16.10) and a subroutine call attached to a match (LRM 16.11); the
-sequence operators `and`, `or`, `intersect`, `within`, `throughout` and `first_match`; a `$` bound
-on a delay or a repetition, goto and nonconsecutive repetition, and a repetition that can match
-empty; the property operators over time and the abort operators; and `cover sequence`. The rules
-below bind each of them regardless.
+The compiler does not yet carry out the whole of the concurrent assertion model below. Lowering
+refuses by name a property with more than one clocking event, which it does not rewrite as F.5.1
+defines, and `cover sequence`. The rules below bind each of them regardless.
 
 Every construct the compiler carries answers where it stands, except the ones this doc is about. A
 deferred assertion acts later in the time step it was reached in, and may be withdrawn before it
@@ -144,38 +139,62 @@ where the disable condition holds discards it.
 
 ### Three levels, and what may be pooled
 
-A sequence is a regular expression over the sampled valuations of the design's Boolean expressions
-(LRM 16.7), so a property is a finite automaton over positions. What is in flight has three levels,
-each carrying the one below, because Annex F writes the joins between them with different
-quantifiers:
+A sequence is a regular expression over letters, each letter the sampled values of the design's
+Boolean expressions at one tick (LRM 16.7, F.5.2). What is in flight has three levels, each carrying
+the one below, because Annex F writes the joins between them with different quantifiers:
 
-- **An evaluation is a set of positions.** A sequence's match is existential (F.5.2): two paths
-  reaching one position have one future, so their union loses nothing.
-- **An attempt is a tree of evaluations.** It starts with one, answering for the whole property, and
-  every match of an implication's antecedent adds another, an instance of the consequent seeded at
-  the tick of the match. Implication is universal over its instances (F.5.3.1), and a conjunction is
-  not preserved by a union: in `a ##[1:2] d |-> b` one attempt may run two evaluations of `b` a tick
-  apart, and pooled, the survivor's match would hide the dead one's failure. So no two instances are
-  pooled. `|=>`, the followed-by operators, `if` and `case` are written in terms of `|->` (F.3.4.3)
-  and counted as implications; `R |=> P` is `(R ##1 1) |-> P`. The operands of a negation,
-  conjunction, disjunction, `implies` or `iff` start together and live as long as what they compose,
-  so they are positions of one evaluation. A selection reads what it selects by once, at its start,
-  and is then the one arm it seeds.
+- **An evaluation of a sequence is a set of threads.** A thread is where one partial match stands:
+  the part of the sequence it is at, the count of each repetition it stands inside, and its own
+  values of the local variables the property declares (LRM 16.10). A match is existential (F.5.2),
+  so two threads with one future merge into one. That future is where a thread stands and the values
+  a later Boolean, match item or consequent can still read. So two threads at one part merge where
+  they agree on those values, whatever each holds in a variable nothing reads again. Which variables
+  a read can still see from each part is computed when the property is compiled, as a compiler
+  computes which variables are live. A repetition's count is dropped when a thread leaves the
+  repetition, since nothing after it reads the count. A counted delay or repetition holds a range of
+  counts as one thread, and two ranges join where the counts missing between them are fewer than the
+  window holds, so the joined range reaches the window at exactly the ticks one of them would, and
+  `##[1:N]` is one thread whatever N. Threads are kept by where they stand, so a thread arriving is
+  compared only with the few standing at the same place.
+- **An attempt is a tree of property instances.** It starts with one, answering for the whole
+  property. Every match of an implication's antecedent adds an instance of the consequent at the
+  tick of the match, and `always`, `eventually`, `nexttime` and `until` add an instance of an
+  operand at each tick they range over. These operators quantify over their instances (F.5.3.1), and
+  a conjunction is not preserved by a union: in `a ##[1:2] d |-> b` one attempt may run two
+  instances of `b` a tick apart, and pooled, the survivor's match would hide the dead one's failure.
+  So no two instances are pooled. `|=>` is `(R ##1 1) |->`, and the followed-by operators, `if`,
+  `case`, `reject_on` and `until_with` are what F.3.4.3 derives them as. The operands of a negation,
+  conjunction, disjunction, `implies` or `iff` start together and live as long as what they compose.
+  A selection reads what it selects by once, at its start, and is then the one arm it starts.
 - **An assertion holds its attempts.** One begins at every tick, each resolves on its own and runs
   its own action (LRM 16.14.3 counts attempts and successes apart), so merging two loses a report
   the standard requires.
 
-Advancing is one function at every level: an evaluation's next positions are computed from the
-sampled values of the Boolean expressions its live positions read, the same for every evaluation of
-every attempt. A single merged position set per assertion, advanced like a state register, fails
-both joins above.
+`intersect`, sequence `and` and `first_match` start their operands as threads of their own and act
+on what those threads match: `intersect` passes on each pair of matches at one tick, `and` each pair
+of a match of one operand with a match of the other at or before it, at the later one's tick (LRM
+16.9.5), and `first_match` the matches of the first tick there are any. Written where a property
+stands, an `and` or `or` of two sequences is still the sequence operator: read as a property, each
+operand would be a sequential property, which may not admit an empty match (LRM 16.12.2), and
+wherever that reading is legal the two agree. An `and` keeps each operand's earlier matches, one of
+each that a later read cannot tell apart, and an operand admitting an empty match has matched as the
+thread arrived. F.3.4.2 defines `and` over `intersect` with each operand written twice, so a nested
+`and` compiled from that form doubles at every level; run as its own operator, each operand runs
+once. `within` and `throughout` are their F.3.4.2 forms over `intersect`. A thread's local variables
+follow F.5.5: each operand of `or` goes on with its own values, and a pair joined by `intersect` or
+`and` goes on with the left one's, taking each variable the right one assigned. A match item runs at
+the end of the match it is attached to, in the order written (LRM 16.10, 16.11). An instance that
+declares local variables starts on its own copy of them: its formals that are local variables first,
+every actual read before any formal is set, then its declaration assignments. A recursive instance
+(LRM 16.12.17) is such an instance of the property it repeats, so a recursion counting down a local
+formal holds one instance per step that is still unsettled, and an instance whose answer is one
+operand's passes that operand's on.
 
-The three levels rest on two paths reaching one position being indistinguishable. A local variable
-(LRM 16.10) or a subroutine call attached to a match (LRM 16.11) makes them distinguishable, and an
-evaluation then holds a set of environments rather than a set of positions. One clocking event per
-assertion is what makes a tick a single advance; a multiclock property (LRM 16.13) is defined by
-rewriting it into an unclocked one over time steps (F.5.1), which lowering performs before this
-model is reached.
+Advancing is one function at every level: an evaluation's threads go on according to the letter of
+the tick, the same for every evaluation of every attempt. A single merged set per assertion,
+advanced like a state register, fails both joins above. One clocking event per assertion is what
+makes a tick a single advance; a multiclock property (LRM 16.13) is defined by rewriting it into an
+unclocked one over time steps (F.5.1), which belongs in lowering, before this model is reached.
 
 ### What an evaluation answers, and when an attempt reports
 
@@ -184,17 +203,36 @@ ordered, and the two ends are settled: no continuation can satisfy what fails or
 strongly. The two between are what the trace as it stands says, read as F.5.3.1 reads a finished
 trace. Negation reverses the order; a conjunction is the least of two answers and a disjunction the
 greatest; `implies`, `iff`, `if` and the followed-by operators are what F.3.4.3 derives them as. A
-sequence answers holds strongly once it matched and fails once no path is left; still live, it holds
-where it is weak and is pending where it is strong. An implication answers the least of its
-instances' answers -- those settled and gone included -- and its antecedent's own: holds while the
-antecedent may still match, holds strongly once it cannot. Reading F.5.3.2's extensions by letters
-satisfying everything or nothing instead would report answers a later match can withdraw.
+sequence answers holds strongly once it matched. Before that, the question is whether a match still
+comes when the trace goes on with letters every Boolean holds at. F.5.3.1 defines a weak sequence
+this way. Where a match comes, a weak sequence holds and a strong one is pending. Where none comes,
+both fail. A partial match still running does not answer this. `intersect` needs both operands to
+end at one tick, and two sides that each still run may never do so. The engine works out once per
+property whether a partial match at each part of a sequence reaches its end on such letters. Inside
+an `intersect`, it also runs a copy of what the `intersect` holds on such letters to see whether the
+two sides ever join. Such a letter satisfies a Boolean and its negation alike (F.5), so there a goto
+or nonconsecutive repetition both counts the tick and lets it pass, and the two sides can still meet
+at any length the trace leaves open. An `and` can still match where every side not yet matched can,
+and some side can match again. The answer ends no partial match. One that cannot end goes on running
+beside those that can, because a match item runs when its own subsequence matches (LRM 16.11). So in
+`(s1 intersect s2) or s3`, what `s1` attaches runs even where the `intersect` never matches. A
+property whose answer is settled ends with every partial match it holds, the attempt's own included,
+since LRM 16.12.2 reads a sequence property as its `first_match`. An implication answers the least
+of its instances' answers, counting those already settled and gone, and of its antecedent's own. The
+antecedent answers holds while it can still match in that sense, and holds strongly once it cannot.
+`always` answers the least of its instances' answers and `eventually` the greatest, and a tick of
+the range not yet reached counts as holds for a weak one and as pending for a strong one; `until`
+answers the least of its left operand's instances up to the first tick its right operand holds, and
+while none has, what its strength says of the trace as it stands. An abort answers holds, or fails,
+at the first tick its condition holds while its operand is unsettled, and its operand's answer
+otherwise; an asynchronous one also tests its condition in each time step between ticks (LRM
+16.12.14).
 
 **Strength belongs to each sequence; the statement only gives the default.** LRM 16.12.2 reads a
 bare sequence as `weak` in an `assert` or `assume` and `strong` in a `cover`; `strong(s)` and
 `weak(s)` say it outright, and `not` keeps each sequence's strength while exchanging what it demands
 (LRM 16.12.3). Strength is stated per sequence where the property is translated into HIR, and
-decides only what that sequence answers while live.
+decides only what that sequence answers before it has matched.
 
 An attempt reports once its answer is settled and not before, since every combination keeps the two
 ends of the order: it fails at the first tick its answer is fails and holds at the first tick it
@@ -227,31 +265,44 @@ side. Waking is not evaluating: the process wakes where any value-change wait wa
 work goes to Observed as a deferred effect, which places evaluation where the standard does without
 the engine learning what an assertion is. Evaluating where the process wakes fails LRM 16.5: the
 values a design writes in Active and NBA are what the region order settles before an assertion
-looks. An attempt as a coroutine fails the same per-tick bound the three levels serve: it allocates
-a frame per assertion per tick where the common attempt does one test and ends, and a sequence's
-nondeterminism becomes sub-threads joined by "any succeeded", the automaton rebuilt from scheduler
-objects.
+looks. An attempt as a coroutine fails the merge the three levels rest on: two partial matches have
+to be compared to be merged, and a suspended frame cannot be.
 
-**The automaton is built at HIR-to-MIR.** HIR holds the sequence and property tree as LRM 16.7 and
-16.12 write it, which is what the user wrote (`hir.md`); turning it into an automaton is what a
-lowering exists to do, and every range bound and repetition count is an elaboration-time constant
-(LRM 16.7), so nothing about the automaton's shape waits for run time. A named sequence or property
-instance is its body with the actuals substituted (F.4.1).
+**The property is compiled to a program at HIR-to-MIR, and one engine in the library runs every
+program.** HIR holds the sequence and property tree as LRM 16.7 and 16.12 write it, which is what
+the user wrote (`hir.md`). Every range bound and repetition count is an elaboration-time constant
+(LRM 16.7), so the lowering compiles the tree to a program as a regular-expression library compiles
+a pattern: the parts of each sequence and property and how they connect, every bound a number in it.
+The design carries the program as a constant, and the engine, compiled once into the runtime, states
+what each operator means (Annex F) for every assertion. A named sequence or property instance enters
+its declaration instantiated, the body with the actuals substituted (F.4.1), as a call of a template
+enters its specialization; a recursive one enters again the instantiation it stands within, so that
+one is a part of the program entered from more than one place. So what a build writes for an
+assertion follows its text and none of its bounds. A matcher generated for each assertion fails
+that: it is several hundred statements beside the text, paid by every assertion of a design that
+states them by the thousand.
 
-**The transition is generated code, and the attempts are runtime storage.** What is fixed at compile
-time -- the code taking a position set to its successor, seeding the instances its matches start,
-computing each part's answer and vacuity, built from the design's Boolean expressions read as of
-Preponed -- is code, rendered as any callable is. What varies at run time -- how many attempts are
-live and how many evaluations each carries -- is storage belonging to whatever replicates the
-statement, as its control does. Each attempt is a closure, the attempt's code bound to the values it
-was made with, one type per statement and any number of values of it, and whatever reads what an
-attempt saved -- a tick's step, a test of the disable condition, the statement its answer selects --
-is a call of it. A tick reads the Booleans no saved value bears on once for every attempt and hands
-them to each. A transition table the runtime interprets fails one of two things: its entries name
-the design's Booleans, so it holds closures -- this code with a dispatch in front -- or the runtime
-evaluates the design's expressions, an interpreter inside a compiler. A MIR node for a sequence, a
-property or an attempt fails `mir.md`'s mechanical translation. MIR gains two library types -- the
-member holding an assertion's attempts, and the attempt its closure is handed -- and LIR nothing.
+**The design's expressions stay generated code, and the attempts are runtime storage.** The program
+names each Boolean and each action -- a match item, a declaration assignment, the setting of a
+formal, a join -- by number, and never reads a value of the design. Each attempt is a closure, the
+attempt's code bound to the values it was made with, one type per statement and any number of values
+of it; it answers the engine's questions about one numbered Boolean or action on one thread's
+values, and whatever else reads what an attempt saved -- a test of the disable condition, the
+statement its answer selects -- is a call of it. A Boolean that reads neither a local variable nor a
+value the attempt saved is asked once per tick for every attempt of the assertion. A thread's local
+variables live in the closure, which keeps each variable's value per context number the engine hands
+it. A Boolean or an action takes from that context only the variables it reads. An action then keeps
+only the ones it reads or sets, as a lambda captures only what its body names. The cost of each
+follows the variables it names, not how many the property declares. The engine counts who holds each
+number and asks for a copy before a write to one another holder shares. What a tick has visited
+holds a share, because the values a thread arrives with decide the merge before its action runs, so
+an action always writes a copy. The program states, for each part, the variables a later read can
+see from there. The engine names that set when it asks the closure whether two contexts are one, and
+the closure compares those variables alone. How many attempts are live and how many threads each
+carries is storage belonging to whatever replicates the statement, as its control does. A MIR node
+for a sequence, a property or an attempt fails `mir.md`'s mechanical translation, and an engine
+reading the design's expressions would be an interpreter inside a compiler. MIR gains one library
+type, the member holding an assertion's attempts, and LIR nothing.
 
 **The disable condition reads current values, not sampled ones** (LRM 16.12), tested from the start
 of the attempt in the Observed region through its end inclusive. A disabled evaluation is a third

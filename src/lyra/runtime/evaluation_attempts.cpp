@@ -1,9 +1,9 @@
 #include "lyra/runtime/evaluation_attempts.hpp"
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <new>
+#include <optional>
 #include <span>
 #include <utility>
 #include <variant>
@@ -12,38 +12,18 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/assertion_control.hpp"
+#include "lyra/runtime/attempt_evaluation.hpp"
 #include "lyra/runtime/closure.hpp"
+#include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/support/assertion_control.hpp"
 #include "lyra/support/property_answer.hpp"
+#include "lyra/support/property_program.hpp"
 #include "lyra/support/region.hpp"
 
 namespace lyra::runtime {
 
 namespace {
-
-// Whether no continuation of the trace can move the answer: the two ends of
-// the order are where every way of combining answers keeps them.
-auto IsSettled(support::PropertyAnswer answer) -> bool {
-  switch (answer) {
-    case support::PropertyAnswer::kFails:
-    case support::PropertyAnswer::kHoldsStrongly:
-      return true;
-    case support::PropertyAnswer::kPending:
-    case support::PropertyAnswer::kHolds:
-      return false;
-  }
-  throw InternalError("EvaluationAttempts: unknown property answer");
-}
-
-auto AnswerOf(std::uint64_t answer) -> support::PropertyAnswer {
-  if (answer >
-      static_cast<std::uint64_t>(support::PropertyAnswer::kHoldsStrongly)) {
-    throw InternalError(
-        "EvaluationAttempts: a property answer outside the four it has");
-  }
-  return static_cast<support::PropertyAnswer>(answer);
-}
 
 // The statement an attempt's answer selects, as the event its closure
 // starts it at.
@@ -52,199 +32,73 @@ auto SelectedBy(bool holds) -> support::AttemptEvent {
                : support::AttemptEvent::kFailed;
 }
 
+// What the evaluation of one attempt asks, answered by the attempt's closure,
+// or for a condition every attempt reads alike, by what the attempts kept of
+// it at this moment. The closure takes every number as a machine word.
+class AttemptHost final : public PropertyHost {
+ public:
+  AttemptHost(EvaluationAttempt& attempt, EvaluationAttempts& attempts)
+      : attempt_(&attempt), attempts_(&attempts) {
+  }
+
+  auto Holds(support::ConditionId condition, ContextId context)
+      -> bool override {
+    return attempts_->ConditionHolds(*attempt_, condition, context);
+  }
+  void Act(
+      support::ActionId action, ContextId context, ContextId other) override {
+    attempt_->Call(
+        support::AttemptEvent::kAction, action.value, context.value,
+        other.value);
+  }
+  void StartContext(ContextId context) override {
+    attempt_->Call(support::AttemptEvent::kContextStart, 0, context.value);
+  }
+  void CopyContext(ContextId from, ContextId to) override {
+    attempt_->Call(
+        support::AttemptEvent::kContextCopy, 0, to.value, from.value);
+  }
+  auto SameContext(support::LiveLocalsId live, ContextId lhs, ContextId rhs)
+      -> bool override {
+    return attempt_->Call(
+               support::AttemptEvent::kContextSame, live.value, lhs.value,
+               rhs.value) != 0;
+  }
+
+ private:
+  EvaluationAttempt* attempt_;
+  EvaluationAttempts* attempts_;
+};
+
 }  // namespace
 
 EvaluationAttempt::EvaluationAttempt(
-    Closure closure, std::span<const std::uint64_t> start,
-    std::uint64_t allowed)
-    : closure_(std::move(closure)),
-      seed_(start.begin(), start.end()),
-      allowed_(allowed) {
-  OpenEvaluation(std::nullopt, 0);
+    Closure closure, const PreparedProperty& property, std::uint64_t allowed)
+    : closure_(std::move(closure)), evaluation_(property), allowed_(allowed) {
 }
 
 auto EvaluationAttempt::Call(
-    support::AttemptEvent event, std::span<const std::uint64_t> shared)
-    -> std::uint64_t {
-  shared_ = shared;
-  const std::uint64_t answer =
-      closure_(static_cast<std::uint64_t>(event), this);
-  shared_ = {};
-  return answer;
+    support::AttemptEvent event, std::uint64_t asked, std::uint64_t context,
+    std::uint64_t other) -> std::uint64_t {
+  return closure_(static_cast<std::uint64_t>(event), asked, context, other);
 }
 
-auto EvaluationAttempt::SharedWord(std::uint64_t word) const -> std::uint64_t {
-  if (word >= shared_.size()) {
-    throw InternalError(
-        "EvaluationAttempt::SharedWord: a word past what the call stepping "
-        "the attempt was handed");
-  }
-  return shared_[static_cast<std::size_t>(word)];
+void EvaluationAttempt::Tick(EvaluationAttempts& attempts) {
+  AttemptHost host(*this, attempts);
+  evaluation_.Tick(host);
 }
 
-auto EvaluationAttempt::AnswersOf(
-    Evaluation& evaluation, std::uint64_t implication) -> ImplicationAnswers& {
-  for (ImplicationAnswers& answers : evaluation.implications) {
-    if (answers.implication == implication) {
-      return answers;
-    }
-  }
-  return evaluation.implications.emplace_back(
-      ImplicationAnswers{.implication = implication});
+void EvaluationAttempt::TestAborts(EvaluationAttempts& attempts) {
+  AttemptHost host(*this, attempts);
+  evaluation_.TestAborts(host);
 }
 
-void EvaluationAttempt::BeginTick() {
-  for (Evaluation& evaluation : evaluations_) {
-    evaluation.stepped = false;
-    for (ImplicationAnswers& answers : evaluation.implications) {
-      answers.this_tick = Outcome::OfNoInstance();
-    }
-  }
-  cursor_ = 0;
-}
-
-auto EvaluationAttempt::Stepped() const -> bool {
-  return std::ranges::all_of(evaluations_, [](const Evaluation& evaluation) {
-    return evaluation.stepped;
-  });
-}
-
-auto EvaluationAttempt::LiveWord(std::uint64_t word) const -> std::uint64_t {
-  const std::size_t width = seed_.size();
-  std::uint64_t live = 0;
-  for (std::size_t index = 0; index < evaluations_.size(); ++index) {
-    if (!evaluations_[index].stepped) {
-      live |= words_[(index * width) + static_cast<std::size_t>(word)];
-    }
-  }
-  return live;
-}
-
-auto EvaluationAttempt::NextUnstepped() -> std::int64_t {
-  while (cursor_ < evaluations_.size() && evaluations_[cursor_].stepped) {
-    ++cursor_;
-  }
-  if (cursor_ == evaluations_.size()) {
-    return -1;
-  }
-  return static_cast<std::int64_t>(cursor_);
-}
-
-auto EvaluationAttempt::BitsAt(std::int64_t index, std::uint64_t word) const
-    -> std::uint64_t {
-  return words_[WordIndex(index, word)];
-}
-
-void EvaluationAttempt::SetWord(
-    std::int64_t index, std::uint64_t word, std::uint64_t bits) {
-  words_[WordIndex(index, word)] = bits;
-}
-
-void EvaluationAttempt::Step(std::int64_t index) {
-  EvaluationAt(index).stepped = true;
-}
-
-void EvaluationAttempt::SeedWord(std::uint64_t word, std::uint64_t bits) {
-  if (word >= seed_.size()) {
-    throw InternalError(
-        "EvaluationAttempt::SeedWord: a word past the width this assertion "
-        "was installed with");
-  }
-  seed_[static_cast<std::size_t>(word)] = bits;
-}
-
-void EvaluationAttempt::Seed(
-    std::int64_t index, std::uint64_t implication, std::uint64_t part) {
-  OpenEvaluation(
-      ConsequentOf{.parent = IndexOf(index), .implication = implication}, part);
-}
-
-auto EvaluationAttempt::Count() const -> std::int64_t {
-  return static_cast<std::int64_t>(evaluations_.size());
-}
-
-auto EvaluationAttempt::PartOf(std::int64_t index) const -> std::uint64_t {
-  return EvaluationAt(index).part;
-}
-
-auto EvaluationAttempt::ImplicationOutcome(
-    std::int64_t index, std::uint64_t implication) const -> Outcome {
-  for (const ImplicationAnswers& answers : EvaluationAt(index).implications) {
-    if (answers.implication == implication) {
-      return answers.settled.Conjoined(answers.this_tick);
-    }
-  }
-  return Outcome::OfNoInstance();
-}
-
-auto EvaluationAttempt::ImplicationAnswer(
-    std::int64_t index, std::uint64_t implication) const -> std::uint64_t {
-  return static_cast<std::uint64_t>(
-      ImplicationOutcome(index, implication).answer);
-}
-
-auto EvaluationAttempt::ImplicationNonvacuous(
-    std::int64_t index, std::uint64_t implication) const -> std::uint64_t {
-  return ImplicationOutcome(index, implication).nonvacuous ? 1 : 0;
-}
-
-void EvaluationAttempt::Resolve(
-    std::int64_t index, std::uint64_t answer, std::uint64_t nonvacuous) {
-  Evaluation& evaluation = EvaluationAt(index);
-  evaluation.outcome = {
-      .answer = AnswerOf(answer), .nonvacuous = nonvacuous != 0};
-  if (!evaluation.consequent_of.has_value()) {
-    return;
-  }
-  ImplicationAnswers& answers = AnswersOf(
-      evaluations_[evaluation.consequent_of->parent],
-      evaluation.consequent_of->implication);
-  answers.this_tick = answers.this_tick.Conjoined(evaluation.outcome);
-}
-
-auto EvaluationAttempt::Settle() -> bool {
-  if (IsSettled(evaluations_.front().outcome.answer)) {
-    return true;
-  }
-  // Parents come before their instances, so one forward pass knows of each
-  // evaluation whether something above it has already left.
-  const std::size_t width = seed_.size();
-  constexpr auto kLeaves = static_cast<std::size_t>(-1);
-  std::vector<std::size_t> renumbered(evaluations_.size(), kLeaves);
-  std::vector<Evaluation> kept;
-  std::vector<std::uint64_t> kept_words;
-  for (std::size_t index = 0; index < evaluations_.size(); ++index) {
-    Evaluation& evaluation = evaluations_[index];
-    const std::optional<ConsequentOf> consequent_of = evaluation.consequent_of;
-    if (consequent_of.has_value() &&
-        renumbered[consequent_of->parent] == kLeaves) {
-      continue;
-    }
-    if (consequent_of.has_value() && IsSettled(evaluation.outcome.answer)) {
-      ImplicationAnswers& answers = AnswersOf(
-          kept[renumbered[consequent_of->parent]], consequent_of->implication);
-      answers.settled = answers.settled.Conjoined(evaluation.outcome);
-      continue;
-    }
-    renumbered[index] = kept.size();
-    Evaluation moved = std::move(evaluation);
-    if (moved.consequent_of.has_value()) {
-      moved.consequent_of->parent = renumbered[moved.consequent_of->parent];
-    }
-    kept.push_back(std::move(moved));
-    const auto first = static_cast<std::ptrdiff_t>(index * width);
-    kept_words.insert(
-        kept_words.end(), words_.begin() + first,
-        words_.begin() + first + static_cast<std::ptrdiff_t>(width));
-  }
-  evaluations_ = std::move(kept);
-  words_ = std::move(kept_words);
-  cursor_ = 0;
-  return false;
+auto EvaluationAttempt::Settled() const -> bool {
+  return support::IsSettled(evaluation_.Outcome().answer);
 }
 
 auto EvaluationAttempt::Holds() const -> bool {
-  return evaluations_.front().outcome.answer >= support::PropertyAnswer::kHolds;
+  return support::HoldsAsItStands(evaluation_.Outcome().answer);
 }
 
 auto EvaluationAttempt::ActionRuns() const -> bool {
@@ -254,83 +108,36 @@ auto EvaluationAttempt::ActionRuns() const -> bool {
   if (!Holds()) {
     return (allowed_ & support::kAssertionFails) != 0;
   }
-  return (allowed_ & (evaluations_.front().outcome.nonvacuous
+  return (allowed_ & (evaluation_.Outcome().nonvacuous
                           ? support::kAssertionPassesNonvacuously
                           : support::kAssertionPassesVacuously)) != 0;
 }
 
-void EvaluationAttempt::OpenEvaluation(
-    std::optional<ConsequentOf> consequent_of, std::uint64_t part) {
-  evaluations_.push_back(
-      Evaluation{
-          .consequent_of = consequent_of,
-          .part = part,
-          .stepped = false,
-          .outcome =
-              {.answer = support::PropertyAnswer::kPending,
-               .nonvacuous = false},
-          .implications = {}});
-  words_.insert(words_.end(), seed_.begin(), seed_.end());
-}
-
-auto EvaluationAttempt::IndexOf(std::int64_t index) const -> std::size_t {
-  if (index < 0 || std::cmp_greater_equal(index, evaluations_.size())) {
-    throw InternalError(
-        "EvaluationAttempt: an evaluation index no sweep of this tick "
-        "produced");
-  }
-  return static_cast<std::size_t>(index);
-}
-
-auto EvaluationAttempt::EvaluationAt(std::int64_t index) -> Evaluation& {
-  return evaluations_[IndexOf(index)];
-}
-
-auto EvaluationAttempt::EvaluationAt(std::int64_t index) const
-    -> const Evaluation& {
-  return evaluations_[IndexOf(index)];
-}
-
-auto EvaluationAttempt::WordIndex(std::int64_t index, std::uint64_t word) const
-    -> std::size_t {
-  const std::size_t evaluation = IndexOf(index);
-  if (word >= seed_.size()) {
-    throw InternalError(
-        "EvaluationAttempt: a position word outside the set this assertion "
-        "was installed with");
-  }
-  return (evaluation * seed_.size()) + static_cast<std::size_t>(word);
+void EvaluationAttempts::Activate(std::span<const std::int64_t> program) {
+  property_ = Prepare(support::DecodePropertyProgram(program));
 }
 
 void EvaluationAttempts::Install(
-    RuntimeEffects& effects, std::span<const std::uint64_t> start,
-    OwnedCall step, AssertionControl* control) {
-  Prepare(start, std::move(step));
+    RuntimeEffects& effects, std::span<const std::int64_t> program,
+    AssertionControl* control) {
+  Activate(program);
+  aborting_.Bind([this] {
+    const NoThreadContext taken = *std::exchange(aborts_run_in_, std::nullopt);
+    taken.Enter();
+    TestAborts();
+  });
   state_ = Installed{.effects = &effects, .control = control};
   control->Watch(*this);
   effects.RegisterConcurrentAssertion(*this);
 }
 
 void EvaluationAttempts::Hold(
-    std::span<const std::uint64_t> start, const AssertionControl* control,
-    OwnedCall step) {
-  Prepare(start, std::move(step));
+    std::span<const std::int64_t> program, const AssertionControl* control) {
+  Activate(program);
   state_ = Held{
       .answer = support::AttemptAnswer::kPending,
       .action_runs = false,
       .control = control};
-}
-
-void EvaluationAttempts::Prepare(
-    std::span<const std::uint64_t> start, OwnedCall step) {
-  if (start.empty()) {
-    throw InternalError(
-        "EvaluationAttempts::Prepare: a property with no position to be live "
-        "at "
-        "matches nothing the grammar admits (LRM 16.7)");
-  }
-  start_.assign(start.begin(), start.end());
-  step_ = std::move(step);
 }
 
 auto EvaluationAttempts::Allocate(std::size_t size, std::size_t alignment) const
@@ -356,10 +163,11 @@ void EvaluationAttempts::Mature(EvaluationAttempt::Closure closure) {
     matured_.push_back(std::move(closure));
     return;
   }
-  // This time step's tick has been run, so the attempt begins at it and what
-  // the tick runs is run again, stepping only the attempt just opened.
+  // This time step's tick has come, so the attempt begins at it, evaluated
+  // over the same sampled values every other attempt was.
+  const std::size_t first = attempts_.size();
   Open(std::move(closure));
-  step_();
+  Evaluate(first);
 }
 
 void EvaluationAttempts::Open(EvaluationAttempt::Closure closure) {
@@ -369,44 +177,95 @@ void EvaluationAttempts::Open(EvaluationAttempt::Closure closure) {
   if ((allowed & support::kAssertionChecks) == 0) {
     return;
   }
-  attempts_.emplace_back(std::move(closure), start_, allowed);
+  attempts_.emplace_back(std::move(closure), property_, allowed);
 }
 
 void EvaluationAttempts::Tick() {
   RequireInstalled();
   ticked_at_ = current_runtime().Now();
-  for (EvaluationAttempt& attempt : attempts_) {
-    attempt.BeginTick();
-  }
+  ForgetSharedConditions();
   std::vector<EvaluationAttempt::Closure> matured = std::move(matured_);
   matured_.clear();
   for (EvaluationAttempt::Closure& closure : matured) {
     Open(std::move(closure));
   }
-  step_();
+  Evaluate(0);
 }
 
-void EvaluationAttempts::Run(std::span<const std::uint64_t> shared) {
-  RequireInstalled();
+void EvaluationAttempts::Evaluate(std::size_t first) {
   // The attempts still in flight are moved down over those that left, so a
   // tick allocates nothing.
-  std::size_t kept = 0;
-  for (EvaluationAttempt& attempt : attempts_) {
-    if (!attempt.Stepped()) {
-      if (attempt.Call(support::AttemptEvent::kTick, shared) != 0) {
-        ConcludeDisabled();
-        continue;
-      }
-      if (attempt.Settle()) {
-        Conclude(std::move(attempt));
-        continue;
-      }
+  std::size_t kept = first;
+  for (std::size_t index = first; index < attempts_.size(); ++index) {
+    EvaluationAttempt& attempt = attempts_[index];
+    if (attempt.Call(support::AttemptEvent::kDisableTest) != 0) {
+      ConcludeDisabled();
+      continue;
     }
-    if (&attempts_[kept] != &attempt) attempts_[kept] = std::move(attempt);
+    attempt.Tick(*this);
+    if (attempt.Settled()) {
+      Conclude(std::move(attempt));
+      continue;
+    }
+    if (kept != index) attempts_[kept] = std::move(attempt);
     ++kept;
   }
   attempts_.erase(
       attempts_.begin() + static_cast<std::ptrdiff_t>(kept), attempts_.end());
+}
+
+void EvaluationAttempts::AbortConditionChanged() {
+  const auto* installed = std::get_if<Installed>(&state_);
+  if (installed == nullptr) {
+    throw InternalError(
+        "EvaluationAttempts::AbortConditionChanged: only an installed "
+        "assertion's watcher reports a change of an abort condition");
+  }
+  if (aborts_run_in_.has_value()) return;
+  Runtime& run = AsRuntime(current_runtime());
+  if (!run.CanSchedule(run.Now() + 1, support::Region::kPreActive)) return;
+  // The conditions are read on no thread, as a tick reads them (LRM 16.5).
+  aborts_run_in_ = TakeNoThreadContext(*installed->effects);
+  run.ScheduleAtNextSlot(aborting_);
+}
+
+void EvaluationAttempts::TestAborts() {
+  RequireInstalled();
+  ForgetSharedConditions();
+  std::size_t kept = 0;
+  for (std::size_t index = 0; index < attempts_.size(); ++index) {
+    EvaluationAttempt& attempt = attempts_[index];
+    attempt.TestAborts(*this);
+    if (attempt.Settled()) {
+      Conclude(std::move(attempt));
+      continue;
+    }
+    if (kept != index) attempts_[kept] = std::move(attempt);
+    ++kept;
+  }
+  attempts_.erase(
+      attempts_.begin() + static_cast<std::ptrdiff_t>(kept), attempts_.end());
+}
+
+auto EvaluationAttempts::ConditionHolds(
+    EvaluationAttempt& attempt, support::ConditionId condition,
+    ContextId context) -> bool {
+  if (!property_.program.shared_conditions.at(condition.value)) {
+    return attempt.Call(
+               support::AttemptEvent::kCondition, condition.value,
+               context.value) != 0;
+  }
+  std::optional<bool>& answer = shared_answers_.at(condition.value);
+  if (!answer.has_value()) {
+    answer =
+        attempt.Call(support::AttemptEvent::kCondition, condition.value) != 0;
+  }
+  return *answer;
+}
+
+void EvaluationAttempts::ForgetSharedConditions() {
+  shared_answers_.assign(
+      property_.program.shared_conditions.size(), std::nullopt);
 }
 
 void EvaluationAttempts::Conclude(EvaluationAttempt attempt) {
@@ -464,15 +323,6 @@ void EvaluationAttempts::Discard() {
   attempts_.clear();
 }
 
-auto EvaluationAttempts::LiveWord(std::uint64_t word) const -> std::uint64_t {
-  RequireInstalled();
-  std::uint64_t live = 0;
-  for (const EvaluationAttempt& attempt : attempts_) {
-    live |= attempt.LiveWord(word);
-  }
-  return live;
-}
-
 auto EvaluationAttempts::Answer() const -> std::uint64_t {
   RequireInstalled();
   const auto* held = std::get_if<Held>(&state_);
@@ -516,7 +366,7 @@ void EvaluationAttempts::RequireInstalled() const {
   if (std::holds_alternative<Uninstalled>(state_)) {
     throw InternalError(
         "EvaluationAttempts: an assertion was reached before the design "
-        "activated it, so nothing here knows how wide a position set is");
+        "activated it, so nothing here knows the property it evaluates");
   }
 }
 

@@ -994,17 +994,18 @@ auto lyra_rt_wait_continuously_on(
     void* triggers, std::uint64_t triggers_count, void* out) -> void*;
 
 // The wait an expect statement stops at (LRM 16.17): it watches `clock` and
-// `disable_reads` and holds the one attempt the statement began, over a
-// property that starts at the positions `start`, which `attempts_of` answers
-// and the `evaluation_attempts` entries below act on.
-// `bind_property_evaluation` gives it the tick it runs and the closure of its
-// one attempt, each a closure of the waiting body.
+// what the conditions tested between ticks read, `read_between_ticks`, and
+// holds the one attempt the statement began, over a property whose program is
+// `program`, which `attempts_of` answers and the `evaluation_attempts` entries
+// below act on. `bind_property_evaluation` gives it the closure of its one
+// attempt, a closure of the waiting body.
 auto lyra_rt_wait_on_property_evaluation(
-    void* runtime, void* clock, std::uint64_t clock_count, void* disable_reads,
-    std::uint64_t disable_reads_count, void* start, std::uint64_t start_count,
-    const void* control, void* out) -> void*;
+    void* runtime, void* clock, std::uint64_t clock_count,
+    void* read_between_ticks, std::uint64_t read_between_ticks_count,
+    void* program, std::uint64_t program_count, const void* control, void* out)
+    -> void*;
 auto lyra_rt_attempts_of(void* wait) -> void*;
-void lyra_rt_bind_property_evaluation(void* wait, void* step, void* closure);
+void lyra_rt_bind_property_evaluation(void* wait, void* closure);
 
 // Every wait above is built in storage the caller gives, as an object of its
 // own construct's class, and every stop is this, at one of them, answering
@@ -1614,75 +1615,30 @@ auto lyra_rt_managedref_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 
 // What one concurrent assertion has in flight (LRM 16.14.1), reached only
-// through the storage's own address. These carry machine words rather than
-// values of the design, which is why one entry serves every assertion.
+// through the storage's own address. The property is a program of machine
+// integers rather than code of the design, which is why one entry serves every
+// assertion.
 //
-// `install` fixes the positions the whole property starts at, what a tick runs
-// and the assertion's control. `allocate` hands out storage for one attempt's
-// closure, which the code making it builds in place, and `commit` says the
-// attempt it begins has matured; `tick` says the leading clock ticked and
-// runs the tick, which a commit later in the same time step runs again. What
-// the tick runs reads, bounded by `live_word`, the Booleans every attempt
-// shares, and `run` steps each attempt's closure with them and settles those
-// that answered. `test_disable` asks each closure whether its disable condition
-// holds. `answer` and `action_runs` read what the one attempt an expect
+// `install` fixes the property's program and the assertion's control.
+// `allocate` hands out storage for one attempt's closure, which the code making
+// it builds in place, and `commit` says the attempt it begins has matured;
+// `tick` says the leading clock ticked and evaluates every attempt at it,
+// which a commit later in the same time step does again for the attempt it
+// opens. `test_disable` asks each closure whether its disable condition holds,
+// and `abort_condition_changed` says an asynchronous abort condition may now
+// hold. `answer` and `action_runs` read what the one attempt an expect
 // statement holds came to and whether the arm it selects may run.
 void lyra_rt_evaluation_attempts_install(
-    void* attempts, void* effects, void* start, std::uint64_t start_count,
-    void* step, void* control);
+    void* attempts, void* effects, void* program, std::uint64_t program_count,
+    void* control);
 auto lyra_rt_evaluation_attempts_allocate(
     void* attempts, std::uint64_t size, std::uint64_t alignment) -> void*;
 void lyra_rt_evaluation_attempts_commit(void* attempts, void* made);
 void lyra_rt_evaluation_attempts_tick(void* attempts);
-void lyra_rt_evaluation_attempts_run(
-    void* attempts, void* shared, std::uint64_t shared_count);
 void lyra_rt_evaluation_attempts_test_disable(void* attempts);
-auto lyra_rt_evaluation_attempts_live_word(
-    const void* attempts, std::uint64_t word) -> std::uint64_t;
+void lyra_rt_evaluation_attempts_abort_condition_changed(void* attempts);
 auto lyra_rt_evaluation_attempts_answer(const void* attempts) -> std::uint64_t;
 auto lyra_rt_evaluation_attempts_action_runs(const void* attempts) -> bool;
-
-// One attempt, as its closure steps it. `shared_word` reads the Booleans
-// every attempt shares at this tick, as the step was handed them. `live_word`
-// bounds the Boolean expressions the step has to read, and `next_unstepped`
-// walks the evaluations it still owes a step, answering -1 when none is left.
-// `bits_at`, `set_word` and `step` read one evaluation's position set,
-// replace it with its successor, and mark it stepped; `seed_word` stages the
-// set a new evaluation starts from and `seed` opens one on it as an instance of
-// one implication of another.
-// `count`, `part_of`, `implication_answer`, `implication_nonvacuous` and
-// `resolve` answer each evaluation from the last back: how many there are,
-// which part of the property one answers for, the least answer an
-// implication's instances reached and whether any was nonvacuous, and what it
-// answered and whether that was nonvacuous.
-auto lyra_rt_evaluation_attempt_shared_word(
-    const void* attempt, std::uint64_t word) -> std::uint64_t;
-auto lyra_rt_evaluation_attempt_live_word(
-    const void* attempt, std::uint64_t word) -> std::uint64_t;
-auto lyra_rt_evaluation_attempt_next_unstepped(void* attempt) -> std::int64_t;
-auto lyra_rt_evaluation_attempt_bits_at(
-    const void* attempt, std::int64_t index, std::uint64_t word)
-    -> std::uint64_t;
-void lyra_rt_evaluation_attempt_set_word(
-    void* attempt, std::int64_t index, std::uint64_t word, std::uint64_t bits);
-void lyra_rt_evaluation_attempt_step(void* attempt, std::int64_t index);
-void lyra_rt_evaluation_attempt_seed_word(
-    void* attempt, std::uint64_t word, std::uint64_t bits);
-void lyra_rt_evaluation_attempt_seed(
-    void* attempt, std::int64_t index, std::uint64_t implication,
-    std::uint64_t part);
-auto lyra_rt_evaluation_attempt_count(const void* attempt) -> std::int64_t;
-auto lyra_rt_evaluation_attempt_part_of(const void* attempt, std::int64_t index)
-    -> std::uint64_t;
-auto lyra_rt_evaluation_attempt_implication_answer(
-    const void* attempt, std::int64_t index, std::uint64_t implication)
-    -> std::uint64_t;
-auto lyra_rt_evaluation_attempt_implication_nonvacuous(
-    const void* attempt, std::int64_t index, std::uint64_t implication)
-    -> std::uint64_t;
-void lyra_rt_evaluation_attempt_resolve(
-    void* attempt, std::int64_t index, std::uint64_t answer,
-    std::uint64_t nonvacuous);
 
 // A value cell keeping an object of the library's own, read and written where
 // the library keeps it. `store` overwrites the cell -- the first store

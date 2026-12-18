@@ -232,9 +232,10 @@ struct BuiltinMirTypes {
   // widest one, so a narrower machine integer is reached by reading this as
   // that narrower type rather than by an entry of its own.
   TypeId machine_int64;
-  // An unsigned 64-bit machine word, for a quantity read as bits rather than
-  // as a number: a set of positions is stated as a sequence of these, one bit
-  // per position.
+  // An unsigned 64-bit machine word, for a quantity no value of the design
+  // holds: bits read one by one, a count, or a number naming something the
+  // runtime keeps, such as the context an attempt's closure is asked to act
+  // on.
   TypeId machine_word;
   // A borrowed C string, the text a runtime entry is handed as plain
   // characters.

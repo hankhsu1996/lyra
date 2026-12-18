@@ -639,9 +639,11 @@ auto UnitLowerer::StartOf(
   // the way that name reached the declaration: where it led, and through the
   // blocks it selected on the way. The innermost such instance is the one whose
   // body holds the name.
-  if (const ExpansionInstance* instance =
+  if (const ExpansionInstance* expansion =
           ExpansionDeclaringBeside(frame, found)) {
-    return StartOf(frame, *instance->declaration, *instance->reached_through);
+    return StartOf(
+        frame, expansion->instance->symbol,
+        *ReachedThrough(*expansion->instance));
   }
 
   // Through a port the name stands in whatever instance the port was bound to,

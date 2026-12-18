@@ -7,6 +7,7 @@
 
 #include "lyra/base/id.hpp"
 #include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/procedural_var.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/source/span_id.hpp"
 
@@ -22,13 +23,26 @@ struct PropertyExprIdTag {
 };
 using PropertyExprId = base::Id<PropertyExprIdTag>;
 
+struct SequenceInstantiationId {
+  std::uint32_t value = base::kUnassignedId;
+
+  auto operator<=>(const SequenceInstantiationId&) const
+      -> std::strong_ordering = default;
+};
+
+struct PropertyInstantiationId {
+  std::uint32_t value = base::kUnassignedId;
+
+  auto operator<=>(const PropertyInstantiationId&) const
+      -> std::strong_ordering = default;
+};
+
 // A window of clock ticks, counted from the tick a sequence element is measured
-// against (LRM 16.7). Both bounds are numbers: the `$` bound names a window
-// with no end, and a sequence carrying one is refused where it is read rather
-// than represented here.
+// against (LRM 16.7). A window whose upper bound is `$` has no `max`: it is
+// finite, but no number bounds it.
 struct TickRange {
   std::uint32_t min = 1;
-  std::uint32_t max = 1;
+  std::optional<std::uint32_t> max = 1;
 
   auto operator==(const TickRange&) const -> bool = default;
 };
@@ -63,8 +77,94 @@ struct SequenceRepetition {
   auto operator==(const SequenceRepetition&) const -> bool = default;
 };
 
-using SequenceExprData =
-    std::variant<SequenceBoolean, SequenceDelay, SequenceRepetition>;
+// The two repetitions written only on a Boolean (LRM 16.9.2): `b[->m:n]` ends
+// at a tick where b holds for the m-th to n-th time, and `b[=m:n]` at any tick
+// from there until b holds once more.
+enum class BooleanRepetition : std::uint8_t {
+  kGoto,
+  kNonconsecutive,
+};
+
+struct SequenceBooleanRepetition {
+  ExprId condition;
+  BooleanRepetition kind;
+  TickRange count;
+
+  auto operator==(const SequenceBooleanRepetition&) const -> bool = default;
+};
+
+// The operators composing two sequences that start at the same tick (LRM
+// 16.9.5, 16.9.6, 16.9.7, 16.9.10).
+enum class SequenceOperator : std::uint8_t {
+  kAnd,
+  kIntersect,
+  kOr,
+  kWithin,
+};
+
+struct SequenceBinary {
+  SequenceOperator op;
+  SequenceExprId lhs;
+  SequenceExprId rhs;
+
+  auto operator==(const SequenceBinary&) const -> bool = default;
+};
+
+// `b throughout s`: a match of s at every tick of which b holds (LRM 16.9.9).
+struct SequenceThroughout {
+  ExprId condition;
+  SequenceExprId sequence;
+
+  auto operator==(const SequenceThroughout&) const -> bool = default;
+};
+
+// `first_match(s)`: the matches of s that end at the first tick any does (LRM
+// 16.9.8).
+struct SequenceFirstMatch {
+  SequenceExprId sequence;
+
+  auto operator==(const SequenceFirstMatch&) const -> bool = default;
+};
+
+// `(s, item, ...)`: at the end of each match of s the items run in the order
+// written, each an assignment or an increment of a local variable, or a
+// subroutine call made in the Reactive region as an action block's is (LRM
+// 16.10, 16.11). What an item reads is read as of the match.
+struct SequenceMatchItems {
+  SequenceExprId sequence;
+  std::vector<ExprId> items;
+
+  auto operator==(const SequenceMatchItems&) const -> bool = default;
+};
+
+// A formal of a sequence or property that is a local variable, and the actual
+// an instance writes for it, converted to the formal's type (LRM 16.10).
+struct LocalArgument {
+  ProceduralVarId formal;
+  ExprId actual;
+
+  auto operator==(const LocalArgument&) const -> bool = default;
+};
+
+// An instance of a named sequence (LRM 16.8): it enters the declaration
+// instantiated with the actuals of its formals that are not local variables
+// substituted (Annex F.4.1), each formal that is a local variable set to the
+// actual written here, every actual read before any formal is set, as a call's
+// arguments are (LRM 16.10). At the end of each match, `outputs` hand the value
+// of each `inout` or `output` formal back to the actual written for it (LRM
+// 16.8.2).
+struct SequenceInstance {
+  SequenceInstantiationId instantiation;
+  std::vector<LocalArgument> arguments;
+  std::vector<ExprId> outputs;
+
+  auto operator==(const SequenceInstance&) const -> bool = default;
+};
+
+using SequenceExprData = std::variant<
+    SequenceBoolean, SequenceDelay, SequenceRepetition,
+    SequenceBooleanRepetition, SequenceBinary, SequenceThroughout,
+    SequenceFirstMatch, SequenceMatchItems, SequenceInstance>;
 
 struct SequenceExpr {
   SequenceExprData data;
@@ -73,18 +173,19 @@ struct SequenceExpr {
   auto operator==(const SequenceExpr&) const -> bool = default;
 };
 
-// Whether a sequence standing as a property needs a match to hold, or only the
-// absence of a prefix proving no match can follow (LRM 16.12.2). The source may
-// write neither, and then the assertion statement decides: an obligation reads
-// its sequence weakly and a coverage goal reads it strongly.
-enum class SequenceStrength : std::uint8_t {
+// Whether a property needs what it waits for to come before the run ends, or
+// holds where the run ends first (LRM 16.12.2, 16.12.10). The source may write
+// neither for a sequence standing as a property, and then the assertion
+// statement decides: an obligation reads its sequence weakly and a coverage
+// goal reads it strongly.
+enum class Strength : std::uint8_t {
   kWeak,
   kStrong,
 };
 
 struct PropertySequence {
   SequenceExprId sequence;
-  SequenceStrength strength;
+  Strength strength;
 
   auto operator==(const PropertySequence&) const -> bool = default;
 };
@@ -176,15 +277,113 @@ struct PropertyCase {
   auto operator==(const PropertyCase&) const -> bool = default;
 };
 
+// `nexttime[n] p` and `s_nexttime[n] p`: p, evaluated from n ticks on (LRM
+// 16.12.10).
+struct PropertyNextTime {
+  PropertyExprId operand;
+  std::uint32_t count;
+  Strength strength;
+
+  auto operator==(const PropertyNextTime&) const -> bool = default;
+};
+
+// The operators evaluating a property from the ticks of a range: `always[m:n]
+// p` and `s_always[m:n] p` from every tick of it, `always p` being
+// `always[0:$] p` (LRM 16.12.11); `eventually[m:n] p` and `s_eventually[m:n]
+// p` from some tick of it, `s_eventually p` being `s_eventually[0:$] p` (LRM
+// 16.12.13).
+enum class PropertyRangeOperator : std::uint8_t {
+  kAlways,
+  kEventually,
+};
+
+struct PropertyRange {
+  PropertyRangeOperator op;
+  PropertyExprId operand;
+  TickRange range;
+  Strength strength;
+
+  auto operator==(const PropertyRange&) const -> bool = default;
+};
+
+// `p until q` and its forms (LRM 16.12.12): p holds at every tick before the
+// one at which q holds, and through that tick where the form overlaps
+// (`until_with`, `s_until_with`).
+struct PropertyUntil {
+  PropertyExprId lhs;
+  PropertyExprId rhs;
+  Strength strength;
+  bool overlapping;
+
+  auto operator==(const PropertyUntil&) const -> bool = default;
+};
+
+// What an abort condition settles a property to (LRM 16.12.14): `accept_on`
+// makes it hold, `reject_on` makes it fail.
+enum class AbortOutcome : std::uint8_t {
+  kAccept,
+  kReject,
+};
+
+// `accept_on(b) p`, `reject_on(b) p` and their `sync_` forms (LRM 16.12.14):
+// where b holds while p is evaluated, the property is settled at once. b is
+// read from sampled values; an asynchronous one at every time step, so what it
+// reads is watched for change, and a synchronous one only at the ticks of the
+// clock, where nothing is watched.
+struct PropertyAbort {
+  ExprId condition;
+  std::vector<StaticPrefix> sensitivity;
+  AbortOutcome outcome;
+  bool synchronous;
+  PropertyExprId operand;
+
+  auto operator==(const PropertyAbort&) const -> bool = default;
+};
+
+// An instance of a named property (LRM 16.12), entering its instantiation as
+// a sequence instance does. A recursive property's own instances enter the
+// instantiation they stand within (LRM 16.12.17); its Restriction 4 keeps the
+// actuals substituted along a recursion to finitely many, so the
+// instantiations a recursion enters are finitely many too.
+struct PropertyInstance {
+  PropertyInstantiationId instantiation;
+  std::vector<LocalArgument> arguments;
+
+  auto operator==(const PropertyInstance&) const -> bool = default;
+};
+
 using PropertyExprData = std::variant<
     PropertySequence, PropertyImplication, PropertyFollowedBy, PropertyNot,
-    PropertyBinary, PropertyConditional, PropertyCase>;
+    PropertyBinary, PropertyConditional, PropertyCase, PropertyNextTime,
+    PropertyRange, PropertyUntil, PropertyAbort, PropertyInstance>;
 
 struct PropertyExpr {
   PropertyExprData data;
   source::SpanId span;
 
   auto operator==(const PropertyExpr&) const -> bool = default;
+};
+
+// A declaration of a named sequence or property with the actuals of its
+// formals that are not local variables substituted, as a template's
+// specialization is its pattern with the template arguments substituted: what
+// each instance entering it runs. The local variables it declares exist only
+// inside it, and each entry has its own copy of them (LRM 16.10); their
+// declaration assignments run on entry once the formals are set, then the body.
+struct SequenceInstantiation {
+  std::vector<ProceduralVarId> locals;
+  std::vector<ExprId> initializers;
+  SequenceExprId body;
+
+  auto operator==(const SequenceInstantiation&) const -> bool = default;
+};
+
+struct PropertyInstantiation {
+  std::vector<ProceduralVarId> locals;
+  std::vector<ExprId> initializers;
+  PropertyExprId body;
+
+  auto operator==(const PropertyInstantiation&) const -> bool = default;
 };
 
 // The condition whose truth preempts an evaluation attempt (LRM 16.12), and

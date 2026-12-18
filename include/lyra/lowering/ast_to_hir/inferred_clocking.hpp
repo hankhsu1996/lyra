@@ -18,8 +18,10 @@
 #include "lyra/source/span.hpp"
 
 namespace slang::ast {
+class AssertionInstanceExpression;
 class ClockingBlockSymbol;
 class Expression;
+class HierarchicalReference;
 class Scope;
 class SignalEventControl;
 class Symbol;
@@ -27,6 +29,11 @@ class TimingControl;
 }  // namespace slang::ast
 
 namespace lyra::lowering::ast_to_hir {
+
+// The hierarchical name a sequence or property instance reached its
+// declaration by, or nothing where it named one of its own scope.
+auto ReachedThrough(const slang::ast::AssertionInstanceExpression& instance)
+    -> const slang::ast::HierarchicalReference*;
 
 // The innermost sequence or property instance being expanded whose declaration
 // was reached by a hierarchical name or through an interface port and stands

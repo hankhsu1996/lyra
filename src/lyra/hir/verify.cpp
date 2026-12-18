@@ -385,8 +385,7 @@ struct ArenaReaches {
   const base::Arena<Expr, ExprId>* exprs;
   const base::Arena<Pattern, PatternId>* patterns;
   // The trees a property is written in, which only a procedural body has.
-  const base::Arena<SequenceExpr, SequenceExprId>* sequences = nullptr;
-  const base::Arena<PropertyExpr, PropertyExprId>* properties = nullptr;
+  std::optional<PropertyTrees> properties;
   // The constraints written in it (LRM 18.5, 18.7), which only a procedural
   // body has.
   const base::Arena<Constraint, ConstraintId>* constraints = nullptr;
@@ -396,8 +395,7 @@ struct ArenaReaches {
   explicit ArenaReaches(const ProceduralBody& body)
       : exprs(&body.exprs),
         patterns(&body.patterns),
-        sequences(&body.sequence_exprs),
-        properties(&body.property_exprs),
+        properties(body.Trees().properties),
         constraints(&body.constraints),
         at(body.exprs.size()) {
   }
@@ -456,15 +454,15 @@ struct Reacher {
   }
 
   void ThroughProperty(PropertyExprId id) const {
-    if (reaches->properties == nullptr) {
+    if (!reaches->properties.has_value()) {
       throw InternalError(
           "hir verify: a property was written where no body holds its tree");
     }
     const Reacher from_property{
         .reaches = reaches, .from = std::nullopt, .holder = "a property"};
-    ForEachPropertyOperand(
-        *reaches->properties, *reaches->sequences, id,
-        [&](ExprId e) { from_property(e, OperandSlot::kOperand); });
+    ForEachPropertyOperand(*reaches->properties, id, [&](ExprId e) {
+      from_property(e, OperandSlot::kOperand);
+    });
   }
 
   void ThroughConstraint(ConstraintId id) const {

@@ -674,10 +674,22 @@ auto LowerNamedValueProc(
     // A net (LRM 6.5) is always a structural signal, never a procedural local.
     case Referent::kNetStorage:
       return LowerValueRef(unit_lowerer, frame, target, *named.type, span);
+    // A local variable of a sequence or property is named only inside the
+    // instance declaring it, which declared it before its body was walked
+    // (LRM 16.10).
+    case Referent::kAssertionLocal: {
+      const auto local = proc.LookupProceduralVar(target);
+      if (!local.has_value()) {
+        throw InternalError(
+            "LowerNamedValueProc: a local variable of a sequence or property "
+            "named outside the instance declaring it");
+      }
+      return MakeProceduralVarRefExpr(
+          unit_lowerer, frame, *local, *named.type, span);
+    }
     case Referent::kSpecparam:
     case Referent::kPrimitivePort:
     case Referent::kClockingOutput:
-    case Referent::kAssertionLocal:
     case Referent::kStructureMember:
       return FailOnUnsupportedReferent(referent, frame.InternSpan(span));
     case Referent::kNotAValue:

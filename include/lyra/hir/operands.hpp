@@ -1,13 +1,16 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <span>
 #include <variant>
+#include <vector>
 
 #include "lyra/base/arena.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/base/registry.hpp"
 #include "lyra/hir/assertion.hpp"
 #include "lyra/hir/constraint.hpp"
 #include "lyra/hir/conversion.hpp"
@@ -673,35 +676,77 @@ void ForEachPatternOperand(
       patterns.Get(id).data);
 }
 
+// The trees an assertion's property is written in: its own nodes, the
+// sequences they hold, and what the instances among them enter.
+struct PropertyTrees {
+  const base::Arena<PropertyExpr, PropertyExprId>* properties;
+  const base::Arena<SequenceExpr, SequenceExprId>* sequences;
+  const base::Arena<SequenceInstantiation, SequenceInstantiationId>*
+      sequence_instantiations;
+  const base::Registry<PropertyInstantiation, PropertyInstantiationId>*
+      property_instantiations;
+};
+
 // The expressions a sequence holds are the Boolean expressions it is built
-// from (LRM 16.7).
+// from (LRM 16.7), what it does to its local variables and calls at a match
+// (LRM 16.10, 16.11), and what sets and hands back the local variables of each
+// instance (LRM 16.8.2, 16.10).
 void ForEachSequenceOperand(
-    const base::Arena<SequenceExpr, SequenceExprId>& sequences,
-    SequenceExprId id, const auto& operand) {
+    const PropertyTrees& trees, SequenceExprId id, const auto& operand) {
+  const auto sequence = [&](SequenceExprId inner) {
+    ForEachSequenceOperand(trees, inner, operand);
+  };
   std::visit(
       Overloaded{
-          [&](const SequenceBoolean& sequence) { operand(sequence.condition); },
-          [&](const SequenceDelay& sequence) {
-            ForEachSequenceOperand(sequences, sequence.head, operand);
-            ForEachSequenceOperand(sequences, sequence.tail, operand);
+          [&](const SequenceBoolean& s) { operand(s.condition); },
+          [&](const SequenceDelay& s) {
+            sequence(s.head);
+            sequence(s.tail);
           },
-          [&](const SequenceRepetition& sequence) {
-            ForEachSequenceOperand(sequences, sequence.body, operand);
+          [&](const SequenceRepetition& s) { sequence(s.body); },
+          [&](const SequenceBooleanRepetition& s) { operand(s.condition); },
+          [&](const SequenceBinary& s) {
+            sequence(s.lhs);
+            sequence(s.rhs);
+          },
+          [&](const SequenceThroughout& s) {
+            operand(s.condition);
+            sequence(s.sequence);
+          },
+          [&](const SequenceFirstMatch& s) { sequence(s.sequence); },
+          [&](const SequenceMatchItems& s) {
+            sequence(s.sequence);
+            for (const ExprId item : s.items) operand(item);
+          },
+          [&](const SequenceInstance& s) {
+            for (const LocalArgument& argument : s.arguments) {
+              operand(argument.actual);
+            }
+            const SequenceInstantiation& entered =
+                trees.sequence_instantiations->Get(s.instantiation);
+            for (const ExprId initializer : entered.initializers)
+              operand(initializer);
+            sequence(entered.body);
+            for (const ExprId output : s.outputs) operand(output);
           }},
-      sequences.Get(id).data);
+      trees.sequences->Get(id).data);
 }
 
-// The expressions a property holds are its sequences' and what an if-else or
-// a case property selects by (LRM 16.12.6, 16.12.16).
+// The expressions a property holds are its sequences', what an if-else or a
+// case property selects by (LRM 16.12.6, 16.12.16), what an abort is
+// conditioned on (LRM 16.12.14), and what sets the local variables of each
+// instance, with those of the instantiation it enters. A recursive property's
+// instantiation is entered again by an instance within its own body (LRM
+// 16.12.17), so it is followed where an instance enters it and not again from
+// within it; `entering` holds the instantiations the walk is within.
 void ForEachPropertyOperand(
-    const base::Arena<PropertyExpr, PropertyExprId>& properties,
-    const base::Arena<SequenceExpr, SequenceExprId>& sequences,
-    PropertyExprId id, const auto& operand) {
+    const PropertyTrees& trees, PropertyExprId id, const auto& operand,
+    std::vector<PropertyInstantiationId>& entering) {
   const auto property = [&](PropertyExprId inner) {
-    ForEachPropertyOperand(properties, sequences, inner, operand);
+    ForEachPropertyOperand(trees, inner, operand, entering);
   };
   const auto sequence = [&](SequenceExprId inner) {
-    ForEachSequenceOperand(sequences, inner, operand);
+    ForEachSequenceOperand(trees, inner, operand);
   };
   std::visit(
       Overloaded{
@@ -731,8 +776,37 @@ void ForEachPropertyOperand(
               property(item.property);
             }
             if (p.default_property.has_value()) property(*p.default_property);
+          },
+          [&](const PropertyNextTime& p) { property(p.operand); },
+          [&](const PropertyRange& p) { property(p.operand); },
+          [&](const PropertyUntil& p) {
+            property(p.lhs);
+            property(p.rhs);
+          },
+          [&](const PropertyAbort& p) {
+            operand(p.condition);
+            property(p.operand);
+          },
+          [&](const PropertyInstance& p) {
+            for (const LocalArgument& argument : p.arguments) {
+              operand(argument.actual);
+            }
+            if (std::ranges::contains(entering, p.instantiation)) return;
+            const PropertyInstantiation& entered =
+                trees.property_instantiations->Get(p.instantiation);
+            entering.push_back(p.instantiation);
+            for (const ExprId initializer : entered.initializers)
+              operand(initializer);
+            property(entered.body);
+            entering.pop_back();
           }},
-      properties.Get(id).data);
+      trees.properties->Get(id).data);
+}
+
+void ForEachPropertyOperand(
+    const PropertyTrees& trees, PropertyExprId id, const auto& operand) {
+  std::vector<PropertyInstantiationId> entering;
+  ForEachPropertyOperand(trees, id, operand, entering);
 }
 
 // The expressions a constraint holds, however deep in its tree (LRM 18.5).
@@ -780,13 +854,12 @@ void ForEachConstraintOperand(
       constraints.Get(id).data);
 }
 
-// The arenas holding the trees one body's expressions name, each null where the
-// holder keeps none of that kind.
+// The arenas holding the trees one body's expressions name, each absent where
+// the holder keeps none of that kind.
 struct TreeArenas {
-  const base::Arena<Pattern, PatternId>* patterns;
-  const base::Arena<PropertyExpr, PropertyExprId>* properties;
-  const base::Arena<SequenceExpr, SequenceExprId>* sequences;
-  const base::Arena<Constraint, ConstraintId>* constraints;
+  const base::Arena<Pattern, PatternId>* patterns = nullptr;
+  std::optional<PropertyTrees> properties;
+  const base::Arena<Constraint, ConstraintId>* constraints = nullptr;
 };
 
 // The reach `ForEachOperand` and `ForEachExpr` take, handing `visit` each
@@ -818,10 +891,10 @@ struct EvaluatedOperands {
     ForEachPatternOperand(*trees.patterns, id, *visit);
   }
   void ThroughProperty(PropertyExprId id) const {
-    if (trees.properties == nullptr || trees.sequences == nullptr) {
+    if (!trees.properties.has_value()) {
       throw InternalError("hir: a property was named where no tree of one is");
     }
-    ForEachPropertyOperand(*trees.properties, *trees.sequences, id, *visit);
+    ForEachPropertyOperand(*trees.properties, id, *visit);
   }
   void ThroughConstraint(ConstraintId id) const {
     if (trees.constraints == nullptr) {

@@ -60,9 +60,6 @@ constexpr CallableBounds kEffectFnStatic{
 constexpr CallableBounds kEffectFnTheAnswer{
     .trait = CalledClosure{.asks = ClosureKind::kFn, .signature = kEffect},
     .outlives = Outlives::kTheAnswer};
-constexpr CallableBounds kEffectFnTheReceiver{
-    .trait = CalledClosure{.asks = ClosureKind::kFn, .signature = kEffect},
-    .outlives = Outlives::kTheReceiver};
 constexpr CallableBounds kEffectFnOnceTheAnswer{
     .trait = CalledClosure{.asks = ClosureKind::kFnOnce, .signature = kEffect},
     .outlives = Outlives::kTheAnswer};
@@ -669,8 +666,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "evaluation_attempts_install",
           .declaration = Method{"Install"},
-          .takes_the_location = false,
-          .callables = {kEffectFnStatic}};
+          .takes_the_location = false};
     case BuiltinFn::kEvaluationAttemptsAllocate:
       return {
           .name = "evaluation_attempts_allocate",
@@ -687,20 +683,15 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "evaluation_attempts_tick",
           .declaration = Method{"Tick"},
           .takes_the_location = false};
-    case BuiltinFn::kEvaluationAttemptsRun:
-      return {
-          .name = "evaluation_attempts_run",
-          .declaration = Method{"Run"},
-          .takes_the_location = false};
     case BuiltinFn::kEvaluationAttemptsTestDisable:
       return {
           .name = "evaluation_attempts_test_disable",
           .declaration = Method{"TestDisable"},
           .takes_the_location = false};
-    case BuiltinFn::kEvaluationAttemptsLiveWord:
+    case BuiltinFn::kEvaluationAttemptsAbortConditionChanged:
       return {
-          .name = "evaluation_attempts_live_word",
-          .declaration = Method{"LiveWord"},
+          .name = "evaluation_attempts_abort_condition_changed",
+          .declaration = Method{"AbortConditionChanged"},
           .takes_the_location = false};
     case BuiltinFn::kEvaluationAttemptsAnswer:
       return {
@@ -711,71 +702,6 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "evaluation_attempts_action_runs",
           .declaration = Method{"ActionRuns"},
-          .takes_the_location = false};
-    case BuiltinFn::kEvaluationAttemptSharedWord:
-      return {
-          .name = "evaluation_attempt_shared_word",
-          .declaration = Method{"SharedWord"},
-          .takes_the_location = false};
-    case BuiltinFn::kEvaluationAttemptLiveWord:
-      return {
-          .name = "evaluation_attempt_live_word",
-          .declaration = Method{"LiveWord"},
-          .takes_the_location = false};
-    case BuiltinFn::kEvaluationAttemptNextUnstepped:
-      return {
-          .name = "evaluation_attempt_next_unstepped",
-          .declaration = Method{"NextUnstepped"},
-          .takes_the_location = false};
-    case BuiltinFn::kEvaluationAttemptBitsAt:
-      return {
-          .name = "evaluation_attempt_bits_at",
-          .declaration = Method{"BitsAt"},
-          .takes_the_location = false};
-    case BuiltinFn::kEvaluationAttemptSetWord:
-      return {
-          .name = "evaluation_attempt_set_word",
-          .declaration = Method{"SetWord"},
-          .takes_the_location = false};
-    case BuiltinFn::kEvaluationAttemptStep:
-      return {
-          .name = "evaluation_attempt_step",
-          .declaration = Method{"Step"},
-          .takes_the_location = false};
-    case BuiltinFn::kEvaluationAttemptSeedWord:
-      return {
-          .name = "evaluation_attempt_seed_word",
-          .declaration = Method{"SeedWord"},
-          .takes_the_location = false};
-    case BuiltinFn::kEvaluationAttemptSeed:
-      return {
-          .name = "evaluation_attempt_seed",
-          .declaration = Method{"Seed"},
-          .takes_the_location = false};
-    case BuiltinFn::kEvaluationAttemptCount:
-      return {
-          .name = "evaluation_attempt_count",
-          .declaration = Method{"Count"},
-          .takes_the_location = false};
-    case BuiltinFn::kEvaluationAttemptPartOf:
-      return {
-          .name = "evaluation_attempt_part_of",
-          .declaration = Method{"PartOf"},
-          .takes_the_location = false};
-    case BuiltinFn::kEvaluationAttemptImplicationAnswer:
-      return {
-          .name = "evaluation_attempt_implication_answer",
-          .declaration = Method{"ImplicationAnswer"},
-          .takes_the_location = false};
-    case BuiltinFn::kEvaluationAttemptImplicationNonvacuous:
-      return {
-          .name = "evaluation_attempt_implication_nonvacuous",
-          .declaration = Method{"ImplicationNonvacuous"},
-          .takes_the_location = false};
-    case BuiltinFn::kEvaluationAttemptResolve:
-      return {
-          .name = "evaluation_attempt_resolve",
-          .declaration = Method{"Resolve"},
           .takes_the_location = false};
     case BuiltinFn::kWaitOnPropertyEvaluation:
       return {
@@ -794,7 +720,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "bind_property_evaluation",
           .declaration = Method{"Bind"},
           .takes_the_location = false,
-          .callables = {kEffectFnTheReceiver, kAttemptClosureFnMutTheReceiver}};
+          .callables = {kAttemptClosureFnMutTheReceiver}};
     case BuiltinFn::kTimerBind:
       return {
           .name = "timer_bind",

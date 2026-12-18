@@ -17,6 +17,7 @@
 #include <slang/ast/Symbol.h>
 #include <slang/ast/TimingControl.h>
 #include <slang/ast/expressions/CallExpression.h>
+#include <slang/ast/expressions/MiscExpressions.h>
 #include <slang/ast/symbols/MemberSymbols.h>
 #include <slang/parsing/KnownSystemName.h>
 
@@ -43,17 +44,23 @@ auto ScopeBeside(const slang::ast::Symbol& declared)
 
 }  // namespace
 
+auto ReachedThrough(const slang::ast::AssertionInstanceExpression& instance)
+    -> const slang::ast::HierarchicalReference* {
+  return instance.hierRef.target != nullptr ? &instance.hierRef : nullptr;
+}
+
 auto ExpansionDeclaringBeside(
     const WalkFrame& frame, const slang::ast::Symbol& declared)
     -> const ExpansionInstance* {
-  for (const ExpansionInstance& instance :
+  for (const ExpansionInstance& expansion :
        std::views::reverse(frame.expansion_stack)) {
-    if (instance.reached_through == nullptr ||
-        &declared == instance.declaration ||
-        ScopeBeside(declared) != ScopeBeside(*instance.declaration)) {
+    const slang::ast::Symbol& declaration = expansion.instance->symbol;
+    if (ReachedThrough(*expansion.instance) == nullptr ||
+        &declared == &declaration ||
+        ScopeBeside(declared) != ScopeBeside(declaration)) {
       continue;
     }
-    return &instance;
+    return &expansion;
   }
   return nullptr;
 }
@@ -134,8 +141,10 @@ auto WrittenClockEntries(
           event.expr.as<slang::ast::CallExpression>().subroutine)
           .scope->asSymbol();
   const auto innermost_first = frame.expansion_stack | std::views::reverse;
-  const auto instance = std::ranges::find(
-      innermost_first, &declaration, &ExpansionInstance::declaration);
+  const auto instance = std::ranges::find_if(
+      innermost_first, [&](const ExpansionInstance& expansion) {
+        return &expansion.instance->symbol == &declaration;
+      });
   if (instance == innermost_first.end()) {
     throw InternalError(
         "ResolvedClockEntries: an '$inferred_clock' stood outside every "

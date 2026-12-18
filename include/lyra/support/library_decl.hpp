@@ -169,9 +169,6 @@ enum class LibraryDecl : std::uint8_t {
   // yet begun. An attempt's closure is made in the storage it hands out and
   // kept there, as a region's deferred effects keep theirs.
   kEvaluationAttempts,
-  // LRM 16.14.1 one of those attempts, which its closure is handed while
-  // it steps it and reaches only where it lies.
-  kEvaluationAttempt,
   // LRM 20.11 what the assertion control tasks set for one assertion, expect
   // statement or violation report. It is also where the statement's violation
   // reports (LRM 12.4.2.1) and a procedural concurrent assertion's pending
@@ -1436,7 +1433,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     }
     case LibraryDecl::kPropertyEvaluationWait: {
       static constexpr LibraryDeclData kPropertyEvaluationWait = kWait(
-          "property evaluation wait", "property_evaluation_wait", 504,
+          "property evaluation wait", "property_evaluation_wait", 984,
           "lyra::runtime::PropertyEvaluationAwaiter");
       return &kPropertyEvaluationWait;
     }
@@ -1579,11 +1576,6 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         return declaration;
       }();
       return &kEvaluationAttempts;
-    }
-    case LibraryDecl::kEvaluationAttempt: {
-      static constexpr LibraryDeclData kEvaluationAttempt = kKeptStorage(
-          "concurrent assertion attempt", "lyra::runtime::EvaluationAttempt");
-      return &kEvaluationAttempt;
     }
     case LibraryDecl::kAssertionControl: {
       static constexpr LibraryDeclData kAssertionControl = [] {
