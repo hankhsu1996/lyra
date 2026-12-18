@@ -27,7 +27,8 @@ note: in 'Test' at time 0
   the scope of the running process for a failure the tool raises.
 - The line a design's own severity task prints (`$info`, `$warning`, `$error`, `$fatal`, and an
   assertion's default report) uses the severity that task names (LRM 20.10), since the line is the
-  design's.
+  design's. A severity task in the tool's own text makes a report of the tool's, which opens with
+  one of the three words.
 
 ## The text
 
@@ -66,9 +67,20 @@ note: in 'Test' at time 0
 - **A report the compiler makes is told once, however many times the work finds it.** One text is
   lowered once for each of several parameter values and finds the same thing each time, so the one
   place the compiler's stages report to passes over a report equal to one it already holds, an error
-  as much as a warning, and counts only what it holds, as rustc's diagnostic context does. A report
-  made while a design runs is an event of the run and is told each time it happens. What found a
-  report still records it, since a result kept and used again tells what it told when it was made.
+  as much as a warning, and counts only what it holds, as rustc's diagnostic context does. What
+  found a report still records it, since a result kept and used again tells what it told when it was
+  made.
+- **A report made while a design runs is told every time the run makes it.** The standard asks for
+  one each time an operation meets its condition -- a read of an associative array with no such
+  entry, a write past a bounded queue's end, a `unique` violation -- and each time a severity task
+  is called, so a loop reaching one read makes as many reports as it reads. A run whose command line
+  says `+lyra+warning+repeat+limit=<count>` writes each warning of the tool's at most that many
+  times; a note under the last one written says it is not shown again, and a note as the run ends
+  says how many were not shown at how many places. A warning is one by its first line -- its place,
+  its word and its text -- and its context note is not part of that, since the time differs every
+  time. The limit reaches nothing else: an error, a warning about no place, a design's own severity
+  task and a line saying what the run did are written every time, and what the run does and how it
+  ends are what they are without it.
 - **A report carries no classification nothing reads.** A field beside the code and its kind is
   added together with what reads it, since one nobody reads is an answer nothing keeps true.
 

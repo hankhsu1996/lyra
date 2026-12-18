@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
@@ -28,6 +29,11 @@ class RuntimeEffects;
 [[nodiscard]] auto MatchPlusargPrefix(
     std::span<const std::string> plusargs, std::string_view prefix)
     -> std::optional<std::string_view>;
+
+// The whole of `text` read as a count in decimal, as an option of the run's own
+// gives one; none where any of it is not.
+[[nodiscard]] auto CountOf(std::string_view text)
+    -> std::optional<std::uint64_t>;
 
 // LRM 21.6 $test$plusargs. Returns 1 on prefix match, 0 otherwise, as an SV
 // `int`.

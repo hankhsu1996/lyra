@@ -1,12 +1,16 @@
 #include "lyra/runtime/plusargs.hpp"
 
 #include <cctype>
+#include <charconv>
 #include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #include "lyra/base/simulation_error.hpp"
@@ -140,6 +144,17 @@ auto MatchPlusargPrefix(
     }
   }
   return std::nullopt;
+}
+
+auto CountOf(std::string_view text) -> std::optional<std::uint64_t> {
+  std::uint64_t count = 0;
+  const char* const last = std::to_address(text.end());
+  const auto [end, error] =
+      std::from_chars(std::to_address(text.begin()), last, count);
+  if (error != std::errc{} || end != last) {
+    return std::nullopt;
+  }
+  return count;
 }
 
 auto TestPlusargs(RuntimeEffects& runtime, const value::String& user_string)

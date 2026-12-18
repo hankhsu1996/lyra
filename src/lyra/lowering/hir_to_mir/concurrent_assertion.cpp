@@ -1230,7 +1230,7 @@ auto LowerExpectStmt(
   if (!pass) return std::unexpected(std::move(pass.error()));
   diag::Result<mir::Block> fail = mir::Block{};
   if (!expect.fail_stmt.has_value()) {
-    AppendToolReportStmt(
+    AppendSeverityTaskStmt(
         process.Owner().Unit(), inner.WithBlock(&*fail), support::kErrorReport,
         base::DiagMessage("expect failed"));
   } else if (HasRealArm(process.HirBody(), expect.fail_stmt)) {

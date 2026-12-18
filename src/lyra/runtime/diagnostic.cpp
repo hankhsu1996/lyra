@@ -18,6 +18,7 @@
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/file_table.hpp"
+#include "lyra/runtime/plusargs.hpp"
 #include "lyra/runtime/scope.hpp"
 #include "lyra/value/string.hpp"
 
@@ -57,9 +58,35 @@ auto ToolSeverityText(Severity s) -> std::string_view {
   return "note";
 }
 
+// A count and its noun, singular for one.
+auto Counted(std::uint64_t count, std::string_view noun) -> std::string {
+  return std::format("{} {}{}", count, noun, count == 1 ? "" : "s");
+}
+
 }  // namespace
 
-DiagnosticDispatcher::DiagnosticDispatcher(FileTable& files) : files_(&files) {
+auto ReadWarningRepeatLimit(std::span<const std::string> plusargs)
+    -> WarningRepeatLimit {
+  WarningRepeatLimit read;
+  for (const std::string& argument : plusargs) {
+    const std::string_view text(argument);
+    if (!text.starts_with(kWarningRepeatLimitOption)) {
+      continue;
+    }
+    const std::string_view given =
+        text.substr(kWarningRepeatLimitOption.size());
+    const std::optional<std::uint64_t> count = CountOf(given);
+    read = {
+        .shown = count == 0 ? std::nullopt : count,
+        .unread = count.has_value() ? std::nullopt
+                                    : std::optional{std::string(given)}};
+  }
+  return read;
+}
+
+DiagnosticDispatcher::DiagnosticDispatcher(
+    FileTable& files, std::optional<std::uint64_t> warning_repeat_limit)
+    : files_(&files), warning_repeat_limit_(warning_repeat_limit) {
 }
 
 void DiagnosticDispatcher::Write(std::string_view text) {
@@ -94,37 +121,32 @@ void DiagnosticDispatcher::EmitFatal(
   EmitInScope(Severity::kFatal, text.View(), scope.View(), at);
 }
 
-void DiagnosticDispatcher::EmitInfoAtCaller(
+void DiagnosticDispatcher::ReportInfo(
     const lyra::value::ByteString& text, base::SourceLocation at) {
-  EmitUnderProcedure(
-      Severity::kInfo, SeverityText(Severity::kInfo), at, text.View(), {});
+  EmitUnderProcedure(Severity::kInfo, at, text.View(), {});
 }
 
-void DiagnosticDispatcher::EmitWarningAtCaller(
+void DiagnosticDispatcher::ReportWarning(
     const lyra::value::ByteString& text, base::SourceLocation at) {
-  EmitUnderProcedure(
-      Severity::kWarning, SeverityText(Severity::kWarning), at, text.View(),
-      {});
+  EmitUnderProcedure(Severity::kWarning, at, text.View(), {});
 }
 
-void DiagnosticDispatcher::EmitErrorAtCaller(
+void DiagnosticDispatcher::ReportError(
     const lyra::value::ByteString& text, base::SourceLocation at) {
-  EmitUnderProcedure(
-      Severity::kError, SeverityText(Severity::kError), at, text.View(), {});
+  EmitUnderProcedure(Severity::kError, at, text.View(), {});
 }
 
-void DiagnosticDispatcher::EmitFatalAtCaller(
+void DiagnosticDispatcher::ReportFatal(
     const lyra::value::ByteString& text, base::SourceLocation at) {
-  EmitUnderProcedure(
-      Severity::kFatal, SeverityText(Severity::kFatal), at, text.View(), {});
+  EmitUnderProcedure(Severity::kFatal, at, text.View(), {});
 }
 
 void DiagnosticDispatcher::Report(
     Severity severity, const base::DiagMessage& message,
     std::span<const base::DiagMessage> notes) {
   EmitUnderProcedure(
-      severity, ToolSeverityText(severity),
-      base::BoundSourceLocation(message.Text()), message.Text(), notes);
+      severity, base::BoundSourceLocation(message.Text()), message.Text(),
+      notes);
 }
 
 void DiagnosticDispatcher::Report(
@@ -132,27 +154,40 @@ void DiagnosticDispatcher::Report(
     const base::DiagMessage& message,
     std::span<const base::DiagMessage> notes) {
   EmitUnderProcedure(
-      severity, ToolSeverityText(severity),
-      static_cast<base::SourceLocation>(no_location), message.Text(), notes);
+      severity, static_cast<base::SourceLocation>(no_location), message.Text(),
+      notes);
 }
 
 void DiagnosticDispatcher::ReportAt(
     base::SourceLocation at, Severity severity,
     const base::DiagMessage& message) {
-  EmitUnderProcedure(
-      severity, ToolSeverityText(severity), at, message.Text(), {});
+  EmitUnderProcedure(severity, at, message.Text(), {});
 }
 
 void DiagnosticDispatcher::ReportInternalError(
     base::SourceLocation at, std::string_view invariant) {
   EmitUnderProcedure(
-      Severity::kError, ToolSeverityText(Severity::kError), at,
-      std::format("internal error: {}", invariant), {});
+      Severity::kError, at, std::format("internal error: {}", invariant), {});
   Line(BugReportRequest());
 }
 
 void DiagnosticDispatcher::Line(std::string_view line) {
   Write(std::format("{}\n", line));
+}
+
+void DiagnosticDispatcher::ReportWarningsNotShown() {
+  if (warnings_not_shown_ == 0) {
+    return;
+  }
+  Emit(
+      Severity::kInfo, ToolSeverityText(Severity::kInfo), {},
+      base::DiagMessage(
+          "{} repeated at {} {} not shown",
+          Counted(warnings_not_shown_, "warning"),
+          Counted(places_not_shown_, "place"),
+          warnings_not_shown_ == 1 ? "was" : "were")
+          .Text(),
+      std::nullopt, {});
 }
 
 auto DiagnosticDispatcher::ReportedFatal() const -> bool {
@@ -174,14 +209,41 @@ void DiagnosticDispatcher::EmitInScope(
 
 // A report of the tool's own is placed where the operation it is about was
 // written. One about no place -- the tool failed the design under no statement
-// of its own -- is placed where the procedure it is made under is written.
+// of its own -- is placed where the procedure it is made under is written, and
+// is no place a repeat limit can count by. The last warning a limit shows says
+// so under it, where the reader sees which warning is meant.
 void DiagnosticDispatcher::EmitUnderProcedure(
-    Severity severity, std::string_view word, base::SourceLocation at,
-    std::string_view body, std::span<const base::DiagMessage> notes) {
+    Severity severity, base::SourceLocation at, std::string_view body,
+    std::span<const base::DiagMessage> notes) {
   const Context context = context_ ? context_() : Context{};
-  Emit(
-      severity, word, at.IsValid() ? at : context.written_at, body,
-      context_ ? std::optional{ContextNoteOf(context)} : std::nullopt, notes);
+  const base::SourceLocation place = at.IsValid() ? at : context.written_at;
+  const std::string_view word = ToolSeverityText(severity);
+  const std::optional<ContextNote> context_note =
+      context_ ? std::optional{ContextNoteOf(context)} : std::nullopt;
+  if (!warning_repeat_limit_.has_value() || severity != Severity::kWarning ||
+      !at.IsValid()) {
+    Emit(severity, word, place, body, context_note, notes);
+    return;
+  }
+  const std::uint64_t limit = *warning_repeat_limit_;
+  base::StringOutputStream first_line;
+  PrintReport(first_line, place, word, body, std::nullopt, {});
+  const std::uint64_t made = ++warnings_made_[std::move(first_line).Text()];
+  if (made < limit) {
+    Emit(severity, word, place, body, context_note, notes);
+    return;
+  }
+  if (made == limit) {
+    const base::DiagMessage not_again("this warning is not shown again");
+    std::vector<base::DiagMessage> last(notes.begin(), notes.end());
+    last.push_back(not_again);
+    Emit(severity, word, place, body, context_note, last);
+    return;
+  }
+  if (made == limit + 1) {
+    ++places_not_shown_;
+  }
+  ++warnings_not_shown_;
 }
 
 void DiagnosticDispatcher::Emit(

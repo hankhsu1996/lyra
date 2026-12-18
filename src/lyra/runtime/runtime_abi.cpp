@@ -2397,28 +2397,28 @@ void lyra_rt_emit_fatal(
           SourceLocationAt(location));
 }
 
-void lyra_rt_emit_info_at_caller(
+void lyra_rt_report_info(
     void* dispatcher, const void* text, const void* location) {
   static_cast<DiagnosticDispatcher*>(dispatcher)
-      ->EmitInfoAtCaller(Read<ByteString>(text), SourceLocationAt(location));
+      ->ReportInfo(Read<ByteString>(text), SourceLocationAt(location));
 }
 
-void lyra_rt_emit_warning_at_caller(
+void lyra_rt_report_warning(
     void* dispatcher, const void* text, const void* location) {
   static_cast<DiagnosticDispatcher*>(dispatcher)
-      ->EmitWarningAtCaller(Read<ByteString>(text), SourceLocationAt(location));
+      ->ReportWarning(Read<ByteString>(text), SourceLocationAt(location));
 }
 
-void lyra_rt_emit_error_at_caller(
+void lyra_rt_report_error(
     void* dispatcher, const void* text, const void* location) {
   static_cast<DiagnosticDispatcher*>(dispatcher)
-      ->EmitErrorAtCaller(Read<ByteString>(text), SourceLocationAt(location));
+      ->ReportError(Read<ByteString>(text), SourceLocationAt(location));
 }
 
-void lyra_rt_emit_fatal_at_caller(
+void lyra_rt_report_fatal(
     void* dispatcher, const void* text, const void* location) {
   static_cast<DiagnosticDispatcher*>(dispatcher)
-      ->EmitFatalAtCaller(Read<ByteString>(text), SourceLocationAt(location));
+      ->ReportFatal(Read<ByteString>(text), SourceLocationAt(location));
 }
 
 void lyra_rt_promise_construct(void* storage, void* frame) {

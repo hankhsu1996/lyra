@@ -50,6 +50,7 @@ using conformance::framework::RunShellScript;
 using conformance::framework::RunUnderAddressLimit;
 using lyra::test::CompilesAtOnce;
 using lyra::test::CountEntries;
+using lyra::test::CountOccurrences;
 using lyra::test::KeptActions;
 using lyra::test::ReadJson;
 using lyra::test::ReadWholeFile;
@@ -831,16 +832,6 @@ TEST(LyraManifest, RefusesAForeignSourceCompiledTwoWays) {
       other.stderr_text.find("is named twice, with different macros"),
       std::string::npos)
       << other.stderr_text;
-}
-
-auto CountOccurrences(std::string_view text, std::string_view needle)
-    -> std::size_t {
-  std::size_t count = 0;
-  for (std::size_t at = text.find(needle); at != std::string_view::npos;
-       at = text.find(needle, at + needle.size())) {
-    ++count;
-  }
-  return count;
 }
 
 // A port of the supported library `name` in a store a run is given, its cell

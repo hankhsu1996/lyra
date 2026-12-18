@@ -217,26 +217,35 @@ struct DelayRead {
 [[nodiscard]] auto BuildHierarchicalNameExpr(
     const mir::CompilationUnit& unit, const WalkFrame& frame) -> mir::ExprId;
 
-// The call handing one report to the diagnostic broker through `entries` (LRM
-// 20.10): the text already formatted, and, in the design's own code, the name
-// of the scope the call is written in, built in the block `frame` builds into.
-// Where the report is placed is where the call is written, which every call of
-// an entry that reports is handed. Composing the text is where reports differ
-// -- a severity task formats the design's own values, while a report the tool
-// writes on its own behalf has fixed words -- and issuing one is where they do
-// not. Returned detached, because the severity that ends the run has a
-// statement of its own to follow it.
+// The call a severity task makes of the diagnostic broker through `entries`
+// (LRM 20.10): the text already formatted, and, in the design's own code, the
+// name of the scope the call is written in, built in the block `frame` builds
+// into. In the tool's own text it is a report of the tool's. Where the report
+// is placed is where the call is written, which every call of an entry that
+// reports is handed. Returned detached, because the severity that ends the run
+// has a statement of its own to follow it.
 [[nodiscard]] auto BuildReportCallExpr(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
     support::ReportEntries entries, mir::ExprId diagnostic_id,
     mir::ExprId text_id) -> mir::Expr;
 
-// Appends to the block `frame` builds into the statement issuing one
-// severity-fixed report whose text the tool composed rather than the design.
-// Every report Lyra writes on its own behalf is this one statement -- an
-// assertion that failed with no action block of its own, an assignment a
-// destination's type did not admit -- because what separates them is the
-// severity and the words and nothing else.
+// The call a report of the tool's makes of the diagnostic broker through
+// `entries`, with its text already formatted: a check the tool makes inline, or
+// a severity task in the tool's own text.
+[[nodiscard]] auto BuildToolReportCallExpr(
+    const mir::CompilationUnit& unit, support::ReportEntries entries,
+    mir::ExprId diagnostic_id, mir::ExprId text_id) -> mir::Expr;
+
+// Appends to the block `frame` builds into the statement calling a severity
+// task with fixed words, as an assertion with no action block of its own calls
+// `$error` (LRM 16.3).
+void AppendSeverityTaskStmt(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    support::ReportEntries entries, base::DiagMessage text);
+
+// Appends to the block `frame` builds into the statement reporting, in fixed
+// words, a check the tool makes inline: an assignment a destination's type did
+// not admit, a task no connected module defines.
 void AppendToolReportStmt(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
     support::ReportEntries entries, base::DiagMessage text);

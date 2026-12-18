@@ -802,13 +802,14 @@ enum class BuiltinFn : std::uint16_t {
   kEmitWarning,
   kEmitError,
   kEmitFatal,
-  // The same reports, made by a body that reports at its caller, whose scopes
-  // mean nothing to the design's author: each names the procedure that was
-  // running, as a failure the tool raises does.
-  kEmitInfoAtCaller,
-  kEmitWarningAtCaller,
-  kEmitErrorAtCaller,
-  kEmitFatalAtCaller,
+  // A report of the tool's at one severity, its text formatted by the program:
+  // a severity task in the tool's own library text, or a check the tool makes
+  // inline. None of the tool's scopes was written by the design's author, so
+  // each names the procedure that was running.
+  kReportInfo,
+  kReportWarning,
+  kReportError,
+  kReportFatal,
   // LRM 20.4.3 `$timeformat` display state on `RuntimeEffects`. `TimeFormat`
   // reads the current state, threaded into `Format` as the `%t` operand. The
   // setter takes the four `%t` display arguments (units power, precision,
@@ -1932,26 +1933,21 @@ enum class BuiltinFn : std::uint16_t {
 };
 
 // The two entries of the diagnostic broker a report at one severity is made
-// through (LRM 20.10): one naming the scope the call is written in, for the
-// design's own code, and one naming the procedure that was running, for a body
-// that reports at its caller, none of whose scopes the design's author wrote.
+// through, by who makes it: the design's own code, whose every call is
+// reported naming the scope the call is written in (LRM 20.10), and the tool.
 struct ReportEntries {
-  BuiltinFn in_scope;
-  BuiltinFn at_caller;
+  BuiltinFn design;
+  BuiltinFn tool;
 };
 
 inline constexpr ReportEntries kInfoReport{
-    .in_scope = BuiltinFn::kEmitInfo,
-    .at_caller = BuiltinFn::kEmitInfoAtCaller};
+    .design = BuiltinFn::kEmitInfo, .tool = BuiltinFn::kReportInfo};
 inline constexpr ReportEntries kWarningReport{
-    .in_scope = BuiltinFn::kEmitWarning,
-    .at_caller = BuiltinFn::kEmitWarningAtCaller};
+    .design = BuiltinFn::kEmitWarning, .tool = BuiltinFn::kReportWarning};
 inline constexpr ReportEntries kErrorReport{
-    .in_scope = BuiltinFn::kEmitError,
-    .at_caller = BuiltinFn::kEmitErrorAtCaller};
+    .design = BuiltinFn::kEmitError, .tool = BuiltinFn::kReportError};
 inline constexpr ReportEntries kFatalReport{
-    .in_scope = BuiltinFn::kEmitFatal,
-    .at_caller = BuiltinFn::kEmitFatalAtCaller};
+    .design = BuiltinFn::kEmitFatal, .tool = BuiltinFn::kReportFatal};
 
 // A function the library declares in a scope of its own: the scope, and the
 // function's name in it. The object the entry acts on, where it has one, is its
