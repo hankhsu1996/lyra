@@ -1288,8 +1288,7 @@ enum class BuiltinFn : std::uint16_t {
   // holds no value, as C++'s reserved placement `operator new(size_t, void*)`
   // answers its argument: a placement new-expression naming it builds its value
   // there. It is how a container's own code puts an element into storage it
-  // took, and how a reaction's setup builds its wait in the storage the
-  // reaction holds for one, which a wait cannot be moved into.
+  // took.
   kDefaultPlacementNew,
   // Fresh storage from the run's recycler of storage of one size, whose free
   // list is empty, as LLVM's `RecyclingAllocator` asks its allocator for
@@ -1613,7 +1612,7 @@ enum class BuiltinFn : std::uint16_t {
   // static process is and starting none (LRM 10.3, 18.14.1): it holds its place
   // among the processes seeded from the instance whose text creates it.
   kSeedCarriedDriver,
-  // A reaction's setup has the reaction wait from here on, as a frame holding
+  // A reaction's setup makes the reaction wait from here on, as a frame holding
   // the wait of the same construct would: on an event control, on the implicit
   // list of an `always_comb` or `always_latch` told each change or the net
   // change of an interval, or as a continuous process. The reaction holds the
@@ -2253,10 +2252,10 @@ struct RuntimeEntry {
   // task): the declaration of that construct's own class. The entry builds
   // what is waited for; the stop is the caller's.
   std::optional<LibraryDecl> builds_wait = std::nullopt;
-  // Where a rewrite compiles a static process whose body stops only at the
-  // wait the entry builds as a reaction, the entry having that reaction wait
-  // as a frame holding the wait would: it takes the reaction ahead of the same
-  // operands, and the reaction holds what the wait would.
+  // The entry that makes a reaction wait as a frame holding this entry's wait
+  // would, where a rewrite compiles a static process whose body stops only at
+  // that wait as a reaction: it takes the reaction ahead of the same operands,
+  // and the reaction holds what the wait would.
   std::optional<BuiltinFn> as_a_reaction = std::nullopt;
   // Whether the entry is handed the report the evaluation calling it states
   // what it reaches in (LRM 9.4.2), null where that evaluation makes none. It

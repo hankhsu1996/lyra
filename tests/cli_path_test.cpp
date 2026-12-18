@@ -2451,13 +2451,14 @@ TEST(LyraRun, OutputLostAndNeverToldOfFailsTheRun) {
 
 // Work a process deferred runs while no process does, often after that
 // process has ended, and its report names the instance of the procedure that
-// made it all the same (LRM 20.10): a nonblocking update, one a fork made, a
-// `$strobe` argument, a dump starting at the end of the time step (LRM 21.7),
-// a tick of the property an `expect` waits for (LRM 16.17), whichever
-// instance's process the tick's clock moved under, and a continuous
-// assignment's delayed propagation (LRM 10.3.3). The coverage database,
-// written once the run is over (LRM 19.9), is reported at the covergroup whose
-// data it could not keep, in that covergroup's instance.
+// made it all the same (LRM 20.10): a nonblocking update, delayed or not, one
+// a fork or a task made (LRM 10.4.2), a `$strobe` argument, one a variable's
+// initializer made before any process runs (LRM 10.5), a dump starting at the
+// end of the time step (LRM 21.7), a tick of the property an `expect` waits
+// for (LRM 16.17), whichever instance's process the tick's clock moved under,
+// and a continuous assignment's delayed propagation (LRM 10.3.3). The coverage
+// database, written once the run is over (LRM 19.9), is reported at the
+// covergroup whose data it could not keep, in that covergroup's instance.
 TEST(LyraRun, DeferredWorkReportsAtTheStatementThatDeferredIt) {
   const std::string& backend = ThePathName();
   const auto lyra = ResolveLyra();
@@ -2484,45 +2485,79 @@ TEST(LyraRun, DeferredWorkReportsAtTheStatementThatDeferredIt) {
         "endmodule\n",
         body);
   };
-  const std::string grew =
-      "warning: a bounded queue grew past its declared bound, and the elements "
-      "past it were dropped\nnote: in 'Test.s' at time 0";
-  const std::string null_handle =
-      "error: a member reached through a null object handle\nnote: in 'Test.s' "
-      "at time 0";
+  const auto grew = [](int time) {
+    return std::format(
+        "warning: a bounded queue grew past its declared bound, and the "
+        "elements past it were dropped\nnote: in 'Test.s' at time {}",
+        time);
+  };
+  const auto null_handle = [](int time) {
+    return std::format(
+        "error: a member reached through a null object handle\nnote: in "
+        "'Test.s' at time {}",
+        time);
+  };
+  const auto short_cast = [](int time) {
+    return std::format(
+        "error: a bit-stream cast's operand does not hold as many bits as its "
+        "type\nnote: in 'Test.s' at time {}",
+        time);
+  };
   struct DeferredWork {
     std::string_view file;
     std::string_view body;
     std::string report;
   };
-  const std::array<DeferredWork, 10> deferred_work{{
+  const std::array<DeferredWork, 14> deferred_work{{
       {.file = "update.sv",
        .body = "  initial q <= big;\n",
-       .report = "update.sv:9:11: " + grew},
+       .report = "update.sv:9:11: " + grew(0)},
+      {.file = "delayed_update.sv",
+       .body = "  initial q <= #2 big;\n",
+       .report = "delayed_update.sv:9:11: " + grew(2)},
       {.file = "null_update.sv",
        .body = "  initial nul.v <= 1;\n",
-       .report = "null_update.sv:9:11: " + null_handle},
+       .report = "null_update.sv:9:11: " + null_handle(0)},
       {.file = "fork_update.sv",
        .body = "  initial begin\n"
                "    fork\n"
                "      q <= big;\n"
                "    join_none\n"
                "  end\n",
-       .report = "fork_update.sv:11:7: " + grew},
+       .report = "fork_update.sv:11:7: " + grew(0)},
       {.file = "fork_null_update.sv",
        .body = "  initial begin\n"
                "    fork\n"
                "      nul.v <= 1;\n"
                "    join_none\n"
                "  end\n",
-       .report = "fork_null_update.sv:11:7: " + null_handle},
+       .report = "fork_null_update.sv:11:7: " + null_handle(0)},
+      {.file = "fork_delayed_null_update.sv",
+       .body = "  initial begin\n"
+               "    fork\n"
+               "      nul.v <= #3 1;\n"
+               "    join_none\n"
+               "  end\n",
+       .report = "fork_delayed_null_update.sv:11:7: " + null_handle(3)},
+      {.file = "task_update.sv",
+       .body = "  task t;\n"
+               "    q <= #2 big;\n"
+               "  endtask\n"
+               "  initial t();\n",
+       .report = "task_update.sv:10:5: " + grew(2)},
       {.file = "strobe.sv",
        .body = "  initial begin\n"
                "    d = new[3];\n"
                "    $strobe(\"%0d\", int'({<<{d}}));\n"
                "  end\n",
-       .report = "strobe.sv:11:20: error: a bit-stream cast's operand does not "
-                 "hold as many bits as its type\nnote: in 'Test.s' at time 0"},
+       .report = "strobe.sv:11:20: " + short_cast(0)},
+      {.file = "initializer_strobe.sv",
+       .body = "  function automatic int f();\n"
+               "    $strobe(\"%0d\", int'({<<{d}}));\n"
+               "    return 0;\n"
+               "  endfunction\n"
+               "  int x = f();\n",
+       .report = "initializer_strobe.sv:10:20: " + short_cast(0)},
       {.file = "dumpvars.sv",
        .body = "  initial begin\n"
                "    $dumpfile(\"/no/such/dir/x.vcd\");\n"
@@ -2535,11 +2570,15 @@ TEST(LyraRun, DeferredWorkReportsAtTheStatementThatDeferredIt) {
        .report = "dumpports.sv:9:11: error: the dump file "
                  "'/no/such/dir/x.evcd' could not be opened\nnote: in 'Test.s' "
                  "at time 0"},
+      {.file = "expect.sv",
+       .body = "  initial begin\n"
+               "    d = new[3];\n"
+               "    expect (@(posedge Test.clk) int'({<<{d}}) == 1);\n"
+               "  end\n",
+       .report = "expect.sv:11:33: " + short_cast(1)},
       {.file = "delayed_assign.sv",
        .body = "  assign #1 q = big;\n",
-       .report = "delayed_assign.sv:9:13: warning: a bounded queue grew past "
-                 "its declared bound, and the elements past it were dropped\n"
-                 "note: in 'Test.s' at time 1"},
+       .report = "delayed_assign.sv:9:13: " + grew(1)},
       {.file = "coverage_database.sv",
        .body = "  bit on;\n"
                "  covergroup cg;\n"
@@ -2550,13 +2589,6 @@ TEST(LyraRun, DeferredWorkReportsAtTheStatementThatDeferredIt) {
        .report = "coverage_database.sv:10:14: warning: cannot write the "
                  "coverage database '/no/such/dir/x.db'\nnote: in 'Test.s' at "
                  "time 1"},
-      {.file = "expect.sv",
-       .body = "  initial begin\n"
-               "    d = new[3];\n"
-               "    expect (@(posedge Test.clk) int'({<<{d}}) == 1);\n"
-               "  end\n",
-       .report = "expect.sv:11:33: error: a bit-stream cast's operand does not "
-                 "hold as many bits as its type\nnote: in 'Test.s' at time 1"},
   }};
   for (const DeferredWork& work : deferred_work) {
     WriteFile(*tmp_or / work.file, in_an_instance(work.body));
@@ -4663,7 +4695,7 @@ TEST(LyraRun, TheRunChargesItsTimeAndMemoryToEachProcedureWhenAsked) {
       "  Leaf a (.clk(clk), .q(q0));\n"
       "  Leaf b (.clk(clk), .q(q1));\n"
       "  int kept [$];\n"
-      "  initial repeat (8) #1 clk = ~clk;\n"
+      "  initial repeat ($test$plusargs(\"long\") ? 16 : 8) #1 clk = ~clk;\n"
       "  initial begin\n"
       "    for (int i = 0; i < 1000; i++) kept.push_back(i);\n"
       "    fork #1; #2; join\n"
@@ -4762,6 +4794,29 @@ TEST(LyraRun, TheRunChargesItsTimeAndMemoryToEachProcedureWhenAsked) {
   ASSERT_TRUE(stats.contains("run")) << stats.dump(2);
   EXPECT_TRUE(stats["run"].contains("busy_ns")) << stats.dump(2);
   EXPECT_TRUE(stats["run"].contains("bytes_allocated")) << stats.dump(2);
+
+  // Run twice as long, the run keeps as many records of its procedures: the
+  // action each rise's failed assertion starts, and the nonblocking updates
+  // each rise makes, refer to a record rather than make one.
+  const std::filesystem::path longer_file = dir / "procedures_longer.json";
+  const auto longer = RunLyraFrom(
+      lyra, dir,
+      std::format(
+          "run --backend {} --runtime-statistics --top Test procedures.sv -- "
+          "+lyra+stats={} +long",
+          backend, longer_file.string()));
+  ASSERT_THAT(longer, ExitedWithCode(0))
+      << longer.stdout_text << longer.stderr_text;
+  const nlohmann::json longer_stats = ReadJson(longer_file);
+  ASSERT_TRUE(longer_stats.contains("work")) << longer_stats.dump(2);
+  const std::int64_t kept_records = stats["work"].value("procedures kept", -1);
+  EXPECT_GT(kept_records, 0) << stats["work"].dump(2);
+  EXPECT_EQ(longer_stats["work"].value("procedures kept", -1), kept_records)
+      << longer_stats["work"].dump(2);
+  EXPECT_GT(
+      longer_stats["work"].value("NBA deferred effects run", 0),
+      stats["work"].value("NBA deferred effects run", 0))
+      << longer_stats["work"].dump(2);
 }
 
 // A reaction is ranked only where one pass can run it twice: one change

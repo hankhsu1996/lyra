@@ -66,7 +66,10 @@ compiler that compiles the design, so the runtime ships in a form each such comp
 - **The static library carries machine code and bitcode in each object.** The bitcode is that of the
   LLVM release Lyra links, because the one link that reads it is the execution backend's link under
   `--lto`. Every other link reads the same objects as machine code. It keeps no frame pointer, as
-  the design's code it is linked with keeps none.
+  the design's code it is linked with keeps none. This build and the sanitizer's below are each
+  linked into a program and never into a shared object, so each is compiled as code of a
+  position-independent executable is, and a thread-local it defines -- the run a thread is running,
+  which every wake reads -- is read off the thread pointer rather than found through a call.
 - **Its sources ship beside it, with how each is compiled.** The C++ backend's design is compiled by
   the user's compiler, of any release or family, and source is the one form every such compiler
   reads. They are stated by the runtime's own build -- the translation units, their include

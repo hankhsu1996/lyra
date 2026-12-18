@@ -9,7 +9,6 @@
 #include "lyra/runtime/delay.hpp"
 #include "lyra/runtime/owned_call.hpp"
 #include "lyra/runtime/region.hpp"
-#include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 
@@ -28,7 +27,7 @@ void Timer::Arm(
     RuntimeEffects& effects, SimDuration ticks, std::int64_t precision_power) {
   Unlink();
   // Armed by the drive it propagates, so it fires in that drive's region set.
-  const RegionSet regions = AsRuntime(effects).RunningContext().regions;
+  const RegionSet regions = AsRuntime(effects).RunningRegions();
   std::visit(
       Overloaded{
           [&](DueLaterInThisTimeStep due) {

@@ -65,13 +65,11 @@ auto Times(std::size_t count) -> std::string {
 // charged to it.
 class RunningAnEffect {
  public:
-  RunningAnEffect(
-      std::atomic<const ProcedureContext*>& in_force,
-      const ProcedureContext& made_by)
+  RunningAnEffect(std::atomic<ProcedureRef>& in_force, ProcedureRef made_by)
       : in_force_(&in_force),
         outer_(in_force.load(std::memory_order_relaxed)),
         charged_(made_by) {
-    in_force.store(&made_by, std::memory_order_release);
+    in_force.store(made_by, std::memory_order_release);
   }
   ~RunningAnEffect() {
     in_force_->store(outer_, std::memory_order_release);
@@ -83,8 +81,8 @@ class RunningAnEffect {
   auto operator=(RunningAnEffect&&) -> RunningAnEffect& = delete;
 
  private:
-  std::atomic<const ProcedureContext*>* in_force_;
-  const ProcedureContext* outer_;
+  std::atomic<ProcedureRef>* in_force_;
+  ProcedureRef outer_;
   ChargedTo<kKeepsStatistics> charged_;
 };
 
@@ -100,8 +98,8 @@ class RunningAnEffect {
 // delayed drive does.
 [[noreturn]] [[gnu::cold]] [[gnu::noinline]] void NothingRunning() {
   throw InternalError(
-      "Runtime::RunningContext: generated code runs only inside a process "
-      "or on no thread, and neither is running");
+      "Runtime: generated code runs only inside a process or on no thread, "
+      "and neither is running");
 }
 
 // The regions LRM 4.5 executes, each of which runs its own events and those of
@@ -508,7 +506,7 @@ void Runtime::ReportSimulationControl(
 }
 
 auto Runtime::ReportContext() const noexcept -> DiagnosticDispatcher::Context {
-  const ProcedureContext procedure = RunningProcedure();
+  const ProcedureContext procedure = ProcedureOf(RunningProcedure());
   return {
       .scope = procedure.scope,
       .time = now_.load(),
@@ -534,7 +532,8 @@ void Runtime::ReportUnsettledSlot(const SlotPasses& passes) {
   };
   std::vector<Counted> counted;
   std::map<ProcedureId, std::size_t> index_of;
-  for (const ProcedureContext& procedure : passes.ran) {
+  for (const ProcedureRef ran : passes.ran) {
+    const ProcedureContext procedure = ProcedureOf(ran);
     if (procedure.id == kNoProcedure.id) {
       continue;
     }
@@ -591,7 +590,8 @@ void Runtime::WriteStatistics() {
   }
   // The run's own share runs up to now, which nothing has charged yet.
   KeptWork& kept = TheKeptWork();
-  Charging::SwitchTo(kept.UsageOf(kNoProcedure));
+  Charging::SwitchTo(kept.UsageOf(ProcedureRef(kNoProcedure)));
+  kept.counts.procedures_kept = procedures_.size();
   std::ofstream out(*file);
   out << RunStatisticsText(kept);
   out.flush();
@@ -781,6 +781,30 @@ auto Runner::Context() const noexcept -> ExecutionContext {
   std::unreachable();
 }
 
+auto Runner::Regions() const noexcept -> RegionSet {
+  switch (kind_) {
+    [[likely]] case RunnerKind::kReaction:
+      return static_cast<const Reaction&>(*this).Regions();
+    case RunnerKind::kCoroutineThread:
+      return static_cast<const CoroutineThread&>(*this).Context().regions;
+    case RunnerKind::kNoThreadRun:
+      return static_cast<const NoThreadRun&>(*this).Context().regions;
+  }
+  std::unreachable();
+}
+
+auto Runner::Procedure() const noexcept -> ProcedureRef {
+  switch (kind_) {
+    [[likely]] case RunnerKind::kReaction:
+      return ProcedureRef(static_cast<const Reaction&>(*this));
+    case RunnerKind::kCoroutineThread:
+      return static_cast<const CoroutineThread&>(*this).Context().procedure;
+    case RunnerKind::kNoThreadRun:
+      return static_cast<const NoThreadRun&>(*this).Context().procedure;
+  }
+  std::unreachable();
+}
+
 // Code on no thread runs as no process.
 auto Runner::ProcessIfMade() -> RuntimeProcess* {
   switch (kind_) {
@@ -823,26 +847,44 @@ auto Runtime::RunningContext() const -> ExecutionContext {
   return running->Context();
 }
 
-auto Runtime::RunningProcedure() const noexcept -> ProcedureContext {
-  const Runner* const running = running_.load(std::memory_order_acquire);
-  return running == nullptr
-             ? *procedure_in_force_.load(std::memory_order_acquire)
-             : running->Context().procedure;
+auto Runtime::RunningRegions() const -> RegionSet {
+  const Runner* const running = RunningExecution();
+  if (running == nullptr) [[unlikely]] {
+    NothingRunning();
+  }
+  return running->Regions();
 }
 
-auto Runtime::RunningMaker() const noexcept -> MakingEffects {
+auto Runtime::RunningProcedure() const noexcept -> ProcedureRef {
   const Runner* const running = running_.load(std::memory_order_acquire);
-  if (running == nullptr) {
-    return *procedure_in_force_.load(std::memory_order_acquire);
+  return running == nullptr
+             ? procedure_in_force_.load(std::memory_order_acquire)
+             : running->Procedure();
+}
+
+auto Runtime::MakeProcedure(Scope* scope, base::SourceLocation written_at)
+    -> ProcedureRef {
+  return ProcedureRef(procedures_.emplace_back(
+      ProcedureContext{
+          .id = NextProcedureId(), .scope = scope, .written_at = written_at}));
+}
+
+auto Runtime::ActionProcedure(
+    ProcedureId deciding, Scope* scope, base::SourceLocation written_at)
+    -> ProcedureRef {
+  const auto key = std::tuple(
+      deciding.value, scope, written_at.IsValid() ? written_at.File() : nullptr,
+      written_at.IsValid() ? written_at.Line() : 0U,
+      written_at.IsValid() ? written_at.Column() : 0U);
+  if (const auto kept = action_procedures_.find(key);
+      kept != action_procedures_.end()) {
+    return kept->second;
   }
-  switch (running->Kind()) {
-    case RunnerKind::kReaction:
-      return &static_cast<const Reaction&>(*running);
-    case RunnerKind::kCoroutineThread:
-    case RunnerKind::kNoThreadRun:
-      return running->Context().procedure;
-  }
-  std::unreachable();
+  const ProcedureRef made = ProcedureRef(procedures_.emplace_back(
+      ProcedureContext{
+          .id = deciding, .scope = scope, .written_at = written_at}));
+  action_procedures_.emplace(key, made);
+  return made;
 }
 
 void Runtime::LeaveNoThread() {
@@ -1043,18 +1085,17 @@ void Runtime::RunRegion(
 // What a deferred body entered to run on no thread ends with the effect running
 // it, however the effect returns.
 void Runtime::RunEffects(support::Region region) {
-  pass_.effects.Drain(
-      [this, region](const ProcedureContext& made_by, const auto& effect) {
-        if constexpr (kKeepsStatistics) {
-          ++TheKeptWork().WorkOf(region).deferred_effects_run;
-        }
-        {
-          const RunningAnEffect running(procedure_in_force_, made_by);
-          const NoThreadRunsScope ends(*this);
-          RunAsLanding(*this, effect);
-        }
-        EndEventExecution();
-      });
+  pass_.effects.Drain([this, region](ProcedureRef made_by, const auto& effect) {
+    if constexpr (kKeepsStatistics) {
+      ++TheKeptWork().WorkOf(region).deferred_effects_run;
+    }
+    {
+      const RunningAnEffect running(procedure_in_force_, made_by);
+      const NoThreadRunsScope ends(*this);
+      RunAsLanding(*this, effect);
+    }
+    EndEventExecution();
+  });
 }
 
 // A timer comes off its queue as it fires, so arming it again from what the
@@ -1108,8 +1149,6 @@ void Runtime::RunExecutions(
     executions_before_checking_ = 1;
   }
   Reaction* evaluating = nullptr;
-  // What each evaluation of a pass alone holds, one after another.
-  ReactionEvaluation evaluation_alone(*this);
   // What runs is published as each execution begins and nowhere else: an
   // evaluation of a pass alone stops nowhere, so nothing it runs needs what ran
   // before it back, and the next execution publishes its own. Whatever runs
@@ -1128,16 +1167,16 @@ void Runtime::RunExecutions(
       }
       ++kept.WorkOf(scheduled.Context().procedure).runs;
     }
-    const ChargedTo<kKeepsStatistics> charged(scheduled.Context().procedure);
+    const ChargedTo<kKeepsStatistics> charged(scheduled);
     if (scheduled.PassesAlone()) {
       Reaction* const reaction = &static_cast<Reaction&>(scheduled);
-      evaluation_alone.Begin(*reaction);
+      evaluation_alone_.Begin(*reaction);
       running_.store(reaction, std::memory_order_release);
       reaction->RunPassAlone(*this, evaluating);
-      if (evaluation_alone.HoldsWhatItMade() || !expired_.Empty())
+      if (evaluation_alone_.HoldsWhatItMade() || !expired_.Empty())
           [[unlikely]] {
         running_.store(nullptr, std::memory_order_release);
-        evaluation_alone.LetGoOfWhatItMade();
+        evaluation_alone_.LetGoOfWhatItMade();
         EndEventExecution();
       }
     } else {
@@ -1208,7 +1247,7 @@ void Runtime::RunExecutions(
       ResumeUnwind(ran.error());
     }
     std::exchange(evaluating, nullptr)->LandUnwound(*this, ran.error());
-    evaluation_alone.LetGoOfWhatItMade();
+    evaluation_alone_.LetGoOfWhatItMade();
     EndEventExecution();
   }
   if (!ran_in_pass_.empty()) {
@@ -1280,9 +1319,7 @@ void Runtime::ExecuteFinalProcedures() {
   // initialization RNG, last of all, which moves no draw made before.
   Scope& root = design_->Root();
   auto thread = CoroutineProcess::Create(
-      ExecutionContext{
-          .procedure = kNoProcedure,
-          .creator = ThreadCreator::kAnotherConstruct},
+      ExecutionContext{.creator = ThreadCreator::kAnotherConstruct},
       CallingFinalProcedures(), root.InitializationSeeds().Split());
   Activation* const top = thread->Thread().TopActivation();
   AdoptProcess(std::move(thread));
@@ -1320,13 +1357,10 @@ namespace {
 // definition of the instance whose code it evaluates runs in (LRM 24.3.1), and
 // what created its thread. It belongs to no program; an initial procedure of
 // one is made a member where it registers.
-auto ContextIn(
-    ProcedureId procedure, Scope* owning_scope, Scope* runs_as,
-    base::SourceLocation written_at, ThreadCreator creator)
+auto ContextIn(ProcedureRef procedure, Scope* runs_as, ThreadCreator creator)
     -> ExecutionContext {
   return ExecutionContext{
-      .procedure =
-          {.id = procedure, .scope = owning_scope, .written_at = written_at},
+      .procedure = procedure,
       .regions = RegionsOf(runs_as->Definition().Execution()),
       .creator = creator};
 }
@@ -1380,11 +1414,7 @@ auto StaticContextOf(
     Scope* runs_as) -> ExecutionContext {
   const support::StartKind kind = definition.Kind();
   return StaticProcessContext(
-      kind,
-      ProcedureContext{
-          .id = rt.NextProcedureId(),
-          .scope = owning_scope,
-          .written_at = written_at},
+      kind, rt.MakeProcedure(owning_scope, written_at),
       runs_as->Definition().Execution(),
       ProgramRootedIn(rt, kind, *unit_instance));
 }
@@ -1392,18 +1422,18 @@ auto StaticContextOf(
 }  // namespace
 
 auto StaticProcessContext(
-    support::StartKind kind, ProcedureContext procedure,
+    support::StartKind kind, ProcedureRef procedure,
     support::ScopeExecution runs_in, ProgramThreads* program) noexcept
     -> ExecutionContext {
   const ExecutionContext context{
       .procedure = procedure,
       .regions = RegionsOf(runs_in),
+      .wake = WakePlacementOf(kind),
       .creator = CreatorOf(kind)};
   switch (kind) {
-    case support::StartKind::kObserver:
-      return context.WokenAtTheOccurrence();
     case support::StartKind::kInitialProcedure:
       return program != nullptr ? context.InProgram(*program) : context;
+    case support::StartKind::kObserver:
     case support::StartKind::kAlwaysWaitingFirst:
     case support::StartKind::kContinuousDriver:
     case support::StartKind::kAlwaysExecutingFirst:
@@ -1484,7 +1514,7 @@ void RegisterFinalProcedure(
   rt.RegisterFinal(
       RegisteredFinal{
           .context = ContextIn(
-              rt.NextProcedureId(), owning_scope, unit_instance, written_at,
+              rt.MakeProcedure(owning_scope, written_at), unit_instance,
               ThreadCreator::kAnotherConstruct),
           .call = std::move(call)});
 }
@@ -1493,12 +1523,12 @@ void RunAssertionAction(
     Scope* owning_scope, Scope* unit_instance, Coroutine<void> coroutine,
     base::SourceLocation written_at) {
   Runtime& rt = AsRuntime(current_runtime());
-  const ProcedureId deciding_procedure = rt.RunningProcedure().id;
+  const ProcedureId deciding_procedure = ProcedureOf(rt.RunningProcedure()).id;
   const ExecutionContext context = ContextIn(
-      deciding_procedure == kNoProcedure.id ? rt.NextProcedureId()
-                                            : deciding_procedure,
-      owning_scope, unit_instance, written_at,
-      ThreadCreator::kAnotherConstruct);
+      deciding_procedure == kNoProcedure.id
+          ? rt.MakeProcedure(owning_scope, written_at)
+          : rt.ActionProcedure(deciding_procedure, owning_scope, written_at),
+      unit_instance, ThreadCreator::kAnotherConstruct);
   // No thread creates the action, so its generator is one the tick that
   // decided it hands over (LRM 18.14). At the end of the run nothing decides
   // it but the finished trace, and nothing hands one over, so it is the next
@@ -1514,7 +1544,7 @@ void RunAssertionAction(
 void EnterScopeStaticInit(RuntimeEffects& runtime, Scope* unit_instance) {
   AsRuntime(runtime).EnterStaticInit(
       ExecutionContext{
-          .procedure = {.id = kNoProcedure.id, .scope = unit_instance},
+          .procedure = ProcedureRef::InitializationOf(*unit_instance),
           .creator = ThreadCreator::kAnotherConstruct},
       unit_instance->InitializationSeeds());
 }
@@ -1522,9 +1552,7 @@ void EnterScopeStaticInit(RuntimeEffects& runtime, Scope* unit_instance) {
 void EnterNamespaceStaticInit(RuntimeEffects& runtime, const char* name) {
   Runtime& rt = AsRuntime(runtime);
   rt.EnterStaticInit(
-      ExecutionContext{
-          .procedure = kNoProcedure,
-          .creator = ThreadCreator::kAnotherConstruct},
+      ExecutionContext{.creator = ThreadCreator::kAnotherConstruct},
       rt.NamespaceSeeds(name));
 }
 

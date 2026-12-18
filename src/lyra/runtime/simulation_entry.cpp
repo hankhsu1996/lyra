@@ -145,7 +145,7 @@ auto RunDesignRoot(
   // until a scope or a procedure takes over, so its own setting up is in it.
   if constexpr (kKeepsStatistics) {
     KeptWork& kept = TheKeptWork();
-    Charging::Begin(kept.UsageOf(kNoProcedure), kept.held);
+    Charging::Begin(kept.UsageOf(ProcedureRef(kNoProcedure)), kept.held);
   }
   // Every ending the process can still act on -- a fault, a report of the
   // checker, a refused request for memory, and, for as long as the run lasts,

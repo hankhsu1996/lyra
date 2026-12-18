@@ -9,10 +9,14 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/base/source_location.hpp"
+#include "lyra/runtime/running_state.hpp"
+#include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/scope.hpp"
 #include "lyra/support/region.hpp"
 #include "lyra/support/scope_kind.hpp"
@@ -98,6 +102,7 @@ auto CountsOf(const RunWork& work) -> std::vector<Count> {
   counts.push_back({.kind = "ranking visits", .count = work.ranking_visits});
   counts.push_back(
       {.kind = "net names folded", .count = work.net_names_folded});
+  counts.push_back({.kind = "procedures kept", .count = work.procedures_kept});
   return counts;
 }
 
@@ -257,27 +262,36 @@ auto KeptWork::WorkOf(support::Region region) -> RegionWork& {
 // to the highest number charged. A procedure is named as the run made it, by
 // the context it is first seen in: an assertion's action runs as the
 // procedure that decided it, written where the assertion is.
-auto KeptWork::WorkOf(const ProcedureContext& procedure) -> ProcedureWork& {
-  const std::size_t at = procedure.id.value;
+auto KeptWork::WorkOf(ProcedureRef procedure) -> ProcedureWork& {
+  const ProcedureContext named = ProcedureOf(procedure);
+  const std::size_t at = named.id.value;
   if (at >= procedures.size()) {
     procedures.resize(at + 1);
   }
   ProcedureWork& work = procedures[at];
-  if (work.procedure.id != procedure.id) {
-    work.procedure = procedure;
+  if (work.procedure.id != named.id) {
+    work.procedure = named;
   }
   return work;
 }
 
-auto KeptWork::UsageOf(const ProcedureContext& procedure) -> Usage& {
-  if (procedure.id == kNoProcedure.id && procedure.scope != nullptr) {
-    return UsageOf(*procedure.scope);
-  }
-  return WorkOf(procedure).usage;
+auto KeptWork::UsageOf(ProcedureRef procedure) -> Usage& {
+  return std::visit(
+      Overloaded{
+          [&](const Reaction*) -> Usage& { return WorkOf(procedure).usage; },
+          [&](const ProcedureContext*) -> Usage& {
+            return WorkOf(procedure).usage;
+          },
+          [&](Scope* initialized) -> Usage& { return UsageOf(*initialized); }},
+      procedure.Get());
 }
 
 auto KeptWork::UsageOf(const Scope& scope) -> Usage& {
   return scopes[&scope];
+}
+
+auto KeptWork::UsageOf(const Schedulable& scheduled) -> Usage& {
+  return UsageOf(scheduled.Context().procedure);
 }
 
 void KeptWork::BuildingBegins(const Scope& scope) {

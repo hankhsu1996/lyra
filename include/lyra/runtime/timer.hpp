@@ -60,7 +60,7 @@ class Timer : public IntrusiveListNode<Timer>,
 
   // The procedure that bound it, which what it does reports for, no process
   // running then (LRM 20.10).
-  [[nodiscard]] auto BoundBy() const -> const ProcedureContext& {
+  [[nodiscard]] auto BoundBy() const -> ProcedureRef {
     return bound_by_;
   }
 
@@ -73,7 +73,7 @@ class Timer : public IntrusiveListNode<Timer>,
 
  private:
   OwnedCall fire_;
-  ProcedureContext bound_by_;
+  ProcedureRef bound_by_{kNoProcedure};
 };
 
 }  // namespace lyra::runtime

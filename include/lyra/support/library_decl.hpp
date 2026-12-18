@@ -1454,7 +1454,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     }
     case LibraryDecl::kPropertyEvaluationWait: {
       static constexpr LibraryDeclData kPropertyEvaluationWait = kWait(
-          "property evaluation wait", "property_evaluation_wait", 968,
+          "property evaluation wait", "property_evaluation_wait", 888,
           "lyra::runtime::PropertyEvaluationAwaiter");
       return &kPropertyEvaluationWait;
     }
@@ -1482,7 +1482,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     }
     case LibraryDecl::kNoThreadContext: {
       static constexpr LibraryDeclData kNoThreadContext = kPayload(
-          "no-thread context", "no_thread_context", kWordsNeedingNoEnd(88),
+          "no-thread context", "no_thread_context", kWordsNeedingNoEnd(72),
           "lyra::runtime::NoThreadContext", LifetimeCategory::kNotAPointer,
           OwnObjectMember{});
       return &kNoThreadContext;

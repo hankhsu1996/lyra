@@ -5,7 +5,6 @@
 #include <memory>
 #include <string_view>
 #include <utility>
-#include <variant>
 
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/function_ref.hpp"
@@ -93,24 +92,21 @@ class RuntimeEffects {
   // than a blocked one.
   void Wake(Activation* activation);
 
-  // `woken` is placed where `context`, what it runs in, says a wake places
-  // it: runnable in the current slot, in the Active region of its region set
-  // -- Reactive for a program's (LRM 4.5, 24.3.1) -- or run at the occurrence
-  // itself, once the waits it reached have all been asked and before whatever
-  // made it occur goes on, where Lyra takes a clocking block's samples (LRM
-  // 14.13) and as a covergroup is sampled (LRM 19.3). The context is passed,
-  // rather than asked of `woken`, so that placing makes no virtual call.
-  void PlaceWoken(Schedulable& woken, const ExecutionContext& context);
+  // `woken`, which runs in `regions`, is placed as `placement` says: runnable
+  // in the current slot, in the Active region of that region set -- Reactive
+  // for a program's (LRM 4.5, 24.3.1) -- or run at the occurrence itself, once
+  // the waits it reached have all been asked and before whatever made it
+  // occur goes on, where Lyra takes a clocking block's samples (LRM 14.13) and
+  // as a covergroup is sampled (LRM 19.3). Both are handed over by whoever
+  // wakes it, which holds them, so placing asks nothing of `woken` but in a
+  // build counting its run, which asks what procedure it works for.
+  void PlaceWoken(
+      Schedulable& woken, WakePlacement placement, RegionSet regions);
 
-  // The queue a wake places an execution running in `context` in: the
-  // current slot's, which lasts the whole run, so it is the same queue whenever
-  // it is asked. None where a wake runs it at the occurrence instead.
-  [[nodiscard]] auto WokenQueueOf(const ExecutionContext& context)
-      -> RegionQueue*;
-
-  // The same, for an execution running in `regions` that a wake places in a
-  // queue.
-  [[nodiscard]] auto WokenQueueIn(const RegionSet& regions) -> RegionQueue&;
+  // The queue a wake places an execution running in `regions` in, where a wake
+  // places it in one: the current slot's, which lasts the whole run, so it is
+  // the same queue whenever it is asked.
+  [[nodiscard]] auto WokenQueueIn(RegionSet regions) -> RegionQueue&;
 
   // `callbacks` holds callbacks of foreign code an occurrence made due, which
   // run at the occurrence as an execution woken there does (LRM 38.36.1).
@@ -536,12 +532,7 @@ void RequireCallerMayScheduleAfterReturn(
 
 // The procedure an effect made now is made for: the one running on the runtime
 // attached to this thread, or none with no runtime attached.
-[[nodiscard]] auto ProcedureMakingEffects() -> ProcedureContext;
-
-// The same, as an effect kept for later holds it: the reaction running, which
-// the run keeps until it ends, or what any other code running runs as.
-using MakingEffects = std::variant<const Reaction*, ProcedureContext>;
-[[nodiscard]] auto WhatMakesEffects() -> MakingEffects;
+[[nodiscard]] auto ProcedureMakingEffects() -> ProcedureRef;
 
 // An object that waits reached through a weak reference has expired (LRM
 // 8.30.1): the waits on `expiry` move to the runtime attached to this thread,

@@ -23,11 +23,11 @@ class RuntimeEffects;
 // ticks reads is one more moment the disable condition is tested at, in the
 // Active region after it (LRM 16.12), and one more at which the asynchronous
 // abort conditions are, as the next time step samples them (LRM 16.12.14).
-// None wakes anyone; the process is woken once, by the answer,
-// which lands it after the Observed region that settled it. The attempt's
-// closure is code of the waiting body, bound to its frame, which the frame
-// outlives because this is held by a wait in it -- ending the wait takes
-// whatever is still queued off its queue.
+// None wakes anyone; the process is woken once, by the answer, which lands it
+// after the Observed region that settled it. The attempt's closure is code of
+// the waiting body, bound to its frame, which the frame outlives because this
+// is held by a wait in it -- ending the wait takes whatever is still queued
+// off its queue.
 class PropertyEvaluation {
  public:
   PropertyEvaluation(

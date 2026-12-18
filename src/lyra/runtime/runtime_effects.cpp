@@ -63,7 +63,7 @@ auto CurrentRuntimeSlot() -> RuntimeEffects*& {
 // design, Re-NBA in a program's thread, wherever the code was declared (LRM
 // 24.3.1, 24.5).
 auto RunningNbaRegion(RuntimeEffects& effects) -> support::Region {
-  return AsRuntime(effects).RunningContext().regions.nba;
+  return AsRuntime(effects).RunningRegions().nba;
 }
 
 // The executing process's pass, which the process reaching a flush point
@@ -127,18 +127,12 @@ auto current_runtime() -> RuntimeEffects& {
   return *handle;
 }
 
-auto ProcedureMakingEffects() -> ProcedureContext {
-  const RuntimeEffects* attached = CurrentRuntimeSlot();
-  return attached == nullptr ? kNoProcedure
-                             : AsRuntime(*attached).RunningProcedure();
-}
-
-auto WhatMakesEffects() -> MakingEffects {
+auto ProcedureMakingEffects() -> ProcedureRef {
   const RuntimeEffects* attached = CurrentRuntimeSlot();
   if (attached == nullptr) {
-    return kNoProcedure;
+    return ProcedureRef(kNoProcedure);
   }
-  return AsRuntime(*attached).RunningMaker();
+  return AsRuntime(*attached).RunningProcedure();
 }
 
 void HandOverExpiry(IntrusiveHList<WaitMembership>& expiry) noexcept {
@@ -193,35 +187,29 @@ void RuntimeEffects::Schedule(
 
 void RuntimeEffects::Wake(Activation* activation) {
   ConsumeWait(activation);
-  PlaceWoken(*activation, activation->Context());
+  const ExecutionContext context = activation->Context();
+  PlaceWoken(*activation, context.wake, context.regions);
 }
 
 void RuntimeEffects::PlaceWoken(
-    Schedulable& woken, const ExecutionContext& context) {
+    Schedulable& woken, WakePlacement placement, RegionSet regions) {
   if constexpr (kKeepsStatistics) {
     KeptWork& kept = TheKeptWork();
     ++kept.counts.executions_woken;
-    ++kept.WorkOf(context.procedure).woken;
+    ++kept.WorkOf(woken.Context().procedure).woken;
   }
-  if (RegionQueue* const queue = WokenQueueOf(context)) {
-    queue->Place(woken);
-    return;
-  }
-  RunExecutionAtTheOccurrence(woken);
-}
-
-auto RuntimeEffects::WokenQueueOf(const ExecutionContext& context)
-    -> RegionQueue* {
-  switch (context.wake) {
+  switch (placement) {
     case WakePlacement::kActiveRegion:
-      return &WokenQueueIn(context.regions);
+      WokenQueueIn(regions).Place(woken);
+      return;
     case WakePlacement::kAtTheOccurrence:
-      return nullptr;
+      RunExecutionAtTheOccurrence(woken);
+      return;
   }
   UnknownWakePlacement();
 }
 
-auto RuntimeEffects::WokenQueueIn(const RegionSet& regions) -> RegionQueue& {
+auto RuntimeEffects::WokenQueueIn(RegionSet regions) -> RegionQueue& {
   // An occurrence is now, so what it wakes lands in the slot running now.
   return AsRuntime(*this).event_queue_.Current()[regions.active];
 }
@@ -237,7 +225,10 @@ auto RuntimeEffects::EffectsAt(SimTime when, support::Region region)
 }
 
 auto RuntimeEffects::NbaEffects() -> DeferredEffects* {
-  return &EffectsAt(Now(), RunningNbaRegion(*this));
+  // An update with no delay lands now, in the slot running now.
+  return &AsRuntime(*this)
+              .event_queue_.Current()[RunningNbaRegion(*this)]
+              .EffectsToKeep();
 }
 
 auto RuntimeEffects::NbaEffectsAfter(
@@ -536,8 +527,7 @@ void RuntimeEffects::RunEachWokenAtTheOccurrence() {
                   ++kept.counts.executions_run_at_the_occurrence;
                   ++kept.WorkOf(scheduled->Context().procedure).runs;
                 }
-                const ChargedTo<kKeepsStatistics> charged(
-                    scheduled->Context().procedure);
+                const ChargedTo<kKeepsStatistics> charged(*scheduled);
                 scheduled->RunAtTheOccurrence(rt);
               },
               [](VpiCallbacks* callbacks) { callbacks->RunDue(); }},

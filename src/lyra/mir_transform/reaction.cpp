@@ -73,8 +73,8 @@ struct ReactionShape {
   mir::LocalId wait_local;
 };
 
-// The entry having a reaction wait as the wait `data` builds would, where it is
-// a call of an entry of the library that has one.
+// The entry that makes a reaction wait as the wait `data` builds would, where
+// `data` is a call of a library entry that has one.
 auto ReactionWaitOf(const mir::ExprData& data)
     -> std::optional<support::BuiltinFn> {
   const auto* call = std::get_if<mir::CallExpr>(&data);
@@ -87,8 +87,8 @@ auto ReactionWaitOf(const mir::ExprData& data)
                           : std::nullopt;
 }
 
-// Whether the wait `decl`, a statement of `block`, declares is built by an
-// entry that has a reaction wait the same way: its initializer is that call,
+// Whether the wait `decl` declares, a statement of `block`, is built by an
+// entry that makes a reaction wait the same way: its initializer is that call,
 // or a block expression ending with it, whose steps make what it is handed.
 auto BuiltForAReaction(const mir::Block& block, const mir::LocalDeclStmt& decl)
     -> bool {
@@ -280,7 +280,7 @@ auto IsEnteredOnItsObjectAlone(
 // bare return; the loop's body stopping at its last statement, or at its first
 // where the statements before the loop never return, and nowhere else, and
 // never leaving the loop; that stop parked on a wait the statements before the
-// loop declared, built by an entry that has a reaction wait the same way; and
+// loop declared, built by an entry that makes a reaction wait the same way; and
 // nothing else they declared named in the loop, the wait named by the stop
 // alone. `decl` is a body entered on its object alone.
 auto MatchReaction(
@@ -412,9 +412,9 @@ auto MatchReaction(
           std::array{*code.receiver})) {
     return std::nullopt;
   }
-  // The run stops the process at the wait it keeps for it, which is the one
-  // the statements before the loop built; a stop at a wait the loop builds
-  // afresh is not that stop.
+  // The run stops the process at the wait its reaction holds, which the
+  // statements before the loop named; a stop at a wait the loop builds afresh
+  // is not that stop.
   std::vector<mir::LocalId> named;
   std::vector<mir::LocalId> declared;
   CollectLocals(pass, named, declared);
@@ -541,10 +541,10 @@ auto LoopBody(const mir::Block& body, const ReactionShape& shape)
   return *runs;
 }
 
-// The statements before the loop: where the body builds its wait, the reaction
-// it was handed is had wait the same way, holding what the wait would, so the
-// reaction ends it with itself however the setup leaves. What the wait is
-// built from is made as the body makes it, in the steps of any block
+// The statements before the loop: where the body builds its wait, the setup
+// makes the reaction it was handed wait the same way, holding what the wait
+// would, so the reaction ends it with itself however the setup leaves. What the
+// wait is built from is made as the body makes it, in the steps of any block
 // expression the wait ends; only the last call, and so what each such block
 // expression yields, changes. A return answers that the body never reaches its
 // loop, and reaching the loop answers that it does.
@@ -572,9 +572,8 @@ auto SetupOf(
             ReactionWaitOf(expr.data);
         if (!as_a_reaction.has_value()) {
           throw InternalError(
-              "mir_transform: a reaction's setup makes a wait no entry that "
-              "has "
-              "a reaction wait builds -- please report this as a bug");
+              "mir_transform: a reaction's setup builds a wait no entry makes "
+              "a reaction wait on -- please report this as a bug");
         }
         std::vector<mir::ExprId> operands{rebuild.Add(
             mir::MakeCopyExpr(
@@ -640,8 +639,8 @@ auto PassOf(
 }
 
 // A body that never stops as its reaction's setup: handed its object and the
-// reaction, which it never has wait, both erased, it runs its statements once,
-// and its answer is not read.
+// reaction, which it never makes wait, both erased, it runs its statements
+// once, and its answer is not read.
 auto OnlySetupOf(
     const mir::CompilationUnit& unit, const mir::CallableCode& process)
     -> mir::CallableCode {
@@ -727,7 +726,7 @@ auto RegistersRewrittenProcess(
 
 // The constant `operand` is the address of, which an entry handing the run a
 // static process is handed its definition as.
-auto ConstantAddressed(const mir::Block& block, mir::ExprId operand)
+auto AddressedConstant(const mir::Block& block, mir::ExprId operand)
     -> mir::ConstantId {
   const auto* address =
       std::get_if<mir::AddressOfExpr>(&block.exprs.Get(operand).data);
@@ -746,11 +745,11 @@ auto ConstantAddressed(const mir::Block& block, mir::ExprId operand)
   return constant->constant;
 }
 
-// The unit's record of how the process `process` defines was compiled as a
-// reaction, as `parts` say.
+// The unit's record of how the process `process_definition` states was
+// compiled as a reaction, as `parts` say.
 auto InternReactionDefinition(
     const mir::CompilationUnit& unit, const ReactionParts& parts,
-    mir::ConstantId process) -> mir::ConstantId {
+    mir::ConstantId process_definition) -> mir::ConstantId {
   using Record = abi::ReactionDefinition;
   mir::LibraryRecordBuilder<Record> record(unit);
   record.Set(
@@ -768,8 +767,8 @@ auto InternReactionDefinition(
       mir::NumberConstant(static_cast<std::int64_t>(parts.form)));
   record.Set(
       &Record::process, mir::AddressConstant(
-                            mir::ConstantRef{.constant = process},
-                            unit.constants.Get(process).type));
+                            mir::ConstantRef{.constant = process_definition},
+                            unit.constants.Get(process_definition).type));
   return std::move(record).Intern();
 }
 
@@ -804,11 +803,11 @@ auto RewriteRegistrations(
                 unit,
                 InternReactionDefinition(
                     unit, rewritten.at(registration->process),
-                    ConstantAddressed(from, handed.at(hands.definition_at))),
+                    AddressedConstant(from, handed.at(hands.definition_at))),
                 rebuild));
         return mir::MakeCallExpr(
-            mir::Direct{.target = registration->hands.as_a_reaction},
-            std::move(operands), expr.type);
+            mir::Direct{.target = hands.as_a_reaction}, std::move(operands),
+            expr.type);
       }};
   return RebuildCode(code, rules);
 }

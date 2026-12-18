@@ -680,8 +680,8 @@ struct ProcessDefinition {
 
 // The parts of a process that stops only at the head of its loop, each entered
 // on the object the process belongs to, erased, since one run serves the
-// processes of every class. The setup is entered on the process too, which it
-// has wait where the body would build its wait; the pass is the loop's
+// processes of every class. The setup is entered on the reaction too, which it
+// makes wait where the body would build its wait; the pass is the loop's
 // statements without the stop at its head, the one statement naming the wait,
 // so it is entered on the object alone. Neither stops: the run stops the
 // process at its wait once a part returns. The setup answers whether the body
@@ -690,7 +690,7 @@ using ReactionSetup = bool (*)(void* receiver, void* reaction);
 using ReactionPass = void (*)(void* receiver);
 
 // How a static process whose body runs to its end each time it is triggered
-// is compiled: the setup that has it wait where it stops, the pass that runs
+// is compiled: the setup that makes it wait where it stops, the pass that runs
 // the loop's statements once, the form saying how the run calls them, and the
 // process it is. A body that never stops is its setup alone, and states no
 // pass. The form is held as the number a constant record writes.

@@ -107,9 +107,18 @@ A record the run keeps once for every process, or once for every place a process
 reaction, a membership -- is a cost of every design in proportion to its processes, so its size is
 fixed where the record is declared, at exactly what it is. A change that makes one larger, or that
 keeps a new record for every process, changes what every design holds, and says so and why in the
-change that makes it. What these records cost a design is read off a run built to count its own
-work, as the bytes the run holds (below), and a design of many clocked and latched processes is held
-to a bound of bytes for each.
+change that makes it. No operation pays for a record being small: a wake, an evaluation and a
+nonblocking update each read only the facts they use, each one step from what they hold, and what
+the record leaves out -- the whole of what a process runs in, which a report, a process it starts
+and the counting build ask -- is worked out only by those readers, as a task runtime keeps what
+every poll reads in the task's header and what only its creation and ending read apart. Which
+procedure something works for, and how a report names it, is kept once by the run for as long as it
+runs, a reaction being its own such record; a thread, a timer and a deferred effect each refer to it
+by one word, since what a procedure deferred can outlive its threads (below). Starting, forking,
+calling and deferring therefore make no record, and what a run keeps of its procedures follows the
+design and not how long it runs. What these records cost a design is read off a run built to count
+its own work, as the bytes the run holds (below), and a design of many clocked and latched processes
+is held to a bound of bytes for each.
 
 ## What a wait watches, and what a write tells it
 
@@ -311,15 +320,17 @@ waits inside it whether their part changed; at each node it visits the ranges ho
 moved, and waits anywhere else are not visited. The requirement is twofold: a process waiting on
 part of a variable is woken by a write exactly when the write reached some of it, which an implicit
 sensitivity is owed because its list is stated part by part (LRM 9.2.2.2.1); and a write costs what
-it wrote and the waits on what it wrote, never the other waits on the same value. The ranges at a
-node are found as a split interval map finds them: the positions are cut into pieces at both ends of
-every range, and from each moved position the write goes to its piece, tells the ranges covering it,
-and goes on from the piece's end. A range read for the first time splits only the pieces holding its
-two ends, so adding it costs the pieces it covers. Where writing a part changes more than the part,
-the written path stops sooner than a watched one: every member of a union is one storage (LRM 7.3),
-so a member's write reports the union, and a character's write reports the string. A written path is
-therefore a prefix of every watched path it can change, and the walk reaches every wait the write
-can affect.
+it wrote and the waits on what it wrote, never the other waits on the same value. A range of one
+position, which nearly every such wait reads, is kept by its position in a page of neighbouring
+positions that marks which of them a wait reads, so a write goes from each marked position it moved
+to the next and asks nothing of the rest. Longer ranges at a node are found as a split interval map
+finds them: the positions are cut into pieces at both ends of every range, and from each moved
+position the write goes to its piece, tells the ranges covering it, and goes on from the piece's
+end. A range read for the first time splits only the pieces holding its two ends, so adding it costs
+the pieces it covers. Where writing a part changes more than the part, the written path stops sooner
+than a watched one: every member of a union is one storage (LRM 7.3), so a member's write reports
+the union, and a character's write reports the string. A written path is therefore a prefix of every
+watched path it can change, and the walk reaches every wait the write can affect.
 
 Nearly every wait puts something in a queue whenever the whole variable changes, with nothing asked
 -- a reaction, or the update of a drive the run carries -- so where those are every wait a place
@@ -516,7 +527,7 @@ become those of a pass of it, by joining two orders, with nothing moved. An effe
 procedure whose operation made it, a timer the one that owns it, and what is owed at the end of the
 run the one that asked for it, and whatever runs one of these publishes that procedure for the
 extent of what it runs, so a report made while no process runs names the instance a report of that
-procedure names (LRM 20.10), a process that has ended included. Each keeps only what a report reads,
+procedure names (LRM 20.10), a process that has ended included. Each keeps it as that one word,
 since an effect is made on the nonblocking path. The scheduler keeps no place in the source: a
 nonblocking update and a `$strobe` body are closures of the program, whose own calls hand theirs,
 and an effect the library itself defers and that can report keeps its place in its own capture and
@@ -1062,9 +1073,10 @@ resumed and reactions evaluated -- those run again in the same execution of a re
 move of another region's events into it, and the region's own passes after that continue it), those
 it set aside to run by rank, the deferred effects it ran and the timers it fired; the executions run
 at an occurrence; the changes told, the memberships they reached, and the executions woken; how many
-reactions the last ranking ranked, and how many waits and lists of waits every ranking visited; and
-how many names' contributions the resolutions of physical nets folded, so connecting the design's
-nets before time zero is counted too (LRM 23.3.3.7).
+reactions the last ranking ranked, and how many waits and lists of waits every ranking visited; how
+many procedures beside its reactions the run keeps a record of; and how many names' contributions
+the resolutions of physical nets folded, so connecting the design's nets before time zero is counted
+too (LRM 23.3.3.7).
 
 It also charges the run's time and memory to whoever the work is for, so a person can see which part
 of a design the run went to without a sampler, which cannot charge the wakes a write starts to the

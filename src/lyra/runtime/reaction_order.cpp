@@ -233,7 +233,8 @@ class GraphBuilder {
 
   // Whether `reaction` is numbered, as a writer or as a write reached it.
   [[nodiscard]] auto Holds(const Reaction& reaction) const -> bool {
-    const auto procedure = static_cast<std::size_t>(reaction.Procedure().value);
+    const auto procedure =
+        static_cast<std::size_t>(reaction.ProcedureNumber().value);
     return procedure < reactions_.size() && reactions_[procedure] != kNone;
   }
 
@@ -325,7 +326,7 @@ class GraphBuilder {
   // A reaction's number, found by its number among the run's procedures.
   auto NodeOf(Reaction* reaction) -> std::uint32_t {
     const auto procedure =
-        static_cast<std::size_t>(reaction->Procedure().value);
+        static_cast<std::size_t>(reaction->ProcedureNumber().value);
     if (procedure >= reactions_.size()) {
       reactions_.resize(procedure + 1, kNone);
     }

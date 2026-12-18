@@ -10,6 +10,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <variant>
@@ -125,7 +126,7 @@ struct RegisteredFinal {
 // What is owed because the simulation is over: the call, and the procedure that
 // asked for it, which what the call reports names, no process running then.
 struct OwedAtRunEnd {
-  ProcedureContext procedure;
+  ProcedureRef procedure;
   OwnedCall call;
 };
 
@@ -283,6 +284,8 @@ class Runtime final : public RuntimeEffects {
 
   // What the code running runs in.
   [[nodiscard]] auto RunningContext() const -> ExecutionContext;
+  // The region set alone, which every nonblocking assignment asks.
+  [[nodiscard]] auto RunningRegions() const -> RegionSet;
 
   // Where the run stands, which decides where work made now can still run:
   // before the regions have begun, it starts with the processes; the Pre-Active
@@ -345,20 +348,30 @@ class Runtime final : public RuntimeEffects {
     return callbacks_.get();
   }
 
-  // A procedure made now, told apart from every other the run has made.
+  // A procedure's number, told apart from every other the run has made.
   [[nodiscard]] auto NextProcedureId() -> ProcedureId {
     return ProcedureId{.value = ++procedures_made_};
   }
+
+  // A procedure made now, numbered so, which the run keeps until it ends:
+  // `scope` is what a report raised while it runs names, and `written_at`
+  // where the source writes it.
+  [[nodiscard]] auto MakeProcedure(
+      Scope* scope, base::SourceLocation written_at) -> ProcedureRef;
+  // The procedure an assertion's action runs as: the one numbered `deciding`,
+  // whose evaluation decided it, written at `written_at` in `scope`. Kept once
+  // for each such procedure and place, so running the action again makes
+  // nothing.
+  [[nodiscard]] auto ActionProcedure(
+      ProcedureId deciding, Scope* scope, base::SourceLocation written_at)
+      -> ProcedureRef;
 
   // The procedure what is running belongs to: the running process's or that
   // of the code running on no thread, or that of whatever made the effect or
   // bound the timer a region is running, no process running then. None where
   // the run's own work is running. Read by a run stopped from outside and by
   // a crash's report, so it reads only what a signal handler may.
-  [[nodiscard]] auto RunningProcedure() const noexcept -> ProcedureContext;
-  // The same, as an effect kept for later holds it: the running reaction
-  // itself, which the run keeps until it ends.
-  [[nodiscard]] auto RunningMaker() const noexcept -> MakingEffects;
+  [[nodiscard]] auto RunningProcedure() const noexcept -> ProcedureRef;
 
   // The initialization RNG of the namespace named `name`, whose bring-up has
   // been claimed (LRM 18.14.1). Held for the run, as an instance's is.
@@ -447,12 +460,13 @@ class Runtime final : public RuntimeEffects {
   // design built to coalesce combinational updates might have settled.
   struct SlotPasses {
     std::size_t count = 0;
-    std::vector<ProcedureContext> ran;
+    std::vector<ProcedureRef> ran;
     bool ran_per_change_combinational_logic = false;
   };
 
-  // The slot at `when`. Asked on every wake and every nonblocking update, so
-  // the current slot is answered inline and only a later one costs a call.
+  // The slot at `when`, which most placements naming a time ask of the time
+  // now, so the current slot is answered inline and only a later one costs a
+  // call.
   auto SlotAt(SimTime when) -> TimeSlot& {
     return when == now_ ? event_queue_.Current() : LaterSlotAt(when);
   }
@@ -573,6 +587,18 @@ class Runtime final : public RuntimeEffects {
   // modified, whose net change is told when it ends. Declared before
   // everything that holds a place, each of which leaves the list as it ends.
   IntrusiveList<IntervalAccumulator> interval_accumulators_;
+  // Every procedure the run made that is no reaction, where nothing moves it,
+  // and the one each assertion's action runs as, by the procedure that decided
+  // it and where it is written. Declared before everything that refers to
+  // one -- a thread, a timer, an effect -- so it outlives all of them, and a
+  // run stopped from outside reads a whole one however late it is asked.
+  std::deque<ProcedureContext> procedures_;
+  std::map<
+      std::tuple<
+          std::uint64_t, const Scope*, const char*, std::uint32_t,
+          std::uint32_t>,
+      ProcedureRef>
+      action_procedures_;
   // Where every deferred effect of the run gets its bytes, whichever slot and
   // region holds it, and every original an interval keeps, so it
   // outlives every slot and every place.
@@ -665,12 +691,19 @@ class Runtime final : public RuntimeEffects {
   std::atomic<Runner*> running_ = nullptr;
   // The innermost evaluation of a reaction going on, none where none is.
   ReactionEvaluation* innermost_evaluation_ = nullptr;
+  // What each evaluation of a pass alone holds, one after another for the
+  // whole run: such an evaluation stops nowhere and runs nothing inside it, so
+  // one never overlaps another, and every evaluation that does run inside one
+  // goes on in an evaluation of its own on top of this. Declared after the
+  // innermost evaluation, so it is made the outermost and ended before that
+  // is.
+  ReactionEvaluation evaluation_alone_{*this};
   // A handler may only read what needs no lock.
   static_assert(std::atomic<Runner*>::is_always_lock_free);
-  static_assert(std::atomic<const ProcedureContext*>::is_always_lock_free);
+  static_assert(std::atomic<ProcedureRef>::is_always_lock_free);
   // The procedure in force while nothing runs: that of whoever made the effect
   // or bound the timer a region is running. Atomic for the same reader.
-  std::atomic<const ProcedureContext*> procedure_in_force_ = &kNoProcedure;
+  std::atomic<ProcedureRef> procedure_in_force_{ProcedureRef(kNoProcedure)};
   // How many procedures the run has made.
   std::uint64_t procedures_made_ = 0;
   // The stream of every `$random` called with no seed (LRM 20.14.1). The
@@ -745,13 +778,30 @@ void RegisterReaction(
     Scope* owning_scope, Scope* unit_instance, Scope* runs_as,
     base::SourceLocation written_at, const abi::ReactionDefinition* reaction);
 
+// Where a static process of `kind` is placed once what it waits for is
+// satisfied: inside the occurrence where it is an observer (LRM 14.7), and in
+// the Active region of its region set otherwise.
+[[nodiscard]] constexpr auto WakePlacementOf(support::StartKind kind) noexcept
+    -> WakePlacement {
+  switch (kind) {
+    case support::StartKind::kObserver:
+      return WakePlacement::kAtTheOccurrence;
+    case support::StartKind::kInitialProcedure:
+    case support::StartKind::kAlwaysWaitingFirst:
+    case support::StartKind::kContinuousDriver:
+    case support::StartKind::kAlwaysExecutingFirst:
+    case support::StartKind::kTriggeredProcedure:
+      return WakePlacement::kActiveRegion;
+  }
+  std::unreachable();
+}
+
 // What a static process of `kind` runs in: `procedure`, the region set of the
-// definition whose code it evaluates, which `runs_in` says (LRM 24.3.1), and
-// what created its thread; a root of `program` where it is an initial
-// procedure of a program instance (LRM 24.3, 24.7); woken inside each
-// occurrence it waits for where it is an observer (LRM 14.7).
+// definition whose code it evaluates, which `runs_in` says (LRM 24.3.1), what
+// created its thread, and where a wake places it; a root of `program` where it
+// is an initial procedure of a program instance (LRM 24.3, 24.7).
 [[nodiscard]] auto StaticProcessContext(
-    support::StartKind kind, ProcedureContext procedure,
+    support::StartKind kind, ProcedureRef procedure,
     support::ScopeExecution runs_in, ProgramThreads* program) noexcept
     -> ExecutionContext;
 
@@ -857,8 +907,8 @@ inline void Reaction::RunPassAlone(
   evaluating = this;
   definition_->pass(scope_);
   evaluating = nullptr;
-  switch (reached_since_wait_began_) {
-    case ReachSinceWaitBegan::kNone:
+  switch (ReachedWhile(last_reached_while_)) {
+    [[likely]] case ReachSinceWaitBegan::kNone:
       disposition_ = Disposition::kBlocked;
       return;
     [[unlikely]] case ReachSinceWaitBegan::kWhileNotExecuting:

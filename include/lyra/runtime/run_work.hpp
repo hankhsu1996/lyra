@@ -71,6 +71,11 @@ struct RunWork {
   // How many names' contributions the resolutions of physical nets folded,
   // summed over every resolution, which is what resolving costs.
   std::uint64_t net_names_folded = 0;
+  // How many procedures other than its reactions the run keeps a record of,
+  // which every thread, timer and effect working for one refers to. Starting,
+  // forking or deferring makes none, so this follows the design and not how
+  // long it runs.
+  std::uint64_t procedures_kept = 0;
 };
 
 // What one owner of the run's work took of the run's time and memory: a
@@ -192,13 +197,14 @@ struct KeptWork {
   // in this execution of the region.
   auto RunsAgain(const Schedulable& scheduled) -> bool;
   [[nodiscard]] auto WorkOf(support::Region region) -> RegionWork&;
-  [[nodiscard]] auto WorkOf(const ProcedureContext& procedure)
-      -> ProcedureWork&;
+  [[nodiscard]] auto WorkOf(ProcedureRef procedure) -> ProcedureWork&;
   // What each owner used. Work no procedure runs is its scope's where it has
   // one -- what a declaration's initializer started -- and otherwise the
   // run's own.
-  [[nodiscard]] auto UsageOf(const ProcedureContext& procedure) -> Usage&;
+  [[nodiscard]] auto UsageOf(ProcedureRef procedure) -> Usage&;
   [[nodiscard]] auto UsageOf(const Scope& scope) -> Usage&;
+  // The same, of the procedure an execution runs as.
+  [[nodiscard]] auto UsageOf(const Schedulable& scheduled) -> Usage&;
   // `scope`'s construction begins, and ends; what runs between is its own.
   void BuildingBegins(const Scope& scope);
   void BuildingEnds(const Scope& scope);

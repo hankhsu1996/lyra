@@ -33,7 +33,8 @@ void SourceFollower::Reached(RuntimeEffects& effects) {
           [&](const OwnedCall&) { effects.FollowAtTheOccurrence(*this); },
           [&](Schedulable* queued) {
             if (!queued->Linked()) {
-              effects.PlaceWoken(*queued, queued->Context());
+              const ExecutionContext context = queued->Context();
+              effects.PlaceWoken(*queued, context.wake, context.regions);
             }
           }},
       response_);

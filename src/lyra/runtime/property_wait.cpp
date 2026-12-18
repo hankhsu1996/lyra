@@ -67,8 +67,15 @@ auto PropertyEvaluation::Answered() const -> bool {
 }
 
 auto PropertyEvaluation::Disabled() const -> bool {
-  return static_cast<support::AttemptAnswer>(attempts_.Answer()) ==
-         support::AttemptAnswer::kDisabled;
+  switch (static_cast<support::AttemptAnswer>(attempts_.Answer())) {
+    case support::AttemptAnswer::kDisabled:
+      return true;
+    case support::AttemptAnswer::kPending:
+    case support::AttemptAnswer::kHolds:
+    case support::AttemptAnswer::kFails:
+      return false;
+  }
+  throw InternalError("PropertyEvaluation: unknown attempt answer");
 }
 
 void PropertyEvaluation::Reached(const WaitMembership& membership) {

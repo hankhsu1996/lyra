@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -11,6 +12,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -22,6 +24,7 @@
 #include "lyra/runtime/part_waits.hpp"
 #include "lyra/runtime/reaction.hpp"
 #include "lyra/runtime/run_work.hpp"
+#include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/scope_exit.hpp"
@@ -46,12 +49,15 @@ struct Observable::Children {
 //
 // A run of one position -- one bit, one element -- is what nearly every such
 // wait reads, so those are kept apart from longer runs, by the position, in
-// pages of consecutive positions made when a wait first reads one of them: a
-// set of pages for each kind of wait, since the waits on one position are
-// nearly always of one kind. A position's waits so cost one list head of the
-// kind they are, and a page its share of the positions it holds. A change goes
-// from each position it moved that some page holds to the next, and tells the
-// waits there.
+// pages of consecutive positions made when a wait first reads one of them. A
+// page keeps the list heads of each kind of wait only once a wait of that kind
+// reads one of its positions, since the waits on one position are nearly
+// always of one kind, and marks which of its positions a wait has read. A
+// position's waits so cost one list head of the kind they are, and a page its
+// share of the positions it holds. A change goes from each position it moved
+// that a wait has read to the next, finding the next one read in the page's
+// marks and asking the change only from there, so what it costs follows the
+// positions read that it moved and the pages holding them.
 //
 // The longer runs holding a position a change moved are found as a split
 // interval map finds them: the positions are cut into pieces at both ends of
@@ -65,13 +71,21 @@ struct Observable::Runs {
   using Entry = std::map<PositionRun, EdgeLists>::value_type;
   using Pieces = std::map<std::int64_t, std::vector<Entry*>>;
 
-  static constexpr std::int64_t kPositionsPerPage = 16;
+  // Which of a page's positions a wait has read, a bit for each, so a page
+  // holds as many positions as the mark has bits.
+  using ReadMarks = std::uint16_t;
+  static constexpr std::int64_t kPositionsPerPage =
+      std::numeric_limits<ReadMarks>::digits;
+  using PositionLists =
+      std::array<IntrusiveHList<WaitMembership>, kPositionsPerPage>;
   struct Page {
-    std::array<IntrusiveHList<WaitMembership>, kPositionsPerPage> lists;
+    ByEdge<std::unique_ptr<PositionLists>> kinds;
+    ReadMarks read = 0;
   };
-  // Each kind's pages, by the first position each holds over the positions a
-  // page holds.
-  ByEdge<std::map<std::int64_t, Page>> pages;
+  using Pages = std::map<std::int64_t, Page>;
+  // The pages, by the first position each holds over the positions a page
+  // holds.
+  Pages pages;
 
   std::map<PositionRun, EdgeLists> by_run;
   // Each piece, by where it begins, reaching to where the next one begins. The
@@ -79,19 +93,25 @@ struct Observable::Runs {
   Pieces pieces;
 
   // Where `position` stands in the page holding it.
-  [[nodiscard]] static auto SlotOf(std::int64_t position) -> std::size_t {
+  [[nodiscard]] static auto IndexInPage(std::int64_t position) -> std::size_t {
     return static_cast<std::uint64_t>(position) % kPositionsPerPage;
   }
   [[nodiscard]] static auto PageOf(std::int64_t position) -> std::int64_t {
-    return (position - static_cast<std::int64_t>(SlotOf(position))) /
+    return (position - static_cast<std::int64_t>(IndexInPage(position))) /
            kPositionsPerPage;
   }
 
   [[nodiscard]] auto WaitsOn(PositionRun run, support::EventEdge edge)
       -> IntrusiveHList<WaitMembership>& {
     if (run.count == 1) {
-      Page& page = pages.For(edge)[PageOf(run.first)];
-      return std::span(page.lists)[SlotOf(run.first)];
+      Page& page = pages[PageOf(run.first)];
+      const std::size_t index = IndexInPage(run.first);
+      page.read |= static_cast<ReadMarks>(1U << index);
+      std::unique_ptr<PositionLists>& kind = page.kinds.For(edge);
+      if (kind == nullptr) {
+        kind = std::make_unique<PositionLists>();
+      }
+      return std::span(*kind)[index];
     }
     const auto [entry, made] = by_run.try_emplace(run);
     if (made && run.count > 0) {
@@ -103,64 +123,61 @@ struct Observable::Runs {
     return entry->second.For(edge);
   }
 
-  // The waits on `position` of each kind a page holding it keeps.
-  [[nodiscard]] auto AtPosition(std::int64_t position) -> PartWaits {
+  // The waits of each kind `page` keeps on the position at `index` in it.
+  [[nodiscard]] static auto AtIndex(const Page& page, std::size_t index)
+      -> PartWaits {
     ByEdge<IntrusiveHList<WaitMembership>*> lists;
     for (const support::EventEdge edge : kEveryEdge) {
-      std::map<std::int64_t, Page>& kind = pages.For(edge);
-      const auto page = kind.find(PageOf(position));
-      if (page != kind.end()) {
-        lists.For(edge) = &std::span(page->second.lists)[SlotOf(position)];
+      if (const std::unique_ptr<PositionLists>& kind = page.kinds.For(edge);
+          kind != nullptr) {
+        lists.For(edge) = &std::span(*kind)[index];
       }
     }
     return PartWaits(lists);
   }
 
-  // The first position at or after `from` some page holds, none where no page
-  // holds any.
-  [[nodiscard]] auto NextPaged(std::int64_t from) const
-      -> std::optional<std::int64_t> {
-    std::optional<std::int64_t> next;
-    for (const support::EventEdge edge : kEveryEdge) {
-      const std::map<std::int64_t, Page>& kind = pages.For(edge);
-      const auto page = kind.lower_bound(PageOf(from));
-      if (page == kind.end()) {
-        continue;
+  [[nodiscard]] static auto FirstPositionOf(Pages::const_iterator page)
+      -> std::int64_t {
+    return page->first * kPositionsPerPage;
+  }
+
+  // The first position at or after `from` a wait has read, with the page
+  // holding it, searched from `page` on, which holds `from` or lies past it;
+  // the end of the pages where there is none. Every page holds a position a
+  // wait has read, so the search goes past one page at most. A page lying past
+  // `from` is searched whole, which is told apart by comparing, since `from`
+  // may lie any distance before it.
+  [[nodiscard]] auto NextRead(Pages::iterator page, std::int64_t from)
+      -> std::pair<Pages::iterator, std::int64_t> {
+    for (; page != pages.end(); ++page) {
+      const std::int64_t first = FirstPositionOf(page);
+      const std::int64_t skipped = from > first ? from - first : 0;
+      const unsigned read = page->second.read & (~0U << skipped);
+      if (read != 0U) {
+        return {page, first + std::countr_zero(read)};
       }
-      const std::int64_t held =
-          page->first == PageOf(from) ? from : page->first * kPositionsPerPage;
-      next = std::min(next.value_or(held), held);
     }
-    return next;
+    return {pages.end(), 0};
   }
 
   // Visits each position some wait reads alone, in order, with its waits.
   template <class Fn>
   void ForEachPosition(Fn fn) {
-    for (std::optional<std::int64_t> at = FirstPaged(); at.has_value();
-         at = NextPaged(*at + 1)) {
-      const PartWaits waits = AtPosition(*at);
+    for (auto [page, at] =
+             NextRead(pages.begin(), std::numeric_limits<std::int64_t>::min());
+         page != pages.end(); std::tie(page, at) = NextRead(page, at + 1)) {
+      const PartWaits waits = AtIndex(page->second, IndexInPage(at));
       if (!waits.Empty()) {
-        fn(*at, waits);
+        fn(at, waits);
       }
     }
   }
 
-  // The first position some page holds, none where there is no page.
-  [[nodiscard]] auto FirstPaged() const -> std::optional<std::int64_t> {
-    return NextPaged(std::numeric_limits<std::int64_t>::min());
-  }
-
-  // The position past the last some page holds, of a part with a page.
-  [[nodiscard]] auto PastPaged() const -> std::int64_t {
-    std::int64_t past = std::numeric_limits<std::int64_t>::min();
-    for (const support::EventEdge edge : kEveryEdge) {
-      const std::map<std::int64_t, Page>& kind = pages.For(edge);
-      if (!kind.empty()) {
-        past = std::max(past, (kind.rbegin()->first + 1) * kPositionsPerPage);
-      }
-    }
-    return past;
+  // The position past the last a wait has read, of a part with a page.
+  [[nodiscard]] auto PastRead() const -> std::int64_t {
+    const auto last = std::prev(pages.end());
+    return FirstPositionOf(last) +
+           std::bit_width(static_cast<unsigned>(last->second.read));
   }
 
   // Has `tell` tell the waits on each run and each position `change` may have
@@ -176,18 +193,29 @@ struct Observable::Runs {
 
   template <class Tell>
   void TellMovedPositions(const Change& change, const Tell& tell) {
-    const std::int64_t past = PastPaged();
-    for (std::optional<std::int64_t> from = FirstPaged(); from.has_value();) {
+    auto [page, from] =
+        NextRead(pages.begin(), std::numeric_limits<std::int64_t>::min());
+    while (page != pages.end()) {
       const std::optional<std::int64_t> moved = change.FirstMovedIn(
-          PositionRun{.first = *from, .count = past - *from});
+          PositionRun{.first = from, .count = PastRead() - from});
       if (!moved.has_value()) {
         return;
       }
-      const PartWaits waits = AtPosition(*moved);
-      if (!waits.Empty()) {
-        tell(waits, *moved, change);
+      // A moved position lies before the last page's last read position, so
+      // some page holds it or lies past it.
+      const std::int64_t moved_page = PageOf(*moved);
+      if (page->first != moved_page) {
+        page = pages.lower_bound(moved_page);
       }
-      from = NextPaged(*moved + 1);
+      const std::size_t index = IndexInPage(*moved);
+      if (page->first == moved_page &&
+          (page->second.read & (1U << index)) != 0U) {
+        const PartWaits waits = AtIndex(page->second, index);
+        if (!waits.Empty()) {
+          tell(waits, *moved, change);
+        }
+      }
+      std::tie(page, from) = NextRead(page, *moved + 1);
     }
   }
 
@@ -271,10 +299,10 @@ void Observable::WakeReachedAlone() {
   if constexpr (kKeepsStatistics) {
     ++TheKeptWork().counts.changes_told;
   }
+  // Only a membership through which being reached alone places something of
+  // design code in a queue is enrolled here, so each is placed in that one.
   IntrusiveList<Schedulable>::BackInserter woken =
-      current_runtime()
-          .WokenQueueIn(reached_alone_.Front().WokenByReaching()->Regions())
-          .PlaceInOrder();
+      current_runtime().WokenQueueIn(kRegionsOfReachedAlone).PlaceInOrder();
   reached_alone_.ForEach([&](WaitMembership& membership) {
     QueuedByReaching queued = *membership.WokenByReaching();
     const bool was_woken = queued.ReachedAlone(woken);
@@ -443,9 +471,7 @@ void Observable::Enrol(const VariablePart& part, WaitMembership& membership) {
       membership.woken_by_reaching && part.path.IsWhole() &&
       !part.run.has_value() && !support::IsAnEdge(membership.edge) &&
       !ToldPerInterval(membership) &&
-      (reached_alone_.Empty() ||
-       reached_alone_.Front().WokenByReaching()->Regions() ==
-           membership.WokenByReaching()->Regions());
+      membership.WokenByReaching()->Regions() == kRegionsOfReachedAlone;
   if (reached_alone && (extension_ == nullptr || !extension_->HoldsWaits())) {
     reached_alone_.PushBack(membership);
     return;
