@@ -4,6 +4,8 @@
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <mutex>
 #include <optional>
 #include <pthread.h>
 #include <unistd.h>
@@ -22,8 +24,8 @@ namespace lyra::runtime {
 namespace {
 
 // Where the run's ending stands. One ending takes it, and each way of ending
-// claims it by one exchange, so a stop, a crash and the run reaching its end
-// never both act.
+// claims it by one exchange, so a stop, a crash, an exit and the run reaching
+// its end never both act.
 enum class Ending : std::uint8_t {
   // Nothing is ending the run.
   kNone,
@@ -33,8 +35,9 @@ enum class Ending : std::uint8_t {
   // The design's output is cut, and the run's own thread is ending the run.
   kCut,
   // A crash -- a fault of an instruction, the checker's report, a request for
-  // memory refused -- is ending the process on the thread that met it.
-  kCrash,
+  // memory refused -- or C's `exit` on the design's thread is delivering on
+  // the thread that met it.
+  kDeliveringOnItsThread,
   // The run reached its end, or left it by a failure of the tool.
   kOver,
 };
@@ -63,8 +66,8 @@ auto DesignThread() noexcept -> std::atomic<pthread_t>& {
   return thread;
 }
 
-// The thread whose crash holds the ending, once one does.
-auto CrashingThread() noexcept -> std::atomic<pthread_t>& {
+// The thread a crash or an exit delivers its ending on, once one does.
+auto DeliveringThread() noexcept -> std::atomic<pthread_t>& {
   static constinit std::atomic<pthread_t> thread{};
   return thread;
 }
@@ -96,7 +99,7 @@ auto OutputIsCut() noexcept -> bool {
       return true;
     case Ending::kNone:
     case Ending::kStopRequested:
-    case Ending::kCrash:
+    case Ending::kDeliveringOnItsThread:
     case Ending::kOver:
       return false;
   }
@@ -139,7 +142,7 @@ auto IsTheFirstStop(Ending found) noexcept -> bool {
     case Ending::kStopRequested:
       return StopArrivedDuringOperation().load(std::memory_order_relaxed) == 0;
     case Ending::kCut:
-    case Ending::kCrash:
+    case Ending::kDeliveringOnItsThread:
     case Ending::kOver:
       return false;
   }
@@ -154,37 +157,38 @@ auto AStopAwaitsTheCut(Ending found) noexcept -> bool {
       return true;
     case Ending::kNone:
     case Ending::kCut:
-    case Ending::kCrash:
+    case Ending::kDeliveringOnItsThread:
     case Ending::kOver:
       return false;
   }
   std::unreachable();
 }
 
-// Whether a crash may still take an ending that stands at `found`: nothing
-// holds it, or a stop that has not cut the design's output yet.
-auto CrashMayTake(Ending found) noexcept -> bool {
+// Whether a crash or an exit may still take the ending where it stands at
+// `found`: nothing holds it, or a stop that has not cut the design's output
+// yet.
+auto MayTakeOnItsThread(Ending found) noexcept -> bool {
   switch (found) {
     case Ending::kNone:
     case Ending::kStopRequested:
       return true;
     case Ending::kCut:
-    case Ending::kCrash:
+    case Ending::kDeliveringOnItsThread:
     case Ending::kOver:
       return false;
   }
   std::unreachable();
 }
 
-// Whether a crash on another thread holds the ending at `found`. The crash that
-// took the ending names its thread before it delivers anything, so a thread
-// that finds the ending taken before the name is written is another thread,
-// and is not the one named. The identities are compared as integers, since
-// `pthread_equal` is not among the calls a handler may make.
-auto AnotherThreadsCrashHoldsTheEnding(Ending found) noexcept -> bool {
+// Whether a crash or an exit on another thread holds the ending at `found`.
+// The one that took it names its thread before it delivers anything, so a
+// thread that finds the ending taken before the name is written is another
+// thread, and is not the one named. The identities are compared as integers,
+// since `pthread_equal` is not among the calls a handler may make.
+auto AnotherThreadDeliversTheEnding(Ending found) noexcept -> bool {
   switch (found) {
-    case Ending::kCrash:
-      return CrashingThread().load() != ::pthread_self();
+    case Ending::kDeliveringOnItsThread:
+      return DeliveringThread().load() != ::pthread_self();
     case Ending::kNone:
     case Ending::kStopRequested:
     case Ending::kCut:
@@ -218,19 +222,20 @@ auto ReportsAFault(int signal) -> bool {
          signal == SIGILL;
 }
 
-// Whether a crash on the calling thread holds the ending, having taken it
-// where it may. One on another thread meeting a crash's ending waits here, and
-// the waiting crash holds no signal, so a stop from outside still ends the
-// process while the first crash's ending runs.
-auto CrashTakesTheEnding() noexcept -> bool {
+// Whether a crash or an exit on the calling thread holds the run's ending,
+// having taken it where it may. One on another thread meeting the ending so
+// held waits here, and the waiting thread holds no signal, so a stop from
+// outside still ends the process while the first ending runs.
+auto TakesTheEndingOnThisThread() noexcept -> bool {
   Ending ending = TheEnding().load();
-  while (CrashMayTake(ending)) {
-    if (TheEnding().compare_exchange_weak(ending, Ending::kCrash)) {
-      CrashingThread().store(::pthread_self());
+  while (MayTakeOnItsThread(ending)) {
+    if (TheEnding().compare_exchange_weak(
+            ending, Ending::kDeliveringOnItsThread)) {
+      DeliveringThread().store(::pthread_self());
       return true;
     }
   }
-  if (AnotherThreadsCrashHoldsTheEnding(ending)) {
+  if (AnotherThreadDeliversTheEnding(ending)) {
     sigset_t nothing{};
     ::sigemptyset(&nothing);
     while (true) {
@@ -238,6 +243,15 @@ auto CrashTakesTheEnding() noexcept -> bool {
     }
   }
   return false;
+}
+
+// What a crash or an exit delivers of what the run had finished. The dumps are
+// finished around the files' hand-over as a stop's ending finishes them, and
+// for the same reason.
+void DeliverOnThisThread() noexcept {
+  BeginFinishingDumps();
+  DeliverFinishedFiles();
+  AwaitFinishedDumps();
 }
 
 }  // namespace
@@ -250,6 +264,11 @@ SignalWatcher::SignalWatcher(Runtime& run) : run_(&run) {
   RequestedStop().store(0);
   TheEnding().store(Ending::kNone);
   Watching().store(this);
+  // C's `exit` calls a function as often as it was registered, so one
+  // registration serves every run of the process, asking where the ending
+  // stands rather than which run stands.
+  static std::once_flag at_exit;
+  std::call_once(at_exit, [] { std::atexit(&SignalWatcher::EndForAnExit); });
   auto to_ending = Wakeup::Open();
   if (!to_ending.has_value()) {
     return;
@@ -421,7 +440,7 @@ auto SignalWatcher::AwaitTheCut(void* self) -> void* {
       EndAtTheCut();
     case Ending::kNone:
     case Ending::kStopRequested:
-    case Ending::kCrash:
+    case Ending::kDeliveringOnItsThread:
     case Ending::kOver:
       // Woken by the run's own end, with no cut to end at.
       return nullptr;
@@ -450,9 +469,6 @@ void SignalWatcher::EndAtTheCut() noexcept {
   EndBy(cut.signal);
 }
 
-// The dumps are finished around the files' hand-over as a stop's ending
-// finishes them, and for the same reason.
-//
 // A crash is placed where the procedure running then is written, as a report
 // the run makes for no operation is, and never at a place bound when it struck:
 // an operation that asks for storage and cannot otherwise fail the design
@@ -460,11 +476,9 @@ void SignalWatcher::EndAtTheCut() noexcept {
 // and a stack runs out under whichever call met its end. Only the design's
 // thread runs a procedure, and only it may read which one.
 void SignalWatcher::EndForACrash(std::optional<CrashReport> why) noexcept {
-  const bool holds_the_ending = CrashTakesTheEnding();
+  const bool holds_the_ending = TakesTheEndingOnThisThread();
   if (holds_the_ending) {
-    BeginFinishingDumps();
-    DeliverFinishedFiles();
-    AwaitFinishedDumps();
+    DeliverOnThisThread();
   }
   if (!why.has_value()) {
     return;
@@ -481,6 +495,21 @@ void SignalWatcher::EndForACrash(std::optional<CrashReport> why) noexcept {
   PrintReport(
       out, where.value_or(DiagnosticDispatcher::Context{}).written_at, "error",
       why->message, where.transform(ContextNoteOf), why->notes);
+}
+
+// C's `exit` calls this before it drains its own streams, foreign code's among
+// them, so what a file holds reaches it ahead of what foreign code wrote
+// after, as a stop's ending orders the two. The run's own end calls `exit`
+// too, and finds the ending already over.
+//
+// Only an exit on the design's thread delivers: there no output operation
+// stands, since none calls foreign code. One on another thread would hand a
+// file over while the design's thread goes on writing it, and the design
+// would then hand the same bytes over again.
+void SignalWatcher::EndForAnExit() noexcept {
+  if (OnTheDesignThread() && TakesTheEndingOnThisThread()) {
+    DeliverOnThisThread();
+  }
 }
 
 OutputOperation::OutputOperation() noexcept

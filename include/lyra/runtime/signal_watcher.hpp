@@ -20,7 +20,7 @@ class Runtime;
 inline constexpr std::array kStopSignals{SIGINT, SIGTERM};
 
 // For as long as one stands, it is the run's one owner of the signals the
-// process is sent.
+// process is sent, and of foreign code's `exit`.
 //
 // A run stopped from outside -- by the keyboard's interrupt or by a request to
 // terminate -- ends where the design was when the stop reached it: each file
@@ -84,17 +84,17 @@ class SignalWatcher {
   // of an instruction, the checker's report, a request for memory refused.
   //
   // A crash takes the run's ending, unless one already holds it: another
-  // crash, a stop that has cut the design's output, or the run's own end. A
-  // stop not yet taken gives way, its report replaced by the crash's. A crash
-  // holding the ending delivers what the run had finished: each file's
-  // finished bytes, and each dump's recorded time steps, the file ended where
-  // the run was, wherever its writer can still end it. A crash on another
-  // thread meeting a crash's ending waits on its thread for that ending to end
-  // the process, and never returns: ending it its own way would cut off what
-  // the first is delivering. A crash on the thread whose ending it meets -- a
-  // fault inside that ending, or a report another handler makes once that
-  // ending has handed the fault back -- is not let in, and ends the process its
-  // own way.
+  // crash or an exit, a stop that has cut the design's output, or the run's
+  // own end. A stop not yet taken gives way, its report replaced by the
+  // crash's. A crash holding the ending delivers what the run had finished:
+  // each file's finished bytes, and each dump's recorded time steps, the file
+  // ended where the run was, wherever its writer can still end it. A crash on
+  // another thread meeting a crash's or an exit's ending waits on its thread
+  // for that ending to end the process, and never returns: ending it its own
+  // way would cut off what the first is delivering. A crash on the thread
+  // whose ending it meets -- a fault inside that ending, or a report another
+  // handler makes once that ending has handed the fault back -- is not let in,
+  // and ends the process its own way.
   //
   // Then `why`, where the crash says one, is said as any report of the run is:
   // placed where the procedure running on this thread is written, its scope
@@ -110,6 +110,13 @@ class SignalWatcher {
  private:
   friend class OutputOperation;
 
+  // What C's `exit` does before the process ends -- foreign code ending the
+  // run, with or without asking for `$finish` first, which is carried out
+  // only once its call returns (LRM 38.4). On the design's thread it takes
+  // the ending and delivers what the run had finished as a crash does; on
+  // another it does nothing, since the design's thread goes on writing. It
+  // says nothing, as `exit` says nothing; the status is the caller's.
+  static void EndForAnExit() noexcept;
   static void Stop(int signal);
   static void Note(int signal);
   // Cuts the design's output where its thread stands, and wakes the ending.

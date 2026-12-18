@@ -149,7 +149,8 @@ auto RunDesignRoot(
   }
   // Every ending the process can still act on -- a fault, a report of the
   // checker, a refused request for memory, and, for as long as the run lasts,
-  // a stop from outside -- delivers what the run had finished before it ends.
+  // a stop from outside or foreign code's `exit` on the design's thread --
+  // delivers what the run had finished before it ends.
   base::InstallOutOfMemoryHandler(EndOnRefusal);
   // The simulation runs on the stack of the thread the program starts on. A
   // foreign task runs on a stack of its own, which is not registered.

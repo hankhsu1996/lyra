@@ -997,20 +997,20 @@ was asked for and run, as `atexit` holds a function.
 
 ### An ending the language does not define
 
-The one ending that runs none of them is the tool being unable to carry the run on -- an internal
-error of Lyra's, an exception nothing handles, or a limit of the tool: an operation the design asks
-that Lyra does not yet carry out, a bound of its own such as a constraint solver's memory, or a time
-slot that meets the bound on its passes, which the standard would carry on for ever. None is an
-ending the language defines (LRM 9.2.3 runs a `final` procedure at an explicit or implicit
-`$finish`): a `final` procedure is design code, and the state it would read is known to be wrong or
-never reached; so is what writes the coverage database. The run reports the failure and exits
-failing, and a limit of the tool met inside a `final` procedure, or while what the design asked for
-at its end is done, stops what is left of them. A request of the design's to end, made after the
-tool has stopped the run, does not turn that ending into the design's. What the engine owes either
-way -- the immediate cover report (LRM 16.3), what the design wrote delivered to where it wrote it
-(`runtime_distribution.md`), the exit status -- is owed because the run is over, not because of how
-it ended. A request for memory the host refuses ends the program where it asked, delivering what the
-design wrote and nothing else, since anything run after it may ask again.
+Of the endings the run reaches itself, the one that runs none of them is the tool being unable to
+carry the run on -- an internal error of Lyra's, an exception nothing handles, or a limit of the
+tool: an operation the design asks that Lyra does not yet carry out, a bound of its own such as a
+constraint solver's memory, or a time slot that meets the bound on its passes, which the standard
+would carry on for ever. None is an ending the language defines (LRM 9.2.3 runs a `final` procedure
+at an explicit or implicit `$finish`): a `final` procedure is design code, and the state it would
+read is known to be wrong or never reached; so is what writes the coverage database. The run reports
+the failure and exits failing, and a limit of the tool met inside a `final` procedure, or while what
+the design asked for at its end is done, stops what is left of them. A request of the design's to
+end, made after the tool has stopped the run, does not turn that ending into the design's. What the
+engine owes either way -- the immediate cover report (LRM 16.3), what the design wrote delivered to
+where it wrote it (`runtime_distribution.md`), the exit status -- is owed because the run is over,
+not because of how it ended. A request for memory the host refuses ends the program where it asked,
+delivering what the design wrote and nothing else, since anything run after it may ask again.
 
 ### The last program ending
 

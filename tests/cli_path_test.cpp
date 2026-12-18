@@ -5933,7 +5933,9 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
       << "endmodule\n"
       << "module Test;\n"
       << "  import \"DPI-C\" function void crash_holding_the_stream_list();\n"
-      << "  int count, reached, unread;\n"
+      << "  import \"DPI-C\" function void end_by_exit();\n"
+      << "  import \"DPI-C\" context function void end_by_finish_then_exit();\n"
+      << "  int count, reached, unread, kept;\n"
       << "  int huge[];\n"
       << "  bit gate, filling;\n"
       << "  string past_room;\n"
@@ -5951,8 +5953,15 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
       << "    $dumpvars;\n"
       << "    $dumpports(Test.leaf, \"ports.evcd\");\n"
       << "    filling = $test$plusargs(\"fill\");\n"
-      << "    repeat (6) #1 count = count + 1;\n"
+      << "    kept = $fopen(\"kept.txt\", \"w\");\n"
+      << "    repeat (6) begin\n"
+      << "      #1 count = count + 1;\n"
+      << "      $fdisplay(kept, \"count %0d\", count);\n"
+      << "    end\n"
       << "    #1;\n"
+      << "    if ($test$plusargs(\"exit\")) end_by_exit();\n"
+      << "    if ($test$plusargs(\"finish_then_exit\")) "
+         "end_by_finish_then_exit();\n"
       << "    if ($test$plusargs(\"recurse\")) reached = deeper(0);\n"
       << "    if ($test$plusargs(\"held_lock\")) "
          "crash_holding_the_stream_list();\n"
@@ -6008,9 +6017,17 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
     EXPECT_TRUE(ports.contains("#6\n")) << how << ports;
     EXPECT_TRUE(ports.ends_with("$vcdclose #7 $end\n")) << how << ports;
   };
+  // What the design wrote to a file it never closed reaches the file.
+  const auto expect_kept = [&](std::string_view how) {
+    EXPECT_EQ(
+        ReadWholeFile(*tmp_or / "kept.txt"),
+        "count 1\ncount 2\ncount 3\ncount 4\ncount 5\ncount 6\n")
+        << how;
+  };
   // Foreign code that faults while the C library holds the lock over its list
   // of streams, which a dump's writer takes to close its file, and has another
-  // thread abort while that crash ends the run.
+  // thread abort while that crash ends the run; and foreign code that ends the
+  // process by C's `exit`.
   std::ofstream(*tmp_or / "foreign.c")
       << "#define _GNU_SOURCE\n"
       << "#include <pthread.h>\n"
@@ -6018,6 +6035,7 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
       << "#include <stdlib.h>\n"
       << "#include <sys/types.h>\n"
       << "#include <unistd.h>\n"
+      << "#include \"vpi_user.h\"\n"
       << "static ssize_t Fault(void* cookie, const char* bytes, size_t size) "
          "{\n"
       << "  *(volatile char*)cookie = bytes[0];\n"
@@ -6035,6 +6053,11 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
       << "  FILE* stream = fopencookie(NULL, \"w\", functions);\n"
       << "  fputs(\"x\", stream);\n"
       << "  fflush(NULL);\n"
+      << "}\n"
+      << "void end_by_exit(void) { exit(3); }\n"
+      << "void end_by_finish_then_exit(void) {\n"
+      << "  vpi_control(vpiFinish, 1);\n"
+      << "  exit(3);\n"
       << "}\n";
   const auto program = *tmp_or / "program";
   const auto built = RunLyraFrom(
@@ -6055,6 +6078,7 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
     EXPECT_TRUE(run.stderr_text.contains(" at time 7\n"))
         << how << run.stderr_text;
     expect_finished(how);
+    expect_kept(how);
   };
   constexpr std::string_view kCue = "ready at 7\n";
   const auto with = [](std::string_view plusarg) {
@@ -6168,10 +6192,11 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
   const auto faulted = RunChildProcess(
       program, std::vector<std::string>{"+recurse"}, std::nullopt, *tmp_or);
   EXPECT_TRUE(faulted.stderr_text.contains(
-      "test.sv:18:3: error: the simulation ran out of stack\n"
+      "test.sv:20:3: error: the simulation ran out of stack\n"
       "note: in 'Test' at time 7\n"))
       << backend << ": " << faulted.stderr_text;
   expect_finished(std::format("{}, faulted: ", backend));
+  expect_kept(std::format("{}, faulted: ", backend));
 
   // A crash that left held what a dump's writer needs still ends the run, by
   // its own signal, naming each dump it could not finish. Another thread
@@ -6194,6 +6219,7 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
             dump)))
         << backend << ": " << faulted_holding_a_lock.stderr_text;
   }
+  expect_kept(std::format("{}, faulted holding a lock: ", backend));
 
   // A refused request for memory is one request; the writers finish. The run's
   // address space is limited below what the design asks for, so the host
@@ -6204,10 +6230,26 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
       << backend << ": " << Describe(refused.end) << "\n"
       << refused.stderr_text;
   EXPECT_TRUE(refused.stderr_text.contains(
-      "test.sv:18:3: error: the simulation ran out of memory\n"
+      "test.sv:20:3: error: the simulation ran out of memory\n"
       "note: in 'Test' at time 7\n"))
       << backend << ": " << refused.stderr_text;
   expect_finished(std::format("{}, refused memory: ", backend));
+  expect_kept(std::format("{}, refused memory: ", backend));
+
+  // Foreign code ending the process by C's `exit` from a call the design made
+  // leaves what a crash leaves, ends with the status it asked for, and says
+  // nothing, as C's `exit` says nothing. A `$finish` it asked for is carried
+  // out only once its call returns (LRM 38.4), which never comes.
+  for (const std::string_view plusarg : {"+exit", "+finish_then_exit"}) {
+    const std::string how = std::format("{}, {}: ", backend, plusarg);
+    const auto exited = RunChildProcess(program, with(plusarg), kHung, *tmp_or);
+    EXPECT_THAT(exited, ExitedWithCode(3))
+        << how << Describe(exited.end) << "\n"
+        << exited.stderr_text;
+    EXPECT_EQ(exited.stderr_text, "") << how;
+    expect_finished(how);
+    expect_kept(how);
+  }
 
   // A dump the run's own options ask for is finished the same way, here in
   // a format that is whole only once its writer has closed it.
@@ -6224,6 +6266,18 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
       FstValuesAt(fst, 6),
       testing::Contains("00000000000000000000000000000110"))
       << backend << ": " << stopped_fst.stderr_text;
+  const auto exited_fst = RunChildProcess(
+      program,
+      std::vector<std::string>{
+          "+exit", "+lyra+dump+force", "+lyra+dump=" + fst.string()},
+      kHung, *tmp_or);
+  EXPECT_THAT(exited_fst, ExitedWithCode(3))
+      << backend << ": " << Describe(exited_fst.end) << "\n"
+      << exited_fst.stderr_text;
+  EXPECT_THAT(
+      FstValuesAt(fst, 6),
+      testing::Contains("00000000000000000000000000000110"))
+      << backend << ": " << exited_fst.stderr_text;
 
   // A dump whose destination stops taking bytes holds no ending: here a pipe
   // the test holds open and never reads, given more than a pipe holds.
