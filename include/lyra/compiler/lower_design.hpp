@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstddef>
-#include <cstdint>
 #include <memory>
 #include <optional>
 #include <stop_token>
@@ -118,10 +117,7 @@ void LowerToHir(
         return result;
       },
       [&](UnitResult result) {
-        // What the progress line counts is what the run will show.
-        const std::uint32_t shown = sink.ErrorCount();
         sink.Merge(std::move(result.diagnostics));
-        status::Errors(sink.ErrorCount() - shown);
         if (sink.TooManyErrors()) {
           stop.request_stop();
           return;

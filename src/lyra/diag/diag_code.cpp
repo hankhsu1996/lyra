@@ -121,6 +121,9 @@ constexpr std::array kEntries{
         DiagCodeInfo{
             .kind = DiagKind::kError,
             .name = "names_what_an_assertion_left_out_declares"}},
+    std::pair{
+        DiagCode::kErrorTooManyErrors,
+        DiagCodeInfo{.kind = DiagKind::kError, .name = "too_many_errors"}},
 
     std::pair{
         DiagCode::kHostInvalidCliArgs,

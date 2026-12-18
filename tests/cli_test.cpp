@@ -4831,6 +4831,10 @@ TEST(LyraCommandLine, ACommandTakesOnlyWhatItActsOn) {
         << both.stderr_text;
   }
 
+  // Every text a design is read from finds the tool's macros defined, which a
+  // command reading one says beside the front end's own `-D`.
+  constexpr std::string_view kToolMacros =
+      "`__lyra__` and `__slang__` defined as 1";
   struct Help {
     std::vector<std::string> args;
     std::vector<std::string_view> listed;
@@ -4844,10 +4848,13 @@ TEST(LyraCommandLine, ACommandTakesOnlyWhatItActsOn) {
        .listed = {"USAGE: lyra cache clear [options]\n", "--cache-dir"},
        .unlisted = {"--top", "--ports"}},
       {.args = {"check", "--help"},
-       .listed = {"USAGE: lyra check [options] files...", "--top", "--ports"},
+       .listed =
+           {"USAGE: lyra check [options] files...", "--top", "--ports",
+            kToolMacros},
        .unlisted = {"--lto", "--cache-dir"}},
       {.args = {"--help"},
-       .listed = {"USAGE: lyra <command>", "--top", "--lto", "--ports"},
+       .listed =
+           {"USAGE: lyra <command>", "--top", "--lto", "--ports", kToolMacros},
        .unlisted = {}}};
   for (const Help& help : helps) {
     const auto shown = RunChildProcess(lyra, help.args);

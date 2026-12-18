@@ -18,7 +18,7 @@ using lyra::status::Snapshot;
 using namespace std::chrono_literals;
 
 // A phase of six pieces under way at once, three minutes into a command, with
-// what an earlier build kept and what went wrong both counted.
+// what an earlier build kept counted.
 auto BusyPhase() -> Snapshot {
   return Snapshot{
       .phase = "Compiling",
@@ -27,7 +27,6 @@ auto BusyPhase() -> Snapshot {
       .pieces = 1330,
       .pieces_done = 412,
       .up_to_date = 43,
-      .errors = 2,
       .under_way =
           {{.name = "core", .elapsed = 41s},
            {.name = "cs_registers", .elapsed = 12s},
@@ -55,7 +54,7 @@ TEST(StatusRender, ATimeIsWrittenAtTheGrainItIsReadAt) {
 // their times in the next, counting the rest.
 TEST(StatusRender, ATerminalShowsThePhaseThenThePiecesUnderWayLongest) {
   const std::vector<std::string> expected = {
-      "Compiling  412/1330  1m48s  43 up to date  2 errors",
+      "Compiling  412/1330  1m48s  43 up to date",
       "    core             41s",
       "    cs_registers     12s",
       "    id_stage        3.4s",
@@ -74,7 +73,6 @@ TEST(StatusRender, APhaseThatIsOneStepIsItsNameAndTheTime) {
       .pieces = 0,
       .pieces_done = 0,
       .up_to_date = 0,
-      .errors = 0,
       .under_way = {},
       .widest_name = 0};
   EXPECT_EQ(
@@ -91,15 +89,13 @@ TEST(StatusRender, APhaseThatIsOneStepIsItsNameAndTheTime) {
 TEST(StatusRender, ALogGetsTheSameMomentAsOneLine) {
   EXPECT_EQ(
       RenderLine(BusyPhase()),
-      "[3m12s] Compiling 412/1330, 43 up to date, 2 errors: core 41s, "
+      "[3m12s] Compiling 412/1330, 43 up to date: core 41s, "
       "cs_registers 12s, 4 more");
 
-  Snapshot one_error = BusyPhase();
-  one_error.up_to_date = 0;
-  one_error.errors = 1;
-  one_error.under_way.resize(1);
-  EXPECT_EQ(
-      RenderLine(one_error), "[3m12s] Compiling 412/1330, 1 error: core 41s");
+  Snapshot none_kept = BusyPhase();
+  none_kept.up_to_date = 0;
+  none_kept.under_way.resize(1);
+  EXPECT_EQ(RenderLine(none_kept), "[3m12s] Compiling 412/1330: core 41s");
   EXPECT_EQ(RenderFinishedLine(221s), "[3m41s] Finished");
 }
 

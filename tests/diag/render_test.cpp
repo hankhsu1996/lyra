@@ -8,6 +8,7 @@
 #include <string_view>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diag_code.hpp"
@@ -67,9 +68,15 @@ auto Shown(
       renderer);
 }
 
+// Everything `sink` kept, in the order it kept it, then what closes the
+// account.
 auto Shown(const lyra::diag::DiagnosticSink& sink) -> std::string {
   const RecordingRenderer renderer;
-  return lyra::diag::RenderDiagnostics(sink, renderer);
+  std::string shown;
+  for (const lyra::diag::DiagnosticSink::Entry& entry : sink.Entries()) {
+    shown += lyra::diag::RenderDiagnostic(entry, renderer);
+  }
+  return shown + lyra::diag::RenderSummary(sink);
 }
 
 // Every message is handed over whole to whatever read the source: its kind,
@@ -179,7 +186,8 @@ TEST(DiagRender, ASinkKeepsAsManyErrorsAsItsReaderAsked) {
   EXPECT_TRUE(Shown(unlimited).ends_with("3 errors generated.\n"));
 
   // The compiler's own failure is not the reader's to bound, so it is kept
-  // past the limit, and the run still says it was a bug.
+  // past the limit, after the sink said it stopped, and the run still says it
+  // was a bug.
   lyra::diag::DiagnosticSink closed(1U);
   closed.Report(error(0));
   closed.Report(error(1));
@@ -189,9 +197,9 @@ TEST(DiagRender, ASinkKeepsAsManyErrorsAsItsReaderAsked) {
   EXPECT_EQ(
       Shown(closed),
       "unsupported at 0..0: form 0 is not yet supported\n"
-      "internal error at 0..0: internal error: an invariant broke\n"
       "error at 0..0: too many errors emitted, stopping now\n"
       "note at 0..0: give '--error-limit 0' to show every error\n"
+      "internal error at 0..0: internal error: an invariant broke\n"
       "2 errors generated.\n"
       "note: this is a bug in Lyra; report it at "
       "https://github.com/hankhsu1996/lyra/issues\n");
@@ -245,6 +253,37 @@ TEST(DiagRender, ASinkKeepsOneReportAtOnePlaceOnce) {
       "unsupported at 3..9: this form is not yet supported\n"
       "unsupported at 20..24: this form is not yet supported\n"
       "2 errors generated.\n");
+}
+
+// A run's sink tells its consumer of each message the moment it keeps it, the
+// one saying it stopped at the limit included. What it does not keep, a report
+// it already holds or one past the limit, is told to nobody.
+TEST(DiagRender, ASinkTellsItsConsumerOfEachMessageAsItKeepsIt) {
+  const auto error = [](int which) {
+    return lyra::diag::Make(
+        DiagCode::kUnsupportedStatementForm, "form {} is not yet supported",
+        which);
+  };
+  std::vector<std::string> told;
+  lyra::diag::DiagnosticSink run(
+      2U, [&](const lyra::diag::DiagnosticSink::Entry& entry) {
+        told.push_back(entry.diagnostic.message);
+      });
+  run.Report(error(0));
+  EXPECT_EQ(told, std::vector<std::string>{"form 0 is not yet supported"});
+  run.Report(error(0));
+  EXPECT_EQ(told.size(), 1U);
+
+  lyra::diag::DiagnosticSink unit;
+  unit.Report(lyra::diag::Make(DiagCode::kWarningPedantic, "pedantic"));
+  unit.Report(error(1));
+  unit.Report(error(2));
+  run.Merge(std::move(unit));
+  const std::vector<std::string> expected = {
+      "form 0 is not yet supported", "pedantic", "form 1 is not yet supported",
+      "too many errors emitted, stopping now"};
+  EXPECT_EQ(told, expected);
+  EXPECT_TRUE(run.TooManyErrors());
 }
 
 // A piece of a numbering means something only beside that numbering's spans,

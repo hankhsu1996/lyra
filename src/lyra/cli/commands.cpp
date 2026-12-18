@@ -47,6 +47,7 @@
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
+#include "lyra/diag/render.hpp"
 #include "lyra/diag/sink.hpp"
 #include "lyra/driver/action_cache.hpp"
 #include "lyra/driver/claimed_file.hpp"
@@ -444,7 +445,6 @@ auto RunEmitCpp(const CommandContext& ctx) -> int {
     ctx.sink->Report(std::move(assembled.error()));
     return 1;
   }
-  status::Finished();
   fmt::print("emitted: {}\n", dir.string());
   return 0;
 }
@@ -1033,7 +1033,6 @@ auto RunBuild(
     ctx.sink->Report(std::move(placed.error()));
     return 1;
   }
-  status::Finished();
   fmt::print("built: {}\n", named->Destination().string());
   return 0;
 }
@@ -1063,34 +1062,36 @@ auto ProgramEnvironment(
       .value = runtime.address_sanitizer.symbolizer.string()}};
 }
 
-// Runs a copy of the design's program that belongs to this run alone, so
-// nothing another process does to what is kept in `store` can reach it.
-auto RunProgram(const CommandContext& ctx, const std::filesystem::path& store)
-    -> int {
+// A copy of the design's program that belongs to one run alone, so nothing
+// another process does to what is kept in the store can reach it, and how it
+// is started.
+struct ProgramToRun {
+  driver::ScratchDirectory scratch;
+  driver::ProcessRequest request;
+};
+
+// Builds the design's program for a run, keeping what it builds in `store`.
+auto PlaceProgramToRun(
+    const CommandContext& ctx, const std::filesystem::path& store)
+    -> std::optional<ProgramToRun> {
   auto runtime = ResolveRuntime(ctx);
   if (!runtime) {
-    return 1;
+    return std::nullopt;
   }
   auto scratch = ScratchDir(ctx);
   if (!scratch) {
-    return 1;
+    return std::nullopt;
   }
   const std::filesystem::path program = scratch->Path() / "run";
   if (!PlaceProgram(ctx, store, *runtime, scratch->Path(), program)) {
-    return 1;
+    return std::nullopt;
   }
-  status::Finished();
-  auto exit_code = driver::RunProcessStreaming(
-      driver::ProcessRequest{
+  return ProgramToRun{
+      .scratch = *std::move(scratch),
+      .request = driver::ProcessRequest{
           .exe = program,
           .args = ctx.args->simulation_args,
-          .environment = ProgramEnvironment(ctx, *runtime)});
-  if (!exit_code) {
-    ctx.sink->Report(
-        diag::Make(diag::DiagCode::kHostIoError, std::move(exit_code.error())));
-    return 1;
-  }
-  return *exit_code;
+          .environment = ProgramEnvironment(ctx, *runtime)}};
 }
 
 // The request resolved against the design's declaration: everything that is
@@ -1228,10 +1229,7 @@ auto Elaborate(const Invocation& invocation, const Request& request)
     const status::Phase phase("Elaborating");
     return compiler::RunFrontEnd(*invocation.driver);
   }();
-  if (!front_end.diagnostics.empty()) {
-    status::Clear();
-    fmt::print(stderr, "{}", front_end.diagnostics);
-  }
+  status::Print(front_end.diagnostics);
   return std::move(front_end.elaborated);
 }
 
@@ -1252,9 +1250,12 @@ auto Attempt(DesignCommand command, const CommandContext& ctx) -> int {
 }
 
 // Elaborates the design the request describes and hands it to `command`.
-// Everything the command reports goes into one sink, which is rendered here
-// once the command is done. A failure of the compiler's own anywhere in the
-// run, contained by a unit or not, is what the exit status says.
+// Everything the command reports goes into one sink, which shows each message
+// as it is kept and is closed with its count here once the command is done, as
+// clang closes a compile, before a command that did what it was asked says how
+// long it took, as Cargo says its build finished after the count. A failure of
+// the compiler's own anywhere in the run, contained by a unit or not, is what
+// the exit status says.
 auto RunOnRequest(
     const Invocation& invocation, const Request& request, DesignCommand command)
     -> int {
@@ -1262,7 +1263,8 @@ auto RunOnRequest(
   if (!elaborated) {
     return 1;
   }
-  diag::DiagnosticSink sink(elaborated->error_limit);
+  const Reporter& report = *invocation.report;
+  diag::DiagnosticSink sink(elaborated->error_limit, report);
   const int exit_code = Attempt(
       std::move(command), CommandContext{
                               .args = &request.args,
@@ -1271,8 +1273,13 @@ auto RunOnRequest(
                               .dpi_inputs = request.dpi_inputs,
                               .root_dir = request.root_dir,
                               .program_path = invocation.program_path});
-  (*invocation.report)(sink);
-  return sink.HasInternalErrors() ? kCompilerFailureExit : exit_code;
+  status::Print(diag::RenderSummary(sink));
+  const int outcome =
+      sink.HasInternalErrors() ? kCompilerFailureExit : exit_code;
+  if (outcome == 0) {
+    status::Finished();
+  }
+  return outcome;
 }
 
 // The same for a command that asks nothing of the request before the design is
@@ -1336,7 +1343,9 @@ auto RunBuildCommand(const Invocation& invocation) -> int {
 }
 
 // The store a run keeps what it builds in is opened before the design is read,
-// for the same reason.
+// for the same reason. The build's account of itself is closed before the
+// program starts, so none of it lands among what the program prints, as
+// Cargo's `run` ends its build's output before it starts the program.
 auto RunRunCommand(const Invocation& invocation) -> int {
   const auto request = ResolveRequest(invocation);
   if (!request) {
@@ -1346,9 +1355,22 @@ auto RunRunCommand(const Invocation& invocation) -> int {
   if (!store) {
     return 1;
   }
-  return RunOnRequest(
-      invocation, *request,
-      [&store](const CommandContext& ctx) { return RunProgram(ctx, *store); });
+  std::optional<ProgramToRun> placed;
+  const int built = RunOnRequest(
+      invocation, *request, [&store, &placed](const CommandContext& ctx) {
+        placed = PlaceProgramToRun(ctx, *store);
+        return placed ? 0 : 1;
+      });
+  if (!placed || built != 0) {
+    return built;
+  }
+  auto exit_code = driver::RunProcessStreaming(placed->request);
+  if (!exit_code) {
+    (*invocation.report)(
+        diag::Make(diag::DiagCode::kHostIoError, std::move(exit_code.error())));
+    return 1;
+  }
+  return *exit_code;
 }
 
 // The directory a project is emitted into is made before the design is read,

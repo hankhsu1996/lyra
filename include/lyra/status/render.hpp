@@ -35,8 +35,6 @@ struct Snapshot {
   std::size_t pieces_done = 0;
   // How many of the pieces done were taken from what an earlier build kept.
   std::size_t up_to_date = 0;
-  // How many errors the command has to report when it ends.
-  std::size_t errors = 0;
   // The named pieces being worked on, the one begun first at the front.
   std::vector<PieceUnderWay> under_way;
   // The longest name of any piece the phase has had under way. The column of

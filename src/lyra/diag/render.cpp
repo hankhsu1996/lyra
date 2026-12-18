@@ -9,7 +9,6 @@
 #include "lyra/diag/diagnostic_renderer.hpp"
 #include "lyra/diag/kind.hpp"
 #include "lyra/diag/sink.hpp"
-#include "lyra/source/span.hpp"
 
 namespace lyra::diag {
 
@@ -46,25 +45,10 @@ auto RenderDiagnostic(
   return out;
 }
 
-auto RenderDiagnostics(
-    const DiagnosticSink& sink, const DiagnosticRenderer& renderer)
-    -> std::string {
+auto RenderSummary(const DiagnosticSink& sink) -> std::string {
   std::string out;
-  for (const DiagnosticSink::Entry& entry : sink.Entries()) {
-    out += RenderDiagnostic(entry, renderer);
-  }
   const std::uint32_t error_count = sink.ErrorCount();
   const std::uint32_t warning_count = sink.WarningCount();
-  // Said where the errors stop, and counted with none of them, so the count is
-  // of what the reader was shown.
-  if (sink.TooManyErrors()) {
-    out += renderer.EmitDiagnostic(
-        DiagKind::kError, source::Span{},
-        "too many errors emitted, stopping now");
-    out += renderer.EmitDiagnostic(
-        DiagKind::kNote, source::Span{},
-        "give '--error-limit 0' to show every error");
-  }
   if (error_count == 0 && warning_count == 0) {
     return out;
   }

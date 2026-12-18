@@ -24,6 +24,7 @@
 #include <vector>
 
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <slang/diagnostics/Diagnostics.h>
 #include <slang/diagnostics/DriverDiags.h>
 #include <slang/driver/Driver.h>
@@ -912,15 +913,24 @@ void PrintHelp(slang::CommandLine& cmd, std::optional<CommandKind> command) {
   constexpr std::string_view kSimulationArgs =
       "Everything after a standalone `--` is the simulation's own argv, which "
       "is where\nplusargs go.";
-  std::string overview;
+  // The front end lists `-D` among its own options, in its own words, so what
+  // Lyra defines beside every `-D` is said here.
+  constexpr std::string_view kToolMacros =
+      "Every text the design is read from has `__lyra__` and `__slang__` "
+      "defined as 1;\n`-U __lyra__` or `-U __slang__` removes either.";
+  std::vector<std::string> paragraphs;
   if (!command) {
-    overview = std::format(
-        "lyra -- a SystemVerilog simulator\n\ncommands: {}\n\n{}",
-        CommandList(), kSimulationArgs);
-  } else if (FindCommand(*command).takes_simulation_args) {
-    overview = kSimulationArgs;
+    paragraphs.emplace_back("lyra -- a SystemVerilog simulator");
+    paragraphs.push_back(std::format("commands: {}", CommandList()));
   }
-  fmt::print("{}", cmd.getHelpText(overview));
+  if (!command || FindCommand(*command).takes_simulation_args) {
+    paragraphs.emplace_back(kSimulationArgs);
+  }
+  if (!command || ReadsADesign(*command)) {
+    paragraphs.emplace_back(kToolMacros);
+  }
+  fmt::print(
+      "{}", cmd.getHelpText(fmt::format("{}", fmt::join(paragraphs, "\n\n"))));
 }
 
 auto TakeCommandWords(std::vector<char*>& words) -> diag::Result<CommandKind> {

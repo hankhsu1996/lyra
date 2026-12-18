@@ -7,7 +7,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 namespace lyra::status {
@@ -39,19 +38,14 @@ auto Progress(const Snapshot& snapshot, std::string_view lead) -> std::string {
   return std::format("{}{}/{}", lead, snapshot.pieces_done, snapshot.pieces);
 }
 
-// What else the command has counted and is worth a word only once there is
-// any: the pieces that cost nothing, and what went wrong.
-auto Remarks(const Snapshot& snapshot) -> std::vector<std::string> {
-  std::vector<std::string> remarks;
-  if (snapshot.up_to_date > 0) {
-    remarks.push_back(std::format("{} up to date", snapshot.up_to_date));
+// The pieces that cost nothing, after `lead`, worth a word only once there are
+// any.
+auto UpToDateRemark(std::size_t up_to_date, std::string_view lead)
+    -> std::string {
+  if (up_to_date == 0) {
+    return {};
   }
-  if (snapshot.errors > 0) {
-    remarks.push_back(
-        std::format(
-            "{} error{}", snapshot.errors, snapshot.errors == 1 ? "" : "s"));
-  }
-  return remarks;
+  return std::format("{}{} up to date", lead, up_to_date);
 }
 
 }  // namespace
@@ -80,28 +74,24 @@ auto RenderPhasesDone(std::span<const PhaseDone> done, bool color)
   std::vector<std::string> lines;
   lines.reserve(done.size());
   for (const PhaseDone& phase : done) {
-    std::string line = std::format(
-        "{:<{}}  {}", phase.phase, widest,
-        Styled(
-            kDim, std::format("{:>6}", RenderElapsed(phase.elapsed)), color));
-    if (phase.up_to_date > 0) {
-      line += std::format("  {} up to date", phase.up_to_date);
-    }
-    lines.push_back(std::move(line));
+    lines.push_back(
+        std::format(
+            "{:<{}}  {}{}", phase.phase, widest,
+            Styled(
+                kDim, std::format("{:>6}", RenderElapsed(phase.elapsed)),
+                color),
+            UpToDateRemark(phase.up_to_date, "  ")));
   }
   return lines;
 }
 
 auto RenderInPlace(const Snapshot& snapshot, bool color)
     -> std::vector<std::string> {
-  std::string header = std::format(
-      "{}{}  {}", Styled(kBold, snapshot.phase, color),
+  std::vector<std::string> lines = {std::format(
+      "{}{}  {}{}", Styled(kBold, snapshot.phase, color),
       Progress(snapshot, "  "),
-      Styled(kDim, RenderElapsed(snapshot.phase_elapsed), color));
-  for (const std::string& remark : Remarks(snapshot)) {
-    header += std::format("  {}", remark);
-  }
-  std::vector<std::string> lines = {std::move(header)};
+      Styled(kDim, RenderElapsed(snapshot.phase_elapsed), color),
+      UpToDateRemark(snapshot.up_to_date, "  "))};
 
   const std::size_t named = std::min(kNamedInPlace, snapshot.under_way.size());
   for (std::size_t i = 0; i < named; ++i) {
@@ -122,11 +112,8 @@ auto RenderInPlace(const Snapshot& snapshot, bool color)
 
 auto RenderLine(const Snapshot& snapshot) -> std::string {
   std::string line = std::format(
-      "[{}] {}{}", RenderElapsed(snapshot.elapsed), snapshot.phase,
-      Progress(snapshot, " "));
-  for (const std::string& remark : Remarks(snapshot)) {
-    line += std::format(", {}", remark);
-  }
+      "[{}] {}{}{}", RenderElapsed(snapshot.elapsed), snapshot.phase,
+      Progress(snapshot, " "), UpToDateRemark(snapshot.up_to_date, ", "));
   std::string_view before = ": ";
   const std::size_t named = std::min(kNamedInALine, snapshot.under_way.size());
   for (std::size_t i = 0; i < named; ++i) {
