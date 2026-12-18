@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/structural_walk.hpp"
 #include "lyra/base/work_counter.hpp"
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/unit_definition.hpp"
@@ -20,7 +21,10 @@
 #include "lyra/mir/counts.hpp"
 #include "lyra/mir_transform/transform.hpp"
 #include "lyra/profiling/time_trace.hpp"
+#include "lyra/stable_hash/fingerprint.hpp"
+#include "lyra/stable_hash/stable_hasher.hpp"
 #include "lyra/statistics/statistics.hpp"
+#include "lyra/support/process_hints.hpp"
 
 namespace lyra::compiler {
 
@@ -43,17 +47,26 @@ void RecordSemanticForm(const mir::CompilationUnit& unit) {
   }
 }
 
-auto LowerUnitToSemantic(
-    const hir::CompilationUnit& unit,
-    support::CombinationalUpdates combinational_updates,
-    support::ProcessHints process_hints,
-    const mir_transform::PassOptions& passes, diag::DiagnosticSink& sink)
+auto BodyToLower::InputsFingerprint() const -> stable_hash::Fingerprint {
+  stable_hash::StableHasher hasher;
+  hasher.AddFingerprint(lowered_->fingerprint);
+  hasher.AddNumber(std::to_underlying(combinational_updates_));
+  for (const support::ProcessHint hint : support::kEveryProcessHint) {
+    hasher.AddNumber(process_hints_.States(hint) ? 1 : 0);
+  }
+  base::WalkStructure(hasher, *passes_);
+  return hasher.Finish();
+}
+
+auto BodyToLower::Lower(diag::DiagnosticSink& sink) const
     -> std::optional<mir::CompilationUnit> {
+  const hir::CompilationUnit& unit = lowered_->body;
   const profiling::TimeTraceScope traced(
       "lower to MIR", [&] { return unit.body_name; });
   const base::WorkStage stage("mir");
+  statistics::RecordLowered(unit.body_name);
   lowering::hir_to_mir::UnitLowerer lowerer(
-      unit, combinational_updates, process_hints, sink);
+      unit, combinational_updates_, process_hints_, sink);
   auto semantic = [&] {
     if (!hir::RootsAnObject(unit.definition)) return lowerer.RunNamespace();
     if (!unit.builds_objects) return lowerer.RunUninstantiated();
@@ -63,7 +76,7 @@ auto LowerUnitToSemantic(
     return std::nullopt;
   }
   mir::CompilationUnit transformed =
-      mir_transform::Transform(*std::move(semantic), passes);
+      mir_transform::Transform(*std::move(semantic), *passes_);
   RecordSemanticForm(transformed);
   return transformed;
 }
@@ -139,14 +152,11 @@ auto LowerUnitToExecutable(
   return executable;
 }
 
-auto LowerStaticData(
-    const mir::CompilationUnit& unit, const mir::StaticDataDefinitions& values)
-    -> lir::CompilationUnit {
-  lir::CompilationUnit data =
-      lowering::mir_to_lir::UnitLowerer::LowerStaticDataDefinitions(
-          unit, values);
-  lir::Verify(data);
-  return data;
+auto LowerStaticData(const mir::CompilationUnit& data) -> lir::CompilationUnit {
+  lir::CompilationUnit defined =
+      lowering::mir_to_lir::UnitLowerer::LowerStaticDataDefinitions(data);
+  lir::Verify(defined);
+  return defined;
 }
 
 }  // namespace lyra::compiler

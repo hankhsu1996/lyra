@@ -236,13 +236,24 @@ auto DesignOf(const CommandContext& ctx)
       *ctx.sink, ctx.elaborated->sources);
 }
 
+// This compiler's own executable. Every lowering and both backends are part of
+// it, so what a build keeps of their work is a function of which build of it
+// is running.
+auto ThisCompiler(const CommandContext& ctx) -> std::filesystem::path {
+  std::error_code ec;
+  auto self = std::filesystem::read_symlink("/proc/self/exe", ec);
+  return ec ? std::filesystem::path(ctx.program_path) : self;
+}
+
 // Writes the design's emitted C++ sources into `dir` and answers with what
 // assembling and building the program around them still needs. Every command
 // that produces a C++ project does exactly this first, whether the project is
-// the one the user asked for or one a build compiles and then drops.
+// the one the user asked for or one a build compiles and then drops; a build
+// hands over the store it keeps what it renders in, as `store`.
 auto WriteCppSources(
     const CommandContext& ctx, const std::filesystem::path& dir,
-    std::string_view notices) -> std::optional<driver::EmittedCppSources> {
+    std::string_view notices, std::optional<driver::RenderingStore> store)
+    -> std::optional<driver::EmittedCppSources> {
   auto design = DesignOf(ctx);
   if (!design) {
     return std::nullopt;
@@ -256,12 +267,13 @@ auto WriteCppSources(
               unit, source, ctx.args->mir_passes);
         };
       },
-      *ctx.sink);
+      std::move(store), *ctx.sink);
   auto lowered = compiler::LowerToSemantic(
       *design, ctx.args->mir_passes, *ctx.sink, ctx.args->compile_width,
-      [&](mir::CompilationUnit unit, const source::PresumedLocs& positions,
+      [&](const compiler::BodyToLower& body,
+          const source::PresumedLocs& positions,
           diag::DiagnosticSink& refusals) {
-        return sources.Write(unit, positions, refusals);
+        return sources.Write(body, positions, refusals);
       },
       [&](driver::WrittenUnit unit) { sources.Collect(std::move(unit)); });
   if (!lowered) {
@@ -273,7 +285,7 @@ auto WriteCppSources(
         lowered->root_spans, ctx.elaborated->sources, *ctx.sink,
         [&](const source::PresumedLocs& positions,
             diag::DiagnosticSink& refusals) {
-          return sources.Write(lowered->root, positions, refusals);
+          return sources.WriteRoot(lowered->root, positions, refusals);
         });
     if (root) {
       sources.Finish(lowered->root, *std::move(root), notices);
@@ -309,9 +321,13 @@ auto RunDumpMir(const CommandContext& ctx) -> int {
   }
   auto lowered = compiler::LowerToSemantic(
       *design, ctx.args->mir_passes, *ctx.sink, ctx.args->compile_width,
-      [](mir::CompilationUnit unit, const source::PresumedLocs&,
-         diag::DiagnosticSink&) -> std::optional<std::string> {
-        return mir::DumpMir(unit);
+      [](const compiler::BodyToLower& body, const source::PresumedLocs&,
+         diag::DiagnosticSink& sink) -> std::optional<std::string> {
+        auto unit = body.Lower(sink);
+        if (!unit) {
+          return std::nullopt;
+        }
+        return mir::DumpMir(*unit);
       },
       [](const std::string& text) { fmt::print("{}", text); });
   if (!lowered) {
@@ -413,7 +429,7 @@ auto RunEmitCpp(const CommandContext& ctx) -> int {
     return 1;
   }
   const std::filesystem::path& dir = *ctx.args->out;
-  auto sources = WriteCppSources(ctx, dir, *notices);
+  auto sources = WriteCppSources(ctx, dir, *notices, std::nullopt);
   if (!sources) {
     return 1;
   }
@@ -669,7 +685,10 @@ auto CppProgramRecipe(
     return std::nullopt;
   }
   const std::filesystem::path project = scratch / "project";
-  auto sources = WriteCppSources(ctx, project, *notices);
+  auto sources = WriteCppSources(
+      ctx, project, *notices,
+      driver::RenderingStore{
+          .actions = &actions, .code_generator = ThisCompiler(ctx)});
   if (!sources) {
     return std::nullopt;
   }
@@ -698,15 +717,6 @@ auto CppProgramRecipe(
     return std::nullopt;
   }
   return *std::move(recipe);
-}
-
-// This compiler's own executable. The LLVM backend's code generator is part of
-// it, so the objects that backend writes are a function of which build of it
-// is running.
-auto ThisCompiler(const CommandContext& ctx) -> std::filesystem::path {
-  std::error_code ec;
-  auto self = std::filesystem::read_symlink("/proc/self/exe", ec);
-  return ec ? std::filesystem::path(ctx.program_path) : self;
 }
 
 // The execution backend's program where the build optimizes at the link: the
@@ -784,10 +794,10 @@ auto LinkTimeOptimizedLlvmRecipe(
       }};
 }
 
-// The LLVM backend's program. Each unit is taken all the way to its object as
-// it is lowered -- a kept object taken in place of compiling one -- so no unit
-// waits on another's, and every form a unit passed through is released as it
-// goes.
+// The LLVM backend's program. Each body is taken all the way to its object as
+// it is reached -- what an earlier build kept of that work taken in place of
+// lowering it -- so no body waits on another's, and every form a body passed
+// through is released as it goes.
 auto LlvmProgramRecipe(
     const CommandContext& ctx, const driver::HostBuild& host,
     const driver::RuntimeLocation& runtime,
@@ -812,9 +822,10 @@ auto LlvmProgramRecipe(
   auto lowered = compiler::LowerToSemantic(
       *design, ctx.args->mir_passes, *ctx.sink, host.compile_width,
       [&objects, &actions](
-          mir::CompilationUnit unit, const source::PresumedLocs& positions,
+          const compiler::BodyToLower& body,
+          const source::PresumedLocs& positions,
           diag::DiagnosticSink& refusals) {
-        return program::BuildUnit(unit, positions, objects, actions, refusals);
+        return program::BuildUnit(body, positions, objects, actions, refusals);
       },
       [&sink](program::BuiltUnit unit) { sink.Collect(std::move(unit)); });
   if (!lowered) {

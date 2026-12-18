@@ -105,13 +105,13 @@ auto Emit(
           return lyra::compiler::BuiltTypeOperationBody(unit, source, passes);
         };
       },
-      sink);
+      std::nullopt, sink);
   auto semantic = lyra::compiler::LowerToSemantic(
       *design, passes, sink, width,
-      [&](lyra::mir::CompilationUnit unit,
+      [&](const lyra::compiler::BodyToLower& body,
           const lyra::source::PresumedLocs& positions,
           lyra::diag::DiagnosticSink& refusals) {
-        return project.Write(unit, positions, refusals);
+        return project.Write(body, positions, refusals);
       },
       [&project](lyra::driver::WrittenUnit unit) {
         project.Collect(std::move(unit));
@@ -123,7 +123,7 @@ auto Emit(
       semantic->root_spans, compilation.front.elaborated->sources, sink,
       [&](const lyra::source::PresumedLocs& positions,
           lyra::diag::DiagnosticSink& refusals) {
-        return project.Write(semantic->root, positions, refusals);
+        return project.WriteRoot(semantic->root, positions, refusals);
       });
   if (!root.has_value()) {
     return {};

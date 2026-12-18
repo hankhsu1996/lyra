@@ -1,13 +1,12 @@
 #pragma once
 
-#include <compare>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <variant>
 #include <vector>
 
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 #include "lyra/hir/assertion.hpp"
 #include "lyra/hir/case_keyword.hpp"
 #include "lyra/hir/constraint_id.hpp"
@@ -22,11 +21,10 @@
 
 namespace lyra::hir {
 
-struct StmtId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const StmtId&) const -> std::strong_ordering = default;
+struct StmtIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using StmtId = base::Id<StmtIdTag>;
 
 struct EmptyStmt {
   auto operator==(const EmptyStmt&) const -> bool = default;

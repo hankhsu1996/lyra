@@ -1,6 +1,5 @@
 #pragma once
 
-#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -10,8 +9,8 @@
 #include <vector>
 
 #include "lyra/base/arena.hpp"
+#include "lyra/base/id.hpp"
 #include "lyra/base/internal_error.hpp"
-#include "lyra/base/pool_id.hpp"
 #include "lyra/base/registry.hpp"
 #include "lyra/hir/class_decl.hpp"
 #include "lyra/hir/expr_id.hpp"
@@ -46,11 +45,7 @@ namespace lyra::lowering::ast_to_hir {
 // Lowering-only identity for a structural scope on the walk. Monotonically
 // assigned by UnitLowerer when a scope is entered; never reused; never
 // stored in HIR. Used to compute structural hops between scopes.
-struct ScopeFrameId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const ScopeFrameId&) const -> std::strong_ordering = default;
-};
+using ScopeFrameId = base::Id<struct ScopeFrameIdTag>;
 
 // The clocking event of a clocking block of another instance, which clocks a
 // sequence or property the block declares (LRM 14.13, 16.16). That instance

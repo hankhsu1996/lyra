@@ -1,5 +1,6 @@
 #pragma once
 
+#include <concepts>
 #include <condition_variable>
 #include <cstddef>
 #include <filesystem>
@@ -8,10 +9,16 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <utility>
 
+#include "lyra/base/codec.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/sink.hpp"
+#include "lyra/driver/file_output.hpp"
 #include "lyra/driver/project_layout.hpp"
+#include "lyra/source/source_manager.hpp"
 #include "lyra/stable_hash/fingerprint.hpp"
 #include "lyra/stable_hash/stable_hasher.hpp"
 
@@ -59,6 +66,14 @@ auto DigestOfFiles(
 auto DigestOfTree(const std::filesystem::path& root)
     -> stable_hash::Fingerprint;
 
+// The digest of what a build stating lines reads of one lowering: the
+// directory a file named other than whole starts at, and where each piece of
+// the lowering's source lies, in the order the lowering numbered them. Text
+// moved within a body changes it, as it changes the lines that body's code
+// states.
+auto DigestOfLineTables(const source::LineTables& lines)
+    -> stable_hash::Fingerprint;
+
 // What performing an action produced: the digest of its output's bytes, where
 // those bytes are now, and whether this build performed it -- the difference
 // between an action that cost the build its work and one that cost it nothing.
@@ -71,6 +86,17 @@ struct ActionResult {
 // Performs an action, writing its output at the path it is handed.
 using ActionStep =
     std::move_only_function<diag::Result<void>(const std::filesystem::path&)>;
+
+// Writes a record the store keeps. An output of the store the record names is
+// written as the digest the store keeps it under.
+class RecordEncoder : public base::Encoder {
+ public:
+  using base::Encoder::Interpret;
+
+  void Interpret(const ActionResult& output) {
+    base::Encode(*this, output.digest);
+  }
+};
 
 // The results of every action a build asks for, kept across builds in two
 // stores under one directory, as Bazel's remote execution API and LLVM's CAS
@@ -97,6 +123,31 @@ class ActionCache {
   auto Execute(const Action& action, ActionStep step)
       -> diag::Result<ActionResult>;
 
+  // What performing `action` makes, as a value of `T` kept as one record of
+  // the store, so all of it is kept and found together, as Bazel keeps an
+  // action's outputs under one action result. The record an earlier build kept
+  // is taken where it reads back whole and every output of the store it names
+  // is still kept; otherwise `make` makes the value now, and it is kept where
+  // making it reported nothing into `sink`. A record holds no diagnostic, so a
+  // build taking one prints none of what the build making it did.
+  template <typename T, typename Make>
+  auto Execute(const Action& action, diag::DiagnosticSink& sink, Make make)
+      -> std::optional<T>;
+
+  // The result an earlier build kept for `action`, with its output still
+  // there, where taking one is allowed; nothing otherwise. For an action
+  // whose step is worth keeping only where it succeeded, which is known only
+  // once it has run: the caller looks first, performs the step itself on a
+  // miss, and keeps what it made through `Execute` only where it succeeded,
+  // as Bazel keeps a spawn's outputs only where it exited zero.
+  [[nodiscard]] auto Find(const Action& action) const
+      -> std::optional<ActionResult>;
+
+  // The bytes the store keeps under the digest `digest`, where it still keeps
+  // them: an output one kept result names as another's.
+  [[nodiscard]] auto Content(const stable_hash::Fingerprint& digest) const
+      -> std::optional<ActionResult>;
+
   // Drops a result this cache keeps, so that the next build asking for it
   // performs the step again; one it does not keep is this build's alone and
   // goes with it. For the caller that has just watched a consumer refuse those
@@ -122,6 +173,12 @@ class ActionCache {
   auto AwaitOrClaim(const stable_hash::Fingerprint& digest)
       -> std::optional<diag::Result<ActionResult>>;
 
+  // The value of the record an earlier build kept for `action`. A record that
+  // does not read back whole, or names an output the store no longer keeps, is
+  // dropped, so the step that made it is performed again and kept anew.
+  template <typename T>
+  auto FindRecord(const Action& action) const -> std::optional<T>;
+
   std::filesystem::path store_;
   std::filesystem::path scratch_;
   bool reuse_kept_;
@@ -132,6 +189,73 @@ class ActionCache {
   std::map<stable_hash::Fingerprint, std::optional<diag::Result<ActionResult>>>
       in_flight_;
 };
+
+// Reads a record the store keeps. An output of the store the record names
+// reads back as that output where the store still keeps it, and as nothing
+// otherwise, so the record is not taken.
+class RecordDecoder : public base::Decoder {
+ public:
+  RecordDecoder(std::string_view bytes, const ActionCache& actions)
+      : base::Decoder(bytes), actions_(&actions) {
+  }
+
+  template <typename T>
+    requires std::same_as<T, ActionResult>
+  auto Read() -> std::optional<T> {
+    const auto digest = base::Decode<stable_hash::Fingerprint>(*this);
+    if (!digest.has_value()) {
+      return std::nullopt;
+    }
+    return actions_->Content(*digest);
+  }
+
+ private:
+  const ActionCache* actions_;
+};
+
+template <typename T, typename Make>
+auto ActionCache::Execute(
+    const Action& action, diag::DiagnosticSink& sink, Make make)
+    -> std::optional<T> {
+  if (std::optional<T> kept = FindRecord<T>(action)) {
+    return kept;
+  }
+  const std::size_t reported = sink.Entries().size();
+  std::optional<T> made = make();
+  if (!made.has_value() || sink.Entries().size() != reported) {
+    return made;
+  }
+  RecordEncoder record;
+  base::Encode(record, *made);
+  auto kept = Execute(action, [&record](const std::filesystem::path& output) {
+    return WriteFile(output, record.Bytes());
+  });
+  if (!kept) {
+    sink.Report(std::move(kept.error()));
+    return std::nullopt;
+  }
+  return made;
+}
+
+template <typename T>
+auto ActionCache::FindRecord(const Action& action) const -> std::optional<T> {
+  const std::optional<ActionResult> record = Find(action);
+  if (!record.has_value()) {
+    return std::nullopt;
+  }
+  std::optional<T> found;
+  if (const diag::Result<std::string> bytes = ReadFile(record->path); bytes) {
+    RecordDecoder decoder(*bytes, *this);
+    found = base::Decode<T>(decoder);
+    if (!decoder.AtEnd()) {
+      found.reset();
+    }
+  }
+  if (!found.has_value()) {
+    Evict(*record);
+  }
+  return found;
+}
 
 // Where the store is: `override` when given, and otherwise `lyra` under the
 // user's cache directory -- `XDG_CACHE_HOME`, or else `.cache` in the user's

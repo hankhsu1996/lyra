@@ -1163,7 +1163,7 @@ auto ObjectEntry(
 //   const GeneratePlaces generates[2] = {{ConstantSpan(&g_places)},
 //                                        {ConstantSpan(&c_places)}};
 //   const int32_t constants[1] = {8};
-//   const SourceLocation::Impl* supplied[1] = {&sv_data_3};
+//   const SourceLocation::Impl* supplied[1] = {&sv_data_0_3};
 //   const ConstructionTable top = {ConstantSpan(&entries),
 //                                  ConstantSpan(&generates),
 //                                  ConstantSpan(&constants),

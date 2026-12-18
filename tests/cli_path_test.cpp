@@ -6776,4 +6776,135 @@ TEST(LyraBuild, ADesignIsKeptWhereverItIsBuiltFrom) {
       << from_link.stdout_text;
 }
 
+// A build lowers a body past HIR only where what that lowering reads differs
+// from what an earlier build kept: the HIR the body is lowered from and what
+// the build asks of it. Text moved above the code changes neither, and the
+// program then still reports where its statements now are; a program built for
+// a debugger reads where every piece lies, so there every body whose text moved
+// is lowered again. A setting no code of the path follows is no reason either:
+// the text the source backend writes does not follow the optimization level,
+// which the code generator's output does. A lowering that refused leaves
+// nothing kept, so the next build refuses again.
+TEST(LyraBuild, ABodyIsLoweredAgainOnlyWhereWhatItsLoweringReadsChanged) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  constexpr std::string_view kDesign =
+      "package P;\n"
+      "  function automatic void note();\n"
+      "    $info(\"package\");\n"
+      "  endfunction\n"
+      "endpackage\n"
+      "module Leaf #(parameter int W = 1);\n"
+      "  initial $info(\"leaf %0d\", W);\n"
+      "endmodule\n"
+      "module Test;\n"
+      "  Leaf #(8) narrow ();\n"
+      "  Leaf #(16) wide ();\n"
+      "  initial P::note();\n"
+      "endmodule\n";
+  const auto write_design = [&](int moved_by) {
+    WriteFile(
+        *tmp_or / "design.sv",
+        std::string(static_cast<std::size_t>(moved_by), '\n') +
+            std::string(kDesign));
+  };
+  // The definitions of the bodies a run of the design lowered, one for each
+  // body, after checking it ran and reported each statement where it is.
+  const auto lowered_by = [&](std::string_view options, int moved_by) {
+    const auto stats = *tmp_or / "stats.json";
+    const auto run = RunLyraFrom(
+        lyra, *tmp_or,
+        std::format(
+            "run --backend {} --cache-dir store --stats-file stats.json {} "
+            "--top Test design.sv",
+            backend, options));
+    EXPECT_THAT(run, ExitedWithCode(0))
+        << backend << " " << options << ": " << run.stderr_text;
+    for (const std::string& report :
+         {std::format("design.sv:{}:5: info: package", 3 + moved_by),
+          std::format("design.sv:{}:11: info: leaf 8", 7 + moved_by),
+          std::format("design.sv:{}:11: info: leaf 16", 7 + moved_by)}) {
+      EXPECT_NE(run.stderr_text.find(report), std::string::npos)
+          << backend << " " << options << ", expected " << report << ": "
+          << run.stderr_text;
+    }
+    std::multiset<std::string> lowered;
+    const nlohmann::json report = ReadJson(stats);
+    if (report.is_discarded()) {
+      ADD_FAILURE() << backend << " " << options << ": no report of itself";
+      return lowered;
+    }
+    for (const nlohmann::json& body : report.at("bodies")) {
+      if (body.at("lowered").get<bool>()) {
+        lowered.insert(body.at("definition").get<std::string>());
+      }
+    }
+    return lowered;
+  };
+  write_design(0);
+  const std::multiset<std::string> every = lowered_by("", 0);
+  for (const std::string_view definition : {"P", "Leaf", "Test"}) {
+    EXPECT_TRUE(every.contains(std::string(definition)))
+        << backend << ": the first build did not lower " << definition;
+  }
+  EXPECT_THAT(lowered_by("", 0), IsEmpty()) << backend << ": unchanged";
+  write_design(3);
+  EXPECT_THAT(lowered_by("", 3), IsEmpty()) << backend << ": text moved";
+
+  EXPECT_EQ(lowered_by("-g", 3), every) << backend << ": lines asked for";
+  EXPECT_THAT(lowered_by("-g", 3), IsEmpty())
+      << backend << ": lines asked for again";
+  // The built-in package's text lies in no file of the design, so moving the
+  // design's text moves none of its lines.
+  std::multiset<std::string> in_the_moved_file = every;
+  in_the_moved_file.erase("std");
+  write_design(0);
+  EXPECT_EQ(lowered_by("-g", 0), in_the_moved_file)
+      << backend << ": text moved under lines";
+
+  EXPECT_EQ(lowered_by("--process-hints=-Writes", 0), every)
+      << backend << ": a hint left unstated";
+  EXPECT_EQ(lowered_by("--mir-enable-passes=-InstSimplify", 0), every)
+      << backend << ": a rewrite skipped";
+  // Above the lowest level a parameter every object agrees on is read as its
+  // value, which changes what some bodies state, so only a move between two
+  // levels above it asks about the level alone.
+  const std::multiset<std::string> above_the_lowest = lowered_by("-O1", 0);
+  const std::multiset<std::string> at_another_level = lowered_by("-O2", 0);
+  if (backend == "llvm") {
+    EXPECT_EQ(at_another_level, above_the_lowest)
+        << backend << ": another level";
+  } else {
+    EXPECT_THAT(at_another_level, IsEmpty()) << backend << ": another level";
+  }
+
+  WriteFile(
+      *tmp_or / "widths.sv",
+      "module Leaf (inout wire [3:0] p);\n"
+      "endmodule\n"
+      "module Test;\n"
+      "  wire [7:0] q;\n"
+      "  Leaf leaf (.p(q));\n"
+      "endmodule\n");
+  for (const std::string_view attempt : {"first", "again"}) {
+    const auto refused = RunLyraFrom(
+        lyra, *tmp_or,
+        std::format(
+            "run --backend {} --cache-dir store --no-color --top Test "
+            "widths.sv",
+            backend));
+    EXPECT_THAT(refused, ExitedWithCode(Ne(0)))
+        << backend << " " << attempt << ": " << refused.stderr_text;
+    EXPECT_NE(
+        refused.stderr_text.find(
+            "widths.sv:5:8: error: an inout port connected to a net of a "
+            "different width is not yet supported"),
+        std::string::npos)
+        << backend << " " << attempt << ": " << refused.stderr_text;
+  }
+}
+
 }  // namespace

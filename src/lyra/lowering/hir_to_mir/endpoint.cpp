@@ -68,7 +68,7 @@ auto WholeRoutedTarget(
   if (view == nullptr) return std::nullopt;
   const hir::ViewPlaceRoute& route = scope.routes.view_places.Get(view->id);
   const hir::ScopeClassSignature& signature =
-      owner.Hir().scope_classes.Get(route.scope_class);
+      owner.Hir().scope_classes.Signature(route.scope_class);
   const auto& place =
       std::get<hir::ViewDefinedPlace>(signature.ViewName(route.name));
   if (!signature.IsOnePlace(place) || !place.parts.front().path.empty()) {

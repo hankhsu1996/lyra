@@ -1,9 +1,6 @@
 #pragma once
 
-#include <compare>
-#include <cstdint>
-
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 
 namespace lyra::mir {
 
@@ -13,11 +10,6 @@ namespace lyra::mir {
 // Meaningless alone, since ordinal 0 of one owner is unrelated to ordinal 0 of
 // another; it is what spells a body nothing names, which only its owner's own
 // code reaches.
-struct CallableOrdinal {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const CallableOrdinal&) const
-      -> std::strong_ordering = default;
-};
+using CallableOrdinal = base::Id<struct CallableOrdinalTag>;
 
 }  // namespace lyra::mir

@@ -538,7 +538,7 @@ auto LowerObjectSubroutineCall(
   const hir::ScopeClassId scope_class = on->scope_class;
   const hir::RoutedObjectRef receiver = on->receiver;
   const hir::ScopeClassSignature& published =
-      unit_lowerer.Unit().scope_classes.Get(scope_class);
+      unit_lowerer.Unit().scope_classes.Signature(scope_class);
   const auto callable = published.callables.IdOf(std::string{sym.name});
   if (!callable.has_value()) {
     return refuse(
@@ -626,7 +626,7 @@ auto ReachImportScope(
       .defaults =
           std::vector<std::optional<hir::PublishedCallableId>>(formals.size())};
   const hir::ScopeClassSignature& signature =
-      unit_lowerer.Unit().scope_classes.Get(on->scope_class);
+      unit_lowerer.Unit().scope_classes.Signature(on->scope_class);
   for (const std::size_t position : omitted) {
     const auto callable = signature.callables.IdOf(evaluator_name(position));
     if (!callable.has_value()) {
@@ -659,7 +659,7 @@ auto LowerHeldInterfaceCall(
       *sym.getParentScope(), span);
   if (!descent) return std::unexpected(std::move(descent.error()));
   const hir::ScopeClassSignature& published =
-      unit_lowerer.Unit().scope_classes.Get(descent->place.scope_class);
+      unit_lowerer.Unit().scope_classes.Signature(descent->place.scope_class);
   const auto callable = published.callables.IdOf(std::string{sym.name});
   if (!callable.has_value()) {
     throw InternalError(

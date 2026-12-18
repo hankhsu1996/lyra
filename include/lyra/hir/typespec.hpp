@@ -1,26 +1,20 @@
 #pragma once
 
-#include <compare>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <optional>
 #include <string>
 #include <variant>
 #include <vector>
 
+#include "lyra/base/id.hpp"
 #include "lyra/base/interner.hpp"
-#include "lyra/base/pool_id.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/support/data_object.hpp"
 
 namespace lyra::hir {
 
-struct TypespecId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const TypespecId&) const -> std::strong_ordering = default;
-};
+using TypespecId = base::Id<struct TypespecIdTag>;
 
 // The keyword a predefined integer type is written with (LRM 6.11), which
 // fixes its width.
@@ -212,10 +206,3 @@ struct Typespec {
 using TypespecPool = base::Interner<Typespec, TypespecId, Typespec::Hash>;
 
 }  // namespace lyra::hir
-
-template <>
-struct std::hash<lyra::hir::TypespecId> {
-  auto operator()(lyra::hir::TypespecId id) const noexcept -> std::size_t {
-    return std::hash<std::uint32_t>{}(id.value);
-  }
-};

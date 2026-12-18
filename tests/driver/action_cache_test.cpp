@@ -86,6 +86,38 @@ TEST(ActionCache, AStepThatThrowsReleasesWhoeverWaitsOnIt) {
       << "the waiting thread was handed a result nobody produced";
 }
 
+// A result is found only while the store still keeps the output it names, and
+// never by a build told to reuse nothing; the bytes it names are found by
+// their digest alone.
+TEST(ActionCache, AKeptResultIsFoundOnlyWhileItsOutputIsKept) {
+  const auto scratch =
+      std::filesystem::path(::testing::TempDir()) / "action_cache_find";
+  std::filesystem::remove_all(scratch);
+  ActionCache cache(scratch / "store", scratch, true);
+  const Action action("keep a record");
+  EXPECT_FALSE(cache.Find(action).has_value());
+
+  const auto kept =
+      cache.Execute(action, [](const std::filesystem::path& output) {
+        std::ofstream(output) << "the record";
+        return lyra::diag::Result<void>{};
+      });
+  ASSERT_TRUE(kept.has_value()) << kept.error().message;
+
+  const std::optional<ActionResult> found = cache.Find(action);
+  ASSERT_TRUE(found.has_value());
+  EXPECT_FALSE(found->performed);
+  EXPECT_EQ(found->digest, kept->digest);
+  EXPECT_TRUE(cache.Content(kept->digest).has_value());
+
+  const ActionCache reusing_nothing(scratch / "store", scratch, false);
+  EXPECT_FALSE(reusing_nothing.Find(action).has_value());
+
+  std::filesystem::remove(found->path);
+  EXPECT_FALSE(cache.Find(action).has_value());
+  EXPECT_FALSE(cache.Content(kept->digest).has_value());
+}
+
 // The home the password database records for the user running this test, where
 // it records one as an absolute path.
 auto RegisteredHome() -> std::optional<std::filesystem::path> {

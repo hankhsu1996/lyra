@@ -1569,7 +1569,7 @@ HIR_TEXT_FIELDS = {
     ("foreign_export.hpp", "ForeignExportDecl", "foreign_name"): SPELLING,
     ("foreign_import.hpp", "ForeignImportDecl", "name"): SPELLING,
     ("foreign_import.hpp", "ForeignImportDecl", "foreign_name"): SPELLING,
-    ("keyed_identities.hpp", "KeyedIdentities", "unit_name_"): FOUND_IN_UNITS,
+    ("keyed_registry.hpp", "KeyedRegistry", "unit_name_"): FOUND_IN_UNITS,
     ("lowering.hpp", "Lowering", "name"): FOUND_IN_UNITS,
     ("lowering_ref.hpp", "LoweringRef", "unit"): FOUND_IN_UNITS,
     ("lowering_ref.hpp", "LoweringRef", "lowering"): FOUND_IN_UNITS,

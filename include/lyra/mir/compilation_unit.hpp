@@ -358,8 +358,8 @@ struct CompilationUnit {
   base::Interner<StaticDataKey, StaticDataId, StaticDataKeyHash> static_data;
   // The value of each static datum this unit defines: the record of what each
   // function it defines accesses, and the definition of each class it defines.
-  // A record of where a piece of source lies is the build's to define, never
-  // the unit's.
+  // A record of where a piece of source lies is defined by a unit of its own,
+  // made beside the code naming it, never by the unit holding that code.
   StaticDataDefinitions static_data_definitions;
   // Where the text supplied to the definition from outside it lies -- what a
   // bind directive connects, which it may write apart for each object (LRM

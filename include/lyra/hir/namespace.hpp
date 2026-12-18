@@ -2,17 +2,18 @@
 
 #include <compare>
 #include <cstddef>
-#include <cstdint>
 #include <functional>
 #include <string>
 #include <utility>
+#include <vector>
 
+#include "lyra/base/fields.hpp"
+#include "lyra/base/id.hpp"
 #include "lyra/base/id_range.hpp"
 #include "lyra/base/indexed_arena.hpp"
-#include "lyra/base/pool_id.hpp"
 #include "lyra/base/registry.hpp"
 #include "lyra/base/translation.hpp"
-#include "lyra/hir/keyed_identities.hpp"
+#include "lyra/hir/keyed_registry.hpp"
 #include "lyra/hir/structural_data_object.hpp"
 #include "lyra/hir/subroutine_id.hpp"
 #include "lyra/hir/subroutine_prototype.hpp"
@@ -23,28 +24,20 @@ namespace lyra::hir {
 
 // A namespace -- a package (LRM 26.2) or the compilation-unit scope (LRM
 // 3.12.1) -- as one unit names it.
-struct NamespaceId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const NamespaceId&) const -> std::strong_ordering = default;
-};
+using NamespaceId = base::Id<struct NamespaceIdTag>;
 
 // A variable a namespace keeps, at its position in the namespace's declaration.
-struct NamespaceVariableId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const NamespaceVariableId&) const
-      -> std::strong_ordering = default;
+struct NamespaceVariableIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using NamespaceVariableId = base::Id<NamespaceVariableIdTag>;
 
 // A subroutine a namespace declares, at its position in the namespace's
 // declaration.
-struct NamespaceSubroutineId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const NamespaceSubroutineId&) const
-      -> std::strong_ordering = default;
+struct NamespaceSubroutineIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using NamespaceSubroutineId = base::Id<NamespaceSubroutineIdTag>;
 
 // The name every unit gives a namespace: the unit that is it. A namespace is
 // not instantiated, so the unit and the namespace are one.
@@ -95,28 +88,26 @@ struct NamespaceDeclaration {
 class NamespaceRegistry {
  public:
   explicit NamespaceRegistry(std::string unit_name)
-      : identities_(std::move(unit_name)) {
+      : entries_(std::move(unit_name)) {
   }
 
   // The namespace `key` names, and whether it entered just now, in which case
   // what it declares is still to be set.
   auto Enter(NamespaceKey key) -> std::pair<NamespaceId, bool> {
-    const auto [id, entered] = identities_.Enter(std::move(key));
-    if (entered) declarations_.Declare();
-    return {id, entered};
+    return entries_.Enter(std::move(key));
   }
 
   void SetDeclaration(NamespaceId id, NamespaceDeclaration declaration) {
-    declarations_.Define(id, std::move(declaration));
+    entries_.SetContent(id, std::move(declaration));
   }
 
   [[nodiscard]] auto HasDeclaration(NamespaceId id) const -> bool {
-    return declarations_.IsDefined(id);
+    return entries_.HasContent(id);
   }
 
   [[nodiscard]] auto Declaration(NamespaceId id) const
       -> const NamespaceDeclaration& {
-    return declarations_.Get(id);
+    return entries_.ContentOf(id);
   }
 
   // The variable at `variable` of what the namespace `owner` declares.
@@ -133,27 +124,36 @@ class NamespaceRegistry {
   }
 
   [[nodiscard]] auto KeyOf(NamespaceId id) const -> const NamespaceKey& {
-    return identities_.KeyOf(id);
+    return entries_.KeyOf(id);
   }
 
   // Whether this unit is the namespace, rather than naming another.
   [[nodiscard]] auto IsOwn(NamespaceId id) const -> bool {
-    return identities_.IsOwn(id);
+    return entries_.IsOwn(id);
+  }
+
+  // What this unit is, in the order it entered: itself, or nothing.
+  [[nodiscard]] auto OwnIds() const -> std::vector<NamespaceId> {
+    return entries_.OwnIds();
   }
 
   [[nodiscard]] auto Ids() const -> base::IdRange<NamespaceId> {
-    return identities_.Ids();
+    return entries_.Ids();
   }
 
   [[nodiscard]] auto size() const -> std::size_t {
-    return identities_.size();
+    return entries_.size();
   }
 
   auto operator==(const NamespaceRegistry&) const -> bool = default;
 
+  // A structural walk reads what equality compares.
+  static constexpr std::size_t kFieldCount = 1;
+
  private:
-  KeyedIdentities<NamespaceKey, NamespaceId> identities_;
-  base::Registry<NamespaceDeclaration, NamespaceId> declarations_;
+  friend struct base::FieldAccess;
+
+  KeyedRegistry<NamespaceKey, NamespaceId, NamespaceDeclaration> entries_;
 };
 
 // What a namespace unit defines of what it declares: the entry it has for

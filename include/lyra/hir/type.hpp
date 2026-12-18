@@ -9,6 +9,7 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/base/fields.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/interner.hpp"
 #include "lyra/hir/class_id.hpp"
@@ -419,7 +420,12 @@ class Type {
     auto operator()(const Type& type) const -> std::size_t;
   };
 
+  // A structural walk reads what equality compares.
+  static constexpr std::size_t kFieldCount = 1;
+
  private:
+  friend struct base::FieldAccess;
+
   Data data_;
 };
 

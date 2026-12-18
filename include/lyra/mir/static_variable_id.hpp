@@ -1,9 +1,6 @@
 #pragma once
 
-#include <compare>
-#include <cstdint>
-
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 
 namespace lyra::mir {
 
@@ -14,11 +11,6 @@ namespace lyra::mir {
 // declares it. A body of the declaring unit reaches the cell by this id, having
 // the arena in hand; a body of any other unit has only the name that unit
 // published for it.
-struct StaticVariableId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const StaticVariableId&) const
-      -> std::strong_ordering = default;
-};
+using StaticVariableId = base::Id<struct StaticVariableIdTag>;
 
 }  // namespace lyra::mir

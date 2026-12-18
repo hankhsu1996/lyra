@@ -7,6 +7,7 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/base/fields.hpp"
 #include "lyra/base/id_range.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/hir/constant_value.hpp"
@@ -145,7 +146,12 @@ class TypeDefinitions {
 
   auto operator==(const TypeDefinitions&) const -> bool = default;
 
+  // A structural walk reads what equality compares.
+  static constexpr std::size_t kFieldCount = 1;
+
  private:
+  friend struct base::FieldAccess;
+
   std::map<TypeDeclarationRef, TypeDefinition> definitions_;
 };
 

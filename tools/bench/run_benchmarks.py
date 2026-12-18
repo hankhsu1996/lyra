@@ -210,7 +210,7 @@ BUILD_STAGES = (
     ("front end", "lyra::compiler::RunFrontEnd"),
     ("declare units", "lyra::compiler::DeclareUnits"),
     ("lower to HIR", "lyra::lowering::ast_to_hir::UnitLowerer::LowerBodies"),
-    ("lower to MIR", "lyra::compiler::LowerUnitToSemantic"),
+    ("lower to MIR", "lyra::compiler::BodyToLower::Lower"),
     ("lower to LIR", "lyra::compiler::LowerUnitToExecutable"),
     ("emit LLVM IR", "lyra::backend::llvm_backend::EmitModule"),
     ("generate object", "lyra::backend::llvm_backend::CompileModule"),

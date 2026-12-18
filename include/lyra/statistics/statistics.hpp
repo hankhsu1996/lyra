@@ -89,6 +89,11 @@ void RecordBody(
     std::string_view body, std::string_view definition,
     std::vector<Artifact> artifacts);
 
+// That this run lowered the body `body` past HIR, rather than taking what an
+// earlier build kept of that work. A body the run took whole is recorded with
+// its artifacts alone.
+void RecordLowered(std::string_view body);
+
 // How many of one kind of thing a body holds.
 struct Count {
   std::string kind;

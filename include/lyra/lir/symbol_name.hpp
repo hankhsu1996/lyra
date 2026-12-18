@@ -11,6 +11,7 @@
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/type_id.hpp"
 #include "lyra/lir/value_step.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/class_name.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/library_callback.hpp"
@@ -174,12 +175,13 @@ auto NamespaceVariableSymbol(std::string_view unit_name, SymbolPart variable)
 auto ClosureInvokeSymbol(std::string_view unit_name, std::uint32_t ordinal)
     -> std::string;
 
-// A static datum recording a place, which the code of the body `body_name`
-// declares and the artifact beside that code defines, by where it stands among
-// the body's. Each
-// body counts its own, so the body qualifies the count, as a translation unit
-// qualifies a symbol it promotes out of its own scope.
-auto StaticDataSymbol(std::string_view body_name, std::uint32_t ordinal)
+// A static datum recording where the piece of source `piece` lies, which the
+// code of the body `body_name` declares and the artifact beside that code
+// defines. A piece is numbered within the body's own lowering, so the body
+// qualifies it, as a translation unit qualifies a symbol it promotes out of its
+// own scope; and the piece's number follows what the text means, so the symbol
+// is the same whichever of the body's data was asked for first.
+auto StaticDataSymbol(std::string_view body_name, source::SpanId piece)
     -> std::string;
 
 // The static datum recording what the callable linked under `callable`

@@ -437,7 +437,7 @@ auto PlanSubroutineCall(
           },
           [&](const hir::PublishedScopeMethodRef& ref) -> Planned {
             const hir::ScopeClassSignature& scope =
-                unit_lowerer.Hir().scope_classes.Get(ref.scope_class);
+                unit_lowerer.Hir().scope_classes.Signature(ref.scope_class);
             const hir::ScopeCallable& listed =
                 scope.callables.Get(ref.callable);
             const hir::SubroutinePrototype& published = listed.prototype;
@@ -929,7 +929,7 @@ auto ImportDefaultEvaluation(
                 named(published.defaults);
             const hir::SubroutinePrototype& prototype =
                 unit_lowerer.Hir()
-                    .scope_classes.Get(published.scope_class)
+                    .scope_classes.Signature(published.scope_class)
                     .callables.Get(evaluator)
                     .prototype;
             return DefaultEvaluation{

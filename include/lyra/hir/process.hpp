@@ -1,21 +1,15 @@
 #pragma once
 
-#include <compare>
-#include <cstdint>
 #include <variant>
 
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/source/span_id.hpp"
 
 namespace lyra::hir {
 
-struct ProcessId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const ProcessId&) const -> std::strong_ordering = default;
-};
+using ProcessId = base::Id<struct ProcessIdTag>;
 
 // The procedure kinds of LRM 9.2. A general `always` and an `always_ff` carry
 // whatever timing they have inside the body -- `always @*` its implicit list

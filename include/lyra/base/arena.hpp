@@ -83,7 +83,12 @@ class Arena {
   // without anyone remembering to.
   auto operator==(const Arena&) const -> bool = default;
 
+  // A structural walk reads what equality compares, the values in order.
+  static constexpr std::size_t kFieldCount = 1;
+
  private:
+  friend struct FieldAccess;
+
   SegmentedVector<T> items_;
 };
 

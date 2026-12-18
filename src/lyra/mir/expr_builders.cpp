@@ -129,43 +129,45 @@ auto SourceLocationAddress(const CompilationUnit& unit, source::SpanId piece)
   return StaticDataAddress(unit, SourceLocation{.piece = piece});
 }
 
-auto SourceLocationDefinitions(
-    const CompilationUnit& unit, const source::PresumedLocs& positions)
-    -> StaticDataDefinitions {
-  using Record = base::SourceLocation::Impl;
-  StaticDataDefinitions values;
+auto SourceLocationPieces(const CompilationUnit& unit)
+    -> std::vector<source::SpanId> {
+  std::vector<source::SpanId> pieces;
   for (const StaticDataId id : unit.static_data.Ids()) {
     // Every other datum is defined by the unit defining what requires it.
-    const std::optional<source::SpanId> piece = std::visit(
+    std::visit(
         Overloaded{
-            [](const SourceLocation& at) -> std::optional<source::SpanId> {
-              return at.piece;
-            },
-            [](const CallableAccesses&) -> std::optional<source::SpanId> {
-              return std::nullopt;
-            },
-            [](const ClassDefinition&) -> std::optional<source::SpanId> {
-              return std::nullopt;
-            }},
+            [&](const SourceLocation& at) { pieces.push_back(at.piece); },
+            [](const CallableAccesses&) {}, [](const ClassDefinition&) {}},
         unit.static_data.Get(id));
-    if (!piece.has_value()) {
-      continue;
-    }
-    std::optional<source::PresumedLoc> at = positions.PresumedLocOf(*piece);
+  }
+  return pieces;
+}
+
+auto SourceLocationUnit(
+    std::string unit_name, std::string body_name,
+    std::span<const source::SpanId> pieces,
+    const source::PresumedLocs& positions) -> CompilationUnit {
+  using Record = base::SourceLocation::Impl;
+  CompilationUnit data;
+  data.name = std::move(unit_name);
+  data.body_name = std::move(body_name);
+  for (const source::SpanId piece : pieces) {
+    std::optional<source::PresumedLoc> at = positions.PresumedLocOf(piece);
     if (!at.has_value()) {
       throw InternalError(
           "mir: a piece of source a program reports at lies nowhere the front "
           "end read -- please report this as a bug");
     }
-    LibraryRecordBuilder<Record> record(unit);
+    LibraryRecordBuilder<Record> record(data);
     record.Set(
         &Record::file,
         ConstantValue{CStringValue{.text = std::move(at->file)}});
     record.Set(&Record::line, NumberConstant(at->line));
     record.Set(&Record::column, NumberConstant(at->column));
-    values.emplace(id, std::move(record).Build());
+    data.DefineStaticData(
+        SourceLocation{.piece = piece}, std::move(record).Build());
   }
-  return values;
+  return data;
 }
 
 namespace {

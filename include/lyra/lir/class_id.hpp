@@ -1,16 +1,9 @@
 #pragma once
 
-#include <compare>
-#include <cstdint>
-
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 
 namespace lyra::lir {
 
-struct ClassId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const ClassId&) const -> std::strong_ordering = default;
-};
+using ClassId = base::Id<struct ClassIdTag>;
 
 }  // namespace lyra::lir

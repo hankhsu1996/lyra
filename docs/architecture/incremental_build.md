@@ -1,13 +1,17 @@
 # Incremental Build
 
-The compiler realizes this contract only below the lowering. Each step from a unit's emitted text
-onwards -- compiling a unit's module or an emitted file to an object, linking the program -- is an
-action kept under the digest of everything it reads, so a build after an edit compiles and links
-only what came out different, and that digest is the only fingerprint there is: a name the emitted
-text still spells changes it. The front end and every lowering run whole on every build, with no
-query memoized and no key finer than a unit. The rules here constrain every layer regardless,
-because they are what keeps a query-based implementation of the rest possible -- a design that
-assumes whole-design lowering forecloses it.
+The compiler realizes this contract from HIR down. Taking a body from its HIR to what a backend
+compiles -- the object of its code on the execution backend, its C++ files on the C++ backend -- is
+one action, named by the fingerprint of the HIR the body is lowered from -- its code, and every
+declaration of another unit that HIR holds as its unit read it -- and of every setting that work
+reads, so a build after an edit lowers again only the bodies whose HIR or settings changed, as rustc
+reuses a codegen unit only where every query it read answers as before. Each step after that --
+compiling a module or an emitted file to an object, linking the program -- is an action kept under
+the digest of everything it reads, so a body lowered again to the same text is not compiled again.
+The front end and the lowering to HIR run whole on every build, with no query memoized and no key
+finer than a body. The rules here constrain every layer regardless, because they are what keeps a
+query-based implementation of the rest possible -- a design that assumes whole-design lowering
+forecloses it.
 
 ## Purpose
 
@@ -45,15 +49,19 @@ of the compile.
    forbidden. Query results are memoized under their stable keys.
 2. **Stable keys are ownership-based.** A query key is derived from ownership (compilation unit,
    callable, type, etc.). Keys do not depend on traversal order or insertion position.
-3. **Fingerprints capture what a compiled program can tell, not syntax spelling.** A fingerprint
+3. **Fingerprints capture what a compiled program can tell, not syntax spelling.** What is compiled
    excludes every name and every source position the program never reads: renaming a local variable,
-   or moving text no report prints a position of, does not change it. A name or a place the program
-   does read is part of what it means and is included -- in SystemVerilog `%m` prints scope names
-   (LRM 21.2.1.3), `%p` prints member names, and a report prints its file and line (LRM 20.10) -- as
-   is a name another unit links against. A place is a static datum of the body, defined apart from
-   the body's code, so text that only moves changes that datum and never the code. A program built
-   for a debugger (`-g`) reads the place of every statement it runs, so there moved text changes the
-   code's line table too, as it changes an object clang compiled with `-g`.
+   or moving text no report prints a position of, leaves the body's name and its object as they
+   were. A step whose output spells such a name -- the C++ backend writes a local under the
+   identifier it was declared with -- reads it all the same, so that step is keyed by it and runs
+   again, and what is compiled from its output is what decides whether anything is compiled again. A
+   name or a place the program does read is part of what it means and is included -- in
+   SystemVerilog `%m` prints scope names (LRM 21.2.1.3), `%p` prints member names, and a report
+   prints its file and line (LRM 20.10) -- as is a name another unit links against. A place is a
+   static datum of the body, defined apart from the body's code, so text that only moves changes
+   that datum and never the code. A program built for a debugger (`-g`) reads the place of every
+   statement it runs, so there moved text changes the code's line table too, as it changes an object
+   clang compiled with `-g`.
 4. **Identity has two roles: matching and semantic equivalence.** A key answers "what is being
    computed" and matches a current entity to its previous self. A fingerprint answers "has the
    meaning changed" and decides whether the cached result can be reused. The two are distinct values
@@ -95,16 +103,37 @@ of the compile.
 12. **Every kept result is an action's output, kept by content.** An action is a step and every
     input it reads; the store maps the digest of an action to the digest of its one output, and a
     digest to the bytes it is the digest of, as Bazel's remote execution API and LLVM's CAS do. A
-    unit's object, an emitted file's object, a prepared header and a program are each one action's
+    body's lowering, an emitted file's object, a prepared header and a program are each one action's
     output, and an output that comes out the same however it was reached leaves every action reading
-    it found again. An action is performed at most once in a build however many ask for it.
-13. **An entry is named by what its step reads, never by the SystemVerilog sources.** A compile is
-    named by the text it compiles, every file it includes, the compiler that runs and the level it
-    runs at; a link by the bytes of what it links, the runtime library, the foreign code and the
-    driver it runs under. That name is complete by construction, where one built from the sources
-    and the options would have to list every file the front end opened and every define in effect,
-    and the first one missed is a stale program that runs without a word. How many compiles ran at
-    once is in no name, since the objects are the same however many there were.
+    it found again. An action with several outputs keeps one record of them all, naming any output
+    kept on its own by its digest, so a later build finds every one or none, as Bazel keeps an
+    action's output files under one result. A record is written by the same walk over the value's
+    structure that names a lowering, and read back by its mirror, as rustc derives the encoding of a
+    work product, so a field added to what an action makes is kept without anyone listing it; a
+    record that does not read back whole, or names an output the store no longer keeps, is a miss.
+    An identity a record holds is written as its number, which the reading build takes to mean what
+    it did for the writing one only because the record's key names the executable that wrote it and
+    everything the step read. A kept result holds no diagnostic, so a step that reported anything is
+    not kept, and a build taking a kept result has nothing of the step's to print; Bazel and rustc
+    instead keep what the step printed beside its result and print it again, which a step that warns
+    and succeeds would need here. An action is performed at most once in a build however many ask
+    for it.
+13. **An entry is named by what its step reads, never by the SystemVerilog sources.** A body's
+    lowering is named by its HIR whole, which states every fact of the design the lowering reads --
+    each declaration of another unit included, as the lowering to HIR read it -- the settings the
+    lowering reads, and this compiler; a compile by the text it compiles, every file it includes,
+    the compiler that runs and the level it runs at; a link by the bytes of what it links, the
+    runtime library, the foreign code and the driver it runs under. The name of a compile or a link
+    is complete by construction, where one built from the sources and the options would have to list
+    every file the front end opened and every define in effect, and the first one missed is a stale
+    program that runs without a word. A lowering's name reads every field equality compares, through
+    one walk over the structure of HIR that the compiler checks reaches each field, so a field added
+    to HIR is in the name without anyone listing it, as rustc derives the stable hash of a query's
+    input rather than writing it by hand. How many compiles ran at once is in no name, since the
+    objects are the same however many there were. A body's own name is another value, from its code
+    alone -- each type by what it is, each declaration of another unit by the key every unit names
+    it under, and no local variable by its identifier -- so an edit to another unit renames no body
+    and lowers again only those whose copy of what it changed differs (invariant 4).
 14. **An entry never changes, and the store is shared.** One store per user serves every checkout
     and every configuration of every design, so two that agree share an entry and two that differ
     get different ones, and nothing one does can change what another reads. An entry is written
@@ -195,8 +224,8 @@ flowchart TB
 
 One sequential head, one barrier, one join. Between the barrier and the join every unit is a
 pipeline of its own with no edge to any other, which is why a unit may reach emit while its
-neighbour is still lowering bodies. A unit's object is compiled inside its own pipeline and kept
-under its own name, so the link is the only join after the barrier.
+neighbour is still lowering bodies. A body's object is compiled inside its unit's pipeline and kept
+under what that body's lowering read, so the link is the only join after the barrier.
 
 The barrier is not a cost being tolerated. It is what removes every other ordering: because no
 signature needs another, the stage before it is unordered, and because every signature exists after
@@ -214,10 +243,12 @@ before every unit's bodies. The same asymmetry, read at two scopes.
 
 An automatic variable is renamed inside one callable of one compilation unit:
 
-- The callable's key is unchanged, because ownership is unchanged.
-- The callable's fingerprint is unchanged, because no program compiled from it reads the name; only
-  the spelling differs.
-- The cached result for that callable is reused.
+- The callable's key is unchanged, because ownership is unchanged, and so is the name of the body
+  holding it, because the code reads the variable by its place and nothing outside the body reaches
+  it by name.
+- The body's lowering past HIR runs again, because the C++ it writes spells the new identifier.
+- On the execution backend the object it compiles to is the one kept, since no program compiled from
+  it reads the name; on the C++ backend the file spelling it is compiled again.
 - Every other callable in the unit and every other compilation unit are unaffected.
 
 If the rename caused cascading recomputation, the key or fingerprint scheme depends on non-semantic
@@ -227,11 +258,11 @@ details and violates this contract.
 
 | The change                          | What re-runs                                                                                                                |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| A body of unit U                    | U's stages after the barrier                                                                                                |
+| A body of unit U                    | U's lowering to HIR, and past HIR only the bodies whose HIR changed                                                         |
 | A declaration U publishes           | U's stages, and the post-barrier stages of every consumer of U's signature                                                  |
 | A declaration U does not publish    | U's stages only; no consumer can read it, so none depends on it                                                             |
 | A value one instance of U is handed | the code of the parent handing it; above `-O0`, also U's bodies where it moves which values every instance of U holds alike |
-| Text moved, above or within U       | the static data of each body of U, never U's code; under `-g`, also the code of U's bodies written after the move           |
+| Text moved, above or within U       | the static data of each body of U, never U's lowering past HIR; under `-g`, also that of U's bodies written after the move  |
 
 The first and third rows are what the signature buys, and the first is the common edit. The fourth
 is what an optimized build pays for compiling a value every object of a unit holds alike as that
@@ -257,8 +288,10 @@ parameter there settled to -- comes in its environment, and, above `-O0`, which 
 every instance of its unit holds alike is worked out from the elaboration of each before any body
 lowers. The front end works the environment out from its tree of the whole design, and what that
 consulted is no recorded read: an upward name lands where it does because of every scope its search
-passed. While that is so, no lowering's result can be reused across builds, and like a query reading
-state its tracking cannot see, it is computed again every time.
+passed. While that is so, no lowering to HIR can be reused across builds, and like a query reading
+state its tracking cannot see, it is computed again every time. What it decided, and every
+declaration of another unit it read, is written into the HIR it makes, and the work past HIR reads
+nothing of the design but that HIR, which is why that work can be named by it and reused.
 
 ### The store
 

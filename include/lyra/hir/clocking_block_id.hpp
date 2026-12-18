@@ -1,28 +1,22 @@
 #pragma once
 
-#include <compare>
-#include <cstdint>
-
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 
 namespace lyra::hir {
 
 // A clocking block a structural scope declares (LRM 14.3), by its position
 // among that scope's blocks.
-struct ClockingBlockId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const ClockingBlockId&) const
-      -> std::strong_ordering = default;
+struct ClockingBlockIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using ClockingBlockId = base::Id<ClockingBlockIdTag>;
 
 // A clockvar of a clocking block (LRM 14.3), by its position among the
 // block's.
-struct ClockvarId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const ClockvarId&) const -> std::strong_ordering = default;
+struct ClockvarIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using ClockvarId = base::Id<ClockvarIdTag>;
 
 // What lands the drives of one output of a clocking block (LRM 14.16), named by
 // the block and the output: a callable the scope declaring the block publishes

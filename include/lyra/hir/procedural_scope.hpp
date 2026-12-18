@@ -1,12 +1,11 @@
 #pragma once
 
-#include <compare>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
 
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 #include "lyra/base/registry.hpp"
 #include "lyra/hir/procedural_var.hpp"
 #include "lyra/source/span_id.hpp"
@@ -14,12 +13,10 @@
 
 namespace lyra::hir {
 
-struct ControlledAssertionId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const ControlledAssertionId&) const
-      -> std::strong_ordering = default;
+struct ControlledAssertionIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using ControlledAssertionId = base::Id<ControlledAssertionIdTag>;
 
 // A statement the assertion control tasks select (LRM 20.11): an assertion,
 // an expect statement, or a `unique` / `unique0` / `priority` statement, whose
@@ -39,12 +36,10 @@ struct ControlledAssertionDecl {
   auto operator==(const ControlledAssertionDecl&) const -> bool = default;
 };
 
-struct ProceduralScopeId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const ProceduralScopeId&) const
-      -> std::strong_ordering = default;
+struct ProceduralScopeIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using ProceduralScopeId = base::Id<ProceduralScopeIdTag>;
 
 // A first-class lexical declaration scope in a procedural body, mirroring SV
 // lexical semantics (LRM 9.3.4 visibility, LRM 23.9 hierarchical-reference

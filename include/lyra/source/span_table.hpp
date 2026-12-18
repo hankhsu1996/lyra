@@ -36,6 +36,10 @@ class SpanTable {
   // list means the same piece in each.
   [[nodiscard]] auto SuppliedPieces() const -> std::vector<SpanId>;
 
+  // Every piece of every owner, in the same order: what a reader of where all
+  // of the lowering's text lies, such as a line table, reads.
+  [[nodiscard]] auto Pieces() const -> std::vector<SpanId>;
+
   // Whether two lowerings stating the same code lie alike: every piece of the
   // definition's own text at the same place, and the same owners supplied
   // from outside, each with as many pieces, wherever each object put them.

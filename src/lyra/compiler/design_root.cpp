@@ -57,7 +57,7 @@ void OmitEveryInput(
     hir::TypeImporter& importer, hir::ScopeClassId scope_class,
     hir::InstanceMemberId instance, source::SpanId span) {
   const hir::ScopeClassSignature& imported =
-      root.scope_classes.Get(scope_class);
+      root.scope_classes.Signature(scope_class);
   const hir::OwnedChildStep step{.names = instance, .selects = {}};
   const auto onto_top = [&] {
     return hir::RoutedObjectRef{
@@ -151,7 +151,11 @@ auto BuildDesignRootHir(
               std::string{support::kDesignRootName},
               std::string{support::kDesignRootName}},
       .spans = {},
-      .reads = {}};
+      .reads = {},
+      .compiles_its_body = false,
+      // The root is composed in every build, from every lowering, so nothing
+      // looks it up by what its code states.
+      .fingerprint = {}};
   hir::CompilationUnit& root = lowered.body;
   root.source_name = support::kDesignRootName;
   root.definition =
@@ -189,8 +193,8 @@ auto BuildDesignRootHir(
     hir::TypeImporter importer = hir::ReaderImporter(
         signature, root.types, root.classes, root.covergroups,
         root.scope_classes, memo);
-    if (!root.scope_classes.IsRecorded(scope_class)) {
-      root.scope_classes.Record(
+    if (!root.scope_classes.HasSignature(scope_class)) {
+      root.scope_classes.SetSignature(
           scope_class, hir::ImportScopeClass(importer, instance_class));
     }
     std::vector<hir::ParameterValueAssignment> left_to_default;

@@ -25,6 +25,16 @@ auto SpanTable::SuppliedPieces() const -> std::vector<SpanId> {
   return pieces;
 }
 
+auto SpanTable::Pieces() const -> std::vector<SpanId> {
+  std::vector<SpanId> pieces;
+  for (const OwnerId owner : by_owner_.Ids()) {
+    for (const LocalSpanId piece : by_owner_.Get(owner).Ids()) {
+      pieces.push_back(SpanId{.owner = owner, .local_id = piece});
+    }
+  }
+  return pieces;
+}
+
 auto SpanTable::operator==(const SpanTable& other) const -> bool {
   if (by_owner_.size() != other.by_owner_.size() ||
       supplied_ != other.supplied_) {

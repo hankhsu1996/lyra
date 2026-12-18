@@ -1,14 +1,10 @@
 #pragma once
 
-#include <compare>
-#include <cstddef>
-#include <cstdint>
-#include <functional>
 #include <string>
 #include <variant>
 
+#include "lyra/base/id.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/base/pool_id.hpp"
 #include "lyra/hir/structural_data_object.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/support/def_path.hpp"
@@ -18,12 +14,10 @@ namespace lyra::hir {
 // Where a member sits in the list its scope published. The unit that publishes
 // and the unit that reads both lay the scope's published class out from this
 // list, so neither states a field's position to the other.
-struct PublishedMemberId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const PublishedMemberId&) const
-      -> std::strong_ordering = default;
+struct PublishedMemberIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using PublishedMemberId = base::Id<PublishedMemberIdTag>;
 
 // A member holding its own mutable cell (LRM 6.5).
 struct VariableStorage {
@@ -124,11 +118,3 @@ struct PublishedMember {
 }
 
 }  // namespace lyra::hir
-
-template <>
-struct std::hash<lyra::hir::PublishedMemberId> {
-  auto operator()(lyra::hir::PublishedMemberId id) const noexcept
-      -> std::size_t {
-    return std::hash<std::uint32_t>{}(id.value);
-  }
-};

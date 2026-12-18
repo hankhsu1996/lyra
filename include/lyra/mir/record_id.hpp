@@ -1,9 +1,6 @@
 #pragma once
 
-#include <compare>
-#include <cstdint>
-
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 
 namespace lyra::mir {
 
@@ -11,10 +8,6 @@ namespace lyra::mir {
 // (LRM 7.2, 7.3). Unit-wide like `ClassId`, in its own registry. A record is a
 // value, not a nominal object: it has no base and no dispatch, and its members
 // are reached by position. A closure is a separate category (`ClosureId`).
-struct RecordId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const RecordId&) const -> std::strong_ordering = default;
-};
+using RecordId = base::Id<struct RecordIdTag>;
 
 }  // namespace lyra::mir

@@ -1,12 +1,11 @@
 #pragma once
 
-#include <compare>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <variant>
 
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/procedural_scope.hpp"
 #include "lyra/hir/type_id.hpp"
@@ -16,12 +15,10 @@
 
 namespace lyra::hir {
 
-struct StructuralDataObjectId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const StructuralDataObjectId&) const
-      -> std::strong_ordering = default;
+struct StructuralDataObjectIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using StructuralDataObjectId = base::Id<StructuralDataObjectIdTag>;
 
 // What a port's internal name stands for where it owns no storage, and so who
 // may write through it. A `ref` port's stands for the connected variable and a

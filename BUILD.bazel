@@ -177,7 +177,10 @@ cc_library(
     copts = LYRA_COPTS,
     includes = ["include"],
     visibility = ["//visibility:public"],
-    deps = ["@llvm-project//llvm:Support"],
+    deps = [
+        ":base",
+        "@llvm-project//llvm:Support",
+    ],
 )
 
 # What a command says of where it is while it works, kept apart from `support`
@@ -442,6 +445,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":diag",
+        ":stable_hash",
         ":support",
     ],
 )
@@ -653,6 +657,7 @@ cc_library(
         ":diag",
         ":dpi",
         ":driver",
+        ":hir",
         ":lir",
         ":mir",
         ":mir_transform",
@@ -684,6 +689,7 @@ cc_library(
         ":mir_to_lir",
         ":mir_transform",
         ":profiling",
+        ":stable_hash",
         ":statistics",
         ":status",
         ":support",
@@ -703,8 +709,10 @@ cc_library(
     deps = [
         ":backend_cpp",
         ":base",
+        ":compiler",
         ":diag",
         ":dpi",
+        ":hir",
         ":mir",
         ":profiling",
         ":stable_hash",

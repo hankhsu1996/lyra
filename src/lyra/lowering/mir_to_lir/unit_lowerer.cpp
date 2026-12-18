@@ -102,8 +102,7 @@ auto UnitLowerer::LowerUnit(
   return lowerer;
 }
 
-auto UnitLowerer::LowerStaticDataDefinitions(
-    const mir::CompilationUnit& mir, const mir::StaticDataDefinitions& values)
+auto UnitLowerer::LowerStaticDataDefinitions(const mir::CompilationUnit& mir)
     -> lir::CompilationUnit {
   // A datum's value is the build's own, stating nothing a design could have
   // this target refuse, so a refusal here is the compiler's.
@@ -113,7 +112,7 @@ auto UnitLowerer::LowerStaticDataDefinitions(
   // cannot share a name; no body's name holds a space (LRM 5.6.1).
   lowerer.out_.body_name = std::format("{} data", mir.body_name);
   lowerer.DeclareLibraryRecords();
-  for (const auto& [id, value] : values) {
+  for (const auto& [id, value] : mir.static_data_definitions) {
     lowerer.out_.definitions.push_back(
         lowerer.StaticDatumDefinition(id, value));
   }
@@ -670,8 +669,8 @@ auto UnitLowerer::StaticDataSymbolOf(mir::StaticDataId data) const
     -> std::string {
   return std::visit(
       Overloaded{
-          [&](const mir::SourceLocation&) {
-            return lir::StaticDataSymbol(mir_->body_name, data.value);
+          [&](const mir::SourceLocation& at) {
+            return lir::StaticDataSymbol(mir_->body_name, at.piece);
           },
           [&](const mir::CallableAccesses& of) {
             return lir::AccessesOfSymbol(CallableSymbolOf(of.callable));

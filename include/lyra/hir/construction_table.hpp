@@ -1,12 +1,11 @@
 #pragma once
 
-#include <compare>
 #include <cstdint>
 #include <optional>
 #include <span>
 #include <vector>
 
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/lowering_ref.hpp"
 #include "lyra/hir/owned_child_step.hpp"
@@ -17,12 +16,7 @@ namespace lyra::hir {
 
 // Which entry of a scope's construction table an instantiation the scope
 // declares is.
-struct InstantiationIndex {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const InstantiationIndex&) const
-      -> std::strong_ordering = default;
-};
+using InstantiationIndex = base::Id<struct InstantiationIndexTag>;
 
 // Where the first object of the instance member `member` stands among the
 // instantiations `scope` declares: every object of every member, the members

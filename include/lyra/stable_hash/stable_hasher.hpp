@@ -5,6 +5,7 @@
 
 #include <llvm/Support/BLAKE3.h>
 
+#include "lyra/base/id.hpp"
 #include "lyra/stable_hash/fingerprint.hpp"
 
 namespace lyra::stable_hash {
@@ -18,6 +19,13 @@ class StableHasher {
   void AddNumber(std::uint64_t value);
   void AddText(std::string_view text);
   void AddFingerprint(const Fingerprint& fingerprint);
+
+  // Taking a structure apart, the hasher reads an id at its number, which is
+  // what two equal structures agree on.
+  template <typename Tag>
+  void Interpret(base::Id<Tag> id) {
+    AddNumber(id.value);
+  }
 
   [[nodiscard]] auto Finish() const -> Fingerprint;
 

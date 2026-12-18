@@ -178,7 +178,7 @@ auto LowerClockingPart(
         *naming.block, span);
     if (!descent) return std::unexpected(std::move(descent.error()));
     const hir::ScopeClassSignature& published =
-        unit_lowerer.Unit().scope_classes.Get(descent->place.scope_class);
+        unit_lowerer.Unit().scope_classes.Signature(descent->place.scope_class);
     const auto member = published.FindMember(
         published_as.name,
         HolderPath(
@@ -214,7 +214,7 @@ auto LowerClockingPart(
         Overloaded{
             [&](const InPublishedScope& on) -> std::optional<hir::DataLeaf> {
               const hir::ScopeClassSignature& published =
-                  unit_lowerer.Unit().scope_classes.Get(on.scope_class);
+                  unit_lowerer.Unit().scope_classes.Signature(on.scope_class);
               const auto member = published.FindMember(
                   published_as.name,
                   HolderPath(
@@ -257,7 +257,7 @@ auto LandingOf(
       [&](hir::ScopeClassId scope_class,
           hir::LandingReceiver receiver) -> diag::Result<hir::ClockingLanding> {
     const auto callable = unit_lowerer.Unit()
-                              .scope_classes.Get(scope_class)
+                              .scope_classes.Signature(scope_class)
                               .callables.IdOf(std::string{name});
     if (!callable.has_value()) return NotReached(frame.InternSpan(span));
     return hir::PublishedLanding{

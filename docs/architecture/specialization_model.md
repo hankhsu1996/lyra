@@ -295,12 +295,19 @@ unequal.
    the digest of what it publishes, whether or not the design holds another unit of it, since
    whether it does is a fact about the rest of the design; a package, which is one unit wherever it
    is, by its name alone. A body is named by its unit's name and the digest of its code, so adding,
-   dropping or reordering another body of the unit renames none. The code is digested in a form
-   naming every class and declaration it reaches by its key where it is used, and holding no
-   position the unit numbered anything at, as rustc hashes a definition by its path and a type by
-   its structure; so a body whose code did not change keeps its name when the content of what it
-   reads changes, which the compile reading that content still sees. The design root is one body,
-   named as its unit. A lowering is named by its instance's hierarchical path, inside one run.
+   dropping or reordering another body of the unit renames none. The code is digested reading every
+   class and declaration it reaches by its key and every type by what it is, never by where the
+   unit's pools placed them, as rustc hashes a definition by its path and a type by its structure;
+   what is numbered in an order no other unit or body can move -- an expression or a statement of
+   the unit's own text, a member of a record another unit published -- is read by that number. A
+   kind of identity is read by its number only where its declaration says the number holds still,
+   and a kind given no reading cannot be named over, so no number is read for want of a reading. So
+   a body whose code did not change keeps its name when the content of what it reads changes, which
+   the compile reading that content still sees. Within one unit and one build, what the name leaves
+   out -- the identifier a local was declared under, the place a pool gave a type -- is determined
+   by what the name keeps and the unit's fixed environment, so two lowerings of one name state one
+   code, and two that do not are reported (invariant 6). The design root is one body, named as its
+   unit. A lowering is named by its instance's hierarchical path, inside one run.
 8. **A lowering is read from the body elaborated for it, and from nothing else.** What the design
    fixed for an instance -- what its parent wrote, what was written elsewhere that reaches it or an
    instance below it (LRM 23.10.1, 23.11, 33.4), where each hierarchical name written in it or below

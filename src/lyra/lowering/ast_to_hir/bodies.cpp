@@ -1,6 +1,5 @@
 #include "lyra/lowering/ast_to_hir/bodies.hpp"
 
-#include <cstdint>
 #include <format>
 #include <memory>
 #include <string>
@@ -8,9 +7,9 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/hir/compilation_unit.hpp"
-#include "lyra/hir/dump.hpp"
-#include "lyra/lowering/ast_to_hir/unit_identity.hpp"
+#include "lyra/hir/structural_identity.hpp"
 #include "lyra/source/span_table.hpp"
+#include "lyra/stable_hash/fingerprint.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -19,16 +18,25 @@ auto Bodies::Intern(
     std::shared_ptr<const source::SpanTable> spans) -> InternedBody {
   if (lowered.name != unit_) {
     unit_ = lowered.name;
-    by_code_.clear();
+    by_name_.clear();
   }
-  std::string code = hir::DumpImplementation(lowered);
-  const std::uint64_t digest = NameDigest(code);
-  if (const auto held = by_code_.find(digest); held != by_code_.end()) {
-    if (held->second.code != code) {
+  const stable_hash::Fingerprint named = hir::NameOf(lowered);
+  const stable_hash::Fingerprint identity = hir::IdentityOf(lowered);
+  std::string name = std::format(
+      "{}#{}", lowered.name, stable_hash::HexOf(named).substr(0, kNameDigits));
+  if (const auto held = by_name_.find(name); held != by_name_.end()) {
+    if (held->second.named != named) {
       throw InternalError(
           std::format(
               "Bodies: two lowerings of '{}' that state different code reached "
-              "one digest -- please report this as a bug",
+              "one name -- please report this as a bug",
+              lowered.source_name));
+    }
+    if (held->second.identity != identity) {
+      throw InternalError(
+          std::format(
+              "Bodies: two lowerings of '{}' state the same code and hold "
+              "different HIR -- please report this as a bug",
               lowered.source_name));
     }
     if (*held->second.spans != *spans) {
@@ -39,13 +47,18 @@ auto Bodies::Intern(
               "as a bug",
               lowered.source_name));
     }
-    return InternedBody{.name = held->second.name, .compiles_its_body = false};
+    return InternedBody{
+        .name = std::move(name),
+        .compiles_its_body = false,
+        .fingerprint = identity};
   }
-  std::string name = std::format("{}#{:016x}", lowered.name, digest);
-  by_code_.emplace(
-      digest,
-      Held{.code = std::move(code), .spans = std::move(spans), .name = name});
-  return InternedBody{.name = std::move(name), .compiles_its_body = true};
+  by_name_.emplace(
+      name,
+      Held{.named = named, .identity = identity, .spans = std::move(spans)});
+  return InternedBody{
+      .name = std::move(name),
+      .compiles_its_body = true,
+      .fingerprint = identity};
 }
 
 }  // namespace lyra::lowering::ast_to_hir

@@ -1,11 +1,9 @@
 #pragma once
 
-#include <compare>
-#include <cstdint>
 #include <optional>
 #include <vector>
 
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 #include "lyra/hir/delay3.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/timing.hpp"
@@ -14,12 +12,7 @@
 
 namespace lyra::hir {
 
-struct ContinuousAssignId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const ContinuousAssignId&) const
-      -> std::strong_ordering = default;
-};
+using ContinuousAssignId = base::Id<struct ContinuousAssignIdTag>;
 
 // LRM 10.3 `assign lhs = rhs;` -- source-aligned with slang's
 // `ContinuousAssignSymbol` at scope level. Both `lhs` and `rhs` are ExprIds

@@ -195,7 +195,9 @@ void WriteOne(TargetText& out, const AccessSummaryName& name) {
 }
 
 void WriteOne(TargetText& out, StaticDataName name) {
-  Write(out, kMintedPrefix, "data_", name.data.value);
+  Write(
+      out, kMintedPrefix, "data_", name.piece.owner.value, "_",
+      name.piece.local_id.value);
 }
 
 void WriteOne(TargetText& out, const CppName& name) {

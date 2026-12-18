@@ -1,23 +1,17 @@
 #pragma once
 
-#include <compare>
-#include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 
-#include "lyra/base/pool_id.hpp"
+#include "lyra/base/id.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/type_id.hpp"
 
 namespace lyra::mir {
 
-struct FieldId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const FieldId&) const -> std::strong_ordering = default;
-};
+using FieldId = base::Id<struct FieldIdTag>;
 
 // A field carries no name. Its identity is the position its declaration sits
 // at, which is already what every access to it names; being reachable by an

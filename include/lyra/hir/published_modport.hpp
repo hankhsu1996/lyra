@@ -1,14 +1,13 @@
 #pragma once
 
 #include <compare>
-#include <cstdint>
 #include <string>
 #include <variant>
 #include <vector>
 
+#include "lyra/base/id.hpp"
 #include "lyra/base/indexed_arena.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/base/pool_id.hpp"
 #include "lyra/hir/published_callable.hpp"
 #include "lyra/hir/published_member.hpp"
 #include "lyra/hir/published_target.hpp"
@@ -93,12 +92,10 @@ struct PublishedModportPort {
 };
 
 // Where a port identifier sits among those its modport defined for itself.
-struct PublishedModportPortId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const PublishedModportPortId&) const
-      -> std::strong_ordering = default;
+struct PublishedModportPortIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using PublishedModportPortId = base::Id<PublishedModportPortIdTag>;
 
 // A named view of what an interface publishes (LRM 25.5). It narrows which
 // names a module written against it may use, and it names things of its own, so
@@ -114,12 +111,10 @@ struct PublishedModport {
 };
 
 // Where a modport sits among those its interface published.
-struct PublishedModportId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const PublishedModportId&) const
-      -> std::strong_ordering = default;
+struct PublishedModportIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using PublishedModportId = base::Id<PublishedModportIdTag>;
 
 // Where a name a view defines sits among what its scope published: the view,
 // then the name within it. Two views may each define a name of the same

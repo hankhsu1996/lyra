@@ -1469,7 +1469,7 @@ auto StructuralScopeLowerer::RecordExternDefinition(
   }
   const hir::ScopeClassId scope_class = on->scope_class;
   const hir::ScopeClassSignature& published =
-      owner_->Unit().scope_classes.Get(scope_class);
+      owner_->Unit().scope_classes.Signature(scope_class);
   const std::optional<hir::PublishedCallableId> callable =
       published.callables.IdOf(std::string{defined.name});
   const std::optional<hir::PublishedExternId> extern_id =

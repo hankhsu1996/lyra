@@ -1,6 +1,5 @@
 #pragma once
 
-#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -12,14 +11,15 @@
 
 #include "lyra/base/arena.hpp"
 #include "lyra/base/component_index.hpp"
+#include "lyra/base/fields.hpp"
+#include "lyra/base/id.hpp"
 #include "lyra/base/id_range.hpp"
 #include "lyra/base/internal_error.hpp"
-#include "lyra/base/pool_id.hpp"
 #include "lyra/base/registry.hpp"
 #include "lyra/hir/covergroup_ref.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/fixed_name.hpp"
-#include "lyra/hir/keyed_identities.hpp"
+#include "lyra/hir/keyed_registry.hpp"
 #include "lyra/hir/param_direction.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_scope.hpp"
@@ -166,12 +166,10 @@ struct Coverpoint {
 
 // A cross bin's selection of the cross's tuples (LRM 19.6.1), as a tree whose
 // nodes are held by the cross and named by their position there.
-struct CrossSelectId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const CrossSelectId&) const
-      -> std::strong_ordering = default;
+struct CrossSelectIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using CrossSelectId = base::Id<CrossSelectIdTag>;
 
 // Every tuple of the cross.
 struct SelectAll {
@@ -359,16 +357,18 @@ struct CovergroupDecl {
 class CovergroupRegistry {
  public:
   explicit CovergroupRegistry(std::string unit_name)
-      : identities_(std::move(unit_name)) {
+      : entries_(std::move(unit_name)) {
   }
 
   // A covergroup this unit declares, at `path`. A covergroup is one declaration
   // of its unit wherever its text was elaborated, as a class is, so a path
   // declared again is the covergroup already there.
   auto DeclareOwn(support::DefPath path) -> CovergroupId {
-    return Enter(
-        CovergroupKey{
-            .unit_name = identities_.UnitName(), .path = std::move(path)});
+    return entries_
+        .Enter(
+            CovergroupKey{
+                .unit_name = entries_.UnitName(), .path = std::move(path)})
+        .first;
   }
 
   // The covergroup `key` names, given an identity the first time it enters.
@@ -376,7 +376,7 @@ class CovergroupRegistry {
     if (const std::optional<CovergroupId> known = Find(key)) {
       return *known;
     }
-    if (key.unit_name == identities_.UnitName()) {
+    if (key.unit_name == entries_.UnitName()) {
       throw InternalError(
           std::format(
               "hir::CovergroupRegistry::Import: unit '{}' declares no "
@@ -384,12 +384,12 @@ class CovergroupRegistry {
               "as a bug",
               key.unit_name, support::DisplayOf(key.path)));
     }
-    return Enter(key);
+    return entries_.Enter(key).first;
   }
 
   [[nodiscard]] auto Find(const CovergroupKey& key) const
       -> std::optional<CovergroupId> {
-    return identities_.Find(key);
+    return entries_.Find(key);
   }
 
   // What the covergroup is to every unit naming it, computed once by the unit
@@ -397,20 +397,20 @@ class CovergroupRegistry {
   // naming it, is read off this one form. For one of another unit it is what
   // that unit published, its types taken into this unit's pool.
   void Publish(CovergroupId id, PublishedCovergroup published) {
-    published_.Define(id, std::move(published));
+    entries_.SetContent(id, std::move(published));
   }
 
   [[nodiscard]] auto IsPublished(CovergroupId id) const -> bool {
-    return published_.IsDefined(id);
+    return entries_.HasContent(id);
   }
 
   [[nodiscard]] auto Published(CovergroupId id) const
       -> const PublishedCovergroup& {
-    return published_.Get(id);
+    return entries_.ContentOf(id);
   }
 
   [[nodiscard]] auto KeyOf(CovergroupId id) const -> const CovergroupKey& {
-    return identities_.KeyOf(id);
+    return entries_.KeyOf(id);
   }
 
   [[nodiscard]] auto PathOf(CovergroupId id) const -> const support::DefPath& {
@@ -419,39 +419,35 @@ class CovergroupRegistry {
 
   // Whether this unit declares the covergroup.
   [[nodiscard]] auto IsOwn(CovergroupId id) const -> bool {
-    return identities_.IsOwn(id);
+    return entries_.IsOwn(id);
   }
 
   [[nodiscard]] auto Ids() const -> base::IdRange<CovergroupId> {
-    return identities_.Ids();
+    return entries_.Ids();
   }
 
   // The covergroups this unit declares, and those of other units it reaches,
   // each in the order it named them.
   [[nodiscard]] auto OwnIds() const -> std::vector<CovergroupId> {
-    return identities_.OwnIds();
+    return entries_.OwnIds();
   }
   [[nodiscard]] auto ImportedIds() const -> std::vector<CovergroupId> {
-    return identities_.ImportedIds();
+    return entries_.ImportedIds();
   }
 
   [[nodiscard]] auto size() const -> std::size_t {
-    return identities_.size();
+    return entries_.size();
   }
 
   auto operator==(const CovergroupRegistry&) const -> bool = default;
 
- private:
-  auto Enter(CovergroupKey key) -> CovergroupId {
-    const auto [id, entered] = identities_.Enter(std::move(key));
-    if (entered) {
-      published_.Declare();
-    }
-    return id;
-  }
+  // A structural walk reads what equality compares.
+  static constexpr std::size_t kFieldCount = 1;
 
-  KeyedIdentities<CovergroupKey, CovergroupId> identities_;
-  base::Registry<PublishedCovergroup, CovergroupId> published_;
+ private:
+  friend struct base::FieldAccess;
+
+  KeyedRegistry<CovergroupKey, CovergroupId, PublishedCovergroup> entries_;
 };
 
 }  // namespace lyra::hir

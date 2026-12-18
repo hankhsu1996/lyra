@@ -103,7 +103,8 @@ auto ChildPortDefault(
       .place = InPublishedScope{.scope_class = scope_class, .within = {}},
       .open = {}};
   return PortDefault(
-      unit_lowerer.Unit().scope_classes.Get(scope_class), scope_class, evaluate,
+      unit_lowerer.Unit().scope_classes.Signature(scope_class), scope_class,
+      evaluate,
       unit_lowerer.MakeRoutedObjectRef(
           child.home_frame, onto_child,
           unit_lowerer.ScopeClassTypeOf(scope_class)),

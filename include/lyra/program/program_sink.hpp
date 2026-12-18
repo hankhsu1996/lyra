@@ -8,6 +8,7 @@
 
 #include <llvm/Passes/OptimizationLevel.h>
 
+#include "lyra/compiler/unit_pipeline.hpp"
 #include "lyra/diag/sink.hpp"
 #include "lyra/dpi/abi_header.hpp"
 #include "lyra/driver/action_cache.hpp"
@@ -53,24 +54,27 @@ struct BuiltUnit {
   std::optional<std::string> dpi_fragment;
 };
 
-// Takes one unit to the object of its code and that of its static data, while
-// the unit and every form it passed through are released. It reads the unit,
-// which does not change, so several units may be built at once.
+// Takes one body from HIR to the object of its code and that of its static
+// data, while every form it passed through is released. It reads the body,
+// which does not change, so several bodies may be built at once.
 //
-// Compiling is an action of `actions` whose inputs are the module, the code
-// generator and what the module is compiled to, and a kept result of that
-// action is taken instead of compiling.
-// Before either, the module is checked against the runtime library this
-// compiler ships, which is the library the program links: a module naming an
-// entry that library does not publish is refused by name, so the absence is
-// reported as an operation nobody wrote rather than as a link that cannot
-// resolve a symbol. `positions` says where the unit's pieces of source are,
-// which the module of its static data reads, so the code's object follows what
-// the text means and not where it lies -- except in a build stating lines for a
-// debugger, whose code says the line of each of its instructions. Whatever
-// stops it is reported into `sink`, and nothing comes back.
+// Taking the body to its code's object is one action of `actions`, whose
+// inputs are what the lowering reads and what the code generator is asked for,
+// and a kept result of it is taken instead of lowering the body at all. Within
+// it, compiling the module is an action of its own, whose inputs are the
+// module's text, so a body lowered again to the same module is not compiled
+// again. Before either is kept, the module is checked against the runtime
+// library this compiler ships, which is the library the program links: a
+// module naming an entry that library does not publish is refused by name, so
+// the absence is reported as an operation nobody wrote rather than as a link
+// that cannot resolve a symbol. `positions` says where the body's pieces of
+// source are, which only the module of its static data reads, so the code's
+// object follows what the text means and not where it lies -- except in a
+// build stating lines for a debugger, whose code says the line of each of its
+// instructions. Whatever stops it is reported into `sink`, and nothing comes
+// back.
 auto BuildUnit(
-    const mir::CompilationUnit& unit, const source::PresumedLocs& positions,
+    const compiler::BodyToLower& body, const source::PresumedLocs& positions,
     const ObjectBuild& build, driver::ActionCache& actions,
     diag::DiagnosticSink& sink) -> std::optional<BuiltUnit>;
 

@@ -114,7 +114,12 @@ class Translation {
   // without anyone remembering to.
   auto operator==(const Translation&) const -> bool = default;
 
+  // A structural walk reads what equality compares.
+  static constexpr std::size_t kFieldCount = 2;
+
  private:
+  friend struct FieldAccess;
+
   std::vector<T> answers_;
   std::size_t source_count_ = 0;
 };

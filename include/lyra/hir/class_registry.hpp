@@ -8,15 +8,15 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/base/fields.hpp"
 #include "lyra/base/id_range.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/base/registry.hpp"
 #include "lyra/hir/class_declaration.hpp"
 #include "lyra/hir/class_id.hpp"
 #include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/declared_method.hpp"
-#include "lyra/hir/keyed_identities.hpp"
+#include "lyra/hir/keyed_registry.hpp"
 #include "lyra/support/def_path.hpp"
 
 namespace lyra::hir {
@@ -40,17 +40,19 @@ namespace lyra::hir {
 class ClassRegistry {
  public:
   explicit ClassRegistry(std::string unit_name)
-      : identities_(std::move(unit_name)) {
+      : entries_(std::move(unit_name)) {
   }
 
   // A class this unit declares, at `path`. A class is one declaration of its
   // unit wherever its text was elaborated, so a path declared again is the
   // class already there.
   auto DeclareOwn(support::DefPath path) -> ClassId {
-    return Enter(
-        ClassKey{
-            .unit_name = identities_.UnitName(),
-            .class_path = std::move(path)});
+    return entries_
+        .Enter(
+            ClassKey{
+                .unit_name = entries_.UnitName(),
+                .class_path = std::move(path)})
+        .first;
   }
 
   // The class `key` names, given an identity the first time it enters.
@@ -58,33 +60,33 @@ class ClassRegistry {
     if (const std::optional<ClassId> known = Find(key)) {
       return *known;
     }
-    if (key.unit_name == identities_.UnitName()) {
+    if (key.unit_name == entries_.UnitName()) {
       throw InternalError(
           std::format(
               "hir::ClassRegistry::Import: unit '{}' declares no class '{}' "
               "and a name reached one -- please report this as a bug",
               key.unit_name, support::DisplayOf(key.class_path)));
     }
-    return Enter(key);
+    return entries_.Enter(key).first;
   }
 
   // The class `key` names, where it has an identity here already.
   [[nodiscard]] auto Find(const ClassKey& key) const -> std::optional<ClassId> {
-    return identities_.Find(key);
+    return entries_.Find(key);
   }
 
   // What the class declares: for a class of this unit, computed where it is
   // interned; for one of another unit, what that unit published, read back.
   void SetDeclaration(ClassId id, ClassDeclaration declaration) {
-    declarations_.Define(id, std::move(declaration));
+    entries_.SetContent(id, std::move(declaration));
   }
 
   [[nodiscard]] auto HasDeclaration(ClassId id) const -> bool {
-    return declarations_.IsDefined(id);
+    return entries_.HasContent(id);
   }
 
   [[nodiscard]] auto KeyOf(ClassId id) const -> const ClassKey& {
-    return identities_.KeyOf(id);
+    return entries_.KeyOf(id);
   }
 
   [[nodiscard]] auto PathOf(ClassId id) const -> const support::DefPath& {
@@ -93,13 +95,13 @@ class ClassRegistry {
 
   // Whether this unit declares the class, rather than reaching it in another.
   [[nodiscard]] auto IsOwn(ClassId id) const -> bool {
-    return identities_.IsOwn(id);
+    return entries_.IsOwn(id);
   }
 
   // What the class declares, whichever unit declares it: the one answer to
   // every question about a class.
   [[nodiscard]] auto Declaration(ClassId id) const -> const ClassDeclaration& {
-    return declarations_.Get(id);
+    return entries_.ContentOf(id);
   }
 
   // The class `id` extends, or nothing where it extends none.
@@ -135,35 +137,31 @@ class ClassRegistry {
   }
 
   [[nodiscard]] auto Ids() const -> base::IdRange<ClassId> {
-    return identities_.Ids();
+    return entries_.Ids();
   }
 
   [[nodiscard]] auto size() const -> std::size_t {
-    return identities_.size();
+    return entries_.size();
   }
 
   // The classes this unit declares, and those of other units it reaches, each
   // in the order it named them.
   [[nodiscard]] auto OwnIds() const -> std::vector<ClassId> {
-    return identities_.OwnIds();
+    return entries_.OwnIds();
   }
   [[nodiscard]] auto ImportedIds() const -> std::vector<ClassId> {
-    return identities_.ImportedIds();
+    return entries_.ImportedIds();
   }
 
   auto operator==(const ClassRegistry&) const -> bool = default;
 
- private:
-  auto Enter(ClassKey key) -> ClassId {
-    const auto [id, entered] = identities_.Enter(std::move(key));
-    if (entered) {
-      declarations_.Declare();
-    }
-    return id;
-  }
+  // A structural walk reads what equality compares.
+  static constexpr std::size_t kFieldCount = 1;
 
-  KeyedIdentities<ClassKey, ClassId> identities_;
-  base::Registry<ClassDeclaration, ClassId> declarations_;
+ private:
+  friend struct base::FieldAccess;
+
+  KeyedRegistry<ClassKey, ClassId, ClassDeclaration> entries_;
 };
 
 }  // namespace lyra::hir

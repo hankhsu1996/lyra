@@ -5,32 +5,65 @@
 
 #include "lyra/diag/sink.hpp"
 #include "lyra/hir/compilation_unit.hpp"
+#include "lyra/hir/lowering.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir_transform/pass.hpp"
+#include "lyra/stable_hash/fingerprint.hpp"
 #include "lyra/support/combinational_updates.hpp"
 #include "lyra/support/process_hints.hpp"
 
 namespace lyra::compiler {
 
-// Models one body semantically. It reads only this unit and the
-// shared frontend, never another unit's lowered artifacts, so units may be
-// lowered in any order and in parallel. Whether the unit's instances exist as
-// objects selects the lowering: a unit that roots one composes a top class,
-// one that names only declarations composes a namespace of callables. The
-// model is rewritten as `passes` asks before anything reads it. What it states
-// follows what the unit's text means and never where that text lies, so it
-// reads no position of the source. Nothing comes back where the unit holds what
-// is not yet supported, and every such construct the lowering reached is
-// reported into `sink`, at the unit's own pieces of source.
-auto LowerUnitToSemantic(
-    const hir::CompilationUnit& unit,
-    support::CombinationalUpdates combinational_updates,
-    support::ProcessHints process_hints,
-    const mir_transform::PassOptions& passes, diag::DiagnosticSink& sink)
-    -> std::optional<mir::CompilationUnit>;
+// One body still to be modelled semantically, with everything that work reads:
+// the body's HIR, which holds every declaration of another unit the body
+// depends on as its unit read it; what triggers a combinational procedure of
+// its library; which hints a process states; and which rewrites run, and how
+// often the result is checked. It reads no other unit's lowered artifacts, so
+// bodies may be lowered in any order and in parallel, and nothing of where the
+// text lies, so it reads no position of the source. A consumer that keeps what
+// it makes of a body may therefore take what an earlier build kept under the
+// same inputs instead of lowering it, as rustc takes a codegen unit's object
+// where nothing it was built from changed.
+class BodyToLower {
+ public:
+  BodyToLower(
+      const hir::Lowering& lowered,
+      support::CombinationalUpdates combinational_updates,
+      support::ProcessHints process_hints,
+      const mir_transform::PassOptions& passes)
+      : lowered_(&lowered),
+        combinational_updates_(combinational_updates),
+        process_hints_(process_hints),
+        passes_(&passes) {
+  }
+
+  [[nodiscard]] auto Hir() const -> const hir::CompilationUnit& {
+    return lowered_->body;
+  }
+
+  // The fingerprint of every input above, so two bodies fingerprinted alike
+  // are lowered alike.
+  [[nodiscard]] auto InputsFingerprint() const -> stable_hash::Fingerprint;
+
+  // The body as a semantic model. Whether the unit's instances exist as
+  // objects selects the lowering: a unit that roots one composes a top class,
+  // one that names only declarations composes a namespace of callables. The
+  // model is rewritten as the passes ask before anything reads it. Nothing
+  // comes back where the body holds what is not yet supported, and every such
+  // construct the lowering reached is reported into `sink`, at the unit's own
+  // pieces of source.
+  [[nodiscard]] auto Lower(diag::DiagnosticSink& sink) const
+      -> std::optional<mir::CompilationUnit>;
+
+ private:
+  const hir::Lowering* lowered_;
+  support::CombinationalUpdates combinational_updates_;
+  support::ProcessHints process_hints_;
+  const mir_transform::PassOptions* passes_;
+};
 
 // Tells a run that records itself what `unit` holds as a semantic model. A
 // unit modelled from its HIR is told of where it is modelled; the one composed
@@ -66,13 +99,10 @@ auto LowerUnitToExecutable(
     const TypeOperationCollection& collection, diag::DiagnosticSink& sink)
     -> std::optional<lir::CompilationUnit>;
 
-// The form defining each static datum of `unit` the build defines, at the
-// value `values` gives it, which a target compiles beside the unit's code. The
-// code only declares each datum, so the code's form reads no position, and
-// text that only moves changes this form alone. The values are read once the
-// code is lowered, since the bodies built while lowering it may add data.
-auto LowerStaticData(
-    const mir::CompilationUnit& unit, const mir::StaticDataDefinitions& values)
-    -> lir::CompilationUnit;
+// The form defining each static datum `data` defines, which a target compiles
+// beside the code naming them. The code only declares each datum, so the
+// code's form reads no position, and text that only moves changes this form
+// alone.
+auto LowerStaticData(const mir::CompilationUnit& data) -> lir::CompilationUnit;
 
 }  // namespace lyra::compiler

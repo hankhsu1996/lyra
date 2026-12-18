@@ -994,8 +994,8 @@ void VerifyDeclaredDefaults(
     }
   }
   for (const ScopeClassId id : unit.scope_classes.Ids()) {
-    if (!unit.scope_classes.IsRecorded(id)) continue;
-    const ScopeClassSignature& scope = unit.scope_classes.Get(id);
+    if (!unit.scope_classes.HasSignature(id)) continue;
+    const ScopeClassSignature& scope = unit.scope_classes.Signature(id);
     for (const ScopeCallable& callable : scope.callables) {
       VerifyDefaults(
           callable.prototype.interface, callable.defaults,
