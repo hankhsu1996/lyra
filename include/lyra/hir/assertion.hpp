@@ -23,19 +23,15 @@ struct PropertyExprIdTag {
 };
 using PropertyExprId = base::Id<PropertyExprIdTag>;
 
-struct SequenceInstantiationId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const SequenceInstantiationId&) const
-      -> std::strong_ordering = default;
+struct SequenceInstantiationIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using SequenceInstantiationId = base::Id<SequenceInstantiationIdTag>;
 
-struct PropertyInstantiationId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const PropertyInstantiationId&) const
-      -> std::strong_ordering = default;
+struct PropertyInstantiationIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using PropertyInstantiationId = base::Id<PropertyInstantiationIdTag>;
 
 // A window of clock ticks, counted from the tick a sequence element is measured
 // against (LRM 16.7). A window whose upper bound is `$` has no `max`: it is

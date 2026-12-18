@@ -1,14 +1,13 @@
 #pragma once
 
-#include <compare>
 #include <cstdint>
 #include <optional>
 #include <span>
 #include <variant>
 #include <vector>
 
+#include "lyra/base/id.hpp"
 #include "lyra/base/id_range.hpp"
-#include "lyra/base/pool_id.hpp"
 
 namespace lyra::support {
 
@@ -29,53 +28,48 @@ namespace lyra::support {
 // The upper bound `$` (LRM 16.7): finite, but no number bounds it.
 inline constexpr std::uint32_t kUnbounded = 0xFFFF'FFFF;
 
-// A node of the program's sequences, by its place among them.
-struct SequenceNodeId {
-  std::uint32_t value = base::kUnassignedId;
+// Each id below counts within one program, which the compiler builds from one
+// assertion's body.
 
-  auto operator<=>(const SequenceNodeId&) const
-      -> std::strong_ordering = default;
+// A node of the program's sequences, by its place among them.
+struct SequenceNodeIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using SequenceNodeId = base::Id<SequenceNodeIdTag>;
 
 // A node of the program's properties, by its place among them.
-struct PropertyNodeId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const PropertyNodeId&) const
-      -> std::strong_ordering = default;
+struct PropertyNodeIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using PropertyNodeId = base::Id<PropertyNodeIdTag>;
 
 // A Boolean the property reads, by the number the attempt's closure answers
 // it under.
-struct ConditionId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const ConditionId&) const -> std::strong_ordering = default;
+struct ConditionIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using ConditionId = base::Id<ConditionIdTag>;
 
 // What the attempt's closure runs on a context, by the number it runs it
 // under.
-struct ActionId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const ActionId&) const -> std::strong_ordering = default;
+struct ActionIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using ActionId = base::Id<ActionIdTag>;
 
 // Where a thread keeps the count of one counted repetition of a sequence it
 // stands inside.
-struct CountSlotId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const CountSlotId&) const -> std::strong_ordering = default;
+struct CountSlotIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using CountSlotId = base::Id<CountSlotIdTag>;
 
 // A set of local variables two contexts are compared on, by the number the
 // attempt's closure compares them under.
-struct LiveLocalsId {
-  std::uint32_t value = base::kUnassignedId;
-
-  auto operator<=>(const LiveLocalsId&) const -> std::strong_ordering = default;
+struct LiveLocalsIdTag {
+  static constexpr bool kStableWithinBody = true;
 };
+using LiveLocalsId = base::Id<LiveLocalsIdTag>;
 
 // Where a thread goes once a node has passed it on: to `to`, at the tick the
 // node passed it at, or at the next (`##1`). A thread arriving at a node that
