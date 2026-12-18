@@ -1,6 +1,7 @@
 #include "lyra/runtime/file_table.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <cerrno>
@@ -18,7 +19,6 @@
 #include <string_view>
 #include <system_error>
 #include <unistd.h>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -55,14 +55,26 @@ auto PermissionsOf(std::string_view mode) -> std::optional<Permissions> {
   constexpr Permissions kRead{.read = true, .write = false};
   constexpr Permissions kWrite{.read = false, .write = true};
   constexpr Permissions kBoth{.read = true, .write = true};
-  static const std::unordered_map<std::string_view, Permissions> kMap{
-      {"r", kRead},   {"rb", kRead},  {"w", kWrite},  {"wb", kWrite},
-      {"a", kWrite},  {"ab", kWrite}, {"r+", kBoth},  {"rb+", kBoth},
-      {"r+b", kBoth}, {"w+", kBoth},  {"wb+", kBoth}, {"w+b", kBoth},
-      {"a+", kBoth},  {"ab+", kBoth}, {"a+b", kBoth},
-  };
-  const auto it = kMap.find(mode);
-  if (it == kMap.end()) return std::nullopt;
+  constexpr std::array<std::pair<std::string_view, Permissions>, 15> kModes{{
+      {"r", kRead},
+      {"rb", kRead},
+      {"w", kWrite},
+      {"wb", kWrite},
+      {"a", kWrite},
+      {"ab", kWrite},
+      {"r+", kBoth},
+      {"rb+", kBoth},
+      {"r+b", kBoth},
+      {"w+", kBoth},
+      {"wb+", kBoth},
+      {"w+b", kBoth},
+      {"a+", kBoth},
+      {"ab+", kBoth},
+      {"a+b", kBoth},
+  }};
+  const auto* it = std::ranges::find(
+      kModes, mode, &std::pair<std::string_view, Permissions>::first);
+  if (it == kModes.end()) return std::nullopt;
   return it->second;
 }
 

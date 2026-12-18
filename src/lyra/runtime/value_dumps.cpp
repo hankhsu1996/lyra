@@ -233,12 +233,6 @@ void ValueDumps::End() {
   }
 }
 
-void BeginFinishingDumps() noexcept {
-  if (ValueDumps* dumps = FinishingDumps().load(); dumps != nullptr) {
-    dumps->BeginFinishingAtEnding(dumps->runtime_->Now());
-  }
-}
-
 void BeginFinishingDumps(SimTime at) noexcept {
   if (ValueDumps* dumps = FinishingDumps().load(); dumps != nullptr) {
     dumps->BeginFinishingAtEnding(at);
@@ -246,7 +240,7 @@ void BeginFinishingDumps(SimTime at) noexcept {
 }
 
 void AwaitFinishedDumps() noexcept {
-  if (const ValueDumps* dumps = FinishingDumps().load(); dumps != nullptr) {
+  if (ValueDumps* dumps = FinishingDumps().load(); dumps != nullptr) {
     dumps->AwaitFinishedAtEnding();
   }
 }
@@ -265,7 +259,7 @@ void ValueDumps::BeginFinishingAtEnding(SimTime at) noexcept {
   }
 }
 
-void ValueDumps::AwaitFinishedAtEnding() const noexcept {
+void ValueDumps::AwaitFinishedAtEnding() noexcept {
   if (dump_ != nullptr) {
     dump_->AwaitFinished();
   }

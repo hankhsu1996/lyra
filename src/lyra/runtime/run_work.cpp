@@ -311,7 +311,7 @@ void KeptWork::RankingEnds() {
 }
 
 auto TheKeptWork() -> KeptWork& {
-  static KeptWork kept;
+  static KeptWork& kept = *new KeptWork();
   return kept;
 }
 

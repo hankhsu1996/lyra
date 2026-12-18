@@ -280,7 +280,7 @@ auto WriteToolOutput(std::string_view text, std::string_view routine) -> bool {
 // routine answers again (LRM 38.11, 38.26), since the file table may move its
 // own.
 auto HandedOutName(std::string_view name) -> PLI_BYTE8* {
-  static thread_local std::string kept;
+  static thread_local std::string& kept = *new std::string();
   kept = name;
   return kept.data();
 }

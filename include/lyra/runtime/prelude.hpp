@@ -58,6 +58,7 @@
 #include "lyra/runtime/loop_blocks.hpp"             // IWYU pragma: keep
 #include "lyra/runtime/nba_region.hpp"              // IWYU pragma: keep
 #include "lyra/runtime/net.hpp"                     // IWYU pragma: keep
+#include "lyra/runtime/no_destructor.hpp"           // IWYU pragma: keep
 #include "lyra/runtime/object_change.hpp"           // IWYU pragma: keep
 #include "lyra/runtime/object_ref.hpp"              // IWYU pragma: keep
 #include "lyra/runtime/observable.hpp"              // IWYU pragma: keep

@@ -223,6 +223,8 @@ Unwound::~Unwound() = default;
 CancellationTarget::CancellationTarget() = default;
 CancellationTarget::~CancellationTarget() = default;
 
+template union NoDestructor<CancellationTarget>;
+
 namespace {
 
 // The targets a `disable` of `target` ends (LRM 9.6.2): `target` and every one

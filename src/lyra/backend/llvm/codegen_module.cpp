@@ -623,14 +623,6 @@ auto CodeGenModule::SizedOperatorDelete() -> llvm::FunctionCallee {
       "_ZdlPvm");
 }
 
-auto CodeGenModule::AtExit() -> llvm::FunctionCallee {
-  auto* ptr_ty = types_.Ptr();
-  return CreateRuntimeFunction(
-      llvm::FunctionType::get(
-          llvm::Type::getInt32Ty(*context_), {ptr_ty, ptr_ty, ptr_ty}, false),
-      "__cxa_atexit");
-}
-
 auto CodeGenModule::Int(std::uint64_t value, std::size_t bytes)
     -> llvm::Constant* {
   const std::uint64_t bits = bytes * 8;
@@ -1537,9 +1529,11 @@ auto CodeGenModule::DefineSharedStorage(const lir::StaticStorage& storage)
   return {};
 }
 
-// The storage is built before the program starts and lasts until it exits,
-// ending after it as a C++ program ends a namespace-scope object: by handing
-// the platform what ends it.
+// The storage is built before the program starts and is never ended, as a Rust
+// `static` is never dropped. It lives as long as the simulation
+// (LRM 6.21, 8.9), and the process can end on a thread other than the one
+// running the design -- foreign code calling C's `exit` -- while that thread
+// still reads it.
 auto CodeGenModule::StateSharedStorage(
     llvm::IRBuilderBase& builder, const lir::StaticStorage& storage)
     -> diag::Result<void> {
@@ -1547,21 +1541,8 @@ auto CodeGenModule::StateSharedStorage(
   if (!described) {
     return std::unexpected(std::move(described.error()));
   }
-  llvm::GlobalVariable* shared = GlobalNamed(storage.symbol);
-  if (auto built =
-          BuildMemberStorage(builder, storage.type, *described, shared);
-      !built) {
-    return built;
-  }
-  if (!MemberLayout(storage.type, *described).needs_end) {
-    return {};
-  }
-  const std::array<llvm::Value*, 3> at_exit{
-      MemberStorageDestructor(*described), shared,
-      module_->getOrInsertGlobal(
-          "__dso_handle", llvm::Type::getInt8Ty(*context_))};
-  builder.CreateCall(AtExit(), at_exit);
-  return {};
+  return BuildMemberStorage(
+      builder, storage.type, *described, GlobalNamed(storage.symbol));
 }
 
 auto CodeGenModule::LibraryData(std::string_view symbol) -> llvm::Constant* {

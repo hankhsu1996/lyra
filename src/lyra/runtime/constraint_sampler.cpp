@@ -111,7 +111,7 @@ class DiagramStore {
 };
 
 auto Diagrams() -> DiagramStore& {
-  static DiagramStore store;
+  static DiagramStore& store = *new DiagramStore();
   return store;
 }
 

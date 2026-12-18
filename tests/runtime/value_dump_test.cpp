@@ -172,12 +172,12 @@ TEST(ValueDumpTest, AWriterBehindHoldsTheSimulationBackAndLosesNothing) {
 }
 
 // An ending asks the dump's writer to finish, which writes everything
-// recorded and ends the file at the time the run was at, and the wait on it
-// returns only once it has. An ending that read the time before the
-// simulation published a later step -- one on a thread the simulation goes on
-// beside -- never takes the file's time back.
+// recorded and ends the file at the time the ending names, and the wait on it
+// returns only once it has. That time is where the simulation let go of its
+// output, so no step it recorded is later; one in the same step as the last
+// recorded is named once.
 TEST(ValueDumpTest, AnEndingReturnsOnceTheFileIsEndedWhereTheRunWas) {
-  for (const lyra::SimTime ending_at : {7, 2}) {
+  for (const lyra::SimTime ending_at : {7, 3}) {
     Handed handed;
     const std::unique_ptr<ValueDump> dump = DumpWritingTo(handed);
     // A design with no tops, so the dump declares nothing.

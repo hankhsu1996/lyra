@@ -209,7 +209,9 @@ void RenderClassStaticProperties(
     TargetText& out =
         IsKeptForItsBodies(s.named_static_properties, slot) ? own : declared;
     WriteInlineStaticDataMember(
-        out, CppType(unit, s.static_properties.Get(slot).type),
+        out,
+        CppNoDestructor{
+            .of = CppType(unit, s.static_properties.Get(slot).type)},
         CppStaticPropertyName(s.named_static_properties, slot));
   }
 }
@@ -1002,7 +1004,8 @@ auto RenderUnitStaticVariables(const mir::CompilationUnit& unit) -> UnitText {
   for (const mir::StaticVariableId id : unit.static_variables.Ids()) {
     // Another unit's header declares a variable of its own namespace.
     if (unit.static_variables.Get(id).defining_unit.has_value()) continue;
-    const CppType type(unit, unit.static_variables.Get(id).type);
+    const CppNoDestructor type{
+        .of = CppType(unit, unit.static_variables.Get(id).type)};
     const CppName name = CppStaticVariableName(unit.named_static_variables, id);
     const VariableScope scope = NamespaceVariableOf{.ns = EnclosingNamespace{}};
     WriteStaticDeclaration(

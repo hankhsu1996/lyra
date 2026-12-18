@@ -88,7 +88,8 @@ struct LostOutput {
 // to its descriptor, and hands it over before anything else writes the same
 // destination -- a report on the error stream, foreign code (LRM 35), a
 // command the design runs (LRM 20.17.1) -- and on each ending of the run the
-// process can still act on, save a crash after a stop's cut.
+// process can still act on, save a crash after a stop's cut and an ending on
+// another thread the design's thread never lets go of its output for.
 //
 // Each file also owns a `std::stop_source` -- the LRM 21.3.2 cancel signal for
 // the postponed operations tied to the channel, such as `$fstrobe`'s. Closing

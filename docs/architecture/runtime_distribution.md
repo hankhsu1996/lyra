@@ -259,15 +259,15 @@ what was made of their text ([language_conformance.md](language_conformance.md))
 compiles the design keeps one back.
 
 **What the design wrote is delivered on every ending the process can still act on, a crash or an
-exit after a stop's cut excepted** -- a stop from outside, a fault, the checker's report, a request
-for memory the host refuses, foreign code calling C's `exit` from a call the design made -- because
-the last lines a run printed are what say where it was, and the run stopped from outside is the one
-that was not going to end. Each file's finished bytes are held in a buffer of the runtime's own,
-which publishes how much of it is finished as each output call completes. The buffer is handed over
-before anything else writes the same destination -- a report on the error stream, foreign code
-through the C library's stream, a command the design runs -- so the order is kept. A value dump is
-finished on the same endings by its own writing thread, wherever that thread can still finish it
-([runtime_model.md](runtime_model.md)).
+exit after a stop's cut excepted, and one on another thread the design's thread never lets go of its
+output for** -- a stop from outside, a fault, the checker's report, a request for memory the host
+refuses, foreign code calling C's `exit` on any thread -- because the last lines a run printed are
+what say where it was, and the run stopped from outside is the one that was not going to end. Each
+file's finished bytes are held in a buffer of the runtime's own, which publishes how much of it is
+finished as each output call completes. The buffer is handed over before anything else writes the
+same destination -- a report on the error stream, foreign code through the C library's stream, a
+command the design runs -- so the order is kept. A value dump is finished on the same endings by its
+own writing thread, wherever that thread can still finish it ([runtime_model.md](runtime_model.md)).
 
 **A stop is taken by the thread running the design, between two of its output operations**, since
 that thread may hold anything the ending needs when the signal arrives, and an operation half done
@@ -306,23 +306,42 @@ inside the ending, or the report another handler makes once the ending has hande
 the address sanitizer's does -- delivers nothing and ends the process its own way, since waiting
 there would wait on itself.
 
-**Foreign code calling C's `exit` from a call the design made ends the run as a crash does**, since
-the run registers with `atexit` once per process, as LLVM's profile runtime registers the writing of
-its results, and a C library calls what is registered before it drains its own streams. So what the
-files hold is handed over ahead of what foreign code left in its streams, the order a stop keeps,
-the process ends with the status foreign code gave, and nothing is said, as `exit` says nothing. A
-`$finish` foreign code asked for first is carried out only once its call returns (LRM 38.4), which
-never comes, so no final procedure runs. An exit after a stop's cut ends the process at once, as a
-crash there does.
+**Foreign code calling C's `exit`, on the design's thread or on one of its own, ends the run as a
+crash does**, since the run registers with `atexit` once per process, as LLVM's profile runtime
+registers the writing of its results, and a C library calls what is registered before it drains its
+own streams. So what the files hold is handed over ahead of what foreign code left in its streams,
+the order a stop keeps, the process ends with the status foreign code gave, and nothing is said, as
+`exit` says nothing. A `$finish` foreign code asked for first is carried out only once its call
+returns (LRM 38.4), which never comes, so no final procedure runs. An exit after a stop's cut ends
+the process at once, as a crash there does.
 
-An `exit` on a thread foreign code started delivers nothing. The design's thread goes on running
-meanwhile, and a file handed over from another thread would be handed over again by the design;
-delivering there needs the design's output held while the other thread delivers, which the run does
-not yet do. `_Exit` and `quick_exit` ask that nothing `atexit` was handed run. Each of these leaves
-the files as an ending that runs no code does, a kill from outside or the kernel's, as the C
-library's own streams are left. Such an ending loses at most one buffer per file. Of an FST dump it
-leaves only what its writer had already folded into blocks, which for a small design can be the
-header alone, and the hierarchy it had not yet written lies beside it in a file of its own.
+**A crash or an exit on a thread other than the design's delivers once the design's thread has let
+go of its output**, because that thread goes on running, and a file it is writing, handed over from
+elsewhere, would be handed over again by the design or read half changed. The ending sends the
+design's thread a signal the run keeps for itself, `SIGURG`, as Go's runtime keeps it to stop a
+thread where it may be stopped, for the reasons its source gives: a debugger passes it on, and
+almost no program uses it for what it means. One the run did not send goes to the handler foreign
+code installed before the run, as Go passes on one its runtime did not want; unlike Go's, it
+interrupts a system call, since a write nobody reads is among the waits the design's thread has to
+leave. The design's thread lets go of the output between two of its output operations, as it takes a
+stop, and nothing it writes from then on reaches a file; where it let go is where each dump ends and
+the time the ending says, as a stop's cut is. The ending waits for that only while the design's
+thread runs, by the rule it waits for a dump's writer by, below: a design's thread that stops
+running first -- waiting on a lock the crash holds, or with every signal held off it -- lets go of
+nothing, and the ending delivers nothing. Once delivered, the ending goes on as it would on the
+design's thread, so an `exit` then runs whatever else was registered and destroys the objects of
+static storage duration while the design's thread still runs (C++ [basic.start.term]). Nothing the
+run keeps is among them. A variable of a package or a class lives as long as the simulation (LRM
+6.21, 8.9), so both backends build its storage before the run starts and never end it, as a Rust
+`static` is never dropped; the libraries a program links keep nothing `exit` would destroy either,
+which `-Wexit-time-destructors` holds them to under clang. What foreign code or the C++ library
+keeps is the standard's undefined behaviour, which Lyra does not intercept `exit` to prevent.
+
+`_Exit` and `quick_exit` ask that nothing `atexit` was handed run. Each of them leaves the files as
+an ending that runs no code does, a kill from outside or the kernel's, as the C library's own
+streams are left. Such an ending loses at most one buffer per file. Of an FST dump it leaves only
+what its writer had already folded into blocks, which for a small design can be the header alone,
+and the hierarchy it had not yet written lies beside it in a file of its own.
 
 **An ending, a stop's, a crash's or an exit's, waits for a dump's writer only while that writer
 runs**, because what the writer waits on may be something only the thread that met the ending could
@@ -431,6 +450,12 @@ most of its memory, as it holds for every report made there.
 - **A stop's ending run in the handler that interrupted the design's thread, or while one of its
   output operations stands.** It fails ending a stopped run at all: the interrupted thread may hold
   a lock the ending waits for, and a file or a dump caught half changed cannot be finished.
+- **An ending on another thread delivering while the design's thread still holds its output.** It
+  fails delivering what the design wrote exactly once: the design hands the same bytes over again,
+  or the ending reads a file half changed.
+- **An object of static storage duration a program destroys at exit, the design's own variables
+  included.** It fails an exit on a thread foreign code started: the design's thread goes on reading
+  the object after it is destroyed.
 - **A place passed as a parameter through every function of the library.** It fails the requirement
   that a failure added deep in the library changes no signature: every function between a door and
   the failure would gain the parameter.
