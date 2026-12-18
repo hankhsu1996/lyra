@@ -4,6 +4,7 @@
 #include <string>
 #include <variant>
 
+#include "lyra/support/scope_execution.hpp"
 #include "lyra/support/scope_kind.hpp"
 
 namespace lyra::hir {
@@ -85,6 +86,20 @@ struct UnitDefinition {
 // alone and a text of the tool's hold declarations reached with no instance
 // (LRM 26, 3.12.1, 8.25).
 [[nodiscard]] auto RootsAnObject(const UnitDefinition& definition) -> bool;
+
+// The kind of definition a design element of `kind` is.
+[[nodiscard]] auto DefinitionKindOf(DesignElementKind kind)
+    -> support::DefinitionKind;
+
+// How what an instance of a design element of `kind` starts is run, which is
+// what its kind of definition says.
+[[nodiscard]] auto ExecutionOf(DesignElementKind kind)
+    -> support::ScopeExecution;
+
+// The same of what an instance of a unit of `definition` starts; a unit that is
+// no design element starts nothing of a program's.
+[[nodiscard]] auto ExecutionOf(const UnitDefinition& definition)
+    -> support::ScopeExecution;
 
 // Whether the procedures a unit of `definition` declares are a program's,
 // which run in the reactive region set and end the run with them (LRM 24.3,

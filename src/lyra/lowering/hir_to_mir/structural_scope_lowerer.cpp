@@ -29,6 +29,7 @@
 #include "lyra/hir/procedural_scope.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/subroutine.hpp"
+#include "lyra/hir/unit_definition.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
@@ -91,6 +92,7 @@
 #include "lyra/support/library_callback.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/movability.hpp"
+#include "lyra/support/scope_execution.hpp"
 #include "lyra/support/scope_kind.hpp"
 #include "lyra/support/start_kind.hpp"
 #include "lyra/support/strength_level.hpp"
@@ -1231,24 +1233,42 @@ void AppendRegistration(
                   unit.builtins.void_type))});
 }
 
-// Registers the code of a continuous driver as methods of `owner`, where the
-// drive runs a process, which the drives the run carries do not; the unit's
-// callables are added here, at their owner, so a drive's lowering answers its
-// code rather than adding it. A continuous driver, alone among static
-// processes, may be created by one instance's text and evaluate another's
-// code: the drive across a child's output port is created by the
-// instantiation and reads the child's port (LRM 4.9.6). It is seeded from the
-// instance whose text creates it and runs in the region set of `runs_as` (LRM
-// 18.14.1, 24.3.2).
+// Registers a continuous driver at the scope's activation: the code of one
+// that runs a process, as methods of `owner` -- the unit's callables are added
+// here, at their owner, so a drive's lowering answers its code rather than
+// adding it -- and for a drive the run carries, only the seed it draws. A
+// continuous driver, alone among static processes, may be created by one
+// instance's text and evaluate another's code: the drive across a child's
+// output port is created by the instantiation and reads the child's port (LRM
+// 4.9.6). It is seeded from the instance whose text creates it, whether or not
+// it runs a process, and runs in the region set of `runs_as` (LRM 18.14.1,
+// 24.3.2).
 void AppendDriverRegistration(
     UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
-    mir::ClassId owner, mir::ExprId runs_as, std::optional<ProcessCode> code,
+    mir::ClassId owner, mir::ExprId runs_as, LoweredDrive drive,
     source::SpanId written_at) {
-  if (!code.has_value()) return;
-  AppendRegistration(
-      unit_lowerer, activate_frame, runs_as,
-      AddProcessCallables(unit_lowerer.Unit(), owner, *std::move(code)),
-      support::StartKind::kContinuousDriver, written_at);
+  std::visit(
+      Overloaded{
+          [&](ProcessCode& code) {
+            AppendRegistration(
+                unit_lowerer, activate_frame, runs_as,
+                AddProcessCallables(
+                    unit_lowerer.Unit(), owner, std::move(code)),
+                support::StartKind::kContinuousDriver, written_at);
+          },
+          [&](const CarriedDrive&) {
+            mir::Builder block = activate_frame.Builder();
+            block.AppendStmt(
+                mir::ExprStmt{
+                    .expr = block.Add(
+                        mir::MakeCallExpr(
+                            mir::Direct{
+                                .target =
+                                    support::BuiltinFn::kSeedCarriedDriver},
+                            {CreatingInstance(unit_lowerer, activate_frame)},
+                            unit_lowerer.Unit().builtins.void_type))});
+          }},
+      drive);
 }
 
 // Registers `process` in the scope's `activate` body as a process of `kind`,
@@ -1736,29 +1756,6 @@ void InstallNetJoins(StructuralScopeLowerer& lowerer, WalkFrame resolve_frame) {
   }
 }
 
-// Whether what an input is connected to is storage the input can stand for:
-// the whole of one variable of the input's own type, written as its name. The
-// connection is a continuous assignment into the input (LRM 23.3.3), and when
-// the sink sees a change of the source is not fixed (LRM 4.8), so a sink that
-// is the source's own storage is one of the schedules the standard admits. A
-// net takes no store, since what it shows is what its drivers determine (LRM
-// 6.5), and any other expression has no storage to stand for.
-auto NamesSharedStorage(
-    const UnitLowerer& owner, const hir::StructuralScope& scope,
-    const hir::Expr& peer, hir::TypeId port_type) -> bool {
-  const auto named = WholeRoutedTarget(owner, scope, peer);
-  if (!named.has_value() || peer.type != port_type) return false;
-  const hir::DataCell source =
-      hir::CellOf(scope.routes.values.Get(named->id).leaf);
-  return std::visit(
-      Overloaded{
-          [](const hir::VariableStorage&) { return true; },
-          [](const hir::ReferenceStorage&) { return true; },
-          [](const hir::NetStorage&) { return false; },
-          [](const hir::BorrowedObjectStorage&) { return false; }},
-      source.storage);
-}
-
 // The logic value a pull places on each bit (LRM 28.10), and none where an
 // unconnected input is pulled to nothing (LRM 22.9).
 auto PulledBit(support::UnconnectedDrive pull)
@@ -1774,123 +1771,12 @@ auto PulledBit(support::UnconnectedDrive pull)
   throw InternalError("PulledBit: an unconnected drive of no kind");
 }
 
-// Binds an input whose member owns no cell (LRM 23.3.3.2), while the design's
-// references are resolved. Where the connection names storage the input can
-// stand for, the member is bound to it and nothing runs afterwards. Every
-// other input is bound to a cell this scope keeps, which the implied
-// continuous assignment drives where there is a connection. One left
-// unconnected holds from the start what its pull places on each bit in place
-// of the normal default (LRM 22.9), and the data type's default initial value
-// where there is no pull.
-auto BindInputPort(
-    StructuralScopeLowerer& lowerer, const WalkFrame& frame,
-    const WalkFrame& resolve_frame, const WalkFrame& init_frame,
-    const WalkFrame& activate_frame, const hir::ValueRoute& route,
-    const hir::DataPortConnection& data) -> diag::Result<void> {
-  UnitLowerer& unit_lowerer = lowerer.Owner();
-  mir::CompilationUnit& unit = unit_lowerer.Unit();
-  const hir::StructuralScope& hir_scope = lowerer.HirScope();
-  mir::Class& mir_class = *frame.current_class.cls;
-  mir::Builder resolve_block = resolve_frame.Builder();
-
-  const hir::DataCell member = hir::CellOf(route.leaf);
-  const mir::TypeId value_type = unit_lowerer.TranslateType(member.type);
-  const mir::TypeId ref_type =
-      unit_lowerer.MemberCellType(value_type, member.storage);
-  const auto bind_to = [&](const AccessPath& storage) -> diag::Result<void> {
-    auto nav = BuildRouteValue(lowerer, resolve_frame, route);
-    if (!nav) return std::unexpected(std::move(nav.error()));
-    const mir::ExprId target =
-        resolve_block.Deref(unit_lowerer.Unit().types, *nav, ref_type);
-    resolve_block.AppendStmt(
-        mir::ExprStmt{
-            .expr = resolve_block.Add(
-                mir::MakeCallExpr(
-                    mir::Direct{.target = support::BuiltinFn::kBindMember},
-                    {resolve_block.AsValue(unit.types, target),
-                     PathReference(unit, resolve_block, storage)},
-                    unit.builtins.void_type))});
-    return {};
-  };
-
-  const auto* connected = std::get_if<hir::ExprId>(&data.peer);
-  if (connected != nullptr) {
-    const hir::Expr& peer = hir_scope.exprs.Get(*connected);
-    if (NamesSharedStorage(unit_lowerer, hir_scope, peer, member.type)) {
-      auto named = lowerer.LowerLhsExpr(peer, resolve_frame);
-      if (!named) return std::unexpected(std::move(named.error()));
-      return bind_to(*named);
-    }
-  }
-
-  const mir::TypeId cell_type = mir::ObservableCellOf(unit.types, value_type);
-  const mir::FieldId kept =
-      mir_class.fields.Add(mir::FieldDecl{.type = cell_type});
-  const auto kept_cell = [&](const WalkFrame& in) -> diag::Result<AccessPath> {
-    mir::Builder block = in.Builder();
-    const mir::ExprId self = block.Add(MakeSelfRefExpr(in));
-    return AccessPath{
-        .owner = block.Add(
-            mir::MakeFieldAccessExpr(
-                BuildObjectDeref(unit, block, self),
-                mir::ClassFieldTarget{
-                    .owner = in.current_class.id, .slot = kept},
-                cell_type)),
-        .descent = {}};
-  };
-
-  mir::Builder ctor_block = frame.Builder();
-  const auto* left = std::get_if<hir::LeftUnconnected>(&data.peer);
-  const std::optional<value::FourStateBit> pulled =
-      left == nullptr ? std::nullopt : PulledBit(left->pull);
-  const mir::ExprId prototype =
-      pulled.has_value()
-          ? BuildFilledValue(unit, ctor_block, value_type, *pulled)
-          : BuildDeclaredInitialValue(unit_lowerer, frame, member.type);
-  ctor_block.AppendStmt(
-      mir::ExprStmt{
-          .expr = ctor_block.Add(
-              mir::MakeCapabilityInstallCallExpr(
-                  OwnerPlace(*kept_cell(frame)), prototype,
-                  support::BuiltinFn::kInitialize, unit.builtins.void_type))});
-  auto bound = bind_to(*kept_cell(resolve_frame));
-  if (!bound) return bound;
-  if (connected == nullptr) return {};
-
-  const hir::Expr& source = hir_scope.exprs.Get(*connected);
-  auto drive = LowerContinuousDrive(
-      lowerer, frame, resolve_frame, init_frame,
-      ContinuousDrive{
-          .destination = [&](const WalkFrame& in) -> diag::Result<Lvalue> {
-            auto cell = kept_cell(in);
-            if (!cell) return std::unexpected(std::move(cell.error()));
-            return Lvalue{
-                .form = *std::move(cell),
-                .type = value_type,
-                .source_type = member.type,
-                .span = source.span};
-          },
-          .source = &source,
-          .strength = support::kStrongDrive,
-          .transition = TransitionOf::kGivenValue,
-          .delay = std::nullopt,
-          .sensitivity = data.sensitivity,
-          .writes = WholeDestination{}});
-  if (!drive) return std::unexpected(std::move(drive.error()));
-  AppendDriverRegistration(
-      unit_lowerer, activate_frame, frame.current_class.id,
-      CreatingInstance(unit_lowerer, activate_frame), *std::move(drive),
-      source.span);
-  return {};
-}
-
-// Drives an input part left unconnected whose member owns a cell. Under a
-// pull, a pull source gives the part its logic value on each bit, at pull
-// strength, so that a stronger driver of the part outweighs it (LRM 22.9,
-// 28.10, 28.12.1); the value never changes, so the drive gives it once. With no
-// pull nothing writes the part, which holds what an unconnected input of its
-// kind holds: a variable its initial value, a net high impedance (LRM
-// 23.3.3.3).
+// Drives an input part left unconnected. Under a pull, a pull source gives the
+// part its logic value on each bit, at pull strength, so that a stronger driver
+// of the part outweighs it (LRM 22.9, 28.10, 28.12.1); the value never changes,
+// so the drive gives it once. With no pull nothing writes the part, which holds
+// what an unconnected input of its kind holds: a variable its initial value, a
+// net high impedance (LRM 23.3.3.3).
 auto InstallUnconnectedInputPart(
     StructuralScopeLowerer& lowerer, const WalkFrame& frame,
     const WalkFrame& resolve_frame, const WalkFrame& init_frame,
@@ -1922,7 +1808,8 @@ auto InstallUnconnectedInputPart(
           .transition = TransitionOf::kGivenValue,
           .delay = std::nullopt,
           .sensitivity = {},
-          .writes = writes});
+          .writes = writes,
+          .evaluated_in = hir::ExecutionOf(unit_lowerer.Hir().definition)});
   if (!drive) return std::unexpected(std::move(drive.error()));
   AppendDriverRegistration(
       unit_lowerer, activate_frame, frame.current_class.id,
@@ -2042,7 +1929,9 @@ void InstallClockingBlocks(
                         .delay = std::nullopt,
                         .sensitivity = nets.reads,
                         .writes =
-                            std::span<const hir::StaticPrefix>(nets.writes)});
+                            std::span<const hir::StaticPrefix>(nets.writes),
+                        .evaluated_in =
+                            hir::ExecutionOf(unit_lowerer.Hir().definition)});
                 if (!driver) return std::unexpected(std::move(driver.error()));
                 AppendDriverRegistration(
                     unit_lowerer, frames.activate, frames.ctor.current_class.id,
@@ -2071,15 +1960,15 @@ void InstallClockingBlocks(
 }
 
 // Realizes a connection that carries data across the boundary (LRM 23.3.3).
-// A port whose member has a cell of its own is the implied continuous
-// assignment between the two cells, materialized as the same synthesized
-// process a scope-level `assign` produces, registered as a process; when the
-// driven side is a net the edge attaches a driver rather than writing the cell.
-// A `ref` port carries no edge and is emitted into the resolve block instead,
+// An input or an output port is the implied continuous assignment between the
+// child's member and the parent's expression, lowered as a scope-level
+// `assign` is: the run carries one giving the whole of an object unchanged to
+// a destination that can show it, and any other is a synthesized process. A
+// `ref` port carries no edge and is emitted into the resolve block instead,
 // binding the child's reference member -- reached by the route to it -- as
 // another name of what the connection names: one statement, with no second
-// cell and no continuous assignment. An input left unconnected whose member
-// has a cell is driven by its pull alone, and by nothing where it has none.
+// cell and no continuous assignment. An input left unconnected is driven by
+// its pull alone, and by nothing where it has none.
 //
 // A port merging the nets on its two sides -- a bidirectional one, or an input
 // or an output between nets alike (LRM 23.3.3.7) -- carries no data in either
@@ -2102,12 +1991,6 @@ auto InstallPortConnection(
   // built below and differ only in which end of it drives (LRM 23.3.3).
   switch (data.direction) {
     case support::PortDirection::kInput:
-      if (const auto* route = std::get_if<hir::ValueRoute>(&data.endpoint)) {
-        return BindInputPort(
-            lowerer, frame.WithSpan(pc.span), resolve_frame.WithSpan(pc.span),
-            init_frame.WithSpan(pc.span), activate_frame.WithSpan(pc.span),
-            *route, data);
-      }
       if (const auto* left = std::get_if<hir::LeftUnconnected>(&data.peer)) {
         return InstallUnconnectedInputPart(
             lowerer, frame.WithSpan(pc.span), resolve_frame.WithSpan(pc.span),
@@ -2126,8 +2009,9 @@ auto InstallPortConnection(
     case support::PortDirection::kRef: {
       // A `ref` port reaches the child's reference member by the same route
       // navigation any value reference uses, then binds it as another name of
-      // what the peer names (LRM 23.3.3.2): where the peer is an input port,
-      // the `ref` port goes on naming whatever that port names. It holds no
+      // what the peer names (LRM 23.3.3.2): where the peer is a variable a
+      // continuous assignment drives, the `ref` port goes on naming whatever
+      // that variable's member names. It holds no
       // persistent slot -- a `ref` needs no simulation-time reach, so the
       // member is reached once here in the resolve phase.
       const auto& route = std::get<hir::ValueRoute>(data.endpoint);
@@ -2194,13 +2078,18 @@ auto InstallPortConnection(
       .delay = std::nullopt,
       .sensitivity_list = data.sensitivity,
       .writes = data.writes};
-  auto method_or = LowerContinuousAssign(
-      lowerer, frame.WithSpan(assign.span), resolve_frame.WithSpan(assign.span),
-      init_frame.WithSpan(assign.span), assign);
-  if (!method_or) return std::unexpected(std::move(method_or.error()));
   // The connection is created by this instantiation and evaluates the
   // code of the instance its source belongs to: this one for an input, the
   // child for an output, which reads the child's port (LRM 4.9.6, 24.3.2).
+  const support::ScopeExecution evaluated_in =
+      is_input
+          ? hir::ExecutionOf(unit_lowerer.Hir().definition)
+          : hir::ExecutionOf(
+                hir_scope.instance_members.Get(pc.instance.names).instantiated);
+  auto method_or = LowerContinuousAssign(
+      lowerer, frame.WithSpan(assign.span), resolve_frame.WithSpan(assign.span),
+      init_frame.WithSpan(assign.span), assign, evaluated_in);
+  if (!method_or) return std::unexpected(std::move(method_or.error()));
   mir::ExprId runs_as = CreatingInstance(unit_lowerer, activate_frame);
   if (!is_input) {
     auto child = BuildRouteWalk(
@@ -2710,15 +2599,15 @@ struct DeclaredDataObject {
   std::optional<hir::ProceduralScopeId> lexical_scope;
 };
 
-// Whether a port's internal name bound as `binding` names the variable
-// connected to it, as a `ref` port's does; an input port's stands for what
-// its connection drives, a variable of the port's own.
+// Whether a data object bound as `binding` names the variable connected to
+// it, as a `ref` port's internal name does; a variable a continuous assignment
+// drives is a variable of its own, which stands for what the assignment gives.
 auto NamesConnectedVariable(hir::ReferenceBinding binding) -> bool {
   switch (binding) {
     case hir::ReferenceBinding::kRef:
     case hir::ReferenceBinding::kConstRef:
       return true;
-    case hir::ReferenceBinding::kInput:
+    case hir::ReferenceBinding::kContinuousAssignment:
       return false;
   }
   throw InternalError("NamesConnectedVariable: unknown binding");
@@ -3264,6 +3153,25 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
     }
   }
 
+  // A variable a continuous assignment drives -- an input port declared as a
+  // variable among them, whose connection is that assignment (LRM 23.3.3,
+  // 10.3.2) -- holds a value of its own; what the scope publishes of it is the
+  // member every reader and writer goes through, so the value itself is
+  // storage nothing outside the scope names.
+  for (const hir::StructuralDataObjectId id :
+       hir_scope.structural_data_objects.Ids()) {
+    const auto& d = hir_scope.structural_data_objects.Get(id);
+    const auto* reference = std::get_if<hir::StructuralReferenceDecl>(&d.kind);
+    if (reference == nullptr || NamesConnectedVariable(reference->binding)) {
+      continue;
+    }
+    own_values_.emplace(
+        id, shape.AddField(
+                mir::ObservableCellOf(
+                    unit_lowerer.Unit().types,
+                    unit_lowerer.TranslateType(d.type))));
+  }
+
   instance_member_fields_ = {
       hir_scope.instance_members.size(), settled(instance_fields)};
   interface_port_fields_ = {
@@ -3789,6 +3697,43 @@ void StructuralScopeLowerer::PopulateBodies() {
       install_in_constructor(id);
     }
   }
+  // A variable a continuous assignment drives holds its type's value from the
+  // start (LRM Table 6-7), as any variable does, and its member names that
+  // value until the drivers' turn, so whatever reads it before then reads its
+  // own value, and an assignment computing its value writes it.
+  for (const auto& [id, own] : own_values_) {
+    mir::CompilationUnit& unit = unit_lowerer.Unit();
+    const mir::ClassFieldTarget own_field{.owner = class_id_, .slot = own};
+    const mir::TypeId own_type = FieldTypeOf(unit_lowerer, own_field);
+    const auto own_cell = [&] {
+      return ctor_block.Add(
+          mir::MakeFieldAccessExpr(self_object(), own_field, own_type));
+    };
+    ctor_block.AppendStmt(
+        mir::ExprStmt{
+            .expr = ctor_block.Add(
+                mir::MakeCapabilityInstallCallExpr(
+                    own_cell(),
+                    BuildDeclaredInitialValue(
+                        unit_lowerer, ctor_frame,
+                        hir_scope.structural_data_objects.Get(id).type),
+                    support::BuiltinFn::kInitialize,
+                    unit.builtins.void_type))});
+    const mir::ClassFieldTarget member = TranslateStructuralDataObject(id);
+    const mir::ExprId member_place = ctor_block.Add(
+        mir::MakeFieldAccessExpr(
+            self_object(), member, FieldTypeOf(unit_lowerer, member)));
+    ctor_block.AppendStmt(
+        mir::ExprStmt{
+            .expr = ctor_block.Add(
+                mir::MakeCallExpr(
+                    mir::Direct{.target = support::BuiltinFn::kBindOwnValue},
+                    {ctor_block.AsValue(unit.types, member_place),
+                     PathReference(
+                         unit, ctor_block,
+                         AccessPath{.owner = own_cell(), .descent = {}})},
+                    unit.builtins.void_type))});
+  }
   // Stores `value` into the cell `id` declares, as a statement of `block`.
   const auto store_into = [&](mir::Builder block, const WalkFrame& at,
                               hir::StructuralDataObjectId id, mir::Expr value) {
@@ -4288,7 +4233,7 @@ void StructuralScopeLowerer::PopulateBodies() {
     auto method_or = LowerContinuousAssign(
         *this, ctor_frame.WithSpan(assign.span),
         resolve_frame.WithSpan(assign.span), init_frame.WithSpan(assign.span),
-        assign);
+        assign, hir::ExecutionOf(unit_lowerer.Hir().definition));
     if (!method_or) {
       Refuse(std::move(method_or.error()));
       continue;
@@ -4309,10 +4254,10 @@ void StructuralScopeLowerer::PopulateBodies() {
       Refuse(std::move(drives.error()));
       continue;
     }
-    for (std::optional<ProcessCode>& code : *drives) {
+    for (LoweredDrive& drive : *drives) {
       AppendDriverRegistration(
           unit_lowerer, activate_frame, class_id_,
-          CreatingInstance(unit_lowerer, activate_frame), std::move(code),
+          CreatingInstance(unit_lowerer, activate_frame), std::move(drive),
           gate.span);
     }
   }

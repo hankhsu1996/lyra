@@ -31,6 +31,9 @@ struct InstalledConcurrentAssertion {
   // The cell of the assertion's control (LRM 20.11), which decides whether an
   // attempt begins and which statement its outcome runs.
   StaticCellBinding control;
+  // The outcomes the assertion has a statement for (LRM 16.14.1), as
+  // `support::kAssertion*` bits.
+  std::uint64_t outcomes_with_statement = 0;
   // The cell holding the assertion's attempts.
   StaticCellBinding attempts;
 };

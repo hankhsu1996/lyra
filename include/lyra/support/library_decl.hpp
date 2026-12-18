@@ -567,6 +567,10 @@ struct LibraryDeclData {
   // Whether one was told the type of the value it holds where it was built,
   // so an entry over it laid out by that type is told nothing of it again.
   bool value_type_told_where_built;
+  // The declaration one is below MIR, where that is another's: the same
+  // object of the library's, read and written alike, of which MIR tells apart
+  // only when it may be bound. Below MIR it defines the accesses of both.
+  std::optional<LibraryDecl> executed_as;
 };
 
 // The declaration of `decl`, and nothing for a value of the enumeration
@@ -583,6 +587,11 @@ constexpr auto DeclarationOf(LibraryDecl decl) -> const LibraryDeclData& {
     throw InternalError("support: unknown library declaration");
   }
   return *declaration;
+}
+
+// The declaration a value of `decl` is below MIR.
+constexpr auto ExecutedDeclaration(LibraryDecl decl) -> LibraryDecl {
+  return DeclarationOf(decl).executed_as.value_or(decl);
 }
 
 // Hands `visit` every declaration, in the order they are enumerated, as a
@@ -817,9 +826,14 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
                         }));
   static constexpr auto kReferenceWrapperAccesses = JoinedAccesses(
       kReferenceAccesses, std::to_array<LibraryAccess>({
-                              kRebinds(BuiltinFn::kBindMember),
+                              kRebinds(BuiltinFn::kBindOwnValue),
+                              kRebinds(BuiltinFn::kDeposit),
+                              kRebinds(BuiltinFn::kPin),
                               kRebinds(BuiltinFn::kBindAlias),
                               kRebinds(BuiltinFn::kBindReference),
+                              kRebinds(BuiltinFn::kDriveFromVariable),
+                              kRebinds(BuiltinFn::kDriveFromNet),
+                              kRebinds(BuiltinFn::kDriveFromReference),
                           }));
   static constexpr auto kAnyReferenceAccesses =
       std::to_array<LibraryAccess>({kWrites(BuiltinFn::kReceiveAny)});
@@ -865,7 +879,8 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .c_spelling = std::nullopt,
         .library_class = std::nullopt,
         .keeper = std::nullopt,
-        .value_type_told_where_built = false};
+        .value_type_told_where_built = false,
+        .executed_as = std::nullopt};
   };
 
   // Something named by where it lies -- a table the run keeps, a structure a
@@ -895,7 +910,8 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .c_spelling = std::nullopt,
         .library_class = std::nullopt,
         .keeper = std::nullopt,
-        .value_type_told_where_built = false};
+        .value_type_told_where_built = false,
+        .executed_as = std::nullopt};
   };
 
   // Storage an owner or the run keeps, reached only where it lies and never
@@ -937,7 +953,8 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .c_spelling = std::nullopt,
         .library_class = std::nullopt,
         .keeper = std::nullopt,
-        .value_type_told_where_built = false};
+        .value_type_told_where_built = false,
+        .executed_as = std::nullopt};
   };
 
   // A facility reached as a live reference any number of holders copy: one
@@ -1041,7 +1058,8 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .c_spelling = std::nullopt,
         .library_class = std::nullopt,
         .keeper = std::nullopt,
-        .value_type_told_where_built = false};
+        .value_type_told_where_built = false,
+        .executed_as = std::nullopt};
   };
 
   // A value of the design the library holds as an object of its value domain:
@@ -1071,7 +1089,8 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .c_spelling = std::nullopt,
         .library_class = std::nullopt,
         .keeper = std::nullopt,
-        .value_type_told_where_built = false};
+        .value_type_told_where_built = false,
+        .executed_as = std::nullopt};
   };
 
   // Storage the design keeps for a variable or a net, which an owner holds as
@@ -1145,7 +1164,8 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .c_spelling = spelling,
         .library_class = std::nullopt,
         .keeper = std::nullopt,
-        .value_type_told_where_built = false};
+        .value_type_told_where_built = false,
+        .executed_as = std::nullopt};
   };
 
   // Storage of `size` bytes at the alignment of a word, which every object of
@@ -1259,7 +1279,8 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           .c_spelling = std::nullopt,
           .library_class = std::nullopt,
           .keeper = std::nullopt,
-          .value_type_told_where_built = false};
+          .value_type_told_where_built = false,
+          .executed_as = std::nullopt};
       return &kWildcardIndex;
     }
     // A weak reference is a hold of the library's rather than a value of the
@@ -1433,7 +1454,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     }
     case LibraryDecl::kPropertyEvaluationWait: {
       static constexpr LibraryDeclData kPropertyEvaluationWait = kWait(
-          "property evaluation wait", "property_evaluation_wait", 968,
+          "property evaluation wait", "property_evaluation_wait", 976,
           "lyra::runtime::PropertyEvaluationAwaiter");
       return &kPropertyEvaluationWait;
     }
@@ -2001,6 +2022,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
             OwnObjectMember{});
         declaration.dereference = DereferenceReaches::kStorage;
         declaration.borrows = true;
+        declaration.executed_as = LibraryDecl::kVariableReference;
         return declaration;
       }();
       return &kReferenceWrapper;

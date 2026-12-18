@@ -36,9 +36,11 @@ struct NetStorage {
   auto operator==(const NetStorage&) const -> bool = default;
 };
 
-// A member holding no cell of its own: a port's internal name standing for
-// whatever the connection binds it to, where the binding decides whether
-// writing through it is permitted (LRM 23.3.3.2).
+// A member that is a reference bound during elaboration, where the binding
+// decides what it stands for and whether writing through it is permitted: a
+// `ref` port's internal name, holding no cell of its own (LRM 23.3.3.2), or a
+// variable one continuous assignment drives, standing for what that assignment
+// gives it (LRM 10.3.2).
 struct ReferenceStorage {
   ReferenceBinding binding{};
 

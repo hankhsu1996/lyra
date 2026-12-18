@@ -1091,10 +1091,20 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "reports_to",
           .declaration = Method{"ReportsTo"},
           .takes_the_location = false};
-    case BuiltinFn::kBindMember:
+    case BuiltinFn::kBindOwnValue:
       return {
-          .name = "bind_member",
-          .declaration = RuntimeFunction("BindMember"),
+          .name = "bind_own_value",
+          .declaration = RuntimeFunction("BindOwnValue"),
+          .takes_the_location = false};
+    case BuiltinFn::kDeposit:
+      return {
+          .name = "deposit",
+          .declaration = RuntimeFunction("Deposit"),
+          .takes_the_location = false};
+    case BuiltinFn::kPin:
+      return {
+          .name = "pin",
+          .declaration = RuntimeFunction("Pin"),
           .takes_the_location = false};
     case BuiltinFn::kBindAlias:
       return {
@@ -3110,6 +3120,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "register_reaction",
           .declaration = RuntimeFunction("RegisterReaction"),
+          .takes_the_location = false};
+    case BuiltinFn::kSeedCarriedDriver:
+      return {
+          .name = "seed_carried_driver",
+          .declaration = RuntimeFunction("SeedCarriedDriver"),
           .takes_the_location = false};
     case BuiltinFn::kReactionWaitsOn:
       return {

@@ -3938,10 +3938,11 @@ TEST(LyraRun, ARunWhoseTimeNeverAdvancesNamesTheProcessesKeepingItThere) {
 
   // One module bound into two instances by two bind directives (LRM 23.11) is
   // one definition whose two instances differ only in the text that binds
-  // them, and each instance's process is named at its own directive.
+  // them, and each instance's process -- the connection computing what its
+  // input is given -- is named at its own directive.
   const auto bound = *tmp_or / "bound.sv";
   std::ofstream(bound) << "module Probe (input int a, output int b);\n"
-                       << "  assign b = a + 1;\n"
+                       << "  assign b = a;\n"
                        << "endmodule\n"
                        << "module M;\n"
                        << "  int x;\n"
@@ -3950,8 +3951,8 @@ TEST(LyraRun, ARunWhoseTimeNeverAdvancesNamesTheProcessesKeepingItThere) {
                        << "  M m0 ();\n"
                        << "  M m1 ();\n"
                        << "endmodule\n"
-                       << "bind Test.m0 Probe p (.a(x), .b(x));\n"
-                       << "bind Test.m1 Probe p (.a(x), .b(x));\n";
+                       << "bind Test.m0 Probe p (.a(x + 1), .b(x));\n"
+                       << "bind Test.m1 Probe p (.a(x + 1), .b(x));\n";
   const std::vector<std::string> bound_args = {
       "run", "--backend", "llvm", "--top", "Test", bound.string()};
   const auto looped = RunChildProcess(lyra, bound_args);

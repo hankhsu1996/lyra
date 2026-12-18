@@ -5,8 +5,9 @@
 // below outranks that until it is released, when it shows what drives it
 // again, which is then the forced value above. A second force replaces the
 // first, a force whose expression reads a variable follows that variable, and
-// a force on a port left unconnected gives way on release to the default
-// initial value the port holds (LRM 23.3.3.2). A force is no part of the
+// a port left unconnected, which starts at its type's default initial value
+// and which no continuous assignment drives (LRM 23.3.3.2), keeps on release
+// the value it was forced to (LRM 10.6.2). A force is no part of the
 // process that made it, so it stays in effect, still following its expression,
 // when that process is ended. A port is forced like any variable: as one
 // member of a concatenation, whatever its width, and whatever its type. A
@@ -269,8 +270,8 @@ module Top;
              open.leaf.in);
     release open.in;
     #1;
-    if (open.in !== 8'bx)
-      $fatal(1, "a released unconnected port was %b, expected all x", open.in);
+    if (open.in !== 8'd4)
+      $fatal(1, "a released unconnected port was %b, expected 4", open.in);
 
     force mid.leaf.in = 8'd3;
     force mid.in = 8'd9;

@@ -16,7 +16,7 @@
 namespace lyra::runtime {
 
 class Observable;
-class NetName;
+class ConnectableNet;
 struct ErasedReference;
 
 // The storage a write lands in, named so that every wait the write reaches can
@@ -24,7 +24,8 @@ struct ErasedReference;
 // reference that nothing is told about; the place that reports what happens
 // there; or a net by the name the writer's text used, whose positions every
 // name of the physical nets they are shows (LRM 23.3.3.7, 10.11).
-using WrittenStorage = std::variant<std::monostate, Observable*, NetName*>;
+using WrittenStorage =
+    std::variant<std::monostate, Observable*, ConnectableNet*>;
 
 // A place a wait watches, as the one word it crosses to the library in: where
 // occurrences are reported; the member of a scope a reference was bound into

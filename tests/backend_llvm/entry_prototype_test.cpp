@@ -734,8 +734,9 @@ TEST(EntryPrototypeTest, AnUnstatedRealizationIsRefused) {
 }
 
 // An operation the library realizes through a type it declares is one that
-// type's declaration defines, so what a lowering asks of a declaration and what
-// a call on it reaches here are one answer.
+// type's declaration defines, or a declaration it stands for below MIR does,
+// so what a lowering asks of a declaration and what a call on it reaches here
+// are one answer.
 TEST(EntryPrototypeTest, EveryRealizationThroughATypeIsOfAnOperationItDefines) {
   std::string undefined;
   for (const support::BuiltinFn fn :
@@ -748,7 +749,13 @@ TEST(EntryPrototypeTest, EveryRealizationThroughATypeIsOfAnOperationItDefines) {
       continue;
     }
     for (const ThroughWrapper& one : named->realized) {
-      if (!support::FindAccess(one.wrapper, fn).has_value()) {
+      bool defined = false;
+      support::ForEachLibraryDecl([&](support::LibraryDecl decl) {
+        defined =
+            defined || (support::ExecutedDeclaration(decl) == one.wrapper &&
+                        support::FindAccess(decl, fn).has_value());
+      });
+      if (!defined) {
         undefined += std::format(
             "  {} through {}\n", support::RuntimeEntryOf(fn).name,
             support::DeclarationOf(one.wrapper).name);

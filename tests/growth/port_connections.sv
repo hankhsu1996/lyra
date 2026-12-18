@@ -1,12 +1,14 @@
 // A child of N output ports, each connected to its own variable. Each port's
-// assignment has a record of its kind and a static datum of where it is
-// written, and it and the port's drive a record of how its body is called and
-// a record of what it accesses; the drives are written at the one instance and
-// share theirs.
+// assignment has a record of its kind, a static datum of where it is written, a
+// record of how its body is called and a record of what it accesses. Each
+// connection gives the whole of its port, unchanged, to a variable of the
+// port's type, so nothing is compiled for it: the variable holds a value of its
+// own beside the member it is read through, and the parent reaches the port by
+// a route it keeps.
 // @each-adds: bytes,
-// @each-adds: mir.callables 4, lir.functions 4, mir.fields 3, lir.members 3,
-// @each-adds: mir.constants 14, lir.constants 14, mir.static data 1
-// @each-adds: mir.statements 21
+// @each-adds: mir.callables 2, lir.functions 2, mir.fields 4, lir.members 4,
+// @each-adds: mir.constants 9, lir.constants 9, mir.static data 1
+// @each-adds: mir.statements 16
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
 module Child #(parameter int N = 4) ([[output int p{i}|, ]]);

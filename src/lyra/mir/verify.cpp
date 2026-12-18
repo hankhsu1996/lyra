@@ -595,6 +595,18 @@ void VerifyMemberReceivers(
   }
 }
 
+// The first operand a call hands its callee: the object it is entered on, or
+// the first argument of a call entered on none.
+auto FirstOperand(const CallExpr& call) -> std::optional<ExprId> {
+  if (const std::optional<ExprId> receiver = CalleeReceiver(call.callee)) {
+    return receiver;
+  }
+  if (call.arguments.empty()) {
+    return std::nullopt;
+  }
+  return call.arguments.front();
+}
+
 // A reference is bound once, as it is created, and never re-seated; a
 // reference held as a member is bound after its object is built, and again,
 // only by the operations that bind one. So no store names a reference of
@@ -640,9 +652,9 @@ void VerifyReferenceBindings(
     if (!entry.has_value() || !support::IsRebinding(*entry)) {
       continue;
     }
-    if (call->arguments.empty() ||
-        !unit.types.Get(block.exprs.Get(call->arguments.front()).type)
-             .Defines(*entry)) {
+    const std::optional<ExprId> bound = FirstOperand(*call);
+    if (!bound.has_value() ||
+        !unit.types.Get(block.exprs.Get(*bound).type).Defines(*entry)) {
       refuse(id, "binds something other than a reference held as a member");
     }
   }
@@ -1141,18 +1153,6 @@ auto ReceiverReachOf(support::OperandReading following) -> ReceiverReach {
       return ReceiverReach::kAny;
   }
   throw InternalError("mir verify: unknown operand reading");
-}
-
-// The first operand a call hands its callee: the object it is entered on, or
-// the first argument of a call entered on none.
-auto FirstOperand(const CallExpr& call) -> std::optional<ExprId> {
-  if (const std::optional<ExprId> receiver = CalleeReceiver(call.callee)) {
-    return receiver;
-  }
-  if (call.arguments.empty()) {
-    return std::nullopt;
-  }
-  return call.arguments.front();
 }
 
 // Whether what `pointer` reaches may only be read: a read-only reference or

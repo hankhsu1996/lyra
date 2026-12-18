@@ -44,7 +44,7 @@ namespace lyra::lowering::ast_to_hir {
 // Where an input port's connection lands, and the parts of the child's member
 // it writes there each time it runs.
 struct InputLanding {
-  hir::PortEndpoint endpoint;
+  hir::PortCellEndpoint endpoint;
   std::vector<hir::StaticPrefix> writes;
 };
 
@@ -61,9 +61,8 @@ struct InputPart {
   std::function<hir::ExprId()> part;
 };
 
-// Where an input port's connection lands: a member owning no cell is bound to
-// whatever the connection gives it (LRM 23.3.3.2), and none of it is written;
-// one owning a cell is written at the part of it the port stands for.
+// Where an input port's connection lands: the part of the child's member the
+// port stands for, which the connection writes (LRM 23.3.3).
 [[nodiscard]] auto InputPortLanding(const InputPart& input) -> InputLanding;
 
 // The connection of an input part an instance leaves unconnected, carrying the

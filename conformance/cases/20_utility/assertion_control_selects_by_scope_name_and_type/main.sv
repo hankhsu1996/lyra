@@ -12,7 +12,9 @@
 //
 // Every assertion here holds, so each check of one runs its pass statement
 // once, and a count of those is how many times it was checked. An assertion
-// turned off is not checked at all, and runs no statement.
+// turned off is not checked at all, and runs no statement. A port's first
+// value may reach its instance before or after the procedure waiting on it
+// starts (LRM 4.7), so what time zero runs is not counted.
 package P;
   int in_function = 0;
   int in_method = 0;
@@ -71,18 +73,23 @@ module Top;
     noter.Note();
   end
 
+  typedef int counts_t[11];
+  function automatic counts_t Now();
+    return '{named_checked, u0.checked, u0.generated, u0.leaf.checked,
+             u1.checked, u1.generated, u1.leaf.checked, covered, tasked,
+             P::in_function, P::in_method};
+  endfunction
+
   // How many checks each assertion has seen since `Count` was last asked.
-  int last[11];
+  counts_t last;
   function automatic void Count(
       input int want_named, input int want_u0, input int want_u0_g,
       input int want_u0_leaf, input int want_u1, input int want_u1_g,
       input int want_u1_leaf, input int want_cover, input int want_task,
       input int want_package, input string step);
-    int now[11];
+    counts_t now;
     int want[11];
-    now = '{named_checked, u0.checked, u0.generated, u0.leaf.checked,
-            u1.checked, u1.generated, u1.leaf.checked, covered, tasked,
-            P::in_function, P::in_method};
+    now = Now();
     want = '{want_named, want_u0, want_u0_g, want_u0_leaf, want_u1, want_u1_g,
              want_u1_leaf, want_cover, want_task, want_package, want_package};
     for (int i = 0; i < 11; i++) begin
@@ -95,7 +102,8 @@ module Top;
   endfunction
 
   initial begin
-    #1 go = ~go;
+    #1 last = Now();
+    go = ~go;
     #1 Count(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, "every assertion on");
 
     $assertoff(0, u0);

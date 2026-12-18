@@ -163,6 +163,39 @@ auto NextExecution(Execution done, const TimeSlot& slot)
   throw InternalError("NextExecution: unknown execution");
 }
 
+// Whether `execution` runs the active region set.
+auto RunsActiveRegionSet(Execution execution) -> bool {
+  switch (execution) {
+    case Execution::kActive:
+      return true;
+    case Execution::kPreponed:
+    case Execution::kPreActive:
+    case Execution::kReactive:
+    case Execution::kPrePostponed:
+    case Execution::kPostponed:
+      return false;
+  }
+  throw InternalError("RunsActiveRegionSet: unknown execution");
+}
+
+// Whether what `execution` runs may change storage while the active region set
+// is not executing: the reactive set does, and so may foreign code in
+// Pre-Active and Pre-Postponed (LRM 4.4.3.2, 4.4.3.9), but Preponed and
+// Postponed only read (LRM 4.4.3.1, 4.4.2.9).
+auto MayWriteOutsideActiveRegionSet(Execution execution) -> bool {
+  switch (execution) {
+    case Execution::kPreActive:
+    case Execution::kReactive:
+    case Execution::kPrePostponed:
+      return true;
+    case Execution::kPreponed:
+    case Execution::kActive:
+    case Execution::kPostponed:
+      return false;
+  }
+  throw InternalError("MayWriteOutsideActiveRegionSet: unknown execution");
+}
+
 auto PhaseDuring(Execution execution) -> Runtime::Phase {
   switch (execution) {
     case Execution::kPreActive:
@@ -244,8 +277,8 @@ void Runtime::EndResolution() {
     throw InternalError("Runtime::EndResolution called more than once");
   }
   resolution_ended_ = true;
-  for (NetName* name : declared_nets_) {
-    name->LayOutReaches();
+  for (ConnectableNet* net : declared_nets_) {
+    net->DesignResolved();
   }
   declared_nets_ = {};
   // Each scope loads the types of instances its bodies name as it resolves, and
@@ -396,6 +429,14 @@ void Runtime::RunSimulation() {
             [](const ToolStopped&) { return false; }},
         state_);
     if (ends_the_simulation) {
+      // No region runs once the simulation is over (LRM 9.2.3), the active
+      // region set included, so what changes storage from here -- a settled
+      // attempt's action, a final procedure, foreign code called at the end --
+      // reaches no continuous assignment's target (LRM 4.9.1). The drives the
+      // run carries follow their objects from here, as from any execution
+      // outside that set.
+      executing_active_region_set_ = false;
+      carried_drives_.FollowEverySource();
       // An evaluation attempt still in flight is one no tick will settle now,
       // so it comes to what the finished trace says of it (Annex F.5.3.1) --
       // before the finals, which read what its statements wrote.
@@ -679,7 +720,13 @@ void Runtime::QueueStart(support::StartKind kind, Schedulable* top) {
 }
 
 void Runtime::StartFrom(StartingTurns& starting, std::size_t turn) {
-  if (turn == starting.turns.size()) {
+  // Once no later turn starts anything there is nothing left to wait for, so
+  // a region set none of whose processes start at time zero -- the reactive
+  // one of a design with no program -- is given no work, and nothing runs
+  // there that could write outside the active set (LRM 4.4.1, 24.3.1).
+  if (std::ranges::all_of(
+          std::span(starting.turns).subspan(turn),
+          &IntrusiveList<Schedulable>::Empty)) {
     return;
   }
   event_queue_.Current()[starting.regions.active].PlaceAll(
@@ -942,12 +989,20 @@ void Runtime::ExecuteTimeSlot() {
   // of the design is running, which is where a signal a callback traps is
   // called back (LRM 38.36.3), before the next region is chosen, since what the
   // callback writes may fill an earlier one.
+  //
+  // The drives the run carries show their objects only until anything may
+  // write while the active region set, which they belong to, is not executing;
+  // from the first pass that may, each follows its object instead, so what
+  // changes the object then reaches the drive's target once that set runs
+  // again (LRM 24.3.2).
   for (std::optional<Execution> executing =
            slot.MayHold({Region::kPreponed, Region::kPreActive})
                ? Execution::kPreponed
                : Execution::kActive;
        executing.has_value(); executing = NextExecution(*executing, slot)) {
     phase_ = PhaseDuring(*executing);
+    executing_active_region_set_ = RunsActiveRegionSet(*executing);
+    const bool writes_outside = MayWriteOutsideActiveRegionSet(*executing);
     const RegionRange runs = RegionsRun(*executing);
     while (true) {
       if (callbacks_ != nullptr) {
@@ -960,7 +1015,11 @@ void Runtime::ExecuteTimeSlot() {
       if (++passes.count > kMaxRegionPassesPerSlot) [[unlikely]] {
         ReportUnsettledSlot(passes);
         phase_ = Phase::kRunningRegions;
+        executing_active_region_set_ = true;
         return;
+      }
+      if (writes_outside) {
+        carried_drives_.FollowEverySource();
       }
       RunRegion(
           *region, runs.First(),
@@ -970,6 +1029,7 @@ void Runtime::ExecuteTimeSlot() {
     }
   }
   phase_ = Phase::kRunningRegions;
+  executing_active_region_set_ = true;
   if (std::holds_alternative<Running>(state_) && !slot.Empty()) {
     // LRM 4.4.2.9.
     slot_given_up_ = true;
@@ -1443,6 +1503,10 @@ void RegisterReaction(
   if (program != nullptr) {
     program->AdoptRoot(made.MakeProcess());
   }
+}
+
+void SeedCarriedDriver(Scope* unit_instance) {
+  unit_instance->InitializationSeeds().DiscardSplit();
 }
 
 void Exit(RuntimeEffects& runtime, base::SourceLocation at) {

@@ -546,13 +546,13 @@ struct InterfacePortDecl {
   auto operator==(const InterfacePortDecl&) const -> bool = default;
 };
 
-// How the child port is reached, by endpoint capability. A port whose member
-// has a cell of its own is realized as a reactive edge over it (an observable
-// cell written / read, a net cell driven / read), so it holds a value reference
-// (`cell`) whose target capability (net versus variable) the reference itself
-// carries. A port whose member owns no cell is bound to storage this scope
-// names, so it holds only the route to the child's reference member -- no
-// reference of its own, since binding needs no simulation-time reach (LRM
+// How the child port is reached. A port carrying a value across the boundary is
+// a continuous assignment into or out of the child's member, so it holds a
+// value reference to that member (`cell`), whose target -- a net, a variable,
+// or the member a variable a continuous assignment drives is read and written
+// through -- the reference itself carries. A `ref` port is bound to storage
+// this scope names, so it holds only the route to the child's reference member
+// -- no reference of its own, since binding needs no simulation-time reach (LRM
 // 23.3.3.2).
 struct PortCellEndpoint {
   ExprId cell;
@@ -582,9 +582,7 @@ struct LeftUnconnected {
 // (the peer's reads for an input port, the child port for an output port;
 // empty for a `ref` port), and `writes` the parts it writes (the part of the
 // child's member the port stands for, for an input port; the peer's, for an
-// output port). An input whose member owns no cell writes a cell HIR-to-MIR
-// keeps for it, which no expression names, so its `writes` are empty. HIR
-// holds it verbatim and HIR-to-MIR realizes it.
+// output port). HIR holds it verbatim and HIR-to-MIR realizes it.
 //
 // A bidirectional port is not one of these, nor is an input or an output that
 // merges the nets it connects (LRM 23.3.3.7). Nothing crosses either in any

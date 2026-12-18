@@ -317,6 +317,17 @@ class Runtime final : public RuntimeEffects {
     return phase_ != Phase::kInPostponed && !slot_given_up_;
   }
 
+  // Whether what runs now runs where a continuous assignment of the design
+  // updates its target, the active region set (LRM 4.9.1): so it does before
+  // the regions begin and while a slot executes that set, and not once the
+  // simulation is over. A change made while a slot executes anything else --
+  // the reactive set, or a region of foreign code outside both -- reaches such
+  // a target only once the active set runs again (LRM 4.5, 24.3.2), and one
+  // made once the simulation is over never does (LRM 9.2.3).
+  [[nodiscard]] auto ExecutingActiveRegionSet() const -> bool {
+    return executing_active_region_set_;
+  }
+
   // Places `timer` in the Pre-Active region of the slot time next moves to,
   // whichever that is (LRM 38.36.2 cbNextSimTime, Table 4-1). It makes no slot
   // of its own, so a run that has nothing later ends without it firing.
@@ -611,8 +622,8 @@ class Runtime final : public RuntimeEffects {
   // settled can be answered before the finals run.
   std::vector<EvaluationAttempts*> concurrent_assertions_;
   // Every net declared while the design was built, until the design has
-  // resolved and what each reaches is laid out.
-  std::vector<NetName*> declared_nets_;
+  // resolved and each has been told so.
+  std::vector<ConnectableNet*> declared_nets_;
   // The callbacks foreign code registered, which are enrolled on the design's
   // places and linked into the slots' queues, so released before both.
   std::unique_ptr<VpiCallbacks> callbacks_;
@@ -636,6 +647,7 @@ class Runtime final : public RuntimeEffects {
   AssertionControls assertion_controls_;
   BoundMembers bound_members_;
   CarriedDrives carried_drives_;
+  bool executing_active_region_set_ = true;
   std::unordered_set<const VariableCell*> driven_continuously_;
   // What the run may do to cost less, as its command line leaves it.
   RunOptimizations optimizations_;
@@ -752,6 +764,12 @@ void RegisterReaction(
     support::StartKind kind, ProcedureContext procedure,
     support::ScopeExecution runs_in, ProgramThreads* program) noexcept
     -> ExecutionContext;
+
+// A continuous driver the run carries, which starts no process of its own and
+// is still a static process of `unit_instance`, whose text creates it: it
+// skips, at its place among them, the generator such a process is started
+// from (LRM 10.3, 18.14.1).
+void SeedCarriedDriver(Scope* unit_instance);
 
 // Reached by the generated registration of a final procedure: keeps `call`, a
 // final procedure bound to its instance, to be called at the end of

@@ -82,7 +82,7 @@ void ForEachStepOut(
                                 [&](Observable* place) {
                                   reach(WholePlace{.place = place});
                                 },
-                                [&](NetName* net) {
+                                [&](ConnectableNet* net) {
                                   reach(WholeNet{.net = net});
                                 }},
                             follower->Gives());
@@ -95,7 +95,7 @@ void ForEachStepOut(
           },
           [&](const WholePlace& whole) { whole.place->ForEachWaitList(reach); },
           [&](const WholeNameAlone& whole) {
-            whole.name->ForEachWaitListUnderThisNameAlone(reach);
+            whole.net->ForEachWaitListUnderThisNameAlone(reach);
           },
           [&](const WholeNet& whole) {
             whole.net->ForEachWaitListOfWhole(reach);
@@ -249,7 +249,7 @@ class GraphBuilder {
               return numbered(places_, whole.place);
             },
             [&](const WholeNameAlone& whole) {
-              return numbered(names_, whole.name);
+              return numbered(names_, whole.net);
             },
             [&](const WholeNet& whole) { return numbered(nets_, whole.net); }},
         reached);
@@ -342,7 +342,7 @@ class GraphBuilder {
               return numbered(places_, whole.place);
             },
             [&](const WholeNameAlone& whole) {
-              return numbered(names_, whole.name);
+              return numbered(names_, whole.net);
             },
             [&](const WholeNet& whole) { return numbered(nets_, whole.net); }},
         reached);
@@ -367,13 +367,13 @@ class GraphBuilder {
   std::vector<std::uint32_t> reactions_;
   // The node numbered for each list of waits and for each whole, one map per
   // kind, since one address can stand for two nodes: a place holds its first
-  // list of waits at its own address, and a name of a net stands both for the
-  // net written whole and for the waits under it alone.
+  // list of waits at its own address, and a net stands both for itself written
+  // whole and for the waits under its name alone.
   std::unordered_map<const IntrusiveHList<WaitMembership>*, std::uint32_t>
       lists_;
   std::unordered_map<const Observable*, std::uint32_t> places_;
-  std::unordered_map<const NetName*, std::uint32_t> names_;
-  std::unordered_map<const NetName*, std::uint32_t> nets_;
+  std::unordered_map<const ConnectableNet*, std::uint32_t> names_;
+  std::unordered_map<const ConnectableNet*, std::uint32_t> nets_;
   std::uint64_t visits_ = 0;
 };
 
@@ -417,7 +417,7 @@ class StartMarker {
               return places_.insert(whole.place).second;
             },
             [&](const WholeNameAlone& whole) {
-              return names_.insert(whole.name).second;
+              return names_.insert(whole.net).second;
             },
             [&](const WholeNet& whole) {
               return nets_.insert(whole.net).second;
@@ -431,11 +431,11 @@ class StartMarker {
   const GraphBuilder* builder_;
   std::span<Arrival> earliest_;
   // The wholes expanded, one set per kind, since one address can stand for
-  // two: a name of a net stands both for the net written whole and for the
-  // waits under it alone.
+  // two: a net stands both for itself written whole and for the waits under
+  // its name alone.
   std::unordered_set<const Observable*> places_;
-  std::unordered_set<const NetName*> names_;
-  std::unordered_set<const NetName*> nets_;
+  std::unordered_set<const ConnectableNet*> names_;
+  std::unordered_set<const ConnectableNet*> nets_;
   std::uint64_t visits_ = 0;
 };
 
@@ -482,8 +482,8 @@ void ReactionOrder::RankAfresh(ReactionTable& reactions) {
               [&](Observable* place) {
                 place->ForEachWaitListReachedBy(write.part, reach);
               },
-              [&](NetName* net) {
-                net->ForEachWaitListReachedBy(write.part, reach);
+              [&](ConnectableNet* net) {
+                net->ForEachWaitListWrittenReaches(write.part, reach);
               }},
           write.storage);
     }

@@ -284,14 +284,14 @@ void RuntimeEffects::RegisterConcurrentAssertion(EvaluationAttempts& attempts) {
   AsRuntime(*this).concurrent_assertions_.push_back(&attempts);
 }
 
-void RuntimeEffects::RegisterNet(NetName& name) {
+void RuntimeEffects::RegisterNet(ConnectableNet& net) {
   Runtime& runtime = AsRuntime(*this);
   if (runtime.resolution_ended_) {
     throw InternalError(
         "RuntimeEffects: every net is declared while the design is built, "
         "which is before it has resolved");
   }
-  runtime.declared_nets_.push_back(&name);
+  runtime.declared_nets_.push_back(&net);
 }
 
 auto RuntimeEffects::ObservedEffects() -> DeferredEffects* {

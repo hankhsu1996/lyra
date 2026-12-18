@@ -5,9 +5,11 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/runtime/carried_drives.hpp"
 #include "lyra/runtime/observable.hpp"
 #include "lyra/runtime/owned_call.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
@@ -15,6 +17,7 @@
 #include "lyra/runtime/takeover.hpp"
 #include "lyra/runtime/var.hpp"
 #include "lyra/runtime/wait.hpp"
+#include "lyra/support/region.hpp"
 #include "lyra/support/takeover_level.hpp"
 #include "lyra/value/object_ref.hpp"
 #include "lyra/value/real.hpp"
@@ -22,6 +25,29 @@
 #include "lyra/value/unmanaged_ref.hpp"
 
 namespace lyra::runtime {
+
+// A member a connection naming storage drives, as the run asks it of the drive
+// it carries: at the continuous drivers' turn, and when the drive is to follow
+// its source instead.
+class BoundMembers::CarriedDrivePart final : public CarriedDriveTarget {
+ public:
+  CarriedDrivePart(BoundMembers& bound, ErasedReference& member)
+      : bound_(&bound), member_(&member) {
+  }
+
+  auto ShowSource() -> bool override {
+    return bound_->StartShowing(*member_);
+  }
+
+  auto FollowSource(const ErasedReference& object) -> bool override {
+    bound_->FollowSource(*member_, object);
+    return true;
+  }
+
+ private:
+  BoundMembers* bound_;
+  ErasedReference* member_;
+};
 
 BoundMembers::BoundMembers() = default;
 BoundMembers::~BoundMembers() = default;
@@ -168,9 +194,175 @@ void BoundMembers::Move(
   }
 }
 
-auto BoundMembers::ForcedStorage(const ErasedReference& member)
-    -> std::shared_ptr<void>& {
-  return members_[&member].forced;
+void BoundMembers::Own(ErasedReference& member, const ErasedReference& own) {
+  Member& state = members_[&member];
+  if (state.own.has_value()) {
+    throw InternalError(
+        "BoundMembers::Own: a member is given a value of its own twice");
+  }
+  state.own = own;
+  Bind(member, own);
+}
+
+auto BoundMembers::OwnOf(const ErasedReference& member) const
+    -> const ErasedReference& {
+  const auto at = members_.find(&member);
+  if (at == members_.end() || !at->second.own.has_value()) {
+    throw InternalError(
+        "BoundMembers::OwnOf: a member holds no value of its own; every "
+        "variable a continuous assignment drives is given one where it is "
+        "built");
+  }
+  return *at->second.own;
+}
+
+auto BoundMembers::NamesOwn(const ErasedReference& member) const -> bool {
+  return member.storage == OwnOf(member).storage;
+}
+
+void BoundMembers::ShowFrom(
+    ErasedReference& member, CarriedObject source, TakeWhole take) {
+  Member& state = members_[&member];
+  if (!state.own.has_value() || state.carried_drive_part != nullptr) {
+    throw InternalError(
+        "BoundMembers::ShowFrom: a connection naming storage drives a member "
+        "with no value of its own, or one a second continuous driver drives, "
+        "which the front end refuses (LRM 10.3.2)");
+  }
+  const ErasedReference& own = *state.own;
+  // What the connection gives lands beneath whatever covers the own value, as
+  // a continuous driver's value does (LRM 10.6.2).
+  own.DriveContinuously();
+  state.take = take;
+  state.carried_drive_part = std::make_unique<CarriedDrivePart>(*this, member);
+  state.drive = &current_runtime().Carried().Add(
+      *state.carried_drive_part,
+      [take, &own](RuntimeEffects&, const void* bytes) { take(own, bytes); },
+      std::move(source), own.WrittenTo());
+}
+
+auto BoundMembers::StartShowing(ErasedReference& member) -> bool {
+  Member& state = members_.at(&member);
+  const ErasedReference& source = state.drive->Object();
+  // In a ring each member is given the next, and the last to take its turn
+  // would name itself. A member something covers already -- forced from a
+  // callback at the start of simulation -- keeps its own value, which the
+  // force holds. Either goes on naming its own value, which takes the
+  // source's value at each change of it.
+  if (Follows(source, member) || state.own->OverridesWrites()) {
+    return false;
+  }
+  state.take(*state.own, source.storage);
+  Bind(member, source);
+  return true;
+}
+
+void BoundMembers::FollowSource(
+    ErasedReference& member, const ErasedReference& source) {
+  Member& state = members_.at(&member);
+  const ErasedReference& own = *state.own;
+  if (state.driver == nullptr && !NamesOwn(member)) {
+    state.take(own, member.storage);
+  }
+  StopShowing(member, source, own);
+}
+
+void BoundMembers::StopShowing(
+    ErasedReference& member, const ErasedReference& source,
+    const ErasedReference& own) {
+  if (const auto at = members_.find(RecordedUnder(source));
+      at != members_.end()) {
+    std::erase(at->second.bound_from_it, &member);
+  }
+  // A force already had the member name `own`; what it covers is `own`'s from
+  // here on, which takes the source's changes beneath it as it takes any
+  // continuous driver's (LRM 10.6.2), so the member no longer stands for it.
+  if (const auto at = members_.find(&member); at != members_.end()) {
+    Member& state = at->second;
+    state.next_evaluation.reset();
+    state.follower.reset();
+    state.driver.reset();
+  }
+  if (member.storage != own.storage) {
+    Move(Following(member), member.ReportsTo(), own);
+  }
+}
+
+void BoundMembers::Deposit(const ErasedReference& reference) {
+  // A reference that is no member, or names one that no connection naming
+  // storage drives, or one naming its own value already, is written where it
+  // names.
+  if (reference.member == nullptr) {
+    return;
+  }
+  ErasedReference& member = *reference.member;
+  const auto at = members_.find(&member);
+  if (at == members_.end() || at->second.drive == nullptr || NamesOwn(member)) {
+    return;
+  }
+  Member& state = at->second;
+  const ErasedReference& own = *state.own;
+  const ErasedReference& source = state.drive->Object();
+  state.take(own, member.storage);
+  StopShowing(member, source, own);
+  state.next_evaluation = std::make_unique<SourceFollower>(
+      source, OwnedCall([this, &member] {
+        RuntimeEffects& runtime = current_runtime();
+        runtime.Submit(
+            runtime.Now(), support::Region::kActive,
+            [this, &member] { ShowAgain(member); });
+      }),
+      own.WrittenTo());
+}
+
+void BoundMembers::Pin(const ErasedReference& reference) {
+  // A reference that is no member, or names one that no connection naming
+  // storage drives, names storage that stays where it is.
+  if (reference.member == nullptr) {
+    return;
+  }
+  const auto at = members_.find(reference.member);
+  if (at == members_.end() || at->second.drive == nullptr) {
+    return;
+  }
+  current_runtime().Carried().FollowSource(*at->second.drive);
+}
+
+void BoundMembers::ShowAgain(ErasedReference& member) {
+  Member& state = members_.at(&member);
+  // A change already evaluated it again.
+  if (state.next_evaluation == nullptr) {
+    return;
+  }
+  // The evaluation lands beneath whatever covers the own value, as any
+  // continuous driver's does, so a release shows it (LRM 10.6.2); the member
+  // goes on naming the own value until a change finds nothing covering it.
+  const ErasedReference& source = state.drive->Object();
+  state.take(*state.own, source.storage);
+  if (state.own->OverridesWrites()) {
+    return;
+  }
+  state.next_evaluation.reset();
+  Bind(member, source);
+}
+
+void BoundMembers::Cover(ErasedReference& member) {
+  if (NamesOwn(member)) {
+    return;
+  }
+  Member& state = members_.at(&member);
+  const ErasedReference& own = *state.own;
+  state.take(own, member.storage);
+  const TakeWhole take = state.take;
+  Force(member, own, [take, &own](const ErasedReference& driver) {
+    return OwnedCall([take, &own, &driver] { take(own, driver.storage); });
+  });
+}
+
+void BoundMembers::Uncover(ErasedReference& member) {
+  Member& state = members_.at(&member);
+  state.take(*state.own, DriverOf(member).storage);
+  Release(member);
 }
 
 void BoundMembers::Force(
@@ -209,8 +401,8 @@ auto ForcedMember(const ErasedReference& reference, std::int64_t level)
     -> ErasedReference& {
   if (TakeoverLevelOf(level) != support::TakeoverLevel::kForce) {
     throw InternalError(
-        "ForcedMember: an `assign` names a member that owns no storage, which "
-        "the front end refuses");
+        "ForcedMember: an `assign` names a variable a continuous assignment "
+        "drives, which the front end refuses");
   }
   if (reference.member == nullptr) {
     throw InternalError(

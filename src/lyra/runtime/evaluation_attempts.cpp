@@ -105,10 +105,14 @@ auto EvaluationAttempt::ActionRuns() const -> bool {
   // A success runs the pass statement where passing that way was allowed,
   // vacuously or not (LRM 16.14.8), and a failure the fail statement where
   // failing was.
+  return AnswerIsAmong(allowed_);
+}
+
+auto EvaluationAttempt::AnswerIsAmong(std::uint64_t outcomes) const -> bool {
   if (!Holds()) {
-    return (allowed_ & support::kAssertionFails) != 0;
+    return (outcomes & support::kAssertionFails) != 0;
   }
-  return (allowed_ & (evaluation_.Outcome().nonvacuous
+  return (outcomes & (evaluation_.Outcome().nonvacuous
                           ? support::kAssertionPassesNonvacuously
                           : support::kAssertionPassesVacuously)) != 0;
 }
@@ -119,14 +123,17 @@ void EvaluationAttempts::Activate(std::span<const std::int64_t> program) {
 
 void EvaluationAttempts::Install(
     RuntimeEffects& effects, std::span<const std::int64_t> program,
-    AssertionControl* control) {
+    AssertionControl* control, std::uint64_t outcomes_with_statement) {
   Activate(program);
   aborting_.Bind([this] {
     const NoThreadContext taken = *std::exchange(aborts_run_in_, std::nullopt);
     taken.Enter();
     TestAborts();
   });
-  state_ = Installed{.effects = &effects, .control = control};
+  state_ = Installed{
+      .effects = &effects,
+      .control = control,
+      .outcomes_with_statement = outcomes_with_statement};
   control->Watch(*this);
   effects.RegisterConcurrentAssertion(*this);
 }
@@ -274,7 +281,10 @@ void EvaluationAttempts::Conclude(EvaluationAttempt attempt) {
   std::visit(
       Overloaded{
           [&](const Installed& installed) {
-            if (!runs) return;
+            if (!runs ||
+                !attempt.AnswerIsAmong(installed.outcomes_with_statement)) {
+              return;
+            }
             const support::AttemptEvent event = SelectedBy(holds);
             // LRM 16.14.1: the statement runs in the Reactive region, as an
             // execution of no lineage drawing from what the tick deciding it

@@ -628,15 +628,15 @@ union's the bits of its storage, every member a view of them from the first. A p
 does not change a forced position while the force is in effect, and changes the positions nobody
 forced as it would without one. After the release a position keeps the forced value until the next
 procedural assignment, unless a continuous assignment or an `assign` drives the variable, which is
-then reestablished there and reevaluated. A port that stands for what its connection drives goes on
-showing that wherever nothing is forced. This is a choice, not a reading the standard forces: the
-open simulator, which keeps the forced value of a whole variable as 10.6.2 says, takes the value
-`always_comb` last wrote after the release of a part. A force on a whole unpacked variable holds
-every position its type numbers, and a queue, a dynamic array or an associative array is one
-position held whole, as a string is, which 6.4 calls singular although it can be indexed like an
-array. An `assign` or `deassign` on a whole unpacked variable stays an error, as one on a select
-does. The front end relaxes a faulty target of `force` and `release` only, and gives every faulty
-target of `assign` and `deassign` an error.
+then reestablished there and reevaluated. A variable that shows the whole object its one continuous
+assignment gives it goes on showing that wherever nothing is forced. This is a choice, not a reading
+the standard forces: the open simulator, which keeps the forced value of a whole variable as 10.6.2
+says, takes the value `always_comb` last wrote after the release of a part. A force on a whole
+unpacked variable holds every position its type numbers, and a queue, a dynamic array or an
+associative array is one position held whole, as a string is, which 6.4 calls singular although it
+can be indexed like an array. An `assign` or `deassign` on a whole unpacked variable stays an error,
+as one on a select does. The front end relaxes a faulty target of `force` and `release` only, and
+gives every faulty target of `assign` and `deassign` an error.
 
 `-Wno-error=bad-procedural-force` asks for it, and so do `--compat all` and the root's declaration
 of `bad-procedural-force = "warn"` under `[compile.warnings]`.

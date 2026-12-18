@@ -45,6 +45,15 @@ module RiseOnPort (
   always @(posedge r) rose = 1;
 endmodule
 
+// A port declared as a variable takes its connection's first value as a
+// variable a continuous assignment drives does.
+module EdgeOnVarPort (
+    input var logic r
+);
+  logic fell = 0;
+  always @(negedge r) fell = 1;
+endmodule
+
 // Drives its output from inside, for a module beside it to wait on.
 module Source (
     output logic o
@@ -192,6 +201,25 @@ module Top;
 
   EdgeOnPort tied_low (.r(1'b0));
   RiseOnPort tied_high (.r(1'b1));
+
+  // A driver giving the whole of an initialized variable gives its first value
+  // at the same turn as one giving a constant, so a reset tied to a variable
+  // that starts at 0 resets exactly as one tied to 0 does.
+  logic reset = 1'b0;
+  logic copied;
+  logic copied_fell = 0;
+  assign copied = reset;
+  always @(negedge copied) copied_fell = 1;
+  EdgeOnVarPort var_port_tied_low (.r(1'b0));
+  EdgeOnVarPort var_port_fed_by_initialized (.r(reset));
+  EdgeOnPort fed_by_initialized (.r(reset));
+  logic q_from_variable;
+  Register reset_by_variable (
+      .clk(1'b0),
+      .rst_n(reset),
+      .d(1'b1),
+      .q(q_from_variable)
+  );
   EdgeOnPort fed_by_variable (.r(var_for_port));
   EdgeOnPort fed_by_net (.r(net_assigned));
 
@@ -228,9 +256,18 @@ module Top;
     expect_seen("an event control opening a block", opening_block_fell);
     expect_seen("an event control opening a loop", opening_loop_fell);
     expect_seen("a concurrent assertion's clock", assertion_ticked);
+    expect_seen("a variable assigned an initialized variable", copied_fell);
+    expect_seen("a variable port tied to 0", var_port_tied_low.fell);
+    expect_seen("a variable port fed by an initialized variable",
+                var_port_fed_by_initialized.fell);
+    expect_seen("an input port fed by an initialized variable",
+                fed_by_initialized.fell);
 
     if (q !== 1'b0)
       $fatal(1, "a register reset by a port tied to 0 held %b, expected 0", q);
+    if (q_from_variable !== 1'b0)
+      $fatal(1, "a register reset by a variable that starts at 0 held %b, expected 0",
+             q_from_variable);
     if (net_vector !== 4'h5)
       $fatal(1, "the vector net held %h, expected 5", net_vector);
 

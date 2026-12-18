@@ -75,6 +75,10 @@ class EvaluationAttempt {
   // 16.14.8).
   [[nodiscard]] auto ActionRuns() const -> bool;
 
+  // Whether the outcome the attempt's answer is, success vacuous or not or
+  // failure, is among `outcomes`, a set of `support::kAssertion*` outcome bits.
+  [[nodiscard]] auto AnswerIsAmong(std::uint64_t outcomes) const -> bool;
+
  private:
   Closure closure_;
   AttemptEvaluation evaluation_;
@@ -113,16 +117,20 @@ class EvaluationAttempts {
   ~EvaluationAttempts() = default;
 
   // Fixes the property's program, as the machine integers the design carries
-  // it in, and the control whose state decides whether an attempt begins and
-  // which statement its outcome may run (LRM 20.11), which reaches these
-  // attempts again to abort them.
+  // it in, the control whose state decides whether an attempt begins and which
+  // statement its outcome may run (LRM 20.11), which reaches these attempts
+  // again to abort them, and `outcomes_with_statement`, the outcomes the
+  // assertion has a statement for as `support::kAssertion*` bits: a pass
+  // statement the source wrote, and a fail statement or the tool's own report
+  // in its place (LRM 16.14.1). An outcome with none starts nothing, so no
+  // Reactive region runs for it.
   //
   // Registering here is what puts the answers of attempts the run ends in the
   // middle of before the design's `final` procedures, which read what those
   // statements wrote.
   void Install(
       RuntimeEffects& effects, std::span<const std::int64_t> program,
-      AssertionControl* control);
+      AssertionControl* control, std::uint64_t outcomes_with_statement);
 
   // Fixes the same for the one attempt of an expect statement, whose process
   // reads the answer itself (LRM 16.17): nothing runs when it settles and
@@ -201,6 +209,7 @@ class EvaluationAttempts {
   struct Installed {
     RuntimeEffects* effects;
     const AssertionControl* control;
+    std::uint64_t outcomes_with_statement;
   };
   struct Held {
     support::AttemptAnswer answer;

@@ -1054,11 +1054,11 @@ void StoreInto(T& storage, const T& value) {
 }
 
 // What a net keeps of itself, once, for the references to its own value: where
-// its waits are told, and what a write to it lands in. What a driver of a
-// resolved net writes is positions of physical nets, which every name reaching
-// them shows (LRM 23.3.3.7, 10.11), so a write lands in its name there; one
-// with no resolution is decided by its one driver and joined to nothing
-// (LRM 6.6.7), so a write lands in the net itself.
+// its waits are told, and what a write to it lands in, which is the net. What
+// a driver of a resolved net writes is positions of physical nets, which every
+// name reaching them shows (LRM 23.3.3.7, 10.11), so the net is named as one
+// that answers for them; one with no resolution is decided by its one driver
+// and joined to nothing (LRM 6.6.7), so it is named as the place it reports.
 struct NetHolding {
   Observable* reports_to;
   WrittenStorage written_to;
@@ -1093,12 +1093,12 @@ struct ErasedReference {
   // reference stands for the variable itself. Only where the reference is
   // formed can say so: a part can lie at the address its whole does.
   bool whole = false;
-  // The member of a scope this reference was bound into, where it was: a port
-  // that stands for what its connection drives (LRM 23.3.3). The member is what
-  // a force acts on (LRM 10.6.2), and a copy of the reference -- one handed on
-  // to a child's port, a `ref` port bound to it, one a wait was built from --
-  // still says which member it is a copy of. None for a reference bound into no
-  // member.
+  // The member of a scope this reference was bound into, where it was: one
+  // standing for a variable a continuous assignment drives (LRM 10.3.2,
+  // 23.3.3). The member is what a force acts on (LRM 10.6.2), and a copy of
+  // the reference -- one handed on to a child's port, a `ref` port bound to
+  // it, one a wait was built from -- still says which member it is a copy of.
+  // None for a reference bound into no member.
   ErasedReference* member = nullptr;
   // Which part of what holds it the storage is: the path the reference was
   // formed by, from the whole.
@@ -1412,6 +1412,14 @@ class VariableRef {
     return erased_;
   }
 
+  // Keeps, while the design resolves, a connection that gives the variable
+  // this member stands for the whole of the object `source` names, of its own
+  // type, unchanged and with no delay (LRM 23.3.3, 10.3). The run carries it,
+  // so the design states nothing more of it: from the continuous drivers' turn
+  // the member names the object where it lies.
+  template <class Source>
+  void DriveFrom(Source* source, base::SourceLocation at);
+
   [[nodiscard]] auto Get() const -> const T& {
     return Storage();
   }
@@ -1436,10 +1444,10 @@ class VariableRef {
   // the write did.
   [[nodiscard]] auto Mutate() const -> ScopedMutation<VariableRef<T>>;
 
-  // A procedural continuous assignment on a name that owns no storage (LRM
-  // 10.6.2), by the operations a variable itself answers: the reference is a
-  // member of a scope standing for what its connection drives, and the
-  // assignment gives it storage of its own to name until it ends.
+  // A procedural continuous assignment through the reference (LRM 10.6.2), by
+  // the operations a variable itself answers: where the reference is a member
+  // standing for a variable a continuous assignment drives, the procedural
+  // assignment has it name that variable's own value until it ends.
   [[nodiscard]] auto BeginTakeover(
       std::int64_t level, std::int64_t first, std::int64_t count,
       base::SourceLocation at, TakePositionsOf<T> take_positions = {}) const

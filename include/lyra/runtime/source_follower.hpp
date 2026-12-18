@@ -8,17 +8,16 @@ namespace lyra::runtime {
 
 // What keeps something of its own following a place it does not show: storage
 // standing for the place while a procedural continuous assignment covers part
-// of it (LRM 10.6.2) -- a port standing for what its connection drives, or a
-// net showing the object its one driver carries, is otherwise that place
-// itself, with nothing running to carry it (LRM 23.3.3) -- or the driver of a
-// net that gives it the whole of an object where the net does not show that
-// object. It is told of every change the place sees and runs `changed` for
-// each, for as long as it lives, once the change has been told to every wait
-// it reaches and before anything the change woke runs, so that a wait reads
-// the change as it happened and everything run after it reads what follows
-// from it; it wakes nothing itself, and ending it ends what it watches. What
-// `changed` writes wakes whoever reads that, so a write to the place reaches
-// them through it.
+// of it (LRM 10.6.2) -- a variable or a net showing the object its one
+// continuous assignment carries is otherwise that place itself, with nothing
+// running to carry it (LRM 10.3.2, 23.3.3) -- or the driver of such a variable
+// or net, where it does not show that object. It is told of every change the
+// place sees and runs `changed` for each, for as long as it lives, once the
+// change has been told to every wait it reaches and before anything the change
+// woke runs, so that a wait reads the change as it happened and everything run
+// after it reads what follows from it; it wakes nothing itself, and ending it
+// ends what it watches. What `changed` writes wakes whoever reads that, so a
+// write to the place reaches them through it.
 class SourceFollower {
  public:
   // Watches the place `source` names through `source` itself, so that a force

@@ -63,7 +63,7 @@ Read top to bottom on first pass:
     to the run; packages beside the tree
 21. `reference_resolution.md` -- references as routes from origin to typed endpoint; every step
     typed against what a scope published; bound endpoint on the hot path; one reference per use; how
-    a port's sink names its source
+    the target of a whole copy names its source
 22. `net_resolution.md` -- a net's value as the resolution of its driver contributions; net vs
     variable; drivers attached along the reference route; procedural continuous assignment
 23. `binding_and_capture.md` -- the lexical reference axis: logical binding identity, per-body

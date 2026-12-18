@@ -261,10 +261,13 @@ on the clocking event and, at each tick, submits one closure to the Observed reg
 step (LRM 16.5), which opens the matured attempts, advances every live one, and for each that
 resolved submits its action to the Reactive region (LRM 16.14.1), where it starts as an execution of
 no lineage, since an action may wait and two attempts resolving together owe two actions side by
-side. Waking is not evaluating: the process wakes where any value-change wait wakes, and the tick's
-work goes to Observed as a deferred effect, which places evaluation where the standard does without
-the engine learning what an assertion is. Evaluating where the process wakes fails LRM 16.5: the
-values a design writes in Active and NBA are what the region order settles before an assertion
+side. An outcome the assertion has no statement for -- a success with no pass statement, a failure
+whose `else` is null, a cover's failure -- submits nothing, since a null statement does nothing
+wherever it runs, so an assertion that has no pass statement and holds never makes the reactive set
+execute. Waking is not evaluating: the process wakes where any value-change wait wakes, and the
+tick's work goes to Observed as a deferred effect, which places evaluation where the standard does
+without the engine learning what an assertion is. Evaluating where the process wakes fails LRM 16.5:
+the values a design writes in Active and NBA are what the region order settles before an assertion
 looks. An attempt as a coroutine fails the merge the three levels rest on: two partial matches have
 to be compared to be merged, and a suspended frame cannot be.
 

@@ -768,10 +768,10 @@ by bit reaches a reader of the part of the parent's net it is joined to, and an 
 reader of the other name. The written positions are the bits written of an integral net, those of
 them the net has (LRM 11.5.1), and every position of an aggregate one, whose type alone numbers its
 positions while a write names elements (LRM 7.4.5) -- a reader more, never one fewer. Storage that
-copies a place at each change of it -- a net a drive the run carries gives an object's value to,
-where the net does not show that object, or the storage a force gives a port -- is written whenever
-the place is, before anything that write woke runs, so a write of the place reaches that storage's
-readers as well.
+copies a place at each change of it -- the target of a drive the run carries, where it does not show
+the object, or the own value a force has such a target name -- is written whenever the place is
+while the active region set executes, before anything that write woke runs, so a write of the place
+reaches that storage's readers as well; outside that set it is written once the set runs.
 
 A pass runs a reaction again where what it waits on changes after it ran. A pass begins with what
 changed before it; a reaction no rank orders runs one step after what woke it, in the order it was
@@ -876,6 +876,32 @@ output's variable only the last value the pass's drives gave it (LRM 14.16.2). A
 starts its processes in the same turns (`elaboration_lifecycle.md`, Activate), the reactive set's
 once the active set's have settled; an execution of a scope woken inside each occurrence of what it
 waits for, which is no procedure, starts in the turn of the procedures waiting for a change.
+
+A target that shows the object its continuous driver gives it whole
+([`net_resolution.md`](net_resolution.md) invariant 10,
+[`reference_resolution.md`](reference_resolution.md) invariant 6) sees each write of the object the
+moment it is made, which is the update that driver makes in the active set, run as early as the
+standard lets it (LRM 4.8). The driver is a design's, so outside the active set that update has to
+wait until the set runs again (LRM 4.5, 4.9.1): a program's write, an assertion's action, a clocking
+block's drive in Re-NBA (LRM 14.16), foreign code's write in Pre-Active or Pre-Postponed reaches no
+such target until then, and one set back before then reaches it not at all. Once the simulation is
+over no region runs again (LRM 9.2.3), so what a final procedure writes reaches no such target at
+all, as it reaches no computing driver's. The slot loop asks whether anything may write while the
+active set is not executing before the first pass that may -- Reactive, Pre-Active and
+Pre-Postponed; Preponed and Postponed only read -- and the first time it may, every such target
+stops showing its object for the rest of the run and follows it instead: it names its own value,
+which holds what it showed, and each change of the object gives it the object's value, at once while
+the active set executes and otherwise by one update placed in the Active region, which reads the
+object when it runs. The end of the simulation converts them the same way, before an assertion's
+action settled at the end or a final procedure runs. A design whose run never executes outside the
+active set keeps showing throughout -- one whose assertions hold and have no pass statement is such
+a design, since an outcome with no statement places nothing in Reactive
+([`assertions.md`](assertions.md)) -- and one that does pays the conversion once and then a wake and
+a copy per change, as every computing driver pays. A target that a reference bound past its
+statement pins ([`reference_resolution.md`](reference_resolution.md) invariant 6) stops showing its
+object in the same way, alone, from the moment it is pinned. What a program instance evaluates --
+its continuous assignments and the drives across its output ports -- updates in the reactive set, so
+it is never shown.
 
 ### The current slot and the later ones
 
