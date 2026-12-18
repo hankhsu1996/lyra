@@ -3786,6 +3786,8 @@ TEST(LyraRun, ARunWhoseTimeNeverAdvancesNamesTheProcessesKeepingItThere) {
       << run.stderr_text;
   EXPECT_EQ(run.stdout_text.find("reached time 1"), std::string::npos)
       << "stdout: " << run.stdout_text;
+  EXPECT_EQ(run.stderr_text.find("--coalesce-comb-updates"), std::string::npos)
+      << run.stderr_text;
 
   // A clock whose period is zero, and more registers than a report names.
   // What keeps the slot going is the one generator, which comes back more
@@ -3871,7 +3873,11 @@ TEST(LyraRun, ARunWhoseTimeNeverAdvancesNamesTheProcessesKeepingItThere) {
 
   // Each `always_comb` is a process of its own (LRM 9.2.2.2), whatever
   // position it reports, so two written by one macro use are counted apart
-  // though both are named at the macro's use.
+  // though both are named at the macro's use. Each is told every change of
+  // what it reads, a value written and written back included, which is what
+  // keeps such a pair going, so the reader is told how to build one told only
+  // the net change; the `always @*` pair above is told no such thing, since
+  // that option does not reach it.
   const auto expanded = *tmp_or / "expanded.sv";
   std::ofstream(expanded)
       << "`define TWO_LOOPING always_comb a = ~b; always_comb b = a;\n"
@@ -3890,6 +3896,9 @@ TEST(LyraRun, ARunWhoseTimeNeverAdvancesNamesTheProcessesKeepingItThere) {
   const auto first = twice.stderr_text.find(each);
   ASSERT_NE(first, std::string::npos) << twice.stderr_text;
   EXPECT_NE(twice.stderr_text.find(each, first + 1), std::string::npos)
+      << twice.stderr_text;
+  EXPECT_NE(
+      twice.stderr_text.find("--coalesce-comb-updates"), std::string::npos)
       << twice.stderr_text;
 
   // What a procedure starts is that procedure's work: a thread it forks

@@ -109,6 +109,8 @@ def owners(stats):
         return
     print()
     print(f"the run itself{usage(stats['run'])}")
+    for what, bytes_held in stats.get("held", {}).items():
+        print(f"  {what:<40}{bytes_held:>14}")
 
     procedures = sorted(stats["procedures"], key=lambda p: p["busy_ns"], reverse=True)
     print()

@@ -866,8 +866,6 @@ auto BuildEventLeaves(
     -> diag::Result<std::vector<ObservedLeaf>> {
   std::vector<ObservedLeaf> leaves;
   for (const hir::EventEntry& entry : ec.entries) {
-    auto armed = ArmEntry(lowerer, frame, entry, PotentiallyEvaluated{});
-    if (!armed) return std::unexpected(std::move(armed.error()));
     const support::EventEdge edge = std::visit(
         Overloaded{
             [&](const hir::ValueChange& change) {
@@ -877,6 +875,26 @@ auto BuildEventLeaves(
               return support::EventEdge::kAnyChange;
             }},
         entry.occurrence);
+    // A write finds an edge of the one part an entry reads from what its bit
+    // held before and after (LRM 9.4.2), so an entry on such an edge with no
+    // qualifier has nothing left to decide, and holds nothing to decide it.
+    auto armed = std::visit(
+        Overloaded{
+            [&](const hir::ValueChange& change) -> diag::Result<ArmedEntry> {
+              if (support::IsAnEdge(edge) && !entry.condition.has_value()) {
+                return ArmedEntry{
+                    .watches = std::span(change.cells),
+                    .observation = DeclareObservation(
+                        lowerer.Owner().Unit(), frame, frame.Builder(),
+                        support::BuiltinFn::kObservationOnReaching, {})};
+              }
+              return ArmEntry(lowerer, frame, entry, PotentiallyEvaluated{});
+            },
+            [&](const hir::NamedEventTrigger&) -> diag::Result<ArmedEntry> {
+              return ArmEntry(lowerer, frame, entry, PotentiallyEvaluated{});
+            }},
+        entry.occurrence);
+    if (!armed) return std::unexpected(std::move(armed.error()));
     std::visit(
         Overloaded{
             [&](std::span<const hir::StaticPrefix> cells) {

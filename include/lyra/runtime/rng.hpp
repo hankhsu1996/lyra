@@ -14,6 +14,14 @@ struct RandomSeed {
   std::uint32_t value;
 };
 
+// A generator's start, split off its creator's as one word, as Java's
+// `SplittableRandom` splits one off as a `long`: what something holds where its
+// generator is made only once it first draws, which most of the static
+// processes of a design never do.
+struct SplitSeed {
+  std::uint64_t value;
+};
+
 // The generator a randomization system call draws from. A process has one (LRM
 // 18.14.2), and so does code that runs on no thread -- the static
 // initialization of a container (LRM 18.14.1), a deferred body. No two share
@@ -36,10 +44,12 @@ class DrawRng {
   // every time, which is what makes it replay (LRM 18.13.1). The seed is
   // spread over the whole state by mixers unlike the generator's own step, so
   // that neighbouring seeds name unrelated generators.
-  explicit DrawRng(RandomSeed seed)
-      : DrawRng(
-            MixMurmur(Spread(seed)) | 1U, 1, MixStafford(Spread(seed)),
-            MixStafford(Spread(seed) + kGoldenRatio)) {
+  explicit DrawRng(RandomSeed seed) : DrawRng(SpreadOver(Spread(seed))) {
+  }
+
+  // The generator a split seed starts, spread over the whole state the same
+  // way.
+  explicit DrawRng(SplitSeed seed) : DrawRng(SpreadOver(seed.value)) {
   }
 
   // The width is the standard's rather than this generator's: `$urandom`
@@ -59,6 +69,12 @@ class DrawRng {
     const std::uint64_t xor_low = Step();
     const std::uint64_t xor_high = Step();
     return DrawRng{addend, congruential, xor_low, xor_high};
+  }
+
+  // The same step, handing over one word, from which the generator is made
+  // where it is first drawn from. It takes one step of this one's state.
+  [[nodiscard]] auto SplitToSeed() -> SplitSeed {
+    return SplitSeed{Step()};
   }
 
   // The generator of the next piece of work this one's owner hands over to run
@@ -100,6 +116,13 @@ class DrawRng {
 
   static auto Spread(RandomSeed seed) -> std::uint64_t {
     return std::uint64_t{seed.value} ^ kSilverRatio;
+  }
+
+  // The generator whose state is spread from `word` by mixers unlike the step.
+  static auto SpreadOver(std::uint64_t word) -> DrawRng {
+    return DrawRng{
+        MixMurmur(word) | 1U, 1, MixStafford(word),
+        MixStafford(word + kGoldenRatio)};
   }
 
   DrawRng(
@@ -165,6 +188,9 @@ class InitializationRng {
  public:
   [[nodiscard]] auto Split() -> DrawRng {
     return source_.Split();
+  }
+  [[nodiscard]] auto SplitToSeed() -> SplitSeed {
+    return source_.SplitToSeed();
   }
 
  private:

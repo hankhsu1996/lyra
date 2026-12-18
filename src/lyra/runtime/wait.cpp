@@ -1,7 +1,10 @@
 #include "lyra/runtime/wait.hpp"
 
+#include <bit>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
@@ -17,6 +20,7 @@
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/trigger.hpp"
+#include "lyra/runtime/var.hpp"
 #include "lyra/support/region.hpp"
 
 namespace lyra::runtime {
@@ -31,16 +35,83 @@ void EnrolOnPlace(
   }
   membership.observer = observer;
   membership.told = told;
-  membership.through = watched.through;
   membership.edge = watched.edge;
-  membership.observation = watched.observation;
-  Reaction* const* const reaction = std::get_if<Reaction*>(&observer);
+  membership.deciding_and_through.Hold(watched.observation, watched.through);
+  auto* const reaction = observer.GetIf<Reaction>();
   membership.woken_by_reaching =
-      reaction != nullptr &&
-              (*reaction)->WokenByReachingAlone(membership.observation)
-          ? *reaction
-          : nullptr;
+      reaction != nullptr && reaction->WokenIntoAQueue() &&
+      membership.deciding_and_through.Deciding() == nullptr;
   watched.observable->Enrol(watched.part, membership);
+}
+
+// The kind of what the word points at sits in its low bits, which every one
+// of the three leaves clear.
+static_assert(alignof(ArmedObservation) > 2);
+static_assert(alignof(ErasedReference) > 2);
+
+DecidingAndThrough::~DecidingAndThrough() {
+  Release();
+}
+
+void DecidingAndThrough::Release() noexcept {
+  switch (KindHeld()) {
+    case kThrough:
+      break;
+    case kDeciding: {
+      const Observation share =
+          Observation::FromRaw(Address<ArmedObservation>());
+      break;
+    }
+    case kBoth: {
+      const std::unique_ptr<Both> both(Address<Both>());
+      const Observation share = Observation::FromRaw(both->deciding);
+      break;
+    }
+  }
+  word_ = 0;
+}
+
+void DecidingAndThrough::Hold(
+    Observation deciding, const ErasedReference* through) {
+  Release();
+  if (deciding.DecidesNothing()) {
+    word_ = std::bit_cast<std::uintptr_t>(through) | kThrough;
+    return;
+  }
+  ArmedObservation* const share = std::move(deciding).IntoRaw();
+  if (through == nullptr) {
+    word_ = std::bit_cast<std::uintptr_t>(share) | kDeciding;
+    return;
+  }
+  word_ =
+      std::bit_cast<std::uintptr_t>(
+          std::make_unique<Both>(Both{.deciding = share, .through = through})
+              .release()) |
+      kBoth;
+}
+
+auto DecidingAndThrough::Deciding() const noexcept -> ArmedObservation* {
+  switch (KindHeld()) {
+    case kThrough:
+      return nullptr;
+    case kDeciding:
+      return Address<ArmedObservation>();
+    case kBoth:
+      return Address<Both>()->deciding;
+  }
+  return nullptr;
+}
+
+auto DecidingAndThrough::Through() const noexcept -> const ErasedReference* {
+  switch (KindHeld()) {
+    case kThrough:
+      return Address<const ErasedReference>();
+    case kDeciding:
+      return nullptr;
+    case kBoth:
+      return Address<Both>()->through;
+  }
+  return nullptr;
 }
 
 Awaiter::~Awaiter() = default;
@@ -50,23 +121,16 @@ WatchingAwaiter::WatchingAwaiter(OnResuming on_resuming, std::size_t places)
 }
 
 void WatchingAwaiter::EnrolOnLeaf(const Trigger& trigger) {
-  EnrolOnLeafAs(this, WritesTold::kEach, trigger);
+  EnrolOnLeaf(trigger, WritesTold::kEach);
 }
 
-void WatchingAwaiter::EnrolOnLeafAs(
-    Observer observer, WritesTold told, const Trigger& trigger) {
-  EnrolOnPlace(NextMembership(), observer, told, trigger);
+void WatchingAwaiter::EnrolOnLeaf(const Trigger& trigger, WritesTold told) {
+  EnrolOnPlace(NextMembership(), Observer(this), told, trigger);
 }
 
-void WatchingAwaiter::ArmObservations() {
-  for (std::size_t i = 0; i < enrolled_; ++i) {
-    ArmItsObservation(memberships_[i]);
-  }
-}
-
-void WatchingAwaiter::EnrolOn(IntrusiveList<WaitMembership>& target) {
+void WatchingAwaiter::EnrolOn(IntrusiveHList<WaitMembership>& target) {
   WaitMembership& membership = NextMembership();
-  membership.observer = this;
+  membership.observer = Observer(this);
   target.PushBack(membership);
 }
 

@@ -45,7 +45,8 @@ PropertyEvaluation::PropertyEvaluation(
 }
 
 void PropertyEvaluation::Watch(const Trigger& trigger) {
-  EnrolOnPlace(memberships_[watched_++], this, WritesTold::kEach, trigger);
+  EnrolOnPlace(
+      memberships_[watched_++], Observer(this), WritesTold::kEach, trigger);
 }
 
 void PropertyEvaluation::Bind(EvaluationAttempt::Closure closure) {

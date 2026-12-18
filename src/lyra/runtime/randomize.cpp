@@ -111,7 +111,7 @@ auto RandomizeObjectListed(
 auto RandomizeScope(RuntimeEffects& runtime, base::SourceLocation at)
     -> value::ObjectRef {
   auto made = std::make_unique<ConstraintProblem>(
-      runtime, *runtime.Running().generator, value::ObjectRef{}, true, at);
+      runtime, runtime.Running().generator.Get(), value::ObjectRef{}, true, at);
   return AdoptObject(made.release());
 }
 

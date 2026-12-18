@@ -2001,24 +2001,28 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "wait_on",
           .declaration = RuntimeFunction("WaitOn"),
           .builds_wait = LibraryDecl::kStandingWait,
+          .as_a_reaction = BuiltinFn::kReactionWaitsOn,
           .takes_the_location = false};
     case BuiltinFn::kWaitPerChangeOnImplicitList:
       return {
           .name = "wait_per_change_on_implicit_list",
           .declaration = RuntimeFunction("WaitPerChangeOnImplicitList"),
           .builds_wait = LibraryDecl::kStandingWait,
+          .as_a_reaction = BuiltinFn::kReactionWaitsPerChangeOnImplicitList,
           .takes_the_location = false};
     case BuiltinFn::kWaitPerIntervalOnImplicitList:
       return {
           .name = "wait_per_interval_on_implicit_list",
           .declaration = RuntimeFunction("WaitPerIntervalOnImplicitList"),
           .builds_wait = LibraryDecl::kPerIntervalWait,
+          .as_a_reaction = BuiltinFn::kReactionWaitsPerIntervalOnImplicitList,
           .takes_the_location = false};
     case BuiltinFn::kWaitContinuouslyOn:
       return {
           .name = "wait_continuously_on",
           .declaration = RuntimeFunction("WaitContinuouslyOn"),
           .builds_wait = LibraryDecl::kContinuousWait,
+          .as_a_reaction = BuiltinFn::kReactionWaitsContinuouslyOn,
           .takes_the_location = false};
     case BuiltinFn::kAccessReportForWaitedEvaluation:
       return {
@@ -3107,16 +3111,35 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .takes_the_location = false,
           .callables = {kStartedStatic},
           .hands_the_run_a_body = HandsTheRunABody{
-              .body_at = 6, .as_a_reaction = BuiltinFn::kRegisterReaction}};
+              .body_at = 5,
+              .definition_at = 3,
+              .as_a_reaction = BuiltinFn::kRegisterReaction}};
     case BuiltinFn::kRegisterReaction:
       return {
           .name = "register_reaction",
           .declaration = RuntimeFunction("RegisterReaction"),
           .takes_the_location = false};
-    case BuiltinFn::kReactionWaitBuilt:
+    case BuiltinFn::kReactionWaitsOn:
       return {
-          .name = "reaction_wait_built",
-          .declaration = RuntimeFunction("ReactionWaitBuilt"),
+          .name = "reaction_waits_on",
+          .declaration = RuntimeFunction("ReactionWaitsOn"),
+          .takes_the_location = false};
+    case BuiltinFn::kReactionWaitsPerChangeOnImplicitList:
+      return {
+          .name = "reaction_waits_per_change_on_implicit_list",
+          .declaration =
+              RuntimeFunction("ReactionWaitsPerChangeOnImplicitList"),
+          .takes_the_location = false};
+    case BuiltinFn::kReactionWaitsPerIntervalOnImplicitList:
+      return {
+          .name = "reaction_waits_per_interval_on_implicit_list",
+          .declaration =
+              RuntimeFunction("ReactionWaitsPerIntervalOnImplicitList"),
+          .takes_the_location = false};
+    case BuiltinFn::kReactionWaitsContinuouslyOn:
+      return {
+          .name = "reaction_waits_continuously_on",
+          .declaration = RuntimeFunction("ReactionWaitsContinuouslyOn"),
           .takes_the_location = false};
     case BuiltinFn::kRegisterFinal:
       return {

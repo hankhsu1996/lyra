@@ -112,7 +112,7 @@ void AccessReport::AddObject(GcObject* object) {
 }
 
 void AccessReport::AddExpiry(
-    IntrusiveList<WaitMembership>& expiry, std::shared_ptr<void> referent) {
+    IntrusiveHList<WaitMembership>& expiry, std::shared_ptr<void> referent) {
   expiries_.push_back(&expiry);
   held_.push_back(std::move(referent));
 }

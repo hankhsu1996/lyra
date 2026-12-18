@@ -164,8 +164,8 @@ one lands, or where it is a bug whose cause is that one; such a bug is fixed by 
 top of it.
 
 Labels say what kind of issue it is and which parts of Lyra it changes. Every issue is on the
-project board, where its **Tier** says how bad the problem is and its **Rank** is the order the work
-is taken in:
+project board, where its **Tier** says how bad the problem is and its place in the board's order,
+top first, is when the work is taken in:
 
 - `crash or wrong answer` -- Lyra crashes, or a program it builds answers wrongly. A cost that grows
   faster than the work a design asks for -- with the square of its size where that work grows with
@@ -176,9 +176,9 @@ is taken in:
 - `owed` -- a check or a measurement a merged change left to do.
 
 An issue that blocks others takes the worst Tier among them, so the cause of a crash ranks as a
-crash. Rank is lowest first, puts every issue after the issues blocking it, and puts what a real
-design stops on before what none needs. Whoever is working on an issue is its assignee, and
-unassigns themselves when they stop.
+crash. The order puts every issue after the issues blocking it, and what a real design stops on
+before what none needs. Whoever is working on an issue is its assignee, and unassigns themselves
+when they stop.
 
 ## Documentation
 

@@ -154,6 +154,14 @@ template <std::ranges::sized_range Ranges>
 [[nodiscard]] auto SourceLocationAddress(
     const CompilationUnit& unit, source::SpanId piece) -> PointerValue;
 
+// Where among the positions each object holds of the text a bind directive
+// wrote into it `piece` lies, which it may have written apart for each object
+// (LRM 23.11); none where every object built from the unit's text shares where
+// `piece` was written.
+[[nodiscard]] auto SuppliedPositionIndex(
+    const CompilationUnit& unit, source::SpanId piece)
+    -> std::optional<std::size_t>;
+
 // Every piece of source whose record `unit` names, in the order the unit first
 // named it: what the build defines beside the body's code, which only declares
 // each, so where those pieces lie changes no code.
@@ -209,9 +217,8 @@ template <typename Into, typename ReadPositions>
     const CompilationUnit& unit, source::SpanId piece,
     ReadPositions read_positions, Into& into) -> ExprId {
   const std::optional<SuppliedPositions>& supplied = unit.supplied_positions;
-  const std::optional<std::size_t> index =
-      supplied.has_value() ? supplied->IndexOf(piece) : std::nullopt;
-  if (!index.has_value()) {
+  const std::optional<std::size_t> index = SuppliedPositionIndex(unit, piece);
+  if (!supplied.has_value() || !index.has_value()) {
     return into.Add(
         Expr{
             .data =

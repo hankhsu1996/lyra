@@ -301,8 +301,7 @@ genrule(
 
 # The allocation functions that charge each allocation to whoever the run's
 # work is for replace the C++ library's, so only the build that counts holds
-# them and the C they take blocks from; any other keeps the C++ library's, or
-# the sanitizer's.
+# them; any other keeps the C++ library's, or the sanitizer's.
 cc_library(
     name = "runtime",
     srcs = glob(
@@ -310,16 +309,12 @@ cc_library(
             "src/lyra/runtime/*.c",
             "src/lyra/runtime/*.cpp",
         ],
-        exclude = [
-            "src/lyra/runtime/counted_allocation.cpp",
-            "src/lyra/runtime/counted_allocation_host.c",
-        ],
+        exclude = ["src/lyra/runtime/counted_allocation.cpp"],
     ) + [
         ":runtime_keeps_statistics",
     ] + select({
         "//tools/bazel:keeping_statistics": [
             "src/lyra/runtime/counted_allocation.cpp",
-            "src/lyra/runtime/counted_allocation_host.c",
         ],
         "//conditions:default": [],
     }),

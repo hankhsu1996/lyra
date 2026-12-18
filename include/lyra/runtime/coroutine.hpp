@@ -36,14 +36,14 @@ struct Activation final : Schedulable {
   auto operator=(const Activation&) -> Activation& = delete;
   Activation(Activation&&) = delete;
   auto operator=(Activation&&) -> Activation& = delete;
-  ~Activation() override;
+  ~Activation();
 
   // A frame's is its thread's.
-  [[nodiscard]] auto Context() const -> const ExecutionContext& override;
+  [[nodiscard]] auto Context() const -> ExecutionContext;
 
   // Taken off its queue: off the wait it may still be parked on -- one placed
   // at a delay, or later in the slot, is -- and run.
-  auto RunQueued(RuntimeEffects& effects) -> bool override;
+  auto RunQueued(RuntimeEffects& effects) -> bool;
 
   // Resumes this frame where it stopped, through the thread it runs in -- the
   // innermost frame where a task the thread enabled is suspended -- answering

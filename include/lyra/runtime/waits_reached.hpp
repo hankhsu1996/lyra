@@ -31,6 +31,6 @@ struct WholeNet {
 // whole that stands for every list inside it, handed as one and unwalked, so
 // whoever walks many writes can expand each whole once however many reach it.
 using WaitsReached = std::variant<
-    IntrusiveList<WaitMembership>*, WholePlace, WholeNameAlone, WholeNet>;
+    IntrusiveHList<WaitMembership>*, WholePlace, WholeNameAlone, WholeNet>;
 
 }  // namespace lyra::runtime

@@ -33,7 +33,7 @@ struct EndHandedOver {
 
 struct GcObject::Watchers {
   Observable properties;
-  IntrusiveList<WaitMembership> expiry;
+  IntrusiveHList<WaitMembership> expiry;
 };
 
 GcObject::GcObject() : creators_share_(this, EndHandedOver{}) {
@@ -74,7 +74,7 @@ auto GcObject::EventSource() -> Observable& {
   return WatchersOf().properties;
 }
 
-auto GcObject::Expiry() -> IntrusiveList<WaitMembership>& {
+auto GcObject::Expiry() -> IntrusiveHList<WaitMembership>& {
   return WatchersOf().expiry;
 }
 

@@ -47,9 +47,14 @@ CONTROL_EFFECT_ALLOWLIST = ("src/lyra/runtime/cancellation.cpp",)
 # the C++ library's fail as the language defines a throwing allocation function
 # to, by `std::bad_alloc` ([new.delete.single]), which is what the C++
 # library's own raise in every other build; no error Lyra reports could be
-# built there, since building its message allocates. Confined to that one file,
-# by name.
-ALLOCATION_FAILURE_ALLOWLIST = ("src/lyra/runtime/counted_allocation.cpp",)
+# built there, since building its message allocates. The allocator the counting
+# keeps its own records with, off what it counts, fails the same way, as the
+# C++ library's allocator does ([allocator.members]). Confined to those two
+# files, by name.
+ALLOCATION_FAILURE_ALLOWLIST = (
+    "src/lyra/runtime/counted_allocation.cpp",
+    "include/lyra/runtime/run_work.hpp",
+)
 RE_ALLOCATION_FAILURE = re.compile(r'^std::bad_alloc\(\)$')
 FULL_ALLOWLIST = frozenset({
     "include/lyra/base/internal_error.hpp",

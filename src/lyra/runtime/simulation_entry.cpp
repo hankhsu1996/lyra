@@ -144,7 +144,8 @@ auto RunDesignRoot(
   // A program built to count charges its run from its start: to the run itself
   // until a scope or a procedure takes over, so its own setting up is in it.
   if constexpr (kKeepsStatistics) {
-    Charging::Begin(TheKeptWork().UsageOf(kNoProcedure));
+    KeptWork& kept = TheKeptWork();
+    Charging::Begin(kept.UsageOf(kNoProcedure), kept.held);
   }
   // Every ending the process can still act on -- a fault, a report of the
   // checker, a refused request for memory, and, for as long as the run lasts,

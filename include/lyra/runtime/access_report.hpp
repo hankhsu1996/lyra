@@ -101,7 +101,7 @@ class AccessReport {
   // what the reference answers: `expiry` is where the object tells it, and
   // `referent` holds the object until the wait has enrolled there.
   void AddExpiry(
-      IntrusiveList<WaitMembership>& expiry, std::shared_ptr<void> referent);
+      IntrusiveHList<WaitMembership>& expiry, std::shared_ptr<void> referent);
 
   // What the body `summary` states, run on `on` -- what it runs on, or null
   // where it runs on nothing -- as this report's purpose asks, and the same of
@@ -162,7 +162,7 @@ class AccessReport {
     return reached_;
   }
   [[nodiscard]] auto Expiries() const
-      -> std::span<IntrusiveList<WaitMembership>* const> {
+      -> std::span<IntrusiveHList<WaitMembership>* const> {
     return expiries_;
   }
 
@@ -241,7 +241,7 @@ class AccessReport {
   explicit AccessReport(Purpose purpose);
 
   std::vector<Trigger> reached_;
-  std::vector<IntrusiveList<WaitMembership>*> expiries_;
+  std::vector<IntrusiveHList<WaitMembership>*> expiries_;
   std::vector<std::shared_ptr<void>> held_;
   // What an implicit list takes out of what was read.
   std::vector<PartOfPlace> excluded_;

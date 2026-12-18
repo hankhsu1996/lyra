@@ -261,16 +261,17 @@ auto lyra_rt_promise_final_suspend(void* storage, void* frame) noexcept
 auto lyra_rt_await_suspend(void* awaiting, void* execution) -> bool;
 void lyra_rt_await_resume(void* execution);
 
-// A static process handed to the run to start with its instance, with the
-// object its body runs on: a coroutine the run resumes, or a reaction whose
-// parts the run calls on the object. `definition` and `reaction` are the
-// unit's constant records of it, and `written_at` where the source writes it.
+// A static process of the scope `self` handed to the run to start with its
+// instance: a coroutine the run resumes, or a reaction whose parts the run
+// calls on the scope. `definition` and `reaction` are the unit's constant
+// records of it, the second naming the first, and `written_at` where the
+// source writes it.
 void lyra_rt_register_coroutine(
     void* self, void* unit_instance, void* runs_as, const void* definition,
-    const void* written_at, void* object, void* coroutine);
+    const void* written_at, void* coroutine);
 void lyra_rt_register_reaction(
-    void* self, void* unit_instance, void* runs_as, const void* definition,
-    const void* written_at, void* object, const void* reaction);
+    void* self, void* unit_instance, void* runs_as, const void* written_at,
+    const void* reaction);
 void lyra_rt_register_final(
     void* self, void* unit_instance, void* closure, const void* written_at);
 void lyra_rt_run_assertion_action(
@@ -1014,10 +1015,18 @@ void lyra_rt_bind_property_evaluation(void* wait, void* closure);
 // suspending at it.
 auto lyra_rt_park_coroutine(void* runtime, void* stopping, void* wait) -> bool;
 
-// The wait a reaction's setup has just built in the storage the reaction gave
-// it, which the reaction then stops at whenever it is not running, and ends
-// when it does.
-void lyra_rt_reaction_wait_built(void* wait);
+// A reaction's setup has the reaction it is handed wait, from here on, as a
+// frame holding the wait of the same name above would: the reaction holds the
+// memberships itself, stops there whenever it is not running, and ends them
+// when it ends.
+void lyra_rt_reaction_waits_on(
+    void* reaction, void* triggers, std::uint64_t triggers_count);
+void lyra_rt_reaction_waits_per_change_on_implicit_list(
+    void* reaction, const void* report);
+void lyra_rt_reaction_waits_per_interval_on_implicit_list(
+    void* reaction, const void* report);
+void lyra_rt_reaction_waits_continuously_on(
+    void* reaction, void* triggers, std::uint64_t triggers_count);
 
 // What an evaluation states the places it reached in: the report a waited
 // evaluation hands on, one an implicit list is collected into, and one a

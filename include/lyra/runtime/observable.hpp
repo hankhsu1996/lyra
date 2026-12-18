@@ -11,6 +11,7 @@
 #include "lyra/runtime/part_waits.hpp"
 #include "lyra/runtime/wait.hpp"
 #include "lyra/runtime/waits_reached.hpp"
+#include "lyra/support/event_edge.hpp"
 #include "lyra/value/integral_words.hpp"
 
 namespace lyra::runtime {
@@ -112,10 +113,10 @@ class Observable {
 
   // Tells those reactions, of a place where one is enrolled, that the whole
   // place changed, which places each that is blocked in the one queue they are
-  // all woken into. Placing one asks nothing of the runtime and runs nothing of
-  // the design, so no wait enrols here or leaves while it goes. Never folded
-  // into a write, which then stays small enough to be made where it is written
-  // and ends in a jump here.
+  // all woken into, asked of the runtime once for them all. Placing one asks
+  // nothing more and runs nothing of the design, so no wait enrols here or
+  // leaves while it goes. Never folded into a write, which then stays small
+  // enough to be made where it is written and ends in a jump here.
   [[gnu::noinline]] void WakeReachedAlone();
 
   // A write of the whole place, of one with nothing to consult but those
@@ -186,7 +187,7 @@ class Observable {
   // class's own source file rather than compiled again by every unit whose
   // writes reach it.
   [[nodiscard]] auto WaitsAllReadingTheWhole() noexcept
-      -> IntrusiveList<WaitMembership>*;
+      -> IntrusiveHList<WaitMembership>*;
 
   // Tells the waits on the part at `at`, on each part holding it and on each
   // part inside it that an interval left the part changed, `change`
@@ -260,7 +261,7 @@ class Observable {
   // of the parts inside it, none of the last two until a wait is enrolled on
   // one.
   struct Node {
-    PartWaits whole;
+    EdgeLists whole;
     std::unique_ptr<Runs> runs;
     std::unique_ptr<Children> children;
   };
@@ -286,8 +287,11 @@ class Observable {
 
   [[nodiscard]] auto TheExtension() -> Extension&;
 
-  // The memberships at `part`, its node made if no wait has needed it yet.
-  [[nodiscard]] auto EnrolledAt(const VariablePart& part) -> PartWaits&;
+  // The memberships at `part` waiting for `edge`, its node made if no wait
+  // has needed it yet.
+  [[nodiscard]] auto EnrolledAt(
+      const VariablePart& part, support::EventEdge edge)
+      -> IntrusiveHList<WaitMembership>&;
 
   template <class Tell>
   void TellAround(const PartPath& at, const Change& change, const Tell& tell);
@@ -301,7 +305,7 @@ class Observable {
   // The reactions that a change of the whole place wakes with nothing asked,
   // all woken into one queue, where nothing else is enrolled; empty
   // otherwise.
-  IntrusiveList<WaitMembership> reached_alone_;
+  IntrusiveHList<WaitMembership> reached_alone_;
   // None until a write has anything else to consult.
   std::unique_ptr<Extension> extension_;
 };

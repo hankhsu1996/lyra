@@ -5,6 +5,7 @@
 #include <memory>
 #include <string_view>
 #include <utility>
+#include <variant>
 
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/function_ref.hpp"
@@ -43,7 +44,6 @@ class CoroutineThread;
 class NetName;
 class Observable;
 class PartWaits;
-class ProcessExecution;
 class RuntimeProcess;
 class Scope;
 class SourceFollower;
@@ -108,6 +108,10 @@ class RuntimeEffects {
   [[nodiscard]] auto WokenQueueOf(const ExecutionContext& context)
       -> RegionQueue*;
 
+  // The same, for an execution running in `regions` that a wake places in a
+  // queue.
+  [[nodiscard]] auto WokenQueueIn(const RegionSet& regions) -> RegionQueue&;
+
   // `callbacks` holds callbacks of foreign code an occurrence made due, which
   // run at the occurrence as an execution woken there does (LRM 38.36.1).
   void RunCallbacksAtTheOccurrence(VpiCallbacks& callbacks);
@@ -133,7 +137,7 @@ class RuntimeEffects {
   // where it is, so each execution is woken as it is found; what is woken to
   // run at the occurrence runs once every membership has been asked, so no
   // code of the design runs while the list is walked.
-  void WakeParkedOn(IntrusiveList<WaitMembership>& enrolled);
+  void WakeParkedOn(IntrusiveHList<WaitMembership>& enrolled);
 
   // The same for a write to the part of `place` at `written`, `change` being
   // what the write did to that part: the waits on the part, on each part
@@ -166,11 +170,11 @@ class RuntimeEffects {
   // Asked only inside the extent of telling an occurrence, which the caller
   // holds for every part it tells.
   void TellChange(
-      PartWaits& enrolled, std::int64_t lowest, const Change& change,
+      const PartWaits& enrolled, std::int64_t lowest, const Change& change,
       bool accumulated);
   // The same of waits each reading the whole place for any change of it, each
   // of which the change reached.
-  void TellChange(IntrusiveList<WaitMembership>& enrolled, bool accumulated);
+  void TellChange(IntrusiveHList<WaitMembership>& enrolled, bool accumulated);
 
   // Tells the waits on `enrolled` the net change an interval left
   // there. Each write of it told every other wait as it landed, so only a
@@ -178,9 +182,9 @@ class RuntimeEffects {
   // parked on its own wait while the interval is open, since it is running,
   // and a change it makes while running is no event for it (LRM 9.4.2).
   void TellIntervalChange(
-      PartWaits& enrolled, std::int64_t lowest, const Change& change);
+      const PartWaits& enrolled, std::int64_t lowest, const Change& change);
   // The same of waits each reading the whole place for any change of it.
-  void TellIntervalChange(IntrusiveList<WaitMembership>& enrolled);
+  void TellIntervalChange(IntrusiveHList<WaitMembership>& enrolled);
 
   // `accumulator` keeps the originals of the parts of its place the open
   // interval modified, and their net change is told when the interval ends.
@@ -399,15 +403,10 @@ class RuntimeEffects {
   // no process a handle names, so a question of that kind makes none.
   [[nodiscard]] auto RunningProcessIfMade() -> RuntimeProcess*;
   // The thread of frames running now, which is what calls a task, makes a
-  // foreign call that may stop, calls the final procedures, or waits for its
-  // forks (LRM 9.5, 35.5, 9.2.3, 9.6.1): only a body that can stop does those,
-  // and such a body always runs as frames.
+  // foreign call that may stop, calls the final procedures, waits for its
+  // forks, or builds a wait its frame holds (LRM 9.5, 35.5, 9.2.3, 9.6.1): only
+  // a body that can stop does those, and such a body always runs as frames.
   [[nodiscard]] auto RunningThread() -> CoroutineThread&;
-  // The execution of the process running now, which is what builds the waits
-  // only a process has: a continuous process's sensitivity, and the implicit
-  // list of an `always_comb` or `always_latch`, whose dialect it takes on (LRM
-  // 4.9.1, 9.2.2.2).
-  [[nodiscard]] auto RunningProcessExecution() -> ProcessExecution&;
 
   // What is running: a thread of frames, a reaction's evaluation, or code on
   // no thread; none where nothing is.
@@ -483,7 +482,7 @@ class RuntimeEffects {
   // occurrence. Kept out of the walk that wakes the rest, which then calls
   // nothing.
   [[gnu::noinline]] void TellFrom(
-      IntrusiveList<WaitMembership>& enrolled, WaitMembership& first);
+      IntrusiveHList<WaitMembership>& enrolled, WaitMembership& first);
 };
 
 // Reports a run-time error that left a body or a time-zero phase, and asks the
@@ -532,14 +531,19 @@ void RequireCallerMayScheduleAfterReturn(
 
 // The procedure an effect made now is made for: the one running on the runtime
 // attached to this thread, or none with no runtime attached.
-[[nodiscard]] auto ProcedureMakingEffects() -> const ProcedureContext&;
+[[nodiscard]] auto ProcedureMakingEffects() -> ProcedureContext;
+
+// The same, as an effect kept for later holds it: the reaction running, which
+// the run keeps until it ends, or what any other code running runs as.
+using MakingEffects = std::variant<const Reaction*, ProcedureContext>;
+[[nodiscard]] auto WhatMakesEffects() -> MakingEffects;
 
 // An object that waits reached through a weak reference has expired (LRM
 // 8.30.1): the waits on `expiry` move to the runtime attached to this thread,
 // which tells them once the execution running now has handed control back, so
 // nothing of the design runs while the object is being destroyed. With no
 // runtime attached nothing waits, and the list is left to end with its object.
-void HandOverExpiry(IntrusiveList<WaitMembership>& expiry) noexcept;
+void HandOverExpiry(IntrusiveHList<WaitMembership>& expiry) noexcept;
 
 // RAII publication of a `RuntimeEffects` view as the current thread's ambient
 // runtime. Save-and-restore of any previously-published handle, so a nested

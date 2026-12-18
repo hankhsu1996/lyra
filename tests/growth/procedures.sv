@@ -2,16 +2,18 @@
 // variable of its own. A procedure is no branch of the hierarchy (LRM 23.6) and
 // an unnamed block without declarations no scope at all (LRM 9.3.4), so a step
 // adds the procedure's own body and its variable, and no class. Its constants
-// include the record of how its body is called. Its record of its kind and
-// what it accesses is one for every procedure that reads alike, as each of
-// these does, and where it is written is a static datum of its own.
+// include the record of how its body is called and its record of its kind,
+// what it accesses and where it is written, which is its own because no other
+// procedure is written where it is; where it is written is a static datum of
+// its own. Its event control waits on an edge alone, which a write finds
+// without a comparison of its own.
 // @each-adds: bytes,
 // @each-adds: mir.fields 1, lir.members 1,
-// @each-adds: mir.callables 2, lir.functions 4,
-// @each-adds: mir.closures 2, lir.closures 2, mir.captures 4, lir.captures 4,
-// @each-adds: mir.constants 2, lir.constants 2, mir.static data 1,
-// @each-adds: mir.types 6, lir.types 6
-// @each-adds: mir.statements 22
+// @each-adds: mir.callables 2, lir.functions 3,
+// @each-adds: mir.closures 1, lir.closures 1, mir.captures 2, lir.captures 2,
+// @each-adds: mir.constants 3, lir.constants 3, mir.static data 1,
+// @each-adds: mir.types 3, lir.types 3
+// @each-adds: mir.statements 15
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
 module Top #(parameter int N = 4);

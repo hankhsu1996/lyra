@@ -9,11 +9,11 @@
 // procedure is written is a static datum.
 // @each-adds: bytes,
 // @each-adds: mir.fields 3, lir.members 3,
-// @each-adds: mir.callables 2, lir.functions 4,
-// @each-adds: mir.closures 2, lir.closures 2, mir.captures 4, lir.captures 4,
+// @each-adds: mir.callables 2, lir.functions 3,
+// @each-adds: mir.closures 1, lir.closures 1, mir.captures 2, lir.captures 2,
 // @each-adds: mir.constants 8, lir.constants 8, mir.static data 1,
-// @each-adds: mir.types 6, lir.types 6
-// @each-adds: mir.statements 32
+// @each-adds: mir.types 3, lir.types 3
+// @each-adds: mir.statements 25
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
 module Top #(parameter int N = 4);

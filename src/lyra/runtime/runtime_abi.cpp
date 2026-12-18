@@ -3589,8 +3589,28 @@ auto lyra_rt_park_coroutine(void* runtime, void* stopping, void* wait) -> bool {
       lyra::runtime::PromiseAt(stopping).activation, AwaiterAt(wait));
 }
 
-void lyra_rt_reaction_wait_built(void* wait) {
-  lyra::runtime::ReactionWaitBuilt(wait);
+void lyra_rt_reaction_waits_on(
+    void* reaction, void* triggers, std::uint64_t triggers_count) {
+  lyra::runtime::ReactionWaitsOn(
+      reaction, SpanAt<const Trigger* const>(triggers, triggers_count));
+}
+
+void lyra_rt_reaction_waits_per_change_on_implicit_list(
+    void* reaction, const void* report) {
+  lyra::runtime::ReactionWaitsPerChangeOnImplicitList(
+      reaction, static_cast<const AccessReport*>(report));
+}
+
+void lyra_rt_reaction_waits_per_interval_on_implicit_list(
+    void* reaction, const void* report) {
+  lyra::runtime::ReactionWaitsPerIntervalOnImplicitList(
+      reaction, static_cast<const AccessReport*>(report));
+}
+
+void lyra_rt_reaction_waits_continuously_on(
+    void* reaction, void* triggers, std::uint64_t triggers_count) {
+  lyra::runtime::ReactionWaitsContinuouslyOn(
+      reaction, SpanAt<const Trigger* const>(triggers, triggers_count));
 }
 
 auto lyra_rt_access_report_for_waited_evaluation(void* out) -> void* {
@@ -4130,23 +4150,20 @@ auto lyra_rt_dist_erlang(
 
 void lyra_rt_register_coroutine(
     void* self, void* unit_instance, void* runs_as, const void* definition,
-    const void* written_at, void* object, void* coroutine) {
+    const void* written_at, void* coroutine) {
   RegisterCoroutine(
       static_cast<Scope*>(self), static_cast<Scope*>(unit_instance),
       static_cast<Scope*>(runs_as),
       static_cast<const lyra::abi::ProcessDefinition*>(definition),
-      SourceLocationAt(written_at), object,
-      lyra::runtime::AdoptExecution(coroutine));
+      SourceLocationAt(written_at), lyra::runtime::AdoptExecution(coroutine));
 }
 
 void lyra_rt_register_reaction(
-    void* self, void* unit_instance, void* runs_as, const void* definition,
-    const void* written_at, void* object, const void* reaction) {
+    void* self, void* unit_instance, void* runs_as, const void* written_at,
+    const void* reaction) {
   RegisterReaction(
       static_cast<Scope*>(self), static_cast<Scope*>(unit_instance),
-      static_cast<Scope*>(runs_as),
-      static_cast<const lyra::abi::ProcessDefinition*>(definition),
-      SourceLocationAt(written_at), object,
+      static_cast<Scope*>(runs_as), SourceLocationAt(written_at),
       static_cast<const lyra::abi::ReactionDefinition*>(reaction));
 }
 

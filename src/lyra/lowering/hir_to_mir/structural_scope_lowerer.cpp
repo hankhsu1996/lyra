@@ -1174,12 +1174,14 @@ auto AddProcessCallables(
 }
 
 // The unit's record of a static process it starts: what kind of process it
-// is and the summary of what it accesses. It is a value, which every instance
-// starting the process shares and so does every process alike in both, so
-// nothing tells one process from another by it.
+// is, the summary of what it accesses, and where `written_at` was written
+// where every object shares that. It is a value, which every instance starting
+// the process shares, so nothing tells one object's process from another's by
+// it.
 auto InternProcessDefinition(
     UnitLowerer& unit_lowerer, support::StartKind kind,
-    std::optional<mir::ConstantId> summary) -> mir::ConstantId {
+    std::optional<mir::ConstantId> summary, source::SpanId written_at)
+    -> mir::ConstantId {
   using Record = abi::ProcessDefinition;
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::LibraryRecordBuilder<Record> record(unit);
@@ -1191,14 +1193,19 @@ auto InternProcessDefinition(
                                   mir::ConstantRef{.constant = *summary},
                                   unit.constants.Get(*summary).type)
                             : mir::NullConstant());
+  record.Set(
+      &Record::written_at,
+      mir::SuppliedPositionIndex(unit, written_at).has_value()
+          ? mir::NullConstant()
+          : mir::ConstantValue{mir::SourceLocationAddress(unit, written_at)});
   return std::move(record).Intern();
 }
 
 // Hands `process` to the run, in the scope's `activate` body, as a static
 // process of `kind` that evaluates the code of `runs_as` (LRM 9.2, 24.3.1),
 // with where the source writes it, which a bind directive may write apart for
-// each object (LRM 23.11), and the object its body runs on, which its summary
-// of accesses is read on. Every process is handed over as the coroutine it is;
+// each object (LRM 23.11). Its body runs on the scope, which its summary of
+// accesses is read on. Every process is handed over as the coroutine it is;
 // the rewrite of a body that stops only at its head hands it over as a
 // reaction instead.
 void AppendRegistration(
@@ -1207,10 +1214,6 @@ void AppendRegistration(
     source::SpanId written_at) {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder block = activate_frame.Builder();
-  const mir::ExprId object = block.Add(
-      mir::Expr{
-          .data = mir::CastExpr{.operand = OwningScope(activate_frame)},
-          .type = mir::ErasedPointer(unit.types)});
   block.AppendStmt(
       mir::ExprStmt{
           .expr = block.Add(
@@ -1221,10 +1224,9 @@ void AppendRegistration(
                    mir::BuildConstantAddress(
                        unit,
                        InternProcessDefinition(
-                           unit_lowerer, kind, process.summary),
+                           unit_lowerer, kind, process.summary, written_at),
                        block),
                    BuildSourceLocationIn(unit, activate_frame, written_at),
-                   object,
                    StartedBody(unit_lowerer, activate_frame, process.body)},
                   unit.builtins.void_type))});
 }

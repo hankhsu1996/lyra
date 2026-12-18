@@ -6,9 +6,16 @@
 
 namespace lyra::runtime {
 
-class Reaction;
 class RuntimeEffects;
 struct ExecutionContext;
+
+// What a queued item is: the activation of a coroutine frame, a reaction, or
+// the carried drives of the run.
+enum class SchedulableKind : std::uint8_t {
+  kActivation,
+  kReaction,
+  kCarriedDrives,
+};
 
 // What a region's queue holds and the engine runs once it takes it off: an
 // activation, resumed where it stopped, a reaction, evaluated again from the
@@ -21,25 +28,35 @@ struct ExecutionContext;
 // process that never suspends directly and dispatches only those that do.
 //
 // It is a node of the scheduler queue, delay slot or end-of-run list it sits
-// in, and it is in at most one at a time.
+// in, and it is in at most one at a time. The kinds are three and fixed, and
+// one sits in every coroutine frame and stands for every static process, so it
+// states which it is in a byte rather than through a table of functions, as an
+// LLVM value states its subclass; each entry below is a switch over that byte.
 class Schedulable : public IntrusiveListNode<Schedulable> {
  public:
-  // Defined in this class's own source file, as an activation's members are:
-  // every frame a unit states constructs and destroys one.
-  Schedulable();
   Schedulable(const Schedulable&) = delete;
   auto operator=(const Schedulable&) -> Schedulable& = delete;
   Schedulable(Schedulable&&) = delete;
   auto operator=(Schedulable&&) -> Schedulable& = delete;
-  virtual ~Schedulable();
+
+  [[nodiscard]] auto Kind() const noexcept -> SchedulableKind {
+    return kind_;
+  }
+
+  // Whether it is a reaction whose evaluation is a call of its pass and
+  // nothing else, which the reaction keeps as what decides it changes, so the
+  // engine asks it with no call.
+  [[nodiscard]] auto PassesAlone() const noexcept -> bool {
+    return passes_alone_;
+  }
 
   // What it runs in: its region set, its procedure, what created its thread.
-  [[nodiscard]] virtual auto Context() const -> const ExecutionContext& = 0;
+  [[nodiscard]] auto Context() const -> ExecutionContext;
 
   // Runs it, once the engine has taken it off the queue it sat in, answering
   // whether it was left -- ended by a departure or an error rather than
   // stopping or running out its body.
-  virtual auto RunQueued(RuntimeEffects& effects) -> bool = 0;
+  auto RunQueued(RuntimeEffects& effects) -> bool;
 
   // The same, for one woken inside the occurrence it waited for, or started
   // where it is reached, which nothing outside it names: what left it is an
@@ -53,14 +70,33 @@ class Schedulable : public IntrusiveListNode<Schedulable> {
   // it sat in.
   void Queue(IntrusiveList<Schedulable>& queue) noexcept;
 
-  // The reaction this is, while an evaluation of it is a call of its pass
-  // alone; none otherwise. Kept by the reaction as what decides it changes, so
-  // the engine asks it with no call.
-  Reaction* pass_alone = nullptr;
   // Where a pass takes it among what its queue holds: zero, where it was
   // placed, for all but a reaction the order of the reactions ranks. Held
   // here, so taking it off the queue is what reads it.
-  std::uint32_t rank = 0;
+  [[nodiscard]] auto Rank() const noexcept -> std::uint32_t {
+    return rank_;
+  }
+  void SetRank(std::uint32_t rank) noexcept {
+    rank_ = rank;
+  }
+
+ protected:
+  // Defined in this class's own source file, as an activation's members are:
+  // every frame a unit states constructs and destroys one. Nothing is ever
+  // destroyed through this class, since whatever holds one holds what it is.
+  explicit Schedulable(SchedulableKind kind);
+  ~Schedulable();
+
+  // Held here rather than in the reaction, beside the kind, where it takes no
+  // byte of its own.
+  void SetPassesAlone(bool passes_alone) noexcept {
+    passes_alone_ = passes_alone;
+  }
+
+ private:
+  std::uint32_t rank_ = 0;
+  SchedulableKind kind_;
+  bool passes_alone_ = false;
 };
 
 }  // namespace lyra::runtime

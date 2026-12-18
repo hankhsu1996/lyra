@@ -1,146 +1,357 @@
 #include "lyra/runtime/reaction.hpp"
 
+#include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
+#include <limits>
 #include <memory>
-#include <new>
+#include <optional>
+#include <ranges>
 #include <span>
-#include <variant>
+#include <utility>
+#include <vector>
 
 #include "lyra/abi/records.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/runtime/access_report.hpp"
 #include "lyra/runtime/cancellation.hpp"
-#include "lyra/runtime/region.hpp"
 #include "lyra/runtime/rng.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/runtime_process.hpp"
-#include "lyra/runtime/time_slot.hpp"
+#include "lyra/runtime/trigger.hpp"
+#include "lyra/runtime/value_change_wait.hpp"
 #include "lyra/runtime/wait.hpp"
+#include "lyra/support/combinational_updates.hpp"
 #include "lyra/support/start_kind.hpp"
 
 namespace lyra::runtime {
 
+namespace {
+
+// Enrols each of `watched` for `waiting`, told as `told` says, on the place of
+// the trigger beside it.
+void EnrolEach(
+    std::span<WaitMembership> watched, Reaction& waiting, WritesTold told,
+    std::span<const Trigger> triggers) {
+  for (auto&& [membership, trigger] : std::views::zip(watched, triggers)) {
+    EnrolOnPlace(membership, Observer(&waiting), told, trigger);
+  }
+}
+
+void EnrolEach(
+    std::span<WaitMembership> watched, Reaction& waiting, WritesTold told,
+    std::span<const Trigger* const> triggers) {
+  for (auto&& [membership, trigger] : std::views::zip(watched, triggers)) {
+    EnrolOnPlace(membership, Observer(&waiting), told, *trigger);
+  }
+}
+
+// `reaction` waits from here on at the wait of `construct` on `triggers`, told
+// of the writes of each place as `told` says. What it watches is new, so the
+// order the reactions run in is ranked again.
+template <typename Triggers>
+void WaitsAt(
+    void* reaction, ReactionWait construct, WritesTold told,
+    Triggers triggers) {
+  Runtime& runtime = AsRuntime(current_runtime());
+  Reaction& waiting = *static_cast<Reaction*>(reaction);
+  const std::span<WaitMembership> watched =
+      runtime.ReactionMemberships(triggers.size());
+  EnrolEach(watched, waiting, told, triggers);
+  waiting.WaitAt(construct, watched);
+  runtime.MarkReactionOrderStale();
+}
+
+}  // namespace
+
+ReactionEvaluation::ReactionEvaluation(Runtime& runtime) noexcept
+    : runtime_(&runtime), outer_(runtime.innermost_evaluation_) {
+  runtime.innermost_evaluation_ = this;
+}
+
+ReactionEvaluation::~ReactionEvaluation() {
+  runtime_->innermost_evaluation_ = outer_;
+}
+
+void ReactionEvaluation::Made(std::shared_ptr<RuntimeProcess> made) {
+  state_.generator.DrawFrom(made->Generator());
+  made_ = std::move(made);
+}
+
+auto GeneratorInForce::GeneratorOf(Reaction& reaction) -> DrawRng& {
+  return reaction.Generator();
+}
+
 Reaction::Reaction(
-    const abi::ReactionDefinition& definition, void* object, void* wait_storage,
-    const ExecutionContext& context, DrawRng generator, RegionQueue* woken_into)
-    : ProcessExecution(context),
+    const abi::ReactionDefinition& definition,
+    const ProcedureContext& procedure, support::ScopeExecution runs_in,
+    ProgramThreads* program, SplitSeed seed)
+    : Schedulable(SchedulableKind::kReaction),
+      ProcessExecution(RunnerKind::kReaction),
+      procedure_(static_cast<std::uint32_t>(procedure.id.value)),
+      runs_in_(runs_in),
       definition_(&definition),
-      pass_(definition.pass),
-      object_(object),
-      wait_storage_(wait_storage),
-      woken_into_(woken_into),
-      process_(NotAskedFor{.seeded = generator}),
-      running_(std::get<NotAskedFor>(process_).seeded, nullptr, nullptr) {
+      scope_(procedure.scope),
+      on_demand_(seed, ExtensionAtStart(definition, procedure, program, seed)) {
 }
 
 Reaction::~Reaction() {
   EndWait();
 }
 
-void Reaction::EndWait() noexcept {
-  if (wait_ != nullptr) {
-    std::destroy_at(wait_);
-    wait_ = nullptr;
+auto Reaction::ExtensionAtStart(
+    const abi::ReactionDefinition& definition,
+    const ProcedureContext& procedure, ProgramThreads* program, SplitSeed seed)
+    -> std::unique_ptr<Extension> {
+  const bool written_apart = definition.process->written_at == nullptr;
+  if (program == nullptr && !written_apart) {
+    return nullptr;
   }
+  auto made = std::make_unique<Extension>(seed);
+  made->program = program;
+  if (written_apart) {
+    made->written_at = procedure.written_at;
+  }
+  return made;
 }
 
-auto Reaction::Waited() const -> Awaiter& {
-  if (wait_ == nullptr) {
+// Its definition states none only where a bind directive wrote it apart for
+// each object, and then the reaction holds its own from the start.
+auto Reaction::WrittenAt() const noexcept -> base::SourceLocation {
+  if (const base::SourceLocation::Impl* const shared =
+          definition_->process->written_at) {
+    return base::SourceLocation(shared);
+  }
+  const Extension* const extension = on_demand_.IfMade();
+  return extension != nullptr ? extension->written_at : base::SourceLocation{};
+}
+
+auto Reaction::Context() const noexcept -> ExecutionContext {
+  const Extension* const extension = on_demand_.IfMade();
+  ExecutionContext context = StaticProcessContext(
+      definition_->process->Kind(), AsProcedure(), runs_in_,
+      extension != nullptr ? extension->program : nullptr);
+  context.combinational_updates = Dialect();
+  return context;
+}
+
+auto Reaction::AsProcedure() const noexcept -> ProcedureContext {
+  return {.id = Procedure(), .scope = scope_, .written_at = WrittenAt()};
+}
+
+auto Reaction::WokenIntoAQueue() const -> bool {
+  switch (Context().wake) {
+    case WakePlacement::kActiveRegion:
+      return true;
+    case WakePlacement::kAtTheOccurrence:
+      return false;
+  }
+  std::unreachable();
+}
+
+auto Reaction::Watched() const noexcept -> std::span<WaitMembership> {
+  if (watched_ == nullptr) {
+    return {};
+  }
+  std::size_t count = 1;
+  while (!std::next(watched_, static_cast<std::ptrdiff_t>(count - 1))
+              ->last_in_its_row) {
+    ++count;
+  }
+  return {watched_, count};
+}
+
+// Each membership leaves the place it is enrolled on and lets go of what it
+// held, and stays a membership, since the storage it lies in lasts the run.
+void Reaction::EndWait() noexcept {
+  for (WaitMembership& membership : Watched()) {
+    std::destroy_at(&membership);
+    std::construct_at(&membership);
+  }
+  watched_ = nullptr;
+}
+
+// The memberships lie in a row, which the last of them ends; a wait on
+// nothing has no row.
+void Reaction::WaitAt(
+    ReactionWait construct, std::span<WaitMembership> watched) {
+  if (!progress_.SetUp() || progress_.Wait().has_value()) {
     throw InternalError(
-        "Reaction: a reaction reached its loop with no wait built -- please "
+        "Reaction::WaitAt: a reaction's setup has it wait once -- please "
         "report this as a bug");
   }
-  return *wait_;
+  progress_.WaitAt(construct);
+  if (!watched.empty()) {
+    watched.back().last_in_its_row = true;
+    watched_ = watched.data();
+  }
+  KeepWhetherPassAlone();
 }
 
-void ReactionWaitBuilt(void* wait) {
-  RuntimeEffects& effects = current_runtime();
-  Runner* const running = effects.RunningExecution();
-  Reaction* const reaction =
-      running != nullptr ? running->ToldDirectly() : nullptr;
-  if (reaction == nullptr) {
+auto Reaction::Wait() const -> ReactionWait {
+  const std::optional<ReactionWait> construct = progress_.Wait();
+  if (!construct.has_value()) {
     throw InternalError(
-        "ReactionWaitBuilt: a reaction's wait is built by its setup, and no "
-        "reaction runs -- please report this as a bug");
+        "Reaction: a reaction reached its loop with no wait -- please report "
+        "this as a bug");
   }
-  reaction->WaitBuilt(AwaiterAt(wait));
-  AsRuntime(effects).MarkReactionOrderStale();
+  return *construct;
+}
+
+// Resuming a process from an event control is a flush point, and so is an
+// `always_comb` or `always_latch` resuming on a transition of what it reads; a
+// continuous process is no procedure and resumes at neither (LRM 12.4.2.1).
+auto Reaction::ResumesAtFlushPoint() const noexcept -> bool {
+  const std::optional<ReactionWait> construct = progress_.Wait();
+  if (!construct.has_value()) {
+    return false;
+  }
+  switch (*construct) {
+    case ReactionWait::kEventControl:
+    case ReactionWait::kImplicitListPerChange:
+    case ReactionWait::kImplicitListPerInterval:
+      return true;
+    case ReactionWait::kContinuous:
+      return false;
+  }
+  std::unreachable();
+}
+
+auto Reaction::Dialect() const noexcept
+    -> std::optional<support::CombinationalUpdates> {
+  const std::optional<ReactionWait> construct = progress_.Wait();
+  if (!construct.has_value()) {
+    return std::nullopt;
+  }
+  switch (*construct) {
+    case ReactionWait::kImplicitListPerChange:
+      return support::CombinationalUpdates::kPerChange;
+    case ReactionWait::kImplicitListPerInterval:
+      return support::CombinationalUpdates::kPerInterval;
+    case ReactionWait::kEventControl:
+    case ReactionWait::kContinuous:
+      return std::nullopt;
+  }
+  std::unreachable();
+}
+
+auto Reaction::EachEvaluationIsAnInterval() const noexcept -> bool {
+  const std::optional<support::CombinationalUpdates> dialect = Dialect();
+  if (!dialect.has_value()) {
+    return false;
+  }
+  switch (*dialect) {
+    case support::CombinationalUpdates::kPerInterval:
+      return true;
+    case support::CombinationalUpdates::kPerChange:
+      return false;
+  }
+  std::unreachable();
+}
+
+void ReactionWaitsOn(void* reaction, std::span<const Trigger> triggers) {
+  WaitsAt(reaction, ReactionWait::kEventControl, WritesTold::kEach, triggers);
+}
+
+void ReactionWaitsOn(void* reaction, std::span<const Trigger* const> triggers) {
+  WaitsAt(reaction, ReactionWait::kEventControl, WritesTold::kEach, triggers);
+}
+
+void ReactionWaitsPerChangeOnImplicitList(
+    void* reaction, const AccessReport* report) {
+  WaitsAt(
+      reaction, ReactionWait::kImplicitListPerChange, WritesTold::kEach,
+      report->ImplicitList());
+}
+
+void ReactionWaitsPerIntervalOnImplicitList(
+    void* reaction, const AccessReport* report) {
+  WaitsAt(
+      reaction, ReactionWait::kImplicitListPerInterval,
+      WritesTold::kNetChangePerInterval, report->ImplicitList());
+}
+
+void ReactionWaitsContinuouslyOn(
+    void* reaction, std::span<const Trigger> triggers) {
+  WaitsAt(reaction, ReactionWait::kContinuous, WritesTold::kEach, triggers);
+}
+
+void ReactionWaitsContinuouslyOn(
+    void* reaction, std::span<const Trigger* const> triggers) {
+  WaitsAt(reaction, ReactionWait::kContinuous, WritesTold::kEach, triggers);
 }
 
 ReactionTable::~ReactionTable() {
-  // Each reaction ends its wait, so the reactions end before the storage their
-  // waits were built in is let go.
-  pages_.clear();
-  for (void* page : wait_pages_) {
-    ::operator delete(page, std::align_val_t{kWaitPageAlignment});
+  for (std::size_t page = 0; page < pages_.size(); ++page) {
+    std::ranges::destroy(Made(page));
+    std::allocator<Reaction>().deallocate(pages_[page], kPerPage);
   }
+}
+
+auto ReactionTable::Made(std::size_t page) const -> std::span<Reaction> {
+  return {pages_[page], page + 1 == pages_.size() ? used_ : kPerPage};
 }
 
 auto ReactionTable::Add(
-    const abi::ReactionDefinition& definition, void* object,
-    const ExecutionContext& context, DrawRng generator, RegionQueue* woken_into)
-    -> Reaction& {
-  void* const wait_storage =
-      WaitStorage(definition.wait_size, definition.wait_alignment);
+    const abi::ReactionDefinition& definition,
+    const ProcedureContext& procedure, support::ScopeExecution runs_in,
+    ProgramThreads* program, SplitSeed seed) -> Reaction& {
+  if (procedure.id.value > std::numeric_limits<std::uint32_t>::max()) {
+    throw InternalError(
+        "ReactionTable::Add: a reaction is a static process, numbered as the "
+        "run brings it up -- please report this as a bug");
+  }
   if (pages_.empty() || used_ == kPerPage) {
-    pages_.push_back(std::make_unique<Page>());
+    pages_.reserve(pages_.size() + 1);
+    pages_.push_back(std::allocator<Reaction>().allocate(kPerPage));
     used_ = 0;
   }
-  return pages_.back()->at(used_++).emplace(
-      definition, object, wait_storage, context, generator, woken_into);
+  Reaction& made = *std::construct_at(
+      &std::span(pages_.back(), kPerPage)[used_], definition, procedure,
+      runs_in, program, seed);
+  ++used_;
+  return made;
 }
 
-auto ReactionTable::WaitStorage(std::size_t size, std::size_t alignment)
-    -> void* {
-  if (size > kWaitPageBytes || alignment > kWaitPageAlignment) {
-    throw InternalError(
-        "ReactionTable: a reaction's wait is larger or more strictly aligned "
-        "than any awaiter -- please report this as a bug");
+auto ReactionTable::Memberships(std::size_t places)
+    -> std::span<WaitMembership> {
+  if (membership_pages_.empty() ||
+      memberships_used_ + places > membership_pages_.back().size()) {
+    membership_pages_.emplace_back(std::max(kMembershipsPerPage, places));
+    memberships_used_ = 0;
   }
-  std::size_t at = (wait_page_used_ + alignment - 1) / alignment * alignment;
-  if (wait_pages_.empty() || at + size > kWaitPageBytes) {
-    // Listed before it is taken, so a page taken is always one let go.
-    wait_pages_.push_back(nullptr);
-    wait_pages_.back() =
-        ::operator new(kWaitPageBytes, std::align_val_t{kWaitPageAlignment});
-    at = 0;
-  }
-  wait_page_used_ = at + size;
-  return std::span{static_cast<std::byte*>(wait_pages_.back()), kWaitPageBytes}
-      .subspan(at)
-      .data();
-}
-
-auto Reaction::PlacesWatched() const noexcept -> std::size_t {
-  return wait_ == nullptr ? 0 : wait_->PlacesWatched();
+  const std::span<WaitMembership> taken =
+      std::span{membership_pages_.back()}.subspan(memberships_used_, places);
+  memberships_used_ += places;
+  return taken;
 }
 
 void Reaction::KeepWhetherPassAlone() {
-  const bool alone = set_up_ && std::holds_alternative<NotAskedFor>(process_) &&
-                     !Context().RunsCombinationalLogicPerInterval();
-  pass_alone = alone ? this : nullptr;
+  SetPassesAlone(
+      progress_.SetUp() && !HasEnded() && ProcessIfMade() == nullptr &&
+      !EachEvaluationIsAnInterval());
 }
 
 void Reaction::LandUnwound(RuntimeEffects& effects, const Unwound& unwound) {
-  {
-    const RunnerGuard running(effects, *this);
-    Land(effects, unwound);
-  }
-  made_in_run_.reset();
+  const RunnerGuard running(effects, *this);
+  Land(effects, unwound);
 }
 
 auto Reaction::RunQueued(RuntimeEffects& effects) -> bool {
   RuntimeProcess* const made = ProcessIfMade();
   // Only a process keeps deferred reports, and this has none until the
   // language asks for its process.
-  if (made != nullptr && resumes_at_flush_point_) {
+  if (made != nullptr && ResumesAtFlushPoint()) {
     made->FlushDeferredReports();
   }
   disposition_ = Disposition::kExecuting;
   bool left = false;
   {
+    ReactionEvaluation evaluation(AsRuntime(effects));
+    evaluation.Begin(*this);
     const RunnerGuard running(effects, *this);
     const std::expected<bool, Unwound> returned = Evaluate();
     if (!returned.has_value()) {
@@ -152,16 +363,15 @@ auto Reaction::RunQueued(RuntimeEffects& effects) -> bool {
       StopAtItsWait(effects);
     }
   }
-  made_in_run_.reset();
   KeepWhetherPassAlone();
   return left;
 }
 
 auto Reaction::Evaluate() -> std::expected<bool, Unwound> {
-  if (!set_up_) {
-    set_up_ = true;
+  if (!progress_.SetUp()) {
+    progress_.BeginSetup();
     const std::expected<bool, Unwound> reaches_loop =
-        CatchUnwind(definition_->setup, object_, wait_storage_);
+        CatchUnwind(definition_->setup, scope_, this);
     if (!reaches_loop.has_value()) {
       return std::unexpected(reaches_loop.error());
     }
@@ -173,19 +383,13 @@ auto Reaction::Evaluate() -> std::expected<bool, Unwound> {
       case support::ReactionForm::kRunsOnce:
         return true;
       case support::ReactionForm::kStopThenRun:
-      case support::ReactionForm::kRunThenStop:
-        break;
-    }
-    resumes_at_flush_point_ = Waited().IsReportFlushPoint();
-    switch (definition_->Form()) {
-      case support::ReactionForm::kRunsOnce:
-      case support::ReactionForm::kStopThenRun:
         return false;
       case support::ReactionForm::kRunThenStop:
         break;
     }
   }
-  const std::expected<void, Unwound> ran = CatchUnwind(pass_, object_);
+  const std::expected<void, Unwound> ran =
+      CatchUnwind(definition_->pass, scope_);
   if (!ran.has_value()) {
     return std::unexpected(ran.error());
   }
@@ -193,16 +397,14 @@ auto Reaction::Evaluate() -> std::expected<bool, Unwound> {
 }
 
 void Reaction::StopAtItsWait(RuntimeEffects& effects) {
-  const ReachSinceWaitBegan reached =
-      last_reached_while_.transform(ReachedWhile)
-          .value_or(ReachSinceWaitBegan::kNone);
-  last_reached_while_.reset();
+  const ReachSinceWaitBegan reached = reached_since_wait_began_;
+  reached_since_wait_began_ = ReachSinceWaitBegan::kNone;
   switch (reached) {
     case ReachSinceWaitBegan::kNone:
       // A wait nothing reached since it began has nothing to say as it begins
       // again, except where each evaluation is an interval, which beginning
       // the wait ends.
-      if (!Context().RunsCombinationalLogicPerInterval()) {
+      if (!EachEvaluationIsAnInterval()) {
         disposition_ = Disposition::kBlocked;
         return;
       }
@@ -211,17 +413,28 @@ void Reaction::StopAtItsWait(RuntimeEffects& effects) {
     case ReachSinceWaitBegan::kWhileExecuting:
       break;
   }
-  // Asked while this still executes, so what beginning the wait tells -- the
-  // net change of an interval it ends -- is no event for it (LRM 9.4.2).
-  Stopping stopping(effects, *this, Context().regions, reached);
-  Waited().Stop(stopping);
+  // Asked before this waits there -- while it still executes, or is still
+  // stopped from outside -- so what beginning the wait tells, the net change
+  // of an interval it ends, is no event for it (LRM 9.4.2).
+  Stopping stopping(effects, *this, Regions(), reached);
+  BeginItsWait(stopping);
   CarryOnAsPlaced(effects, stopping);
 }
 
-void Reaction::StopAgainAtItsWait(RuntimeEffects& effects) {
-  Stopping stopping(effects, *this, Context().regions);
-  Waited().StopAgain(stopping);
-  CarryOnAsPlaced(effects, stopping);
+void Reaction::BeginItsWait(Stopping& stopping) const {
+  switch (Wait()) {
+    case ReactionWait::kEventControl:
+    case ReactionWait::kImplicitListPerChange:
+      BeginStandingWait(Watched(), stopping.WasReached(), stopping);
+      return;
+    case ReactionWait::kImplicitListPerInterval:
+      BeginPerIntervalWait(Watched(), stopping.WasReached(), stopping);
+      return;
+    case ReactionWait::kContinuous:
+      BeginContinuousWait(
+          Watched(), stopping.WasReachedWhileExecuting(), stopping);
+      return;
+  }
 }
 
 void Reaction::CarryOnAsPlaced(
@@ -251,14 +464,22 @@ void Reaction::Wake(RuntimeEffects& effects) {
 }
 
 auto Reaction::ProcessIfMade() -> RuntimeProcess* {
-  const Made* made = std::get_if<Made>(&process_);
-  return made != nullptr ? made->process : nullptr;
+  const Extension* const extension = on_demand_.IfMade();
+  return extension != nullptr ? extension->process : nullptr;
 }
 
-auto Reaction::State() -> RunningState& {
+auto Reaction::Generator() -> DrawRng& {
+  Extension& extension = on_demand_.Get();
+  if (extension.process != nullptr) {
+    return extension.process->Generator();
+  }
+  return *extension.generator;
+}
+
+auto Reaction::Evaluation() const -> ReactionEvaluation* {
   switch (disposition_) {
     case Disposition::kExecuting:
-      return running_;
+      return AsRuntime(current_runtime()).EvaluationOf(*this);
     case Disposition::kBlocked:
     case Disposition::kRunnable:
     case Disposition::kSuspendedBlocked:
@@ -266,51 +487,51 @@ auto Reaction::State() -> RunningState& {
     case Disposition::kTerminal:
       break;
   }
-  throw InternalError(
-      "Reaction::State: a reaction holds what is in force only while "
-      "it executes -- please report this as a bug");
-}
-
-auto Reaction::Leaf() -> Activation* {
   return nullptr;
 }
 
-auto Reaction::ToldDirectly() -> Reaction* {
-  return this;
+auto Reaction::State() -> RunningState& {
+  ReactionEvaluation* const evaluation = Evaluation();
+  if (evaluation == nullptr) {
+    throw InternalError(
+        "Reaction::State: what is in force for a reaction is held only "
+        "while it executes -- please report this as a bug");
+  }
+  return evaluation->State();
 }
 
 auto Reaction::MakeProcess() -> std::shared_ptr<RuntimeProcess> {
-  auto* asked = std::get_if<NotAskedFor>(&process_);
-  if (asked == nullptr) {
+  if (HasEnded() || ProcessIfMade() != nullptr) {
     throw InternalError(
         "Reaction::MakeProcess: a reaction's process is made once, and "
         "before it ends -- please report this as a bug");
   }
+  // The process takes over the generator, drawn from or not.
   std::shared_ptr<RuntimeProcess> made =
-      RuntimeProcess::Create(*this, asked->seeded);
-  process_ = Made{.process = made.get()};
+      RuntimeProcess::Create(*this, Generator());
+  Extension& extension = on_demand_.Get();
+  extension.generator.reset();
+  extension.process = made.get();
   KeepWhetherPassAlone();
   // From here on what it draws comes from the generator its process holds,
   // including the rest of an evaluation going on now, which holds the process
   // to its end.
-  running_.generator = &made->Generator();
-  if (HeldState() != nullptr) {
-    made_in_run_ = made;
+  if (ReactionEvaluation* const evaluation = Evaluation()) {
+    evaluation->Made(made);
   }
   return made;
 }
 
 auto Reaction::Process() -> RuntimeProcess* {
-  if (std::holds_alternative<NotAskedFor>(process_)) {
-    AsRuntime(current_runtime()).AdoptProcess(MakeProcess());
-  }
-  RuntimeProcess* const made = ProcessIfMade();
-  if (made == nullptr) {
+  if (HasEnded()) {
     throw InternalError(
         "Reaction::Process: a reaction that ended is asked for its "
         "process -- please report this as a bug");
   }
-  return made;
+  if (ProcessIfMade() == nullptr) {
+    AsRuntime(current_runtime()).AdoptProcess(MakeProcess());
+  }
+  return ProcessIfMade();
 }
 
 void Reaction::End(RuntimeEffects& effects, bool killed) {
@@ -342,7 +563,11 @@ void Reaction::ReleaseExecution(RuntimeEffects& effects) {
   Schedulable::Unlink();
   disposition_ = Disposition::kTerminal;
   EndWait();
-  process_ = Ended{};
+  // Its process, where made, is released as it ends, and nothing evaluates it
+  // again to draw.
+  if (Extension* const extension = on_demand_.IfMade()) {
+    extension->process = nullptr;
+  }
   KeepWhetherPassAlone();
   // It writes nothing more, so it orders no reaction after it.
   AsRuntime(effects).MarkReactionOrderStale();
@@ -353,7 +578,15 @@ void Reaction::StopFromOutside() {
     case Disposition::kBlocked:
       // Told while it still listens there, so whatever that wakes, it is
       // stopped as it then stands: woken, it is stopped runnable (LRM 9.7).
-      Waited().Suspending();
+      switch (Wait()) {
+        case ReactionWait::kImplicitListPerInterval:
+          SuspendPerIntervalWait();
+          break;
+        case ReactionWait::kEventControl:
+        case ReactionWait::kImplicitListPerChange:
+        case ReactionWait::kContinuous:
+          break;
+      }
       StopAsItStands();
       return;
     case Disposition::kRunnable:
@@ -400,11 +633,11 @@ void Reaction::StartAgain(RuntimeEffects& effects, bool departure_due) {
         Wake(effects);
         return;
       }
-      // The wait is asked while this still listens for nothing, so what
-      // asking it tells -- the net change of an interval it ends -- is no
-      // event for this (LRM 9.4.2, 9.7).
-      last_reached_while_.reset();
-      StopAgainAtItsWait(effects);
+      // Whatever moved while it was stopped is no occurrence its wait may
+      // report, so the wait begins again as from a reach made while it was
+      // stopped, each place measured from what it holds now (LRM 9.4.2, 9.7).
+      reached_since_wait_began_ = ReachedWhile(Disposition::kSuspendedBlocked);
+      StopAtItsWait(effects);
       return;
     case Disposition::kBlocked:
     case Disposition::kRunnable:
@@ -421,26 +654,13 @@ void Reaction::TakeOffWhatRunsIt() noexcept {
   Schedulable::Unlink();
 }
 
-auto Reaction::HasLiveForeignCall() const -> bool {
-  return false;
-}
-
 auto Reaction::HeldState() const -> const RunningState* {
-  switch (disposition_) {
-    case Disposition::kExecuting:
-      return &running_;
-    case Disposition::kBlocked:
-    case Disposition::kRunnable:
-    case Disposition::kSuspendedBlocked:
-    case Disposition::kSuspendedRunnable:
-    case Disposition::kTerminal:
-      break;
-  }
-  return nullptr;
+  ReactionEvaluation* const evaluation = Evaluation();
+  return evaluation != nullptr ? &evaluation->State() : nullptr;
 }
 
 auto Reaction::Activity() const -> ProcessExecutionState {
-  if (!set_up_) {
+  if (!progress_.SetUp()) {
     return ProcessExecutionState::kCreated;
   }
   switch (disposition_) {

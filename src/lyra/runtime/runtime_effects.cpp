@@ -45,12 +45,10 @@
 namespace lyra::runtime {
 
 auto AsRuntime(RuntimeEffects& effects) -> Runtime& {
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast)
   return static_cast<Runtime&>(effects);
 }
 
 auto AsRuntime(const RuntimeEffects& effects) -> const Runtime& {
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast)
   return static_cast<const Runtime&>(effects);
 }
 
@@ -129,13 +127,21 @@ auto current_runtime() -> RuntimeEffects& {
   return *handle;
 }
 
-auto ProcedureMakingEffects() -> const ProcedureContext& {
+auto ProcedureMakingEffects() -> ProcedureContext {
   const RuntimeEffects* attached = CurrentRuntimeSlot();
   return attached == nullptr ? kNoProcedure
                              : AsRuntime(*attached).RunningProcedure();
 }
 
-void HandOverExpiry(IntrusiveList<WaitMembership>& expiry) noexcept {
+auto WhatMakesEffects() -> MakingEffects {
+  const RuntimeEffects* attached = CurrentRuntimeSlot();
+  if (attached == nullptr) {
+    return kNoProcedure;
+  }
+  return AsRuntime(*attached).RunningMaker();
+}
+
+void HandOverExpiry(IntrusiveHList<WaitMembership>& expiry) noexcept {
   RuntimeEffects* attached = CurrentRuntimeSlot();
   if (attached == nullptr) return;
   AsRuntime(*attached).expired_.Append(expiry);
@@ -208,12 +214,16 @@ auto RuntimeEffects::WokenQueueOf(const ExecutionContext& context)
     -> RegionQueue* {
   switch (context.wake) {
     case WakePlacement::kActiveRegion:
-      // An occurrence is now, so what it wakes lands in the slot running now.
-      return &AsRuntime(*this).event_queue_.Current()[context.regions.active];
+      return &WokenQueueIn(context.regions);
     case WakePlacement::kAtTheOccurrence:
       return nullptr;
   }
   UnknownWakePlacement();
+}
+
+auto RuntimeEffects::WokenQueueIn(const RegionSet& regions) -> RegionQueue& {
+  // An occurrence is now, so what it wakes lands in the slot running now.
+  return AsRuntime(*this).event_queue_.Current()[regions.active];
 }
 
 void RuntimeEffects::RunExecutionAtTheOccurrence(Schedulable& woken) {
@@ -569,7 +579,7 @@ void Reach(RuntimeEffects& effects, WaitMembership& membership) {
           },
           [](DumpWatch* watch) { watch->Reached(); },
           [](CallbackWatch* watch) { watch->Reached(); }},
-      membership.observer);
+      membership.observer.Get());
 }
 
 // A wait told an occurrence whatever it was.
@@ -595,7 +605,7 @@ void TellEach(RuntimeEffects& effects, ForEach for_each, Told told) {
 // an event for: each wait for any change of the part, and each wait for an edge
 // that bit made (LRM 9.4.2).
 auto MaybeAffected(
-    PartWaits& enrolled, std::int64_t lowest, const Change& change) {
+    const PartWaits& enrolled, std::int64_t lowest, const Change& change) {
   return [&enrolled, lowest, &change](auto fn) {
     enrolled.ForEach(
         [&](support::EventEdge edge) {
@@ -606,7 +616,7 @@ auto MaybeAffected(
 }
 
 // Visits every wait of `enrolled`.
-auto Every(IntrusiveList<WaitMembership>& enrolled) {
+auto Every(IntrusiveHList<WaitMembership>& enrolled) {
   return [&enrolled](auto fn) { enrolled.ForEach(fn); };
 }
 
@@ -621,14 +631,14 @@ auto ToldOfWrite(bool accumulated) {
 }  // namespace
 
 void RuntimeEffects::TellChange(
-    PartWaits& enrolled, std::int64_t lowest, const Change& change,
+    const PartWaits& enrolled, std::int64_t lowest, const Change& change,
     bool accumulated) {
   TellEach(
       *this, MaybeAffected(enrolled, lowest, change), ToldOfWrite(accumulated));
 }
 
 void RuntimeEffects::TellChange(
-    IntrusiveList<WaitMembership>& enrolled, bool accumulated) {
+    IntrusiveHList<WaitMembership>& enrolled, bool accumulated) {
   TellEach(*this, Every(enrolled), ToldOfWrite(accumulated));
 }
 
@@ -636,14 +646,15 @@ void RuntimeEffects::TellChange(
 // which then runs nothing of the design and places nothing at the occurrence,
 // so it needs no extent of telling. The first wait that asks for more is told
 // with every one after it as any occurrence tells them.
-void RuntimeEffects::WakeParkedOn(IntrusiveList<WaitMembership>& enrolled) {
+void RuntimeEffects::WakeParkedOn(IntrusiveHList<WaitMembership>& enrolled) {
   if constexpr (kKeepsStatistics) {
     ++TheKeptWork().counts.changes_told;
   }
   WaitMembership* const rest =
-      enrolled.ForEachWhile([](WaitMembership& membership) {
-        Reaction* const reaction = membership.woken_by_reaching;
-        if (reaction == nullptr || !reaction->WakeIfBlocked()) {
+      enrolled.ForEachWhile([this](WaitMembership& membership) {
+        Reaction* const reaction = membership.WokenByReaching();
+        if (reaction == nullptr ||
+            !reaction->WakeIfBlocked(WokenQueueIn(reaction->Regions()))) {
           return false;
         }
         CountReached();
@@ -660,7 +671,7 @@ void RuntimeEffects::WakeParkedOn(IntrusiveList<WaitMembership>& enrolled) {
 }
 
 void RuntimeEffects::TellFrom(
-    IntrusiveList<WaitMembership>& enrolled, WaitMembership& first) {
+    IntrusiveHList<WaitMembership>& enrolled, WaitMembership& first) {
   {
     const TellingAnOccurrence telling(AsRuntime(*this).occurrences_being_told_);
     enrolled.ForEachFrom(first, [&](WaitMembership& membership) {
@@ -687,7 +698,7 @@ void RuntimeEffects::WakeParkedOn(
       }
       return;
     }
-    if (IntrusiveList<WaitMembership>* const waits =
+    if (IntrusiveHList<WaitMembership>* const waits =
             place.WaitsAllReadingTheWhole()) {
       WakeParkedOn(*waits);
       return;
@@ -712,12 +723,12 @@ void RuntimeEffects::TellOneOccurrence(base::FunctionRef<void()> tell) {
 }
 
 void RuntimeEffects::TellIntervalChange(
-    PartWaits& enrolled, std::int64_t lowest, const Change& change) {
+    const PartWaits& enrolled, std::int64_t lowest, const Change& change) {
   TellEach(*this, MaybeAffected(enrolled, lowest, change), ToldPerInterval);
 }
 
 void RuntimeEffects::TellIntervalChange(
-    IntrusiveList<WaitMembership>& enrolled) {
+    IntrusiveHList<WaitMembership>& enrolled) {
   TellEach(*this, Every(enrolled), ToldPerInterval);
 }
 
@@ -922,23 +933,19 @@ auto RuntimeEffects::RunningExecution() const -> const Runner* {
 }
 
 auto RuntimeEffects::RunningThread() -> CoroutineThread& {
-  auto* const thread = dynamic_cast<CoroutineThread*>(RunningExecution());
-  if (thread == nullptr) {
-    throw InternalError(
-        "RuntimeEffects::RunningThread: what runs is no frame, and only a "
-        "frame stops or calls what may -- please report this as a bug");
+  Runner* const running = RunningExecution();
+  if (running != nullptr) {
+    switch (running->Kind()) {
+      case RunnerKind::kCoroutineThread:
+        return static_cast<CoroutineThread&>(*running);
+      case RunnerKind::kReaction:
+      case RunnerKind::kNoThreadRun:
+        break;
+    }
   }
-  return *thread;
-}
-
-auto RuntimeEffects::RunningProcessExecution() -> ProcessExecution& {
-  auto* const execution = dynamic_cast<ProcessExecution*>(RunningExecution());
-  if (execution == nullptr) {
-    throw InternalError(
-        "RuntimeEffects::RunningProcessExecution: a wait only a process has is "
-        "built where no process runs -- please report this as a bug");
-  }
-  return *execution;
+  throw InternalError(
+      "RuntimeEffects::RunningThread: what runs is no frame, and only a "
+      "frame stops or calls what may -- please report this as a bug");
 }
 
 auto RuntimeEffects::Running() -> RunningState& {

@@ -1585,18 +1585,25 @@ enum class BuiltinFn : std::uint16_t {
   kStaticConstraintModeGet,
   // A static process handed to the run to start with its instance (LRM 9.2,
   // 10.3, Annex P): the scope it belongs to, the instance whose text holds it,
-  // the instance whose code it evaluates, and its definition, a constant of the
-  // unit saying what kind of process it is and where the source writes it. The
-  // two entries are one operation over the two ways a body is compiled: a
+  // the instance whose code it evaluates, its definition, a constant of the
+  // unit saying what kind of process it is, and where the source writes it.
+  // The two entries are one operation over the two ways a body is compiled: a
   // coroutine the run resumes, and a body that runs to its end each time it is
-  // triggered, whose setup and pass a second constant names and which the run
-  // calls on the object it belongs to, erased.
+  // triggered, whose setup and pass a second constant names beside the
+  // definition, handed in its place, and which the run calls on the object it
+  // belongs to, erased.
   kRegisterCoroutine,
   kRegisterReaction,
-  // A reaction's setup has built its wait in the storage the reaction gave it,
-  // which the reaction stops at whenever it is not running and ends with
+  // A reaction's setup has the reaction wait from here on, as a frame holding
+  // the wait of the same construct would: on an event control, on the implicit
+  // list of an `always_comb` or `always_latch` told each change or the net
+  // change of an interval, or as a continuous process. The reaction holds the
+  // memberships, stops there whenever it is not running, and ends them with
   // itself.
-  kReactionWaitBuilt,
+  kReactionWaitsOn,
+  kReactionWaitsPerChangeOnImplicitList,
+  kReactionWaitsPerIntervalOnImplicitList,
+  kReactionWaitsContinuouslyOn,
   // A final procedure is a function the run calls at the end of simulation
   // (LRM 9.2.3), so what registers it is a closure calling it on its scope.
   kRegisterFinal,
@@ -2156,12 +2163,14 @@ struct TheClassReached {};
 using ObjectView = std::variant<TheClassReached, LibraryDecl>;
 
 // How an entry hands the run a static process whose body it starts: which of
-// its operands is the started body, its last, and the entry handing the run
-// the same process as a reaction once a rewrite compiles the body that way,
-// which takes the operands before the body, the object the body runs on among
-// them, then the reaction's definition.
+// its operands is the started body, its last, and which the process's
+// definition, and the entry handing the run the same process as a reaction
+// once a rewrite compiles the body that way. That entry takes the operands
+// before the body but the definition, the object the body runs on among them,
+// then the reaction's definition, which names the process's.
 struct HandsTheRunABody {
   std::size_t body_at;
+  std::size_t definition_at;
   BuiltinFn as_a_reaction;
 };
 
@@ -2230,6 +2239,11 @@ struct RuntimeEntry {
   // task): the declaration of that construct's own class. The entry builds
   // what is waited for; the stop is the caller's.
   std::optional<LibraryDecl> builds_wait = std::nullopt;
+  // Where a rewrite compiles a static process whose body stops only at the
+  // wait the entry builds as a reaction, the entry having that reaction wait
+  // as a frame holding the wait would: it takes the reaction ahead of the same
+  // operands, and the reaction holds what the wait would.
+  std::optional<BuiltinFn> as_a_reaction = std::nullopt;
   // Whether the entry is handed the report the evaluation calling it states
   // what it reaches in (LRM 9.4.2), null where that evaluation makes none. It
   // rides after the engine handle and ahead of the operands the source wrote.

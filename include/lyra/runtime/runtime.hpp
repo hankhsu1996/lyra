@@ -203,13 +203,15 @@ class Runtime final : public RuntimeEffects {
   // Public because the free registration functions live outside this class.
   void AdoptProcess(std::shared_ptr<RuntimeProcess> process);
 
-  // Takes the hints the summary in `definition` gives of the process `writer`,
-  // read on `object`, where something the run does has a use for them: what it
-  // writes as it runs, which orders the reactions those writes reach after it.
-  // Public because the free registration functions live outside this class.
+  // Keeps where the hints the summary in `definition` gives of `process`, a
+  // static process run as a coroutine on `object`, are read, where something
+  // the run does has a use for them: what it writes as it runs, which orders
+  // the reactions those writes reach after it. A reaction's are read off its
+  // kind. Public because the free registration functions live outside this
+  // class.
   void TakeHints(
       const abi::ProcessDefinition& definition, void* object,
-      ReactionOrder::Writer writer);
+      std::weak_ptr<RuntimeProcess> process);
 
   // What the reactions watch, or which of them run, changed: a reaction's
   // setup has built its wait, whose places a write may reach, or a reaction
@@ -234,11 +236,28 @@ class Runtime final : public RuntimeEffects {
   void QueueStart(support::StartKind kind, Schedulable* top);
 
   // Keeps a static process whose body stops only at the head of its loop for
-  // the run (LRM 4.9.1, Annex P). Public because the free registration
-  // functions live outside this class.
+  // the run (LRM 4.9.1, Annex P), as `ReactionTable::Add` makes one, so the
+  // reactions are ranked again by what it writes. Public because the free
+  // registration functions live outside this class.
   auto AdoptReaction(
-      const abi::ReactionDefinition& definition, void* object,
-      const ExecutionContext& context, DrawRng generator) -> Reaction&;
+      const abi::ReactionDefinition& definition,
+      const ProcedureContext& procedure, support::ScopeExecution runs_in,
+      ProgramThreads* program, SplitSeed seed) -> Reaction&;
+
+  // `places` memberships for the wait a reaction's setup has it stop at, which
+  // last the run. Public because the entries a setup calls live outside this
+  // class.
+  auto ReactionMemberships(std::size_t places) -> std::span<WaitMembership> {
+    return reactions_.Memberships(places);
+  }
+
+  // The evaluation of `reaction` going on, none where it does not execute.
+  [[nodiscard]] auto EvaluationOf(const Reaction& reaction) const noexcept
+      -> ReactionEvaluation* {
+    return innermost_evaluation_ != nullptr
+               ? innermost_evaluation_->Of(reaction)
+               : nullptr;
+  }
 
   // The threads of the program instance `program`.
   [[nodiscard]] auto ProgramOf(const Scope& program) -> ProgramThreads&;
@@ -249,19 +268,21 @@ class Runtime final : public RuntimeEffects {
   void ProgramEnded();
 
   // Takes code that runs on no thread on as what is running. A static
-  // initialization runs in `context`, whose initialization RNG hands it its
-  // generator and seeds the objects it makes (LRM 18.14.1); a deferred body
-  // that evaluates what the source wrote runs in the context it took where it
-  // was made, until the effect running it has returned, however it returns, so
-  // nothing in the body gives it back. Public because the entries generated
-  // code reaches live outside this class.
-  void EnterStaticInit(const ExecutionContext& context);
+  // initialization runs in `context`, and `seeds`, the initialization RNG of
+  // the instance or package it belongs to, hands it its generator and seeds the
+  // objects it makes (LRM 18.14.1); a deferred body that evaluates what the
+  // source wrote runs in the context it took where it was made, until the
+  // effect running it has returned, however it returns, so nothing in the body
+  // gives it back. Public because the entries generated code reaches live
+  // outside this class.
+  void EnterStaticInit(
+      const ExecutionContext& context, InitializationRng& seeds);
   void EnterNoThread(const NoThreadContext& taken);
   // Gives back the code running on no thread that entered last.
   void LeaveNoThread();
 
   // What the code running runs in.
-  [[nodiscard]] auto RunningContext() const -> const ExecutionContext&;
+  [[nodiscard]] auto RunningContext() const -> ExecutionContext;
 
   // Where the run stands, which decides where work made now can still run:
   // before the regions have begun, it starts with the processes; the Pre-Active
@@ -334,8 +355,10 @@ class Runtime final : public RuntimeEffects {
   // bound the timer a region is running, no process running then. None where
   // the run's own work is running. Read by a run stopped from outside and by
   // a crash's report, so it reads only what a signal handler may.
-  [[nodiscard]] auto RunningProcedure() const noexcept
-      -> const ProcedureContext&;
+  [[nodiscard]] auto RunningProcedure() const noexcept -> ProcedureContext;
+  // The same, as an effect kept for later holds it: the running reaction
+  // itself, which the run keeps until it ends.
+  [[nodiscard]] auto RunningMaker() const noexcept -> MakingEffects;
 
   // The initialization RNG of the namespace named `name`, whose bring-up has
   // been claimed (LRM 18.14.1). Held for the run, as an instance's is.
@@ -361,8 +384,9 @@ class Runtime final : public RuntimeEffects {
   friend class RuntimeEffects;
   friend class CurrentRuntimeGuard;
   friend class RunnerGuard;
+  friend class ReactionEvaluation;
   friend class SignalWatcher;
-  friend void HandOverExpiry(IntrusiveList<WaitMembership>& expiry) noexcept;
+  friend void HandOverExpiry(IntrusiveHList<WaitMembership>& expiry) noexcept;
 
   struct Running {};
   // The simulation reached its end (LRM 9.2.3): it was asked to end, or no work
@@ -542,7 +566,7 @@ class Runtime final : public RuntimeEffects {
   // The waits on objects that expired and have not been told yet. Declared
   // before everything that holds an object, so it outlives every object that
   // can expire into it.
-  IntrusiveList<WaitMembership> expired_;
+  IntrusiveHList<WaitMembership> expired_;
   // The places keeping the originals of what the open interval
   // modified, whose net change is told when it ends. Declared before
   // everything that holds a place, each of which leaves the list as it ends.
@@ -616,9 +640,6 @@ class Runtime final : public RuntimeEffects {
   // The order a pass takes the reactions woken in it in, whose lists of
   // reactions set aside outlive every reaction.
   ReactionOrder order_;
-  // What each static process's summary is read into as it is registered, one
-  // after another, emptied for each.
-  AccessReport hints_ = AccessReport::ForWrites();
   // Every reaction of the run, released after the processes made for them
   // and before the queues above, which one still waiting sits in.
   ReactionTable reactions_;
@@ -638,6 +659,8 @@ class Runtime final : public RuntimeEffects {
   // what a handler reads through one was whole before it was published there,
   // and lives until the one storing it is put back.
   std::atomic<Runner*> running_ = nullptr;
+  // The innermost evaluation of a reaction going on, none where none is.
+  ReactionEvaluation* innermost_evaluation_ = nullptr;
   // A handler may only read what needs no lock.
   static_assert(std::atomic<Runner*>::is_always_lock_free);
   static_assert(std::atomic<const ProcedureContext*>::is_always_lock_free);
@@ -694,31 +717,39 @@ class Runtime final : public RuntimeEffects {
 // its `definition` states, a constant of the program's that lasts the whole
 // run; `written_at` is where the source writes it, which text supplied to the
 // definition from outside puts apart for each object. The scope handle arrives
-// as a pointer
-// because the generated call site is holding the `self` pointer from its
-// enclosing body. `unit_instance` is the module, interface, or program instance
-// whose text creates the process, which holds the seeds LRM 18.14.1 starts a
-// static process from: the scope itself unless the process is declared inside a
-// generate scope, which has no seeds of its own. `runs_as` is the instance
-// whose code it evaluates, whose class states the region set it runs in (LRM
-// 24.3.1): the creating instance but for the drive across a child's output
-// port, which the instantiation creates and which evaluates the child's code
-// (LRM 4.9.6, 24.3.2).
+// as a pointer because the generated call site is holding the `self` pointer
+// from its enclosing body. `unit_instance` is the module, interface, or program
+// instance whose text creates the process, which holds the seeds LRM 18.14.1
+// starts a static process from: the scope itself unless the process is
+// declared inside a generate scope, which has no seeds of its own. `runs_as`
+// is the instance whose code it evaluates, whose class states the region set
+// it runs in (LRM 24.3.1): the creating instance but for the drive across a
+// child's output port, which the instantiation creates and which evaluates
+// the child's code (LRM 4.9.6, 24.3.2).
 //
 // The two are one operation over the two ways a body is compiled: a coroutine
 // the run resumes where it stopped, and a body that runs to its end each time
-// it is triggered, which `reaction` says how the body was split into, and whose
-// parts the run calls on `object`, the object either body runs on. The hints
-// the definition's summary gives are taken here, on `object`, where every
-// reference is bound and no process has run yet.
+// it is triggered, whose `reaction` says how the body was split into and names
+// its definition, and whose parts the run calls on the scope, the object
+// either body runs on. The hints the definition's summary gives are read on
+// the scope each time the run ranks, once every reference is bound.
 void RegisterCoroutine(
     Scope* owning_scope, Scope* unit_instance, Scope* runs_as,
     const abi::ProcessDefinition* definition, base::SourceLocation written_at,
-    void* object, Coroutine<void> coroutine);
+    Coroutine<void> coroutine);
 void RegisterReaction(
     Scope* owning_scope, Scope* unit_instance, Scope* runs_as,
-    const abi::ProcessDefinition* definition, base::SourceLocation written_at,
-    void* object, const abi::ReactionDefinition* reaction);
+    base::SourceLocation written_at, const abi::ReactionDefinition* reaction);
+
+// What a static process of `kind` runs in: `procedure`, the region set of the
+// definition whose code it evaluates, which `runs_in` says (LRM 24.3.1), and
+// what created its thread; a root of `program` where it is an initial
+// procedure of a program instance (LRM 24.3, 24.7); woken inside each
+// occurrence it waits for where it is an observer (LRM 14.7).
+[[nodiscard]] auto StaticProcessContext(
+    support::StartKind kind, ProcedureContext procedure,
+    support::ScopeExecution runs_in, ProgramThreads* program) noexcept
+    -> ExecutionContext;
 
 // Reached by the generated registration of a final procedure: keeps `call`, a
 // final procedure bound to its instance, to be called at the end of
@@ -814,12 +845,16 @@ inline void Reaction::RunPassAlone(
     RuntimeEffects& effects, Reaction*& evaluating) {
   disposition_ = Disposition::kExecuting;
   evaluating = this;
-  pass_(object_);
+  definition_->pass(scope_);
   evaluating = nullptr;
-  if (last_reached_while_.has_value()) [[unlikely]] {
-    StopAtItsWait(effects);
-  } else {
-    disposition_ = Disposition::kBlocked;
+  switch (reached_since_wait_began_) {
+    case ReachSinceWaitBegan::kNone:
+      disposition_ = Disposition::kBlocked;
+      return;
+    [[unlikely]] case ReachSinceWaitBegan::kWhileNotExecuting:
+    case ReachSinceWaitBegan::kWhileExecuting:
+      StopAtItsWait(effects);
+      return;
   }
 }
 

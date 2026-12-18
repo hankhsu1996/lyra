@@ -98,7 +98,13 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_await_suspend", &lyra_rt_await_suspend);
   add("lyra_rt_await_resume", &lyra_rt_await_resume);
   add("lyra_rt_park_coroutine", &lyra_rt_park_coroutine);
-  add("lyra_rt_reaction_wait_built", &lyra_rt_reaction_wait_built);
+  add("lyra_rt_reaction_waits_on", &lyra_rt_reaction_waits_on);
+  add("lyra_rt_reaction_waits_per_change_on_implicit_list",
+      &lyra_rt_reaction_waits_per_change_on_implicit_list);
+  add("lyra_rt_reaction_waits_per_interval_on_implicit_list",
+      &lyra_rt_reaction_waits_per_interval_on_implicit_list);
+  add("lyra_rt_reaction_waits_continuously_on",
+      &lyra_rt_reaction_waits_continuously_on);
   add("lyra_rt_register_coroutine", &lyra_rt_register_coroutine);
   add("lyra_rt_register_reaction", &lyra_rt_register_reaction);
   add("lyra_rt_register_final", &lyra_rt_register_final);

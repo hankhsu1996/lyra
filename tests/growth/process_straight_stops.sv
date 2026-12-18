@@ -1,11 +1,10 @@
 // N event controls one after another in one process: each is built, stopped at
 // and ended on its own, so a step adds its own code and nothing to the others'.
+// Each waits on an edge alone, which a write finds without a comparison of its
+// own, so a stop adds no code beside the process's.
 // @each-adds: bytes,
-// @each-adds: mir.captures 2, mir.closures 1, mir.constants 1,
-// @each-adds: mir.types 3,
-// @each-adds: lir.captures 2, lir.closures 1, lir.functions 1,
-// @each-adds: lir.constants 1, lir.types 3
-// @each-adds: mir.statements 12
+// @each-adds: mir.constants 1, lir.constants 1
+// @each-adds: mir.statements 6
 // @each-adds: hir.entries walked, mir.entries walked, lir.entries walked,
 // @each-adds: llvm.entries walked, cpp.entries walked
 module Top #(parameter int N = 4);

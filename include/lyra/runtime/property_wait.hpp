@@ -64,7 +64,7 @@ class PropertyEvaluation {
   [[nodiscard]] auto Disabled() const -> bool;
 
   // Where the answer is reported, which the wait enrols on.
-  [[nodiscard]] auto Answers() -> IntrusiveList<WaitMembership>& {
+  [[nodiscard]] auto Answers() -> IntrusiveHList<WaitMembership>& {
     return answers_;
   }
 
@@ -83,7 +83,7 @@ class PropertyEvaluation {
   // How many of the memberships, from the first, are the clock's, which is
   // what tells a tick from a change a condition tested between ticks reads.
   std::size_t clock_watched_;
-  IntrusiveList<WaitMembership> answers_;
+  IntrusiveHList<WaitMembership> answers_;
   std::vector<std::int64_t> program_;
   const AssertionControl* control_;
   Timer stepping_;

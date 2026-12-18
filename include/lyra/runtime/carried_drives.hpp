@@ -65,7 +65,7 @@ class CarriedDrives final : public Schedulable {
   auto operator=(const CarriedDrives&) -> CarriedDrives& = delete;
   CarriedDrives(CarriedDrives&&) = delete;
   auto operator=(CarriedDrives&&) -> CarriedDrives& = delete;
-  ~CarriedDrives() override;
+  ~CarriedDrives();
 
   // Keeps, while the design resolves, a drive of `net` through `driver` that
   // gives it the whole of `object`, and answers the object as a reference to
@@ -75,8 +75,8 @@ class CarriedDrives final : public Schedulable {
       CarriedDriveNet& net, WholeDriver driver, CarriedObject object,
       WrittenStorage written) -> const ErasedReference&;
 
-  [[nodiscard]] auto Context() const -> const ExecutionContext& override;
-  auto RunQueued(RuntimeEffects& effects) -> bool override;
+  [[nodiscard]] auto Context() const -> ExecutionContext;
+  auto RunQueued(RuntimeEffects& effects) -> bool;
 
  private:
   // The net is asked through one part of it, and given to through a closure

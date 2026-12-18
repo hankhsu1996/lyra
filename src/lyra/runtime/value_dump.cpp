@@ -186,7 +186,9 @@ auto DumpIdentityOf(const DumpedObject& dumped) -> const void* {
 
 DumpWatch::DumpWatch(ValueDump& dump, DumpCode code, DumpedObject dumped)
     : dump_(&dump), code_(code), dumped_(dumped) {
-  EnrolOnPlace(membership_, this, WritesTold::kEach, WatchedTriggerOf(dumped_));
+  EnrolOnPlace(
+      membership_, Observer(this), WritesTold::kEach,
+      WatchedTriggerOf(dumped_));
 }
 
 DumpWatch::~DumpWatch() = default;
@@ -212,7 +214,8 @@ void DumpWatch::FollowReferent(value::ObjectRef now) {
   if (referent_) {
     watched.observable = &ObjectRootOf(referent_)->EventSource();
   }
-  EnrolOnPlace(referent_membership_, this, WritesTold::kEach, watched);
+  EnrolOnPlace(
+      referent_membership_, Observer(this), WritesTold::kEach, watched);
 }
 
 void DumpWatch::Reached() {

@@ -1,10 +1,13 @@
 #pragma once
 
+#include <bit>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <new>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 #include "lyra/runtime/closure.hpp"
 #include "lyra/runtime/effect_storage.hpp"
@@ -12,6 +15,8 @@
 #include "lyra/support/callable_bounds.hpp"
 
 namespace lyra::runtime {
+
+class Reaction;
 
 namespace detail {
 
@@ -40,21 +45,59 @@ LibraryEffect<Effect>::LibraryEffect(Effect effect)
       effect_(std::move(effect)) {
 }
 
-// One effect's bytes, as the run's effect storage handed them out, and its
-// place in the order of the effects holding it. The place lies right in front
-// of the effect, in the same bytes, so keeping an effect once it exists asks
-// for nothing that could fail and leave it unended, and the effect's address
-// alone finds its place, as the place's alone finds the effect.
-struct EffectPlace {
-  EffectPlace* next = nullptr;
-  void* start = nullptr;
-  std::size_t bytes = 0;
-  std::size_t alignment = 0;
-  // The procedure whose operation made the effect, which can have ended by the
-  // time the effect runs, so it is held by value. A report the effect makes
-  // names it, since no process is running to (LRM 20.10).
-  ProcedureContext made_by;
+// The procedure whose operation made an effect, which a report the effect
+// makes names, since no process is running to (LRM 20.10), in one word that
+// lasts as long as the effect: a reaction, which the run keeps until it ends,
+// or a copy of what any other code runs as, kept in the effect's own bytes,
+// since a thread can have ended by the time its effect runs. The low bit says
+// which, as an LLVM `PointerIntPair` keeps a flag in a pointer's alignment.
+class EffectMaker {
+ public:
+  using Kind = std::variant<const Reaction*, const ProcedureContext*>;
+
+  explicit EffectMaker(const Reaction& reaction) noexcept
+      : word_(std::bit_cast<std::uintptr_t>(&reaction)) {
+  }
+  explicit EffectMaker(const ProcedureContext& copy) noexcept
+      : word_(std::bit_cast<std::uintptr_t>(&copy) | kCopy) {
+  }
+
+  [[nodiscard]] auto Get() const noexcept -> Kind {
+    if ((word_ & kCopy) != 0) {
+      return std::bit_cast<const ProcedureContext*>(word_ & ~kCopy);
+    }
+    return std::bit_cast<const Reaction*>(word_);
+  }
+
+ private:
+  static constexpr std::uintptr_t kCopy = 1;
+
+  std::uintptr_t word_;
 };
+
+// One effect's place in the order of the effects holding it, who made it, and
+// how many bytes the run's effect storage handed out for it at which
+// alignment, so they go back as they came: an allocation by placement new
+// is told the alignment every object of its size may need, not the one its
+// type has, so the bytes, not the effect's type, say how they were handed out.
+// The place lies right in front of the effect, in the same bytes, so keeping an
+// effect once it exists asks for nothing that could fail and leave it unended,
+// and the effect's address alone finds its place, as the place's alone finds
+// the effect. A copy of its maker, where it holds one, lies right behind the
+// effect.
+struct EffectPlace {
+  EffectPlace* next;
+  EffectMaker made_by;
+  std::uint32_t bytes;
+  std::uint32_t alignment;
+};
+// Every pending effect holds one, so its size is fixed here, and growing it is
+// a decision of its own.
+static_assert(sizeof(EffectPlace) == 24);
+
+// What the procedure that made an effect runs as.
+[[nodiscard]] auto ProcedureOf(const EffectMaker& maker) noexcept
+    -> ProcedureContext;
 
 }  // namespace detail
 
@@ -158,7 +201,8 @@ class DeferredEffects {
   void Drain(const Run& run) {
     while (detail::EffectPlace* place = PopFront()) {
       const OwnedEffect held(place, *storage_);
-      run(place->made_by, [&held] { held.Call(); });
+      const ProcedureContext made_by = detail::ProcedureOf(place->made_by);
+      run(made_by, [&held] { held.Call(); });
     }
   }
 

@@ -5,7 +5,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
+#include <new>
 #include <optional>
 #include <span>
 #include <string>
@@ -15,6 +17,15 @@
 
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/support/region.hpp"
+
+// Blocks of the C library, taken and given back without the allocation
+// functions, and the bytes one holds as the C library made it, which is the
+// same whenever it is asked. Defined in C, so the program's allocation
+// functions and the runtime's own records reach the C library one way.
+extern "C" auto LyraHostAllocate(std::size_t size, std::size_t alignment)
+    -> void*;
+extern "C" auto LyraHostBlockSize(void* block) -> std::size_t;
+extern "C" void LyraHostRelease(void* block);
 
 namespace lyra::runtime {
 
@@ -81,23 +92,86 @@ struct ProcedureWork {
   Usage usage;
 };
 
+// How many bytes the blocks the run has taken and not given back hold, counted
+// on the thread charging began on, from when it began: now, as the last
+// ranking of the reactions left them, and the most at any moment of a ranking
+// and at any other moment. Counted from a start, so what a design holds is
+// read as the difference between two runs.
+struct HeldBytes {
+  std::int64_t now = 0;
+  std::int64_t after_ranking = 0;
+  std::int64_t most_while_ranking = 0;
+  std::int64_t most_while_not_ranking = 0;
+  bool ranking = false;
+};
+
+// Where an uncounted allocator of any type takes its blocks: the C library
+// itself, which holds nothing of the allocator's, so every allocator taking
+// blocks there is this, and one made from another, whatever their types, is
+// a copy of it.
+struct UncountedBlocks {};
+
+// An allocator taking blocks from the C library itself rather than through the
+// allocation functions, so what the counting keeps is no part of what it
+// counts, as a heap profiler keeps its own records off the heap it profiles.
+template <class T>
+struct UncountedAllocator : UncountedBlocks {
+  using value_type = T;
+
+  UncountedAllocator() = default;
+  explicit(false) UncountedAllocator(const UncountedBlocks& blocks) noexcept
+      : UncountedBlocks(blocks) {
+  }
+
+  // A block that cannot be taken fails as the C++ library's allocator does
+  // ([allocator.members]), since no error Lyra reports could be built where
+  // building it allocates.
+  [[nodiscard]] auto allocate(std::size_t count) -> T* {
+    void* const block = LyraHostAllocate(count * sizeof(T), alignof(T));
+    if (block == nullptr) {
+      throw std::bad_alloc();
+    }
+    return static_cast<T*>(block);
+  }
+  // The allocator requirements hand the count back with the block, and the C
+  // library gives a block back by its address alone, so the count goes unread.
+  // NOLINTNEXTLINE(readability-named-parameter)
+  void deallocate(T* block, std::size_t) noexcept {
+    LyraHostRelease(block);
+  }
+
+  friend auto operator==(const UncountedAllocator&, const UncountedAllocator&)
+      -> bool = default;
+};
+
 // What a counting run keeps: its counts, the region whose execution is under
 // way with what has run in it, and what each owner of its work spent. The
 // process holds one, as a compiler holds its statistics, because what ends has
 // to leave it and reaches no run to do so.
 struct KeptWork {
   RunWork counts;
+  HeldBytes held;
   std::optional<support::Region> executing;
-  std::unordered_set<const Schedulable*> ran_in_execution;
+  std::unordered_set<
+      const Schedulable*, std::hash<const Schedulable*>, std::equal_to<>,
+      UncountedAllocator<const Schedulable*>>
+      ran_in_execution;
   // Each procedure's work at its identity's number, so the first is the run's
-  // own, which belongs to no procedure. A deque, because an allocation charged
-  // while it grows is charged to an entry it already holds.
-  std::deque<ProcedureWork> procedures = std::deque<ProcedureWork>(1);
-  std::map<const Scope*, Usage> scopes;
+  // own, which belongs to no procedure. A deque, because what is charged is an
+  // entry's, which growing it must not move.
+  std::deque<ProcedureWork, UncountedAllocator<ProcedureWork>> procedures =
+      std::deque<ProcedureWork, UncountedAllocator<ProcedureWork>>(1);
+  std::map<
+      const Scope*, Usage, std::less<>,
+      UncountedAllocator<std::pair<const Scope* const, Usage>>>
+      scopes;
   // The scopes being built, innermost last, each with what was charged before
   // it: a scope's construction begins and ends in two calls with no frame of
   // the library spanning them.
-  std::vector<std::pair<const Scope*, Usage*>> being_built;
+  std::vector<
+      std::pair<const Scope*, Usage*>,
+      UncountedAllocator<std::pair<const Scope*, Usage*>>>
+      being_built;
 
   // What is charged holds addresses into it, so it stays where it was made.
   KeptWork() = default;
@@ -128,6 +202,9 @@ struct KeptWork {
   // `scope`'s construction begins, and ends; what runs between is its own.
   void BuildingBegins(const Scope& scope);
   void BuildingEnds(const Scope& scope);
+  // The reactions are ranked between the two.
+  void RankingBegins();
+  void RankingEnds();
 };
 
 [[nodiscard]] auto TheKeptWork() -> KeptWork&;
@@ -138,19 +215,23 @@ struct KeptWork {
 // is charged to the owner in force as it is made.
 class Charging {
  public:
-  // Charging begins, to `run`, on the thread the program starts on.
-  static void Begin(Usage& run);
+  // Charging begins, to `run`, on the thread the program starts on, and what
+  // is held is kept in `held`.
+  static void Begin(Usage& run, HeldBytes& held);
   // Charged to `next` from now on; answers what was charged until now.
   // Called only on the thread charging began on.
   static auto SwitchTo(Usage& next) -> Usage&;
-  // `size` bytes were allocated: charged to nothing before charging begins,
-  // or on another thread.
-  static void Allocated(std::size_t size);
+  // `size` bytes were allocated, in a block of `block` bytes; a block of
+  // `block` bytes was given back. Counted nowhere before charging begins, or
+  // on another thread.
+  static void Allocated(std::size_t size, std::size_t block);
+  static void Released(std::size_t block);
 
  private:
-  // Read by every allocation, so it needs no initialization at run time, which
-  // an allocation made before it could not wait for.
+  // Read by every allocation, so they need no initialization at run time,
+  // which an allocation made before it could not wait for.
   static constinit thread_local Usage* charged_;
+  static constinit thread_local HeldBytes* held_;
   static constinit thread_local std::chrono::steady_clock::time_point since_;
 };
 
@@ -180,6 +261,28 @@ class ChargedTo {
 
  private:
   Usage* outer_ = nullptr;
+};
+
+// A ranking of the reactions is under way while it stands, however it is left.
+// Built where `kCounts` is false it does nothing, as `ChargedTo` does.
+template <bool kCounts>
+class RankingUnderWay {
+ public:
+  RankingUnderWay() {
+    if constexpr (kCounts) {
+      TheKeptWork().RankingBegins();
+    }
+  }
+  ~RankingUnderWay() {
+    if constexpr (kCounts) {
+      TheKeptWork().RankingEnds();
+    }
+  }
+
+  RankingUnderWay(const RankingUnderWay&) = delete;
+  auto operator=(const RankingUnderWay&) -> RankingUnderWay& = delete;
+  RankingUnderWay(RankingUnderWay&&) = delete;
+  auto operator=(RankingUnderWay&&) -> RankingUnderWay& = delete;
 };
 
 // The file the run's options ask its statistics to be written to, the last of

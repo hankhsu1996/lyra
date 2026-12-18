@@ -5,6 +5,7 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/support/region.hpp"
+#include "lyra/support/scope_execution.hpp"
 
 namespace lyra::runtime {
 
@@ -44,6 +45,8 @@ struct RegionSet {
     }
     std::unreachable();
   }
+
+  auto operator<=>(const RegionSet&) const = default;
 };
 
 inline constexpr RegionSet kActiveRegionSet{
@@ -54,5 +57,17 @@ inline constexpr RegionSet kReactiveRegionSet{
     .active = support::Region::kReactive,
     .inactive = support::Region::kReInactive,
     .nba = support::Region::kReNba};
+
+// Where the design's code runs and where a program's does (LRM 24.3.1).
+[[nodiscard]] constexpr auto RegionsOf(support::ScopeExecution execution)
+    -> RegionSet {
+  switch (execution) {
+    case support::ScopeExecution::kDesign:
+      return kActiveRegionSet;
+    case support::ScopeExecution::kProgram:
+      return kReactiveRegionSet;
+  }
+  std::unreachable();
+}
 
 }  // namespace lyra::runtime
