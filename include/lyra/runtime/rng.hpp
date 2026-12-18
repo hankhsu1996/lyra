@@ -1,8 +1,6 @@
 #pragma once
 
-#include <array>
 #include <bit>
-#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -62,30 +60,28 @@ class DrawRng {
   }
 
   // The hierarchical-seeding step (LRM 18.14.1): the generator of something
-  // this one's owner creates. It takes its whole state from here, a step for
-  // each word of it, so that as many distinct generators can be made as the
-  // state has values and not as a 32-bit seed has.
+  // this one's owner creates. It takes its whole state from here, four steps
+  // of it, so that as many distinct generators can be made as the state has
+  // values and not as a 32-bit seed has.
   [[nodiscard]] auto Split() -> DrawRng {
-    std::array<std::uint64_t, kStateWords> taken{};
-    for (std::uint64_t& word : taken) {
-      word = Step();
-    }
-    return DrawRng{(taken[0] << 1U) | 1U, taken[1], taken[2], taken[3]};
-  }
-
-  // Steps as a split does and makes nothing, as a standard engine's
-  // `discard` steps past values nobody reads: the generator of something
-  // created that never draws.
-  void DiscardSplit() {
-    for (std::size_t step = 0; step < kStateWords; ++step) {
-      Step();
-    }
+    const std::uint64_t addend = (Step() << 1U) | 1U;
+    const std::uint64_t congruential = Step();
+    const std::uint64_t xor_low = Step();
+    const std::uint64_t xor_high = Step();
+    return DrawRng{addend, congruential, xor_low, xor_high};
   }
 
   // The same step, handing over one word, from which the generator is made
   // where it is first drawn from. It takes one step of this one's state.
   [[nodiscard]] auto SplitToSeed() -> SplitSeed {
     return SplitSeed{Step()};
+  }
+
+  // Steps as `SplitToSeed` does and hands over nothing, as a standard engine's
+  // `discard` steps past values nobody reads: the seed of something created
+  // that can never draw.
+  void DiscardSplitSeed() {
+    Step();
   }
 
   // The generator of the next piece of work this one's owner hands over to run
@@ -121,7 +117,6 @@ class DrawRng {
       -> std::optional<DrawRng>;
 
  private:
-  static constexpr std::size_t kStateWords = 4;
   static constexpr std::uint64_t kGoldenRatio = 0x9e3779b97f4a7c15ULL;
   static constexpr std::uint64_t kSilverRatio = 0x6a09e667f3bcc909ULL;
   static constexpr std::uint64_t kMultiplier = 0xd1342543de82ef95ULL;
@@ -205,11 +200,11 @@ class InitializationRng {
     return source_.SplitToSeed();
   }
 
-  // Skips the generator of a static process that never draws, which still
-  // holds its place among the ones handed out, so what every later one is
-  // handed does not depend on whether a process before it draws.
-  void DiscardSplit() {
-    source_.DiscardSplit();
+  // Skips the seed of a static process that can never draw, which still holds
+  // its place among the ones handed out, so what every later one is handed
+  // does not depend on whether a process before it draws.
+  void DiscardSplitSeed() {
+    source_.DiscardSplitSeed();
   }
 
  private:

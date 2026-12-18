@@ -1506,7 +1506,7 @@ void RegisterReaction(
 }
 
 void SeedCarriedDriver(Scope* unit_instance) {
-  unit_instance->InitializationSeeds().DiscardSplit();
+  unit_instance->InitializationSeeds().DiscardSplitSeed();
 }
 
 void Exit(RuntimeEffects& runtime, base::SourceLocation at) {
