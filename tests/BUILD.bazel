@@ -983,11 +983,12 @@ cc_test(
     ],
 )
 
-# Each design is compiled at one size and at twice that, on both backends, and
-# what each run left is held to the design's size, so the cost is two compiles
-# per design on each backend and is spread over shards. The execution backend
-# links a program with the host C++ compiler, whichever one the executing
-# machine has.
+# Each design is compiled at one size, at one and a half times it and at twice
+# it, on both backends, and what each run left is held to the design's size, so
+# the cost is three compiles per design on each backend. The cases are spread
+# over as many shards as keep the slowest near the slowest single case, so this
+# test is not the one the gate waits on. The execution backend links a program
+# with the host C++ compiler, whichever one the executing machine has.
 cc_test(
     name = "growth_tests",
     size = "medium",
@@ -998,7 +999,7 @@ cc_test(
         "growth/*.yaml",
         "paths/*.growth.yaml",
     ]),
-    shard_count = 8,
+    shard_count = 48,
     deps = [
         ":framework",
         "//:base",

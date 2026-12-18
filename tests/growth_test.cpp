@@ -864,10 +864,15 @@ namespace {
 
 using lyra::test::GrowthSubject;
 
+// Every design along one path, then every design along the next. A sharded run
+// gives test number i to shard i modulo the shard count, and one path costs
+// about twice the other, so each design's two paths side by side would put
+// every case of the costlier path on the same half of the shards.
 auto Subjects() -> std::vector<GrowthSubject> {
+  const std::vector<GrowthCase> cases = LoadCorpus().cases;
   std::vector<GrowthSubject> subjects;
-  for (const GrowthCase& growth : LoadCorpus().cases) {
-    for (const Path path : kPaths) {
+  for (const Path path : kPaths) {
+    for (const GrowthCase& growth : cases) {
       subjects.push_back(GrowthSubject{.growth = growth, .path = path});
     }
   }

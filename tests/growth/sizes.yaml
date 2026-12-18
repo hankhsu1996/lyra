@@ -2,9 +2,9 @@
 # is compiled again at twice that and at one and a half times it, and the runs
 # are held to each other.
 #
-# A size is chosen so that the larger run takes long enough to time and stays
-# inside what the front end allows a generate loop to count, or a vector to be
-# wide, and so that a value whose size follows N, and a procedure whose locals
+# A size is chosen so that the larger run stays inside what the front end
+# allows a generate loop to count, or a vector to be wide, and so that a value
+# whose size follows N, and a procedure whose locals
 # follow N, are on the same side of what a frame keeps in every run, since what
 # is past it is held through a box of a type of its own. Where what a step adds
 # turns on the index it adds, repeating every few indices, half of N is a whole
