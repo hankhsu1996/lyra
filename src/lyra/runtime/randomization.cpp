@@ -76,7 +76,7 @@ auto RandomizationModes::CycleOf(
 }
 
 auto StaticRandomizationModes() -> RandomizationModes& {
-  static RandomizationModes modes;
+  static RandomizationModes& modes = *new RandomizationModes();
   return modes;
 }
 

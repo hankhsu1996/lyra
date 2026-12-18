@@ -31,7 +31,7 @@ struct Counters {
 };
 
 auto TheCounters() -> Counters& {
-  static Counters counters;
+  static Counters& counters = *new Counters();
   return counters;
 }
 

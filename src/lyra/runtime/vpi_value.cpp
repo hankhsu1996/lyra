@@ -368,7 +368,7 @@ auto IntegralToWrite(const IntegralShape& shape, const s_vpi_value& value)
 }  // namespace
 
 auto ReadValueStore() -> VpiValueStore& {
-  static thread_local VpiValueStore store;
+  static thread_local VpiValueStore& store = *new VpiValueStore();
   return store;
 }
 

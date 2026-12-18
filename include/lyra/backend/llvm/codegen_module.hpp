@@ -337,9 +337,6 @@ class CodeGenModule {
   // What ends the storage of a member held as `storage`, handed where it is.
   auto MemberStorageDestructor(support::DeclaredMemberStorage storage)
       -> llvm::Function*;
-  // What registers a function to run on an object when the program exits (C++
-  // ABI 3.3.6.3): handed the function, the object and this module's handle.
-  auto AtExit() -> llvm::FunctionCallee;
 
   auto DeclareCallable(lir::FunctionId id) -> llvm::Function*;
   // The type of a function taking `params` and answering `result`, as this

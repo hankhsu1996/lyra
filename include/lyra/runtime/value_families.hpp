@@ -1,6 +1,7 @@
 #pragma once
 
 #include "lyra/runtime/coroutine.hpp"
+#include "lyra/runtime/no_destructor.hpp"
 #include "lyra/runtime/sampled_history.hpp"
 #include "lyra/runtime/takeover.hpp"
 #include "lyra/runtime/value_cell.hpp"
@@ -56,6 +57,13 @@ extern template class Var<value::Real>;
 extern template class Var<value::ShortReal>;
 extern template class Var<value::UnmanagedRef>;
 extern template class Var<value::ObjectRef>;
+
+// What a variable of static storage duration is declared as.
+extern template union NoDestructor<Var<value::String>>;
+extern template union NoDestructor<Var<value::Real>>;
+extern template union NoDestructor<Var<value::ShortReal>>;
+extern template union NoDestructor<Var<value::UnmanagedRef>>;
+extern template union NoDestructor<Var<value::ObjectRef>>;
 
 extern template class CellRareState<ValueStorageCore<value::String>>;
 extern template class CellRareState<ValueStorageCore<value::Real>>;

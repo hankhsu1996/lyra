@@ -31,11 +31,11 @@ using OpenedStream = std::unique_ptr<std::FILE, decltype(&std::fclose)>;
 // nothing can act on loses at most what the buffer holds.
 //
 // Every operation on the file is an output operation of the design
-// (`OutputOperation`), which does nothing once a stop has cut the design's
-// output: the stop's ending then hands over what the file holds, and nothing
-// changes it meanwhile. A hand-over a stop interrupts, on a descriptor that may
-// never take what it is offered, keeps what it has not handed over and
-// leaves, so the stop is taken.
+// (`OutputOperation`), which does nothing once the design's thread has let go
+// of its output for an ending: that ending then hands over what the file
+// holds, and nothing changes it meanwhile. A hand-over an ending's request
+// interrupts, on a descriptor that may never take what it is offered, keeps
+// what it has not handed over and leaves, so the request is taken.
 //
 // Foreign code (LRM 35) writes the C library's stream on the same descriptor,
 // where there is one. Each side hands what it holds over before the other
@@ -105,10 +105,10 @@ class File {
   // Whether a read has found nothing left (LRM 21.3.8).
   [[nodiscard]] auto AtEnd() const -> bool;
 
-  // What the design wrote reaches the descriptor, or, where a stop arrived
-  // meanwhile, as much of it as the descriptor took, the rest kept. Answers
-  // whether the file now holds none of it: false where a stop left some kept,
-  // or the output is cut.
+  // What the design wrote reaches the descriptor, or, where an ending asked
+  // for the output meanwhile, as much of it as the descriptor took, the rest
+  // kept. Answers whether the file now holds none of it: false where such a
+  // request left some kept, or the output is cut.
   auto HandOver() -> bool;
 
   // Foreign code is about to run, and may write this descriptor's C stream.

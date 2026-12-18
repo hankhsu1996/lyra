@@ -23,16 +23,18 @@ concept HasDeclaredDefault = requires { T::DeclaredDefault(); };
 // 6-7, Table 7-1): the default a type's declaration states, and otherwise what
 // its own default construction builds, as a C++ class's value-initialized
 // object is. It is of the type alone, so every array of one element type and
-// every variable of one type share it.
+// every variable of one type share it. Neither it nor the one below is ever
+// ended, since the design's thread may still read it when foreign code ends
+// the process on another thread ([basic.start.term]/7).
 template <typename T>
 [[nodiscard]] auto DefaultOf() -> const T& {
-  static const T element_default = [] {
+  static const T& element_default = *new const T([] {
     if constexpr (HasDeclaredDefault<T>) {
       return T::DeclaredDefault();
     } else {
       return T{};
     }
-  }();
+  }());
   return element_default;
 }
 
@@ -42,7 +44,7 @@ namespace detail {
 // alone, so every array of one element type shares it.
 template <typename T>
 [[nodiscard]] auto DiscardedWriteOf() -> T& {
-  static T discarded;
+  static T& discarded = *new T();
   discarded = DefaultOf<T>();
   return discarded;
 }

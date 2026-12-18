@@ -4374,7 +4374,9 @@ printf '#!SV_LIBRARIES\nlibplain\n' > wrong/no_blank
 // runs on a stack of its own; the check stops at its first report, so a switch
 // it mistook for a fault would be the report printed instead. Built with line
 // tables, the report names the line of each frame. Built without the check, the
-// same program runs to its end.
+// same program runs to its end. Storage the design reads lasts as long as the
+// process, so foreign code ending the process while the design runs on leaves
+// the check nothing to report.
 TEST(LyraBuild, AProgramBuiltToCheckItsMemoryReportsAReadOfFreedStorage) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -4382,31 +4384,51 @@ TEST(LyraBuild, AProgramBuiltToCheckItsMemoryReportsAReadOfFreedStorage) {
   ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
 
   const auto src = *tmp_or / "test.sv";
-  std::ofstream(src) << "module Test;\n"
-                     << "  import \"DPI-C\" context task pause();\n"
-                     << "  import \"DPI-C\" function string gone();\n"
-                     << "  import \"DPI-C\" function void fault();\n"
-                     << "  export \"DPI-C\" task wait_a_step;\n"
-                     << "  task wait_a_step();\n"
-                     << "    #1;\n"
-                     << "  endtask\n"
-                     << "  int steps;\n"
-                     << "  initial begin\n"
-                     << "    string text;\n"
-                     << "    $dumpfile(\"trace.vcd\");\n"
-                     << "    $dumpvars;\n"
-                     << "    steps = 1;\n"
-                     << "    pause();\n"
-                     << "    $display(\"waited at %0t\", $time);\n"
-                     << "    if ($test$plusargs(\"fault\")) fault();\n"
-                     << "    text = gone();\n"
-                     << "    $display(\"read %0d characters\", text.len());\n"
-                     << "  end\n"
-                     << "endmodule\n";
+  std::ofstream(src)
+      << "package p;\n"
+      << "  string s = \"a\";\n"
+      << "  class C;\n"
+      << "    static string cs = \"c\";\n"
+      << "  endclass\n"
+      << "  function void grow();\n"
+      << "    static string fs = \"f\";\n"
+      << "    s = s.len() > 64 ? \"a\" : {s, \"b\"};\n"
+      << "    C::cs = C::cs.len() > 64 ? \"c\" : {C::cs, \"d\"};\n"
+      << "    fs = fs.len() > 64 ? \"f\" : {fs, \"g\"};\n"
+      << "  endfunction\n"
+      << "endpackage\n"
+      << "module Test;\n"
+      << "  import \"DPI-C\" context task pause();\n"
+      << "  import \"DPI-C\" function string gone();\n"
+      << "  import \"DPI-C\" function void fault();\n"
+      << "  import \"DPI-C\" function void exit_elsewhere();\n"
+      << "  export \"DPI-C\" task wait_a_step;\n"
+      << "  task wait_a_step();\n"
+      << "    #1;\n"
+      << "  endtask\n"
+      << "  int steps;\n"
+      << "  initial begin\n"
+      << "    string text;\n"
+      << "    $dumpfile(\"trace.vcd\");\n"
+      << "    $dumpvars;\n"
+      << "    steps = 1;\n"
+      << "    if ($test$plusargs(\"exit_elsewhere\")) begin\n"
+      << "      exit_elsewhere();\n"
+      << "      forever p::grow();\n"
+      << "    end\n"
+      << "    pause();\n"
+      << "    $display(\"waited at %0t\", $time);\n"
+      << "    if ($test$plusargs(\"fault\")) fault();\n"
+      << "    text = gone();\n"
+      << "    $display(\"read %0d characters\", text.len());\n"
+      << "  end\n"
+      << "endmodule\n";
   const auto foreign = *tmp_or / "foreign.c";
   std::ofstream(foreign)
+      << "#include <pthread.h>\n"
       << "#include <stdlib.h>\n"
       << "#include <string.h>\n"
+      << "#include <time.h>\n"
       << "#include \"dpi.h\"\n"
       << "int pause(void) {\n"
       << "  return wait_a_step();\n"
@@ -4419,6 +4441,16 @@ TEST(LyraBuild, AProgramBuiltToCheckItsMemoryReportsAReadOfFreedStorage) {
       << "}\n"
       << "void fault(void) {\n"
       << "  *(volatile int*)0 = 0;\n"
+      << "}\n"
+      << "static void* ExitSoon(void* unused) {\n"
+      << "  struct timespec wait = {0, 50 * 1000 * 1000};\n"
+      << "  nanosleep(&wait, NULL);\n"
+      << "  exit(3);\n"
+      << "  return unused;\n"
+      << "}\n"
+      << "void exit_elsewhere(void) {\n"
+      << "  pthread_t elsewhere;\n"
+      << "  pthread_create(&elsewhere, NULL, ExitSoon, NULL);\n"
       << "}\n";
 
   const auto program = *tmp_or / "program";
@@ -4476,6 +4508,18 @@ TEST(LyraBuild, AProgramBuiltToCheckItsMemoryReportsAReadOfFreedStorage) {
     const std::string faulted_trace = ReadWholeFile(*tmp_or / "trace.vcd");
     EXPECT_TRUE(faulted_trace.ends_with("#1\n"))
         << label << ": " << faulted_trace;
+
+    // Foreign code's `exit` on a thread of its own ends no storage the
+    // design's thread, running on until the process ends, still reads: a
+    // package's variable, a class's and a function's static one each last as
+    // long as the process.
+    const auto exited_elsewhere = RunChildProcess(
+        program, std::vector<std::string>{"+exit_elsewhere"},
+        std::chrono::seconds{60}, *tmp_or);
+    EXPECT_THAT(exited_elsewhere, ExitedWithCode(3))
+        << label << ": " << exited_elsewhere.stderr_text;
+    EXPECT_FALSE(exited_elsewhere.stderr_text.contains("AddressSanitizer"))
+        << label << ": " << exited_elsewhere.stderr_text;
   }
 
   // A program Lyra starts is told where its sanitizer's symbolizer is, so the
@@ -4506,9 +4550,9 @@ TEST(LyraBuild, AProgramBuiltToCheckItsMemoryReportsAReadOfFreedStorage) {
   const auto debug_run = RunChildProcess(lyra, debug_args);
   EXPECT_THAT(debug_run, ExitedWithCode(Ne(0)))
       << debug_run.stdout_text << debug_run.stderr_text;
-  EXPECT_NE(debug_run.stderr_text.find("test.sv:18:"), std::string::npos)
+  EXPECT_NE(debug_run.stderr_text.find("test.sv:35:"), std::string::npos)
       << debug_run.stderr_text;
-  EXPECT_NE(debug_run.stderr_text.find("foreign.c:10:"), std::string::npos)
+  EXPECT_NE(debug_run.stderr_text.find("foreign.c:12:"), std::string::npos)
       << debug_run.stderr_text;
 
   // One the person running Lyra named stands, here a path with nothing at it.

@@ -195,7 +195,7 @@ class ValueDump {
   // finish it, says so and returns anyway. Every dump is asked before any is
   // waited on. Nothing here is beyond what a signal handler may call.
   void BeginFinishing(SimTime at) noexcept;
-  void AwaitFinished() const noexcept;
+  void AwaitFinished() noexcept;
 
  private:
   void Checkpoint(DumpCheckpoint checkpoint, SimTime now);

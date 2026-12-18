@@ -1068,7 +1068,7 @@ auto OwnedLaidOutCopy(const void* bytes, const void* type)
 // The store only grows, and it grows to what the design declares.
 template <class T>
 auto ProgramLifetime(T value) -> T* {
-  static std::deque<T> stored;
+  static std::deque<T>& stored = *new std::deque<T>();
   stored.push_back(std::move(value));
   return &stored.back();
 }

@@ -11,6 +11,7 @@
 #include "lyra/base/function_ref.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
+#include "lyra/runtime/no_destructor.hpp"
 
 namespace lyra::runtime {
 
@@ -105,6 +106,11 @@ class CancellationTarget {
   std::uint64_t generation_ = 0;
   IntrusiveList<TargetMembership> members_;
 };
+
+// The holder a target of static storage duration is declared as, already
+// compiled in the library: the one target of a class method or a package
+// subroutine is such a target, in every program that has one.
+extern template union NoDestructor<CancellationTarget>;
 
 // A disable target together with the generation it carried when something
 // recorded it (LRM 9.6.2). Whatever recorded it holds only while the two still

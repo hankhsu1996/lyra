@@ -333,6 +333,21 @@ struct CppDispatchTableOf {
 
 void WriteOne(TargetText& out, const CppDispatchTableOf& table);
 
+// The type a variable of static storage duration is declared as: its own type
+// held as an object the program builds and never ends,
+// `lyra::runtime::NoDestructor<T>`, which every name of the variable reaches
+// as `s.value`. Such a variable lives as long as the simulation (LRM 6.21,
+// 8.9), and C++ would otherwise end it at exit while the design's thread can
+// still read it.
+struct CppNoDestructor {
+  CppType of;
+};
+
+void WriteOne(TargetText& out, const CppNoDestructor& holder);
+
+// The member of that holder a name of the variable reaches the variable as.
+[[nodiscard]] auto CppNoDestructorMember() -> std::string_view;
+
 // What ends an object of the class `of`, a class C++ knows whole: every member,
 // then the storage the object was created in,
 // `lyra::runtime::EndObjectOf<C>`.

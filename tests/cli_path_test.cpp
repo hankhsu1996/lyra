@@ -185,6 +185,28 @@ auto KilledOnceAsked(const ProcessOutcome& outcome) -> bool {
   return stopped != nullptr && !stopped->ended.has_value();
 }
 
+// The count each line of `text` holds after `prefix` and nothing else, in the
+// order the lines are written, as a trace's lines and a dump's times are.
+auto CountsIn(std::string_view text, std::string_view prefix)
+    -> std::vector<std::uint64_t> {
+  std::vector<std::uint64_t> counts;
+  for (const auto line : std::views::split(text, '\n')) {
+    const std::string_view whole(line.begin(), line.end());
+    if (!whole.starts_with(prefix)) {
+      continue;
+    }
+    const std::string_view digits = whole.substr(prefix.size());
+    std::uint64_t count = 0;
+    const char* const last = std::to_address(digits.end());
+    const auto [end, error] =
+        std::from_chars(std::to_address(digits.begin()), last, count);
+    if (error == std::errc{} && end == last) {
+      counts.push_back(count);
+    }
+  }
+  return counts;
+}
+
 // What a library's cells are is decided by its own declaration, whoever uses
 // it. A cell it instantiates is its own before anyone else's of that name
 // (LRM 33.4.1.5 names the parent cell's library for the same reason), and its
@@ -5869,39 +5891,20 @@ TEST(LyraRun, ARunStoppedFromOutsideWritesNothingPastTheTimeItSays) {
   EXPECT_TRUE(EndedBy(run, SIGTERM))
       << backend << ": " << Describe(run.end) << "\n"
       << run.stderr_text;
-  // Each line holding a count alone, as the trace and the dump's times do.
-  const auto counts_in = [](std::string_view text, std::string_view prefix) {
-    std::vector<std::uint64_t> counts;
-    for (const auto line : std::views::split(text, '\n')) {
-      const std::string_view whole(line.begin(), line.end());
-      if (!whole.starts_with(prefix)) {
-        continue;
-      }
-      const std::string_view digits = whole.substr(prefix.size());
-      std::uint64_t count = 0;
-      const char* const last = std::to_address(digits.end());
-      const auto [end, error] =
-          std::from_chars(std::to_address(digits.begin()), last, count);
-      if (error == std::errc{} && end == last) {
-        counts.push_back(count);
-      }
-    }
-    return counts;
-  };
   // The stop names the procedure running when it lands, and the time alone
   // where it lands between two of them.
   std::vector<std::uint64_t> said =
-      counts_in(run.stderr_text, "note: in 'Test' at time ");
+      CountsIn(run.stderr_text, "note: in 'Test' at time ");
   std::ranges::copy(
-      counts_in(run.stderr_text, "note: at time "), std::back_inserter(said));
+      CountsIn(run.stderr_text, "note: at time "), std::back_inserter(said));
   ASSERT_EQ(said.size(), 1U) << backend << ": " << run.stderr_text;
   const std::uint64_t stopped_at = said.front();
   const std::vector<std::uint64_t> traced =
-      counts_in(ReadWholeFile(*tmp_or / "trace.txt"), "");
+      CountsIn(ReadWholeFile(*tmp_or / "trace.txt"), "");
   ASSERT_FALSE(traced.empty()) << backend;
   EXPECT_LE(traced.back(), stopped_at) << backend;
   const std::string dump = ReadWholeFile(*tmp_or / "trace.vcd");
-  const std::vector<std::uint64_t> dumped = counts_in(dump, "#");
+  const std::vector<std::uint64_t> dumped = CountsIn(dump, "#");
   ASSERT_FALSE(dumped.empty()) << backend << ": " << dump;
   EXPECT_EQ(dumped.back(), stopped_at) << backend << ": " << dump;
 }
@@ -5935,6 +5938,11 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
       << "  import \"DPI-C\" function void crash_holding_the_stream_list();\n"
       << "  import \"DPI-C\" function void end_by_exit();\n"
       << "  import \"DPI-C\" context function void end_by_finish_then_exit();\n"
+      << "  import \"DPI-C\" function void end_elsewhere_by_exit();\n"
+      << "  import \"DPI-C\" function void end_elsewhere_by_fault();\n"
+      << "  import \"DPI-C\" function void end_elsewhere_holding_signals();\n"
+      << "  import \"DPI-C\" function void end_elsewhere_soon();\n"
+      << "  import \"DPI-C\" function int urge();\n"
       << "  int count, reached, unread, kept;\n"
       << "  int huge[];\n"
       << "  bit gate, filling;\n"
@@ -5962,6 +5970,21 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
       << "    if ($test$plusargs(\"exit\")) end_by_exit();\n"
       << "    if ($test$plusargs(\"finish_then_exit\")) "
          "end_by_finish_then_exit();\n"
+      << "    if ($test$plusargs(\"elsewhere_exit\")) "
+         "end_elsewhere_by_exit();\n"
+      << "    if ($test$plusargs(\"elsewhere_fault\")) "
+         "end_elsewhere_by_fault();\n"
+      << "    if ($test$plusargs(\"elsewhere_signals_held\")) "
+         "end_elsewhere_holding_signals();\n"
+      << "    if ($test$plusargs(\"elsewhere_running\")) begin\n"
+      << "      $display(\"the foreign handler ran %0d times\", urge());\n"
+      << "      end_elsewhere_soon();\n"
+      << "      forever #1 count = count + 1;\n"
+      << "    end\n"
+      << "    if ($test$plusargs(\"elsewhere\")) begin\n"
+      << "      $fdisplay(kept, \"past letting go\");\n"
+      << "      $fclose(kept);\n"
+      << "    end\n"
       << "    if ($test$plusargs(\"recurse\")) reached = deeper(0);\n"
       << "    if ($test$plusargs(\"held_lock\")) "
          "crash_holding_the_stream_list();\n"
@@ -6026,14 +6049,18 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
   };
   // Foreign code that faults while the C library holds the lock over its list
   // of streams, which a dump's writer takes to close its file, and has another
-  // thread abort while that crash ends the run; and foreign code that ends the
-  // process by C's `exit`.
+  // thread abort while that crash ends the run; foreign code that ends the
+  // process by C's `exit`; and foreign code that starts a thread of its own to
+  // exit or fault, and waits until what the design wrote is in its file.
   std::ofstream(*tmp_or / "foreign.c")
       << "#define _GNU_SOURCE\n"
       << "#include <pthread.h>\n"
+      << "#include <signal.h>\n"
       << "#include <stdio.h>\n"
       << "#include <stdlib.h>\n"
+      << "#include <sys/stat.h>\n"
       << "#include <sys/types.h>\n"
+      << "#include <time.h>\n"
       << "#include <unistd.h>\n"
       << "#include \"vpi_user.h\"\n"
       << "static ssize_t Fault(void* cookie, const char* bytes, size_t size) "
@@ -6058,6 +6085,57 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
       << "void end_by_finish_then_exit(void) {\n"
       << "  vpi_control(vpiFinish, 1);\n"
       << "  exit(3);\n"
+      << "}\n"
+      << "static void* ExitHere(void* unused) {\n"
+      << "  exit(3);\n"
+      << "  return unused;\n"
+      << "}\n"
+      << "static void* FaultHere(void* unused) {\n"
+      << "  *(volatile int*)unused = 0;\n"
+      << "  return unused;\n"
+      << "}\n"
+      << "static void AwaitWhatTheDesignWrote(void) {\n"
+      << "  struct timespec wait = {0, 10 * 1000 * 1000};\n"
+      << "  struct stat seen;\n"
+      << "  for (int i = 0; i < 3000; ++i) {\n"
+      << "    if (stat(\"kept.txt\", &seen) == 0 && seen.st_size > 0) return;\n"
+      << "    nanosleep(&wait, NULL);\n"
+      << "  }\n"
+      << "}\n"
+      << "static void EndElsewhere(void* (*end)(void*)) {\n"
+      << "  pthread_t elsewhere;\n"
+      << "  pthread_create(&elsewhere, NULL, end, NULL);\n"
+      << "}\n"
+      << "void end_elsewhere_by_exit(void) {\n"
+      << "  EndElsewhere(ExitHere);\n"
+      << "  AwaitWhatTheDesignWrote();\n"
+      << "}\n"
+      << "void end_elsewhere_by_fault(void) {\n"
+      << "  EndElsewhere(FaultHere);\n"
+      << "  AwaitWhatTheDesignWrote();\n"
+      << "}\n"
+      << "void end_elsewhere_holding_signals(void) {\n"
+      << "  sigset_t every;\n"
+      << "  sigfillset(&every);\n"
+      << "  pthread_sigmask(SIG_BLOCK, &every, NULL);\n"
+      << "  EndElsewhere(ExitHere);\n"
+      << "  while (1) pause();\n"
+      << "}\n"
+      << "static void* ExitSoon(void* unused) {\n"
+      << "  struct timespec wait = {0, 50 * 1000 * 1000};\n"
+      << "  nanosleep(&wait, NULL);\n"
+      << "  exit(3);\n"
+      << "  return unused;\n"
+      << "}\n"
+      << "void end_elsewhere_soon(void) { EndElsewhere(ExitSoon); }\n"
+      << "static volatile sig_atomic_t urged;\n"
+      << "static void Urged(int signal) { urged += signal == SIGURG; }\n"
+      << "__attribute__((constructor)) static void TakeUrgent(void) {\n"
+      << "  signal(SIGURG, Urged);\n"
+      << "}\n"
+      << "int urge(void) {\n"
+      << "  raise(SIGURG);\n"
+      << "  return urged;\n"
       << "}\n";
   const auto program = *tmp_or / "program";
   const auto built = RunLyraFrom(
@@ -6192,7 +6270,7 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
   const auto faulted = RunChildProcess(
       program, std::vector<std::string>{"+recurse"}, std::nullopt, *tmp_or);
   EXPECT_TRUE(faulted.stderr_text.contains(
-      "test.sv:20:3: error: the simulation ran out of stack\n"
+      "test.sv:25:3: error: the simulation ran out of stack\n"
       "note: in 'Test' at time 7\n"))
       << backend << ": " << faulted.stderr_text;
   expect_finished(std::format("{}, faulted: ", backend));
@@ -6230,7 +6308,7 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
       << backend << ": " << Describe(refused.end) << "\n"
       << refused.stderr_text;
   EXPECT_TRUE(refused.stderr_text.contains(
-      "test.sv:20:3: error: the simulation ran out of memory\n"
+      "test.sv:25:3: error: the simulation ran out of memory\n"
       "note: in 'Test' at time 7\n"))
       << backend << ": " << refused.stderr_text;
   expect_finished(std::format("{}, refused memory: ", backend));
@@ -6250,6 +6328,51 @@ TEST(LyraRun, ARunThatEndsUnfinishedLeavesEveryDumpFinished) {
     expect_finished(how);
     expect_kept(how);
   }
+
+  // An ending on a thread foreign code started -- its `exit`, its fault --
+  // leaves what one on the design's thread leaves, once: the design's thread
+  // lets go of its output for that ending, and what it writes from then on
+  // reaches nothing. Where foreign code holds every signal off the design's
+  // thread, which then cannot let go of it, the ending waits for it a while and
+  // delivers nothing, as a kill from outside does.
+  const auto exited_elsewhere =
+      RunChildProcess(program, with("+elsewhere_exit"), kHung, *tmp_or);
+  EXPECT_THAT(exited_elsewhere, ExitedWithCode(3))
+      << backend << ": " << Describe(exited_elsewhere.end) << "\n"
+      << exited_elsewhere.stderr_text;
+  expect_finished(std::format("{}, exit on another thread: ", backend));
+  expect_kept(std::format("{}, exit on another thread: ", backend));
+  const auto faulted_elsewhere =
+      RunChildProcess(program, with("+elsewhere_fault"), kHung, *tmp_or);
+  const auto* faulted_by = std::get_if<Signalled>(&faulted_elsewhere.end);
+  EXPECT_TRUE(faulted_by != nullptr && faulted_by->signal == SIGSEGV)
+      << backend << ": " << Describe(faulted_elsewhere.end) << "\n"
+      << faulted_elsewhere.stderr_text;
+  expect_finished(std::format("{}, fault on another thread: ", backend));
+  expect_kept(std::format("{}, fault on another thread: ", backend));
+  const auto held_off =
+      RunChildProcess(program, with("+elsewhere_signals_held"), kHung, *tmp_or);
+  EXPECT_THAT(held_off, ExitedWithCode(3))
+      << backend << ": " << Describe(held_off.end) << "\n"
+      << held_off.stderr_text;
+  EXPECT_EQ(ReadWholeFile(*tmp_or / "kept.txt"), "") << backend;
+  // A design that runs on while the ending waits for it ends each dump where it
+  // let go of its output, never where it ran on to: the file's last time is
+  // the step after the last it recorded at most. Foreign code that took the
+  // signal the run keeps for itself before the run began is still called for
+  // each one the run did not send.
+  const auto ran_on =
+      RunChildProcess(program, with("+elsewhere_running"), kHung, *tmp_or);
+  EXPECT_THAT(ran_on, ExitedWithCode(3))
+      << backend << ": " << Describe(ran_on.end) << "\n"
+      << ran_on.stderr_text;
+  EXPECT_EQ(ran_on.stdout_text, "the foreign handler ran 1 times\n") << backend;
+  expect_kept(std::format("{}, exit on another thread, running: ", backend));
+  const std::string ran_on_trace = ReadWholeFile(*tmp_or / "trace.vcd");
+  const std::vector<std::uint64_t> ran_on_times = CountsIn(ran_on_trace, "#");
+  ASSERT_GE(ran_on_times.size(), 2U) << backend << ": " << ran_on_trace;
+  EXPECT_LE(ran_on_times.back() - ran_on_times.at(ran_on_times.size() - 2), 1U)
+      << backend << ": " << ran_on_trace;
 
   // A dump the run's own options ask for is finished the same way, here in
   // a format that is whole only once its writer has closed it.

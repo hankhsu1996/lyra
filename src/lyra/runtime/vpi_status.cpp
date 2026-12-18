@@ -18,7 +18,8 @@ namespace {
 // The words of the error are handed out as the structure's characters, so
 // they are kept here until the next routine clears them.
 auto LastError() -> std::optional<VpiErrorReport>& {
-  static thread_local std::optional<VpiErrorReport> error;
+  static thread_local std::optional<VpiErrorReport>& error =
+      *new std::optional<VpiErrorReport>();
   return error;
 }
 
@@ -72,12 +73,12 @@ auto CheckVpiError(p_vpi_error_info error_info_p) -> PLI_INT32 {
 }
 
 auto VpiProduct() -> PLI_BYTE8* {
-  static std::string product{base::kProductName};
+  static std::string& product = *new std::string(base::kProductName);
   return product.data();
 }
 
 auto VpiVersion() -> PLI_BYTE8* {
-  static std::string version{base::LyraVersion()};
+  static std::string& version = *new std::string(base::LyraVersion());
   return version.data();
 }
 

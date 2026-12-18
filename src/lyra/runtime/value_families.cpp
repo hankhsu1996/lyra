@@ -20,6 +20,12 @@ template class Var<value::ShortReal>;
 template class Var<value::UnmanagedRef>;
 template class Var<value::ObjectRef>;
 
+template union NoDestructor<Var<value::String>>;
+template union NoDestructor<Var<value::Real>>;
+template union NoDestructor<Var<value::ShortReal>>;
+template union NoDestructor<Var<value::UnmanagedRef>>;
+template union NoDestructor<Var<value::ObjectRef>>;
+
 template class CellRareState<ValueStorageCore<value::String>>;
 template class CellRareState<ValueStorageCore<value::Real>>;
 template class CellRareState<ValueStorageCore<value::ShortReal>>;

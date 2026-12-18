@@ -53,7 +53,8 @@ class ValueDumps {
   // The run has bound its design and fixed its precision: a dump the options
   // ask for, which the design does not take over, starts at time zero or where
   // its window opens. From here each ending the process can act on finishes
-  // the dumps, save a crash after a stop's cut.
+  // the dumps, save a crash after a stop's cut and an ending on another thread
+  // the design's thread never lets go of its output for.
   void Begin(RuntimeEffects& runtime, Scope& root, std::int8_t precision_power);
   // Ends every file, reporting a failure to write one.
   void End();
@@ -88,8 +89,7 @@ class ValueDumps {
   // Every dump's writer is asked to write each time step recorded and end the
   // file at `at`, and is then waited on.
   void BeginFinishingAtEnding(SimTime at) noexcept;
-  void AwaitFinishedAtEnding() const noexcept;
-  friend void BeginFinishingDumps() noexcept;
+  void AwaitFinishedAtEnding() noexcept;
   friend void BeginFinishingDumps(SimTime at) noexcept;
   friend void AwaitFinishedDumps() noexcept;
 
@@ -203,12 +203,10 @@ void DumpPortsFlush(RuntimeEffects& runtime, const value::String& name);
 
 // The run is ending without reaching its end: every dump file of the run, where
 // one has begun, is to hold each time step it recorded and be ended at `at`,
-// or, where none is given, at the time the run stands at. The writers are
-// asked first, and work while the ending does what else it has to; the wait
-// returns once each file is ended, or is named on the error stream as one its
-// writer can no longer end. Nothing here is beyond what a signal handler may
-// call.
-void BeginFinishingDumps() noexcept;
+// where the design's thread let go of its output. The writers are asked first,
+// and work while the ending does what else it has to; the wait returns once
+// each file is ended, or is named on the error stream as one its writer can no
+// longer end. Nothing here is beyond what a signal handler may call.
 void BeginFinishingDumps(SimTime at) noexcept;
 void AwaitFinishedDumps() noexcept;
 

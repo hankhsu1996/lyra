@@ -346,8 +346,10 @@ void WriteNamedEntity(
               Write(out, owner, "::");
             }
             Write(
-                out, CppStaticPropertyName(
-                         owner_cls.named_static_properties, r.prop));
+                out,
+                CppStaticPropertyName(
+                    owner_cls.named_static_properties, r.prop),
+                ".", CppNoDestructorMember());
           },
           // Qualified by the unit's namespace even inside that unit, because
           // inside a class a member of the same name would be found first.
@@ -359,7 +361,8 @@ void WriteNamedEntity(
                         unit,
                         unit.static_variables.Get(r.variable).defining_unit)),
                 "::",
-                CppStaticVariableName(unit.named_static_variables, r.variable));
+                CppStaticVariableName(unit.named_static_variables, r.variable),
+                ".", CppNoDestructorMember());
           },
           [&](const mir::FunctionRef& r) {
             std::visit(

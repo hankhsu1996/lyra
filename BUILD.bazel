@@ -3,7 +3,7 @@ load("@lyra_ports//:ports.bzl", "PORTS")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_static_library.bzl", "cc_static_library")
-load("//tools/bazel:copts.bzl", "LYRA_COPTS")
+load("//tools/bazel:copts.bzl", "LYRA_COPTS", "RUNTIME_COPTS")
 load("//tools/bazel:embed.bzl", "embedded_text")
 load("//tools/bazel:notices.bzl", "notices")
 load("//tools/bazel:ports.bzl", "port_store")
@@ -92,7 +92,7 @@ cc_library(
     name = "base",
     srcs = glob(["src/lyra/base/*.cpp"]) + [":lyra_version_text"],
     hdrs = glob(["include/lyra/base/*.hpp"]),
-    copts = LYRA_COPTS,
+    copts = RUNTIME_COPTS,
     includes = ["include"],
     visibility = ["//visibility:public"],
 )
@@ -115,7 +115,7 @@ cc_library(
     name = "support",
     srcs = glob(["src/lyra/support/*.cpp"]),
     hdrs = glob(["include/lyra/support/*.hpp"]),
-    copts = LYRA_COPTS,
+    copts = RUNTIME_COPTS,
     includes = ["include"],
     visibility = ["//visibility:public"],
     deps = [
@@ -218,7 +218,7 @@ cc_library(
     name = "source",
     srcs = glob(["src/lyra/source/*.cpp"]),
     hdrs = glob(["include/lyra/source/*.hpp"]),
-    copts = LYRA_COPTS,
+    copts = RUNTIME_COPTS,
     includes = ["include"],
     visibility = ["//visibility:public"],
     deps = [
@@ -230,7 +230,7 @@ cc_library(
     name = "diag",
     srcs = glob(["src/lyra/diag/*.cpp"]),
     hdrs = glob(["include/lyra/diag/*.hpp"]),
-    copts = LYRA_COPTS,
+    copts = RUNTIME_COPTS,
     includes = ["include"],
     visibility = ["//visibility:public"],
     deps = [
@@ -255,7 +255,7 @@ cc_library(
     name = "value",
     srcs = glob(["src/lyra/value/*.cpp"]),
     hdrs = glob(["include/lyra/value/*.hpp"]),
-    copts = LYRA_COPTS,
+    copts = RUNTIME_COPTS,
     includes = ["include"],
     visibility = ["//visibility:public"],
     deps = [
@@ -270,7 +270,7 @@ cc_library(
 cc_library(
     name = "abi",
     hdrs = glob(["include/lyra/abi/*.hpp"]),
-    copts = LYRA_COPTS,
+    copts = RUNTIME_COPTS,
     includes = ["include"],
     visibility = ["//visibility:public"],
     deps = [
@@ -319,7 +319,7 @@ cc_library(
         "//conditions:default": [],
     }),
     hdrs = glob(["include/lyra/runtime/*.hpp"]),
-    copts = LYRA_COPTS,
+    copts = RUNTIME_COPTS,
     includes = ["include"],
     visibility = ["//visibility:public"],
     deps = [

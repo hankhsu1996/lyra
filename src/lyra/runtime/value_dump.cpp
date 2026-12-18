@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
@@ -40,6 +39,7 @@
 #include "lyra/runtime/scope.hpp"
 #include "lyra/runtime/signal_watcher.hpp"
 #include "lyra/runtime/synchronization_object.hpp"
+#include "lyra/runtime/thread_progress.hpp"
 #include "lyra/runtime/value_dumps.hpp"
 #include "lyra/runtime/wakeup.hpp"
 #include "lyra/support/region.hpp"
@@ -382,8 +382,7 @@ class DumpOutput {
     if (WrittenHere()) {
       return;
     }
-    finishing_asked_at_ = ReadClock(CLOCK_MONOTONIC);
-    ran_when_asked_ = ReadClock(writer_clock_);
+    finishing_progress_.emplace(writer_clock_);
     finish_at_.store(at);
     finishing_.store(true);
     // Woken whether or not it is seen to sleep: the ending may have begun
@@ -393,33 +392,19 @@ class DumpOutput {
   }
 
   // Whether the file an ending asked to finish is ended. The ending waits for
-  // it while the writer runs, which the writer's own CPU clock tells from
-  // outside. A writer that has not run for `kIdleLimit` waits on something
-  // that will not come -- a lock the crashed thread holds, a reader that
-  // stopped reading -- and one still running `kTimeLimit` after it was asked
-  // may never finish, as one spinning on such a lock rather than sleeping does,
-  // so either is given up, and the process ends anyway.
-  [[nodiscard]] auto AwaitFinished() const noexcept -> bool {
-    if (WrittenHere()) {
+  // it only while the writer is worth waiting for, and a writer given up is
+  // left as it stands while the process ends anyway. One never asked to finish
+  // has nothing to be waited for.
+  [[nodiscard]] auto AwaitFinished() noexcept -> bool {
+    if (WrittenHere() || !finishing_progress_.has_value()) {
       return false;
     }
-    std::chrono::nanoseconds ran = ran_when_asked_;
-    std::chrono::nanoseconds idle_since = finishing_asked_at_;
-    while (true) {
-      if (finished_.ClosedForGoodWithin(kLookInterval)) {
-        return true;
-      }
-      const std::chrono::nanoseconds now = ReadClock(CLOCK_MONOTONIC);
-      const std::chrono::nanoseconds running = ReadClock(writer_clock_);
-      if (running != ran) {
-        ran = running;
-        idle_since = now;
-      }
-      if (now - idle_since >= kIdleLimit ||
-          now - finishing_asked_at_ >= kTimeLimit) {
+    while (!finished_.ClosedForGoodWithin(ThreadProgress::kLookInterval)) {
+      if (!finishing_progress_->WorthWaiting()) {
         return false;
       }
     }
+    return true;
   }
 
  private:
@@ -457,25 +442,6 @@ class DumpOutput {
   // call is paid once for many steps.
   static constexpr std::uint64_t kUnits = 1024;
   static constexpr std::uint64_t kWakeAfter = 256;
-
-  // How an ending waits on a writer. A writer that is working is given the
-  // processor within a fraction of a second, so `kIdleLimit` without it is a
-  // writer that waits; `kTimeLimit` bounds one that runs without finishing.
-  static constexpr std::chrono::milliseconds kLookInterval{100};
-  static constexpr std::chrono::seconds kIdleLimit{2};
-  static constexpr std::chrono::seconds kTimeLimit{120};
-
-  // What `clock` reads, by a call a signal handler may make (POSIX.1-2024,
-  // 2.4.3); nothing where it cannot be read, as a thread's clock cannot once
-  // the thread is gone.
-  static auto ReadClock(clockid_t clock) noexcept -> std::chrono::nanoseconds {
-    timespec read{};
-    if (::clock_gettime(clock, &read) != 0) {
-      return {};
-    }
-    return std::chrono::seconds{read.tv_sec} +
-           std::chrono::nanoseconds{read.tv_nsec};
-  }
 
   // Whether the calling thread is the one writing this file, asked by the
   // identity `pthread_self` gives, which a signal handler may ask where it may
@@ -646,11 +612,11 @@ class DumpOutput {
   }
 
   // The file ends where the run was, as a close at the end of the run ends
-  // it, once its definitions are there for a time to follow. A crash on a
-  // thread other than the simulation's leaves the simulation running, which
-  // may have published a later step since, and a file's time never goes back.
+  // it, once its definitions are there for a time to follow. An ending names
+  // where the design's thread let go of its output, which no step it recorded
+  // before can be later than.
   void FinishAt(SimTime now) {
-    if (defined_ && (!time_written_.has_value() || now > *time_written_)) {
+    if (defined_) {
       WriteTime(now);
     }
     Attempt([&] { writer_->Close(); });
@@ -741,9 +707,9 @@ class DumpOutput {
   // Set by an ending.
   std::atomic<bool> finishing_ = false;
   std::atomic<SimTime> finish_at_ = 0;
-  // Read and written by the ending alone.
-  std::chrono::nanoseconds finishing_asked_at_{};
-  std::chrono::nanoseconds ran_when_asked_{};
+  // Read and written by the ending alone: the wait on the writer, from when the
+  // ending asked it to finish.
+  std::optional<ThreadProgress> finishing_progress_;
 
   Wakeup to_writer_;
   Wakeup to_simulation_;
@@ -1141,7 +1107,7 @@ void ValueDump::BeginFinishing(SimTime at) noexcept {
 
 // Said straight to the error stream's descriptor: an ending may ask for no
 // memory to build the line in.
-void ValueDump::AwaitFinished() const noexcept {
+void ValueDump::AwaitFinished() noexcept {
   if (output_->AwaitFinished()) {
     return;
   }

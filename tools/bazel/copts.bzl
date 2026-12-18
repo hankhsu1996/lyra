@@ -34,3 +34,14 @@ LYRA_COPTS = [
     "-Wno-unused-command-line-argument",
     "-fno-semantic-interposition",
 ]
+
+# -Wexit-time-destructors, for the libraries a built program links: C's `exit`
+# destroys every object of static storage duration before the process ends,
+# and foreign code may call it on a thread of its own while the design's thread
+# runs on, reading those objects (C++ [basic.start.term]). An object such a
+# library keeps for the whole run is therefore never destroyed. GCC has no such
+# warning, and the build under clang states the rule for both.
+RUNTIME_COPTS = LYRA_COPTS + select({
+    "@rules_cc//cc/compiler:clang": ["-Wexit-time-destructors"],
+    "//conditions:default": [],
+})

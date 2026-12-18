@@ -838,6 +838,14 @@ void WriteOne(TargetText& out, const CppObjectEnd& end) {
   Write(out, "lyra::runtime::EndObjectOf<", end.of, ">");
 }
 
+void WriteOne(TargetText& out, const CppNoDestructor& holder) {
+  Write(out, "lyra::runtime::NoDestructor<", holder.of, ">");
+}
+
+auto CppNoDestructorMember() -> std::string_view {
+  return "value";
+}
+
 void WriteOne(TargetText& out, const CppStaticDatumRef& datum) {
   std::visit(
       Overloaded{
