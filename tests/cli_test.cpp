@@ -1658,6 +1658,83 @@ TEST(LyraNotices, AnArtifactCarriesTheNoticesOfWhatItHolds) {
       << missing.stderr_text;
 }
 
+// A text macro is named by its name alone (LRM 3.13), and a header one library
+// exports is read by each library that includes it, so a value the build gives
+// a macro is the value every library of the build reads. The build gives one
+// on the command line or in the root's `[design]`, by its defines, its
+// undefines and what its command files list, the command line's standing over
+// the root's and the root's over a library's own. A library's `[library]`
+// defines are its own, and a dependency's `[design]` is never read.
+TEST(LyraManifest, TheBuildsMacrosReachEveryLibrary) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  WriteFile(
+      *tmp_or / "leaf" / "include" / "probe.svh",
+      "`ifndef BUILD_WIDTH\n`define BUILD_WIDTH 4\n`endif\n"
+      "`ifdef OWN\n`define OWN_SEEN `OWN\n`else\n`define OWN_SEEN 0\n`endif\n"
+      "`ifdef GONE\n`define GONE_SEEN 1\n`else\n`define GONE_SEEN 0\n`endif\n"
+      "`ifdef LISTED\n`define LISTED_SEEN `LISTED\n`else\n"
+      "`define LISTED_SEEN 0\n`endif\n"
+      "`ifdef PRIVATE\n`define PRIVATE_SEEN 1\n`else\n"
+      "`define PRIVATE_SEEN 0\n`endif\n"
+      "`ifdef LEAF_DESIGN\n`define LEAF_DESIGN_SEEN 1\n`else\n"
+      "`define LEAF_DESIGN_SEEN 0\n`endif\n"
+      "`define PROBE(who) initial $display(\"%s width %0d own %0d gone %0d "
+      "listed %0d private %0d leaf design %0d\", who, `BUILD_WIDTH, "
+      "`OWN_SEEN, `GONE_SEEN, `LISTED_SEEN, `PRIVATE_SEEN, "
+      "`LEAF_DESIGN_SEEN);\n");
+  WriteFile(
+      *tmp_or / "leaf" / "leaf.sv",
+      "`include \"probe.svh\"\nmodule leaf;\n  `PROBE(\"leaf\")\nendmodule\n");
+  WriteFile(
+      *tmp_or / "leaf" / "lyra.toml",
+      "[library]\nname = \"leaf\"\nfiles = [\"leaf.sv\"]\n"
+      "export_incdir = [\"include\"]\ndefines = [\"OWN=1\", \"GONE=1\"]\n"
+      "\n[design]\ndefines = [\"LEAF_DESIGN=1\"]\n");
+  WriteFile(
+      *tmp_or / "mid" / "mid.sv",
+      "`include \"probe.svh\"\nmodule mid;\n  leaf l ();\n  `PROBE(\"mid\")\n"
+      "endmodule\n");
+  WriteFile(
+      *tmp_or / "mid" / "lyra.toml",
+      "[library]\nname = \"mid\"\nfiles = [\"mid.sv\"]\n"
+      "\n[dependencies]\nleaf = { path = \"../leaf\" }\n");
+  WriteFile(
+      *tmp_or / "app" / "top.sv",
+      "`include \"probe.svh\"\nmodule Top;\n  mid m ();\n  `PROBE(\"app\")\n"
+      "endmodule\n");
+  WriteFile(*tmp_or / "app" / "bench" / "build.f", "+define+LISTED=6\n");
+  WriteFile(
+      *tmp_or / "app" / "lyra.toml",
+      "[library]\nname = \"app\"\ndefines = [\"PRIVATE=1\"]\n"
+      "\n[design]\ntop = [\"Top\"]\nfiles = [\"top.sv\"]\n"
+      "command_files = [\"bench/build.f\"]\n"
+      "defines = [\"BUILD_WIDTH=16\", \"OWN=9\"]\nundefines = [\"GONE\"]\n"
+      "\n[dependencies]\nmid = { path = \"../mid\" }\n");
+
+  const auto run = RunLyraFrom(lyra, *tmp_or / "app", "run --backend llvm");
+  ASSERT_THAT(run, ExitedWithCode(0)) << run.stderr_text;
+  for (const std::string_view line :
+       {"app width 16 own 9 gone 0 listed 6 private 1 leaf design 0",
+        "mid width 16 own 9 gone 0 listed 6 private 0 leaf design 0",
+        "leaf width 16 own 9 gone 0 listed 6 private 0 leaf design 0"}) {
+    EXPECT_NE(run.stdout_text.find(line), std::string::npos)
+        << "no '" << line << "' in: " << run.stdout_text;
+  }
+
+  const auto told = RunLyraFrom(
+      lyra, *tmp_or / "app", "run --backend llvm -D BUILD_WIDTH=32");
+  ASSERT_THAT(told, ExitedWithCode(0)) << told.stderr_text;
+  for (const std::string_view who : {"app", "mid", "leaf"}) {
+    EXPECT_NE(
+        told.stdout_text.find(std::format("{} width 32", who)),
+        std::string::npos)
+        << who << ": " << told.stdout_text;
+  }
+}
+
 // Each library is read in compilation units of its own (LRM 3.12.1): one for
 // all its files where it states `single_unit`, else one per file, and a
 // library's statement reaches no other library. The command line's answer,

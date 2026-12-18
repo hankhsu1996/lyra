@@ -1223,15 +1223,58 @@ auto LibraryListOf(const Manifest& manifest, std::string own_name)
   return list;
 }
 
-// What every library of the build is read under ahead of what it declared for
-// itself -- the macro naming the tool, then what the command line said about
-// reading source: the front end keeps the first definition it is given of a
-// macro, and an include is taken from the first directory holding it.
-struct InvocationMaterial {
+void Append(std::vector<std::string>& to, std::span<const std::string> more) {
+  to.insert(to.end(), more.begin(), more.end());
+}
+
+// The macros a text is read under, in the order the front end takes them: it
+// keeps the first definition it is given of a macro, and removes each one
+// undefined once every definition is given.
+struct Macros {
   std::vector<std::string> defines;
   std::vector<std::string> undefines;
-  std::vector<std::string> incdir;
+
+  // These, with `after`'s behind them, so where both define a macro the
+  // definition read is this one's.
+  [[nodiscard]] auto Then(const Macros& after) const -> Macros {
+    Macros joined = *this;
+    Append(joined.defines, after.defines);
+    Append(joined.undefines, after.undefines);
+    return joined;
+  }
 };
+
+// A table's sources with what its command files list, which stands beneath
+// the table itself: the listing's files are read first, and the table's
+// definition of a macro is the one read.
+struct ExpandedSet {
+  SourceSet listed;
+  const SourceSet* table;
+
+  [[nodiscard]] auto InReadingOrder() const -> std::array<const SourceSet*, 2> {
+    return {&listed, table};
+  }
+
+  [[nodiscard]] auto StatedMacros() const -> Macros {
+    Macros stated;
+    const std::array<const SourceSet*, 2> sets = InReadingOrder();
+    for (const SourceSet* set : sets | std::views::reverse) {
+      Append(stated.defines, set->defines);
+      Append(stated.undefines, set->undefines);
+    }
+    return stated;
+  }
+};
+
+auto Expand(
+    const SourceSet& table, slang::SourceManager& sources,
+    source::SpanTableBuilder& numbering) -> diag::Result<ExpandedSet> {
+  auto listed = ReadCommandFiles(table.command_files, sources, numbering);
+  if (!listed) {
+    return std::unexpected(std::move(listed.error()));
+  }
+  return ExpandedSet{.listed = *std::move(listed), .table = &table};
+}
 
 // Where one library of a build stands in it.
 struct LibraryInBuild {
@@ -1239,65 +1282,49 @@ struct LibraryInBuild {
   // The sources read for it, the more specific after what they stand on: the
   // library's alone where something depends on it, and the design's after
   // them where it is the one being built.
-  std::vector<const SourceSet*> sets;
+  std::vector<const ExpandedSet*> sets;
+  // Every macro its text is read under: the build's, then its own.
+  Macros macros;
   // What the front end calls its library; empty for the build's default one.
   std::string front_end_library;
   bool single_unit;
 };
 
 // Reads one library in compilation units of its own, one for all its files or
-// one per file (LRM 3.12.1), each under the macros and include directories the
-// command line gave and the library declared for itself, and none of another
+// one per file (LRM 3.12.1), each under the macros it is given, the include
+// directories the command line gave and then its own, and none of another
 // library's. What it offers its dependents is searched by every unit of the
-// build besides, after what each was given for itself.
+// build besides, after what each was given for itself; an include is taken
+// from the first directory holding it.
 auto AddLibrary(
-    const LibraryInBuild& library, const InvocationMaterial& invocation,
+    const LibraryInBuild& library, std::span<const std::string> command_incdir,
     slang::driver::Driver& driver, source::SpanTableBuilder& numbering)
     -> diag::Result<void> {
   const Manifest& manifest = *library.declaration;
   slang::driver::SeparateUnitOptions how{
-      .includePaths = invocation.incdir,
-      .defines = invocation.defines,
-      .undefines = invocation.undefines,
+      .includePaths = {command_incdir.begin(), command_incdir.end()},
+      .defines = library.macros.defines,
+      .undefines = library.macros.undefines,
       .libraryName = library.front_end_library,
       .warningOptions = {},
       .searchDirectories = {},
       .searchExtensions = {},
       .standalone = true};
-  // What a set's command files list stands beneath the set itself, as the
-  // library's own sources stand beneath the design's.
-  std::vector<SourceSet> listed;
-  listed.reserve(library.sets.size());
-  std::vector<const SourceSet*> sets;
-  for (const SourceSet* set : library.sets) {
-    auto read =
-        ReadCommandFiles(set->command_files, driver.sourceManager, numbering);
-    if (!read) {
-      return std::unexpected(std::move(read.error()));
-    }
-    sets.push_back(&listed.emplace_back(*std::move(read)));
-    sets.push_back(set);
-  }
   std::vector<std::string> files;
-  const auto add = [](std::vector<std::string>& to,
-                      std::span<const std::string> more) {
-    to.insert(to.end(), more.begin(), more.end());
-  };
   const std::shared_ptr<const source::SpanTable> spans = numbering.Table();
-  for (const SourceSet* set : sets) {
-    if (auto checked = CheckWhatEachPathNames(*set, *spans, driver); !checked) {
-      return checked;
+  for (const ExpandedSet* expanded : library.sets) {
+    for (const SourceSet* set : expanded->InReadingOrder()) {
+      if (auto checked = CheckWhatEachPathNames(*set, *spans, driver);
+          !checked) {
+        return checked;
+      }
+      Append(files, PathsOf(set->files));
+      Append(how.includePaths, PathsOf(set->incdir));
+      Append(how.searchDirectories, PathsOf(set->searchdir));
+      Append(how.searchExtensions, set->searchext);
     }
-    add(files, PathsOf(set->files));
-    add(how.includePaths, PathsOf(set->incdir));
-    add(how.undefines, set->undefines);
-    add(how.searchDirectories, PathsOf(set->searchdir));
-    add(how.searchExtensions, set->searchext);
   }
-  for (const SourceSet* set : sets | std::views::reverse) {
-    add(how.defines, set->defines);
-  }
-  add(how.includePaths, PathsOf(manifest.library.export_incdir));
+  Append(how.includePaths, PathsOf(manifest.library.export_incdir));
 
   const std::span<const std::string> all_files = files;
   const std::size_t files_per_unit = library.single_unit ? files.size() : 1;
@@ -1326,13 +1353,29 @@ auto ApplyDeclarations(
   }
 
   const Manifest& root = declared.root;
-  InvocationMaterial invocation{
-      .defines = driver.options.defines,
-      .undefines = driver.options.undefines,
-      .incdir = {}};
+  std::vector<std::string> command_incdir;
   for (const auto& dir : driver.sourceManager.getUserDirectories()) {
-    invocation.incdir.push_back(dir.string());
+    command_incdir.push_back(dir.string());
   }
+  auto root_library =
+      Expand(root.library.sources, driver.sourceManager, numbering);
+  if (!root_library) {
+    return std::unexpected(std::move(root_library.error()));
+  }
+  auto design = Expand(root.design.sources, driver.sourceManager, numbering);
+  if (!design) {
+    return std::unexpected(std::move(design.error()));
+  }
+  // A text macro is named by its name alone (LRM 3.13), and one library's
+  // exported header is read by every library including it, so a value the
+  // build gives a macro is every library's, ahead of what each states for
+  // itself. The build gives it on the command line, which stands, and in the
+  // design run of the root.
+  const Macros build =
+      Macros{
+          .defines = driver.options.defines,
+          .undefines = driver.options.undefines}
+          .Then(design->StatedMacros());
   // Which compilation-unit model (LRM 3.12.1) a library's text is read under is
   // selection, so the command line's answer replaces every library's own.
   const auto single_unit = [&](const Manifest& library) {
@@ -1349,22 +1392,29 @@ auto ApplyDeclarations(
       LibraryListOf(root, *driver.options.defaultLibName);
   if (auto ok = AddLibrary(
           {.declaration = &root,
-           .sets = {&root.library.sources, &root.design.sources},
+           .sets = {&*root_library, &*design},
+           .macros = build.Then(root_library->StatedMacros()),
            .front_end_library = "",
            .single_unit = single_unit(root)},
-          invocation, driver, numbering);
+          command_incdir, driver, numbering);
       !ok) {
     return std::unexpected(std::move(ok.error()));
   }
   for (const Manifest& reached : declared.dependencies) {
     const std::string name = LibraryName(reached.library);
     driver.options.libraryLiblists[name] = LibraryListOf(reached, name);
+    auto library =
+        Expand(reached.library.sources, driver.sourceManager, numbering);
+    if (!library) {
+      return std::unexpected(std::move(library.error()));
+    }
     if (auto ok = AddLibrary(
             {.declaration = &reached,
-             .sets = {&reached.library.sources},
+             .sets = {&*library},
+             .macros = build.Then(library->StatedMacros()),
              .front_end_library = name,
              .single_unit = single_unit(reached)},
-            invocation, driver, numbering);
+            command_incdir, driver, numbering);
         !ok) {
       return std::unexpected(std::move(ok.error()));
     }

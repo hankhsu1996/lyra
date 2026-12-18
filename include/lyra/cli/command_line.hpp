@@ -237,10 +237,13 @@ auto ResolveDesignDeclaration(
 // a selection only where the command line left one unmade.
 //
 // Every library of the build is read apart from the others (LRM 3.12.1): in
-// compilation units of its own, under the macro naming the tool and the macros
-// and include directories the command line gave and the library declared for
-// itself, with none of another library's. The one being built is read under
-// what its design declares besides. A cell instantiated from a library's cell
+// compilation units of its own, under the macro naming the tool, the build's
+// macros, the include directories the command line gave, and what the library
+// declared for itself, with none of another library's. The build's macros are
+// the command line's and then those the root's design states, since a macro is
+// named by its name alone (LRM 3.13) and one library's header is read by every
+// library including it. The one being built is read under what its design
+// declares besides. A cell instantiated from a library's cell
 // is searched for in that library and then in the ones it declared it depends
 // on, in the order it wrote them, and nowhere else.
 //
