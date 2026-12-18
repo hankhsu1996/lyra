@@ -33,6 +33,13 @@ struct ProceduralBody {
   // arenas because that is where the expressions they read are.
   base::Arena<SequenceExpr, SequenceExprId> sequence_exprs;
   base::Arena<PropertyExpr, PropertyExprId> property_exprs;
+  // What the instances in those trees enter. A property's is named before its
+  // body is lowered, since a recursive instance in the body names it (LRM
+  // 16.12.17).
+  base::Arena<SequenceInstantiation, SequenceInstantiationId>
+      sequence_instantiations;
+  base::Registry<PropertyInstantiation, PropertyInstantiationId>
+      property_instantiations;
   // The constraints written in this body (LRM 18.5, 18.7), beside the
   // expressions they read for the same reason.
   base::Arena<Constraint, ConstraintId> constraints;
@@ -46,8 +53,12 @@ struct ProceduralBody {
   [[nodiscard]] auto Trees() const -> TreeArenas {
     return TreeArenas{
         .patterns = &patterns,
-        .properties = &property_exprs,
-        .sequences = &sequence_exprs,
+        .properties =
+            PropertyTrees{
+                .properties = &property_exprs,
+                .sequences = &sequence_exprs,
+                .sequence_instantiations = &sequence_instantiations,
+                .property_instantiations = &property_instantiations},
         .constraints = &constraints};
   }
 

@@ -953,8 +953,7 @@ struct StructuralScope {
   [[nodiscard]] auto Trees() const -> TreeArenas {
     return TreeArenas{
         .patterns = &patterns,
-        .properties = nullptr,
-        .sequences = nullptr,
+        .properties = std::nullopt,
         .constraints = nullptr};
   }
 

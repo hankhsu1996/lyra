@@ -739,38 +739,14 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_evaluation_attempts_commit",
       &lyra_rt_evaluation_attempts_commit);
   add("lyra_rt_evaluation_attempts_tick", &lyra_rt_evaluation_attempts_tick);
-  add("lyra_rt_evaluation_attempts_run", &lyra_rt_evaluation_attempts_run);
   add("lyra_rt_evaluation_attempts_test_disable",
       &lyra_rt_evaluation_attempts_test_disable);
-  add("lyra_rt_evaluation_attempts_live_word",
-      &lyra_rt_evaluation_attempts_live_word);
+  add("lyra_rt_evaluation_attempts_abort_condition_changed",
+      &lyra_rt_evaluation_attempts_abort_condition_changed);
   add("lyra_rt_evaluation_attempts_answer",
       &lyra_rt_evaluation_attempts_answer);
   add("lyra_rt_evaluation_attempts_action_runs",
       &lyra_rt_evaluation_attempts_action_runs);
-  add("lyra_rt_evaluation_attempt_shared_word",
-      &lyra_rt_evaluation_attempt_shared_word);
-  add("lyra_rt_evaluation_attempt_live_word",
-      &lyra_rt_evaluation_attempt_live_word);
-  add("lyra_rt_evaluation_attempt_next_unstepped",
-      &lyra_rt_evaluation_attempt_next_unstepped);
-  add("lyra_rt_evaluation_attempt_bits_at",
-      &lyra_rt_evaluation_attempt_bits_at);
-  add("lyra_rt_evaluation_attempt_set_word",
-      &lyra_rt_evaluation_attempt_set_word);
-  add("lyra_rt_evaluation_attempt_step", &lyra_rt_evaluation_attempt_step);
-  add("lyra_rt_evaluation_attempt_seed_word",
-      &lyra_rt_evaluation_attempt_seed_word);
-  add("lyra_rt_evaluation_attempt_seed", &lyra_rt_evaluation_attempt_seed);
-  add("lyra_rt_evaluation_attempt_count", &lyra_rt_evaluation_attempt_count);
-  add("lyra_rt_evaluation_attempt_part_of",
-      &lyra_rt_evaluation_attempt_part_of);
-  add("lyra_rt_evaluation_attempt_implication_answer",
-      &lyra_rt_evaluation_attempt_implication_answer);
-  add("lyra_rt_evaluation_attempt_implication_nonvacuous",
-      &lyra_rt_evaluation_attempt_implication_nonvacuous);
-  add("lyra_rt_evaluation_attempt_resolve",
-      &lyra_rt_evaluation_attempt_resolve);
   add("lyra_rt_string_value_cell_store", &lyra_rt_string_value_cell_store);
   add("lyra_rt_string_value_cell_load", &lyra_rt_string_value_cell_load);
   add("lyra_rt_assert", &lyra_rt_assert);

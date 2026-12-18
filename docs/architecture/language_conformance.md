@@ -2273,6 +2273,24 @@ other tick. It is one rule for every tick, where the other reading switches the 
 the first one; it is the only reading under which the clause's own loop example answers bit `i` of
 `b` at every tick; and it is the one that needs no count of the ticks so far.
 
+#### A weak `nexttime` at the last tick of a finished trace
+
+```systemverilog
+assert property (@(posedge clk) nexttime strong(b));  // the run ends after this tick
+```
+
+16.12.10 says the weak nexttime property "evaluates to true if, and only if, either the
+property_expr evaluates to true beginning at the next clock tick or there is no further clock tick".
+It says the strong one does "if, and only if, there exists a next clock tick". F.5.3.1 defines the
+same satisfaction on a finite trace as "w |= (nexttime P) iff either |w| = 0 or w^{1..} |= P". At
+the last letter that hands P the empty word, where `strong(b)` fails and `weak(b)` holds. The
+strength of the `nexttime` then takes no part, and `s_nexttime weak(b)` passes at a tick with no
+tick after it.
+
+Lyra reads both as 16.12.10 does. At the last tick of a finished trace a weak `nexttime` holds and a
+strong one fails, whatever its operand. That is the annex's formula with |w| <= 1 in place of |w|
+= 0.
+
 #### When a call in a past value is made
 
 ```systemverilog

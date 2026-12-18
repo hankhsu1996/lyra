@@ -4,8 +4,9 @@
 // statement, declared with the property, or taken from the clocking block the
 // property is declared in (LRM 16.16); in an action block, the assertion's
 // leading clock; and outside any assertion or procedure, the default clocking.
-// `$inferred_clock` names the clock in force where its property is
-// instantiated (LRM 16.14.7).
+// `$inferred_clock` names the clock in force where its sequence or property is
+// instantiated (LRM 16.14.7), a sequence standing as the whole property
+// included.
 //
 // The default clocking here falls on the other edge, so a read counting its
 // ticks answers differently from one counting the assertion's.
@@ -30,6 +31,10 @@ module Top;
   property steps_inferred(x, c = $inferred_clock);
     @c $past(x) == (x == 0 ? 0 : x - 1);
   endproperty
+
+  sequence steps_inferred_sequence(x, c = $inferred_clock);
+    @c $past(x) == (x == 0 ? 0 : x - 1);
+  endsequence
 
   // `c` is the clock where the instance stands, not the clock written before
   // the read: at the k-th rise counted from zero, at 10k + 5, the latest fall
@@ -57,6 +62,8 @@ module Top;
   int inferred_written_fails = 0;
   int inferred_default_passes = 0;
   int inferred_default_fails = 0;
+  int sequence_default_passes = 0;
+  int sequence_default_fails = 0;
   int action_checked = 0;
   int action_wrong = 0;
   int instance_clock_fails = 0;
@@ -91,6 +98,9 @@ module Top;
   // At the k-th fall, at 10k, `n` is k, so a fall earlier it was k - 1.
   assert property (steps_inferred(n)) inferred_default_passes++;
   else inferred_default_fails++;
+
+  assert property (steps_inferred_sequence(n)) sequence_default_passes++;
+  else sequence_default_fails++;
 
   assert property (past_at_the_instance(n)) else instance_clock_fails++;
 
@@ -135,6 +145,9 @@ module Top;
     if (inferred_default_passes !== 10 || inferred_default_fails !== 0)
       $fatal(1, "'$inferred_clock' at the top passed %0d and failed %0d, expected 10 and 0",
              inferred_default_passes, inferred_default_fails);
+    if (sequence_default_passes !== 10 || sequence_default_fails !== 0)
+      $fatal(1, "'$inferred_clock' of a sequence at the top passed %0d and failed %0d, expected 10 and 0",
+             sequence_default_passes, sequence_default_fails);
     if (action_checked !== 10 || action_wrong !== 0)
       $fatal(1, "an action block checked %0d times and read wrongly %0d times, expected 10 and 0",
              action_checked, action_wrong);

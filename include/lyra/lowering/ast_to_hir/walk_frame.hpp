@@ -31,6 +31,7 @@ struct Pattern;
 }  // namespace lyra::hir
 
 namespace slang::ast {
+class AssertionInstanceExpression;
 class ClassType;
 class ClockingBlockSymbol;
 class HierarchicalReference;
@@ -68,14 +69,14 @@ using ClockingEvent =
 // clock in force where the instance stands, which a `$inferred_clock` among
 // its formals' defaults stands for (LRM 16.14.7); none where no clock is. A
 // clock the source wrote is resolved wherever it is used, against the
-// instances recorded beside it. `reached_through` is the hierarchical name the
-// instance reached its declaration by, where it named one: a name the body
-// writes binds in the scope declaring it (LRM 16.8, 11.12), which is the scope
-// that name reached.
+// instances recorded beside it. The instance carries its declaration, the
+// actual arguments its body was expanded with, and the hierarchical name it
+// reached its declaration by, where it named one: a name the body writes binds
+// in the scope declaring it (LRM 16.8, 11.12), which is the scope that name
+// reached.
 struct ExpansionInstance {
-  const slang::ast::Symbol* declaration;
+  const slang::ast::AssertionInstanceExpression* instance;
   std::optional<ClockingEvent> clock;
-  const slang::ast::HierarchicalReference* reached_through;
 };
 
 // The class a covergroup's body is embedded in (LRM 19.4), and the variable of
@@ -471,20 +472,13 @@ struct WalkFrame {
     return next;
   }
 
-  // Enters the body of the instance of `declaration`, standing where `clock`
-  // is in force, reached through the hierarchical name `reached_through`
-  // where it wrote one.
+  // Enters the body of `instance`, standing where `clock` is in force.
   [[nodiscard]] auto WithExpansionInstance(
-      const slang::ast::Symbol& declaration,
-      const std::optional<ClockingEvent>& clock,
-      const slang::ast::HierarchicalReference* reached_through) const
-      -> WalkFrame {
+      const slang::ast::AssertionInstanceExpression& instance,
+      const std::optional<ClockingEvent>& clock) const -> WalkFrame {
     WalkFrame next = *this;
     next.expansion_stack.push_back(
-        ExpansionInstance{
-            .declaration = &declaration,
-            .clock = clock,
-            .reached_through = reached_through});
+        ExpansionInstance{.instance = &instance, .clock = clock});
     return next;
   }
 

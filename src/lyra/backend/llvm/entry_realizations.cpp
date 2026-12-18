@@ -1519,28 +1519,15 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kStaticConstraintModeSet:
     case support::BuiltinFn::kStaticConstraintModeGet:
     case support::BuiltinFn::kHierarchicalPathOf:
-    // An assertion's attempts hold machine words and no value of the design,
-    // so there is no representation for these to be named by (LRM 16.14.1).
+    // An assertion's attempts hold a program of machine integers and no value
+    // of the design, so there is no representation for these to be named by
+    // (LRM 16.14.1).
     case support::BuiltinFn::kEvaluationAttemptsInstall:
     case support::BuiltinFn::kEvaluationAttemptsTick:
-    case support::BuiltinFn::kEvaluationAttemptsRun:
     case support::BuiltinFn::kEvaluationAttemptsTestDisable:
-    case support::BuiltinFn::kEvaluationAttemptsLiveWord:
+    case support::BuiltinFn::kEvaluationAttemptsAbortConditionChanged:
     case support::BuiltinFn::kEvaluationAttemptsAnswer:
     case support::BuiltinFn::kEvaluationAttemptsActionRuns:
-    case support::BuiltinFn::kEvaluationAttemptSharedWord:
-    case support::BuiltinFn::kEvaluationAttemptLiveWord:
-    case support::BuiltinFn::kEvaluationAttemptNextUnstepped:
-    case support::BuiltinFn::kEvaluationAttemptBitsAt:
-    case support::BuiltinFn::kEvaluationAttemptSetWord:
-    case support::BuiltinFn::kEvaluationAttemptStep:
-    case support::BuiltinFn::kEvaluationAttemptSeedWord:
-    case support::BuiltinFn::kEvaluationAttemptSeed:
-    case support::BuiltinFn::kEvaluationAttemptCount:
-    case support::BuiltinFn::kEvaluationAttemptPartOf:
-    case support::BuiltinFn::kEvaluationAttemptImplicationAnswer:
-    case support::BuiltinFn::kEvaluationAttemptImplicationNonvacuous:
-    case support::BuiltinFn::kEvaluationAttemptResolve:
     // A delayed continuous assignment's timer holds a closure and a place in a
     // queue, and no value of the design (LRM 10.3.3).
     case support::BuiltinFn::kTimerBind:
