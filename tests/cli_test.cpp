@@ -1392,8 +1392,10 @@ TEST(LyraSupportedLibrary, UvmIsTakenFromThePortLyraShips) {
 // end classes as an error. No warning there is shown, whatever the command line
 // turns on or makes an error, and neither is one the front end's reading of the
 // standard makes an error. A macro such a text defines is that text wherever
-// the user expands it, and what the user hands the macro is the user's. The
-// same tree taken by its path is the project's own, and is told of in full.
+// the user expands it, and what the user hands the macro is the user's. A
+// port's text is published however the store holds its files, through links
+// to files elsewhere included. The same tree taken by its path is the
+// project's own, and is told of in full.
 TEST(LyraSupportedLibrary, APublishedTextWarnsOfNothing) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -1557,6 +1559,33 @@ TEST(LyraSupportedLibrary, APublishedTextWarnsOfNothing) {
   const auto silent = RunLyraFrom(lyra, quiet, given + " -Weverything -Werror");
   EXPECT_THAT(silent, ExitedWithCode(0)) << silent.stderr_text;
   EXPECT_EQ(silent.stderr_text, "");
+
+  // A store laid out as the one Lyra ships, each port's declaration and
+  // metadata a file of its own and every other file a link to one elsewhere,
+  // publishes the same text.
+  const auto linked = *tmp_or / "linked";
+  for (const auto& entry :
+       std::filesystem::recursive_directory_iterator(store)) {
+    const auto at = linked / entry.path().lexically_relative(store);
+    const auto name = entry.path().filename();
+    if (entry.is_directory()) {
+      std::filesystem::create_directories(at);
+    } else if (name == "lyra.toml" || name == lyra::ports::kPortMetadataFile) {
+      std::filesystem::copy_file(entry.path(), at);
+    } else {
+      std::filesystem::create_symlink(entry.path(), at);
+    }
+  }
+  const std::string through_links =
+      std::format("check --ports '{}'", linked.string());
+  const auto linked_checked = RunLyraFrom(lyra, mine, through_links);
+  EXPECT_THAT(linked_checked, ExitedWithCode(0)) << linked_checked.stderr_text;
+  EXPECT_EQ(CountOccurrences(linked_checked.stderr_text, "warning:"), 2U)
+      << linked_checked.stderr_text;
+  const auto linked_silent =
+      RunLyraFrom(lyra, quiet, through_links + " -Weverything -Werror");
+  EXPECT_THAT(linked_silent, ExitedWithCode(0)) << linked_silent.stderr_text;
+  EXPECT_EQ(linked_silent.stderr_text, "");
 
   // An error in a release's text is told, where it is.
   const auto broken = project(

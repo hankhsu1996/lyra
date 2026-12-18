@@ -59,10 +59,13 @@ auto PortVersionsIn(
     const std::filesystem::path& store, std::string_view name,
     std::string_view version) -> std::vector<std::int64_t>;
 
-// A port's prepared tree as a store holds it.
+// A port's prepared tree as a store holds it, and each of the tree's files but
+// the metadata file, named by the path it resolves to once every link on the
+// way is followed, so a file is named the same however the store reaches it.
 struct PreparedPort {
   std::filesystem::path root;
   PortMetadata metadata;
+  std::vector<std::filesystem::path> files;
 };
 
 // The prepared tree of `identity` in `store`, after checking that it states

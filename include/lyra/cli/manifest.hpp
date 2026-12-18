@@ -204,9 +204,9 @@ void ApplyReading(
 // root's lock file, and only the root's.
 struct Declarations {
   std::vector<Manifest> dependencies;
-  // The prepared tree of each port the build takes, a release whose text the
-  // build's user does not write.
-  std::vector<std::filesystem::path> published_trees;
+  // Every file of each port the build takes, a release whose text the build's
+  // user does not write, named by the path it resolves to.
+  std::vector<std::filesystem::path> published_files;
   Manifest root;
   std::filesystem::path lock_path;
   // The lock as the build found it, and as the build leaves it.

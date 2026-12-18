@@ -1488,15 +1488,16 @@ class ReachedLibraries {
     return std::move(reached_);
   }
 
-  // Each port's tree, the directory its declaration sits in.
-  [[nodiscard]] auto PublishedTrees() const -> std::vector<fs::path> {
-    std::vector<fs::path> trees;
+  // Every file of each port.
+  [[nodiscard]] auto PublishedFiles() const -> std::vector<fs::path> {
+    std::vector<fs::path> files;
     for (const FoundDeclaration& found : std::views::values(declared_by_)) {
       if (found.port) {
-        trees.push_back(found.file.parent_path());
+        files.insert(
+            files.end(), found.port->files.begin(), found.port->files.end());
       }
     }
-    return trees;
+    return files;
   }
 
   // What the lock states once this build is resolved: each port taken, in the
@@ -1505,7 +1506,7 @@ class ReachedLibraries {
     LockFile lock;
     for (const FoundDeclaration& found : std::views::values(declared_by_)) {
       if (found.port) {
-        lock.libraries.push_back(*found.port);
+        lock.libraries.push_back(found.port->metadata);
       }
     }
     return lock;
@@ -1517,7 +1518,7 @@ class ReachedLibraries {
   struct FoundDeclaration {
     fs::path file;
     std::string shown;
-    std::optional<ports::PortMetadata> port;
+    std::optional<ports::PreparedPort> port;
   };
 
   static auto Canonical(const fs::path& path) -> fs::path {
@@ -1751,7 +1752,7 @@ class ReachedLibraries {
     const source::SpanId span = dependency.declared_at;
     if (const auto met = declared_by_.find(dependency.name);
         met != declared_by_.end() && met->second.port &&
-        met->second.port->identity.version == supported.version) {
+        met->second.port->metadata.identity.version == supported.version) {
       return met->second;
     }
     auto store = Store(span);
@@ -1803,7 +1804,7 @@ class ReachedLibraries {
     return FoundDeclaration{
         .file = prepared->root / kManifestFileName,
         .shown = std::format("{} as Lyra prepares it", shown),
-        .port = std::move(prepared->metadata)};
+        .port = *std::move(prepared)};
   }
 
   // The store a port is taken from, found once, as an absolute path so the
@@ -2121,7 +2122,7 @@ auto LoadDeclarations(
   }
   return Declarations{
       .dependencies = reached.Take(),
-      .published_trees = reached.PublishedTrees(),
+      .published_files = reached.PublishedFiles(),
       .root = *std::move(root),
       .lock_path = std::move(lock_path),
       .lock_found = *std::move(lock),
