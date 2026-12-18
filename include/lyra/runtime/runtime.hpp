@@ -557,8 +557,10 @@ class Runtime final : public RuntimeEffects {
   void WriteStatistics();
 
   FileTable files_;
-  DiagnosticDispatcher diagnostic_{files_};
   runtime::CommandLine command_line_;
+  // Built from the command line's plusargs, before the reports it governs.
+  WarningRepeatLimit warning_repeat_limit_;
+  DiagnosticDispatcher diagnostic_{files_, warning_repeat_limit_.shown};
   // Built from the command line's plusargs.
   ValueDumps dumps_;
   RandomizeSettings randomize_settings_;

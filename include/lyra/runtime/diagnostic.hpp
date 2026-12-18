@@ -6,6 +6,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <variant>
 
 #include "lyra/base/diag_message.hpp"
@@ -52,14 +53,31 @@ void PrintReport(
     std::string_view body, const std::optional<ContextNote>& context,
     std::span<const std::string_view> notes);
 
-// LRM 20.10 severity emit surface. The four EmitX methods, and the four
-// EmitXAtCaller methods below them, are the generated-code entry points: each
-// EmitX takes a pre-formatted body string (from
-// `runtime.Format(items)`), the hierarchical name of the scope the call is
-// written in, and where the call is written, which the program hands over last
-// as every operation that can fail is handed it, and writes at its fixed
-// severity. Each call generates its report (LRM 20.10), however often one place
-// is reached.
+// The option of a run's command line, `+lyra+warning+repeat+limit=<count>`,
+// saying how many times each warning of the tool's is written.
+inline constexpr std::string_view kWarningRepeatLimitOption =
+    "lyra+warning+repeat+limit=";
+
+// What that option asks, the last one given deciding. None is given, or 0, and
+// every warning is written, as the standard asks of each. `unread` holds what
+// was given where it is no count, which leaves every warning written.
+struct WarningRepeatLimit {
+  std::optional<std::uint64_t> shown;
+  std::optional<std::string> unread;
+};
+
+[[nodiscard]] auto ReadWarningRepeatLimit(std::span<const std::string> plusargs)
+    -> WarningRepeatLimit;
+
+// The reports of a run, and who makes each. The design's own code makes one by
+// calling a severity task, and every call prints its report (LRM 20.10). The
+// tool makes the rest -- about an operation of the design, or in its own
+// library text -- and the standard asks for one each time the operation meets
+// its condition too (LRM 7.8.6, 7.10.5, 12.4.2), so each is written. Where the
+// run's command line limits how many times one warning of the tool's is
+// written, the last one written says so and the rest are counted and said at
+// the end; the limit changes only what is written, never what the run does or
+// how it ends.
 //
 // LRM 20.10 also requires every report to say when it was made. That is a fact
 // of the moment rather than of the call, so it is asked of the run as each
@@ -81,13 +99,20 @@ class DiagnosticDispatcher {
 
   // Every report goes to the error stream of `files`, which hands what the
   // design wrote to standard output over first, so a report follows what was
-  // printed before it wherever the two streams meet.
-  explicit DiagnosticDispatcher(FileTable& files);
+  // printed before it wherever the two streams meet. Each warning of the
+  // tool's is written at most `warning_repeat_limit` times, every time where
+  // none is given.
+  explicit DiagnosticDispatcher(
+      FileTable& files,
+      std::optional<std::uint64_t> warning_repeat_limit = std::nullopt);
 
   // The run has to exist before it can be asked where it is, so the source is
   // installed rather than taken at construction.
   void SetContextSource(ContextSource context);
 
+  // A severity task's call: its formatted text, the hierarchical name of the
+  // scope the call is written in, and where the call is written, which the
+  // program hands over last as every operation that can fail is handed it.
   void EmitInfo(
       const lyra::value::ByteString& text, const lyra::value::String& scope,
       base::SourceLocation at);
@@ -101,16 +126,18 @@ class DiagnosticDispatcher {
       const lyra::value::ByteString& text, const lyra::value::String& scope,
       base::SourceLocation at);
 
-  // The same reports made by a body that reports at its caller: its scopes
-  // mean nothing to the design's author, so each names the procedure that was
-  // running, as a failure the tool raises does.
-  void EmitInfoAtCaller(
+  // A report of the tool's whose text the program formats: a severity task in
+  // the tool's own library text, placed at the design's call that reached it,
+  // and a check the tool makes inline -- a 'unique' violation (LRM 12.4.2.1),
+  // an invalid '$cast' (LRM 6.24.2). The tool's scopes mean nothing to the
+  // design's author, so each names the procedure that was running, and a
+  // warning falls under the repeat limit as every warning of the tool's does.
+  void ReportInfo(const lyra::value::ByteString& text, base::SourceLocation at);
+  void ReportWarning(
       const lyra::value::ByteString& text, base::SourceLocation at);
-  void EmitWarningAtCaller(
+  void ReportError(
       const lyra::value::ByteString& text, base::SourceLocation at);
-  void EmitErrorAtCaller(
-      const lyra::value::ByteString& text, base::SourceLocation at);
-  void EmitFatalAtCaller(
+  void ReportFatal(
       const lyra::value::ByteString& text, base::SourceLocation at);
 
   // A report the tool writes for the design: placed where the operation being
@@ -142,9 +169,13 @@ class DiagnosticDispatcher {
 
   // A whole line about the run rather than about the design, opening with its
   // own word: what a simulation control task did (LRM 20.2, Table 20-1), what
-  // kept a time slot from ending, and why the tool could not carry on. It is
-  // written every time, having no call site to attribute or to count.
+  // kept a time slot from ending, and why the tool could not carry on. Each
+  // says what the run did at one moment, so it is written every time.
   void Line(std::string_view line);
+
+  // Says, as the run ends, how many warnings the repeat limit kept from being
+  // written, and from how many places; nothing where it kept none.
+  void ReportWarningsNotShown();
 
   // LRM 20.10: a fatal report terminates the simulation with an error code, so
   // whether one was made is what the run's exit status answers to.
@@ -156,11 +187,10 @@ class DiagnosticDispatcher {
   void EmitInScope(
       Severity severity, std::string_view body, std::string_view scope,
       base::SourceLocation at);
-  // A report of the tool's own, opening with `word` and naming the procedure it
-  // is made under.
+  // A report of the tool's own, naming the procedure it is made under.
   void EmitUnderProcedure(
-      Severity severity, std::string_view word, base::SourceLocation at,
-      std::string_view body, std::span<const base::DiagMessage> notes);
+      Severity severity, base::SourceLocation at, std::string_view body,
+      std::span<const base::DiagMessage> notes);
   // A report outside every run has no context note.
   void Emit(
       Severity severity, std::string_view word, base::SourceLocation at,
@@ -171,6 +201,14 @@ class DiagnosticDispatcher {
   FileTable* files_;
   ContextSource context_;
   bool reported_fatal_ = false;
+  std::optional<std::uint64_t> warning_repeat_limit_;
+  // How many times each warning of the tool's was made, by its first line as
+  // the reader saw it: its place, its word and its text. Two places in one
+  // text, each compiled into a unit of its own, are one place, so a line is
+  // compared by what it says. Kept only under a limit.
+  std::unordered_map<std::string, std::uint64_t> warnings_made_;
+  std::uint64_t warnings_not_shown_ = 0;
+  std::uint64_t places_not_shown_ = 0;
 };
 
 // The context note of a report made under the procedure `context` names: its

@@ -61,11 +61,11 @@ auto KeywordOf(hir::UniquePriorityCheck check) -> std::string_view {
   throw InternalError("KeywordOf: unknown HIR UniquePriorityCheck");
 }
 
-// Formats the report text and hands it to the diagnostic broker at warning
-// severity (LRM 20.10), in the block `frame` builds into, placed where that
-// block builds from -- the qualified statement -- so the report names where
-// the statement is written, and its scope, rather than where the report
-// matured.
+// Formats the report text and hands it to the diagnostic broker as a warning of
+// the tool's, the violation report mechanism being the tool's own (LRM
+// 12.4.2.1), in the block `frame` builds into, placed where that block builds
+// from -- the qualified statement -- so the report names where the statement
+// is written rather than where the report matured.
 void AppendReportEmit(
     mir::CompilationUnit& unit, const WalkFrame& frame,
     std::vector<RuntimePrintItem> items) {
@@ -80,8 +80,8 @@ void AppendReportEmit(
       block.Add(BuildDiagnosticCallExpr(unit, block));
   block.AppendStmt(
       mir::ExprStmt{
-          .expr = block.Add(BuildReportCallExpr(
-              unit, frame, support::kWarningReport, diagnostic_id, text_id))});
+          .expr = block.Add(BuildToolReportCallExpr(
+              unit, support::kWarningReport, diagnostic_id, text_id))});
 }
 
 // A pending violation report is scheduled where the check was decided and

@@ -1,23 +1,15 @@
 #include "lyra/runtime/randomization.hpp"
 
-#include <charconv>
-#include <cstddef>
 #include <cstdint>
-#include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
-#include <system_error>
 
 #include "lyra/runtime/constraint_cycle.hpp"
+#include "lyra/runtime/plusargs.hpp"
 
 namespace lyra::runtime {
-
-namespace {
-
-constexpr std::string_view kNodeBudgetOption = "lyra+randomize+nodes=";
-
-}  // namespace
 
 RandomizeSettings::RandomizeSettings(std::span<const std::string> plusargs) {
   for (const std::string& argument : plusargs) {
@@ -25,13 +17,12 @@ RandomizeSettings::RandomizeSettings(std::span<const std::string> plusargs) {
     if (!text.starts_with(kNodeBudgetOption)) {
       continue;
     }
-    const std::string_view count = text.substr(kNodeBudgetOption.size());
-    std::size_t parsed = 0;
-    const char* const last = std::to_address(count.end());
-    const auto [end, error] =
-        std::from_chars(std::to_address(count.begin()), last, parsed);
-    if (error == std::errc{} && end == last) {
-      node_budget_ = parsed;
+    const std::string_view given = text.substr(kNodeBudgetOption.size());
+    if (const std::optional<std::uint64_t> count = CountOf(given)) {
+      node_budget_ = *count;
+      unread_node_budget_ = std::nullopt;
+    } else {
+      unread_node_budget_ = std::string(given);
     }
   }
 }

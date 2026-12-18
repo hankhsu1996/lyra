@@ -209,15 +209,15 @@ void lyra_rt_emit_error(
 void lyra_rt_emit_fatal(
     void* dispatcher, const void* text, const void* scope,
     const void* location);
-// The same reports made by a body that reports at its caller, which name the
+// A report of the tool's whose text the program formats, which names the
 // procedure that was running.
-void lyra_rt_emit_info_at_caller(
+void lyra_rt_report_info(
     void* dispatcher, const void* text, const void* location);
-void lyra_rt_emit_warning_at_caller(
+void lyra_rt_report_warning(
     void* dispatcher, const void* text, const void* location);
-void lyra_rt_emit_error_at_caller(
+void lyra_rt_report_error(
     void* dispatcher, const void* text, const void* location);
-void lyra_rt_emit_fatal_at_caller(
+void lyra_rt_report_fatal(
     void* dispatcher, const void* text, const void* location);
 
 // The promise a generated coroutine body's frame holds where a C++ compiler

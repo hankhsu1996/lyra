@@ -243,7 +243,7 @@ void AppendRecordCoverage(
 void AppendDefaultReport(
     ProcessLowerer& process, const WalkFrame& frame,
     hir::AssertionDirective directive) {
-  AppendToolReportStmt(
+  AppendSeverityTaskStmt(
       process.Owner().Unit(), frame, support::kErrorReport,
       FailureText(directive));
 }

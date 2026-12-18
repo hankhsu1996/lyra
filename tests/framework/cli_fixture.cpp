@@ -371,6 +371,16 @@ auto CountEntries(const std::filesystem::path& dir) -> std::size_t {
                   entries, std::filesystem::directory_iterator{}));
 }
 
+auto CountOccurrences(std::string_view text, std::string_view needle)
+    -> std::size_t {
+  std::size_t count = 0;
+  for (std::size_t at = text.find(needle); at != std::string_view::npos;
+       at = text.find(needle, at + needle.size())) {
+    ++count;
+  }
+  return count;
+}
+
 auto KeptActions(const std::filesystem::path& store) -> std::size_t {
   return CountEntries(store / "ac");
 }

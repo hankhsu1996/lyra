@@ -57,6 +57,7 @@ using conformance::framework::RunShellScript;
 using conformance::framework::RunUnderAddressLimit;
 using conformance::framework::Signalled;
 using conformance::framework::StoppedOnCue;
+using lyra::test::CountOccurrences;
 using lyra::test::KeptActions;
 using lyra::test::NameIndexesCoveringPart;
 using lyra::test::ReadJson;
@@ -2041,11 +2042,11 @@ TEST(LyraRun, AReportIsPlacedAtTheStatementThatMadeIt) {
         "placed.sv:24:5: error: '$readmemh' cannot open the file "
         "'no_such_file.mem'\nnote: in 'Test' at time 0",
         "placed.sv:25:5: warning: 'unique' violation; no case item "
-        "matched\nnote: in 'Test.b' at time 0",
+        "matched\nnote: in 'Test' at time 0",
         "placed.sv:29:5: error: assertion failed\nnote: in 'Test.b' at time "
         "0",
         "placed.sv:30:5: error: the '$cast' assignment is invalid, so the "
-        "destination is left unchanged\nnote: in 'Test.b' at time 0",
+        "destination is left unchanged\nnote: in 'Test' at time 0",
         "placed.sv:32:21: error: a member reached through a null object "
         "handle\nnote: in 'Test' at time 1"}) {
     EXPECT_NE(run.stderr_text.find(placed), std::string::npos)
@@ -2104,6 +2105,146 @@ TEST(LyraRun, AReportIsPlacedAtTheStatementThatMadeIt) {
           "handle\nnote: in 'Test' at time 3"),
       std::string::npos)
       << backend << ": " << copied.stderr_text;
+}
+
+// A report is written each time the run makes it, as the standard asks of each:
+// a read of an associative array with no such entry (LRM 7.8.6), in a loop and
+// from two instances of one module, and with an index holding x or z at the
+// same read; an invalid '$cast' (LRM 6.24.2); a warning the tool's own library
+// text makes; a 'unique' violation in each of three time steps (LRM 12.4.2.1);
+// and every call of a severity task (LRM 20.10), the '$error' an assertion with
+// no action block calls included (LRM 16.3). A run asked to limit repeated
+// warnings writes each warning of the tool's as many times as it asked -- one
+// read's two warnings are two, one text's two instances one -- says under the
+// last one written that it is not shown again, and says at its end how many
+// were not shown; an error and a severity task are written every time all the
+// same. A run option given what is not a count is said to be ignored.
+TEST(LyraRun, AReportIsWrittenEachTimeUnlessARepeatLimitIsAsked) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "repeated.sv",
+      "module Leaf;\n"
+      "  int seen [string];\n"
+      "  int got;\n"
+      "  initial repeat (2) got = seen[\"absent\"];\n"
+      "endmodule\n"
+      "module Test;\n"
+      "  typedef enum {A, B} e_t;\n"
+      "  int registry [string];\n"
+      "  int by_bits [logic [3:0]];\n"
+      "  logic [3:0] k;\n"
+      "  int found;\n"
+      "  int x = 2;\n"
+      "  e_t e;\n"
+      "  mailbox #(int) box;\n"
+      "  Leaf l0 (), l1 ();\n"
+      "  initial begin\n"
+      "    repeat (5) found = registry[\"missing\"];\n"
+      "    found = registry[\"other\"];\n"
+      "    for (int i = 0; i < 4; i++) begin\n"
+      "      k = i[0] ? 4'bx : 4'd3;\n"
+      "      found = by_bits[k];\n"
+      "    end\n"
+      "    repeat (3) $cast(e, 5);\n"
+      "    repeat (3) box = new(-1);\n"
+      "    repeat (3) begin\n"
+      "      unique case (x)\n"
+      "        0: ;\n"
+      "        1: ;\n"
+      "      endcase\n"
+      "      #1;\n"
+      "    end\n"
+      "    repeat (3) $warning(\"each call\");\n"
+      "    repeat (3) assert (x == 0);\n"
+      "  end\n"
+      "endmodule\n");
+  const auto run_with = [&](std::string_view run_arguments) {
+    return RunLyraFrom(
+        lyra, *tmp_or,
+        std::format(
+            "run --backend {} --top Test repeated.sv{}", backend,
+            run_arguments));
+  };
+  const std::string missing =
+      ": warning: an associative array was read at an index naming no entry";
+  const std::string unknown =
+      ": warning: an associative array was read at an index holding x or z";
+  const std::string cast = ": error: the '$cast' assignment is invalid";
+  const std::string bound = ": warning: a 'mailbox' bound cannot be negative";
+  const std::string violation = ": warning: 'unique' violation";
+  const std::string task = ": warning: each call";
+  const std::string assertion = ": error: assertion failed";
+  const std::string not_shown = "note: this warning is not shown again\n";
+  struct Written {
+    std::string line;
+    std::size_t times;
+  };
+  const auto expect_written = [&](const ProcessOutcome& run,
+                                  std::initializer_list<Written> lines) {
+    EXPECT_THAT(run, ExitedWithCode(0)) << backend << ": " << run.stderr_text;
+    for (const auto& [line, times] : lines) {
+      EXPECT_EQ(CountOccurrences(run.stderr_text, line), times)
+          << backend << ": " << line << " in: " << run.stderr_text;
+    }
+  };
+
+  const std::initializer_list<Written> every_one = {
+      {.line = "repeated.sv:17:24" + missing, .times = 5},
+      {.line = "repeated.sv:18:13" + missing, .times = 1},
+      {.line = "repeated.sv:21:15" + missing, .times = 2},
+      {.line = "repeated.sv:21:15" + unknown, .times = 2},
+      {.line = "repeated.sv:23:16" + cast, .times = 3},
+      {.line = "repeated.sv:24:22" + bound, .times = 3},
+      {.line = "repeated.sv:4:28" + missing, .times = 4},
+      {.line = "repeated.sv:26:7" + violation, .times = 3},
+      {.line = "repeated.sv:32:16" + task, .times = 3},
+      {.line = "repeated.sv:33:16" + assertion, .times = 3},
+      {.line = not_shown, .times = 0},
+      {.line = " repeated at ", .times = 0}};
+  expect_written(run_with(""), every_one);
+  expect_written(run_with(" -- +lyra+warning+repeat+limit=0"), every_one);
+
+  const auto unread =
+      run_with(" -- +lyra+warning+repeat+limit=few +lyra+randomize+nodes=many");
+  expect_written(unread, every_one);
+  for (const std::string_view said :
+       {"warning: 'few' given to '+lyra+warning+repeat+limit=' is not a "
+        "count; it is ignored",
+        "warning: 'many' given to '+lyra+randomize+nodes=' is not a count; it "
+        "is ignored"}) {
+    EXPECT_NE(unread.stderr_text.find(said), std::string::npos)
+        << backend << ": " << said << " in: " << unread.stderr_text;
+  }
+
+  // Each of the seven warnings is shown once, the note under it.
+  const auto limited = run_with(" -- +lyra+warning+repeat+limit=1");
+  expect_written(
+      limited,
+      {{.line = "repeated.sv:17:24" + missing, .times = 1},
+       {.line = "repeated.sv:18:13" + missing, .times = 1},
+       {.line = "repeated.sv:21:15" + missing, .times = 1},
+       {.line = "repeated.sv:21:15" + unknown, .times = 1},
+       {.line = "repeated.sv:23:16" + cast, .times = 3},
+       {.line = "repeated.sv:24:22" + bound, .times = 1},
+       {.line = "repeated.sv:4:28" + missing, .times = 1},
+       {.line = "repeated.sv:26:7" + violation, .times = 1},
+       {.line = "repeated.sv:32:16" + task, .times = 3},
+       {.line = "repeated.sv:33:16" + assertion, .times = 3},
+       {.line = not_shown, .times = 7},
+       {.line = "note: 13 warnings repeated at 6 places were not shown\n",
+        .times = 1}});
+  const std::size_t first = limited.stderr_text.find("repeated.sv:17:24");
+  ASSERT_NE(first, std::string::npos) << backend << ": " << limited.stderr_text;
+  const std::size_t next = limited.stderr_text.find("repeated.sv", first + 1);
+  EXPECT_NE(
+      limited.stderr_text.substr(first, next - first).find(not_shown),
+      std::string::npos)
+      << backend << ": " << limited.stderr_text;
 }
 
 // A dump file that cannot be opened fails the task that asked for it, at the

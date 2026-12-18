@@ -129,6 +129,10 @@ auto WriteProjectNamingItsFiles(
 // How many entries a directory holds, none where there is no directory.
 auto CountEntries(const std::filesystem::path& dir) -> std::size_t;
 
+// How many times `needle` stands in `text`, no two of them overlapping.
+auto CountOccurrences(std::string_view text, std::string_view needle)
+    -> std::size_t;
+
 // How many actions a store holds a result of.
 auto KeptActions(const std::filesystem::path& store) -> std::size_t;
 

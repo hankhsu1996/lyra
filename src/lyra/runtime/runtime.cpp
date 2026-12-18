@@ -209,6 +209,7 @@ Runtime::Runtime() : Runtime(RuntimeOptions{}) {
 
 Runtime::Runtime(RuntimeOptions options)
     : command_line_(std::move(options.command_line)),
+      warning_repeat_limit_(ReadWarningRepeatLimit(command_line_.Plusargs())),
       dumps_(command_line_.Plusargs()),
       randomize_settings_(command_line_.Plusargs()),
       optimizations_(command_line_.Plusargs()),
@@ -289,6 +290,19 @@ auto Runtime::Run() -> int {
             "on or off; it is ignored",
             word));
   }
+  for (const auto& [option, unread] :
+       {std::pair{kWarningRepeatLimitOption, warning_repeat_limit_.unread},
+        std::pair{
+            RandomizeSettings::kNodeBudgetOption,
+            randomize_settings_.UnreadNodeBudget()}}) {
+    if (unread.has_value()) {
+      diagnostic_.Report(
+          base::kNoSourceLocation, Severity::kWarning,
+          base::DiagMessage(
+              "'{}' given to '+{}' is not a count; it is ignored", *unread,
+              option));
+    }
+  }
   dumps_.Begin(*this, design_->Root(), global_precision_power_);
   RunSimulation();
   // The dump file is complete once the run is: what it recorded is written
@@ -318,6 +332,8 @@ auto Runtime::Run() -> int {
             one.refused.message()),
         notes);
   }
+  // Said last, once nothing more can be reported.
+  diagnostic_.ReportWarningsNotShown();
   return diagnostic_.ReportedFatal() ||
                  std::holds_alternative<ToolStopped>(state_) || !lost.empty()
              ? 1

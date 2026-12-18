@@ -2426,7 +2426,8 @@ auto ConstraintProblem::Solve() -> bool {
   // count is not drawn uniformly (LRM 18.5.9), which the run says once.
   if (drew_past_budget_ && runtime_->Randomize().FirstPastBudget()) {
     const std::array notes{base::DiagMessage(
-        "raise the limit with '+lyra+randomize+nodes=<count>'")};
+        "raise the limit with '+{}<count>'",
+        RandomizeSettings::kNodeBudgetOption)};
     runtime_->Diagnostic().Report(
         Severity::kWarning,
         base::DiagMessage(

@@ -334,17 +334,10 @@ auto BuildReportCallExpr(
     support::ReportEntries entries, mir::ExprId diagnostic_id,
     mir::ExprId text_id) -> mir::Expr {
   // A body that reports at its caller is the tool's own text, or one written
-  // for a declaration the source gave none, so none of its scopes is one the
-  // design's author wrote.
+  // for a declaration the source gave none, so its severity task is a report
+  // of the tool's.
   if (frame.bindings->Provides(CallerLocationOrigin{})) {
-    return mir::Expr{
-        .data =
-            mir::CallExpr{
-                .callee =
-                    mir::Direct{
-                        .target = entries.at_caller, .receiver = diagnostic_id},
-                .arguments = {text_id}},
-        .type = unit.builtins.void_type};
+    return BuildToolReportCallExpr(unit, entries, diagnostic_id, text_id);
   }
   const mir::ExprId scope_id = BuildHierarchicalNameExpr(unit, frame);
   return mir::Expr{
@@ -352,9 +345,36 @@ auto BuildReportCallExpr(
           mir::CallExpr{
               .callee =
                   mir::Direct{
-                      .target = entries.in_scope, .receiver = diagnostic_id},
+                      .target = entries.design, .receiver = diagnostic_id},
               .arguments = {text_id, scope_id}},
       .type = unit.builtins.void_type};
+}
+
+auto BuildToolReportCallExpr(
+    const mir::CompilationUnit& unit, support::ReportEntries entries,
+    mir::ExprId diagnostic_id, mir::ExprId text_id) -> mir::Expr {
+  return mir::Expr{
+      .data =
+          mir::CallExpr{
+              .callee =
+                  mir::Direct{
+                      .target = entries.tool, .receiver = diagnostic_id},
+              .arguments = {text_id}},
+      .type = unit.builtins.void_type};
+}
+
+void AppendSeverityTaskStmt(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    support::ReportEntries entries, base::DiagMessage text) {
+  mir::Builder block = frame.Builder();
+  const mir::ExprId diagnostic_id =
+      block.Add(BuildDiagnosticCallExpr(unit, block));
+  const mir::ExprId text_id =
+      BuildTextExpr(unit, block, std::move(text).TakeText());
+  block.AppendStmt(
+      mir::ExprStmt{
+          .expr = block.Add(BuildReportCallExpr(
+              unit, frame, entries, diagnostic_id, text_id))});
 }
 
 void AppendToolReportStmt(
@@ -367,8 +387,8 @@ void AppendToolReportStmt(
       BuildTextExpr(unit, block, std::move(text).TakeText());
   block.AppendStmt(
       mir::ExprStmt{
-          .expr = block.Add(BuildReportCallExpr(
-              unit, frame, entries, diagnostic_id, text_id))});
+          .expr = block.Add(
+              BuildToolReportCallExpr(unit, entries, diagnostic_id, text_id))});
 }
 
 auto BuildTimeFormatExpr(const mir::CompilationUnit& unit, mir::Builder block)

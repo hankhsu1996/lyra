@@ -6,6 +6,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -31,11 +32,20 @@ class RandomizeSettings {
   // How many live nodes counting a constraint's solutions may take before a
   // call draws without counting them, unless the command line says otherwise.
   static constexpr std::size_t kDefaultNodeBudget = std::size_t{1} << 18U;
+  // The option of a run's command line, `+lyra+randomize+nodes=<count>`, that
+  // says otherwise.
+  static constexpr std::string_view kNodeBudgetOption = "lyra+randomize+nodes=";
 
   explicit RandomizeSettings(std::span<const std::string> plusargs);
 
   [[nodiscard]] auto NodeBudget() const -> std::size_t {
     return node_budget_;
+  }
+  // What the command line gave as the budget where it is no count, which
+  // leaves the budget as it was.
+  [[nodiscard]] auto UnreadNodeBudget() const
+      -> const std::optional<std::string>& {
+    return unread_node_budget_;
   }
   // Whether this is the run's first call drawing past the budget, the one it
   // reports.
@@ -43,6 +53,7 @@ class RandomizeSettings {
 
  private:
   std::size_t node_budget_ = kDefaultNodeBudget;
+  std::optional<std::string> unread_node_budget_;
   bool past_budget_reported_ = false;
 };
 
