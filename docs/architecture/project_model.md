@@ -173,18 +173,20 @@ path.
 **A build tells its user of no warning in a published release's text, and stops on an error in it.**
 A warning is for whoever can change the text, and a project takes a release as it was published. So
 the build reads every file of a port's tree, its declaration included, as a C++ compiler reads a
-system header and Cargo reads a package taken from a registry. Of what the front end says about that
-text, the build shows only what the front end classes as an error. No warning there is shown,
-whatever the command line turns on or makes an error, `-Weverything -Werror` included, and neither
-is one the front end's reading of the standard makes an error, as clang hides a warning that
-defaults to an error in a system header and Cargo caps a lint that denies by default. The release is
-fixed by its digest while the front end moves, and a later front end warning of a published text
-must break no build of it. A warning in the body of a macro the release defines is the release's
-too, wherever the user expands the macro, while one about an argument the user hands the macro is
-the user's, since that text is theirs. A library taken by its path is the project's own text, as a
-path dependency is in Cargo, and is told of in full. The text Lyra supplies itself -- its
-definitions of `std`'s classes and its coverage library -- is published in the same sense, as a C++
-compiler's own headers are system headers.
+system header and Cargo reads a package taken from a registry. A file is the port's by being in its
+tree, wherever a link there leads, so a store whose files are links to files elsewhere, as the one
+Lyra ships is, publishes the same text. Of what the front end says about that text, the build shows
+only what the front end classes as an error. No warning there is shown, whatever the command line
+turns on or makes an error, `-Weverything -Werror` included, and neither is one the front end's
+reading of the standard makes an error, as clang hides a warning that defaults to an error in a
+system header and Cargo caps a lint that denies by default. The release is fixed by its digest while
+the front end moves, and a later front end warning of a published text must break no build of it. A
+warning in the body of a macro the release defines is the release's too, wherever the user expands
+the macro, while one about an argument the user hands the macro is the user's, since that text is
+theirs. A library taken by its path is the project's own text, as a path dependency is in Cargo, and
+is told of in full. The text Lyra supplies itself -- its definitions of `std`'s classes and its
+coverage library -- is published in the same sense, as a C++ compiler's own headers are system
+headers.
 
 **A published port version is never changed.** Its content's digest is committed beside its recipe
 and stated in the metadata the shipped tree carries, and a test of the merge gate reads every

@@ -1342,12 +1342,14 @@ auto ApplyDeclarations(
     const Declarations& declared, slang::driver::Driver& driver,
     source::SpanTableBuilder& numbering) -> diag::Result<void> {
   // Ahead of every library, since adding one already warns at what its
-  // declaration names, and a port's declaration is the port's text.
-  for (const std::filesystem::path& tree : declared.published_trees) {
+  // declaration names, and a port's declaration is the port's text. The front
+  // end names a file it reads by the path it resolves to, so a port's files
+  // are named so too, wherever the links of a store lead.
+  for (const std::filesystem::path& file : declared.published_files) {
     if (const std::error_code ec =
-            frontend::TreatAsPublished(driver, (tree / "...").string())) {
+            frontend::TreatAsPublished(driver, file.string())) {
       return diag::Fail(
-          diag::DiagCode::kHostIoError, "cannot read '{}' ({})", tree.string(),
+          diag::DiagCode::kHostIoError, "cannot read '{}' ({})", file.string(),
           ec.message());
     }
   }

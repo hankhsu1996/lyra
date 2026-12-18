@@ -8,6 +8,8 @@
 #include <filesystem>
 #include <format>
 #include <optional>
+#include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -82,28 +84,11 @@ auto ReadPortMetadata(const fs::path& file)
       .digest = *digest};
 }
 
-}  // namespace
-
-auto ShownPort(const PortIdentity& identity) -> std::string {
-  return std::format(
-      "port {} of {} {}", identity.port_version, identity.name,
-      identity.version);
-}
-
-auto ParsePortVersion(std::string_view text) -> std::optional<std::int64_t> {
-  const char* const last = std::to_address(text.end());
-  std::int64_t port_version = 0;
-  const auto [past, error] =
-      std::from_chars(std::to_address(text.begin()), last, port_version);
-  if (text.empty() || error != std::errc{} || past != last ||
-      port_version < 1 || text.front() == '0') {
-    return std::nullopt;
-  }
-  return port_version;
-}
-
-auto DigestOfPreparedTree(const fs::path& root)
-    -> std::expected<std::string, std::string> {
+// A prepared tree's files but the metadata file, each beside its path relative
+// to `root` written with `/`, in the order of those paths. A link is followed
+// to the file it names.
+auto FilesOfPreparedTree(const fs::path& root) -> std::expected<
+    std::vector<std::pair<std::string, fs::path>>, std::string> {
   std::vector<std::pair<std::string, fs::path>> files;
   std::error_code walking;
   fs::recursive_directory_iterator entries(
@@ -128,6 +113,11 @@ auto DigestOfPreparedTree(const fs::path& root)
             walking.message()));
   }
   std::ranges::sort(files, {}, &std::pair<std::string, fs::path>::first);
+  return files;
+}
+
+auto DigestOf(std::span<const std::pair<std::string, fs::path>> files)
+    -> std::expected<std::string, std::string> {
   llvm::SHA256 hash;
   for (const auto& [relative, path] : files) {
     const auto content = llvm::MemoryBuffer::getFile(path.string());
@@ -146,6 +136,35 @@ auto DigestOfPreparedTree(const fs::path& root)
   return std::format(
       "{}{}", kDigestScheme,
       llvm::toHex(llvm::ArrayRef<std::uint8_t>(digest), true));
+}
+
+}  // namespace
+
+auto ShownPort(const PortIdentity& identity) -> std::string {
+  return std::format(
+      "port {} of {} {}", identity.port_version, identity.name,
+      identity.version);
+}
+
+auto ParsePortVersion(std::string_view text) -> std::optional<std::int64_t> {
+  const char* const last = std::to_address(text.end());
+  std::int64_t port_version = 0;
+  const auto [past, error] =
+      std::from_chars(std::to_address(text.begin()), last, port_version);
+  if (text.empty() || error != std::errc{} || past != last ||
+      port_version < 1 || text.front() == '0') {
+    return std::nullopt;
+  }
+  return port_version;
+}
+
+auto DigestOfPreparedTree(const fs::path& root)
+    -> std::expected<std::string, std::string> {
+  auto files = FilesOfPreparedTree(root);
+  if (!files) {
+    return std::unexpected(std::move(files.error()));
+  }
+  return DigestOf(*files);
 }
 
 auto RenderPortMetadata(const PortMetadata& metadata) -> std::string {
@@ -185,7 +204,11 @@ auto VerifiedPort(const fs::path& store, const PortIdentity& identity)
         std::format(
             "'{}' states {}", root.string(), ShownPort(metadata->identity)));
   }
-  auto digest = DigestOfPreparedTree(root);
+  auto files = FilesOfPreparedTree(root);
+  if (!files) {
+    return std::unexpected(std::move(files.error()));
+  }
+  auto digest = DigestOf(*files);
   if (!digest) {
     return std::unexpected(std::move(digest.error()));
   }
@@ -196,7 +219,21 @@ auto VerifiedPort(const fs::path& store, const PortIdentity& identity)
             "prepared with",
             root.string(), *digest, metadata->digest));
   }
-  return PreparedPort{.root = root, .metadata = *std::move(metadata)};
+  std::vector<fs::path> resolved;
+  resolved.reserve(files->size());
+  for (const fs::path& path : std::views::values(*files)) {
+    std::error_code ec;
+    fs::path canonical = fs::weakly_canonical(path, ec);
+    if (ec) {
+      return std::unexpected(
+          std::format("cannot resolve '{}' ({})", path.string(), ec.message()));
+    }
+    resolved.push_back(std::move(canonical));
+  }
+  return PreparedPort{
+      .root = root,
+      .metadata = *std::move(metadata),
+      .files = std::move(resolved)};
 }
 
 }  // namespace lyra::ports
