@@ -21,8 +21,9 @@ input of the compilation like any source file.
 A library is "a named collection of cells" (LRM 33.2.1), and the `design` statement of a
 configuration names which cells are the roots (LRM 33.4.1.1). The file takes both words as they are:
 `[library]` is the named collection, which is what a dependent receives, and `[design]` is the roots
-and what only the roots need -- their testbenches, the defines and include directories only they
-read, the foreign code only they link -- which a dependent never receives.
+and what a build of them needs -- their testbenches, the include directories only they read, the
+foreign code only they link, the macros every library of that build is read under -- which a
+dependent never receives.
 
 **The declared library is the build's default library, under its own name.** Every cell compiled
 where the file is, the library's and the design's alike, belongs to it, so roots, checking and
@@ -37,9 +38,9 @@ names it. A design nothing depends on needs none, as Bazel lets only the root mo
 out: its cells are then in the library the standard names `work`, where a cell no library claims is
 compiled (LRM 33.3.1), and the program built of it is named after its top, as one a command line
 names is. Such a design need not write `[library]` either, which is only what a dependent receives.
-**What `[design]` holds is added to what `[library]` holds**, so a define of the design's reaches
-the library's sources in the build made here, as a `-D` does. `[design]` is optional; without it the
-roots are the standard's, every cell nothing instantiates (LRM 23.3.1).
+**What `[design]` holds is added to what `[library]` holds** in the build made here, and a macro it
+defines or undefines is every library's in that build, as a `-D` or a `-U` is. `[design]` is
+optional; without it the roots are the standard's, every cell nothing instantiates (LRM 23.3.1).
 
 **A command line naming sources compiles an anonymous design**, which stays the ordinary case. There
 is one way to run the compiler, and a manifest that is absent is no declaration, never a mode and
@@ -48,9 +49,12 @@ never a failure: `lyra check` with no arguments and no manifest answers "no inpu
 ## What a library of a build is
 
 A named body of SystemVerilog is used by another through its name, and what its cells are is decided
-by its own declaration and the command line building it, never by whoever uses it or whatever is
-used beside it; a library whose cells change with their user can be neither published nor compiled
-once for two users. The standard's configuration language cannot extend a library list per library
+by its own declaration and the build of it -- the command line, and the macros the root's `[design]`
+gives -- never by a library that uses it or whatever is used beside it; a library whose cells change
+with the library using them can be neither published nor compiled once for two users. A build reads
+each library once, so its macros give one reading; two builds giving a macro two values are two
+programs, and a kept result is named by what its step read, so one read under the other value is
+never taken for it. The standard's configuration language cannot extend a library list per library
 (LRM 33.4.1.4, 33.4.1.5), and with no configuration every instance searches the libraries in one
 order for the whole build (LRM 33.6.1), so the search order per library is the tool's to supply,
 which LRM 33.8.1 expects of a tool. A library of a build, the one being built and one it depends on
@@ -61,9 +65,9 @@ its cells           in a library of its own name
 its text            read in compilation units of its own (LRM 3.12.1): one for all its files where the
                     command line's --single-unit, or where it gives none the library's single_unit,
                     says so, else one per file
-read under          the macro naming the tool, the command line's defines and include directories,
-                    then its own
-never under         another library's defines or incdir, or a macro another unit defined
+read under          the macro naming the tool, the build's macros, the command line's include
+                    directories, then its own
+never under         another library's `[library]` defines or incdir, or a macro another unit defined
 a cell it names     searched for in its own library, then in each library it declared, in the order
                     it wrote them, and nowhere else
 a cell no file of   searched for by name in its own searchdir, read as its other text is, and in its
@@ -80,6 +84,18 @@ One thing does cross: an include a library does not find in its own directories 
 every exported directory of the build, which can supply a header a library is missing and never
 replace one it has, so a library that builds alone is read the same here. The command line stays the
 invocation's and reaches every library, as it does in every SystemVerilog tool.
+
+**A build's macros are every library's.** A text macro is named by its name alone (LRM 3.13), and a
+header one library exports is read by each library that includes it, so a value the build gives a
+macro has to be the value every library reads, or one header means two things in one program. The
+build gives one on the command line, by `-D` and `-U`, and in the root's `[design]`, by its defines,
+its undefines and what its command files list, so a configuration a library reads -- UVM's register
+width, say -- is stated once in the file and not retyped at every invocation. The command line's
+stands over the root's and the root's over a library's own, as Cargo reads profile settings from the
+root manifest alone and CMake hands a directory's definitions to every directory beneath it. The
+root's include directories do not reach a dependency: a file name is each library's to resolve, so a
+design's directory searched ahead of a dependency's would replace a header it has, and a header a
+library lacks is what an exported directory supplies.
 
 **What crosses to a dependent is cells and exported include directories.** Every cell is public,
 because the language has no private one. `incdir` is searched by the library's own text alone and
@@ -403,7 +419,7 @@ license_files = ["LICENSE"]                          # not material: the files i
 top       = ["soc_tb"]                               # selection
 params    = ["DEPTH=16"]                             # material
 files     = ["tb/soc_tb.sv"]                         # material, read after the library's
-defines   = ["TRACE"]                                # material
+defines   = ["TRACE"]                                # material, every library's in this build
 dpi       = ["tb/dpi_stubs.c"]                       # material
 
 [dependencies]
@@ -426,14 +442,14 @@ bad-procedural-force = "warn"                        # selection: "ignore", "war
 
 The keys from `command_files` to `dpi_incdir` are one thing, a source set: source text and what
 reading it needs, the SystemVerilog and the foreign code its imports call alike. `[library]` holds
-one beside its name and `[design]` one beside its roots, the same keys meaning the same in both, and
-`params` is the design's alone, because a parameter override is applied to a root. The foreign
-half's macros and include directories are its own, since its preprocessor is another program with
-another name space of macros, and they are the part of a C build true for everyone who builds it, as
-Bazel's `defines` and `includes` stand beside `copts`; there is no key for a compiler flag. A
-`config` block (LRM 33.4) chooses which definition an instance binds to and is SystemVerilog source
-the front end reads; the manifest says which library is built and what it is made of, and never
-grows a field for a configuration's work.
+one beside its name and `[design]` one beside its roots, the same keys meaning the same in both but
+for the macros `[design]` states, which are the whole build's, and `params` is the design's alone,
+because a parameter override is applied to a root. The foreign half's macros and include directories
+are its own, since its preprocessor is another program with another name space of macros, and they
+are the part of a C build true for everyone who builds it, as Bazel's `defines` and `includes` stand
+beside `copts`; there is no key for a compiler flag. A `config` block (LRM 33.4) chooses which
+definition an instance binds to and is SystemVerilog source the front end reads; the manifest says
+which library is built and what it is made of, and never grows a field for a configuration's work.
 
 `license_files` names the files a library's notices are in -- its license, and the attributions it
 asks a copy to keep -- as Cargo's `license-file` does for one. It is the library's alone and no
