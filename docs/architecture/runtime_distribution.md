@@ -258,15 +258,16 @@ the program it starts. A warning the compiler gives is often the only thing that
 what was made of their text ([language_conformance.md](language_conformance.md)), so no command that
 compiles the design keeps one back.
 
-**What the design wrote is delivered on every ending the process can still act on, a crash after a
-stop's cut excepted** -- a stop from outside, a fault, the checker's report, a request for memory
-the host refuses -- because the last lines a run printed are what say where it was, and the run
-stopped from outside is the one that was not going to end. Each file's finished bytes are held in a
-buffer of the runtime's own, which publishes how much of it is finished as each output call
-completes. The buffer is handed over before anything else writes the same destination -- a report on
-the error stream, foreign code through the C library's stream, a command the design runs -- so the
-order is kept. A value dump is finished on the same endings by its own writing thread, wherever that
-thread can still finish it ([runtime_model.md](runtime_model.md)).
+**What the design wrote is delivered on every ending the process can still act on, a crash or an
+exit after a stop's cut excepted** -- a stop from outside, a fault, the checker's report, a request
+for memory the host refuses, foreign code calling C's `exit` from a call the design made -- because
+the last lines a run printed are what say where it was, and the run stopped from outside is the one
+that was not going to end. Each file's finished bytes are held in a buffer of the runtime's own,
+which publishes how much of it is finished as each output call completes. The buffer is handed over
+before anything else writes the same destination -- a report on the error stream, foreign code
+through the C library's stream, a command the design runs -- so the order is kept. A value dump is
+finished on the same endings by its own writing thread, wherever that thread can still finish it
+([runtime_model.md](runtime_model.md)).
 
 **A stop is taken by the thread running the design, between two of its output operations**, since
 that thread may hold anything the ending needs when the signal arrives, and an operation half done
@@ -303,22 +304,37 @@ second one's way would cut off what the first is delivering; HotSpot's error rep
 other thread that fails meanwhile the same way. A crash on the thread already delivering -- a fault
 inside the ending, or the report another handler makes once the ending has handed the fault back, as
 the address sanitizer's does -- delivers nothing and ends the process its own way, since waiting
-there would wait on itself. An ending that runs no code, a kill from outside or the kernel's, loses
-at most one buffer per file. Of an FST dump it leaves only what its writer had already folded into
-blocks, which for a small design can be the header alone, and the hierarchy it had not yet written
-lies beside it in a file of its own.
+there would wait on itself.
 
-**An ending, a stop's or a crash's, waits for a dump's writer only while that writer runs**, because
-what the writer waits on may be something only the crashed thread could give back. Finishing a dump
-encodes and writes through the C library, so it needs the allocator and the library's own locks, and
-the crashed thread may hold either. A writer waiting on a lock sleeps, which its own CPU clock tells
-from outside, where no flag the writer would have to set could. So an ending gives up a dump whose
-writer has gone seconds without running, far longer than a working thread goes without the
-processor, and one still running minutes after it was asked, which bounds a writer that spins on
-such a lock rather than sleeping, as HotSpot bounds its own error reporting. A writer whose file
-goes where nobody reads sleeps the same way and cannot be told apart from outside, so its dump is
-given up too, where a file's hand-over, which the ending makes itself, waits for its reader as the
-run would have, until a stop from outside ends the wait. A dump given up is named on the error
+**Foreign code calling C's `exit` from a call the design made ends the run as a crash does**, since
+the run registers with `atexit` once per process, as LLVM's profile runtime registers the writing of
+its results, and a C library calls what is registered before it drains its own streams. So what the
+files hold is handed over ahead of what foreign code left in its streams, the order a stop keeps,
+the process ends with the status foreign code gave, and nothing is said, as `exit` says nothing. A
+`$finish` foreign code asked for first is carried out only once its call returns (LRM 38.4), which
+never comes, so no final procedure runs. An exit after a stop's cut ends the process at once, as a
+crash there does.
+
+An `exit` on a thread foreign code started delivers nothing. The design's thread goes on running
+meanwhile, and a file handed over from another thread would be handed over again by the design;
+delivering there needs the design's output held while the other thread delivers, which the run does
+not yet do. `_Exit` and `quick_exit` ask that nothing `atexit` was handed run. Each of these leaves
+the files as an ending that runs no code does, a kill from outside or the kernel's, as the C
+library's own streams are left. Such an ending loses at most one buffer per file. Of an FST dump it
+leaves only what its writer had already folded into blocks, which for a small design can be the
+header alone, and the hierarchy it had not yet written lies beside it in a file of its own.
+
+**An ending, a stop's, a crash's or an exit's, waits for a dump's writer only while that writer
+runs**, because what the writer waits on may be something only the thread that met the ending could
+give back. Finishing a dump encodes and writes through the C library, so it needs the allocator and
+the library's own locks, and that thread may hold either. A writer waiting on a lock sleeps, which
+its own CPU clock tells from outside, where no flag the writer would have to set could. So an ending
+gives up a dump whose writer has gone seconds without running, far longer than a working thread goes
+without the processor, and one still running minutes after it was asked, which bounds a writer that
+spins on such a lock rather than sleeping, as HotSpot bounds its own error reporting. A writer whose
+file goes where nobody reads sleeps the same way and cannot be told apart from outside, so its dump
+is given up too, where a file's hand-over, which the ending makes itself, waits for its reader as
+the run would have, until a stop from outside ends the wait. A dump given up is named on the error
 stream, its file left as the writer left it, and the ending goes on. glibc's and LLVM's crash
 handlers flush or finish nothing, holding that any library work after a crash may wait for good;
 Lyra does that work on a thread of its own, so the wait is the one thing that has to be bounded. A
