@@ -259,6 +259,100 @@ TEST(LyraManifest, ALibraryIsReadAsItDeclaresItselfWhoeverUsesIt) {
       << reached.stderr_text;
 }
 
+// A configuration the root project writes selects the library list every
+// instance below it searches (LRM 33.4.1.5), in place of the order a library
+// declares for itself (LRM 33.8), so a dependency's module may instantiate an
+// interface only its dependent declares. A virtual interface type written
+// beside that instance, in the module or in a class declared there, names the
+// cell the same list finds, so the instance is of its type (LRM 25.9),
+// whichever library the list puts first.
+TEST(LyraManifest, AConfigurationBindsADependencysVirtualInterface) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  constexpr std::string_view kUser =
+      "module W;\n"
+      "  I i_h ();\n"
+      "  virtual I v = i_h;\n"
+      "  class C;\n"
+      "    virtual I held;\n"
+      "  endclass\n"
+      "  C c = new;\n"
+      "  initial begin\n"
+      "    c.held = i_h;\n"
+      "    #1 $display(\"v.x=%0d c.x=%0d\", v.x, c.held.x);\n"
+      "  end\n"
+      "endmodule\n";
+  struct Layout {
+    std::string_view name;
+    bool dependency_declares;
+    std::string_view liblist;
+    std::string_view printed;
+  };
+  for (const Layout& layout :
+       {Layout{
+            .name = "only_the_root_declares_it",
+            .dependency_declares = false,
+            .liblist = "common top",
+            .printed = "v.x=7 c.x=7"},
+        Layout{
+            .name = "the_dependency_first",
+            .dependency_declares = true,
+            .liblist = "common top",
+            .printed = "v.x=1 c.x=1"},
+        Layout{
+            .name = "the_root_first",
+            .dependency_declares = true,
+            .liblist = "top common",
+            .printed = "v.x=7 c.x=7"}}) {
+    const auto project = *tmp_or / layout.name;
+    WriteFile(
+        project / "lyra.toml",
+        "[library]\n"
+        "name = \"top\"\n"
+        "files = [\"top.sv\"]\n"
+        "\n"
+        "[design]\n"
+        "top = [\"cfg\"]\n"
+        "\n"
+        "[dependencies]\n"
+        "common = { path = \"common\" }\n");
+    WriteFile(
+        project / "top.sv", std::format(
+                                "interface I;\n"
+                                "  int x = 7;\n"
+                                "endinterface\n"
+                                "module tb;\n"
+                                "  W w ();\n"
+                                "endmodule\n"
+                                "config cfg;\n"
+                                "  design top.tb;\n"
+                                "  default liblist {};\n"
+                                "endconfig\n",
+                                layout.liblist));
+    WriteFile(
+        project / "common" / "lyra.toml",
+        "[library]\nname = \"common\"\nfiles = [\"w.sv\"]\n");
+    WriteFile(
+        project / "common" / "w.sv",
+        std::format(
+            "{}{}",
+            layout.dependency_declares
+                ? "interface I;\n  int x = 1;\nendinterface\n"
+                : "",
+            kUser));
+    const auto run =
+        RunLyraFrom(lyra, project, std::format("run --backend {}", backend));
+    EXPECT_THAT(run, ExitedWithCode(0))
+        << layout.name << ", " << backend << ": " << run.stderr_text;
+    EXPECT_NE(run.stdout_text.find(layout.printed), std::string::npos)
+        << layout.name << ", " << backend << ": " << run.stdout_text;
+  }
+}
+
 // A program holds the work of others -- what the runtime it links is made of,
 // and every library its design was built from -- and prints the notice of each
 // when run with `+lyra+licenses`, in place of a run: the runtime's first, as
