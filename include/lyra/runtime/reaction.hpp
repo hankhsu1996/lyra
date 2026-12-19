@@ -31,7 +31,7 @@ class Reaction;
 class Scope;
 
 // The construct whose wait a reaction stops at, which its setup names as it
-// has the reaction wait: an event control a change decides (LRM 9.4.2), the
+// makes the reaction wait: an event control a change decides (LRM 9.4.2), the
 // implicit list of an `always_comb` or `always_latch`, told each change or the
 // net change of an interval (LRM 9.2.2.2), or the sensitivity of a continuous
 // process (LRM 4.9.1). How the reaction stops there, whether resuming is a
@@ -109,16 +109,16 @@ class ReactionEvaluation {
 // body; so it is no activation, and nothing of it is a frame. It holds what
 // never changes once its setup has run -- the compiled definition every
 // object starting the process shares, the scope its parts run on, its number
-// among the run's procedures, the region set it runs in, and the wait its
-// setup has it stop at: which construct's, and the memberships it is enrolled
-// with, in storage the run keeps for it, which stand for its whole life and
-// tell this process directly -- the seed of its generator (LRM 18.14.1), and
-// one disposition: blocked on that wait, runnable, executing, stopped from
-// outside, or terminated. Everything else it runs in follows from those. Its
-// first evaluation calls the setup, and the first pass too where its loop runs
-// before it stops; each one after it calls a pass, a plain call returning
-// before the evaluation does; the evaluation is what stops it at its wait
-// again.
+// among the run's procedures, the region set it runs in and where a wake
+// places it, and the wait its setup makes it stop at: which construct's, and
+// the memberships it is enrolled with, in storage the run keeps for it, which
+// stand for its whole life and tell this process directly -- the seed of its
+// generator (LRM 18.14.1), and one disposition: blocked on that wait,
+// runnable, executing, stopped from outside, or terminated. Everything else it
+// runs in follows from those. Its first evaluation calls the setup, and the
+// first pass too where its loop runs before it stops; each one after it calls
+// a pass, a plain call returning before the evaluation does; the evaluation is
+// what stops it at its wait again.
 //
 // What the language may ask of it as a process -- `process::self()`, the
 // parent of a process it forks, the pass its deferred reports belong to,
@@ -184,7 +184,7 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // next stop, where its wait decides what the reach calls for.
   void Reached(RuntimeEffects& effects, const WaitMembership& membership) {
     switch (disposition_) {
-      case Disposition::kBlocked:
+      [[likely]] case Disposition::kBlocked:
         if (ReachingIsAnEvent(membership)) {
           Wake(effects);
         }
@@ -194,10 +194,9 @@ class Reaction final : public Schedulable, public ProcessExecution {
       case Disposition::kSuspendedBlocked:
       case Disposition::kSuspendedRunnable:
       case Disposition::kTerminal:
-        reached_since_wait_began_ = ReachedWhile(disposition_);
-        return;
+        break;
     }
-    std::unreachable();
+    last_reached_while_ = disposition_;
   }
 
   // The same through a membership that being reached alone wakes it through,
@@ -207,7 +206,7 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // it asks nothing of where it sat. Answers whether it woke.
   auto ReachedAlone(IntrusiveList<Schedulable>::BackInserter& woken) -> bool {
     switch (disposition_) {
-      case Disposition::kBlocked:
+      [[likely]] case Disposition::kBlocked:
         disposition_ = Disposition::kRunnable;
         woken.Push(*this);
         return true;
@@ -216,10 +215,10 @@ class Reaction final : public Schedulable, public ProcessExecution {
       case Disposition::kSuspendedBlocked:
       case Disposition::kSuspendedRunnable:
       case Disposition::kTerminal:
-        reached_since_wait_began_ = ReachedWhile(disposition_);
-        return false;
+        break;
     }
-    std::unreachable();
+    last_reached_while_ = disposition_;
+    return false;
   }
 
   // Whether a wake places it in a queue, the one the run keeps for the
@@ -228,7 +227,7 @@ class Reaction final : public Schedulable, public ProcessExecution {
   [[nodiscard]] auto WokenIntoAQueue() const -> bool;
 
   // Its number among the run's procedures.
-  [[nodiscard]] auto Procedure() const noexcept -> ProcedureId {
+  [[nodiscard]] auto ProcedureNumber() const noexcept -> ProcedureId {
     return ProcedureId{procedure_};
   }
 
@@ -240,7 +239,7 @@ class Reaction final : public Schedulable, public ProcessExecution {
     return scope_;
   }
 
-  // How many places its wait watches, none before its setup has it wait.
+  // How many places its wait watches, none before its setup makes it wait.
   [[nodiscard]] auto PlacesWatched() const noexcept -> std::size_t {
     return Watched().size();
   }
@@ -281,7 +280,7 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // procedure of a program is one of the program's roots (LRM 24.3).
   [[nodiscard]] auto MakeProcess() -> std::shared_ptr<RuntimeProcess>;
 
-  // Its setup has it wait at the wait of `construct`, with `watched`, which
+  // Its setup makes it wait at the wait of `construct`, with `watched`, which
   // are enrolled telling it and which it holds from here on and ends with its
   // execution.
   void WaitAt(ReactionWait construct, std::span<WaitMembership> watched);
@@ -451,26 +450,26 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // Ends every membership of its wait, where its setup had it wait.
   void EndWait() noexcept;
 
-  // The construct whose wait it stops at, which it has once its setup has had
+  // The construct whose wait it stops at, which it has once its setup has made
   // it wait.
   [[nodiscard]] auto Wait() const -> ReactionWait;
 
   // Whether resuming from its wait is a report flush point (LRM 12.4.2.1,
-  // 16.4.2), which no wait is before its setup has it wait.
+  // 16.4.2), which no wait is before its setup makes it wait.
   [[nodiscard]] auto ResumesAtFlushPoint() const noexcept -> bool;
 
   // The dialect of the `always_comb` or `always_latch` whose wait it stops at
   // (LRM 9.2.2.2, 9.2.2.3); none for every other wait, and before its setup
-  // has it wait.
+  // makes it wait.
   [[nodiscard]] auto Dialect() const noexcept
       -> std::optional<support::CombinationalUpdates>;
 
   // Whether each of its evaluations is an interval whose net change what it
-  // reads tells its wait (LRM 9.2.2.2); none is before its setup has it wait.
+  // reads tells its wait (LRM 9.2.2.2); none is before its setup makes it wait.
   [[nodiscard]] auto EachEvaluationIsAnInterval() const noexcept -> bool;
 
   // The memberships of its wait, from the first to the one last in its row;
-  // none before its setup has it wait, once it has ended, or where it watches
+  // none before its setup makes it wait, once it has ended, or where it watches
   // nothing.
   [[nodiscard]] auto Watched() const noexcept -> std::span<WaitMembership>;
 
@@ -517,22 +516,25 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // Queued to start, as every static process is (LRM Annex P).
   Disposition disposition_ = Disposition::kRunnable;
   // Whether the definition of the instance whose code it evaluates is a
-  // program's, which says the region set it runs in (LRM 24.3.1).
-  support::ScopeExecution runs_in_;
-  // What a reach of its wait made since the wait began, while it was not
-  // blocked there, calls for at its next stop; nothing where none has. It is
-  // told directly, so the wait never is, and noting this is all such a reach
-  // does; the wait is handed it as it next stops. Within one wait it
+  // program's, which says the region set it runs in (LRM 24.3.1), and where a
+  // wake places it, which its kind of process says. Neither changes once it is
+  // made and every wake reads both, so they share a byte read in one load.
+  support::ScopeExecution runs_in_ : 1;
+  WakePlacement placement_on_wake_ : 1;
+  // How it stood when a reach of its wait last found it not blocked there
+  // since the wait began, and blocked where none has, which calls for nothing
+  // as a blocked one's reach does. It is told directly, so the wait never is,
+  // and noting this is all such a reach does; what it calls for is worked out
+  // once, as it next stops, since reaches outnumber stops. Within one wait it
   // executes, if at all, last before it stops, so the last reach says the
   // most. Nothing has measured a baseline before the first stop, which is as
   // though something had reached it while it was queued.
-  ReachSinceWaitBegan reached_since_wait_began_ =
-      ReachSinceWaitBegan::kWhileNotExecuting;
+  Disposition last_reached_while_ = Disposition::kRunnable;
   BodyProgress progress_;
   const abi::ReactionDefinition* definition_;
   // The scope its parts run on, which is the object they are called on.
   Scope* scope_;
-  // The first membership of its wait, none before its setup has it wait, once
+  // The first membership of its wait, none before its setup makes it wait, once
   // it has ended, or where it watches nothing.
   WaitMembership* watched_ = nullptr;
   OnDemand on_demand_;

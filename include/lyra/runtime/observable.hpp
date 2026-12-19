@@ -9,6 +9,7 @@
 #include "lyra/runtime/owned_call.hpp"
 #include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/part_waits.hpp"
+#include "lyra/runtime/region.hpp"
 #include "lyra/runtime/wait.hpp"
 #include "lyra/runtime/waits_reached.hpp"
 #include "lyra/support/event_edge.hpp"
@@ -115,10 +116,9 @@ class Observable {
   // Tells those, of a place where one is enrolled, that the whole place
   // changed, which places each that is not already queued in the one queue
   // they are all placed into, asked of the runtime once for them all. Placing
-  // one asks
-  // nothing more and runs nothing of the design, so no wait enrols here or
-  // leaves while it goes. Never folded into a write, which then stays small
-  // enough to be made where it is written and ends in a jump here.
+  // one asks nothing more and runs nothing of the design, so no wait enrols
+  // here or leaves while it goes. Never folded into a write, which then stays
+  // small enough to be made where it is written and ends in a jump here.
   [[gnu::noinline]] void WakeReachedAlone();
 
   // A write of the whole place, of one with nothing to consult but what it
@@ -304,8 +304,14 @@ class Observable {
 
   [[nodiscard]] auto Accumulate(const PartPath& at, CopyOriginal copy) -> bool;
 
-  // What a change of the whole place puts in a queue with nothing asked, all
-  // placed into one queue, where nothing else is enrolled; empty otherwise.
+  // The region set everything reached alone runs in, design code's (LRM
+  // 24.3.1), whose Active region's queue a change places it all into.
+  static constexpr RegionSet kRegionsOfReachedAlone = kActiveRegionSet;
+
+  // What a change of the whole place puts in a queue of design code with
+  // nothing asked, where nothing else is enrolled; empty otherwise. What a
+  // program runs is placed in the reactive region set and told as every other
+  // wait is, so placing these asks nothing of any of them.
   IntrusiveHList<WaitMembership> reached_alone_;
   // None until a write has anything else to consult.
   std::unique_ptr<Extension> extension_;

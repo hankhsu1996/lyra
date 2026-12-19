@@ -36,7 +36,7 @@ class ManagedRef {
   // it `nullptr`. Implicit so a comparison against `null` and a store of `null`
   // each bind without a cast. The parameter is a type tag carrying no value, so
   // it stays unnamed.
-  // NOLINTNEXTLINE(google-explicit-constructor,readability-named-parameter)
+  // NOLINTNEXTLINE(google-explicit-constructor)
   ManagedRef(std::nullptr_t) {
   }
 

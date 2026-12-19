@@ -1176,10 +1176,10 @@ auto AddProcessCallables(
 }
 
 // The unit's record of a static process it starts: what kind of process it
-// is, the summary of what it accesses, and where `written_at` was written
-// where every object shares that. It is a value, which every instance starting
-// the process shares, so nothing tells one object's process from another's by
-// it.
+// is, the summary of what it accesses, and where the source writes it,
+// `written_at`, unless a bind directive wrote it apart for each object (LRM
+// 23.11). It is a value, which every instance starting the process shares, so
+// nothing tells one object's process from another's by it.
 auto InternProcessDefinition(
     UnitLowerer& unit_lowerer, support::StartKind kind,
     std::optional<mir::ConstantId> summary, source::SpanId written_at)

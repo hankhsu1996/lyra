@@ -1,8 +1,11 @@
 #pragma once
 
+#include <bit>
 #include <compare>
 #include <cstdint>
 #include <optional>
+#include <utility>
+#include <variant>
 
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/application_routine_calls.hpp"
@@ -68,11 +71,11 @@ struct ProcedureId {
   auto operator<=>(const ProcedureId&) const -> std::strong_ordering = default;
 };
 
-// The procedure the code running belongs to: which one it is, and how a report
-// names it. It outlives the execution running it, since what the procedure
-// deferred reports for it after it has ended, and whatever the procedure
-// starts -- a thread it forks, an action its assertion decides -- carries it,
-// being that procedure's work.
+// A procedure: which one it is, and how a report names it. Nothing in it
+// changes once it is made, and what the procedure deferred reports for it
+// after every thread running it has ended, so the run keeps each for as long
+// as it runs, and whatever the procedure starts or defers -- a thread it forks,
+// an action its assertion decides, an effect -- refers to it.
 struct ProcedureContext {
   ProcedureId id;
   // The scope a report raised while it runs names -- a run-time warning or
@@ -91,12 +94,71 @@ struct ProcedureContext {
 // What belongs to no procedure: the run's own work, where no scope is reported.
 inline constexpr ProcedureContext kNoProcedure{};
 
+// A procedure, in one word, as a thread, a timer or a deferred effect refers to
+// the one it works for: a reaction, which the run keeps until it ends and which
+// answers what procedure it is when asked; a procedure the run keeps for the
+// same span, the run's own work among them; or the static initialization of a
+// scope, which belongs to no procedure and reports in that scope, which lasts
+// the run too. Each outlives every thread and effect referring to it, so
+// copying the word is all that starting, forking or deferring asks. The low two
+// bits say which, as an LLVM `PointerIntPair` keeps a tag in a pointer's
+// alignment.
+class ProcedureRef {
+ public:
+  using Kind = std::variant<const Reaction*, const ProcedureContext*, Scope*>;
+
+  explicit ProcedureRef(const Reaction& reaction) noexcept
+      : ProcedureRef(&reaction, Tag::kReaction) {
+  }
+  explicit ProcedureRef(const ProcedureContext& procedure) noexcept
+      : ProcedureRef(&procedure, Tag::kProcedure) {
+  }
+  // The static initialization of `scope`.
+  [[nodiscard]] static auto InitializationOf(Scope& scope) noexcept
+      -> ProcedureRef {
+    return {&scope, Tag::kScope};
+  }
+
+  [[nodiscard]] auto Get() const noexcept -> Kind {
+    const std::uintptr_t address = word_ & ~kTagBits;
+    switch (static_cast<Tag>(word_ & kTagBits)) {
+      case Tag::kReaction:
+        return std::bit_cast<const Reaction*>(address);
+      case Tag::kProcedure:
+        return std::bit_cast<const ProcedureContext*>(address);
+      case Tag::kScope:
+        return std::bit_cast<Scope*>(address);
+    }
+    std::unreachable();
+  }
+
+ private:
+  enum class Tag : std::uintptr_t {
+    kReaction,
+    kProcedure,
+    kScope,
+  };
+  static constexpr std::uintptr_t kTagBits = 3;
+
+  ProcedureRef(const void* address, Tag tag) noexcept
+      : word_(
+            std::bit_cast<std::uintptr_t>(address) |
+            static_cast<std::uintptr_t>(tag)) {
+  }
+
+  std::uintptr_t word_;
+};
+
+// The procedure `procedure` refers to.
+[[nodiscard]] auto ProcedureOf(ProcedureRef procedure) noexcept
+    -> ProcedureContext;
+
 // What an execution runs in, which one it starts carries over, all but where a
 // wake places it: that is chosen where an execution is started. A thread runs
 // one procedure, except the thread the final procedures are called from, which
 // takes on each one's of these as it calls it (LRM 9.2.3).
 struct ExecutionContext {
-  ProcedureContext procedure;
+  ProcedureRef procedure{kNoProcedure};
   // The region set the execution is placed in, which is the one its thread
   // started in, whatever the code it runs was declared in (LRM 24.3.1, 24.5).
   RegionSet regions = kActiveRegionSet;
@@ -336,11 +398,16 @@ class Runner {
   // What is in force while it runs.
   [[nodiscard]] auto State() -> RunningState&;
   // What it runs in: its region set, its procedure, what created its thread.
-  // Read by every nonblocking assignment, for its region and its procedure,
-  // and by a run stopped from outside and a crash's report, so it may not
-  // throw. A value, since a reaction holds only what tells it apart from the
+  // A value, since a reaction holds only what tells it apart from the
   // reactions written alike and answers the rest from what they share.
   [[nodiscard]] auto Context() const noexcept -> ExecutionContext;
+  // Its region set alone, which every nonblocking assignment reads for the
+  // region its update lands in.
+  [[nodiscard]] auto Regions() const noexcept -> RegionSet;
+  // The procedure it works for alone, which every effect it defers names as
+  // its maker, and which a run stopped from outside and a crash's report read,
+  // so it may not throw.
+  [[nodiscard]] auto Procedure() const noexcept -> ProcedureRef;
   // The process it runs as, where that has an object: none for code on no
   // thread, and none yet for a reaction the language has not asked about.
   [[nodiscard]] auto ProcessIfMade() -> RuntimeProcess*;

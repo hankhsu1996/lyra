@@ -10,10 +10,12 @@
 #include <ranges>
 #include <span>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "lyra/abi/records.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/access_report.hpp"
 #include "lyra/runtime/cancellation.hpp"
 #include "lyra/runtime/rng.hpp"
@@ -21,6 +23,7 @@
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/runtime_process.hpp"
+#include "lyra/runtime/scope.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/value_change_wait.hpp"
 #include "lyra/runtime/wait.hpp"
@@ -93,6 +96,7 @@ Reaction::Reaction(
       ProcessExecution(RunnerKind::kReaction),
       procedure_(static_cast<std::uint32_t>(procedure.id.value)),
       runs_in_(runs_in),
+      placement_on_wake_(WakePlacementOf(definition.process->Kind())),
       definition_(&definition),
       scope_(procedure.scope),
       on_demand_(seed, ExtensionAtStart(definition, procedure, program, seed)) {
@@ -132,24 +136,42 @@ auto Reaction::WrittenAt() const noexcept -> base::SourceLocation {
 auto Reaction::Context() const noexcept -> ExecutionContext {
   const Extension* const extension = on_demand_.IfMade();
   ExecutionContext context = StaticProcessContext(
-      definition_->process->Kind(), AsProcedure(), runs_in_,
+      definition_->process->Kind(), ProcedureRef(*this), runs_in_,
       extension != nullptr ? extension->program : nullptr);
   context.combinational_updates = Dialect();
   return context;
 }
 
 auto Reaction::AsProcedure() const noexcept -> ProcedureContext {
-  return {.id = Procedure(), .scope = scope_, .written_at = WrittenAt()};
+  return {.id = ProcedureNumber(), .scope = scope_, .written_at = WrittenAt()};
 }
 
 auto Reaction::WokenIntoAQueue() const -> bool {
-  switch (Context().wake) {
+  switch (placement_on_wake_) {
     case WakePlacement::kActiveRegion:
       return true;
     case WakePlacement::kAtTheOccurrence:
       return false;
   }
   std::unreachable();
+}
+
+// Each kind a reference names keeps its tag in the two bits its alignment
+// leaves clear.
+static_assert(alignof(Reaction) >= 4);
+static_assert(alignof(ProcedureContext) >= 4);
+static_assert(alignof(Scope) >= 4);
+
+auto ProcedureOf(ProcedureRef procedure) noexcept -> ProcedureContext {
+  return std::visit(
+      Overloaded{
+          [](const Reaction* reaction) { return reaction->AsProcedure(); },
+          [](const ProcedureContext* kept) { return *kept; },
+          [](Scope* initialized) {
+            return ProcedureContext{
+                .id = kNoProcedure.id, .scope = initialized};
+          }},
+      procedure.Get());
 }
 
 auto Reaction::Watched() const noexcept -> std::span<WaitMembership> {
@@ -397,8 +419,8 @@ auto Reaction::Evaluate() -> std::expected<bool, Unwound> {
 }
 
 void Reaction::StopAtItsWait(RuntimeEffects& effects) {
-  const ReachSinceWaitBegan reached = reached_since_wait_began_;
-  reached_since_wait_began_ = ReachSinceWaitBegan::kNone;
+  const ReachSinceWaitBegan reached = ReachedWhile(last_reached_while_);
+  last_reached_while_ = Disposition::kBlocked;
   switch (reached) {
     case ReachSinceWaitBegan::kNone:
       // A wait nothing reached since it began has nothing to say as it begins
@@ -460,7 +482,7 @@ void Reaction::CarryOnAsPlaced(
 
 void Reaction::Wake(RuntimeEffects& effects) {
   disposition_ = Disposition::kRunnable;
-  effects.PlaceWoken(*this, Context());
+  effects.PlaceWoken(*this, placement_on_wake_, Regions());
 }
 
 auto Reaction::ProcessIfMade() -> RuntimeProcess* {
@@ -636,7 +658,7 @@ void Reaction::StartAgain(RuntimeEffects& effects, bool departure_due) {
       // Whatever moved while it was stopped is no occurrence its wait may
       // report, so the wait begins again as from a reach made while it was
       // stopped, each place measured from what it holds now (LRM 9.4.2, 9.7).
-      reached_since_wait_began_ = ReachedWhile(Disposition::kSuspendedBlocked);
+      last_reached_while_ = Disposition::kSuspendedBlocked;
       StopAtItsWait(effects);
       return;
     case Disposition::kBlocked:

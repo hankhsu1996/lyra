@@ -1018,7 +1018,7 @@ void lyra_rt_bind_property_evaluation(void* wait, void* closure);
 // suspending at it.
 auto lyra_rt_park_coroutine(void* runtime, void* stopping, void* wait) -> bool;
 
-// A reaction's setup has the reaction it is handed wait, from here on, as a
+// A reaction's setup makes the reaction it is handed wait from here on, as a
 // frame holding the wait of the same name above would: the reaction holds the
 // memberships itself, stops there whenever it is not running, and ends them
 // when it ends.

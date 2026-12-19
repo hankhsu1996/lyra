@@ -72,10 +72,17 @@ _ARTIFACT_SETTING_NAMES = _artifact_settings([], False, False).keys()
 # on a simulation's path and lets no unwinder walk a stack the design's frames
 # are on anyway. A library built for a sanitizer keeps the default, which is
 # what its reports are unwound by.
+#
+# Either way it is linked into a program and never into a shared object, so it
+# is compiled as clang compiles code for an executable, position-independent
+# as the host's compiler links one by default: a thread-local it defines is then
+# read off the thread pointer directly, as an executable's own is, rather than
+# found through a call as one in a library loaded at run time has to be. The
+# run a thread is running is one, read by every wake.
 def _shipped_transition_impl(_settings, attr):
     sanitized = getattr(attr, "sanitizer", "") == "address"
     return _artifact_settings(
-        [] if sanitized else ["-flto=thin", "-ffat-lto-objects", "-fomit-frame-pointer"],
+        ["-fPIE"] + ([] if sanitized else ["-flto=thin", "-ffat-lto-objects", "-fomit-frame-pointer"]),
         sanitized,
         getattr(attr, "statistics", False),
     )

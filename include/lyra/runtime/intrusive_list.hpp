@@ -128,11 +128,6 @@ class IntrusiveList {
     return sentinel_.next == &sentinel_;
   }
 
-  // The oldest node, of a list that holds one.
-  [[nodiscard]] auto Front() noexcept -> Node& {
-    return NodeOf(*sentinel_.next);
-  }
-
   // Pushes nodes onto the back of a list one after another, as
   // `std::back_insert_iterator` does, writing the list itself only once the
   // last is pushed and this ends: the list is whole again only then, so
@@ -213,29 +208,6 @@ class IntrusiveList {
     WalkFrom(sentinel_.next, fn);
   }
 
-  // The same from `from`, a node this list holds, to the last.
-  template <class Fn>
-  void ForEachFrom(Node& from, Fn fn) {
-    WalkFrom(&static_cast<Link&>(from), fn);
-  }
-
-  // Visits each node until `fn` answers false of a node, which this answers;
-  // `fn` leaves such a node linked, so a walk can go on from it. Null where
-  // `fn` answered true of every one.
-  template <class Fn>
-  auto ForEachWhile(Fn fn) -> Node* {
-    Link* link = sentinel_.next;
-    while (link != &sentinel_) {
-      Link* next = link->next;
-      Node& node = NodeOf(*link);
-      if (!fn(node)) {
-        return &node;
-      }
-      link = next;
-    }
-    return nullptr;
-  }
-
  private:
   // The node `link` is, which every link the ring holds but the sentinel is.
   static auto NodeOf(Link& link) noexcept -> Node& {
@@ -280,11 +252,6 @@ class IntrusiveHList {
 
   [[nodiscard]] auto Empty() const noexcept -> bool {
     return first_ == nullptr;
-  }
-
-  // The oldest node, of a list that holds one.
-  [[nodiscard]] auto Front() noexcept -> Node& {
-    return NodeOf(*first_);
   }
 
   void PushBack(Node& node) noexcept {

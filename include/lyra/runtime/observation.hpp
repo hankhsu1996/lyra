@@ -199,6 +199,11 @@ class Observation {
 
   // Lets go of its share, ending what it held where it was the last.
   void Release() noexcept;
+  // Lets go of `share`, which it held. Kept out of line, so that where it holds
+  // none -- being reached decides for most waits -- what letting go runs is
+  // only the look at whether it does, which a build optimizing with the
+  // library inlines wherever one is destroyed.
+  [[gnu::noinline]] static void LetGoOf(ArmedObservation* share) noexcept;
 
   ArmedObservation* held_ = nullptr;
 };

@@ -192,8 +192,7 @@ class RuntimeProcess : public ClassObject {
   ~RuntimeProcess();
 
   // What its execution runs in, where process control reads what created its
-  // thread before it acts (LRM 9.7). Read by a run stopped from outside, so it
-  // may not throw.
+  // thread before it acts (LRM 9.7).
   [[nodiscard]] auto Context() const noexcept -> ExecutionContext {
     return execution_->Context();
   }

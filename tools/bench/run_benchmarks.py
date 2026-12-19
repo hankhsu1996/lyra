@@ -31,7 +31,7 @@ step that failed and how it ended. The exit status is 0 when every case was
 measured and 1 when any was not, or when there was nothing to run.
 
 Usage:
-    python3 tools/bench/run_benchmarks.py [--json PATH] [--filter SUBSTRING]
+    python3 tools/bench/run_benchmarks.py [--json PATH] [--filter SUBSTRING ...]
                                           [--seconds N] [--lyra PATH]
                                           [--backend llvm|cpp ...]
                                           [--count [--amounts PATH] [-j N]
@@ -1626,8 +1626,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Lyra benchmarks")
     parser.add_argument("--json", default=None, help="Write results here")
     parser.add_argument(
-        "--filter", default=None,
-        help="Run only cases whose name contains this substring")
+        "--filter", action="append", default=None,
+        help="Run only cases whose name contains this substring; may be given "
+             "more than once, and a case runs where its name contains any")
     parser.add_argument(
         "--seconds", type=float, default=DEFAULT_TARGET_SECONDS,
         help="Target duration of one measurement")
@@ -1687,8 +1688,8 @@ def main() -> None:
         print(f"error: {e}", file=sys.stderr)
         sys.exit(1)
     if args.filter:
-        cases = [c for c in cases if args.filter in c.name]
-        designs = [d for d in designs if args.filter in d.name]
+        cases = [c for c in cases if any(f in c.name for f in args.filter)]
+        designs = [d for d in designs if any(f in d.name for f in args.filter)]
     if not cases and not designs:
         print("error: no cases found", file=sys.stderr)
         sys.exit(1)

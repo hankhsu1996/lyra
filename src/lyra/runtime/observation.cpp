@@ -76,10 +76,15 @@ Observation::Observation(ArmedObservation* shared) noexcept : held_(shared) {
 }
 
 void Observation::Release() noexcept {
-  if (held_ != nullptr && --held_->holders_ == 0) {
-    const std::unique_ptr<ArmedObservation> last(held_);
+  if (held_ != nullptr) {
+    LetGoOf(std::exchange(held_, nullptr));
   }
-  held_ = nullptr;
+}
+
+void Observation::LetGoOf(ArmedObservation* share) noexcept {
+  if (--share->holders_ == 0) {
+    const std::unique_ptr<ArmedObservation> last(share);
+  }
 }
 
 auto Observation::IntoRaw() && noexcept -> ArmedObservation* {
