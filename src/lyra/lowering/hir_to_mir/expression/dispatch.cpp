@@ -532,7 +532,7 @@ auto LowerAccessPathAt(L& lowerer, const hir::Expr& expr, WalkFrame frame)
                       std::get_if<hir::ClassPropertyRef>(&p.data)) {
                 return PropertyPath(
                     lowerer, frame, frame.Builder().Add(MakeSelfRefExpr(frame)),
-                    property->target, result_type);
+                    ObjectIs::kThis, property->target, result_type);
               }
               return as_place(
                   LowerHirPrimaryExprProc(lowerer, frame, p.data, result_type));

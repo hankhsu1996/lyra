@@ -22,6 +22,7 @@
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -44,9 +45,12 @@ namespace {
 // argument of an automatic subroutine is a reference its frame holds (LRM
 // 13.5.2). So a place that is a reference is captured as the reference itself,
 // as a move closure captures the pointer it would dereference, and any other
-// place is captured as its address. A property of an object is captured as its
+// place is captured as its address. A property of an object is reached on its
 // object, so the write the body makes is opened on that object then and is the
-// one that tells it.
+// one that tells it: a handle's value is captured, and the object the running
+// body is entered on is the body's own receiver, which carries a share of it
+// as a lambda naming a member captures `this`, so the update keeps the object
+// it lands on alive however long it waits.
 auto FrozenOwner(
     UnitLowerer& unit_lowerer, const WalkFrame& outer_frame,
     ClosureBuilder& closure, const PathOwner& owner) -> PathOwner {
@@ -54,6 +58,15 @@ auto FrozenOwner(
   mir::Builder outer_block = outer_frame.Builder();
   const auto captured = [&](mir::ExprId id) {
     return SnapshotValueIntoClosure(unit_lowerer, outer_frame, closure, id);
+  };
+  const auto object_in_closure = [&](const ObjectProperty& property) {
+    switch (property.object_is) {
+      case ObjectIs::kThis:
+        return closure.Body().Add(MakeSelfRefExpr(closure.Frame()));
+      case ObjectIs::kOperand:
+        return captured(property.object);
+    }
+    throw InternalError("FrozenOwner: unknown way an object is reached");
   };
   return std::visit(
       Overloaded{
@@ -73,7 +86,8 @@ auto FrozenOwner(
           },
           [&](const ObjectProperty& property) -> PathOwner {
             return ObjectProperty{
-                .object = captured(property.object),
+                .object = object_in_closure(property),
+                .object_is = property.object_is,
                 .property = property.property,
                 .type = property.type};
           }},

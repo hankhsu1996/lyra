@@ -393,18 +393,20 @@ class Writer {
     const CoverageLibrary::Property found = library_->PropertyOf(property);
     const mir::ClassFieldTarget field = LibraryField(*unit_lowerer_, found);
     const mir::TypeId type = unit_lowerer_->TranslateType(found.type);
-    return ObjectPropertyPath(handle, field, type);
+    return ObjectPropertyPath(handle, ObjectIs::kOperand, field, type);
   }
 
   // `property` of the object `object` reaches, which is the handle holding it
-  // or the running body's own object.
+  // or the running body's own object, as `object_is` says.
   [[nodiscard]] auto ObjectPropertyPath(
-      mir::ExprId object, const mir::ClassFieldTarget& property,
-      mir::TypeId type) const -> AccessPath {
+      mir::ExprId object, ObjectIs object_is,
+      const mir::ClassFieldTarget& property, mir::TypeId type) const
+      -> AccessPath {
     return AccessPath{
         .owner =
             ObjectProperty{
                 .object = Block().AsValue(Unit().types, object),
+                .object_is = object_is,
                 .property = property,
                 .type = type},
         .descent = {}};
@@ -418,7 +420,7 @@ class Writer {
     const mir::ClassFieldTarget property =
         CovergroupPropertyTarget(*unit_lowerer_, cls, index);
     const mir::TypeId type = CovergroupPropertyType(*unit_lowerer_, cls, index);
-    return ObjectPropertyPath(self, property, type);
+    return ObjectPropertyPath(self, ObjectIs::kThis, property, type);
   }
 
   // The member at `member` of the unpacked structure `path` names, whose type
@@ -2999,6 +3001,7 @@ auto CovergroupOptionsPath(
             .owner =
                 ObjectProperty{
                     .object = object,
+                    .object_is = ObjectIs::kOperand,
                     .property = LibraryField(unit_lowerer, found),
                     .type = unit_lowerer.TranslateType(found.type)},
             .descent = {}},

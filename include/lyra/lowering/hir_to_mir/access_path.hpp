@@ -223,16 +223,30 @@ void Descent::ForEachOperand(Visit visit) {
   }
 }
 
+// Which object a property belongs to, as the source names it, which decides how
+// a body made from this one -- a deferred update's -- reaches it in turn.
+enum class ObjectIs : std::uint8_t {
+  // `this`, named or implied: the object the running body is entered on (LRM
+  // 8.11), reached through the binding its code names as its receiver. Another
+  // body reaches it through its own receiver, which holds a share of it (LRM
+  // 8.29).
+  kThis,
+  // An operand evaluated where the path is made -- a class handle, a pointer a
+  // body was handed -- whose value another body takes as it was then (LRM
+  // 10.4.2).
+  kOperand,
+};
+
 // A property of an object as what owns a value (LRM 8.4): the object, as the
-// expression the source reaches it through -- a class handle, or the running
-// method's own object -- and which of its properties. The object is kept apart
-// from the storage the property occupies because what a path is taken for
-// decides how the object is reached: a write opens a write on the object and
-// reaches the property through it, a reference is a step taken on the object,
-// and a read reads the member. Either way the object is what is told that it
-// was written (LRM 9.4.2).
+// expression the source reaches it through, and which of its properties. The
+// object is kept apart from the storage the property occupies because what a
+// path is taken for decides how the object is reached: a write opens a write on
+// the object and reaches the property through it, a reference is a step taken
+// on the object, and a read reads the member. Either way the object is what is
+// told that it was written (LRM 9.4.2).
 struct ObjectProperty {
   mir::ExprId object;
+  ObjectIs object_is;
   mir::ClassFieldTarget property;
   mir::TypeId type;
 };

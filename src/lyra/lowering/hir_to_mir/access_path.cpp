@@ -1457,6 +1457,7 @@ auto SettledOwner(
           [&](const ObjectProperty& property) -> PathOwner {
             return ObjectProperty{
                 .object = EvaluatedOnce(frame, property.object),
+                .object_is = property.object_is,
                 .property = property.property,
                 .type = property.type};
           }},
@@ -1501,6 +1502,7 @@ auto NamedIn(
           [&](const ObjectProperty& property) -> PathOwner {
             return ObjectProperty{
                 .object = again(property.object),
+                .object_is = property.object_is,
                 .property = property.property,
                 .type = property.type};
           }},
