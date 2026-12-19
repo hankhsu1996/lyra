@@ -14,10 +14,11 @@
 namespace lyra::statistics {
 
 // The numbers a run records about itself when asked, for whoever compares two
-// runs or reads one: each stage's peak memory, what each body holds and what it
-// left behind, how often each kind of work ran, and how long each tool the
-// build ran took. Where the compiler's own time went is the trace's to say, so
-// none of it is here.
+// runs or reads one: each stage's peak memory and the heap it began and ended
+// with, what each body holds and what it left behind, what the build keeps to
+// compose the design, how often each kind of work ran, and how long each tool
+// the build ran took. Where the compiler's own time went is the trace's to say,
+// so none of it is here.
 //
 // Nothing is recorded unless the run enables it, and every recording call is
 // then a single check. Bodies are recorded from whichever thread worked on
@@ -39,7 +40,10 @@ void RecordWidth(std::size_t width);
 // program costs is mostly its compiler's. Stages of different units overlap and
 // share one heap, so they are measured together, as the one stage that runs
 // them. On a platform that cannot give a stage's own peak, the stage is
-// recorded without one.
+// recorded without one. Beside the peak, the bytes the C library's heap had
+// handed out as the stage began and as it ended, as LLVM's `-track-memory`
+// reads them around each timer, which says what a stage left held for the
+// stages after it.
 class StageMemory {
  public:
   explicit StageMemory(std::string_view stage);
@@ -56,6 +60,7 @@ class StageMemory {
     // Whether the process's high-water mark was lowered as the stage began,
     // without which what it reads at the end is not this stage's.
     bool mark_lowered = false;
+    std::uint64_t heap_bytes_at_start = 0;
   };
 
   // Absent in a run that records nothing.
@@ -106,6 +111,13 @@ struct Count {
 // bytes, and only one of them was written twice by the design.
 void RecordCounts(
     std::string_view body, std::string_view form, std::vector<Count> counts);
+
+// How many records of each kind the build holds as the design root starts,
+// once every unit is lowered, which are what the design root is composed from
+// and what is left of the lowerings. Each is a count, as LLVM's statistics are,
+// so two runs of one tree answer alike, and a record the build starts to hold
+// per instance shows as a kind that follows the design's size.
+void RecordDesignRootStart(std::vector<Count> counts);
 
 // How deeply a body nests in one of its forms, at the deepest. Not a count of
 // things held: two bodies together nest no deeper than the deeper of them.

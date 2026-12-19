@@ -4,8 +4,10 @@
 //
 // Each instance is handed a value of its own, so the front end elaborates each
 // apart, and each is lowered to HIR on its own and found to come out as the
-// one body.
+// one body. To compose the design, the build keeps for each instance only what
+// constructing it is handed.
 // @each-adds: hir.lowerings 1, hir.members read, hir.entries walked
+// @each-adds: design root.construction records 1
 module Leaf #(parameter int K = 0) (input var bit c, output int o);
   always @(posedge c) o <= K;
 endmodule

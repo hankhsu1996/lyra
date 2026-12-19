@@ -1,8 +1,9 @@
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
-#include <map>
+#include <iterator>
 #include <optional>
 #include <ranges>
 #include <set>
@@ -42,7 +43,7 @@
 #include "lyra/hir/callee_interface.hpp"
 #include "lyra/hir/class_declaration.hpp"
 #include "lyra/hir/class_ref.hpp"
-#include "lyra/hir/lowering_values.hpp"
+#include "lyra/hir/namespace_values.hpp"
 #include "lyra/hir/published_callable.hpp"
 #include "lyra/hir/published_clocking.hpp"
 #include "lyra/hir/published_covergroup.hpp"
@@ -464,7 +465,8 @@ auto UnitLowerer::PublishedCallableOf(
       callable);
 }
 
-auto UnitLowerer::PublishSignature() -> diag::Result<void> {
+auto UnitLowerer::PublishSignature(const BlockClassConsumer* block_classes)
+    -> diag::Result<void> {
   if (auto r = PublishTypeSignatures(); !r) {
     return std::unexpected(std::move(r.error()));
   }
@@ -636,49 +638,54 @@ auto UnitLowerer::PublishSignature() -> diag::Result<void> {
             .default_value = std::nullopt});
   }
 
-  // A hierarchical name reaches any named declaration of the element from
-  // anywhere in the design (LRM 23.6), and an interface port reaches every name
-  // the interface declares (LRM 25.3), so what a design element publishes is
-  // every scope it holds -- its own and each generate block's (LRM 27). The
-  // block instances of one class differ only in what their constructions
-  // built, and the class is published once. Each scope keeps the class in this
-  // unit's own types as well, which is what its own published class is laid
-  // out from.
-  std::vector<std::vector<const slang::ast::Scope*>> scopes_of_class;
-  std::map<support::DefPath, std::size_t> class_at;
-  for (const slang::ast::Scope* scope : publishing_scopes_) {
-    if (!Holds(*scope)) {
-      throw InternalError(
-          "UnitLowerer::PublishSignature: a scope the unit publishes is "
-          "outside the scope it is declared from");
-    }
-    const auto [known, first] = class_at.try_emplace(
-        PublicationOf(*scope).class_path, scopes_of_class.size());
-    if (first) scopes_of_class.emplace_back();
-    scopes_of_class[known->second].push_back(scope);
-  }
-  std::vector<hir::ScopeClassSignature> classes;
-  for (const std::vector<const slang::ast::Scope*>& scopes : scopes_of_class) {
-    auto cls = PublishScopeClass(*scopes.front());
-    if (!cls) return std::unexpected(std::move(cls.error()));
-    classes.push_back(*std::move(cls));
-  }
-  for (const slang::ast::Scope* scope : publishing_scopes_) {
-    scope_classes_.emplace(
-        scope, classes[class_at.at(PublicationOf(*scope).class_path)]);
-  }
-  const std::size_t instance_class = class_at.at(root.class_path);
-  for (std::size_t at = 0; at < classes.size(); ++at) {
-    hir::ScopeClassSignature stated =
-        hir::ImportScopeClass(importer, classes[at]);
-    if (at == instance_class) {
-      element.instance_class = std::move(stated);
-    } else {
-      element.blocks.Add(std::move(stated));
-    }
+  if (auto r = PublishScopeClasses(*scope_, importer, element, block_classes);
+      !r) {
+    return r;
   }
   PublishTypeDefinitions();
-  PublishParameterValues();
+  return {};
+}
+
+// A hierarchical name reaches any named declaration of the element from
+// anywhere in the design (LRM 23.6), and an interface port reaches every name
+// the interface declares (LRM 25.3), so what a design element publishes is
+// every scope it holds -- its own and each generate block's (LRM 27). The
+// block instances of one class differ only in what their constructions built,
+// and the class is published once; every block is still visited, since blocks
+// of one class may hold blocks of classes the others do not. A block's class
+// follows those of the blocks it holds, so whoever takes it as it comes has
+// met every block it names. Each class kept is kept in this unit's own types
+// as well, which is what each scope of it lays its own published class out
+// from.
+auto UnitLowerer::PublishScopeClasses(
+    const slang::ast::Scope& scope, hir::TypeImporter& importer,
+    hir::PublishedDesignElement& element,
+    const BlockClassConsumer* block_classes) -> diag::Result<void> {
+  for (const slang::ast::GenerateBlockSymbol* block : BlocksBuiltIn(scope)) {
+    auto published = WithBlockDeclared(*block, [&] {
+      return PublishScopeClasses(*block, importer, element, block_classes);
+    });
+    if (!published) return published;
+  }
+  const support::DefPath& path = PublicationOf(scope).class_path;
+  if (scope_classes_.contains(path)) return {};
+  auto cls = PublishScopeClass(scope);
+  if (!cls) return std::unexpected(std::move(cls.error()));
+  hir::ScopeClassSignature stated = hir::ImportScopeClass(importer, *cls);
+  if (&scope == scope_) {
+    element.instance_class = std::move(stated);
+  } else if (block_classes != nullptr) {
+    // What the block declares is part of its class, and a type written in
+    // place in another is interned only once a declaration of it is
+    // published, so the definitions are published as they stand before the
+    // class leaves; no scope published later declares a type of this block.
+    PublishTypeDefinitions();
+    (*block_classes)(signature_, stated);
+    return {};
+  } else {
+    element.blocks.Add(std::move(stated));
+  }
+  scope_classes_.emplace(path, *std::move(cls));
   return {};
 }
 
@@ -1063,7 +1070,12 @@ void UnitLowerer::BindVariablesAssignedWhole() {
             value->symbol.kind == slang::ast::SymbolKind::Net ||
             value->symbol.kind == slang::ast::SymbolKind::ModportPort);
   };
-  for (const slang::ast::Scope* scope : publishing_scopes_) {
+  // Every scope the unit holds: its own, and each generate block built in it.
+  std::vector<const slang::ast::Scope*> held{scope_};
+  while (!held.empty()) {
+    const slang::ast::Scope* scope = held.back();
+    held.pop_back();
+    std::ranges::copy(BlocksBuiltIn(*scope), std::back_inserter(held));
     for (const slang::ast::Symbol& member : MembersOf(*scope)) {
       if (const auto* assign =
               member.as_if<slang::ast::ContinuousAssignSymbol>()) {
@@ -1407,17 +1419,13 @@ void UnitLowerer::ReadTypeDefinitions() {
 
 namespace {
 
-// The lowering whose values `decl` is published among: the one of the
-// instance holding it, or, for a namespace or a class's specialization, the
-// unit itself, which is lowered one way only.
-auto LoweringHolding(
-    const slang::ast::Symbol& decl, const InstanceNames& names,
-    const GenerateConstructs& generates) -> std::string {
-  const slang::ast::Symbol& home = UnitHomeOf(decl);
-  if (const auto* body = home.as_if<slang::ast::InstanceBodySymbol>()) {
-    return LoweringNameOf(InstantiationOf(*body), generates);
-  }
-  return CompilationUnitName(home, names);
+// The name of the lowering whose values `decl` is published among. That is
+// the namespace holding it -- a package, a `$unit` scope or a class's
+// specialization -- which is lowered one way only, so its one lowering is
+// named as the unit is.
+auto NamespaceLoweringNameOf(
+    const slang::ast::Symbol& decl, const InstanceNames& names) -> std::string {
+  return CompilationUnitName(UnitHomeOf(decl), names);
 }
 
 // The scope of its unit a parameter is published under, each block by where
@@ -1443,7 +1451,7 @@ auto UnitLowerer::ParameterValueOf(
     return MakeConstantValue(
         environment_.SettledValueOf(param), param.getType(), span);
   }
-  const std::string holding = LoweringHolding(param, Names(), Generates());
+  const std::string holding = NamespaceLoweringNameOf(param, Names());
   const auto& published = Signatures().ValuesOf(holding).parameters;
   const std::optional<hir::PublishedParameterId> found = published.IdOf(
       support::QualifiedName{
@@ -1458,6 +1466,7 @@ auto UnitLowerer::ParameterValueOf(
 }
 
 void UnitLowerer::PublishParameterValues() {
+  hir::NamespaceValues& values = values_.emplace();
   const auto publish = [&](const slang::ast::Symbol& member) {
     const auto* param = member.as_if<slang::ast::ParameterSymbol>();
     if (param == nullptr || !Holds(*param->getParentScope())) {
@@ -1467,7 +1476,7 @@ void UnitLowerer::PublishParameterValues() {
         param->getValue(), param->getType(),
         InternSpan(frontend::PointSpanOf(param->location)));
     if (!value) return;
-    values_.parameters.Add(
+    values.parameters.Add(
         hir::PublishedParameter{
             .name = std::string{param->name},
             .holder = HolderOf(*param, Generates()),
@@ -1476,15 +1485,18 @@ void UnitLowerer::PublishParameterValues() {
   WalkOwnDeclarations(publish);
 }
 
-auto UnitLowerer::TakeValues() -> hir::LoweringValues {
-  return std::move(values_);
+auto UnitLowerer::TakeValues() -> std::optional<hir::NamespaceValues> {
+  return std::exchange(values_, std::nullopt);
 }
 
 void UnitLowerer::PublishTypeDefinitions() {
   hir::TypeImportMemo memo;
   hir::TypeImporter importer = PublishingImporter(memo);
   for (const auto& [declaration, definition] : unit_.type_definitions) {
-    if (!unit_.IsItself(declaration.unit_name)) continue;
+    if (!unit_.IsItself(declaration.unit_name) ||
+        signature_.type_definitions.Find(declaration) != nullptr) {
+      continue;
+    }
     signature_.type_definitions.Define(
         declaration, hir::ImportTypeDefinition(importer, definition));
   }

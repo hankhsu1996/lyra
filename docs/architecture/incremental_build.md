@@ -281,9 +281,9 @@ operand, and expands every sequence, property or `let` instance with the declara
 part of what the reader's lowering takes as its own input, and each depends on another unit. The
 reader's record of what a lowering reads does not see these, so a query-based build either tracks
 them where the front end runs or runs the front end again. Everything a lowering itself takes of
-another unit -- a declared type's definition, a parameter's value, a member, a callable, a clocking
-event -- comes from that unit's published statement, through the reader that records it; what it
-takes of another instance's elaboration -- where a name leaving the instance landed, what a
+another unit -- a declared type's definition, a package's parameter value, a member, a callable, a
+clocking event -- comes from that unit's published statement, through the reader that records it;
+what it takes of another instance's elaboration -- where a name leaving the instance landed, what a
 parameter there settled to -- comes in its environment, and, above `-O0`, which of its parameters
 every instance of its unit holds alike is worked out from the elaboration of each before any body
 lowers. The front end works the environment out from its tree of the whole design, and what that

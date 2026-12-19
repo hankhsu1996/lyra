@@ -14,8 +14,8 @@ signature and from nothing else.
   class, the design's root, and a text of Lyra's own it reads in beside the design (its definitions
   of the built-in package `std`'s classes, and the coverage library).
 - The rule that a compilation unit compiles independently, given only its own contents and what the
-  units it references publish: their signatures, and the parameter values of each lowering it
-  reaches.
+  units it references publish: their signatures, and the parameter values of each package, `$unit`
+  scope and free-standing specialization it reaches.
 - The signature a unit publishes across the compilation boundary: the declarations other units may
   name, produced by the unit from its own contents and consumed by other units by name. What a
   signature contains follows the unit's kind, and its content is fixed by what its consumers read,
@@ -84,13 +84,15 @@ signature and from nothing else.
    names -- and nothing an ancestor declares, so a class of another unit extending it is laid out at
    compile time and a call to one of its methods reads the callee there. An enumeration, an unpacked
    structure or an unpacked union it declares is published as what it declares, under the
-   declaration a type naming it names. Beside the signature, each lowering publishes the value of
-   every value parameter it declares, since lowerings one signature covers may hold different
-   values. The unit produces its signature from its own contents, so nothing it publishes can
-   contradict what it is. A unit that instantiates or references another depends only on that
-   signature, identified by name, never on the other unit's body or internal ids. Units compile
-   independently and in any order and are combined by matching names; they share no identifier space
-   and exchange no internal state.
+   declaration a type naming it names. Beside the signature, a package, a `$unit` scope and a
+   free-standing specialization publish the value of every value parameter they declare, since
+   lowerings one signature covers may hold different values; a design element publishes none, since
+   a parameter of another instance is a constant the front end folded where the referrer names it,
+   and the referrer reads it off its own elaboration of that instance. The unit produces its
+   signature from its own contents, so nothing it publishes can contradict what it is. A unit that
+   instantiates or references another depends only on that signature, identified by name, never on
+   the other unit's body or internal ids. Units compile independently and in any order and are
+   combined by matching names; they share no identifier space and exchange no internal state.
 9. A signature names each class it publishes, and names which of them a referrer instantiates. A
    unit's name, the name of a class it declares, and where a backend places the emitted code are
    three separate facts; none substitutes for another, and a published class is never identified by
@@ -124,10 +126,11 @@ signature and from nothing else.
 13. Identity comes from the front end; content comes from the declarer. What the front end resolved
     the reader's own text to -- an instance, a declaration, a block, an index, the type it worked
     out for the reader's expression, a constant the language had it fold -- is the reader's and is
-    taken as given. What that resolved to -- a declared type's definition, a member's type and
-    storage, a parameter's value, a callable's prototype, a formal's default type, a clocking event
-    -- is read from what the declaring unit published, through the one reader that records each read
-    ([`incremental_build.md`](incremental_build.md) invariant 11).
+    taken as given, a parameter of another instance included, which is the constant its elaboration
+    settled. What that resolved to -- a declared type's definition, a member's type and storage, the
+    value of a package's or a `$unit` scope's parameter, a callable's prototype, a formal's default
+    type, a clocking event -- is read from what the declaring unit published, through the one reader
+    that records each read ([`incremental_build.md`](incremental_build.md) invariant 11).
 14. A signature carries names, types, positions, coordinates and folded values, and never an
     expression, since an expression is a graph over the publishing unit's storage that no consumer
     can take into its own. So what a module port reaches is a projection: a published member and a

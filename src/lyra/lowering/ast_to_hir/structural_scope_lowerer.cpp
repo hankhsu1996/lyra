@@ -271,16 +271,15 @@ struct InstanceConstruction {
 
 auto ConstructionOf(
     const slang::ast::InstanceSymbol& instance, const InstanceNames& names,
-    const ElaboratedInstances& instances, const GenerateConstructs& generates)
-    -> InstanceConstruction {
+    const GenerateConstructs& generates) -> InstanceConstruction {
   InstanceConstruction built{
       .made =
           hir::LoweringRef{
               .unit = names.NameOf(instance),
               .lowering = LoweringNameOf(instance, generates)},
       .arguments = {}};
-  for (const slang::ast::ParameterSymbol* param :
-       instances.SuppliedParametersOf(instance)) {
+  const ParametersOfInstance parameters = ParametersOf(instance);
+  for (const slang::ast::ParameterSymbol* param : parameters.supplied) {
     ArgumentSource source{.parameter = param, .from = LeftToDefault{}};
     if (ValueWrittenAtInstantiation(*param) != nullptr) {
       source.from = WrittenAtInstantiation{};
@@ -450,8 +449,8 @@ auto StructuralScopeLowerer::BuildInstanceMember(
   std::unordered_map<AlternativeKey, std::uint32_t, AlternativeKey::Hash>
       alternative_of;
   for (const slang::ast::InstanceSymbol* element : elements) {
-    InstanceConstruction built = ConstructionOf(
-        *element, owner_->Names(), owner_->Instances(), owner_->Generates());
+    InstanceConstruction built =
+        ConstructionOf(*element, owner_->Names(), owner_->Generates());
     built_member.made.push_back(built.made);
     std::vector<hir::TypeId> types = HandedTypes(*owner_, built, *element);
     const auto [known, first] = alternative_of.try_emplace(

@@ -124,7 +124,10 @@ struct NodeAccesses {
 // `ProceduralBlock` for waits inside a procedure, a `ContinuousAssignSymbol`
 // for an `assign` rhs, and so on).
 //
-// Results are cached, so repeated queries on the same AST pointer are free.
+// What is found of a node is kept, so asking of it again is free, for as long
+// as the analyzer lives. Each lowering owns one, as rustc keeps the results of
+// type checking per body, so what is found goes with the lowering that asked
+// for it.
 class SensitivityAnalyzer {
  public:
   SensitivityAnalyzer();

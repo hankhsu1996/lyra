@@ -78,10 +78,18 @@ struct TopLevelUnit {
 // units published -- never their bodies -- so its bodies lower into a
 // self-contained unit with no cross-unit HIR references.
 //
-// What each unit holds between the two steps is its declarations, so what is
-// resident until a unit is lowered is what it declared, and its bodies exist
-// only while it is being lowered and handed on. The elaborated AST they are
-// lowered from is held here as well, since the units are its only readers.
+// What is held between the two steps is what each unit published and, for each
+// lowering, what it is made from -- a namespace, or the instance a body is
+// lowered for -- so what the design holds follows its units and its instances,
+// never every lowering's declarations at once. A lowering declares again in
+// its turn, as rustc builds an instance's body only when its code is generated,
+// and its declarations, bodies and what is found of the text it reads exist
+// only while it is being lowered and handed on, what a scope of it declares
+// only while that scope is. The elaborated AST they are lowered from is held
+// here as well, since the units are its only readers, and is released with
+// everything else read of it once the last lowering's turn is over, as rustc
+// drops what AST lowering reads of its resolver once every owner is lowered.
+// What composes the design from its units reads only what they published.
 //
 // The frontend is read by one unit at a time. It elaborates what a reader
 // first touches, without synchronizing that, and a unit's lowering reaches
@@ -145,8 +153,13 @@ class DeclaredDesign {
   // ones after it still read the front end in index order.
   void PassOver(std::size_t index);
 
+  // How many lowerings no turn has taken yet, each holding the front end, so
+  // none is left once every lowering has had its turn.
+  [[nodiscard]] auto PendingLoweringCount() const -> std::size_t;
+
   // What the design's units published, which is read by every unit's bodies
-  // and by whatever composes the design from its units.
+  // and by whatever composes the design from its units. Held past the last
+  // lowering, which the front end is not.
   [[nodiscard]] auto Signatures() const -> const hir::UnitSignatures&;
 
  private:
