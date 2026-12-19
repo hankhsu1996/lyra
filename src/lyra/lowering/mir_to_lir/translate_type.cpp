@@ -167,15 +167,9 @@ auto UnitLowerer::TranslateType(const mir::Type& ty) -> lir::Type {
                               -> lir::LibraryType::Arg { return mutability; }},
                       arg));
             }
-            // A reference held as a member is bound later than one created
-            // bound, and is the same object of the library's, read and
-            // written alike, so below MIR it is that reference.
-            const support::LibraryDecl executed =
-                l.decl == support::LibraryDecl::kReferenceWrapper
-                    ? support::LibraryDecl::kVariableReference
-                    : l.decl;
-            return lir::Type{
-                lir::LibraryType{.decl = executed, .args = std::move(args)}};
+            return lir::Type{lir::LibraryType{
+                .decl = support::ExecutedDeclaration(l.decl),
+                .args = std::move(args)}};
           },
           [&](const mir::CoroutineType& co) -> lir::Type {
             return lir::Type{

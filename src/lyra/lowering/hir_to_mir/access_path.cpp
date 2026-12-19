@@ -1195,7 +1195,18 @@ auto PathBoundReference(
   const mir::ExprId owned = OwnerReference(unit, block, path.owner);
   mir::ExprId reference = std::visit(
       Overloaded{
-          [&](mir::ExprId) { return owned; },
+          // What a member names may move, and the reference bound is a copy
+          // nothing moves, so the member it is copied from is pinned.
+          [&](mir::ExprId place) {
+            if (!unit.types.Get(block.Get(place).type)
+                     .Defines(support::BuiltinFn::kPin)) {
+              return owned;
+            }
+            return block.Add(
+                mir::MakeCallExpr(
+                    mir::Direct{.target = support::BuiltinFn::kPin}, {owned},
+                    block.Get(owned).type));
+          },
           // A handle grants every property of the object it reaches to be
           // written (LRM 8.4), so a reference to one may write it.
           [&](const ObjectProperty& property) {

@@ -35,6 +35,11 @@ struct IntrusiveListNode {
     Unlink();
   }
 
+  // Whether some list holds it.
+  [[nodiscard]] auto Linked() const noexcept -> bool {
+    return next != nullptr;
+  }
+
   // Detaches from whichever list holds it. Pointer surgery only -- which is why
   // a node needs no pointer back to its list, and why a list is never consulted
   // to leave it. Of a list whose head is one word, the last node's `next` is

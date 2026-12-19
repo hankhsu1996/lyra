@@ -41,7 +41,7 @@ class EffectStorage;
 class VariableCell;
 class EvaluationAttempts;
 class CoroutineThread;
-class NetName;
+class ConnectableNet;
 class Observable;
 class PartWaits;
 class RuntimeProcess;
@@ -216,6 +216,11 @@ class RuntimeEffects {
   // type, which the run carries itself (LRM 23.3.3, 10.3).
   [[nodiscard]] auto Carried() -> CarriedDrives&;
 
+  // Whether the scope resolving now is a program's, whose continuous
+  // assignments update their targets in the reactive region set (LRM 24.3.1),
+  // so that a driver attached as it resolves runs there.
+  [[nodiscard]] auto ResolvingProgramScope() const -> bool;
+
   // States that a continuous assignment drives `variable` (LRM 10.3). A
   // variable does not say so itself: the fact is asked only as a procedural
   // continuous assignment comes to cover one (LRM 10.6.2), so it is kept here
@@ -364,9 +369,9 @@ class RuntimeEffects {
   void RegisterConcurrentAssertion(EvaluationAttempts& attempts);
 
   // A net declared while the design is built, whose connections and drivers
-  // the design states as it resolves (LRM 23.3.3.7, 10.11). What it reaches is
-  // laid out once every one of them has been stated.
-  void RegisterNet(NetName& name);
+  // the design states as it resolves (LRM 23.3.3.7, 10.11). It is told once
+  // every one of them has been stated.
+  void RegisterNet(ConnectableNet& net);
 
   // LRM 20.2: a simulation control task ends the run, and its finish number
   // selects what the tool prints about it (Table 20-1). `task` is the one the

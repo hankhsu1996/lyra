@@ -218,7 +218,7 @@ auto IsTheDesignsOwn(std::string_view mangled, std::string_view demangled)
 // type its design shaped therefore carries these; each is a few comparisons.
 // The list is what makes that a decision rather than a drift: an entry is added
 // only with the reason it has to be read where it is used.
-constexpr std::array<std::string_view, 11> kFoldedByTheWritePath = {
+constexpr std::array<std::string_view, 13> kFoldedByTheWritePath = {
     // Asked by every store of a cell or a net as it opens, whether the write
     // has anything to consult beyond the reactions it wakes with nothing
     // asked; where it has not, which is nearly every write, the second is all
@@ -240,6 +240,11 @@ constexpr std::array<std::string_view, 11> kFoldedByTheWritePath = {
     // that question reads.
     "lyra::runtime::VariableCell::OverridesWrites() const",
     "lyra::runtime::Observable::Rare() const",
+    // Asked by every give of a net's driver, whether the net has a name to
+    // resolve under; a net with none, which is most of them, lays what it was
+    // given over every position it has.
+    "lyra::runtime::ConnectableNet::MadeName() const",
+    "lyra::runtime::ConnectableNet::Count() const",
     // Asked by every watched store and every watched write as it opens,
     // before it modifies anything, whether a net-change observer watches the
     // place and so the modification may keep an original. In a design built

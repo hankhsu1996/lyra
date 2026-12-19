@@ -4264,6 +4264,62 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   };
   WriteFile(dir / "readers1.sv", readers(1));
   WriteFile(dir / "readers3.sv", readers(3));
+  // A variable a continuous assignment gives the whole of an object, and an
+  // input port declared as a variable connected to it, with nothing reading
+  // either. Given `n`, a net one continuous assignment alone writes, each shows
+  // `n` where it lies, so a change runs nothing more than the design without
+  // them does, however often it changes, and whatever runs outside the active
+  // region set -- a program here. Given `a`, which a procedure writes, an
+  // update gives one of them `a`'s value at each change (LRM 4.9.1), and every
+  // other shows that one, since each would be given the same value at the same
+  // point; so a change runs one update, however many connections `a` has.
+  const auto shown = [](int changes, std::string_view beside) {
+    return std::format(
+        "module Sink (input var logic [3:0] i);\n"
+        "endmodule\n"
+        "module NetSink (input wire [3:0] w);\n"
+        "endmodule\n"
+        "program Prog;\n"
+        "  initial #10 $display(\"reactive\");\n"
+        "endprogram\n"
+        "module Test;\n"
+        "  logic [3:0] a = 0;\n"
+        "  wire [3:0] n;\n"
+        "  assign n = a | 4'd0;\n"
+        "{}"
+        "  initial repeat ({}) #1 a = a + 1;\n"
+        "endmodule\n",
+        beside, changes);
+  };
+  const std::array<std::pair<std::string_view, std::string_view>, 6> beside{{
+      {"none", ""},
+      {"none_programmed", "  Prog p ();\n"},
+      {"net",
+       "  logic [3:0] b;\n"
+       "  assign b = n;\n"
+       "  Sink s (.i(n));\n"},
+      {"net_programmed",
+       "  logic [3:0] b;\n"
+       "  assign b = n;\n"
+       "  Sink s (.i(n));\n"
+       "  Prog p ();\n"},
+      {"written",
+       "  logic [3:0] b;\n"
+       "  assign b = a;\n"
+       "  Sink s (.i(a));\n"},
+      {"fanned",
+       "  logic [3:0] b, c;\n"
+       "  assign b = a;\n"
+       "  assign c = a;\n"
+       "  Sink s (.i(a));\n"
+       "  Sink t (.i(a));\n"
+       "  NetSink u (.w(a));\n"
+       "  NetSink v (.w(a));\n"},
+  }};
+  for (const auto& [name, text] : beside) {
+    WriteFile(dir / std::format("shown_{}1.sv", name), shown(1, text));
+    WriteFile(dir / std::format("shown_{}3.sv", name), shown(3, text));
+  }
   // One net joined to the port of each of N instances, and nothing driving it.
   // Before any driver gives, every name already shows what the joined net
   // resolves to, so joining resolves nothing, however many names it joins.
@@ -4490,6 +4546,22 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   EXPECT_EQ(
       count_of("readers1.sv", "Active executions run again"),
       count_of("readers3.sv", "Active executions run again"));
+  const auto ran_for = [&](std::string_view name, int changes) {
+    return count_of(
+        std::format("shown_{}{}.sv", name, changes), "Active executions run");
+  };
+  for (const int changes : {1, 3}) {
+    EXPECT_EQ(ran_for("net", changes), ran_for("none", changes)) << changes;
+    EXPECT_EQ(
+        ran_for("net_programmed", changes), ran_for("none_programmed", changes))
+        << changes;
+  }
+  for (const std::string_view written : {"written", "fanned"}) {
+    EXPECT_EQ(
+        ran_for(written, 3) - ran_for(written, 1),
+        ran_for("none", 3) - ran_for("none", 1) + 2)
+        << written;
+  }
   EXPECT_EQ(count_of("joined8.sv", "net names folded"), 0);
   EXPECT_EQ(count_of("joined16.sv", "net names folded"), 0);
   EXPECT_EQ(count_of("parted8.sv", "net names folded"), 0);
@@ -4585,7 +4657,7 @@ TEST(LyraRun, TheRunChargesItsTimeAndMemoryToEachProcedureWhenAsked) {
       "endmodule\n"
       "module Test;\n"
       "  logic clk = 0;\n"
-      "  logic q0, q1;\n"
+      "  bit q0, q1;\n"
       "  wire both;\n"
       "  assign both = q0 & q1;\n"
       "  Leaf a (.clk(clk), .q(q0));\n"
@@ -4653,7 +4725,8 @@ TEST(LyraRun, TheRunChargesItsTimeAndMemoryToEachProcedureWhenAsked) {
   EXPECT_GE(filling.value("bytes_allocated", -1), 4000) << filling.dump(2);
   EXPECT_GE(filling.value("runs", -1), 3) << filling.dump(2);
   EXPECT_EQ(entry_at("Test", 18).value("runs", -1), 1);
-  // The drive across each instance's output port is a continuous assignment
+  // The drive across each instance's output port, which converts what the
+  // port holds to the connected variable's type, is a continuous assignment
   // the instantiation creates (LRM 4.9.6, 23.3.3), written where the instance
   // is.
   EXPECT_GE(entry_at("Test", 10).value("runs", -1), 1);

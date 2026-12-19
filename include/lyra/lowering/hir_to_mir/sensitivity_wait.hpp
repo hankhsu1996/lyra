@@ -107,9 +107,8 @@ template <typename Lowerer>
     mir::ExprId object) -> mir::ExprId;
 
 // The same for `pointer`, a pointer to a member an evaluation reaches through a
-// virtual interface (LRM 25.9) -- a variable, a net, or a port standing for
-// what its connection names -- stated in the report as where a wait on the
-// member enrols.
+// virtual interface (LRM 25.9) -- a variable, a net, or a member standing for
+// what it names -- stated in the report as where a wait on the member enrols.
 [[nodiscard]] auto ReportedPlace(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
     mir::ExprId pointer) -> mir::ExprId;

@@ -18,6 +18,7 @@
 #include <slang/ast/SemanticFacts.h>
 #include <slang/ast/Symbol.h>
 #include <slang/ast/TimingControl.h>
+#include <slang/ast/expressions/AssignmentExpressions.h>
 #include <slang/ast/expressions/MiscExpressions.h>
 #include <slang/ast/expressions/OperatorExpressions.h>
 #include <slang/ast/expressions/SelectExpressions.h>
@@ -61,6 +62,7 @@
 #include "lyra/lowering/ast_to_hir/instance_array_shape.hpp"
 #include "lyra/lowering/ast_to_hir/net_type.hpp"
 #include "lyra/lowering/ast_to_hir/port_direction.hpp"
+#include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/statement/timing.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
@@ -556,22 +558,22 @@ auto UnitLowerer::PublishSignature() -> diag::Result<void> {
     // what it holds. A `ref` port's stands for the connected variable (LRM
     // 23.3.3.2). An input port's variable is assigned by its connection and
     // by nothing else (LRM 23.3.3.2), so it stands for what the connection
-    // drives it with; that holds of the whole of one variable, which is what
-    // a port written as a plain name is, and a net is driven rather than
-    // assigned (LRM 6.5).
+    // drives it with; that holds where the port stands for the whole of one
+    // variable, written as a plain name or as a port expression naming it
+    // (LRM 23.2.2.1), and a net is driven rather than assigned (LRM 6.5).
     switch (direction) {
       case support::PortDirection::kRef:
-        ref_port_internals_.emplace(peeled->base, hir::ReferenceBinding::kRef);
+        reference_bindings_.emplace(peeled->base, hir::ReferenceBinding::kRef);
         break;
       case support::PortDirection::kConstRef:
-        ref_port_internals_.emplace(
+        reference_bindings_.emplace(
             peeled->base, hir::ReferenceBinding::kConstRef);
         break;
       case support::PortDirection::kInput:
-        if (written == nullptr &&
+        if (peeled->steps.empty() &&
             peeled->base->kind == slang::ast::SymbolKind::Variable) {
-          ref_port_internals_.emplace(
-              peeled->base, hir::ReferenceBinding::kInput);
+          reference_bindings_.emplace(
+              peeled->base, hir::ReferenceBinding::kContinuousAssignment);
         }
         break;
       case support::PortDirection::kOutput:
@@ -589,8 +591,11 @@ auto UnitLowerer::PublishSignature() -> diag::Result<void> {
                           .path = *std::move(path)})}};
   };
 
-  // The ports are read before the members are given their storage, because a
-  // `ref` port is what makes the declaration it reaches a reference.
+  // The ports and the continuous assignments are read before the members are
+  // given their storage, because a `ref` port is what makes the declaration it
+  // reaches a reference, and the one assignment driving a variable what makes
+  // it stand for what that assignment gives.
+  BindVariablesAssignedWhole();
   for (const auto* member : body->getPortList()) {
     if (const auto* port = member->as_if<slang::ast::PortSymbol>()) {
       auto part = publish_part(*port);
@@ -1025,6 +1030,81 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
     cls.clocking_blocks.Add(std::move(block));
   }
   return cls;
+}
+
+// The variable is the one target of its assignment (LRM 10.3.2), and the
+// unit's own text states every assignment of it, since another unit's would
+// be a second. An assignment giving the whole of an object of the variable's
+// type, as that object holds it, computes nothing: one with a delay gives what
+// its source held a while ago, one at a strength gives a value of a net's
+// (LRM 10.3.4), a port of another type converts what it carries, and what a
+// program instance evaluates -- its own assignments, and its outputs' drives --
+// updates its target in the reactive region set, after what it reads may have
+// moved again (LRM 24.3.2), so none of those does.
+void UnitLowerer::BindVariablesAssignedWhole() {
+  if (hir::IsProgram(unit_.definition)) return;
+  const auto bind = [&](const slang::ast::Expression& target,
+                        const slang::ast::Type& given) {
+    const auto* named = target.as_if<slang::ast::NamedValueExpression>();
+    if (named == nullptr ||
+        named->symbol.kind != slang::ast::SymbolKind::Variable ||
+        !Holds(*named->symbol.getParentScope()) ||
+        !target.type->isMatching(given)) {
+      return;
+    }
+    reference_bindings_.emplace(
+        &named->symbol, hir::ReferenceBinding::kContinuousAssignment);
+  };
+  // A constant has no storage to show.
+  const auto names_whole = [](const slang::ast::Expression& source) {
+    const auto* value = source.as_if<slang::ast::ValueExpressionBase>();
+    return value != nullptr &&
+           (value->symbol.kind == slang::ast::SymbolKind::Variable ||
+            value->symbol.kind == slang::ast::SymbolKind::Net ||
+            value->symbol.kind == slang::ast::SymbolKind::ModportPort);
+  };
+  for (const slang::ast::Scope* scope : publishing_scopes_) {
+    for (const slang::ast::Symbol& member : MembersOf(*scope)) {
+      if (const auto* assign =
+              member.as_if<slang::ast::ContinuousAssignSymbol>()) {
+        const auto* assignment =
+            assign->getAssignment().as_if<slang::ast::AssignmentExpression>();
+        const auto [strength0, strength1] = assign->getDriveStrength();
+        if (assignment != nullptr && assign->getDelay() == nullptr &&
+            !strength0.has_value() && !strength1.has_value() &&
+            names_whole(assignment->right())) {
+          bind(assignment->left(), *assignment->right().type);
+        }
+        continue;
+      }
+      const auto* instance = member.as_if<slang::ast::InstanceSymbol>();
+      if (instance == nullptr || instance->getDefinition().definitionKind ==
+                                     slang::ast::DefinitionKind::Program) {
+        continue;
+      }
+      for (const slang::ast::PortConnection* conn :
+           instance->getPortConnections()) {
+        const auto* port = conn->port.as_if<slang::ast::PortSymbol>();
+        const slang::ast::Expression* expr = conn->getExpression();
+        if (port == nullptr || expr == nullptr ||
+            port->direction != slang::ast::ArgumentDirection::Out ||
+            port->getInternalExpr() != nullptr ||
+            port->internalSymbol == nullptr) {
+          continue;
+        }
+        // An output's connection is an assignment of what the port carries,
+        // standing in for its right side, to the connected target; one
+        // converting that is wrapped in the conversion.
+        const auto* assignment =
+            expr->as_if<slang::ast::AssignmentExpression>();
+        if (assignment != nullptr &&
+            assignment->right().kind ==
+                slang::ast::ExpressionKind::EmptyArgument) {
+          bind(assignment->left(), port->getType());
+        }
+      }
+    }
+  }
 }
 
 auto UnitLowerer::DeclarationStorage(const slang::ast::ValueSymbol& value)

@@ -8,8 +8,10 @@
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/base/time.hpp"
 #include "lyra/runtime/cancellation.hpp"
+#include "lyra/runtime/carried_drives.hpp"
 #include "lyra/runtime/coroutine.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/observable.hpp"
@@ -19,12 +21,51 @@
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/schedulable.hpp"
+#include "lyra/runtime/source_follower.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/var.hpp"
 #include "lyra/support/region.hpp"
 
 namespace lyra::runtime {
 
+namespace {
+
+// Whether `observer`, enrolling now, runs at the occurrence it waits for,
+// before whatever made it occur goes on: a callback from foreign code (LRM
+// 38.36.1), or a reaction or an execution woken there, as a covergroup's
+// clocking event samples it (LRM 19.3). The rest are woken into a queue, or
+// read what a time slot settled on.
+auto RunsAtTheOccurrence(RuntimeEffects& effects, Observer observer) -> bool {
+  const auto woken_there = [](WakePlacement wake) {
+    switch (wake) {
+      case WakePlacement::kActiveRegion:
+        return false;
+      case WakePlacement::kAtTheOccurrence:
+        return true;
+    }
+    std::unreachable();
+  };
+  return std::visit(
+      Overloaded{
+          [&](const WatchingAwaiter*) {
+            const Runner* const running = effects.RunningExecution();
+            return running != nullptr && woken_there(running->Context().wake);
+          },
+          [](const Reaction* reaction) { return !reaction->WokenIntoAQueue(); },
+          [](const CallbackWatch*) { return true; },
+          [](const SampledValue*) { return false; },
+          [](const SourceFollower*) { return false; },
+          [](const ProgramThreads*) { return false; },
+          [](const PropertyEvaluation*) { return false; },
+          [](const DumpWatch*) { return false; }},
+      observer.Get());
+}
+
+}  // namespace
+
+// A waiter run at the occurrence watching what a member names reads it before
+// any drive gives it onward, so whatever shows the same storage through a drive
+// of its own stops.
 void EnrolOnPlace(
     WaitMembership& membership, Observer observer, WritesTold told,
     const Trigger& watched) {
@@ -37,11 +78,30 @@ void EnrolOnPlace(
   membership.told = told;
   membership.edge = watched.edge;
   membership.deciding_and_through.Hold(watched.observation, watched.through);
-  auto* const reaction = observer.GetIf<Reaction>();
   membership.woken_by_reaching =
-      reaction != nullptr && reaction->WokenIntoAQueue() &&
-      membership.deciding_and_through.Deciding() == nullptr;
+      membership.deciding_and_through.Deciding() == nullptr &&
+      std::visit(
+          Overloaded{
+              [](const Reaction* reaction) {
+                return reaction->WokenIntoAQueue();
+              },
+              [](const SourceFollower* follower) {
+                return follower->WokenIntoAQueue();
+              },
+              [](const WatchingAwaiter*) { return false; },
+              [](const SampledValue*) { return false; },
+              [](const ProgramThreads*) { return false; },
+              [](const PropertyEvaluation*) { return false; },
+              [](const DumpWatch*) { return false; },
+              [](const CallbackWatch*) { return false; }},
+          observer.Get());
   watched.observable->Enrol(watched.part, membership);
+  if (watched.through != nullptr && watched.through->member != nullptr) {
+    RuntimeEffects& effects = current_runtime();
+    if (RunsAtTheOccurrence(effects, observer)) {
+      effects.Carried().WatchedAtTheOccurrence(*watched.through);
+    }
+  }
 }
 
 // The kind of what the word points at sits in its low bits, which every one

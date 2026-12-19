@@ -1120,13 +1120,15 @@ class UnitLowerer {
     return *objects;
   }
 
-  // Whether `internal` is the declaration a `ref` / `const ref` port reaches,
-  // and under which binding (LRM 23.3.3.2). The port's direction decides it, so
-  // this is answered where this unit's ports are read.
-  [[nodiscard]] auto ReferenceBindingOf(const slang::ast::Symbol& internal)
+  // Whether `declared` is read and written through a reference, and under
+  // which binding: a declaration a `ref` or `const ref` port reaches (LRM
+  // 23.3.3.2), or a variable one continuous assignment drives (LRM 10.3.2).
+  // The unit's ports and its continuous assignments decide it, so this is
+  // answered once they are read, before any declaration is given storage.
+  [[nodiscard]] auto ReferenceBindingOf(const slang::ast::Symbol& declared)
       const -> std::optional<hir::ReferenceBinding> {
-    const auto it = ref_port_internals_.find(&internal);
-    return it == ref_port_internals_.end() ? std::nullopt
+    const auto it = reference_bindings_.find(&declared);
+    return it == reference_bindings_.end() ? std::nullopt
                                            : std::optional{it->second};
   }
 
@@ -2065,6 +2067,13 @@ class UnitLowerer {
   // into the signature's own pool, so what leaves stands on its own.
   auto PublishSignature() -> diag::Result<void>;
 
+  // Binds, as standing for what its continuous assignment gives it, each
+  // variable of this unit whose one continuous assignment in this unit's text
+  // gives it the whole of another object of its type, unchanged and with no
+  // delay: an `assign` naming it whole, or the output port of an instance the
+  // unit makes connected to it (LRM 10.3.2, 23.3.3).
+  void BindVariablesAssignedWhole();
+
   // Derives what this unit publishes about each class of the source language it
   // declares: the properties another unit may name, in the order that fixes
   // their slots, and the behaviors the class introduces, in the order that
@@ -2345,10 +2354,12 @@ class UnitLowerer {
   // What each of this unit's interface ports stands for.
   std::unordered_map<const slang::ast::Symbol*, hir::TypeId>
       interface_port_types_;
-  // The declarations this unit's `ref` ports reach, under the binding each
-  // port's direction states.
+  // The declarations of this unit read and written through a reference, under
+  // the binding each is given: a port's direction states it for a declaration
+  // the port reaches, and the one continuous assignment driving a variable for
+  // that variable.
   std::unordered_map<const slang::ast::Symbol*, hir::ReferenceBinding>
-      ref_port_internals_;
+      reference_bindings_;
   // What each scope of this unit publishes, recorded by the walk minting the
   // unit's identities and read by the signature and by the walk lowering that
   // scope; and the scopes in the order that walk reached them, the unit's own

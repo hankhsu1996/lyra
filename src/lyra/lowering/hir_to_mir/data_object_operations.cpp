@@ -255,7 +255,10 @@ auto OperationsBuilder::Read() -> mir::CallableCode {
 
 // A write lands as the design's own write through a reference to the variable
 // does; a `ref` port's storage holds the reference it is bound to, which lends
-// the one it holds (LRM 13.5.2). A net is written only by its drivers.
+// the one it holds (LRM 13.5.2). A variable a continuous assignment drives is
+// an object of its own, so the write lands on it and not on the object the
+// assignment shows there (LRM 38.34, 10.3.2). A net is written only by its
+// drivers.
 auto OperationsBuilder::Write() -> mir::CallableCode {
   return Body(
       true,
@@ -268,6 +271,16 @@ auto OperationsBuilder::Write() -> mir::CallableCode {
         if (driven_) return;
         mir::CompilationUnit& unit = Unit();
         mir::Builder block = frame.Builder();
+        if (unit.types.Get(storage_).Defines(support::BuiltinFn::kDeposit)) {
+          block.AppendStmt(
+              mir::ExprStmt{
+                  .expr = block.Add(
+                      mir::MakeCallExpr(
+                          mir::Direct{.target = support::BuiltinFn::kDeposit},
+                          {block.AsValue(
+                              unit.types, storage->PlaceIn(unit.types, block))},
+                          unit.builtins.void_type))});
+        }
         const mir::ExprId reference = ConvertToType(
             unit, block,
             PathReference(

@@ -272,6 +272,9 @@ void lyra_rt_register_coroutine(
 void lyra_rt_register_reaction(
     void* self, void* unit_instance, void* runs_as, const void* written_at,
     const void* reaction);
+// A continuous driver the run carries, which starts no process and is seeded
+// as one is.
+void lyra_rt_seed_carried_driver(void* unit_instance);
 void lyra_rt_register_final(
     void* self, void* unit_instance, void* closure, const void* written_at);
 void lyra_rt_run_assertion_action(
@@ -1395,9 +1398,19 @@ auto lyra_rt_supplied_positions(const void* table) -> const void*;
 // the property's storage.
 auto lyra_rt_refer_storage(void* storage, void* out) -> void*;
 auto lyra_rt_refer_property(void* object, void* storage, void* out) -> void*;
-// A member that owns no storage bound to what drives it, and a force on one
-// (LRM 23.3.3, 10.6.2). Each names the member by a reference to it.
-void lyra_rt_bind_member(void* member, const void* bound);
+// A member standing for a variable a continuous assignment drives bound, where
+// its owner is built, to the variable its declaration makes, which is the value
+// it holds of its own (LRM 10.3.2).
+void lyra_rt_bind_own_value(void* member, const void* own);
+// Foreign code about to write what `reference` names, which, where it is a
+// member showing what its continuous assignment gives it, names its own value,
+// which the assignment gives the object's next change (LRM 38.34, 10.3.2).
+void lyra_rt_deposit(const void* reference);
+// `reference`, built into `out`, for a reference to what it names that is
+// bound for longer than the statement binding it (LRM 13.5.2); where it is a
+// member a connection may have show another object, it names its own value
+// for the rest of the run.
+auto lyra_rt_pin(const void* reference, void* out) -> void*;
 // A `ref` port bound to what its connection names (LRM 23.3.3.2).
 void lyra_rt_bind_alias(void* alias, const void* bound);
 // A reference an object holds bound to what its construction was handed (LRM
@@ -2698,6 +2711,99 @@ void lyra_rt_managedref_unresolved_net_drive_from_reference(
     void* net, void* reference, const void* location);
 void lyra_rt_laidout_unresolved_net_drive_from_reference(
     void* net, void* reference, const void* location);
+// The same of a variable a continuous assignment drives, named by the member
+// that stands for it, given the whole of a variable's cell, of a net, or of
+// what another such member names, of its own type, unchanged.
+void lyra_rt_bit8_ref_drive_from_variable(
+    void* member, void* cell, const void* location);
+void lyra_rt_bit16_ref_drive_from_variable(
+    void* member, void* cell, const void* location);
+void lyra_rt_bit32_ref_drive_from_variable(
+    void* member, void* cell, const void* location);
+void lyra_rt_bit64_ref_drive_from_variable(
+    void* member, void* cell, const void* location);
+void lyra_rt_bit_wide_ref_drive_from_variable(
+    void* member, void* cell, const void* location);
+void lyra_rt_logic8_ref_drive_from_variable(
+    void* member, void* cell, const void* location);
+void lyra_rt_logic16_ref_drive_from_variable(
+    void* member, void* cell, const void* location);
+void lyra_rt_logic32_ref_drive_from_variable(
+    void* member, void* cell, const void* location);
+void lyra_rt_logic64_ref_drive_from_variable(
+    void* member, void* cell, const void* location);
+void lyra_rt_logic_wide_ref_drive_from_variable(
+    void* member, void* cell, const void* location);
+void lyra_rt_real_ref_drive_from_variable(
+    void* member, void* cell, const void* location);
+void lyra_rt_shortreal_ref_drive_from_variable(
+    void* member, void* cell, const void* location);
+void lyra_rt_string_ref_drive_from_variable(
+    void* member, void* cell, const void* location);
+void lyra_rt_managedref_ref_drive_from_variable(
+    void* member, void* cell, const void* location);
+void lyra_rt_laidout_ref_drive_from_variable(
+    void* member, void* cell, const void* location);
+void lyra_rt_bit8_ref_drive_from_net(
+    void* member, void* source, const void* location);
+void lyra_rt_bit16_ref_drive_from_net(
+    void* member, void* source, const void* location);
+void lyra_rt_bit32_ref_drive_from_net(
+    void* member, void* source, const void* location);
+void lyra_rt_bit64_ref_drive_from_net(
+    void* member, void* source, const void* location);
+void lyra_rt_bit_wide_ref_drive_from_net(
+    void* member, void* source, const void* location);
+void lyra_rt_logic8_ref_drive_from_net(
+    void* member, void* source, const void* location);
+void lyra_rt_logic16_ref_drive_from_net(
+    void* member, void* source, const void* location);
+void lyra_rt_logic32_ref_drive_from_net(
+    void* member, void* source, const void* location);
+void lyra_rt_logic64_ref_drive_from_net(
+    void* member, void* source, const void* location);
+void lyra_rt_logic_wide_ref_drive_from_net(
+    void* member, void* source, const void* location);
+void lyra_rt_real_ref_drive_from_net(
+    void* member, void* source, const void* location);
+void lyra_rt_shortreal_ref_drive_from_net(
+    void* member, void* source, const void* location);
+void lyra_rt_string_ref_drive_from_net(
+    void* member, void* source, const void* location);
+void lyra_rt_managedref_ref_drive_from_net(
+    void* member, void* source, const void* location);
+void lyra_rt_laidout_ref_drive_from_net(
+    void* member, void* source, const void* location);
+void lyra_rt_bit8_ref_drive_from_reference(
+    void* member, void* reference, const void* location);
+void lyra_rt_bit16_ref_drive_from_reference(
+    void* member, void* reference, const void* location);
+void lyra_rt_bit32_ref_drive_from_reference(
+    void* member, void* reference, const void* location);
+void lyra_rt_bit64_ref_drive_from_reference(
+    void* member, void* reference, const void* location);
+void lyra_rt_bit_wide_ref_drive_from_reference(
+    void* member, void* reference, const void* location);
+void lyra_rt_logic8_ref_drive_from_reference(
+    void* member, void* reference, const void* location);
+void lyra_rt_logic16_ref_drive_from_reference(
+    void* member, void* reference, const void* location);
+void lyra_rt_logic32_ref_drive_from_reference(
+    void* member, void* reference, const void* location);
+void lyra_rt_logic64_ref_drive_from_reference(
+    void* member, void* reference, const void* location);
+void lyra_rt_logic_wide_ref_drive_from_reference(
+    void* member, void* reference, const void* location);
+void lyra_rt_real_ref_drive_from_reference(
+    void* member, void* reference, const void* location);
+void lyra_rt_shortreal_ref_drive_from_reference(
+    void* member, void* reference, const void* location);
+void lyra_rt_string_ref_drive_from_reference(
+    void* member, void* reference, const void* location);
+void lyra_rt_managedref_ref_drive_from_reference(
+    void* member, void* reference, const void* location);
+void lyra_rt_laidout_ref_drive_from_reference(
+    void* member, void* reference, const void* location);
 // Where occurrences at the storage a capability wrapper stands for are
 // reported, which a wait enrols on and an access report names, as the word a
 // watched place crosses in: a variable's cell answers itself; a reference what

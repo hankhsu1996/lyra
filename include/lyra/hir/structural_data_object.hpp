@@ -20,13 +20,19 @@ struct StructuralDataObjectIdTag {
 };
 using StructuralDataObjectId = base::Id<StructuralDataObjectIdTag>;
 
-// What a port's internal name stands for where it owns no storage, and so who
-// may write through it. A `ref` port's stands for the connected variable and a
-// `const ref` port's does without being written through (LRM 23.3.3.2). An
-// input port's stands for whatever the connection drives it with: the
-// connection is a continuous assignment into it and nothing else may assign it
-// (LRM 23.3.3.2), so it holds nothing that its driver does not.
-enum class ReferenceBinding : std::uint8_t { kRef, kConstRef, kInput };
+// What a data object read and written through a reference stands for, and so
+// who may write through it. A `ref` port's internal name stands for the
+// connected variable and a `const ref` port's does without being written
+// through (LRM 23.3.3.2). A variable one continuous assignment drives stands
+// for what that assignment gives it, and nothing else may assign it (LRM
+// 10.3.2): a value of its own, or, where the assignment gives the whole of
+// another object of its type unchanged, that object. An input port declared as
+// a variable is one, its connection being that assignment (LRM 23.3.3).
+enum class ReferenceBinding : std::uint8_t {
+  kRef,
+  kConstRef,
+  kContinuousAssignment
+};
 
 // A variable (LRM 6.5): it owns mutable storage written by procedural
 // assignments or a single continuous driver, with an optional LRM 10.5
@@ -65,8 +71,11 @@ struct StructuralNetDecl {
          one.charge_strength == other.charge_strength;
 }
 
-// A port's internal name that owns no cell (LRM 23.3.3.2): it stands for
-// storage the instantiating scope binds it to during elaboration.
+// A data object read and written through a reference bound during
+// elaboration: a `ref` port's internal name, which owns no cell and stands for
+// the storage the instantiating scope binds it to (LRM 23.3.3.2), or a
+// variable one continuous assignment drives, bound to what that assignment
+// gives it.
 struct StructuralReferenceDecl {
   ReferenceBinding binding;
 

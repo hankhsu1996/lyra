@@ -72,15 +72,16 @@ class RareWriteState {
 // were enrolled, whatever each waits for; the order across parts is the
 // tool's to choose (LRM 4.7).
 //
-// Nearly every wait is a reaction that any change of the whole place wakes
-// into a queue with nothing asked, and where those are every wait the
-// place has, all woken into one queue, a write that changes it only places
-// each, the lot at once. The place then keeps them in a list of their own and
-// nothing more, so a write asks one pointer whether there is anything else to
-// consult and walks that list asking nothing; the tree, the originals a
-// per-interval observer is told from, and what the place's kind keeps are made
-// the first time one is needed. Once any other wait enrols, those reactions
-// join it at the root, ahead of it, so they keep their place before it.
+// Nearly every wait puts something in a queue whenever the whole place
+// changes, with nothing asked: a reaction, or the update of a drive the run
+// carries (LRM 10.3.2). Where those are every wait the place has, all placed
+// into one queue, a write that changes it only places each, the lot at once.
+// The place then keeps them in a list of their own and nothing more, so a
+// write asks one pointer whether there is anything else to consult and walks
+// that list asking nothing; the tree, the originals a per-interval observer is
+// told from, and what the place's kind keeps are made the first time one is
+// needed. Once any other wait enrols, those join it at the root, ahead of it,
+// so they keep their place before it.
 //
 // Deriving from this has to leave the derived cell's own address equal to the
 // address of what waits on it: generated code hands a cell's address across a C
@@ -97,35 +98,36 @@ class Observable {
   auto operator=(Observable&&) -> Observable& = delete;
   ~Observable();
 
-  // Whether a write has anything to consult beyond the reactions it wakes
+  // Whether a write has anything to consult beyond what it places in a queue
   // with nothing asked. Written here, and not in the library's own source,
   // because every store asks it and the library's own writes fold it.
   [[nodiscard]] auto Extended() const noexcept -> bool {
     return extension_ != nullptr;
   }
 
-  // Whether a reaction that a change of the whole place wakes with nothing
-  // asked is enrolled where nothing else is. Asked by every store of a place
-  // with nothing else to consult.
+  // Whether something a change of the whole place puts in a queue with
+  // nothing asked is enrolled where nothing else is. Asked by every store of a
+  // place with nothing else to consult.
   [[nodiscard]] auto HasReachedAlone() const noexcept -> bool {
     return !reached_alone_.Empty();
   }
 
-  // Tells those reactions, of a place where one is enrolled, that the whole
-  // place changed, which places each that is blocked in the one queue they are
-  // all woken into, asked of the runtime once for them all. Placing one asks
+  // Tells those, of a place where one is enrolled, that the whole place
+  // changed, which places each that is not already queued in the one queue
+  // they are all placed into, asked of the runtime once for them all. Placing
+  // one asks
   // nothing more and runs nothing of the design, so no wait enrols here or
   // leaves while it goes. Never folded into a write, which then stays small
   // enough to be made where it is written and ends in a jump here.
   [[gnu::noinline]] void WakeReachedAlone();
 
-  // A write of the whole place, of one with nothing to consult but those
-  // reactions, which is nearly every write of a variable or a net: the compare
-  // and the overwrite are made where the value is, `already_held` answering
-  // whether the place holds the same bits and `overwrite` replacing them, and
-  // the walk that wakes the reactions is handed the place alone, last, so the
-  // call is a jump. A value never crosses a call, which a wide one could only
-  // do through a copy.
+  // A write of the whole place, of one with nothing to consult but what it
+  // places in a queue, which is nearly every write of a variable or a net: the
+  // compare and the overwrite are made where the value is, `already_held`
+  // answering whether the place holds the same bits and `overwrite` replacing
+  // them, and the walk that places those is handed the place alone, last, so
+  // the call is a jump. A value never crosses a call, which a wide one could
+  // only do through a copy.
   template <class AlreadyHeld, class Overwrite>
   void StoreReachedAlone(AlreadyHeld already_held, Overwrite overwrite) {
     const bool wakes = HasReachedAlone();
@@ -266,7 +268,7 @@ class Observable {
     std::unique_ptr<Children> children;
   };
 
-  // Everything a write of the place consults beyond the reactions it wakes
+  // Everything a write of the place consults beyond what it places in a queue
   // with nothing asked: every other wait, as the tree of its parts; the
   // originals of what an interval modified, once a per-interval observer
   // enrols; and what a variable keeps once it is sampled or taken over. Made
@@ -302,9 +304,8 @@ class Observable {
 
   [[nodiscard]] auto Accumulate(const PartPath& at, CopyOriginal copy) -> bool;
 
-  // The reactions that a change of the whole place wakes with nothing asked,
-  // all woken into one queue, where nothing else is enrolled; empty
-  // otherwise.
+  // What a change of the whole place puts in a queue with nothing asked, all
+  // placed into one queue, where nothing else is enrolled; empty otherwise.
   IntrusiveHList<WaitMembership> reached_alone_;
   // None until a write has anything else to consult.
   std::unique_ptr<Extension> extension_;

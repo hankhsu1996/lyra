@@ -555,14 +555,26 @@ enum class BuiltinFn : std::uint16_t {
   // object a property belongs to (LRM 13.5.2, 23.3.3) -- named by the member
   // it was bound into where it was, so a wait follows a force (LRM 10.6.2).
   kReportsTo,
-  // Binding a member that owns no storage to what its connection drives it
-  // with (LRM 23.3.3): the member names that storage from then on, and is
-  // recorded as bound from whatever member the bound reference came from.
-  kBindMember,
+  // Binding a member that stands for a variable a continuous assignment drives
+  // to the variable its declaration makes (LRM 10.3.2): the value it holds of
+  // its own, which it names until the drivers' turn, and again wherever
+  // something overrides what the assignment gives it (LRM 10.6.2, 38.34).
+  kBindOwnValue,
+  // Readying a member for a write from foreign code of what it names (LRM
+  // 38.34): where it shows the object its assignment gives it, it names its
+  // own value again, so the write leaves that object alone, and the assignment
+  // gives it the object's next change (LRM 10.3.2).
+  kDeposit,
+  // A member pinned, answered as itself, for a reference to what it names that
+  // is bound for longer than the statement binding it (LRM 13.5.2): where it
+  // shows the object its assignment gives it, it names its own value for the
+  // rest of the run, which the assignment gives each change of that object, so
+  // the copy bound stays a name of the variable whatever is forced on it (LRM
+  // 10.3.2, 10.6.2).
+  kPin,
   // Binding a `ref` port to what its connection names (LRM 23.3.3.2): another
-  // name of that, so where it names an input port's member the port goes on
-  // naming whatever that member names, and a takeover through it acts on that
-  // member.
+  // name of that, so where it names a member the port goes on naming whatever
+  // that member names, and a takeover through it acts on that member.
   kBindAlias,
   // Binding a reference an object holds as a member to what a construction
   // was handed (LRM 13.5.2): it names that from then on, and nothing else is
@@ -593,14 +605,16 @@ enum class BuiltinFn : std::uint16_t {
   // net has no strength levels (LRM 28.12), so the attach names none.
   kAttachWholeDriver,
   // Attaching, as the design is built, a driver of the whole of a net that
-  // gives it the whole of a variable, another net, or an input port declared
-  // as a variable, of the net's own type, unchanged, with no delay (LRM
-  // 23.3.3, 10.3): a net's method taking the variable's cell, the other net,
-  // or the port's reference, and for a net resolving positions the strengths
-  // the driver drives a 0 and a 1 at. The run carries the drive from there: a
-  // net that driver alone decides shows the object where it lies (LRM 4.8),
-  // and any other is given the object's value at the drivers' turn and at each
-  // change of it.
+  // gives it the whole of a variable, another net, or a variable read through
+  // the member standing for it, of the net's own type, unchanged, with no delay
+  // (LRM 23.3.3, 10.3): a net's method taking the variable's cell, the other
+  // net, or the member, and for a net resolving positions the strengths the
+  // driver drives a 0 and a 1 at. A variable a continuous assignment drives
+  // the same way is named by the member standing for it. The run carries the
+  // drive from there: the target takes the object's value at the drivers' turn
+  // and by an update queued at each change of it, or, where that driver alone
+  // decides the target and one design driver alone writes the object, shows
+  // the object where it lies (LRM 4.8).
   kDriveFromVariable,
   kDriveFromNet,
   kDriveFromReference,
@@ -1595,6 +1609,10 @@ enum class BuiltinFn : std::uint16_t {
   // belongs to, erased.
   kRegisterCoroutine,
   kRegisterReaction,
+  // A continuous driver the run carries, created with its instance as every
+  // static process is and starting none (LRM 10.3, 18.14.1): it holds its place
+  // among the processes seeded from the instance whose text creates it.
+  kSeedCarriedDriver,
   // A reaction's setup has the reaction wait from here on, as a frame holding
   // the wait of the same construct would: on an event control, on the implicit
   // list of an `always_comb` or `always_latch` told each change or the net

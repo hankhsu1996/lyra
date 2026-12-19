@@ -611,8 +611,8 @@ class Runtime final : public RuntimeEffects {
   // settled can be answered before the finals run.
   std::vector<EvaluationAttempts*> concurrent_assertions_;
   // Every net declared while the design was built, until the design has
-  // resolved and what each reaches is laid out.
-  std::vector<NetName*> declared_nets_;
+  // resolved and each has been told so.
+  std::vector<ConnectableNet*> declared_nets_;
   // The callbacks foreign code registered, which are enrolled on the design's
   // places and linked into the slots' queues, so released before both.
   std::unique_ptr<VpiCallbacks> callbacks_;
@@ -636,6 +636,8 @@ class Runtime final : public RuntimeEffects {
   AssertionControls assertion_controls_;
   BoundMembers bound_members_;
   CarriedDrives carried_drives_;
+  // Whether the scope resolving now is a program's.
+  bool resolving_program_scope_ = false;
   std::unordered_set<const VariableCell*> driven_continuously_;
   // What the run may do to cost less, as its command line leaves it.
   RunOptimizations optimizations_;
@@ -752,6 +754,12 @@ void RegisterReaction(
     support::StartKind kind, ProcedureContext procedure,
     support::ScopeExecution runs_in, ProgramThreads* program) noexcept
     -> ExecutionContext;
+
+// A continuous driver the run carries, which starts no process of its own and
+// is still a static process of `unit_instance`, whose text creates it: it
+// skips, at its place among them, the generator such a process is started
+// from (LRM 10.3, 18.14.1).
+void SeedCarriedDriver(Scope* unit_instance);
 
 // Reached by the generated registration of a final procedure: keeps `call`, a
 // final procedure bound to its instance, to be called at the end of

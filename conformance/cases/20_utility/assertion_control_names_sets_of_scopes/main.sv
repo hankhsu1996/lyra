@@ -8,7 +8,9 @@
 // every name selects nothing is no call naming the whole design.
 //
 // Every assertion here holds, so each check of one runs its pass statement
-// once, and a count of those is how many times it was checked.
+// once, and a count of those is how many times it was checked. A port's first
+// value may reach its instance before or after the procedure waiting on it
+// starts (LRM 4.7), so what time zero runs is not counted.
 module Leaf (
     input var logic go
 );
@@ -45,13 +47,18 @@ module Top;
     always @(go) assert (1) own = own + 1;
   end
 
-  int last[6];
+  typedef int counts_t[6];
+  function automatic counts_t Now();
+    return '{arr[0].checked, arr[2].checked, two.checked, four.checked, own, 0};
+  endfunction
+
+  counts_t last;
   function automatic void Count(
       input int want_arr0, input int want_arr2, input int want_two,
       input int want_four, input int want_own, input string step);
-    int now[6];
+    counts_t now;
     int want[6];
-    now = '{arr[0].checked, arr[2].checked, two.checked, four.checked, own, 0};
+    now = Now();
     want = '{want_arr0, want_arr2, want_two, want_four, want_own, 0};
     for (int i = 0; i < 6; i++) begin
       if (now[i] - last[i] !== want[i]) begin
@@ -63,7 +70,8 @@ module Top;
   endfunction
 
   initial begin
-    #1 go = ~go;
+    #1 last = Now();
+    go = ~go;
     #1 Count(1, 1, 2, 4, 3, "every assertion on");
 
     $assertoff(0, arr);

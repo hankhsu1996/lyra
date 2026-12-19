@@ -6,7 +6,9 @@
 // named is the first level as an instance is.
 //
 // Every assertion here holds, so each check of one runs its pass statement
-// once, and a count of those is how many times it was checked.
+// once, and a count of those is how many times it was checked. A port's first
+// value may reach its instance before or after the procedure waiting on it
+// starts (LRM 4.7), so what time zero runs is not counted.
 module Leaf (
     input var logic go
 );
@@ -30,13 +32,18 @@ module Top;
   always @(go) assert (1) checked = checked + 1;
   Mid mid (.go);
 
-  int last[3];
+  typedef int counts_t[3];
+  function automatic counts_t Now();
+    return '{checked, mid.checked, mid.g.leaf.checked};
+  endfunction
+
+  counts_t last;
   function automatic void Count(
       input int want_top, input int want_mid, input int want_leaf,
       input string step);
-    int now[3];
+    counts_t now;
     int want[3];
-    now = '{checked, mid.checked, mid.g.leaf.checked};
+    now = Now();
     want = '{want_top, want_mid, want_leaf};
     for (int i = 0; i < 3; i++) begin
       if (now[i] - last[i] !== want[i]) begin
@@ -48,7 +55,8 @@ module Top;
   endfunction
 
   initial begin
-    #1 go = ~go;
+    #1 last = Now();
+    go = ~go;
     #1 Count(1, 1, 1, "every assertion on");
 
     // The generate block between `mid` and `leaf` is no level, so two levels

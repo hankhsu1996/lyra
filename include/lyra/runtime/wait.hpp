@@ -3,15 +3,18 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <utility>
 #include <variant>
 #include <vector>
 
+#include "lyra/base/overloaded.hpp"
 #include "lyra/base/time.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/observation.hpp"
 #include "lyra/runtime/region.hpp"
+#include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/support/event_edge.hpp"
 #include "lyra/support/region.hpp"
@@ -21,8 +24,9 @@ namespace lyra::runtime {
 struct Activation;
 class Awaiter;
 struct ErasedReference;
+struct ExecutionContext;
+class RegionQueue;
 class RuntimeEffects;
-class Schedulable;
 
 // What reached a wait since it last began while what waits there was not
 // waiting: nothing, something while it waited in a queue or was stopped from
@@ -274,6 +278,40 @@ class DecidingAndThrough {
   std::uintptr_t word_ = 0;
 };
 
+// What being reached alone puts in a queue, where that is all reaching a
+// membership decides for its observer: a reaction its wait tells, or the update
+// of a drive the run carries, which a follower of the drive's object queues.
+// Either is placed in the queue of the active region of its region set, once
+// however often it is reached before it runs, and placing it asks nothing of
+// the occurrence. Its operations are defined where both are whole.
+class QueuedByReaching {
+ public:
+  explicit QueuedByReaching(Reaction& reaction) noexcept : queued_(&reaction) {
+  }
+  explicit QueuedByReaching(SourceFollower& follower) noexcept
+      : queued_(&follower) {
+  }
+
+  // The region set it runs in.
+  [[nodiscard]] auto Regions() const -> RegionSet;
+
+  // What it runs in.
+  [[nodiscard]] auto Context() const -> ExecutionContext;
+
+  // Reached alone by one occurrence among those of several memberships, all
+  // placed into one queue through `woken` in turn: placed, where it waits to
+  // be reached. Answers whether it was.
+  auto ReachedAlone(IntrusiveList<Schedulable>::BackInserter& woken) -> bool;
+
+  // The same, placed into `woken_into`, the queue of the active region of its
+  // region set, which asks nothing that calls out. Where it was not placed,
+  // nothing of it changed, and the occurrence is told it as every other is.
+  auto WakeIfBlocked(RegionQueue& woken_into) -> bool;
+
+ private:
+  std::variant<Reaction*, SourceFollower*> queued_;
+};
+
 // One place an observer watches: an observable, a join, a `wait fork`
 // condition, a process's termination. It stands until its observer ends or is
 // set to watch other places, so a wait whose places are fixed enrols on each
@@ -302,10 +340,11 @@ struct WaitMembership : IntrusiveListNode<WaitMembership> {
 
   WritesTold told = WritesTold::kEach;
 
-  // Whether being reached is all this decides for the reaction it tells, and
-  // a wake places that reaction in a queue, which is what nearly every
-  // occurrence meets. Each of those is fixed once the membership is enrolled,
-  // so this is answered then, and an occurrence asks it alone.
+  // Whether being reached is all this decides for what it tells, and being
+  // reached places that in a queue -- a reaction, or the update a follower
+  // queues -- which is what nearly every occurrence meets. Each of those is
+  // fixed once the membership is enrolled, so this is answered then, and an
+  // occurrence asks it alone.
   bool woken_by_reaching = false;
 
   // Whether it is the last of the memberships a reaction's wait holds, which
@@ -313,10 +352,29 @@ struct WaitMembership : IntrusiveListNode<WaitMembership> {
   // count of its own, as a C string ends at its terminator.
   bool last_in_its_row = false;
 
-  // The reaction told here where being reached alone wakes it; none
-  // otherwise.
-  [[nodiscard]] auto WokenByReaching() const noexcept -> Reaction* {
-    return woken_by_reaching ? observer.GetIf<Reaction>() : nullptr;
+  // What being reached alone places in a queue, where that is all it decides;
+  // none otherwise.
+  [[nodiscard]] auto WokenByReaching() const noexcept
+      -> std::optional<QueuedByReaching> {
+    using Queued = std::optional<QueuedByReaching>;
+    if (!woken_by_reaching) {
+      return std::nullopt;
+    }
+    return std::visit(
+        Overloaded{
+            [](Reaction* reaction) -> Queued {
+              return QueuedByReaching(*reaction);
+            },
+            [](SourceFollower* follower) -> Queued {
+              return QueuedByReaching(*follower);
+            },
+            [](WatchingAwaiter*) -> Queued { return std::nullopt; },
+            [](SampledValue*) -> Queued { return std::nullopt; },
+            [](ProgramThreads*) -> Queued { return std::nullopt; },
+            [](PropertyEvaluation*) -> Queued { return std::nullopt; },
+            [](DumpWatch*) -> Queued { return std::nullopt; },
+            [](CallbackWatch*) -> Queued { return std::nullopt; }},
+        observer.Get());
   }
 };
 

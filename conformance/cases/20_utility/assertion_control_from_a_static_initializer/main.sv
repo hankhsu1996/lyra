@@ -15,7 +15,9 @@
 // assertion type or directive no other check uses (LRM Tables 20-6, 20-7).
 //
 // Every assertion here holds, so each check of one runs its pass statement
-// once, and a count of those is how many times it was checked.
+// once, and a count of those is how many times it was checked. A port's first
+// value may reach its instance before or after the procedure waiting on it
+// starts (LRM 4.7), so what time zero runs is not counted.
 
 // Off for concurrent assertions only.
 package p;
@@ -163,15 +165,21 @@ module Top;
     end
   endfunction
 
+  int untouched_at_zero[3];
   initial begin
     // A Lock keeps what it locks from every change but an Unlock.
     $asserton(0, locked);
-    #1 go = ~go;
+    #1 untouched_at_zero = '{untouched.immediate, untouched.in_task,
+                             untouched.g.in_block};
+    go = ~go;
     clk = 1;
     #1;
-    Expect(untouched.immediate, 1, "an untouched immediate assertion");
-    Expect(untouched.in_task, 1, "an untouched task's assertion");
-    Expect(untouched.g.in_block, 1, "an untouched generate block's assertion");
+    Expect(untouched.immediate - untouched_at_zero[0], 1,
+           "an untouched immediate assertion");
+    Expect(untouched.in_task - untouched_at_zero[1], 1,
+           "an untouched task's assertion");
+    Expect(untouched.g.in_block - untouched_at_zero[2], 1,
+           "an untouched generate block's assertion");
     Expect(ahead.immediate, 0, "turned off from an earlier instance");
     Expect(ahead.in_task, 0, "a task's turned off from an earlier instance");
     Expect(ahead.g.in_block, 0,

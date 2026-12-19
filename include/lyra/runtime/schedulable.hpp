@@ -9,26 +9,29 @@ namespace lyra::runtime {
 class RuntimeEffects;
 struct ExecutionContext;
 
-// What a queued item is: the activation of a coroutine frame, a reaction, or
-// the carried drives of the run.
+// What a queued item is: the activation of a coroutine frame, a reaction, the
+// carried drives of the run taking their turn together, or one of them giving
+// its target what its object holds.
 enum class SchedulableKind : std::uint8_t {
   kActivation,
   kReaction,
   kCarriedDrives,
+  kCarriedDrive,
 };
 
 // What a region's queue holds and the engine runs once it takes it off: an
 // activation, resumed where it stopped, a reaction, evaluated again from the
-// start of its body, or work of the run's own. All sit in one queue, so the
-// order they were placed in is the order they run in whatever kind each is, but
-// for a reaction the order of the reactions ranks, which a pass runs once the
-// queue is empty. The engine runs each through the one entry below, except a
-// reaction whose evaluation is a call of its pass and nothing else -- nearly
-// every evaluation there is -- which it makes itself, as a kernel calls a
-// process that never suspends directly and dispatches only those that do.
+// start of its body, or work of the run's own -- the carried drives' turn, or
+// one drive's update. All sit in one queue, so the order they were placed in is
+// the order they run in whatever kind each is, but for a reaction or a drive's
+// update the order of the reactions ranks, which a pass runs once the queue is
+// empty. The engine runs each through the one entry below, except a reaction
+// whose evaluation is a call of its pass and nothing else -- nearly every
+// evaluation there is -- which it makes itself, as a kernel calls a process
+// that never suspends directly and dispatches only those that do.
 //
 // It is a node of the scheduler queue, delay slot or end-of-run list it sits
-// in, and it is in at most one at a time. The kinds are three and fixed, and
+// in, and it is in at most one at a time. The kinds are few and fixed, and
 // one sits in every coroutine frame and stands for every static process, so it
 // states which it is in a byte rather than through a table of functions, as an
 // LLVM value states its subclass; each entry below is a switch over that byte.
@@ -71,7 +74,7 @@ class Schedulable : public IntrusiveListNode<Schedulable> {
   void Queue(IntrusiveList<Schedulable>& queue) noexcept;
 
   // Where a pass takes it among what its queue holds: zero, where it was
-  // placed, for all but a reaction the order of the reactions ranks. Held
+  // placed, for all but what the order of the reactions ranks. Held
   // here, so taking it off the queue is what reads it.
   [[nodiscard]] auto Rank() const noexcept -> std::uint32_t {
     return rank_;

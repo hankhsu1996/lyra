@@ -493,6 +493,11 @@ class StructuralScopeLowerer {
   ConstructionTableSource construction_table_ = ConstructionTableSupplied{};
   base::Translation<hir::StructuralDataObjectId, mir::ClassFieldTarget>
       data_object_fields_;
+  // The value each variable a continuous assignment drives holds of its own
+  // (LRM 10.3.2, 23.3.3): a variable of its type nothing outside the scope
+  // names, which its member names until the assignment's turn, and which an
+  // assignment computing its value writes.
+  std::map<hir::StructuralDataObjectId, mir::FieldId> own_values_;
   KeptHistories kept_histories_;
   base::Translation<hir::ClockingBlockId, ClockingFields> clocking_fields_;
   base::Translation<hir::InterfacePortId, mir::ClassFieldTarget>

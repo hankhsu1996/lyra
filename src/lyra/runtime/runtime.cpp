@@ -244,8 +244,8 @@ void Runtime::EndResolution() {
     throw InternalError("Runtime::EndResolution called more than once");
   }
   resolution_ended_ = true;
-  for (NetName* name : declared_nets_) {
-    name->LayOutReaches();
+  for (ConnectableNet* net : declared_nets_) {
+    net->DesignResolved();
   }
   declared_nets_ = {};
   // Each scope loads the types of instances its bodies name as it resolves, and
@@ -264,6 +264,14 @@ auto Runtime::DesignRoot() -> Scope& {
 }
 
 void Runtime::WalkResolve(Scope& scope) {
+  switch (scope.Definition().Execution()) {
+    case support::ScopeExecution::kDesign:
+      resolving_program_scope_ = false;
+      break;
+    case support::ScopeExecution::kProgram:
+      resolving_program_scope_ = true;
+      break;
+  }
   scope.Resolve();
   scope.ForEachChild([this](Scope& child) { WalkResolve(child); });
 }
@@ -518,7 +526,8 @@ void Runtime::ReportUnsettledSlot(const SlotPasses& passes) {
           "the design keeps scheduling work and time never advances"));
 
   // Each procedure once, in the order they first ran, with how many times it
-  // ran.
+  // ran. The run's own work -- a connection's update, which only follows what
+  // it copies -- is no procedure, and never what keeps a slot going alone.
   struct Counted {
     ProcedureContext procedure;
     std::size_t runs;
@@ -526,6 +535,9 @@ void Runtime::ReportUnsettledSlot(const SlotPasses& passes) {
   std::vector<Counted> counted;
   std::map<ProcedureId, std::size_t> index_of;
   for (const ProcedureContext& procedure : passes.ran) {
+    if (procedure.id == kNoProcedure.id) {
+      continue;
+    }
     const auto [at, first] = index_of.try_emplace(procedure.id, counted.size());
     if (first) {
       counted.push_back(Counted{.procedure = procedure, .runs = 0});
@@ -1443,6 +1455,10 @@ void RegisterReaction(
   if (program != nullptr) {
     program->AdoptRoot(made.MakeProcess());
   }
+}
+
+void SeedCarriedDriver(Scope* unit_instance) {
+  unit_instance->InitializationSeeds().DiscardSplitSeed();
 }
 
 void Exit(RuntimeEffects& runtime, base::SourceLocation at) {

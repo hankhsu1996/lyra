@@ -252,14 +252,22 @@ constexpr std::array kLoads{
     ThroughWrapper{
         .wrapper = support::LibraryDecl::kVariableReference,
         .realized = {.domains = kVariableValues, .told = ToldNothing{}}}};
-// A driver of the whole of a net carrying an object, which the net attaches.
+// A driver of the whole of a net carrying an object, which the net attaches,
+// and a connection giving a variable, named by the member standing for it, the
+// whole of an object: a singular value no chandle is (LRM 10.3.2, 6.14), or a
+// value laid out by its type. The member's own value knows its type, so the
+// variable is told nothing of a value laid out by it.
 constexpr std::array kDrivesFromAnObject{
     ThroughWrapper{
         .wrapper = support::LibraryDecl::kResolvedNet,
         .realized = {.domains = kResolvedNetValues}},
     ThroughWrapper{
         .wrapper = support::LibraryDecl::kUnresolvedNet,
-        .realized = {.domains = kUnresolvedNetValues}}};
+        .realized = {.domains = kUnresolvedNetValues}},
+    ThroughWrapper{
+        .wrapper = support::LibraryDecl::kVariableReference,
+        .realized = {
+            .domains = kVariableValuesTakenOver, .told = ToldNothing{}}}};
 // Where a wait on what a wrapper stands for enrols: a variable is where its
 // writes are told, a net keeps the member it shows its value through where its
 // value's type puts it, and a reference names the member it was bound into.
@@ -1344,9 +1352,12 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kLeaseObject:
     case support::BuiltinFn::kLeasedReference:
     // Binding a reference -- a port's, as a member or as another name, or one
-    // an object holds -- and telling one it is driven continuously, act on the
-    // reference alone.
-    case support::BuiltinFn::kBindMember:
+    // an object holds -- readying a member for a write from foreign code,
+    // pinning one for a reference bound past its statement, and telling one it
+    // is driven continuously, act on the reference alone.
+    case support::BuiltinFn::kBindOwnValue:
+    case support::BuiltinFn::kDeposit:
+    case support::BuiltinFn::kPin:
     case support::BuiltinFn::kBindAlias:
     case support::BuiltinFn::kBindReference:
     case support::BuiltinFn::kDrivesContinuously:
@@ -1368,6 +1379,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kDisable:
     case support::BuiltinFn::kRegisterCoroutine:
     case support::BuiltinFn::kRegisterReaction:
+    case support::BuiltinFn::kSeedCarriedDriver:
     case support::BuiltinFn::kReactionWaitsOn:
     case support::BuiltinFn::kReactionWaitsPerChangeOnImplicitList:
     case support::BuiltinFn::kReactionWaitsPerIntervalOnImplicitList:

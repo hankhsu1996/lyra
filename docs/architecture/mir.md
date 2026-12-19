@@ -358,7 +358,8 @@ what the construct means.
 - Capability wrappers: types of the library's that represent a storage place instead of being a
   value -- an observable cell; a reference to a cell, which reads and writes through the cell's
   protocol and is either bound once as it is created (a `ref` formal, as C++'s `T&`) or held as a
-  member, bound after its object is built and again by a force (a port, as
+  member, bound as or after its object is built and again as the run carries what drives it or a
+  force covers it (a `ref` port, or a variable one continuous assignment drives, as
   `std::reference_wrapper`); a net, resolving what its drivers give or holding what its one driver
   gives; and a net's driver, naming the contribution it gives. Each is a type the library declares,
   named with the value type it represents, and the wrapper and that storage are distinct places

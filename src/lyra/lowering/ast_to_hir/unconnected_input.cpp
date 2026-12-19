@@ -3,7 +3,6 @@
 #include <functional>
 #include <span>
 #include <utility>
-#include <variant>
 
 #include <slang/ast/symbols/PortSymbols.h>
 #include <slang/ast/symbols/VariableSymbols.h>
@@ -12,13 +11,11 @@
 
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
-#include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/published_callable.hpp"
-#include "lyra/hir/published_member.hpp"
 #include "lyra/hir/published_scope.hpp"
 #include "lyra/hir/scope_class_id.hpp"
 #include "lyra/hir/structural_scope.hpp"
@@ -102,35 +99,19 @@ auto PullOfAValueWithoutBits(
 
 auto InputPortLanding(const InputPart& input) -> InputLanding {
   const hir::DataCell member = hir::CellOf(input.route->leaf);
-  const auto cell = [&]() -> InputLanding {
-    const hir::ExprId landed = input.part();
-    hir::PrefixPart written = hir::WholeCell{};
-    if (!input.path.empty()) {
-      written = hir::PrefixSelect{
-          .prefix = landed,
-          .place = base::ComponentIndex{0},
-          .positions =
-              PublishedPathPositionsOf(*input.unit, member.type, input.path)};
-    }
-    return InputLanding{
-        .endpoint = hir::PortCellEndpoint{.cell = landed},
-        .writes = {hir::StaticPrefix{
-            .cell = hir::ValueTarget{input.cell()},
-            .part = std::move(written)}}};
-  };
-  return std::visit(
-      Overloaded{
-          [&](const hir::ReferenceStorage&) -> InputLanding {
-            return InputLanding{.endpoint = *input.route, .writes = {}};
-          },
-          [&](const hir::VariableStorage&) { return cell(); },
-          [&](const hir::NetStorage&) { return cell(); },
-          [](const hir::BorrowedObjectStorage&) -> InputLanding {
-            throw InternalError(
-                "InputPortLanding: an input port's member holds a value, "
-                "never an instance of another unit");
-          }},
-      member.storage);
+  const hir::ExprId landed = input.part();
+  hir::PrefixPart written = hir::WholeCell{};
+  if (!input.path.empty()) {
+    written = hir::PrefixSelect{
+        .prefix = landed,
+        .place = base::ComponentIndex{0},
+        .positions =
+            PublishedPathPositionsOf(*input.unit, member.type, input.path)};
+  }
+  return InputLanding{
+      .endpoint = hir::PortCellEndpoint{.cell = landed},
+      .writes = {hir::StaticPrefix{
+          .cell = hir::ValueTarget{input.cell()}, .part = std::move(written)}}};
 }
 
 auto UnconnectedInputConnection(

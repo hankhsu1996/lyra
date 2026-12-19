@@ -11,6 +11,7 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/unit_definition.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/continuous_assign.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
@@ -241,9 +242,8 @@ auto DrivenOutputsOf(
 auto LowerGateInstance(
     const StructuralScopeLowerer& lowerer, const WalkFrame& ctor_frame,
     const WalkFrame& resolve_frame, const WalkFrame& init_frame,
-    const hir::GateInstance& gate)
-    -> diag::Result<std::vector<std::optional<ProcessCode>>> {
-  std::vector<std::optional<ProcessCode>> drives;
+    const hir::GateInstance& gate) -> diag::Result<std::vector<LoweredDrive>> {
+  std::vector<LoweredDrive> drives;
   for (const DrivenOutput& driven : DrivenOutputsOf(lowerer, gate)) {
     const hir::Expr& target =
         lowerer.HirScope().exprs.Get(driven.output->target);
@@ -260,8 +260,9 @@ auto LowerGateInstance(
             .transition = TransitionOf::kOutput,
             .delay = gate.delay,
             .sensitivity = gate.sensitivity_list,
-            .writes =
-                std::span<const hir::StaticPrefix>(driven.output->writes)});
+            .writes = std::span<const hir::StaticPrefix>(driven.output->writes),
+            .evaluated_in =
+                hir::ExecutionOf(lowerer.Owner().Hir().definition)});
     if (!code) return std::unexpected(std::move(code.error()));
     drives.push_back(*std::move(code));
   }

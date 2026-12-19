@@ -206,8 +206,8 @@ auto ReferenceBindingLabel(ReferenceBinding binding) -> std::string_view {
       return " ref";
     case ReferenceBinding::kConstRef:
       return " const ref";
-    case ReferenceBinding::kInput:
-      return " input";
+    case ReferenceBinding::kContinuousAssignment:
+      return " assigned";
   }
   throw InternalError("ReferenceBindingLabel: unknown hir::ReferenceBinding");
 }

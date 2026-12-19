@@ -7,7 +7,7 @@
 
 namespace lyra::runtime {
 
-class NetName;
+class ConnectableNet;
 class Observable;
 
 // Every wait enrolled on a place, as a write of the whole place reaches them.
@@ -18,13 +18,13 @@ struct WholePlace {
 // Every wait enrolled under one name of a net, as a change of every position
 // of that name reaches them under it alone.
 struct WholeNameAlone {
-  NetName* name;
+  ConnectableNet* net;
 };
 
 // Every wait a write of every position of a net reaches, under every name of
 // the physical nets those positions are.
 struct WholeNet {
-  NetName* net;
+  ConnectableNet* net;
 };
 
 // What a walk of the waits a write reaches hands over: a list of waits, or a

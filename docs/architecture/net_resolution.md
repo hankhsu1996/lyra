@@ -78,7 +78,13 @@ topology assembled as the design is built, never a list the net's unit gathers.
   a resolution needs and a name does not. Every name in one covers the whole of it, so a declared
   net reaches one per range of its own positions, holding its own contributions, its own observers
   and a copy of what each of those resolutions produced over the positions it covers; a net no
-  connection reached is the one name of the single resolution covering it exactly.
+  connection reached is the one name of the single resolution covering it exactly. A net whose value
+  no resolution decides -- its net type contributes nothing, at most one driver reaches it, giving
+  every position, neither value at high impedance, and no three-state driver, and any net joined to
+  it is joined whole and reached by no other driver -- has no name and no physical net: every table
+  would leave that one driver's value as it stands (LRM 6.6.1, 6.6.3), so the net shows it. The name
+  is made, stating again everything the net kept of what the design stated, only once something
+  stated needs a resolution, so most nets never make one.
 
   **A physical net is therefore one object per set of adjacent positions the design reaches
   identically, rather than one per position.** That is a compression of the bit-wise model above and
@@ -211,20 +217,25 @@ topology assembled as the design is built, never a list the net's unit gathers.
     compiled. Under a procedural continuous assignment the driver's writes land in its contribution,
     which the net resolves under the assignment as any net does, so the positions it does not hold
     show the driver's value and the rest show it once released (LRM 10.6.2). Where one driver
-    decides the whole net and carries the whole of a variable, another net, or a port declared as a
-    variable, of the net's own type, unchanged, the contribution is that object's value, so the net
-    shows the object where it lies, a wait on the net is a wait on the object, and nothing runs to
-    carry it (LRM 23.3.3, 4.8). Such a driver beside others gives the object's value at its turn and
-    again at each change of the object, and its unit compiles nothing for it in either case beyond
-    stating the drive, since what it gives is never computed. The net shows its own undriven value
-    until the driver's turn at time zero, so the first value is a change as any driver's first value
-    is; a procedural continuous assignment puts it back on its own storage, which never reaches the
-    object; and a net that shows another net shows whatever that one comes to show. Where that one
-    already shows this net, directly or through others, showing it back would leave neither holding
-    a value, so this net is decided by its driver as any net is. A force on the other reaches this
-    net through that driver, and a force on this net reaches the other, which shows it. A net names
-    what it shows the way a port declared as a variable names its source, so the two follow binding
-    and forcing by one rule.
+    decides the whole net and carries the whole of a variable, another net, or a variable read
+    through the member standing for it, of the net's own type, unchanged, the contribution is that
+    object's value, so the net shows the object where it lies, a wait on the net is a wait on the
+    object, and nothing runs to carry it (LRM 23.3.3, 4.8). Such a driver beside others gives the
+    object's value at its turn and again at each change of the object, and its unit compiles nothing
+    for it in either case beyond stating the drive, since what it gives is never computed. The net
+    shows its own undriven value until the driver's turn at time zero, so the first value is a
+    change as any driver's first value is; a procedural continuous assignment puts it back on its
+    own storage, which never reaches the object; and a net that shows another net shows whatever
+    that one comes to show. Where that one already shows this net, directly or through others,
+    showing it back would leave neither holding a value, so this net is decided by its driver as any
+    net is. A force on the other reaches this net through that driver, and a force on this net
+    reaches the other, which shows it. The net shows the object only where that object is written by
+    one design driver alone and by nothing else, so showing it gives what the driver's update would;
+    otherwise the driver gives the object's value by an update queued at each change of it, ranked
+    after the object's writers, or the net shows the target of another such drive of the same object
+    where that drive's update alone writes it ([`scheduling.md`](scheduling.md)). A net names what
+    it shows the way a variable a continuous assignment gives a whole object names it, so the two
+    follow binding, forcing and that rule as one.
 11. A driver's contribution starts at high impedance and the driver gives its first value at time
     zero, in its turn after every procedure that starts by waiting for a change is waiting
     (`elaboration_lifecycle.md`), so the net's first value is a change a waiting procedure sees (LRM
@@ -624,9 +635,10 @@ lie at no fixed position and are no run of positions. Showing what a takeover ho
 positions is one question every type answers, its operation of taking those positions from another
 value of it.
 
-A target that owns no storage -- a port that stands for what its connection drives it with -- is
-given a variable of its own when first forced, taken over as any variable is and driven continuously
-by the connection, so the positions no takeover holds go on following the source (LRM 23.3.3); the
-variable is kept for every later force, so the generations of its takeovers go on counting. A
-takeover reached through a reference acts on what the reference names, which follows from how each
-instance is connected, so the statement is lowered one way whatever its target.
+A target that shows the object its connection gives it -- a port, or a variable assigned a whole
+object -- holds a variable of its own all the same, its declared storage, driven continuously by the
+connection. A force makes the target name that variable again, which first takes what the target
+showed, and is taken over as any variable is, so the positions no takeover holds go on following the
+source (LRM 23.3.3) and the source is never forced with it. A takeover reached through a reference
+acts on what the reference names, which follows from how each instance is connected, so the
+statement is lowered one way whatever its target.

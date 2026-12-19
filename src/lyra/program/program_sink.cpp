@@ -107,6 +107,7 @@ void BindEngineEntries(const auto& add) {
       &lyra_rt_reaction_waits_continuously_on);
   add("lyra_rt_register_coroutine", &lyra_rt_register_coroutine);
   add("lyra_rt_register_reaction", &lyra_rt_register_reaction);
+  add("lyra_rt_seed_carried_driver", &lyra_rt_seed_carried_driver);
   add("lyra_rt_register_final", &lyra_rt_register_final);
   add("lyra_rt_run_assertion_action", &lyra_rt_run_assertion_action);
   add("lyra_rt_enter_scope_static_init", &lyra_rt_enter_scope_static_init);
@@ -506,6 +507,89 @@ void BindWriteEntries(const auto& add) {
       &lyra_rt_laidout_resolved_net_drive_from_reference);
   add("lyra_rt_laidout_unresolved_net_drive_from_reference",
       &lyra_rt_laidout_unresolved_net_drive_from_reference);
+  add("lyra_rt_bit8_ref_drive_from_variable",
+      &lyra_rt_bit8_ref_drive_from_variable);
+  add("lyra_rt_bit16_ref_drive_from_variable",
+      &lyra_rt_bit16_ref_drive_from_variable);
+  add("lyra_rt_bit32_ref_drive_from_variable",
+      &lyra_rt_bit32_ref_drive_from_variable);
+  add("lyra_rt_bit64_ref_drive_from_variable",
+      &lyra_rt_bit64_ref_drive_from_variable);
+  add("lyra_rt_bit_wide_ref_drive_from_variable",
+      &lyra_rt_bit_wide_ref_drive_from_variable);
+  add("lyra_rt_logic8_ref_drive_from_variable",
+      &lyra_rt_logic8_ref_drive_from_variable);
+  add("lyra_rt_logic16_ref_drive_from_variable",
+      &lyra_rt_logic16_ref_drive_from_variable);
+  add("lyra_rt_logic32_ref_drive_from_variable",
+      &lyra_rt_logic32_ref_drive_from_variable);
+  add("lyra_rt_logic64_ref_drive_from_variable",
+      &lyra_rt_logic64_ref_drive_from_variable);
+  add("lyra_rt_logic_wide_ref_drive_from_variable",
+      &lyra_rt_logic_wide_ref_drive_from_variable);
+  add("lyra_rt_real_ref_drive_from_variable",
+      &lyra_rt_real_ref_drive_from_variable);
+  add("lyra_rt_shortreal_ref_drive_from_variable",
+      &lyra_rt_shortreal_ref_drive_from_variable);
+  add("lyra_rt_string_ref_drive_from_variable",
+      &lyra_rt_string_ref_drive_from_variable);
+  add("lyra_rt_managedref_ref_drive_from_variable",
+      &lyra_rt_managedref_ref_drive_from_variable);
+  add("lyra_rt_laidout_ref_drive_from_variable",
+      &lyra_rt_laidout_ref_drive_from_variable);
+  add("lyra_rt_bit8_ref_drive_from_net", &lyra_rt_bit8_ref_drive_from_net);
+  add("lyra_rt_bit16_ref_drive_from_net", &lyra_rt_bit16_ref_drive_from_net);
+  add("lyra_rt_bit32_ref_drive_from_net", &lyra_rt_bit32_ref_drive_from_net);
+  add("lyra_rt_bit64_ref_drive_from_net", &lyra_rt_bit64_ref_drive_from_net);
+  add("lyra_rt_bit_wide_ref_drive_from_net",
+      &lyra_rt_bit_wide_ref_drive_from_net);
+  add("lyra_rt_logic8_ref_drive_from_net", &lyra_rt_logic8_ref_drive_from_net);
+  add("lyra_rt_logic16_ref_drive_from_net",
+      &lyra_rt_logic16_ref_drive_from_net);
+  add("lyra_rt_logic32_ref_drive_from_net",
+      &lyra_rt_logic32_ref_drive_from_net);
+  add("lyra_rt_logic64_ref_drive_from_net",
+      &lyra_rt_logic64_ref_drive_from_net);
+  add("lyra_rt_logic_wide_ref_drive_from_net",
+      &lyra_rt_logic_wide_ref_drive_from_net);
+  add("lyra_rt_real_ref_drive_from_net", &lyra_rt_real_ref_drive_from_net);
+  add("lyra_rt_shortreal_ref_drive_from_net",
+      &lyra_rt_shortreal_ref_drive_from_net);
+  add("lyra_rt_string_ref_drive_from_net", &lyra_rt_string_ref_drive_from_net);
+  add("lyra_rt_managedref_ref_drive_from_net",
+      &lyra_rt_managedref_ref_drive_from_net);
+  add("lyra_rt_laidout_ref_drive_from_net",
+      &lyra_rt_laidout_ref_drive_from_net);
+  add("lyra_rt_bit8_ref_drive_from_reference",
+      &lyra_rt_bit8_ref_drive_from_reference);
+  add("lyra_rt_bit16_ref_drive_from_reference",
+      &lyra_rt_bit16_ref_drive_from_reference);
+  add("lyra_rt_bit32_ref_drive_from_reference",
+      &lyra_rt_bit32_ref_drive_from_reference);
+  add("lyra_rt_bit64_ref_drive_from_reference",
+      &lyra_rt_bit64_ref_drive_from_reference);
+  add("lyra_rt_bit_wide_ref_drive_from_reference",
+      &lyra_rt_bit_wide_ref_drive_from_reference);
+  add("lyra_rt_logic8_ref_drive_from_reference",
+      &lyra_rt_logic8_ref_drive_from_reference);
+  add("lyra_rt_logic16_ref_drive_from_reference",
+      &lyra_rt_logic16_ref_drive_from_reference);
+  add("lyra_rt_logic32_ref_drive_from_reference",
+      &lyra_rt_logic32_ref_drive_from_reference);
+  add("lyra_rt_logic64_ref_drive_from_reference",
+      &lyra_rt_logic64_ref_drive_from_reference);
+  add("lyra_rt_logic_wide_ref_drive_from_reference",
+      &lyra_rt_logic_wide_ref_drive_from_reference);
+  add("lyra_rt_real_ref_drive_from_reference",
+      &lyra_rt_real_ref_drive_from_reference);
+  add("lyra_rt_shortreal_ref_drive_from_reference",
+      &lyra_rt_shortreal_ref_drive_from_reference);
+  add("lyra_rt_string_ref_drive_from_reference",
+      &lyra_rt_string_ref_drive_from_reference);
+  add("lyra_rt_managedref_ref_drive_from_reference",
+      &lyra_rt_managedref_ref_drive_from_reference);
+  add("lyra_rt_laidout_ref_drive_from_reference",
+      &lyra_rt_laidout_ref_drive_from_reference);
   add("lyra_rt_bit8_cell_reports_to", &lyra_rt_bit8_cell_reports_to);
   add("lyra_rt_bit16_cell_reports_to", &lyra_rt_bit16_cell_reports_to);
   add("lyra_rt_bit32_cell_reports_to", &lyra_rt_bit32_cell_reports_to);
@@ -607,7 +691,9 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_refer_property", &lyra_rt_refer_property);
   add("lyra_rt_lease_object", &lyra_rt_lease_object);
   add("lyra_rt_leased_reference", &lyra_rt_leased_reference);
-  add("lyra_rt_bind_member", &lyra_rt_bind_member);
+  add("lyra_rt_bind_own_value", &lyra_rt_bind_own_value);
+  add("lyra_rt_deposit", &lyra_rt_deposit);
+  add("lyra_rt_pin", &lyra_rt_pin);
   add("lyra_rt_bind_alias", &lyra_rt_bind_alias);
   add("lyra_rt_bind_reference", &lyra_rt_bind_reference);
   add("lyra_rt_drives_continuously", &lyra_rt_drives_continuously);

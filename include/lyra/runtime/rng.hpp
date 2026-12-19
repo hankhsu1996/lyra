@@ -77,6 +77,13 @@ class DrawRng {
     return SplitSeed{Step()};
   }
 
+  // Steps as `SplitToSeed` does and hands over nothing, as a standard engine's
+  // `discard` steps past values nobody reads: the seed of something created
+  // that can never draw.
+  void DiscardSplitSeed() {
+    Step();
+  }
+
   // The generator of the next piece of work this one's owner hands over to run
   // where no thread runs it, which steps nothing a draw steps: handing work
   // over is no draw and creates no thread, so it may not move what the owner
@@ -191,6 +198,13 @@ class InitializationRng {
   }
   [[nodiscard]] auto SplitToSeed() -> SplitSeed {
     return source_.SplitToSeed();
+  }
+
+  // Skips the seed of a static process that can never draw, which still holds
+  // its place among the ones handed out, so what every later one is handed
+  // does not depend on whether a process before it draws.
+  void DiscardSplitSeed() {
+    source_.DiscardSplitSeed();
   }
 
  private:

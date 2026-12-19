@@ -156,14 +156,22 @@ RetainedCharge::~RetainedCharge() = default;
 UntoldChange::UntoldChange() = default;
 UntoldChange::~UntoldChange() = default;
 
-NetName::NetName() = default;
+NetName::NetName(ConnectableNet& net) : net_(&net) {
+}
 NetName::~NetName() = default;
+
+auto NetName::ShownMember() const -> const ErasedReference& {
+  return net_->ShownMember();
+}
+
+void NetName::SettleDecision() {
+  net_->SettleDecision();
+}
 
 DrivenNet::DrivenNet() = default;
 DrivenNet::~DrivenNet() = default;
 
-ConnectableNet::ConnectableNet(NetName& name, DrivenNet& driven)
-    : name_(&name), driven_(&driven) {
+ConnectableNet::ConnectableNet(DrivenNet& driven) : driven_(&driven) {
 }
 
 namespace {
@@ -186,17 +194,65 @@ auto Undriven(PositionRun driven) -> NetPositions {
 
 }  // namespace
 
+auto ConnectableNet::Declare(
+    support::StrengthLevel strength, value::FourStateBit own_fill,
+    value::NetResolution fold, NetCharge charge, std::uint32_t count)
+    -> NetPositions {
+  count_ = count;
+  current_runtime().RegisterNet(*this);
+  // A net type contributing at high impedance takes no part in a resolution
+  // (LRM 28.12.1), and one that retains no charge holds nothing its drivers
+  // decided (LRM 6.6.4), so a net of such a type leaves its one driver's value
+  // as it stands; any other is a resolution from its declaration on.
+  const bool contributes = LevelBit(strength) != 0U ||
+                           std::holds_alternative<RetainedCharge>(charge);
+  if (contributes) {
+    name_ = driven_->MakeName();
+    return name_->Declare(strength, own_fill, fold, std::move(charge), count);
+  }
+  fill_ = own_fill;
+  fold_ = fold;
+  // Nothing drives the positions yet and the net type takes no part, so they
+  // resolve to high impedance.
+  return {count, value::FourStateBit::kHighImpedance};
+}
+
+void ConnectableNet::DesignResolved() {
+  resolved_ = true;
+  if (name_ != nullptr) {
+    name_->LayOutReaches();
+  }
+}
+
+auto ConnectableNet::Overridden() const -> bool {
+  return name_ != nullptr && name_->Overridden();
+}
+
+auto ConnectableNet::DrivenFromProgram() const -> bool {
+  return driven_from_program_;
+}
+
 auto ConnectableNet::AttachDriverOfPositions(
     std::int64_t strength0, std::int64_t strength1, std::int64_t first,
     std::int64_t reached_first, std::int64_t reached_count,
     base::SourceLocation at) -> AttachedDriver {
   const base::SourceLocationScope bound(at);
+  driven_from_program_ |= current_runtime().ResolvingProgramScope();
   const PositionRun driven = DrivenRun(reached_first, reached_count);
+  const support::DriveStrength strength = DriveStrengthOf(strength0, strength1);
+  if (KeepsNoName(driven, strength)) {
+    lone_ = strength;
+    if (joined_ != nullptr) {
+      joined_->driven = this;
+    }
+    // Were a name made later, this driver is its first contribution.
+    return Issued(0, driven, first);
+  }
   return Issued(
-      name_->Attach(
+      Name().Attach(
           NetContribution{
               .first = static_cast<std::uint32_t>(driven.first),
-              .strength = DriveStrengthOf(strength0, strength1),
+              .strength = strength,
               .positions = Undriven(driven),
               .enable = std::nullopt}),
       driven, first);
@@ -207,15 +263,29 @@ auto ConnectableNet::AttachThreeStateDriverOfPositions(
     std::int64_t reached_first, std::int64_t reached_count,
     base::SourceLocation at) -> AttachedDriver {
   const base::SourceLocationScope bound(at);
+  driven_from_program_ |= current_runtime().ResolvingProgramScope();
   const PositionRun driven = DrivenRun(reached_first, reached_count);
   return Issued(
-      name_->Attach(
+      Name().Attach(
           NetContribution{
               .first = static_cast<std::uint32_t>(driven.first),
               .strength = DriveStrengthOf(strength0, strength1),
               .positions = Undriven(driven),
               .enable = Undriven(driven)}),
       driven, first);
+}
+
+auto ConnectableNet::KeepsNoName(
+    PositionRun driven, support::DriveStrength strength) const -> bool {
+  if (name_ != nullptr || lone_.has_value()) {
+    return false;
+  }
+  if (joined_ != nullptr && joined_->driven != nullptr) {
+    return false;
+  }
+  return driven.first == 0 && driven.count == count_ &&
+         LevelBit(strength.strength0) != 0U &&
+         LevelBit(strength.strength1) != 0U;
 }
 
 auto ConnectableNet::DrivenRun(
@@ -225,7 +295,7 @@ auto ConnectableNet::DrivenRun(
   // own positions bound it further.
   return Within(
       {.first = reached_first, .count = reached_count},
-      {.first = 0, .count = name_->Count()});
+      {.first = 0, .count = count_});
 }
 
 auto ConnectableNet::Issued(
@@ -266,18 +336,160 @@ void ConnectableNet::Join(
 
 void ConnectableNet::JoinWhole(ConnectableNet* other, base::SourceLocation at) {
   const base::SourceLocationScope bound(at);
-  if (Name().Count() != other->Name().Count()) {
+  if (count_ != other->count_) {
     throw InternalError(
         "ConnectableNet: two whole nets of one type joined whole have "
         "equally many positions");
   }
-  Name().Join(other->Name(), 0, 0, Name().Count(), true);
+  // Two nets with no name stating one net type are one simulated net whose
+  // nets each show the same, which needs no name while one driver at most
+  // reaches it. Two net types that differ are left to the names to refuse.
+  if (name_ == nullptr && other->name_ == nullptr && fill_ == other->fill_ &&
+      fold_ == other->fold_) {
+    WholeJoin& mine = Joined();
+    WholeJoin& theirs = other->Joined();
+    if (&mine == &theirs) {
+      return;
+    }
+    const bool second_driver =
+        mine.driven != nullptr && theirs.driven != nullptr;
+    // The smaller set moves into the larger, so a net moves each time the set
+    // it is in at least doubles.
+    const bool mine_is_smaller = mine.nets.size() < theirs.nets.size();
+    const std::shared_ptr<WholeJoin> keep =
+        mine_is_smaller ? other->joined_ : joined_;
+    const std::shared_ptr<WholeJoin> folded =
+        mine_is_smaller ? joined_ : other->joined_;
+    if (keep->driven == nullptr) {
+      keep->driven = folded->driven;
+    }
+    for (ConnectableNet* const net : folded->nets) {
+      keep->nets.push_back(net);
+      net->joined_ = keep;
+    }
+    if (second_driver) {
+      MakeNames();
+    }
+    return;
+  }
+  Name().Join(other->Name(), 0, 0, count_, true);
 }
 
 ConnectableNet::~ConnectableNet() = default;
 
 auto ConnectableNet::Name() -> NetName& {
+  if (name_ == nullptr) {
+    MakeNames();
+  }
   return *name_;
+}
+
+auto ConnectableNet::DrivenWithoutName() const -> bool {
+  return lone_.has_value();
+}
+
+auto ConnectableNet::Joined() -> WholeJoin& {
+  if (joined_ == nullptr) {
+    joined_ = std::make_shared<WholeJoin>(WholeJoin{
+        .nets = {this}, .driven = lone_.has_value() ? this : nullptr});
+  }
+  return *joined_;
+}
+
+auto ConnectableNet::MemberShownWithoutName() const -> const ErasedReference* {
+  if (joined_ == nullptr) {
+    return nullptr;
+  }
+  const ConnectableNet* const shown =
+      joined_->driven != nullptr ? joined_->driven : joined_->nets.front();
+  return shown == this ? nullptr : &shown->ShownMember();
+}
+
+void ConnectableNet::SettleJoinedWithoutName() {
+  if (joined_ == nullptr || joined_->settled) {
+    return;
+  }
+  joined_->settled = true;
+  for (ConnectableNet* const net : joined_->nets) {
+    if (net != this) {
+      net->SettleDecision();
+    }
+  }
+}
+
+void ConnectableNet::MakeNames() {
+  // A net no connection joined is a simulated net of its own.
+  const std::vector<ConnectableNet*> nets =
+      joined_ != nullptr ? std::move(joined_->nets)
+                         : std::vector<ConnectableNet*>{this};
+  for (ConnectableNet* const net : nets) {
+    net->MakeOwnName();
+    net->joined_ = nullptr;
+  }
+  // The first stays where every other is joined, so it is the one every net
+  // shows where no driver decides them, as it was with no name.
+  for (ConnectableNet* const net : nets | std::views::drop(1)) {
+    nets.front()->name_->Join(*net->name_, 0, 0, count_, true);
+  }
+  if (!resolved_) {
+    return;
+  }
+  for (ConnectableNet* const net : nets) {
+    net->name_->LayOutReaches();
+  }
+  for (ConnectableNet* const net : nets) {
+    net->name_->SettleReaches();
+  }
+}
+
+void ConnectableNet::MakeOwnName() {
+  name_ = driven_->MakeName();
+  // What the positions resolve to with no driver is not laid into the net,
+  // which shows it already, or shows what its one driver gave.
+  name_->Declare(
+      support::StrengthLevel::kHighImpedance, fill_, fold_, NoCharge{}, count_);
+  if (lone_.has_value()) {
+    name_->Attach(
+        NetContribution{
+            .first = 0,
+            .strength = *lone_,
+            .positions =
+                resolved_
+                    ? driven_->ShownPositions()
+                    : NetPositions(count_, value::FourStateBit::kHighImpedance),
+            .enable = std::nullopt});
+    lone_.reset();
+  }
+}
+
+void ConnectableNet::ForEachWaitListWrittenReaches(
+    const VariablePart& written, base::FunctionRef<void(WaitsReached)> visit) {
+  if (name_ != nullptr) {
+    name_->ForEachWaitListReachedBy(written, visit);
+    return;
+  }
+  visit(WholeNet{.net = this});
+}
+
+void ConnectableNet::ForEachWaitListOfWhole(
+    base::FunctionRef<void(WaitsReached)> visit) {
+  if (name_ != nullptr) {
+    name_->ForEachWaitListOfWhole(visit);
+    return;
+  }
+  if (joined_ == nullptr) {
+    ForEachWaitListUnderThisNameAlone(visit);
+    return;
+  }
+  for (ConnectableNet* const net : joined_->nets) {
+    net->ForEachWaitListUnderThisNameAlone(visit);
+  }
+}
+
+void ConnectableNet::ForEachWaitListUnderThisNameAlone(
+    base::FunctionRef<void(WaitsReached)> visit) {
+  ForEachWaitListReachedBy({}, visit);
+  ShownMember().ForEachWaitListReachedBy({}, visit);
 }
 
 void NetHasNoResolution() {
@@ -507,7 +719,7 @@ void NetName::ForEachWaitListReachedBy(
     const VariablePart& written, base::FunctionRef<void(WaitsReached)> visit) {
   const value::BitPositions within = PositionsWrittenBy(written);
   if (within.lsb == 0 && within.width == Count()) {
-    visit(WholeNet{.net = this});
+    visit(WholeNet{.net = net_});
     return;
   }
   const auto [begin, end] = ReachesWithin(within);
@@ -889,7 +1101,6 @@ auto NetName::Declare(
              .net_offset = 0,
              .count = count,
              .covering = {}});
-  current_runtime().RegisterNet(*this);
   return shown;
 }
 

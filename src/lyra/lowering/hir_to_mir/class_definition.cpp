@@ -522,25 +522,13 @@ struct RecordedDefinition {
   bool automatic = false;
 };
 
-auto DefinitionKindOf(hir::DesignElementKind kind) -> support::DefinitionKind {
-  switch (kind) {
-    case hir::DesignElementKind::kModule:
-      return support::DefinitionKind::kModule;
-    case hir::DesignElementKind::kInterface:
-      return support::DefinitionKind::kInterface;
-    case hir::DesignElementKind::kProgram:
-      return support::DefinitionKind::kProgram;
-  }
-  throw InternalError("DefinitionKindOf: a design element of no kind");
-}
-
 auto RecordedDefinitionOf(const hir::DefinitionForm& form)
     -> RecordedDefinition {
   return std::visit(
       Overloaded{
           [](const hir::DesignElementDefinition& element) {
             return RecordedDefinition{
-                .kind = DefinitionKindOf(element.kind),
+                .kind = hir::DefinitionKindOf(element.kind),
                 .default_net_type = element.default_net_type,
                 .unconnected_drive = element.unconnected_drive,
                 .celldefine = element.celldefine,

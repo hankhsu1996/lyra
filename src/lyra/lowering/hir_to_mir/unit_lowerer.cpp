@@ -483,15 +483,16 @@ auto UnitLowerer::MemberCellType(
                 value_type);
           },
           [&](const hir::ReferenceStorage& reference) {
-            // A port's member is bound by its connection after the object is
-            // built (LRM 23.3.3), and an input port's again by a force on it
-            // (LRM 10.6.2). An input's is mutable because a force re-points
-            // it; nothing writes a value through it, the language admitting no
-            // assignment to an input (LRM 23.3.3.2).
+            // A `ref` port's member is bound by its connection after the
+            // object is built (LRM 23.3.3.2). The member of a variable a
+            // continuous assignment drives is bound to its own value as the
+            // object is built, and again as the run carries the assignment and
+            // as a force covers it (LRM 10.3.2, 10.6.2); it is mutable because
+            // an assignment computing its value writes through it.
             const auto mutability = [&] {
               switch (reference.binding) {
                 case hir::ReferenceBinding::kRef:
-                case hir::ReferenceBinding::kInput:
+                case hir::ReferenceBinding::kContinuousAssignment:
                   return support::Mutability::kMutable;
                 case hir::ReferenceBinding::kConstRef:
                   return support::Mutability::kReadOnly;
