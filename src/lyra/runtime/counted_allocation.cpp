@@ -59,7 +59,7 @@ void operator delete(void* block) noexcept {
 
 // The C library gives a block back by its address alone, whatever it was
 // aligned to, so the alignment this form is handed goes unread.
-// NOLINTNEXTLINE(readability-named-parameter)
-void operator delete(void* block, std::align_val_t) noexcept {
+void operator delete(
+    void* block, [[maybe_unused]] std::align_val_t alignment) noexcept {
   Release(block);
 }

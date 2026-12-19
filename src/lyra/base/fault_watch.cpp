@@ -54,8 +54,7 @@ auto PreviousFaultActions()
 // the process. An abort raises its signal again once a handler returns, which
 // comes to the same. A handler that is given the fault's address takes a third
 // argument, which this one does not read.
-// NOLINTNEXTLINE(readability-named-parameter)
-void ReportFault(int signal, siginfo_t* info, void*) {
+void ReportFault(int signal, siginfo_t* info, [[maybe_unused]] void* context) {
   const auto fault = std::bit_cast<std::uintptr_t>(info->si_addr);
   const std::uintptr_t end = StackEnd();
   if (signal == SIGSEGV && end != 0 && fault + kBelowStackEnd >= end &&
