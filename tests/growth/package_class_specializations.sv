@@ -16,6 +16,8 @@
 // @each-adds: lir.classes 2, lir.declared classes 3, lir.definitions 3,
 // @each-adds: lir.constants, lir.functions, lir.members, lir.static storage,
 // @each-adds: lir.type steps, lir.types, mir.static data 3
+// @each-adds: design root.unit signatures 1, design root.namespace values 1,
+// @each-adds: design root.construction records 1
 package p;
   typedef enum state_t;
 

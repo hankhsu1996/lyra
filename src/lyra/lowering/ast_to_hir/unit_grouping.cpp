@@ -209,8 +209,9 @@ class Grouping {
   // what it reaches.
   auto StructureOf(const slang::ast::InstanceSymbol& inst) -> std::uint64_t {
     const Body body = &CanonicalBodyOf(inst);
-    if (const auto kept = structures_.find(body); kept != structures_.end()) {
-      return kept->second;
+    if (const auto kept = descriptions_.find(body);
+        kept != descriptions_.end()) {
+      return kept->second.structure;
     }
     const slang::ast::InstanceSymbol& described = InstantiationOf(*body);
     being_described_.push_back(body);
@@ -218,19 +219,7 @@ class Grouping {
         ReachedFrom(described);
     std::set<std::size_t> named;
     const GroupingNames names(*this, described, reached, named);
-    const std::optional<hir::UnitSignature> declared =
-        (*declare_)(described, names);
-    // One that fails to declare stops the compile once grouping returns, and
-    // is a unit of its own until then.
-    if (!declared.has_value()) {
-      being_described_.pop_back();
-      named_.emplace(body, std::set<std::size_t>{});
-      return structures_
-          .emplace(
-              body, structures_found_.Of("!" + described.getHierarchicalPath()))
-          .first->second;
-    }
-    const hir::UnitSignature& signature = *declared;
+    const std::string own_unit = names.NameOf(described);
 
     // A block's class, written by the digest of what it publishes.
     std::map<support::DefPath, std::uint64_t> blocks;
@@ -241,7 +230,7 @@ class Grouping {
     const hir::ReferenceBytes reference =
         [&](const std::string& unit_name,
             const support::DefPath& path) -> std::string {
-      if (unit_name != signature.unit_name) {
+      if (unit_name != own_unit) {
         return unit_name + "|" + support::DefPathIdentity(path);
       }
       std::string out = "s|";
@@ -268,38 +257,51 @@ class Grouping {
       }
       return out;
     };
-    if (const auto* element =
-            std::get_if<hir::PublishedDesignElement>(&signature.unit)) {
-      std::vector<const hir::ScopeClassSignature*> inner_first;
-      for (const hir::ScopeClassSignature& block : element->blocks) {
-        inner_first.push_back(&block);
-      }
-      std::ranges::stable_sort(
-          inner_first, std::ranges::greater{},
-          [](const hir::ScopeClassSignature* block) {
-            return block->class_path.data.size();
-          });
-      for (const hir::ScopeClassSignature* block : inner_first) {
-        writing = &block->class_path;
-        std::string written =
-            hir::BlockClassBytes(signature, *block, reference);
-        writing = nullptr;
-        blocks.insert_or_assign(
-            block->class_path, blocks_found_.Of(std::move(written)));
-      }
+    // Each block is written as it is published, the blocks it holds before
+    // it, so a block is held only until it is written, and one holding another
+    // writes that one by its digest.
+    const BlockClassConsumer write_block =
+        [&](const hir::UnitSignature& published,
+            const hir::ScopeClassSignature& block) {
+          writing = &block.class_path;
+          std::string written =
+              hir::BlockClassBytes(published, block, reference);
+          writing = nullptr;
+          blocks.insert_or_assign(
+              block.class_path, blocks_found_.Of(std::move(written)));
+        };
+    const std::optional<hir::UnitSignature> declared =
+        (*declare_)(described, names, write_block);
+    // One that fails to declare stops the compile once grouping returns, and
+    // is a unit of its own until then.
+    if (!declared.has_value()) {
+      being_described_.pop_back();
+      return descriptions_
+          .emplace(
+              body,
+              Description{
+                  .structure = structures_found_.Of(
+                      "!" + described.getHierarchicalPath()),
+                  .named = {}})
+          .first->second.structure;
     }
-    for (const auto& [path, digest] : blocks) {
-      block_class_of_.insert_or_assign(std::pair{body, path}, digest);
-    }
-
     // A unit is a unit of one definition: two cells of one name in two
     // libraries (LRM 33.2.1) may publish alike and are still two.
     std::string written = DefinitionNameOf(described) + "|" +
-                          hir::StructureBytes(signature, reference);
+                          hir::StructureBytes(*declared, reference);
+    while (!blocks.empty()) {
+      auto block = blocks.extract(blocks.begin());
+      block_class_of_.insert_or_assign(
+          std::pair{body, std::move(block.key())}, block.mapped());
+    }
     being_described_.pop_back();
-    named_.emplace(body, std::move(named));
-    return structures_.emplace(body, structures_found_.Of(std::move(written)))
-        .first->second;
+    return descriptions_
+        .emplace(
+            body,
+            Description{
+                .structure = structures_found_.Of(std::move(written)),
+                .named = {named.begin(), named.end()}})
+        .first->second.structure;
   }
 
   // The unit the lowering of `asked` is, as the digest of what it publishes
@@ -308,7 +310,7 @@ class Grouping {
   // against it. Every lowering on a cycle of units turning on one another is
   // written by its own place instead, which keeps it apart from every other
   // and never takes two for one.
-  auto UnitOf(const slang::ast::InstanceSymbol& asked) -> std::string {
+  auto UnitOf(const slang::ast::InstanceSymbol& asked) -> std::uint64_t {
     const slang::ast::InstanceSymbol& inst = *Serving(&asked);
     const Body body = &CanonicalBodyOf(inst);
     if (const Body asked_body = &CanonicalBodyOf(asked); body != asked_body) {
@@ -325,22 +327,22 @@ class Grouping {
     if (const auto from = on_the_way(being_classed_);
         from != being_classed_.cend()) {
       cyclic_.insert(from, being_classed_.cend());
-      return own;
+      return units_found_.Of(own);
     }
     if (on_the_way(being_described_) != being_described_.end()) {
       cyclic_.insert(body);
-      return own;
+      return units_found_.Of(own);
     }
     being_classed_.push_back(body);
     std::string written = Hex(StructureOf(described));
     const std::vector<const slang::ast::InstanceSymbol*> reached =
         ReachedFrom(described);
-    for (const std::size_t at : named_.at(body)) {
-      written += std::format("|{}:{}", at, UnitOf(*reached.at(at)));
+    for (const std::size_t at : descriptions_.at(body).named) {
+      written += std::format("|{}:{}", at, Hex(UnitOf(*reached.at(at))));
     }
     being_classed_.pop_back();
     if (cyclic_.contains(body)) written = own;
-    return units_.emplace(body, Hex(units_found_.Of(std::move(written))))
+    return units_.emplace(body, units_found_.Of(std::move(written)))
         .first->second;
   }
 
@@ -369,22 +371,11 @@ class Grouping {
         found.push_back(bound);
       }
     }
-    const OutsideReach& context = instances_->OutsideReachOf(inst);
-    const auto lands =
-        [&](const slang::ast::Scope& landed,
-            std::span<const slang::ast::Scope* const> blocks_passed) {
-          if (const auto* at = InstanceAt(landed)) found.push_back(at);
-          for (const slang::ast::Scope* passed : blocks_passed) {
-            if (const auto* at = InstanceAt(*passed)) found.push_back(at);
-          }
-        };
-    for (const NameUse& use : context.uses) {
-      if (use.landing.has_value()) {
-        lands(*use.landing->scope, use.landing->blocks_passed);
+    for (const ClimbAnchor& name : instances_->LandingsOf(inst)) {
+      if (const auto* at = InstanceAt(*name.scope)) found.push_back(at);
+      for (const slang::ast::Scope* passed : name.blocks_passed) {
+        if (const auto* at = InstanceAt(*passed)) found.push_back(at);
       }
-    }
-    for (const ClimbAnchor& name : context.names_below) {
-      lands(*name.scope, name.blocks_passed);
     }
     const slang::ast::DefinitionSymbol& definition = inst.getDefinition();
     if (!IsLibraryCell(definition)) {
@@ -400,17 +391,16 @@ class Grouping {
     return found;
   }
 
-  // The class of each block of every lowering described, by the body and
-  // where the block stands there.
-  [[nodiscard]] auto Blocks() const
-      -> const std::map<std::pair<Body, support::DefPath>, std::uint64_t>& {
-    return block_class_of_;
+  // The class of each block of every lowering described, taken out of the
+  // grouping once it is done.
+  [[nodiscard]] auto TakeBlockClasses() -> BlockClasses {
+    return std::exchange(block_class_of_, {});
   }
 
-  // Each body met that the lowering of another's serves, and that other.
-  [[nodiscard]] auto ServingBodies() const
-      -> const std::unordered_map<Body, Body>& {
-    return serving_body_of_;
+  // Each body met that the lowering of another's serves, and that other,
+  // taken out of the grouping once it is done.
+  [[nodiscard]] auto TakeServingBodies() -> std::unordered_map<Body, Body> {
+    return std::exchange(serving_body_of_, {});
   }
 
   [[nodiscard]] auto Generates() const -> const GenerateConstructs& {
@@ -418,10 +408,9 @@ class Grouping {
   }
 
   // The unit of every lowering met, the ones grouping reached on its way
-  // included, by its body.
-  [[nodiscard]] auto Units() const
-      -> const std::unordered_map<Body, std::string>& {
-    return units_;
+  // included, by its body, taken out of the grouping once it is done.
+  [[nodiscard]] auto TakeUnits() -> std::unordered_map<Body, std::uint64_t> {
+    return std::exchange(units_, {});
   }
 
  private:
@@ -461,16 +450,20 @@ class Grouping {
   Interned structures_found_{"published structures"};
   Interned units_found_{"classes"};
   Interned blocks_found_{"block classes"};
-  std::unordered_map<Body, std::uint64_t> structures_;
-  // Which reached instances each lowering's structure names.
-  std::unordered_map<Body, std::set<std::size_t>> named_;
-  std::unordered_map<Body, std::string> units_;
+  // What each lowering described publishes, and which of the instances it
+  // reaches that names, by position, in order.
+  struct Description {
+    std::uint64_t structure;
+    std::vector<std::size_t> named;
+  };
+  std::unordered_map<Body, Description> descriptions_;
+  std::unordered_map<Body, std::uint64_t> units_;
   // The lowerings being described and those whose unit is being worked out,
   // outermost first.
   std::vector<Body> being_described_;
   std::vector<Body> being_classed_;
   std::unordered_set<Body> cyclic_;
-  std::map<std::pair<Body, support::DefPath>, std::uint64_t> block_class_of_;
+  BlockClasses block_class_of_;
 };
 
 auto GroupingNames::NameOf(const slang::ast::InstanceSymbol& inst) const
@@ -506,7 +499,7 @@ auto GroupingNames::OutsideNameOf(const slang::ast::InstanceSymbol& inst) const
     if (!first.has_value()) first = at;
   }
   if (first.has_value()) return std::format("x{}", *first);
-  return "c:" + grouping_->UnitOf(inst);
+  return "c:" + Hex(grouping_->UnitOf(inst));
 }
 
 }  // namespace
@@ -526,7 +519,9 @@ auto UnitNames::NameOf(const slang::ast::InstanceSymbol& inst) const
             "UnitNames: '{}' was grouped into no unit",
             inst.getHierarchicalPath()));
   }
-  return unit->second;
+  // A unit is named by its definition and the digest of what it publishes.
+  return DefinitionNameOf(InstantiationOf(*unit->first)) + "__" +
+         Hex(unit->second);
 }
 
 // An instance of the design names the type of its interface and parameters,
@@ -589,15 +584,10 @@ auto GroupLowerings(
   for (const slang::ast::InstanceSymbol* inst : lowered) {
     grouping.UnitOf(*inst);
   }
-  // A unit is named by its definition and the digest of what it publishes.
-  std::unordered_map<Body, std::string> unit_of;
-  for (const auto& [body, unit] : grouping.Units()) {
-    unit_of.emplace(
-        body, DefinitionNameOf(InstantiationOf(*body)) + "__" + unit);
-  }
   return std::make_unique<UnitNames>(
-      std::move(unit_of), grouping.Blocks(), grouping.ServingBodies(),
-      std::move(virtual_interface_instances), generates);
+      grouping.TakeUnits(), grouping.TakeBlockClasses(),
+      grouping.TakeServingBodies(), std::move(virtual_interface_instances),
+      generates);
 }
 
 }  // namespace lyra::lowering::ast_to_hir

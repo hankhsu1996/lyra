@@ -22,6 +22,7 @@
 #include "lyra/profiling/time_trace.hpp"
 #include "lyra/source/source_manager.hpp"
 #include "lyra/source/span_table.hpp"
+#include "lyra/statistics/statistics.hpp"
 #include "lyra/status/status.hpp"
 #include "lyra/support/scope_kind.hpp"
 
@@ -189,6 +190,15 @@ auto LowerToSemantic(
   if (sink.HasErrors()) {
     return std::nullopt;
   }
+  statistics::RecordDesignRootStart(
+      {{.kind = "unit signatures",
+        .held = design.units.Signatures().SignatureCount()},
+       {.kind = "namespace values",
+        .held = design.units.Signatures().ValuesCount()},
+       {.kind = "construction records",
+        .held = instantiations.by_lowering.size()},
+       {.kind = "pending lowerings",
+        .held = design.units.PendingLoweringCount()}});
 
   const auto in_unit = diag::FailureContext::InUnit(support::kDesignRootName);
   const profiling::StageScope stage("design root");

@@ -70,9 +70,9 @@ using ReachStart = std::variant<FromReader, FromScope>;
 using CarriedLandings =
     std::unordered_map<const slang::ast::Scope*, const slang::ast::Scope*>;
 
-// The carried landings of `climbs`, given in the order the reader writes its
+// The carried landings of `landings`, given in the order the reader writes its
 // names.
-[[nodiscard]] auto CarriedLandingsOf(std::span<const ClimbAnchor> climbs)
+[[nodiscard]] auto CarriedLandingsOf(std::span<const ClimbAnchor> landings)
     -> CarriedLandings;
 
 // Where `reader`, whose names carry the scopes of `carried`, starts reaching

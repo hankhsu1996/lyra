@@ -790,17 +790,6 @@ auto UnitLowerer::InternOwnCovergroup(
   // Its expressions reach what encloses it as a body of the scope replicating
   // it does, so it lowers with that scope (LRM 6.22, 19.3).
   const slang::ast::Scope& replicating = ReplicatingScope(covergroup);
-  // One sampled where a block of the instance begins or ends is told so by
-  // a cell the instance keeps for the covergroup's type (LRM 19.3); one a class
-  // embeds is told through the object holding it.
-  const slang::ast::TimingControl* event = covergroup.getCoverageEvent();
-  if (EmbeddingOf(covergroup) == nullptr && DeclaredInAnInstance(covergroup) &&
-      event != nullptr &&
-      event->kind == slang::ast::TimingControlKind::BlockEventList) {
-    scope_publications_.at(&replicating)
-        .members.Add(
-            ScopePublicationRecord::CovergroupEvent{.symbol = &covergroup});
-  }
   pending_covergroups_[&replicating].push_back(
       PendingCovergroup{
           .covergroup = &covergroup,
@@ -897,9 +886,7 @@ auto UnitLowerer::PublishedCovergroupOf(
       .base = std::nullopt,
       .instance_scope =
           DeclaredInAnInstance(covergroup)
-              ? std::optional{scope_publications_
-                                  .at(&ReplicatingScope(covergroup))
-                                  .class_path}
+              ? std::optional{ClassPathOf(ReplicatingScope(covergroup))}
               : std::nullopt};
   for (const slang::ast::FormalArgumentSymbol* declared : FormalsOf(first)) {
     auto lowered = formal(*declared);

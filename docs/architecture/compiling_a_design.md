@@ -135,8 +135,16 @@ body wherever a name lands, so what the units read cannot be listed and elaborat
 start: the front end's lazy computation synchronizes itself, as rustc's query system does -- a read
 that finds its answer shares it, one that must compute it marks it in progress, and a second reader
 of the same part waits. A unit's HIR exists only while that unit is in flight, so what is resident
-across the wide stage is the elaborated design, every unit's declarations and the units being
-lowered.
+across the wide stage is the elaborated design until the last lowering's turn ends, every unit's
+signature, which lowering each one still to be lowered is, what constructing the objects of each one
+already lowered is handed, and the units being lowered. A lowering declares again in its own turn
+rather than keeping what it declared for its signature; what a scope declares exists only while that
+scope is lowered, as rustc's resolver holds a scope's names only while it walks the scope, and what
+is found of the text a lowering reads goes with the lowering, as rustc keeps the results of type
+checking per body. Each lowering still to be lowered holds a share of the front end, which goes with
+the last of them, as rustc drops what AST lowering reads of its resolver once every owner is taken.
+So beyond the front end's own, a build holds for each instance and each block a record of constant
+size.
 
 **How many units a build compiles at once is stated by whoever invoked it, and never chosen by the
 build.** A compiler sees one design and cannot see what else holds the machine, and a build is often

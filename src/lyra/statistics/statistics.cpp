@@ -10,6 +10,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <malloc.h>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -33,6 +34,8 @@ struct StagePeak {
   std::string name;
   // Absent where the platform offers no reading of it.
   std::optional<std::uint64_t> peak_rss_bytes;
+  std::uint64_t heap_bytes_at_start = 0;
+  std::uint64_t heap_bytes_at_end = 0;
 };
 
 struct FormCounts {
@@ -69,6 +72,7 @@ struct State {
   // threads took them, so the name is both what joins a body's records and
   // what makes two runs of one design list their bodies alike.
   std::map<std::string, BodyRecord, std::less<>> bodies;
+  std::vector<Count> design_root_start;
   std::vector<ChildRecord> children;
   // The most memory a tool reaped since the running stage began held.
   std::uint64_t tools_peak_rss_bytes = 0;
@@ -113,6 +117,12 @@ auto PeakResidentSize() -> std::optional<std::uint64_t> {
     return kib * 1024;
   }
   return std::nullopt;
+}
+
+// The bytes the C library's heap has handed out and not had back, as LLVM's
+// `sys::Process::GetMallocUsage` reads them.
+auto MallocUsage() -> std::uint64_t {
+  return mallinfo2().uordblks;
 }
 
 auto KindName(ArtifactKind kind) -> std::string_view {
@@ -166,7 +176,8 @@ StageMemory::StageMemory(std::string_view stage) {
   recording_.emplace(
       Recording{
           .stage = std::string(stage),
-          .mark_lowered = ResetPeakResidentSize()});
+          .mark_lowered = ResetPeakResidentSize(),
+          .heap_bytes_at_start = MallocUsage()});
   State& state = TheState();
   const std::scoped_lock lock(state.lock);
   state.tools_peak_rss_bytes = 0;
@@ -181,6 +192,7 @@ StageMemory::~StageMemory() {
   // process's own peak already covers, so the larger of the two is the stage's.
   const std::optional<std::uint64_t> own =
       recording_->mark_lowered ? PeakResidentSize() : std::nullopt;
+  const std::uint64_t heap_at_end = MallocUsage();
   State& state = TheState();
   const std::scoped_lock lock(state.lock);
   const std::optional<std::uint64_t> peak =
@@ -188,7 +200,11 @@ StageMemory::~StageMemory() {
           ? std::optional{std::max(*own, state.tools_peak_rss_bytes)}
           : std::nullopt;
   state.stages.push_back(
-      StagePeak{.name = std::move(recording_->stage), .peak_rss_bytes = peak});
+      StagePeak{
+          .name = std::move(recording_->stage),
+          .peak_rss_bytes = peak,
+          .heap_bytes_at_start = recording_->heap_bytes_at_start,
+          .heap_bytes_at_end = heap_at_end});
 }
 
 void RecordBody(
@@ -228,6 +244,15 @@ void RecordCounts(
           FormCounts{.form = std::string(form), .counts = std::move(counts)});
 }
 
+void RecordDesignRootStart(std::vector<Count> counts) {
+  if (!Enabled()) {
+    return;
+  }
+  State& state = TheState();
+  const std::scoped_lock lock(state.lock);
+  state.design_root_start = std::move(counts);
+}
+
 void RecordNestingDepth(
     std::string_view body, std::string_view form, std::uint64_t depth) {
   if (!Enabled()) {
@@ -262,6 +287,8 @@ auto Write(const std::filesystem::path& path)
     if (stage.peak_rss_bytes.has_value()) {
       entry["peak_rss_bytes"] = *stage.peak_rss_bytes;
     }
+    entry["heap_bytes_at_start"] = stage.heap_bytes_at_start;
+    entry["heap_bytes_at_end"] = stage.heap_bytes_at_end;
     stages.push_back(std::move(entry));
   }
   nlohmann::ordered_json bodies = nlohmann::ordered_json::array();
@@ -294,6 +321,10 @@ auto Write(const std::filesystem::path& path)
          {"counts", std::move(counts)},
          {"nesting_depth", std::move(nesting_depth)}});
   }
+  nlohmann::ordered_json design_root_start = nlohmann::ordered_json::object();
+  for (const Count& count : state.design_root_start) {
+    design_root_start[count.kind] = count.held;
+  }
   nlohmann::ordered_json work = nlohmann::ordered_json::object();
   for (const auto& [kind, count] : base::CountedWork()) {
     work[kind] = count;
@@ -309,6 +340,7 @@ auto Write(const std::filesystem::path& path)
       {"width", state.width},
       {"stages", std::move(stages)},
       {"bodies", std::move(bodies)},
+      {"design_root_start", std::move(design_root_start)},
       {"work", std::move(work)},
       {"children", std::move(children)}};
 

@@ -12,6 +12,7 @@
 // @each-adds: cpp.entries walked
 // @each-adds: mir.fields 1, lir.members 1, mir.statements 4,
 // @each-adds: mir.constants 4, lir.constants 4, mir.static data 4
+// @each-adds: design root.construction records 2
 module Checker (input int x);
   initial #1 if (x != 2) $error("bad");
 endmodule
