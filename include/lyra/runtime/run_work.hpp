@@ -140,8 +140,7 @@ struct UncountedAllocator : UncountedBlocks {
   }
   // The allocator requirements hand the count back with the block, and the C
   // library gives a block back by its address alone, so the count goes unread.
-  // NOLINTNEXTLINE(readability-named-parameter)
-  void deallocate(T* block, std::size_t) noexcept {
+  void deallocate(T* block, [[maybe_unused]] std::size_t count) noexcept {
     LyraHostRelease(block);
   }
 

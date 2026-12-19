@@ -94,7 +94,8 @@ class ObjectRef {
   }
   // LRM 20.9 counts over the bit stream.
   [[noreturn]] static auto CountBits(
-      const LogicVector<4>&, base::SourceLocation at) -> Int {
+      [[maybe_unused]] const LogicVector<4>& control, base::SourceLocation at)
+      -> Int {
     const base::SourceLocationScope bound(at);
     throw SimulationError::LimitOfTheTool(
         "reading a class object as a stream of bits is not yet supported");

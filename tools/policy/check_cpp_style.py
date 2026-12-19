@@ -34,21 +34,25 @@ Rules:
 
   S005  No cast-to-void of a bare name as a statement -- `(void)x;` or
         `static_cast<void>(x);` where `x` is a plain identifier. This is the
-        unused-parameter / unused-variable suppression hack. The correct fix
-        is to drop the parameter, leave it unnamed (when an interface mandates
-        its presence), or remove the dead variable -- never silence the
-        warning. Intentional discard of a call's return value (`(void)f();`)
-        is spared: the identifier char class stops at `(`, so anything with a
-        call does not match.
+        unused-parameter / unused-variable suppression hack. A parameter the
+        body does not read is written as S006 says, and a dead variable is
+        removed -- never silence the warning. Intentional discard of a call's
+        return value (`(void)f();`) is spared: the identifier char class stops
+        at `(`, so anything with a call does not match.
         Scope: every .cpp/.hpp under src/, include/, tests/, conformance/.
 
-  S006  No `[[maybe_unused]]` on a parameter or variable. Like `(void)x;`, it
-        keeps something unused and silences the warning instead of fixing the
-        cause. Remove the parameter (narrow the signature so the caller passes
-        only what is used), or for a parameter an external interface mandates
-        but the body cannot use, leave it unnamed (with a single-line
-        `// NOLINT(readability-named-parameter)` only if that check then
-        objects).
+  S006  `[[maybe_unused]]` only on a parameter, never on a variable. Every
+        parameter has a name, which tells a reader what it is and is checked
+        by the compiler as a comment is not. A parameter the body does not
+        read is removed where the signature is the function's own, since it
+        then means the signature is wrong. Where the function answers a
+        signature another party fixed -- the C++ standard, a C or POSIX
+        interface, a library's callback type, or a Lyra concept or callback
+        type that another implementation reads -- the parameter keeps the
+        name that contract gives it and is marked `[[maybe_unused]]`. A Lyra
+        contract that no implementation reads a parameter of is narrowed
+        instead. Which party fixed a signature is the reviewer's question;
+        this rule checks only that the attribute stands on a parameter.
         Scope: every .cpp/.hpp under src/, include/, tests/, conformance/.
 
   S007  No project-documentation references in comments. A comment that names
@@ -140,9 +144,24 @@ VOID_DISCARD_PATTERNS = [
     re.compile(r"static_cast\s*<\s*void\s*>\s*\(\s*" + _VOID_NAME + r"\s*\)\s*;"),
 ]
 
-# S006: the `[[maybe_unused]]` attribute. Same smell as S005 -- it keeps an
-# unused parameter/variable and silences the warning instead of removing it.
+# S006: the `[[maybe_unused]]` attribute, allowed only where a parameter
+# stands. A parameter's attribute follows the `(` or `,` before it, whatever
+# lines the formatter wraps between them. A variable's follows a statement, or
+# the `(` of a statement that declares one (`for`, `if`, `switch`, `while`).
 MAYBE_UNUSED_PATTERN = re.compile(r"\[\[\s*maybe_unused\s*\]\]")
+STATEMENT_PAREN_PATTERN = re.compile(r"\b(?:for|if|switch|while)\s*\($")
+
+
+def misplaced_maybe_unused(text: str) -> list[int]:
+    """Offsets of each `[[maybe_unused]]` in `text` not on a parameter."""
+    offsets = []
+    for m in MAYBE_UNUSED_PATTERN.finditer(text):
+        before = text[:m.start()].rstrip()
+        on_parameter = (before.endswith(",") or before.endswith("(")
+                        and not STATEMENT_PAREN_PATTERN.search(before))
+        if not on_parameter:
+            offsets.append(m.start())
+    return offsets
 
 # S007: references to project documentation. A `docs/` path, any project `.md`
 # filename, or a numbered "invariant N" all point at a document that renames
@@ -275,7 +294,7 @@ def check_s005(repo_root: Path) -> list[str]:
                     errors.append(
                         f"  {rel}:{lineno}: S005 cast-to-void '{m.group(0)}' "
                         f"suppresses an unused-parameter/variable warning; "
-                        f"drop or unname the parameter instead"
+                        f"write the parameter as S006 says instead"
                     )
                     break
     return errors
@@ -284,13 +303,13 @@ def check_s005(repo_root: Path) -> list[str]:
 def check_s006(repo_root: Path) -> list[str]:
     errors = []
     for path, rel in iter_cpp_files(repo_root):
-        for lineno, line in enumerate(path.read_text().splitlines(), 1):
-            if MAYBE_UNUSED_PATTERN.search(line):
-                errors.append(
-                    f"  {rel}:{lineno}: S006 [[maybe_unused]] keeps an unused "
-                    f"parameter/variable; remove it or leave the parameter "
-                    f"unnamed instead"
-                )
+        text = path.read_text()
+        for offset in misplaced_maybe_unused(text):
+            lineno = text.count("\n", 0, offset) + 1
+            errors.append(
+                f"  {rel}:{lineno}: S006 [[maybe_unused]] keeps an unused "
+                f"variable; remove the variable"
+            )
     return errors
 
 
@@ -414,10 +433,23 @@ def run_self_tests() -> bool:
     ok &= expect(not void_hit("static_cast<void>(f());"),
                  "S005 spares static_cast call")
 
-    ok &= expect(MAYBE_UNUSED_PATTERN.search("[[maybe_unused]] int x"),
-                 "S006 attribute")
-    ok &= expect(not MAYBE_UNUSED_PATTERN.search("int x = 0;"),
-                 "S006 unrelated")
+    ok &= expect(misplaced_maybe_unused("  [[maybe_unused]] int x = 0;"),
+                 "S006 variable")
+    ok &= expect(misplaced_maybe_unused("{ [[maybe_unused]] auto [a, b] = p; }"),
+                 "S006 structured binding")
+    ok &= expect(misplaced_maybe_unused(
+        "for ([[maybe_unused]] const auto& x : xs) {"),
+                 "S006 loop variable")
+    ok &= expect(misplaced_maybe_unused("if ([[maybe_unused]] auto x = f()) {"),
+                 "S006 condition variable")
+    ok &= expect(not misplaced_maybe_unused(
+        "void f(void* p, [[maybe_unused]] std::size_t count) {"),
+                 "S006 spares a parameter")
+    ok &= expect(not misplaced_maybe_unused(
+        "void f([[maybe_unused]] void* user_data,\n"
+        "       [[maybe_unused]] bool dump) {"),
+                 "S006 spares wrapped parameters")
+    ok &= expect(not misplaced_maybe_unused("int x = 0;"), "S006 unrelated")
 
     def doc_hits(text):
         return any(p.search(text) for p, _ in DOC_REFERENCE_PATTERNS)
@@ -487,7 +519,7 @@ CHECKS = [
     ("S003 migration-progress / development-stage language", check_s003),
     ("S004 include style (stdlib <>, lyra \"\")", check_s004),
     ("S005 cast-to-void unused-parameter/variable suppression", check_s005),
-    ("S006 [[maybe_unused]] suppression", check_s006),
+    ("S006 [[maybe_unused]] off a parameter", check_s006),
     ("S007 project-documentation references in comments", check_s007),
     ("S008 pool identity rebuilt from a loop counter", check_s008),
 ]

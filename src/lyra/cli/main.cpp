@@ -41,9 +41,12 @@ void EndOnRefusal() noexcept {
 }
 
 // The code generator's own allocator answers a refused request here rather
-// than through `operator new`, and its code cannot be unwound through.
-// NOLINTNEXTLINE(readability-named-parameter)
-void EndForLackOfMemoryInCodeGenerator(void*, const char*, bool) {
+// than through `operator new`, and its code cannot be unwound through. What
+// it hands over is not read, since the process ends with the same words
+// whichever allocator refused.
+void EndForLackOfMemoryInCodeGenerator(
+    [[maybe_unused]] void* user_data, [[maybe_unused]] const char* reason,
+    [[maybe_unused]] bool gen_crash_diag) {
   lyra::base::EndForLackOfMemory();
 }
 
