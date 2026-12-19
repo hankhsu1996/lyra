@@ -15,6 +15,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -35,12 +36,15 @@
 #include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/net.hpp"
 #include "lyra/runtime/program_threads.hpp"
+#include "lyra/runtime/reaction_order.hpp"
 #include "lyra/runtime/run_work.hpp"
 #include "lyra/runtime/runtime_process.hpp"
 #include "lyra/runtime/scope.hpp"
 #include "lyra/runtime/signal_watcher.hpp"
 #include "lyra/runtime/timer.hpp"
+#include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/vpi_callbacks.hpp"
+#include "lyra/runtime/vpi_variable.hpp"
 #include "lyra/support/file_descriptor.hpp"
 #include "lyra/support/scope_execution.hpp"
 #include "lyra/value/string.hpp"
@@ -548,22 +552,57 @@ void Runtime::ReportUnsettledSlot(const SlotPasses& passes) {
   std::ranges::stable_sort(counted, std::ranges::greater{}, &Counted::runs);
 
   const std::size_t named = std::min(counted.size(), kMaxNamedProcedures);
-  for (const Counted& one : std::span{counted}.first(named)) {
-    const std::string written_at = SourceLocationText(one.procedure.written_at);
-    // A namespace's initializer runs in no scope, and an action it started
-    // keeps that.
-    const std::string where =
-        one.procedure.scope == nullptr
-            ? std::string{}
-            : std::format(
-                  " in '{}'",
-                  std::string_view{
-                      one.procedure.scope->HierarchicalPath().View()});
+  const std::span<const Counted> shown = std::span{counted}.first(named);
+  // Where a note on `procedure` is placed, as the text its line opens with.
+  const auto placed_at = [](const ProcedureContext& procedure) {
+    const std::string written_at = SourceLocationText(procedure.written_at);
+    return written_at.empty() ? written_at : written_at + ": ";
+  };
+  // A namespace's initializer runs in no scope, and an action it started
+  // keeps that.
+  const auto in_scope = [](const ProcedureContext& procedure) {
+    return procedure.scope == nullptr
+               ? std::string{}
+               : std::format(
+                     " in '{}'",
+                     std::string_view{
+                         procedure.scope->HierarchicalPath().View()});
+  };
+
+  // Under each process, what wakes it that a process named writes, placed at
+  // the writer: the steps of the loop, each found from what the writer's
+  // definition states it writes and the waits the one woken stands in.
+  std::vector<ProcedureId> procedures;
+  for (const Counted& one : shown) {
+    procedures.push_back(one.procedure.id);
+  }
+  const std::vector<ReactionOrder::Wake> wakes =
+      order_.WakesAmong(reactions_, procedures);
+  const std::unordered_map<WrittenStorage, std::string> storage_names =
+      FullNamesByWrittenStorage(*this);
+  for (const Counted& one : shown) {
     diagnostic_.Line(
         std::format(
-            "{}{}note: this process{} ran {} in the last {} passes", written_at,
-            written_at.empty() ? "" : ": ", where, Times(one.runs),
+            "{}note: this process{} ran {} in the last {} passes",
+            placed_at(one.procedure), in_scope(one.procedure), Times(one.runs),
             kNotedRegionPasses));
+    for (const ReactionOrder::Wake& wake : wakes) {
+      const auto name = storage_names.find(wake.storage);
+      if (wake.woken != one.procedure.id || name == storage_names.end()) {
+        continue;
+      }
+      const ProcedureContext& writer =
+          std::ranges::find(shown, wake.writer, [](const Counted& counted) {
+            return counted.procedure.id;
+          })->procedure;
+      diagnostic_.Line(
+          std::format(
+              "{}note: it is woken by '{}', which {}", placed_at(writer),
+              name->second,
+              wake.writer == wake.woken
+                  ? std::string{"it writes itself"}
+                  : std::format("the process{} writes", in_scope(writer))));
+    }
   }
   if (named < counted.size()) {
     diagnostic_.Line(
@@ -1119,11 +1158,13 @@ void Runtime::FireTimers(support::Region region) {
 
 void Runtime::TakeHints(
     const abi::ProcessDefinition& definition, void* object,
-    std::weak_ptr<RuntimeProcess> process) {
+    const std::shared_ptr<RuntimeProcess>& process) {
   if (definition.summary == nullptr) {
     return;
   }
-  order_.AddCoroutine(std::move(process), definition.summary, object);
+  order_.AddCoroutine(
+      ProcedureOf(process->Context().procedure).id, process, definition.summary,
+      object);
 }
 
 void Runtime::MarkReactionOrderStale() noexcept {
@@ -1453,8 +1494,7 @@ void RegisterCoroutine(
   auto process = CoroutineProcess::Create(
       context, std::move(coroutine),
       unit_instance->InitializationSeeds().Split());
-  rt.TakeHints(
-      *definition, owning_scope, std::weak_ptr<RuntimeProcess>(process));
+  rt.TakeHints(*definition, owning_scope, process);
   rt.QueueStart(definition->Kind(), process->Thread().TopActivation());
   if (context.program != nullptr) {
     context.program->AdoptRoot(std::move(process));

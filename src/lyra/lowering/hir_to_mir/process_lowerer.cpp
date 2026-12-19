@@ -387,7 +387,9 @@ auto ProcessSummary(
 
 // Whether the run is told what a process writes before it runs: where the
 // unit states what each process writes, which orders a reader after its
-// writers. A write left unsaid costs a reader a run more and never a value.
+// writers and names what a write wakes once a time slot is given up. A write
+// left unsaid costs a reader a run more, or that report a step, and never a
+// value.
 auto ToldAhead(const ProcessLowerer& process) -> bool {
   return process.Owner().ProcessHints().States(support::ProcessHint::kWrites);
 }

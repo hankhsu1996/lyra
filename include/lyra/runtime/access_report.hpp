@@ -46,10 +46,10 @@ class RuntimeEffects;
 // function call, so the function runs the form such a call runs.
 //
 // What a static process writes is read into one as well, off the same
-// constants, as the run registers the process: what it writes as it runs,
-// which orders the reactions those writes reach after it (`ReactionOrder`).
-// Only a write that lands as the process runs is stated, never a nonblocking
-// one, whose update lands in a region of its own (LRM 4.4.2.4).
+// constants: what it writes as it runs, which orders the reactions those writes
+// reach after it (`ReactionOrder`). Only a write that lands as the process runs
+// is stated, never a nonblocking one, whose update lands in a region of its own
+// (LRM 4.4.2.4).
 class AccessReport {
  public:
   // A part of a place, as a body names one it declares or excludes.
@@ -178,6 +178,8 @@ class AccessReport {
   }
 
  private:
+  [[nodiscard]] auto CollectsAList() const -> bool;
+
   // The part `steps` reach from `place`, and which positions of it.
   static auto PartAt(
       WatchedPlace place, std::span<const std::int64_t> steps,

@@ -26,7 +26,9 @@
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/scope.hpp"
+#include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/value_dump.hpp"
+#include "lyra/runtime/var.hpp"
 #include "lyra/runtime/vpi_object.hpp"
 #include "lyra/support/data_object.hpp"
 #include "lyra/support/force_targets.hpp"
@@ -1315,18 +1317,38 @@ auto ReadVariable(const VariableObject& object) -> VpiAnswer<HeldValue> {
   return HeldValue{PartOfLeaf(*leaf, PackedPartOf(object))};
 }
 
-// Each data object of every scope and namespace of the run, as a variable.
-void CollectDesignVariables(Scope& scope, std::vector<VariableObject>& out) {
-  const std::size_t count = scope.Declarations().data_objects.Entries().size();
+// Each data object `holder` declares, as a variable, handed to `visit`.
+template <class Visit>
+void ForEachDataObjectOf(const ScopeHolder& holder, const Visit& visit) {
+  const std::size_t count =
+      ScopeDeclarationsOf(holder).data_objects.Entries().size();
   for (std::size_t row = 0; row < count; ++row) {
-    out.push_back(
+    visit(
         VariableObject{
-            .holder = &scope,
+            .holder = holder,
             .row = static_cast<std::uint32_t>(row),
             .selection = {},
             .packed = {}});
   }
-  scope.ForEachChild([&](Scope& child) { CollectDesignVariables(child, out); });
+}
+
+// The same for `scope`, and then for each scope it holds, and so on down.
+template <class Visit>
+void ForEachDataObjectFrom(Scope& scope, const Visit& visit) {
+  ForEachDataObjectOf(&scope, visit);
+  scope.ForEachChild(
+      [&](Scope& child) { ForEachDataObjectFrom(child, visit); });
+}
+
+// Each data object of every namespace and scope of the run, as a variable:
+// the namespaces', then each scope's before those of the scopes it holds.
+template <class Visit>
+void ForEachDataObject(Runtime& runtime, const Visit& visit) {
+  for (const abi::ScopeDeclarations* ns : runtime.Namespaces()) {
+    ForEachDataObjectOf(NamespaceObject{.scope_declarations = ns}, visit);
+  }
+  runtime.DesignRoot().ForEachChild(
+      [&](Scope& top) { ForEachDataObjectFrom(top, visit); });
 }
 
 // What a wait for a change of `object`'s row would enrol on, which is the
@@ -1419,32 +1441,39 @@ auto IsOfRelation(
 auto VariablesByStorage::Find(RuntimeEffects& run, const void* storage)
     -> std::optional<VariableObject> {
   if (!table_.has_value()) {
-    Runtime& runtime = AsRuntime(run);
-    std::vector<VariableObject> variables;
-    for (const abi::ScopeDeclarations* ns : runtime.Namespaces()) {
-      const std::size_t count = ns->data_objects.Entries().size();
-      for (std::size_t row = 0; row < count; ++row) {
-        variables.push_back(
-            VariableObject{
-                .holder = NamespaceObject{.scope_declarations = ns},
-                .row = static_cast<std::uint32_t>(row),
-                .selection = {},
-                .packed = {}});
-      }
-    }
-    runtime.DesignRoot().ForEachChild(
-        [&](Scope& top) { CollectDesignVariables(top, variables); });
     table_.emplace();
-    for (VariableObject& variable : variables) {
+    ForEachDataObject(AsRuntime(run), [&](VariableObject variable) {
       const abi::DataObjectRecord& record = RecordOf(variable);
-      if (record.Reference() || record.NetType().has_value()) continue;
+      if (record.Reference() || record.NetType().has_value()) return;
       const void* held = IdentityOf(variable);
       if (held != nullptr) table_->emplace(held, std::move(variable));
-    }
+    });
   }
   const auto found = table_->find(storage);
   if (found == table_->end()) return std::nullopt;
   return found->second;
+}
+
+auto FullNamesByWrittenStorage(RuntimeEffects& run)
+    -> std::unordered_map<WrittenStorage, std::string> {
+  std::unordered_map<WrittenStorage, std::string> names;
+  ForEachDataObject(AsRuntime(run), [&](const VariableObject& object) {
+    const abi::DataObjectRecord& record = RecordOf(object);
+    if (record.Reference()) return;
+    // A data object that is no `ref` port is reached by itself, or a net
+    // through the member naming it, so the member, where there is one, is what
+    // its writes land through.
+    const Trigger watched = TriggerOfDataObject(
+        ScopeDeclarationsOf(object.holder), InstanceOf(object.holder),
+        object.row);
+    const WrittenStorage written = watched.through != nullptr
+                                       ? watched.through->WrittenTo()
+                                       : WrittenStorage{watched.observable};
+    names.try_emplace(
+        written,
+        DeclarationPrefix(object.holder, record.enclosing) + record.identifier);
+  });
+  return names;
 }
 
 auto IsVariablePart(const VpiObject& object) -> bool {

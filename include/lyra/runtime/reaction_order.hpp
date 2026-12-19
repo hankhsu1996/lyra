@@ -7,11 +7,14 @@
 #include <deque>
 #include <limits>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "lyra/runtime/access_report.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
+#include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/schedulable.hpp"
+#include "lyra/runtime/trigger.hpp"
 
 namespace lyra::abi {
 struct AccessSummary;
@@ -67,16 +70,49 @@ class RuntimeProcess;
 // and an extra one a rank that need not be, never a value. So a run that turns
 // it off ranks nothing, and takes each execution in the order it was queued
 // (`RunOptimization::kOrderWakeups`).
+//
+// The same writes and waits say, once a time slot is given up, which of the
+// processes kept going there wake which, and through what storage, as a
+// compiler reporting a cycle names each step of it from the links it already
+// holds. That is found then, with ranking off as well.
 class ReactionOrder {
  public:
+  // One process waking another, or itself, by a write: the procedure woken,
+  // the one writing, and the storage the write lands in.
+  struct Wake {
+    ProcedureId woken;
+    ProcedureId writer;
+    WrittenStorage storage;
+
+    auto operator==(const Wake&) const -> bool = default;
+  };
+
   explicit ReactionOrder(bool enabled);
 
-  // `process`, a static process run as a coroutine, writes as it runs what
-  // `summary` states read on `object`, which is all it writes. It is released
-  // as it ends like any other, so the order holds it weakly.
+  // `process`, a static process run as a coroutine and the procedure
+  // `procedure` names, writes what `summary` states read on `object`, which is
+  // all it and the threads it starts write. It is released as it ends like any
+  // other, so the order holds it weakly, and its procedure is kept beside it,
+  // since a thread it started can go on writing after it has ended.
   void AddCoroutine(
-      std::weak_ptr<RuntimeProcess> process, const abi::AccessSummary* summary,
-      void* object);
+      ProcedureId procedure, std::weak_ptr<RuntimeProcess> process,
+      const abi::AccessSummary* summary, void* object);
+
+  // Each wake among `procedures`, once each, the writers taken in the order of
+  // `procedures` and each one's writes in the order its definition states
+  // them. A wake is what the text states, so a write on a branch the slot did
+  // not take is one too, and a write of a thread a procedure started is that
+  // procedure's, whether or not its static process has ended. A process is
+  // woken here by what a write reaches while it waits there: a reaction
+  // always, an activation where it is parked, which one woken and not yet run
+  // is not. A write stated by nothing wakes no one here: a nonblocking one,
+  // which orders nothing and so is not stated; one through a class handle, a
+  // virtual interface or foreign code, whose storage is known only as it runs
+  // (LRM 11.5.3); and one by a process the source does not declare, which no
+  // definition states.
+  [[nodiscard]] auto WakesAmong(
+      ReactionTable& reactions, std::span<const ProcedureId> procedures) const
+      -> std::vector<Wake>;
 
   // What the reactions watch, or which of them run, changed: a reaction's wait
   // is built, so the writes stated may reach places they did not, or a
@@ -155,12 +191,19 @@ class ReactionOrder {
 
   void RankAfresh(ReactionTable& reactions);
 
-  // A static process run as a coroutine that writes, and what its writes are
-  // read off as the reactions are ranked.
+  // What a writer's writes are read off: the summary its definition states,
+  // read on its object.
+  struct StatedWrites {
+    const abi::AccessSummary* summary = nullptr;
+    void* object = nullptr;
+  };
+
+  // A static process run as a coroutine that writes, the procedure it is, and
+  // what its writes are read off.
   struct CoroutineWriter {
+    ProcedureId procedure;
     std::weak_ptr<RuntimeProcess> process;
-    const abi::AccessSummary* summary;
-    void* object;
+    StatedWrites writes;
   };
 
   bool orders_ = true;

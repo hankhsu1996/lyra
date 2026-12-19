@@ -152,6 +152,8 @@ class ContinuousAwaiter final : public WatchingAwaiter {
 
   void Stop(Stopping& stopping) override;
 
+  [[nodiscard]] auto RunsAgainOnAChangeItMakes() const -> bool override;
+
  private:
   void ReachedWhileNotWaiting() override;
 

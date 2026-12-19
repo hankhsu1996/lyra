@@ -150,6 +150,10 @@ void ContinuousAwaiter::ReachedWhileNotWaiting() {
   }
 }
 
+auto ContinuousAwaiter::RunsAgainOnAChangeItMakes() const -> bool {
+  return true;
+}
+
 ReachedPlacesAwaiter::ReachedPlacesAwaiter()
     : WatchingAwaiter(OnResuming::kFlushesPendingReports, 0) {
 }

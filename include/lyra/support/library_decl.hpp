@@ -90,7 +90,7 @@ enum class LibraryDecl : std::uint8_t {
   // LRM 9.4.2 what one evaluation a waiting process makes reached, which every
   // function it calls reports what it reads into; an `always_comb` or
   // `always_latch` collects its implicit list into one (LRM 9.2.2.2.1), and a
-  // static process states into one what it writes as it runs.
+  // static process states into one what it writes.
   kAccessReport,
   // The wait each construct a body stops at builds, which the body holds and
   // stops at: a delay (LRM 9.4.1), the NBA region an event-controlled update

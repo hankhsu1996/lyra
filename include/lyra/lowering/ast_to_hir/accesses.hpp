@@ -95,10 +95,10 @@ auto AccessesOfProcedure(
     -> diag::Result<hir::AccessSummary>;
 
 // What an `initial`, a general `always` or an `always_ff` writes as its body
-// runs, for the run to order what those writes wake after it: what its own
-// text writes, and each function call it makes, which states what that
-// function writes. It states no read. Where what it writes cannot be stated it
-// is marked so.
+// runs, for the run to order what those writes wake after it, and to name what
+// they wake once a time slot is given up: what its own text writes, and each
+// function call it makes, which states what that function writes. It states no
+// read. Where what it writes cannot be stated it is marked so.
 auto WritesOfProcedure(
     ProcessLowerer& proc, WalkFrame frame,
     const slang::ast::ProceduralBlockSymbol& procedure) -> hir::AccessSummary;

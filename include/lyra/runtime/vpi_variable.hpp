@@ -7,7 +7,9 @@
 // a range, and the constants a relation answers. The value of a variable is
 // read and written through the bodies the class declaring it states, which
 // are compiled where its type is known, so nothing here reads storage itself;
-// which bits of a packed value a part is, is decided here.
+// which bits of a packed value a part is, is decided here. So is the full name
+// of the storage each data object's writes land in, by which a report of the
+// run names what a write reached.
 
 #include <cstdint>
 #include <optional>
@@ -59,6 +61,16 @@ class VariablesByStorage {
  private:
   std::optional<std::unordered_map<const void*, VariableObject>> table_;
 };
+
+// The full name (LRM 23.6) of every variable and net of the run, by the
+// storage a write of it lands in: a variable's own, which a port bound to it
+// shares, and a net's by the name it declares. Where several names reach one
+// storage the first declared stands, the namespaces' before the scopes' and a
+// scope's before those of the scopes it holds; the name a `ref` port gives
+// what it is connected to is never one. Read when a report names what a write
+// reached, walking every declaration of the run once.
+[[nodiscard]] auto FullNamesByWrittenStorage(RuntimeEffects& run)
+    -> std::unordered_map<WrittenStorage, std::string>;
 
 // The variables, or the references, of type `relation` declared directly in
 // `enclosing` of what `holder` declares (LRM 37.15, 37.17, 37.20, 36.12.1),

@@ -479,7 +479,7 @@ void AccessReport::ReportAccesses(const abi::AccessSummary* summary, void* on) {
     ReportAccesses(EnteredBy(*summary->trampoline, on), on);
     return;
   }
-  const bool lists = purpose_ == Purpose::kImplicitList;
+  const bool lists = CollectsAList();
   if (summary->unreportable != nullptr) {
     if (lists) {
       RefuseReport(
@@ -577,6 +577,18 @@ auto AccessReport::EvaluatesAsConstant() const -> std::int64_t {
       return 0;
   }
   throw InternalError("AccessReport::EvaluatesAsConstant: unknown purpose");
+}
+
+auto AccessReport::CollectsAList() const -> bool {
+  switch (purpose_) {
+    case Purpose::kImplicitList:
+      return true;
+    case Purpose::kWaitedEvaluation:
+    case Purpose::kConstantEvaluation:
+    case Purpose::kWrites:
+      return false;
+  }
+  throw InternalError("AccessReport::CollectsAList: unknown purpose");
 }
 
 void AccessReport::BeginEvaluation(RuntimeEffects& effects) {

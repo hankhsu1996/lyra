@@ -19,8 +19,8 @@ using ProcessId = base::Id<struct ProcessIdTag>;
 // calls it makes, which report what their functions read and write. An
 // `initial`, a general `always` and an `always_ff` state what they write as
 // their body runs, and the calls whose functions state theirs, for the run to
-// order what those writes wake after them; they state no read. A `final` runs
-// once nothing else will (LRM 9.2.3), so what it writes wakes nothing to order.
+// find what those writes wake; they state no read. A `final` runs once nothing
+// else will (LRM 9.2.3), so what it writes wakes nothing.
 struct InitialProcess {
   AccessSummary summary;
 
