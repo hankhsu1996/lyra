@@ -85,6 +85,14 @@ every exported directory of the build, which can supply a header a library is mi
 replace one it has, so a library that builds alone is read the same here. The command line stays the
 invocation's and reaches every library, as it does in every SystemVerilog tool.
 
+**A configuration the root writes stands over every library's own order.** The library list it
+selects for an instance is what that instance searches, and is inherited by everything beneath it
+(LRM 33.4.1.5), in place of the order a library declares, as a configuration stands over the tool's
+order (LRM 33.8). A virtual interface type written under it searches the same list, applying none of
+the configuration's cell or instance clauses, so it names the interface an instance beside it binds
+to and that instance can be assigned to it (LRM 25.9). The configuration is the root's because only
+the root sees the whole build, as only the root manifest's `[patch]` is read in Cargo.
+
 **A build's macros are every library's.** A text macro is named by its name alone (LRM 3.13), and a
 header one library exports is read by each library that includes it, so a value the build gives a
 macro has to be the value every library reads, or one header means two things in one program. The
