@@ -1346,10 +1346,9 @@ auto UnitLowerer::InternOwnClass(
       .constructor = std::nullopt,
       .methods = {},
       .of_instances = OfInstances(cls),
-      .instance_scope =
-          DeclaredInAnInstance(cls)
-              ? std::optional{scope_publications_.at(&replicating).class_path}
-              : std::nullopt,
+      .instance_scope = DeclaredInAnInstance(cls)
+                            ? std::optional{ClassPathOf(replicating)}
+                            : std::nullopt,
       .conforming = {}};
   // A class with no constructor among its members has the implicit `new`,
   // which takes nothing (LRM 8.7); the one a class extending `B(default)` has

@@ -12,7 +12,9 @@
 #include "lyra/lowering/ast_to_hir/parameter_value_source.hpp"
 
 #include <algorithm>
+#include <concepts>
 #include <cstddef>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <unordered_map>
@@ -40,21 +42,36 @@ namespace lyra::lowering::ast_to_hir {
 
 namespace {
 
-using ParameterSet = std::unordered_set<const slang::ast::ParameterSymbol*>;
+// Declarations of value parameters, each by where it is written, which every
+// copy the front end makes of it shares and no other declaration does.
+using ParameterSet = std::unordered_set<slang::SourceLocation>;
 
-// The value parameters `scope` declares anywhere inside it -- its own, header
-// ones included, and those its blocks and subroutines declare -- which are the
-// ones a reference inside it can name. A child instance is no scope of this
-// one, so its parameters, which are its own, are not reached.
-auto ValueParametersOf(const slang::ast::Scope& scope) -> ParameterSet {
-  ParameterSet out;
+// One copy of each such declaration, by where it is written.
+using ParameterDeclarations = std::unordered_map<
+    slang::SourceLocation, const slang::ast::ParameterSymbol*>;
+
+// Calls `visit` with every copy of each value parameter `scope` declares
+// anywhere inside it -- its own, header ones included, and those its blocks
+// and subroutines declare -- which are the ones a reference inside it can
+// name. A child instance is no scope of this one, so its parameters, which
+// are its own, are not reached.
+template <std::invocable<const slang::ast::ParameterSymbol&> Visit>
+void VisitValueParameters(const slang::ast::Scope& scope, const Visit& visit) {
   for (const auto& member : MembersOf(scope)) {
     if (const auto* value = member.as_if<slang::ast::ParameterSymbol>()) {
-      out.insert(value);
+      visit(*value);
     } else if (const auto* inner = member.as_if<slang::ast::Scope>()) {
-      out.merge(ValueParametersOf(*inner));
+      VisitValueParameters(*inner, visit);
     }
   }
+}
+
+auto ParameterDeclarationsOf(const slang::ast::InstanceBodySymbol& body)
+    -> ParameterDeclarations {
+  ParameterDeclarations out;
+  VisitValueParameters(body, [&](const slang::ast::ParameterSymbol& param) {
+    out.try_emplace(param.location, &param);
+  });
   return out;
 }
 
@@ -72,25 +89,34 @@ auto DeclaredInAClass(const slang::ast::ParameterSymbol& param) -> bool {
   return false;
 }
 
-// The parameters of `own` the body's text reads as values: every name of one
-// an expression of the body holds, in every block a generate construct may
-// build, since each object chooses its blocks from what it is handed (LRM 27.4,
-// 27.5). A parameter's own initializer is read only where that parameter is,
-// so it is left to the walk along initializers.
+// The parameters of `own`, the declarations of `body`, the body's text reads
+// as values: every name of one an expression of the body holds, in every block
+// a generate construct may build, since each object chooses its blocks from
+// what it is handed (LRM 27.4, 27.5). A parameter's own initializer is read
+// only where that parameter is, so it is left to the walk along initializers.
 struct ReadsOfParameters : PatternVisitor<ReadsOfParameters> {
-  explicit ReadsOfParameters(const ParameterSet& own) : own(&own) {
+  ReadsOfParameters(
+      const ParameterDeclarations& own,
+      const slang::ast::InstanceBodySymbol& body)
+      : own(&own), body(&body) {
   }
 
-  const ParameterSet* own;
+  const ParameterDeclarations* own;
+  const slang::ast::InstanceBodySymbol* body;
   ParameterSet read;
   bool in_an_initializer = false;
 
+  // A child instance of the body's own definition holds copies written where
+  // the body's are, and a name of one of those is no read of the body's.
   void Note(const slang::ast::ValueExpressionBase& e) {
     const auto* param = e.symbol.as_if<slang::ast::ParameterSymbol>();
-    if (param == nullptr || !own->contains(param) || in_an_initializer) {
+    if (param == nullptr || in_an_initializer ||
+        !own->contains(param->location)) {
       return;
     }
-    read.insert(param);
+    const slang::ast::Scope* holder = param->getParentScope();
+    if (holder == nullptr || holder->getContainingInstance() != body) return;
+    read.insert(param->location);
   }
 
   using PatternVisitor::handle;
@@ -115,11 +141,12 @@ struct ReadsOfParameters : PatternVisitor<ReadsOfParameters> {
   }
 };
 
-// The parameters of `own` named by the value `param`'s declaration writes.
+// The parameters of `own`, the declarations of `body`, named by the value
+// `param`'s declaration writes.
 auto InitializerReads(
-    const slang::ast::ParameterSymbol& param, const ParameterSet& own)
-    -> ParameterSet {
-  ReadsOfParameters reads(own);
+    const slang::ast::ParameterSymbol& param, const ParameterDeclarations& own,
+    const slang::ast::InstanceBodySymbol& body) -> ParameterSet {
+  ReadsOfParameters reads(own, body);
   if (const slang::ast::Expression* declared =
           ValueWrittenAtDeclaration(param)) {
     declared->visit(reads);
@@ -166,8 +193,8 @@ auto IsBuiltByTheRoot(const slang::ast::InstanceSymbol& inst) -> bool {
 auto ParametersOf(const slang::ast::InstanceSymbol& inst)
     -> ParametersOfInstance {
   const slang::ast::InstanceBodySymbol& read_through = CanonicalBodyOf(inst);
-  const ParameterSet own = ValueParametersOf(read_through);
-  ReadsOfParameters reads(own);
+  const ParameterDeclarations own = ParameterDeclarationsOf(read_through);
+  ReadsOfParameters reads(own, read_through);
   read_through.visit(reads);
 
   const auto declared = read_through.getParameters();
@@ -195,20 +222,19 @@ auto ParametersOf(const slang::ast::InstanceSymbol& inst)
   // What the code reads, and what each such parameter's own declaration reads
   // in turn where the object works its value out.
   ParameterSet needed;
-  std::vector<const slang::ast::ParameterSymbol*> pending(
+  std::vector<slang::SourceLocation> pending(
       reads.read.begin(), reads.read.end());
   while (!pending.empty()) {
-    const slang::ast::ParameterSymbol* param = pending.back();
+    const slang::SourceLocation at = pending.back();
     pending.pop_back();
-    if (!needed.insert(param).second) continue;
-    if (CanBeSupplied(*param) || param->isFromGenvar() ||
-        given_a_value(*param)) {
+    if (!needed.insert(at).second) continue;
+    const slang::ast::ParameterSymbol& param = *own.at(at);
+    if (CanBeSupplied(param) || param.isFromGenvar() || given_a_value(param)) {
       continue;
     }
-    for (const slang::ast::ParameterSymbol* read :
-         InitializerReads(*param, own)) {
-      pending.push_back(read);
-    }
+    std::ranges::copy(
+        InitializerReads(param, own, read_through),
+        std::back_inserter(pending));
   }
 
   // The design root builds a top as a parent leaving every parameter to its
@@ -219,7 +245,7 @@ auto ParametersOf(const slang::ast::InstanceSymbol& inst)
   const auto supplied_here = [&](const slang::ast::ParameterSymbol& param) {
     return param.isFromGenvar() ||
            (CanBeSupplied(param) && !IsBuiltByTheRoot(inst) &&
-            needed.contains(&param));
+            needed.contains(param.location));
   };
   for (const slang::ast::ParameterSymbolBase* base : declared) {
     const auto* param = base->symbol.as_if<slang::ast::ParameterSymbol>();
@@ -231,67 +257,71 @@ auto ParametersOf(const slang::ast::InstanceSymbol& inst)
   // is worked out by each object, and one written from no such value is the
   // constant it was settled to. Found by spreading from each handed value to
   // the declarations reading it, and from those to the ones reading them.
-  std::unordered_map<
-      const slang::ast::ParameterSymbol*,
-      std::vector<const slang::ast::ParameterSymbol*>>
+  std::unordered_map<slang::SourceLocation, std::vector<slang::SourceLocation>>
       read_by;
-  std::vector<const slang::ast::ParameterSymbol*> spreading;
-  for (const slang::ast::ParameterSymbol* param : own) {
-    if (supplied_here(*param)) spreading.push_back(param);
+  std::vector<slang::SourceLocation> spreading;
+  for (const auto& [at, param] : own) {
+    if (supplied_here(*param)) spreading.push_back(at);
     if (CanBeSupplied(*param) || given_a_value(*param) ||
         DeclaredInAClass(*param)) {
       continue;
     }
-    for (const slang::ast::ParameterSymbol* read :
-         InitializerReads(*param, own)) {
-      read_by[read].push_back(param);
+    for (const slang::SourceLocation read :
+         InitializerReads(*param, own, read_through)) {
+      read_by[read].push_back(at);
     }
   }
   ParameterSet varying;
   while (!spreading.empty()) {
-    const slang::ast::ParameterSymbol* param = spreading.back();
+    const slang::SourceLocation at = spreading.back();
     spreading.pop_back();
-    if (!varying.insert(param).second) continue;
-    if (const auto readers = read_by.find(param); readers != read_by.end()) {
-      spreading.insert(
-          spreading.end(), readers->second.begin(), readers->second.end());
+    if (!varying.insert(at).second) continue;
+    if (const auto readers = read_by.find(at); readers != read_by.end()) {
+      std::ranges::copy(readers->second, std::back_inserter(spreading));
     }
   }
-  for (const slang::ast::ParameterSymbol* param : own) {
-    ParameterValueSource source = ParameterValueSource::kSettledAtElaboration;
+  for (const auto& [at, param] : own) {
     if (supplied_here(*param)) {
-      source = ParameterValueSource::kSuppliedAtConstruction;
-    } else if (needed.contains(param) && varying.contains(param)) {
-      source = ParameterValueSource::kComputedAtConstruction;
+      out.sources.emplace(at, ParameterValueSource::kSuppliedAtConstruction);
+    } else if (needed.contains(at) && varying.contains(at)) {
+      out.sources.emplace(at, ParameterValueSource::kComputedAtConstruction);
     }
-    out.sources.emplace(as_handed(*param), source);
   }
 
   return out;
 }
 
-// A copy is known by where its declaration is written rather than by its
-// syntax, since the front end makes a loop's index anew in each instance it
-// expands the loop for (LRM 27.4), and one written nowhere could not be told
-// from another, so it is not merged in. A value with no compiled form cannot
-// be compared as one, so it is merged in as differing.
-void ParametersHeldAlike::MergeIn(const ParametersOfInstance& parameters) {
-  for (const auto& [param, source] : parameters.sources) {
-    switch (source) {
-      case ParameterValueSource::kSettledAtElaboration:
-        continue;
-      case ParameterValueSource::kSuppliedAtConstruction:
-      case ParameterValueSource::kComputedAtConstruction:
-        break;
-    }
-    if (!param->location.valid()) continue;
-    auto value = MakeConstantValue(
-        param->getValue(), param->getType(), source::SpanId{});
-    std::optional<hir::ConstantValue> held =
-        value ? std::optional{*std::move(value)} : std::nullopt;
-    const auto [kept, first] = values_.try_emplace(param->location, held);
-    if (!first && kept->second != held) kept->second = std::nullopt;
-  }
+auto ParametersOfInstance::ValueSourceOf(
+    const slang::ast::ParameterSymbol& param) const -> ParameterValueSource {
+  const auto found = sources.find(param.location);
+  return found == sources.end() ? ParameterValueSource::kSettledAtElaboration
+                                : found->second;
+}
+
+// Every copy of a declaration is merged in, since the front end makes a loop's
+// index anew in each block it builds (LRM 27.4), each holding the value of
+// that block. The copies are read off the body the instance is read through,
+// which the front end shares only between instances given the same values. A
+// value with no compiled form cannot be compared as one, so it is merged in as
+// differing.
+void ParametersHeldAlike::MergeIn(const slang::ast::InstanceSymbol& inst) {
+  const ParametersOfInstance parameters = ParametersOf(inst);
+  VisitValueParameters(
+      CanonicalBodyOf(inst), [&](const slang::ast::ParameterSymbol& param) {
+        switch (parameters.ValueSourceOf(param)) {
+          case ParameterValueSource::kSettledAtElaboration:
+            return;
+          case ParameterValueSource::kSuppliedAtConstruction:
+          case ParameterValueSource::kComputedAtConstruction:
+            break;
+        }
+        auto value = MakeConstantValue(
+            param.getValue(), param.getType(), source::SpanId{});
+        std::optional<hir::ConstantValue> held =
+            value ? std::optional{*std::move(value)} : std::nullopt;
+        const auto [kept, first] = values_.try_emplace(param.location, held);
+        if (!first && kept->second != held) kept->second = std::nullopt;
+      });
 }
 
 auto ParametersHeldAlike::HoldsAlike(

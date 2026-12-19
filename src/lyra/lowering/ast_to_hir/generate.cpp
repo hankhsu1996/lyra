@@ -34,17 +34,20 @@ namespace {
 // reaches outward resolves through the scopes holding the block. A block
 // holding a refused member is left without a body, as an alternative no
 // construction selected is: its unit lowers to nothing, so nothing reads it.
+// What the block declares is declared while it lowers, and let go after.
 auto LowerGenerateBlock(
-    UnitLowerer& unit_lowerer, const slang::ast::Scope& block,
+    UnitLowerer& unit_lowerer, const slang::ast::GenerateBlockSymbol& block,
     const WalkFrame& frame) -> hir::BlockConstruction {
-  StructuralScopeLowerer body(unit_lowerer, block);
-  const slang::ast::Scope& holder = *block.asSymbol().getParentScope();
-  std::optional<BuiltScope> lowered = body.Run(frame.WithDeclaringScope(
-      unit_lowerer.DeclaringScopeChain(holder), &holder));
-  if (!lowered) return hir::BlockConstruction{.body = {}, .built = {}};
-  return hir::BlockConstruction{
-      .body = unit_lowerer.InternBlockBody(std::move(lowered->scope)),
-      .built = std::move(lowered->construction)};
+  return unit_lowerer.WithBlockDeclared(block, [&] {
+    StructuralScopeLowerer body(unit_lowerer, block);
+    const slang::ast::Scope& holder = *block.getParentScope();
+    std::optional<BuiltScope> lowered = body.Run(frame.WithDeclaringScope(
+        unit_lowerer.DeclaringScopeChain(holder), &holder));
+    if (!lowered) return hir::BlockConstruction{.body = {}, .built = {}};
+    return hir::BlockConstruction{
+        .body = unit_lowerer.InternBlockBody(std::move(lowered->scope)),
+        .built = std::move(lowered->construction)};
+  });
 }
 
 // The name the scope declaring a generate construct gives one of its blocks,

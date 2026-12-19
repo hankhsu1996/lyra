@@ -53,22 +53,35 @@ class InstanceSymbol;
 
 namespace lyra::lowering::ast_to_hir {
 
-// What one lowering publishes, declared from `instance` under `names`, or
-// nothing where it fails to declare.
+// Takes each generate block's class as a lowering publishes it, with what the
+// lowering has published so far, every block a block holds before that block.
+// The classes taken this way are not kept in what the lowering publishes.
+using BlockClassConsumer = std::function<void(
+    const hir::UnitSignature& published,
+    const hir::ScopeClassSignature& block)>;
+
+// What one lowering publishes, declared from `instance` under `names` with
+// each block's class handed to `block_classes` instead, or nothing where it
+// fails to declare.
 using DeclareLowering = std::function<std::optional<hir::UnitSignature>(
-    const slang::ast::InstanceSymbol& instance, const InstanceNames& names)>;
+    const slang::ast::InstanceSymbol& instance, const InstanceNames& names,
+    const BlockClassConsumer& block_classes)>;
+
+// The digest of each generate block's class, by the body holding it and where
+// the block stands there.
+using BlockClasses = std::map<
+    std::pair<const slang::ast::InstanceBodySymbol*, support::DefPath>,
+    std::uint64_t>;
 
 // The naming of the stage that lowers bodies: another instance by the unit its
 // lowering is, and a block by the class it is inside its unit.
 class UnitNames final : public InstanceNames {
  public:
   UnitNames(
-      std::unordered_map<const slang::ast::InstanceBodySymbol*, std::string>
+      std::unordered_map<const slang::ast::InstanceBodySymbol*, std::uint64_t>
           unit_of,
-      std::map<
-          std::pair<const slang::ast::InstanceBodySymbol*, support::DefPath>,
-          std::uint64_t>
-          block_class_of,
+      std::unordered_map<std::uint64_t, std::string> unit_names,
+      BlockClasses block_class_of,
       std::unordered_map<
           const slang::ast::InstanceBodySymbol*,
           const slang::ast::InstanceBodySymbol*>
@@ -77,6 +90,7 @@ class UnitNames final : public InstanceNames {
           virtual_interface_instances,
       const GenerateConstructs& generates)
       : unit_of_(std::move(unit_of)),
+        unit_names_(std::move(unit_names)),
         block_class_of_(std::move(block_class_of)),
         serving_body_of_(std::move(serving_body_of)),
         virtual_interface_instances_(std::move(virtual_interface_instances)),
@@ -90,20 +104,22 @@ class UnitNames final : public InstanceNames {
   [[nodiscard]] auto BlockStepOf(const slang::ast::GenerateBlockSymbol& block)
       const -> support::GenerateBlockStep override;
 
+  // The class path of every generate block the lowering of `inst` built, as
+  // its unit publishes the block's class.
+  [[nodiscard]] auto BlockClassPathsOf(const slang::ast::InstanceSymbol& inst)
+      const -> std::vector<support::DefPath>;
+
  private:
   // The body whose lowering serves `body`.
   [[nodiscard]] auto ServingBodyOf(const slang::ast::InstanceBodySymbol& body)
       const -> const slang::ast::InstanceBodySymbol&;
 
-  // The unit of each lowering, by the body it is lowered from.
-  std::unordered_map<const slang::ast::InstanceBodySymbol*, std::string>
+  // The digest of the unit of each lowering, by the body it is lowered from.
+  std::unordered_map<const slang::ast::InstanceBodySymbol*, std::uint64_t>
       unit_of_;
-  // The digest of each generate block's class, by the body holding it and
-  // where the block stands there.
-  std::map<
-      std::pair<const slang::ast::InstanceBodySymbol*, support::DefPath>,
-      std::uint64_t>
-      block_class_of_;
+  // The name of each unit, by its digest.
+  std::unordered_map<std::uint64_t, std::string> unit_names_;
+  BlockClasses block_class_of_;
   // The body of the instance of the design serving each body of a virtual
   // interface instance, or inside one, where the design holds an instance
   // elaborated alike; such a body is lowered by none.

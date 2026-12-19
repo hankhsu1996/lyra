@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <deque>
 #include <expected>
 #include <format>
+#include <iterator>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -74,6 +77,11 @@ namespace lyra::lowering::ast_to_hir {
 
 namespace {
 
+// How many times a lowering's declarations were worked out from the front end,
+// and how many bodies were lowered.
+const base::WorkCounter kDeclarations{"declarations"};
+const base::WorkCounter kLowerings{"lowerings"};
+
 auto ScopeLoweredFor(const slang::ast::Symbol& home)
     -> const slang::ast::Scope& {
   const slang::ast::Symbol& lowered =
@@ -140,6 +148,35 @@ auto AddedByBind(const slang::ast::Symbol& member) -> bool {
   return false;
 }
 
+// Records what a scope's declaration walk made of `key`. The walk reaches each
+// declaration once, so a second record of one is a compiler bug.
+template <typename Map, typename Key, typename Value>
+void RecordOnce(Map& map, Key key, Value value, std::string_view what) {
+  if (!map.emplace(key, std::move(value)).second) {
+    throw InternalError(
+        std::format(
+            "UnitLowerer: the declaration walk of a scope reached {} twice",
+            what));
+  }
+}
+
+// The innermost declared scope declaring `key` and what it made of it, or
+// nothing where none does. A declaration of a scope not declared now is
+// reached through what that scope published.
+template <typename Map, typename Key>
+auto FindInDeclaredScopes(
+    const std::deque<DeclaredScope>& open, Map DeclaredScope::* in, Key key)
+    -> std::optional<
+        std::pair<const DeclaredScope*, const typename Map::mapped_type*>> {
+  for (const DeclaredScope& scope : std::views::reverse(open)) {
+    const Map& map = scope.*in;
+    if (const auto found = map.find(key); found != map.end()) {
+      return std::pair{&scope, &found->second};
+    }
+  }
+  return std::nullopt;
+}
+
 }  // namespace
 
 UnitLowerer::UnitLowerer(
@@ -186,23 +223,26 @@ auto UnitLowerer::Declare(diag::DiagnosticSink& sink) -> bool {
       "declare unit", [&] { return unit_.name; });
   return RunPhase(sink, [&] {
     const auto in_unit = diag::FailureContext::InUnit(unit_.source_name);
-    return DeclareOwn();
+    return DeclareOwn(nullptr);
   });
 }
 
-auto UnitLowerer::DescribeForGrouping(diag::DiagnosticSink& sink) -> bool {
+auto UnitLowerer::DescribeForGrouping(
+    diag::DiagnosticSink& sink, const BlockClassConsumer& block_classes)
+    -> bool {
   const profiling::TimeTraceScope traced(
       "describe lowering", [&] { return lowering_; });
   return RunPhase(sink, [&] {
     const auto in_lowering = diag::FailureContext::InLowering(lowering_);
-    return DeclareOwn();
+    return DeclareOwn(&block_classes);
   });
 }
 
-auto UnitLowerer::DeclareOwn() -> bool {
+auto UnitLowerer::DeclareOwn(const BlockClassConsumer* block_classes) -> bool {
+  kDeclarations.Add(1);
   {
     const profiling::TimeTraceScope step("declare structural identities");
-    DeclareStructuralIdentities(*scope_, hir::UnitScopeClassPath());
+    DeclareStructuralIdentities(*scope_);
   }
   {
     const profiling::TimeTraceScope step("declare classes");
@@ -219,7 +259,7 @@ auto UnitLowerer::DeclareOwn() -> bool {
     }
   }
   const profiling::TimeTraceScope step("publish signature");
-  if (auto r = PublishSignature(); !r) {
+  if (auto r = PublishSignature(block_classes); !r) {
     Report(std::move(r.error()));
     return false;
   }
@@ -285,6 +325,10 @@ auto UnitLowerer::LowerBodies(
     const hir::UnitSignatures& signatures, Bodies& implementations,
     const ParametersHeldAlike& held_alike, diag::DiagnosticSink& sink)
     -> std::optional<hir::Lowering> {
+  // A body is lowered against what its unit publishes, so what this lowering
+  // declares has to be that; grouping put it in the unit by comparing less than
+  // the whole, and this is where the whole is held to it.
+  signatures.VerifyPublishedAlike(signature_);
   signatures_.emplace(signatures, unit_.name, reads_);
   held_alike_ = &held_alike;
   return RunPhase(sink, [&] {
@@ -352,12 +396,6 @@ auto UnitLowerer::BuildsObjects() const -> bool {
   return body == nullptr ||
          VirtualInterfaceInstanceOf(InstantiationOf(*body)) == nullptr;
 }
-
-namespace {
-
-const base::WorkCounter kLowerings{"lowerings"};
-
-}  // namespace
 
 auto UnitLowerer::LowerOwnScope() -> std::optional<BuiltScope> {
   const profiling::TimeTraceScope traced(
@@ -429,41 +467,280 @@ auto UnitLowerer::NextScopeFrameId() -> ScopeFrameId {
 // own kind in this scope, which is the arena index the body pass assigns, so a
 // call or a hierarchical reference resolves regardless of source order
 // (LRM 13.4.2, 23.9).
-void UnitLowerer::DeclareStructuralIdentities(
-    const slang::ast::Scope& scope, support::DefPath class_path) {
-  const ScopeFrameId frame = NextScopeFrameId();
-  scope_frames_.emplace(&scope, frame);
-  ScopeDeclarations& decls = scope_declarations_[&scope];
-  ScopePublicationRecord& published = scope_publications_[&scope];
-  published.class_path = std::move(class_path);
-  publishing_scopes_.push_back(&scope);
+auto UnitLowerer::DeclareStructuralIdentities(const slang::ast::Scope& scope)
+    -> DeclaredScope& {
+  DeclaredScope& into = declared_scopes_.emplace_back();
+  into.scope = &scope;
+  into.frame = NextScopeFrameId();
+  into.publication.class_path = ClassPathOf(scope);
   for (const auto& member : OwnMembersOf(scope)) {
-    DeclareMemberIdentities(member, decls, published, frame);
+    DeclareMemberIdentities(member, into);
   }
   // A `disable` names a block or task by static identity (LRM 9.6.2), so it can
   // name one whose body lowers later, lives in another process entirely, or
   // stands in a block instance its body was not lowered from.
-  DeclareProceduralScopes(scope, scope, *this, decls.procedural_scopes);
+  DeclareProceduralScopes(
+      scope, scope, *this, into.declarations.procedural_scopes);
+  return into;
 }
 
-void UnitLowerer::DeclareBlockIdentities(
-    const slang::ast::GenerateBlockSymbol& block,
-    const ScopePublicationRecord& holder) {
-  DeclareStructuralIdentities(
-      block, support::Extended(holder.class_path, Names().BlockStepOf(block)));
+auto UnitLowerer::ClassPathOf(const slang::ast::Scope& scope) const
+    -> support::DefPath {
+  if (&scope == scope_) return hir::UnitScopeClassPath();
+  const auto* block = scope.asSymbol().as_if<slang::ast::GenerateBlockSymbol>();
+  if (block == nullptr) {
+    throw InternalError(
+        "UnitLowerer::ClassPathOf: a structural scope is the unit's own or a "
+        "generate block inside it");
+  }
+  // A loop's block answers to the loop's label (LRM 27.4), so it is a step of
+  // the scope holding the loop.
+  const slang::ast::Scope* holder = block->getParentScope();
+  if (holder->asSymbol().kind == slang::ast::SymbolKind::GenerateBlockArray) {
+    holder = holder->asSymbol().getParentScope();
+  }
+  return support::Extended(ClassPathOf(*holder), Names().BlockStepOf(*block));
 }
+
+auto UnitLowerer::FindDeclaredScope(const slang::ast::Scope& scope)
+    -> DeclaredScope* {
+  for (DeclaredScope& declared : std::views::reverse(declared_scopes_)) {
+    if (declared.scope == &scope) return &declared;
+  }
+  return nullptr;
+}
+
+auto UnitLowerer::FindDeclaredScope(const slang::ast::Scope& scope) const
+    -> const DeclaredScope* {
+  for (const DeclaredScope& declared : std::views::reverse(declared_scopes_)) {
+    if (declared.scope == &scope) return &declared;
+  }
+  return nullptr;
+}
+
+auto UnitLowerer::FindScopeFrame(const slang::ast::Scope& scope) const
+    -> std::optional<ScopeFrameId> {
+  const DeclaredScope* declared = FindDeclaredScope(scope);
+  if (declared == nullptr) return std::nullopt;
+  return declared->frame;
+}
+
+auto UnitLowerer::BlocksBuiltIn(const slang::ast::Scope& scope) const
+    -> std::vector<const slang::ast::GenerateBlockSymbol*> {
+  std::vector<const slang::ast::GenerateBlockSymbol*> built;
+  for (const auto& member : OwnMembersOf(scope)) {
+    if (const auto* array =
+            member.as_if<slang::ast::GenerateBlockArraySymbol>()) {
+      std::ranges::copy(array->entries, std::back_inserter(built));
+      continue;
+    }
+    const auto* block = member.as_if<slang::ast::GenerateBlockSymbol>();
+    if (block == nullptr || !Generates().OpensItsConstruct(*block)) continue;
+    for (const auto* arm : Generates().AlternativesOf(*block)) {
+      if (!arm->isUninstantiated) built.push_back(arm);
+    }
+  }
+  return built;
+}
+
+namespace {
+
+// A loop generate elaborates each iteration into a block of its own
+// (LRM 27.4), and a name reaching one means that block. How many scopes the
+// construct compiles to belongs to where its bodies are built, so a name
+// resolves here without it. The loop is one construct however many blocks it
+// counted out: how many is a value of the construction that runs it, so a loop
+// that counted none is declared like any other, and each block is a block of
+// that construct, read off the loop holding it.
+void DeclareLoopGenerate(
+    const slang::ast::GenerateBlockArraySymbol& array, DeclaredScope& into) {
+  const hir::GenerateId generate = into.declarations.generates.Declare();
+  RecordOnce(into.loop_generate_bindings, &array, generate, "a loop generate");
+  into.publication.generates.emplace_back(
+      ScopePublicationRecord::Loop{.id = generate, .loop = &array});
+}
+
+// A name a view defines and offers only for reading stands for an expression
+// this unit evaluates (LRM 25.5.4), which is a subroutine of this scope and
+// takes its identity here with every other, so the signature can name it
+// before any body is lowered. Every other name a view offers designates
+// storage, which is reached rather than asked for.
+//
+// What a view publishes is only the names it defines: an item written as a
+// plain identifier is the interface's own item serving twice (LRM 25.5.4),
+// already published as a member.
+void DeclareModportEvaluators(
+    const slang::ast::ModportSymbol& modport, DeclaredScope& into) {
+  ScopePublicationRecord& published = into.publication;
+  ScopePublicationRecord::View view{.modport = &modport, .names = {}};
+  for (const auto& item : MembersOf(modport)) {
+    const auto* port = item.as_if<slang::ast::ModportPortSymbol>();
+    if (port == nullptr || !ViewDefinesTheName(*port)) continue;
+    if (ViewNameDesignatesStorage(*port)) {
+      view.names.emplace_back(ScopePublicationRecord::ViewPlace{.port = port});
+      continue;
+    }
+    const hir::StructuralSubroutineId id =
+        into.declarations.structural_subroutines.Declare();
+    RecordOnce(
+        into.evaluator_bindings, &ViewExpressionOf(*port), id, "a view's name");
+    view.names.emplace_back(ScopePublicationRecord::ViewComputed{.port = port});
+    published.callables.Add(
+        ScopePublicationRecord::ViewRead{
+            .modport = &modport, .port = port, .id = id});
+  }
+  published.views.push_back(std::move(view));
+}
+
+// A named clocking block clocks a sequence or property it declares wherever the
+// declaration is instantiated (LRM 14.13, 16.16), and another unit reaches the
+// declaration through a name. The clocking event's operands and qualifiers name
+// this scope's declarations, so each is an expression this unit evaluates for
+// that unit, a subroutine of this scope as a view's computed name is. A block
+// with no name is reached by no name, and is never another unit's clock.
+void DeclareClockingEvaluators(
+    const slang::ast::ClockingBlockSymbol& block, DeclaredScope& into) {
+  if (block.name.empty()) return;
+  ScopePublicationRecord& published = into.publication;
+  const auto evaluator = [&](const slang::ast::Expression& expression,
+                             EvaluatorAnswer answer, std::string name) {
+    const hir::StructuralSubroutineId id =
+        into.declarations.structural_subroutines.Declare();
+    RecordOnce(
+        into.evaluator_bindings, &expression, id,
+        "a clocking event's expression");
+    return published.callables.Add(
+        ScopePublicationRecord::ClockingExpression{
+            .block = &block,
+            .expression = &expression,
+            .answer = answer,
+            .name = std::move(name),
+            .id = id});
+  };
+  ScopePublicationRecord::Clocking clocking{.block = &block, .events = {}};
+  const std::vector<const slang::ast::SignalEventControl*> events =
+      ClockingEventsOf(block);
+  for (std::size_t at = 0; at < events.size(); ++at) {
+    const slang::ast::SignalEventControl& event = *events[at];
+    const hir::PublishedCallableId operand = evaluator(
+        event.expr, EvaluatorAnswer::kValue, ClockingEventName(block.name, at));
+    std::optional<hir::PublishedCallableId> condition;
+    if (event.iffCondition != nullptr) {
+      condition = evaluator(
+          *event.iffCondition, EvaluatorAnswer::kCondition,
+          ClockingConditionName(block.name, at));
+    }
+    clocking.events.push_back(
+        ScopePublicationRecord::ClockingEntry{
+            .event = &event, .operand = operand, .condition = condition});
+  }
+  published.clockings.Add(std::move(clocking));
+}
+
+// A clocking block is storage of every instance of its scope (LRM 14.7), held
+// under the block's name: each input clockvar is the variable holding what it
+// last sampled (LRM 14.13), the block's name stands for an event (LRM 14.10),
+// and an output drives its signal from a variable inside the block, which
+// every drive of it writes (LRM 14.16, 14.16.2), one variable onto which all
+// the scope's outputs share. What lands a drive of an output is the scope's,
+// since the output's skew is the instance's (LRM 14.4). What a use reaches is
+// published, so that a unit reaching the block through a port, a virtual
+// interface or a hierarchical name reaches the same storage and the same
+// landing. An unnamed block is the default clocking (LRM 14.12), reached by no
+// name but counted by every cycle delay of its scope.
+void DeclareClockingStorage(
+    const slang::ast::ClockingBlockSymbol& block, DeclaredScope& into) {
+  // A global clocking block names only an event (LRM 14.14), which nothing here
+  // carries.
+  if (block.isGlobal) return;
+  ScopeDeclarations& decls = into.declarations;
+  ScopePublicationRecord& published = into.publication;
+  const support::DefPath within = support::Extended(
+      published.class_path,
+      support::ClockingBlockStep{.name = std::string{block.name}});
+  using Holds = ScopePublicationRecord::ClockingVariable::Holds;
+  const auto variable = [&](std::string name, Holds holds,
+                            const slang::ast::Symbol* symbol,
+                            const support::DefPath& holder) {
+    const hir::StructuralDataObjectId id =
+        decls.structural_data_objects.Declare();
+    published.members.Add(
+        ScopePublicationRecord::ClockingVariable{
+            .name = std::move(name),
+            .within = holder,
+            .holds = holds,
+            .symbol = symbol,
+            .id = id});
+    return id;
+  };
+  // A variable output's driving variable is the one every output onto that
+  // variable shares, whichever block of the scope declares it.
+  const auto driving_variable_of =
+      [&](const slang::ast::ClockVarSymbol& clockvar) {
+        DrivingVariableNaming naming = DrivingVariableNamingOf(clockvar);
+        if (!naming.held_by_scope) {
+          return variable(std::move(naming.name), &clockvar, nullptr, within);
+        }
+        const slang::ast::VariableSymbol* signal =
+            std::get<VariableSignal>(OutputSignalOf(clockvar)).variable;
+        const auto [shared, first] =
+            into.clocking_driving_variable_bindings.try_emplace(signal);
+        if (first) {
+          shared->second = variable(
+              std::move(naming.name), &clockvar, nullptr, published.class_path);
+        }
+        return shared->second;
+      };
+  DeclaredClocking declared{
+      .home_frame = into.frame,
+      .id = decls.clocking_blocks.Declare(),
+      .block_event =
+          variable(ClockingBlockEventName(), hir::EventType{}, nullptr, within),
+      .clockvars = {}};
+  std::uint32_t position = 0;
+  for (const auto& clockvar :
+       MembersOfType<slang::ast::ClockVarSymbol>(block)) {
+    DeclaredClockvar parts{
+        .position = hir::ClockvarId{.value = position++},
+        .sample = std::nullopt,
+        .driving = std::nullopt};
+    if (IsClockingInput(clockvar) && !InputRefusal(clockvar).has_value()) {
+      parts.sample =
+          variable(std::string{clockvar.name}, &clockvar, &clockvar, within);
+      RecordOnce(
+          into.data_object_bindings, &clockvar, *parts.sample,
+          "an input clockvar");
+    }
+    if (IsClockingOutput(clockvar) && !OutputRefusal(clockvar).has_value()) {
+      parts.driving = driving_variable_of(clockvar);
+      published.callables.Add(
+          ScopePublicationRecord::ClockingLanding{
+              .name = ClockingLandingName(block.name, clockvar.name),
+              .lands = hir::ClockingOutputLanding{
+                  .block = declared.id, .clockvar = parts.position}});
+    }
+    declared.clockvars.emplace(&clockvar, parts);
+  }
+  RecordOnce(
+      into.clocking_bindings, &block, std::move(declared), "a clocking block");
+}
+
+}  // namespace
 
 // Every slang symbol kind is listed and there is no `default`, so a kind a
 // newer front end adds fails to compile here instead of silently getting no
 // identity.
 void UnitLowerer::DeclareMemberIdentities(
-    const slang::ast::Symbol& member, ScopeDeclarations& decls,
-    ScopePublicationRecord& published, ScopeFrameId frame) {
+    const slang::ast::Symbol& member, DeclaredScope& into) {
   using slang::ast::SymbolKind;
+  ScopeDeclarations& decls = into.declarations;
+  ScopePublicationRecord& published = into.publication;
   // An instance is reached by a hierarchical name stepping onto it (LRM 23.6).
   const auto declare_instance = [&](std::vector<slang::ConstantRange> ranges) {
     const hir::InstanceMemberId id = decls.instance_members.Declare();
-    MapOwnedChildBinding(member, frame, id);
+    RecordOnce(
+        into.owned_child_bindings, &member, DeclaredOwnedChild{id},
+        "an instance");
     published.members.Add(
         ScopePublicationRecord::Instance{
             .symbol = &member, .id = id, .ranges = std::move(ranges)});
@@ -471,13 +748,11 @@ void UnitLowerer::DeclareMemberIdentities(
   switch (member.kind) {
     case SymbolKind::GenerateBlock:
       DeclareConditionalGenerate(
-          member.as<slang::ast::GenerateBlockSymbol>(), decls, published,
-          frame);
+          member.as<slang::ast::GenerateBlockSymbol>(), into);
       return;
     case SymbolKind::GenerateBlockArray:
       DeclareLoopGenerate(
-          member.as<slang::ast::GenerateBlockArraySymbol>(), decls, published,
-          frame);
+          member.as<slang::ast::GenerateBlockArraySymbol>(), into);
       return;
     case SymbolKind::Instance:
       declare_instance({});
@@ -492,25 +767,22 @@ void UnitLowerer::DeclareMemberIdentities(
       }
       return;
     case SymbolKind::Subroutine:
-      DeclareSubroutine(
-          member.as<slang::ast::SubroutineSymbol>(), decls, published, frame);
+      DeclareSubroutine(member.as<slang::ast::SubroutineSymbol>(), into);
       return;
     case SymbolKind::MethodPrototype:
       DeclareExternSubroutine(
-          member.as<slang::ast::MethodPrototypeSymbol>(), decls, published,
-          frame);
+          member.as<slang::ast::MethodPrototypeSymbol>(), into);
       return;
     // An anonymous program opens no scope: what it declares are members of
     // this one (LRM 24.6).
     case SymbolKind::AnonymousProgram:
       for (const auto& item :
            OwnMembersOf(member.as<slang::ast::AnonymousProgramSymbol>())) {
-        DeclareMemberIdentities(item, decls, published, frame);
+        DeclareMemberIdentities(item, into);
       }
       return;
     case SymbolKind::Modport:
-      DeclareModportEvaluators(
-          member.as<slang::ast::ModportSymbol>(), decls, published);
+      DeclareModportEvaluators(member.as<slang::ast::ModportSymbol>(), into);
       return;
     // A port's default is an expression of this unit, evaluated in its scope
     // for an instance that leaves the port unconnected (LRM 23.2.2.4), so it
@@ -520,15 +792,16 @@ void UnitLowerer::DeclareMemberIdentities(
           port.getInitializer() != nullptr) {
         const hir::StructuralSubroutineId id =
             decls.structural_subroutines.Declare();
-        MapEvaluator(*port.getInitializer(), id);
+        RecordOnce(
+            into.evaluator_bindings, port.getInitializer(), id,
+            "a port's default");
         published.callables.Add(
             ScopePublicationRecord::PortDefault{.port = &port, .id = id});
       }
       return;
     case SymbolKind::ProceduralBlock:
       DeclareProceduralBlock(
-          member.as<slang::ast::ProceduralBlockSymbol>(), decls, published,
-          frame);
+          member.as<slang::ast::ProceduralBlockSymbol>(), into);
       return;
     // A hierarchical name reaches storage of any scope (LRM 23.6), and a
     // sibling generate block lowers whole before this scope's own storage is
@@ -538,7 +811,7 @@ void UnitLowerer::DeclareMemberIdentities(
       const auto& value = member.as<slang::ast::ValueSymbol>();
       const hir::StructuralDataObjectId id =
           decls.structural_data_objects.Declare();
-      MapStructuralDataObjectBinding(value, frame, id);
+      RecordOnce(into.data_object_bindings, &value, id, "a variable or a net");
       published.members.Add(
           ScopePublicationRecord::DataObject{
               .symbol = &value, .id = id, .holder = published.class_path});
@@ -555,7 +828,7 @@ void UnitLowerer::DeclareMemberIdentities(
       if (!HeldByEachObject(param)) return;
       const hir::StructuralDataObjectId id =
           decls.structural_data_objects.Declare();
-      MapStructuralDataObjectBinding(param, frame, id);
+      RecordOnce(into.data_object_bindings, &param, id, "a parameter");
       published.members.Add(
           ScopePublicationRecord::DataObject{
               .symbol = &param, .id = id, .holder = published.class_path});
@@ -568,7 +841,7 @@ void UnitLowerer::DeclareMemberIdentities(
     case SymbolKind::InterfacePort: {
       const auto& port = member.as<slang::ast::InterfacePortSymbol>();
       const hir::InterfacePortId id = decls.interface_ports.Declare();
-      MapInterfacePortBinding(port, frame, id);
+      RecordOnce(into.interface_port_bindings, &port, id, "an interface port");
       published.members.Add(
           ScopePublicationRecord::InterfacePort{.symbol = &port, .id = id});
       return;
@@ -607,7 +880,6 @@ void UnitLowerer::DeclareMemberIdentities(
     case SymbolKind::UnpackedStructType:
     case SymbolKind::PackedUnionType:
     case SymbolKind::UnpackedUnionType:
-    case SymbolKind::CovergroupType:
     case SymbolKind::VoidType:
     case SymbolKind::NullType:
     case SymbolKind::CHandleType:
@@ -667,8 +939,21 @@ void UnitLowerer::DeclareMemberIdentities(
       return;
     case SymbolKind::ClockingBlock: {
       const auto& block = member.as<slang::ast::ClockingBlockSymbol>();
-      DeclareClockingEvaluators(block, decls, published);
-      DeclareClockingStorage(block, decls, published, frame);
+      DeclareClockingEvaluators(block, into);
+      DeclareClockingStorage(block, into);
+      return;
+    }
+    // One sampled where a block of the instance begins or ends is told so by a
+    // cell the instance keeps for the covergroup's type (LRM 19.3); the type
+    // itself is interned where it is declared, as a class is.
+    case SymbolKind::CovergroupType: {
+      const auto& covergroup = member.as<slang::ast::CovergroupType>();
+      const slang::ast::TimingControl* event = covergroup.getCoverageEvent();
+      if (DeclaredInAnInstance(covergroup) && event != nullptr &&
+          event->kind == slang::ast::TimingControlKind::BlockEventList) {
+        published.members.Add(
+            ScopePublicationRecord::CovergroupEvent{.symbol = &covergroup});
+      }
       return;
     }
   }
@@ -683,39 +968,18 @@ void UnitLowerer::DeclareMemberIdentities(
 // carries no runtime object and so declares nothing of its own, but it is
 // still one of the construct's and is named as such.
 void UnitLowerer::DeclareConditionalGenerate(
-    const slang::ast::GenerateBlockSymbol& block, ScopeDeclarations& decls,
-    ScopePublicationRecord& published, ScopeFrameId frame) {
+    const slang::ast::GenerateBlockSymbol& block, DeclaredScope& into) const {
   if (!Generates().OpensItsConstruct(block)) return;
-  const hir::GenerateId generate = decls.generates.Declare();
+  const hir::GenerateId generate = into.declarations.generates.Declare();
   for (const auto* arm : Generates().AlternativesOf(block)) {
-    MapOwnedChildBinding(
-        *arm, frame, DeclaredGenerateBlock{.generate = generate});
-    if (arm->isUninstantiated) continue;
-    DeclareBlockIdentities(*arm, published);
+    RecordOnce(
+        into.owned_child_bindings, arm,
+        DeclaredOwnedChild{DeclaredGenerateBlock{.generate = generate}},
+        "a conditional generate's alternative");
   }
-  published.generates.emplace_back(
+  into.publication.generates.emplace_back(
       ScopePublicationRecord::Choice{
           .id = generate, .construct = block.constructIndex});
-}
-
-// A loop generate elaborates each iteration into a block of its own
-// (LRM 27.4), and a name reaching one means that block. How many scopes the
-// construct compiles to belongs to where its bodies are built, so a name
-// resolves here without it. The loop is one construct however many blocks it
-// counted out: how many is a value of the construction that runs it, so a loop
-// that counted none is declared like any other.
-void UnitLowerer::DeclareLoopGenerate(
-    const slang::ast::GenerateBlockArraySymbol& array, ScopeDeclarations& decls,
-    ScopePublicationRecord& published, ScopeFrameId frame) {
-  const hir::GenerateId generate = decls.generates.Declare();
-  loop_generates_.emplace(&array, generate);
-  published.generates.emplace_back(
-      ScopePublicationRecord::Loop{.id = generate, .loop = &array});
-  for (const auto* entry : array.entries) {
-    MapOwnedChildBinding(
-        *entry, frame, DeclaredGenerateBlock{.generate = generate});
-    DeclareBlockIdentities(*entry, published);
-  }
 }
 
 // A DPI-C import declares no body and takes no subroutine id; the unit interns
@@ -731,8 +995,8 @@ void UnitLowerer::DeclareLoopGenerate(
 // with what a `disable` of it ends (LRM 9.6.2) and what a name reaches through
 // it (LRM 23.9).
 void UnitLowerer::DeclareSubroutine(
-    const slang::ast::SubroutineSymbol& sub, ScopeDeclarations& decls,
-    ScopePublicationRecord& published, ScopeFrameId frame) {
+    const slang::ast::SubroutineSymbol& sub, DeclaredScope& into) {
+  ScopePublicationRecord& published = into.publication;
   // A formal's default is evaluated in this scope each time a call omits it
   // (LRM 13.5.3), wherever the call is, so it is a subroutine of this scope
   // the caller asks for, as a port's default is. An import's is too: declaring
@@ -742,8 +1006,10 @@ void UnitLowerer::DeclareSubroutine(
       const slang::ast::Expression* default_value = formal->getDefaultValue();
       if (default_value == nullptr) continue;
       const hir::StructuralSubroutineId evaluator =
-          decls.structural_subroutines.Declare();
-      MapEvaluator(*default_value, evaluator);
+          into.declarations.structural_subroutines.Declare();
+      RecordOnce(
+          into.evaluator_bindings, default_value, evaluator,
+          "a formal's default");
       published.callables.Add(
           ScopePublicationRecord::ArgumentDefault{
               .subroutine = &sub, .formal = formal, .id = evaluator});
@@ -751,13 +1017,14 @@ void UnitLowerer::DeclareSubroutine(
   };
   if (sub.flags.has(slang::ast::MethodFlags::DPIImport)) {
     if (hir::RootsAnObject(unit_.definition)) {
-      MapForeignImportScope(sub, frame);
+      into.foreign_imports.insert(&sub);
     }
     declare_defaults();
     return;
   }
-  const hir::StructuralSubroutineId id = decls.structural_subroutines.Declare();
-  MapSubroutineBinding(sub, frame, id);
+  const hir::StructuralSubroutineId id =
+      into.declarations.structural_subroutines.Declare();
+  RecordOnce(into.subroutine_bindings, &sub, id, "a subroutine");
   published.callables.Add(
       ScopePublicationRecord::Subroutine{.symbol = &sub, .id = id});
   declare_defaults();
@@ -765,7 +1032,7 @@ void UnitLowerer::DeclareSubroutine(
       support::Extended(published.class_path, ProceduralStepOf(sub));
   published.disable_targets.push_back(
       ScopePublicationRecord::DisableTarget{.symbol = &sub, .path = path});
-  DeclareProceduralStatics(sub, decls, published, frame, path);
+  DeclareProceduralStatics(sub, into, path);
 }
 
 // A subroutine an interface leaves to a connected module to define (LRM 25.7)
@@ -773,179 +1040,20 @@ void UnitLowerer::DeclareSubroutine(
 // as one, so a caller enables it on the interface wherever it is; the scope
 // publishes besides that a module defines it, and how many may.
 void UnitLowerer::DeclareExternSubroutine(
-    const slang::ast::MethodPrototypeSymbol& prototype,
-    ScopeDeclarations& decls, ScopePublicationRecord& published,
-    ScopeFrameId frame) {
+    const slang::ast::MethodPrototypeSymbol& prototype, DeclaredScope& into) {
   if (!prototype.flags.has(slang::ast::MethodFlags::InterfaceExtern)) {
     throw InternalError(
         "DeclareExternSubroutine: a structural scope declares a prototype that "
         "leaves nothing to a connected module -- please report this as a bug");
   }
   const slang::ast::SubroutineSymbol& subroutine = *prototype.getSubroutine();
-  DeclareSubroutine(subroutine, decls, published, frame);
-  published.externs.push_back(
+  DeclareSubroutine(subroutine, into);
+  into.publication.externs.push_back(
       ScopePublicationRecord::Extern{
           .symbol = &subroutine,
           .form = prototype.flags.has(slang::ast::MethodFlags::ForkJoin)
                       ? hir::ExternForm::kExternForkJoin
                       : hir::ExternForm::kExtern});
-}
-
-// A name a view defines and offers only for reading stands for an expression
-// this unit evaluates (LRM 25.5.4), which is a subroutine of this scope and
-// takes its identity here with every other, so the signature can name it
-// before any body is lowered. Every other name a view offers designates
-// storage, which is reached rather than asked for.
-//
-// What a view publishes is only the names it defines: an item written as a
-// plain identifier is the interface's own item serving twice (LRM 25.5.4),
-// already published as a member.
-void UnitLowerer::DeclareModportEvaluators(
-    const slang::ast::ModportSymbol& modport, ScopeDeclarations& decls,
-    ScopePublicationRecord& published) {
-  ScopePublicationRecord::View view{.modport = &modport, .names = {}};
-  for (const auto& item : MembersOf(modport)) {
-    const auto* port = item.as_if<slang::ast::ModportPortSymbol>();
-    if (port == nullptr || !ViewDefinesTheName(*port)) continue;
-    if (ViewNameDesignatesStorage(*port)) {
-      view.names.emplace_back(ScopePublicationRecord::ViewPlace{.port = port});
-      continue;
-    }
-    const hir::StructuralSubroutineId id =
-        decls.structural_subroutines.Declare();
-    MapEvaluator(ViewExpressionOf(*port), id);
-    view.names.emplace_back(ScopePublicationRecord::ViewComputed{.port = port});
-    published.callables.Add(
-        ScopePublicationRecord::ViewRead{
-            .modport = &modport, .port = port, .id = id});
-  }
-  published.views.push_back(std::move(view));
-}
-
-// A named clocking block clocks a sequence or property it declares wherever the
-// declaration is instantiated (LRM 14.13, 16.16), and another unit reaches the
-// declaration through a name. The clocking event's operands and qualifiers name
-// this scope's declarations, so each is an expression this unit evaluates for
-// that unit, a subroutine of this scope as a view's computed name is. A block
-// with no name is reached by no name, and is never another unit's clock.
-void UnitLowerer::DeclareClockingEvaluators(
-    const slang::ast::ClockingBlockSymbol& block, ScopeDeclarations& decls,
-    ScopePublicationRecord& published) {
-  if (block.name.empty()) return;
-  const auto evaluator = [&](const slang::ast::Expression& expression,
-                             EvaluatorAnswer answer, std::string name) {
-    const hir::StructuralSubroutineId id =
-        decls.structural_subroutines.Declare();
-    MapEvaluator(expression, id);
-    return published.callables.Add(
-        ScopePublicationRecord::ClockingExpression{
-            .block = &block,
-            .expression = &expression,
-            .answer = answer,
-            .name = std::move(name),
-            .id = id});
-  };
-  ScopePublicationRecord::Clocking clocking{.block = &block, .events = {}};
-  const std::vector<const slang::ast::SignalEventControl*> events =
-      ClockingEventsOf(block);
-  for (std::size_t at = 0; at < events.size(); ++at) {
-    const slang::ast::SignalEventControl& event = *events[at];
-    const hir::PublishedCallableId operand = evaluator(
-        event.expr, EvaluatorAnswer::kValue, ClockingEventName(block.name, at));
-    std::optional<hir::PublishedCallableId> condition;
-    if (event.iffCondition != nullptr) {
-      condition = evaluator(
-          *event.iffCondition, EvaluatorAnswer::kCondition,
-          ClockingConditionName(block.name, at));
-    }
-    clocking.events.push_back(
-        ScopePublicationRecord::ClockingEntry{
-            .event = &event, .operand = operand, .condition = condition});
-  }
-  published.clockings.Add(std::move(clocking));
-}
-
-// A clocking block is storage of every instance of its scope (LRM 14.7), held
-// under the block's name: each input clockvar is the variable holding what it
-// last sampled (LRM 14.13), the block's name stands for an event (LRM 14.10),
-// and an output drives its signal from a variable inside the block, which
-// every drive of it writes (LRM 14.16, 14.16.2), one variable onto which all
-// the scope's outputs share. What lands a drive of an output is the scope's,
-// since the output's skew is the instance's (LRM 14.4). What a use reaches is
-// published, so that a unit reaching the block through a port, a virtual
-// interface or a hierarchical name reaches the same storage and the same
-// landing. An unnamed block is the default clocking (LRM 14.12), reached by no
-// name but counted by every cycle delay of its scope.
-void UnitLowerer::DeclareClockingStorage(
-    const slang::ast::ClockingBlockSymbol& block, ScopeDeclarations& decls,
-    ScopePublicationRecord& published, ScopeFrameId frame) {
-  // A global clocking block names only an event (LRM 14.14), which nothing here
-  // carries.
-  if (block.isGlobal) return;
-  const support::DefPath within = support::Extended(
-      published.class_path,
-      support::ClockingBlockStep{.name = std::string{block.name}});
-  using Holds = ScopePublicationRecord::ClockingVariable::Holds;
-  const auto variable = [&](std::string name, Holds holds,
-                            const slang::ast::Symbol* symbol,
-                            const support::DefPath& holder) {
-    const hir::StructuralDataObjectId id =
-        decls.structural_data_objects.Declare();
-    published.members.Add(
-        ScopePublicationRecord::ClockingVariable{
-            .name = std::move(name),
-            .within = holder,
-            .holds = holds,
-            .symbol = symbol,
-            .id = id});
-    return id;
-  };
-  // A variable output's driving variable is the one every output onto that
-  // variable shares, whichever block of the scope declares it.
-  const auto driving_variable_of =
-      [&](const slang::ast::ClockVarSymbol& clockvar) {
-        DrivingVariableNaming naming = DrivingVariableNamingOf(clockvar);
-        if (!naming.held_by_scope) {
-          return variable(std::move(naming.name), &clockvar, nullptr, within);
-        }
-        const slang::ast::VariableSymbol* signal =
-            std::get<VariableSignal>(OutputSignalOf(clockvar)).variable;
-        const auto shared = clocking_driving_variables_.find(signal);
-        if (shared != clocking_driving_variables_.end()) return shared->second;
-        const hir::StructuralDataObjectId id = variable(
-            std::move(naming.name), &clockvar, nullptr, published.class_path);
-        clocking_driving_variables_.emplace(signal, id);
-        return id;
-      };
-  DeclaredClocking declared{
-      .home_frame = frame,
-      .id = decls.clocking_blocks.Declare(),
-      .block_event =
-          variable(ClockingBlockEventName(), hir::EventType{}, nullptr, within),
-      .clockvars = {}};
-  std::uint32_t position = 0;
-  for (const auto& clockvar :
-       MembersOfType<slang::ast::ClockVarSymbol>(block)) {
-    DeclaredClockvar parts{
-        .position = hir::ClockvarId{.value = position++},
-        .sample = std::nullopt,
-        .driving = std::nullopt};
-    if (IsClockingInput(clockvar) && !InputRefusal(clockvar).has_value()) {
-      parts.sample =
-          variable(std::string{clockvar.name}, &clockvar, &clockvar, within);
-      MapStructuralDataObjectBinding(clockvar, frame, *parts.sample);
-    }
-    if (IsClockingOutput(clockvar) && !OutputRefusal(clockvar).has_value()) {
-      parts.driving = driving_variable_of(clockvar);
-      published.callables.Add(
-          ScopePublicationRecord::ClockingLanding{
-              .name = ClockingLandingName(block.name, clockvar.name),
-              .lands = hir::ClockingOutputLanding{
-                  .block = declared.id, .clockvar = parts.position}});
-    }
-    declared.clockvars.emplace(&clockvar, parts);
-  }
-  clocking_blocks_.emplace(&block, std::move(declared));
 }
 
 auto UnitLowerer::DeclaredClockingOf(
@@ -963,8 +1071,9 @@ auto UnitLowerer::DeclaredClockingOf(
 auto UnitLowerer::FindDeclaredClocking(
     const slang::ast::ClockingBlockSymbol& block) const
     -> const DeclaredClocking* {
-  const auto found = clocking_blocks_.find(&block);
-  return found == clocking_blocks_.end() ? nullptr : &found->second;
+  const auto found = FindInDeclaredScopes(
+      declared_scopes_, &DeclaredScope::clocking_bindings, &block);
+  return found.has_value() ? found->second : nullptr;
 }
 
 // The front end presents a process as a procedure, and an assertion whose
@@ -975,11 +1084,12 @@ auto UnitLowerer::FindDeclaredClocking(
 // alike. One the build leaves out declares
 // nothing, and nor does a block an assertion it leaves out opens inside one.
 void UnitLowerer::DeclareProceduralBlock(
-    const slang::ast::ProceduralBlockSymbol& proc, ScopeDeclarations& decls,
-    ScopePublicationRecord& published, ScopeFrameId frame) {
+    const slang::ast::ProceduralBlockSymbol& proc, DeclaredScope& into) {
   if (!Contains(proc)) return;
   if (StaticConcurrentAssertionOf(proc).assertion == nullptr) {
-    MapProcessBinding(proc, decls.processes.Declare());
+    RecordOnce(
+        into.process_bindings, &proc, into.declarations.processes.Declare(),
+        "a process");
   }
   // The frontend hoists a procedure's outermost blocks into this scope's
   // member list -- its body, or where the body opens no scope of its own, each
@@ -988,39 +1098,38 @@ void UnitLowerer::DeclareProceduralBlock(
   // its own. A procedure is unnamed, so each of them stands directly in this
   // scope.
   for (const auto* block : proc.getBlocks()) {
-    DeclareBlockStatics(*block, decls, published, frame, published.class_path);
+    DeclareBlockStatics(*block, into, into.publication.class_path);
   }
 }
 
 void UnitLowerer::DeclareBlockStatics(
-    const slang::ast::StatementBlockSymbol& block, ScopeDeclarations& decls,
-    ScopePublicationRecord& published, ScopeFrameId frame,
+    const slang::ast::StatementBlockSymbol& block, DeclaredScope& into,
     const support::DefPath& around) {
   if (InBlockLeftOut(block)) return;
   support::DefPath path = support::Extended(around, ProceduralStepOf(block));
   if (ReachedByName(path)) {
-    published.disable_targets.push_back(
+    into.publication.disable_targets.push_back(
         ScopePublicationRecord::DisableTarget{.symbol = &block, .path = path});
   }
-  DeclareProceduralStatics(block, decls, published, frame, path);
+  DeclareProceduralStatics(block, into, path);
 }
 
 void UnitLowerer::DeclareProceduralStatics(
-    const slang::ast::Scope& block, ScopeDeclarations& decls,
-    ScopePublicationRecord& published, ScopeFrameId frame,
+    const slang::ast::Scope& block, DeclaredScope& into,
     const support::DefPath& within) {
+  ScopeDeclarations& decls = into.declarations;
+  ScopePublicationRecord& published = into.publication;
   for (const auto& member : MembersOf(block)) {
     if (member.kind == slang::ast::SymbolKind::StatementBlock) {
       DeclareBlockStatics(
-          member.as<slang::ast::StatementBlockSymbol>(), decls, published,
-          frame, within);
+          member.as<slang::ast::StatementBlockSymbol>(), into, within);
       continue;
     }
     if (!IsStaticLocal(member)) continue;
     const auto& value = member.as<slang::ast::ValueSymbol>();
     const hir::StructuralDataObjectId id =
         decls.structural_data_objects.Declare();
-    MapStructuralDataObjectBinding(value, frame, id);
+    RecordOnce(into.data_object_bindings, &value, id, "a static local");
     // A design element publishes what a name from elsewhere can reach (LRM
     // 23.6), and one written in a block the source left unnamed is reached by
     // none, so it stays the scope's own. A namespace keeps every variable it
@@ -1039,10 +1148,11 @@ void UnitLowerer::DeclareProceduralStatics(
 
 auto UnitLowerer::ValueSourceOf(const slang::ast::ParameterSymbol& param) const
     -> ParameterValueSource {
-  const auto& sources = environment_.Parameters().sources;
-  const auto it = sources.find(&param);
-  return it == sources.end() ? ParameterValueSource::kSettledAtElaboration
-                             : it->second;
+  // The sources are kept by where a parameter is declared, which another
+  // instance of the same definition shares; its value is the constant it
+  // settled to whatever its own objects are handed.
+  if (!Owns(param)) return ParameterValueSource::kSettledAtElaboration;
+  return environment_.Parameters().ValueSourceOf(param);
 }
 
 auto UnitLowerer::StaticsInTheDesign(
@@ -1141,35 +1251,33 @@ auto UnitLowerer::HeldByEachObject(
 
 auto UnitLowerer::TakeScopeDeclarations(const slang::ast::Scope& scope)
     -> ScopeDeclarations {
-  const auto it = scope_declarations_.find(&scope);
-  if (it == scope_declarations_.end()) return {};
-  return std::move(it->second);
+  DeclaredScope* declared = FindDeclaredScope(scope);
+  if (declared == nullptr) return {};
+  return std::move(declared->declarations);
 }
 
 auto UnitLowerer::LookupScopeFrame(const slang::ast::Scope& scope) const
     -> ScopeFrameId {
-  const auto it = scope_frames_.find(&scope);
-  if (it == scope_frames_.end()) {
+  const std::optional<ScopeFrameId> frame = FindScopeFrame(scope);
+  if (!frame.has_value()) {
     throw InternalError(
-        "UnitLowerer::LookupScopeFrame: scope frame was not declared before "
-        "body lowering");
+        "UnitLowerer::LookupScopeFrame: a walk stands in or inside a scope "
+        "only while the scope is declared");
   }
-  return it->second;
+  return *frame;
 }
 
 auto UnitLowerer::DeclaringScopeChain(const slang::ast::Scope& scope) const
     -> std::vector<ScopeFrameId> {
   // Walking outward and reversing, rather than descending, because the walk
   // starts from the declaration and the enclosing chain is what slang already
-  // holds. A scope the declaration pass assigned no frame is not a structural
-  // scope and contributes no level, which is the same reading the pass itself
+  // holds. A scope with no open record is not a structural scope and
+  // contributes no level, which is the same reading the declaration pass
   // applied when it chose which members to descend into.
   std::vector<ScopeFrameId> chain;
   for (const slang::ast::Scope* level = &scope; level != nullptr;
        level = level->asSymbol().getParentScope()) {
-    if (const auto it = scope_frames_.find(level); it != scope_frames_.end()) {
-      chain.push_back(it->second);
-    }
+    if (const auto frame = FindScopeFrame(*level)) chain.push_back(*frame);
   }
   std::ranges::reverse(chain);
   return chain;
@@ -1183,25 +1291,14 @@ auto UnitLowerer::LaidOutByAnotherUnit(const slang::ast::Scope& scope) const
 void UnitLowerer::MapStructuralDataObjectBinding(
     const slang::ast::ValueSymbol& var, ScopeFrameId home_frame,
     hir::StructuralDataObjectId local) {
-  const auto [_, inserted] = structural_data_object_bindings_.emplace(
-      &var,
-      StructuralDataObjectBinding{.home_frame = home_frame, .var_id = local});
-  if (!inserted) {
+  const auto home =
+      std::ranges::find(declared_scopes_, home_frame, &DeclaredScope::frame);
+  if (home == declared_scopes_.end()) {
     throw InternalError(
-        "UnitLowerer::MapStructuralDataObjectBinding: structural data object "
-        "already mapped");
+        "UnitLowerer::MapStructuralDataObjectBinding: a data object is bound "
+        "in a scope a walk is lowering");
   }
-}
-
-void UnitLowerer::MapInterfacePortBinding(
-    const slang::ast::InterfacePortSymbol& port, ScopeFrameId home_frame,
-    hir::InterfacePortId local) {
-  const auto [_, inserted] = interface_port_bindings_.emplace(
-      &port, InterfacePortBinding{.home_frame = home_frame, .port = local});
-  if (!inserted) {
-    throw InternalError(
-        "UnitLowerer::MapInterfacePortBinding: interface port already mapped");
-  }
+  RecordOnce(home->data_object_bindings, &var, local, "a data object");
 }
 
 auto UnitLowerer::TakePublication(const slang::ast::Scope& scope)
@@ -1218,11 +1315,11 @@ auto UnitLowerer::TakePublication(const slang::ast::Scope& scope)
             what));
   };
 
-  const auto stated = scope_classes_.find(&scope);
+  const auto stated = scope_classes_.find(published.class_path);
   if (stated == scope_classes_.end()) {
     throw InternalError(
         "UnitLowerer::TakePublication: the class a scope published is stated "
-        "while the unit declares, and handed to its scope once");
+        "while the unit declares");
   }
   const std::size_t published_loops = stated->second.loops.size();
   const std::size_t published_choices = stated->second.choices.size();
@@ -1230,7 +1327,7 @@ auto UnitLowerer::TakePublication(const slang::ast::Scope& scope)
       ScopeClassOf(unit_.name, stated->second.class_path);
   hir::ScopePublication publication{
       .scope_class = scope_class,
-      .signature = std::move(stated->second),
+      .signature = stated->second,
       .members =
           base::Translation<hir::PublishedMemberId, hir::PublishedDecl>{
               published.members.size()},
@@ -1247,7 +1344,6 @@ auto UnitLowerer::TakePublication(const slang::ast::Scope& scope)
       .callables = base::Translation<
           hir::PublishedCallableId, hir::PublishedCallableDecl>{
           published.callables.size()}};
-  scope_classes_.erase(stated);
   for (const ScopePublicationRecord::Member& member : published.members) {
     publication.members.Append(
         std::visit(
@@ -1316,13 +1412,13 @@ auto UnitLowerer::TakePublication(const slang::ast::Scope& scope)
 
 auto UnitLowerer::PublicationOf(const slang::ast::Scope& scope) const
     -> const ScopePublicationRecord& {
-  const auto it = scope_publications_.find(&scope);
-  if (it == scope_publications_.end()) {
+  const DeclaredScope* declared = FindDeclaredScope(scope);
+  if (declared == nullptr) {
     throw InternalError(
-        "UnitLowerer::PublicationOf: the walk minting this unit's identities "
-        "records what every scope it reaches publishes");
+        "UnitLowerer::PublicationOf: what a scope publishes is read while the "
+        "scope is declared");
   }
-  return it->second;
+  return declared->publication;
 }
 
 auto UnitLowerer::ClockingExpressionsOf(
@@ -1382,11 +1478,11 @@ auto UnitLowerer::ReservedInterfacePort(
 
 auto UnitLowerer::LookupInterfacePortBinding(const slang::ast::Symbol& port)
     const -> std::optional<InterfacePortBinding> {
-  const auto it = interface_port_bindings_.find(&port);
-  if (it == interface_port_bindings_.end()) {
-    return std::nullopt;
-  }
-  return it->second;
+  const auto found = FindInDeclaredScopes(
+      declared_scopes_, &DeclaredScope::interface_port_bindings, &port);
+  if (!found.has_value()) return std::nullopt;
+  return InterfacePortBinding{
+      .home_frame = found->first->frame, .port = *found->second};
 }
 
 auto UnitLowerer::ReservedDataObject(const slang::ast::ValueSymbol& declared)
@@ -1403,29 +1499,19 @@ auto UnitLowerer::ReservedDataObject(const slang::ast::ValueSymbol& declared)
 auto UnitLowerer::LookupStructuralDataObjectBinding(
     const slang::ast::ValueSymbol& var) const
     -> std::optional<StructuralDataObjectBinding> {
-  const auto it = structural_data_object_bindings_.find(&var);
-  if (it == structural_data_object_bindings_.end()) {
-    return std::nullopt;
-  }
-  return it->second;
-}
-
-void UnitLowerer::MapEvaluator(
-    const slang::ast::Expression& evaluated,
-    hir::StructuralSubroutineId evaluator) {
-  const auto [_, inserted] = evaluators_.emplace(&evaluated, evaluator);
-  if (!inserted) {
-    throw InternalError(
-        "UnitLowerer::MapEvaluator: an expression is evaluated in one "
-        "subroutine");
-  }
+  const auto found = FindInDeclaredScopes(
+      declared_scopes_, &DeclaredScope::data_object_bindings, &var);
+  if (!found.has_value()) return std::nullopt;
+  return StructuralDataObjectBinding{
+      .home_frame = found->first->frame, .var_id = *found->second};
 }
 
 auto UnitLowerer::FindEvaluator(const slang::ast::Expression& evaluated) const
     -> std::optional<hir::StructuralSubroutineId> {
-  const auto it = evaluators_.find(&evaluated);
-  if (it == evaluators_.end()) return std::nullopt;
-  return it->second;
+  const auto found = FindInDeclaredScopes(
+      declared_scopes_, &DeclaredScope::evaluator_bindings, &evaluated);
+  if (!found.has_value()) return std::nullopt;
+  return *found->second;
 }
 
 auto UnitLowerer::EvaluatorOf(const slang::ast::Expression& evaluated) const
@@ -1457,47 +1543,23 @@ auto UnitLowerer::InternDeclaredType(const slang::ast::Symbol& holder)
       "a formal hold an expression another unit asks this one to evaluate");
 }
 
-void UnitLowerer::MapSubroutineBinding(
-    const slang::ast::SubroutineSymbol& sym, ScopeFrameId owner_frame,
-    hir::StructuralSubroutineId local) {
-  const auto [_, inserted] = subroutine_bindings_.emplace(
-      &sym,
-      SubroutineBinding{.owner_frame = owner_frame, .subroutine_id = local});
-  if (!inserted) {
-    throw InternalError(
-        "UnitLowerer::MapSubroutineBinding: subroutine symbol already "
-        "mapped");
-  }
-}
-
 auto UnitLowerer::LookupSubroutineBinding(
     const slang::ast::SubroutineSymbol& sym) const
     -> std::optional<SubroutineBinding> {
-  const auto it = subroutine_bindings_.find(&sym);
-  if (it == subroutine_bindings_.end()) {
-    return std::nullopt;
-  }
-  return it->second;
-}
-
-void UnitLowerer::MapForeignImportScope(
-    const slang::ast::SubroutineSymbol& sym, ScopeFrameId declaring_frame) {
-  const auto [_, inserted] =
-      foreign_import_scopes_.emplace(&sym, declaring_frame);
-  if (!inserted) {
-    throw InternalError(
-        "UnitLowerer::MapForeignImportScope: DPI import symbol already mapped");
-  }
+  const auto found = FindInDeclaredScopes(
+      declared_scopes_, &DeclaredScope::subroutine_bindings, &sym);
+  if (!found.has_value()) return std::nullopt;
+  return SubroutineBinding{
+      .owner_frame = found->first->frame, .subroutine_id = *found->second};
 }
 
 auto UnitLowerer::LookupForeignImportScope(
     const slang::ast::SubroutineSymbol& sym) const
     -> std::optional<ScopeFrameId> {
-  const auto it = foreign_import_scopes_.find(&sym);
-  if (it == foreign_import_scopes_.end()) {
-    return std::nullopt;
+  for (const DeclaredScope& open : std::views::reverse(declared_scopes_)) {
+    if (open.foreign_imports.contains(&sym)) return open.frame;
   }
-  return it->second;
+  return std::nullopt;
 }
 
 auto UnitLowerer::EnsureForeignImport(const slang::ast::SubroutineSymbol& sym)
@@ -1539,30 +1601,32 @@ auto UnitLowerer::LookupPatternVar(const slang::ast::PatternVarSymbol& sym)
   return it->second;
 }
 
-void UnitLowerer::MapOwnedChildBinding(
-    const slang::ast::Symbol& child, ScopeFrameId home_frame,
-    DeclaredOwnedChild declared) {
-  const auto [_, inserted] = owned_child_bindings_.emplace(
-      &child, OwnedChildBinding{.home_frame = home_frame, .child = declared});
-  if (!inserted) {
-    throw InternalError(
-        "UnitLowerer::MapOwnedChildBinding: owned child already mapped");
-  }
-}
-
 auto UnitLowerer::LookupOwnedChildBinding(const slang::ast::Symbol& child) const
     -> std::optional<OwnedChildBinding> {
-  const auto it = owned_child_bindings_.find(&child);
-  if (it == owned_child_bindings_.end()) {
-    return std::nullopt;
+  // A loop's block is a block of the loop's one construct (LRM 27.4).
+  if (const slang::ast::Scope* holder = child.getParentScope()) {
+    if (const auto* loop =
+            holder->asSymbol().as_if<slang::ast::GenerateBlockArraySymbol>()) {
+      const auto found = FindInDeclaredScopes(
+          declared_scopes_, &DeclaredScope::loop_generate_bindings, loop);
+      if (!found.has_value()) return std::nullopt;
+      return OwnedChildBinding{
+          .home_frame = found->first->frame,
+          .child = DeclaredGenerateBlock{.generate = *found->second}};
+    }
   }
-  return it->second;
+  const auto found = FindInDeclaredScopes(
+      declared_scopes_, &DeclaredScope::owned_child_bindings, &child);
+  if (!found.has_value()) return std::nullopt;
+  return OwnedChildBinding{
+      .home_frame = found->first->frame, .child = *found->second};
 }
 
 auto UnitLowerer::GenerateIdOf(const slang::ast::Symbol& construct) const
     -> hir::GenerateId {
-  const auto it = owned_child_bindings_.find(&construct);
-  if (it == owned_child_bindings_.end()) {
+  const std::optional<OwnedChildBinding> binding =
+      LookupOwnedChildBinding(construct);
+  if (!binding.has_value()) {
     throw InternalError(
         "UnitLowerer::GenerateIdOf: a generate construct was given no "
         "identity by the declaration pass");
@@ -1575,41 +1639,34 @@ auto UnitLowerer::GenerateIdOf(const slang::ast::Symbol& construct) const
                 "instance's identity");
           },
           [](DeclaredGenerateBlock block) { return block.generate; }},
-      it->second.child);
+      binding->child);
 }
 
 auto UnitLowerer::GenerateIdOf(
     const slang::ast::GenerateBlockArraySymbol& loop) const -> hir::GenerateId {
-  const auto it = loop_generates_.find(&loop);
-  if (it == loop_generates_.end()) {
+  const auto found = FindInDeclaredScopes(
+      declared_scopes_, &DeclaredScope::loop_generate_bindings, &loop);
+  if (!found.has_value()) {
     throw InternalError(
         "UnitLowerer::GenerateIdOf: a loop generate was given no identity by "
         "the declaration pass");
   }
-  return it->second;
+  return *found->second;
 }
 
 auto UnitLowerer::InstanceMemberIdOf(const slang::ast::Symbol& instance) const
     -> hir::InstanceMemberId {
-  const auto it = owned_child_bindings_.find(&instance);
-  const auto* id = it == owned_child_bindings_.end()
-                       ? nullptr
-                       : std::get_if<hir::InstanceMemberId>(&it->second.child);
+  const auto found = FindInDeclaredScopes(
+      declared_scopes_, &DeclaredScope::owned_child_bindings, &instance);
+  const auto* id = found.has_value()
+                       ? std::get_if<hir::InstanceMemberId>(found->second)
+                       : nullptr;
   if (id == nullptr) {
     throw InternalError(
         "UnitLowerer::InstanceMemberIdOf: an instance was given no instance "
         "identity by the declaration pass");
   }
   return *id;
-}
-
-void UnitLowerer::MapProcessBinding(
-    const slang::ast::ProceduralBlockSymbol& proc, hir::ProcessId id) {
-  const auto [_, inserted] = process_bindings_.emplace(&proc, id);
-  if (!inserted) {
-    throw InternalError(
-        "UnitLowerer::MapProcessBinding: process symbol already mapped");
-  }
 }
 
 auto UnitLowerer::InferredProcedureClock(const slang::ast::Symbol& containing)
@@ -1633,11 +1690,50 @@ auto UnitLowerer::Contains(const slang::ast::ProceduralBlockSymbol& proc) const
 auto UnitLowerer::LookupProcessBinding(
     const slang::ast::ProceduralBlockSymbol& proc) const
     -> std::optional<hir::ProcessId> {
-  const auto it = process_bindings_.find(&proc);
-  if (it == process_bindings_.end()) {
-    return std::nullopt;
+  const auto found = FindInDeclaredScopes(
+      declared_scopes_, &DeclaredScope::process_bindings, &proc);
+  if (!found.has_value()) return std::nullopt;
+  return *found->second;
+}
+
+void UnitLowerer::DeclareProceduralScope(
+    const slang::ast::Symbol& symbol, const slang::ast::Scope& owner,
+    hir::ProceduralScopeId scope) {
+  if (DeclaredScope* structural = FindDeclaredScope(owner)) {
+    RecordOnce(
+        structural->procedural_scope_bindings, &symbol, scope,
+        "a procedural scope");
+    return;
   }
-  return it->second;
+  RecordOnce(
+      class_procedural_scopes_, &symbol,
+      MintedProceduralScope{.owner = &owner, .scope = scope},
+      "a class's procedural scope");
+}
+
+auto UnitLowerer::LookupProceduralScope(const slang::ast::Symbol& symbol) const
+    -> hir::ProceduralScopeId {
+  const std::optional<MintedProceduralScope> minted =
+      LookupMintedProceduralScope(symbol);
+  if (!minted.has_value()) {
+    throw InternalError(
+        "UnitLowerer::LookupProceduralScope: a procedural scope was not "
+        "declared before its body lowered");
+  }
+  return minted->scope;
+}
+
+auto UnitLowerer::LookupMintedProceduralScope(const slang::ast::Symbol& symbol)
+    const -> std::optional<MintedProceduralScope> {
+  if (const auto found = FindInDeclaredScopes(
+          declared_scopes_, &DeclaredScope::procedural_scope_bindings,
+          &symbol)) {
+    return MintedProceduralScope{
+        .owner = found->first->scope, .scope = *found->second};
+  }
+  const auto minted = class_procedural_scopes_.find(&symbol);
+  if (minted == class_procedural_scopes_.end()) return std::nullopt;
+  return minted->second;
 }
 
 namespace {

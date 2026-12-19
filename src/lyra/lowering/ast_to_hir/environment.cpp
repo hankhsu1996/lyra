@@ -15,16 +15,15 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/lowering/ast_to_hir/canonical_body.hpp"
-#include "lyra/lowering/ast_to_hir/elaborated_instances.hpp"
+#include "lyra/lowering/ast_to_hir/climb.hpp"
+#include "lyra/lowering/ast_to_hir/outside_reach.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
-auto EnvironmentOf(
-    const slang::ast::InstanceSymbol& inst,
-    const ElaboratedInstances& instances) -> Environment {
+auto EnvironmentOf(const slang::ast::InstanceSymbol& inst) -> Environment {
   const slang::ast::InstanceBodySymbol& body = CanonicalBodyOf(inst);
-  const OutsideReach& context = instances.OutsideReachOf(inst);
-  const CarriedLandings carried = CarriedLandingsOf(context.Climbs());
+  const OutsideReach context = OutsideReachOf(inst);
+  const CarriedLandings carried = CarriedLandingsOf(context.landings);
 
   ClassHomes homes;
   for (const slang::ast::Scope* scope : context.class_scopes) {
@@ -42,42 +41,29 @@ auto EnvironmentOf(
   }
 
   return {
-      context.uses, instances.ParametersOf(inst), std::move(homes),
-      context.foreign_parameters, std::move(ports)};
+      body, ParametersOf(inst), std::move(homes), context.foreign_parameters,
+      std::move(ports)};
 }
 
 Environment::Environment(
-    const std::vector<NameUse>& names, ParametersOfInstance parameters,
-    ClassHomes class_homes,
+    const slang::ast::InstanceBodySymbol& reader,
+    ParametersOfInstance parameters, ClassHomes class_homes,
     const std::vector<const slang::ast::ParameterSymbol*>& foreign_parameters,
     PortBindings ports)
-    : parameters_(std::move(parameters)),
+    : reader_(&reader),
+      parameters_(std::move(parameters)),
       class_homes_(std::move(class_homes)),
       foreign_parameters_(foreign_parameters.begin(), foreign_parameters.end()),
       ports_(std::move(ports)) {
-  for (const NameUse& use : names) {
-    landings_.try_emplace(use.name, use.landing);
-  }
 }
 
 auto Environment::LandingOf(
     const slang::ast::Symbol& found,
     const slang::ast::HierarchicalReference& written) const
-    -> const std::optional<ClimbAnchor>& {
-  WrittenName name{.found = &found, .path = {}};
-  name.path.reserve(written.path.size());
-  for (const auto& element : written.path) {
-    name.path.push_back(element.symbol);
-  }
-  if (const auto it = landings_.find(name); it != landings_.end()) {
-    return it->second;
-  }
-  throw InternalError(
-      std::format(
-          "Environment: the name '{}' was lowered but never recorded where it "
-          "lands, so the walk filling its environment missed it -- please "
-          "report this as a bug",
-          found.name));
+    -> const slang::ast::Scope* {
+  // A unit no instance is an application of reaches nothing through one.
+  if (reader_ == nullptr) return nullptr;
+  return LandingScope(found, written, *reader_);
 }
 
 auto Environment::ReachOf(const slang::ast::Scope& scope) const

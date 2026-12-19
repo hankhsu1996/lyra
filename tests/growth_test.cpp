@@ -34,6 +34,11 @@
 // ranked, and the most it held while ranking and at any other moment, are
 // counts too. Each is held under a number of bytes a step, which is what a
 // bound on memory says.
+//
+// How many records of each kind the build holds as the design root starts,
+// once every unit is lowered, is a count the run reports too, and is held as
+// every other kind is. A record the build starts to hold per step shows from
+// the day it is counted.
 
 #include <algorithm>
 #include <array>
@@ -154,6 +159,8 @@ constexpr std::string_view kNestingDepth = "nesting depth";
 // The form of what a design's program holds as it runs, which only a design
 // that speaks of it is run for.
 constexpr std::string_view kHeld = "held";
+// The records the build holds as the design root starts, by kind.
+constexpr std::string_view kDesignRoot = "design root";
 
 // What one compile left behind and did, as the run itself recorded it: how
 // many of each kind of thing its bodies left and hold, taken together, and how
@@ -357,6 +364,10 @@ auto Compile(
   for (const auto& [kind, count] : stats.at("work").items()) {
     reading[kind] += count.get<std::uint64_t>();
     left.work.insert(kind);
+  }
+  for (const auto& [kind, count] : stats.at("design_root_start").items()) {
+    reading[std::format("{}.{}", kDesignRoot, kind)] =
+        count.get<std::uint64_t>();
   }
   if (runs) {
     if (auto run = RunProgram(dir, reading); !run.has_value()) {

@@ -199,91 +199,166 @@ void PublishBlocksBuiltBy(UnitSignature& unit, const UnitSignature& later) {
       [&](ScopeClassId id) {
         return unit.ScopeClassIdOf(later.ScopeClassKeyOf(id));
       });
-  const auto differs = [&](const support::DefPath& path) {
-    throw InternalError(
-        std::format(
-            "hir::PublishBlocksBuiltBy: two lowerings grouped into unit "
-            "'{}' publish '{}' differently, so the grouping compared less than "
-            "they publish -- please report this as a bug",
-            unit.unit_name, support::DisplayOf(path)));
-  };
-  // Each declaration either is one the unit publishes already, which the
-  // later later must publish alike, or is declared in a block only
-  // the later one built, and joins what the unit publishes.
-  const auto publish = [&](const auto* held, auto taken, auto add,
-                           const support::DefPath& path) {
-    if (held == nullptr) {
-      add(std::move(taken));
-    } else if (*held != taken) {
-      differs(path);
-    }
-  };
   for (const auto& [declaration, definition] : later.type_definitions) {
-    publish(
-        unit.type_definitions.Find(declaration),
-        ImportTypeDefinition(importer, definition),
-        [&](TypeDefinition taken) {
-          unit.type_definitions.Define(declaration, std::move(taken));
-        },
-        declaration.path);
+    if (unit.type_definitions.Find(declaration) == nullptr) {
+      unit.type_definitions.Define(
+          declaration, ImportTypeDefinition(importer, definition));
+    }
   }
   for (const ClassDeclaration& declared : later.classes) {
-    publish(
-        unit.FindClass(declared.class_path),
-        ImportClassDeclaration(importer, declared),
-        [&](ClassDeclaration taken) { unit.classes.Add(std::move(taken)); },
-        declared.class_path);
+    if (unit.FindClass(declared.class_path) == nullptr) {
+      unit.classes.Add(ImportClassDeclaration(importer, declared));
+    }
   }
   for (const PublishedCovergroup& declared : later.covergroups) {
-    publish(
-        unit.FindCovergroup(declared.path), importer.Import(declared),
-        [&](PublishedCovergroup taken) {
-          unit.covergroups.Add(std::move(taken));
-        },
-        declared.path);
-  }
-  // What the unit declares outside every block, each later declares.
-  const auto lacks = [](const support::DefPath& path, bool found) {
-    return !found && support::DeclaringScopeClassOf(path).data.empty();
-  };
-  for (const auto& [declaration, _] : unit.type_definitions) {
-    if (lacks(
-            declaration.path,
-            later.type_definitions.Find(declaration) != nullptr)) {
-      differs(declaration.path);
-    }
-  }
-  for (const ClassDeclaration& declared : unit.classes) {
-    if (lacks(
-            declared.class_path,
-            later.FindClass(declared.class_path) != nullptr)) {
-      differs(declared.class_path);
-    }
-  }
-  for (const PublishedCovergroup& declared : unit.covergroups) {
-    if (lacks(declared.path, later.FindCovergroup(declared.path) != nullptr)) {
-      differs(declared.path);
+    if (unit.FindCovergroup(declared.path) == nullptr) {
+      unit.covergroups.Add(importer.Import(declared));
     }
   }
   // A namespace builds no block.
   const auto* built = std::get_if<PublishedDesignElement>(&later.unit);
   auto* element = std::get_if<PublishedDesignElement>(&unit.unit);
   if (built == nullptr || element == nullptr) return;
-  if (element->instance_class !=
-          ImportScopeClass(importer, built->instance_class) ||
-      element->handed != ImportTypes(importer, built->handed) ||
-      element->ports != ImportPorts(importer, built->ports)) {
-    differs(built->instance_class.class_path);
-  }
   for (const ScopeClassSignature& block : built->blocks) {
-    publish(
-        element->FindScopeClass(block.class_path),
-        ImportScopeClass(importer, block),
-        [&](ScopeClassSignature taken) {
-          element->blocks.Add(std::move(taken));
-        },
-        block.class_path);
+    if (element->FindScopeClass(block.class_path) == nullptr) {
+      element->blocks.Add(ImportScopeClass(importer, block));
+    }
   }
+}
+
+void VerifyPublishesAsItsUnit(
+    const UnitSignature& unit, const UnitSignature& lowering) {
+  // Each side's types are taken into one pool of the check's own, so a type
+  // is told apart from another by what it is rather than by which pool
+  // numbered it, and the unit, which other lowerings read meanwhile, is left
+  // as it is.
+  TypePool types;
+  const base::Interner<ClassKey, ClassId, ClassKey::Hash> classes;
+  const base::Interner<CovergroupKey, CovergroupId, CovergroupKey::Hash>
+      covergroups;
+  const base::Interner<ScopeClassKey, ScopeClassId, ScopeClassKey::Hash>
+      scope_classes;
+  const auto importer_of = [&](const UnitSignature& side,
+                               TypeImportMemo& memo) {
+    return TypeImporter(
+        side.types, types, memo,
+        [&classes, signature = &side](ClassId id) {
+          return classes.Intern(signature->ClassKeyOf(id));
+        },
+        [&covergroups, signature = &side](CovergroupId id) {
+          return covergroups.Intern(signature->CovergroupKeyOf(id));
+        },
+        [&scope_classes, signature = &side](ScopeClassId id) {
+          return scope_classes.Intern(signature->ScopeClassKeyOf(id));
+        });
+  };
+  TypeImportMemo unit_memo;
+  TypeImportMemo lowering_memo;
+  TypeImporter from_unit = importer_of(unit, unit_memo);
+  TypeImporter from_lowering = importer_of(lowering, lowering_memo);
+  const auto differs = [&](const support::DefPath& path) {
+    throw InternalError(
+        std::format(
+            "hir::VerifyPublishesAsItsUnit: a lowering grouped into unit "
+            "'{}' publishes '{}' differently from it, so the grouping compared "
+            "less than they publish -- please report this as a bug",
+            unit.unit_name, support::DisplayOf(path)));
+  };
+  // Each declaration the lowering publishes, the unit publishes alike.
+  const auto alike = [&](const auto* held, const auto& declared,
+                         const auto& taken, const support::DefPath& path) {
+    if (held == nullptr ||
+        taken(from_unit, *held) != taken(from_lowering, declared)) {
+      differs(path);
+    }
+  };
+  for (const auto& [declaration, definition] : lowering.type_definitions) {
+    alike(
+        unit.type_definitions.Find(declaration), definition,
+        [](TypeImporter& importer, const TypeDefinition& stated) {
+          return ImportTypeDefinition(importer, stated);
+        },
+        declaration.path);
+  }
+  for (const ClassDeclaration& declared : lowering.classes) {
+    alike(
+        unit.FindClass(declared.class_path), declared,
+        [](TypeImporter& importer, const ClassDeclaration& stated) {
+          return ImportClassDeclaration(importer, stated);
+        },
+        declared.class_path);
+  }
+  for (const PublishedCovergroup& declared : lowering.covergroups) {
+    alike(
+        unit.FindCovergroup(declared.path), declared,
+        [](TypeImporter& importer, const PublishedCovergroup& stated) {
+          return importer.Import(stated);
+        },
+        declared.path);
+  }
+  // What the unit declares outside every block, each lowering declares.
+  const auto lacks = [](const support::DefPath& path, bool found) {
+    return !found && support::DeclaringScopeClassOf(path).data.empty();
+  };
+  for (const auto& [declaration, _] : unit.type_definitions) {
+    if (lacks(
+            declaration.path,
+            lowering.type_definitions.Find(declaration) != nullptr)) {
+      differs(declaration.path);
+    }
+  }
+  for (const ClassDeclaration& declared : unit.classes) {
+    if (lacks(
+            declared.class_path,
+            lowering.FindClass(declared.class_path) != nullptr)) {
+      differs(declared.class_path);
+    }
+  }
+  for (const PublishedCovergroup& declared : unit.covergroups) {
+    if (lacks(
+            declared.path, lowering.FindCovergroup(declared.path) != nullptr)) {
+      differs(declared.path);
+    }
+  }
+  std::visit(
+      Overloaded{
+          [&](const PublishedDesignElement& element,
+              const PublishedDesignElement& built) {
+            if (element.unconnected_drive != built.unconnected_drive ||
+                ImportScopeClass(from_unit, element.instance_class) !=
+                    ImportScopeClass(from_lowering, built.instance_class) ||
+                ImportTypes(from_unit, element.handed) !=
+                    ImportTypes(from_lowering, built.handed) ||
+                ImportPorts(from_unit, element.ports) !=
+                    ImportPorts(from_lowering, built.ports)) {
+              differs(built.instance_class.class_path);
+            }
+            // The unit holds the class of every block any of its lowerings
+            // built, and this one built some of them.
+            for (const ScopeClassSignature& block : built.blocks) {
+              alike(
+                  element.FindScopeClass(block.class_path), block,
+                  [](TypeImporter& importer,
+                     const ScopeClassSignature& stated) {
+                    return ImportScopeClass(importer, stated);
+                  },
+                  block.class_path);
+            }
+          },
+          [&](const NamespaceDeclaration& declared,
+              const NamespaceDeclaration& again) {
+            if (ImportNamespaceDeclaration(from_unit, declared) !=
+                ImportNamespaceDeclaration(from_lowering, again)) {
+              differs(support::DefPath{});
+            }
+          },
+          [&](const PublishedDesignElement&, const NamespaceDeclaration&) {
+            differs(support::DefPath{});
+          },
+          [&](const NamespaceDeclaration&, const PublishedDesignElement&) {
+            differs(support::DefPath{});
+          }},
+      unit.unit, lowering.unit);
 }
 
 auto InPathOrder(UnitSignature signature) -> UnitSignature {

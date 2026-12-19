@@ -9,11 +9,13 @@
 // hands it. So an instance is its body's text and this record, as a closure is
 // its code and its captures.
 //
-// The record is worked out once, from the instance, before any unit is
-// lowered, and the lowering of the body takes every such fact from it and
-// from nowhere else. A fact the lowering asks for and the record does not
-// hold is one the walk filling the record missed, which is this compiler's
-// defect and is reported as one.
+// The record is worked out from the instance when its lowering starts, and
+// the lowering of the body takes every such fact from it and from nowhere
+// else. Where a name lands is read off where the instance stands each time it
+// is asked, so it is answered for every name alike. Every other fact is
+// gathered by a walk of the body, and one the lowering asks for that the record
+// does not hold is one that walk missed, which is this compiler's defect and is
+// reported as one.
 
 #include <optional>
 #include <unordered_map>
@@ -24,11 +26,11 @@
 
 #include "lyra/lowering/ast_to_hir/climb.hpp"
 #include "lyra/lowering/ast_to_hir/connected_interface.hpp"
-#include "lyra/lowering/ast_to_hir/outside_reach.hpp"
 #include "lyra/lowering/ast_to_hir/parameter_value_source.hpp"
 
 namespace slang::ast {
 class HierarchicalReference;
+class InstanceBodySymbol;
 class InstanceSymbol;
 class ParameterSymbol;
 class Scope;
@@ -53,20 +55,19 @@ class Environment {
   // reaches nothing outside itself through an instance.
   Environment() = default;
 
-  // Each name of `names` written more than once is kept as it was first
-  // written, which is where every later one lands too.
+  // The environment of the instance whose body is `reader`.
   Environment(
-      const std::vector<NameUse>& names, ParametersOfInstance parameters,
-      ClassHomes class_homes,
+      const slang::ast::InstanceBodySymbol& reader,
+      ParametersOfInstance parameters, ClassHomes class_homes,
       const std::vector<const slang::ast::ParameterSymbol*>& foreign_parameters,
       PortBindings ports);
 
-  // Where the name `found`, reached by the path `written`, lands once it
-  // leaves the instance, or nothing where it stays inside.
+  // The scope the name `found`, reached by the path `written`, lands in once
+  // it leaves the instance, or nothing where it stays inside.
   [[nodiscard]] auto LandingOf(
       const slang::ast::Symbol& found,
       const slang::ast::HierarchicalReference& written) const
-      -> const std::optional<ClimbAnchor>&;
+      -> const slang::ast::Scope*;
 
   // Where the body starts reaching `scope`, the scope of another instance
   // declaring a class or covergroup it uses, or nothing where it cannot.
@@ -87,22 +88,18 @@ class Environment {
   }
 
  private:
-  std::unordered_map<WrittenName, std::optional<ClimbAnchor>, WrittenName::Hash>
-      landings_;
+  const slang::ast::InstanceBodySymbol* reader_ = nullptr;
   ParametersOfInstance parameters_;
   ClassHomes class_homes_;
   std::unordered_set<const slang::ast::ParameterSymbol*> foreign_parameters_;
   PortBindings ports_;
 };
 
-class ElaboratedInstances;
-
 // What the body `inst` is read through reaches outside itself, resolved for
 // `inst`: where each name it writes lands, where it starts reaching each class
 // another instance declares, what each parameter of another instance it reads
 // settled to, and what each of its interface ports is bound to.
-[[nodiscard]] auto EnvironmentOf(
-    const slang::ast::InstanceSymbol& inst,
-    const ElaboratedInstances& instances) -> Environment;
+[[nodiscard]] auto EnvironmentOf(const slang::ast::InstanceSymbol& inst)
+    -> Environment;
 
 }  // namespace lyra::lowering::ast_to_hir

@@ -130,8 +130,8 @@ auto FoundAbove(
   return found_in;
 }
 
-// The scope the name `found`, reached by `written` in `reader`, lands in once
-// it leaves `reader`, or nothing when it never does.
+}  // namespace
+
 auto LandingScope(
     const slang::ast::Symbol& found,
     const slang::ast::HierarchicalReference& written,
@@ -177,8 +177,6 @@ auto LandingScope(
   return FoundAbove(head, reader);
 }
 
-}  // namespace
-
 auto ClimbOutOf(
     const slang::ast::Symbol& found,
     const slang::ast::HierarchicalReference& written,
@@ -213,11 +211,12 @@ auto ClimbOutOf(
       .carries = ClassScopesAlong(found, written)};
 }
 
-auto CarriedLandingsOf(std::span<const ClimbAnchor> climbs) -> CarriedLandings {
+auto CarriedLandingsOf(std::span<const ClimbAnchor> landings)
+    -> CarriedLandings {
   CarriedLandings carried;
-  for (const ClimbAnchor& climb : climbs) {
-    for (const slang::ast::Scope* scope : climb.carries) {
-      carried.try_emplace(scope, climb.scope);
+  for (const ClimbAnchor& landing : landings) {
+    for (const slang::ast::Scope* scope : landing.carries) {
+      carried.try_emplace(scope, landing.scope);
     }
   }
   return carried;

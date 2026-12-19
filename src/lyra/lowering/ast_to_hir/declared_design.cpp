@@ -14,6 +14,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <slang/ast/ASTVisitor.h>
@@ -30,6 +31,7 @@
 
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/base/work_counter.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
@@ -42,6 +44,7 @@
 #include "lyra/lowering/ast_to_hir/canonical_body.hpp"
 #include "lyra/lowering/ast_to_hir/coverage_library.hpp"
 #include "lyra/lowering/ast_to_hir/declaration_scopes.hpp"
+#include "lyra/lowering/ast_to_hir/environment.hpp"
 #include "lyra/lowering/ast_to_hir/name_in_a_path.hpp"
 #include "lyra/lowering/ast_to_hir/parameter_value_source.hpp"
 #include "lyra/lowering/ast_to_hir/pattern_visitor.hpp"
@@ -548,17 +551,30 @@ class IndexOrder {
   std::size_t next_ = 0;
 };
 
-}  // namespace
+// A namespace a lowering is of -- a package, a `$unit` scope or a class
+// specialization that is a unit of its own.
+struct NamespaceOwner {
+  const slang::ast::Symbol* home;
+};
 
-// What the design's units hold between declaring and lowering their bodies.
-// Everything a unit reads is here and outlives the unit reading it: the AST is
-// declared first, so it is released after every lowerer pointing into it, and
-// the sensitivity analysis, the instances, the units their lowerings were
-// grouped into and where each class specialization is held are built beside
-// the facts that point at them rather than handed in.
-struct DeclaredDesign::Units {
+// The instance a design element's body is lowered for.
+struct InstanceOwner {
+  const slang::ast::InstanceSymbol* instance;
+};
+
+// What one lowering is of, as rustc's AST lowering takes one owner at a time.
+// Its declarations are made from it in its turn, and, where it adds to what its
+// unit publishes, at the barrier as well, published and let go there, so no
+// lowering's declarations are held while another lowers.
+using LoweringOwner = std::variant<NamespaceOwner, InstanceOwner>;
+
+// Everything a lowering reads of the front end, as rustc's resolver hands AST
+// lowering what it resolved. The AST is declared first, so it is released after
+// every lowerer pointing into it, and the instances, the units their lowerings
+// were grouped into and where each class specialization is held are built
+// beside the facts that point at them rather than handed in.
+struct FrontEndForLowering {
   std::unique_ptr<slang::ast::Compilation> front_end;
-  SensitivityAnalyzer sensitivity;
   support::LoweringPolicy policy;
   ElaboratedInstances instances;
   GenerateConstructs generates;
@@ -567,100 +583,105 @@ struct DeclaredDesign::Units {
   std::vector<const slang::ast::ClassType*> specialization_units;
   std::unique_ptr<UnitNames> unit_names;
   std::optional<LoweringFacts> facts;
-  std::vector<TopLevelUnit> tops;
-  std::vector<std::unique_ptr<UnitLowerer>> lowerers;
-  hir::UnitSignatures signatures;
   // The parameters every object of each unit holds alike, by the unit's name,
   // where the policy reads such a parameter as its value; and what a unit
   // missing there reads, which holds nothing alike.
   std::unordered_map<std::string, ParametersHeldAlike> held_alike;
   ParametersHeldAlike nothing_held_alike;
-  // The front end is read in the design's order, one lowering at a time: it
-  // elaborates on first read.
-  IndexOrder reading_front_end;
   // The bodies the lowerings of the unit being read came out as.
   Bodies bodies;
 
-  Units(
+  FrontEndForLowering(
       std::unique_ptr<slang::ast::Compilation> elaborated,
       support::LoweringPolicy policy)
       : front_end(std::move(elaborated)), policy(std::move(policy)) {
   }
 
-  // What the lowering of `instance` publishes, declared in `names`, or
-  // nothing where it fails to declare, which is reported to `sink`.
+  // What the lowering of `instance` publishes, declared in `names` with each
+  // generate block's class handed to `block_classes`, or nothing where it
+  // fails to declare, which is reported to `sink`.
   [[nodiscard]] auto DeclaredIn(
       const slang::ast::InstanceSymbol& instance, const InstanceNames& names,
-      diag::DiagnosticSink& sink) -> std::optional<hir::UnitSignature> {
+      const BlockClassConsumer& block_classes, diag::DiagnosticSink& sink) const
+      -> std::optional<hir::UnitSignature> {
     const LoweringFacts facts_in(
-        sensitivity, policy, names, instances, generates, std_classes,
-        coverage);
+        policy, names, generates, std_classes, coverage);
     UnitLowerer lowerer(
-        facts_in, instance.body, instances.EnvironmentOf(instance),
+        facts_in, instance.body, EnvironmentOf(instance),
         hir::LoweringRef{
             .unit = names.NameOf(instance),
             .lowering = LoweringNameOf(instance, generates)});
-    if (!lowerer.DescribeForGrouping(sink)) {
+    if (!lowerer.DescribeForGrouping(sink, block_classes)) {
       return std::nullopt;
     }
     return lowerer.TakeSignature();
   }
 
-  // The lowerer of the body elaborated for `lowered`, named by its unit and by
-  // the hierarchical path of `lowered`.
-  [[nodiscard]] auto LowererOf(const slang::ast::InstanceSymbol& lowered) const
+  // The lowerer of what `owner` names: a namespace under its unit's name, or
+  // the body elaborated for an instance, named by its unit and by the
+  // hierarchical path of the instance.
+  [[nodiscard]] auto LowererOf(const LoweringOwner& owner) const
       -> std::unique_ptr<UnitLowerer> {
-    return std::make_unique<UnitLowerer>(
-        *facts, lowered.body, instances.EnvironmentOf(lowered),
-        hir::LoweringRef{
-            .unit = unit_names->NameOf(lowered),
-            .lowering = LoweringNameOf(lowered, generates)});
+    return std::visit(
+        Overloaded{
+            [&](const NamespaceOwner& name_space) {
+              return std::make_unique<UnitLowerer>(
+                  *facts, *name_space.home, Environment{},
+                  hir::LoweringRef::OfNamespace(
+                      CompilationUnitName(*name_space.home, *unit_names)));
+            },
+            [&](const InstanceOwner& lowered) {
+              return std::make_unique<UnitLowerer>(
+                  *facts, lowered.instance->body,
+                  EnvironmentOf(*lowered.instance),
+                  hir::LoweringRef{
+                      .unit = unit_names->NameOf(*lowered.instance),
+                      .lowering =
+                          LoweringNameOf(*lowered.instance, generates)});
+            }},
+        owner);
   }
 
-  // Declares every unit the design has in the units grouping found. Every
-  // lowering of a unit publishes what the unit does, and the unit takes in the
-  // class of each generate block only a later one built; one stating
-  // anything else means grouping compared less than a lowering publishes,
-  // which is this compiler's defect, and every compile looks for it. Whether
-  // any failed is the sink's answer.
-  void DeclareEveryUnit(
+  // Declares every unit the design has in the units grouping found, into
+  // `signatures`, and gives what each lowering is of, in the order they lower.
+  // Every lowering of a unit publishes what the unit does, and the unit takes
+  // in the class of each generate block only a later one built. Whether any
+  // failed is the sink's answer.
+  auto DeclareEveryUnit(
       const LowerCompilationFacts& front_end_facts,
       const std::vector<const slang::ast::InstanceSymbol*>& lowered,
-      diag::DiagnosticSink& sink) {
-    for (const auto* package : CollectPackages(front_end_facts)) {
-      lowerers.push_back(
-          std::make_unique<UnitLowerer>(
-              *facts, *package, Environment{},
-              hir::LoweringRef::OfNamespace(package->name)));
+      hir::UnitSignatures& signatures, diag::DiagnosticSink& sink)
+      -> std::vector<LoweringOwner> {
+    const auto packages = CollectPackages(front_end_facts);
+    const auto compilation_units = CollectCompilationUnits(front_end_facts);
+    std::vector<LoweringOwner> owners;
+    owners.reserve(
+        packages.size() + compilation_units.size() +
+        specialization_units.size() + lowered.size());
+    for (const auto* package : packages) {
+      owners.emplace_back(NamespaceOwner{.home = package});
     }
-    for (const auto* cu : CollectCompilationUnits(front_end_facts)) {
-      lowerers.push_back(
-          std::make_unique<UnitLowerer>(
-              *facts, *cu, Environment{},
-              hir::LoweringRef::OfNamespace(
-                  CompilationUnitName(*cu, *unit_names))));
+    for (const auto* cu : compilation_units) {
+      owners.emplace_back(NamespaceOwner{.home = cu});
     }
     for (const slang::ast::ClassType* spec : specialization_units) {
-      lowerers.push_back(
-          std::make_unique<UnitLowerer>(
-              *facts, *spec, Environment{},
-              hir::LoweringRef::OfNamespace(
-                  CompilationUnitName(*spec, *unit_names))));
+      owners.emplace_back(NamespaceOwner{.home = spec});
     }
     // The lowerings of one unit stand side by side, in the design's order,
     // so whatever holds what one of them came out as, to tell whether a later
     // one came out the same, holds it only until the unit's last one has been
     // lowered.
-    std::vector<std::unique_ptr<UnitLowerer>> of_design_elements;
-    of_design_elements.reserve(lowered.size());
-    for (const slang::ast::InstanceSymbol* found : lowered) {
-      of_design_elements.push_back(LowererOf(*found));
+    std::vector<std::pair<std::string, const slang::ast::InstanceSymbol*>>
+        by_unit;
+    by_unit.reserve(lowered.size());
+    for (const slang::ast::InstanceSymbol* instance : lowered) {
+      by_unit.emplace_back(unit_names->NameOf(*instance), instance);
     }
     std::ranges::stable_sort(
-        of_design_elements, {},
-        [](const std::unique_ptr<UnitLowerer>& l) { return l->Unit().name; });
-    for (auto& lowerer : of_design_elements) {
-      lowerers.push_back(std::move(lowerer));
+        by_unit, {},
+        &std::pair<std::string, const slang::ast::InstanceSymbol*>::first);
+    for (const auto& [unit, instance] : by_unit) {
+      owners.emplace_back(InstanceOwner{.instance = instance});
     }
     // Every instance of a unit is among the lowerings here, or shares the
     // body, and so the values, of one that is.
@@ -669,8 +690,7 @@ struct DeclaredDesign::Units {
         break;
       case support::ParameterPropagation::kWhereEveryObjectAgrees:
         for (const slang::ast::InstanceSymbol* found : lowered) {
-          held_alike[unit_names->NameOf(*found)].MergeIn(
-              instances.ParametersOf(*found));
+          held_alike[unit_names->NameOf(*found)].MergeIn(*found);
         }
         break;
     }
@@ -679,17 +699,59 @@ struct DeclaredDesign::Units {
     // reference another unit and cannot reference what has not been declared.
     // This is the design-scope reading of the same ordering a single unit
     // already applies to its own declarations. A declaration reads only its own
-    // unit, so nothing orders this pass and no cycle among units can arise.
-    std::vector<hir::UnitSignature> published;
-    for (const auto& lowerer : lowerers) {
+    // unit, so nothing orders this pass and no cycle among units can arise, and
+    // what a lowering declared is let go once it has published. A unit is
+    // stated by the lowerings adding to it, and every other lowering is
+    // declared in its own turn alone.
+    for (const LoweringOwner& owner : owners) {
+      const bool adds = std::visit(
+          Overloaded{
+              [](const NamespaceOwner&) { return true; },
+              [&](const InstanceOwner& lowered) {
+                return signatures.AddsTo(
+                    unit_names->NameOf(*lowered.instance),
+                    unit_names->BlockClassPathsOf(*lowered.instance));
+              }},
+          owner);
+      if (!adds) continue;
+      const std::unique_ptr<UnitLowerer> lowerer = LowererOf(owner);
       if (!lowerer->Declare(sink)) {
         continue;
       }
-      signatures.PublishValues(lowerer->LoweringName(), lowerer->TakeValues());
-      published.push_back(lowerer->TakeSignature());
+      if (auto values = lowerer->TakeValues()) {
+        signatures.RecordValues(lowerer->LoweringName(), *std::move(values));
+      }
+      signatures.RecordSignature(lowerer->TakeSignature());
     }
-    signatures.PublishSignatures(std::move(published));
+    signatures.PutInPathOrder();
+    return owners;
   }
+};
+
+// A lowering its turn has not yet taken: what it is of, and the front end it
+// reads, which every such lowering shares, so the front end goes once the last
+// of them is taken, whether it was lowered, passed over or failed, as rustc
+// drops what AST lowering reads of its resolver once every owner has been
+// taken. Nothing after a lowering's HIR reads the front end, so what is left
+// then is what the units published.
+struct PendingLowering {
+  std::shared_ptr<FrontEndForLowering> front_end;
+  LoweringOwner owner;
+};
+
+}  // namespace
+
+// What the design's units hold between declaring and lowering their bodies:
+// what they published and where the design begins, which whatever composes the
+// design reads after the last lowering, and each lowering until its turn.
+struct DeclaredDesign::Units {
+  std::vector<TopLevelUnit> tops;
+  hir::UnitSignatures signatures;
+  // The front end is read in the design's order, one lowering at a time: it
+  // elaborates on first read.
+  IndexOrder turns;
+  // In the order they lower, each until its turn takes it.
+  std::vector<std::optional<PendingLowering>> pending;
 };
 
 // Nothing else reads the frontend until this returns, so it is read without
@@ -699,8 +761,11 @@ auto DeclaredDesign::Declare(
     support::LoweringPolicy policy, diag::DiagnosticSink& sink)
     -> std::optional<DeclaredDesign> {
   const base::WorkStage stage("hir");
-  auto units = std::make_unique<Units>(std::move(front_end), policy);
-  const LowerCompilationFacts facts(*units->front_end, policy.assertions);
+  auto units = std::make_unique<Units>();
+  const auto for_lowering =
+      std::make_shared<FrontEndForLowering>(std::move(front_end), policy);
+  FrontEndForLowering& reading = *for_lowering;
+  const LowerCompilationFacts facts(*reading.front_end, policy.assertions);
 
   source::SpanTableBuilder numbering;
   if (auto stand = TopsStandAlone(facts, numbering); !stand) {
@@ -711,32 +776,38 @@ auto DeclaredDesign::Declare(
       CollectLowerings(facts);
   const std::vector<const slang::ast::CovergroupType*> covergroups =
       BindEveryBody(facts, lowered);
-  units->std_classes = DefineStdClasses(facts.Compilation());
-  units->coverage = DefineCoverageClasses(facts.Compilation(), covergroups);
-  BindEveryDefinition(units->std_classes, units->coverage);
+  reading.std_classes = DefineStdClasses(facts.Compilation());
+  reading.coverage = DefineCoverageClasses(facts.Compilation(), covergroups);
+  BindEveryDefinition(reading.std_classes, reading.coverage);
   const DeclareLowering declare =
-      [&units, &sink](
+      [&reading, &sink](
           const slang::ast::InstanceSymbol& instance,
-          const InstanceNames& names) {
-        return units->DeclaredIn(instance, names, sink);
+          const InstanceNames& names, const BlockClassConsumer& block_classes) {
+        return reading.DeclaredIn(instance, names, block_classes, sink);
       };
-  units->unit_names =
-      GroupLowerings(units->instances, units->generates, lowered, declare);
+  reading.unit_names =
+      GroupLowerings(reading.instances, reading.generates, lowered, declare);
   if (sink.HasErrors()) {
     return std::nullopt;
   }
-  units->specialization_units =
-      CollectSpecializationUnits(facts, *units->unit_names);
-  units->facts.emplace(
-      units->sensitivity, policy, *units->unit_names, units->instances,
-      units->generates, units->std_classes, units->coverage);
+  reading.specialization_units =
+      CollectSpecializationUnits(facts, *reading.unit_names);
+  reading.facts.emplace(
+      policy, *reading.unit_names, reading.generates, reading.std_classes,
+      reading.coverage);
 
-  units->DeclareEveryUnit(
-      facts, LoweringsOfUnits(lowered, *units->unit_names), sink);
+  const std::vector<LoweringOwner> owners = reading.DeclareEveryUnit(
+      facts, LoweringsOfUnits(lowered, *reading.unit_names), units->signatures,
+      sink);
   if (sink.HasErrors()) {
     return std::nullopt;
   }
-  units->tops = TopLevelUnits(facts, *units->unit_names, units->generates);
+  units->tops = TopLevelUnits(facts, *reading.unit_names, reading.generates);
+  units->pending.reserve(owners.size());
+  for (const LoweringOwner& owner : owners) {
+    units->pending.emplace_back(
+        PendingLowering{.front_end = for_lowering, .owner = owner});
+  }
   return DeclaredDesign(std::move(units));
 }
 
@@ -753,34 +824,48 @@ auto DeclaredDesign::Tops() const -> std::span<const TopLevelUnit> {
 }
 
 auto DeclaredDesign::LoweringCount() const -> std::size_t {
-  return units_->lowerers.size();
+  return units_->pending.size();
 }
 
 // Which of the published signatures a unit depends on is the set its bodies
 // read: a name first reached from inside a body is reached after any set fixed
 // in advance, and whether a name is on a signature does not depend on who
-// asked.
+// asked. The lowering declares first, so what it declared is held for its turn
+// alone.
 auto DeclaredDesign::LowerAt(std::size_t index, diag::DiagnosticSink& sink)
     -> std::optional<hir::Lowering> {
   const base::WorkStage stage("hir");
-  const IndexOrder::Turn reading(units_->reading_front_end, index);
-  std::unique_ptr<UnitLowerer> lowerer = std::move(units_->lowerers[index]);
-  if (lowerer == nullptr) {
+  const IndexOrder::Turn turn(units_->turns, index);
+  const std::optional<PendingLowering> taken =
+      std::exchange(units_->pending[index], std::nullopt);
+  if (!taken.has_value()) {
     throw InternalError(
         "DeclaredDesign::LowerAt: a specialization is lowered "
         "once, and this one has been");
   }
-  const auto held = units_->held_alike.find(lowerer->Unit().name);
+  FrontEndForLowering& reading = *taken->front_end;
+  const std::unique_ptr<UnitLowerer> lowerer = reading.LowererOf(taken->owner);
+  if (!lowerer->Declare(sink)) {
+    return std::nullopt;
+  }
+  const auto held = reading.held_alike.find(lowerer->Unit().name);
   return lowerer->LowerBodies(
-      units_->signatures, units_->bodies,
-      held == units_->held_alike.end() ? units_->nothing_held_alike
+      units_->signatures, reading.bodies,
+      held == reading.held_alike.end() ? reading.nothing_held_alike
                                        : held->second,
       sink);
 }
 
 void DeclaredDesign::PassOver(std::size_t index) {
-  const IndexOrder::Turn reading(units_->reading_front_end, index);
-  units_->lowerers[index].reset();
+  const IndexOrder::Turn turn(units_->turns, index);
+  units_->pending[index].reset();
+}
+
+auto DeclaredDesign::PendingLoweringCount() const -> std::size_t {
+  return static_cast<std::size_t>(std::ranges::count_if(
+      units_->pending, [](const std::optional<PendingLowering>& pending) {
+        return pending.has_value();
+      }));
 }
 
 auto DeclaredDesign::Signatures() const -> const hir::UnitSignatures& {

@@ -1,7 +1,9 @@
 #pragma once
 
 #include <algorithm>
+#include <cstddef>
 #include <format>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -9,7 +11,7 @@
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
-#include "lyra/hir/lowering_values.hpp"
+#include "lyra/hir/namespace_values.hpp"
 #include "lyra/hir/signature_reads.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/unit_signature.hpp"
@@ -17,15 +19,13 @@
 
 namespace lyra::hir {
 
-// What every unit in the design publishes, and the values each of its
-// lowerings holds: filled by the declaration phase and read by the body
-// phase. Holding them in one place is what makes the set of facts that crossed
-// enumerable, rather than whatever the frontend's whole-design graph happened
-// to reach.
+// What every unit in the design publishes, and the values each namespace
+// holds: filled by the declaration phase and read by the body phase. Holding
+// them in one place is what makes the set of facts that crossed enumerable,
+// rather than whatever the frontend's whole-design graph happened to reach.
 //
 // A unit is found by name, which is the identity a reference carries across
-// the boundary, and a lowering's values by the lowering's name, the place of
-// the instance it was lowered for, which is what a construction names it by;
+// the boundary, and a namespace's values by the name of its one lowering;
 // there is no shared table of ids to match on.
 //
 // Only the reader below reads it, and a reader records every read in the
@@ -35,36 +35,81 @@ namespace lyra::hir {
 // means and leave nothing of the unit it read in what is written.
 class UnitSignatures {
  public:
-  // Records what every lowering of the design publishes, under its unit's
-  // name. A unit publishes what each of its lowerings does alike, and the
-  // class of every generate block any of them built (LRM 27) with what is
-  // declared in it: the first lowering of a unit publishes for it, each later
-  // one adds the blocks it built that none before it did, and the whole is
-  // then listed by path, so which lowering the design happened to list first
-  // does not show in what the unit publishes.
-  void PublishSignatures(std::vector<UnitSignature> published) {
-    std::unordered_map<std::string, UnitSignature> merged;
-    for (UnitSignature& signature : published) {
-      const auto held = merged.find(signature.unit_name);
-      if (held == merged.end()) {
-        std::string name = signature.unit_name;
-        merged.emplace(std::move(name), std::move(signature));
-      } else {
-        PublishBlocksBuiltBy(held->second, signature);
-      }
-    }
-    for (auto& [name, signature] : merged) {
-      by_name_.emplace(name, InPathOrder(std::move(signature)));
+  // Whether a lowering of the unit named `unit_name` that built the generate
+  // blocks of the classes `block_classes` adds to what the unit publishes: it
+  // is the unit's first, or built a block of a class none before it did. A
+  // unit publishes what each of its lowerings does alike, and the class of
+  // every generate block any of them built (LRM 27) with what is declared in
+  // it, so a lowering adding nothing need not be declared to state the unit.
+  [[nodiscard]] auto AddsTo(
+      const std::string& unit_name,
+      std::span<const support::DefPath> block_classes) const -> bool {
+    const UnitSignature* held = Find(unit_name);
+    if (held == nullptr) return true;
+    const auto* element = std::get_if<PublishedDesignElement>(&held->unit);
+    return element != nullptr &&
+           std::ranges::any_of(
+               block_classes, [&](const support::DefPath& class_path) {
+                 return element->FindScopeClass(class_path) == nullptr;
+               });
+  }
+
+  // Records what a lowering adding to its unit publishes, under the unit's
+  // name, as soon as it is declared, so what is held is one signature per unit
+  // whatever the number of its lowerings. The first lowering of a unit
+  // publishes for it, and each later one adds the blocks it built that none
+  // before it did.
+  void RecordSignature(UnitSignature published) {
+    const auto held = by_name_.find(published.unit_name);
+    if (held == by_name_.end()) {
+      std::string name = published.unit_name;
+      by_name_.emplace(std::move(name), std::move(published));
+    } else {
+      PublishBlocksBuiltBy(held->second, published);
     }
   }
 
-  // Records the values the lowering named `lowering` holds.
-  void PublishValues(std::string lowering, LoweringValues values) {
+  // Holds what one lowering of a unit declares to what the unit publishes,
+  // once every unit is stated, and throws where the two differ. The first
+  // lowering of every unit published for it, so an absent unit is a compiler
+  // bug.
+  void VerifyPublishedAlike(const UnitSignature& declared) const {
+    const UnitSignature* unit = Find(declared.unit_name);
+    if (unit == nullptr) {
+      throw InternalError(
+          std::format(
+              "UnitSignatures::VerifyPublishedAlike: unit '{}' was never "
+              "stated, and one of its lowerings is being lowered",
+              declared.unit_name));
+    }
+    VerifyPublishesAsItsUnit(*unit, declared);
+  }
+
+  // Puts what each unit publishes in path order, once every lowering of the
+  // design has published and before anything reads it, so which lowering the
+  // design happened to list first does not show in what the unit publishes.
+  void PutInPathOrder() {
+    for (auto& [_, signature] : by_name_) {
+      signature = InPathOrder(std::move(signature));
+    }
+  }
+
+  // Records the values the namespace lowered as `lowering` holds.
+  void RecordValues(std::string lowering, NamespaceValues values) {
     if (!values_.emplace(std::move(lowering), std::move(values)).second) {
       throw InternalError(
-          "UnitSignatures::PublishValues: one lowering publishes its "
-          "values once");
+          "UnitSignatures::RecordValues: one lowering publishes its values "
+          "once");
     }
+  }
+
+  // How many signatures and how many namespaces' values are held, for the
+  // run's statistics: one of each per unit, whatever the number of instances.
+  [[nodiscard]] auto SignatureCount() const -> std::size_t {
+    return by_name_.size();
+  }
+  [[nodiscard]] auto ValuesCount() const -> std::size_t {
+    return values_.size();
   }
 
  private:
@@ -127,23 +172,24 @@ class UnitSignatures {
     return names;
   }
 
-  // The values the lowering named `lowering` holds. Every lowering of the
-  // design publishes, so an absent one is a compiler bug.
+  // The values the namespace lowered as `lowering` holds. Every namespace of
+  // the design publishes, and only a namespace's parameter is read by value,
+  // so an absent one is a compiler bug.
   [[nodiscard]] auto ValuesOf(const std::string& lowering) const
-      -> const LoweringValues& {
+      -> const NamespaceValues& {
     const auto it = values_.find(lowering);
     if (it == values_.end()) {
       throw InternalError(
           std::format(
-              "UnitSignatures::ValuesOf: lowering '{}' published no "
-              "values; every lowering of the design publishes",
+              "UnitSignatures::ValuesOf: namespace '{}' published no "
+              "values; every namespace of the design publishes",
               lowering));
     }
     return it->second;
   }
 
   std::unordered_map<std::string, UnitSignature> by_name_;
-  std::unordered_map<std::string, LoweringValues> values_;
+  std::unordered_map<std::string, NamespaceValues> values_;
 };
 
 // The one way a lowering reads what the design's units publish. Each answer is
@@ -192,7 +238,7 @@ class SignatureReader {
   }
 
   [[nodiscard]] auto ValuesOf(const std::string& lowering) const
-      -> const LoweringValues& {
+      -> const NamespaceValues& {
     Record(ValuesRead{.lowering = lowering});
     return signatures_->ValuesOf(lowering);
   }
