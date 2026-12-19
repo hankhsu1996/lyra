@@ -176,6 +176,10 @@ auto DecidingAndThrough::Through() const noexcept -> const ErasedReference* {
 
 Awaiter::~Awaiter() = default;
 
+auto Awaiter::RunsAgainOnAChangeItMakes() const -> bool {
+  return false;
+}
+
 WatchingAwaiter::WatchingAwaiter(OnResuming on_resuming, std::size_t places)
     : Awaiter(on_resuming), memberships_(places) {
 }

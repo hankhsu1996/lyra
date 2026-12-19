@@ -499,12 +499,18 @@ class Awaiter {
   virtual void ReachedWhileNotWaiting() {
   }
 
- protected:
-  explicit Awaiter(OnResuming on_resuming) : on_resuming_(on_resuming) {
-  }
+  // Whether a change what waits here makes to what it waits on, as it
+  // executes, runs it again: only a continuous process's wait keeps such a
+  // change (LRM 4.9.1).
+  [[nodiscard]] virtual auto RunsAgainOnAChangeItMakes() const -> bool;
 
+  // The activation parked here, none where nothing is.
   [[nodiscard]] auto Parked() const -> Activation* {
     return parked_;
+  }
+
+ protected:
+  explicit Awaiter(OnResuming on_resuming) : on_resuming_(on_resuming) {
   }
 
  private:

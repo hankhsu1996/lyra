@@ -97,7 +97,8 @@ class WatchedPlace {
 // each such unit.
 struct Trigger {
   Observable* observable = nullptr;
-  // The member the place was reached through, which is only ever compared.
+  // The member the place was reached through, none where it was reached by
+  // itself or through a reference that is no member.
   const ErasedReference* through = nullptr;
   // Which part of the place it watches, the whole of it where the path is
   // empty and there is no run.

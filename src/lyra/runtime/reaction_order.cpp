@@ -18,15 +18,18 @@
 #include "lyra/base/function_ref.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/access_report.hpp"
+#include "lyra/runtime/coroutine.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/net.hpp"
 #include "lyra/runtime/observable.hpp"
 #include "lyra/runtime/reaction.hpp"
 #include "lyra/runtime/run_work.hpp"
+#include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_process.hpp"
 #include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/source_follower.hpp"
+#include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/wait.hpp"
 #include "lyra/runtime/waits_reached.hpp"
 
@@ -71,12 +74,29 @@ void ReachWhole(
       written);
 }
 
-// The steps out of `waits`: to each reaction waiting in a list, handed to
-// `reader`, and to each follower there whose update a change queues, handed
-// to `queues`; to whatever waits on the storage a follower copying the place
-// at the occurrence writes, which it writes before anything the occurrence
-// woke runs; and from a whole to every list it stands for. The last two are
-// handed to `reach`. Nothing else a wait tells writes anything the order sees.
+// The waits `write` reaches, handed to `reach`.
+void ForEachWaitListReachedBy(
+    const AccessReport::PartOfStorage& write,
+    base::FunctionRef<void(WaitsReached)> reach) {
+  std::visit(
+      Overloaded{
+          [](std::monostate) {},
+          [&](Observable* place) {
+            place->ForEachWaitListReachedBy(write.part, reach);
+          },
+          [&](ConnectableNet* net) {
+            net->ForEachWaitListWrittenReaches(write.part, reach);
+          }},
+      write.storage);
+}
+
+// The steps out of `waits`: to each process waiting in a list, a reaction or
+// the awaiter of a coroutine's wait, handed to `reader`, and to each follower
+// there whose update a change queues, handed to `queues`; to whatever waits on
+// the storage a follower copying the place at the occurrence writes, which it
+// writes before anything the occurrence woke runs; and from a whole to every
+// list it stands for. The last two are handed to `reach`. Nothing else a wait
+// tells writes anything the order sees, or is a process.
 template <class Reader, class Queues>
 void ForEachStepOut(
     const WaitsReached& waits, const Reader& reader, const Queues& queues,
@@ -88,6 +108,7 @@ void ForEachStepOut(
               std::visit(
                   Overloaded{
                       [&](Reaction* waiting) { reader(*waiting); },
+                      [&](WatchingAwaiter* waiting) { reader(*waiting); },
                       [&](SourceFollower* follower) {
                         if (follower->Queued() != nullptr) {
                           queues(*follower);
@@ -95,9 +116,9 @@ void ForEachStepOut(
                         }
                         ReachWhole(follower->Gives(), reach);
                       },
-                      [](WatchingAwaiter*) {}, [](SampledValue*) {},
-                      [](ProgramThreads*) {}, [](PropertyEvaluation*) {},
-                      [](DumpWatch*) {}, [](CallbackWatch*) {}},
+                      [](SampledValue*) {}, [](ProgramThreads*) {},
+                      [](PropertyEvaluation*) {}, [](DumpWatch*) {},
+                      [](CallbackWatch*) {}},
                   membership.observer.Get());
             });
           },
@@ -276,16 +297,19 @@ class GraphBuilder {
             }};
   }
 
-  // The edges out of waits already numbered, one for each step out of them.
+  // The edges out of waits already numbered, one for each step out of them. A
+  // coroutine waiting there takes no edge: no rank orders it.
   void LayOut(const WaitsReached& waits) {
     ForEachStepOut(
         waits,
-        [&](Reaction& reader) {
-          ++visits_;
-          const std::uint32_t to = NodeOf(&reader);
-          ++memberships_reached_[to];
-          EdgeTo(to);
-        },
+        Overloaded{
+            [&](Reaction& reader) {
+              ++visits_;
+              const std::uint32_t to = NodeOf(&reader);
+              ++memberships_reached_[to];
+              EdgeTo(to);
+            },
+            [](const WatchingAwaiter&) {}},
         [&](SourceFollower& queues) {
           ++visits_;
           EdgeTo(NodeOf(&queues));
@@ -410,6 +434,51 @@ class GraphBuilder {
   std::uint64_t visits_ = 0;
 };
 
+// The wholes a walk of waits has expanded, one set per kind, since one address
+// can stand for two: a net stands both for itself written whole and for the
+// waits under its name alone; and the queued updates it has walked past. A
+// walk expands each whole and passes each update once, which is what ends it
+// where followers copy places round a loop.
+class WholesExpanded {
+ public:
+  // Whether `reached` is to be stepped out of: a list of waits always, a whole
+  // the first time, which it is now taken to be.
+  auto FirstTime(const WaitsReached& reached) -> bool {
+    return std::visit(
+        Overloaded{
+            [](IntrusiveHList<WaitMembership>*) { return true; },
+            [&](const WholePlace& whole) {
+              return places_.insert(whole.place).second;
+            },
+            [&](const WholeNameAlone& whole) {
+              return names_.insert(whole.net).second;
+            },
+            [&](const WholeNet& whole) {
+              return nets_.insert(whole.net).second;
+            }},
+        reached);
+  }
+
+  // Whether the queued update of `follower` is to be walked past, the first
+  // time it is reached.
+  auto FirstTime(const SourceFollower& follower) -> bool {
+    return followers_.insert(&follower).second;
+  }
+
+  void Clear() {
+    places_.clear();
+    names_.clear();
+    nets_.clear();
+    followers_.clear();
+  }
+
+ private:
+  std::unordered_set<const Observable*> places_;
+  std::unordered_set<const ConnectableNet*> names_;
+  std::unordered_set<const ConnectableNet*> nets_;
+  std::unordered_set<const SourceFollower*> followers_;
+};
+
 // Takes each node a write of a process run as a coroutine reaches to be reached
 // at the start of a pass, which is when such a write is taken to arrive:
 // taking it as arriving apart from every other change would rank every
@@ -444,22 +513,9 @@ class StartMarker {
       earliest_[*node] = kAtTheStart;
       return;
     }
-    const bool first_time = std::visit(
-        Overloaded{
-            [](IntrusiveHList<WaitMembership>*) { return true; },
-            [&](const WholePlace& whole) {
-              return places_.insert(whole.place).second;
-            },
-            [&](const WholeNameAlone& whole) {
-              return names_.insert(whole.net).second;
-            },
-            [&](const WholeNet& whole) {
-              return nets_.insert(whole.net).second;
-            }},
-        reached);
-    if (first_time) {
+    if (expanded_.FirstTime(reached)) {
       ForEachStepOut(
-          reached, [](const Reaction&) {},
+          reached, [](const auto&) {},
           [&](const SourceFollower& queues) { MarkQueued(queues); }, Reach());
     }
   }
@@ -472,22 +528,93 @@ class StartMarker {
       earliest_[*node] = kAtTheStart;
       return;
     }
-    if (followers_.insert(&queues).second) {
+    if (expanded_.FirstTime(queues)) {
       ReachWhole(queues.Gives(), Reach());
     }
   }
 
   const GraphBuilder* builder_;
   std::span<Arrival> earliest_;
-  // The wholes expanded, one set per kind, since one address can stand for
-  // two: a net stands both for itself written whole and for the waits under
-  // its name alone.
-  std::unordered_set<const Observable*> places_;
-  std::unordered_set<const ConnectableNet*> names_;
-  std::unordered_set<const ConnectableNet*> nets_;
-  // The updates the graph does not hold, walked past once each.
-  std::unordered_set<const SourceFollower*> followers_;
+  WholesExpanded expanded_;
   std::uint64_t visits_ = 0;
+};
+
+// Finds which of the procedures a report names each write wakes: the waits the
+// write reaches, those a follower copying a place it reaches writes on, and
+// each process waiting there. The writer itself is woken only where it is a
+// continuous process, which a change it makes as it executes runs again (LRM
+// 4.9.1); a procedure's timing control measures afresh from such a change
+// instead (LRM 9.4.2).
+class WakeFinder {
+ public:
+  explicit WakeFinder(std::span<const ProcedureId> procedures)
+      : procedures_(procedures) {
+  }
+
+  void Find(ProcedureId writer, const AccessReport::PartOfStorage& write) {
+    writer_ = writer;
+    storage_ = write.storage;
+    expanded_.Clear();
+    ForEachWaitListReachedBy(write, Reach());
+  }
+
+  [[nodiscard]] auto Take() -> std::vector<ReactionOrder::Wake> {
+    return std::move(wakes_);
+  }
+
+ private:
+  [[nodiscard]] auto Reach() -> base::FunctionRef<void(WaitsReached)> {
+    return {this, [](void* finder, WaitsReached reached) {
+              static_cast<WakeFinder*>(finder)->Visit(reached);
+            }};
+  }
+
+  void Visit(const WaitsReached& reached) {
+    if (!expanded_.FirstTime(reached)) {
+      return;
+    }
+    ForEachStepOut(
+        reached,
+        Overloaded{
+            [&](const Reaction& reaction) {
+              Woke(
+                  reaction.ProcedureNumber(),
+                  reaction.RunsAgainOnAChangeItMakes());
+            },
+            [&](const WatchingAwaiter& awaiter) {
+              if (const Activation* parked = awaiter.Parked()) {
+                Woke(
+                    ProcedureOf(parked->Context().procedure).id,
+                    awaiter.RunsAgainOnAChangeItMakes());
+              }
+            }},
+        [&](const SourceFollower& queues) {
+          if (expanded_.FirstTime(queues)) {
+            ReachWhole(queues.Gives(), Reach());
+          }
+        },
+        Reach());
+  }
+
+  void Woke(ProcedureId woken, bool runs_again_on_a_change_it_makes) {
+    if (std::ranges::find(procedures_, woken) == procedures_.end()) {
+      return;
+    }
+    if (woken == writer_ && !runs_again_on_a_change_it_makes) {
+      return;
+    }
+    const ReactionOrder::Wake wake{
+        .woken = woken, .writer = writer_, .storage = storage_};
+    if (std::ranges::find(wakes_, wake) == wakes_.end()) {
+      wakes_.push_back(wake);
+    }
+  }
+
+  std::span<const ProcedureId> procedures_;
+  ProcedureId writer_;
+  WrittenStorage storage_;
+  WholesExpanded expanded_;
+  std::vector<ReactionOrder::Wake> wakes_;
 };
 
 }  // namespace
@@ -496,14 +623,13 @@ ReactionOrder::ReactionOrder(bool enabled) : orders_(enabled) {
 }
 
 void ReactionOrder::AddCoroutine(
-    std::weak_ptr<RuntimeProcess> process, const abi::AccessSummary* summary,
-    void* object) {
-  if (!orders_) {
-    return;
-  }
+    ProcedureId procedure, std::weak_ptr<RuntimeProcess> process,
+    const abi::AccessSummary* summary, void* object) {
   coroutines_.push_back(
       CoroutineWriter{
-          .process = std::move(process), .summary = summary, .object = object});
+          .procedure = procedure,
+          .process = std::move(process),
+          .writes = {.summary = summary, .object = object}});
   stale_ = true;
 }
 
@@ -518,25 +644,10 @@ void ReactionOrder::RankAfresh(ReactionTable& reactions) {
   }
   ranked_.clear();
 
-  // A coroutine that has ended writes nothing more, so it goes.
-  std::erase_if(coroutines_, [](const CoroutineWriter& coroutine) {
-    const std::shared_ptr<RuntimeProcess> held = coroutine.process.lock();
-    return held == nullptr || held->IsTerminated();
-  });
-
   // Hands the waits each write `writes_` holds reaches to `reach`.
   const auto walk_written = [&](base::FunctionRef<void(WaitsReached)> reach) {
     for (const AccessReport::PartOfStorage& write : writes_.Written()) {
-      std::visit(
-          Overloaded{
-              [](std::monostate) {},
-              [&](Observable* place) {
-                place->ForEachWaitListReachedBy(write.part, reach);
-              },
-              [&](ConnectableNet* net) {
-                net->ForEachWaitListWrittenReaches(write.part, reach);
-              }},
-          write.storage);
+      ForEachWaitListReachedBy(write, reach);
     }
   };
   // What `reaction` writes as it runs, read off its definition's summary on
@@ -587,12 +698,18 @@ void ReactionOrder::RankAfresh(ReactionTable& reactions) {
   const auto count = static_cast<std::uint32_t>(graph.nodes.size());
 
   // A coroutine that has not ended writes what its summary states, each write
-  // taken to arrive at the start of a pass.
+  // taken to arrive at the start of a pass. One that has ended orders nothing:
+  // a thread it started may still write what it stated, which costs a reader
+  // of that a run more and never a value.
   std::vector<Arrival> earliest(count, kWithoutEnd);
   StartMarker start(builder, earliest);
   for (const CoroutineWriter& coroutine : coroutines_) {
+    const std::shared_ptr<RuntimeProcess> held = coroutine.process.lock();
+    if (held == nullptr || held->IsTerminated()) {
+      continue;
+    }
     writes_.Clear();
-    writes_.ReportAccesses(coroutine.summary, coroutine.object);
+    writes_.ReportAccesses(coroutine.writes.summary, coroutine.writes.object);
     walk_written(start.Reach());
   }
 
@@ -713,6 +830,45 @@ void ReactionOrder::RankAfresh(ReactionTable& reactions) {
     counts.reactions_ranked = ranked_.size();
     counts.ranking_visits += builder.Visits() + start.Visits();
   }
+}
+
+auto ReactionOrder::WakesAmong(
+    ReactionTable& reactions, std::span<const ProcedureId> procedures) const
+    -> std::vector<Wake> {
+  // What each of `procedures` that writes states, by its position among them,
+  // whether or not its static process has ended: a procedure named ran in the
+  // passes the report speaks of, and a thread it started writes what its
+  // definition states after it has ended.
+  std::vector<StatedWrites> writers(procedures.size());
+  const auto take = [&](ProcedureId procedure, StatedWrites stated) {
+    const auto at = std::ranges::find(procedures, procedure);
+    if (at != procedures.end()) {
+      writers[static_cast<std::size_t>(at - procedures.begin())] = stated;
+    }
+  };
+  reactions.ForEach([&](const Reaction& reaction) {
+    take(
+        reaction.ProcedureNumber(),
+        StatedWrites{
+            .summary = reaction.Summary(), .object = reaction.Object()});
+  });
+  for (const CoroutineWriter& coroutine : coroutines_) {
+    take(coroutine.procedure, coroutine.writes);
+  }
+
+  WakeFinder finder(procedures);
+  AccessReport writes = AccessReport::ForWrites();
+  for (std::size_t at = 0; at < procedures.size(); ++at) {
+    if (writers[at].summary == nullptr) {
+      continue;
+    }
+    writes.Clear();
+    writes.ReportAccesses(writers[at].summary, writers[at].object);
+    for (const AccessReport::PartOfStorage& write : writes.Written()) {
+      finder.Find(procedures[at], write);
+    }
+  }
+  return finder.Take();
 }
 
 auto ReactionOrder::HoldsSetAside() const noexcept -> bool {

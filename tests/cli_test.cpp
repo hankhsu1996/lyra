@@ -30,6 +30,7 @@
 #include <string>
 #include <string_view>
 #include <toml.hpp>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -60,7 +61,9 @@ using lyra::test::WriteFile;
 using lyra::test::WriteLibraryChain;
 using lyra::test::WriteProjectNamingItsFiles;
 using lyra::test::WriteTrivialSource;
+using testing::HasSubstr;
 using testing::Ne;
+using testing::Not;
 
 TEST(LyraEmit, ReEmitIntoSameDirectorySucceeds) {
   const auto lyra = ResolveLyra();
@@ -3845,8 +3848,10 @@ TEST(LyraRun, AnErrorInANonblockingUpdateIsReportedWhereItLands) {
 // Processes that keep waking each other, or themselves, with no delay between
 // them are legal text the standard only warns of (LRM 9.2.2.1, 12.7.6), and a
 // tool that stops such a run owes its reader the one thing they cannot find
-// alone: which processes. The corpus cannot state this, since the run has to
-// fail.
+// alone: which processes, and how they wake one another -- under each one
+// named, what wakes it that one named writes, at that writer, as a
+// compiler reporting a cycle names each step of it. The corpus cannot state
+// this, since the run has to fail.
 //
 // The procedure that set the pair going ran once and is not among those still
 // running when the run is stopped, so it is not named.
@@ -3855,20 +3860,46 @@ TEST(LyraRun, ARunWhoseTimeNeverAdvancesNamesTheProcessesKeepingItThere) {
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
   auto tmp_or = MakeScratchDir();
   ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  // The lines naming what wakes a process, under the first one holding
+  // `line`; empty where there is none.
+  const auto links_under = [](std::string_view text,
+                              std::string_view line) -> std::string {
+    const std::size_t at = text.find(line);
+    std::size_t begin = at == std::string_view::npos ? at : text.find('\n', at);
+    std::string links;
+    while (begin != std::string_view::npos) {
+      const std::size_t end = text.find('\n', begin + 1);
+      const std::string_view next = text.substr(begin + 1, end - begin - 1);
+      if (!next.contains("note: it is woken by")) {
+        break;
+      }
+      links += next;
+      links += '\n';
+      begin = end;
+    }
+    return links;
+  };
+  // Runs `text`, written as `file`, on the execution backend, where it stops.
+  const auto stopped = [&](std::string_view file, std::string_view text) {
+    const auto source = *tmp_or / file;
+    std::ofstream(source) << text;
+    const std::vector<std::string> args = {
+        "run", "--backend", "llvm", "--top", "Test", source.string()};
+    const auto outcome = RunChildProcess(lyra, args);
+    EXPECT_THAT(outcome, ExitedWithCode(Ne(0)))
+        << outcome.stdout_text << outcome.stderr_text;
+    return outcome;
+  };
 
-  const auto src = *tmp_or / "test.sv";
-  std::ofstream(src) << "module Test;\n"
-                     << "  bit a, b;\n"
-                     << "  always @* a = ~b;\n"
-                     << "  always @* b = a;\n"
-                     << "  initial a = 1;\n"
-                     << "  initial #1 $display(\"reached time 1\");\n"
-                     << "endmodule\n";
-
-  const std::vector<std::string> args = {"run",   "--backend", "llvm",
-                                         "--top", "Test",      src.string()};
-  const auto run = RunChildProcess(lyra, args);
-  ASSERT_THAT(run, ExitedWithCode(Ne(0))) << run.stdout_text << run.stderr_text;
+  const auto run = stopped(
+      "test.sv",
+      "module Test;\n"
+      "  bit a, b;\n"
+      "  always @* a = ~b;\n"
+      "  always @* b = a;\n"
+      "  initial a = 1;\n"
+      "  initial #1 $display(\"reached time 1\");\n"
+      "endmodule\n");
   EXPECT_NE(run.stderr_text.find("time never advances"), std::string::npos)
       << run.stderr_text;
   EXPECT_NE(
@@ -3885,26 +3916,33 @@ TEST(LyraRun, ARunWhoseTimeNeverAdvancesNamesTheProcessesKeepingItThere) {
       << "stdout: " << run.stdout_text;
   EXPECT_EQ(run.stderr_text.find("--coalesce-comb-updates"), std::string::npos)
       << run.stderr_text;
+  EXPECT_THAT(
+      links_under(run.stderr_text, "test.sv:3:3: note: this process"),
+      HasSubstr(
+          "test.sv:4:3: note: it is woken by 'Test.b', which the process "
+          "in 'Test' writes\n"));
+  EXPECT_THAT(
+      links_under(run.stderr_text, "test.sv:4:3: note: this process"),
+      HasSubstr(
+          "test.sv:3:3: note: it is woken by 'Test.a', which the process "
+          "in 'Test' writes\n"));
 
   // A clock whose period is zero, and more registers than a report names.
   // What keeps the slot going is the one generator, which comes back more
   // often than any register, so it is named first and is never among those
-  // left out.
-  const auto clocked = *tmp_or / "clocked.sv";
-  std::ofstream(clocked) << "module Register (input bit clk);\n"
-                         << "  int count;\n"
-                         << "  always @(posedge clk) count <= count + 1;\n"
-                         << "endmodule\n"
-                         << "module Test;\n"
-                         << "  bit clk;\n"
-                         << "  Register held [12] (.clk(clk));\n"
-                         << "  always #0 clk = ~clk;\n"
-                         << "endmodule\n";
-  const std::vector<std::string> clocked_args = {
-      "run", "--backend", "llvm", "--top", "Test", clocked.string()};
-  const auto stuck = RunChildProcess(lyra, clocked_args);
-  ASSERT_THAT(stuck, ExitedWithCode(Ne(0)))
-      << stuck.stdout_text << stuck.stderr_text;
+  // left out. Each register waits on the clock at its edge, and is woken by
+  // the generator's write of it.
+  const auto stuck = stopped(
+      "clocked.sv",
+      "module Register (input bit clk);\n"
+      "  int count;\n"
+      "  always @(posedge clk) count <= count + 1;\n"
+      "endmodule\n"
+      "module Test;\n"
+      "  bit clk;\n"
+      "  Register held [12] (.clk(clk));\n"
+      "  always #0 clk = ~clk;\n"
+      "endmodule\n");
   const auto generator = stuck.stderr_text.find(
       "clocked.sv:8:3: note: this process in 'Test' ran");
   const auto registers = stuck.stderr_text.find(
@@ -3914,20 +3952,22 @@ TEST(LyraRun, ARunWhoseTimeNeverAdvancesNamesTheProcessesKeepingItThere) {
   EXPECT_LT(generator, registers) << stuck.stderr_text;
   EXPECT_NE(stuck.stderr_text.find("and 5 more processes"), std::string::npos)
       << stuck.stderr_text;
+  EXPECT_THAT(
+      links_under(stuck.stderr_text, "clocked.sv:3:3: note: this process"),
+      HasSubstr(
+          "clocked.sv:8:3: note: it is woken by 'Test.clk', which the "
+          "process in 'Test' writes\n"));
 
   // A continuous assignment is evaluated again whenever what it reads
   // changes, its own update included (LRM 10.3.2, 4.9.1), so one inverting
-  // its own two-state target never settles, and it is the process named.
-  const auto inverting = *tmp_or / "inverting.sv";
-  std::ofstream(inverting) << "module Test;\n"
-                           << "  bit a;\n"
-                           << "  assign a = ~a;\n"
-                           << "endmodule\n";
-  const std::vector<std::string> inverting_args = {
-      "run", "--backend", "llvm", "--top", "Test", inverting.string()};
-  const auto inverted = RunChildProcess(lyra, inverting_args);
-  ASSERT_THAT(inverted, ExitedWithCode(Ne(0)))
-      << inverted.stdout_text << inverted.stderr_text;
+  // its own two-state target never settles, and it is the process named, woken
+  // by its own write.
+  const auto inverted = stopped(
+      "inverting.sv",
+      "module Test;\n"
+      "  bit a;\n"
+      "  assign a = ~a;\n"
+      "endmodule\n");
   EXPECT_NE(inverted.stderr_text.find("time never advances"), std::string::npos)
       << inverted.stderr_text;
   EXPECT_NE(
@@ -3935,29 +3975,34 @@ TEST(LyraRun, ARunWhoseTimeNeverAdvancesNamesTheProcessesKeepingItThere) {
           "inverting.sv:3:10: note: this process in 'Test' ran"),
       std::string::npos)
       << inverted.stderr_text;
+  EXPECT_THAT(
+      links_under(
+          inverted.stderr_text, "inverting.sv:3:10: note: this process"),
+      HasSubstr(
+          "inverting.sv:3:10: note: it is woken by 'Test.a', which it "
+          "writes itself\n"));
 
   // One module bound into two instances by two bind directives (LRM 23.11) is
   // one definition whose two instances differ only in the text that binds
   // them, and each instance's process -- the connection computing what its
-  // input is given -- is named at its own directive.
-  const auto bound = *tmp_or / "bound.sv";
-  std::ofstream(bound) << "module Probe (input int a, output int b);\n"
-                       << "  assign b = a;\n"
-                       << "endmodule\n"
-                       << "module M;\n"
-                       << "  int x;\n"
-                       << "endmodule\n"
-                       << "module Test;\n"
-                       << "  M m0 ();\n"
-                       << "  M m1 ();\n"
-                       << "endmodule\n"
-                       << "bind Test.m0 Probe p (.a(x + 1), .b(x));\n"
-                       << "bind Test.m1 Probe p (.a(x + 1), .b(x));\n";
-  const std::vector<std::string> bound_args = {
-      "run", "--backend", "llvm", "--top", "Test", bound.string()};
-  const auto looped = RunChildProcess(lyra, bound_args);
-  ASSERT_THAT(looped, ExitedWithCode(Ne(0)))
-      << looped.stdout_text << looped.stderr_text;
+  // input is given -- is named at its own directive. The probe's assignment
+  // copies that input into the variable the output port names, which is what
+  // the connection reads, and a copy is no process, so each connection is
+  // named as woken by its own write.
+  const auto looped = stopped(
+      "bound.sv",
+      "module Probe (input int a, output int b);\n"
+      "  assign b = a;\n"
+      "endmodule\n"
+      "module M;\n"
+      "  int x;\n"
+      "endmodule\n"
+      "module Test;\n"
+      "  M m0 ();\n"
+      "  M m1 ();\n"
+      "endmodule\n"
+      "bind Test.m0 Probe p (.a(x + 1), .b(x));\n"
+      "bind Test.m1 Probe p (.a(x + 1), .b(x));\n");
   EXPECT_NE(
       looped.stderr_text.find(
           "bound.sv:11:20: note: this process in 'Test.m0' ran"),
@@ -3968,6 +4013,18 @@ TEST(LyraRun, ARunWhoseTimeNeverAdvancesNamesTheProcessesKeepingItThere) {
           "bound.sv:12:20: note: this process in 'Test.m1' ran"),
       std::string::npos)
       << looped.stderr_text;
+  for (const auto& [instance, at] :
+       {std::pair{"m0", "11:20"}, std::pair{"m1", "12:20"}}) {
+    EXPECT_THAT(
+        links_under(
+            looped.stderr_text,
+            std::format("bound.sv:{}: note: this process", at)),
+        HasSubstr(
+            std::format(
+                "bound.sv:{}: note: it is woken by 'Test.{}.x', which it "
+                "writes itself\n",
+                at, instance)));
+  }
 
   // Each `always_comb` is a process of its own (LRM 9.2.2.2), whatever
   // position it reports, so two written by one macro use are counted apart
@@ -3976,19 +4033,14 @@ TEST(LyraRun, ARunWhoseTimeNeverAdvancesNamesTheProcessesKeepingItThere) {
   // keeps such a pair going, so the reader is told how to build one told only
   // the net change; the `always @*` pair above is told no such thing, since
   // that option does not reach it.
-  const auto expanded = *tmp_or / "expanded.sv";
-  std::ofstream(expanded)
-      << "`define TWO_LOOPING always_comb a = ~b; always_comb b = a;\n"
-      << "module Test;\n"
-      << "  logic a = 0;\n"
-      << "  logic b = 0;\n"
-      << "  `TWO_LOOPING\n"
-      << "endmodule\n";
-  const std::vector<std::string> expanded_args = {
-      "run", "--backend", "llvm", "--top", "Test", expanded.string()};
-  const auto twice = RunChildProcess(lyra, expanded_args);
-  ASSERT_THAT(twice, ExitedWithCode(Ne(0)))
-      << twice.stdout_text << twice.stderr_text;
+  const auto twice = stopped(
+      "expanded.sv",
+      "`define TWO_LOOPING always_comb a = ~b; always_comb b = a;\n"
+      "module Test;\n"
+      "  logic a = 0;\n"
+      "  logic b = 0;\n"
+      "  `TWO_LOOPING\n"
+      "endmodule\n");
   const std::string each =
       "expanded.sv:5:3: note: this process in 'Test' ran 10 times";
   const auto first = twice.stderr_text.find(each);
@@ -3998,23 +4050,30 @@ TEST(LyraRun, ARunWhoseTimeNeverAdvancesNamesTheProcessesKeepingItThere) {
   EXPECT_NE(
       twice.stderr_text.find("--coalesce-comb-updates"), std::string::npos)
       << twice.stderr_text;
+  for (const std::string_view written : {"a", "b"}) {
+    EXPECT_NE(
+        twice.stderr_text.find(
+            std::format(
+                "expanded.sv:5:3: note: it is woken by 'Test.{}', which the "
+                "process in 'Test' writes",
+                written)),
+        std::string::npos)
+        << twice.stderr_text;
+  }
 
   // What a procedure starts is that procedure's work: a thread it forks
   // (LRM 9.3.2) and the action block of an assertion its evaluation decides
   // (LRM 16.14) count as it, so neither loop below names more processes than
   // it has. The action waits, since a run it resumes from a wait is one the
-  // slot counts.
-  const auto forking = *tmp_or / "forking.sv";
-  std::ofstream(forking) << "module Test;\n"
-                         << "  bit a;\n"
-                         << "  initial forever fork a = ~a; join\n"
-                         << "endmodule\n";
-  const std::vector<std::string> forking_args = {
-      "run", "--backend", "llvm", "--top", "Test", forking.string()};
-  const auto forked = RunChildProcess(lyra, forking_args);
-  ASSERT_THAT(forked, ExitedWithCode(Ne(0)))
-      << forked.stdout_text << forked.stderr_text;
-  ASSERT_NE(
+  // slot counts. Neither process waits on what it writes, so neither is
+  // named as woken by a write.
+  const auto forked = stopped(
+      "forking.sv",
+      "module Test;\n"
+      "  bit a;\n"
+      "  initial forever fork a = ~a; join\n"
+      "endmodule\n");
+  EXPECT_NE(
       forked.stderr_text.find(
           "forking.sv:3:3: note: this process in 'Test' ran"),
       std::string::npos)
@@ -4024,18 +4083,14 @@ TEST(LyraRun, ARunWhoseTimeNeverAdvancesNamesTheProcessesKeepingItThere) {
       forked.stderr_text.rfind("note: this process"))
       << forked.stderr_text;
 
-  const auto acting = *tmp_or / "acting.sv";
-  std::ofstream(acting) << "module Test;\n"
-                        << "  bit c;\n"
-                        << "  initial #1 c = 1;\n"
-                        << "  assert property (@(c) 1) begin #0 c = ~c; end\n"
-                        << "endmodule\n";
-  const std::vector<std::string> acting_args = {
-      "run", "--backend", "llvm", "--top", "Test", acting.string()};
-  const auto acted = RunChildProcess(lyra, acting_args);
-  ASSERT_THAT(acted, ExitedWithCode(Ne(0)))
-      << acted.stdout_text << acted.stderr_text;
-  ASSERT_NE(
+  const auto acted = stopped(
+      "acting.sv",
+      "module Test;\n"
+      "  bit c;\n"
+      "  initial #1 c = 1;\n"
+      "  assert property (@(c) 1) begin #0 c = ~c; end\n"
+      "endmodule\n");
+  EXPECT_NE(
       acted.stderr_text.find("acting.sv:4:3: note: this process in 'Test' ran"),
       std::string::npos)
       << acted.stderr_text;
@@ -4043,6 +4098,136 @@ TEST(LyraRun, ARunWhoseTimeNeverAdvancesNamesTheProcessesKeepingItThere) {
       acted.stderr_text.find("note: this process"),
       acted.stderr_text.rfind("note: this process"))
       << acted.stderr_text;
+  for (const auto* outcome : {&forked, &acted}) {
+    EXPECT_EQ(outcome->stderr_text.find("it is woken by"), std::string::npos)
+        << outcome->stderr_text;
+  }
+
+  // A net a continuous assignment drives, read by a procedure that writes what
+  // the assignment reads, and a variable of a package in the same loop: each
+  // is named as its declaration is (LRM 23.6, 26.3).
+  const auto net = stopped(
+      "net.sv",
+      "package P;\n"
+      "  bit p;\n"
+      "endpackage\n"
+      "module Test;\n"
+      "  wire w;\n"
+      "  assign w = ~P::p;\n"
+      "  always @* P::p = w;\n"
+      "endmodule\n");
+  EXPECT_THAT(
+      links_under(net.stderr_text, "net.sv:6:10: note: this process"),
+      HasSubstr(
+          "net.sv:7:3: note: it is woken by 'P::p', which the process in "
+          "'Test' writes\n"));
+  EXPECT_THAT(
+      links_under(net.stderr_text, "net.sv:7:3: note: this process"),
+      HasSubstr(
+          "net.sv:6:10: note: it is woken by 'Test.w', which the process "
+          "in 'Test' writes\n"));
+
+  // Two blocks of one generate loop, each writing its own element of one
+  // packed array and one reading the other's: each is named in the block it
+  // stands in, and the array by its declaration. Each is woken by the other's
+  // write and never by its own, though what it writes is in what it reads: a
+  // procedure's timing control measures afresh from a change it made as it
+  // executed (LRM 9.4.2).
+  const auto blocks = stopped(
+      "blocks.sv",
+      "module Test;\n"
+      "  logic [1:0][7:0] acc;\n"
+      "  logic [1:0] dup;\n"
+      "  logic [7:0] x = 8'h5a;\n"
+      "  for (genvar i = 0; i < 2; i++) begin : g\n"
+      "    always_comb begin\n"
+      "      acc[i] = '0;\n"
+      "      acc[i] |= x;\n"
+      "      dup[i] = '0;\n"
+      "      for (int lo = 0; lo < i; lo++) dup[i] |= (acc[i] == acc[lo]);\n"
+      "    end\n"
+      "  end\n"
+      "endmodule\n");
+  for (const auto& [block, other] :
+       {std::pair{"0", "1"}, std::pair{"1", "0"}}) {
+    const std::string links = links_under(
+        blocks.stderr_text,
+        std::format(
+            "blocks.sv:6:5: note: this process in 'Test.g[{}]'", block));
+    EXPECT_THAT(
+        links,
+        HasSubstr(
+            std::format(
+                "blocks.sv:6:5: note: it is woken by 'Test.acc', which the "
+                "process in 'Test.g[{}]' writes\n",
+                other)));
+    EXPECT_THAT(links, Not(HasSubstr("which it writes itself")));
+  }
+
+  // A procedure writing, as it executes, what its implicit list reads is not
+  // woken by that write (LRM 9.4.2), so only the other process of the loop is
+  // named as waking it.
+  const auto self_written = stopped(
+      "selfwrite.sv",
+      "module Test;\n"
+      "  bit a, b, t;\n"
+      "  always @* begin t = b; a = ~t; end\n"
+      "  always @* b = a;\n"
+      "  initial a = 1;\n"
+      "endmodule\n");
+  const std::string written_links =
+      links_under(self_written.stderr_text, "selfwrite.sv:3:3: note: this");
+  EXPECT_THAT(
+      written_links,
+      HasSubstr(
+          "selfwrite.sv:4:3: note: it is woken by 'Test.b', which the process "
+          "in 'Test' writes\n"));
+  EXPECT_THAT(written_links, Not(HasSubstr("which it writes itself")));
+
+  // A procedural continuous assignment is a continuous process the procedure
+  // stating it starts (LRM 10.6.1), so a change it makes to what it reads, as
+  // it executes, runs it again (LRM 4.9.1); it is that procedure's work, which
+  // has ended.
+  const auto assigned = stopped(
+      "procassign.sv",
+      "module Test;\n"
+      "  bit a;\n"
+      "  initial assign a = ~a;\n"
+      "endmodule\n");
+  EXPECT_THAT(
+      links_under(assigned.stderr_text, "procassign.sv:3:3: note: this"),
+      HasSubstr(
+          "procassign.sv:3:3: note: it is woken by 'Test.a', which it writes "
+          "itself\n"));
+
+  // A thread a procedure forks goes on writing what the procedure's text
+  // states after the procedure itself has ended (LRM 9.3.2), whether the
+  // procedure ran straight through or waited first, so the process reading
+  // what the thread writes is named as woken by that procedure.
+  for (const auto& [file, before_fork, reader_line] :
+       {std::tuple{"forkpair.sv", "", 6},
+        std::tuple{"forklater.sv", "    #1;\n", 7}}) {
+    const auto forking = stopped(
+        file, std::format(
+                  "module Test;\n"
+                  "  bit a, b;\n"
+                  "  initial begin\n"
+                  "{}"
+                  "    fork forever begin b = ~b; @(a); end join_none\n"
+                  "  end\n"
+                  "  always @(b) a = b;\n"
+                  "endmodule\n",
+                  before_fork));
+    EXPECT_THAT(
+        links_under(
+            forking.stderr_text,
+            std::format("{}:{}:3: note: this", file, reader_line)),
+        HasSubstr(
+            std::format(
+                "{}:3:3: note: it is woken by 'Test.b', which the process in "
+                "'Test' writes\n",
+                file)));
+  }
 }
 
 // LRM 8.4 leaves the result of reaching a member through a null object handle

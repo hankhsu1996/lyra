@@ -249,6 +249,13 @@ class Reaction final : public Schedulable, public ProcessExecution {
     return disposition_ == Disposition::kTerminal;
   }
 
+  // Whether a change it makes to what it waits on, as it executes, runs it
+  // again: a continuous process's does, since the change may follow its
+  // reading (LRM 4.9.1), while a procedure's timing control measures afresh
+  // from what the change left (LRM 9.4.2). None does before its setup has it
+  // wait.
+  [[nodiscard]] auto RunsAgainOnAChangeItMakes() const noexcept -> bool;
+
   // Wakes it as an occurrence reaching such a membership does where it is
   // blocked, into `woken_into`, the queue of the active region of its region
   // set, which asks nothing that calls out. Answers whether it did; where it

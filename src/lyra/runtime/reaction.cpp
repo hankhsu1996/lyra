@@ -242,6 +242,22 @@ auto Reaction::ResumesAtFlushPoint() const noexcept -> bool {
   std::unreachable();
 }
 
+auto Reaction::RunsAgainOnAChangeItMakes() const noexcept -> bool {
+  const std::optional<ReactionWait> construct = progress_.Wait();
+  if (!construct.has_value()) {
+    return false;
+  }
+  switch (*construct) {
+    case ReactionWait::kEventControl:
+    case ReactionWait::kImplicitListPerChange:
+    case ReactionWait::kImplicitListPerInterval:
+      return false;
+    case ReactionWait::kContinuous:
+      return true;
+  }
+  std::unreachable();
+}
+
 auto Reaction::Dialect() const noexcept
     -> std::optional<support::CombinationalUpdates> {
   const std::optional<ReactionWait> construct = progress_.Wait();

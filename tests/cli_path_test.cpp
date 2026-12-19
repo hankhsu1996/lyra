@@ -5484,6 +5484,16 @@ TEST(LyraRun, ARunTheToolCannotCarryOnDoesNothingTheEndOwes) {
       "error: the design keeps scheduling work and time never advances");
   EXPECT_EQ(unsettled.stdout_text.find("final ran"), std::string::npos)
       << backend << ": " << unsettled.stdout_text;
+  // Each of the pair is woken by what the other writes, which the report
+  // names, at the writer, whatever backend built the program.
+  for (const std::string_view link :
+       {"test.sv:20:3: note: it is woken by 'Test.b', which the process in "
+        "'Test' writes",
+        "test.sv:19:3: note: it is woken by 'Test.a', which the process in "
+        "'Test' writes"}) {
+    EXPECT_NE(unsettled.stderr_text.find(link), std::string::npos)
+        << backend << ": " << unsettled.stderr_text;
+  }
   constexpr std::string_view kNotYet =
       "error: a distribution whose weight or range a random variable decides "
       "is not yet supported";

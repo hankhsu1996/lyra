@@ -695,12 +695,24 @@ region run until empty leaves one it ran already in the pass for the next, still
 whoever asks what it holds, so processes that keep waking each other, or themselves, move such a
 slot from pass to pass as a chain through the moved regions does; and the bound on a slot's passes
 is what stops a design whose time never advances, its last passes noting which procedures they ran,
-as a limit of the tool (under How a run ends). A procedure is told apart there by the identity the
-run gave it as it made it, which a thread it forks and an action its assertion decides carry, so two
-procedures one macro use wrote at one position are counted as two, as a task runtime numbers each
-task it spawns. A corner of the run is noticed by that one count, which the corner sets where it
-arises, rather than by a test of every execution, as SystemC's kernel stops at once by emptying its
-runnable queue rather than by asking each process it pops.
+as a limit of the tool (under How a run ends). Under each procedure it names, the report names what
+wakes it that a procedure named writes, placed at the writer: read once the slot is given up, from
+the writes the definitions of the procedures named state for the order of a pass (below) and the
+waits those writes reach, as rustc names each step of a query cycle only once it has found one, from
+links it keeps anyway. A step is what the text states, so a write on a branch the slot never took is
+named as well, and a write of a thread a procedure started -- a fork's, a procedural continuous
+assignment's -- is that procedure's, ended or not. A writer is named as waking itself only as a
+continuous process, which a change it makes as it executes runs again (LRM 4.9.1), never as a
+procedure, whose timing control measures afresh from such a change (LRM 9.4.2). A process is found
+waiting only where it waits as the slot is given up, so a coroutine woken and not yet run is found
+nowhere, and a write no definition states -- a nonblocking one, one through a handle, one by foreign
+code -- wakes no one there: stating a nonblocking write for this report alone would cost every build
+of every clocked procedure for a message a settling run never prints. A procedure is told apart
+there by the identity the run gave it as it made it, which a thread it forks and an action its
+assertion decides carry, so two procedures one macro use wrote at one position are counted as two,
+as a task runtime numbers each task it spawns. A corner of the run is noticed by that one count,
+which the corner sets where it arises, rather than by a test of every execution, as SystemC's kernel
+stops at once by emptying its runnable queue rather than by asking each process it pops.
 
 ```mermaid
 flowchart TB
@@ -757,17 +769,18 @@ continuous assignment or a port's drive with no delay states its target. Every p
 whether it runs as a reaction, a reaction that runs once, or an activation that waits anywhere but
 at the head of its loop, since a process the run never ranks can still wake one it does. A `final`
 states nothing, since it runs as the simulation ends and nothing scheduled runs after it (LRM
-9.2.3), and neither does a drive with a delay, whose writes a timer makes and no pass orders. A
-process that has ended writes nothing more, so what it stated orders nothing once the run ranks
-again (below). A nonblocking write's target lands in the NBA region and orders nothing; a write
-whose path is inexact is stated as reaching somewhere inside the part it names, which orders its
-readers. A write through a class handle or a virtual interface is stated by nothing, since which
-storage it reaches is known only as the pass runs (LRM 11.5.3). Nor is a write of a covergroup's
-options, which no wait watches (LRM 19.7): a wait on them is not yet supported. A function whose
-accesses cannot be stated yet, one reading those options say, states nothing either: it refuses a
-wait or an implicit list that asks what it reads, never a process asking what it writes. Stating a
-process's writes runs nothing of it or of what it calls, since the summaries are read and not run,
-so a default with an effect has it only when a call evaluates it (LRM 13.5.3).
+9.2.3), and neither does a drive with a delay, whose writes a timer makes and no pass orders. What a
+process that has ended stated orders nothing once the run ranks again (below), though a thread it
+started may still write it, which then costs a reader of that a run more. A nonblocking write's
+target lands in the NBA region and orders nothing, so it is not stated; a write whose path is
+inexact is stated as reaching somewhere inside the part it names, which orders its readers. A write
+through a class handle or a virtual interface is stated by nothing, since which storage it reaches
+is known only as the pass runs (LRM 11.5.3). Nor is a write of a covergroup's options, which no wait
+watches (LRM 19.7): a wait on them is not yet supported. A function whose accesses cannot be stated
+yet, one reading those options say, states nothing either: it refuses a wait or an implicit list
+that asks what it reads, never a process asking what it writes. Stating a process's writes runs
+nothing of it or of what it calls, since the summaries are read and not run, so a default with an
+effect has it only when a call evaluates it (LRM 13.5.3).
 
 From those hints the run finds the waits each write reaches, and so which reactions each process
 wakes, across the whole design. A hint names the storage as the writer's text names it, and the run

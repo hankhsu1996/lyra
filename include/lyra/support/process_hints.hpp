@@ -16,8 +16,9 @@ namespace lyra::support {
 // selects which are stated, HIR-to-MIR states them in the process's
 // definition, and the runtime takes them as the process is registered.
 enum class ProcessHint : std::uint8_t {
-  // The storage the process writes as it runs, which orders the processes
-  // reading it after it.
+  // The storage the process writes, each write with where it lands, which
+  // orders the processes reading what it writes as it runs after it, and names
+  // what its writes wake once a time slot is given up.
   kWrites,
 };
 

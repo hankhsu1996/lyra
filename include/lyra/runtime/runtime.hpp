@@ -205,14 +205,15 @@ class Runtime final : public RuntimeEffects {
   void AdoptProcess(std::shared_ptr<RuntimeProcess> process);
 
   // Keeps where the hints the summary in `definition` gives of `process`, a
-  // static process run as a coroutine on `object`, are read, where something
-  // the run does has a use for them: what it writes as it runs, which orders
-  // the reactions those writes reach after it. A reaction's are read off its
-  // kind. Public because the free registration functions live outside this
+  // static process run as a coroutine on `object` and just made, are read,
+  // where something the run does has a use for them: what it writes, which
+  // orders the reactions its writes as it runs reach after it, and names what
+  // its writes wake once a time slot is given up. A reaction's are read off
+  // its kind. Public because the free registration functions live outside this
   // class.
   void TakeHints(
       const abi::ProcessDefinition& definition, void* object,
-      std::weak_ptr<RuntimeProcess> process);
+      const std::shared_ptr<RuntimeProcess>& process);
 
   // What the reactions watch, or which of them run, changed: a reaction's
   // setup has built its wait, whose places a write may reach, or a reaction
