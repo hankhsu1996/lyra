@@ -901,20 +901,40 @@ write never runs. Where the object is written by one design driver alone and by 
 net one driver decides, or a variable that is itself the target of a drive the run carries -- the
 target shows the object where it lies instead (LRM 4.8). What allows that is how the driver writes,
 not that it is one: it writes once per evaluation and only a change, so each change it makes is one
-the update would also give, and no observer tells the two apart. A variable that a computed
-continuous assignment drives is not recognized, since that assignment may write only part of it and
-another writer the rest (LRM 6.5), and the run does not know which. Those conditions are a
-conservative screen read off the drivers and waiters the object has once its connections are made,
-not a proof over every program. A case they do not recognize is updated, and showing is never
-required for an answer to be right. Where the object is not written so, one of the object's drives
-is updated as above, and the target of every other drive of that object shows that drive's target,
-which that update alone writes, since its own update would give it the same value at the same point;
-so a change of the object runs one update however many connections it has. A target stops showing,
-keeping what it shows without an event, and is updated as any other target from then on, the moment
-one could: before a force, a release or a write from foreign code lands on what it shows, and as a
-waiter run at the occurrence -- a covergroup's sampling event (LRM 19.3), a value-change callback
-(LRM 38.36.1) -- comes to watch what it shows, since such a waiter would see the target changed
-before the update could have run. A target that a reference bound past its statement pins stops
+the update would also give, and no observer tells the two apart. A variable no takeover holds is
+shown the same way by the first of its drives whatever writes it, and its other drives show what
+that one shows, for as long as every write of it lands just before the execution making it stops. A
+write the body follows with nothing but a stop, at a wait that always stops and takes a write made
+just before it as one made at the stop -- a delay's, a region's, or a continuous process's, which
+runs again for what changed while it ran (LRM 9.4.1, 10.3.2) -- gives the target what the update run
+right after it would, which is an order the standard allows (LRM 4.7). A wait that may go on at once
+tells the two apart, as `wait fork` with no child process left does (LRM 9.6.1), and so does one
+watching what changes from the stop on, which the write would not wake (LRM 9.4.2). The compiler
+marks each write of a whole value made so. Any other write of the variable, forming an element
+through a reference included (LRM 13.5.2), and a takeover of it, first detaches it from what shows
+it: the first drive's target takes the variable's value and is updated as above from then on, and
+the other drives show that target. So two writes of one execution never reach a target as a pulse,
+while two executions in one time slot that each write just before stopping reach it as two changes,
+as an update run right after each would. A write left unmarked only costs the copy, so showing is
+never required for an answer to be right: with every optional rewrite off, a variable's targets
+detach at its first write. The screen is read off the drivers and waiters the object has once its
+connections are made, and the marks off each body as it is compiled; neither is a proof over every
+program, and a case neither recognizes is updated. Where the object is shown by neither rule, or has
+been detached, one of the object's drives is updated as above, and the target of every other drive
+of that object shows that drive's target, which that update alone writes, since its own update would
+give it the same value at the same point; so a change of the object runs one update however many
+connections it has. Every write of a variable a connection gives whole is told whether to detach its
+targets, which takes its writes off the path of a write with nothing to consult for as long as the
+run lasts, whether it is ever shared or not. A target stops showing, keeping what it shows without
+an event, and is updated as any other target from then on, the moment one could: before a force, a
+release or a write from foreign code lands on what it shows, and as a waiter run at the occurrence
+-- a covergroup's sampling event (LRM 19.3), a value-change callback (LRM 38.36.1) -- comes to watch
+what it shows, or the variable it shows, since such a waiter would see the target changed before the
+update could have run. A variable is shared only at the drivers' turn, so one detached is never
+shared again. Its updates run in the order its drives came to be updated, and the target showing it
+takes each change before any update runs, so only its first drive's target shows it, and that target
+is detached before another drive of the variable comes to be updated: one variable's updates keep
+the order its drives are written in. A target that a reference bound past its statement pins stops
 showing its object in the same way, alone. What a program instance evaluates updates in the reactive
 set, so it is never carried, and a net any program drives is not shown.
 

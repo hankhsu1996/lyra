@@ -469,6 +469,13 @@ enum class BuiltinFn : std::uint16_t {
   // is the store boundary's job upstream, not this entry's.
   kGet,
   kSet,
+  // The same replacement made just before the execution making it stops: the
+  // body reaches the stop from the write without reading or writing anything,
+  // and the stop keeps a change made before it. A target a connection has
+  // naming the variable's storage then reads what a copy made at that stop
+  // would hold, so the write leaves it naming the storage, where `set` has it
+  // hold a copy instead first (LRM 4.7, 23.3.3).
+  kSetBeforeStop,
   // Replacing what a three-state driver gives (LRM 28.6): its value, and with
   // it whether it drives each position. Two values, so not a store of one.
   kSetWithEnable,

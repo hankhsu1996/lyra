@@ -230,7 +230,8 @@ topology assembled as the design is built, never a list the net's unit gathers.
     showing it back would leave neither holding a value, so this net is decided by its driver as any
     net is. A force on the other reaches this net through that driver, and a force on this net
     reaches the other, which shows it. The net shows the object only where that object is written by
-    one design driver alone and by nothing else, so showing it gives what the driver's update would;
+    one design driver alone and by nothing else, or is a variable every write of which lands just
+    before the execution making it stops, so showing it gives what the driver's update would;
     otherwise the driver gives the object's value by an update queued at each change of it, ranked
     after the object's writers, or the net shows the target of another such drive of the same object
     where that drive's update alone writes it ([`scheduling.md`](scheduling.md)). A net names what

@@ -63,9 +63,9 @@ auto RunsAtTheOccurrence(RuntimeEffects& effects, Observer observer) -> bool {
 
 }  // namespace
 
-// A waiter run at the occurrence watching what a member names reads it before
-// any drive gives it onward, so whatever shows the same storage through a drive
-// of its own stops.
+// A waiter run at the occurrence reads what it watches before any drive gives
+// it onward, so no target but one it watches through may show that storage in
+// place of a copy.
 void EnrolOnPlace(
     WaitMembership& membership, Observer observer, WritesTold told,
     const Trigger& watched) {
@@ -96,11 +96,14 @@ void EnrolOnPlace(
               [](const CallbackWatch*) { return false; }},
           observer.Get());
   watched.observable->Enrol(watched.part, membership);
-  if (watched.through != nullptr && watched.through->member != nullptr) {
-    RuntimeEffects& effects = current_runtime();
-    if (RunsAtTheOccurrence(effects, observer)) {
-      effects.Carried().WatchedAtTheOccurrence(*watched.through);
-    }
+  const ErasedReference* const member =
+      watched.through != nullptr ? watched.through->member : nullptr;
+  if (member == nullptr && !watched.observable->MayBeShared()) {
+    return;
+  }
+  RuntimeEffects& effects = current_runtime();
+  if (RunsAtTheOccurrence(effects, observer)) {
+    effects.Carried().WatchedAtTheOccurrence(*watched.observable, member);
   }
 }
 

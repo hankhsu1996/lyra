@@ -27,6 +27,7 @@
 #include "lyra/mir_transform/pass.hpp"
 #include "lyra/mir_transform/reaction.hpp"
 #include "lyra/mir_transform/state_caller_locations.hpp"
+#include "lyra/mir_transform/writes_before_a_stop.hpp"
 #include "lyra/profiling/time_trace.hpp"
 
 namespace lyra::mir_transform {
@@ -66,10 +67,13 @@ using Step = std::variant<Conversion, Pass>;
 // of the value, which boxing then holds wherever a frame could not. So does
 // LoopIdiomRecognize, while a loop's move of a bit is still its one write of
 // what it reads, before the order an evaluation needs is made explicit.
-constexpr std::array<Step, 4> kPipeline{
+// WritesBeforeAStop runs once nothing will add code between a write and the
+// stop after it, which splitting a process at its stop does not either.
+constexpr std::array<Step, 5> kPipeline{
     Pass{.name = "InstSimplify", .run_on_body = InstSimplifyOnBody},
     Pass{.name = "LoopIdiomRecognize", .run_on_body = LoopIdiomRecognizeOnBody},
     Conversion{.into = mir::Phase::kLegalized, .passes = kBuiltToLegalized},
+    Pass{.name = "WritesBeforeAStop", .run_on_body = WritesBeforeAStopOnBody},
     Pass{.name = "SplitReactions", .run_on_unit = SplitReactions},
 };
 

@@ -230,12 +230,14 @@ constexpr std::array kTakeoversBegun{
     ThroughWrapper{
         .wrapper = support::LibraryDecl::kVariableReference,
         .realized = {.domains = kLaidOutByType, .told = ToldTakePositions{}}}};
-// A variable's cell is installed with its declaration's value. A cell of words
-// was told its width where it was built, and one of a value laid out by its
-// type that type.
-constexpr std::array kInstalls{ThroughWrapper{
+// A cell of words was told its width where it was built, and one of a value
+// laid out by its type that type, so an access to the whole of what one holds
+// is told nothing.
+constexpr ThroughWrapper kThroughACell{
     .wrapper = support::LibraryDecl::kCell,
-    .realized = {.domains = kBodyValues}}};
+    .realized = {.domains = kBodyValues}};
+// A variable's cell is installed with its declaration's value.
+constexpr std::array kInstalls{kThroughACell};
 // A cell holds the bytes of a value no wider than a word where generated code
 // reads them, and the address of any other value of its own laying it out after
 // itself; a net keeps the address of what it shows, whatever that is laid out
@@ -323,9 +325,7 @@ constexpr ThroughWrapper kThroughAReferenceToWords{
 // value, so one giving words wider than a word is told how wide they are, as a
 // reference to such words is.
 constexpr std::array kStores{
-    ThroughWrapper{
-        .wrapper = support::LibraryDecl::kCell,
-        .realized = {.domains = kBodyValues}},
+    kThroughACell,
     ThroughWrapper{
         .wrapper = support::LibraryDecl::kResolvedNetDriver,
         .realized = {.domains = kOneWordIntegral}},
@@ -339,6 +339,12 @@ constexpr std::array kStores{
     kThroughAReferenceToBytesOrAnObject,
     kThroughAReferenceToWords,
     kThroughAReferenceToALaidOutValue};
+// The same store made just before its execution stops reaches only a variable,
+// directly or through a reference: a net's driver is no storage a connection
+// can name.
+constexpr std::array kStoresBeforeAStop{
+    kThroughACell, kThroughAReferenceToBytesOrAnObject,
+    kThroughAReferenceToWords, kThroughAReferenceToALaidOutValue};
 // A three-state driver is a gate's, driving the 4-state part of a net its
 // output is connected to (LRM 28.6, 23.3.3); one giving words wider than a word
 // is told how wide they are, as a driver of positions is.
@@ -357,9 +363,7 @@ constexpr std::array kThreeStateSets{
 // A driver of a net resolving positions gives the whole of the part it drives,
 // so only the one driver of an unresolved net is written into.
 constexpr std::array kOpenedWrites{
-    ThroughWrapper{
-        .wrapper = support::LibraryDecl::kCell,
-        .realized = {.domains = kBodyValues}},
+    kThroughACell,
     ThroughWrapper{
         .wrapper = support::LibraryDecl::kUnresolvedNetDriver,
         .realized = {.domains = kUnresolvedNetValues}},
@@ -989,6 +993,8 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     // what the write reports when it ends is that wrapper's own business.
     case support::BuiltinFn::kSet:
       return NamedByWrapper{.realized = kStores};
+    case support::BuiltinFn::kSetBeforeStop:
+      return NamedByWrapper{.realized = kStoresBeforeAStop};
     case support::BuiltinFn::kOpenForWrite:
       return NamedByWrapper{.realized = kOpenedWrites};
     case support::BuiltinFn::kSetWithEnable:

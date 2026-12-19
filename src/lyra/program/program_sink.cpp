@@ -719,31 +719,42 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_laidout_refer_component", &lyra_rt_laidout_refer_component);
   add("lyra_rt_string_ref_get", &lyra_rt_string_ref_get);
   add("lyra_rt_string_ref_set", &lyra_rt_string_ref_set);
+  add("lyra_rt_string_ref_set_before_stop",
+      &lyra_rt_string_ref_set_before_stop);
   add("lyra_rt_string_ref_arm_sampling", &lyra_rt_string_ref_arm_sampling);
   add("lyra_rt_string_ref_sampled_get", &lyra_rt_string_ref_sampled_get);
   add("lyra_rt_real_ref_get", &lyra_rt_real_ref_get);
   add("lyra_rt_real_ref_set", &lyra_rt_real_ref_set);
+  add("lyra_rt_real_ref_set_before_stop", &lyra_rt_real_ref_set_before_stop);
   add("lyra_rt_real_ref_arm_sampling", &lyra_rt_real_ref_arm_sampling);
   add("lyra_rt_real_ref_sampled_get", &lyra_rt_real_ref_sampled_get);
   add("lyra_rt_shortreal_ref_get", &lyra_rt_shortreal_ref_get);
   add("lyra_rt_shortreal_ref_set", &lyra_rt_shortreal_ref_set);
+  add("lyra_rt_shortreal_ref_set_before_stop",
+      &lyra_rt_shortreal_ref_set_before_stop);
   add("lyra_rt_shortreal_ref_arm_sampling",
       &lyra_rt_shortreal_ref_arm_sampling);
   add("lyra_rt_shortreal_ref_sampled_get", &lyra_rt_shortreal_ref_sampled_get);
   add("lyra_rt_unmanagedref_ref_get", &lyra_rt_unmanagedref_ref_get);
   add("lyra_rt_unmanagedref_ref_set", &lyra_rt_unmanagedref_ref_set);
+  add("lyra_rt_unmanagedref_ref_set_before_stop",
+      &lyra_rt_unmanagedref_ref_set_before_stop);
   add("lyra_rt_unmanagedref_ref_arm_sampling",
       &lyra_rt_unmanagedref_ref_arm_sampling);
   add("lyra_rt_unmanagedref_ref_sampled_get",
       &lyra_rt_unmanagedref_ref_sampled_get);
   add("lyra_rt_managedref_ref_get", &lyra_rt_managedref_ref_get);
   add("lyra_rt_managedref_ref_set", &lyra_rt_managedref_ref_set);
+  add("lyra_rt_managedref_ref_set_before_stop",
+      &lyra_rt_managedref_ref_set_before_stop);
   add("lyra_rt_managedref_ref_arm_sampling",
       &lyra_rt_managedref_ref_arm_sampling);
   add("lyra_rt_managedref_ref_sampled_get",
       &lyra_rt_managedref_ref_sampled_get);
   add("lyra_rt_laidout_ref_get", &lyra_rt_laidout_ref_get);
   add("lyra_rt_laidout_ref_set", &lyra_rt_laidout_ref_set);
+  add("lyra_rt_laidout_ref_set_before_stop",
+      &lyra_rt_laidout_ref_set_before_stop);
   add("lyra_rt_laidout_ref_arm_sampling", &lyra_rt_laidout_ref_arm_sampling);
   add("lyra_rt_laidout_ref_begin_takeover",
       &lyra_rt_laidout_ref_begin_takeover);
@@ -754,19 +765,26 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_string_cell_get", &lyra_rt_string_cell_get);
   add("lyra_rt_string_cell_initialize", &lyra_rt_string_cell_initialize);
   add("lyra_rt_string_cell_set", &lyra_rt_string_cell_set);
+  add("lyra_rt_string_cell_set_before_stop",
+      &lyra_rt_string_cell_set_before_stop);
   add("lyra_rt_bitvec_cell_get", &lyra_rt_bitvec_cell_get);
   add("lyra_rt_bitvec_cell_initialize", &lyra_rt_bitvec_cell_initialize);
   add("lyra_rt_bitvec_cell_set", &lyra_rt_bitvec_cell_set);
+  add("lyra_rt_bitvec_cell_set_before_stop",
+      &lyra_rt_bitvec_cell_set_before_stop);
   add("lyra_rt_string_cell_arm_sampling", &lyra_rt_string_cell_arm_sampling);
   add("lyra_rt_string_cell_sampled_get", &lyra_rt_string_cell_sampled_get);
   add("lyra_rt_real_cell_get", &lyra_rt_real_cell_get);
   add("lyra_rt_real_cell_initialize", &lyra_rt_real_cell_initialize);
   add("lyra_rt_real_cell_set", &lyra_rt_real_cell_set);
+  add("lyra_rt_real_cell_set_before_stop", &lyra_rt_real_cell_set_before_stop);
   add("lyra_rt_real_cell_arm_sampling", &lyra_rt_real_cell_arm_sampling);
   add("lyra_rt_real_cell_sampled_get", &lyra_rt_real_cell_sampled_get);
   add("lyra_rt_shortreal_cell_get", &lyra_rt_shortreal_cell_get);
   add("lyra_rt_shortreal_cell_initialize", &lyra_rt_shortreal_cell_initialize);
   add("lyra_rt_shortreal_cell_set", &lyra_rt_shortreal_cell_set);
+  add("lyra_rt_shortreal_cell_set_before_stop",
+      &lyra_rt_shortreal_cell_set_before_stop);
   add("lyra_rt_shortreal_cell_arm_sampling",
       &lyra_rt_shortreal_cell_arm_sampling);
   add("lyra_rt_shortreal_cell_sampled_get",
@@ -1042,6 +1060,8 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_unmanagedref_cell_initialize",
       &lyra_rt_unmanagedref_cell_initialize);
   add("lyra_rt_unmanagedref_cell_set", &lyra_rt_unmanagedref_cell_set);
+  add("lyra_rt_unmanagedref_cell_set_before_stop",
+      &lyra_rt_unmanagedref_cell_set_before_stop);
   add("lyra_rt_unmanagedref_cell_arm_sampling",
       &lyra_rt_unmanagedref_cell_arm_sampling);
   add("lyra_rt_unmanagedref_cell_sampled_get",
@@ -1055,6 +1075,8 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_managedref_cell_initialize",
       &lyra_rt_managedref_cell_initialize);
   add("lyra_rt_managedref_cell_set", &lyra_rt_managedref_cell_set);
+  add("lyra_rt_managedref_cell_set_before_stop",
+      &lyra_rt_managedref_cell_set_before_stop);
   add("lyra_rt_managedref_cell_arm_sampling",
       &lyra_rt_managedref_cell_arm_sampling);
   add("lyra_rt_managedref_cell_sampled_get",
@@ -1203,6 +1225,8 @@ void BindValueEntries(const auto& add) {
       &lyra_rt_static_constraint_mode_get);
   add("lyra_rt_laidout_cell_initialize", &lyra_rt_laidout_cell_initialize);
   add("lyra_rt_laidout_cell_set", &lyra_rt_laidout_cell_set);
+  add("lyra_rt_laidout_cell_set_before_stop",
+      &lyra_rt_laidout_cell_set_before_stop);
   add("lyra_rt_laidout_cell_arm_sampling", &lyra_rt_laidout_cell_arm_sampling);
   add("lyra_rt_laidout_cell_begin_takeover",
       &lyra_rt_laidout_cell_begin_takeover);
@@ -1422,6 +1446,7 @@ void BindMemberOperationEntries(const auto& add) {
   add("lyra_rt_any_cell_get", &lyra_rt_any_cell_get);
   add("lyra_rt_any_cell_initialize", &lyra_rt_any_cell_initialize);
   add("lyra_rt_any_cell_set", &lyra_rt_any_cell_set);
+  add("lyra_rt_any_cell_set_before_stop", &lyra_rt_any_cell_set_before_stop);
   add("lyra_rt_any_cell_arm_sampling", &lyra_rt_any_cell_arm_sampling);
   add("lyra_rt_any_cell_sampled_get", &lyra_rt_any_cell_sampled_get);
   add("lyra_rt_any_cell_open_for_write", &lyra_rt_any_cell_open_for_write);
@@ -1429,6 +1454,7 @@ void BindMemberOperationEntries(const auto& add) {
   add("lyra_rt_any_cell_destroy", &lyra_rt_any_cell_destroy);
   add("lyra_rt_any_ref_get", &lyra_rt_any_ref_get);
   add("lyra_rt_any_ref_set", &lyra_rt_any_ref_set);
+  add("lyra_rt_any_ref_set_before_stop", &lyra_rt_any_ref_set_before_stop);
   add("lyra_rt_any_ref_arm_sampling", &lyra_rt_any_ref_arm_sampling);
   add("lyra_rt_any_ref_sampled_get", &lyra_rt_any_ref_sampled_get);
   add("lyra_rt_any_ref_open_for_write", &lyra_rt_any_ref_open_for_write);
@@ -1589,6 +1615,7 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_bit8_cell_destroy", &lyra_rt_bit8_cell_destroy);
   add("lyra_rt_bit8_cell_initialize", &lyra_rt_bit8_cell_initialize);
   add("lyra_rt_bit8_cell_set", &lyra_rt_bit8_cell_set);
+  add("lyra_rt_bit8_cell_set_before_stop", &lyra_rt_bit8_cell_set_before_stop);
   add("lyra_rt_bit8_cell_arm_sampling", &lyra_rt_bit8_cell_arm_sampling);
   add("lyra_rt_bit8_cell_sampled_get", &lyra_rt_bit8_cell_sampled_get);
   add("lyra_rt_bit8_cell_begin_takeover", &lyra_rt_bit8_cell_begin_takeover);
@@ -1602,6 +1629,7 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_bit8_shared_cell_make", &lyra_rt_bit8_shared_cell_make);
   add("lyra_rt_bit8_ref_get", &lyra_rt_bit8_ref_get);
   add("lyra_rt_bit8_ref_set", &lyra_rt_bit8_ref_set);
+  add("lyra_rt_bit8_ref_set_before_stop", &lyra_rt_bit8_ref_set_before_stop);
   add("lyra_rt_bit8_ref_arm_sampling", &lyra_rt_bit8_ref_arm_sampling);
   add("lyra_rt_bit8_ref_sampled_get", &lyra_rt_bit8_ref_sampled_get);
   add("lyra_rt_bit8_ref_open_for_write", &lyra_rt_bit8_ref_open_for_write);
@@ -1644,6 +1672,8 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_bit16_cell_destroy", &lyra_rt_bit16_cell_destroy);
   add("lyra_rt_bit16_cell_initialize", &lyra_rt_bit16_cell_initialize);
   add("lyra_rt_bit16_cell_set", &lyra_rt_bit16_cell_set);
+  add("lyra_rt_bit16_cell_set_before_stop",
+      &lyra_rt_bit16_cell_set_before_stop);
   add("lyra_rt_bit16_cell_arm_sampling", &lyra_rt_bit16_cell_arm_sampling);
   add("lyra_rt_bit16_cell_sampled_get", &lyra_rt_bit16_cell_sampled_get);
   add("lyra_rt_bit16_cell_begin_takeover", &lyra_rt_bit16_cell_begin_takeover);
@@ -1657,6 +1687,7 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_bit16_shared_cell_make", &lyra_rt_bit16_shared_cell_make);
   add("lyra_rt_bit16_ref_get", &lyra_rt_bit16_ref_get);
   add("lyra_rt_bit16_ref_set", &lyra_rt_bit16_ref_set);
+  add("lyra_rt_bit16_ref_set_before_stop", &lyra_rt_bit16_ref_set_before_stop);
   add("lyra_rt_bit16_ref_arm_sampling", &lyra_rt_bit16_ref_arm_sampling);
   add("lyra_rt_bit16_ref_sampled_get", &lyra_rt_bit16_ref_sampled_get);
   add("lyra_rt_bit16_ref_open_for_write", &lyra_rt_bit16_ref_open_for_write);
@@ -1702,6 +1733,8 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_bit32_cell_destroy", &lyra_rt_bit32_cell_destroy);
   add("lyra_rt_bit32_cell_initialize", &lyra_rt_bit32_cell_initialize);
   add("lyra_rt_bit32_cell_set", &lyra_rt_bit32_cell_set);
+  add("lyra_rt_bit32_cell_set_before_stop",
+      &lyra_rt_bit32_cell_set_before_stop);
   add("lyra_rt_bit32_cell_arm_sampling", &lyra_rt_bit32_cell_arm_sampling);
   add("lyra_rt_bit32_cell_sampled_get", &lyra_rt_bit32_cell_sampled_get);
   add("lyra_rt_bit32_cell_begin_takeover", &lyra_rt_bit32_cell_begin_takeover);
@@ -1715,6 +1748,7 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_bit32_shared_cell_make", &lyra_rt_bit32_shared_cell_make);
   add("lyra_rt_bit32_ref_get", &lyra_rt_bit32_ref_get);
   add("lyra_rt_bit32_ref_set", &lyra_rt_bit32_ref_set);
+  add("lyra_rt_bit32_ref_set_before_stop", &lyra_rt_bit32_ref_set_before_stop);
   add("lyra_rt_bit32_ref_arm_sampling", &lyra_rt_bit32_ref_arm_sampling);
   add("lyra_rt_bit32_ref_sampled_get", &lyra_rt_bit32_ref_sampled_get);
   add("lyra_rt_bit32_ref_open_for_write", &lyra_rt_bit32_ref_open_for_write);
@@ -1760,6 +1794,8 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_bit64_cell_destroy", &lyra_rt_bit64_cell_destroy);
   add("lyra_rt_bit64_cell_initialize", &lyra_rt_bit64_cell_initialize);
   add("lyra_rt_bit64_cell_set", &lyra_rt_bit64_cell_set);
+  add("lyra_rt_bit64_cell_set_before_stop",
+      &lyra_rt_bit64_cell_set_before_stop);
   add("lyra_rt_bit64_cell_arm_sampling", &lyra_rt_bit64_cell_arm_sampling);
   add("lyra_rt_bit64_cell_sampled_get", &lyra_rt_bit64_cell_sampled_get);
   add("lyra_rt_bit64_cell_begin_takeover", &lyra_rt_bit64_cell_begin_takeover);
@@ -1773,6 +1809,7 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_bit64_shared_cell_make", &lyra_rt_bit64_shared_cell_make);
   add("lyra_rt_bit64_ref_get", &lyra_rt_bit64_ref_get);
   add("lyra_rt_bit64_ref_set", &lyra_rt_bit64_ref_set);
+  add("lyra_rt_bit64_ref_set_before_stop", &lyra_rt_bit64_ref_set_before_stop);
   add("lyra_rt_bit64_ref_arm_sampling", &lyra_rt_bit64_ref_arm_sampling);
   add("lyra_rt_bit64_ref_sampled_get", &lyra_rt_bit64_ref_sampled_get);
   add("lyra_rt_bit64_ref_open_for_write", &lyra_rt_bit64_ref_open_for_write);
@@ -1818,6 +1855,8 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_logic8_cell_destroy", &lyra_rt_logic8_cell_destroy);
   add("lyra_rt_logic8_cell_initialize", &lyra_rt_logic8_cell_initialize);
   add("lyra_rt_logic8_cell_set", &lyra_rt_logic8_cell_set);
+  add("lyra_rt_logic8_cell_set_before_stop",
+      &lyra_rt_logic8_cell_set_before_stop);
   add("lyra_rt_logic8_cell_arm_sampling", &lyra_rt_logic8_cell_arm_sampling);
   add("lyra_rt_logic8_cell_sampled_get", &lyra_rt_logic8_cell_sampled_get);
   add("lyra_rt_logic8_cell_begin_takeover",
@@ -1834,6 +1873,8 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_logic8_shared_cell_make", &lyra_rt_logic8_shared_cell_make);
   add("lyra_rt_logic8_ref_get", &lyra_rt_logic8_ref_get);
   add("lyra_rt_logic8_ref_set", &lyra_rt_logic8_ref_set);
+  add("lyra_rt_logic8_ref_set_before_stop",
+      &lyra_rt_logic8_ref_set_before_stop);
   add("lyra_rt_logic8_ref_arm_sampling", &lyra_rt_logic8_ref_arm_sampling);
   add("lyra_rt_logic8_ref_sampled_get", &lyra_rt_logic8_ref_sampled_get);
   add("lyra_rt_logic8_ref_open_for_write", &lyra_rt_logic8_ref_open_for_write);
@@ -1881,6 +1922,8 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_logic16_cell_destroy", &lyra_rt_logic16_cell_destroy);
   add("lyra_rt_logic16_cell_initialize", &lyra_rt_logic16_cell_initialize);
   add("lyra_rt_logic16_cell_set", &lyra_rt_logic16_cell_set);
+  add("lyra_rt_logic16_cell_set_before_stop",
+      &lyra_rt_logic16_cell_set_before_stop);
   add("lyra_rt_logic16_cell_arm_sampling", &lyra_rt_logic16_cell_arm_sampling);
   add("lyra_rt_logic16_cell_sampled_get", &lyra_rt_logic16_cell_sampled_get);
   add("lyra_rt_logic16_cell_begin_takeover",
@@ -1899,6 +1942,8 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_logic16_shared_cell_make", &lyra_rt_logic16_shared_cell_make);
   add("lyra_rt_logic16_ref_get", &lyra_rt_logic16_ref_get);
   add("lyra_rt_logic16_ref_set", &lyra_rt_logic16_ref_set);
+  add("lyra_rt_logic16_ref_set_before_stop",
+      &lyra_rt_logic16_ref_set_before_stop);
   add("lyra_rt_logic16_ref_arm_sampling", &lyra_rt_logic16_ref_arm_sampling);
   add("lyra_rt_logic16_ref_sampled_get", &lyra_rt_logic16_ref_sampled_get);
   add("lyra_rt_logic16_ref_open_for_write",
@@ -1948,6 +1993,8 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_logic32_cell_destroy", &lyra_rt_logic32_cell_destroy);
   add("lyra_rt_logic32_cell_initialize", &lyra_rt_logic32_cell_initialize);
   add("lyra_rt_logic32_cell_set", &lyra_rt_logic32_cell_set);
+  add("lyra_rt_logic32_cell_set_before_stop",
+      &lyra_rt_logic32_cell_set_before_stop);
   add("lyra_rt_logic32_cell_arm_sampling", &lyra_rt_logic32_cell_arm_sampling);
   add("lyra_rt_logic32_cell_sampled_get", &lyra_rt_logic32_cell_sampled_get);
   add("lyra_rt_logic32_cell_begin_takeover",
@@ -1966,6 +2013,8 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_logic32_shared_cell_make", &lyra_rt_logic32_shared_cell_make);
   add("lyra_rt_logic32_ref_get", &lyra_rt_logic32_ref_get);
   add("lyra_rt_logic32_ref_set", &lyra_rt_logic32_ref_set);
+  add("lyra_rt_logic32_ref_set_before_stop",
+      &lyra_rt_logic32_ref_set_before_stop);
   add("lyra_rt_logic32_ref_arm_sampling", &lyra_rt_logic32_ref_arm_sampling);
   add("lyra_rt_logic32_ref_sampled_get", &lyra_rt_logic32_ref_sampled_get);
   add("lyra_rt_logic32_ref_open_for_write",
@@ -2015,6 +2064,8 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_logic64_cell_destroy", &lyra_rt_logic64_cell_destroy);
   add("lyra_rt_logic64_cell_initialize", &lyra_rt_logic64_cell_initialize);
   add("lyra_rt_logic64_cell_set", &lyra_rt_logic64_cell_set);
+  add("lyra_rt_logic64_cell_set_before_stop",
+      &lyra_rt_logic64_cell_set_before_stop);
   add("lyra_rt_logic64_cell_arm_sampling", &lyra_rt_logic64_cell_arm_sampling);
   add("lyra_rt_logic64_cell_sampled_get", &lyra_rt_logic64_cell_sampled_get);
   add("lyra_rt_logic64_cell_begin_takeover",
@@ -2033,6 +2084,8 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_logic64_shared_cell_make", &lyra_rt_logic64_shared_cell_make);
   add("lyra_rt_logic64_ref_get", &lyra_rt_logic64_ref_get);
   add("lyra_rt_logic64_ref_set", &lyra_rt_logic64_ref_set);
+  add("lyra_rt_logic64_ref_set_before_stop",
+      &lyra_rt_logic64_ref_set_before_stop);
   add("lyra_rt_logic64_ref_arm_sampling", &lyra_rt_logic64_ref_arm_sampling);
   add("lyra_rt_logic64_ref_sampled_get", &lyra_rt_logic64_ref_sampled_get);
   add("lyra_rt_logic64_ref_open_for_write",
@@ -2083,6 +2136,8 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_bit_wide_cell_destroy", &lyra_rt_bit_wide_cell_destroy);
   add("lyra_rt_bit_wide_cell_initialize", &lyra_rt_bit_wide_cell_initialize);
   add("lyra_rt_bit_wide_cell_set", &lyra_rt_bit_wide_cell_set);
+  add("lyra_rt_bit_wide_cell_set_before_stop",
+      &lyra_rt_bit_wide_cell_set_before_stop);
   add("lyra_rt_bit_wide_cell_arm_sampling",
       &lyra_rt_bit_wide_cell_arm_sampling);
   add("lyra_rt_bit_wide_cell_sampled_get", &lyra_rt_bit_wide_cell_sampled_get);
@@ -2103,6 +2158,8 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_bit_wide_shared_cell_make", &lyra_rt_bit_wide_shared_cell_make);
   add("lyra_rt_bit_wide_ref_get", &lyra_rt_bit_wide_ref_get);
   add("lyra_rt_bit_wide_ref_set", &lyra_rt_bit_wide_ref_set);
+  add("lyra_rt_bit_wide_ref_set_before_stop",
+      &lyra_rt_bit_wide_ref_set_before_stop);
   add("lyra_rt_bit_wide_ref_arm_sampling", &lyra_rt_bit_wide_ref_arm_sampling);
   add("lyra_rt_bit_wide_ref_sampled_get", &lyra_rt_bit_wide_ref_sampled_get);
   add("lyra_rt_bit_wide_ref_open_for_write",
@@ -2154,6 +2211,8 @@ void BindIntegralLayoutEntries(const auto& add) {
   add("lyra_rt_logic_wide_cell_initialize",
       &lyra_rt_logic_wide_cell_initialize);
   add("lyra_rt_logic_wide_cell_set", &lyra_rt_logic_wide_cell_set);
+  add("lyra_rt_logic_wide_cell_set_before_stop",
+      &lyra_rt_logic_wide_cell_set_before_stop);
   add("lyra_rt_logic_wide_cell_arm_sampling",
       &lyra_rt_logic_wide_cell_arm_sampling);
   add("lyra_rt_logic_wide_cell_sampled_get",
@@ -2177,6 +2236,8 @@ void BindIntegralLayoutEntries(const auto& add) {
       &lyra_rt_logic_wide_shared_cell_make);
   add("lyra_rt_logic_wide_ref_get", &lyra_rt_logic_wide_ref_get);
   add("lyra_rt_logic_wide_ref_set", &lyra_rt_logic_wide_ref_set);
+  add("lyra_rt_logic_wide_ref_set_before_stop",
+      &lyra_rt_logic_wide_ref_set_before_stop);
   add("lyra_rt_logic_wide_ref_arm_sampling",
       &lyra_rt_logic_wide_ref_arm_sampling);
   add("lyra_rt_logic_wide_ref_sampled_get",

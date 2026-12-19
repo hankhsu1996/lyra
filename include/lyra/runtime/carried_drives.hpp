@@ -6,9 +6,11 @@
 #include <optional>
 #include <span>
 #include <unordered_map>
+#include <unordered_set>
 #include <variant>
 #include <vector>
 
+#include "lyra/runtime/observable.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/source_follower.hpp"
@@ -84,18 +86,26 @@ class CarriedDriveTarget {
 // target show the object where it lies (LRM 4.8 leaves open when the target
 // sees the update). What allows that is how that driver writes, not that it is
 // one: it writes once per evaluation, and only a change, so no observer can
-// tell its writes from such an update. Of the drives of any other object, one
-// gives its target the object's value as it stands at the turn, and again as an
-// update of its own, queued in the active region set by each change of the
-// object and run once however many come first, ranked after whatever writes the
-// object; every other drive of that object has its target show that drive's
-// target, which that update alone writes, since its own update would give it
-// the same value at the same point.
+// tell its writes from such an update. A target of a variable any other writer
+// writes shows it the same way, for the same reason, so long as every write
+// lands just before its execution stops: no read and no second write can come
+// between that write and the update it stands for. That target is the first
+// drive's of the variable, since its target takes each such change before any
+// update runs. Any other write detaches the target first, as a procedural
+// continuous assignment taking the variable over does. Of the drives of any
+// other object, and of a variable once detached, one gives its target the
+// object's value as it stands at the turn, and again as an update of its own,
+// queued in the active region set by each change of the object and run once
+// however many come first, ranked after whatever writes the object; every other
+// drive of that object has its target show that drive's target, which that
+// update alone writes, since its own update would give it the same value at the
+// same point.
 //
 // A target stops showing, keeping what it shows without an event, and follows
 // its object from then on, the moment that equivalence would break: before
-// a force or a write from foreign code lands on what it shows, and as a waiter
-// run at the occurrence comes to watch what it shows.
+// a force, a write from foreign code or a write a variable's target would see
+// differently lands on what it shows, and as a waiter run at the occurrence
+// comes to watch what it shows.
 class CarriedDrives final : public Schedulable {
  public:
   // One drive, as whoever stated it keeps it. The target is asked through one
@@ -160,15 +170,20 @@ class CarriedDrives final : public Schedulable {
   [[nodiscard]] auto Context() const -> ExecutionContext;
   auto RunQueued(RuntimeEffects& effects) -> bool;
 
-  // A waiter run at the occurrence comes to watch what `through` names: every
-  // target showing that storage but `through` and what it shows follows its
-  // object instead, from the drivers' turn on.
-  void WatchedAtTheOccurrence(const ErasedReference& through);
+  // A waiter run at the occurrence comes to watch the storage at `watched`,
+  // reached through `member` where it was reached through one, and reads it
+  // as the change happens, before any drive gives the change onward (LRM 19.3,
+  // 38.36.1). Where it was reached through `member`, every target showing what
+  // `member` names but `member` and what it shows follows its object instead;
+  // otherwise no target shows the variable at `watched` from the drivers' turn
+  // on.
+  void WatchedAtTheOccurrence(
+      const Observable& watched, const ErasedReference* member);
 
   // Something other than what drives it is about to write what `member`
   // names -- a procedural continuous assignment (LRM 10.6.2) -- so every
   // target showing it through a drive of its own follows its object instead.
-  void StopShowingBelow(const ErasedReference& member) const;
+  void StopShowingBelow(const ErasedReference& member);
 
   // Foreign code is about to write what `reference` names (LRM 38.34). Where
   // that is a member, every target showing it follows its object instead, and
@@ -176,33 +191,52 @@ class CarriedDrives final : public Schedulable {
   // value, which takes what it showed, so the write lands on the member and
   // leaves the object alone, and the drive gives it the object's next change
   // (LRM 10.3.2).
-  void Deposit(const ErasedReference& reference) const;
+  void Deposit(const ErasedReference& reference);
 
   // A reference to what `reference` names is bound for longer than the
   // statement binding it. Where that is a member a drive gives an object, the
   // member names its own value from here on, whatever happens to it after,
   // and the drive follows the object instead.
-  void Pin(const ErasedReference& reference) const;
+  void Pin(const ErasedReference& reference);
+
+  // A write is about to land on `variable` that a target naming its storage
+  // could tell apart from a copy made when the writer stops, a procedural
+  // continuous assignment is about to take it over, or a waiter run at the
+  // occurrence comes to watch it: every target showing it holds what it shows
+  // and follows it from here on.
+  void Detach(VariableCell& variable);
 
  private:
   // The target of `drive` does not show the object the drive carries from here
   // on, whether or not it does now, and the drive follows that object instead.
-  void FollowSource(Drive& drive) const;
+  void FollowSource(Drive& drive);
 
   // The drive of each of `targets` follows its object from here on.
-  void StopShowing(std::span<const ErasedReference* const> targets) const;
+  void StopShowing(std::span<const ErasedReference* const> targets);
 
-  // Has `drive` give its target each change of its object from here on.
-  static void Follow(Drive& drive);
+  // Has `drive` give its target each change of its object from here on, after
+  // the target sharing that object, where one does, which then follows it too.
+  void Follow(Drive& drive);
 
-  // What the target of `drive` shows at the drivers' turn, where it shows
-  // anything: its object, where one design driver alone writes it, or else the
-  // target of the drive of that object in `publishers`, where that target is
-  // written by that drive alone.
-  [[nodiscard]] static auto ShownAtTheTurn(
+  // What the target of a drive shows at the drivers' turn: the object it
+  // shows, none where it shows nothing, and the variable that object is where
+  // the target shares it.
+  struct Shown {
+    const ErasedReference* source = nullptr;
+    VariableCell* shared = nullptr;
+  };
+
+  // What the target of `drive` shows at the drivers' turn: its object, where
+  // one design driver alone writes it, or else the target of the drive of
+  // that object in `publishers`, where that target is written by that drive
+  // alone, or else its object, where `drive` is the first of that object and
+  // it is a variable a connection names whole that nothing holds or watches at
+  // the occurrence, which every later write detaches the target from first
+  // unless its writer stops just after it.
+  [[nodiscard]] auto ShownAtTheTurn(
       const Drive& drive,
-      const std::unordered_map<const void*, Drive*>& publishers)
-      -> const ErasedReference*;
+      const std::unordered_map<const void*, Drive*>& publishers,
+      bool first_of_its_object) const -> Shown;
 
   // What tells one object apart from another, as drives name it: the member it
   // is named through, or the storage of a variable no member stands for.
@@ -217,11 +251,16 @@ class CarriedDrives final : public Schedulable {
   std::deque<Drive> drives_;
   // Each drive by the member its target names its value through.
   std::unordered_map<const ErasedReference*, Drive*> by_member_;
+  // The drive whose target shows each variable a target shares, which every
+  // other drive of that variable shows.
+  std::unordered_map<const Observable*, Drive*> shared_by_;
   // Whether the drivers' turn has come.
   bool turn_taken_ = false;
-  // The members a waiter run at the occurrence came to watch before the turn,
-  // which the turn answers once every drive has taken it.
-  std::vector<const ErasedReference*> watched_before_turn_;
+  // What a waiter run at the occurrence came to watch before the turn: the
+  // places, none of which the turn shares, and the members, which the turn
+  // answers once every drive has taken it.
+  std::unordered_set<const Observable*> places_watched_before_turn_;
+  std::vector<const ErasedReference*> members_watched_before_turn_;
   // The run's own work, which belongs to no procedure and runs in the
   // design's region set.
   ExecutionContext context_;

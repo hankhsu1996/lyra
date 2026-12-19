@@ -35,6 +35,7 @@
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir_transform/block_rebuild.hpp"
+#include "lyra/mir_transform/node_ref.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/linkage.hpp"
 #include "lyra/support/start_kind.hpp"
@@ -95,13 +96,10 @@ auto BuiltForAReaction(const mir::Block& block, const mir::LocalDeclStmt& decl)
   if (!decl.init.has_value()) {
     return false;
   }
-  const mir::Block* in = &block;
-  const mir::ExprData* data = &block.exprs.Get(*decl.init).data;
-  while (const auto* nested = std::get_if<mir::BlockExpr>(data)) {
-    in = &in->child_scopes.Get(nested->scope);
-    data = &in->exprs.Get(nested->value).data;
-  }
-  return ReactionWaitOf(*data).has_value();
+  return ReactionWaitOf(ChainOf(NodeRef{.block = &block, .id = *decl.init})
+                            .value.Get()
+                            .data)
+      .has_value();
 }
 
 auto Stops(const mir::ExprData& data) -> bool {

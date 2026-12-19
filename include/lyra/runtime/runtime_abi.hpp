@@ -1486,6 +1486,10 @@ auto lyra_rt_leased_reference(const void* leased, void* out) -> void*;
 // driving answers whether that evaluation still holds any of them, which is
 // what stops one a later takeover superseded.
 //
+// A `set_before_stop` entry is the write of a whole value its execution makes
+// just before it stops: it leaves a target naming the variable's storage naming
+// it, as no other write does.
+//
 // The `ref` entries read and write storage a caller lent, which answers
 // through the form the reference carries: a watchable variable's own access,
 // or a plain read and write where nothing can watch. A reference to a
@@ -1494,31 +1498,39 @@ auto lyra_rt_leased_reference(const void* leased, void* out) -> void*;
 // ahead of the type each array operand and array answer crosses with.
 auto lyra_rt_string_ref_get(void* reference) -> const void*;
 void lyra_rt_string_ref_set(void* reference, const void* value);
+void lyra_rt_string_ref_set_before_stop(void* reference, const void* value);
 void lyra_rt_string_ref_arm_sampling(void* reference);
 auto lyra_rt_string_ref_sampled_get(void* reference, const void* location)
     -> const void*;
 auto lyra_rt_real_ref_get(void* reference) -> const void*;
 void lyra_rt_real_ref_set(void* reference, const void* value);
+void lyra_rt_real_ref_set_before_stop(void* reference, const void* value);
 void lyra_rt_real_ref_arm_sampling(void* reference);
 auto lyra_rt_real_ref_sampled_get(void* reference, const void* location)
     -> const void*;
 auto lyra_rt_shortreal_ref_get(void* reference) -> const void*;
 void lyra_rt_shortreal_ref_set(void* reference, const void* value);
+void lyra_rt_shortreal_ref_set_before_stop(void* reference, const void* value);
 void lyra_rt_shortreal_ref_arm_sampling(void* reference);
 auto lyra_rt_shortreal_ref_sampled_get(void* reference, const void* location)
     -> const void*;
 auto lyra_rt_unmanagedref_ref_get(void* reference) -> const void*;
 void lyra_rt_unmanagedref_ref_set(void* reference, const void* value);
+void lyra_rt_unmanagedref_ref_set_before_stop(
+    void* reference, const void* value);
 void lyra_rt_unmanagedref_ref_arm_sampling(void* reference);
 auto lyra_rt_unmanagedref_ref_sampled_get(void* reference, const void* location)
     -> const void*;
 auto lyra_rt_managedref_ref_get(void* reference) -> const void*;
 void lyra_rt_managedref_ref_set(void* reference, const void* value);
+void lyra_rt_managedref_ref_set_before_stop(void* reference, const void* value);
 void lyra_rt_managedref_ref_arm_sampling(void* reference);
 auto lyra_rt_managedref_ref_sampled_get(void* reference, const void* location)
     -> const void*;
 auto lyra_rt_laidout_ref_get(void* reference) -> const void*;
 void lyra_rt_laidout_ref_set(
+    void* reference, const void* value, const void* value_type);
+void lyra_rt_laidout_ref_set_before_stop(
     void* reference, const void* value, const void* value_type);
 void lyra_rt_laidout_ref_arm_sampling(void* reference);
 auto lyra_rt_laidout_ref_sampled_get(void* reference, const void* location)
@@ -1526,15 +1538,18 @@ auto lyra_rt_laidout_ref_sampled_get(void* reference, const void* location)
 auto lyra_rt_string_cell_get(void* cell) -> const void*;
 void lyra_rt_string_cell_initialize(void* cell, const void* prototype) noexcept;
 void lyra_rt_string_cell_set(void* cell, const void* value);
+void lyra_rt_string_cell_set_before_stop(void* cell, const void* value);
 void lyra_rt_string_cell_arm_sampling(void* cell);
 auto lyra_rt_string_cell_sampled_get(void* cell, const void* location) -> const
     void*;
 auto lyra_rt_bitvec_cell_get(void* cell) -> const void*;
 void lyra_rt_bitvec_cell_initialize(void* cell, const void* prototype) noexcept;
 void lyra_rt_bitvec_cell_set(void* cell, const void* value);
+void lyra_rt_bitvec_cell_set_before_stop(void* cell, const void* value);
 auto lyra_rt_real_cell_get(void* cell) -> const void*;
 void lyra_rt_real_cell_initialize(void* cell, const void* prototype) noexcept;
 void lyra_rt_real_cell_set(void* cell, const void* value);
+void lyra_rt_real_cell_set_before_stop(void* cell, const void* value);
 void lyra_rt_real_cell_arm_sampling(void* cell);
 auto lyra_rt_real_cell_sampled_get(void* cell, const void* location) -> const
     void*;
@@ -1542,6 +1557,7 @@ auto lyra_rt_shortreal_cell_get(void* cell) -> const void*;
 void lyra_rt_shortreal_cell_initialize(
     void* cell, const void* prototype) noexcept;
 void lyra_rt_shortreal_cell_set(void* cell, const void* value);
+void lyra_rt_shortreal_cell_set_before_stop(void* cell, const void* value);
 void lyra_rt_shortreal_cell_arm_sampling(void* cell);
 auto lyra_rt_shortreal_cell_sampled_get(void* cell, const void* location)
     -> const void*;
@@ -1840,6 +1856,7 @@ auto lyra_rt_unmanagedref_cell_get(void* cell) -> const void*;
 void lyra_rt_unmanagedref_cell_initialize(
     void* cell, const void* prototype) noexcept;
 void lyra_rt_unmanagedref_cell_set(void* cell, const void* value);
+void lyra_rt_unmanagedref_cell_set_before_stop(void* cell, const void* value);
 void lyra_rt_unmanagedref_cell_arm_sampling(void* cell);
 auto lyra_rt_unmanagedref_cell_sampled_get(void* cell, const void* location)
     -> const void*;
@@ -1863,6 +1880,7 @@ auto lyra_rt_managedref_cell_get(void* cell) -> const void*;
 void lyra_rt_managedref_cell_initialize(
     void* cell, const void* prototype) noexcept;
 void lyra_rt_managedref_cell_set(void* cell, const void* value);
+void lyra_rt_managedref_cell_set_before_stop(void* cell, const void* value);
 void lyra_rt_managedref_cell_arm_sampling(void* cell);
 auto lyra_rt_managedref_cell_sampled_get(void* cell, const void* location)
     -> const void*;
@@ -1897,6 +1915,7 @@ void lyra_rt_managedref_ref_end_takeover(
 void lyra_rt_laidout_cell_initialize(
     void* cell, const void* prototype) noexcept;
 void lyra_rt_laidout_cell_set(void* cell, const void* value);
+void lyra_rt_laidout_cell_set_before_stop(void* cell, const void* value);
 void lyra_rt_laidout_cell_arm_sampling(void* cell);
 auto lyra_rt_laidout_cell_begin_takeover(
     void* cell, std::int64_t level, std::int64_t first, std::int64_t count,
@@ -2382,6 +2401,7 @@ auto lyra_rt_any_cell_refer(void* cell, void* out) -> void*;
 auto lyra_rt_any_cell_get(void* cell) -> const void*;
 void lyra_rt_any_cell_initialize(void* cell, const void* prototype) noexcept;
 void lyra_rt_any_cell_set(void* cell, const void* value);
+void lyra_rt_any_cell_set_before_stop(void* cell, const void* value);
 void lyra_rt_any_cell_arm_sampling(void* cell);
 auto lyra_rt_any_cell_sampled_get(void* cell, const void* location) -> const
     void*;
@@ -2390,6 +2410,7 @@ void lyra_rt_any_cell_construct(void* storage);
 void lyra_rt_any_cell_destroy(void* storage);
 auto lyra_rt_any_ref_get(void* reference) -> const void*;
 void lyra_rt_any_ref_set(void* reference, const void* value);
+void lyra_rt_any_ref_set_before_stop(void* reference, const void* value);
 void lyra_rt_any_ref_arm_sampling(void* reference);
 auto lyra_rt_any_ref_sampled_get(void* reference, const void* location) -> const
     void*;
@@ -3122,6 +3143,7 @@ void lyra_rt_bit8_cell_construct(void* storage);
 void lyra_rt_bit8_cell_destroy(void* storage);
 void lyra_rt_bit8_cell_initialize(void* cell, const void* prototype) noexcept;
 void lyra_rt_bit8_cell_set(void* cell, const void* value);
+void lyra_rt_bit8_cell_set_before_stop(void* cell, const void* value);
 void lyra_rt_bit8_cell_arm_sampling(void* cell);
 auto lyra_rt_bit8_cell_sampled_get(void* cell, const void* location) -> const
     void*;
@@ -3148,6 +3170,7 @@ auto lyra_rt_bit8_cell_open_for_write(void* cell, void* out) -> void*;
 auto lyra_rt_bit8_shared_cell_make(void* out) -> void*;
 auto lyra_rt_bit8_ref_get(void* reference) -> const void*;
 void lyra_rt_bit8_ref_set(void* reference, const void* value);
+void lyra_rt_bit8_ref_set_before_stop(void* reference, const void* value);
 void lyra_rt_bit8_ref_arm_sampling(void* reference);
 auto lyra_rt_bit8_ref_sampled_get(void* reference, const void* location)
     -> const void*;
@@ -3193,6 +3216,7 @@ void lyra_rt_bit16_cell_construct(void* storage);
 void lyra_rt_bit16_cell_destroy(void* storage);
 void lyra_rt_bit16_cell_initialize(void* cell, const void* prototype) noexcept;
 void lyra_rt_bit16_cell_set(void* cell, const void* value);
+void lyra_rt_bit16_cell_set_before_stop(void* cell, const void* value);
 void lyra_rt_bit16_cell_arm_sampling(void* cell);
 auto lyra_rt_bit16_cell_sampled_get(void* cell, const void* location) -> const
     void*;
@@ -3219,6 +3243,7 @@ auto lyra_rt_bit16_cell_open_for_write(void* cell, void* out) -> void*;
 auto lyra_rt_bit16_shared_cell_make(void* out) -> void*;
 auto lyra_rt_bit16_ref_get(void* reference) -> const void*;
 void lyra_rt_bit16_ref_set(void* reference, const void* value);
+void lyra_rt_bit16_ref_set_before_stop(void* reference, const void* value);
 void lyra_rt_bit16_ref_arm_sampling(void* reference);
 auto lyra_rt_bit16_ref_sampled_get(void* reference, const void* location)
     -> const void*;
@@ -3264,6 +3289,7 @@ void lyra_rt_bit32_cell_construct(void* storage);
 void lyra_rt_bit32_cell_destroy(void* storage);
 void lyra_rt_bit32_cell_initialize(void* cell, const void* prototype) noexcept;
 void lyra_rt_bit32_cell_set(void* cell, const void* value);
+void lyra_rt_bit32_cell_set_before_stop(void* cell, const void* value);
 void lyra_rt_bit32_cell_arm_sampling(void* cell);
 auto lyra_rt_bit32_cell_sampled_get(void* cell, const void* location) -> const
     void*;
@@ -3290,6 +3316,7 @@ auto lyra_rt_bit32_cell_open_for_write(void* cell, void* out) -> void*;
 auto lyra_rt_bit32_shared_cell_make(void* out) -> void*;
 auto lyra_rt_bit32_ref_get(void* reference) -> const void*;
 void lyra_rt_bit32_ref_set(void* reference, const void* value);
+void lyra_rt_bit32_ref_set_before_stop(void* reference, const void* value);
 void lyra_rt_bit32_ref_arm_sampling(void* reference);
 auto lyra_rt_bit32_ref_sampled_get(void* reference, const void* location)
     -> const void*;
@@ -3335,6 +3362,7 @@ void lyra_rt_bit64_cell_construct(void* storage);
 void lyra_rt_bit64_cell_destroy(void* storage);
 void lyra_rt_bit64_cell_initialize(void* cell, const void* prototype) noexcept;
 void lyra_rt_bit64_cell_set(void* cell, const void* value);
+void lyra_rt_bit64_cell_set_before_stop(void* cell, const void* value);
 void lyra_rt_bit64_cell_arm_sampling(void* cell);
 auto lyra_rt_bit64_cell_sampled_get(void* cell, const void* location) -> const
     void*;
@@ -3361,6 +3389,7 @@ auto lyra_rt_bit64_cell_open_for_write(void* cell, void* out) -> void*;
 auto lyra_rt_bit64_shared_cell_make(void* out) -> void*;
 auto lyra_rt_bit64_ref_get(void* reference) -> const void*;
 void lyra_rt_bit64_ref_set(void* reference, const void* value);
+void lyra_rt_bit64_ref_set_before_stop(void* reference, const void* value);
 void lyra_rt_bit64_ref_arm_sampling(void* reference);
 auto lyra_rt_bit64_ref_sampled_get(void* reference, const void* location)
     -> const void*;
@@ -3406,6 +3435,7 @@ void lyra_rt_logic8_cell_construct(void* storage);
 void lyra_rt_logic8_cell_destroy(void* storage);
 void lyra_rt_logic8_cell_initialize(void* cell, const void* prototype) noexcept;
 void lyra_rt_logic8_cell_set(void* cell, const void* value);
+void lyra_rt_logic8_cell_set_before_stop(void* cell, const void* value);
 void lyra_rt_logic8_cell_arm_sampling(void* cell);
 auto lyra_rt_logic8_cell_sampled_get(void* cell, const void* location) -> const
     void*;
@@ -3432,6 +3462,7 @@ auto lyra_rt_logic8_cell_open_for_write(void* cell, void* out) -> void*;
 auto lyra_rt_logic8_shared_cell_make(void* out) -> void*;
 auto lyra_rt_logic8_ref_get(void* reference) -> const void*;
 void lyra_rt_logic8_ref_set(void* reference, const void* value);
+void lyra_rt_logic8_ref_set_before_stop(void* reference, const void* value);
 void lyra_rt_logic8_ref_arm_sampling(void* reference);
 auto lyra_rt_logic8_ref_sampled_get(void* reference, const void* location)
     -> const void*;
@@ -3480,6 +3511,7 @@ void lyra_rt_logic16_cell_destroy(void* storage);
 void lyra_rt_logic16_cell_initialize(
     void* cell, const void* prototype) noexcept;
 void lyra_rt_logic16_cell_set(void* cell, const void* value);
+void lyra_rt_logic16_cell_set_before_stop(void* cell, const void* value);
 void lyra_rt_logic16_cell_arm_sampling(void* cell);
 auto lyra_rt_logic16_cell_sampled_get(void* cell, const void* location) -> const
     void*;
@@ -3506,6 +3538,7 @@ auto lyra_rt_logic16_cell_open_for_write(void* cell, void* out) -> void*;
 auto lyra_rt_logic16_shared_cell_make(void* out) -> void*;
 auto lyra_rt_logic16_ref_get(void* reference) -> const void*;
 void lyra_rt_logic16_ref_set(void* reference, const void* value);
+void lyra_rt_logic16_ref_set_before_stop(void* reference, const void* value);
 void lyra_rt_logic16_ref_arm_sampling(void* reference);
 auto lyra_rt_logic16_ref_sampled_get(void* reference, const void* location)
     -> const void*;
@@ -3554,6 +3587,7 @@ void lyra_rt_logic32_cell_destroy(void* storage);
 void lyra_rt_logic32_cell_initialize(
     void* cell, const void* prototype) noexcept;
 void lyra_rt_logic32_cell_set(void* cell, const void* value);
+void lyra_rt_logic32_cell_set_before_stop(void* cell, const void* value);
 void lyra_rt_logic32_cell_arm_sampling(void* cell);
 auto lyra_rt_logic32_cell_sampled_get(void* cell, const void* location) -> const
     void*;
@@ -3580,6 +3614,7 @@ auto lyra_rt_logic32_cell_open_for_write(void* cell, void* out) -> void*;
 auto lyra_rt_logic32_shared_cell_make(void* out) -> void*;
 auto lyra_rt_logic32_ref_get(void* reference) -> const void*;
 void lyra_rt_logic32_ref_set(void* reference, const void* value);
+void lyra_rt_logic32_ref_set_before_stop(void* reference, const void* value);
 void lyra_rt_logic32_ref_arm_sampling(void* reference);
 auto lyra_rt_logic32_ref_sampled_get(void* reference, const void* location)
     -> const void*;
@@ -3628,6 +3663,7 @@ void lyra_rt_logic64_cell_destroy(void* storage);
 void lyra_rt_logic64_cell_initialize(
     void* cell, const void* prototype) noexcept;
 void lyra_rt_logic64_cell_set(void* cell, const void* value);
+void lyra_rt_logic64_cell_set_before_stop(void* cell, const void* value);
 void lyra_rt_logic64_cell_arm_sampling(void* cell);
 auto lyra_rt_logic64_cell_sampled_get(void* cell, const void* location) -> const
     void*;
@@ -3654,6 +3690,7 @@ auto lyra_rt_logic64_cell_open_for_write(void* cell, void* out) -> void*;
 auto lyra_rt_logic64_shared_cell_make(void* out) -> void*;
 auto lyra_rt_logic64_ref_get(void* reference) -> const void*;
 void lyra_rt_logic64_ref_set(void* reference, const void* value);
+void lyra_rt_logic64_ref_set_before_stop(void* reference, const void* value);
 void lyra_rt_logic64_ref_arm_sampling(void* reference);
 auto lyra_rt_logic64_ref_sampled_get(void* reference, const void* location)
     -> const void*;
@@ -3725,6 +3762,7 @@ void lyra_rt_bit_wide_cell_destroy(void* storage);
 void lyra_rt_bit_wide_cell_initialize(
     void* cell, const void* prototype) noexcept;
 void lyra_rt_bit_wide_cell_set(void* cell, const void* value);
+void lyra_rt_bit_wide_cell_set_before_stop(void* cell, const void* value);
 void lyra_rt_bit_wide_cell_arm_sampling(void* cell);
 auto lyra_rt_bit_wide_cell_sampled_get(void* cell, const void* location)
     -> const void*;
@@ -3751,6 +3789,8 @@ auto lyra_rt_bit_wide_cell_open_for_write(void* cell, void* out) -> void*;
 auto lyra_rt_bit_wide_shared_cell_make(std::int64_t width, void* out) -> void*;
 auto lyra_rt_bit_wide_ref_get(void* reference) -> const void*;
 void lyra_rt_bit_wide_ref_set(
+    void* reference, std::int64_t width, const void* value);
+void lyra_rt_bit_wide_ref_set_before_stop(
     void* reference, std::int64_t width, const void* value);
 void lyra_rt_bit_wide_ref_arm_sampling(void* reference);
 auto lyra_rt_bit_wide_ref_sampled_get(void* reference, const void* location)
@@ -3803,6 +3843,7 @@ void lyra_rt_logic_wide_cell_destroy(void* storage);
 void lyra_rt_logic_wide_cell_initialize(
     void* cell, const void* prototype) noexcept;
 void lyra_rt_logic_wide_cell_set(void* cell, const void* value);
+void lyra_rt_logic_wide_cell_set_before_stop(void* cell, const void* value);
 void lyra_rt_logic_wide_cell_arm_sampling(void* cell);
 auto lyra_rt_logic_wide_cell_sampled_get(void* cell, const void* location)
     -> const void*;
@@ -3830,6 +3871,8 @@ auto lyra_rt_logic_wide_shared_cell_make(std::int64_t width, void* out)
     -> void*;
 auto lyra_rt_logic_wide_ref_get(void* reference) -> const void*;
 void lyra_rt_logic_wide_ref_set(
+    void* reference, std::int64_t width, const void* value);
+void lyra_rt_logic_wide_ref_set_before_stop(
     void* reference, std::int64_t width, const void* value);
 void lyra_rt_logic_wide_ref_arm_sampling(void* reference);
 auto lyra_rt_logic_wide_ref_sampled_get(void* reference, const void* location)

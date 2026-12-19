@@ -186,7 +186,8 @@ concept SinkNamingStorageElsewhere = requires(const S& sink) {
 };
 
 // A sink whose writes a procedural continuous assignment can override (LRM
-// 10.6), which only a variable is. Three more things that takes.
+// 10.6), and whose storage a target a connection has may name, which only a
+// variable is. Four more things that takes.
 //
 // `OverridesWrites` is whether a write is overridden rather than going into
 // the owner as it is: one is while an assignment shows at any of a variable's
@@ -200,12 +201,16 @@ concept SinkNamingStorageElsewhere = requires(const S& sink) {
 // `ApplyOverriddenWrite` is handed what such a write left when it is over, the
 // whole value it landed in, for the owner to show at every position no
 // assignment shows at.
+//
+// `Detach` has every target a connection has naming the variable's storage
+// hold a copy instead, before a write that target would see differently.
 template <class S>
 concept OverridableSink =
     MutationSink<S> && requires(S sink, const typename S::ValueType& left) {
       { sink.OverridesWrites() } -> std::same_as<bool>;
       { sink.OverriddenWriteStorage() } -> std::same_as<typename S::ValueType*>;
       sink.ApplyOverriddenWrite(left);
+      sink.Detach();
     };
 
 // The ordinal a position names an element at (LRM 7.4.5), whether it arrives
@@ -309,6 +314,13 @@ class Var;
 template <class HeldAs>
 class Cell;
 
+// What a write of a variable does first to a target naming its storage: has it
+// hold a copy from here on, as every write does, or leaves it naming the
+// storage, as a write its execution makes just before it stops does. Asked only
+// on the path of a write that consults more than the reactions it wakes, since
+// only such a variable can be named so.
+enum class SharedTargets : std::uint8_t { kDetach, kKeep };
+
 // What every variable is whatever it holds: the waits enrolled on it, and
 // whether a procedural continuous assignment holds any of it. A write that
 // knows the variable only as this -- one through a reference to a part of it,
@@ -328,6 +340,26 @@ class VariableCell : public Observable {
     const RareWriteState* const rare = Rare();
     return rare != nullptr && rare->OverridesWrites();
   }
+  // A target a connection gives the whole of the variable may name its storage
+  // from the drivers' turn on.
+  void AllowSharing();
+  // A target a connection gives the whole of the variable names its storage
+  // from here on.
+  void Share();
+  // The drivers' turn has passed without a target sharing the variable, which
+  // nothing shares after the turn, so an enrolment asks nothing more of it.
+  void ForbidSharing();
+  // Has every target naming the variable's storage hold a copy of what the
+  // variable holds, which it then takes at each change of the variable, as a
+  // continuous assignment's target does (LRM 10.3.2). Asked by every write but
+  // one its execution makes just before it stops, and by a procedural
+  // continuous assignment taking the variable over (LRM 10.6), before either
+  // changes anything: a target naming the storage reads what a copy made at
+  // the writer's stop would hold, and a read of it, or a second write, before
+  // that stop would tell the two apart (LRM 4.7, 23.3.3). Only a variable
+  // consulting more than the reactions its writes wake can be named so, so a
+  // write asks this only on the path where it consults them.
+  void Detach();
   // A write of part of the variable, asked only where one overrides it.
   void WritePart(OwnedCall write);
   // Whether a write into the variable has anyone to tell what it did: a wait
@@ -417,9 +449,10 @@ CellRareState<HeldAs>::~CellRareState() = default;
 // value leaves as they were is not visited, and of any other value the value
 // replaced, kept aside, a large one never in this frame, which costs the
 // value's size. Where no such wait is enrolled every wait reads the whole,
-// which a change of it reaches whatever moved, so nothing is kept.
+// which a change of it reaches whatever moved, so nothing is kept. Folded into
+// the store that asks it, which is already the one frame a told write has.
 template <class T, class Overwrite, class Tell>
-void ReplaceWhole(
+[[gnu::always_inline]] inline void ReplaceWhole(
     const T& storage, bool inside_watched, Overwrite overwrite, Tell tell) {
   if (!inside_watched) {
     overwrite();
@@ -460,12 +493,12 @@ void ReplaceLaidOut(
 // The same of what a cell's storage holds: a value of a type known where it is
 // compiled, or one laid out by the type the storage is told.
 template <class HeldAs, class Overwrite, class Tell>
-void ReplaceHeld(
+[[gnu::always_inline]] inline void ReplaceHeld(
     const HeldAs& held, bool inside_watched, Overwrite overwrite, Tell tell) {
   ReplaceWhole(held.Get(), inside_watched, overwrite, tell);
 }
 template <class Overwrite, class Tell>
-void ReplaceHeld(
+[[gnu::always_inline]] inline void ReplaceHeld(
     const LaidOutStorage& held, bool inside_watched, Overwrite overwrite,
     Tell tell) {
   ReplaceLaidOut(held.Type(), held.Get(), inside_watched, overwrite, tell);
@@ -496,28 +529,42 @@ class Cell : public VariableCell {
   // A procedural continuous assignment overrides the procedural writes a cell
   // takes on its own at the positions it holds (LRM 10.6), so while one is in
   // effect the value arriving here is overridden there.
-  void Set(const Owned& new_val);
+  void Set(const Owned& new_val) {
+    Write(new_val, SharedTargets::kDetach);
+  }
+  // The same write made just before its execution stops, which leaves a
+  // target naming the cell's storage naming it.
+  void SetBeforeStop(const Owned& new_val) {
+    Write(new_val, SharedTargets::kKeep);
+  }
 
   // The same write of what another cell of this storage holds.
   void SetFrom(const Cell& other) {
     WriteBy(
         [&] { return storage_.IsBitIdentical(other.storage_); },
         [&] { storage_.Assign(other.storage_); },
-        [&] { ApplyOverriddenWrite(other.storage_.AsOwned()); });
+        [&] { ApplyOverriddenWrite(other.storage_.AsOwned()); },
+        SharedTargets::kDetach);
   }
 
   // The same write of a value handed as its bytes, laid out as what the cell
-  // holds is, which the cell compares with and takes into the storage it has.
+  // holds is, which the cell compares with and takes into the storage it has;
+  // and that write made just before its execution stops.
   void SetBytes(const void* bytes)
     requires requires(HeldAs& held, Owned& owned) {
       held.AssignBytes(bytes);
       owned.AssignBytes(bytes);
     }
   {
-    WriteBy(
-        [&] { return storage_.IsBitIdenticalTo(bytes); },
-        [&] { storage_.AssignBytes(bytes); },
-        [&] { ApplyOverriddenWriteBytes(bytes); });
+    WriteBytes(bytes, SharedTargets::kDetach);
+  }
+  void SetBytesBeforeStop(const void* bytes)
+    requires requires(HeldAs& held, Owned& owned) {
+      held.AssignBytes(bytes);
+      owned.AssignBytes(bytes);
+    }
+  {
+    WriteBytes(bytes, SharedTargets::kKeep);
   }
 
   // A whole value a procedural continuous assignment overrode, having
@@ -651,25 +698,56 @@ class Cell : public VariableCell {
         [&] { storage_.Assign(new_val); });
   }
 
+  // A write of a whole value, and of a value handed as its bytes, doing
+  // `targets` to a target naming the cell's storage.
+  void Write(const Owned& new_val, SharedTargets targets) {
+    WriteBy(
+        [&] { return storage_.IsBitIdentical(new_val); },
+        [&] { storage_.Assign(new_val); },
+        [&] { ApplyOverriddenWrite(new_val); }, targets);
+  }
+  void WriteBytes(const void* bytes, SharedTargets targets)
+    requires requires(HeldAs& held, Owned& owned) {
+      held.AssignBytes(bytes);
+      owned.AssignBytes(bytes);
+    }
+  {
+    WriteBy(
+        [&] { return storage_.IsBitIdenticalTo(bytes); },
+        [&] { storage_.AssignBytes(bytes); },
+        [&] { ApplyOverriddenWriteBytes(bytes); }, targets);
+  }
+
   // A write arriving from outside the cell, over however the value is held:
   // `already_held` answers whether the cell holds the same bits, `overwrite`
-  // replaces what it holds, and `overridden` lands the write aside where a
-  // procedural continuous assignment overrides it (LRM 10.6). Whether one
-  // does is asked only of a cell that consults anything beyond the reactions
-  // its writes wake, so the write nearly every cell takes pays one null test
-  // before its compare, and is small enough to be made where it is written.
+  // replaces what it holds, `overridden` lands the write aside where a
+  // procedural continuous assignment overrides it (LRM 10.6), and `targets`
+  // says what the write does first to a target naming the cell's storage. The
+  // last two are asked only of a cell that consults anything beyond the
+  // reactions its writes wake, so the write nearly every cell takes pays one
+  // null test before its compare, and is small enough to be made where it is
+  // written.
   template <class AlreadyHeld, class Overwrite, class Overridden>
   void WriteBy(
-      AlreadyHeld already_held, Overwrite overwrite, Overridden overridden) {
+      AlreadyHeld already_held, Overwrite overwrite, Overridden overridden,
+      SharedTargets targets) {
     if (this->Extended()) [[unlikely]] {
-      WriteExtended(already_held, overwrite, overridden);
+      WriteExtended(already_held, overwrite, overridden, targets);
       return;
     }
     this->StoreReachedAlone(already_held, overwrite);
   }
   template <class AlreadyHeld, class Overwrite, class Overridden>
   [[gnu::noinline]] void WriteExtended(
-      AlreadyHeld already_held, Overwrite overwrite, Overridden overridden) {
+      AlreadyHeld already_held, Overwrite overwrite, Overridden overridden,
+      SharedTargets targets) {
+    switch (targets) {
+      case SharedTargets::kDetach:
+        this->Detach();
+        break;
+      case SharedTargets::kKeep:
+        break;
+    }
     if (OverridesWrites()) {
       overridden();
       return;
@@ -1146,6 +1224,12 @@ struct ErasedReference {
   // assignment (LRM 10.6).
   [[nodiscard]] auto OverridesWrites() const -> bool;
 
+  // Has every target naming the storage of the variable the reference names a
+  // part of hold a copy instead, before a write through it. Only a variable is
+  // shared by whatever writes it, so storage anything else holds detaches
+  // nothing.
+  void Detach() const;
+
   // Whether a write through the reference has anyone to tell what it did.
   [[nodiscard]] auto Watched() const -> bool;
 
@@ -1165,7 +1249,8 @@ struct ErasedReference {
   [[nodiscard]] auto WatchedInside(const PartPath& within) const -> bool;
 
   // A step can form what it reaches, which is a write into the variable, so
-  // the variable admits it first.
+  // the variable admits it first, and a target naming the variable's storage
+  // holds a copy from before the step, as it would from before any write.
   void AdmitStep() const;
 
   // What a wait on the storage enrols on: what `Report` tells, which is the
@@ -1289,18 +1374,27 @@ class LeasedReference {
 };
 
 // What a write of a whole value through `lent` does where what holds the
-// storage has anything to consult: one the variable overrides is handed to it
-// as `overridden` hands it, one nobody waits on is written as `assign` writes
-// it, and one that leaves the bits as `identical` finds them is no change.
-// Otherwise `announce` announces the modification, answering whether the open
-// interval accumulated it, and `replace` writes it, handing the change to the
-// function it is given, which tells whoever waits through `lent`.
+// storage has anything to consult: `targets` says what it does first to a
+// target naming the variable's storage, one the variable overrides is handed
+// to it as `overridden` hands it, one nobody waits on is written as `assign`
+// writes it, and one that leaves the bits as `identical` finds them is no
+// change. Otherwise `announce` announces the modification, answering whether
+// the open interval accumulated it, and `replace` writes it, handing the
+// change to the function it is given, which tells whoever waits through
+// `lent`.
 template <
     class Overridden, class Assign, class Identical, class Announce,
     class Replace>
 [[gnu::noinline]] void SetThroughConsulting(
-    const ErasedReference& lent, Overridden overridden, Assign assign,
-    Identical identical, Announce announce, Replace replace) {
+    const ErasedReference& lent, SharedTargets targets, Overridden overridden,
+    Assign assign, Identical identical, Announce announce, Replace replace) {
+  switch (targets) {
+    case SharedTargets::kDetach:
+      lent.Detach();
+      break;
+    case SharedTargets::kKeep:
+      break;
+  }
   if (lent.OverridesWrites()) {
     overridden();
     return;
@@ -1325,21 +1419,22 @@ template <
     class Overridden, class Assign, class Identical, class Announce,
     class Replace>
 [[gnu::always_inline]] void SetThrough(
-    const ErasedReference& lent, Overridden overridden, Assign assign,
-    Identical identical, Announce announce, Replace replace) {
+    const ErasedReference& lent, SharedTargets targets, Overridden overridden,
+    Assign assign, Identical identical, Announce announce, Replace replace) {
   if (lent.Quiet()) [[likely]] {
     assign();
     return;
   }
-  SetThroughConsulting(lent, overridden, assign, identical, announce, replace);
+  SetThroughConsulting(
+      lent, targets, overridden, assign, identical, announce, replace);
 }
 
 // A write of a whole value laid out by `type` -- the bytes of an integral
 // value, a structure, a union, a tuple, a fixed-size unpacked array -- through
 // `lent`, told to whoever waits on what it names as any write through it is.
 void WriteLaidOutThrough(
-    const ErasedReference& lent, const value::ValueType& type,
-    const void* value);
+    const ErasedReference& lent, SharedTargets targets,
+    const value::ValueType& type, const void* value);
 
 // The variable a reference to the whole of it names, as the cell of class `C`
 // it is, which the reference's own type decides.
@@ -1430,17 +1525,13 @@ class VariableRef {
 
   // Const: a `VariableRef` is a view, so `Set` writes the referenced storage,
   // not the handle's own pointers -- as `*p = v` is allowed through a `T* const
-  // p`.
+  // p`. The second is the same write made just before its execution stops,
+  // which leaves a target naming the variable's storage naming it.
   void Set(const T& new_val) const {
-    const auto assign = [&] { StoreInto(Storage(), new_val); };
-    SetThrough(
-        erased_, [&] { ApplyOverriddenWrite(new_val); }, assign,
-        [&] { return Storage().IsBitIdentical(new_val); },
-        [&] { return BeforeModifyWhole(); },
-        [&](const auto& tell) {
-          ReplaceWhole(
-              Storage(), erased_.WatchedInside(PartPath{}), assign, tell);
-        });
+    Write(new_val, SharedTargets::kDetach);
+  }
+  void SetBeforeStop(const T& new_val) const {
+    Write(new_val, SharedTargets::kKeep);
   }
 
   // Opens a write into the referenced storage, as an observable cell itself
@@ -1532,6 +1623,9 @@ class VariableRef {
     }
     erased_.WritePart([&] { Storage() = written; });
   }
+  void Detach() const {
+    erased_.Detach();
+  }
   [[nodiscard]] auto MutationStorage() const -> T& {
     return Storage();
   }
@@ -1594,6 +1688,20 @@ class VariableRef {
   }
 
  private:
+  // A write of a whole value through the reference, doing `targets` to a
+  // target naming the variable's storage.
+  void Write(const T& new_val, SharedTargets targets) const {
+    const auto assign = [&] { StoreInto(Storage(), new_val); };
+    SetThrough(
+        erased_, targets, [&] { ApplyOverriddenWrite(new_val); }, assign,
+        [&] { return Storage().IsBitIdentical(new_val); },
+        [&] { return BeforeModifyWhole(); },
+        [&](const auto& tell) {
+          ReplaceWhole(
+              Storage(), erased_.WatchedInside(PartPath{}), assign, tell);
+        });
+  }
+
   // Announces that what this names is about to be modified whole, by a write
   // through it or by a step that can make an element, and answers whether the
   // open interval accumulated that.
@@ -1690,14 +1798,6 @@ template <class HeldAs>
 TailCell<HeldAs>::~TailCell() = default;
 
 template <class HeldAs>
-void Cell<HeldAs>::Set(const Owned& new_val) {
-  WriteBy(
-      [&] { return storage_.IsBitIdentical(new_val); },
-      [&] { storage_.Assign(new_val); },
-      [&] { ApplyOverriddenWrite(new_val); });
-}
-
-template <class HeldAs>
 void Cell<HeldAs>::ApplyOverriddenWrite(const Owned& written) {
   Takeovers<Owned>& takeovers = *ExistingRareState()->ExistingTakeovers();
   if (Owned* beneath = takeovers.Beneath();
@@ -1730,6 +1830,7 @@ auto Cell<HeldAs>::BeginTakeover(
     base::SourceLocation at, TakePositionsOf<Owned> take_positions)
     -> std::int64_t {
   const base::SourceLocationScope bound(at);
+  this->Detach();
   return std::int64_t{
       RareState()
           .Takeovers(take_positions)
@@ -2109,10 +2210,12 @@ class WriteBracket {
   // sink's storage that this write keeps, and the sink is handed what it left
   // when it is over. Any other lands in the sink's storage, and learns whether
   // anything reads what it did and whether a per-interval observer watches the
-  // place.
+  // place. Either first detaches a target naming the variable's storage,
+  // since nothing says this write is the last before its execution stops.
   [[gnu::noinline]] void OpenConsulting(Sink sink) {
     Consulting& consulting = consulting_.emplace(std::move(sink));
     if constexpr (OverridableSink<Sink>) {
+      consulting.sink.Detach();
       if (consulting.sink.OverridesWrites()) {
         consulting.overridden = true;
         if (ValueType* kept = consulting.sink.OverriddenWriteStorage()) {

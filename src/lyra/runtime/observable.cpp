@@ -302,6 +302,24 @@ void Observable::InstallRare(std::unique_ptr<RareWriteState> rare) {
   TheExtension().rare = std::move(rare);
 }
 
+auto Observable::Shared() const noexcept -> bool {
+  if (extension_ == nullptr) {
+    return false;
+  }
+  switch (extension_->sharing) {
+    case Sharing::kNever:
+    case Sharing::kMayBe:
+      return false;
+    case Sharing::kShared:
+      return true;
+  }
+  std::unreachable();
+}
+
+void Observable::SetSharing(Sharing sharing) {
+  TheExtension().sharing = sharing;
+}
+
 void Observable::WakeReachedAlone() {
   if constexpr (kKeepsStatistics) {
     ++TheKeptWork().counts.changes_told;

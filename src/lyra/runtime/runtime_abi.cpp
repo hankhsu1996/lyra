@@ -254,6 +254,10 @@ template <value::LyraValue T>
 void RefSet(void* reference, const void* value) {
   LentAt<T>(reference).Set(Read<T>(value));
 }
+template <value::LyraValue T>
+void RefSetBeforeStop(void* reference, const void* value) {
+  LentAt<T>(reference).SetBeforeStop(Read<T>(value));
+}
 
 template <value::LyraValue T>
 void RefArmSampling(void* reference) {
@@ -564,13 +568,15 @@ void ApplyOverriddenWriteThrough(
 }
 
 template <value::HeldAsWords T>
-void WideRefSet(void* reference, std::int64_t width, const void* value) {
+void WideRefSet(
+    void* reference, std::int64_t width, const void* value,
+    SharedTargets targets) {
   const ErasedReference& lent = ErasedAt(reference);
   const value::WideAt<T::kDomain> held = WideLentAt<T>(lent, width);
   const auto assign = [&] { std::memmove(held.bytes, value, held.ByteSize()); };
   SetThrough(
-      lent, [&] { ApplyOverriddenWriteThrough<T>(lent, value, assign); },
-      assign,
+      lent, targets,
+      [&] { ApplyOverriddenWriteThrough<T>(lent, value, assign); }, assign,
       [&] { return std::memcmp(held.bytes, value, held.ByteSize()) == 0; },
       [&] {
         return WrittenPartThrough(lent).BeforeModify(
@@ -715,6 +721,9 @@ class ReferenceWrite {
   [[nodiscard]] auto OverridesWrites() const -> bool {
     return lent_.OverridesWrites();
   }
+  void Detach() const {
+    lent_.Detach();
+  }
   // An overridden write opened through a reference to the whole of a
   // variable lands where the variable keeps what a continuous driver gave it,
   // as one opened on the variable itself does, or in a copy of what the
@@ -795,6 +804,9 @@ class CellWrite {
 
   [[nodiscard]] auto OverridesWrites() const -> bool {
     return cell_->OverridesWrites();
+  }
+  void Detach() const {
+    cell_->Detach();
   }
   [[nodiscard]] auto OverriddenWriteStorage() -> Lent* {
     return beneath_.has_value() ? &*beneath_ : nullptr;
@@ -899,12 +911,16 @@ auto OpenTailCellWrite(void* cell, void* out) -> void* {
 
 }  // namespace
 
+// A reference names a value laid out by its type as its bytes where it lies:
+// no object of the runtime's stands for one there, since a component, a member
+// or an element of one is bytes of what holds it. Nothing in those bytes says
+// what they are, so the write is told the type.
 void WriteLaidOutThrough(
-    const ErasedReference& lent, const value::ValueType& type,
-    const void* value) {
+    const ErasedReference& lent, SharedTargets targets,
+    const value::ValueType& type, const void* value) {
   const auto assign = [&] { type.Assign(lent.storage, value); };
   SetThrough(
-      lent,
+      lent, targets,
       [&] {
         ApplyOverriddenWriteThrough<value::LaidOutValue>(lent, value, assign);
       },
@@ -922,17 +938,6 @@ void WriteLaidOutThrough(
 }
 
 namespace {
-
-// The same over a value laid out by its type -- a structure, a union, a tuple,
-// a fixed-size unpacked array -- which a reference names as its bytes where it
-// lies: no object of the runtime's stands for one there, since a component, a
-// member or an element of one is bytes of what holds it.
-// Nothing in those bytes says what they are, so an access that has to know is
-// told the type.
-void LaidOutRefSet(
-    void* reference, const value::ValueType& type, const void* value) {
-  WriteLaidOutThrough(ErasedAt(reference), type, value);
-}
 
 // A net and one of its drivers, behind the addresses the ABI carries them as.
 // The fold a net resolves under travels in the net object itself, so one
@@ -2031,7 +2036,6 @@ using lyra::runtime::InstantiationTable;
 using lyra::runtime::IntegralTypeAt;
 using lyra::runtime::IntOf;
 using lyra::runtime::JoinAwaiter;
-using lyra::runtime::LaidOutRefSet;
 using lyra::runtime::LandDesignation;
 using lyra::runtime::LandLaidOutDesignation;
 using lyra::runtime::LeasedReference;
@@ -2100,6 +2104,7 @@ using lyra::runtime::RefGet;
 using lyra::runtime::RefReportsTo;
 using lyra::runtime::RefSampledGet;
 using lyra::runtime::RefSet;
+using lyra::runtime::RefSetBeforeStop;
 using lyra::runtime::ResolvedNet;
 using lyra::runtime::ResolvedNetDriverAt;
 using lyra::runtime::ResumeInNbaRegion;
@@ -2114,6 +2119,7 @@ using lyra::runtime::ScalarPropagationDelay;
 using lyra::runtime::Scope;
 using lyra::runtime::Sequence;
 using lyra::runtime::SharedPointer;
+using lyra::runtime::SharedTargets;
 using lyra::runtime::SimTimeInUnit;
 using lyra::runtime::SourceLocationAt;
 using lyra::runtime::SpanAt;
@@ -4692,6 +4698,9 @@ auto lyra_rt_string_ref_get(void* reference) -> const void* {
 void lyra_rt_string_ref_set(void* reference, const void* value) {
   RefSet<String>(reference, value);
 }
+void lyra_rt_string_ref_set_before_stop(void* reference, const void* value) {
+  RefSetBeforeStop<String>(reference, value);
+}
 
 void lyra_rt_string_ref_arm_sampling(void* reference) {
   RefArmSampling<String>(reference);
@@ -4708,6 +4717,9 @@ auto lyra_rt_real_ref_get(void* reference) -> const void* {
 
 void lyra_rt_real_ref_set(void* reference, const void* value) {
   RefSet<Real>(reference, value);
+}
+void lyra_rt_real_ref_set_before_stop(void* reference, const void* value) {
+  RefSetBeforeStop<Real>(reference, value);
 }
 
 void lyra_rt_real_ref_arm_sampling(void* reference) {
@@ -4726,6 +4738,9 @@ auto lyra_rt_shortreal_ref_get(void* reference) -> const void* {
 void lyra_rt_shortreal_ref_set(void* reference, const void* value) {
   RefSet<ShortReal>(reference, value);
 }
+void lyra_rt_shortreal_ref_set_before_stop(void* reference, const void* value) {
+  RefSetBeforeStop<ShortReal>(reference, value);
+}
 
 void lyra_rt_shortreal_ref_arm_sampling(void* reference) {
   RefArmSampling<ShortReal>(reference);
@@ -4742,6 +4757,10 @@ auto lyra_rt_unmanagedref_ref_get(void* reference) -> const void* {
 
 void lyra_rt_unmanagedref_ref_set(void* reference, const void* value) {
   RefSet<UnmanagedRef>(reference, value);
+}
+void lyra_rt_unmanagedref_ref_set_before_stop(
+    void* reference, const void* value) {
+  RefSetBeforeStop<UnmanagedRef>(reference, value);
 }
 
 void lyra_rt_unmanagedref_ref_arm_sampling(void* reference) {
@@ -4760,6 +4779,10 @@ auto lyra_rt_managedref_ref_get(void* reference) -> const void* {
 void lyra_rt_managedref_ref_set(void* reference, const void* value) {
   RefSet<ObjectRef>(reference, value);
 }
+void lyra_rt_managedref_ref_set_before_stop(
+    void* reference, const void* value) {
+  RefSetBeforeStop<ObjectRef>(reference, value);
+}
 
 void lyra_rt_managedref_ref_arm_sampling(void* reference) {
   RefArmSampling<ObjectRef>(reference);
@@ -4776,7 +4799,15 @@ auto lyra_rt_laidout_ref_get(void* reference) -> const void* {
 
 void lyra_rt_laidout_ref_set(
     void* reference, const void* value, const void* value_type) {
-  LaidOutRefSet(reference, lyra::runtime::TypeAt(value_type), value);
+  lyra::runtime::WriteLaidOutThrough(
+      ErasedAt(reference), SharedTargets::kDetach,
+      lyra::runtime::TypeAt(value_type), value);
+}
+void lyra_rt_laidout_ref_set_before_stop(
+    void* reference, const void* value, const void* value_type) {
+  lyra::runtime::WriteLaidOutThrough(
+      ErasedAt(reference), SharedTargets::kKeep,
+      lyra::runtime::TypeAt(value_type), value);
 }
 
 void lyra_rt_laidout_ref_arm_sampling(void* reference) {
@@ -4800,6 +4831,9 @@ void lyra_rt_string_cell_initialize(
 void lyra_rt_string_cell_set(void* cell, const void* value) {
   VariableAt<String>(cell).Set(Read<String>(value));
 }
+void lyra_rt_string_cell_set_before_stop(void* cell, const void* value) {
+  VariableAt<String>(cell).SetBeforeStop(Read<String>(value));
+}
 
 void lyra_rt_string_cell_arm_sampling(void* cell) {
   VariableAt<String>(cell).ArmSampling();
@@ -4822,6 +4856,9 @@ void lyra_rt_bitvec_cell_initialize(
 void lyra_rt_bitvec_cell_set(void* cell, const void* value) {
   VariableAt<BitVec>(cell).Set(Read<BitVec>(value));
 }
+void lyra_rt_bitvec_cell_set_before_stop(void* cell, const void* value) {
+  VariableAt<BitVec>(cell).SetBeforeStop(Read<BitVec>(value));
+}
 
 auto lyra_rt_real_cell_get(void* cell) -> const void* {
   return &VariableAt<Real>(cell).Get();
@@ -4833,6 +4870,9 @@ void lyra_rt_real_cell_initialize(void* cell, const void* prototype) noexcept {
 
 void lyra_rt_real_cell_set(void* cell, const void* value) {
   VariableAt<Real>(cell).Set(Read<Real>(value));
+}
+void lyra_rt_real_cell_set_before_stop(void* cell, const void* value) {
+  VariableAt<Real>(cell).SetBeforeStop(Read<Real>(value));
 }
 
 void lyra_rt_real_cell_arm_sampling(void* cell) {
@@ -4855,6 +4895,9 @@ void lyra_rt_shortreal_cell_initialize(
 
 void lyra_rt_shortreal_cell_set(void* cell, const void* value) {
   VariableAt<ShortReal>(cell).Set(Read<ShortReal>(value));
+}
+void lyra_rt_shortreal_cell_set_before_stop(void* cell, const void* value) {
+  VariableAt<ShortReal>(cell).SetBeforeStop(Read<ShortReal>(value));
 }
 
 void lyra_rt_shortreal_cell_arm_sampling(void* cell) {
@@ -5600,6 +5643,9 @@ void lyra_rt_unmanagedref_cell_initialize(
 void lyra_rt_unmanagedref_cell_set(void* cell, const void* value) {
   VariableAt<UnmanagedRef>(cell).Set(Read<UnmanagedRef>(value));
 }
+void lyra_rt_unmanagedref_cell_set_before_stop(void* cell, const void* value) {
+  VariableAt<UnmanagedRef>(cell).SetBeforeStop(Read<UnmanagedRef>(value));
+}
 
 void lyra_rt_unmanagedref_cell_arm_sampling(void* cell) {
   VariableAt<UnmanagedRef>(cell).ArmSampling();
@@ -5665,6 +5711,9 @@ void lyra_rt_managedref_cell_initialize(
 void lyra_rt_managedref_cell_set(void* cell, const void* value) {
   VariableAt<ObjectRef>(cell).Set(Read<ObjectRef>(value));
 }
+void lyra_rt_managedref_cell_set_before_stop(void* cell, const void* value) {
+  VariableAt<ObjectRef>(cell).SetBeforeStop(Read<ObjectRef>(value));
+}
 
 // Arming keeps a share of whatever the variable names at the moment it is
 // armed, and every later slot the variable moves away from replaces it, so the
@@ -5728,6 +5777,9 @@ void lyra_rt_laidout_cell_initialize(
 
 void lyra_rt_laidout_cell_set(void* cell, const void* value) {
   VariableAt<LaidOutValue>(cell).SetBytes(value);
+}
+void lyra_rt_laidout_cell_set_before_stop(void* cell, const void* value) {
+  VariableAt<LaidOutValue>(cell).SetBytesBeforeStop(value);
 }
 
 void lyra_rt_laidout_cell_arm_sampling(void* cell) {
@@ -6121,6 +6173,10 @@ void lyra_rt_any_cell_set(void* cell, const void* value) {
   lyra::runtime::VariableAt<AnyValueOfAnyType>(cell).Set(
       lyra::runtime::Read<AnyValueOfAnyType>(value));
 }
+void lyra_rt_any_cell_set_before_stop(void* cell, const void* value) {
+  lyra::runtime::VariableAt<AnyValueOfAnyType>(cell).SetBeforeStop(
+      lyra::runtime::Read<AnyValueOfAnyType>(value));
+}
 void lyra_rt_any_cell_arm_sampling(void* cell) {
   lyra::runtime::VariableAt<AnyValueOfAnyType>(cell).ArmSampling();
 }
@@ -6143,6 +6199,9 @@ auto lyra_rt_any_ref_get(void* reference) -> const void* {
 }
 void lyra_rt_any_ref_set(void* reference, const void* value) {
   lyra::runtime::RefSet<AnyValueOfAnyType>(reference, value);
+}
+void lyra_rt_any_ref_set_before_stop(void* reference, const void* value) {
+  lyra::runtime::RefSetBeforeStop<AnyValueOfAnyType>(reference, value);
 }
 void lyra_rt_any_ref_arm_sampling(void* reference) {
   lyra::runtime::RefArmSampling<AnyValueOfAnyType>(reference);
@@ -8342,6 +8401,9 @@ void lyra_rt_bit8_cell_initialize(void* cell, const void* prototype) noexcept {
 void lyra_rt_bit8_cell_set(void* cell, const void* value) {
   VariableAt<Bit8>(cell).Set(Read<Bit8>(value));
 }
+void lyra_rt_bit8_cell_set_before_stop(void* cell, const void* value) {
+  VariableAt<Bit8>(cell).SetBeforeStop(Read<Bit8>(value));
+}
 void lyra_rt_bit8_cell_arm_sampling(void* cell) {
   VariableAt<Bit8>(cell).ArmSampling();
 }
@@ -8399,6 +8461,9 @@ auto lyra_rt_bit8_ref_get(void* reference) -> const void* {
 }
 void lyra_rt_bit8_ref_set(void* reference, const void* value) {
   RefSet<Bit8>(reference, value);
+}
+void lyra_rt_bit8_ref_set_before_stop(void* reference, const void* value) {
+  RefSetBeforeStop<Bit8>(reference, value);
 }
 void lyra_rt_bit8_ref_arm_sampling(void* reference) {
   RefArmSampling<Bit8>(reference);
@@ -8504,6 +8569,9 @@ void lyra_rt_bit16_cell_initialize(void* cell, const void* prototype) noexcept {
 void lyra_rt_bit16_cell_set(void* cell, const void* value) {
   VariableAt<Bit16>(cell).Set(Read<Bit16>(value));
 }
+void lyra_rt_bit16_cell_set_before_stop(void* cell, const void* value) {
+  VariableAt<Bit16>(cell).SetBeforeStop(Read<Bit16>(value));
+}
 void lyra_rt_bit16_cell_arm_sampling(void* cell) {
   VariableAt<Bit16>(cell).ArmSampling();
 }
@@ -8561,6 +8629,9 @@ auto lyra_rt_bit16_ref_get(void* reference) -> const void* {
 }
 void lyra_rt_bit16_ref_set(void* reference, const void* value) {
   RefSet<Bit16>(reference, value);
+}
+void lyra_rt_bit16_ref_set_before_stop(void* reference, const void* value) {
+  RefSetBeforeStop<Bit16>(reference, value);
 }
 void lyra_rt_bit16_ref_arm_sampling(void* reference) {
   RefArmSampling<Bit16>(reference);
@@ -8667,6 +8738,9 @@ void lyra_rt_bit32_cell_initialize(void* cell, const void* prototype) noexcept {
 void lyra_rt_bit32_cell_set(void* cell, const void* value) {
   VariableAt<Bit32>(cell).Set(Read<Bit32>(value));
 }
+void lyra_rt_bit32_cell_set_before_stop(void* cell, const void* value) {
+  VariableAt<Bit32>(cell).SetBeforeStop(Read<Bit32>(value));
+}
 void lyra_rt_bit32_cell_arm_sampling(void* cell) {
   VariableAt<Bit32>(cell).ArmSampling();
 }
@@ -8724,6 +8798,9 @@ auto lyra_rt_bit32_ref_get(void* reference) -> const void* {
 }
 void lyra_rt_bit32_ref_set(void* reference, const void* value) {
   RefSet<Bit32>(reference, value);
+}
+void lyra_rt_bit32_ref_set_before_stop(void* reference, const void* value) {
+  RefSetBeforeStop<Bit32>(reference, value);
 }
 void lyra_rt_bit32_ref_arm_sampling(void* reference) {
   RefArmSampling<Bit32>(reference);
@@ -8830,6 +8907,9 @@ void lyra_rt_bit64_cell_initialize(void* cell, const void* prototype) noexcept {
 void lyra_rt_bit64_cell_set(void* cell, const void* value) {
   VariableAt<Bit64>(cell).Set(Read<Bit64>(value));
 }
+void lyra_rt_bit64_cell_set_before_stop(void* cell, const void* value) {
+  VariableAt<Bit64>(cell).SetBeforeStop(Read<Bit64>(value));
+}
 void lyra_rt_bit64_cell_arm_sampling(void* cell) {
   VariableAt<Bit64>(cell).ArmSampling();
 }
@@ -8887,6 +8967,9 @@ auto lyra_rt_bit64_ref_get(void* reference) -> const void* {
 }
 void lyra_rt_bit64_ref_set(void* reference, const void* value) {
   RefSet<Bit64>(reference, value);
+}
+void lyra_rt_bit64_ref_set_before_stop(void* reference, const void* value) {
+  RefSetBeforeStop<Bit64>(reference, value);
 }
 void lyra_rt_bit64_ref_arm_sampling(void* reference) {
   RefArmSampling<Bit64>(reference);
@@ -8994,6 +9077,9 @@ void lyra_rt_logic8_cell_initialize(
 void lyra_rt_logic8_cell_set(void* cell, const void* value) {
   VariableAt<Logic8>(cell).Set(Read<Logic8>(value));
 }
+void lyra_rt_logic8_cell_set_before_stop(void* cell, const void* value) {
+  VariableAt<Logic8>(cell).SetBeforeStop(Read<Logic8>(value));
+}
 void lyra_rt_logic8_cell_arm_sampling(void* cell) {
   VariableAt<Logic8>(cell).ArmSampling();
 }
@@ -9052,6 +9138,9 @@ auto lyra_rt_logic8_ref_get(void* reference) -> const void* {
 }
 void lyra_rt_logic8_ref_set(void* reference, const void* value) {
   RefSet<Logic8>(reference, value);
+}
+void lyra_rt_logic8_ref_set_before_stop(void* reference, const void* value) {
+  RefSetBeforeStop<Logic8>(reference, value);
 }
 void lyra_rt_logic8_ref_arm_sampling(void* reference) {
   RefArmSampling<Logic8>(reference);
@@ -9164,6 +9253,9 @@ void lyra_rt_logic16_cell_initialize(
 void lyra_rt_logic16_cell_set(void* cell, const void* value) {
   VariableAt<Logic16>(cell).Set(Read<Logic16>(value));
 }
+void lyra_rt_logic16_cell_set_before_stop(void* cell, const void* value) {
+  VariableAt<Logic16>(cell).SetBeforeStop(Read<Logic16>(value));
+}
 void lyra_rt_logic16_cell_arm_sampling(void* cell) {
   VariableAt<Logic16>(cell).ArmSampling();
 }
@@ -9222,6 +9314,9 @@ auto lyra_rt_logic16_ref_get(void* reference) -> const void* {
 }
 void lyra_rt_logic16_ref_set(void* reference, const void* value) {
   RefSet<Logic16>(reference, value);
+}
+void lyra_rt_logic16_ref_set_before_stop(void* reference, const void* value) {
+  RefSetBeforeStop<Logic16>(reference, value);
 }
 void lyra_rt_logic16_ref_arm_sampling(void* reference) {
   RefArmSampling<Logic16>(reference);
@@ -9334,6 +9429,9 @@ void lyra_rt_logic32_cell_initialize(
 void lyra_rt_logic32_cell_set(void* cell, const void* value) {
   VariableAt<Logic32>(cell).Set(Read<Logic32>(value));
 }
+void lyra_rt_logic32_cell_set_before_stop(void* cell, const void* value) {
+  VariableAt<Logic32>(cell).SetBeforeStop(Read<Logic32>(value));
+}
 void lyra_rt_logic32_cell_arm_sampling(void* cell) {
   VariableAt<Logic32>(cell).ArmSampling();
 }
@@ -9392,6 +9490,9 @@ auto lyra_rt_logic32_ref_get(void* reference) -> const void* {
 }
 void lyra_rt_logic32_ref_set(void* reference, const void* value) {
   RefSet<Logic32>(reference, value);
+}
+void lyra_rt_logic32_ref_set_before_stop(void* reference, const void* value) {
+  RefSetBeforeStop<Logic32>(reference, value);
 }
 void lyra_rt_logic32_ref_arm_sampling(void* reference) {
   RefArmSampling<Logic32>(reference);
@@ -9504,6 +9605,9 @@ void lyra_rt_logic64_cell_initialize(
 void lyra_rt_logic64_cell_set(void* cell, const void* value) {
   VariableAt<Logic64>(cell).Set(Read<Logic64>(value));
 }
+void lyra_rt_logic64_cell_set_before_stop(void* cell, const void* value) {
+  VariableAt<Logic64>(cell).SetBeforeStop(Read<Logic64>(value));
+}
 void lyra_rt_logic64_cell_arm_sampling(void* cell) {
   VariableAt<Logic64>(cell).ArmSampling();
 }
@@ -9562,6 +9666,9 @@ auto lyra_rt_logic64_ref_get(void* reference) -> const void* {
 }
 void lyra_rt_logic64_ref_set(void* reference, const void* value) {
   RefSet<Logic64>(reference, value);
+}
+void lyra_rt_logic64_ref_set_before_stop(void* reference, const void* value) {
+  RefSetBeforeStop<Logic64>(reference, value);
 }
 void lyra_rt_logic64_ref_arm_sampling(void* reference) {
   RefArmSampling<Logic64>(reference);
@@ -9675,6 +9782,9 @@ void lyra_rt_bit_wide_cell_initialize(
 void lyra_rt_bit_wide_cell_set(void* cell, const void* value) {
   lyra::runtime::VariableAt<BitWide>(cell).SetBytes(value);
 }
+void lyra_rt_bit_wide_cell_set_before_stop(void* cell, const void* value) {
+  lyra::runtime::VariableAt<BitWide>(cell).SetBytesBeforeStop(value);
+}
 void lyra_rt_bit_wide_cell_arm_sampling(void* cell) {
   lyra::runtime::VariableAt<BitWide>(cell).ArmSampling();
 }
@@ -9734,7 +9844,13 @@ auto lyra_rt_bit_wide_ref_get(void* reference) -> const void* {
 }
 void lyra_rt_bit_wide_ref_set(
     void* reference, std::int64_t width, const void* value) {
-  lyra::runtime::WideRefSet<BitWide>(reference, width, value);
+  lyra::runtime::WideRefSet<BitWide>(
+      reference, width, value, SharedTargets::kDetach);
+}
+void lyra_rt_bit_wide_ref_set_before_stop(
+    void* reference, std::int64_t width, const void* value) {
+  lyra::runtime::WideRefSet<BitWide>(
+      reference, width, value, SharedTargets::kKeep);
 }
 void lyra_rt_bit_wide_ref_arm_sampling(void* reference) {
   ArmWholeVariable<lyra::runtime::VariableOf<BitWide>::Type>(reference);
@@ -9855,6 +9971,9 @@ void lyra_rt_logic_wide_cell_initialize(
 void lyra_rt_logic_wide_cell_set(void* cell, const void* value) {
   lyra::runtime::VariableAt<LogicWide>(cell).SetBytes(value);
 }
+void lyra_rt_logic_wide_cell_set_before_stop(void* cell, const void* value) {
+  lyra::runtime::VariableAt<LogicWide>(cell).SetBytesBeforeStop(value);
+}
 void lyra_rt_logic_wide_cell_arm_sampling(void* cell) {
   lyra::runtime::VariableAt<LogicWide>(cell).ArmSampling();
 }
@@ -9915,7 +10034,13 @@ auto lyra_rt_logic_wide_ref_get(void* reference) -> const void* {
 }
 void lyra_rt_logic_wide_ref_set(
     void* reference, std::int64_t width, const void* value) {
-  lyra::runtime::WideRefSet<LogicWide>(reference, width, value);
+  lyra::runtime::WideRefSet<LogicWide>(
+      reference, width, value, SharedTargets::kDetach);
+}
+void lyra_rt_logic_wide_ref_set_before_stop(
+    void* reference, std::int64_t width, const void* value) {
+  lyra::runtime::WideRefSet<LogicWide>(
+      reference, width, value, SharedTargets::kKeep);
 }
 void lyra_rt_logic_wide_ref_arm_sampling(void* reference) {
   ArmWholeVariable<lyra::runtime::VariableOf<LogicWide>::Type>(reference);

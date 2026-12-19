@@ -952,6 +952,12 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = Method{"Set"},
           .takes_the_location = false,
           .operands = {kMachine, kHeld}};
+    case BuiltinFn::kSetBeforeStop:
+      return {
+          .name = "set_before_stop",
+          .declaration = Method{"SetBeforeStop"},
+          .takes_the_location = false,
+          .operands = {kMachine, kHeld}};
     case BuiltinFn::kSetWithEnable:
       return {
           .name = "set_with_enable",

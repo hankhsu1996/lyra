@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "lyra/base/function_ref.hpp"
@@ -140,6 +142,24 @@ class Observable {
     }
   }
 
+  // Whether a target a connection gives the whole of the variable this place
+  // is may name its storage, now or from the drivers' turn, rather than hold a
+  // copy of it (LRM 23.3.3). Written here because every enrolment asks it, and
+  // nearly every place answers no from the word every write reads first.
+  [[nodiscard]] auto MayBeShared() const noexcept -> bool {
+    if (extension_ == nullptr) {
+      return false;
+    }
+    switch (extension_->sharing) {
+      case Sharing::kNever:
+        return false;
+      case Sharing::kMayBe:
+      case Sharing::kShared:
+        return true;
+    }
+    std::unreachable();
+  }
+
   [[nodiscard]] auto HasEnrolled() const noexcept -> bool {
     return HasReachedAlone() ||
            (extension_ != nullptr && extension_->HoldsWaits());
@@ -255,6 +275,15 @@ class Observable {
   }
   void InstallRare(std::unique_ptr<RareWriteState> rare);
 
+  // Whether a target a connection gives the whole of a variable (LRM 23.3.3)
+  // names the storage of the variable this place is: never, maybe from the
+  // drivers' turn on, or now. Kept with what a write consults beyond what it
+  // places in a queue, so a write of a variable no target may name asks
+  // nothing more.
+  enum class Sharing : std::uint8_t { kNever, kMayBe, kShared };
+  [[nodiscard]] auto Shared() const noexcept -> bool;
+  void SetSharing(Sharing sharing);
+
  private:
   struct Runs;
   struct Children;
@@ -271,13 +300,15 @@ class Observable {
   // Everything a write of the place consults beyond what it places in a queue
   // with nothing asked: every other wait, as the tree of its parts; the
   // originals of what an interval modified, once a per-interval observer
-  // enrols; and what a variable keeps once it is sampled or taken over. Made
-  // the first time one is needed and kept for the place's life, so nothing a
-  // walk of its waits reaches is ever moved.
+  // enrols; what a variable keeps once it is sampled or taken over; and
+  // whether a target names a variable's storage. Made the first time one is
+  // needed and kept for the place's life, so nothing a walk of its waits
+  // reaches is ever moved.
   struct Extension {
     Node root;
     std::unique_ptr<IntervalAccumulator> accumulator;
     std::unique_ptr<RareWriteState> rare;
+    Sharing sharing = Sharing::kNever;
 
     // Whether any wait is kept here, which is then where every wait of the
     // place is kept.

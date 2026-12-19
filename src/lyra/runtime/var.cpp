@@ -12,6 +12,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
+#include "lyra/runtime/carried_drives.hpp"
 #include "lyra/runtime/object_ref.hpp"
 #include "lyra/runtime/owned_call.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
@@ -34,6 +35,30 @@ auto VariableCell::Watched() const -> bool {
 
 auto VariableCell::ReportsTo() const -> WatchedPlace {
   return WatchedPlace{this};
+}
+
+void VariableCell::AllowSharing() {
+  SetSharing(Sharing::kMayBe);
+}
+
+void VariableCell::Share() {
+  SetSharing(Sharing::kShared);
+}
+
+// A variable no connection named whole has nothing to settle, and is left
+// without the state a write consults beyond its queue.
+void VariableCell::ForbidSharing() {
+  if (MayBeShared() && !Shared()) {
+    SetSharing(Sharing::kNever);
+  }
+}
+
+void VariableCell::Detach() {
+  if (!Shared()) {
+    return;
+  }
+  SetSharing(Sharing::kNever);
+  current_runtime().Carried().Detach(*this);
 }
 
 namespace {
@@ -122,6 +147,12 @@ auto ErasedReference::OverridesWrites() const -> bool {
           [](const GcObject*) { return false; },
           [](const HeldByNet&) { return false; }},
       holder);
+}
+
+void ErasedReference::Detach() const {
+  if (VariableCell* const* variable = std::get_if<VariableCell*>(&holder)) {
+    (*variable)->Detach();
+  }
 }
 
 auto ErasedReference::Watched() const -> bool {
@@ -223,6 +254,7 @@ void ErasedReference::AdmitStep() const {
         "lending part of a variable a procedural continuous assignment holds "
         "is not yet supported");
   }
+  Detach();
 }
 
 auto PositionsASliceWrites(

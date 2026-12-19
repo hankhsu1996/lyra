@@ -1826,6 +1826,7 @@ void VerifyExprsMeetTheirTypes(
     if (const std::optional<support::BuiltinFn> fn =
             call != nullptr ? DirectBuiltinFn(*call) : std::nullopt;
         fn == support::BuiltinFn::kSet ||
+        fn == support::BuiltinFn::kSetBeforeStop ||
         fn == support::BuiltinFn::kSetWithEnable) {
       const TypeId held =
           unit.types.Get(TypeOf(block, *CalleeReceiver(call->callee)))

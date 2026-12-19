@@ -4301,11 +4301,15 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   // either. Given `n`, a net one continuous assignment alone writes, each shows
   // `n` where it lies, so a change runs nothing more than the design without
   // them does, however often it changes, and whatever runs outside the active
-  // region set -- a program here. Given `a`, which a procedure writes, an
-  // update gives one of them `a`'s value at each change (LRM 4.9.1), and every
-  // other shows that one, since each would be given the same value at the same
-  // point; so a change runs one update, however many connections `a` has.
-  const auto shown = [](int changes, std::string_view beside) {
+  // region set -- a program here. So does each given `m`, a variable a
+  // continuous assignment writes, and each given `a` where every write of `a`
+  // is the last thing its execution does before it stops at a delay: the
+  // target reads what a copy made right after the write would hold. Given `a`
+  // written by a statement its execution goes on from, an update gives one of
+  // them `a`'s value at each change (LRM 4.9.1), and every other shows that
+  // one, since each would be given the same value at the same point; so a
+  // change runs one update, however many connections `a` has.
+  const auto shown = [](std::string_view beside, std::string_view writer) {
     return std::format(
         "module Sink (input var logic [3:0] i);\n"
         "endmodule\n"
@@ -4318,11 +4322,41 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
         "  logic [3:0] a = 0;\n"
         "  wire [3:0] n;\n"
         "  assign n = a | 4'd0;\n"
-        "{}"
-        "  initial repeat ({}) #1 a = a + 1;\n"
+        "{}{}"
         "endmodule\n",
-        beside, changes);
+        beside, writer);
   };
+  const auto counted = [](int changes) {
+    return std::format("  initial repeat ({}) #1 a = a + 1;\n", changes);
+  };
+  const auto stopping = [](int changes) {
+    return std::format(
+        "  always #2 a = a + 1;\n"
+        "  initial #{} $finish;\n",
+        (2 * changes) + 1);
+  };
+  const std::string_view written =
+      "  logic [3:0] b;\n"
+      "  assign b = a;\n"
+      "  Sink s (.i(a));\n";
+  const std::string_view fanned =
+      "  logic [3:0] b, c;\n"
+      "  assign b = a;\n"
+      "  assign c = a;\n"
+      "  Sink s (.i(a));\n"
+      "  Sink t (.i(a));\n"
+      "  NetSink u (.w(a));\n"
+      "  NetSink v (.w(a));\n";
+  const std::string_view assigned =
+      "  logic [3:0] m;\n"
+      "  assign m = a | 4'd1;\n";
+  const std::string assigned_shown = std::format(
+      "{}"
+      "  logic [3:0] b;\n"
+      "  assign b = m;\n"
+      "  Sink s (.i(m));\n"
+      "  Sink t (.i(m));\n",
+      assigned);
   const std::array<std::pair<std::string_view, std::string_view>, 6> beside{{
       {"none", ""},
       {"none_programmed", "  Prog p ();\n"},
@@ -4335,22 +4369,27 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
        "  assign b = n;\n"
        "  Sink s (.i(n));\n"
        "  Prog p ();\n"},
-      {"written",
-       "  logic [3:0] b;\n"
-       "  assign b = a;\n"
-       "  Sink s (.i(a));\n"},
-      {"fanned",
-       "  logic [3:0] b, c;\n"
-       "  assign b = a;\n"
-       "  assign c = a;\n"
-       "  Sink s (.i(a));\n"
-       "  Sink t (.i(a));\n"
-       "  NetSink u (.w(a));\n"
-       "  NetSink v (.w(a));\n"},
+      {"written", written},
+      {"fanned", fanned},
   }};
-  for (const auto& [name, text] : beside) {
-    WriteFile(dir / std::format("shown_{}1.sv", name), shown(1, text));
-    WriteFile(dir / std::format("shown_{}3.sv", name), shown(3, text));
+  const std::array<std::pair<std::string_view, std::string_view>, 5> stopped{{
+      {"none", ""},
+      {"written", written},
+      {"fanned", fanned},
+      {"assigned", assigned},
+      {"assigned_shown", assigned_shown},
+  }};
+  for (const int changes : {1, 3}) {
+    for (const auto& [name, text] : beside) {
+      WriteFile(
+          dir / std::format("shown_{}{}.sv", name, changes),
+          shown(text, counted(changes)));
+    }
+    for (const auto& [name, text] : stopped) {
+      WriteFile(
+          dir / std::format("shown_stopped_{}{}.sv", name, changes),
+          shown(text, stopping(changes)));
+    }
   }
   // One net joined to the port of each of N instances, and nothing driving it.
   // Before any driver gives, every name already shows what the joined net
@@ -4588,12 +4627,24 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
         ran_for("net_programmed", changes), ran_for("none_programmed", changes))
         << changes;
   }
-  for (const std::string_view written : {"written", "fanned"}) {
+  for (const std::string_view copied : {"written", "fanned"}) {
     EXPECT_EQ(
-        ran_for(written, 3) - ran_for(written, 1),
+        ran_for(copied, 3) - ran_for(copied, 1),
         ran_for("none", 3) - ran_for("none", 1) + 2)
-        << written;
+        << copied;
   }
+  const auto stopped_for = [&](std::string_view name, int changes) {
+    return ran_for(std::format("stopped_{}", name), changes);
+  };
+  for (const std::string_view shared : {"written", "fanned"}) {
+    EXPECT_EQ(
+        stopped_for(shared, 3) - stopped_for(shared, 1),
+        stopped_for("none", 3) - stopped_for("none", 1))
+        << shared;
+  }
+  EXPECT_EQ(
+      stopped_for("assigned_shown", 3) - stopped_for("assigned_shown", 1),
+      stopped_for("assigned", 3) - stopped_for("assigned", 1));
   EXPECT_EQ(count_of("joined8.sv", "net names folded"), 0);
   EXPECT_EQ(count_of("joined16.sv", "net names folded"), 0);
   EXPECT_EQ(count_of("parted8.sv", "net names folded"), 0);
@@ -7150,6 +7201,7 @@ TEST(LyraCommandLine, NamesWhichOptionalWorkABuildDoes) {
   EXPECT_TRUE(skipped.contains("LoopIdiomRecognize"));
   EXPECT_TRUE(skipped.contains("OrderEvaluation"));
   EXPECT_TRUE(skipped.contains("BoundFrames"));
+  EXPECT_TRUE(skipped.contains("WritesBeforeAStop"));
   EXPECT_TRUE(skipped.contains("SplitReactions"));
   const std::set<std::string> asked_back =
       spans_of("-InstSimplify,+InstSimplify");
@@ -7157,6 +7209,7 @@ TEST(LyraCommandLine, NamesWhichOptionalWorkABuildDoes) {
   const std::set<std::string> required_only = spans_of("none");
   EXPECT_FALSE(required_only.contains("InstSimplify"));
   EXPECT_FALSE(required_only.contains("LoopIdiomRecognize"));
+  EXPECT_FALSE(required_only.contains("WritesBeforeAStop"));
   EXPECT_FALSE(required_only.contains("SplitReactions"));
   EXPECT_TRUE(required_only.contains("OrderEvaluation"));
   EXPECT_TRUE(required_only.contains("BoundFrames"));

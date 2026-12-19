@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -48,6 +49,11 @@ void CarriedDrives::Add(
       Overloaded{
           [&](const ErasedReference& variable) {
             drive.object_ = &drive.variable_.emplace(variable);
+            VariableCell* const* const cell =
+                std::get_if<VariableCell*>(&variable.holder);
+            if (cell != nullptr && variable.whole) {
+              (*cell)->AllowSharing();
+            }
           },
           [&](const ErasedReference* named) { drive.object_ = named; }},
       object);
@@ -66,13 +72,25 @@ auto CarriedDrives::Context() const -> ExecutionContext {
 // A target that shows nothing is given what the object holds at the turn, as
 // the assignment's first evaluation gives it, and the first such target of an
 // object that its drive alone writes is what the object's later drives show.
+// The first target to show a variable is what its later drives show too, so
+// one target is all a write that detaches them has to move. A variable the
+// turn leaves unshared is never shared.
 auto CarriedDrives::RunQueued(RuntimeEffects& effects) -> bool {
   turn_taken_ = true;
   std::unordered_map<const void*, Drive*> publishers;
+  std::unordered_set<const void*> carried;
   for (Drive& drive : drives_) {
+    const bool first_of_its_object =
+        carried.insert(ObjectKey(*drive.object_)).second;
     if (drive.may_show_) {
-      const ErasedReference* const shown = ShownAtTheTurn(drive, publishers);
-      if (shown != nullptr && drive.target_->ShowSource(*shown)) {
+      const Shown shown =
+          ShownAtTheTurn(drive, publishers, first_of_its_object);
+      if (shown.source != nullptr && drive.target_->ShowSource(*shown.source)) {
+        if (shown.shared != nullptr) {
+          shown.shared->Share();
+          shared_by_.emplace(shown.shared, &drive);
+          publishers.emplace(ObjectKey(*shown.source), &drive);
+        }
         continue;
       }
     }
@@ -85,14 +103,22 @@ auto CarriedDrives::RunQueued(RuntimeEffects& effects) -> bool {
       publishers.try_emplace(ObjectKey(*drive.object_), &drive);
     }
   }
+  for (Drive& drive : drives_) {
+    if (VariableCell* const* variable =
+            std::get_if<VariableCell*>(&drive.object_->holder);
+        variable != nullptr) {
+      (*variable)->ForbidSharing();
+    }
+  }
+  places_watched_before_turn_.clear();
   for (const ErasedReference* member :
-       std::exchange(watched_before_turn_, {})) {
+       std::exchange(members_watched_before_turn_, {})) {
     StopShowing(effects.Bound().ShowingBesides(*member));
   }
   return false;
 }
 
-void CarriedDrives::FollowSource(Drive& drive) const {
+void CarriedDrives::FollowSource(Drive& drive) {
   if (!drive.may_show_) {
     return;
   }
@@ -110,19 +136,43 @@ void CarriedDrives::FollowSource(Drive& drive) const {
   }
 }
 
+// A variable a procedural continuous assignment holds is written by it as well,
+// and one a waiter run at the occurrence watches is read before any drive gives
+// its change onward. Only a variable's first drive may share it, so a target
+// following it comes after the one sharing it, as the drives are written.
 auto CarriedDrives::ShownAtTheTurn(
     const Drive& drive,
-    const std::unordered_map<const void*, Drive*>& publishers)
-    -> const ErasedReference* {
+    const std::unordered_map<const void*, Drive*>& publishers,
+    bool first_of_its_object) const -> Shown {
   if (WrittenByOneDesignDriver(*drive.object_)) {
-    return drive.object_;
+    return {.source = drive.object_};
   }
-  const auto at = publishers.find(ObjectKey(*drive.object_));
-  if (at == publishers.end() ||
-      !WrittenByOneDesignDriver(*at->second->member_)) {
-    return nullptr;
+  if (const auto at = publishers.find(ObjectKey(*drive.object_));
+      at != publishers.end()) {
+    return WrittenByOneDesignDriver(*at->second->member_)
+               ? Shown{.source = at->second->member_}
+               : Shown{};
   }
-  return at->second->member_;
+  VariableCell* const* variable =
+      std::get_if<VariableCell*>(&drive.object_->holder);
+  if (!first_of_its_object || variable == nullptr ||
+      !(*variable)->MayBeShared() || (*variable)->OverridesWrites() ||
+      places_watched_before_turn_.contains(*variable)) {
+    return {};
+  }
+  return {.source = drive.object_, .shared = *variable};
+}
+
+// The target showing the variable keeps what it shows and follows the
+// variable from here on, and every other target goes on showing that one.
+void CarriedDrives::Detach(VariableCell& variable) {
+  const auto at = shared_by_.find(&variable);
+  if (at == shared_by_.end()) {
+    return;
+  }
+  Drive& drive = *at->second;
+  shared_by_.erase(at);
+  FollowSource(drive);
 }
 
 auto CarriedDrives::ObjectKey(const ErasedReference& object) -> const void* {
@@ -132,24 +182,36 @@ auto CarriedDrives::ObjectKey(const ErasedReference& object) -> const void* {
   return object.storage;
 }
 
-// Storage no member names is shown by nothing else.
-void CarriedDrives::WatchedAtTheOccurrence(const ErasedReference& through) {
-  const ErasedReference* const member = through.member;
-  if (member == nullptr) {
+// Storage reached through a member may be another's that the member's own
+// target shows, and the waiter watches that target, so only the targets besides
+// it stop -- which, where it shows a variable it shares, has it follow first.
+// Storage reached otherwise is the variable itself, which is shared only at
+// the drivers' turn, so one detached once a waiter watches it is never shared
+// again.
+void CarriedDrives::WatchedAtTheOccurrence(
+    const Observable& watched, const ErasedReference* member) {
+  if (member != nullptr) {
+    if (!turn_taken_) {
+      members_watched_before_turn_.push_back(member);
+      return;
+    }
+    StopShowing(current_runtime().Bound().ShowingBesides(*member));
     return;
   }
   if (!turn_taken_) {
-    watched_before_turn_.push_back(member);
+    places_watched_before_turn_.insert(&watched);
     return;
   }
-  StopShowing(current_runtime().Bound().ShowingBesides(*member));
+  if (const auto at = shared_by_.find(&watched); at != shared_by_.end()) {
+    std::get<VariableCell*>(at->second->object_->holder)->Detach();
+  }
 }
 
-void CarriedDrives::StopShowingBelow(const ErasedReference& member) const {
+void CarriedDrives::StopShowingBelow(const ErasedReference& member) {
   StopShowing(current_runtime().Bound().ShowingThrough(member));
 }
 
-void CarriedDrives::Deposit(const ErasedReference& reference) const {
+void CarriedDrives::Deposit(const ErasedReference& reference) {
   if (reference.member == nullptr) {
     return;
   }
@@ -159,7 +221,7 @@ void CarriedDrives::Deposit(const ErasedReference& reference) const {
 
 // A reference that is no member, or names one no drive gives an object, names
 // storage that stays where it is.
-void CarriedDrives::Pin(const ErasedReference& reference) const {
+void CarriedDrives::Pin(const ErasedReference& reference) {
   if (reference.member == nullptr) {
     return;
   }
@@ -169,15 +231,22 @@ void CarriedDrives::Pin(const ErasedReference& reference) const {
 }
 
 void CarriedDrives::StopShowing(
-    std::span<const ErasedReference* const> targets) const {
+    std::span<const ErasedReference* const> targets) {
   for (const ErasedReference* target : targets) {
     FollowSource(*DriveOf(*target));
   }
 }
 
 // What the update writes is new to the order the reactions run in, which takes
-// it as a writer of its own.
+// it as a writer of its own. The updates of one object run in the order their
+// drives came to follow it, and a target sharing the object is its first
+// drive's, so that target follows first.
 void CarriedDrives::Follow(Drive& drive) {
+  if (VariableCell* const* variable =
+          std::get_if<VariableCell*>(&drive.object_->holder);
+      variable != nullptr && shared_by_.contains(*variable)) {
+    (*variable)->Detach();
+  }
   drive.follower_ = std::make_unique<SourceFollower>(
       *drive.object_, static_cast<Schedulable*>(&drive), drive.written_);
   AsRuntime(current_runtime()).MarkReactionOrderStale();

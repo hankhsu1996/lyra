@@ -184,7 +184,7 @@ void WriteBits(
           .value = words, .unknown = unknown, .width = width},
       0, width, value.Address());
   value.MarkBuilt();
-  WriteLaidOutThrough(lent, type, value.Address());
+  WriteLaidOutThrough(lent, SharedTargets::kDetach, type, value.Address());
 }
 
 // The variable the source declares that a primary lies in, where it names a

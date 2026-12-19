@@ -227,8 +227,16 @@ auto Type::Borrows() const -> bool {
 }
 
 auto Type::IsAWait() const -> bool {
+  return WriteBeforeTheStop().has_value();
+}
+
+auto Type::WriteBeforeTheStop() const
+    -> std::optional<support::WriteBeforeTheStop> {
   const auto* library = As<LibraryType>();
-  return library != nullptr && support::DeclarationOf(library->decl).is_a_wait;
+  if (library == nullptr) {
+    return std::nullopt;
+  }
+  return support::DeclarationOf(library->decl).wait;
 }
 
 auto Type::IsReferenceOrPointerLike() const -> bool {

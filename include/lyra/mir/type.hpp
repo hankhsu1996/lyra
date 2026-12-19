@@ -438,6 +438,12 @@ class Type {
   // its own class that the construct a body stops at builds (LRM 9.4).
   [[nodiscard]] auto IsAWait() const -> bool;
 
+  // Whether a wait of this type tells a write its execution made just before
+  // stopping at it apart from one made at the stop, and nothing for a type
+  // that is no wait.
+  [[nodiscard]] auto WriteBeforeTheStop() const
+      -> std::optional<support::WriteBeforeTheStop>;
+
   // Whether a value of this type refers to something without keeping it
   // alive, so that it may not outlive it, as clang's
   // `isReferenceOrPointerLikeType` says of a C++ type: a reference, a borrowed

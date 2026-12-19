@@ -110,12 +110,12 @@ template <value::LyraValue T>
                             ->Resized(
                                 static_cast<std::int64_t>(count),
                                 base::SourceLocation{});
-            WriteLaidOutThrough(whole, type, &resized);
+            WriteLaidOutThrough(whole, SharedTargets::kDetach, type, &resized);
           },
       .snapshot = [whole, &type]() -> std::function<void()> {
         auto now = std::make_shared<T>(*static_cast<const T*>(whole.storage));
         return [whole, &type, now] {
-          WriteLaidOutThrough(whole, type, now.get());
+          WriteLaidOutThrough(whole, SharedTargets::kDetach, type, now.get());
         };
       }};
 }
