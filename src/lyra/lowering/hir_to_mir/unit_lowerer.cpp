@@ -1273,9 +1273,9 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
 
   // A package and the compilation unit's scope are each one object of the run
   // beside the instance tree (LRM 37.10), which states of itself the
-  // definition it is, the scopes it declares (LRM 37.12), and the variables it
-  // keeps, described once each has its cell. A class lowered alone and a text
-  // of the tool's are no such object.
+  // definition it is, the scopes it declares (LRM 37.12), and the variables
+  // and parameters it keeps, described once each has its cell. A class lowered
+  // alone and a text of the tool's are no such object.
   std::optional<mir::ScopeDeclarations> described;
   if (hir::IsNamespaceObject(hir_->definition)) {
     const ScopeTable declared = StateScopeTable(unit_, *hir_, scope);
@@ -1283,10 +1283,11 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
         .definition = DefinitionConstant(),
         .elaborated = declared.elaborated,
         .lexical = declared.lexical,
-        .data_objects = {}};
-    DescribeDataObjects(
-        StructuralScopeLowerer(*this, scope), declared, *described,
-        scope.described);
+        .data_objects = {},
+        .type_parameters = {},
+        .def_params = {},
+        .param_assigns = {}};
+    DescribeScope(StructuralScopeLowerer(*this, scope), declared, *described);
     LocateDisableTargets(declared, *described, package_scopes);
   }
 

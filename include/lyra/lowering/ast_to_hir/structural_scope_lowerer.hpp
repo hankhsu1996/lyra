@@ -217,15 +217,46 @@ class StructuralScopeLowerer {
       const slang::ast::NetAliasSymbol& alias, WalkFrame frame)
       -> diag::Result<void>;
   // What a reader reaching the design by name finds of one data object of this
-  // scope (LRM 21.7.1.2): its cell as the scope's own code reaches it, and,
-  // where `ports` connects it, each port connecting it (LRM 21.7.4.2); nothing
-  // where such a reader describes no value of its kind.
+  // scope (LRM 21.7.1.2) that each object holds: its cell as the scope's own
+  // code reaches it, and, where `ports` connects it, each port connecting it
+  // (LRM 21.7.4.2); nothing where such a reader describes no value of its kind.
   auto DescribedEntryOf(
       const slang::ast::ValueSymbol& value, const DescribedPorts& ports,
       WalkFrame frame) -> diag::Result<std::optional<hir::DescribedDataObject>>;
-  // What a reader by name finds of the data objects the scope declares itself.
-  auto CollectDescribed(const DescribedPorts& ports, WalkFrame frame)
-      -> std::vector<hir::DescribedDataObject>;
+  // What such a reader finds of a parameter or a specparam every object of the
+  // scope holds alike, written in `lexical_scope` (LRM 37.28): the value
+  // `settled` elaboration gave it.
+  auto DescribedConstantOf(
+      const slang::ast::ValueSymbol& value, const slang::ConstantValue& settled,
+      std::optional<hir::ProceduralScopeId> lexical_scope, WalkFrame frame)
+      -> diag::Result<std::optional<hir::DescribedDataObject>>;
+  // What such a reader finds of a type parameter written in `lexical_scope`
+  // (LRM 37.28).
+  auto DescribedTypeParameterOf(
+      const slang::ast::TypeParameterSymbol& parameter,
+      std::optional<hir::ProceduralScopeId> lexical_scope)
+      -> diag::Result<hir::DescribedTypeParameter>;
+  // What such a reader finds of a defparam of this scope (LRM 23.10.1).
+  [[nodiscard]] auto DescribedDefParamOf(
+      const slang::ast::DefParamSymbol& def_param) const
+      -> hir::DescribedDefParam;
+  // Adds to `scope` each parameter the instantiation declaring `instance`
+  // assigns (LRM 23.10.2, 37.28).
+  auto DescribeParamAssigns(
+      const slang::ast::Symbol& instance, hir::StructuralScope& scope)
+      -> diag::Result<void>;
+  // Adds to `scope` what a reader by name finds of `member`, a declaration of
+  // the scope or of its block or subroutine `lexical_scope`.
+  auto DescribeMember(
+      const slang::ast::Symbol& member,
+      std::optional<hir::ProceduralScopeId> lexical_scope,
+      const DescribedPorts& ports, hir::StructuralScope& scope, WalkFrame frame)
+      -> diag::Result<void>;
+  // Adds to `scope` what a reader by name finds of what the scope declares
+  // itself, and of the constants `written` its blocks and subroutines declare.
+  void DescribeScope(
+      hir::StructuralScope& scope, const DescribedPorts& ports,
+      std::span<const WrittenConstant> written, WalkFrame frame);
   // Defines each static variable, and each constant differing per object, that
   // a body of this scope writes (LRM 6.21): a data object of the scope written
   // in the block or subroutine the source puts it in, whose initializer is an

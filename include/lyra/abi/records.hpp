@@ -279,23 +279,35 @@ struct DataObjectOperations {
 
 // One data object a scope of the design hierarchy, a package or the
 // compilation unit's scope declares that a reader reaching the design by name
-// finds -- a variable, a net or a named event (LRM 21.7.1.2) -- as a constant
-// of its unit, the same for every instance: its name, the named block, task
-// or function it lies in, if any, the net type it is declared with, none for
-// a variable, its type, whether it is a variable declared `const` (LRM 6.20.6),
-// whether it is the name a `ref` port gives the variable connected to it
-// (LRM 37.15), the bodies reaching its storage, and where that storage lies.
-// Each enumeration is held as the number a constant record writes.
+// finds -- a variable, a net, a named event (LRM 21.7.1.2), or a parameter, a
+// localparam or a specparam (LRM 37.28) -- as a constant of its unit, the same
+// for every instance: its name, the named block, task or function it lies in,
+// if any, the net type it is declared with, none for a variable, which
+// declaration of a constant it is and whether it takes its range from its
+// value, none for what is not one, its type, whether
+// it is a variable declared `const` (LRM 6.20.6), whether it is the name a
+// `ref` port gives the variable connected to it (LRM 37.15), and where its
+// value is found: in its storage, through the bodies reaching storage of its
+// type and where that storage lies, or, for a constant every object of the
+// body holds alike, in `fixed_text` -- binary digits from the most significant,
+// or a text -- or `fixed_real`. Each enumeration is held as the number a
+// constant record writes.
 struct DataObjectRecord {
   const char* identifier = nullptr;
   const LexicalScopeRecord* enclosing = nullptr;
   const Typespec* typespec = nullptr;
   std::uint8_t net_type = 0;
   std::uint8_t has_net_type = 0;
+  std::uint8_t parameter = 0;
+  std::uint8_t has_parameter = 0;
+  std::uint8_t range_from_value = 0;
   std::uint8_t constant = 0;
   std::uint8_t reference = 0;
+  std::uint8_t value = 0;
   const DataObjectOperations* operations = nullptr;
   StorageLocation location;
+  const char* fixed_text = nullptr;
+  double fixed_real = 0;
 
   [[nodiscard]] auto NetType() const -> std::optional<support::NetType> {
     if (has_net_type == 0) {
@@ -303,11 +315,78 @@ struct DataObjectRecord {
     }
     return static_cast<support::NetType>(net_type);
   }
+  [[nodiscard]] auto Parameter() const
+      -> std::optional<support::DeclaredParameter> {
+    if (has_parameter == 0) {
+      return std::nullopt;
+    }
+    return support::DeclaredParameter{
+        .kind = static_cast<support::ParameterKind>(parameter),
+        .range_from_value = range_from_value != 0};
+  }
   [[nodiscard]] auto Constant() const -> bool {
     return constant != 0;
   }
   [[nodiscard]] auto Reference() const -> bool {
     return reference != 0;
+  }
+  [[nodiscard]] auto Value() const -> support::DataObjectValue {
+    return static_cast<support::DataObjectValue>(value);
+  }
+};
+
+// A type parameter a scope of the design hierarchy, a package or the
+// compilation unit's scope declares (LRM 6.20.3, 37.28), as a constant of its
+// unit: its name, the named block, task or function it lies in, if any, the
+// type it settled to with its typedef aliases kept (detail 2), none for a
+// covergroup's, which no typespec describes, the type its declaration defaults
+// to, none where it states none (detail 3), and whether it is local.
+struct TypeParameterRecord {
+  const char* identifier = nullptr;
+  const LexicalScopeRecord* enclosing = nullptr;
+  const Typespec* typespec = nullptr;
+  const Typespec* default_typespec = nullptr;
+  std::uint8_t local = 0;
+
+  [[nodiscard]] auto Local() const -> bool {
+    return local != 0;
+  }
+};
+
+// A defparam a scope declares (LRM 23.10.1, 37.28), as a constant of its unit:
+// the hierarchical name of the parameter it sets, from the declaring scope
+// where the parameter lies inside it and from a top-level scope otherwise.
+struct DefParamRecord {
+  const char* target = nullptr;
+  std::uint8_t from_declaring = 0;
+
+  [[nodiscard]] auto FromDeclaring() const -> bool {
+    return from_declaring != 0;
+  }
+};
+
+// One parameter value assignment that gave a parameter of an instance a scope
+// declares its value (LRM 23.10.2, 37.28), the instantiation's own or the
+// configuration's that takes its place (LRM 33.4.3), as a constant of the
+// declaring scope's unit: the record of the instance or the array of them the
+// instantiation declares, the name of the parameter of the instantiated scope
+// it overrides, whether it named that parameter rather than taking its
+// position (LRM 23.10.2.2), whether that parameter is a type parameter, and
+// the type it assigns one, none for a covergroup's, which no typespec
+// describes. What it assigns a value parameter is an expression, which no
+// field carries yet.
+struct ParamAssignRecord {
+  const ElaboratedScopeRecord* instance = nullptr;
+  const char* parameter = nullptr;
+  const Typespec* type = nullptr;
+  std::uint8_t by_name = 0;
+  std::uint8_t assigns_type = 0;
+
+  [[nodiscard]] auto ByName() const -> bool {
+    return by_name != 0;
+  }
+  [[nodiscard]] auto AssignsType() const -> bool {
+    return assigns_type != 0;
   }
 };
 
@@ -328,17 +407,22 @@ struct DescribedPort {
 
 // What a scope of the design hierarchy states of itself (LRM 37.10, 37.12): the
 // definition it comes from, the scopes it declares, the data objects it
-// declares, in the order it declares them, and the ports connecting them, in
-// the order the declaration gives the ports (LRM 21.7.4.2). A class of the
-// hierarchy states it of its instances; a package and the compilation unit's
-// scope, each one object of the run, state it once, as a constant handed to
-// the library as its storage is installed, and have no ports.
+// declares, in the order it declares them, the ports connecting them, in the
+// order the declaration gives the ports (LRM 21.7.4.2), its type parameters,
+// its defparams, and the parameters its instantiations assign (LRM 37.28). A
+// class of the hierarchy states it of its instances; a package and the
+// compilation unit's scope, each one object of the run, state it once, as a
+// constant handed to the library as its storage is installed, and have no
+// ports, defparams or instantiations.
 struct ScopeDeclarations {
   const DefinitionRecord* definition = nullptr;
   value::ConstantSpan<const ElaboratedScopeRecord*> elaborated;
   value::ConstantSpan<const LexicalScopeRecord*> lexical;
   value::ConstantSpan<const DataObjectRecord*> data_objects;
   value::ConstantSpan<const DescribedPort*> ports;
+  value::ConstantSpan<const TypeParameterRecord*> type_parameters;
+  value::ConstantSpan<const DefParamRecord*> def_params;
+  value::ConstantSpan<const ParamAssignRecord*> param_assigns;
 };
 
 // What a class of the design hierarchy tells the library about its instances:
@@ -759,12 +843,16 @@ constexpr void ForEachField(const StorageLocation& record, const Visit& visit) {
 template <typename Visit>
 constexpr void ForEachField(
     const ScopeDeclarations& record, const Visit& visit) {
-  const auto& [definition, elaborated, lexical, data_objects, ports] = record;
+  const auto& [definition, elaborated, lexical, data_objects, ports, type_parameters, def_params, param_assigns] =
+      record;
   visit(definition);
   visit(elaborated);
   visit(lexical);
   visit(data_objects);
   visit(ports);
+  visit(type_parameters);
+  visit(def_params);
+  visit(param_assigns);
 }
 
 template <typename Visit>
@@ -799,17 +887,53 @@ constexpr void ForEachField(const TypespecMember& record, const Visit& visit) {
 template <typename Visit>
 constexpr void ForEachField(
     const DataObjectRecord& record, const Visit& visit) {
-  const auto& [identifier, enclosing, typespec, net_type, has_net_type, constant, reference, operations, location] =
+  const auto& [identifier, enclosing, typespec, net_type, has_net_type, parameter, has_parameter, range_from_value, constant, reference, value, operations, location, fixed_text, fixed_real] =
       record;
   visit(identifier);
   visit(enclosing);
   visit(typespec);
   visit(net_type);
   visit(has_net_type);
+  visit(parameter);
+  visit(has_parameter);
+  visit(range_from_value);
   visit(constant);
   visit(reference);
+  visit(value);
   visit(operations);
   visit(location);
+  visit(fixed_text);
+  visit(fixed_real);
+}
+
+template <typename Visit>
+constexpr void ForEachField(
+    const TypeParameterRecord& record, const Visit& visit) {
+  const auto& [identifier, enclosing, typespec, default_typespec, local] =
+      record;
+  visit(identifier);
+  visit(enclosing);
+  visit(typespec);
+  visit(default_typespec);
+  visit(local);
+}
+
+template <typename Visit>
+constexpr void ForEachField(const DefParamRecord& record, const Visit& visit) {
+  const auto& [target, from_declaring] = record;
+  visit(target);
+  visit(from_declaring);
+}
+
+template <typename Visit>
+constexpr void ForEachField(
+    const ParamAssignRecord& record, const Visit& visit) {
+  const auto& [instance, parameter, type, by_name, assigns_type] = record;
+  visit(instance);
+  visit(parameter);
+  visit(type);
+  visit(by_name);
+  visit(assigns_type);
 }
 
 template <typename Visit>

@@ -26,6 +26,7 @@
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/scope.hpp"
+#include "lyra/runtime/synchronization_object.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/value_dump.hpp"
 #include "lyra/runtime/var.hpp"
@@ -557,8 +558,19 @@ auto ForeignCallSite() -> base::SourceLocation {
 // foreign code is leaving, disabled or having ended the run (LRM 9.6.2, 20.2),
 // and the design runs nothing past that, as a call foreign code makes into it
 // runs nothing then (LRM 35.9). What answers from the records alone -- a name,
-// a type, a relation, a selection settled by the types -- enters none.
+// a type, a relation, a selection settled by the types -- enters none, and a
+// parameter whose record gives its value has no storage to enter.
 auto Entered(const VariableObject& object) -> VpiAnswer<ReachedDataObject> {
+  switch (RecordOf(object).Value()) {
+    case support::DataObjectValue::kStored:
+      break;
+    case support::DataObjectValue::kBits:
+    case support::DataObjectValue::kReal:
+    case support::DataObjectValue::kText:
+    case support::DataObjectValue::kNone:
+      return VpiNotYet(
+          "a question of a parameter's value beyond the whole value");
+  }
   if (RunningDepartureIsDue(AmbientRunContext::Current().Effects())) {
     return std::unexpected<std::string>(
         "what called into foreign code has ended");
@@ -691,12 +703,10 @@ auto ElementStepsOf(const VariableObject& object)
 }
 
 // The elements of every dimension of the unpacked array `object` reaches, down
-// to the first that is no unpacked array (LRM 37.17 detail 5, 37.19). A named
-// event is no variable these routines reach yet, however it is reached.
+// to the first that is no unpacked array (LRM 37.17 detail 5, 37.19).
 auto CollectElements(const VariableObject& object, std::vector<VpiObject>& out)
     -> VpiAnswer<void> {
   const Shape shape = FactsOf(ReachedTypespecOf(object)).shape;
-  if (shape == Shape::kEvent) return VpiNotYet("a named event");
   if (!object.packed.empty() || !IsUnpackedArray(shape)) {
     out.emplace_back(object);
     return {};
@@ -726,7 +736,8 @@ void CollectBits(const VariableObject& object, std::vector<VpiObject>& out) {
   }
 }
 
-// The array type `array` is in `mode` (LRM 37.17, 36.12.1 entries 1, 3, 4).
+// The array type `array` is in `mode` (LRM 37.17, 36.12.1 entries 1, 3, 4),
+// one of named events being an array of them in every mode (LRM 37.27).
 auto ArrayTypeIn(const abi::Typespec& array, VpiMode mode) -> PLI_INT32 {
   const abi::Typespec* leaf = &array;
   std::size_t dimensions = 0;
@@ -734,6 +745,7 @@ auto ArrayTypeIn(const abi::Typespec& array, VpiMode mode) -> PLI_INT32 {
     leaf = leaf->element;
     ++dimensions;
   }
+  if (FactsOf(*leaf).shape == Shape::kEvent) return vpiNamedEventArray;
   const ModeFacts facts = FactsOf(mode);
   const PLI_INT32 leaf_type = FactsOf(*leaf).variable_type;
   if (facts.memories && dimensions == 1 &&
@@ -758,11 +770,38 @@ auto IsMemory(const abi::Typespec& array) -> bool {
          !IsUnpackedArray(FactsOf(*array.element).shape);
 }
 
-// The type of the variable `object` names, which for a reference is the one it
-// is bound to: a reference and its actual are of equivalent types (LRM
+// The type of a parameter of `kind` (LRM 37.28), and whether it is local: a
+// localparam is a parameter that answers it is.
+auto ParameterType(support::ParameterKind kind) -> PLI_INT32 {
+  switch (kind) {
+    case support::ParameterKind::kParameter:
+    case support::ParameterKind::kLocalparam:
+      return vpiParameter;
+    case support::ParameterKind::kSpecparam:
+      return vpiSpecParam;
+  }
+  throw InternalError("ParameterType: unknown kind");
+}
+auto IsLocal(support::ParameterKind kind) -> bool {
+  switch (kind) {
+    case support::ParameterKind::kLocalparam:
+      return true;
+    case support::ParameterKind::kParameter:
+    case support::ParameterKind::kSpecparam:
+      return false;
+  }
+  throw InternalError("IsLocal: unknown kind");
+}
+
+// The type of the data object `object` names, which for a reference is the one
+// it is bound to: a reference and its actual are of equivalent types (LRM
 // 23.3.3.2, 13.5.2).
 auto ActualVariableType(const VariableObject& object, VpiMode mode)
     -> PLI_INT32 {
+  if (const std::optional<support::DeclaredParameter> parameter =
+          RecordOf(object).Parameter()) {
+    return ParameterType(parameter->kind);
+  }
   if (!object.packed.empty()) {
     if (IsVarBit(object)) return vpiVarBit;
     return FactsOf(*PackedPartOf(object).typespec).variable_type;
@@ -993,9 +1032,14 @@ auto WideInto(const VariableObject& object, const value::BitVec& bits)
 }
 
 // The part of `object` its indices select, one at a time; none where one
-// selects nothing. A named event is no variable these routines reach yet.
+// selects nothing. A parameter is reached whole, since a part of one is a
+// select, which is an expression (LRM 37.58).
 auto IndexedBy(const VariableObject& object, std::span<const NameIndex> indices)
     -> VpiAnswer<std::optional<VpiObject>> {
+  if (RecordOf(object).Parameter().has_value()) {
+    if (!indices.empty()) return VpiNotYet("a select of a parameter");
+    return std::optional<VpiObject>{object};
+  }
   std::optional<VariableObject> at = object;
   for (const NameIndex& index : indices) {
     if (!at.has_value()) return std::optional<VpiObject>{};
@@ -1015,10 +1059,6 @@ auto IndexedBy(const VariableObject& object, std::span<const NameIndex> indices)
     at = *std::move(next);
   }
   if (!at.has_value()) return std::optional<VpiObject>{};
-  const abi::Typespec* reached = TypespecOfPart(*at);
-  if (reached != nullptr && FactsOf(*reached).shape == Shape::kEvent) {
-    return VpiNotYet("a named event");
-  }
   return std::optional<VpiObject>{Settled(*std::move(at))};
 }
 
@@ -1223,6 +1263,28 @@ auto IntegralFormatOf(const abi::Typespec& typespec) -> PLI_INT32 {
   return vpiVectorVal;
 }
 
+// The constant type a parameter of the type `typespec` answers (LRM 37.28):
+// the binary digits its record writes an integral value in, a real or a
+// string; a value of any other type is written as no constant.
+auto ConstTypeOf(const abi::Typespec& typespec) -> VpiAnswer<PLI_INT64> {
+  switch (FactsOf(typespec).shape) {
+    case Shape::kIntegral:
+      return vpiBinaryConst;
+    case Shape::kReal:
+      return vpiRealConst;
+    case Shape::kText:
+      return vpiStringConst;
+    case Shape::kHandle:
+    case Shape::kEvent:
+    case Shape::kUnpackedAggregate:
+    case Shape::kFixedArray:
+    case Shape::kSizedArray:
+    case Shape::kAssociative:
+      return VpiNotAProperty();
+  }
+  throw InternalError("ConstTypeOf: unknown shape");
+}
+
 // The shape of `object`'s value, none where it has no value a format reads or
 // writes (LRM 37.17 detail 11, 37.26 detail 1).
 auto ValueShapeOfVariable(const VariableObject& object)
@@ -1297,10 +1359,30 @@ class HandedValue final : public ValueDeserializer {
   const HeldValue* held_;
 };
 
-// The value `object` holds: of a part of a packed value, that part's bits.
+// The value `object` holds: of a part of a packed value, that part's bits, and
+// of a parameter whose record gives its value, that value.
 auto ReadVariable(const VariableObject& object) -> VpiAnswer<HeldValue> {
-  if (!ValueShapeOfVariable(object).has_value()) {
+  const std::optional<ValueShape> shape = ValueShapeOfVariable(object);
+  if (!shape.has_value()) {
     return std::unexpected<std::string>("the object has no value");
+  }
+  const abi::DataObjectRecord& record = RecordOf(object);
+  switch (record.Value()) {
+    case support::DataObjectValue::kStored:
+      break;
+    case support::DataObjectValue::kBits: {
+      value::BitVec bits =
+          value::BitVec::Zeros(std::get<IntegralShape>(shape->held).width);
+      value::FromDigits(
+          bits.MutableView(), value::DigitRadix::kBinary, record.fixed_text);
+      return HeldValue{std::move(bits)};
+    }
+    case support::DataObjectValue::kReal:
+      return HeldValue{record.fixed_real};
+    case support::DataObjectValue::kText:
+      return HeldValue{value::String::FromLiteralText(record.fixed_text)};
+    case support::DataObjectValue::kNone:
+      return VpiNotYet("the value of a parameter of this type");
   }
   CapturedRead captured = CapturedRead::OfValue();
   VpiAnswer<void> read = ReadInto(object, captured);
@@ -1382,31 +1464,39 @@ auto ActualOf(RuntimeEffects& run, const VariableObject& reference)
   return actual;
 }
 
-// Whether `relation` from a scope names a kind of variable it declares (LRM
-// 37.15, 37.17, 37.20).
-auto IsDeclaredVariableRelation(PLI_INT32 relation) -> bool {
+// Whether `relation` from a scope names a kind of data object it declares:
+// a variable (LRM 37.15, 37.17, 37.20), a named event (LRM 37.27), or a
+// parameter or a specparam (LRM 37.28).
+auto IsDeclaredDataObjectRelation(PLI_INT32 relation) -> bool {
   switch (relation) {
     case vpiVariables:
     case vpiReg:
     case vpiRegArray:
     case vpiMemory:
     case vpiRefObj:
+    case vpiNamedEvent:
+    case vpiNamedEventArray:
+    case vpiParameter:
+    case vpiSpecParam:
       return true;
     default:
       return false;
   }
 }
 
-// Whether `object` is one of the kind of variable `relation` names, in `mode`
-// (LRM 36.12.1 entries 5 to 7).
+// Whether `object` is one of the kind of data object `relation` names, in
+// `mode` (LRM 36.12.1 entries 5 to 7). A named event, and an array of them, is
+// reached by its own relation and by no relation to variables (LRM 37.12), and
+// so is a parameter and a specparam (LRM 37.28).
 auto IsOfRelation(
     const VariableObject& object, PLI_INT32 relation, VpiMode mode) -> bool {
   const abi::DataObjectRecord& record = RecordOf(object);
-  if (record.NetType().has_value() ||
-      FactsOf(*record.typespec).shape == Shape::kEvent) {
-    return false;
-  }
+  if (record.NetType().has_value()) return false;
   const PLI_INT32 type = VariableType(object, mode);
+  if (type == vpiNamedEvent || type == vpiNamedEventArray ||
+      type == vpiParameter || type == vpiSpecParam) {
+    return type == relation;
+  }
   const ModeFacts facts = FactsOf(mode);
   switch (relation) {
     case vpiVariables:
@@ -1444,7 +1534,10 @@ auto VariablesByStorage::Find(RuntimeEffects& run, const void* storage)
     table_.emplace();
     ForEachDataObject(AsRuntime(run), [&](VariableObject variable) {
       const abi::DataObjectRecord& record = RecordOf(variable);
-      if (record.Reference() || record.NetType().has_value()) return;
+      if (record.Reference() || record.NetType().has_value() ||
+          record.Parameter().has_value()) {
+        return;
+      }
       const void* held = IdentityOf(variable);
       if (held != nullptr) table_->emplace(held, std::move(variable));
     });
@@ -1459,10 +1552,10 @@ auto FullNamesByWrittenStorage(RuntimeEffects& run)
   std::unordered_map<WrittenStorage, std::string> names;
   ForEachDataObject(AsRuntime(run), [&](const VariableObject& object) {
     const abi::DataObjectRecord& record = RecordOf(object);
-    if (record.Reference()) return;
-    // A data object that is no `ref` port is reached by itself, or a net
-    // through the member naming it, so the member, where there is one, is what
-    // its writes land through.
+    if (record.Reference() || record.Parameter().has_value()) return;
+    // A data object that is no `ref` port and no parameter is reached by
+    // itself, or a net through the member naming it, so the member, where
+    // there is one, is what its writes land through.
     const Trigger watched = TriggerOfDataObject(
         ScopeDeclarationsOf(object.holder), InstanceOf(object.holder),
         object.row);
@@ -1548,10 +1641,10 @@ auto MemberNamed(const VariableObject& at, const NamePart& part)
   return std::optional<VpiObject>{};
 }
 
-auto VariablesDeclaredIn(
+auto DataObjectsDeclaredIn(
     const ScopeHolder& holder, const abi::LexicalScopeRecord* enclosing,
     PLI_INT32 relation, VpiMode mode) -> std::optional<std::vector<VpiObject>> {
-  if (!IsDeclaredVariableRelation(relation)) return std::nullopt;
+  if (!IsDeclaredDataObjectRelation(relation)) return std::nullopt;
   std::vector<VpiObject> found;
   const std::span<const abi::DataObjectRecord* const> rows =
       ScopeDeclarationsOf(holder).data_objects.Entries();
@@ -1601,6 +1694,12 @@ auto RelatedToVariablePart(
     PLI_INT32 relation, const VpiObject& from, VpiMode mode)
     -> VpiAnswer<std::vector<VpiObject>> {
   if (const auto* variable = std::get_if<VariableObject>(&from)) {
+    // LRM 37.28: a parameter is related to one object by each of its
+    // relations.
+    if (RecordOf(*variable).Parameter().has_value()) {
+      return std::unexpected<std::string>(
+          "a parameter is related to no objects by iteration");
+    }
     const abi::Typespec* typespec = TypespecOfPart(*variable);
     switch (relation) {
       case vpiVarSelect:
@@ -1708,6 +1807,25 @@ auto OneRelatedToVariablePart(
     return std::optional<VpiObject>{TypespecObject{.typespec = typespec}};
   };
   if (const auto* variable = std::get_if<VariableObject>(&from)) {
+    // What LRM 37.28 relates a parameter to beside the scope declaring it, the
+    // bounds of a range it declares none where it declares none (detail 5).
+    if (const std::optional<support::DeclaredParameter> parameter =
+            RecordOf(*variable).Parameter()) {
+      switch (relation) {
+        case vpiLeftRange:
+        case vpiRightRange:
+          if (parameter->range_from_value) return std::optional<VpiObject>{};
+          break;
+        case vpiTypespec:
+        case vpiScope:
+          break;
+        case vpiExpr:
+          return VpiNotYet("a parameter's default expression");
+        default:
+          return std::unexpected<std::string>(
+              "a parameter is related to no such object");
+      }
+    }
     switch (relation) {
       case vpiTypespec:
         return typespec_object(TypespecOfPart(*variable));
@@ -1732,22 +1850,9 @@ auto OneRelatedToVariablePart(
         if (!index.has_value()) return std::unexpected(index.error());
         return std::optional<VpiObject>{*index};
       }
-      case vpiScope: {
-        const abi::DataObjectRecord& record = RecordOf(*variable);
-        if (record.enclosing != nullptr) {
-          return std::optional<VpiObject>{LexicalScope{
-              .holder = variable->holder, .declaration = record.enclosing}};
-        }
-        return std::visit(
-            Overloaded{
-                [](Scope* scope) -> Answer {
-                  return std::optional<VpiObject>{scope};
-                },
-                [](const NamespaceObject& ns) -> Answer {
-                  return std::optional<VpiObject>{ns};
-                }},
-            variable->holder);
-      }
+      case vpiScope:
+        return std::optional<VpiObject>{
+            ScopeAround(variable->holder, RecordOf(*variable).enclosing)};
       case vpiActual: {
         if (!RecordOf(*variable).Reference()) {
           return std::unexpected<std::string>(
@@ -1851,6 +1956,22 @@ auto VariablePartIntegerProperty(
         valued != nullptr && FactsOf(*valued).shape == Shape::kIntegral;
     const bool scalar = bit || (integral && FactsOf(*valued).single_bit &&
                                 !valued->Range().has_value());
+    // A parameter answers what LRM 37.28 lists of it, its sign and its size
+    // as a variable of its type does.
+    if (const std::optional<support::DeclaredParameter> parameter =
+            record.Parameter()) {
+      switch (property) {
+        case vpiLocalParam:
+          return truth(IsLocal(parameter->kind));
+        case vpiConstType:
+          return ConstTypeOf(*typespec);
+        case vpiSigned:
+        case vpiSize:
+          break;
+        default:
+          return VpiNotAProperty();
+      }
+    }
     switch (property) {
       case vpiSize: {
         if (bit) return 1;
@@ -2031,7 +2152,12 @@ auto VariablePartStringProperty(
     switch (property) {
       case vpiName:
         return names.name;
+      // A parameter is an object of the design, not an expression (LRM
+      // 37.28).
       case vpiDecompile:
+        if (RecordOf(*variable).Parameter().has_value()) {
+          return VpiNotAProperty();
+        }
         return names.decompile;
       case vpiFullName:
         return DeclarationPrefix(
@@ -2134,17 +2260,25 @@ auto ObjectNamedByVariablePart(const VpiObject& object)
     -> VpiAnswer<value::ObjectRef> {
   const auto* variable = std::get_if<VariableObject>(&object);
   if (variable == nullptr) {
-    return std::unexpected<std::string>("the object is no class variable");
+    return std::unexpected<std::string>(
+        "the object is no class variable or named event");
   }
   CapturedRead captured = CapturedRead::OfValue();
   VpiAnswer<void> read = ReadInto(*variable, captured);
   if (!read.has_value()) return std::unexpected(std::move(read.error()));
   if (!captured.Object().has_value()) {
     throw InternalError(
-        "vpi: a class variable's read handed no object -- please report this "
-        "as a bug");
+        "vpi: a handle's read handed no object -- please report this as a bug");
   }
   return *captured.Object();
+}
+
+auto ToggleNamedEvent(RuntimeEffects& run, const VpiObject& object)
+    -> VpiAnswer<void> {
+  const VpiAnswer<value::ObjectRef> named = ObjectNamedByVariablePart(object);
+  if (!named.has_value()) return std::unexpected(named.error());
+  EventTrigger(*named, run);
+  return {};
 }
 
 namespace {

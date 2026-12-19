@@ -1127,19 +1127,86 @@ class MirDumper {
         data_objects +=
             std::format(" enclosing=Lexical[{}]", object.enclosing->value);
       }
-      data_objects += " at=" + location(object.location);
-      const DataObjectOperations& operations = object.operations;
-      data_objects += std::format(
-          " operations=Callable[{} {} {} {} {} {}]", operations.settle.value,
-          operations.read.value, operations.write.value, operations.force.value,
-          operations.release.value, operations.subscribe.value);
+      if (object.parameter.has_value()) {
+        data_objects += std::format(
+            " parameter={}", static_cast<int>(object.parameter->kind));
+        if (object.parameter->range_from_value) {
+          data_objects += " range-from-value";
+        }
+      }
+      data_objects += std::visit(
+          Overloaded{
+              [&](const StoredValue& stored) {
+                const DataObjectOperations& operations = stored.operations;
+                return " at=" + location(stored.location) +
+                       std::format(
+                           " operations=Callable[{} {} {} {} {} {}]",
+                           operations.settle.value, operations.read.value,
+                           operations.write.value, operations.force.value,
+                           operations.release.value,
+                           operations.subscribe.value);
+              },
+              [](const FixedBits& bits) {
+                return std::format(" value='b{}", bits.binary_digits);
+              },
+              [](const FixedReal& real) {
+                return std::format(" value={}", real.value.value);
+              },
+              [](const FixedText& text) {
+                return std::format(" value=\"{}\"", text.text);
+              },
+              [](const NoValue&) { return std::string{" value=none"}; }},
+          object.value);
+    }
+    std::string type_parameters;
+    for (const DescribedTypeParameter& type : declarations.type_parameters) {
+      if (!type_parameters.empty()) type_parameters += ", ";
+      type_parameters += type.identifier;
+      if (type.typespec.has_value()) {
+        type_parameters +=
+            std::format(" typespec=Constant[{}]", type.typespec->value);
+      }
+      if (type.default_typespec.has_value()) {
+        type_parameters +=
+            std::format(" default=Constant[{}]", type.default_typespec->value);
+      }
+      if (type.local) type_parameters += " local";
+      if (type.enclosing.has_value()) {
+        type_parameters +=
+            std::format(" enclosing=Lexical[{}]", type.enclosing->value);
+      }
+    }
+    std::string def_params;
+    for (const DescribedDefParam& def_param : declarations.def_params) {
+      if (!def_params.empty()) def_params += ", ";
+      def_params += def_param.target;
+      if (def_param.from_declaring) def_params += " from_declaring";
+    }
+    std::string param_assigns;
+    for (const DescribedParamAssign& assign : declarations.param_assigns) {
+      if (!param_assigns.empty()) param_assigns += ", ";
+      param_assigns += std::format(
+          "Constant[{}].{}", assign.instance.value, assign.parameter);
+      if (assign.by_name) param_assigns += " by_name";
+      std::visit(
+          Overloaded{
+              [](const AssignedExpression&) {},
+              [&](const AssignedType& type) {
+                param_assigns += " type";
+                if (type.typespec.has_value()) {
+                  param_assigns +=
+                      std::format("=Constant[{}]", type.typespec->value);
+                }
+              }},
+          assign.assigned);
     }
     Line(
         std::format(
             "ScopeDeclarations: definition=Constant[{}] elaborated=[{}] "
-            "lexical=[{}] data_objects=[{}]",
+            "lexical=[{}] data_objects=[{}] type_parameters=[{}] "
+            "def_params=[{}] param_assigns=[{}]",
             declarations.definition.value, listed(declarations.elaborated),
-            lexical, data_objects));
+            lexical, data_objects, type_parameters, def_params, param_assigns));
   }
 
   void DumpFieldList(

@@ -115,6 +115,40 @@ auto IsStoredObject(const slang::ast::ValueSymbol& value) -> bool {
   return variable != nullptr && HasStaticStorage(*variable);
 }
 
+// How `value` is declared as a constant (LRM 37.28), none for what is not one;
+// a loop's index is a localparam of each block the loop builds (LRM 27.4). A
+// constant whose declaration writes neither a type nor a range takes its range
+// from its value (LRM 6.20.2), so it declares none of its own.
+auto DeclaredParameterOf(const slang::ast::ValueSymbol& value)
+    -> std::optional<support::DeclaredParameter> {
+  const bool range_from_value = value.getDeclaredType()->isInferred();
+  if (value.kind == slang::ast::SymbolKind::Specparam) {
+    return support::DeclaredParameter{
+        .kind = support::ParameterKind::kSpecparam,
+        .range_from_value = range_from_value};
+  }
+  const auto* parameter = value.as_if<slang::ast::ParameterSymbol>();
+  if (parameter == nullptr) return std::nullopt;
+  return support::DeclaredParameter{
+      .kind = parameter->isLocalParam() || parameter->isFromGenvar()
+                  ? support::ParameterKind::kLocalparam
+                  : support::ParameterKind::kParameter,
+      .range_from_value = range_from_value};
+}
+
+// The body of `instance`, or of the first instance an array of them holds,
+// each element of which an instantiation's parameter assignments reach alike
+// (LRM 23.3.2); none for an array holding no instance of a design element.
+auto BodyOfFirstInstance(const slang::ast::Symbol& instance)
+    -> const slang::ast::InstanceBodySymbol* {
+  if (const auto* single = instance.as_if<slang::ast::InstanceSymbol>()) {
+    return &single->body;
+  }
+  const auto* array = instance.as_if<slang::ast::InstanceArraySymbol>();
+  if (array == nullptr || array->elements.empty()) return nullptr;
+  return BodyOfFirstInstance(*array->elements.front());
+}
+
 // Each port `scope` declares, by the net or variable inside the instance it
 // connects, with its name, its direction and its position among the ports in
 // the order the declaration gives them -- a port written as a concatenation
@@ -574,12 +608,14 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
 
   // A scope a reader by name reaches -- an instance, or a package or the
   // compilation unit's scope, each one object of the run (LRM 37.10) --
-  // describes the data objects it declares, the statics its bodies write
+  // describes what it declares, the statics and constants its bodies write
   // among them; a class lowered alone and a text of the tool's are reached by
   // no name.
   if (hir::RootsAnObject(owner_->Unit().definition) ||
       hir::IsNamespaceObject(owner_->Unit().definition)) {
-    scope.described = CollectDescribed(DescribedPortsOf(*slang_scope_), frame);
+    DescribeScope(
+        scope, DescribedPortsOf(*slang_scope_), declarations.written_constants,
+        frame);
     if (refused_) return std::nullopt;
     std::ranges::move(written, std::back_inserter(scope.described));
   }
@@ -594,11 +630,11 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
 
 // The parameters of this scope each object built from it is handed or works
 // out, each a declaration of the scope. One supplied at construction -- a
-// parameter the code reads and an instantiation may assign, or the index a
-// loop's block was built at -- is a value the construction fills, and the scope
-// declares them in the order a construction supplies them. One computed from
-// those holds the expression the source wrote for it. Every other parameter is
-// read as the constant this specialization settled it to.
+// parameter an instantiation may assign, or the index a loop's block was built
+// at -- is a value the construction fills, and the scope declares them in the
+// order a construction supplies them. One computed from those holds the
+// expression the source wrote for it. Every other parameter is read as the
+// constant this specialization settled it to.
 //
 // An expression naming the index resolves to the declaration the construction
 // fills, so every block a loop counts out states the same thing whatever index
@@ -672,16 +708,18 @@ auto StructuralScopeLowerer::SuppliedDeclarationOf(
 auto StructuralScopeLowerer::DeclareSettledValue(
     hir::StructuralScope& scope, const slang::ast::ValueSymbol& value,
     hir::StructuralDataObjectKind kind) -> diag::Result<void> {
-  auto type_or = owner_->InternType(
-      value.getType(), frontend::PointSpanOf(value.location));
+  const auto span = frontend::PointSpanOf(value.location);
+  auto type_or = owner_->InternType(value.getType(), span);
   if (!type_or) return std::unexpected(std::move(type_or.error()));
+  auto typespec = TypespecOf(*owner_, value.getType(), span);
+  if (!typespec) return std::unexpected(std::move(typespec.error()));
   scope.structural_data_objects.Define(
       owner_->ReservedDataObject(value), hir::StructuralDataObjectDecl{
                                              .name = std::string{value.name},
                                              .type = *type_or,
                                              .kind = std::move(kind),
                                              .lexical_scope = std::nullopt,
-                                             .typespec = std::nullopt});
+                                             .typespec = *typespec});
   return {};
 }
 
@@ -1678,7 +1716,10 @@ auto StructuralScopeLowerer::PopulateNetAliasMember(
 auto StructuralScopeLowerer::DescribedEntryOf(
     const slang::ast::ValueSymbol& value, const DescribedPorts& ports,
     WalkFrame frame) -> diag::Result<std::optional<hir::DescribedDataObject>> {
-  if (!IsStoredObject(value)) return std::nullopt;
+  if (value.as_if<slang::ast::ParameterSymbol>() == nullptr &&
+      !IsStoredObject(value)) {
+    return std::nullopt;
+  }
   const auto span = frontend::PointSpanOf(value.location);
   auto typespec = TypespecOf(*owner_, value.getType(), span);
   if (!typespec) return std::unexpected(std::move(typespec.error()));
@@ -1700,31 +1741,191 @@ auto StructuralScopeLowerer::DescribedEntryOf(
   const auto connecting = ports.find(&value);
   const auto* variable = value.as_if<slang::ast::VariableSymbol>();
   return hir::DescribedDataObject{
-      .cell = *std::move(cell),
-      .type = *type,
-      .ports = connecting != ports.end()
-                   ? connecting->second
-                   : std::vector<support::DescribedPort>{},
-      .constant = variable != nullptr &&
-                  variable->flags.has(slang::ast::VariableFlags::Const)};
+      .object =
+          hir::DescribedStorage{
+              .cell = *std::move(cell),
+              .type = *type,
+              .ports = connecting != ports.end()
+                           ? connecting->second
+                           : std::vector<support::DescribedPort>{},
+              .constant =
+                  variable != nullptr &&
+                  variable->flags.has(slang::ast::VariableFlags::Const)},
+      .parameter = DeclaredParameterOf(value)};
 }
 
-auto StructuralScopeLowerer::CollectDescribed(
-    const DescribedPorts& ports, WalkFrame frame)
-    -> std::vector<hir::DescribedDataObject> {
-  std::vector<hir::DescribedDataObject> described;
-  for (const slang::ast::Symbol& member : owner_->OwnMembersOf(*slang_scope_)) {
-    const auto* value = member.as_if<slang::ast::ValueSymbol>();
-    if (value == nullptr) continue;
-    auto entry =
-        DescribedEntryOf(*value, ports, owner_->MemberFrame(member, frame));
-    if (!entry) {
-      Refuse(std::move(entry.error()));
-      continue;
-    }
-    if (entry->has_value()) described.push_back(**std::move(entry));
+auto StructuralScopeLowerer::DescribedConstantOf(
+    const slang::ast::ValueSymbol& value, const slang::ConstantValue& settled,
+    std::optional<hir::ProceduralScopeId> lexical_scope, WalkFrame frame)
+    -> diag::Result<std::optional<hir::DescribedDataObject>> {
+  const auto span = frontend::PointSpanOf(value.location);
+  auto typespec = TypespecOf(*owner_, value.getType(), span);
+  if (!typespec) return std::unexpected(std::move(typespec.error()));
+  if (!typespec->has_value()) return std::nullopt;
+  // A reader finds the constant whatever type VPI describes it with; only a
+  // read of the value of one of a type no constant is formed of yet goes
+  // unanswered.
+  std::optional<hir::ConstantValue> held;
+  if (auto formed =
+          MakeConstantValue(settled, value.getType(), frame.InternSpan(span))) {
+    held = *std::move(formed);
   }
-  return described;
+  return hir::DescribedDataObject{
+      .object =
+          hir::DescribedConstant{
+              .identifier = std::string{value.name},
+              .typespec = **typespec,
+              .lexical_scope = lexical_scope,
+              .value = std::move(held)},
+      .parameter = DeclaredParameterOf(value)};
+}
+
+auto StructuralScopeLowerer::DescribedTypeParameterOf(
+    const slang::ast::TypeParameterSymbol& parameter,
+    std::optional<hir::ProceduralScopeId> lexical_scope)
+    -> diag::Result<hir::DescribedTypeParameter> {
+  const auto span = frontend::PointSpanOf(parameter.location);
+  auto typespec = TypespecOf(*owner_, parameter.targetType.getType(), span);
+  if (!typespec) return std::unexpected(std::move(typespec.error()));
+  // A default an instantiation overrode is not checked against the types the
+  // other parameters were given, so one that does not hold there has no type
+  // to describe.
+  std::optional<hir::TypespecId> default_typespec;
+  if (const slang::ast::Type* declared = parameter.getDefaultType();
+      declared != nullptr && !declared->isError()) {
+    auto described = TypespecOf(*owner_, *declared, span);
+    if (!described) return std::unexpected(std::move(described.error()));
+    default_typespec = *described;
+  }
+  return hir::DescribedTypeParameter{
+      .identifier = std::string{parameter.name},
+      .lexical_scope = lexical_scope,
+      .typespec = *typespec,
+      .default_typespec = default_typespec,
+      .local = parameter.isLocalParam()};
+}
+
+auto StructuralScopeLowerer::DescribedDefParamOf(
+    const slang::ast::DefParamSymbol& def_param) const
+    -> hir::DescribedDefParam {
+  const std::string target = def_param.getTarget()->getHierarchicalPath();
+  const std::string declaring =
+      slang_scope_->asSymbol().getHierarchicalPath() + ".";
+  const bool from_declaring = target.starts_with(declaring);
+  return hir::DescribedDefParam{
+      .target = from_declaring ? target.substr(declaring.size()) : target,
+      .from_declaring = from_declaring};
+}
+
+auto StructuralScopeLowerer::DescribeParamAssigns(
+    const slang::ast::Symbol& instance, hir::StructuralScope& scope)
+    -> diag::Result<void> {
+  const slang::ast::InstanceBodySymbol* body = BodyOfFirstInstance(instance);
+  if (body == nullptr) return {};
+  const hir::InstanceMemberId id = owner_->InstanceMemberIdOf(instance);
+  const auto span = frontend::PointSpanOf(instance.location);
+  for (const slang::ast::ParameterSymbolBase* parameter :
+       body->getParameters()) {
+    bool by_name = false;
+    switch (parameter->getAssignmentStyle()) {
+      case slang::ast::ParameterAssignmentStyle::None:
+        continue;
+      case slang::ast::ParameterAssignmentStyle::Ordered:
+        break;
+      case slang::ast::ParameterAssignmentStyle::Named:
+        by_name = true;
+        break;
+    }
+    std::variant<hir::AssignedExpression, hir::AssignedType> assigned;
+    if (const auto* overridden =
+            parameter->symbol.as_if<slang::ast::TypeParameterSymbol>()) {
+      auto described =
+          TypespecOf(*owner_, overridden->targetType.getType(), span);
+      if (!described) return std::unexpected(std::move(described.error()));
+      assigned = hir::AssignedType{.typespec = *described};
+    }
+    scope.described_param_assigns.push_back(
+        hir::DescribedParamAssign{
+            .instance = id,
+            .parameter = std::string{parameter->symbol.name},
+            .by_name = by_name,
+            .assigned = assigned});
+  }
+  return {};
+}
+
+auto StructuralScopeLowerer::DescribeMember(
+    const slang::ast::Symbol& member,
+    std::optional<hir::ProceduralScopeId> lexical_scope,
+    const DescribedPorts& ports, hir::StructuralScope& scope, WalkFrame frame)
+    -> diag::Result<void> {
+  const auto take =
+      [&](diag::Result<std::optional<hir::DescribedDataObject>> entry)
+      -> diag::Result<void> {
+    if (!entry) return std::unexpected(std::move(entry.error()));
+    if (entry->has_value()) scope.described.push_back(**std::move(entry));
+    return {};
+  };
+  if (const auto* type = member.as_if<slang::ast::TypeParameterSymbol>()) {
+    auto described = DescribedTypeParameterOf(*type, lexical_scope);
+    if (!described) return std::unexpected(std::move(described.error()));
+    scope.described_type_parameters.push_back(*std::move(described));
+    return {};
+  }
+  if (const auto* def_param = member.as_if<slang::ast::DefParamSymbol>()) {
+    scope.described_def_params.push_back(DescribedDefParamOf(*def_param));
+    return {};
+  }
+  // A specify block opens no scope, so its specparams are this scope's (LRM
+  // 30.3).
+  if (const auto* specify = member.as_if<slang::ast::SpecifyBlockSymbol>()) {
+    for (const slang::ast::Symbol& item : owner_->OwnMembersOf(*specify)) {
+      if (auto r = DescribeMember(item, lexical_scope, ports, scope, frame);
+          !r) {
+        return r;
+      }
+    }
+    return {};
+  }
+  if (const auto* specparam = member.as_if<slang::ast::SpecparamSymbol>()) {
+    return take(DescribedConstantOf(
+        *specparam, specparam->getValue(), lexical_scope, frame));
+  }
+  if (const auto* parameter = member.as_if<slang::ast::ParameterSymbol>();
+      parameter != nullptr && !owner_->HeldByEachObject(*parameter)) {
+    return take(DescribedConstantOf(
+        *parameter, parameter->getValue(), lexical_scope, frame));
+  }
+  if (member.kind == slang::ast::SymbolKind::Instance ||
+      member.kind == slang::ast::SymbolKind::InstanceArray) {
+    return DescribeParamAssigns(member, scope);
+  }
+  if (const auto* value = member.as_if<slang::ast::ValueSymbol>()) {
+    return take(DescribedEntryOf(*value, ports, frame));
+  }
+  return {};
+}
+
+void StructuralScopeLowerer::DescribeScope(
+    hir::StructuralScope& scope, const DescribedPorts& ports,
+    std::span<const WrittenConstant> written, WalkFrame frame) {
+  for (const slang::ast::Symbol& member : owner_->OwnMembersOf(*slang_scope_)) {
+    if (auto r = DescribeMember(
+            member, std::nullopt, ports, scope,
+            owner_->MemberFrame(member, frame));
+        !r) {
+      Refuse(std::move(r.error()));
+    }
+  }
+  for (const WrittenConstant& constant : written) {
+    if (auto r = DescribeMember(
+            *constant.symbol,
+            owner_->LookupProceduralScope(*constant.lexical_scope), {}, scope,
+            frame);
+        !r) {
+      Refuse(std::move(r.error()));
+    }
+  }
 }
 
 auto StructuralScopeLowerer::DefineWrittenStatics(

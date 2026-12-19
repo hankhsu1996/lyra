@@ -1390,6 +1390,31 @@ endmodule
   EXPECT_EQ(UnitsOf(*design, "Leaf"), 1U);
 }
 
+TEST(ArtifactCount, AValueTheCodeNeverReadsIsOneUnitCompiledOnce) {
+  // A reader by name reaches every parameter and reads its value (LRM 37.28),
+  // so each object holds one an instantiation may assign whether or not the
+  // code reads it, and instances differing only in such a value are one unit
+  // compiled to one body. A local parameter written from it is worked out
+  // where the object is built, and differs with it alike.
+  const auto design = LowerDesign(R"(
+module Leaf #(parameter int UNREAD = 0, parameter string NAME = "")
+    (output int o);
+  localparam int TWICE = UNREAD * 2;
+  initial o = 1;
+endmodule
+
+module Top;
+  int o [3];
+  Leaf #(.UNREAD(1), .NAME("a")) first (.o(o[0]));
+  Leaf #(.UNREAD(2), .NAME("b")) second (.o(o[1]));
+  Leaf third (.o(o[2]));
+endmodule
+)");
+  ASSERT_TRUE(design.has_value());
+  EXPECT_EQ(UnitsOf(*design, "Leaf"), 1U);
+  EXPECT_EQ(BodiesOf(*design, "Leaf"), 1U);
+}
+
 TEST(ArtifactCount, StringValuesThatSpellAlikeWhenJoinedAreToldApart) {
   // Two arrays of strings whose elements, joined with commas and quoted, read
   // the same: a quote and a comma are ordinary characters in a string (LRM

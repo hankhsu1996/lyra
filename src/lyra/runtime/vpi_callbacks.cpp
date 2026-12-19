@@ -225,6 +225,9 @@ auto IsOnTheDiagram(const VpiObject& object) -> bool {
           [](const RangeObject&) { return false; },
           [](const ConstantObject&) { return false; },
           [](const EnumConstantObject&) { return false; },
+          [](const TypeParameterObject&) { return false; },
+          [](const DefParamObject&) { return false; },
+          [](const ParamAssignObject&) { return false; },
           [](const CallbackObject&) { return false; }},
       object);
 }
@@ -511,6 +514,11 @@ auto VpiCallbacks::AttachToChange(
     return VpiNotYet("a change of an object that is no variable");
   }
   const PLI_INT32 type = TypeOfActual(*object, kLatest);
+  // A parameter holds the value elaboration gave it for the whole run (LRM
+  // 37.28 detail 1).
+  if (type == vpiParameter || type == vpiSpecParam) {
+    return Refused("a parameter's value never changes");
+  }
   std::optional<ChangeCalledFor> called_for;
   if (given.reason == cbSizeChange) {
     if (!IsResizable(*object, type)) {

@@ -294,9 +294,13 @@ Rules:
         spelling at run time. Every text field of a HIR header -- a string, a
         qualified name, a path -- is classed in HIR_TEXT_FIELDS: as spelling,
         or as one a reader below AST-to-HIR still finds a declaration by,
-        which names what finds it. That second class only shrinks: a field
-        stops being found by name and leaves it, and a new field is classed
-        when it is written.
+        which names what finds it. What the compiler finds by name only
+        shrinks: a field stops being found by name and leaves it. The run
+        time finds by a name what the language itself names across a unit's
+        boundary -- a defparam's target, the parameter a named or ordered
+        assignment overrides -- with the resolution it gives a name foreign
+        code hands it, since only the unit declaring that object holds its
+        row. A new field is classed when it is written.
         Scope: include/lyra/hir/*.hpp.
 
   A030  Below AST-to-HIR nothing finds a declaration by name through HIR's
@@ -1573,6 +1577,14 @@ HIR_TEXT_FIELDS = {
     ("covergroup.hpp", "Cross", "name"): SPELLING,
     ("covergroup_ref.hpp", "CovergroupKey", "unit_name"): SPELLING,
     ("covergroup_ref.hpp", "CovergroupKey", "path"): SPELLING,
+    ("described_data_object.hpp", "DescribedConstant", "identifier"):
+        SPELLING,
+    ("described_data_object.hpp", "DescribedTypeParameter", "identifier"):
+        SPELLING,
+    ("described_data_object.hpp", "DescribedDefParam", "target"):
+        FOUND_AT_RUN_TIME,
+    ("described_data_object.hpp", "DescribedParamAssign", "parameter"):
+        FOUND_AT_RUN_TIME,
     ("expr.hpp", "ConstraintBlockMode", "name"): FOUND_AT_RUN_TIME,
     ("expr.hpp", "StaticConstraintBlockMode", "block"): FOUND_AT_RUN_TIME,
     ("fixed_name.hpp", "NameBelowInstance", "text"): SPELLING,

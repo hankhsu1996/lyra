@@ -2221,7 +2221,7 @@ void VerifyConstantMeetsItsType(
             }
           },
           [&](const FloatingValue&) {
-            if (!held.Is<RealType>()) {
+            if (!held.Is<RealType>() && !held.Is<MachineFloatType>()) {
               refuse("a floating-point value");
             }
           },

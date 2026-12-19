@@ -74,6 +74,42 @@ enum class NetType : std::uint8_t {
   kTrireg,
 };
 
+// Which declaration of a constant elaboration fixes a data object is (LRM
+// 6.20, 30.4.1): a parameter an instantiation may override, a localparam none
+// may -- the index a generate loop builds a block at among them (LRM 27.4) --
+// or a specparam. A reader by name answers which (LRM 37.28).
+enum class ParameterKind : std::uint8_t {
+  kParameter,
+  kLocalparam,
+  kSpecparam,
+};
+
+// A constant elaboration fixes, as a reader by name sees its declaration: which
+// declaration it is, and whether it takes its range from its value, writing no
+// type or range of its own (LRM 6.20.2), so that a reader finds no range it
+// declares (LRM 37.28 detail 5).
+struct DeclaredParameter {
+  ParameterKind kind = ParameterKind::kParameter;
+  bool range_from_value = false;
+
+  auto operator==(const DeclaredParameter&) const -> bool = default;
+};
+
+// Where a reader by name finds a data object's value: in storage each object
+// holds, read by the bodies compiled for that storage's type, or, for a
+// constant every object of one body holds alike, given as the value itself in
+// the reader's terms (LRM 38.15) -- a run of bits written as binary digits from
+// the most significant, a real, or a text -- or none where no format the
+// reader asks for carries it, as for an unpacked aggregate, or where no
+// constant is yet formed of its type.
+enum class DataObjectValue : std::uint8_t {
+  kStored,
+  kBits,
+  kReal,
+  kText,
+  kNone,
+};
+
 // The keyword the source declares a net of `net_type` by.
 [[nodiscard]] auto NetTypeKeyword(NetType net_type) -> std::string_view;
 

@@ -2657,15 +2657,58 @@ auto DeclaredStructuralDataObject(const hir::StructuralDataObjectDecl& decl)
           [](const hir::StructuralGenvarDecl&) -> DeclaredDataObject {
             RefuseUndescribed();
           },
-          [](const hir::StructuralConstructionValueDecl&)
-              -> DeclaredDataObject { RefuseUndescribed(); },
-          [](const hir::StructuralParameterDecl&) -> DeclaredDataObject {
-            RefuseUndescribed();
+          [&](const hir::StructuralConstructionValueDecl&) {
+            return DeclaredDescribed(decl, std::nullopt, std::nullopt);
           },
-          [](const hir::StructuralLocalparamDecl&) -> DeclaredDataObject {
-            RefuseUndescribed();
+          [&](const hir::StructuralParameterDecl&) {
+            return DeclaredDescribed(decl, std::nullopt, std::nullopt);
+          },
+          [&](const hir::StructuralLocalparamDecl&) {
+            return DeclaredDescribed(decl, std::nullopt, std::nullopt);
           }},
       decl.kind);
+}
+
+// The bits of `bits` as binary digits from the most significant, an x or a z
+// for an unknown bit (LRM 21.2.1.2).
+auto BinaryDigitsOf(const hir::IntegralConstant& bits) -> std::string {
+  const auto bit = [](const std::vector<std::uint64_t>& words,
+                      std::uint32_t at) {
+    return at / 64 < words.size() && ((words[at / 64] >> (at % 64)) & 1U) != 0;
+  };
+  std::string digits;
+  digits.reserve(bits.width);
+  for (std::uint32_t at = bits.width; at-- > 0;) {
+    const bool value = bit(bits.value_words, at);
+    if (bit(bits.state_words, at)) {
+      digits.push_back(value ? 'x' : 'z');
+    } else {
+      digits.push_back(value ? '1' : '0');
+    }
+  }
+  return digits;
+}
+
+// The value of a parameter every object of a body holds alike, in the terms
+// a reader formats it in (LRM 38.15), which no format carries for an unpacked
+// aggregate.
+auto FixedValueOf(const hir::ConstantValue& constant) -> mir::DescribedValue {
+  return std::visit(
+      Overloaded{
+          [](const hir::IntegralConstant& bits) -> mir::DescribedValue {
+            return mir::FixedBits{.binary_digits = BinaryDigitsOf(bits)};
+          },
+          [](const hir::RealBits& real) -> mir::DescribedValue {
+            return mir::FixedReal{
+                .value = mir::FloatingValue{.value = real.Value()}};
+          },
+          [](const std::string& text) -> mir::DescribedValue {
+            return mir::FixedText{.text = text};
+          },
+          [](const std::vector<hir::ConstantValue>&) -> mir::DescribedValue {
+            return mir::NoValue{};
+          }},
+      constant.data);
 }
 
 // What the declaration of a variable a namespace keeps states of it, a data
@@ -2762,32 +2805,96 @@ void LocateDisableTargets(
   }
 }
 
-void DescribeDataObjects(
+void DescribeScope(
     const StructuralScopeLowerer& lowerer, const ScopeTable& scopes,
-    mir::ScopeDeclarations& declarations,
-    const std::vector<hir::DescribedDataObject>& described) {
+    mir::ScopeDeclarations& declarations) {
   UnitLowerer& owner = lowerer.Owner();
   mir::CompilationUnit& unit = owner.Unit();
-  for (const hir::DescribedDataObject& object : described) {
-    const DescribedCell cell = DescribedCellOf(lowerer, object.cell);
-    const DeclaredDataObject& declared = cell.declared;
+  const hir::StructuralScope& scope = lowerer.HirScope();
+  const auto typespec_constant = [&](hir::TypespecId typespec) {
+    return TypespecConstant(unit, owner.Hir(), typespec, [&](hir::TypeId type) {
+      return owner.TranslateType(type);
+    });
+  };
+  const auto enclosing = [&](std::optional<hir::ProceduralScopeId> lexical) {
+    return lexical.transform([&](hir::ProceduralScopeId lexical_scope) {
+      return scopes.procedural_scopes.at(lexical_scope);
+    });
+  };
+  for (const hir::DescribedDataObject& object : scope.described) {
     declarations.data_objects.push_back(
-        mir::DescribedDataObject{
-            .identifier = std::string{declared.identifier},
-            .net_type = declared.net_type,
-            .constant = object.constant,
-            .reference = declared.reference,
-            .typespec = TypespecConstant(
-                unit, owner.Hir(), declared.typespec,
-                [&](hir::TypeId type) { return owner.TranslateType(type); }),
-            .ports = object.ports,
-            .enclosing = declared.lexical_scope.transform(
-                [&](hir::ProceduralScopeId lexical_scope) {
-                  return scopes.procedural_scopes.at(lexical_scope);
-                }),
-            .location = cell.location,
-            .operations =
-                DataObjectOperationsOf(owner, object.type, cell.storage)});
+        std::visit(
+            Overloaded{
+                [&](const hir::DescribedStorage& stored) {
+                  const DescribedCell cell =
+                      DescribedCellOf(lowerer, stored.cell);
+                  const DeclaredDataObject& declared = cell.declared;
+                  return mir::DescribedDataObject{
+                      .identifier = std::string{declared.identifier},
+                      .net_type = declared.net_type,
+                      .parameter = object.parameter,
+                      .constant = stored.constant,
+                      .reference = declared.reference,
+                      .typespec = typespec_constant(declared.typespec),
+                      .ports = stored.ports,
+                      .enclosing = enclosing(declared.lexical_scope),
+                      .value = mir::StoredValue{
+                          .location = cell.location,
+                          .operations = DataObjectOperationsOf(
+                              owner, stored.type, cell.storage)}};
+                },
+                [&](const hir::DescribedConstant& fixed) {
+                  return mir::DescribedDataObject{
+                      .identifier = fixed.identifier,
+                      .net_type = std::nullopt,
+                      .parameter = object.parameter,
+                      .constant = false,
+                      .reference = false,
+                      .typespec = typespec_constant(fixed.typespec),
+                      .ports = {},
+                      .enclosing = enclosing(fixed.lexical_scope),
+                      .value = fixed.value.has_value()
+                                   ? FixedValueOf(*fixed.value)
+                                   : mir::NoValue{}};
+                }},
+            object.object));
+  }
+  for (const hir::DescribedTypeParameter& type :
+       scope.described_type_parameters) {
+    declarations.type_parameters.push_back(
+        mir::DescribedTypeParameter{
+            .identifier = type.identifier,
+            .enclosing = enclosing(type.lexical_scope),
+            .typespec = type.typespec.transform(typespec_constant),
+            .default_typespec =
+                type.default_typespec.transform(typespec_constant),
+            .local = type.local});
+  }
+  for (const hir::DescribedDefParam& def_param : scope.described_def_params) {
+    declarations.def_params.push_back(
+        mir::DescribedDefParam{
+            .target = def_param.target,
+            .from_declaring = def_param.from_declaring});
+  }
+  for (const hir::DescribedParamAssign& assign :
+       scope.described_param_assigns) {
+    using Assigned = std::variant<mir::AssignedExpression, mir::AssignedType>;
+    declarations.param_assigns.push_back(
+        mir::DescribedParamAssign{
+            .instance = scopes.instances.at(assign.instance),
+            .parameter = assign.parameter,
+            .by_name = assign.by_name,
+            .assigned = std::visit(
+                Overloaded{
+                    [](const hir::AssignedExpression&) -> Assigned {
+                      return mir::AssignedExpression{};
+                    },
+                    [&](const hir::AssignedType& type) -> Assigned {
+                      return mir::AssignedType{
+                          .typespec =
+                              type.typespec.transform(typespec_constant)};
+                    }},
+                assign.assigned)});
   }
 }
 
@@ -2977,7 +3084,10 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
       .definition = unit_lowerer.DefinitionConstant(),
       .elaborated = declared_scope_records_.elaborated,
       .lexical = declared_scope_records_.lexical,
-      .data_objects = {}};
+      .data_objects = {},
+      .type_parameters = {},
+      .def_params = {},
+      .param_assigns = {}};
 
   AttachRuntimeScopeCtorPrefix(unit_lowerer.Unit(), shape);
   // What construction supplies is what distinguishes one built scope from
@@ -4468,9 +4578,7 @@ void StructuralScopeLowerer::PopulateBodies() {
   add_body(
       activate_code, activate_self_id,
       support::LibraryCallback::kScopeCreateProcesses);
-  DescribeDataObjects(
-      *this, DeclaredScopeRecords(), *mir_class.scope_declarations,
-      hir_scope.described);
+  DescribeScope(*this, DeclaredScopeRecords(), *mir_class.scope_declarations);
   LocateDisableTargets(
       DeclaredScopeRecords(), *mir_class.scope_declarations, scopes_);
 

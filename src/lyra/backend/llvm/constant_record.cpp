@@ -69,6 +69,9 @@ auto LayoutOf() -> LibraryRecordLayout {
     if constexpr (std::is_integral_v<Field> || std::is_enum_v<Field>) {
       layout.fields.push_back(
           {.offset = offset, .kind = IntegerField{.size = sizeof(Field)}});
+    } else if constexpr (std::is_floating_point_v<Field>) {
+      layout.fields.push_back(
+          {.offset = offset, .kind = FloatingField{.size = sizeof(Field)}});
     } else if constexpr (std::is_pointer_v<Field>) {
       layout.fields.push_back({.offset = offset, .kind = PointerField{}});
     } else if constexpr (value::kIsConstantSpan<Field>) {

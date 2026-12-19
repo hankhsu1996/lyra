@@ -680,6 +680,20 @@ auto CodeGenModule::LibraryRecordData(
               }
               out.Place(field.offset, Int(number, integer_field.size));
             },
+            // The bits of the IEEE 754 value of the field's width.
+            [&](const FloatingField& floating_field) {
+              const auto* floating =
+                  std::get_if<lir::ConstantFloating>(&part.value);
+              if (floating == nullptr) {
+                mismatch("a floating-point value");
+              }
+              const std::uint64_t bits =
+                  floating_field.size == sizeof(float)
+                      ? std::bit_cast<std::uint32_t>(
+                            static_cast<float>(floating->value))
+                      : std::bit_cast<std::uint64_t>(floating->value);
+              out.Place(field.offset, Int(bits, floating_field.size));
+            },
             [&](PointerField) { out.Place(field.offset, AddressData(part)); },
             [&](RecordField) {
               const auto* nested =

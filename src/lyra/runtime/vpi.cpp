@@ -689,8 +689,9 @@ void vpi_get_value(vpiHandle expr, p_vpi_value value_p) {
 // Writes `object` the value `value_p` holds as `flags` says (LRM 38.34): with
 // no delay as the design's own write would land, or as a procedural force or
 // release of it (LRM 10.6.2), the value it holds after a release handed back.
-// A write after a delay schedules an event, which nothing here yet does, so no
-// event is ever handed back.
+// A named event is toggled with no delay, whatever value is handed, and a
+// parameter is refused. A write after a delay schedules an event, which
+// nothing here yet does, so no event is ever handed back.
 auto vpi_put_value(
     vpiHandle object, p_vpi_value value_p, p_vpi_time time_p, PLI_INT32 flags)
     -> vpiHandle {
@@ -719,10 +720,29 @@ auto vpi_put_value(
           return std::unexpected<std::string>(
               "the object is no scheduled event");
         }
+        const PLI_INT32 type = lyra::runtime::TypeOf(*target, DefaultMode());
+        // A parameter holds the value elaboration gave it (LRM 37.28 detail
+        // 1), and is none of what LRM 38.34 writes.
+        if (type == vpiParameter || type == vpiSpecParam) {
+          return std::unexpected<std::string>(
+              "a parameter is a constant, which nothing writes");
+        }
+        // A named event is toggled, with no value handed (LRM 38.34).
         if (std::holds_alternative<lyra::runtime::VariableObject>(*target) &&
             lyra::runtime::TypeOfActual(*target, DefaultMode()) ==
                 vpiNamedEvent) {
-          return lyra::runtime::VpiNotYet("a toggle of a named event");
+          switch (mode) {
+            case vpiNoDelay:
+              return lyra::runtime::ToggleNamedEvent(
+                  context->Effects(), *target);
+            case vpiInertialDelay:
+            case vpiTransportDelay:
+            case vpiPureTransportDelay:
+              return lyra::runtime::VpiNotYet("a toggle after a delay");
+            default:
+              return std::unexpected<std::string>(
+                  "a named event is toggled, never forced or released");
+          }
         }
         if (value_p == nullptr) {
           return std::unexpected<std::string>("no value structure was given");

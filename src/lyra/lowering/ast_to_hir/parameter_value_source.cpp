@@ -2,12 +2,14 @@
 // the objects built from it, and which of those values every object of a unit
 // holds alike.
 //
-// A parameter the code reads as a value is a value the object is built with,
-// so specializations handed different values can come out as the same code. A
-// parameter the code never reads holds nothing at run time: where the language
-// requires a constant -- a range, a width, a type -- the front end has already
-// settled it, and that is what every declaration reads. So which parameters an
-// object is handed is read off what the body's text reads, as it was bound.
+// Every parameter is read: by the body's code, or by a reader reaching the
+// design by name, which asks each object for the value its own parameter has
+// (LRM 37.28 detail 1). A value the object may be handed is a value it is built
+// with, so specializations handed different values come out as the same code;
+// one worked out from such a value is worked out by each object; every other
+// is the constant elaboration settled it to. Where the language requires a
+// constant -- a range, a width, a type -- the front end has already settled
+// it, and that is what every declaration reads.
 
 #include "lyra/lowering/ast_to_hir/parameter_value_source.hpp"
 
@@ -89,11 +91,8 @@ auto DeclaredInAClass(const slang::ast::ParameterSymbol& param) -> bool {
   return false;
 }
 
-// The parameters of `own`, the declarations of `body`, the body's text reads
-// as values: every name of one an expression of the body holds, in every block
-// a generate construct may build, since each object chooses its blocks from
-// what it is handed (LRM 27.4, 27.5). A parameter's own initializer is read
-// only where that parameter is, so it is left to the walk along initializers.
+// The parameters of `own`, the declarations of `body`, an expression reads:
+// every name of one it holds.
 struct ReadsOfParameters : PatternVisitor<ReadsOfParameters> {
   ReadsOfParameters(
       const ParameterDeclarations& own,
@@ -104,16 +103,12 @@ struct ReadsOfParameters : PatternVisitor<ReadsOfParameters> {
   const ParameterDeclarations* own;
   const slang::ast::InstanceBodySymbol* body;
   ParameterSet read;
-  bool in_an_initializer = false;
 
   // A child instance of the body's own definition holds copies written where
   // the body's are, and a name of one of those is no read of the body's.
   void Note(const slang::ast::ValueExpressionBase& e) {
     const auto* param = e.symbol.as_if<slang::ast::ParameterSymbol>();
-    if (param == nullptr || in_an_initializer ||
-        !own->contains(param->location)) {
-      return;
-    }
+    if (param == nullptr || !own->contains(param->location)) return;
     const slang::ast::Scope* holder = param->getParentScope();
     if (holder == nullptr || holder->getContainingInstance() != body) return;
     read.insert(param->location);
@@ -129,15 +124,6 @@ struct ReadsOfParameters : PatternVisitor<ReadsOfParameters> {
   void handle(const slang::ast::HierarchicalValueExpression& e) {
     Note(e);
     visitDefault(e);
-  }
-
-  // A parameter a class declares is the class's code, so what its initializer
-  // reads is read there.
-  void handle(const slang::ast::ParameterSymbol& param) {
-    const bool outer = in_an_initializer;
-    in_an_initializer = !DeclaredInAClass(param);
-    PatternVisitor::handle(param);
-    in_an_initializer = outer;
   }
 };
 
@@ -194,9 +180,6 @@ auto ParametersOf(const slang::ast::InstanceSymbol& inst)
     -> ParametersOfInstance {
   const slang::ast::InstanceBodySymbol& read_through = CanonicalBodyOf(inst);
   const ParameterDeclarations own = ParameterDeclarationsOf(read_through);
-  ReadsOfParameters reads(own, read_through);
-  read_through.visit(reads);
-
   const auto declared = read_through.getParameters();
   const auto handed = inst.body.getParameters();
   std::unordered_map<
@@ -219,33 +202,17 @@ auto ParametersOf(const slang::ast::InstanceSymbol& inst)
     return GivenAValue(*as_handed(param));
   };
 
-  // What the code reads, and what each such parameter's own declaration reads
-  // in turn where the object works its value out.
-  ParameterSet needed;
-  std::vector<slang::SourceLocation> pending(
-      reads.read.begin(), reads.read.end());
-  while (!pending.empty()) {
-    const slang::SourceLocation at = pending.back();
-    pending.pop_back();
-    if (!needed.insert(at).second) continue;
-    const slang::ast::ParameterSymbol& param = *own.at(at);
-    if (CanBeSupplied(param) || param.isFromGenvar() || given_a_value(param)) {
-      continue;
-    }
-    std::ranges::copy(
-        InitializerReads(param, own, read_through),
-        std::back_inserter(pending));
-  }
-
-  // The design root builds a top as a parent leaving every parameter to its
-  // default does. A top a value was given to elsewhere has nothing to hand it
-  // that value, so its values are compiled in; the front end gives such a top
-  // a body of its own, so no instance the source instantiates lowers with it.
+  // Every parameter an instantiation may assign is one each object is handed,
+  // whether its code reads it or not, since a reader reaching the design by
+  // name reads it too (LRM 37.28 detail 1). The design root builds a top as a
+  // parent leaving every parameter to its default does. A top a value was given
+  // to elsewhere has nothing to hand it that value, so its values are compiled
+  // in; the front end gives such a top a body of its own, so no instance the
+  // source instantiates lowers with it.
   ParametersOfInstance out;
   const auto supplied_here = [&](const slang::ast::ParameterSymbol& param) {
     return param.isFromGenvar() ||
-           (CanBeSupplied(param) && !IsBuiltByTheRoot(inst) &&
-            needed.contains(param.location));
+           (CanBeSupplied(param) && !IsBuiltByTheRoot(inst));
   };
   for (const slang::ast::ParameterSymbolBase* base : declared) {
     const auto* param = base->symbol.as_if<slang::ast::ParameterSymbol>();
@@ -283,7 +250,7 @@ auto ParametersOf(const slang::ast::InstanceSymbol& inst)
   for (const auto& [at, param] : own) {
     if (supplied_here(*param)) {
       out.sources.emplace(at, ParameterValueSource::kSuppliedAtConstruction);
-    } else if (needed.contains(at) && varying.contains(at)) {
+    } else if (varying.contains(at)) {
       out.sources.emplace(at, ParameterValueSource::kComputedAtConstruction);
     }
   }

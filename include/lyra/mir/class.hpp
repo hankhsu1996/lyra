@@ -13,6 +13,7 @@
 #include "lyra/mir/class_id.hpp"
 #include "lyra/mir/class_ref.hpp"
 #include "lyra/mir/constant_id.hpp"
+#include "lyra/mir/constant_value.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/field.hpp"
 #include "lyra/mir/lexical_scope_ordinal.hpp"
@@ -55,26 +56,115 @@ struct DataObjectOperations {
 // variables of the program, one of those.
 using StorageLocation = std::variant<ClassFieldTarget, StaticVariableId>;
 
-// One data object a scope describes (LRM 21.7.1.2): what its declaration
-// states -- the identifier it is declared under, the net type it is declared
-// with, none for a variable, whether it is a variable declared `const`,
-// whether it is the name a `ref` port gives the variable connected to it, and
-// its type as the source declared it, a constant of the unit -- each port of
-// the scope connecting it, the position among the scope's lexical scopes of
-// the block, task or function enclosing it, where its storage lies and the
-// bodies reaching storage of its storage's type.
+// Where a reader by name finds a described data object's value, as a DWARF
+// entry states a location or a constant value (`DW_AT_location`,
+// `DW_AT_const_value`): in storage, where it lies and the bodies reaching
+// storage of its type; or, for a constant every object of the body holds
+// alike, the value itself in the reader's terms (LRM 38.15) -- the binary
+// digits of an integral value from the most significant, a real, or a text --
+// or none where no format carries it, as for an unpacked aggregate, or where
+// no constant is yet formed of its type.
+struct StoredValue {
+  StorageLocation location;
+  DataObjectOperations operations;
+
+  auto operator==(const StoredValue&) const -> bool = default;
+};
+struct FixedBits {
+  std::string binary_digits;
+
+  auto operator==(const FixedBits&) const -> bool = default;
+};
+struct FixedReal {
+  FloatingValue value;
+
+  auto operator==(const FixedReal&) const -> bool = default;
+};
+struct FixedText {
+  std::string text;
+
+  auto operator==(const FixedText&) const -> bool = default;
+};
+struct NoValue {
+  auto operator==(const NoValue&) const -> bool = default;
+};
+using DescribedValue =
+    std::variant<StoredValue, FixedBits, FixedReal, FixedText, NoValue>;
+
+// One data object a scope describes (LRM 21.7.1.2, 37.28): what its
+// declaration states -- the identifier it is declared under, the net type it
+// is declared with, none for a variable, how a constant is declared, none for
+// what is not one, whether it is a variable declared `const`, whether it is
+// the name a `ref` port gives the variable connected to it, and its type as the
+// source declared it, a constant of the unit -- each port of the scope
+// connecting it, the position among the scope's lexical scopes of the block,
+// task or function enclosing it, and where its value is found.
 struct DescribedDataObject {
   std::string identifier;
   std::optional<support::NetType> net_type;
+  std::optional<support::DeclaredParameter> parameter;
   bool constant = false;
   bool reference = false;
   ConstantId typespec;
   std::vector<support::DescribedPort> ports;
   std::optional<LexicalScopeOrdinal> enclosing;
-  StorageLocation location;
-  DataObjectOperations operations;
+  DescribedValue value;
 
   auto operator==(const DescribedDataObject&) const -> bool = default;
+};
+
+// A type parameter a scope declares (LRM 6.20.3, 37.28): the identifier it is
+// declared under, the position among the scope's lexical scopes of the block,
+// task or function enclosing it, the type it settled to with its typedef
+// aliases kept, none for a covergroup's, the type its declaration defaults to,
+// none where it states none, each a constant of the unit, and whether it is
+// local.
+struct DescribedTypeParameter {
+  std::string identifier;
+  std::optional<LexicalScopeOrdinal> enclosing;
+  std::optional<ConstantId> typespec;
+  std::optional<ConstantId> default_typespec;
+  bool local = false;
+
+  auto operator==(const DescribedTypeParameter&) const -> bool = default;
+};
+
+// A defparam a scope declares (LRM 23.10.1, 37.28): the hierarchical name of
+// the parameter it sets, from the declaring scope where the parameter lies
+// inside it and from a top-level scope otherwise.
+struct DescribedDefParam {
+  std::string target;
+  bool from_declaring = false;
+
+  auto operator==(const DescribedDefParam&) const -> bool = default;
+};
+
+// What a parameter value assignment gives the parameter it overrides (LRM
+// 37.28 `vpiRhs`): an expression for a value parameter, which no field carries
+// yet, or for a type parameter the type, a constant of the unit, none for a
+// covergroup's.
+struct AssignedExpression {
+  auto operator==(const AssignedExpression&) const -> bool = default;
+};
+struct AssignedType {
+  std::optional<ConstantId> typespec;
+
+  auto operator==(const AssignedType&) const -> bool = default;
+};
+
+// One parameter value assignment that gave a parameter of an instance a scope
+// declares its value (LRM 23.10.2, 37.28), the instantiation's own or the
+// configuration's that takes its place (LRM 33.4.3): the record of the
+// instance or the array of them it declares, among the scope's elaborated
+// records, the name of the parameter it overrides, whether it named it rather
+// than taking its position, and what it assigns.
+struct DescribedParamAssign {
+  ConstantId instance;
+  std::string parameter;
+  bool by_name = false;
+  std::variant<AssignedExpression, AssignedType> assigned;
+
+  auto operator==(const DescribedParamAssign&) const -> bool = default;
 };
 
 // One scope a scope of the design hierarchy declares that the run builds
@@ -95,13 +185,17 @@ struct LexicalScope {
 // What a scope of the design hierarchy states of itself (LRM 37.10, 37.12):
 // the record of the definition it comes from, the record of each scope it
 // declares that the run builds, a constant of the unit, each scope it builds
-// nothing for, and each data object it declares, each in the order it lists
-// them.
+// nothing for, each data object it declares, each type parameter, each
+// defparam, and each parameter its instantiations assign, each in the order
+// it lists them.
 struct ScopeDeclarations {
   ConstantId definition;
   std::vector<ConstantId> elaborated;
   std::vector<LexicalScope> lexical;
   std::vector<DescribedDataObject> data_objects;
+  std::vector<DescribedTypeParameter> type_parameters;
+  std::vector<DescribedDefParam> def_params;
+  std::vector<DescribedParamAssign> param_assigns;
 
   auto operator==(const ScopeDeclarations&) const -> bool = default;
 };

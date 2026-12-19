@@ -10,6 +10,7 @@
 #include "lyra/base/source_location.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
+#include "lyra/support/float_width.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/value/constant_span.hpp"
 #include "lyra/value/object_ref.hpp"
@@ -81,6 +82,9 @@ auto MirTypeOf(const TypePool& types) -> TypeId {
             .width = MachineIntWidthOf<Field>(),
             .signedness = std::is_signed_v<Field> ? Signedness::kSigned
                                                   : Signedness::kUnsigned}});
+  } else if constexpr (std::is_same_v<Field, double>) {
+    return types.Intern(
+        Type{MachineFloatType{.width = support::FloatWidth::k64}});
   } else if constexpr (std::is_same_v<Field, const char*>) {
     return types.Intern(Type{MachineCStringType{}});
   } else if constexpr (std::is_same_v<Field, const void*>) {
