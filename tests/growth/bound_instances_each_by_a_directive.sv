@@ -7,7 +7,8 @@
 // instance the holding module writes, and where the directive's text lies in
 // that object, and no body.
 // @each-adds: bytes,
-// @each-adds: hir.lowerings 2, hir.members read, hir.entries walked,
+// @each-adds: hir.lowerings 2, hir.declarations 4, hir.members read,
+// @each-adds: hir.entries walked,
 // @each-adds: mir.entries walked, lir.entries walked, llvm.entries walked,
 // @each-adds: cpp.entries walked
 // @each-adds: mir.fields 1, lir.members 1, mir.statements 4,

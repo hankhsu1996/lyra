@@ -77,6 +77,11 @@ namespace lyra::lowering::ast_to_hir {
 
 namespace {
 
+// How many times a lowering's declarations were worked out from the front end,
+// and how many bodies were lowered.
+const base::WorkCounter kDeclarations{"declarations"};
+const base::WorkCounter kLowerings{"lowerings"};
+
 auto ScopeLoweredFor(const slang::ast::Symbol& home)
     -> const slang::ast::Scope& {
   const slang::ast::Symbol& lowered =
@@ -234,6 +239,7 @@ auto UnitLowerer::DescribeForGrouping(
 }
 
 auto UnitLowerer::DeclareOwn(const BlockClassConsumer* block_classes) -> bool {
+  kDeclarations.Add(1);
   {
     const profiling::TimeTraceScope step("declare structural identities");
     DeclareStructuralIdentities(*scope_);
@@ -319,6 +325,10 @@ auto UnitLowerer::LowerBodies(
     const hir::UnitSignatures& signatures, Bodies& implementations,
     const ParametersHeldAlike& held_alike, diag::DiagnosticSink& sink)
     -> std::optional<hir::Lowering> {
+  // A body is lowered against what its unit publishes, so what this lowering
+  // declares has to be that; grouping put it in the unit by comparing less than
+  // the whole, and this is where the whole is held to it.
+  signatures.VerifyPublishedAlike(signature_);
   signatures_.emplace(signatures, unit_.name, reads_);
   held_alike_ = &held_alike;
   return RunPhase(sink, [&] {
@@ -386,12 +396,6 @@ auto UnitLowerer::BuildsObjects() const -> bool {
   return body == nullptr ||
          VirtualInterfaceInstanceOf(InstantiationOf(*body)) == nullptr;
 }
-
-namespace {
-
-const base::WorkCounter kLowerings{"lowerings"};
-
-}  // namespace
 
 auto UnitLowerer::LowerOwnScope() -> std::optional<BuiltScope> {
   const profiling::TimeTraceScope traced(

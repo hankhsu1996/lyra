@@ -519,9 +519,7 @@ auto UnitNames::NameOf(const slang::ast::InstanceSymbol& inst) const
             "UnitNames: '{}' was grouped into no unit",
             inst.getHierarchicalPath()));
   }
-  // A unit is named by its definition and the digest of what it publishes.
-  return DefinitionNameOf(InstantiationOf(*unit->first)) + "__" +
-         Hex(unit->second);
+  return unit_names_.at(unit->second);
 }
 
 // An instance of the design names the type of its interface and parameters,
@@ -569,6 +567,31 @@ auto UnitNames::BlockStepOf(const slang::ast::GenerateBlockSymbol& block) const
   return step;
 }
 
+auto UnitNames::BlockClassPathsOf(const slang::ast::InstanceSymbol& inst) const
+    -> std::vector<support::DefPath> {
+  const auto* body = &ServingBodyOf(CanonicalBodyOf(inst));
+  // Each step of a block's path is a block around it, or the block itself,
+  // told apart by its own class.
+  const auto class_path = [&](const support::DefPath& found) {
+    support::DefPath path;
+    support::DefPath prefix;
+    for (const support::DefPathData& step : found.data) {
+      prefix.data.push_back(step);
+      auto block = std::get<support::GenerateBlockStep>(step);
+      block.distinguisher = block_class_of_.at(std::pair{body, prefix});
+      path.data.emplace_back(std::move(block));
+    }
+    return path;
+  };
+  std::vector<support::DefPath> paths;
+  for (auto it =
+           block_class_of_.lower_bound(std::pair{body, support::DefPath{}});
+       it != block_class_of_.end() && it->first.first == body; ++it) {
+    paths.push_back(class_path(it->first.second));
+  }
+  return paths;
+}
+
 auto GroupLowerings(
     const ElaboratedInstances& instances, const GenerateConstructs& generates,
     const std::vector<const slang::ast::InstanceSymbol*>& lowered,
@@ -584,8 +607,16 @@ auto GroupLowerings(
   for (const slang::ast::InstanceSymbol* inst : lowered) {
     grouping.UnitOf(*inst);
   }
+  std::unordered_map<const slang::ast::InstanceBodySymbol*, std::uint64_t>
+      units = grouping.TakeUnits();
+  // A unit is named by its definition and the digest of what it publishes.
+  std::unordered_map<std::uint64_t, std::string> unit_names;
+  for (const auto& [body, unit] : units) {
+    unit_names.try_emplace(
+        unit, DefinitionNameOf(InstantiationOf(*body)) + "__" + Hex(unit));
+  }
   return std::make_unique<UnitNames>(
-      grouping.TakeUnits(), grouping.TakeBlockClasses(),
+      std::move(units), std::move(unit_names), grouping.TakeBlockClasses(),
       grouping.TakeServingBodies(), std::move(virtual_interface_instances),
       generates);
 }

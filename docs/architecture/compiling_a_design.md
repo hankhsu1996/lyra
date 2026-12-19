@@ -84,7 +84,12 @@ reference to another instance written by what it reaches, are one unit. A referr
 only after every signature exists, which is the barrier the staging already has, so units still
 compile in any order and in parallel after it, and nothing a body lowers to is ever the identity a
 referrer reads. The unit is named by its definition and the digest of what it publishes, so its name
-moves where what referrers compile against does, and nowhere else.
+moves where what referrers compile against does, and nowhere else. What it publishes is stated at
+that barrier from its first lowering and from each later one that built a block of a class none
+before it did; every other lowering adds nothing, so it is declared again only in its own turn, and
+there what it declares is compared whole with what its unit publishes. Grouping compared what it
+wrote of each lowering, so a declaration it failed to write would otherwise go unseen, and the turn
+already holds both sides, so the comparison costs no walk of the front end of its own.
 
 **Which generate blocks an instance built is no part of what it publishes.** The alternative a
 conditional selects, how many blocks a loop counts out and which class each block is are chosen from

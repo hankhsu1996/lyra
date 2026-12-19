@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <format>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -34,11 +35,28 @@ namespace lyra::hir {
 // means and leave nothing of the unit it read in what is written.
 class UnitSignatures {
  public:
-  // Records what one lowering of the design publishes, under its unit's name,
-  // as soon as it is declared, so what is held is one signature per unit
-  // whatever the number of its lowerings. A unit publishes what each of its
-  // lowerings does alike, and the class of every generate block any of them
-  // built (LRM 27) with what is declared in it. The first lowering of a unit
+  // Whether a lowering of the unit named `unit_name` that built the generate
+  // blocks of the classes `block_classes` adds to what the unit publishes: it
+  // is the unit's first, or built a block of a class none before it did. A
+  // unit publishes what each of its lowerings does alike, and the class of
+  // every generate block any of them built (LRM 27) with what is declared in
+  // it, so a lowering adding nothing need not be declared to state the unit.
+  [[nodiscard]] auto AddsTo(
+      const std::string& unit_name,
+      std::span<const support::DefPath> block_classes) const -> bool {
+    const UnitSignature* held = Find(unit_name);
+    if (held == nullptr) return true;
+    const auto* element = std::get_if<PublishedDesignElement>(&held->unit);
+    return element != nullptr &&
+           std::ranges::any_of(
+               block_classes, [&](const support::DefPath& class_path) {
+                 return element->FindScopeClass(class_path) == nullptr;
+               });
+  }
+
+  // Records what a lowering adding to its unit publishes, under the unit's
+  // name, as soon as it is declared, so what is held is one signature per unit
+  // whatever the number of its lowerings. The first lowering of a unit
   // publishes for it, and each later one adds the blocks it built that none
   // before it did.
   void RecordSignature(UnitSignature published) {
@@ -49,6 +67,22 @@ class UnitSignatures {
     } else {
       PublishBlocksBuiltBy(held->second, published);
     }
+  }
+
+  // Holds what one lowering of a unit declares to what the unit publishes,
+  // once every unit is stated, and throws where the two differ. The first
+  // lowering of every unit published for it, so an absent unit is a compiler
+  // bug.
+  void VerifyPublishedAlike(const UnitSignature& declared) const {
+    const UnitSignature* unit = Find(declared.unit_name);
+    if (unit == nullptr) {
+      throw InternalError(
+          std::format(
+              "UnitSignatures::VerifyPublishedAlike: unit '{}' was never "
+              "stated, and one of its lowerings is being lowered",
+              declared.unit_name));
+    }
+    VerifyPublishesAsItsUnit(*unit, declared);
   }
 
   // Puts what each unit publishes in path order, once every lowering of the

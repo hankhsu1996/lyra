@@ -6,7 +6,7 @@
 // is made. Each body is a compiled unit of its own, holding its own code and
 // stating the class the unit published, and reads the unit's signature once.
 // N is how many blocks the loop counts out.
-// @each-adds: bodies 1, files, bytes, hir.lowerings 1,
+// @each-adds: bodies 1, files, bytes, hir.lowerings 1, hir.declarations 2,
 // @each-adds: mir.classes, mir.constructors, mir.callables, mir.fields,
 // @each-adds: mir.constants, mir.types,
 // @each-adds: mir.referenced declarations 1,

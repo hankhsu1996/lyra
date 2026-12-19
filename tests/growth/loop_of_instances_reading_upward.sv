@@ -4,7 +4,8 @@
 //
 // The front end shares no elaborated body a name leaves upward, so each
 // instance is lowered to HIR on its own and found to come out as the one body.
-// @each-adds: hir.lowerings 1, hir.members read, hir.entries walked
+// @each-adds: hir.lowerings 1, hir.declarations 2, hir.members read,
+// @each-adds: hir.entries walked
 // @each-adds: design root.construction records 1
 module Leaf (input var bit c, output int o);
   always @(posedge c) o <= Top.seed;

@@ -300,14 +300,22 @@ struct UnitSignature {
 
 // Takes into `unit`, what a unit published for its first lowering, what
 // `later`, the signature of a later one grouped into the unit, publishes
-// besides: the
-// class of each generate block its objects built and no earlier one did, and
-// what is declared in that block. Which blocks a construction built is no part
-// of what a unit is (LRM 27.5), so lowerings of one unit may each have
-// built blocks the others did not, and the unit publishes every one. What both
-// publish is one declaration, since grouping compared it, and anything else
-// is a fault in the grouping.
+// besides: the class of each generate block its objects built and no earlier
+// one did, and what is declared in that block. Which blocks a construction
+// built is no part of what a unit is (LRM 27.5), so lowerings of one unit may
+// each have built blocks the others did not, and the unit publishes every
+// one. What both publish is one declaration, since grouping compared it, and
+// each lowering is held to that as its body is lowered.
 void PublishBlocksBuiltBy(UnitSignature& unit, const UnitSignature& later);
+
+// Throws where `lowering`, what one lowering grouped into `unit` declares,
+// publishes anything differently from the unit: a declaration the unit lacks
+// or states otherwise, or one the unit declares outside every block that the
+// lowering lacks. Grouping found the two alike by comparing what it writes of
+// each, which a declaration it fails to write leaves unseen, so the whole of
+// each is compared here, and nothing of it is written.
+void VerifyPublishesAsItsUnit(
+    const UnitSignature& unit, const UnitSignature& lowering);
 
 // `signature` with the classes, covergroups and generate blocks it publishes
 // listed by path. A unit's lowerings each list what they publish in the order

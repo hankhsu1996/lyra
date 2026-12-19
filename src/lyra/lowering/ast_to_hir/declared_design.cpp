@@ -563,9 +563,9 @@ struct InstanceOwner {
 };
 
 // What one lowering is of, as rustc's AST lowering takes one owner at a time.
-// Its declarations are made from it at the barrier, published and let go, and
-// made from it again in its turn, so no lowering's declarations are held while
-// another lowers.
+// Its declarations are made from it in its turn, and, where it adds to what its
+// unit publishes, at the barrier as well, published and let go there, so no
+// lowering's declarations are held while another lowers.
 using LoweringOwner = std::variant<NamespaceOwner, InstanceOwner>;
 
 // Everything a lowering reads of the front end, as rustc's resolver hands AST
@@ -645,10 +645,8 @@ struct FrontEndForLowering {
   // Declares every unit the design has in the units grouping found, into
   // `signatures`, and gives what each lowering is of, in the order they lower.
   // Every lowering of a unit publishes what the unit does, and the unit takes
-  // in the class of each generate block only a later one built; one stating
-  // anything else means grouping compared less than a lowering publishes,
-  // which is this compiler's defect, and every compile looks for it. Whether
-  // any failed is the sink's answer.
+  // in the class of each generate block only a later one built. Whether any
+  // failed is the sink's answer.
   auto DeclareEveryUnit(
       const LowerCompilationFacts& front_end_facts,
       const std::vector<const slang::ast::InstanceSymbol*>& lowered,
@@ -702,8 +700,20 @@ struct FrontEndForLowering {
     // This is the design-scope reading of the same ordering a single unit
     // already applies to its own declarations. A declaration reads only its own
     // unit, so nothing orders this pass and no cycle among units can arise, and
-    // what a lowering declared is let go once it has published.
+    // what a lowering declared is let go once it has published. A unit is
+    // stated by the lowerings adding to it, and every other lowering is
+    // declared in its own turn alone.
     for (const LoweringOwner& owner : owners) {
+      const bool adds = std::visit(
+          Overloaded{
+              [](const NamespaceOwner&) { return true; },
+              [&](const InstanceOwner& lowered) {
+                return signatures.AddsTo(
+                    unit_names->NameOf(*lowered.instance),
+                    unit_names->BlockClassPathsOf(*lowered.instance));
+              }},
+          owner);
+      if (!adds) continue;
       const std::unique_ptr<UnitLowerer> lowerer = LowererOf(owner);
       if (!lowerer->Declare(sink)) {
         continue;
@@ -820,8 +830,8 @@ auto DeclaredDesign::LoweringCount() const -> std::size_t {
 // Which of the published signatures a unit depends on is the set its bodies
 // read: a name first reached from inside a body is reached after any set fixed
 // in advance, and whether a name is on a signature does not depend on who
-// asked. The lowering declares again first, as it did at the barrier, so what
-// it declared is held for its turn alone.
+// asked. The lowering declares first, so what it declared is held for its turn
+// alone.
 auto DeclaredDesign::LowerAt(std::size_t index, diag::DiagnosticSink& sink)
     -> std::optional<hir::Lowering> {
   const base::WorkStage stage("hir");

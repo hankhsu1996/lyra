@@ -80,6 +80,7 @@ class UnitNames final : public InstanceNames {
   UnitNames(
       std::unordered_map<const slang::ast::InstanceBodySymbol*, std::uint64_t>
           unit_of,
+      std::unordered_map<std::uint64_t, std::string> unit_names,
       BlockClasses block_class_of,
       std::unordered_map<
           const slang::ast::InstanceBodySymbol*,
@@ -89,6 +90,7 @@ class UnitNames final : public InstanceNames {
           virtual_interface_instances,
       const GenerateConstructs& generates)
       : unit_of_(std::move(unit_of)),
+        unit_names_(std::move(unit_names)),
         block_class_of_(std::move(block_class_of)),
         serving_body_of_(std::move(serving_body_of)),
         virtual_interface_instances_(std::move(virtual_interface_instances)),
@@ -102,6 +104,11 @@ class UnitNames final : public InstanceNames {
   [[nodiscard]] auto BlockStepOf(const slang::ast::GenerateBlockSymbol& block)
       const -> support::GenerateBlockStep override;
 
+  // The class path of every generate block the lowering of `inst` built, as
+  // its unit publishes the block's class.
+  [[nodiscard]] auto BlockClassPathsOf(const slang::ast::InstanceSymbol& inst)
+      const -> std::vector<support::DefPath>;
+
  private:
   // The body whose lowering serves `body`.
   [[nodiscard]] auto ServingBodyOf(const slang::ast::InstanceBodySymbol& body)
@@ -110,6 +117,8 @@ class UnitNames final : public InstanceNames {
   // The digest of the unit of each lowering, by the body it is lowered from.
   std::unordered_map<const slang::ast::InstanceBodySymbol*, std::uint64_t>
       unit_of_;
+  // The name of each unit, by its digest.
+  std::unordered_map<std::uint64_t, std::string> unit_names_;
   BlockClasses block_class_of_;
   // The body of the instance of the design serving each body of a virtual
   // interface instance, or inside one, where the design holds an instance
