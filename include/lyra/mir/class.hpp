@@ -59,9 +59,12 @@ using StorageLocation = std::variant<ClassFieldTarget, StaticVariableId>;
 // Where a reader by name finds a described data object's value, as a DWARF
 // entry states a location or a constant value (`DW_AT_location`,
 // `DW_AT_const_value`): in storage, where it lies and the bodies reaching
-// storage of its type; or, for a constant every object of the body holds
-// alike, the value itself in the reader's terms (LRM 38.15) -- the binary
-// digits of an integral value from the most significant, a real, or a text --
+// storage of its type -- for a constant each object holds, the reading body
+// alone, since it holds the value elaboration gave it for the whole run (LRM
+// 37.28 detail 1); or, for a constant every object of the body holds alike,
+// the value itself in the reader's terms (LRM 38.15) -- the binary digits of
+// an integral value from the most significant, without the 0 digits leading
+// them, which a reader puts back up to the value's width, a real, or a text --
 // or none where no format carries it, as for an unpacked aggregate, or where
 // no constant is yet formed of its type.
 struct StoredValue {
@@ -69,6 +72,12 @@ struct StoredValue {
   DataObjectOperations operations;
 
   auto operator==(const StoredValue&) const -> bool = default;
+};
+struct StoredConstant {
+  StorageLocation location;
+  CallableId read;
+
+  auto operator==(const StoredConstant&) const -> bool = default;
 };
 struct FixedBits {
   std::string binary_digits;
@@ -88,8 +97,8 @@ struct FixedText {
 struct NoValue {
   auto operator==(const NoValue&) const -> bool = default;
 };
-using DescribedValue =
-    std::variant<StoredValue, FixedBits, FixedReal, FixedText, NoValue>;
+using DescribedValue = std::variant<
+    StoredValue, StoredConstant, FixedBits, FixedReal, FixedText, NoValue>;
 
 // One data object a scope describes (LRM 21.7.1.2, 37.28): what its
 // declaration states -- the identifier it is declared under, the net type it

@@ -99,9 +99,9 @@ struct DeclaredParameter {
 // holds, read by the bodies compiled for that storage's type, or, for a
 // constant every object of one body holds alike, given as the value itself in
 // the reader's terms (LRM 38.15) -- a run of bits written as binary digits from
-// the most significant, a real, or a text -- or none where no format the
-// reader asks for carries it, as for an unpacked aggregate, or where no
-// constant is yet formed of its type.
+// the most significant, without the 0 digits leading them, a real, or a text --
+// or none where no format the reader asks for carries it, as for an unpacked
+// aggregate, or where no constant is yet formed of its type.
 enum class DataObjectValue : std::uint8_t {
   kStored,
   kBits,

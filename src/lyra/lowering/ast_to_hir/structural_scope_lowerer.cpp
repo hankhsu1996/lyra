@@ -1891,8 +1891,11 @@ auto StructuralScopeLowerer::DescribeMember(
     return take(DescribedConstantOf(
         *specparam, specparam->getValue(), lexical_scope, frame));
   }
+  // A parameter every object of the unit holds alike is read as the constant
+  // it settled to, as the body's own code reads it.
   if (const auto* parameter = member.as_if<slang::ast::ParameterSymbol>();
-      parameter != nullptr && !owner_->HeldByEachObject(*parameter)) {
+      parameter != nullptr && (!owner_->HeldByEachObject(*parameter) ||
+                               owner_->HeldAlike(*parameter))) {
     return take(DescribedConstantOf(
         *parameter, parameter->getValue(), lexical_scope, frame));
   }

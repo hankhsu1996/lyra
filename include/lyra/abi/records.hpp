@@ -288,10 +288,11 @@ struct DataObjectOperations {
 // it is a variable declared `const` (LRM 6.20.6), whether it is the name a
 // `ref` port gives the variable connected to it (LRM 37.15), and where its
 // value is found: in its storage, through the bodies reaching storage of its
-// type and where that storage lies, or, for a constant every object of the
+// type and where that storage lies -- for a constant each object holds, the
+// reading body alone, the rest none -- or, for a constant every object of the
 // body holds alike, in `fixed_text` -- binary digits from the most significant,
-// or a text -- or `fixed_real`. Each enumeration is held as the number a
-// constant record writes.
+// without the 0 digits leading them, or a text -- or `fixed_real`. Each
+// enumeration is held as the number a constant record writes.
 struct DataObjectRecord {
   const char* identifier = nullptr;
   const LexicalScopeRecord* enclosing = nullptr;

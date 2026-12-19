@@ -246,6 +246,18 @@ void SetEntries(
   }
 }
 
+// The member `at` of the record of the bodies reaching storage: the address of
+// `body`, or none where none is given.
+template <typename Member>
+auto OperationEntry(
+    const mir::CompilationUnit& unit, std::optional<mir::CallableId> body,
+    Member abi::DataObjectOperations::* at) -> mir::ConstantValue {
+  if (!body.has_value()) return mir::NullConstant();
+  return mir::AddressConstant(
+      mir::FunctionRef{.callable = *body},
+      mir::LibraryRecordMemberType(unit, at));
+}
+
 //   {&settle, &read, &write, &force, &release, &subscribe}
 //
 // The bodies reaching storage of one type, which every data object of that
@@ -258,10 +270,7 @@ auto DataObjectOperationsConstant(
   const auto code = [&]<typename Member>(
                         mir::CallableId body,
                         Member DataObjectOperations::* at) {
-    record.Set(
-        at, mir::AddressConstant(
-                mir::FunctionRef{.callable = body},
-                mir::LibraryRecordMemberType(unit, at)));
+    record.Set(at, OperationEntry(unit, body, at));
   };
   code(operations.settle, &DataObjectOperations::settle);
   code(operations.read, &DataObjectOperations::read);
@@ -269,6 +278,27 @@ auto DataObjectOperationsConstant(
   code(operations.force, &DataObjectOperations::force);
   code(operations.release, &DataObjectOperations::release);
   code(operations.subscribe, &DataObjectOperations::subscribe);
+  return std::move(record).Intern();
+}
+
+//   {nullptr, &read, nullptr, nullptr, nullptr, nullptr}
+//
+// The same for a constant each object holds, which is read and nothing else.
+auto ConstantOperationsConstant(
+    const mir::CompilationUnit& unit, mir::CallableId read) -> mir::ConstantId {
+  using abi::DataObjectOperations;
+  mir::LibraryRecordBuilder<DataObjectOperations> record(unit);
+  const auto none = [&]<typename Member>(Member DataObjectOperations::* at) {
+    record.Set(at, OperationEntry(unit, std::nullopt, at));
+  };
+  none(&DataObjectOperations::settle);
+  record.Set(
+      &DataObjectOperations::read,
+      OperationEntry(unit, read, &DataObjectOperations::read));
+  none(&DataObjectOperations::write);
+  none(&DataObjectOperations::force);
+  none(&DataObjectOperations::release);
+  none(&DataObjectOperations::subscribe);
   return std::move(record).Intern();
 }
 
@@ -358,6 +388,12 @@ auto DataObjectRecordConstant(
           [&](const mir::StoredValue& stored) {
             operations = AddressOf(
                 unit, DataObjectOperationsConstant(unit, stored.operations));
+            location = stored.location;
+            return support::DataObjectValue::kStored;
+          },
+          [&](const mir::StoredConstant& stored) {
+            operations =
+                AddressOf(unit, ConstantOperationsConstant(unit, stored.read));
             location = stored.location;
             return support::DataObjectValue::kStored;
           },

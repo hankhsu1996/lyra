@@ -23,4 +23,12 @@ class UnitLowerer;
     UnitLowerer& owner, hir::TypeId value, mir::TypeId storage)
     -> mir::DataObjectOperations;
 
+// The one of those bodies that reads, alone: what a constant each object holds
+// is reached through, since it holds the value elaboration gave it for the
+// whole run (LRM 37.28 detail 1). The operations of a variable of the same
+// types share it.
+[[nodiscard]] auto DataObjectReadOf(
+    UnitLowerer& owner, hir::TypeId value, mir::TypeId storage)
+    -> mir::CallableId;
+
 }  // namespace lyra::lowering::hir_to_mir

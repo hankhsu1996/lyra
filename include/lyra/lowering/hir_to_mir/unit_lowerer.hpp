@@ -768,10 +768,10 @@ class UnitLowerer {
     return unit_.GetClass(id).base;
   }
 
-  // The bodies reaching a part of a value of each type a description has
-  // reached so far.
+  // Each body reaching a part of a value of a type that a description has
+  // asked for so far, by the type and the body.
   [[nodiscard]] auto PartBodiesByType()
-      -> std::unordered_map<hir::TypeId, PartBodies>& {
+      -> std::map<std::pair<hir::TypeId, PartBody>, mir::CallableId>& {
     return part_bodies_;
   }
 
@@ -787,6 +787,14 @@ class UnitLowerer {
   [[nodiscard]] auto DataObjectOperationsByType() -> std::map<
       std::pair<hir::TypeId, mir::TypeId>, mir::DataObjectOperations>& {
     return data_object_operations_;
+  }
+
+  // The body reading a data object a description has reached so far, by the
+  // type of its value and the type of its storage, which a constant each
+  // object holds is read through alone.
+  [[nodiscard]] auto DataObjectReadsByType()
+      -> std::map<std::pair<hir::TypeId, mir::TypeId>, mir::CallableId>& {
+    return data_object_reads_;
   }
 
   // The function answering where a write of storage of each type is told,
@@ -970,10 +978,12 @@ class UnitLowerer {
   // holds the only authoritative class representation.
   base::SymbolTable<mir::ClassId, ClassShape> declarations_;
   std::unordered_map<hir::TypeId, mir::CallableId> assignment_pattern_texts_;
-  std::unordered_map<hir::TypeId, PartBodies> part_bodies_;
+  std::map<std::pair<hir::TypeId, PartBody>, mir::CallableId> part_bodies_;
   std::unordered_map<hir::TypeId, mir::CallableId> unformatted_forms_;
   std::map<std::pair<hir::TypeId, mir::TypeId>, mir::DataObjectOperations>
       data_object_operations_;
+  std::map<std::pair<hir::TypeId, mir::TypeId>, mir::CallableId>
+      data_object_reads_;
   std::unordered_map<mir::TypeId, mir::CallableId> reports_to_;
 };
 

@@ -1146,6 +1146,10 @@ class MirDumper {
                            operations.release.value,
                            operations.subscribe.value);
               },
+              [&](const StoredConstant& stored) {
+                return " at=" + location(stored.location) +
+                       std::format(" read=Callable[{}]", stored.read.value);
+              },
               [](const FixedBits& bits) {
                 return std::format(" value='b{}", bits.binary_digits);
               },

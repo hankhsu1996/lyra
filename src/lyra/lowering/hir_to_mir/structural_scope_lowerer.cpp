@@ -2670,22 +2670,25 @@ auto DeclaredStructuralDataObject(const hir::StructuralDataObjectDecl& decl)
 }
 
 // The bits of `bits` as binary digits from the most significant, an x or a z
-// for an unknown bit (LRM 21.2.1.2).
+// for an unknown bit (LRM 21.2.1.2), without the 0 digits leading them, which a
+// reader puts back up to the value's width; a value of 0 is the one digit 0. So
+// the record of a value follows its bits up to the highest that is not 0,
+// never its width.
 auto BinaryDigitsOf(const hir::IntegralConstant& bits) -> std::string {
   const auto bit = [](const std::vector<std::uint64_t>& words,
                       std::uint32_t at) {
     return at / 64 < words.size() && ((words[at / 64] >> (at % 64)) & 1U) != 0;
   };
   std::string digits;
-  digits.reserve(bits.width);
   for (std::uint32_t at = bits.width; at-- > 0;) {
     const bool value = bit(bits.value_words, at);
     if (bit(bits.state_words, at)) {
       digits.push_back(value ? 'x' : 'z');
-    } else {
+    } else if (value || !digits.empty()) {
       digits.push_back(value ? '1' : '0');
     }
   }
+  if (digits.empty()) digits.push_back('0');
   return digits;
 }
 
@@ -2829,6 +2832,18 @@ void DescribeScope(
                   const DescribedCell cell =
                       DescribedCellOf(lowerer, stored.cell);
                   const DeclaredDataObject& declared = cell.declared;
+                  // A parameter each object holds is a constant, which a
+                  // reader only reads.
+                  const mir::DescribedValue value =
+                      object.parameter.has_value()
+                          ? mir::DescribedValue{mir::StoredConstant{
+                                .location = cell.location,
+                                .read = DataObjectReadOf(
+                                    owner, stored.type, cell.storage)}}
+                          : mir::DescribedValue{mir::StoredValue{
+                                .location = cell.location,
+                                .operations = DataObjectOperationsOf(
+                                    owner, stored.type, cell.storage)}};
                   return mir::DescribedDataObject{
                       .identifier = std::string{declared.identifier},
                       .net_type = declared.net_type,
@@ -2838,10 +2853,7 @@ void DescribeScope(
                       .typespec = typespec_constant(declared.typespec),
                       .ports = stored.ports,
                       .enclosing = enclosing(declared.lexical_scope),
-                      .value = mir::StoredValue{
-                          .location = cell.location,
-                          .operations = DataObjectOperationsOf(
-                              owner, stored.type, cell.storage)}};
+                      .value = value};
                 },
                 [&](const hir::DescribedConstant& fixed) {
                   return mir::DescribedDataObject{
