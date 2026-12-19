@@ -32,8 +32,17 @@ enum class ParameterValueSource {
 // those its objects are handed, in the order the body declares them.
 struct ParametersOfInstance {
   std::vector<const slang::ast::ParameterSymbol*> supplied;
-  std::unordered_map<const slang::ast::ParameterSymbol*, ParameterValueSource>
-      sources;
+  // Where each declaration an object is handed or works out takes its value
+  // from, by where the declaration is written. The front end makes a block's
+  // parameters, and the index of the loop building it, anew in each block
+  // (LRM 27.4), and no copy can be given a value from outside (LRM 27.2,
+  // 6.20.4), so every copy of a declaration takes its value from one place.
+  // Every declaration missing here is settled at elaboration.
+  std::unordered_map<slang::SourceLocation, ParameterValueSource> sources;
+
+  // Where `param`, or any other copy of its declaration, takes its value from.
+  [[nodiscard]] auto ValueSourceOf(
+      const slang::ast::ParameterSymbol& param) const -> ParameterValueSource;
 };
 
 // Where each value parameter of `inst`'s body takes its value from, read off
@@ -50,8 +59,9 @@ struct ParametersOfInstance {
 // compiled, so two reals agree only where every bit does.
 class ParametersHeldAlike {
  public:
-  // Merges in what the objects of one instance the unit is compiled for hold.
-  void MergeIn(const ParametersOfInstance& parameters);
+  // Merges in what the objects of `inst`, an instance the unit is compiled
+  // for, hold.
+  void MergeIn(const slang::ast::InstanceSymbol& inst);
 
   // Whether every copy of the declaration `param` is a copy of holds one value.
   [[nodiscard]] auto HoldsAlike(const slang::ast::ParameterSymbol& param) const

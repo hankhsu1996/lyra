@@ -24,7 +24,7 @@
 #include "lyra/compiler/lower_design.hpp"
 #include "lyra/diag/sink.hpp"
 #include "lyra/hir/lowering.hpp"
-#include "lyra/hir/lowering_values.hpp"
+#include "lyra/hir/namespace_values.hpp"
 #include "lyra/hir/unit_signature.hpp"
 #include "lyra/hir/unit_signatures.hpp"
 #include "lyra/source/source_manager.hpp"
@@ -42,11 +42,10 @@ auto Namespace(std::string name) -> UnitSignature {
 
 TEST(SignatureReaderTest, EveryAnswerIsRecordedAndTheReadersOwnIsNot) {
   UnitSignatures published;
-  std::vector<UnitSignature> units;
-  units.push_back(Namespace("P"));
-  units.push_back(Namespace("Own"));
-  published.PublishSignatures(std::move(units));
-  published.PublishValues("P", LoweringValues{});
+  published.RecordSignature(Namespace("P"));
+  published.RecordSignature(Namespace("Own"));
+  published.PutInPathOrder();
+  published.RecordValues("P", NamespaceValues{});
 
   SignatureReads reads;
   const SignatureReader reader(published, "Own", reads);

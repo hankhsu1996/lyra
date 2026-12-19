@@ -12,6 +12,7 @@
 // @each-adds: lir.declared classes 1, mir.constants 1, mir.static data
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
+// @each-adds: design root.unit signatures 1, design root.construction records 1
 module Child #(parameter int W = 1) (input logic [W-1:0] d, output logic q);
   assign q = ^d;
 endmodule

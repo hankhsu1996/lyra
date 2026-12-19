@@ -16,6 +16,7 @@
 // @each-adds: mir.statements 80
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
+// @each-adds: design root.construction records 1
 module Child #(parameter int P = 0) (input logic [63:0] d, output logic [63:0] q);
   always_comb q = 64'(d[P:0]);
 endmodule

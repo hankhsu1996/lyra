@@ -549,12 +549,11 @@ auto UnitLowerer::DisableTargetFrom(
   // own. One a scope enclosing the reader minted, or one of another unit, is
   // reached through what the scope declaring it published, so the route runs
   // down to the target itself, and that path is what it was published by.
-  const auto minted_frame = minted.has_value()
-                                ? scope_frames_.find(minted->owner)
-                                : scope_frames_.end();
+  const std::optional<ScopeFrameId> minted_frame =
+      minted.has_value() ? FindScopeFrame(*minted->owner) : std::nullopt;
   const bool minted_in_own_scope = [&] {
-    if (minted_frame == scope_frames_.end()) return false;
-    const auto hops = frame.HopsTo(minted_frame->second);
+    if (!minted_frame.has_value()) return false;
+    const auto hops = frame.HopsTo(*minted_frame);
     return hops.has_value() && hops->value == 0;
   }();
   std::optional<ScopeRoute> route;
@@ -712,9 +711,8 @@ auto UnitLowerer::StartOf(
       !StandsInAnotherInstance(*head_in)) {
     return RouteOrigin{.start = FromReader{}, .written = written.path};
   }
-  const std::optional<ClimbAnchor>& climb =
-      environment_.LandingOf(found, written);
-  if (!climb.has_value()) {
+  const ClimbAnchor* climb = environment_.LandingOf(found, written);
+  if (climb == nullptr) {
     return RouteOrigin{.start = FromReader{}, .written = written.path};
   }
   return RouteOrigin{
@@ -1054,9 +1052,9 @@ auto UnitLowerer::RouteSelecting(
   // the reader's own, what the reader states of it is what it published, as
   // of every scope a route meets the reader at above its own (below).
   if (selected_blocks.empty() && reader_ancestors.contains(&target)) {
-    if (const auto it = scope_frames_.find(&target);
-        it != scope_frames_.end()) {
-      if (const auto hops = frame.HopsTo(it->second)) {
+    if (const std::optional<ScopeFrameId> target_frame =
+            FindScopeFrame(target)) {
+      if (const auto hops = frame.HopsTo(*target_frame)) {
         return ScopeRoute{
             .base = hir::InUnitBase{.hops = *hops},
             .steps = {},
@@ -1138,9 +1136,8 @@ auto UnitLowerer::RouteSelecting(
     // which the caller states.
     if (next != nullptr && reader_ancestors.contains(next) &&
         selected_blocks.empty()) {
-      const auto met = scope_frames_.find(next);
-      const auto hops =
-          met != scope_frames_.end() ? frame.HopsTo(met->second) : std::nullopt;
+      const std::optional<ScopeFrameId> met = FindScopeFrame(*next);
+      const auto hops = met.has_value() ? frame.HopsTo(*met) : std::nullopt;
       if (!hops.has_value()) return std::nullopt;
       // From the topmost hop onto a generate block down, every hop is the one
       // the scope above it published, and the walk stands on what the scope
@@ -1634,8 +1631,10 @@ auto UnitLowerer::RouteToInstance(
 auto UnitLowerer::ReachInstance(
     const slang::ast::Scope& scope, const WalkFrame& frame, source::Span span)
     -> diag::Result<hir::InstanceReach> {
-  if (!LaidOutByAnotherUnit(scope)) {
-    if (const auto hops = frame.HopsTo(LookupScopeFrame(scope))) {
+  // A scope enclosing the reader is open while the reader lowers, and is
+  // climbed to; any other is reached as a type of another instance is.
+  if (const std::optional<ScopeFrameId> held = FindScopeFrame(scope)) {
+    if (const auto hops = frame.HopsTo(*held)) {
       return hir::InstanceReach{*hops};
     }
   }

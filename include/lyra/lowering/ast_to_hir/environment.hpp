@@ -9,11 +9,13 @@
 // hands it. So an instance is its body's text and this record, as a closure is
 // its code and its captures.
 //
-// The record is worked out once, from the instance, before any unit is
-// lowered, and the lowering of the body takes every such fact from it and
-// from nowhere else. A fact the lowering asks for and the record does not
-// hold is one the walk filling the record missed, which is this compiler's
-// defect and is reported as one.
+// The record is worked out from the instance when its lowering starts, and
+// the lowering of the body takes every such fact from it and from nowhere
+// else. It holds the names that leave the instance and not those that stay
+// inside, as a closure's captures hold no local, so a name it does not hold is
+// one the body resolves within itself. Any other fact the lowering asks for and
+// the record does not hold is one the walk filling the record missed, which is
+// this compiler's defect and is reported as one.
 
 #include <optional>
 #include <unordered_map>
@@ -53,10 +55,10 @@ class Environment {
   // reaches nothing outside itself through an instance.
   Environment() = default;
 
-  // Each name of `names` written more than once is kept as it was first
+  // Each name of `leaving` written more than once is kept as it was first
   // written, which is where every later one lands too.
   Environment(
-      const std::vector<NameUse>& names, ParametersOfInstance parameters,
+      const std::vector<LeavingName>& leaving, ParametersOfInstance parameters,
       ClassHomes class_homes,
       const std::vector<const slang::ast::ParameterSymbol*>& foreign_parameters,
       PortBindings ports);
@@ -66,7 +68,7 @@ class Environment {
   [[nodiscard]] auto LandingOf(
       const slang::ast::Symbol& found,
       const slang::ast::HierarchicalReference& written) const
-      -> const std::optional<ClimbAnchor>&;
+      -> const ClimbAnchor*;
 
   // Where the body starts reaching `scope`, the scope of another instance
   // declaring a class or covergroup it uses, or nothing where it cannot.
@@ -87,22 +89,18 @@ class Environment {
   }
 
  private:
-  std::unordered_map<WrittenName, std::optional<ClimbAnchor>, WrittenName::Hash>
-      landings_;
+  std::unordered_map<WrittenName, ClimbAnchor, WrittenName::Hash> landings_;
   ParametersOfInstance parameters_;
   ClassHomes class_homes_;
   std::unordered_set<const slang::ast::ParameterSymbol*> foreign_parameters_;
   PortBindings ports_;
 };
 
-class ElaboratedInstances;
-
 // What the body `inst` is read through reaches outside itself, resolved for
 // `inst`: where each name it writes lands, where it starts reaching each class
 // another instance declares, what each parameter of another instance it reads
 // settled to, and what each of its interface ports is bound to.
-[[nodiscard]] auto EnvironmentOf(
-    const slang::ast::InstanceSymbol& inst,
-    const ElaboratedInstances& instances) -> Environment;
+[[nodiscard]] auto EnvironmentOf(const slang::ast::InstanceSymbol& inst)
+    -> Environment;
 
 }  // namespace lyra::lowering::ast_to_hir

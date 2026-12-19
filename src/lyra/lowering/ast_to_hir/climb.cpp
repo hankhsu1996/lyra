@@ -213,11 +213,12 @@ auto ClimbOutOf(
       .carries = ClassScopesAlong(found, written)};
 }
 
-auto CarriedLandingsOf(std::span<const ClimbAnchor> climbs) -> CarriedLandings {
+auto CarriedLandingsOf(std::span<const ClimbAnchor> landings)
+    -> CarriedLandings {
   CarriedLandings carried;
-  for (const ClimbAnchor& climb : climbs) {
-    for (const slang::ast::Scope* scope : climb.carries) {
-      carried.try_emplace(scope, climb.scope);
+  for (const ClimbAnchor& landing : landings) {
+    for (const slang::ast::Scope* scope : landing.carries) {
+      carried.try_emplace(scope, landing.scope);
     }
   }
   return carried;

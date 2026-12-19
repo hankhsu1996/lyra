@@ -1114,10 +1114,11 @@ namespace {
 
 // One body of a compiled unit, named by both: the unit, which is what it
 // publishes and what every referrer names, and the body it is compiled to,
-// which is what an object is made of.
+// which is what an object is made of. Both names are held by the record of the
+// lowering they are read from.
 struct BodyRef {
-  std::string unit;
-  std::string body;
+  std::string_view unit;
+  std::string_view body;
 
   auto operator==(const BodyRef&) const -> bool = default;
 };
@@ -1132,7 +1133,9 @@ auto ObjectEntry(
     mir::TypeId entry) -> mir::ConstantValue {
   return mir::AddressConstant(
       mir::ExternalObjectEntryRef{
-          .unit_name = made.unit, .body_name = made.body, .block = built},
+          .unit_name = std::string{made.unit},
+          .body_name = std::string{made.body},
+          .block = built},
       entry);
 }
 
@@ -1221,7 +1224,7 @@ class ConstructionTables {
   // for the body's own, the generate, and one place of it, or every place
   // where `place` is none.
   struct GeneratePlace {
-    std::string body;
+    std::string_view body;
     std::optional<hir::BlockBodyId> scope;
     std::size_t generate = 0;
     std::optional<std::size_t> place;
@@ -1233,23 +1236,38 @@ class ConstructionTables {
       return at;
     }
 
+    // The whole generate this place is one place of.
+    [[nodiscard]] auto Whole() const -> GeneratePlace {
+      GeneratePlace whole = *this;
+      whole.place = std::nullopt;
+      return whole;
+    }
+
     auto operator<=>(const GeneratePlace&) const = default;
   };
 
-  // Records, for every place of every scope the design builds, each block
-  // built there, under the place and under the whole generate.
+  // A block built at the place `place` of a generate.
+  struct BuiltBlock {
+    std::size_t place = 0;
+    const hir::PlacedBlock* block = nullptr;
+  };
+
+  // Records, for every generate of every scope the design builds, each block
+  // built at each of its places.
   void Gather(
-      const std::string& body, std::optional<hir::BlockBodyId> scope,
+      std::string_view body, std::optional<hir::BlockBodyId> scope,
       const hir::ConstructionTable& layout) {
     const std::span<const hir::GeneratePlaces> generates = layout.Generates();
     for (std::size_t g = 0; g < generates.size(); ++g) {
       for (std::size_t k = 0; k < generates[g].places.size(); ++k) {
         const hir::PlacedBlock& block = generates[g].places[k];
         if (!block.body.has_value()) continue;
-        const GeneratePlace generate{
-            .body = body, .scope = scope, .generate = g, .place = std::nullopt};
-        built_at_[generate].push_back(&block);
-        built_at_[generate.At(k)].push_back(&block);
+        built_at_[GeneratePlace{
+                      .body = body,
+                      .scope = scope,
+                      .generate = g,
+                      .place = std::nullopt}]
+            .push_back(BuiltBlock{.place = k, .block = &block});
         Gather(body, block.body, block.made);
       }
     }
@@ -1283,12 +1301,15 @@ class ConstructionTables {
     // it built none at, which it never reads.
     if (!answering_.insert(at).second) return std::nullopt;
     std::optional<Entry> held;
-    if (const auto built = built_at_.find(at); built != built_at_.end()) {
+    if (const auto built = built_at_.find(at.Whole());
+        built != built_at_.end()) {
       std::vector<Entry> entries;
-      for (const hir::PlacedBlock* block : built->second) {
-        entries.push_back(EntryOf(owner, *block));
+      for (const BuiltBlock& found : built->second) {
+        if (at.place.has_value() && found.place != *at.place) continue;
+        entries.push_back(EntryOf(owner, *found.block));
       }
-      if (std::ranges::all_of(entries, [&](const Entry& entry) {
+      if (!entries.empty() &&
+          std::ranges::all_of(entries, [&](const Entry& entry) {
             return entry == entries.front();
           })) {
         held = entries.front();
@@ -1477,7 +1498,7 @@ class ConstructionTables {
     return found->second;
   }
 
-  [[nodiscard]] auto EntryTypeOf(const std::string& unit) const -> mir::TypeId {
+  [[nodiscard]] auto EntryTypeOf(std::string_view unit) const -> mir::TypeId {
     const auto found = entry_types_->find(unit);
     if (found == entry_types_->end()) {
       throw InternalError(
@@ -1494,9 +1515,10 @@ class ConstructionTables {
   const DesignInstantiations* instantiations_;
   const SuppliedPieces* supplied_;
   const std::map<std::string, mir::TypeId, std::less<>>* entry_types_;
-  std::map<std::string, mir::ConstantId, std::less<>> of_lowering_;
-  // Every block built at each place of every scope the design builds.
-  std::map<GeneratePlace, std::vector<const hir::PlacedBlock*>> built_at_;
+  // The table of each lowering stated so far, by the lowering's name.
+  std::map<std::string_view, mir::ConstantId> of_lowering_;
+  // Every block built at each generate of every scope the design builds.
+  std::map<GeneratePlace, std::vector<BuiltBlock>> built_at_;
   // The one entry each place, or each generate, holds wherever a block was
   // built at it, once worked out.
   std::map<GeneratePlace, std::optional<Entry>> uniform_entries_;

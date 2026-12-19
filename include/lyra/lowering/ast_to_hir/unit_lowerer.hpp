@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <map>
 #include <optional>
@@ -56,13 +57,14 @@
 #include "lyra/lowering/ast_to_hir/coverage_items.hpp"
 #include "lyra/lowering/ast_to_hir/coverage_library.hpp"
 #include "lyra/lowering/ast_to_hir/declaration_scopes.hpp"
-#include "lyra/lowering/ast_to_hir/elaborated_instances.hpp"
+#include "lyra/lowering/ast_to_hir/environment.hpp"
 #include "lyra/lowering/ast_to_hir/evaluator_answer.hpp"
 #include "lyra/lowering/ast_to_hir/generate_construct.hpp"
 #include "lyra/lowering/ast_to_hir/parameter_value_source.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
 #include "lyra/lowering/ast_to_hir/std_classes.hpp"
+#include "lyra/lowering/ast_to_hir/unit_grouping.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
 #include "lyra/source/span.hpp"
@@ -125,12 +127,6 @@ struct StructuralDataObjectBinding {
   hir::StructuralDataObjectId var_id{};
 };
 
-// Keyed by `ValueSymbol`, the common base of a variable and a net: both are
-// named structural signals a reference binds to the same way, whatever the
-// reference goes on to do with what it reaches.
-using StructuralDataObjectBindings = std::unordered_map<
-    const slang::ast::ValueSymbol*, StructuralDataObjectBinding>;
-
 // Where an interface port stands, as its own unit reaches it: the scope that
 // declares it, and its identity there.
 struct InterfacePortBinding {
@@ -143,9 +139,6 @@ struct SubroutineBinding {
   hir::StructuralSubroutineId subroutine_id{};
 };
 
-using SubroutineBindings =
-    std::unordered_map<const slang::ast::SubroutineSymbol*, SubroutineBinding>;
-
 // A DPI-C import call resolves to the unit's own record of the import. An
 // import is a bodyless external callable, not a body-bearing structural
 // subroutine, so it binds in a space of its own. The map is also what makes one
@@ -153,14 +146,6 @@ using SubroutineBindings =
 // calls one declaration from several places, interns it once.
 using ForeignImportBindings = std::unordered_map<
     const slang::ast::SubroutineSymbol*, hir::ForeignImportId>;
-
-// The instantiated scope a DPI-C import declaration sits in, for the imports
-// written inside this unit's own scopes. A `context` import observes that scope
-// for the duration of its foreign call (LRM 35.5.3). An import declared in a
-// package or at `$unit` scope has no entry, because such a namespace is never
-// instantiated and the import therefore observes no scope.
-using ForeignImportScopes =
-    std::unordered_map<const slang::ast::SubroutineSymbol*, ScopeFrameId>;
 
 // A block of a generate construct this unit declares, by its construct (LRM
 // 27). Which body the block is, is its object's construction data, so a path
@@ -183,9 +168,6 @@ struct OwnedChildBinding {
   ScopeFrameId home_frame{};
   DeclaredOwnedChild child;
 };
-
-using OwnedChildBindings =
-    std::unordered_map<const slang::ast::Symbol*, OwnedChildBinding>;
 
 // One procedural scope's minted identity, together with the declaration scope
 // whose registry it indexes -- the one owning the body it was written in. The
@@ -656,11 +638,57 @@ struct ScopeDeclarations {
   base::Registry<hir::ClockingBlockDecl, hir::ClockingBlockId> clocking_blocks;
 };
 
-// What every unit's lowering reads and none of them changes: the shared
-// sensitivity analysis (one cache across the design), whether assertions are
-// elided rather than rejected and what a force takes over, what decides the
-// name of every unit, which every party naming one reads, and the class
-// defining each class of `std` a design names and the coverage library's
+// What declaring one structural scope made, for the walks inside it: the frame
+// a walk there stands in, the declarations handed to the scope once it is
+// built, what it publishes, and the identity of each declaration it makes,
+// found by the front end's symbol for it -- or, for an expression another unit
+// asks this one to evaluate, by the expression. A name from outside the scope
+// reaches what it declares through what it published (LRM 23.6), so the record
+// lives only while the scope is declared or lowered, as a resolver's scope of
+// bindings does while its walk is inside.
+struct DeclaredScope {
+  const slang::ast::Scope* scope = nullptr;
+  ScopeFrameId frame;
+  ScopeDeclarations declarations;
+  ScopePublicationRecord publication;
+  // A variable or a net, both named signals a reference binds to the same way.
+  std::unordered_map<
+      const slang::ast::ValueSymbol*, hir::StructuralDataObjectId>
+      data_object_bindings;
+  std::unordered_map<const slang::ast::Symbol*, hir::InterfacePortId>
+      interface_port_bindings;
+  std::unordered_map<
+      const slang::ast::SubroutineSymbol*, hir::StructuralSubroutineId>
+      subroutine_bindings;
+  std::unordered_map<const slang::ast::Expression*, hir::StructuralSubroutineId>
+      evaluator_bindings;
+  // The DPI-C imports declared here, each of which a `context` import observes
+  // for the duration of its foreign call (LRM 35.5.3).
+  std::unordered_set<const slang::ast::SubroutineSymbol*> foreign_imports;
+  // An instance, or a conditional generate's alternative; a loop's block is
+  // a block of the loop's one construct.
+  std::unordered_map<const slang::ast::Symbol*, DeclaredOwnedChild>
+      owned_child_bindings;
+  std::unordered_map<
+      const slang::ast::GenerateBlockArraySymbol*, hir::GenerateId>
+      loop_generate_bindings;
+  std::unordered_map<const slang::ast::ClockingBlockSymbol*, DeclaredClocking>
+      clocking_bindings;
+  // The variable inside the clocking blocks every output onto one variable
+  // writes, by that variable (LRM 14.16.2).
+  std::unordered_map<
+      const slang::ast::VariableSymbol*, hir::StructuralDataObjectId>
+      clocking_driving_variable_bindings;
+  std::unordered_map<const slang::ast::ProceduralBlockSymbol*, hir::ProcessId>
+      process_bindings;
+  std::unordered_map<const slang::ast::Symbol*, hir::ProceduralScopeId>
+      procedural_scope_bindings;
+};
+
+// What every unit's lowering reads and none of them changes: whether
+// assertions are elided rather than rejected and what a force takes over, what
+// decides the name of every unit, which every party naming one reads, and the
+// class defining each class of `std` a design names and the coverage library's
 // classes where the design asks for coverage, which only the design as a whole
 // can make. The slang compilation itself is deliberately absent: walking top
 // instances is the driver's job, and a unit lowering that could reach it would
@@ -668,14 +696,11 @@ struct ScopeDeclarations {
 class LoweringFacts {
  public:
   LoweringFacts(
-      SensitivityAnalyzer& sensitivity_analyzer, support::LoweringPolicy policy,
-      const InstanceNames& names, const ElaboratedInstances& instances,
+      support::LoweringPolicy policy, const InstanceNames& names,
       const GenerateConstructs& generates, const StdDefinitions& std_classes,
       const std::optional<CoverageLibrary>& coverage)
-      : sensitivity_analyzer_(&sensitivity_analyzer),
-        policy_(std::move(policy)),
+      : policy_(std::move(policy)),
         names_(&names),
-        instances_(&instances),
         generates_(&generates),
         std_classes_(&std_classes),
         coverage_(&coverage) {
@@ -701,10 +726,6 @@ class LoweringFacts {
     return **coverage_;
   }
 
-  [[nodiscard]] auto Sensitivity() const -> SensitivityAnalyzer& {
-    return *sensitivity_analyzer_;
-  }
-
   [[nodiscard]] auto AssertionPolicy() const -> support::AssertionPolicy {
     return policy_.assertions;
   }
@@ -717,21 +738,14 @@ class LoweringFacts {
     return *names_;
   }
 
-  // What every instance's elaboration answers, kept once for the design.
-  [[nodiscard]] auto Instances() const -> const ElaboratedInstances& {
-    return *instances_;
-  }
-
   // What every scope's generate constructs are, kept once for the design.
   [[nodiscard]] auto Generates() const -> const GenerateConstructs& {
     return *generates_;
   }
 
  private:
-  SensitivityAnalyzer* sensitivity_analyzer_;
   support::LoweringPolicy policy_;
   const InstanceNames* names_;
-  const ElaboratedInstances* instances_;
   const GenerateConstructs* generates_;
   const StdDefinitions* std_classes_;
   const std::optional<CoverageLibrary>* coverage_;
@@ -783,19 +797,24 @@ class UnitLowerer {
 
   // The same declaration, made to compare what one specialization publishes
   // with what another does before any unit is named, which declares no unit.
-  auto DescribeForGrouping(diag::DiagnosticSink& sink) -> bool;
+  // Each generate block's class goes to `block_classes` as it is published,
+  // and the signature keeps none of them.
+  auto DescribeForGrouping(
+      diag::DiagnosticSink& sink, const BlockClassConsumer& block_classes)
+      -> bool;
 
   // What this unit publishes, moved out once its declaration phase has run.
   // The design collects these before any body lowers and hands each unit the
   // ones it may read.
   [[nodiscard]] auto TakeSignature() -> hir::UnitSignature;
 
-  // What this specialization holds that its unit does not, under its name,
-  // moved out with the signature.
+  // The value of each parameter a namespace declares, under its name, moved
+  // out with the signature; nothing for a design element, whose parameters
+  // another unit reads off its own elaboration of the instance.
   [[nodiscard]] auto LoweringName() const -> const std::string& {
     return lowering_;
   }
-  [[nodiscard]] auto TakeValues() -> hir::LoweringValues;
+  [[nodiscard]] auto TakeValues() -> std::optional<hir::NamespaceValues>;
 
   // The body phase: everything this unit executes, resolved against what the
   // design's units published. Which of those publications this unit ends up
@@ -1349,7 +1368,7 @@ class UnitLowerer {
   }
 
   [[nodiscard]] auto Sensitivity() const -> SensitivityAnalyzer& {
-    return facts_.Sensitivity();
+    return sensitivity_;
   }
 
   // The clocking event the procedure `containing` settles for a construct that
@@ -1409,21 +1428,20 @@ class UnitLowerer {
     return facts_.Names();
   }
 
-  [[nodiscard]] auto Instances() const -> const ElaboratedInstances& {
-    return facts_.Instances();
-  }
-
   [[nodiscard]] auto Generates() const -> const GenerateConstructs& {
     return facts_.Generates();
   }
 
-  // Where the value of a parameter this unit's scopes declare comes from, for
-  // the objects built from the scope declaring it. Only a design element is
+  // Where the value of a parameter comes from, for the objects built from the
+  // scope declaring it, as this lowering reads it. A parameter another lowering
+  // declares is read as the constant it settled to. Only a design element is
   // built once per instance, so a package's parameters are all fixed by its
   // specialization.
   [[nodiscard]] auto ValueSourceOf(
       const slang::ast::ParameterSymbol& param) const -> ParameterValueSource;
 
+  // Binds `var` to the data object `local` of the scope declared at
+  // `home_frame`, which a walk inside that scope is lowering.
   void MapStructuralDataObjectBinding(
       const slang::ast::ValueSymbol& var, ScopeFrameId home_frame,
       hir::StructuralDataObjectId local);
@@ -1456,9 +1474,6 @@ class UnitLowerer {
       const slang::ast::InterfacePortSymbol& port) const
       -> hir::InterfacePortId;
 
-  void MapSubroutineBinding(
-      const slang::ast::SubroutineSymbol& sym, ScopeFrameId owner_frame,
-      hir::StructuralSubroutineId local);
   [[nodiscard]] auto LookupSubroutineBinding(
       const slang::ast::SubroutineSymbol& sym) const
       -> std::optional<SubroutineBinding>;
@@ -1470,9 +1485,6 @@ class UnitLowerer {
   // and an event of a clocking block's clocking event with its qualifier (LRM
   // 14.3). The identity is minted with every other structural identity so the
   // signature can name it before any body is lowered.
-  void MapEvaluator(
-      const slang::ast::Expression& evaluated,
-      hir::StructuralSubroutineId evaluator);
   [[nodiscard]] auto EvaluatorOf(const slang::ast::Expression& evaluated) const
       -> hir::StructuralSubroutineId;
   // The same, or nothing where this unit evaluates `evaluated` in no
@@ -1498,8 +1510,10 @@ class UnitLowerer {
   auto EnsureForeignImport(const slang::ast::SubroutineSymbol& sym)
       -> diag::Result<hir::ForeignImportId>;
 
-  void MapForeignImportScope(
-      const slang::ast::SubroutineSymbol& sym, ScopeFrameId declaring_frame);
+  // The instantiated scope of this unit a DPI-C import declaration sits in,
+  // which a `context` import observes for the duration of its foreign call
+  // (LRM 35.5.3); nothing for one a package or `$unit` declares, since no
+  // object of a namespace is built.
   [[nodiscard]] auto LookupForeignImportScope(
       const slang::ast::SubroutineSymbol& sym) const
       -> std::optional<ScopeFrameId>;
@@ -1514,9 +1528,6 @@ class UnitLowerer {
   [[nodiscard]] auto LookupPatternVar(const slang::ast::PatternVarSymbol& sym)
       const -> std::optional<hir::PatternId>;
 
-  void MapOwnedChildBinding(
-      const slang::ast::Symbol& child, ScopeFrameId home_frame,
-      DeclaredOwnedChild declared);
   [[nodiscard]] auto LookupOwnedChildBinding(const slang::ast::Symbol& child)
       const -> std::optional<OwnedChildBinding>;
   // The identity the declaration pass gave a generate construct, or an
@@ -1531,8 +1542,6 @@ class UnitLowerer {
   [[nodiscard]] auto InstanceMemberIdOf(
       const slang::ast::Symbol& instance) const -> hir::InstanceMemberId;
 
-  void MapProcessBinding(
-      const slang::ast::ProceduralBlockSymbol& proc, hir::ProcessId id);
   [[nodiscard]] auto LookupProcessBinding(
       const slang::ast::ProceduralBlockSymbol& proc) const
       -> std::optional<hir::ProcessId>;
@@ -1540,6 +1549,15 @@ class UnitLowerer {
   // Hands a structural scope the declarations minted for it, once.
   [[nodiscard]] auto TakeScopeDeclarations(const slang::ast::Scope& scope)
       -> ScopeDeclarations;
+
+  // Runs `work` with the generate block `block` declared.
+  template <typename Work>
+  auto WithBlockDeclared(
+      const slang::ast::GenerateBlockSymbol& block, Work work)
+      -> std::invoke_result_t<Work&> {
+    const BlockDeclaration declared(*this, block);
+    return work();
+  }
 
   // The routes gathered for `owner_frame`, the scope whose names take them and
   // which each of them is counted from, wherever its base lies. Handed over
@@ -1586,27 +1604,38 @@ class UnitLowerer {
   [[nodiscard]] auto RouteHolderOf(const WalkFrame& frame) const
       -> const ScopeUnderConstruction&;
 
-  // The compilation-unit declaration pass (LRM 23.6 / 23.9 / 27): before any
-  // executable body lowers, walk the whole unit's scope tree and mint every
-  // declaration a peer body may reference -- owned children (instance,
-  // generate block, generate array), subroutines, and every static variable a
-  // body of the scope writes, wherever it writes it -- assigning each scope
-  // its frame along the way. A body or sensitivity read then resolves any of
-  // them regardless of which sibling scope or body lowered first. Registers no
-  // executable HIR. What each scope publishes is recorded in the same walk,
-  // under `class_path`, the class an object of the scope is.
-  void DeclareStructuralIdentities(
-      const slang::ast::Scope& scope, support::DefPath class_path);
+  // The declaration pass of one structural scope (LRM 23.6 / 23.9 / 27):
+  // before any executable body of the scope lowers, mint every declaration a
+  // peer body may reference -- owned children (instance, generate construct),
+  // subroutines, and every static variable a body of the scope writes,
+  // wherever it writes it -- and give the scope its frame. A body or
+  // sensitivity read then resolves any of them regardless of which body
+  // lowered first. Registers no executable HIR. What the scope publishes is
+  // recorded in the same walk, under the class an object of the scope is. A
+  // generate block the scope holds is declared on its own, when a walk reaches
+  // it, inside the scope holding it. The record opens on the open scopes and
+  // stays there until the walk that opened it ends it.
+  auto DeclareStructuralIdentities(const slang::ast::Scope& scope)
+      -> DeclaredScope&;
 
-  // The same for the generate block `block`, a declaration nested in the scope
-  // that published `holder`.
-  void DeclareBlockIdentities(
-      const slang::ast::GenerateBlockSymbol& block,
-      const ScopePublicationRecord& holder);
+  // The class an object of the structural scope `scope` is, by where the
+  // scope stands in the unit: the unit's own scope, or a generate block under
+  // the class of the scope holding its construct.
+  [[nodiscard]] auto ClassPathOf(const slang::ast::Scope& scope) const
+      -> support::DefPath;
 
-  // The frame assigned to `scope` by the declaration pass. Every scope a
-  // structural lowerer is built for was assigned one, so absence is a
-  // compiler-bug invariant.
+  // The record of `scope`, or null where the scope is not declared or lowered
+  // now.
+  [[nodiscard]] auto FindDeclaredScope(const slang::ast::Scope& scope)
+      -> DeclaredScope*;
+  [[nodiscard]] auto FindDeclaredScope(const slang::ast::Scope& scope) const
+      -> const DeclaredScope*;
+
+  // The frame `scope` stands at while it is declared or lowered.
+  [[nodiscard]] auto FindScopeFrame(const slang::ast::Scope& scope) const
+      -> std::optional<ScopeFrameId>;
+
+  // The same for a scope a walk stands in or encloses, which is open.
   [[nodiscard]] auto LookupScopeFrame(const slang::ast::Scope& scope) const
       -> ScopeFrameId;
 
@@ -1657,15 +1686,12 @@ class UnitLowerer {
   [[nodiscard]] auto TakePublication(const slang::ast::Scope& scope)
       -> std::optional<hir::ScopePublication>;
 
-  // Records the identity a declaration scope minted for one of its procedural
-  // scopes, or one a block the source gave no name minted as it lowered, keyed
-  // by the symbol slang records the scope as.
+  // Records the identity a declaration scope -- a structural scope being
+  // declared, or a class -- minted for one of its procedural scopes, keyed by
+  // the symbol slang records the scope as.
   void DeclareProceduralScope(
       const slang::ast::Symbol& symbol, const slang::ast::Scope& owner,
-      hir::ProceduralScopeId scope) {
-    procedural_scopes_.emplace(
-        &symbol, MintedProceduralScope{.owner = &owner, .scope = scope});
-  }
+      hir::ProceduralScopeId scope);
 
   // The identity minted for `symbol`'s procedural scope. Every procedural scope
   // a name can reach is minted before any of its declaration scope's bodies
@@ -1673,15 +1699,7 @@ class UnitLowerer {
   // for a symbol the declaration scope being lowered is known to own, never a
   // test of whether it owns one.
   [[nodiscard]] auto LookupProceduralScope(
-      const slang::ast::Symbol& symbol) const -> hir::ProceduralScopeId {
-    const auto it = procedural_scopes_.find(&symbol);
-    if (it == procedural_scopes_.end()) {
-      throw InternalError(
-          "UnitLowerer::LookupProceduralScope: a procedural scope was not "
-          "declared before its body lowered");
-    }
-    return it->second.scope;
-  }
+      const slang::ast::Symbol& symbol) const -> hir::ProceduralScopeId;
 
   // The identity minted for `symbol` together with the declaration scope that
   // minted it, or nothing where this unit minted none. A scope's identity
@@ -1691,11 +1709,7 @@ class UnitLowerer {
   // reach it directly, which scope a route to it lands on.
   [[nodiscard]] auto LookupMintedProceduralScope(
       const slang::ast::Symbol& symbol) const
-      -> std::optional<MintedProceduralScope> {
-    const auto it = procedural_scopes_.find(&symbol);
-    if (it == procedural_scopes_.end()) return std::nullopt;
-    return it->second;
-  }
+      -> std::optional<MintedProceduralScope>;
 
   [[nodiscard]] auto NextScopeFrameId() -> ScopeFrameId;
 
@@ -2039,9 +2053,32 @@ class UnitLowerer {
       -> std::optional<PublishedDescent>;
 
  private:
+  // A generate block's declaration, held for as long as this lives. A block's
+  // declarations are read only by walks inside it, and every other reader
+  // reaches the block through what the scope holding it published.
+  class BlockDeclaration {
+   public:
+    BlockDeclaration(
+        UnitLowerer& lowerer, const slang::ast::GenerateBlockSymbol& block)
+        : lowerer_(&lowerer) {
+      lowerer.DeclareStructuralIdentities(block);
+    }
+    ~BlockDeclaration() {
+      lowerer_->declared_scopes_.pop_back();
+    }
+    BlockDeclaration(const BlockDeclaration&) = delete;
+    auto operator=(const BlockDeclaration&) -> BlockDeclaration& = delete;
+    BlockDeclaration(BlockDeclaration&&) = delete;
+    auto operator=(BlockDeclaration&&) -> BlockDeclaration& = delete;
+
+   private:
+    UnitLowerer* lowerer_;
+  };
+
   // The declaration itself, whichever phase runs it, answering whether it
-  // declared.
-  auto DeclareOwn() -> bool;
+  // declared. Each generate block's class goes to `block_classes` where there
+  // is one, and is kept in the signature where there is none.
+  auto DeclareOwn(const BlockClassConsumer* block_classes) -> bool;
 
   // The body phase's work, once what it reads of other units is in hand.
   auto LowerOwnBodies(Bodies& implementations) -> std::optional<hir::Lowering>;
@@ -2065,7 +2102,8 @@ class UnitLowerer {
   // port, whose parts the instantiating unit's connections are consumed in step
   // with. Every type is interned by this unit and then taken
   // into the signature's own pool, so what leaves stands on its own.
-  auto PublishSignature() -> diag::Result<void>;
+  auto PublishSignature(const BlockClassConsumer* block_classes)
+      -> diag::Result<void>;
 
   // Binds, as standing for what its continuous assignment gives it, each
   // variable of this unit whose one continuous assignment in this unit's text
@@ -2083,9 +2121,10 @@ class UnitLowerer {
   // makes its class from (LRM 19.3).
   auto PublishTypeSignatures() -> diag::Result<void>;
   // The definition of each enumeration, unpacked structure and unpacked union
-  // this unit declares, into the signature, for a unit naming one to take.
+  // this unit declares and has interned so far, into the signature, for a unit
+  // naming one to take; each is published once however often this runs.
   void PublishTypeDefinitions();
-  // The value of each value parameter this specialization declares, for a unit
+  // The value of each value parameter this namespace declares, for a unit
   // reading one by name to fold. One whose value no constant of this compiler
   // states is left out, and a reader of it refuses it as a reader of this
   // unit's own would.
@@ -2097,9 +2136,6 @@ class UnitLowerer {
   // here.
   auto PublishNamespace() -> diag::Result<void>;
 
-  void MapInterfacePortBinding(
-      const slang::ast::InterfacePortSymbol& port, ScopeFrameId home_frame,
-      hir::InterfacePortId local);
   [[nodiscard]] auto LookupInterfacePortBinding(const slang::ast::Symbol& port)
       const -> std::optional<InterfacePortBinding>;
 
@@ -2225,48 +2261,39 @@ class UnitLowerer {
   // declaration names; each named block below is what a `disable` of it ends
   // (LRM 9.6.2).
   void DeclareProceduralStatics(
-      const slang::ast::Scope& block, ScopeDeclarations& decls,
-      ScopePublicationRecord& published, ScopeFrameId frame,
+      const slang::ast::Scope& block, DeclaredScope& into,
       const support::DefPath& within);
   // The same for one block standing at `around`: its own step on the path,
   // and the block as a `disable` target where a name reaches it.
   void DeclareBlockStatics(
-      const slang::ast::StatementBlockSymbol& block, ScopeDeclarations& decls,
-      ScopePublicationRecord& published, ScopeFrameId frame,
+      const slang::ast::StatementBlockSymbol& block, DeclaredScope& into,
       const support::DefPath& around);
 
-  // The identities one member of a scope brings, minted into `decls`, the
-  // scope's own, at `frame`, the scope's frame, and what of it the scope
-  // publishes, appended to `published`.
+  // The identities one member of a scope brings, minted into the scope's
+  // record `into`, with what of it the scope publishes.
   void DeclareMemberIdentities(
-      const slang::ast::Symbol& member, ScopeDeclarations& decls,
-      ScopePublicationRecord& published, ScopeFrameId frame);
+      const slang::ast::Symbol& member, DeclaredScope& into);
   void DeclareConditionalGenerate(
-      const slang::ast::GenerateBlockSymbol& block, ScopeDeclarations& decls,
-      ScopePublicationRecord& published, ScopeFrameId frame);
-  void DeclareLoopGenerate(
-      const slang::ast::GenerateBlockArraySymbol& array,
-      ScopeDeclarations& decls, ScopePublicationRecord& published,
-      ScopeFrameId frame);
+      const slang::ast::GenerateBlockSymbol& block, DeclaredScope& into) const;
   void DeclareSubroutine(
-      const slang::ast::SubroutineSymbol& sub, ScopeDeclarations& decls,
-      ScopePublicationRecord& published, ScopeFrameId frame);
+      const slang::ast::SubroutineSymbol& sub, DeclaredScope& into);
   void DeclareExternSubroutine(
-      const slang::ast::MethodPrototypeSymbol& prototype,
-      ScopeDeclarations& decls, ScopePublicationRecord& published,
-      ScopeFrameId frame);
-  void DeclareModportEvaluators(
-      const slang::ast::ModportSymbol& modport, ScopeDeclarations& decls,
-      ScopePublicationRecord& published);
-  void DeclareClockingEvaluators(
-      const slang::ast::ClockingBlockSymbol& block, ScopeDeclarations& decls,
-      ScopePublicationRecord& published);
-  void DeclareClockingStorage(
-      const slang::ast::ClockingBlockSymbol& block, ScopeDeclarations& decls,
-      ScopePublicationRecord& published, ScopeFrameId frame);
+      const slang::ast::MethodPrototypeSymbol& prototype, DeclaredScope& into);
   void DeclareProceduralBlock(
-      const slang::ast::ProceduralBlockSymbol& proc, ScopeDeclarations& decls,
-      ScopePublicationRecord& published, ScopeFrameId frame);
+      const slang::ast::ProceduralBlockSymbol& proc, DeclaredScope& into);
+
+  // Publishes the class of each generate block `scope` holds and of theirs in
+  // turn, each declared and let go before the next, then the class of `scope`,
+  // whose record is open, where no scope of that class is published yet. A
+  // block's class goes to `block_classes` where there is one.
+  auto PublishScopeClasses(
+      const slang::ast::Scope& scope, hir::TypeImporter& importer,
+      hir::PublishedDesignElement& element,
+      const BlockClassConsumer* block_classes) -> diag::Result<void>;
+  // The generate blocks `scope` holds that the elaboration built, in the order
+  // the source wrote their constructs.
+  [[nodiscard]] auto BlocksBuiltIn(const slang::ast::Scope& scope) const
+      -> std::vector<const slang::ast::GenerateBlockSymbol*>;
 
   // The class `scope` is an object of, in this unit's own types: what it
   // declares, which every scope of that class declares alike.
@@ -2313,6 +2340,10 @@ class UnitLowerer {
   // scope's names as the scope's own bodies do. Such a unit holds none of the
   // scope's own members.
   const slang::ast::Scope* scope_;
+  // What the read and write analysis finds of the nodes this lowering asks of,
+  // which goes with it. Asking is a query whose answer is kept, so it answers
+  // through a lowerer read as constant.
+  mutable SensitivityAnalyzer sensitivity_;
   // What the body reaches outside itself, which is everything the lowering
   // learns of the instance it was elaborated for.
   Environment environment_;
@@ -2339,7 +2370,7 @@ class UnitLowerer {
   // What this unit publishes, built by the declaration phase and moved out
   // before any body lowers.
   hir::UnitSignature signature_;
-  hir::LoweringValues values_;
+  std::optional<hir::NamespaceValues> values_;
   // What the design's units publish, for the body phase alone. The declaration
   // phase has none, which is what makes "a declaration reads only its own unit"
   // a property of the code rather than a discipline.
@@ -2360,18 +2391,13 @@ class UnitLowerer {
   // that variable.
   std::unordered_map<const slang::ast::Symbol*, hir::ReferenceBinding>
       reference_bindings_;
-  // What each scope of this unit publishes, recorded by the walk minting the
-  // unit's identities and read by the signature and by the walk lowering that
-  // scope; and the scopes in the order that walk reached them, the unit's own
-  // first, so the signature states them in an order that does not depend on
-  // where the front end allocated them.
-  std::unordered_map<const slang::ast::Scope*, ScopePublicationRecord>
-      scope_publications_;
-  std::vector<const slang::ast::Scope*> publishing_scopes_;
-  // The class each of those scopes published, in this unit's own types, which
-  // the signature states in its own and the walk lowering the scope hands on.
-  std::unordered_map<const slang::ast::Scope*, hir::ScopeClassSignature>
-      scope_classes_;
+  // The records of the structural scopes declared or lowered now: the one a
+  // walk is in last, each scope enclosing it before it.
+  std::deque<DeclaredScope> declared_scopes_;
+  // Each class those scopes are published as, in this unit's own types, once
+  // per class whatever the number of scopes of it, which the signature states
+  // in its own and the walk lowering each scope of it hands on.
+  std::map<support::DefPath, hir::ScopeClassSignature> scope_classes_;
 
   std::unordered_map<const slang::ast::Type*, hir::TypeId> type_cache_;
   std::unordered_map<const slang::ast::ClassType*, ClassMethods> class_methods_;
@@ -2406,27 +2432,7 @@ class UnitLowerer {
       pending_covergroups_;
   std::unordered_map<const slang::ast::Scope*, std::vector<PendingClassBody>>
       pending_class_bodies_;
-  StructuralDataObjectBindings structural_data_object_bindings_;
-  std::unordered_map<const slang::ast::Symbol*, InterfacePortBinding>
-      interface_port_bindings_;
-  SubroutineBindings subroutine_bindings_;
-  std::unordered_map<const slang::ast::Expression*, hir::StructuralSubroutineId>
-      evaluators_;
   ForeignImportBindings foreign_import_bindings_;
-  ForeignImportScopes foreign_import_scopes_;
-  OwnedChildBindings owned_child_bindings_;
-  std::unordered_map<
-      const slang::ast::GenerateBlockArraySymbol*, hir::GenerateId>
-      loop_generates_;
-  std::unordered_map<const slang::ast::ClockingBlockSymbol*, DeclaredClocking>
-      clocking_blocks_;
-  // The variable inside the clocking blocks every output onto one variable
-  // writes, by that variable (LRM 14.16.2).
-  std::unordered_map<
-      const slang::ast::VariableSymbol*, hir::StructuralDataObjectId>
-      clocking_driving_variables_;
-  std::unordered_map<const slang::ast::ProceduralBlockSymbol*, hir::ProcessId>
-      process_bindings_;
   // The outermost blocks the build leaves out of each body asked about, by its
   // statement: the answer a body always has, kept once it is first asked.
   mutable std::unordered_map<
@@ -2441,18 +2447,18 @@ class UnitLowerer {
                                     const slang::ast::StatementBlockSymbol*,
                                     const slang::ast::ProceduralBlockSymbol*>>
       procedures_listing_;
-  std::unordered_map<const slang::ast::Scope*, ScopeDeclarations>
-      scope_declarations_;
   std::unordered_map<const slang::ast::PatternVarSymbol*, hir::PatternId>
       pattern_var_bindings_;
-  std::unordered_map<const slang::ast::Scope*, ScopeFrameId> scope_frames_;
   // The classes some lowered scope holds the code of.
   std::set<hir::ClassId> classes_with_code_;
   std::map<ScopeFrameId, hir::ScopeRoutes> routes_by_frame_;
   std::map<ScopeFrameId, ScopeUnderConstruction> scopes_under_construction_;
   std::uint32_t next_scope_frame_ = 0;
+  // The procedural scopes each class of this unit minted, which outlive any
+  // one structural scope's record since a class's code is lowered where the
+  // scope replicating it is.
   std::unordered_map<const slang::ast::Symbol*, MintedProceduralScope>
-      procedural_scopes_;
+      class_procedural_scopes_;
 };
 
 template <typename Visit>
