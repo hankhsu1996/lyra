@@ -1,8 +1,10 @@
-// @reports: error line=20 count=3
+// @reports: error line=22 scope=Top.a_default count=3
 //
 // A concurrent assert whose action block carries no else clause is reported by
 // the tool when the property is false, at error severity, and a pass statement
-// does not take the place of that report (LRM 16.14.1). The report is the whole
+// does not take the place of that report (LRM 16.14.1). The report is a call of
+// `$error` made where the assert stands, inside the block its label makes, so it
+// names that block as its scope (LRM 20.10). The report is the whole
 // observable of that requirement, so what the program itself checks is the
 // other half: that the pass statement ran for the attempts that held, and,
 // where the run goes on past the failing ones, for no others.
