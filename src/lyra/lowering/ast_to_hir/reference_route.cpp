@@ -711,12 +711,12 @@ auto UnitLowerer::StartOf(
       !StandsInAnotherInstance(*head_in)) {
     return RouteOrigin{.start = FromReader{}, .written = written.path};
   }
-  const ClimbAnchor* climb = environment_.LandingOf(found, written);
-  if (climb == nullptr) {
+  const slang::ast::Scope* landed = environment_.LandingOf(found, written);
+  if (landed == nullptr) {
     return RouteOrigin{.start = FromReader{}, .written = written.path};
   }
   return RouteOrigin{
-      .start = StartInEnclosing(*climb->scope), .written = written.path};
+      .start = StartInEnclosing(*landed), .written = written.path};
 }
 
 auto UnitLowerer::StartsOfNames(

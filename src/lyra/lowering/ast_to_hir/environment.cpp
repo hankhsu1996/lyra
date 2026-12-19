@@ -15,13 +15,15 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/lowering/ast_to_hir/canonical_body.hpp"
+#include "lyra/lowering/ast_to_hir/climb.hpp"
+#include "lyra/lowering/ast_to_hir/outside_reach.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
 auto EnvironmentOf(const slang::ast::InstanceSymbol& inst) -> Environment {
   const slang::ast::InstanceBodySymbol& body = CanonicalBodyOf(inst);
   const OutsideReach context = OutsideReachOf(inst);
-  const CarriedLandings carried = CarriedLandingsOf(context.OwnLandings());
+  const CarriedLandings carried = CarriedLandingsOf(context.landings);
 
   ClassHomes homes;
   for (const slang::ast::Scope* scope : context.class_scopes) {
@@ -39,35 +41,29 @@ auto EnvironmentOf(const slang::ast::InstanceSymbol& inst) -> Environment {
   }
 
   return {
-      context.leaving, ParametersOf(inst), std::move(homes),
-      context.foreign_parameters, std::move(ports)};
+      body, ParametersOf(inst), std::move(homes), context.foreign_parameters,
+      std::move(ports)};
 }
 
 Environment::Environment(
-    const std::vector<LeavingName>& leaving, ParametersOfInstance parameters,
-    ClassHomes class_homes,
+    const slang::ast::InstanceBodySymbol& reader,
+    ParametersOfInstance parameters, ClassHomes class_homes,
     const std::vector<const slang::ast::ParameterSymbol*>& foreign_parameters,
     PortBindings ports)
-    : parameters_(std::move(parameters)),
+    : reader_(&reader),
+      parameters_(std::move(parameters)),
       class_homes_(std::move(class_homes)),
       foreign_parameters_(foreign_parameters.begin(), foreign_parameters.end()),
       ports_(std::move(ports)) {
-  for (const LeavingName& use : leaving) {
-    landings_.try_emplace(use.name, use.landing);
-  }
 }
 
 auto Environment::LandingOf(
     const slang::ast::Symbol& found,
     const slang::ast::HierarchicalReference& written) const
-    -> const ClimbAnchor* {
-  WrittenName name{.found = &found, .path = {}};
-  name.path.reserve(written.path.size());
-  for (const auto& element : written.path) {
-    name.path.push_back(element.symbol);
-  }
-  const auto it = landings_.find(name);
-  return it == landings_.end() ? nullptr : &it->second;
+    -> const slang::ast::Scope* {
+  // A unit no instance is an application of reaches nothing through one.
+  if (reader_ == nullptr) return nullptr;
+  return LandingScope(found, written, *reader_);
 }
 
 auto Environment::ReachOf(const slang::ast::Scope& scope) const

@@ -10,7 +10,6 @@
 // instance states, for the one holding it, every name below it that leaves
 // that one too.
 
-#include <cstddef>
 #include <unordered_map>
 #include <vector>
 
@@ -25,39 +24,16 @@ class Symbol;
 
 namespace lyra::lowering::ast_to_hir {
 
-// A name as a body writes it: the declaration the front end found, and the
-// symbol each step of the path written to it names.
-struct WrittenName {
-  const slang::ast::Symbol* found = nullptr;
-  std::vector<const slang::ast::Symbol*> path;
-
-  auto operator==(const WrittenName&) const -> bool = default;
-
-  struct Hash {
-    auto operator()(const WrittenName& name) const -> std::size_t;
-  };
-};
-
-// One name the instance's own body writes that leaves the instance, and where
-// it lands.
-struct LeavingName {
-  WrittenName name;
-  ClimbAnchor landing;
-};
-
 // What one walk of the instance's own body finds it reaching outside itself:
-// `leaving`, every name it writes that leaves it, in the order it writes them,
-// as a closure's captures are the names it reaches outside itself and not its
-// locals; `class_scopes`, the scope of each class and covergroup another
-// instance declares that a type it states holds; and `foreign_parameters`,
-// each parameter of another instance it reads.
+// `landings`, where each name it writes that leaves it lands, in the order it
+// writes them, as a closure's captures are the names it reaches outside itself
+// and not its locals; `class_scopes`, the scope of each class and covergroup
+// another instance declares that a type it states holds; and
+// `foreign_parameters`, each parameter of another instance it reads.
 struct OutsideReach {
-  std::vector<LeavingName> leaving;
+  std::vector<ClimbAnchor> landings;
   std::vector<const slang::ast::Scope*> class_scopes;
   std::vector<const slang::ast::ParameterSymbol*> foreign_parameters;
-
-  // Where each name of `leaving` lands, in the order the body writes them.
-  [[nodiscard]] auto OwnLandings() const -> std::vector<ClimbAnchor>;
 };
 
 // Where each name leaving an instance lands, by instance: those its own body

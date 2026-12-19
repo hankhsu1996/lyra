@@ -1,7 +1,6 @@
 #include "lyra/lowering/ast_to_hir/outside_reach.hpp"
 
 #include <algorithm>
-#include <cstddef>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -21,7 +20,6 @@
 #include <slang/ast/symbols/SubroutineSymbols.h>
 #include <slang/ast/types/AllTypes.h>
 
-#include "lyra/base/hash.hpp"
 #include "lyra/lowering/ast_to_hir/canonical_body.hpp"
 #include "lyra/lowering/ast_to_hir/climb.hpp"
 #include "lyra/lowering/ast_to_hir/pattern_visitor.hpp"
@@ -44,7 +42,7 @@ struct ReachedOutside : PatternVisitor<ReachedOutside> {
   }
 
   const slang::ast::InstanceBodySymbol* body;
-  std::vector<LeavingName> leaving;
+  std::vector<ClimbAnchor> landings;
   std::vector<const slang::ast::Scope*> class_scopes;
   std::vector<const slang::ast::ParameterSymbol*> foreign_parameters;
   std::unordered_set<const slang::ast::ClassType*> classes_noted;
@@ -127,16 +125,7 @@ struct ReachedOutside : PatternVisitor<ReachedOutside> {
       const slang::ast::HierarchicalReference& written) {
     NoteDeclaration(found);
     std::optional<ClimbAnchor> landing = ClimbOutOf(found, written, *body);
-    if (!landing.has_value()) return;
-    std::vector<const slang::ast::Symbol*> path;
-    path.reserve(written.path.size());
-    for (const auto& element : written.path) {
-      path.push_back(element.symbol);
-    }
-    leaving.push_back(
-        LeavingName{
-            .name = {.found = &found, .path = std::move(path)},
-            .landing = *std::move(landing)});
+    if (landing.has_value()) landings.push_back(*std::move(landing));
   }
 
   // A parameter another instance declares, and the class a member another
@@ -204,16 +193,6 @@ struct ReachedOutside : PatternVisitor<ReachedOutside> {
 
 }  // namespace
 
-auto WrittenName::Hash::operator()(const WrittenName& name) const
-    -> std::size_t {
-  std::size_t seed = 0;
-  base::HashField(seed, name.found);
-  for (const slang::ast::Symbol* step : name.path) {
-    base::HashField(seed, step);
-  }
-  return seed;
-}
-
 auto InstancesHeldIn(const slang::ast::Scope& scope)
     -> std::vector<const slang::ast::InstanceSymbol*> {
   std::vector<const slang::ast::InstanceSymbol*> held;
@@ -239,15 +218,6 @@ auto InstancesHeldIn(const slang::ast::Scope& scope)
   return held;
 }
 
-auto OutsideReach::OwnLandings() const -> std::vector<ClimbAnchor> {
-  std::vector<ClimbAnchor> landings;
-  landings.reserve(leaving.size());
-  for (const LeavingName& name : leaving) {
-    landings.push_back(name.landing);
-  }
-  return landings;
-}
-
 auto OutsideReachOf(const slang::ast::InstanceSymbol& inst) -> OutsideReach {
   // The front end shares a body only between instances every name leaving it
   // resolves alike from, so what the shared body states holds for every
@@ -261,7 +231,7 @@ auto OutsideReachOf(const slang::ast::InstanceSymbol& inst) -> OutsideReach {
     own.body.visit(reached);
   }
   return OutsideReach{
-      .leaving = std::move(reached.leaving),
+      .landings = std::move(reached.landings),
       .class_scopes = std::move(reached.class_scopes),
       .foreign_parameters = std::move(reached.foreign_parameters)};
 }
@@ -273,7 +243,7 @@ auto LandingsOf(
   if (const auto kept = known.find(&own); kept != known.end()) {
     return kept->second;
   }
-  std::vector<ClimbAnchor> landings = OutsideReachOf(own).OwnLandings();
+  std::vector<ClimbAnchor> landings = OutsideReachOf(own).landings;
   for (const slang::ast::InstanceSymbol* held : InstancesHeldIn(own.body)) {
     // A name stops at the instance it lands in and concerns none above it.
     for (const ClimbAnchor& name : LandingsOf(*held, known)) {

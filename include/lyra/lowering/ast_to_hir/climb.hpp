@@ -43,13 +43,20 @@ struct ClimbAnchor {
   std::vector<const slang::ast::Scope*> carries;
 };
 
-// Where a name written in `reader` lands once it leaves `reader`, or nothing
-// when it never does -- a name resolved inside the instance, or through one of
-// its interface ports. The name is `found`, the declaration the search found,
-// reached by `written`, the path the source wrote to it, which is empty for a
-// name written plainly. A plain name lands where the search found it, in the
-// scope enclosing the reader that declares it, as a module declared inside
+// The scope a name written in `reader` lands in once it leaves `reader`, or
+// nothing when it never does -- a name resolved inside the instance, or through
+// one of its interface ports. The name is `found`, the declaration the search
+// found, reached by `written`, the path the source wrote to it, which is empty
+// for a name written plainly. A plain name lands where the search found it, in
+// the scope enclosing the reader that declares it, as a module declared inside
 // another reaches what that module declares (LRM 23.4, 24.3).
+[[nodiscard]] auto LandingScope(
+    const slang::ast::Symbol& found,
+    const slang::ast::HierarchicalReference& written,
+    const slang::ast::InstanceBodySymbol& reader) -> const slang::ast::Scope*;
+
+// Where a name written in `reader` lands once it leaves `reader`, with what the
+// name passes below the scope it lands in; nothing when it never leaves.
 [[nodiscard]] auto ClimbOutOf(
     const slang::ast::Symbol& found,
     const slang::ast::HierarchicalReference& written,

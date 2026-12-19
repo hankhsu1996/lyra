@@ -130,8 +130,8 @@ auto FoundAbove(
   return found_in;
 }
 
-// The scope the name `found`, reached by `written` in `reader`, lands in once
-// it leaves `reader`, or nothing when it never does.
+}  // namespace
+
 auto LandingScope(
     const slang::ast::Symbol& found,
     const slang::ast::HierarchicalReference& written,
@@ -176,8 +176,6 @@ auto LandingScope(
   // and continues from that scope.
   return FoundAbove(head, reader);
 }
-
-}  // namespace
 
 auto ClimbOutOf(
     const slang::ast::Symbol& found,
