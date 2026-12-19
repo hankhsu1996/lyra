@@ -1195,9 +1195,12 @@ storage may not, since a `ref static` argument is a reference an automatic subro
 (LRM 13.5.2). So the closure captures the reference itself where the target is reached through one
 -- a `ref static` argument, a `ref` port -- as a moving closure in Rust captures the pointer it
 would dereference, the target's address where it is a variable, and the object whose property it
-writes. The write it makes when it lands is the one an assignment written there makes, so it wakes
-whatever waits on the place, and a force or a procedural continuous assignment holding the place
-holds it against the update too (LRM 10.6).
+writes: the handle's value where the source reaches the object through one, and the closure's own
+receiver where the property is of the object the method runs on, as a Java lambda naming a field
+captures `this`. Either way the closure holds a share of the object, so the object lives until the
+update lands however soon its last handle is dropped (LRM 8.29). The write it makes when it lands is
+the one an assignment written there makes, so it wakes whatever waits on the place, and a force or a
+procedural continuous assignment holding the place holds it against the update too (LRM 10.6).
 
 MIR states waiting as a source language writes it, with no decomposition, and two constructs as two
 nodes: awaiting an execution, which ends when another body completes and hands back what it

@@ -173,7 +173,8 @@ EnsureAvailable(body, logical_binding) -> body_local_binding:
 Every closure shape is a consequence of this single recursion, with no per-shape handling:
 
 - A nonblocking assignment captures its target as a place carrier and its value as a snapshot; its
-  deferred body has no receiver because it names no member.
+  deferred body has a receiver only where the target is a property of the object the method runs on,
+  which the body then names as a member, so the receiver is captured like any binding.
 - A deferred `$strobe` and a `fork` branch capture whatever bindings their bodies name.
 - A binding named two callable boundaries deep is forwarded through the intervening body even when
   that body never names it -- the intervening materialization is created by the recursion, not by

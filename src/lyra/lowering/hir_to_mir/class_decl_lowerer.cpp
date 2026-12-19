@@ -688,6 +688,7 @@ void ClassDeclLowerer::DefineRandomizationHooks(
               .owner =
                   ObjectProperty{
                       .object = body.Self(),
+                      .object_is = ObjectIs::kThis,
                       .property =
                           mir::ClassFieldTarget{
                               .owner = class_id_, .slot = slot},
@@ -907,22 +908,24 @@ void ClassDeclLowerer::DefineCopy(
         continue;
       }
       const mir::FieldId slot{id.value};
-      const auto property_of = [&](mir::ExprId object) {
+      const auto property_of = [&](mir::ExprId object, ObjectIs object_is) {
         return AccessPath{
             .owner =
                 ObjectProperty{
                     .object = object,
+                    .object_is = object_is,
                     .property =
                         mir::ClassFieldTarget{.owner = class_id_, .slot = slot},
                     .type = mir_class.fields.Get(slot).type},
             .descent = {}};
       };
-      const mir::ExprId held =
-          PathValue(unit, block, property_of(body.Handed()));
+      const mir::ExprId held = PathValue(
+          unit, block, property_of(body.Handed(), ObjectIs::kOperand));
       block.AppendStmt(
           mir::ExprStmt{
               .expr = block.Add(BuildStoreExpr(
-                  unit, block, property_of(body.Self()), held))});
+                  unit, block, property_of(body.Self(), ObjectIs::kThis),
+                  held))});
     }
     compiled.callables.emplace(hooks.copy_assignment, body.Finish());
     mir_class.copy_assignment = hooks.copy_assignment;

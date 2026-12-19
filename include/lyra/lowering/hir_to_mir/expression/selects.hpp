@@ -217,13 +217,13 @@ template <ExprLowerer Lowerer>
 auto LowerHirMemberAccessExprPath(
     Lowerer& lowerer, WalkFrame frame, const hir::MemberAccessExpr& sel,
     mir::TypeId result_type) -> diag::Result<AccessPath>;
-// A property of the object `receiver` reaches, as the target of a write: the
+// A property of the object `object` reaches, as the target of a write: the
 // property's own place, lying in that object, which the write is opened on.
 template <ExprLowerer Lowerer>
 auto PropertyPath(
-    Lowerer& lowerer, const WalkFrame& frame, mir::ExprId receiver,
-    const hir::ClassPropertyTarget& target, mir::TypeId result_type)
-    -> AccessPath;
+    Lowerer& lowerer, const WalkFrame& frame, mir::ExprId object,
+    ObjectIs object_is, const hir::ClassPropertyTarget& target,
+    mir::TypeId result_type) -> AccessPath;
 template <ExprLowerer Lowerer>
 auto LowerHirClassPropertyAccessExprPath(
     Lowerer& lowerer, WalkFrame frame, const hir::ClassPropertyAccessExpr& sel,

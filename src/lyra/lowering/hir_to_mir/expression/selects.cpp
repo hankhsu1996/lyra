@@ -28,6 +28,7 @@
 #include "lyra/lowering/hir_to_mir/expression/view_names.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
+#include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
@@ -1071,28 +1072,37 @@ auto LowerHirMemberAccessExprPath(
 // once is named once.
 template <ExprLowerer Lowerer>
 auto PropertyPath(
-    Lowerer& lowerer, const WalkFrame& frame, mir::ExprId receiver,
-    const hir::ClassPropertyTarget& target, mir::TypeId result_type)
-    -> AccessPath {
+    Lowerer& lowerer, const WalkFrame& frame, mir::ExprId object,
+    ObjectIs object_is, const hir::ClassPropertyTarget& target,
+    mir::TypeId result_type) -> AccessPath {
   return AccessPath{
       .owner =
           ObjectProperty{
-              .object = ReportedObject(lowerer.Owner().Unit(), frame, receiver),
+              .object = ReportedObject(lowerer.Owner().Unit(), frame, object),
+              .object_is = object_is,
               .property = PropertyNameOf(lowerer, target),
               .type = result_type},
       .descent = {}};
 }
 
+// `this.p` names what a bare `p` does (LRM 8.11), so it is reached through the
+// running body's own receiver, as a call made on `this` is, and any other
+// handle is evaluated.
 template <ExprLowerer Lowerer>
 auto LowerHirClassPropertyAccessExprPath(
     Lowerer& lowerer, WalkFrame frame, const hir::ClassPropertyAccessExpr& sel,
     mir::TypeId result_type) -> diag::Result<AccessPath> {
-  auto base_or =
-      lowerer.LowerExpr(lowerer.HirExprs().Get(sel.base_value), frame);
+  const hir::Expr& base = lowerer.HirExprs().Get(sel.base_value);
+  if (IsThisHandle(base)) {
+    return PropertyPath(
+        lowerer, frame, frame.Builder().Add(MakeSelfRefExpr(frame)),
+        ObjectIs::kThis, sel.target, result_type);
+  }
+  auto base_or = lowerer.LowerExpr(base, frame);
   if (!base_or) return std::unexpected(std::move(base_or.error()));
   return PropertyPath(
-      lowerer, frame, frame.Builder().Add(*std::move(base_or)), sel.target,
-      result_type);
+      lowerer, frame, frame.Builder().Add(*std::move(base_or)),
+      ObjectIs::kOperand, sel.target, result_type);
 }
 
 auto HeldMemberPlace(
@@ -1237,7 +1247,7 @@ template auto LowerHirMemberAccessExprPath(
     const StructuralScopeLowerer&, WalkFrame, const hir::MemberAccessExpr&,
     mir::TypeId) -> diag::Result<AccessPath>;
 template auto PropertyPath(
-    ProcessLowerer&, const WalkFrame&, mir::ExprId,
+    ProcessLowerer&, const WalkFrame&, mir::ExprId, ObjectIs,
     const hir::ClassPropertyTarget&, mir::TypeId) -> AccessPath;
 template auto EvaluateSelectedBase(
     ProcessLowerer&, const WalkFrame&, hir::ExprId)
@@ -1246,7 +1256,7 @@ template auto EvaluateSelectedBase(
     const StructuralScopeLowerer&, const WalkFrame&, hir::ExprId)
     -> diag::Result<SelectedBase>;
 template auto PropertyPath(
-    const StructuralScopeLowerer&, const WalkFrame&, mir::ExprId,
+    const StructuralScopeLowerer&, const WalkFrame&, mir::ExprId, ObjectIs,
     const hir::ClassPropertyTarget&, mir::TypeId) -> AccessPath;
 template auto LowerHirClassPropertyAccessExprPath(
     ProcessLowerer&, WalkFrame, const hir::ClassPropertyAccessExpr&,
