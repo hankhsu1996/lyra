@@ -33,6 +33,7 @@ flops_in_one_scope: 256
 format_items: 192
 generate_blocks_each_asked_once: 64
 instance_array: 512
+instances_bound_into_one_scope: 64
 interface_names_each_asked_once: 32
 latches_in_one_scope: 256
 listed_operands: 520
