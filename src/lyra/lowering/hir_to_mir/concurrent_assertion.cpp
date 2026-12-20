@@ -855,7 +855,8 @@ auto LowerBetweenTicksWatcher(
 // learns what a concurrent assertion is. A static assertion is the statement
 // reached at every tick of its clock (LRM 16.14.5), so where
 // `matured_at_each_tick` is given, an attempt of that code matures at each
-// tick, its closure made in the attempts.
+// tick, its closure made in the attempts, and what it starts reports from the
+// scope `ctor_frame` names.
 auto LowerProcess(
     ProcessLowerer& action, const WalkFrame& ctor_frame,
     const hir::EventControl& clock, const StaticCellBinding& attempts,
@@ -872,8 +873,8 @@ auto LowerProcess(
       bindings.Declare(ReceiverOrigin{}, self_ptr_type);
 
   mir::Block body_block;
-  const WalkFrame body_frame = action.InRootScope(
-      ctor_frame.WithBindings(&bindings).WithBlock(&body_block));
+  const WalkFrame body_frame =
+      ctor_frame.WithBindings(&bindings).WithBlock(&body_block);
   mir::Builder body_block_builder = body_frame.Builder();
 
   // The clock's own expression lives in the assertion's body, beside the
@@ -1019,10 +1020,11 @@ auto InstalledAttemptCode(
 }
 
 // The machinery of one assertion, from the body its expressions are written
-// in, each callable declared by the class the construction `ctor_frame` builds:
-// its clock's process, and where the source wrote `disable iff` or an
-// asynchronous abort the process watching what those conditions read. A static
-// assertion's process makes the closure of each attempt it begins.
+// in, each callable declared by the class the construction `ctor_frame` builds,
+// in the scope it names: its clock's process, and where the source wrote
+// `disable iff` or an asynchronous abort the process watching what those
+// conditions read. A static assertion's process makes the closure of each
+// attempt it begins.
 auto LowerMachinery(
     ProcessLowerer& action, const WalkFrame& ctor_frame,
     const AnalyzedAssertion& analyzed,
@@ -1073,8 +1075,12 @@ auto LowerConcurrentAssertion(
   // automatic and it is queued nowhere.
   const AnalyzedAssertion analyzed =
       AnalyzeAssertion(decl.action, decl.assertion, {});
+  // The statement stands in the block its label makes (LRM 9.3.5), so what it
+  // reports and prints names that block (LRM 20.10, 21.2.1.5).
+  const WalkFrame standing =
+      ctor_frame.WithScopeName(action.Scopes().Get(decl.standing_scope).name);
   auto built = LowerMachinery(
-      action, ctor_frame, analyzed,
+      action, standing, analyzed,
       InstalledAttemptCode(decl.action, analyzed, decl.span));
   if (!built) return std::unexpected(std::move(built.error()));
 
@@ -1094,7 +1100,8 @@ auto LowerProceduralConcurrentAssertion(
       statics);
   const AnalyzedAssertion analyzed =
       AnalyzeProceduralAssertion(action, assertion);
-  return LowerMachinery(action, ctor_frame, analyzed, std::nullopt);
+  return LowerMachinery(
+      action, action.InRootScope(ctor_frame), analyzed, std::nullopt);
 }
 
 auto LowerExpectStmt(

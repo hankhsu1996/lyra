@@ -469,8 +469,8 @@ using ConcurrentAssertionId = base::Id<struct ConcurrentAssertionIdTag>;
 // statement label named (LRM 9.3.5) where the source wrote one, and the action
 // body's root where it did not. Every other scope in a body is named by the
 // body that roots it or by the statement that opens it; an assertion is
-// neither, so it names its own, and the name that scope carries is what a
-// report calls the assertion.
+// neither, so it names its own. Its action blocks and its default report stand
+// in that scope, so they print and report its name (LRM 20.10, 21.2.1.5).
 struct ConcurrentAssertionDecl {
   source::SpanId span;
   ConcurrentAssertion assertion;
