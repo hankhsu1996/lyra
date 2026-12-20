@@ -35,7 +35,10 @@ namespace lyra::lowering::ast_to_hir {
 // The default `param`'s declaration writes, which every object left to it
 // evaluates in the declaring scope (LRM 6.20.1, 23.10), whatever value this
 // elaboration gave it; nothing where the declaration writes none, or writes one
-// that does not hold for the values the other parameters were given here.
+// no object built from this elaboration is left to: one that does not hold for
+// the values the other parameters were given here, or one of another type than
+// the parameter has here, which a parameter declared with no type and no range
+// takes from its value (LRM 6.20.2).
 [[nodiscard]] auto ValueWrittenAtDeclaration(
     const slang::ast::ParameterSymbol& param) -> const slang::ast::Expression*;
 

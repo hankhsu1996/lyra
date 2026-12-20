@@ -620,10 +620,20 @@ struct WrittenStatic {
   const slang::ast::Symbol* lexical_scope = nullptr;
 };
 
+// A parameter or a type parameter written in the block or subroutine
+// `lexical_scope` of the scope whose value every object built from the scope
+// holds alike, so that nothing of an object holds it and the scope describes
+// it as written there (LRM 37.28).
+struct WrittenConstant {
+  const slang::ast::Symbol* symbol = nullptr;
+  const slang::ast::Symbol* lexical_scope = nullptr;
+};
+
 // The declarations of one structural scope that a peer may name before the
 // scope is built, minted here and handed to the scope when it is.
 struct ScopeDeclarations {
   std::vector<WrittenStatic> written_statics;
+  std::vector<WrittenConstant> written_constants;
   base::Registry<hir::StructuralDataObjectDecl, hir::StructuralDataObjectId>
       structural_data_objects;
   base::Registry<hir::SubroutineDecl, hir::StructuralSubroutineId>
@@ -1386,9 +1396,15 @@ class UnitLowerer {
   // there unless every object holds it alike.
   [[nodiscard]] auto IsStaticLocal(const slang::ast::Symbol& member) const
       -> bool;
-  // Whether `block` declares any such member directly.
-  [[nodiscard]] auto DeclaresStaticLocals(const slang::ast::Scope& block) const
+  // Whether `member`, declared in a block or a subroutine of a body, is a
+  // parameter or a type parameter every object built from this unit holds
+  // alike, which the scope describes as written there (LRM 37.28).
+  [[nodiscard]] auto IsWrittenConstant(const slang::ast::Symbol& member) const
       -> bool;
+  // Whether `block` directly declares a member the scope states as written in
+  // it: a static local or a constant written there.
+  [[nodiscard]] auto DeclaresMembersOfTheScope(
+      const slang::ast::Scope& block) const -> bool;
   // Whether `symbol` -- a block, or a declaration in one -- lies in a block
   // the build leaves out of the design with the statement opening it (LRM 16),
   // so that nothing there is declared, asked of the body around it: a
@@ -1439,6 +1455,11 @@ class UnitLowerer {
   // specialization.
   [[nodiscard]] auto ValueSourceOf(
       const slang::ast::ParameterSymbol& param) const -> ParameterValueSource;
+  // Whether each object built from the scope declaring a parameter holds a
+  // value of it: supplied or computed at construction, rather than fixed by the
+  // specialization.
+  [[nodiscard]] auto HeldByEachObject(
+      const slang::ast::ParameterSymbol& param) const -> bool;
 
   // Binds `var` to the data object `local` of the scope declared at
   // `home_frame`, which a walk inside that scope is lowering.
@@ -2307,12 +2328,6 @@ class UnitLowerer {
   // What the identity walk recorded for `scope`.
   [[nodiscard]] auto PublicationOf(const slang::ast::Scope& scope) const
       -> const ScopePublicationRecord&;
-
-  // Whether each object built from the scope declaring a parameter holds a
-  // value of it: supplied or computed at construction, rather than fixed by the
-  // specialization.
-  [[nodiscard]] auto HeldByEachObject(
-      const slang::ast::ParameterSymbol& param) const -> bool;
 
   // Hands `visit` every declaration outside a body this unit holds, each before
   // anything inside it: its home and what the home declares.

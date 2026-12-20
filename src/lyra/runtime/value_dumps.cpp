@@ -629,7 +629,7 @@ auto ValueDumps::FindVariable(
       declared.data_objects.Entries();
   for (std::size_t position = 0; position < objects.size(); ++position) {
     const abi::DataObjectRecord& object = *objects[position];
-    if (object.enclosing == enclosing &&
+    if (object.enclosing == enclosing && !object.Parameter().has_value() &&
         IdentifierOf(object.identifier) == name.back().identifier) {
       return DumpIdentityOf(
           {.instance = instance,

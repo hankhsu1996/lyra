@@ -16,11 +16,15 @@ class LLVMContext;
 namespace lyra::backend::llvm_backend {
 
 // The type of one field of a library structure a constant is stated as, as far
-// as emitting data needs it: an integer of some bytes, a pointer to data or to
-// code, a structure of the library's own, which the constant states as a
-// record of its own, or a view of entries, laid out as the library's own view
-// is.
+// as emitting data needs it: an integer of some bytes, an IEEE 754 value of
+// some bytes, a pointer to data or to code, a structure of the library's own,
+// which the constant states as a record of its own, or a view of entries, laid
+// out as the library's own view is.
 struct IntegerField {
+  std::uint64_t size = 0;
+};
+
+struct FloatingField {
   std::uint64_t size = 0;
 };
 
@@ -30,8 +34,8 @@ struct RecordField {};
 
 struct SpanField {};
 
-using FieldKind =
-    std::variant<IntegerField, PointerField, RecordField, SpanField>;
+using FieldKind = std::variant<
+    IntegerField, FloatingField, PointerField, RecordField, SpanField>;
 
 struct FieldLayout {
   std::uint64_t offset = 0;

@@ -1125,6 +1125,12 @@ void UnitLowerer::DeclareProceduralStatics(
           member.as<slang::ast::StatementBlockSymbol>(), into, within);
       continue;
     }
+    if (IsWrittenConstant(member)) {
+      decls.written_constants.push_back(
+          WrittenConstant{
+              .symbol = &member, .lexical_scope = &block.asSymbol()});
+      continue;
+    }
     if (!IsStaticLocal(member)) continue;
     const auto& value = member.as<slang::ast::ValueSymbol>();
     const hir::StructuralDataObjectId id =
@@ -1221,11 +1227,19 @@ auto UnitLowerer::ProcedureListing(
   return listed == listing.end() ? nullptr : listed->second;
 }
 
-auto UnitLowerer::DeclaresStaticLocals(const slang::ast::Scope& block) const
-    -> bool {
+auto UnitLowerer::DeclaresMembersOfTheScope(
+    const slang::ast::Scope& block) const -> bool {
   return std::ranges::any_of(
-      MembersOf(block),
-      [&](const slang::ast::Symbol& member) { return IsStaticLocal(member); });
+      MembersOf(block), [&](const slang::ast::Symbol& member) {
+        return IsStaticLocal(member) || IsWrittenConstant(member);
+      });
+}
+
+auto UnitLowerer::IsWrittenConstant(const slang::ast::Symbol& member) const
+    -> bool {
+  const auto* constant = member.as_if<slang::ast::ParameterSymbol>();
+  return member.kind == slang::ast::SymbolKind::TypeParameter ||
+         (constant != nullptr && !HeldByEachObject(*constant));
 }
 
 auto UnitLowerer::IsStaticLocal(const slang::ast::Symbol& member) const
@@ -1803,13 +1817,13 @@ auto ContributionOf(const slang::ast::Symbol& member, const UnitLowerer& owner)
     if (owner.InBlockLeftOut(block)) return {};
     // A block needs an identity before the bodies lower where something other
     // than its own body names it: a name from elsewhere, which reaches only a
-    // block the source named, or a static variable written in it, which the
-    // scope declares as written there. A block slang recorded for its own
-    // reasons -- the implicit scope a pattern arm's bindings live in, the one
-    // a loop's control variables live in -- is reached only by the walk that
-    // lowers it, which mints its identity there.
+    // block the source named, or a static variable or a constant written in
+    // it, which the scope declares as written there. A block slang recorded
+    // for its own reasons -- the implicit scope a pattern arm's bindings live
+    // in, the one a loop's control variables live in -- is reached only by the
+    // walk that lowers it, which mints its identity there.
     const bool named_ahead =
-        !block.name.empty() || owner.DeclaresStaticLocals(block);
+        !block.name.empty() || owner.DeclaresMembersOfTheScope(block);
     return {.minted = named_ahead ? &member : nullptr, .walked = &block};
   }
   // An anonymous program opens no scope, so its subroutines are this scope's

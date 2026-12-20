@@ -17,7 +17,6 @@
 #include "lyra/base/translation.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/derived_position_id.hpp"
-#include "lyra/hir/described_data_object.hpp"
 #include "lyra/hir/elaboration_constant_id.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/structural_data_object.hpp"
@@ -630,17 +629,19 @@ void LocateDisableTargets(
     const ScopeTable& scopes, mir::ScopeDeclarations& declarations,
     const DeclaredScopes& declared);
 
-// Each data object the scope `lowerer` lowers describes (LRM 21.7.1.2, 37.17),
-// as its declaration states it, stated in `declarations` with where its
-// storage lies and the bodies of its storage's type that a reader by name
-// reaches that storage through, so a reader reads no storage itself and the
-// unit compiles nothing for one data object alone. `scopes` holds the
-// position among the lexical scopes of each procedural scope an object lies
-// in.
-void DescribeDataObjects(
+// What the scope `lowerer` lowers describes of its declarations, stated in
+// `declarations`. Each data object (LRM 21.7.1.2, 37.17, 37.28) is stated as
+// its declaration states it, with where its value is found: where its storage
+// lies and the bodies of its storage's type that a reader by name reaches that
+// storage through, so a reader reads no storage itself and the unit compiles
+// nothing for one data object alone, or, for a parameter every object holds
+// alike, the value. Its type parameters, defparams and the parameters its
+// instantiations assign are stated beside them. `scopes` holds the position
+// among the lexical scopes of each procedural scope a declaration lies in, and
+// the record of each instance the scope declares.
+void DescribeScope(
     const StructuralScopeLowerer& lowerer, const ScopeTable& scopes,
-    mir::ScopeDeclarations& declarations,
-    const std::vector<hir::DescribedDataObject>& described);
+    mir::ScopeDeclarations& declarations);
 
 // The call starting `started`, the coroutine a call of a closure answered,
 // whose captures are the values it runs with, written into `frame`'s block:

@@ -460,8 +460,8 @@ auto PartBodyBuilder::Settle() -> mir::CallableCode {
                                   block, support::BuiltinFn::kSettleUnwatched,
                                   settler, {}, unit.builtins.void_type));
                     CallPartBody(
-                        block, PartBodiesOf(*owner_, part).settle, std::nullopt,
-                        params);
+                        block, PartBodyOf(*owner_, part, PartBody::kSettle),
+                        std::nullopt, params);
                   });
             });
       });
@@ -579,8 +579,8 @@ auto PartBodyBuilder::Read() -> mir::CallableCode {
                                 .mutability =
                                     support::Mutability::kReadOnly}})});
                 CallPartBody(
-                    block, PartBodiesOf(*owner_, part_type).read, borrowed,
-                    params);
+                    block, PartBodyOf(*owner_, part_type, PartBody::kRead),
+                    borrowed, params);
               });
         });
       });
@@ -627,7 +627,7 @@ auto PartBodyBuilder::Write() -> mir::CallableCode {
                     const AccessPath path{
                         .owner = part->PlaceIn(block), .descent = {step}};
                     const mir::CallableId deeper =
-                        PartBodiesOf(*owner_, part_type).write;
+                        PartBodyOf(*owner_, part_type, PartBody::kWrite);
                     if (!IsUnionMemberStep(step)) {
                       CallPartBody(
                           block, deeper, PathReference(unit, block, path),
@@ -665,22 +665,28 @@ auto PartBodyBuilder::Write() -> mir::CallableCode {
 
 }  // namespace
 
-auto PartBodiesOf(UnitLowerer& owner, hir::TypeId type) -> PartBodies {
+auto PartBodyOf(UnitLowerer& owner, hir::TypeId type, PartBody body)
+    -> mir::CallableId {
   auto& known = owner.PartBodiesByType();
-  if (const auto found = known.find(type); found != known.end()) {
+  if (const auto found = known.find({type, body}); found != known.end()) {
     return found->second;
   }
   mir::CompilationUnit& unit = owner.Unit();
-  const PartBodies ids{
-      .settle = unit.TakeNamespaceCallable(),
-      .read = unit.TakeNamespaceCallable(),
-      .write = unit.TakeNamespaceCallable()};
-  known.emplace(type, ids);
+  const mir::CallableId id = unit.TakeNamespaceCallable();
+  known.emplace(std::pair{type, body}, id);
   PartBodyBuilder builder(owner, type);
-  unit.StateCallable(ids.settle, builder.Settle());
-  unit.StateCallable(ids.read, builder.Read());
-  unit.StateCallable(ids.write, builder.Write());
-  return ids;
+  switch (body) {
+    case PartBody::kSettle:
+      unit.StateCallable(id, builder.Settle());
+      break;
+    case PartBody::kRead:
+      unit.StateCallable(id, builder.Read());
+      break;
+    case PartBody::kWrite:
+      unit.StateCallable(id, builder.Write());
+      break;
+  }
+  return id;
 }
 
 auto TakesAWrittenValue(const UnitLowerer& owner, hir::TypeId type) -> bool {

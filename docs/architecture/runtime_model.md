@@ -229,19 +229,23 @@ Lyra was not already paying.
 **Every scope class describes what may be read of it, and a run chooses from that.** A class of the
 design hierarchy states, beside its definition, one row per data object a reader reaching the design
 by name finds -- every static variable, a net, a named event, the static variables of a named block,
-task or function: its name, what it is declared as, whether `const`, whether it is the name a `ref`
-port gives its connection, its type as the source declares it (LRM 37.25), the block, task or
-function it lies in, where its storage lies in an instance and the bodies reaching storage of its
-type; then each port, in declaration order, by name, direction and the row of the object it connects
-(LRM 21.7.4.2). The bodies -- settle a selection, read, write, force, release, subscribe -- are one
-set per type of storage the unit holds a data object in, each handed the storage the row locates; a
-dump and VPI read the same rows. They read through a net's resolution, a port's binding and a force
-as the design does, so the runtime is handed values and triggers and never told how to read storage,
+task or function, and each parameter, localparam and specparam (LRM 37.28): its name, what it is
+declared as, whether `const`, whether it is the name a `ref` port gives its connection, its type as
+the source declares it (LRM 37.25), the block, task or function it lies in, and where its value is
+found -- where its storage lies in an instance and the bodies reaching storage of its type, or, for
+a parameter every object of the class holds alike, the value itself; then each port, in declaration
+order, by name, direction and the row of the object it connects (LRM 21.7.4.2); then each type
+parameter, defparam and parameter an instantiation of the scope assigns (LRM 37.28), as rows of
+their own. The bodies -- settle a selection, read, write, force, release, subscribe -- are one set
+per type of storage the unit holds a data object in, each handed the storage the row locates; a dump
+and VPI read the same rows. They read through a net's resolution, a port's binding and a force as
+the design does, so the runtime is handed values and triggers and never told how to read storage,
 and a data object adds a row and no code, so a design's compile cost grows with the code it states
 rather than with what may be recorded. A package and `$unit` state the same rows for the variables
 they keep (LRM 37.10), each locating a variable of the program. What a dump never records is what
-the standard leaves out (LRM 21.7.2.1): an unpacked array or structure, a string, a handle, a
-dynamic container, and a parameter, which has no storage.
+the standard leaves out (LRM 21.7.2.1): an unpacked array or structure, a string, a handle and a
+dynamic container. Nor does it record a parameter, which is a constant rather than a variable (LRM
+6.20), where `$dumpvars` dumps variables (LRM 21.7.1.2).
 
 **A run's own options are the defaults and the design's tasks override them.** The program reads
 `+lyra+dump=<file>`, `+lyra+dump+scope=<path>[:<levels>]` and `+lyra+dump+window=<from>:<to>` as

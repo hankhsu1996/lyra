@@ -216,8 +216,8 @@ auto OperationsBuilder::Settle() -> mir::CallableCode {
           std::span<const Handed> given) {
         if (driven_) return;
         CallPartBody(
-            frame.Builder(), PartBodiesOf(*owner_, value_).settle, std::nullopt,
-            given[0], given[1]);
+            frame.Builder(), PartBodyOf(*owner_, value_, PartBody::kSettle),
+            std::nullopt, given[0], given[1]);
       });
 }
 
@@ -248,8 +248,8 @@ auto OperationsBuilder::Read() -> mir::CallableCode {
                         .referent = value,
                         .mutability = support::Mutability::kReadOnly}})});
         CallPartBody(
-            block, PartBodiesOf(*owner_, value_).read, borrowed, given[0],
-            given[1]);
+            block, PartBodyOf(*owner_, value_, PartBody::kRead), borrowed,
+            given[0], given[1]);
       });
 }
 
@@ -292,8 +292,8 @@ auto OperationsBuilder::Write() -> mir::CallableCode {
                 unit.types, support::LibraryDecl::kVariableReference,
                 ValueType(), support::Mutability::kMutable));
         CallPartBody(
-            block, PartBodiesOf(*owner_, value_).write, reference, given[0],
-            given[1]);
+            block, PartBodyOf(*owner_, value_, PartBody::kWrite), reference,
+            given[0], given[1]);
       });
 }
 
@@ -339,8 +339,8 @@ void OperationsBuilder::WhereTaken(
   const std::optional<TakenPart> held = held_at(frame);
   if (!held.has_value()) return;
   CallPartBody(
-      block, PartBodiesOf(*owner_, value_).settle, std::nullopt, selection,
-      settler);
+      block, PartBodyOf(*owner_, value_, PartBody::kSettle), std::nullopt,
+      selection, settler);
   // Each test is kept in a local of this block, which the nested tests read,
   // since a block names only its own expressions.
   const auto holds = [&](mir::ExprId test) {
@@ -440,7 +440,7 @@ auto OperationsBuilder::Force() -> mir::CallableCode {
                           unit, block,
                           AccessPath{.owner = part.holder, .descent = {}}));
               CallPartBody(
-                  block, PartBodiesOf(*owner_, value_).write,
+                  block, PartBodyOf(*owner_, value_, PartBody::kWrite),
                   PathReference(
                       unit, block,
                       AccessPath{
@@ -529,7 +529,7 @@ auto DataObjectOperationsOf(
   mir::CompilationUnit& unit = owner.Unit();
   const mir::DataObjectOperations ids{
       .settle = unit.TakeNamespaceCallable(),
-      .read = unit.TakeNamespaceCallable(),
+      .read = DataObjectReadOf(owner, value, storage),
       .write = unit.TakeNamespaceCallable(),
       .force = unit.TakeNamespaceCallable(),
       .release = unit.TakeNamespaceCallable(),
@@ -537,12 +537,25 @@ auto DataObjectOperationsOf(
   known.emplace(std::pair{value, storage}, ids);
   OperationsBuilder builder(owner, value, storage);
   unit.StateCallable(ids.settle, builder.Settle());
-  unit.StateCallable(ids.read, builder.Read());
   unit.StateCallable(ids.write, builder.Write());
   unit.StateCallable(ids.force, builder.Force());
   unit.StateCallable(ids.release, builder.Release());
   unit.StateCallable(ids.subscribe, builder.Subscribe());
   return ids;
+}
+
+auto DataObjectReadOf(
+    UnitLowerer& owner, hir::TypeId value, mir::TypeId storage)
+    -> mir::CallableId {
+  auto& known = owner.DataObjectReadsByType();
+  if (const auto found = known.find({value, storage}); found != known.end()) {
+    return found->second;
+  }
+  mir::CompilationUnit& unit = owner.Unit();
+  const mir::CallableId read = unit.TakeNamespaceCallable();
+  known.emplace(std::pair{value, storage}, read);
+  unit.StateCallable(read, OperationsBuilder(owner, value, storage).Read());
+  return read;
 }
 
 }  // namespace lyra::lowering::hir_to_mir

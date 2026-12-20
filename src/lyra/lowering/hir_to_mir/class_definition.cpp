@@ -246,6 +246,18 @@ void SetEntries(
   }
 }
 
+// The member `at` of the record of the bodies reaching storage: the address of
+// `body`, or none where none is given.
+template <typename Member>
+auto OperationEntry(
+    const mir::CompilationUnit& unit, std::optional<mir::CallableId> body,
+    Member abi::DataObjectOperations::* at) -> mir::ConstantValue {
+  if (!body.has_value()) return mir::NullConstant();
+  return mir::AddressConstant(
+      mir::FunctionRef{.callable = *body},
+      mir::LibraryRecordMemberType(unit, at));
+}
+
 //   {&settle, &read, &write, &force, &release, &subscribe}
 //
 // The bodies reaching storage of one type, which every data object of that
@@ -258,10 +270,7 @@ auto DataObjectOperationsConstant(
   const auto code = [&]<typename Member>(
                         mir::CallableId body,
                         Member DataObjectOperations::* at) {
-    record.Set(
-        at, mir::AddressConstant(
-                mir::FunctionRef{.callable = body},
-                mir::LibraryRecordMemberType(unit, at)));
+    record.Set(at, OperationEntry(unit, body, at));
   };
   code(operations.settle, &DataObjectOperations::settle);
   code(operations.read, &DataObjectOperations::read);
@@ -269,6 +278,27 @@ auto DataObjectOperationsConstant(
   code(operations.force, &DataObjectOperations::force);
   code(operations.release, &DataObjectOperations::release);
   code(operations.subscribe, &DataObjectOperations::subscribe);
+  return std::move(record).Intern();
+}
+
+//   {nullptr, &read, nullptr, nullptr, nullptr, nullptr}
+//
+// The same for a constant each object holds, which is read and nothing else.
+auto ConstantOperationsConstant(
+    const mir::CompilationUnit& unit, mir::CallableId read) -> mir::ConstantId {
+  using abi::DataObjectOperations;
+  mir::LibraryRecordBuilder<DataObjectOperations> record(unit);
+  const auto none = [&]<typename Member>(Member DataObjectOperations::* at) {
+    record.Set(at, OperationEntry(unit, std::nullopt, at));
+  };
+  none(&DataObjectOperations::settle);
+  record.Set(
+      &DataObjectOperations::read,
+      OperationEntry(unit, read, &DataObjectOperations::read));
+  none(&DataObjectOperations::write);
+  none(&DataObjectOperations::force);
+  none(&DataObjectOperations::release);
+  none(&DataObjectOperations::subscribe);
   return std::move(record).Intern();
 }
 
@@ -303,8 +333,10 @@ auto LocationRecord(
   return std::move(record).Build();
 }
 
-//   {"count", &blk, &typespec, kWire, 1, 0, 0, &ops,
-//    {nullptr, offsetof(Top, count)}}
+//   {"count", &blk, &typespec, kWire, 1, 0, 0, 0, 0, 0, kStored, &ops,
+//    {nullptr, offsetof(Top, count)}, "", 0}
+//   {"WIDTH", nullptr, &typespec, kWire, 0, kParameter, 1, 1, 0, 0, kBits,
+//    nullptr, {nullptr, 0}, "1000", 0}
 //
 // `lexical` holds the record of each scope its scope builds nothing for, by
 // its position.
@@ -328,17 +360,137 @@ auto DataObjectRecordConstant(
   record.Set(
       &DataObjectRecord::has_net_type,
       mir::NumberConstant(object.net_type.has_value() ? 1 : 0));
+  const support::DeclaredParameter parameter =
+      object.parameter.value_or(support::DeclaredParameter{});
+  record.Set(
+      &DataObjectRecord::parameter,
+      mir::NumberConstant(static_cast<std::uint8_t>(parameter.kind)));
+  record.Set(
+      &DataObjectRecord::has_parameter,
+      mir::NumberConstant(object.parameter.has_value() ? 1 : 0));
+  record.Set(
+      &DataObjectRecord::range_from_value,
+      mir::NumberConstant(parameter.range_from_value ? 1 : 0));
   record.Set(
       &DataObjectRecord::constant,
       mir::NumberConstant(object.constant ? 1 : 0));
   record.Set(
       &DataObjectRecord::reference,
       mir::NumberConstant(object.reference ? 1 : 0));
+  // What the value's kind leaves unread: no bodies, no location, an empty text
+  // and a real of 0.
+  mir::ConstantValue operations = mir::NullConstant();
+  std::optional<mir::StorageLocation> location;
+  mir::ConstantValue fixed_text = Name("");
+  double fixed_real = 0;
+  const support::DataObjectValue kind = std::visit(
+      Overloaded{
+          [&](const mir::StoredValue& stored) {
+            operations = AddressOf(
+                unit, DataObjectOperationsConstant(unit, stored.operations));
+            location = stored.location;
+            return support::DataObjectValue::kStored;
+          },
+          [&](const mir::StoredConstant& stored) {
+            operations =
+                AddressOf(unit, ConstantOperationsConstant(unit, stored.read));
+            location = stored.location;
+            return support::DataObjectValue::kStored;
+          },
+          [&](const mir::FixedBits& bits) {
+            fixed_text = Name(bits.binary_digits);
+            return support::DataObjectValue::kBits;
+          },
+          [&](const mir::FixedReal& real) {
+            fixed_real = real.value.value;
+            return support::DataObjectValue::kReal;
+          },
+          [&](const mir::FixedText& text) {
+            fixed_text = Name(text.text);
+            return support::DataObjectValue::kText;
+          },
+          [](const mir::NoValue&) { return support::DataObjectValue::kNone; }},
+      object.value);
   record.Set(
-      &DataObjectRecord::operations,
-      AddressOf(unit, DataObjectOperationsConstant(unit, object.operations)));
+      &DataObjectRecord::value,
+      mir::NumberConstant(static_cast<std::uint8_t>(kind)));
+  record.Set(&DataObjectRecord::operations, std::move(operations));
+  record.Set(&DataObjectRecord::location, LocationRecord(unit, location));
+  record.Set(&DataObjectRecord::fixed_text, std::move(fixed_text));
   record.Set(
-      &DataObjectRecord::location, LocationRecord(unit, object.location));
+      &DataObjectRecord::fixed_real,
+      mir::ConstantValue{mir::FloatingValue{.value = fixed_real}});
+  return std::move(record).Intern();
+}
+
+//   {"T", nullptr, &typespec, &default_typespec, 0}
+//
+// `lexical` holds the record of each scope its scope builds nothing for, by
+// its position.
+auto TypeParameterRecordConstant(
+    const mir::CompilationUnit& unit, const mir::DescribedTypeParameter& type,
+    std::span<const mir::ConstantId> lexical) -> mir::ConstantId {
+  using abi::TypeParameterRecord;
+  mir::LibraryRecordBuilder<TypeParameterRecord> record(unit);
+  record.Set(&TypeParameterRecord::identifier, Name(type.identifier));
+  record.Set(
+      &TypeParameterRecord::enclosing,
+      type.enclosing.has_value()
+          ? AddressOf(unit, lexical[type.enclosing->value])
+          : mir::NullConstant());
+  record.Set(
+      &TypeParameterRecord::typespec, type.typespec.has_value()
+                                          ? AddressOf(unit, *type.typespec)
+                                          : mir::NullConstant());
+  record.Set(
+      &TypeParameterRecord::default_typespec,
+      type.default_typespec.has_value()
+          ? AddressOf(unit, *type.default_typespec)
+          : mir::NullConstant());
+  record.Set(
+      &TypeParameterRecord::local, mir::NumberConstant(type.local ? 1 : 0));
+  return std::move(record).Intern();
+}
+
+//   {"f.N", 1}
+auto DefParamRecordConstant(
+    const mir::CompilationUnit& unit, const mir::DescribedDefParam& def_param)
+    -> mir::ConstantId {
+  using abi::DefParamRecord;
+  mir::LibraryRecordBuilder<DefParamRecord> record(unit);
+  record.Set(&DefParamRecord::target, Name(def_param.target));
+  record.Set(
+      &DefParamRecord::from_declaring,
+      mir::NumberConstant(def_param.from_declaring ? 1 : 0));
+  return std::move(record).Intern();
+}
+
+//   {&c_record, "N", nullptr, 1, 0}
+auto ParamAssignRecordConstant(
+    const mir::CompilationUnit& unit, const mir::DescribedParamAssign& assign)
+    -> mir::ConstantId {
+  using abi::ParamAssignRecord;
+  mir::LibraryRecordBuilder<ParamAssignRecord> record(unit);
+  record.Set(&ParamAssignRecord::instance, AddressOf(unit, assign.instance));
+  record.Set(&ParamAssignRecord::parameter, Name(assign.parameter));
+  std::visit(
+      Overloaded{
+          [&](const mir::AssignedExpression&) {
+            record.Set(&ParamAssignRecord::type, mir::NullConstant());
+            record.Set(
+                &ParamAssignRecord::assigns_type, mir::NumberConstant(0));
+          },
+          [&](const mir::AssignedType& type) {
+            record.Set(
+                &ParamAssignRecord::type, type.typespec.has_value()
+                                              ? AddressOf(unit, *type.typespec)
+                                              : mir::NullConstant());
+            record.Set(
+                &ParamAssignRecord::assigns_type, mir::NumberConstant(1));
+          }},
+      assign.assigned);
+  record.Set(
+      &ParamAssignRecord::by_name, mir::NumberConstant(assign.by_name ? 1 : 0));
   return std::move(record).Intern();
 }
 
@@ -415,7 +567,8 @@ auto DescribedPortRecords(
 // What a scope states of itself, as the record the library reads it from: the
 // address of the record of its definition, and a view of the addresses of the
 // records of the scopes it declares, of each family, of the data objects it
-// declares and of the ports connecting them.
+// declares, of the ports connecting them, of its type parameters, of its
+// defparams and of the parameters its instantiations assign.
 auto ScopeDeclarationsRecord(
     const mir::CompilationUnit& unit,
     const mir::ScopeDeclarations& scope_declarations)
@@ -453,22 +606,54 @@ auto ScopeDeclarationsRecord(
       mir::ViewOf(
           unit, RecordPointerType<abi::LexicalScopeRecord>(unit),
           addresses_of(lexical)));
-  std::vector<mir::ConstantId> data_objects;
-  data_objects.reserve(scope_declarations.data_objects.size());
-  for (const mir::DescribedDataObject& object :
-       scope_declarations.data_objects) {
-    data_objects.push_back(DataObjectRecordConstant(unit, object, lexical));
-  }
+  // The record `constant` states for each of `described`, in order.
+  const auto records_of = [](const auto& described, const auto& constant) {
+    std::vector<mir::ConstantId> records;
+    records.reserve(described.size());
+    for (const auto& each : described) records.push_back(constant(each));
+    return records;
+  };
   record.Set(
       &ScopeDeclarations::data_objects,
       mir::ViewOf(
           unit, RecordPointerType<abi::DataObjectRecord>(unit),
-          addresses_of(data_objects)));
+          addresses_of(records_of(
+              scope_declarations.data_objects,
+              [&](const mir::DescribedDataObject& object) {
+                return DataObjectRecordConstant(unit, object, lexical);
+              }))));
   record.Set(
       &ScopeDeclarations::ports,
       mir::ViewOf(
           unit, RecordPointerType<abi::DescribedPort>(unit),
           addresses_of(DescribedPortRecords(unit, scope_declarations))));
+  record.Set(
+      &ScopeDeclarations::type_parameters,
+      mir::ViewOf(
+          unit, RecordPointerType<abi::TypeParameterRecord>(unit),
+          addresses_of(records_of(
+              scope_declarations.type_parameters,
+              [&](const mir::DescribedTypeParameter& type) {
+                return TypeParameterRecordConstant(unit, type, lexical);
+              }))));
+  record.Set(
+      &ScopeDeclarations::def_params,
+      mir::ViewOf(
+          unit, RecordPointerType<abi::DefParamRecord>(unit),
+          addresses_of(records_of(
+              scope_declarations.def_params,
+              [&](const mir::DescribedDefParam& def_param) {
+                return DefParamRecordConstant(unit, def_param);
+              }))));
+  record.Set(
+      &ScopeDeclarations::param_assigns,
+      mir::ViewOf(
+          unit, RecordPointerType<abi::ParamAssignRecord>(unit),
+          addresses_of(records_of(
+              scope_declarations.param_assigns,
+              [&](const mir::DescribedParamAssign& assign) {
+                return ParamAssignRecordConstant(unit, assign);
+              }))));
   return record;
 }
 

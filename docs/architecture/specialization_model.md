@@ -238,31 +238,35 @@ unequal.
    arguments change the unit is what comparing what lowerings publish finds, and which change the
    code is what comparing their code finds. Neither is a precondition for lowering a program
    correctly.
-4. **A parameter the unit declares and its code reads as a value is a field of the object; one it
-   never reads holds nothing at run time.** Where a value decides the class -- a width a type holds,
-   a type -- the front end has settled it in each elaboration, and what is left of a parameter is a
-   read the object answers from what it was built with (invariant 12). So a value that only steers
-   what the code computes -- an initial value, a count, a flag, which generate blocks a construction
-   builds -- forks neither the unit nor the code. A parameter an instance is handed is a declaration
-   of its unit: the construction hands, in the order the unit declares them, whether the
-   instantiation assigned it and the value it assigned, and where it assigned none the unit
-   evaluates the default its declaration states in its own scope (LRM 23.10.2.2, 6.20.1). A local
-   parameter written from such a value is worked out when the object is built, and a function it
-   calls runs as the constant function call it is (LRM 13.4.3), acting on nothing but its value
-   ([`mir.md`](mir.md)). A build optimized above the lowest level also reads, as its value, a
-   parameter every copy of whose declaration holds one value across the unit's lowerings and the
-   blocks of each, as an optimizer propagates an argument every caller passes alike: each lowering
-   compiles its own value, so the unit's lowerings come out as many bodies as before, and the
-   parameter is still declared and handed, so what the unit publishes does not move. The price is
-   that a body then depends on what every instance of its unit is handed, which the lowest level
-   does not pay ([`compiling_a_design.md`](compiling_a_design.md)). A parameter of another instance
-   -- through an interface port, by a hierarchical name, or of the unit enclosing a design element
-   declared inside it (LRM 23.4) -- is no field of this object. A body reads it as the constant
-   elaboration settled it to, wherever it reads it, as a C++ template reads a template argument of
-   another class, so lowerings reaching instances that settled it differently are two bodies, as
-   `M<Bus<3>>` and `M<Bus<5>>` are. Its value is that instance's, computed by that instance's
-   construction, which this object's construction may run before, and whether that instance's
-   objects hold it is its own lowering's choice and never reaches the reader.
+4. **A value parameter of the unit's own that can differ between its objects is a field of the
+   object, whether or not its code reads it; one every object of a body holds alike is a constant
+   the body states.** A reader reaching the design by name finds every parameter and reads its value
+   as elaboration left it (LRM 37.28), so a parameter an instantiation may assign, and a local one
+   written from such, is held by each object even where no code of the unit reads it. Where a value
+   decides the class -- a width a type holds, a type -- the front end has settled it in each
+   elaboration, and what is left of a parameter is a read the object answers from what it was built
+   with (invariant 12). So a value that only steers what the code computes -- an initial value, a
+   count, a flag, which generate blocks a construction builds -- forks neither the unit nor the
+   code. A parameter an instance is handed is a declaration of its unit: the construction hands, in
+   the order the unit declares them, whether the instantiation assigned it and the value it
+   assigned, and where it assigned none the unit evaluates the default its declaration states in its
+   own scope (LRM 23.10.2.2, 6.20.1). A local parameter written from such a value is worked out when
+   the object is built, and a function it calls runs as the constant function call it is (LRM
+   13.4.3), acting on nothing but its value ([`mir.md`](mir.md)). A build optimized above the lowest
+   level also reads, as its value, a parameter every copy of whose declaration holds one value
+   across the unit's lowerings and the blocks of each, as an optimizer propagates an argument every
+   caller passes alike: each lowering compiles its own value, so the unit's lowerings come out as
+   many bodies as before, and the parameter is still declared and handed, so what the unit publishes
+   does not move. The price is that a body then depends on what every instance of its unit is
+   handed, which the lowest level does not pay ([`compiling_a_design.md`](compiling_a_design.md)). A
+   parameter of another instance -- through an interface port, by a hierarchical name, or of the
+   unit enclosing a design element declared inside it (LRM 23.4) -- is no field of this object. A
+   body reads it as the constant elaboration settled it to, wherever it reads it, as a C++ template
+   reads a template argument of another class, so lowerings reaching instances that settled it
+   differently are two bodies, as `M<Bus<3>>` and `M<Bus<5>>` are. Its value is that instance's,
+   computed by that instance's construction, which this object's construction may run before, and
+   whether that instance's objects hold it is its own lowering's choice and never reaches the
+   reader.
 5. **A lowering is one elaborated body the frontend did not share, lowered once for the instance it
    was elaborated for under that instance's environment.** Nothing is worked out before lowering to
    say that two instances may share one lowering: which bodies exist is the frontend's answer, and

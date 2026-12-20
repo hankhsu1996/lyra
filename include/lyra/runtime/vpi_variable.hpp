@@ -1,15 +1,17 @@
 #pragma once
 
-// The variables VPI reaches and what each answers (LRM 37.15 to 37.26): a
-// variable a scope or a namespace declares, the parts of one -- a member, an
-// element, a bit, an element of a packed array -- the name a `ref` port gives
-// the variable connected to it, a typespec and the typespecs it is built from,
-// a range, and the constants a relation answers. The value of a variable is
-// read and written through the bodies the class declaring it states, which
-// are compiled where its type is known, so nothing here reads storage itself;
-// which bits of a packed value a part is, is decided here. So is the full name
-// of the storage each data object's writes land in, by which a report of the
-// run names what a write reached.
+// The data objects VPI reaches and what each answers (LRM 37.15 to 37.28): a
+// variable, a named event or a parameter a scope or a namespace declares, the
+// parts of a variable -- a member, an element, a bit, an element of a packed
+// array -- the name a `ref` port gives the variable connected to it, a
+// typespec and the typespecs it is built from, a range, and the constants a
+// relation answers. The value of a variable is read and written through the
+// bodies the class declaring it states, which are compiled where its type is
+// known, so nothing here reads storage itself; which bits of a packed value a
+// part is, is decided here. A parameter every object of a body holds alike
+// has its value in its record instead. So is the full name of the storage
+// each data object's writes land in, by which a report of the run names what
+// a write reached.
 
 #include <cstdint>
 #include <optional>
@@ -72,10 +74,11 @@ class VariablesByStorage {
 [[nodiscard]] auto FullNamesByWrittenStorage(RuntimeEffects& run)
     -> std::unordered_map<WrittenStorage, std::string>;
 
-// The variables, or the references, of type `relation` declared directly in
-// `enclosing` of what `holder` declares (LRM 37.15, 37.17, 37.20, 36.12.1),
-// none where `relation` relates a scope to nothing this file answers for.
-[[nodiscard]] auto VariablesDeclaredIn(
+// The variables, the references, the named events or the parameters of type
+// `relation` declared directly in `enclosing` of what `holder` declares (LRM
+// 37.15, 37.17, 37.20, 37.27, 37.28, 36.12.1), none where `relation` relates a
+// scope to nothing this file answers for.
+[[nodiscard]] auto DataObjectsDeclaredIn(
     const ScopeHolder& holder, const abi::LexicalScopeRecord* enclosing,
     PLI_INT32 relation, VpiMode mode) -> std::optional<std::vector<VpiObject>>;
 
@@ -168,10 +171,16 @@ struct ValueShape {
 [[nodiscard]] auto WriteVariablePart(
     const VpiObject& object, const HeldValue& written) -> VpiAnswer<void>;
 
-// The object the class variable `object` names now, read as the design's own
-// read of it would be. No foreign code is handed it (LRM 38.36.1).
+// The object the class variable or the named event `object` names now, read as
+// the design's own read of it would be. No foreign code is handed it (LRM
+// 38.36.1).
 [[nodiscard]] auto ObjectNamedByVariablePart(const VpiObject& object)
     -> VpiAnswer<value::ObjectRef>;
+
+// A toggle of the named event `object` (LRM 38.34): the design's own trigger
+// of the synchronization object it names (LRM 15.5.1).
+[[nodiscard]] auto ToggleNamedEvent(
+    RuntimeEffects& run, const VpiObject& object) -> VpiAnswer<void>;
 
 // A procedural force of `object` to `forced`, and its release, answering the
 // value it holds after (LRM 38.34, 10.6.2).

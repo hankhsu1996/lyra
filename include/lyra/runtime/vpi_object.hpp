@@ -1,15 +1,16 @@
 #pragma once
 
 // The objects of the design hierarchy VPI reaches (LRM 37.10 to 37.12, 37.15
-// to 37.26, 37.85), the handles foreign code holds to them (LRM 38.3, 38.38),
+// to 37.28, 37.85), the handles foreign code holds to them (LRM 38.3, 38.38),
 // and what each answers of itself and of the objects related to it.
 //
 // An object is a scope the run constructed, a namespace, or a declaration as it
 // stands in one of those: an array of instances or of blocks one declaration
 // builds, a scope the run makes no object for -- a block, a fork, a loop, a
-// task, a function, a class, a clocking block -- or a variable or a part of
-// one. One declaration in each of several constructed scopes is so a
-// different object in each (LRM 36.10). A typespec, and what a relation from
+// task, a function, a class, a clocking block -- a variable or a part of one, a
+// parameter, a defparam, or a parameter an instantiation assigns. One
+// declaration in each of several constructed scopes is so a different object
+// in each (LRM 36.10). A typespec, and what a relation from
 // one answers, is a constant of the unit and of no scope. A callback and a
 // time queue are objects of the simulation, which VPI reaches as well (LRM
 // 36.10, 37.80, 37.81).
@@ -151,6 +152,31 @@ struct EnumConstantObject {
   auto operator==(const EnumConstantObject&) const -> bool = default;
 };
 
+// A type parameter a scope or a namespace declares (LRM 37.28), by the
+// position of its record among the type parameters its holder states.
+struct TypeParameterObject {
+  ScopeHolder holder;
+  std::uint32_t row = 0;
+
+  auto operator==(const TypeParameterObject&) const -> bool = default;
+};
+
+// A defparam a scope declares, and one parameter an instantiation a scope
+// declares assigns (LRM 37.28), by the scope and the position of its record
+// among those the scope states.
+struct DefParamObject {
+  Scope* holder = nullptr;
+  std::uint32_t row = 0;
+
+  auto operator==(const DefParamObject&) const -> bool = default;
+};
+struct ParamAssignObject {
+  Scope* holder = nullptr;
+  std::uint32_t row = 0;
+
+  auto operator==(const ParamAssignObject&) const -> bool = default;
+};
+
 // A callback foreign code registered (LRM 37.80), by its identity among those
 // the run has registered, in the order registered: one removed, or one that
 // has ended, names none.
@@ -171,7 +197,8 @@ struct TimeQueueObject {
 using VpiObject = std::variant<
     Scope*, NamespaceObject, ScopeArray, LexicalScope, VariableObject,
     TypespecObject, TypespecMemberObject, RangeObject, ConstantObject,
-    EnumConstantObject, CallbackObject, TimeQueueObject>;
+    EnumConstantObject, TypeParameterObject, DefParamObject, ParamAssignObject,
+    CallbackObject, TimeQueueObject>;
 
 // An iteration foreign code steps through (LRM 38.23, 38.40): the objects one
 // relation answered when it was made, the object it was made on, if any, and
@@ -243,6 +270,12 @@ using VpiAnswer = std::expected<T, std::string>;
 [[nodiscard]] auto DeclarationPrefix(
     const ScopeHolder& holder, const abi::LexicalScopeRecord* enclosing)
     -> std::string;
+// The scope a declaration `holder` holds lies directly in (LRM 37.12, 37.28):
+// the block, task or function `enclosing` names, or the holder itself for one
+// written in no block.
+[[nodiscard]] auto ScopeAround(
+    const ScopeHolder& holder, const abi::LexicalScopeRecord* enclosing)
+    -> VpiObject;
 
 // The type of `object` (LRM 37.3.1) in `mode`, and the name of a type as the
 // standard's header spells it (LRM 37.3.2), the earlier name of one a later

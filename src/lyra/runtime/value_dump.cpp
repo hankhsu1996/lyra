@@ -771,9 +771,10 @@ class SelectionDeclarer final {
  private:
   // Declares `dumped`, which the instance it names declares or, where it
   // names none, a namespace keeps, and records it from now on, where the
-  // selection names it.
+  // selection names it. A dump records variables and nets (LRM 21.7.1.2), so
+  // a parameter is none of what it records.
   void Declare(const DumpedObject& dumped) {
-    if (!Records(dumped)) {
+    if (dumped.Record().Parameter().has_value() || !Records(dumped)) {
       return;
     }
     const abi::DataObjectRecord& object = dumped.Record();

@@ -218,6 +218,9 @@ enum class LibraryDecl : std::uint8_t {
   kDataObjectOperations,
   kDataObjectRecord,
   kDescribedPort,
+  kTypeParameterRecord,
+  kDefParamRecord,
+  kParamAssignRecord,
   kSourceLocation,
   kSourceLocationRecord,
   // The run's recycler of storage of one size and alignment a container's
@@ -1806,6 +1809,24 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           "described port", "lyra::abi::DescribedPort",
           LifetimeCategory::kNotAPointer);
       return &kDescribedPort;
+    }
+    case LibraryDecl::kTypeParameterRecord: {
+      static constexpr LibraryDeclData kTypeParameterRecord = kNamedByAddress(
+          "type parameter record", "lyra::abi::TypeParameterRecord",
+          LifetimeCategory::kNotAPointer);
+      return &kTypeParameterRecord;
+    }
+    case LibraryDecl::kDefParamRecord: {
+      static constexpr LibraryDeclData kDefParamRecord = kNamedByAddress(
+          "defparam record", "lyra::abi::DefParamRecord",
+          LifetimeCategory::kNotAPointer);
+      return &kDefParamRecord;
+    }
+    case LibraryDecl::kParamAssignRecord: {
+      static constexpr LibraryDeclData kParamAssignRecord = kNamedByAddress(
+          "param assign record", "lyra::abi::ParamAssignRecord",
+          LifetimeCategory::kNotAPointer);
+      return &kParamAssignRecord;
     }
     case LibraryDecl::kRecycler: {
       static constexpr LibraryDeclData kRecycler = kNamedByAddress(

@@ -18,6 +18,7 @@
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/scope.hpp"
 #include "lyra/runtime/vpi_callbacks.hpp"
+#include "lyra/runtime/vpi_parameter.hpp"
 #include "lyra/runtime/vpi_time.hpp"
 #include "lyra/runtime/vpi_variable.hpp"
 #include "lyra/support/scope_kind.hpp"
@@ -81,6 +82,13 @@ auto HolderOf(const VpiObject& object) -> std::optional<ScopeHolder> {
           [](const RangeObject&) -> Held { return std::nullopt; },
           [](const ConstantObject&) -> Held { return std::nullopt; },
           [](const EnumConstantObject&) -> Held { return std::nullopt; },
+          [](const TypeParameterObject& type) -> Held { return type.holder; },
+          [](const DefParamObject& defparam) -> Held {
+            return ScopeHolder{defparam.holder};
+          },
+          [](const ParamAssignObject& assign) -> Held {
+            return ScopeHolder{assign.holder};
+          },
           [](const CallbackObject&) -> Held { return std::nullopt; },
           [](const TimeQueueObject&) -> Held { return std::nullopt; }},
       object);
@@ -252,6 +260,35 @@ auto LexicalScopesIn(
   return found;
 }
 
+// What `holder` declares directly in `enclosing` -- none for what is written
+// in no block -- of the kind `relation` names, a type parameter among its
+// parameters (LRM 37.28); none where `relation` names no kind of declaration.
+auto DeclaredIn(
+    const ScopeHolder& holder, const abi::LexicalScopeRecord* enclosing,
+    PLI_INT32 relation, VpiMode mode) -> std::optional<std::vector<VpiObject>> {
+  std::optional<std::vector<VpiObject>> declared =
+      DataObjectsDeclaredIn(holder, enclosing, relation, mode);
+  if (declared.has_value() && relation == vpiParameter) {
+    std::vector<VpiObject> types = TypeParametersDeclaredIn(holder, enclosing);
+    declared->insert(declared->end(), types.begin(), types.end());
+  }
+  return declared;
+}
+
+// The declaration `part` names directly in `enclosing` of what `holder`
+// declares: a data object, with the indices the name writes stepped into it,
+// or a type parameter.
+auto DeclarationNamed(
+    const ScopeHolder& holder, const abi::LexicalScopeRecord* enclosing,
+    const NamePart& part) -> VpiAnswer<std::optional<VpiObject>> {
+  VpiAnswer<std::optional<VpiObject>> object =
+      VariableNamed(holder, enclosing, part);
+  if (!object.has_value() || object->has_value() || !part.indices.empty()) {
+    return object;
+  }
+  return TypeParameterNamed(holder, enclosing, part.identifier);
+}
+
 // The arrays of instances or of blocks `scope` declares.
 auto ArraysIn(Scope& scope) -> std::vector<VpiObject> {
   std::vector<VpiObject> found;
@@ -317,9 +354,9 @@ auto DeclaredAtLevel(
 
 auto FromScope(Scope& scope, PLI_INT32 relation, VpiMode mode)
     -> VpiAnswer<std::vector<VpiObject>> {
-  if (std::optional<std::vector<VpiObject>> variables =
-          VariablesDeclaredIn(&scope, nullptr, relation, mode)) {
-    return *std::move(variables);
+  if (std::optional<std::vector<VpiObject>> declared =
+          DeclaredIn(&scope, nullptr, relation, mode)) {
+    return *std::move(declared);
   }
   std::vector<VpiObject> children;
   for (Scope* child : ChildrenOf(scope)) children.emplace_back(child);
@@ -328,6 +365,12 @@ auto FromScope(Scope& scope, PLI_INT32 relation, VpiMode mode)
     case vpiInterface:
     case vpiProgram:
       return OfType(std::move(children), relation);
+    case vpiDefParam:
+      return DefParamsOf(scope);
+    // The parameters the instantiation building it assigns, which the scope
+    // holding that instantiation states (LRM 37.11).
+    case vpiParamAssign:
+      return ParamAssignsOf(*scope.Parent(), scope.Segment().Declaration());
     case vpiModuleArray:
     case vpiInterfaceArray:
     case vpiProgramArray:
@@ -345,6 +388,9 @@ auto FromScope(Scope& scope, PLI_INT32 relation, VpiMode mode)
 
 auto FromArray(const ScopeArray& array, PLI_INT32 relation)
     -> VpiAnswer<std::vector<VpiObject>> {
+  if (relation == vpiParamAssign) {
+    return ParamAssignsOf(*array.holder, *array.declaration);
+  }
   if (relation != TypesOf(array).element) {
     return VpiNotYet("this relation from an array");
   }
@@ -356,9 +402,9 @@ auto FromArray(const ScopeArray& array, PLI_INT32 relation)
 auto FromLexicalScope(
     const LexicalScope& scope, PLI_INT32 relation, VpiMode mode)
     -> VpiAnswer<std::vector<VpiObject>> {
-  if (std::optional<std::vector<VpiObject>> variables = VariablesDeclaredIn(
-          scope.holder, scope.declaration, relation, mode)) {
-    return *std::move(variables);
+  if (std::optional<std::vector<VpiObject>> declared =
+          DeclaredIn(scope.holder, scope.declaration, relation, mode)) {
+    return *std::move(declared);
   }
   if (relation != vpiInternalScope) {
     return VpiNotYet(
@@ -378,9 +424,9 @@ auto RelatedToObject(PLI_INT32 relation, const VpiObject& from, VpiMode mode)
       Overloaded{
           [&](Scope* scope) { return FromScope(*scope, relation, mode); },
           [&](const NamespaceObject& ns) -> Answer {
-            if (std::optional<std::vector<VpiObject>> variables =
-                    VariablesDeclaredIn(ns, nullptr, relation, mode)) {
-              return *std::move(variables);
+            if (std::optional<std::vector<VpiObject>> declared =
+                    DeclaredIn(ns, nullptr, relation, mode)) {
+              return *std::move(declared);
             }
             if (relation == vpiInternalScope) {
               return LexicalScopesIn(ns, nullptr);
@@ -397,6 +443,20 @@ auto RelatedToObject(PLI_INT32 relation, const VpiObject& from, VpiMode mode)
           [&](const RangeObject&) { return of_variable(); },
           [&](const ConstantObject&) { return of_variable(); },
           [&](const EnumConstantObject&) { return of_variable(); },
+          // LRM 37.28: each of these is related to one object by each of its
+          // relations.
+          [](const TypeParameterObject&) -> Answer {
+            return std::unexpected<std::string>(
+                "a type parameter is related to no objects by iteration");
+          },
+          [](const DefParamObject&) -> Answer {
+            return std::unexpected<std::string>(
+                "a defparam is related to no objects by iteration");
+          },
+          [](const ParamAssignObject&) -> Answer {
+            return std::unexpected<std::string>(
+                "a param assign is related to no objects by iteration");
+          },
           // LRM 37.80, 37.81: a callback relates to nothing beside what
           // `vpi_get_cb_info` answers, and a time queue to the callbacks it
           // holds, which are asked of the run.
@@ -501,7 +561,7 @@ auto Step(const VpiObject& at, const NamePart& part)
                 return lexical;
               }
             }
-            return VariableNamed(scope, nullptr, part);
+            return DeclarationNamed(scope, nullptr, part);
           },
           [&](const NamespaceObject& ns) -> Answer {
             if (part.indices.empty()) {
@@ -510,7 +570,7 @@ auto Step(const VpiObject& at, const NamePart& part)
                 return lexical;
               }
             }
-            return VariableNamed(ns, nullptr, part);
+            return DeclarationNamed(ns, nullptr, part);
           },
           [&](const ScopeArray&) { return none; },
           [&](const LexicalScope& scope) -> Answer {
@@ -520,7 +580,7 @@ auto Step(const VpiObject& at, const NamePart& part)
                 return lexical;
               }
             }
-            return VariableNamed(scope.holder, scope.declaration, part);
+            return DeclarationNamed(scope.holder, scope.declaration, part);
           },
           [&](const VariableObject& variable) {
             return MemberNamed(variable, part);
@@ -530,6 +590,9 @@ auto Step(const VpiObject& at, const NamePart& part)
           [&](const RangeObject&) { return none; },
           [&](const ConstantObject&) { return none; },
           [&](const EnumConstantObject&) { return none; },
+          [&](const TypeParameterObject&) { return none; },
+          [&](const DefParamObject&) { return none; },
+          [&](const ParamAssignObject&) { return none; },
           [&](const CallbackObject&) { return none; },
           [&](const TimeQueueObject&) { return none; }},
       at);
@@ -786,6 +849,9 @@ auto ObjectIntegerProperty(
   const auto of_variable = [&]() {
     return VariablePartIntegerProperty(property, object, mode);
   };
+  const auto of_parameter = [&]() {
+    return ParameterPartIntegerProperty(property, object);
+  };
   return std::visit(
       Overloaded{
           [&](Scope* scope) {
@@ -813,6 +879,9 @@ auto ObjectIntegerProperty(
           [&](const RangeObject&) { return of_variable(); },
           [&](const ConstantObject&) { return of_variable(); },
           [&](const EnumConstantObject&) { return of_variable(); },
+          [&](const TypeParameterObject&) { return of_parameter(); },
+          [&](const DefParamObject&) { return of_parameter(); },
+          [&](const ParamAssignObject&) { return of_parameter(); },
           // A callback and a time queue answer only their type (LRM 37.80,
           // 37.81).
           [](const CallbackObject&) -> Answer { return VpiNotAProperty(); },
@@ -855,6 +924,9 @@ auto ObjectStringProperty(
   }
   const auto of_variable = [&]() {
     return VariablePartStringProperty(property, object, mode);
+  };
+  const auto of_parameter = [&]() {
+    return ParameterPartStringProperty(property, object);
   };
   return std::visit(
       Overloaded{
@@ -912,6 +984,9 @@ auto ObjectStringProperty(
           [&](const RangeObject&) { return of_variable(); },
           [&](const ConstantObject&) { return of_variable(); },
           [&](const EnumConstantObject&) { return of_variable(); },
+          [&](const TypeParameterObject&) { return of_parameter(); },
+          [&](const DefParamObject&) { return of_parameter(); },
+          [&](const ParamAssignObject&) { return of_parameter(); },
           [](const CallbackObject&) -> VpiAnswer<std::optional<std::string>> {
             return VpiNotAProperty();
           },
@@ -932,6 +1007,15 @@ auto DeclarationPrefix(
     prefix.append(named->name).append(".");
   }
   return prefix;
+}
+
+auto ScopeAround(
+    const ScopeHolder& holder, const abi::LexicalScopeRecord* enclosing)
+    -> VpiObject {
+  if (enclosing != nullptr) {
+    return LexicalScope{.holder = holder, .declaration = enclosing};
+  }
+  return std::visit([](auto held) { return VpiObject{held}; }, holder);
 }
 
 auto VpiObjectHandles::Issue(Target target) -> vpiHandle {
@@ -965,6 +1049,7 @@ auto VpiObjectHandles::Release(const PLI_UINT32* handle) -> bool {
 
 auto TypeOf(const VpiObject& object, VpiMode mode) -> PLI_INT32 {
   const auto of_variable = [&]() { return TypeOfVariablePart(object, mode); };
+  const auto of_parameter = [&]() { return TypeOfParameterPart(object); };
   return std::visit(
       Overloaded{
           [](Scope* scope) { return ScopeType(*scope); },
@@ -979,6 +1064,9 @@ auto TypeOf(const VpiObject& object, VpiMode mode) -> PLI_INT32 {
           [&](const RangeObject&) { return of_variable(); },
           [&](const ConstantObject&) { return of_variable(); },
           [&](const EnumConstantObject&) { return of_variable(); },
+          [&](const TypeParameterObject&) { return of_parameter(); },
+          [&](const DefParamObject&) { return of_parameter(); },
+          [&](const ParamAssignObject&) { return of_parameter(); },
           [](const CallbackObject&) -> PLI_INT32 { return vpiCallback; },
           [](const TimeQueueObject&) -> PLI_INT32 { return vpiTimeQueue; }},
       object);
@@ -1033,6 +1121,20 @@ auto TypeName(PLI_INT32 type, VpiMode mode) -> std::optional<std::string_view> {
       return "vpiVirtualInterfaceVar";
     case vpiRefObj:
       return "vpiRefObj";
+    case vpiNamedEvent:
+      return "vpiNamedEvent";
+    case vpiNamedEventArray:
+      return "vpiNamedEventArray";
+    case vpiParameter:
+      return "vpiParameter";
+    case vpiSpecParam:
+      return "vpiSpecParam";
+    case vpiTypeParameter:
+      return "vpiTypeParameter";
+    case vpiDefParam:
+      return "vpiDefParam";
+    case vpiParamAssign:
+      return "vpiParamAssign";
     case vpiBitTypespec:
       return "vpiBitTypespec";
     case vpiLogicTypespec:
@@ -1174,6 +1276,9 @@ auto RelatedOne(RuntimeEffects& run, PLI_INT32 relation, const Referent& from)
   const auto of_variable = [&]() {
     return OneRelatedToVariablePart(run, relation, *object);
   };
+  const auto of_parameter = [&]() {
+    return OneRelatedToParameterPart(run, relation, *object);
+  };
   switch (relation) {
     case vpiModule:
       return Answer{InstanceAroundObject(*object, IsModule)};
@@ -1208,6 +1313,9 @@ auto RelatedOne(RuntimeEffects& run, PLI_INT32 relation, const Referent& from)
               [&](const RangeObject&) { return of_variable(); },
               [&](const ConstantObject&) { return of_variable(); },
               [&](const EnumConstantObject&) { return of_variable(); },
+              [&](const TypeParameterObject&) { return of_parameter(); },
+              [&](const DefParamObject&) { return of_parameter(); },
+              [&](const ParamAssignObject&) { return of_parameter(); },
               [](const CallbackObject&) -> Answer {
                 return std::unexpected<std::string>("a callback has no parent");
               },
@@ -1218,6 +1326,7 @@ auto RelatedOne(RuntimeEffects& run, PLI_INT32 relation, const Referent& from)
           *object);
     default:
       if (IsVariablePart(*object)) return of_variable();
+      if (IsParameterPart(*object)) return of_parameter();
       return VpiNotYet("this relation");
   }
 }

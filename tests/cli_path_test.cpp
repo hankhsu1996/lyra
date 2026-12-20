@@ -1262,9 +1262,8 @@ TEST(LyraRun, TheShippedUvmReachesTheDesignAsItDocuments) {
 // its tag names (LRM 7.3.2), here asked for by a string member's size -- is
 // that read's error (LRM 38.2), and the run goes on, foreign code writing the
 // design after it; listing the entries of an associative array with a
-// wildcard index, naming an entry keyed by a class handle and reaching a
-// named event, by name or by listing an array's elements, an element of an
-// associative array among them, are refused as not yet supported.
+// wildcard index and naming an entry keyed by a class handle are refused as
+// not yet supported.
 TEST(LyraRun, AForeignRoutineRaisesNothingIntoForeignCode) {
   const std::string& backend = ThePathName();
   const auto lyra = ResolveLyra();
@@ -1281,8 +1280,6 @@ TEST(LyraRun, AForeignRoutineRaisesNothingIntoForeignCode) {
       "  either_t either = tagged a 5;\n"
       "  int by_object[Key];\n"
       "  int wild[*];\n"
-      "  event flags[2];\n"
-      "  event by_key[int];\n"
       "  int counter;\n"
       "  initial begin\n"
       "    static Key key = new;\n"
@@ -1309,12 +1306,6 @@ TEST(LyraRun, AForeignRoutineRaisesNothingIntoForeignCode) {
       "  vpiHandle wild = vpi_handle_by_name(\"Test.wild\", NULL);\n"
       "  vpi_iterate(vpiVarSelect, wild);\n"
       "  Report();\n"
-      "  vpi_handle_by_name(\"Test.flags[0]\", NULL);\n"
-      "  Report();\n"
-      "  vpi_iterate(vpiVarSelect, vpi_handle_by_name(\"Test.flags\", NULL));\n"
-      "  Report();\n"
-      "  vpi_handle_by_name(\"Test.by_key[3]\", NULL);\n"
-      "  Report();\n"
       "  vpiHandle text = vpi_handle_by_name(\"Test.either.s\", NULL);\n"
       "  vpi_get(vpiSize, text);\n"
       "  Report();\n"
@@ -1340,7 +1331,7 @@ TEST(LyraRun, AForeignRoutineRaisesNothingIntoForeignCode) {
        at != std::string::npos; at = output.find("not yet supported", at + 1)) {
     ++refused;
   }
-  EXPECT_EQ(refused, 5U) << backend << ": " << output;
+  EXPECT_EQ(refused, 2U) << backend << ": " << output;
   EXPECT_NE(
       output.find(
           "refused: read of a tagged union member inconsistent "

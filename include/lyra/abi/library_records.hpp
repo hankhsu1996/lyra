@@ -49,6 +49,9 @@ constexpr void ForEachLibraryRecord(const Visit& visit) {
   visit.template operator()<DataObjectOperations>(Decl::kDataObjectOperations);
   visit.template operator()<DataObjectRecord>(Decl::kDataObjectRecord);
   visit.template operator()<DescribedPort>(Decl::kDescribedPort);
+  visit.template operator()<TypeParameterRecord>(Decl::kTypeParameterRecord);
+  visit.template operator()<DefParamRecord>(Decl::kDefParamRecord);
+  visit.template operator()<ParamAssignRecord>(Decl::kParamAssignRecord);
   visit.template operator()<base::SourceLocation::Impl>(
       Decl::kSourceLocationRecord);
   visit.template operator()<value::Enumeration>(Decl::kEnumeration);

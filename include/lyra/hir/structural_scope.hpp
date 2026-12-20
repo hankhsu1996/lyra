@@ -928,9 +928,14 @@ struct StructuralScope {
   // front and the body pass fills the contents when it reaches the scope.
   base::Registry<ProceduralScopeDecl, ProceduralScopeId> procedural_scopes;
   // What a reader reaching the design by name finds this scope declares -- a
-  // value dump (LRM 21.7.1.2) among them. The scopes inside this one describe
+  // value dump (LRM 21.7.1.2) and an application of VPI (LRM 37.28) among
+  // them: its data objects, its type parameters, its defparams, and the
+  // parameters its instantiations assign. The scopes inside this one describe
   // their own.
   std::vector<DescribedDataObject> described;
+  std::vector<DescribedTypeParameter> described_type_parameters;
+  std::vector<DescribedDefParam> described_def_params;
+  std::vector<DescribedParamAssign> described_param_assigns;
   // How many values each object of the scope is constructed with that its
   // code reads as an elaboration constant; each object's own are its
   // construction's.
