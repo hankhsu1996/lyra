@@ -172,6 +172,34 @@ auto HoldsClassHandle(const CompilationUnit& unit, TypeId type) -> bool {
       unit, type, [](const Type& part) { return part.Is<ManagedRefType>(); });
 }
 
+auto InnermostElementType(const CompilationUnit& unit, TypeId type) -> TypeId {
+  while (const std::optional<TypeId> element =
+             unit.types.Get(type).ContainerElementType()) {
+    type = *element;
+  }
+  return type;
+}
+
+auto HoldsHandles(const CompilationUnit& unit, TypeId type) -> bool {
+  return unit.types.Get(InnermostElementType(unit, type)).Is<ManagedRefType>();
+}
+
+auto MayHoldRandomHandle(const CompilationUnit& unit, TypeId type) -> bool {
+  if (HoldsHandles(unit, type)) {
+    return true;
+  }
+  const StructRecord* structure =
+      StructRecordOf(unit, InnermostElementType(unit, type));
+  if (structure == nullptr) {
+    return false;
+  }
+  return std::ranges::any_of(
+      structure->random, [&](const RandomMember& member) {
+        return MayHoldRandomHandle(
+            unit, structure->members.at(member.position.value));
+      });
+}
+
 auto IsStreamDestination(const CompilationUnit& unit, TypeId type) -> bool {
   return !HoldsAnywhere(unit, type, [](const Type& part) {
     return part.Is<ManagedRefType>() || part.IndexType().has_value();

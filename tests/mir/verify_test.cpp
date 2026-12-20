@@ -477,33 +477,34 @@ TEST(MirVerifyTest, ANodeThatComputesNothingMayStandAtSeveralPlaces) {
       "one run evaluates it at two of them"));
 
   const auto member_of_local = [](bool untagged_union) {
-    return UnitWithCode([untagged_union](
-                            CompilationUnit& u, CallableCode& code) {
-      const TypeId held = u.builtins.int_type;
-      const RecordId record = u.records.Add(
-          RecordDecl{
-              .defining_unit = std::nullopt,
-              .path = {},
-              .shape = untagged_union ? decltype(RecordDecl::shape){UnionRecord{
-                                            .storage = held, .members = {held}}}
-                                      : decltype(RecordDecl::shape){
-                                            StructRecord{.members = {held}}}});
-      const TypeId type =
-          u.types.Intern(Type{RecordType{.declaration = record}});
-      const LocalId local = code.locals.Add(LocalDecl{.type = type});
-      Builder body(code.Body(), source::SpanId{});
-      const ExprId member = body.Add(
-          Expr{
-              .data =
-                  FieldAccessExpr{
-                      .receiver = body.LocalPlace(local, type),
-                      .field =
-                          ComponentFieldTarget{
-                              .position = base::ComponentIndex{0}}},
-              .type = u.builtins.int_type});
-      const ExprId read = body.Read(member);
-      body.AppendStmt(ExprStmt{.expr = AddSum(u, body, read, read)});
-    });
+    return UnitWithCode(
+        [untagged_union](CompilationUnit& u, CallableCode& code) {
+          const TypeId held = u.builtins.int_type;
+          const RecordId record = u.records.Add(
+              RecordDecl{
+                  .defining_unit = std::nullopt,
+                  .path = {},
+                  .shape = untagged_union
+                               ? decltype(RecordDecl::shape){UnionRecord{
+                                     .storage = held, .members = {held}}}
+                               : decltype(RecordDecl::shape){StructRecord{
+                                     .members = {held}, .random = {}}}});
+          const TypeId type =
+              u.types.Intern(Type{RecordType{.declaration = record}});
+          const LocalId local = code.locals.Add(LocalDecl{.type = type});
+          Builder body(code.Body(), source::SpanId{});
+          const ExprId member = body.Add(
+              Expr{
+                  .data =
+                      FieldAccessExpr{
+                          .receiver = body.LocalPlace(local, type),
+                          .field =
+                              ComponentFieldTarget{
+                                  .position = base::ComponentIndex{0}}},
+                  .type = u.builtins.int_type});
+          const ExprId read = body.Read(member);
+          body.AppendStmt(ExprStmt{.expr = AddSum(u, body, read, read)});
+        });
   };
   EXPECT_NO_THROW(Verify(member_of_local(false)));
   EXPECT_NO_THROW(Verify(member_of_local(true)));

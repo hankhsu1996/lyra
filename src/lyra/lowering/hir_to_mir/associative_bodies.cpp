@@ -9,6 +9,7 @@
 #include "lyra/base/concatenated.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/array_method_bodies.hpp"
 #include "lyra/lowering/hir_to_mir/bitstream.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
@@ -1004,6 +1005,76 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
         });
   }
 
+  // LRM 18.4: an associative array of this type, named by the reference the
+  // first parameter holds, walked for a call of `randomize()` whose problem the
+  // second holds: the array named to the problem as one whose size stays as it
+  // is, since neither its size nor its indices are random, then each entry in
+  // the array's order entered by where its index lies, its index type and the
+  // kind that orders it, its element named by a reference formed from the
+  // array's as a write through it would form one, walked as its own type is,
+  // and left. The array is only read here; what the call chooses is written
+  // later through the references the problem keeps.
+  auto WalkRandom() -> mir::CallableCode {
+    return Defined(
+        Declaration(support::BuiltinFn::kWalkRandom),
+        [&](mir::CallableCode& code, mir::Builder block,
+            const std::vector<mir::LocalId>& p) {
+          const mir::TypeId problem_type = Unit().builtins.constraint_problem;
+          const mir::TypeId reference_type = mir::VariableReferenceTo(
+              Unit().types, support::LibraryDecl::kVariableReference,
+              WholeType(), support::Mutability::kMutable);
+          const mir::TypeId address = Address(support::Mutability::kMutable);
+          const auto problem = [&](mir::Builder at) {
+            return at.ReadLocal(p[1], problem_type);
+          };
+          const auto reference = [&](mir::Builder at) {
+            return at.ReadLocal(p[0], reference_type);
+          };
+          const auto array = [&](mir::Builder at) {
+            return at.Add(
+                at.WrapperContents(Unit().types, reference(at), WholeType()));
+          };
+          const auto tell = [&](mir::Builder at, support::BuiltinFn fn,
+                                std::vector<mir::ExprId> operands) {
+            operands.insert(operands.begin(), problem(at));
+            Statement(
+                at, at.Add(
+                        mir::MakeBuiltinCall(
+                            Unit(), at.Body(), fn, std::nullopt,
+                            std::move(operands), Unit().builtins.void_type)));
+          };
+          tell(block, support::BuiltinFn::kRandomWalkArray, {reference(block)});
+          ForEachEntry(
+              code, block, array, [&](mir::Builder body, mir::LocalId entry) {
+                const RandomWalkCall enter = RandomWalkEnterEntry(
+                    Unit(), body, WholeType(),
+                    CoreAddress(
+                        body, support::BuiltinFn::kAssociativeArrayIndexOf,
+                        array(body), {body.ReadLocal(entry, address)}));
+                tell(body, enter.entry, enter.operands);
+                AppendRandomWalkStep(
+                    Unit(), body, ElementType(),
+                    [&] {
+                      return LentStep(
+                          Unit(), body,
+                          DescentStep{
+                              .to =
+                                  StepToAssocElement{
+                                      .key = body.AsValue(
+                                          Unit().types,
+                                          IndexOf(
+                                              body, array(body),
+                                              body.ReadLocal(entry, address)))},
+                              .part_type = ElementType()},
+                          reference(body));
+                    },
+                    [&] { return problem(body); });
+                tell(body, support::BuiltinFn::kRandomWalkLeave, {});
+              });
+          block.AppendStmt(mir::ReturnStmt{.value = std::nullopt});
+        });
+  }
+
   // LRM 7.8.7: where the element the index names lies, to write it, made where
   // it names none, and storage no read reaches where it holds x or z.
   auto ElementWrite() -> mir::CallableCode {
@@ -1623,7 +1694,7 @@ struct AssociativeOperationBodies {
            }},
   });
 
-  // A memory's (LRM 21.4.1).
+  // A memory's (LRM 21.4.1), and a random variable's (LRM 18.4).
   static constexpr auto kLanguageTraitBodies = std::to_array<OperationBody>({
       {.name = support::BuiltinFn::kLoadWords,
        .build = [](AssociativeBodies& b,
@@ -1631,6 +1702,9 @@ struct AssociativeOperationBodies {
       {.name = support::BuiltinFn::kStoreWords,
        .build = [](AssociativeBodies& b,
                    const mir::TypeOperationTarget&) { return b.StoreWords(); }},
+      {.name = support::BuiltinFn::kWalkRandom,
+       .build = [](AssociativeBodies& b,
+                   const mir::TypeOperationTarget&) { return b.WalkRandom(); }},
   });
 
   static constexpr auto kOperationBodies = Concatenated(
@@ -1669,6 +1743,25 @@ auto BuildAssociativeOperationBody(
         "is no associative array -- please report this as a bug");
   }
   return AssociativeBodies(unit, source.type, *element, *index).Build(source);
+}
+
+auto RandomWalkEnterEntry(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId array,
+    mir::ExprId index) -> RandomWalkCall {
+  const std::optional<mir::TypeId> index_type =
+      unit.types.Get(array).IndexType();
+  if (!index_type.has_value()) {
+    throw InternalError(
+        "hir_to_mir: an entry is entered of a type that is no associative "
+        "array -- please report this as a bug");
+  }
+  return RandomWalkCall{
+      .entry = support::BuiltinFn::kRandomWalkEnterEntry,
+      .operands = {
+          index, TypeRecordOf(unit, block, *index_type),
+          mir::BuildMachineIntLiteral(
+              unit, block,
+              static_cast<std::int64_t>(IndexKindOf(unit, *index_type)))}};
 }
 
 }  // namespace lyra::lowering::hir_to_mir

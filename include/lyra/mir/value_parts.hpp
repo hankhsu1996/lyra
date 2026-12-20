@@ -58,6 +58,25 @@ struct StreamShape {
 [[nodiscard]] auto HoldsClassHandle(const CompilationUnit& unit, TypeId type)
     -> bool;
 
+// The type the values an array of `type` holds are, through every array
+// within it, and `type` itself where it is no array.
+[[nodiscard]] auto InnermostElementType(
+    const CompilationUnit& unit, TypeId type) -> TypeId;
+
+// Whether a variable of `type` is class handles, itself or as the elements of
+// an array of them, so what is random of it is the objects they name (LRM
+// 18.4) rather than a value of its own.
+[[nodiscard]] auto HoldsHandles(const CompilationUnit& unit, TypeId type)
+    -> bool;
+
+// Whether a random variable of `type` can hold a class handle, whose object
+// joins the call that chooses it (LRM 18.4): a handle, an array of them, or a
+// structure a random member of which can hold one. A member not declared
+// random is a state variable of the call, so a handle it holds brings no
+// object.
+[[nodiscard]] auto MayHoldRandomHandle(const CompilationUnit& unit, TypeId type)
+    -> bool;
+
 // Whether a value of `type` is machine data: bytes a target lays out as C does,
 // which need no construction and have nothing to end, so that storage of the
 // type may hold no value until the code writes one, as C++ leaves an object of

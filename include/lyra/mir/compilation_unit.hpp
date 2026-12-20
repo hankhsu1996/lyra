@@ -1245,6 +1245,27 @@ using ClassBodyReach = std::variant<
   throw InternalError("mir: unknown record kind");
 }
 
+// The structure record `type` is, and nothing for any other type.
+[[nodiscard]] inline auto StructRecordOf(
+    const CompilationUnit& unit, TypeId type) -> const StructRecord* {
+  const RecordId* record = RecordOf(unit.types.Get(type));
+  if (record == nullptr) {
+    return nullptr;
+  }
+  return std::get_if<StructRecord>(&unit.GetRecord(*record).shape);
+}
+
+// The members the type of the structure `type` declares random (LRM 18.4),
+// and none for any other type, a union never being random.
+[[nodiscard]] inline auto RandomMembersOf(
+    const CompilationUnit& unit, TypeId type) -> std::span<const RandomMember> {
+  const StructRecord* structure = StructRecordOf(unit, type);
+  if (structure == nullptr) {
+    return {};
+  }
+  return structure->random;
+}
+
 // The storage of the untagged union `type` is -- the integral value its
 // members are views of (LRM 7.3) -- and nothing for any other type.
 [[nodiscard]] inline auto UnionStorageOf(

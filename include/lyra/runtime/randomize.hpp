@@ -25,11 +25,12 @@ class RuntimeEffects;
 
 // A call of `randomize()` (LRM 18.6, 18.7, 18.11, 18.12) is the steps below,
 // which the code calling it runs in order: begin; then state the description
-// -- name the handles the call lists, reach the objects the handles name, name
-// the other variables the call lists, let the objects state their constraints,
-// add those written with the call -- and end the statement, stating it again
-// for as long as ending it takes a step; and finish. Beginning runs
-// `pre_randomize()` on the object and answers the problem the call fills;
+// -- name the part each variable the call lists is, before anything is walked,
+// walk the handles the call lists, reach the objects the handles name, declare
+// the other variables the call lists, let the objects state their
+// constraints, add those written with the call -- and end the statement,
+// stating it again for as long as ending it takes a step; and finish. Beginning
+// runs `pre_randomize()` on the object and answers the problem the call fills;
 // reaching runs it, once, on every random object the call has joined (LRM
 // 18.6.2); finishing lands the answer, runs `post_randomize()` where there was
 // one, and answers 1 or 0 (LRM 18.6.1, 18.6.3).
@@ -50,6 +51,10 @@ class RuntimeEffects;
 [[nodiscard]] auto RandomizeScope(
     RuntimeEffects& runtime, base::SourceLocation at) -> value::ObjectRef;
 
+// The part the walk is at is one the call lists, reached by a walk for its
+// mode (LRM 18.11): every part within it is then chosen, whatever walk reaches
+// it.
+void RandomizeListPart(const value::ObjectRef& problem);
 void RandomizeReachObjects(const value::ObjectRef& problem);
 void RandomizeConstrain(const value::ObjectRef& problem);
 [[nodiscard]] auto RandomizeFinish(const value::ObjectRef& problem)
@@ -57,17 +62,24 @@ void RandomizeConstrain(const value::ObjectRef& problem);
 
 // A random variable walked by its own type's code (LRM 18.4): the call begins
 // the walk on the whole variable, for what the walk is for -- declaring it
-// random or randc, listing it, or reaching the objects its handles name, by
-// their modes or, where the call lists them, whatever their modes -- and
-// the type's code then names, part by part, each array and each value it
-// holds, by a reference formed from the whole's as a write through it would
-// form one, of the type a record names, entering each element's position
-// before it and leaving it after. The library keeps what each part takes from
-// those around it; the walk itself is the type's.
+// random or randc, or only the bits of it a call lists, reaching the objects
+// its handles name, or reaching the one part a `rand_mode()` call names (LRM
+// 18.8) or a call lists -- and the type's code
+// then names, part by part, each array and each value it holds, by a reference
+// formed from the whole's as a write through it would form one, of the type a
+// record names, entering each part before it and leaving it after: an
+// element by its position, an entry of an associative array by its index, of
+// the type a record names and of the kind that orders it (LRM 7.8), and a
+// member of a structure by its place and whether it is declared `randc`, then
+// the enumeration it is of, where it is of one. A structure enters a member
+// that can hold no random handle only where the walk visits the values it
+// reaches, which a walk reaching only the objects handles name does not. An
+// array whose size stays as
+// it is -- a fixed-size or an associative one -- is named before its
+// elements as one, and one whose size the program chooses as the other. The
+// library keeps what each part takes from those around it; the walk itself is
+// the type's.
 void RandomWalkDeclare(
-    const value::ObjectRef& problem, const ErasedReference& whole,
-    support::RandomQualifier declared);
-void RandomWalkList(
     const value::ObjectRef& problem, const ErasedReference& whole,
     support::RandomQualifier declared);
 void RandomWalkListBits(
@@ -75,14 +87,23 @@ void RandomWalkListBits(
     const ErasedReference& whole, support::RandomQualifier declared);
 void RandomWalkNested(
     const value::ObjectRef& problem, const ErasedReference& whole);
-void RandomWalkListNested(
+void RandomWalkMode(
     const value::ObjectRef& problem, const ErasedReference& whole);
-void RandomWalkFixedArray(
+void RandomWalkArray(
     const value::ObjectRef& problem, const ErasedReference& array);
 void RandomWalkResizableArray(
     const value::ObjectRef& problem, const ErasedReference& array,
     const ArrayResizer& resize);
 void RandomWalkEnter(const value::ObjectRef& problem, std::int64_t position);
+void RandomWalkEnterEntry(
+    const value::ObjectRef& problem, const void* index,
+    const value::ValueType* index_type, std::int64_t kind);
+void RandomWalkEnterMember(
+    const value::ObjectRef& problem, std::int64_t member, bool cyclic);
+void RandomWalkMembers(
+    const value::ObjectRef& problem, const value::Enumeration& members);
+[[nodiscard]] auto RandomWalkVisitsValues(const value::ObjectRef& problem)
+    -> bool;
 void RandomWalkLeave(const value::ObjectRef& problem);
 void RandomWalkLeaf(
     const value::ObjectRef& problem, const ErasedReference& lent,
@@ -121,9 +142,14 @@ template <value::LyraValue T>
 }
 
 template <value::LyraValue T>
-void RandomWalkFixedArray(
+void RandomWalkArray(
     const value::ObjectRef& problem, const VariableRef<T>& array) {
-  RandomWalkFixedArray(problem, array.Erased());
+  RandomWalkArray(problem, array.Erased());
+}
+template <value::LyraValue T>
+void RandomWalkMode(
+    const value::ObjectRef& problem, const VariableRef<T>& whole) {
+  RandomWalkMode(problem, whole.Erased());
 }
 template <value::LyraValue T>
 void RandomWalkResizableArray(
@@ -141,14 +167,14 @@ void RandomWalkLeaf(
 
 // What a call states, each through the problem it is handed: a random
 // variable, by how the source declared it (LRM 18.4), which every object of
-// the call declares before any states a constraint; a variable the call lists,
-// cyclically where it is declared `randc` (LRM 18.11); and the objects a
-// random handle reaches -- each a walk begun on the variable's reference,
-// which the variable's own type's code then makes. A variable a constraint
-// reads answers its term: the one declared there or, where none was, one not
-// declared random (LRM 18.3). Whether one declared random is
-// chosen is its owner's mode (LRM 18.8), unless the call lists what it chooses
-// of the object or scope it is made on.
+// the call declares before any states a constraint, and a variable the call
+// lists, declared alike, cyclically where it is declared `randc` (LRM 18.11);
+// and the objects a random handle reaches -- each a walk begun on the
+// variable's reference, which the variable's own type's code then makes. A
+// variable a constraint reads answers its term: the one declared there or,
+// where none was, one not declared random (LRM 18.3). Whether one declared
+// random is chosen is its owner's mode (LRM 18.8), unless the call lists what
+// it chooses of the object or scope it is made on.
 template <value::LyraValue T>
 void ConstraintRand(
     const value::ObjectRef& problem, const VariableRef<T>& variable) {
@@ -160,16 +186,6 @@ void ConstraintRandc(
     const value::ObjectRef& problem, const VariableRef<T>& variable) {
   RandomWalkDeclare(
       problem, variable.Erased(), support::RandomQualifier::kRandc);
-}
-template <value::LyraValue T>
-void RandomizeList(
-    const value::ObjectRef& problem, const VariableRef<T>& variable) {
-  RandomWalkList(problem, variable.Erased(), support::RandomQualifier::kRand);
-}
-template <value::LyraValue T>
-void RandomizeListRandc(
-    const value::ObjectRef& problem, const VariableRef<T>& variable) {
-  RandomWalkList(problem, variable.Erased(), support::RandomQualifier::kRandc);
 }
 // The `width` bits of the integral variable `variable` names from bit `first`
 // up, which the call lists, the variable's other bits held as they are.
@@ -194,17 +210,10 @@ void RandomizeNested(
     const value::ObjectRef& problem, const VariableRef<T>& handle) {
   RandomWalkNested(problem, handle.Erased());
 }
-// A handle, or an array of handles, the call lists, which brings each object
-// it names whatever its mode (LRM 18.11).
-template <value::LyraValue T>
-void RandomizeListNested(
-    const value::ObjectRef& problem, const VariableRef<T>& handle) {
-  RandomWalkListNested(problem, handle.Erased());
-}
 
 // The variable `variable` names is of an enumerated type, or an array of one,
 // declaring `members` (LRM 18.5), stated before the variable is declared or
-// listed; and the members stated for it, where any were.
+// listed.
 void ConstraintMembersOf(
     const value::ObjectRef& problem, const ErasedReference& variable,
     const value::Enumeration& members);
@@ -214,9 +223,6 @@ void ConstraintMembers(
     const value::Enumeration& members) {
   ConstraintMembersOf(problem, variable.Erased(), members);
 }
-[[nodiscard]] auto NamedMembers(
-    const value::ObjectRef& problem, const ErasedReference& variable)
-    -> const value::Enumeration*;
 
 [[nodiscard]] auto ConstraintVariableErased(
     const value::ObjectRef& problem, const ErasedReference& variable,
@@ -499,29 +505,11 @@ void ConstraintUniqueMember(
 void ConstraintUniqueRequire(
     const value::ObjectRef& p, std::int64_t set, std::int64_t guard);
 
-// LRM 18.8: a variable's mode, and every random variable of an object at
-// once. A variable is named by the random variable the class declares and the
-// positions of the part of it the call names: none for the whole, and an
-// element's at any depth. Whether to switch it on is the truth of the bit the
-// source passed.
-void RandModeSet(
-    const ErasedReference& declared, std::span<const std::int64_t> positions,
-    bool on);
-[[nodiscard]] auto RandModeGet(
-    const ErasedReference& declared, std::span<const std::int64_t> positions)
-    -> value::Int;
-template <value::LyraValue T>
-void RandModeSet(
-    const VariableRef<T>& declared, std::span<const std::int64_t> positions,
-    bool on) {
-  RandModeSet(declared.Erased(), positions, on);
-}
-template <value::LyraValue T>
-[[nodiscard]] auto RandModeGet(
-    const VariableRef<T>& declared, std::span<const std::int64_t> positions)
-    -> value::Int {
-  return RandModeGet(declared.Erased(), positions);
-}
+// LRM 18.8: the mode of the part a mode walk has reached, and every random
+// variable of an object at once. Whether to switch it on is the truth of the
+// bit the source passed.
+void RandModeSet(const value::ObjectRef& problem, bool on);
+[[nodiscard]] auto RandModeGet(const value::ObjectRef& problem) -> value::Int;
 void ObjectRandModeSet(GcObject* object, bool on);
 
 // LRM 18.9: a block's mode, by its name on the object, and every block of an

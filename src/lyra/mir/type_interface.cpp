@@ -1166,12 +1166,25 @@ auto ContainerInterface(
 }
 
 // A product's -- a structure's (LRM 7.2) or a tuple's -- or a union's (LRM
-// 7.3): each operation on its whole value its parts decide.
-auto PartsInterface(TypeId type, const OptionalOperations& had)
-    -> TypeInterface {
+// 7.3): each operation on its whole value its parts decide, and each it is
+// `called` by.
+auto PartsInterface(
+    TypeId type, const OptionalOperations& had,
+    std::span<const support::BuiltinFn> called = {}) -> TypeInterface {
   std::vector<support::ValueOperation> operations = WholeValueOperations();
   AddOptionalOperations(operations, had);
-  return InterfaceOf(type, std::move(operations));
+  return InterfaceOf(type, std::move(operations), called);
+}
+
+// A structure some member of which its type declares random is walked as a
+// random variable, member by member (LRM 18.4); one with none holds nothing a
+// call chooses.
+auto StructureCalledBy(const CompilationUnit& unit, TypeId structure)
+    -> std::span<const support::BuiltinFn> {
+  if (RandomMembersOf(unit, structure).empty()) {
+    return {};
+  }
+  return support::kRandomWalk.requirements;
 }
 
 // `value` handed to a parameter of type `taken`: borrowed where the parameter
@@ -1313,7 +1326,9 @@ auto TypeInterfaceOf(const CompilationUnit& unit, TypeId type)
     const std::vector<TypeId> members = PartTypes(unit, type);
     switch (*kind) {
       case RecordKind::kStruct:
-        return PartsInterface(type, OptionalOperationsOfProduct(unit, members));
+        return PartsInterface(
+            type, OptionalOperationsOfProduct(unit, members),
+            StructureCalledBy(unit, type));
       case RecordKind::kUnion:
         return PartsInterface(type, OptionalOperationsOfUnion(unit, members));
       case RecordKind::kTaggedUnion:

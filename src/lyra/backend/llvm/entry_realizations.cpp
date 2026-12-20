@@ -1442,10 +1442,8 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kRandomizeObject:
     case support::BuiltinFn::kRandomizeObjectListed:
     case support::BuiltinFn::kRandomizeScope:
-    case support::BuiltinFn::kRandomizeListNested:
+    case support::BuiltinFn::kRandomizeListPart:
     case support::BuiltinFn::kRandomizeReachObjects:
-    case support::BuiltinFn::kRandomizeList:
-    case support::BuiltinFn::kRandomizeListRandc:
     case support::BuiltinFn::kRandomizeListBits:
     case support::BuiltinFn::kRandomizeListBitsRandc:
     case support::BuiltinFn::kRandomizeConstrain:
@@ -1453,9 +1451,14 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kConstraintMembers:
     case support::BuiltinFn::kConstraintRand:
     case support::BuiltinFn::kConstraintRandc:
-    case support::BuiltinFn::kRandomWalkFixedArray:
+    case support::BuiltinFn::kRandomWalkMode:
+    case support::BuiltinFn::kRandomWalkArray:
     case support::BuiltinFn::kRandomWalkResizableArray:
     case support::BuiltinFn::kRandomWalkEnter:
+    case support::BuiltinFn::kRandomWalkEnterEntry:
+    case support::BuiltinFn::kRandomWalkEnterMember:
+    case support::BuiltinFn::kRandomWalkMembers:
+    case support::BuiltinFn::kRandomWalkVisitsValues:
     case support::BuiltinFn::kRandomWalkLeave:
     case support::BuiltinFn::kRandomWalkLeaf:
     case support::BuiltinFn::kRandomWalkEnd:

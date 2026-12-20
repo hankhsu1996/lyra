@@ -2,8 +2,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <tuple>
 #include <type_traits>
+#include <vector>
 
 #include "lyra/value/container_lease.hpp"
 #include "lyra/value/value_type.hpp"
@@ -294,6 +296,14 @@ void AssociativeArrayAdopt(
 // The index of the entry whose element lies at `element`.
 [[nodiscard]] auto AssociativeArrayIndexOf(
     const AssociativeArrayCore& array, void* element) -> void*;
+// The words that tell the index `value`, of the type `index` and the kind
+// `kind`, apart from every other index of that type holding no x or z: the
+// number an integral or a wildcard index names, the characters of a string,
+// what a class handle or a chandle names. None for an index of a kind whose
+// order the core does not know.
+[[nodiscard]] auto AssociativeIndexKey(
+    IndexKind kind, const ValueType& index, const void* value)
+    -> std::optional<std::vector<std::uint64_t>>;
 // Makes the entry built at `element` one of the array's; no entry holds an
 // equal index.
 void AssociativeArrayCommit(AssociativeArrayCore& array, void* element);

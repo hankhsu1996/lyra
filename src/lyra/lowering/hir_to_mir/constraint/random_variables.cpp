@@ -12,7 +12,6 @@
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/array_iterator_method.hpp"
 #include "lyra/hir/expr.hpp"
@@ -34,7 +33,6 @@
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
-#include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/random_qualifier.hpp"
@@ -254,8 +252,13 @@ auto PathAlong(
 auto MayHoldChosenValue(const ConstraintWriter& w, hir::TypeId type) -> bool {
   const hir::CompilationUnit& hir = w.Lowerer().Owner().Hir();
   const hir::Type& held = hir.types.Get(type);
-  if (held.Is<hir::UnpackedStructType>()) {
-    return !RandomPartsOf(hir, type, support::RandomQualifier::kRand).empty();
+  if (const auto* structure = held.As<hir::UnpackedStructType>()) {
+    return std::ranges::any_of(
+        hir.DefinitionOf(*structure).fields,
+        [&](const hir::UnpackedAggregateField& member) {
+          return support::IsRandom(member.random) &&
+                 MayHoldChosenValue(w, member.type);
+        });
   }
   if (held.Is<hir::DynamicArrayType>() || held.Is<hir::QueueType>()) {
     return true;
@@ -655,52 +658,6 @@ auto VariablesNamed(
         unit_lowerer.TranslateType(member)));
     std::ranges::move(
         VariablesNamed(w, deeper, member), std::back_inserter(out));
-  }
-  return out;
-}
-
-auto NameModeVariables(const ConstraintWriter& w, hir::ExprId id)
-    -> diag::Result<std::vector<NamedModeVariable>> {
-  mir::CompilationUnit& unit = w.Unit();
-  mir::Builder block = w.Block();
-  auto place = PlaceOf(w, id);
-  if (!place) return std::unexpected(std::move(place.error()));
-  const SettledPath& settled = PathOf(*place);
-  const auto bind = [&](const AccessPath& at) {
-    return ReferenceBound(w, at).Reference(block);
-  };
-  // The position of each element the steps past the variable's own name, at
-  // any depth, which is all a mode is kept by; nothing where a step past an
-  // element names a member of it, a part a mode is not yet kept for.
-  const auto positions_of =
-      [&](const AccessPath& at) -> std::optional<mir::ExprId> {
-    const std::span<const DescentStep> past =
-        at.descent.Steps().subspan(DeclaredVariableOf(at).descent.size());
-    if (!std::ranges::all_of(past, [](const DescentStep& step) {
-          return std::holds_alternative<StepToElement>(step.to);
-        })) {
-      return std::nullopt;
-    }
-    std::vector<mir::ExprId> positions;
-    for (const DescentStep& step : past) {
-      positions.push_back(BuildToInt64Call(
-          unit, block, std::get<StepToElement>(step.to).position));
-    }
-    return mir::BuildMachineIntArray(unit, block, std::move(positions));
-  };
-  std::vector<NamedModeVariable> out;
-  for (const AccessPath& at :
-       VariablesNamed(w, NamedIn(unit, settled, block), HirExpr(w, id).type)) {
-    const std::optional<mir::ExprId> positions = positions_of(at);
-    if (!positions.has_value()) {
-      return diag::Fail(
-          HirExpr(w, id).span, diag::DiagCode::kUnsupportedExpressionForm,
-          "the mode of a member of an element of an array of structures is "
-          "not yet supported");
-    }
-    out.push_back(
-        NamedModeVariable{
-            .declared = bind(DeclaredVariableOf(at)), .positions = *positions});
   }
   return out;
 }

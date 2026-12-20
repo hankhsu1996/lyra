@@ -1,8 +1,12 @@
 #pragma once
 
+#include "lyra/lowering/hir_to_mir/container_bodies.hpp"
+#include "lyra/mir/builder.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/code_source.hpp"
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/type_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -15,5 +19,13 @@ namespace lyra::lowering::hir_to_mir {
 [[nodiscard]] auto BuildAssociativeOperationBody(
     const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source)
     -> mir::CallableCode;
+
+// The walk's step into the entry of an associative array of type `array` whose
+// index lies at `index`, an address (LRM 18.4): entered by that index, the
+// record of the index type and the kind of index that orders the entries (LRM
+// 7.8).
+[[nodiscard]] auto RandomWalkEnterEntry(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId array,
+    mir::ExprId index) -> RandomWalkCall;
 
 }  // namespace lyra::lowering::hir_to_mir

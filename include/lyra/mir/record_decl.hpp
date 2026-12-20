@@ -7,9 +7,11 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/base/component_index.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/support/def_path.hpp"
+#include "lyra/support/random_qualifier.hpp"
 
 namespace lyra::mir {
 
@@ -22,9 +24,20 @@ enum class RecordKind : std::uint8_t {
   kTaggedUnion,
 };
 
-// A structure's members, in declaration order, each storage of its own.
+// A member of a structure its type declares random (LRM 18.4): which member,
+// and whether `rand` or `randc`.
+struct RandomMember {
+  base::ComponentIndex position;
+  support::RandomQualifier qualifier = support::RandomQualifier::kRand;
+};
+
+// A structure's members, in declaration order, each storage of its own, and
+// those its type declares random, in the same order. A qualifier is the
+// member's declaration's, as clang keeps `mutable` on a field's, so a body
+// built from the record alone reads it.
 struct StructRecord {
   std::vector<TypeId> members;
+  std::vector<RandomMember> random;
 };
 
 // An untagged union: one storage, an integral value of as many positions as

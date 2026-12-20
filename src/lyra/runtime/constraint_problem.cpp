@@ -409,10 +409,10 @@ auto ConstraintProblem::Truth(std::int64_t term) -> CircuitLiteral {
 }
 
 auto ConstraintProblem::Chosen(
-    support::RandomQualifier declared, bool enabled, const void* storage) const
+    support::RandomQualifier declared, bool enabled, bool listed) const
     -> bool {
   if (listed_.has_value() && stating_ == ObjectRootOf(object_)) {
-    return listed_->contains(storage);
+    return listed;
   }
   switch (declared) {
     case support::RandomQualifier::kNone:
@@ -425,7 +425,7 @@ auto ConstraintProblem::Chosen(
 }
 
 auto ConstraintProblem::AddVariable(
-    const ErasedReference& lent, std::optional<RandomVariablePath> path,
+    const ErasedReference& lent, std::optional<RandomPart> part,
     const void* value, const value::ValueType& type, bool random,
     ConstraintCycle* cycle, const value::Enumeration* members) -> std::int64_t {
   CircuitBits bits;
@@ -466,54 +466,26 @@ auto ConstraintProblem::AddVariable(
           .members = std::move(named),
           .size_of = std::nullopt,
           .chosen = std::nullopt,
-          .path = std::move(path)});
+          .part = std::move(part)});
   return term;
 }
 
-void ConstraintProblem::List(
-    const ErasedReference& lent, const RandomVariablePath& path,
-    const void* value, const value::ValueType& type, ConstraintCycle* cycle,
-    const value::Enumeration* members, std::optional<std::int64_t> within,
-    std::optional<value::BitPositions> chosen_bits) {
+void ConstraintProblem::ListPart(const RandomPart& part) {
   if (!listed_.has_value()) {
     throw InternalError(
-        "ConstraintProblem: a variable is listed for a call that lists none -- "
+        "ConstraintProblem: a part is listed for a call that lists none -- "
         "please report this as a bug");
   }
-  listed_->insert(lent.storage);
-  // What a listing chooses of the variable is added to what earlier listings
-  // of the same storage chose: every bit where it names the whole, and the
-  // bits it names otherwise.
-  const auto choose = [&](Variable& variable) {
-    if (!chosen_bits.has_value()) {
-      variable.chosen = std::nullopt;
-      return;
-    }
-    if (!variable.chosen.has_value()) {
-      return;
-    }
-    for (std::uint64_t at = chosen_bits->lsb;
-         at < chosen_bits->lsb + chosen_bits->width &&
-         at < variable.chosen->size();
-         ++at) {
-      (*variable.chosen)[at] = true;
-    }
-  };
-  if (const auto it = variable_at_.find(lent.storage);
-      it != variable_at_.end()) {
-    choose(variables_[it->second]);
-    return;
-  }
-  const std::size_t index = variables_.size();
-  // A variable a step holds is held, as one a declaration names is.
-  AddVariable(lent, path, value, type, !held_.contains(path), cycle, members);
-  if (chosen_bits.has_value()) {
-    variables_[index].chosen = std::vector<bool>(WidthOf(type), false);
-  }
-  choose(variables_[index]);
-  if (within.has_value()) {
-    arrays_.at(static_cast<std::size_t>(*within)).elements.push_back(index);
-  }
+  listed_->push_back(part);
+}
+
+auto ConstraintProblem::ListsPart(
+    const RandomizationModes* owner, const RandomVariablePath& path) const
+    -> bool {
+  return listed_.has_value() &&
+         std::ranges::any_of(*listed_, [&](const RandomPart& listed) {
+           return listed.owner == owner && listed.path == path;
+         });
 }
 
 void ConstraintProblem::HoldWhatIsNotChosen() {
@@ -539,13 +511,6 @@ void ConstraintProblem::HoldWhatIsNotChosen() {
   }
 }
 
-auto ConstraintProblem::ListArray(
-    const ErasedReference& whole, const RandomVariablePath& path,
-    ArrayResizer resize, std::optional<std::int64_t> within) -> std::int64_t {
-  listed_->insert(whole.storage);
-  return DeclareArray(whole, path, std::move(resize), true, within);
-}
-
 void ConstraintProblem::Members(
     const ErasedReference& lent, const value::Enumeration& members) {
   members_.insert_or_assign(lent.storage, members);
@@ -558,45 +523,67 @@ auto ConstraintProblem::MembersOf(const ErasedReference& lent) const
 }
 
 void ConstraintProblem::Declare(
-    const ErasedReference& lent, const RandomVariablePath& path,
-    const void* value, const value::ValueType& type,
-    support::RandomQualifier declared, bool enabled, ConstraintCycle* cycle,
-    const value::Enumeration* members, std::optional<std::int64_t> within) {
-  if (variable_at_.contains(lent.storage)) {
+    const ErasedReference& lent, const RandomPart& part, const void* value,
+    const value::ValueType& type, bool chosen, ConstraintCycle* cycle,
+    const value::Enumeration* members, std::optional<std::int64_t> within,
+    std::optional<value::BitPositions> chosen_bits) {
+  // What a declaration chooses of the variable is added to what earlier ones
+  // of the same storage chose: every bit where it names the whole, and the
+  // bits it names otherwise.
+  const auto choose = [&](Variable& variable) {
+    if (!chosen) {
+      return;
+    }
+    if (!chosen_bits.has_value()) {
+      variable.chosen = std::nullopt;
+      return;
+    }
+    if (!variable.chosen.has_value()) {
+      return;
+    }
+    for (std::uint64_t at = chosen_bits->lsb;
+         at < chosen_bits->lsb + chosen_bits->width &&
+         at < variable.chosen->size();
+         ++at) {
+      (*variable.chosen)[at] = true;
+    }
+  };
+  if (const auto it = variable_at_.find(lent.storage);
+      it != variable_at_.end()) {
+    choose(variables_[it->second]);
     return;
   }
   const std::size_t index = variables_.size();
+  // A variable a step holds is held from then on.
   AddVariable(
-      lent, path, value, type,
-      !held_.contains(path) && Chosen(declared, enabled, lent.storage),
-      declared == support::RandomQualifier::kRandc ? cycle : nullptr, members);
+      lent, part, value, type, chosen && !held_.contains(part), cycle, members);
+  if (chosen_bits.has_value()) {
+    variables_[index].chosen = std::vector<bool>(WidthOf(type), false);
+  }
+  choose(variables_[index]);
   if (within.has_value()) {
     arrays_.at(static_cast<std::size_t>(*within)).elements.push_back(index);
   }
 }
 
 auto ConstraintProblem::DeclareArray(
-    const ErasedReference& whole, const RandomVariablePath& path,
-    ArrayResizer resize, bool enabled, std::optional<std::int64_t> within)
-    -> std::int64_t {
+    const ErasedReference& whole, const RandomPart& part, ArrayResizer resize,
+    bool chosen, std::optional<std::int64_t> within) -> std::int64_t {
   if (const auto it = array_at_.find(whole.storage); it != array_at_.end()) {
     return static_cast<std::int64_t>(it->second);
   }
-  // A size a step holds is held from then on, and so is one a listing call
-  // does not name (LRM 18.11).
-  const bool chosen =
-      !held_.contains(path) &&
-      Chosen(support::RandomQualifier::kRand, enabled, whole.storage);
-  if (chosen) {
-    length_before_.try_emplace(path, resize.count());
+  // A size a step holds is held from then on.
+  const bool open = chosen && !held_.contains(part);
+  if (open) {
+    length_before_.try_emplace(part, resize.count());
   }
   array_at_.emplace(whole.storage, arrays_.size());
   arrays_.push_back(
       RandomArray{
           .whole = whole,
-          .path = path,
+          .part = part,
           .resize = std::move(resize),
-          .enabled = chosen,
+          .enabled = open,
           .within = within.transform(
               [](std::int64_t at) { return static_cast<std::size_t>(at); }),
           .elements = {},
@@ -622,7 +609,7 @@ auto ConstraintProblem::ArraySize(
   }
   // What read the array before its size was found open read it as it is now,
   // so the description is stated again with the size open from its start.
-  opened_.insert(array.path);
+  opened_.insert(array.part);
   restate_ = restate_ || array.read_closed;
   CircuitBits bits;
   std::vector<std::uint32_t> inputs;
@@ -647,7 +634,7 @@ auto ConstraintProblem::ArraySize(
           .members = std::nullopt,
           .size_of = it->second,
           .chosen = std::nullopt,
-          .path = array.path});
+          .part = array.part});
   return term;
 }
 
@@ -660,7 +647,7 @@ auto ConstraintProblem::SizeOpen(const ErasedReference& array) -> bool {
   if (open.size.has_value()) {
     return true;
   }
-  if (opened_.contains(open.path)) {
+  if (opened_.contains(open.part)) {
     std::ignore = ArraySize(array, open.resize.count());
     return true;
   }
@@ -730,15 +717,10 @@ void ConstraintProblem::Iterate(const ErasedReference& array) {
 }
 
 void ConstraintProblem::DeclareElementsOf(
-    const ErasedReference& array, support::RandomQualifier declared,
-    bool enabled) {
-  if (Chosen(declared, enabled, array.storage)) {
+    const ErasedReference& array, bool chosen) {
+  if (chosen) {
     chosen_elements_.insert(array.storage);
   }
-}
-
-void ConstraintProblem::ListElementsOf(const ErasedReference& array) {
-  chosen_elements_.insert(array.storage);
 }
 
 void ConstraintProblem::EnterIteration(const ErasedReference& array) {
@@ -761,7 +743,7 @@ auto ConstraintProblem::PastEndFails(const ErasedReference& array) -> bool {
     return true;
   }
   const RandomArray& sized = arrays_[it->second];
-  return !sized.size.has_value() && !held_.contains(sized.path);
+  return !sized.size.has_value() && !held_.contains(sized.part);
 }
 
 void ConstraintProblem::Restart() {
@@ -852,7 +834,7 @@ auto ConstraintProblem::NextStep() -> bool {
     if (array.size.has_value()) {
       array.iterated = true;
     } else {
-      held_.insert(array.path);
+      held_.insert(array.part);
     }
   }
   const bool joining = std::ranges::any_of(
@@ -1096,10 +1078,25 @@ void ConstraintProblem::PinSizesTheAnswerDrops() {
       if (!outer.size.has_value()) {
         continue;
       }
-      // The position below the outer array's own is the one it holds this
-      // array at.
-      const std::size_t position =
-          array.path.positions.at(outer.path.positions.size());
+      // The step below the outer array's own is the position it holds this
+      // array at, since an array whose size the program chooses holds its
+      // elements by position.
+      const std::size_t position = std::visit(
+          Overloaded{
+              [](const RandomVariablePath::Element& element) {
+                return element.position;
+              },
+              [](const RandomVariablePath::Member&) -> std::size_t {
+                throw InternalError(
+                    "ConstraintProblem: an array whose size is chosen holds a "
+                    "member -- please report this as a bug");
+              },
+              [](const RandomVariablePath::Entry&) -> std::size_t {
+                throw InternalError(
+                    "ConstraintProblem: an array whose size is chosen holds an "
+                    "entry -- please report this as a bug");
+              }},
+          array.part.path.steps.at(outer.part.path.steps.size()));
       const CircuitLiteral holds =
           Truth(Holds(outer.whole, static_cast<std::int64_t>(position)));
       held = held.has_value() ? circuit_.And(*held, holds) : holds;
@@ -1210,8 +1207,8 @@ void ConstraintProblem::Hold(std::span<const std::size_t> held) {
     }
     WriteBits(
         variable.lent, *variable.type, DrawnBits(variable), variable.chosen);
-    if (variable.path.has_value()) {
-      held_.insert(*variable.path);
+    if (variable.part.has_value()) {
+      held_.insert(*variable.part);
     }
     for (const auto& [cycle, value] : cycled_) {
       if (cycle == variable.cycle) {
@@ -1227,7 +1224,7 @@ void ConstraintProblem::Hold(std::span<const std::size_t> held) {
     }
     SnapshotOutermost(*variable.size_of);
     sizes.emplace_back(*variable.size_of, DrawnCount(variable));
-    held_.insert(arrays_[*variable.size_of].path);
+    held_.insert(arrays_[*variable.size_of].part);
   }
   ResizeArrays(std::move(sizes));
 }
@@ -1248,9 +1245,7 @@ auto ConstraintProblem::Named(
     return variables_[it->second].term;
   }
   return AddVariable(
-      lent, std::nullopt, value, type,
-      Chosen(support::RandomQualifier::kNone, false, lent.storage), nullptr,
-      MembersOf(lent));
+      lent, std::nullopt, value, type, false, nullptr, MembersOf(lent));
 }
 
 auto ConstraintProblem::Constant(
@@ -2187,11 +2182,10 @@ void ConstraintProblem::AddNested(const value::ObjectRef& nested) {
 }
 
 auto ConstraintProblem::JoinsElementsOf(
-    const ErasedReference& array, const RandomVariablePath& path,
-    ArrayResizer resize, bool enabled, std::optional<std::int64_t> within)
-    -> std::int64_t {
+    const ErasedReference& array, const RandomPart& part, ArrayResizer resize,
+    bool chosen, std::optional<std::int64_t> within) -> std::int64_t {
   const std::int64_t index =
-      DeclareArray(array, path, std::move(resize), enabled, within);
+      DeclareArray(array, part, std::move(resize), chosen, within);
   RandomArray& joined = arrays_.at(static_cast<std::size_t>(index));
   joined.joins_later = joined.enabled;
   return index;
@@ -2360,7 +2354,7 @@ auto ConstraintProblem::Solve() -> bool {
         continue;
       }
       const std::size_t length =
-          length_before_.at(arrays_[*variable.size_of].path);
+          length_before_.at(arrays_[*variable.size_of].part);
       std::vector<bool> bits(variable.inputs.size());
       for (std::size_t i = 0; i < bits.size(); ++i) {
         bits[i] = ((static_cast<std::uint64_t>(length) >> i) & 1U) != 0;
@@ -2586,6 +2580,15 @@ void ConstraintProblem::Commit() {
   }
   for (const auto& [cycle, value] : cycled_) {
     cycle->Take(value, CallGenerator());
+  }
+  // An element the call dropped, in its answer or in a step, is gone, and one
+  // the array holds at its position later is a new element (LRM 18.4). The
+  // cycles a dropped element ran through are forgotten last, once nothing
+  // above takes from them.
+  for (const RandomArray& array : arrays_) {
+    if (array.enabled) {
+      array.part.owner->ForgetFrom(array.part.path, array.resize.count());
+    }
   }
 }
 

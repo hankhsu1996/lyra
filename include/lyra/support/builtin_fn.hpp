@@ -1458,19 +1458,18 @@ enum class BuiltinFn : std::uint16_t {
   // A call of `randomize()` (LRM 18.6, 18.7, 18.11, 18.12), as the steps its
   // caller runs: begin on the object -- choosing what its declarations and
   // modes choose, or only what the call lists -- or on the running thread for
-  // `std::randomize()`; list each handle the call names, bringing the objects
-  // it names; reach what every object the call has joined reaches; list each
-  // other variable the call names, whole or, where the call names bits of one,
-  // only those bits of it, handed where they start and how many there are, and
-  // as `randc` where it is declared so; let the objects state their own; add
-  // what the call writes with it; and finish, answering 1 or 0.
+  // `std::randomize()`; name, at the end of a walk to it, the part each
+  // variable the call lists is; walk each handle it lists, bringing the
+  // objects it names; reach what every object the call has joined reaches;
+  // declare each other variable it lists, where the call names bits of one
+  // only those bits of it, handed where they start and how many there are,
+  // and as `randc` where it is declared so; let the objects state their own;
+  // add what the call writes with it; and finish, answering 1 or 0.
   kRandomizeObject,
   kRandomizeObjectListed,
   kRandomizeScope,
-  kRandomizeListNested,
+  kRandomizeListPart,
   kRandomizeReachObjects,
-  kRandomizeList,
-  kRandomizeListRandc,
   kRandomizeListBits,
   kRandomizeListBitsRandc,
   kRandomizeConstrain,
@@ -1486,13 +1485,24 @@ enum class BuiltinFn : std::uint16_t {
   kConstraintRandc,
   // A random variable walked by its own type's code after a call above, or a
   // listing or a reach through handles, begins the walk on the whole of it
-  // (LRM 18.4): an array of a fixed size it holds, one whose size the program
+  // (LRM 18.4), as does the walk to the part a `rand_mode()` call names (LRM
+  // 18.8): an array whose size stays as it is, one whose size the program
   // chooses, and a value, each named by a reference and the last two by the
-  // type a record names too, and each element's position entered before it
-  // and left after it, until the walk ends.
-  kRandomWalkFixedArray,
+  // type a record names too, and each part entered before it and left after
+  // it -- an element by its position, an entry of an associative array by its
+  // index, its index type's record and the kind that orders it, a member of a
+  // structure by its place and whether it is declared `randc`, then the
+  // enumeration it is of where it is of one -- until the walk ends. A
+  // structure asks whether the walk visits the values it holds before it
+  // enters a member that can hold no random handle.
+  kRandomWalkMode,
+  kRandomWalkArray,
   kRandomWalkResizableArray,
   kRandomWalkEnter,
+  kRandomWalkEnterEntry,
+  kRandomWalkEnterMember,
+  kRandomWalkMembers,
+  kRandomWalkVisitsValues,
   kRandomWalkLeave,
   kRandomWalkLeaf,
   kRandomWalkEnd,
@@ -1584,11 +1594,10 @@ enum class BuiltinFn : std::uint16_t {
   kConstraintArraySize,
   kConstraintWant,
   kRandomizeNextStep,
-  // LRM 18.8 and 18.9: a random variable's mode, through the variable the
-  // class declares, its value and a reference to the part named, or every one
-  // of an object's at once; a constraint block's, by its name on an
-  // object, every one of an object's, or a static block's by the key naming it
-  // and the class that introduced it.
+  // LRM 18.8 and 18.9: the mode of the part of a random variable a mode walk
+  // has reached, or every one of an object's at once; a constraint block's,
+  // by its name on an object, every one of an object's, or a static block's by
+  // the key naming it and the class that introduced it.
   kRandModeSet,
   kRandModeGet,
   kObjectRandModeSet,

@@ -1710,8 +1710,6 @@ HIR_LOOKUPS_BELOW = {
         FOUND_IN_TYPES,
     (HIR_TO_MIR + "constraint/random_variables.cpp", "DefinitionOf"):
         FOUND_IN_TYPES,
-    (HIR_TO_MIR + "constraint/randomize_call.cpp", "DefinitionOf"):
-        FOUND_IN_TYPES,
     (HIR_TO_MIR + "covergroup_lowerer.cpp", "DefinitionOf"): FOUND_IN_TYPES,
     (HIR_TO_MIR + "declared_initial_value.cpp", "DefinitionOf"):
         FOUND_IN_TYPES,

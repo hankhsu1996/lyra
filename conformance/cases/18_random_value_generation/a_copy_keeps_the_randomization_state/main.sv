@@ -1,12 +1,20 @@
 // A shallow copy takes the copied object's internal state for randomization
 // (LRM 8.12): its generator's state (LRM 18.14), which constraint blocks are
 // off (LRM 18.9), which random variables are off (LRM 18.8), and where each
-// `randc` variable is in its cycle (LRM 18.4.2). From there the two are
-// separate objects, each with its own state.
+// `randc` variable is in its cycle (LRM 18.4.2), down to a single entry of an
+// associative array or a member of one element of an array of structures.
+// From there the two are separate objects, each with its own state.
+typedef struct {
+  rand bit [7:0] x;
+  rand bit [7:0] y;
+} pair_t;
+
 class Packet;
   rand bit [7:0] payload;
   rand bit [7:0] other;
   randc bit [1:0] slot;
+  rand bit [7:0] entries[int];
+  rand pair_t pairs[2];
   constraint bounded { payload < 16; }
 endclass
 
@@ -41,12 +49,23 @@ module Top;
     a.other.rand_mode(0);
     a.bounded.constraint_mode(0);
     a.other = 200;
+    a.entries[4] = 9;
+    a.entries[5] = 9;
+    a.entries[5].rand_mode(0);
+    a.pairs[1].y.rand_mode(0);
+    a.pairs[1].y = 33;
     b = new a;
     if (b.other.rand_mode() != 0) $fatal(1, "the copy's random variable is on");
     if (b.bounded.constraint_mode() != 0) $fatal(1, "the copy's constraint block is on");
     if (b.payload.rand_mode() != 1) $fatal(1, "the copy turned another variable off");
+    if (b.entries[5].rand_mode() != 0 || b.entries[4].rand_mode() != 1)
+      $fatal(1, "the copy's entries took other modes");
+    if (b.pairs[1].y.rand_mode() != 0 || b.pairs[0].y.rand_mode() != 1)
+      $fatal(1, "the copy's members took other modes");
     void'(b.randomize());
     if (b.other != 200) $fatal(1, "a variable off in the copy was chosen");
+    if (b.entries[5] != 9 || b.pairs[1].y != 33)
+      $fatal(1, "a part off in the copy was chosen");
 
     // Each object's modes are its own from here.
     b.other.rand_mode(1);

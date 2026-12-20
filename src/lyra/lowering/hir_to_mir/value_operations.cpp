@@ -1,5 +1,6 @@
 #include "lyra/lowering/hir_to_mir/value_operations.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -18,15 +19,18 @@
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/concatenation.hpp"
 #include "lyra/lowering/hir_to_mir/condition.hpp"
+#include "lyra/lowering/hir_to_mir/container_bodies.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/operation_bodies.hpp"
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
+#include "lyra/mir/array_impls.hpp"
 #include "lyra/mir/binary_op.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/callable_code.hpp"
+#include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/local.hpp"
@@ -39,17 +43,13 @@
 #include "lyra/mir/value_parts.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/language_trait.hpp"
+#include "lyra/support/library_decl.hpp"
+#include "lyra/support/mutability.hpp"
 #include "lyra/support/value_operation.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
-namespace {
-
-// The body answering `answers` for a value of `type`, where its interface
-// declares the operation as the type's own: the method of the structure or
-// the union it is, or the operation of the fixed-size array, the tuple or the
-// run-time-sized container it is. A type that has no such operation answers
-// through the library.
 auto OwnOperationTarget(
     const mir::CompilationUnit& unit, mir::TypeId type,
     support::ValueOperation answers) -> std::optional<mir::DirectTarget> {
@@ -64,6 +64,8 @@ auto OwnOperationTarget(
   }
   return mir::TypeOperationTarget{.type = type, .answers = answers};
 }
+
+namespace {
 
 // Whether a value holds an unknown bit, as a machine boolean.
 auto BuildHasUnknown(
@@ -116,9 +118,11 @@ class ProductBodies : public OperationBodies {
   using OperationBodies::PositionCount;
 
   // Every operation a product's interface declares, its default built as
-  // `declared_default` builds it.
-  template <typename Default>
-  auto BuildWith(support::ValueOperation answers, Default declared_default)
+  // `declared_default` builds it and each operation it is called by as
+  // `called` builds it.
+  template <typename Default, typename Called>
+  auto BuildWith(
+      support::ValueOperation answers, Default declared_default, Called called)
       -> mir::CallableCode {
     return Dispatched(
         answers,
@@ -174,10 +178,15 @@ class ProductBodies : public OperationBodies {
             [&](support::ResizeItem item) -> mir::CallableCode {
               NoResize(item);
             },
-            [&](support::BuiltinFn) -> mir::CallableCode { NoBodyBuilt(); }});
+            [&](support::BuiltinFn fn) -> mir::CallableCode {
+              return called(fn);
+            }});
   }
+  // A tuple is called by no operation.
   auto Build(support::ValueOperation answers) -> mir::CallableCode {
-    return BuildWith(answers, [&] { return DeclaredDefault(); });
+    return BuildWith(
+        answers, [&] { return DeclaredDefault(); },
+        [](support::BuiltinFn) -> mir::CallableCode { NoBodyBuilt(); });
   }
 
  private:
@@ -229,11 +238,38 @@ class StructBodies : public ProductBodies {
   }
 
   auto DeclaredDefault() -> mir::CallableCode;
+  auto WalkRandom() -> mir::CallableCode;
   auto Build(support::ValueOperation answers) -> mir::CallableCode {
-    return BuildWith(answers, [&] { return DeclaredDefault(); });
+    return BuildWith(
+        answers, [&] { return DeclaredDefault(); },
+        [&](support::BuiltinFn fn) { return (this->*CalledBodyOf(fn))(); });
   }
 
  private:
+  using CalledBody = mir::CallableCode (StructBodies::*)();
+  struct CalledRow {
+    support::BuiltinFn name;
+    CalledBody build;
+  };
+  // The items of the language traits a structure implements, each built by
+  // its row: a random variable's (LRM 18.4).
+  static constexpr auto kCalledBodies = std::to_array<CalledRow>({
+      {.name = support::BuiltinFn::kWalkRandom,
+       .build = &StructBodies::WalkRandom},
+  });
+  // The table builds exactly the operations MIR declares a structure with a
+  // random member is called by.
+  static_assert(mir::NamesTheSameOperations(
+      support::kRandomWalk.requirements, kCalledBodies));
+  static auto CalledBodyOf(support::BuiltinFn name) -> CalledBody {
+    for (const CalledRow& row : kCalledBodies) {
+      if (row.name == name) {
+        return row.build;
+      }
+    }
+    NoBodyBuilt();
+  }
+
   const UnitLowerer* lowerer_;
   const hir::UnpackedStructDefinition* source_;
 };
@@ -487,6 +523,71 @@ auto StructBodies::DeclaredDefault() -> mir::CallableCode {
       [&](mir::Builder block, const std::vector<mir::LocalId>&) {
         return block.Add(
             BuildDeclaredStructValue(*lowerer_, block, *source_, WholeType()));
+      });
+}
+
+// LRM 18.4: a structure is random by the members its type declares random,
+// each entered, walked as its own type walks it, and left; a member declared
+// neither is a state variable to the call, so it is not walked. Where the
+// structure can hold a random handle, a walk may reach it only for the objects
+// handles name, so a member that can hold none is walked only where the walk
+// visits values.
+auto StructBodies::WalkRandom() -> mir::CallableCode {
+  return Defined(
+      Declaration(support::BuiltinFn::kWalkRandom),
+      [&](mir::CallableCode&, mir::Builder block,
+          const std::vector<mir::LocalId>& p) {
+        const mir::TypeId reference_type = mir::VariableReferenceTo(
+            Unit().types, support::LibraryDecl::kVariableReference, WholeType(),
+            support::Mutability::kMutable);
+        const bool reached_for_handles =
+            mir::MayHoldRandomHandle(Unit(), WholeType());
+        const auto walk_member = [&](mir::Builder at,
+                                     const mir::RandomMember& member) {
+          const mir::TypeId type = Members()[member.position.value];
+          const auto problem = [&] {
+            return at.ReadLocal(p[1], Unit().builtins.constraint_problem);
+          };
+          AppendRandomWalkCalls(
+              Unit(), at,
+              RandomWalkEnterMember(Unit(), at, WholeType(), member.position),
+              problem);
+          AppendRandomWalkStep(
+              Unit(), at, type,
+              [&] {
+                return LentStep(
+                    Unit(), at,
+                    DescentStep{
+                        .to = StepToComponent{.position = member.position},
+                        .part_type = type},
+                    at.ReadLocal(p[0], reference_type));
+              },
+              problem);
+          const std::array leave{RandomWalkCall{
+              .entry = support::BuiltinFn::kRandomWalkLeave, .operands = {}}};
+          AppendRandomWalkCalls(Unit(), at, leave, problem);
+        };
+        for (const mir::RandomMember& member :
+             mir::RandomMembersOf(Unit(), WholeType())) {
+          if (!reached_for_handles ||
+              mir::MayHoldRandomHandle(
+                  Unit(), Members()[member.position.value])) {
+            walk_member(block, member);
+            continue;
+          }
+          mir::Block visited;
+          walk_member(block.Into(visited), member);
+          block.AppendIfThen(
+              block.Add(
+                  mir::MakeBuiltinCall(
+                      Unit(), block.Body(),
+                      support::BuiltinFn::kRandomWalkVisitsValues, std::nullopt,
+                      {block.ReadLocal(
+                          p[1], Unit().builtins.constraint_problem)},
+                      Unit().builtins.machine_bool)),
+              std::move(visited));
+        }
+        block.AppendStmt(mir::ReturnStmt{.value = std::nullopt});
       });
 }
 

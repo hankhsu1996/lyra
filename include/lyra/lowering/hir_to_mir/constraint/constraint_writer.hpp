@@ -402,32 +402,18 @@ auto FieldPlace(
 auto ReferenceTo(const ConstraintWriter& w, const VariablePlace& place)
     -> NamedReference;
 
-// The variable the source declares that the part `at` reaches lies in (LRM
-// 18.4): a property or a variable, or a member of a structure one is, reached
-// by the steps that name storage of its own.
+// The storage the part `at` reaches lies in, which a constraint's primary is
+// placed in, so two primaries naming parts of one storage are found to
+// overlap: the property or the variable it begins from, through each member of
+// a structure on the way, up to the first element of an array.
 auto DeclaredVariableOf(const AccessPath& at) -> AccessPath;
 
-// The variables the part `at`, of the HIR type `type`, stands for: itself, or,
-// where it is an unpacked structure, each member at any depth, each a
-// variable of its own (LRM 18.4), as a call naming a structure without a
-// member names every member (LRM 18.8).
+// The parts the part `at`, of the HIR type `type`, stands for where a
+// constraint reads it whole: itself, or, where it is an unpacked structure,
+// each member at any depth, each of which the constraint then reads.
 auto VariablesNamed(
     const ConstraintWriter& w, const AccessPath& at, hir::TypeId type)
     -> std::vector<AccessPath>;
-
-// What `rand_mode()` names (LRM 18.8): the random variable the class declares
-// as a reference, and the positions of the part the call names within it,
-// none for the whole and an element's at any depth, as machine numbers. A
-// mode is kept for the variable and those positions, which an element keeps
-// when an array holding it moves.
-struct NamedModeVariable {
-  mir::ExprId declared;
-  mir::ExprId positions;
-};
-
-// Each random variable `id` names (LRM 18.8).
-auto NameModeVariables(const ConstraintWriter& w, hir::ExprId id)
-    -> diag::Result<std::vector<NamedModeVariable>>;
 
 // Whether `id` names a variable of the problem, or a part of one its selects
 // reach: an element, a member, or bits.

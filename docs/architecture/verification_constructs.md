@@ -250,13 +250,15 @@ a library.
 - **A problem is a runtime object made by each call.** A variable enters it through a reference to
   its storage, so a random variable is the storage it names and an object reached twice is one
   variable; a value a constraint reads that names no storage enters as a constant; each operation is
-  a call answering a term, and each constraint a requirement or a preference on one. A random array
-  is walked by its own type's code: the call begins a walk on the variable's reference, and the
+  a call answering a term, and each constraint a requirement or a preference on one. A random
+  variable is walked by its own type's code: the call begins a walk on the variable's reference, an
   array type's body names the array to the problem -- one whose size the program chooses before its
   elements (LRM 18.4), with its type's own body making it a count long -- then enters each element
-  at its position by a reference formed from the array's as a write through it would form one. So
-  the runtime is handed references and positions and never a type to walk, and a write the solver
-  makes is told at the element it wrote.
+  at its position, or each entry of an associative array at its index, by a reference formed from
+  the array's as a write through it would form one, and a structure type's body enters each member
+  its type declares random, except, in a walk that reaches only the objects handles name, a member
+  that can hold no handle. So the runtime is handed references, positions and indices and never a
+  type to walk, and a write the solver makes is told at the element it wrote.
 - **An expression in a constraint means what it means anywhere else (LRM 18.3), so it has one
   lowering, and the constraint carries out the operations that lowering states.** Which operations
   an operator, a conditional, a conversion, a concatenation, a replication, a streaming
@@ -399,10 +401,19 @@ a library.
   extension replaces it by the ordinary means. A class declaring `pre_randomize` or `post_randomize`
   overrides the hook with a call to it, which gives the hooks the standard describes as not virtual
   but reached as though they were (LRM 18.6.2). A class the library defines, a process, states none
-  of the five, so randomizing one chooses nothing. A variable's mode and a `randc` variable's cycle
-  are kept for the variable the class declares and the positions of an element within it, never for
-  an element's storage, which moves when its array is resized; `rand_mode()` on an element hands the
-  positions its selects name, which the compiler states.
+  of the five, so randomizing one chooses nothing. A random variable is a tree of parts (LRM 18.4),
+  and a part's mode and a `randc` part's cycle are kept for the variable the class declares and the
+  path to the part within it, never for the part's storage, which moves when its array is resized.
+  The path names a member of a structure by its place, an element by its position and an entry of an
+  associative array by its index. A part is on as the nearest setting on its path says, and as the
+  object's own mode says where none does; setting a part forgets every setting within it, so a
+  structure switched off and one member switched on after leaves only that member on, and the
+  object's `rand_mode()` forgets them all (LRM 18.8). A call of `randomize()` that makes an array
+  hold fewer elements forgets the settings and cycles of the positions it no longer holds; an array
+  the program itself makes shorter, and an entry it deletes, do not yet forget theirs, so a part
+  later made at the same position or index takes them up. `rand_mode()` on a part walks from the
+  declared variable to that part, entering each member, element and entry its selects name, as a
+  declaration's walk enters each part it reaches.
 - **A call of `randomize()` is a series of steps**, each stating the description whole -- the
   objects the call joins fixed first, `pre_randomize` run once on each, every object declaring its
   variables before any states a constraint, then the inline constraints -- and ending in what the
@@ -438,8 +449,12 @@ a library.
   array, taken before the call first changes it.
 - **A call that lists what it chooses** chooses each listed variable as it would be were it declared
   random with its mode on (LRM 18.11): a structure as its members declared random, at any depth, the
-  same walk a class's declaration takes, and a value declared `randc` cyclically, since the list
-  never changes a cyclic mode. A handle the call lists brings every object it names into the call
+  same walk a class's declaration takes, begun on the variable the class declares and entered to the
+  listed part, and a value declared `randc` cyclically, since the list never changes a cyclic mode.
+  Each statement first names the parts the call lists, by the walk a `rand_mode()` call takes to the
+  part it names, before any other walk, so a part within a listed one is chosen whichever walk
+  reaches it first; the walk bringing the objects of an array of handles is what settles whether
+  that array's size is chosen. A handle the call lists brings every object it names into the call
   whatever its mode, and its mode is the same after the call (LRM 18.8). The objects the listed
   handles bring join first, in the order the calling class declares the handles, and every object
   the call has joined then brings what its own random handles reach by their modes, so their soft

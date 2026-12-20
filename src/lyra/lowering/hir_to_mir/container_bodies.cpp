@@ -1,5 +1,6 @@
 #include "lyra/lowering/hir_to_mir/container_bodies.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -12,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/base/component_index.hpp"
 #include "lyra/base/concatenated.hpp"
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
@@ -35,10 +37,14 @@
 #include "lyra/mir/binary_op.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/callable_code.hpp"
+#include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/enum_table.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/library_record_builder.hpp"
 #include "lyra/mir/local.hpp"
+#include "lyra/mir/record_decl.hpp"
+#include "lyra/mir/record_id.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/storage_part.hpp"
 #include "lyra/mir/type.hpp"
@@ -49,6 +55,7 @@
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/language_trait.hpp"
 #include "lyra/support/library_decl.hpp"
+#include "lyra/support/random_qualifier.hpp"
 #include "lyra/support/value_operation.hpp"
 #include "lyra/support/value_step.hpp"
 #include "lyra/value/container_core.hpp"
@@ -1606,7 +1613,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
               Overloaded{
                   [&](const FixedSizeKind&) {
                     tell(
-                        block, support::BuiltinFn::kRandomWalkFixedArray,
+                        block, support::BuiltinFn::kRandomWalkArray,
                         {reference(block)});
                   },
                   [&](const DynamicArrayKind&) { resizable(); },
@@ -1620,17 +1627,19 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                 tell(
                     body, support::BuiltinFn::kRandomWalkEnter,
                     {CountNow(body, index)});
-                const mir::ExprId element = LentStep(
-                    Unit(), body,
-                    DescentStep{
-                        .to =
-                            StepToElement{.position = PositionOf(body, index)},
-                        .part_type = ElementType()},
-                    reference(body));
-                Statement(
-                    body,
-                    body.Add(RandomWalkStep(
-                        Unit(), body, element, problem(body), ElementType())));
+                AppendRandomWalkStep(
+                    Unit(), body, ElementType(),
+                    [&] {
+                      return LentStep(
+                          Unit(), body,
+                          DescentStep{
+                              .to =
+                                  StepToElement{
+                                      .position = PositionOf(body, index)},
+                              .part_type = ElementType()},
+                          reference(body));
+                    },
+                    [&] { return problem(body); });
                 tell(body, support::BuiltinFn::kRandomWalkLeave, {});
               });
           block.AppendStmt(mir::ReturnStmt{.value = std::nullopt});
@@ -4839,27 +4848,91 @@ auto BuildArrayOperationBody(
   return ArrayBodies(unit, type, *element).Build(source);
 }
 
-auto RandomWalkStep(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId part,
-    mir::ExprId problem, mir::TypeId type) -> mir::Expr {
-  if (mir::ImplementsLanguageTrait(unit, type, support::kRandomWalk)) {
-    return mir::Expr{
-        .data =
-            mir::CallExpr{
-                .callee =
-                    mir::Direct{
-                        .target =
-                            mir::TypeOperationTarget{
-                                .type = type,
-                                .answers = support::BuiltinFn::kWalkRandom},
-                        .receiver = part},
-                .arguments = {problem}},
-        .type = unit.builtins.void_type};
+void AppendRandomWalkStep(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId type,
+    const std::function<mir::ExprId()>& part,
+    const std::function<mir::ExprId()>& problem) {
+  const auto statement = [&](mir::Expr call) {
+    block.AppendStmt(mir::ExprStmt{.expr = block.Add(std::move(call))});
+  };
+  if (const std::optional<mir::DirectTarget> own =
+          OwnOperationTarget(unit, type, support::BuiltinFn::kWalkRandom)) {
+    statement(
+        mir::Expr{
+            .data =
+                mir::CallExpr{
+                    .callee = mir::Direct{.target = *own, .receiver = part()},
+                    .arguments = {problem()}},
+            .type = unit.builtins.void_type});
+    return;
   }
-  return mir::MakeBuiltinCall(
-      unit, block.Body(), support::BuiltinFn::kRandomWalkLeaf, std::nullopt,
-      {problem, part, TypeRecordOf(unit, block, type)},
-      unit.builtins.void_type);
+  // A structure some member of which is random walks itself, so one here has
+  // none.
+  if (const std::optional<mir::RecordKind> kind =
+          mir::RecordKindOf(unit, type)) {
+    switch (*kind) {
+      case mir::RecordKind::kStruct:
+        return;
+      case mir::RecordKind::kUnion:
+      case mir::RecordKind::kTaggedUnion:
+        break;
+    }
+  }
+  const mir::ExprId problem_now = problem();
+  const mir::ExprId part_now = part();
+  statement(
+      mir::MakeBuiltinCall(
+          unit, block.Body(), support::BuiltinFn::kRandomWalkLeaf, std::nullopt,
+          {problem_now, part_now, TypeRecordOf(unit, block, type)},
+          unit.builtins.void_type));
+}
+
+void AppendRandomWalkCalls(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    std::span<const RandomWalkCall> calls,
+    const std::function<mir::ExprId()>& problem) {
+  for (const RandomWalkCall& call : calls) {
+    std::vector<mir::ExprId> operands = call.operands;
+    operands.insert(operands.begin(), problem());
+    block.AppendStmt(
+        mir::ExprStmt{
+            .expr = block.Add(
+                mir::MakeBuiltinCall(
+                    unit, block.Body(), call.entry, std::nullopt,
+                    std::move(operands), unit.builtins.void_type))});
+  }
+}
+
+auto RandomWalkEnterMember(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId structure,
+    base::ComponentIndex member) -> std::vector<RandomWalkCall> {
+  const std::span<const mir::RandomMember> random =
+      mir::RandomMembersOf(unit, structure);
+  const auto declared = std::ranges::find(
+      random, member, [](const mir::RandomMember& m) { return m.position; });
+  const bool cyclic =
+      declared != random.end() && support::IsCyclic(declared->qualifier);
+  std::vector<RandomWalkCall> calls{
+      {.entry = support::BuiltinFn::kRandomWalkEnterMember,
+       .operands = {
+           mir::BuildMachineIntLiteral(unit, block, member.value),
+           BuildMachineBool(unit, block, cyclic)}}};
+  if (const std::optional<mir::TypeId> enumeration = EnumerationMadeOf(
+          unit, mir::PartTypes(unit, structure).at(member.value))) {
+    calls.push_back(
+        {.entry = support::BuiltinFn::kRandomWalkMembers,
+         .operands = {mir::BuildEnumMemberTable(unit, block, *enumeration)}});
+  }
+  return calls;
+}
+
+auto EnumerationMadeOf(const mir::CompilationUnit& unit, mir::TypeId type)
+    -> std::optional<mir::TypeId> {
+  const mir::TypeId held = mir::InnermostElementType(unit, type);
+  if (!unit.types.Get(held).Is<mir::EnumType>()) {
+    return std::nullopt;
+  }
+  return held;
 }
 
 auto TypeRecordOf(

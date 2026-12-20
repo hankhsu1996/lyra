@@ -10,7 +10,9 @@
 #include <map>
 #include <memory>
 #include <new>
+#include <optional>
 #include <span>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -840,6 +842,41 @@ auto AssociativeArrayPrepare(const AssociativeArrayCore& array) -> void* {
 auto AssociativeArrayIndexOf(const AssociativeArrayCore& array, void* element)
     -> void* {
   return IndexIn(*array.element, element);
+}
+
+auto AssociativeIndexKey(
+    IndexKind kind, const ValueType& index, const void* value)
+    -> std::optional<std::vector<std::uint64_t>> {
+  const Index at{.bytes = value, .type = &index};
+  const auto address = [](const void* named) {
+    return std::vector<std::uint64_t>{std::bit_cast<std::uintptr_t>(named)};
+  };
+  switch (kind) {
+    case IndexKind::kIntegral:
+      return WildcardIndexWords(index.AsIntegral()->Load(value).View());
+    case IndexKind::kString: {
+      // The length first, so that no string is the beginning of another.
+      const std::string_view text = StringKey(at)->View();
+      std::vector<std::uint64_t> words{text.size()};
+      for (std::size_t i = 0; i < text.size(); ++i) {
+        if (i % sizeof(std::uint64_t) == 0) {
+          words.push_back(0);
+        }
+        words.back() |= std::uint64_t{static_cast<unsigned char>(text[i])}
+                        << (8U * (i % sizeof(std::uint64_t)));
+      }
+      return words;
+    }
+    case IndexKind::kClassHandle:
+      return address(HandleKey(at));
+    case IndexKind::kChandle:
+      return address(ChandleKey(at));
+    case IndexKind::kWildcard:
+      return WildcardKey(at);
+    case IndexKind::kOther:
+      return std::nullopt;
+  }
+  throw InternalError("value: unknown kind of associative index");
 }
 
 void AssociativeArrayCommit(AssociativeArrayCore& array, void* element) {
