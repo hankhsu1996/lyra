@@ -1019,6 +1019,25 @@ auto RenderUnitStaticVariables(const mir::CompilationUnit& unit) -> UnitText {
   return text;
 }
 
+auto RenderUnitTypedefTypespecs(
+    const mir::CompilationUnit& unit, UnitRenderReport& report) -> TargetText {
+  TargetText text;
+  for (const auto& [id, value] : unit.static_data_definitions) {
+    const mir::StaticDataKey& key = unit.static_data.Get(id);
+    std::visit(
+        Overloaded{
+            [](const mir::SourceLocation&) {},
+            [](const mir::CallableAccesses&) {},
+            [](const mir::ClassDefinition&) {},
+            [&](const mir::TypedefTypespec&) {
+              RenderVarDefinition(
+                  unit, report, key, value, WrittenIn::kCodeFile, text);
+            }},
+        key);
+  }
+  return text;
+}
+
 void RenderVarDecl(
     const mir::CompilationUnit& unit, const mir::StaticDataKey& key,
     TargetText& out) {

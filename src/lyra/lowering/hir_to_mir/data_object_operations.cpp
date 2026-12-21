@@ -547,15 +547,9 @@ auto DataObjectOperationsOf(
 auto DataObjectReadOf(
     UnitLowerer& owner, hir::TypeId value, mir::TypeId storage)
     -> mir::CallableId {
-  auto& known = owner.DataObjectReadsByType();
-  if (const auto found = known.find({value, storage}); found != known.end()) {
-    return found->second;
-  }
-  mir::CompilationUnit& unit = owner.Unit();
-  const mir::CallableId read = unit.TakeNamespaceCallable();
-  known.emplace(std::pair{value, storage}, read);
-  unit.StateCallable(read, OperationsBuilder(owner, value, storage).Read());
-  return read;
+  return owner.GetOrCreateCallable(
+      owner.DataObjectReadsByType(), std::pair{value, storage},
+      [&] { return OperationsBuilder(owner, value, storage).Read(); });
 }
 
 }  // namespace lyra::lowering::hir_to_mir

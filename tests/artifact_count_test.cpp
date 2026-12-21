@@ -2034,7 +2034,7 @@ endmodule
           {"Test", {{"<instance>", 0}, {"unnamed", 7}}},
           {"std", {{"semaphore", 24}, {"wait_list", 22}}}};
   const std::map<std::string, std::size_t> kNamespaceCallables = {
-      {"Test", 10}, {"std", 3}};
+      {"Test", 10}, {"std", 2}};
   const std::map<std::string, std::size_t> kBodiesOf = {
       {"Test", 1}, {"std", 1}};
   EXPECT_EQ(bodies_of, kBodiesOf);

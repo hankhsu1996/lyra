@@ -66,6 +66,7 @@
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
 #include "lyra/lowering/ast_to_hir/time_resolution.hpp"
+#include "lyra/lowering/ast_to_hir/typespec.hpp"
 #include "lyra/lowering/ast_to_hir/unit_definition.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
@@ -317,6 +318,27 @@ auto UnitLowerer::InternOwnTypeDeclarations() -> diag::Result<void> {
   return WalkOwnDeclarations(visit);
 }
 
+void UnitLowerer::DescribeOwnTypedefs() {
+  // A typedef declares a typespec of the scope declaring it (LRM 37.10, 37.11),
+  // which a reader reaching any data object declared with it finds, so this
+  // unit, which declares it, states it whatever its own objects name. One
+  // naming a class reports the class's typespec (LRM 37.32), which names no
+  // typedef. One whose type no reader reaching the design by name can describe
+  // is left undescribed, as every data object of the type is.
+  auto visit = [&](const slang::ast::Symbol& member) {
+    const auto* alias = member.as_if<slang::ast::TypeAliasType>();
+    if (alias == nullptr) return;
+    auto typespec =
+        TypespecOf(*this, *alias, frontend::PointSpanOf(member.location));
+    if (!typespec || !typespec->has_value()) return;
+    if (std::holds_alternative<hir::TypedefTypespec>(
+            unit_.typespecs.Get(**typespec).data)) {
+      unit_.declared_typedefs.push_back(**typespec);
+    }
+  };
+  WalkOwnDeclarations(visit);
+}
+
 auto UnitLowerer::TakeSignature() -> hir::UnitSignature {
   return std::move(signature_);
 }
@@ -373,6 +395,7 @@ auto UnitLowerer::LowerOwnBodies(Bodies& implementations)
   }
   ResolveCoverageLibrary();
   ReadPendingDeclarations();
+  DescribeOwnTypedefs();
   ReadTypeDefinitions();
   hir::Verify(unit_, construction);
   unit_.supplied_pieces = numbering_.Table()->SuppliedPieces();

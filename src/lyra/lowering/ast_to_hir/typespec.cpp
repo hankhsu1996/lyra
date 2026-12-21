@@ -8,13 +8,17 @@
 #include <utility>
 #include <vector>
 
+#include <slang/ast/Scope.h>
+#include <slang/ast/Symbol.h>
 #include <slang/ast/symbols/MemberSymbols.h>
+#include <slang/ast/symbols/ParameterSymbols.h>
 #include <slang/ast/types/AllTypes.h>
 #include <slang/ast/types/Type.h>
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/typespec.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
+#include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/source/span.hpp"
 #include "lyra/support/data_object.hpp"
@@ -72,6 +76,16 @@ auto IsNamedType(const slang::ast::Type& type) -> bool {
          type.isCHandle() || type.isEvent();
 }
 
+// Whether `alias` is the name a type parameter gives the type it settled to,
+// which the front end represents as a typedef its scope declares nowhere.
+auto IsTypeParameter(const slang::ast::TypeAliasType& alias) -> bool {
+  const auto* declared = alias.getParentScope()->find(alias.name);
+  const auto* parameter =
+      declared == nullptr ? nullptr
+                          : declared->as_if<slang::ast::TypeParameterSymbol>();
+  return parameter != nullptr && &parameter->getTypeAlias() == &alias;
+}
+
 auto PlainKindOf(const slang::ast::Type& type)
     -> std::optional<hir::PlainKind> {
   if (type.isEvent()) return hir::PlainKind::kEvent;
@@ -118,6 +132,9 @@ class TypespecBuilder {
       return Intern(hir::ClassTypespec{.name = std::string{cls->name}});
     }
     if (const auto* alias = declared.as_if<slang::ast::TypeAliasType>()) {
+      // A type parameter is no typedef: what it names is the type it settled
+      // to (LRM 6.20.3), whose typespec a data object of it reports.
+      if (IsTypeParameter(*alias)) return Of(alias->targetType.getType());
       return OfTypedef(*alias);
     }
     if (const std::optional<hir::PlainKind> plain = PlainKindOf(type)) {
@@ -170,8 +187,9 @@ class TypespecBuilder {
         hir::Typespec{.data = std::move(data)});
   }
 
-  // A typedef's typespec: its name, the typespec of the type it names, and
-  // whether it aliases that typespec, which it does where that type is named.
+  // A typedef's typespec: its name, the declaration it is, the typespec of the
+  // type it names, and whether it aliases that typespec, which it does where
+  // that type is named.
   auto OfTypedef(const slang::ast::TypeAliasType& typedef_type)
       -> MaybeTypespec {
     const slang::ast::Type& target = typedef_type.targetType.getType();
@@ -181,6 +199,7 @@ class TypespecBuilder {
     return Intern(
         hir::TypedefTypespec{
             .name = std::string{typedef_type.name},
+            .declaration = TypeDeclarationOf(typedef_type, owner_->Names()),
             .names = **named,
             .aliases = IsNamedType(target)});
   }

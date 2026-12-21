@@ -251,6 +251,15 @@ auto AccessesOfSymbol(std::string_view callable) -> std::string {
       {SymbolPart::Name(callable), SymbolPart::Name("accesses")});
 }
 
+auto TypedefTypespecSymbol(
+    std::string_view unit_name, const support::DefPath& typedef_path)
+    -> std::string {
+  return SymbolName(
+      SymbolCategory::kStaticData,
+      {SymbolPart::Name(unit_name), SymbolPartOf(typedef_path),
+       SymbolPart::Name("typespec")});
+}
+
 namespace {
 
 // `type` spelled onto `out`: a letter for its kind, then each fact that fixes

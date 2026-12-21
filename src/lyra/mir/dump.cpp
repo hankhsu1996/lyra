@@ -173,6 +173,11 @@ class MirDumper {
               },
               [this](const ClassDefinition& of) {
                 return std::format("definition of {}", FormatClassRef(of.cls));
+              },
+              [](const TypedefTypespec& of) {
+                return std::format(
+                    "typespec of {}::{}", of.declaration.unit_name,
+                    support::DisplayOf(of.declaration.path));
               }},
           key);
       const auto defined = unit.static_data_definitions.find(id);
@@ -1111,11 +1116,11 @@ class MirDumper {
     for (const DescribedDataObject& object : declarations.data_objects) {
       if (!data_objects.empty()) data_objects += ", ";
       data_objects += std::format(
-          "{} {} typespec=Constant[{}]", object.identifier,
+          "{} {} typespec={}", object.identifier,
           object.net_type.has_value()
               ? support::NetTypeKeyword(*object.net_type)
               : "variable",
-          object.typespec.value);
+          FormatReferenceTarget(object.typespec.to));
       if (object.constant) data_objects += " const";
       if (object.reference) data_objects += " ref";
       for (const support::DescribedPort& port : object.ports) {
@@ -1167,12 +1172,12 @@ class MirDumper {
       if (!type_parameters.empty()) type_parameters += ", ";
       type_parameters += type.identifier;
       if (type.typespec.has_value()) {
-        type_parameters +=
-            std::format(" typespec=Constant[{}]", type.typespec->value);
+        type_parameters += std::format(
+            " typespec={}", FormatReferenceTarget(type.typespec->to));
       }
       if (type.default_typespec.has_value()) {
-        type_parameters +=
-            std::format(" default=Constant[{}]", type.default_typespec->value);
+        type_parameters += std::format(
+            " default={}", FormatReferenceTarget(type.default_typespec->to));
       }
       if (type.local) type_parameters += " local";
       if (type.enclosing.has_value()) {
@@ -1199,7 +1204,7 @@ class MirDumper {
                 param_assigns += " type";
                 if (type.typespec.has_value()) {
                   param_assigns +=
-                      std::format("=Constant[{}]", type.typespec->value);
+                      "=" + FormatReferenceTarget(type.typespec->to);
                 }
               }},
           assign.assigned);

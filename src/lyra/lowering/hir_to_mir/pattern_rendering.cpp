@@ -154,6 +154,17 @@ class Renderer {
   UnitLowerer* unit_lowerer_;
 };
 
+// The callable answering the text of `type`. Its identity is recorded before
+// its body is built, since the body reaches the texts of the types `type`
+// names.
+auto AssignmentPatternTextOf(UnitLowerer& owner, hir::TypeId type)
+    -> mir::CallableTarget {
+  return mir::CallableTarget{
+      .callable = owner.GetOrCreateCallable(
+          owner.AssignmentPatternTextsByType(), type,
+          [&] { return Renderer(owner).BuildCode(type); })};
+}
+
 auto Renderer::Text(const WalkFrame& frame, std::string_view literal)
     -> mir::ExprId {
   mir::Builder block = frame.Builder();
@@ -261,7 +272,7 @@ auto Renderer::Render(
                   mir::CallExpr{
                       .callee =
                           mir::Direct{
-                              .target = Owner().AssignmentPatternTextOf(type)},
+                              .target = AssignmentPatternTextOf(Owner(), type)},
                       .arguments = {value}},
               .type = StringType()});
     case PatternReading::kNothingCanAnswer:
@@ -696,12 +707,6 @@ auto BuildAssignmentPatternText(
   return renderer.Render(frame, value, type);
 }
 
-auto BuildAssignmentPatternTextCode(UnitLowerer& unit_lowerer, hir::TypeId type)
-    -> mir::CallableCode {
-  Renderer renderer(unit_lowerer);
-  return renderer.BuildCode(type);
-}
-
 auto PatternReadingOf(const hir::CompilationUnit& hir, hir::TypeId type)
     -> PatternReading {
   // A type states a text by naming what its value holds, so it states one only
@@ -784,18 +789,6 @@ auto PatternReadingOf(const hir::CompilationUnit& hir, hir::TypeId type)
           [&](const hir::UnitObjectsType& t) { return not_a_value(t); },
           [&](const hir::VoidType& t) { return not_a_value(t); },
       });
-}
-
-auto TypeOwnsItsText(PatternReading reading) -> bool {
-  switch (reading) {
-    case PatternReading::kTheValueAnswers:
-    case PatternReading::kNothingCanAnswer:
-      return false;
-    case PatternReading::kTheTypeNamesTheValue:
-    case PatternReading::kTheTypeNamesItsMembers:
-      return true;
-  }
-  throw InternalError("TypeOwnsItsText: unknown pattern reading");
 }
 
 }  // namespace lyra::lowering::hir_to_mir

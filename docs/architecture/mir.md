@@ -218,10 +218,12 @@ what the construct means.
   position, the carrier LLVM IR and Rust MIR both use, and what the language reads a name for --
   rendering a value (LRM 21.2.1.6) -- is computation built from the source type before this layer
   ([backend_contract.md](backend_contract.md), how a value reads under a format). A reading the
-  standard grants a type -- its assignment-pattern text (LRM 21.2.1.6) -- exists because the type
-  does: it is a callable of the unit, declared for every type the unit names whose text the type
-  decides, before any body is lowered and in the order the unit interns its types, so asking for one
-  is a lookup that cannot fail, and its identity moves with no body's edit (north star invariant 4).
+  standard grants a type -- its assignment-pattern text (LRM 21.2.1.6) -- is a callable of the unit,
+  built the first time a print in the unit reads a value of the type that way and called by every
+  later one, as clang emits an implicitly defined member only in a translation unit that uses it.
+  Its identity is taken before its body is built, so a text reaching its own type's text finds it; a
+  unit holding a type it never prints builds none; and since only the unit's own code calls it, its
+  identity moves only with an edit of that unit, which is rebuilt whole.
 - An enumeration as a nominal type of its own, whose value is its base integral and whose member
   list -- each member's name and its whole value at the base type, x and z bits and every word
   included (LRM 6.19) -- is part of what the type is, because a value is asked for its member's name
@@ -660,7 +662,13 @@ what the construct means.
   can state it. A class's definition, which every object of the class carries and LRM 8.16 reads to
   ask whether an object is of a class, is the third, named by the class as C++ names a class's type
   information by the class, so every unit reaching the class names one object, and defined by the
-  unit defining the class. Each is defined at the linkage of what it is of.
+  unit defining the class. A typedef's typespec (LRM 37.25) is the fourth, named by the typedef's
+  declaration, since the typedef declares one typespec of the scope declaring it (LRM 37.10, 37.11):
+  each body building that scope defines it whether or not its own code names it, and every other
+  unit naming the typedef names it without building it, so describing an object of the type costs a
+  unit one address rather than the type's whole tree. Each is defined at the linkage of what it is
+  of; a typedef's is shared, as every body building the scope defines it alike, and a body that does
+  not build the scope -- a generate block only some bodies build (LRM 27.5) -- does not define it.
 
 ### Source spans, caller locations and the dump
 

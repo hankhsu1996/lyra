@@ -3662,7 +3662,8 @@ void VerifyCallerLocationsStated(
                Overloaded{
                    [](const SourceLocation&) { return true; },
                    [](const CallableAccesses&) { return false; },
-                   [](const ClassDefinition&) { return false; }},
+                   [](const ClassDefinition&) { return false; },
+                   [](const TypedefTypespec&) { return false; }},
                unit.static_data.Get(datum->data));
   };
   for (const ExprId id : block.exprs.Ids()) {
@@ -4420,6 +4421,9 @@ void VerifyStaticDataDefined(
             },
             [&](const ClassDefinition& of) {
               return !IsDefinedElsewhere(unit, of.cls);
+            },
+            [&](const TypedefTypespec& of) {
+              return !IsDefinedElsewhere(unit, of);
             }},
         key);
   };
@@ -4657,8 +4661,9 @@ auto InternalNamedBy(const CompilationUnit& unit, const ReferenceTarget& target)
                     [&](const CallableAccesses& of) {
                       return InternalCallable(unit, of.callable);
                     },
-                    [&](const ClassDefinition& of) {
-                      return of_class(of.cls);
+                    [&](const ClassDefinition& of) { return of_class(of.cls); },
+                    [](const TypedefTypespec&) -> Named {
+                      return std::nullopt;
                     }},
                 unit.static_data.Get(r.data));
           },

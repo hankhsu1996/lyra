@@ -1747,6 +1747,9 @@ class UnitLowerer {
   // whatever the unit's bodies use.
   auto InternOwnTypeDeclarations() -> diag::Result<void>;
 
+  // States the typespec of every typedef this unit declares outside a body.
+  void DescribeOwnTypedefs();
+
   // A class whose declarations are settled and whose bodies are not. A class
   // body names what encloses the class the way any other body does, so it
   // lowers once every structural scope has bound its own declarations; what is

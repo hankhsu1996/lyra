@@ -46,7 +46,6 @@
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 #include "lyra/lowering/hir_to_mir/expression/dpi_call.hpp"
 #include "lyra/lowering/hir_to_mir/kept_piece.hpp"
-#include "lyra/lowering/hir_to_mir/pattern_rendering.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/scope_table.hpp"
@@ -1037,31 +1036,7 @@ auto UnitLowerer::PublishUnitDeclarations() -> diag::Result<void> {
   for (const hir::ForeignImportDecl& import : hir_->foreign_imports) {
     foreign_imports_.Append(AddForeignImport(*this, import));
   }
-
-  PublishAssignmentPatternTexts();
   return {};
-}
-
-void UnitLowerer::PublishAssignmentPatternTexts() {
-  const auto names_its_text = [&](hir::TypeId type) {
-    return TypeOwnsItsText(PatternReadingOf(*hir_, type));
-  };
-
-  // Every identity first, because one text's body reaches the texts of the
-  // types it names and a type is free to name one interned after it.
-  for (const hir::TypeId type : hir_->types.Ids()) {
-    if (names_its_text(type)) {
-      assignment_pattern_texts_.emplace(type, unit_.TakeNamespaceCallable());
-    }
-  }
-
-  for (const hir::TypeId type : hir_->types.Ids()) {
-    if (names_its_text(type)) {
-      unit_.StateCallable(
-          assignment_pattern_texts_.at(type),
-          BuildAssignmentPatternTextCode(*this, type));
-    }
-  }
 }
 
 auto UnitLowerer::RunObjectRoot() -> std::optional<mir::CompilationUnit> {
@@ -1077,8 +1052,14 @@ auto UnitLowerer::RunUninstantiated() -> std::optional<mir::CompilationUnit> {
   }
   StructuralScopeLowerer::DefinePublishedClasses(*this);
   unit_.content = mir::UninstantiatedScope{};
-  StateObjectDefinitions(unit_);
+  StateDeclaredData();
   return std::move(unit_);
+}
+
+void UnitLowerer::StateDeclaredData() {
+  DefineDeclaredTypedefs(
+      unit_, *hir_, [&](hir::TypeId type) { return TranslateType(type); });
+  StateObjectDefinitions(unit_);
 }
 
 auto UnitLowerer::DefinitionConstant() const -> mir::ConstantId {
@@ -1138,7 +1119,7 @@ void UnitLowerer::PopulateModuleRoot(
           unit_, hir_->root_scope.span, *top_r, handed,
           root.ConstructionTable()),
       .block_entries = std::move(block_entries)};
-  StateObjectDefinitions(unit_);
+  StateDeclaredData();
 }
 
 auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
@@ -1386,7 +1367,7 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
   PublishNamespaceStorageBringUp(
       *this, unit_, std::move(install_code), std::move(value_code),
       std::move(described), namespace_frame.span);
-  StateObjectDefinitions(unit_);
+  StateDeclaredData();
 
   return std::move(unit_);
 }

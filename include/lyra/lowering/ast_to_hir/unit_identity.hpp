@@ -22,6 +22,7 @@
 
 #include "lyra/base/interner.hpp"
 #include "lyra/hir/class_decl.hpp"
+#include "lyra/hir/type.hpp"
 #include "lyra/support/def_path.hpp"
 
 namespace slang {
@@ -315,6 +316,13 @@ auto QualifiedStaticsOf(const slang::ast::SubroutineSymbol& subroutine)
 auto DefPathOf(
     const slang::ast::Symbol& declaration, const InstanceNames& names)
     -> support::DefPath;
+
+// The declaration of a type -- a typedef, or an enumeration, a structure or a
+// union -- named the way every unit names it: the unit holding it and its path
+// there.
+auto TypeDeclarationOf(
+    const slang::ast::Symbol& declared, const InstanceNames& names)
+    -> hir::TypeDeclarationRef;
 
 // The name a covergroup goes by (LRM 19.3): the one it was declared with, or
 // for one a class embeds, which declares an anonymous type and a property of it

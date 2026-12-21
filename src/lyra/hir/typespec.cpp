@@ -79,6 +79,8 @@ auto Typespec::Hash::operator()(const Typespec& typespec) const -> std::size_t {
           },
           [&](const TypedefTypespec& named) {
             base::HashField(seed, named.name);
+            base::HashField(seed, named.declaration.unit_name);
+            base::HashField(seed, named.declaration.path);
             base::HashField(seed, named.names);
             base::HashField(seed, named.aliases);
           }},

@@ -144,6 +144,13 @@ auto AddressOf(const mir::CompilationUnit& unit, mir::ConstantId constant)
       unit.constants.Get(constant).type);
 }
 
+// `address` as a pointer the library reads, a null one where there is none.
+auto AddressOrNull(const std::optional<mir::PointerValue>& address)
+    -> mir::ConstantValue {
+  return address.has_value() ? mir::ConstantValue{*address}
+                             : mir::NullConstant();
+}
+
 // A table of `count` entries of the library's structure `Entry`, each the value
 // `write` answers for its position: an array constant of the unit holding the
 // entries, and a view of all of it.
@@ -351,7 +358,7 @@ auto DataObjectRecordConstant(
       object.enclosing.has_value()
           ? AddressOf(unit, lexical[object.enclosing->value])
           : mir::NullConstant());
-  record.Set(&DataObjectRecord::typespec, AddressOf(unit, object.typespec));
+  record.Set(&DataObjectRecord::typespec, mir::ConstantValue{object.typespec});
   record.Set(
       &DataObjectRecord::net_type,
       mir::NumberConstant(
@@ -438,15 +445,10 @@ auto TypeParameterRecordConstant(
       type.enclosing.has_value()
           ? AddressOf(unit, lexical[type.enclosing->value])
           : mir::NullConstant());
-  record.Set(
-      &TypeParameterRecord::typespec, type.typespec.has_value()
-                                          ? AddressOf(unit, *type.typespec)
-                                          : mir::NullConstant());
+  record.Set(&TypeParameterRecord::typespec, AddressOrNull(type.typespec));
   record.Set(
       &TypeParameterRecord::default_typespec,
-      type.default_typespec.has_value()
-          ? AddressOf(unit, *type.default_typespec)
-          : mir::NullConstant());
+      AddressOrNull(type.default_typespec));
   record.Set(
       &TypeParameterRecord::local, mir::NumberConstant(type.local ? 1 : 0));
   return std::move(record).Intern();
@@ -481,10 +483,7 @@ auto ParamAssignRecordConstant(
                 &ParamAssignRecord::assigns_type, mir::NumberConstant(0));
           },
           [&](const mir::AssignedType& type) {
-            record.Set(
-                &ParamAssignRecord::type, type.typespec.has_value()
-                                              ? AddressOf(unit, *type.typespec)
-                                              : mir::NullConstant());
+            record.Set(&ParamAssignRecord::type, AddressOrNull(type.typespec));
             record.Set(
                 &ParamAssignRecord::assigns_type, mir::NumberConstant(1));
           }},
@@ -753,9 +752,9 @@ struct TypespecFields {
   support::TypespecKind kind = support::TypespecKind::kLogic;
   bool is_signed = false;
   std::optional<support::Range> range;
-  std::optional<mir::ConstantId> element;
-  std::optional<mir::ConstantId> index;
-  std::optional<mir::ConstantId> base;
+  std::optional<mir::PointerValue> element;
+  std::optional<mir::PointerValue> index;
+  std::optional<mir::PointerValue> base;
   std::optional<mir::ConstantId> enumeration;
   std::vector<mir::ConstantId> members;
   bool tagged = false;
@@ -766,18 +765,15 @@ struct TypespecFields {
 // aliases where that is named too (LRM 37.25).
 struct TypespecName {
   std::optional<std::string_view> name;
-  std::optional<mir::ConstantId> alias;
+  std::optional<mir::PointerValue> alias;
 };
 
 //   {"byte_t", nullptr, nullptr, &logic, nullptr, nullptr, {}, 7, 0, 8,
 //    kLogic, 1, 0, 0, 0}
 auto TypespecRecord(
     const mir::CompilationUnit& unit, const TypespecName& named,
-    std::uint32_t width, const TypespecFields& fields) -> mir::ConstantId {
+    std::uint32_t width, const TypespecFields& fields) -> mir::ConstantValue {
   using abi::Typespec;
-  const auto address = [&](std::optional<mir::ConstantId> to) {
-    return to.has_value() ? AddressOf(unit, *to) : mir::NullConstant();
-  };
   const support::Range bounds =
       fields.range.value_or(support::Range{.left = 0, .right = 0});
   std::vector<mir::ConstantValue> members;
@@ -787,11 +783,14 @@ auto TypespecRecord(
   }
   mir::LibraryRecordBuilder<Typespec> record(unit);
   record.Set(&Typespec::name, Name(named.name.value_or("")));
-  record.Set(&Typespec::alias, address(named.alias));
-  record.Set(&Typespec::base, address(fields.base));
-  record.Set(&Typespec::element, address(fields.element));
-  record.Set(&Typespec::index, address(fields.index));
-  record.Set(&Typespec::enumeration, address(fields.enumeration));
+  record.Set(&Typespec::alias, AddressOrNull(named.alias));
+  record.Set(&Typespec::base, AddressOrNull(fields.base));
+  record.Set(&Typespec::element, AddressOrNull(fields.element));
+  record.Set(&Typespec::index, AddressOrNull(fields.index));
+  record.Set(
+      &Typespec::enumeration, fields.enumeration.has_value()
+                                  ? AddressOf(unit, *fields.enumeration)
+                                  : mir::NullConstant());
   record.Set(
       &Typespec::members,
       mir::ViewOf(
@@ -810,7 +809,7 @@ auto TypespecRecord(
       &Typespec::is_signed, mir::NumberConstant(fields.is_signed ? 1 : 0));
   record.Set(&Typespec::tagged, mir::NumberConstant(fields.tagged ? 1 : 0));
   record.Set(&Typespec::soft, mir::NumberConstant(fields.soft ? 1 : 0));
-  return std::move(record).Intern();
+  return std::move(record).Build();
 }
 
 auto TypespecKindOf(hir::IntegerKeyword keyword) -> support::TypespecKind {
@@ -882,25 +881,57 @@ auto TypespecKindOf(hir::PlainKind kind) -> support::TypespecKind {
 class TypespecRecords {
  public:
   TypespecRecords(
-      const mir::CompilationUnit& unit, const hir::CompilationUnit& hir,
+      mir::CompilationUnit& unit, const hir::CompilationUnit& hir,
       const std::function<mir::TypeId(hir::TypeId)>& translate)
       : unit_(&unit), hir_(&hir), translate_(&translate) {
   }
 
-  // A typespec reached again -- members of one type -- is the record it was the
-  // first time, so building one costs the typespec's edges, never its parts'
-  // number.
-  auto Of(hir::TypespecId id) -> mir::ConstantId {
+  // The address of the record of typespec `id`. A typedef's is the static
+  // datum of the unit declaring it, which that unit defines and every other
+  // names without building it (LRM 37.10, 37.11); any other is a constant of
+  // this unit. A typespec reached again -- members of one type -- is the record
+  // it was the first time, so building one costs the typespec's edges, never
+  // its parts' number.
+  auto Of(hir::TypespecId id) -> mir::PointerValue {
     if (const auto found = built_.find(id); found != built_.end()) {
       return found->second;
     }
-    const mir::ConstantId record =
-        TypespecRecord(*unit_, NameOf(id), WidthOf(id), FieldsOf(id));
-    built_.emplace(id, record);
-    return record;
+    const mir::PointerValue address = Build(id);
+    built_.emplace(id, address);
+    return address;
   }
 
  private:
+  auto Build(hir::TypespecId id) -> mir::PointerValue {
+    const auto* named = std::get_if<hir::TypedefTypespec>(&Data(id));
+    if (named == nullptr) {
+      return mir::PointerValue{
+          .to =
+              mir::ConstantRef{
+                  .constant = unit_->constants.Intern(
+                      mir::ConstantDecl{
+                          .type = RecordType(), .value = Record(id)})},
+          .type = RecordType()};
+    }
+    const mir::StaticDataKey key = mir::TypedefTypespec{
+        .declaration = mir::TypeDeclarationRef{
+            .unit_name = named->declaration.unit_name,
+            .path = named->declaration.path}};
+    if (hir_->IsItself(named->declaration.unit_name) &&
+        unit_->StaticDataDefinitionOf(key) == nullptr) {
+      unit_->DefineStaticData(key, Record(id));
+    }
+    return mir::StaticDataAddress(*unit_, key);
+  }
+
+  [[nodiscard]] auto RecordType() const -> mir::TypeId {
+    return mir::LibraryTypeOf(unit_->types, support::LibraryDecl::kTypespec);
+  }
+
+  auto Record(hir::TypespecId id) -> mir::ConstantValue {
+    return TypespecRecord(*unit_, NameOf(id), WidthOf(id), FieldsOf(id));
+  }
+
   [[nodiscard]] auto Data(hir::TypespecId id) const
       -> const hir::TypespecData& {
     return hir_->typespecs.Get(id).data;
@@ -1032,7 +1063,8 @@ class TypespecRecords {
       support::RandomQualifier random) -> mir::ConstantId {
     mir::LibraryRecordBuilder<abi::TypespecMember> record(*unit_);
     record.Set(&abi::TypespecMember::identifier, Name(identifier));
-    record.Set(&abi::TypespecMember::typespec, AddressOf(*unit_, Of(typespec)));
+    record.Set(
+        &abi::TypespecMember::typespec, mir::ConstantValue{Of(typespec)});
     record.Set(
         &abi::TypespecMember::random,
         mir::NumberConstant(static_cast<std::uint8_t>(random)));
@@ -1208,20 +1240,29 @@ class TypespecRecords {
         Data(id));
   }
 
-  const mir::CompilationUnit* unit_;
+  mir::CompilationUnit* unit_;
   const hir::CompilationUnit* hir_;
   const std::function<mir::TypeId(hir::TypeId)>* translate_;
-  std::map<hir::TypespecId, mir::ConstantId> built_;
+  std::map<hir::TypespecId, mir::PointerValue> built_;
 };
 
 }  // namespace
 
-auto TypespecConstant(
-    const mir::CompilationUnit& unit, const hir::CompilationUnit& hir,
+auto TypespecAddress(
+    mir::CompilationUnit& unit, const hir::CompilationUnit& hir,
     hir::TypespecId id,
     const std::function<mir::TypeId(hir::TypeId)>& translate)
-    -> mir::ConstantId {
+    -> mir::PointerValue {
   return TypespecRecords(unit, hir, translate).Of(id);
+}
+
+void DefineDeclaredTypedefs(
+    mir::CompilationUnit& unit, const hir::CompilationUnit& hir,
+    const std::function<mir::TypeId(hir::TypeId)>& translate) {
+  TypespecRecords records(unit, hir, translate);
+  for (const hir::TypespecId typedef_typespec : hir.declared_typedefs) {
+    records.Of(typedef_typespec);
+  }
 }
 
 //   {"Top", "work", "Top", -9, -12, 1, kModule, kWire, kNone, 0, 0}

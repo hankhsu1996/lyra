@@ -104,17 +104,17 @@ using DescribedValue = std::variant<
 // declaration states -- the identifier it is declared under, the net type it
 // is declared with, none for a variable, how a constant is declared, none for
 // what is not one, whether it is a variable declared `const`, whether it is
-// the name a `ref` port gives the variable connected to it, and its type as the
-// source declared it, a constant of the unit -- each port of the scope
-// connecting it, the position among the scope's lexical scopes of the block,
-// task or function enclosing it, and where its value is found.
+// the name a `ref` port gives the variable connected to it, and the address of
+// its type as the source declared it -- each port of the scope connecting it,
+// the position among the scope's lexical scopes of the block, task or function
+// enclosing it, and where its value is found.
 struct DescribedDataObject {
   std::string identifier;
   std::optional<support::NetType> net_type;
   std::optional<support::DeclaredParameter> parameter;
   bool constant = false;
   bool reference = false;
-  ConstantId typespec;
+  PointerValue typespec;
   std::vector<support::DescribedPort> ports;
   std::optional<LexicalScopeOrdinal> enclosing;
   DescribedValue value;
@@ -126,13 +126,12 @@ struct DescribedDataObject {
 // declared under, the position among the scope's lexical scopes of the block,
 // task or function enclosing it, the type it settled to with its typedef
 // aliases kept, none for a covergroup's, the type its declaration defaults to,
-// none where it states none, each a constant of the unit, and whether it is
-// local.
+// none where it states none, each by its address, and whether it is local.
 struct DescribedTypeParameter {
   std::string identifier;
   std::optional<LexicalScopeOrdinal> enclosing;
-  std::optional<ConstantId> typespec;
-  std::optional<ConstantId> default_typespec;
+  std::optional<PointerValue> typespec;
+  std::optional<PointerValue> default_typespec;
   bool local = false;
 
   auto operator==(const DescribedTypeParameter&) const -> bool = default;
@@ -150,13 +149,13 @@ struct DescribedDefParam {
 
 // What a parameter value assignment gives the parameter it overrides (LRM
 // 37.28 `vpiRhs`): an expression for a value parameter, which no field carries
-// yet, or for a type parameter the type, a constant of the unit, none for a
+// yet, or for a type parameter the address of the type, none for a
 // covergroup's.
 struct AssignedExpression {
   auto operator==(const AssignedExpression&) const -> bool = default;
 };
 struct AssignedType {
-  std::optional<ConstantId> typespec;
+  std::optional<PointerValue> typespec;
 
   auto operator==(const AssignedType&) const -> bool = default;
 };

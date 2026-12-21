@@ -9,6 +9,7 @@
 
 #include "lyra/base/id.hpp"
 #include "lyra/base/interner.hpp"
+#include "lyra/hir/type.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/support/data_object.hpp"
 
@@ -168,12 +169,15 @@ struct AssociativeArrayTypespec {
   auto operator==(const AssociativeArrayTypespec&) const -> bool = default;
 };
 
-// A typedef (LRM 37.25 details 1, 6): its name and the typespec of the type it
-// names, which is what it reports, and whether it aliases that typespec, which
-// it does where that type is itself named -- by another typedef or by a
-// predefined type's keyword.
+// A typedef (LRM 37.25 details 1, 6): its name, the declaration it is, the
+// typespec of the type it names, which is what it reports, and whether it
+// aliases that typespec, which it does where that type is itself named -- by
+// another typedef or by a predefined type's keyword. A typedef declares one
+// typespec, an object of the scope declaring it (LRM 37.10, 37.11), so every
+// unit naming it names that one object by its declaration.
 struct TypedefTypespec {
   std::string name;
+  TypeDeclarationRef declaration;
   TypespecId names;
   bool aliases = false;
 

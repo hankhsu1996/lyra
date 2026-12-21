@@ -7,6 +7,7 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/mir/callable_id.hpp"
 #include "lyra/mir/class_id.hpp"
+#include "lyra/mir/type_declaration_ref.hpp"
 #include "lyra/source/span_id.hpp"
 
 namespace lyra::mir {
@@ -39,6 +40,16 @@ struct ClassDefinition {
   auto operator==(const ClassDefinition&) const -> bool = default;
 };
 
+// The typespec the typedef `declaration` declares (LRM 37.25), which is an
+// object of the scope declaring it (LRM 37.10, 37.11): a reader reaching any
+// data object declared with the typedef, in whatever unit, finds this one. Each
+// body building the scope declaring the typedef defines it.
+struct TypedefTypespec {
+  TypeDeclarationRef declaration;
+
+  auto operator==(const TypedefTypespec&) const -> bool = default;
+};
+
 // A static datum: a read-only object of a library record that lasts the whole
 // run, named by the entity requiring it and the role it plays for that entity,
 // as an ABI names a class's type information by the class. The key alone names
@@ -46,8 +57,8 @@ struct ClassDefinition {
 // of two functions that call each other each hold the other's address -- and
 // the key says who defines it and what library record it is. Code declares it
 // as a C++ object is declared `extern`.
-using StaticDataKey =
-    std::variant<SourceLocation, CallableAccesses, ClassDefinition>;
+using StaticDataKey = std::variant<
+    SourceLocation, CallableAccesses, ClassDefinition, TypedefTypespec>;
 
 struct StaticDataKeyHash {
   auto operator()(const StaticDataKey& key) const -> std::size_t {
@@ -64,6 +75,10 @@ struct StaticDataKeyHash {
             },
             [&](const ClassDefinition& of) {
               base::HashField(seed, of.cls.value);
+            },
+            [&](const TypedefTypespec& of) {
+              base::HashField(seed, of.declaration.unit_name);
+              base::HashField(seed, of.declaration.path);
             }},
         key);
     return seed;

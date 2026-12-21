@@ -60,6 +60,7 @@ named_blocks: 256
 nested_sequence_and: 64
 package_class_specializations: 64
 package_members_each_asked_once: 64
+package_typedef_parameter_members: 64
 packed_value_width: 4194304
 port_connections: 256
 procedures: 256

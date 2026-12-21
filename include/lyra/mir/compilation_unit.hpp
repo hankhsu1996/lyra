@@ -358,7 +358,8 @@ struct CompilationUnit {
   // constant, so the table fills behind it.
   base::Interner<StaticDataKey, StaticDataId, StaticDataKeyHash> static_data;
   // The value of each static datum this unit defines: the record of what each
-  // function it defines accesses, and the definition of each class it defines.
+  // function it defines accesses, the definition of each class it defines, and
+  // the typespec of each typedef it declares.
   // A record of where a piece of source lies is defined by a unit of its own,
   // made beside the code naming it, never by the unit holding that code.
   StaticDataDefinitions static_data_definitions;
@@ -894,6 +895,13 @@ struct CompilationUnit {
     const CompilationUnit& unit, ClassId id) -> bool {
   return unit.classes.IsDefined(id) &&
          unit.GetClass(id).defining_unit.has_value();
+}
+
+// Whether another unit declares this typedef, and so defines its typespec,
+// which this unit only names.
+[[nodiscard]] inline auto IsDefinedElsewhere(
+    const CompilationUnit& unit, const TypedefTypespec& of) -> bool {
+  return of.declaration.unit_name != unit.name;
 }
 
 // The part `callable` takes in its class's dispatch, whether or not its code is

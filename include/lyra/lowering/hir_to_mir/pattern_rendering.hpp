@@ -14,7 +14,6 @@
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
-#include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/expr_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -45,19 +44,12 @@ enum class PatternReading : std::uint8_t {
 [[nodiscard]] auto PatternReadingOf(
     const hir::CompilationUnit& hir, hir::TypeId type) -> PatternReading;
 
-// Whether the unit owns a callable answering this reading, which is what makes
-// the type's text a call rather than the value's own formatting.
-[[nodiscard]] auto TypeOwnsItsText(PatternReading reading) -> bool;
-
-// The body of that callable: one value parameter, no object, answering the
-// `string` the type reads as. Built where the unit's declarations are settled,
-// so it reads nothing of any site that goes on to call it.
-[[nodiscard]] auto BuildAssignmentPatternTextCode(
-    UnitLowerer& unit_lowerer, hir::TypeId type) -> mir::CallableCode;
-
 // The `string` text LRM 21.2.1.6 reads `value` as, as a call to the callable
-// its type owns. `value` is an expression of the block `frame` names, and so is
-// the answer. Only for a type whose text is not the value's own.
+// its type owns, which the unit builds the first time a print asks for it:
+// one value parameter, no object, and nothing read of the site asking, so
+// every later print of the type calls the same one. `value` is an expression
+// of the block `frame` names, and so is the answer. Only for a type whose text
+// is not the value's own.
 [[nodiscard]] auto BuildAssignmentPatternText(
     UnitLowerer& unit_lowerer, WalkFrame frame, mir::ExprId value,
     hir::TypeId type) -> mir::ExprId;

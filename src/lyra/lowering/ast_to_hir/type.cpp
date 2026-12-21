@@ -281,21 +281,11 @@ auto LowerUnpackedAggregateFields(
   return out;
 }
 
-// The declaration a declared type is, named the way every unit names it.
-auto TypeDeclarationOf(
-    const slang::ast::Type& declared, UnitLowerer& unit_lowerer)
-    -> hir::TypeDeclarationRef {
-  return hir::TypeDeclarationRef{
-      .unit_name =
-          CompilationUnitName(UnitHomeOf(declared), unit_lowerer.Names()),
-      .path = DefPathOf(declared, unit_lowerer.Names())};
-}
-
 auto LowerUnpackedStruct(
     const slang::ast::UnpackedStructType& struct_type, source::Span decl_span,
     UnitLowerer& unit_lowerer) -> diag::Result<hir::UnpackedStructType> {
   hir::TypeDeclarationRef declaration =
-      TypeDeclarationOf(struct_type, unit_lowerer);
+      TypeDeclarationOf(struct_type, unit_lowerer.Names());
   auto defined = unit_lowerer.DefineType(
       declaration, [&]() -> diag::Result<hir::TypeDefinition> {
         auto fields = LowerUnpackedAggregateFields(
@@ -382,7 +372,7 @@ auto LowerUnpackedUnion(
     const slang::ast::UnpackedUnionType& union_type, source::Span decl_span,
     UnitLowerer& unit_lowerer) -> diag::Result<hir::UnpackedUnionType> {
   hir::TypeDeclarationRef declaration =
-      TypeDeclarationOf(union_type, unit_lowerer);
+      TypeDeclarationOf(union_type, unit_lowerer.Names());
   auto defined = unit_lowerer.DefineType(
       declaration, [&]() -> diag::Result<hir::TypeDefinition> {
         // Both the untagged overlapping-storage form (LRM 7.3) and the tagged
@@ -425,7 +415,7 @@ auto LowerEnum(
     const slang::ast::EnumType& enum_type, source::Span decl_span,
     UnitLowerer& unit_lowerer) -> diag::Result<hir::EnumType> {
   hir::TypeDeclarationRef declaration =
-      TypeDeclarationOf(enum_type, unit_lowerer);
+      TypeDeclarationOf(enum_type, unit_lowerer.Names());
   auto defined = unit_lowerer.DefineType(
       declaration, [&]() -> diag::Result<hir::TypeDefinition> {
         auto base_type = unit_lowerer.InternType(enum_type.baseType, decl_span);
