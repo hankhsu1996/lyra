@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -473,14 +474,19 @@ void WriteArrowAccess(
       DerefSpellingAsCpp(unit, pointer_type));
 }
 
-// How C++ hands a member function's body the object it runs against, as the
-// body's receiver of this type holds it. C++ hands it as `this`, a pointer
-// that is read-only exactly where the function is qualified `const`
-// ([class.this]), so a receiver pointing at its object is bound from `this`
-// and one referring to it from `*this`, the function read-only where the
-// receiver is. A body taking its object over is handed a box, which `this`
-// cannot be, so it is a static function taking the box as its first
-// parameter. Any other type holds no object and is refused.
+// How C++ hands a body the object it runs against, as the body's receiver of
+// this type holds it. C++ hands a member function it as `this`, a pointer that
+// is read-only exactly where the function is qualified `const` ([class.this]),
+// so a receiver pointing at its object is bound from `this` and one referring
+// to it from `*this`, the function read-only where the receiver is. A body
+// taking its object over is handed a box, which `this` cannot be, so it is a
+// static member function taking the box as its first parameter. A body handed
+// a type of the library's -- the reference to a variable's storage, which
+// carries the variable as well as the place (LRM 6.5) -- is a non-member
+// function declared after its type, taking that value as its first parameter,
+// since a library type may need its object's type complete, which a class is
+// not within its own definition. Any other type holds no object and is
+// refused.
 struct ReceiverFromThis {
   support::Mutability object;
   std::string_view bound_from;
@@ -488,11 +494,20 @@ struct ReceiverFromThis {
 
 struct ReceiverAsParameter {};
 
-using ReceiverSpelling = std::variant<ReceiverFromThis, ReceiverAsParameter>;
+struct ReceiverOfNonMemberFunction {};
+
+using ReceiverSpelling = std::variant<
+    ReceiverFromThis, ReceiverAsParameter, ReceiverOfNonMemberFunction>;
 
 [[nodiscard]] auto ReceiverSpellingAsCpp(
     const mir::CompilationUnit& unit, mir::TypeId receiver_type)
     -> ReceiverSpelling;
+
+// The same for a body of a type, which is handed no object where its caller
+// enters it on none (LRM 8.10), or hands it a scope it narrows itself.
+[[nodiscard]] auto MemberReceiverOf(
+    const mir::CompilationUnit& unit, const mir::CallableCode& code)
+    -> std::optional<ReceiverSpelling>;
 
 // How a value of a type that names nothing is written (LRM 8.4, 6.14). An
 // object reference and a reference owning nothing are values of their own

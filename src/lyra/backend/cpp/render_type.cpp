@@ -528,13 +528,22 @@ auto ReceiverSpellingAsCpp(
               [&](const mir::RealType&) { return holds_no_object(); },
               [&](const mir::VoidType&) { return holds_no_object(); },
               [&](const mir::ObjectType&) { return holds_no_object(); },
-              [&](const mir::LibraryType&) { return holds_no_object(); },
+              [](const mir::LibraryType&) -> ReceiverSpelling {
+                return ReceiverOfNonMemberFunction{};
+              },
               [&](const mir::CoroutineType&) { return holds_no_object(); },
               [&](const mir::TupleType&) { return holds_no_object(); },
               [&](const mir::RecordType&) { return holds_no_object(); },
               [&](const mir::ClosureType&) { return holds_no_object(); },
               [&](const mir::ErasedCallableType&) { return holds_no_object(); },
           });
+}
+
+auto MemberReceiverOf(
+    const mir::CompilationUnit& unit, const mir::CallableCode& code)
+    -> std::optional<ReceiverSpelling> {
+  if (!code.TakesReceiver()) return std::nullopt;
+  return ReceiverSpellingAsCpp(unit, code.locals.Get(*code.receiver).type);
 }
 
 auto NullSpellingAsCpp(const mir::CompilationUnit& unit, mir::TypeId type)

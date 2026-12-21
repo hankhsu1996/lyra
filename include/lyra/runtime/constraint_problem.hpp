@@ -683,7 +683,10 @@ class ConstraintProblem final : public GcObject {
   // Resizes each array named to the count beside it, an array within another
   // first, since resizing the other moves it; a count past what the run can
   // count fails the run, whose elements no constraint could then be stated
-  // over.
+  // over. Resizing may end the storage of every array and element the arrays
+  // held, which the description refers to, so it is the last thing a step
+  // does with the description: the next step states it again from the roots
+  // the call walks, or the call is over.
   void ResizeArrays(std::vector<std::pair<std::size_t, std::uint64_t>> counts);
   // Which group each input of the circuit is in, joined wherever a hard or
   // soft constraint or an ordering reads two of them, so that independent

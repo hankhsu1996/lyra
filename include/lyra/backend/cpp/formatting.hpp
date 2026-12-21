@@ -79,6 +79,14 @@ struct DefinedAs {
   throw InternalError("backend::cpp: unknown linkage");
 }
 
+// A body taken out of its type to receive what the type cannot name is a
+// namespace function, and no member writer writes it.
+[[noreturn]] inline void RefuseNonMemberAsMember() {
+  throw InternalError(
+      "backend::cpp: a body declared after its type is written as a member of "
+      "it -- please report this as a bug");
+}
+
 // `static ` for a member function C++ hands no object as `this`.
 [[nodiscard]] inline auto StaticMemberFunctionSpecifier(
     const std::optional<ReceiverSpelling>& receiver) -> std::string_view {
@@ -86,7 +94,10 @@ struct DefinedAs {
   return std::visit(
       Overloaded{
           [](const ReceiverFromThis&) -> std::string_view { return ""; },
-          [](ReceiverAsParameter) -> std::string_view { return "static "; }},
+          [](ReceiverAsParameter) -> std::string_view { return "static "; },
+          [](ReceiverOfNonMemberFunction) -> std::string_view {
+            RefuseNonMemberAsMember();
+          }},
       *receiver);
 }
 

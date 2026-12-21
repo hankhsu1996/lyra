@@ -1190,7 +1190,6 @@ void ConstraintProblem::Hold(std::span<const std::size_t> held) {
       element_of.emplace(v, a);
     }
   }
-  // Elements are written before any array is resized, which moves them.
   for (const std::size_t v : held) {
     const Variable& variable = variables_[v];
     if (variable.size_of.has_value()) {
@@ -2559,7 +2558,6 @@ auto ConstraintProblem::Heights() const -> std::vector<std::size_t> {
       "before the array's size, which is chosen before the elements it holds");
 }
 
-// Every element is written before any array is resized, which moves them.
 void ConstraintProblem::Commit() {
   for (const Variable& variable : variables_) {
     if (!variable.random || variable.size_of.has_value()) {
@@ -2568,13 +2566,6 @@ void ConstraintProblem::Commit() {
     WriteBits(
         variable.lent, *variable.type, DrawnBits(variable), variable.chosen);
   }
-  std::vector<std::pair<std::size_t, std::uint64_t>> sizes;
-  for (const Variable& variable : variables_) {
-    if (variable.random && variable.size_of.has_value()) {
-      sizes.emplace_back(*variable.size_of, DrawnCount(variable));
-    }
-  }
-  ResizeArrays(std::move(sizes));
   for (const auto& [cycle, value] : held_cycles_) {
     cycle->Take(value, CallGenerator());
   }
@@ -2583,13 +2574,25 @@ void ConstraintProblem::Commit() {
   }
   // An element the call dropped, in its answer or in a step, is gone, and one
   // the array holds at its position later is a new element (LRM 18.4). The
-  // cycles a dropped element ran through are forgotten last, once nothing
-  // above takes from them.
+  // cycles a dropped element ran through are forgotten once nothing above
+  // takes from them. An array ends the call holding the count drawn for its
+  // size, or what it holds now where the call draws none.
   for (const RandomArray& array : arrays_) {
-    if (array.enabled) {
-      array.part.owner->ForgetFrom(array.part.path, array.resize.count());
+    if (!array.enabled) {
+      continue;
+    }
+    const bool drawn = array.size.has_value() && variables_[*array.size].random;
+    array.part.owner->ForgetFrom(
+        array.part.path,
+        drawn ? DrawnCount(variables_[*array.size]) : array.resize.count());
+  }
+  std::vector<std::pair<std::size_t, std::uint64_t>> sizes;
+  for (const Variable& variable : variables_) {
+    if (variable.random && variable.size_of.has_value()) {
+      sizes.emplace_back(*variable.size_of, DrawnCount(variable));
     }
   }
+  ResizeArrays(std::move(sizes));
 }
 
 }  // namespace lyra::runtime

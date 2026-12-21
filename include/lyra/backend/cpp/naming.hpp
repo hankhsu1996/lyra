@@ -827,6 +827,24 @@ inline void WriteOne(TargetText& out, const RecordQualifiedName& ref) {
       "::", ref.name);
 }
 
+// A method of a struct or a union written as a non-member function after it,
+// as every unit names it, `::sv_unit_Top::sv_types::WalkRandom`: one whose
+// signature names a type the record's class cannot, being incomplete within
+// its own definition. The functions of one name after several records are
+// overloads told apart by the record they take first, and are declared in
+// each record's own file.
+struct RecordNonMemberFunctionName {
+  RecordQualifiedName record;
+  VerbatimName method;
+};
+
+inline void WriteOne(TargetText& out, const RecordNonMemberFunctionName& ref) {
+  out.Require(UnitRecordFileOf(ref.record.unit_name, ref.record.name));
+  Write(
+      out, CppUnitScope(ref.record.unit_name), "::", CppRecordTypesNamespace(),
+      "::", ref.method);
+}
+
 // The name of a closure's type, `sv_closure_<n>`: a position in the unit's
 // list of closures, since the source names none.
 [[nodiscard]] inline auto CppClosureName(mir::ClosureId id) -> MintedName {

@@ -56,21 +56,6 @@ void WriteParameters(
 
 namespace {
 
-// How C++ hands a body its receiver, for a body with one.
-auto ReceiverOf(const mir::CompilationUnit& unit, const mir::CallableCode& code)
-    -> ReceiverSpelling {
-  return ReceiverSpellingAsCpp(unit, code.locals.Get(*code.receiver).type);
-}
-
-// The same for a member function, which is handed none where its caller
-// enters it on no object (LRM 8.10), or hands it a scope it narrows itself.
-auto MemberReceiverOf(
-    const mir::CompilationUnit& unit, const mir::CallableCode& code)
-    -> std::optional<ReceiverSpelling> {
-  if (!code.TakesReceiver()) return std::nullopt;
-  return ReceiverOf(unit, code);
-}
-
 // How an item of a type's implementation takes the object it is asked of: as
 // its first parameter, every item being a static function of the struct
 // holding the implementation; one asked of the type takes none.
@@ -115,7 +100,8 @@ void WriteMemberSignatureTail(
             taken.insert(taken.end(), params.begin(), params.end());
             WriteParameters(unit, code, taken, out);
             Write(out, ")", ExceptionSpecificationOf(code), " -> ", result);
-          }},
+          },
+          [](ReceiverOfNonMemberFunction) { RefuseNonMemberAsMember(); }},
       *receiver);
 }
 
@@ -136,7 +122,8 @@ void WriteReceiverBinding(
                 CppLocalName(code.named_locals, *code.receiver), " = ",
                 from.bound_from, ";\n");
           },
-          [](ReceiverAsParameter) {}},
+          [](ReceiverAsParameter) {},
+          [](ReceiverOfNonMemberFunction) { RefuseNonMemberAsMember(); }},
       *receiver);
 }
 
@@ -708,7 +695,9 @@ void RenderCStructure(
 // its members, as a type of its own so that two declarations with the same
 // members stay two types (LRM 6.22.1), whose member functions are its methods
 // -- declared in it, and defined apart from it once every one of the unit is
-// declared.
+// declared. A method handed its object as a reference to a variable's storage,
+// a type needing the record complete, is declared just after the record
+// instead, a function of the same namespace taking that reference first.
 void RenderLanguageRecord(
     const mir::CompilationUnit& unit, UnitRenderReport& report,
     mir::RecordId id, const mir::RecordDecl& decl, TargetText& declared,
@@ -728,18 +717,38 @@ void RenderLanguageRecord(
   Write(declared, "using ", base, " = ", library_type, ";\n");
   declared.OpenLine();
   Write(declared, "using ", base, "::", base, ";\n");
+  TargetText non_members;
   for (const mir::CallableId method : unit.RecordMethodsOf(id)) {
     const mir::CallableCode& code = unit.callables.Get(method).code;
     const VerbatimName member =
         CppValueOperationMemberName(mir::AnsweredOperationOf(unit, method));
     const std::optional<ReceiverSpelling> receiver =
         MemberReceiverOf(unit, code);
-    RenderMemberDeclaration(unit, member, code, receiver, declared);
-    RenderMemberFunctionDef(
-        unit, report, defined_as, code, receiver, defined, name, "::", member);
+    const auto in_the_record = [&] {
+      RenderMemberDeclaration(unit, member, code, receiver, declared);
+      RenderMemberFunctionDef(
+          unit, report, defined_as, code, receiver, defined, name,
+          "::", member);
+    };
+    if (!receiver.has_value()) {
+      in_the_record();
+      continue;
+    }
+    std::visit(
+        Overloaded{
+            [&](const ReceiverFromThis&) { in_the_record(); },
+            [&](ReceiverAsParameter) { in_the_record(); },
+            [&](ReceiverOfNonMemberFunction) {
+              RenderFreeFunctionDeclaration(
+                  unit, member.text, code, non_members);
+              RenderFreeFunctionDefinition(
+                  unit, report, defined_as, member.text, code, defined);
+            }},
+        *receiver);
   }
   declared.Outdent();
   declared += "};\n";
+  declared += non_members;
 }
 
 // A struct or a union the unit declares, laid out as its layout says.
@@ -804,7 +813,8 @@ auto RenderUnitClosures(
           "closure, yet states no receiver -- please report this as a bug");
     }
     Write(text.forwards, "struct ", name, ";\n");
-    const ReceiverSpelling receiver = ReceiverOf(unit, code);
+    const ReceiverSpelling receiver =
+        ReceiverSpellingAsCpp(unit, code.locals.Get(*code.receiver).type);
     // The function's name and what follows it, the same in the declaration
     // and the definition. The library calls a body borrowing its closure, as
     // Rust's `Fn` and `FnMut` take `&self` and `&mut self`, as the closure's
