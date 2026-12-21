@@ -1,4 +1,4 @@
-// @remakes: $root p Top
+// @remakes: p Top
 //
 // An enumeration a package declares gains a member, and nothing else changes.
 // A module stepping through the enumeration's values reaches the new member

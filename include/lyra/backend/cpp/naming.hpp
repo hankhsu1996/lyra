@@ -1307,7 +1307,11 @@ inline void WriteOne(TargetText& out, const ScopedVariableName& variable) {
 // `::sv_unit_P::sv_class_c1_C::sv_summary_f`; and a class's definition is a
 // variable beside the class, in the namespace of the unit declaring it,
 // `::sv_unit_P::sv_definition_sv_class_c1_C`, since a definition is named by
-// text that knows the class by its name alone -- a cast toward it (LRM 8.16).
+// text that knows the class by its name alone -- a cast toward it (LRM 8.16);
+// and a typedef's typespec is a variable of the namespace of the unit
+// declaring the typedef, by the typedef's path there,
+// `::sv_unit_P::sv_typespec_t6_pair_t`. That name reads the key's path, so it
+// is written while the key lives.
 [[nodiscard]] inline auto CppStaticDatumOf(
     const mir::CompilationUnit& unit, const mir::StaticDataKey& key)
     -> ScopedVariableName {
@@ -1374,6 +1378,18 @@ inline void WriteOne(TargetText& out, const ScopedVariableName& variable) {
                 .scope = NamespaceVariableOf{.ns = scope()},
                 .identifier = DefinitionName{
                     .of_class = TextOf(CppClassName(unit, of.cls))}};
+          },
+          [&](const mir::TypedefTypespec& of) {
+            const auto scope = [&]() -> NamespaceQualifier {
+              if (mir::IsDefinedElsewhere(unit, of)) {
+                return CppUnitScope(of.declaration.unit_name);
+              }
+              return EnclosingNamespace{};
+            };
+            return ScopedVariableName{
+                .scope = NamespaceVariableOf{.ns = scope()},
+                .identifier = MintedPathName{
+                    .what = "typespec", .steps = of.declaration.path.data}};
           }},
       key);
 }
@@ -1386,9 +1402,22 @@ inline void WriteOne(TargetText& out, const ScopedVariableName& variable) {
   return ForwardDeclaration{
       .cpp_namespace = TextOf(UnitNamespaceOf(
           mir::DefiningUnitOf(unit, unit.GetClass(id).defining_unit))),
-      .cpp_class = TextOf(CppClassName(unit, id)),
-      .cpp_definition = TextOf(
-          CppStaticDatumOf(unit, mir::ClassDefinition{.cls = id}).identifier)};
+      .declared = ForwardClass{
+          .cpp_class = TextOf(CppClassName(unit, id)),
+          .cpp_definition =
+              TextOf(CppStaticDatumOf(unit, mir::ClassDefinition{.cls = id})
+                         .identifier)}};
+}
+
+// The forward declaration of the typespec of the typedef `of` declares, in the
+// namespace of the unit declaring the typedef.
+[[nodiscard]] inline auto CppForwardDeclarationOf(
+    const mir::CompilationUnit& unit, const mir::TypedefTypespec& of)
+    -> ForwardDeclaration {
+  return ForwardDeclaration{
+      .cpp_namespace = TextOf(UnitNamespaceOf(of.declaration.unit_name)),
+      .declared = ForwardTypespec{
+          .cpp_typespec = TextOf(CppStaticDatumOf(unit, of).identifier)}};
 }
 
 }  // namespace lyra::backend::cpp

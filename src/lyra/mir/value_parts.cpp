@@ -319,58 +319,48 @@ auto TagPositionCountOf(std::size_t members) -> std::uint64_t {
   return members <= 1 ? 0 : std::bit_width(members - 1);
 }
 
-namespace {
-
-// A type reached again -- components of one type -- counts what `counted`
-// holds it counted the first time, so the count costs the type's edges, never
-// its positions' number.
-auto PositionCountOf(
-    const CompilationUnit& unit, TypeId type,
-    std::unordered_map<TypeId, std::uint64_t>& counted) -> std::uint64_t {
-  if (const auto found = counted.find(type); found != counted.end()) {
-    return found->second;
+auto PositionLayoutOf(const CompilationUnit& unit, TypeId type)
+    -> const PositionLayout& {
+  if (const auto known = unit.position_layouts.find(type);
+      known != unit.position_layouts.end()) {
+    return known->second;
   }
   const Type& t = unit.types.Get(type);
-  std::uint64_t count = 1;
+  PositionLayout layout{.count = 1, .component_offsets = {}};
   if (t.IsIntegral()) {
-    count = t.Integral().bit_width;
+    layout.count = t.Integral().bit_width;
   } else if (const auto* real = t.As<RealType>()) {
-    count = support::BitsOf(real->width);
+    layout.count = support::BitsOf(real->width);
   } else if (const auto* array = t.As<UnpackedArrayType>()) {
-    count = array->count * PositionCountOf(unit, array->element_type, counted);
+    layout.count = array->count * PositionCountOf(unit, array->element_type);
   } else if (
       const std::optional<std::span<const TypeId>> components =
           ProductElements(unit, type)) {
-    count = 0;
+    layout.count = 0;
+    layout.component_offsets.reserve(components->size());
     for (const TypeId component : *components) {
-      count += PositionCountOf(unit, component, counted);
+      layout.component_offsets.push_back(layout.count);
+      layout.count += PositionCountOf(unit, component);
     }
   } else if (
       // An untagged union's are its storage's, which every member is a view
       // of from its first position (LRM 7.3).
       const std::optional<TypeId> storage = UnionStorageOf(unit, type)) {
-    count = PositionCountOf(unit, *storage, counted);
+    layout.count = PositionCountOf(unit, *storage);
   } else if (IsTaggedUnion(unit, type)) {
     // A tagged union's are its widest member's, every member's from the
     // first, and then its tag's, as a packed tagged union lays them out (LRM
     // 7.3.2).
     const std::span<const TypeId> members = *OverlaidMembers(unit, type);
-    std::uint64_t widest = 0;
-    for (const TypeId member : members) {
-      widest = std::max(widest, PositionCountOf(unit, member, counted));
-    }
-    count = widest + TagPositionCountOf(members.size());
+    layout.count = WidestPositionCountOf(unit, members) +
+                   TagPositionCountOf(members.size());
   }
-  counted.emplace(type, count);
-  return count;
+  return unit.position_layouts.emplace(type, std::move(layout)).first->second;
 }
-
-}  // namespace
 
 auto PositionCountOf(const CompilationUnit& unit, TypeId type)
     -> std::uint64_t {
-  std::unordered_map<TypeId, std::uint64_t> counted;
-  return PositionCountOf(unit, type, counted);
+  return PositionLayoutOf(unit, type).count;
 }
 
 auto WidestPositionCountOf(

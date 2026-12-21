@@ -108,6 +108,9 @@ auto StaticDataTypeOf(const CompilationUnit& unit, const StaticDataKey& key)
           [&](const ClassDefinition&) {
             return LibraryTypeOf(
                 unit.types, support::LibraryDecl::kObjectDefinition);
+          },
+          [&](const TypedefTypespec&) {
+            return LibraryTypeOf(unit.types, support::LibraryDecl::kTypespec);
           }},
       key);
 }
@@ -143,7 +146,8 @@ auto SourceLocationPieces(const CompilationUnit& unit)
     std::visit(
         Overloaded{
             [&](const SourceLocation& at) { pieces.push_back(at.piece); },
-            [](const CallableAccesses&) {}, [](const ClassDefinition&) {}},
+            [](const CallableAccesses&) {}, [](const ClassDefinition&) {},
+            [](const TypedefTypespec&) {}},
         unit.static_data.Get(id));
   }
   return pieces;

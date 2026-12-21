@@ -227,8 +227,9 @@ class Names {
             // A datum the build defines lies beside the body's own code, so it
             // names no other unit; the record of what a callable accesses is
             // declared beside the callable, by the unit declaring it; and a
-            // class's definition is a symbol its class's identity names, as a
-            // handle's type is, so it names nothing the class declares.
+            // class's definition and a typedef's typespec are each a symbol
+            // the declaration's identity names, as a handle's type is, so
+            // they name nothing else the declaring unit states.
             [&](const StaticDataRef& data) {
               std::visit(
                   Overloaded{
@@ -236,7 +237,8 @@ class Names {
                       [&](const CallableAccesses& of) {
                         NameCallable(of.callable);
                       },
-                      [](const ClassDefinition&) {}},
+                      [](const ClassDefinition&) {},
+                      [](const TypedefTypespec&) {}},
                   unit_->static_data.Get(data.data));
             },
             [&](const StaticPropertyRef& property) {

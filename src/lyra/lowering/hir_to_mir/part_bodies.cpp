@@ -667,26 +667,20 @@ auto PartBodyBuilder::Write() -> mir::CallableCode {
 
 auto PartBodyOf(UnitLowerer& owner, hir::TypeId type, PartBody body)
     -> mir::CallableId {
-  auto& known = owner.PartBodiesByType();
-  if (const auto found = known.find({type, body}); found != known.end()) {
-    return found->second;
-  }
-  mir::CompilationUnit& unit = owner.Unit();
-  const mir::CallableId id = unit.TakeNamespaceCallable();
-  known.emplace(std::pair{type, body}, id);
-  PartBodyBuilder builder(owner, type);
-  switch (body) {
-    case PartBody::kSettle:
-      unit.StateCallable(id, builder.Settle());
-      break;
-    case PartBody::kRead:
-      unit.StateCallable(id, builder.Read());
-      break;
-    case PartBody::kWrite:
-      unit.StateCallable(id, builder.Write());
-      break;
-  }
-  return id;
+  return owner.GetOrCreateCallable(
+      owner.PartBodiesByType(), std::pair{type, body},
+      [&]() -> mir::CallableCode {
+        PartBodyBuilder builder(owner, type);
+        switch (body) {
+          case PartBody::kSettle:
+            return builder.Settle();
+          case PartBody::kRead:
+            return builder.Read();
+          case PartBody::kWrite:
+            return builder.Write();
+        }
+        throw InternalError("PartBodyOf: unknown part body");
+      });
 }
 
 auto TakesAWrittenValue(const UnitLowerer& owner, hir::TypeId type) -> bool {

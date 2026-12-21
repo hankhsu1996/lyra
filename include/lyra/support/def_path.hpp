@@ -96,9 +96,10 @@ struct UnnamedBlockStep {
       -> std::strong_ordering = default;
 };
 
-// An enumeration, a structure or a union (LRM 6.19, 7.2, 7.3), under the name
-// it answers to in the scope declaring it: the typedef naming it, or the first
-// data object its declaration statement declares (LRM 6.22.1 c).
+// A typedef (LRM 6.18) under the name it declares, or an enumeration, a
+// structure or a union (LRM 6.19, 7.2, 7.3) under the name it answers to in the
+// scope declaring it: the typedef naming it, or the first data object its
+// declaration statement declares (LRM 6.22.1 c).
 struct TypeStep {
   std::string name;
 

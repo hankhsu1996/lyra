@@ -91,7 +91,10 @@ auto LinkageOf(const CompilationUnit& unit, const StaticDataKey& key)
           [&](const CallableAccesses& of) {
             return LinkageOf(unit, CallableTarget{.callable = of.callable});
           },
-          [&](const ClassDefinition& of) { return LinkageOf(unit, of.cls); }},
+          [&](const ClassDefinition& of) { return LinkageOf(unit, of.cls); },
+          // Every body building the scope declaring the typedef defines it
+          // alike, as each defines a record of the unit's.
+          [](const TypedefTypespec&) { return support::Linkage::kShared; }},
       key);
 }
 

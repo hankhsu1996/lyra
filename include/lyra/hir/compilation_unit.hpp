@@ -73,6 +73,10 @@ struct CompilationUnit {
   // The type each data object a reader reaching the design by name finds was
   // declared with.
   TypespecPool typespecs;
+  // The typespec of each typedef this unit declares outside a body (LRM 6.18),
+  // which is an object of the scope declaring it (LRM 37.10, 37.11) whether or
+  // not this unit names it: another unit naming the typedef names that one.
+  std::vector<TypespecId> declared_typedefs;
   BuiltinHirTypes builtins;
   // Whether anything builds an object of the unit's scope from this body. A
   // lowering of a virtual interface instance, made for a unit no instance of
@@ -126,7 +130,7 @@ struct CompilationUnit {
   auto operator==(const CompilationUnit&) const -> bool = default;
 
   // A structural walk reads what equality compares, which is every member.
-  static constexpr std::size_t kFieldCount = 21;
+  static constexpr std::size_t kFieldCount = 22;
 
   // Whether a reference to the unit named `unit_name` is one to this unit: a
   // hierarchical name reaching another instance of this same application names

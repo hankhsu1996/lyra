@@ -297,9 +297,12 @@ loop, a task, a function, one imported from C among them (LRM 37.41), a class or
 holder and the declaration's record, so one declaration held by two scopes is two objects; a
 variable or a part of one, or a named event (LRM 37.15 to 37.19, 37.26, 37.27); a parameter, a
 specparam, a type parameter, a defparam or a param assign, each held the same way as the scope that
-declares it (LRM 37.28); a constant of a unit a relation answers -- a typespec, a member of one, an
-enumeration's constant, a range and a bound of one (LRM 37.22, 37.25); and, of the simulation rather
-than the design, a callback and a time queue (LRM 37.80, 37.81).
+declares it (LRM 37.28); a record a relation answers -- a typespec, a member of one, an
+enumeration's constant, a range and a bound of one (LRM 37.22, 37.25) -- where a typedef's typespec
+is an object of the scope declaring the typedef (LRM 37.10, 37.11), so every data object declared
+with it, in whatever scope, answers that one -- though two scopes built by one body do not yet
+answer a typedef's typespec each; and, of the simulation rather than the design, a callback and a
+time queue (LRM 37.80, 37.81).
 
 **A handle refers to an object and holds nothing else of it.** Two handles compare equal where they
 refer to one object, however each was reached (LRM 38.3), and releasing one leaves the other. A

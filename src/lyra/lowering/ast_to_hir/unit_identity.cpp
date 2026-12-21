@@ -845,6 +845,10 @@ auto StepOf(const slang::ast::Symbol& scope, const InstanceNames& names)
       scope.kind == SymbolKind::UnpackedUnionType) {
     return TypeStepOf(scope.as<slang::ast::Type>());
   }
+  // A typedef is the name it declares in its scope (LRM 6.18).
+  if (scope.kind == SymbolKind::TypeAlias) {
+    return support::TypeStep{.name = std::string{scope.name}};
+  }
   throw InternalError(
       std::format(
           "DefPathOf: a {} is no scope a declaration of a unit is identified "
@@ -992,6 +996,14 @@ auto DefPathOf(
   }
   std::ranges::reverse(path.data);
   return path;
+}
+
+auto TypeDeclarationOf(
+    const slang::ast::Symbol& declared, const InstanceNames& names)
+    -> hir::TypeDeclarationRef {
+  return hir::TypeDeclarationRef{
+      .unit_name = CompilationUnitName(UnitHomeOf(declared), names),
+      .path = DefPathOf(declared, names)};
 }
 
 }  // namespace lyra::lowering::ast_to_hir

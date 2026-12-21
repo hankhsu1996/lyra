@@ -156,6 +156,13 @@ auto RenderUnitRecords(
 // units can name them, and defined once in the code file.
 auto RenderUnitStaticVariables(const mir::CompilationUnit& unit) -> UnitText;
 
+// The definition of the typespec of each typedef the body declares (LRM
+// 37.25), for its code file, after every constant it points at is declared.
+// Only the bodies building the scope declaring a typedef define its typespec,
+// so every text naming one declares it itself.
+auto RenderUnitTypedefTypespecs(
+    const mir::CompilationUnit& unit, UnitRenderReport& report) -> TargetText;
+
 // A static datum, a `const` variable of static storage duration: its
 // declaration, written in the scope it is a member of, and its definition,
 // holding `value`, written where `in` says, after every class and body it

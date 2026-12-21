@@ -677,6 +677,10 @@ auto UnitLowerer::StaticDataSymbolOf(mir::StaticDataId data) const
           },
           [&](const mir::ClassDefinition& of) {
             return DefinitionSymbolOf(of.cls);
+          },
+          [](const mir::TypedefTypespec& of) {
+            return lir::TypedefTypespecSymbol(
+                of.declaration.unit_name, of.declaration.path);
           }},
       mir_->static_data.Get(data));
 }
@@ -838,7 +842,8 @@ auto UnitLowerer::ReferentOf(
                     [&](const mir::CallableAccesses&) { return by_symbol(); },
                     [&](const mir::ClassDefinition& of) -> lir::Referent {
                       return lir::DefinitionReferent{.cls = LirClass(of.cls)};
-                    }},
+                    },
+                    [&](const mir::TypedefTypespec&) { return by_symbol(); }},
                 mir_->static_data.Get(r.data));
           },
           [&](const mir::StaticVariableRef& r) -> lir::Referent {

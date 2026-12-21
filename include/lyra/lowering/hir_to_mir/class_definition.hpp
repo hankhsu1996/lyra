@@ -14,6 +14,7 @@
 #include "lyra/mir/class_id.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/constant_id.hpp"
+#include "lyra/mir/constant_value.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/support/scope_kind.hpp"
@@ -34,15 +35,25 @@ auto BuildDefinitionRead(
 // complete.
 void StateObjectDefinitions(mir::CompilationUnit& unit);
 
-// The typespec `id` of the unit `hir` as a constant of `unit` (LRM 37.25),
-// which a data object's record names, after the typespecs it is built from; a
-// structure's or a union's members are the ones its type declares, and an
-// enumeration's are the table of the type `translate` answers for it.
-auto TypespecConstant(
-    const mir::CompilationUnit& unit, const hir::CompilationUnit& hir,
+// The address of the record of the typespec `id` of the unit `hir` (LRM
+// 37.25), which a data object's record names, after the typespecs it is built
+// from; a structure's or a union's members are the ones its type declares, and
+// an enumeration's are the table of the type `translate` answers for it. A
+// typedef's record is a static datum of the unit declaring the typedef, which
+// `unit` defines where it is that unit and only names otherwise; any other is
+// a constant of `unit`.
+auto TypespecAddress(
+    mir::CompilationUnit& unit, const hir::CompilationUnit& hir,
     hir::TypespecId id,
     const std::function<mir::TypeId(hir::TypeId)>& translate)
-    -> mir::ConstantId;
+    -> mir::PointerValue;
+
+// Defines, in `unit`, the record of every typedef the unit `hir` declares
+// outside a body, whether or not anything `unit` describes names it, since a
+// data object of another unit may.
+void DefineDeclaredTypedefs(
+    mir::CompilationUnit& unit, const hir::CompilationUnit& hir,
+    const std::function<mir::TypeId(hir::TypeId)>& translate);
 
 // The record of the definition every scope of the unit `hir` comes from
 // (LRM 37.10), as a constant of `unit`: the unit's source name and what the

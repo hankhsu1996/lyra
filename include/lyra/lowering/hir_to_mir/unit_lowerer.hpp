@@ -768,6 +768,24 @@ class UnitLowerer {
     return unit_.GetClass(id).base;
   }
 
+  // The function of the unit's namespace `known` holds for `key`, or one
+  // taken, recorded under `key` and only then given the code `build` makes, so
+  // a body reaching its own key -- a type naming itself -- finds it rather than
+  // building it again. A function of this kind is built where something first
+  // asks for it, as clang emits a function on its first use.
+  template <typename Known, typename Build>
+  auto GetOrCreateCallable(
+      Known& known, const typename Known::key_type& key, Build build)
+      -> mir::CallableId {
+    if (const auto found = known.find(key); found != known.end()) {
+      return found->second;
+    }
+    const mir::CallableId id = unit_.TakeNamespaceCallable();
+    known.emplace(key, id);
+    unit_.StateCallable(id, build());
+    return id;
+  }
+
   // Each body reaching a part of a value of a type that a description has
   // asked for so far, by the type and the body.
   [[nodiscard]] auto PartBodiesByType()
@@ -805,25 +823,14 @@ class UnitLowerer {
     return reports_to_;
   }
 
-  // The function answering the assignment-pattern text of one type (LRM
-  // 21.2.1.6). Every such text is settled with this unit's declarations, so a
-  // site that has established the type has one finds it here; a site that has
-  // not established it is asking a question it has no answer for.
-  //
-  // The type is the SystemVerilog one because the declaration is what decides,
-  // and a lowering answers facts it then stops carrying: a packed tagged union
-  // reads as its tag and the member that tag names where an untagged one reads
-  // as its first member, while both project onto one vector below the front
-  // end.
-  [[nodiscard]] auto AssignmentPatternTextOf(hir::TypeId type) const
-      -> mir::CallableTarget {
-    const auto it = assignment_pattern_texts_.find(type);
-    if (it == assignment_pattern_texts_.end()) {
-      throw InternalError(
-          "UnitLowerer::AssignmentPatternTextOf: this type states no "
-          "assignment-pattern text");
-    }
-    return mir::CallableTarget{.callable = it->second};
+  // The function answering the assignment-pattern text (LRM 21.2.1.6) of each
+  // type a print has read that way so far, by its SystemVerilog type: the
+  // declaration decides the text, and a packed tagged union reads as its tag
+  // and the member it names where an untagged one reads as its first member,
+  // though both project onto one vector below the front end.
+  [[nodiscard]] auto AssignmentPatternTextsByType()
+      -> std::unordered_map<hir::TypeId, mir::CallableId>& {
+    return assignment_pattern_texts_;
   }
 
  private:
@@ -869,6 +876,11 @@ class UnitLowerer {
   // (LRM 26.2 / 10.5), and which states every construction table.
   void PopulateModuleRoot(std::optional<DesignRootInputs> design_root);
 
+  // States the static data the unit defines whatever its code names: the
+  // record of each typedef it declares and the definition of each class it
+  // defines, once every class of it is complete.
+  void StateDeclaredData();
+
   // Takes the callables a class this unit declares has beyond its methods,
   // before any declaration settles. Reads nothing but the declarations, so
   // classes take theirs in any order and none waits on another.
@@ -884,14 +896,6 @@ class UnitLowerer {
   // only in whether the root scope becomes a top class or a set of namespace
   // callables.
   auto PublishUnitDeclarations() -> diag::Result<void>;
-
-  // Settles the assignment-pattern text of every type this unit names that
-  // states one. Whether a type does follows from that type on its own, so this
-  // is one answer per type rather than a fact gathered over the unit, and it
-  // stands whether or not anything in the unit goes on to print a value of that
-  // type. Each is a function the unit owns: it takes the value and no object,
-  // so no class is its owner.
-  void PublishAssignmentPatternTexts();
 
   // The MIR type an HIR type is, and nothing for one MIR has no type for.
   [[nodiscard]] auto TranslateType(const hir::Type& type)

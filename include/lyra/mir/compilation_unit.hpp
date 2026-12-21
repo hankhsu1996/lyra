@@ -35,6 +35,7 @@
 #include "lyra/mir/foreign_linkage.hpp"
 #include "lyra/mir/library_records.hpp"
 #include "lyra/mir/phase.hpp"
+#include "lyra/mir/position_layout.hpp"
 #include "lyra/mir/record_decl.hpp"
 #include "lyra/mir/record_id.hpp"
 #include "lyra/mir/static_data_id.hpp"
@@ -358,7 +359,8 @@ struct CompilationUnit {
   // constant, so the table fills behind it.
   base::Interner<StaticDataKey, StaticDataId, StaticDataKeyHash> static_data;
   // The value of each static datum this unit defines: the record of what each
-  // function it defines accesses, and the definition of each class it defines.
+  // function it defines accesses, the definition of each class it defines, and
+  // the typespec of each typedef it declares.
   // A record of where a piece of source lies is defined by a unit of its own,
   // made beside the code naming it, never by the unit holding that code.
   StaticDataDefinitions static_data_definitions;
@@ -401,6 +403,11 @@ struct CompilationUnit {
   // capture counting as it is held, so no rewrite changes one; a unit is
   // lowered by one thread, so the answers are kept wherever the unit is read.
   mutable std::unordered_map<TypeId, support::Layout> layouts;
+  // How a value of each type asked about numbers its positions, worked out
+  // once per type and kept for the same reasons as its layout: a structure's
+  // follows every member and is asked at each member, so working it out each
+  // time costs the square of the member count.
+  mutable std::unordered_map<TypeId, PositionLayout> position_layouts;
   // Which phase the unit is in, which only the conversions between them move.
   Phase phase = Phase::kBuilt;
 
@@ -894,6 +901,13 @@ struct CompilationUnit {
     const CompilationUnit& unit, ClassId id) -> bool {
   return unit.classes.IsDefined(id) &&
          unit.GetClass(id).defining_unit.has_value();
+}
+
+// Whether another unit declares this typedef, and so defines its typespec,
+// which this unit only names.
+[[nodiscard]] inline auto IsDefinedElsewhere(
+    const CompilationUnit& unit, const TypedefTypespec& of) -> bool {
+  return of.declaration.unit_name != unit.name;
 }
 
 // The part `callable` takes in its class's dispatch, whether or not its code is

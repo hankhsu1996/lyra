@@ -431,14 +431,9 @@ auto BuildUnformattedFormCode(UnitLowerer& owner, hir::TypeId type)
 // unit, a structure's own and every one holding it alike.
 auto UnformattedFormOf(UnitLowerer& owner, hir::TypeId type)
     -> mir::CallableId {
-  auto& known = owner.UnformattedFormsByType();
-  if (const auto found = known.find(type); found != known.end()) {
-    return found->second;
-  }
-  const mir::CallableId id = owner.Unit().TakeNamespaceCallable();
-  known.emplace(type, id);
-  owner.Unit().StateCallable(id, BuildUnformattedFormCode(owner, type));
-  return id;
+  return owner.GetOrCreateCallable(owner.UnformattedFormsByType(), type, [&] {
+    return BuildUnformattedFormCode(owner, type);
+  });
 }
 
 // The returned expression is detached for the caller to intern.

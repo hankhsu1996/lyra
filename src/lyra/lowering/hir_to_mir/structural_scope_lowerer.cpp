@@ -2814,8 +2814,8 @@ void DescribeScope(
   UnitLowerer& owner = lowerer.Owner();
   mir::CompilationUnit& unit = owner.Unit();
   const hir::StructuralScope& scope = lowerer.HirScope();
-  const auto typespec_constant = [&](hir::TypespecId typespec) {
-    return TypespecConstant(unit, owner.Hir(), typespec, [&](hir::TypeId type) {
+  const auto typespec_address = [&](hir::TypespecId typespec) {
+    return TypespecAddress(unit, owner.Hir(), typespec, [&](hir::TypeId type) {
       return owner.TranslateType(type);
     });
   };
@@ -2850,7 +2850,7 @@ void DescribeScope(
                       .parameter = object.parameter,
                       .constant = stored.constant,
                       .reference = declared.reference,
-                      .typespec = typespec_constant(declared.typespec),
+                      .typespec = typespec_address(declared.typespec),
                       .ports = stored.ports,
                       .enclosing = enclosing(declared.lexical_scope),
                       .value = value};
@@ -2862,7 +2862,7 @@ void DescribeScope(
                       .parameter = object.parameter,
                       .constant = false,
                       .reference = false,
-                      .typespec = typespec_constant(fixed.typespec),
+                      .typespec = typespec_address(fixed.typespec),
                       .ports = {},
                       .enclosing = enclosing(fixed.lexical_scope),
                       .value = fixed.value.has_value()
@@ -2877,9 +2877,9 @@ void DescribeScope(
         mir::DescribedTypeParameter{
             .identifier = type.identifier,
             .enclosing = enclosing(type.lexical_scope),
-            .typespec = type.typespec.transform(typespec_constant),
+            .typespec = type.typespec.transform(typespec_address),
             .default_typespec =
-                type.default_typespec.transform(typespec_constant),
+                type.default_typespec.transform(typespec_address),
             .local = type.local});
   }
   for (const hir::DescribedDefParam& def_param : scope.described_def_params) {
@@ -2904,7 +2904,7 @@ void DescribeScope(
                     [&](const hir::AssignedType& type) -> Assigned {
                       return mir::AssignedType{
                           .typespec =
-                              type.typespec.transform(typespec_constant)};
+                              type.typespec.transform(typespec_address)};
                     }},
                 assign.assigned)});
   }

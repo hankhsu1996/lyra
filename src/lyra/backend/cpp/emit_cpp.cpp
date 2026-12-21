@@ -109,7 +109,7 @@ auto RenderNamedConstants(
 // Each place in the source the unit's code names, declared for the body's
 // namespace, since the body's data file defines it there: `extern const T
 // sv_data_0_3;`. A datum of a callable or a class is declared with the
-// callable or the class.
+// callable or the class, and a typedef's typespec by each text naming it.
 auto RenderStaticDataDeclarations(const mir::CompilationUnit& unit)
     -> TargetText {
   TargetText text;
@@ -119,7 +119,8 @@ auto RenderStaticDataDeclarations(const mir::CompilationUnit& unit)
         Overloaded{
             [&](const mir::SourceLocation&) { RenderVarDecl(unit, key, text); },
             [](const mir::CallableAccesses&) {},
-            [](const mir::ClassDefinition&) {}},
+            [](const mir::ClassDefinition&) {},
+            [](const mir::TypedefTypespec&) {}},
         key);
   }
   return text;
@@ -136,17 +137,23 @@ void WriteRequiredIncludes(
   }
 }
 
-// Declares, into `file`, each class `text` named without needing it whole,
-// with the definition its objects carry, in the namespace of the unit declaring
-// it: `namespace sv_unit_P { class sv_class_c1_D; extern const
-// ObjectDefinition sv_definition_sv_class_c1_D; }`. Each is spelled as that
-// unit spells it, so the file reads nothing of that unit to name it.
+// Declares, into `file`, each thing `text` named that it needs only declared,
+// in the namespace of the unit declaring it: a class with the definition its
+// objects carry, `namespace sv_unit_P { class sv_class_c1_D; extern const
+// ObjectDefinition sv_definition_sv_class_c1_D; }`, and a typedef's typespec,
+// `namespace sv_unit_P { extern const Typespec sv_typespec_t6_pair_t; }`. Each
+// is spelled as that unit spells it, so the file reads nothing of that unit to
+// name it.
 void WriteForwardDeclarations(
     ProjectFile& file, const TargetText& text,
     const mir::CompilationUnit& unit) {
-  const CppType definition_type(
-      unit,
-      mir::LibraryTypeOf(unit.types, support::LibraryDecl::kObjectDefinition));
+  const auto write_constant = [&](support::LibraryDecl type,
+                                  const std::string& name) {
+    WriteStaticDeclaration(
+        file.text, NamespaceVariableOf{.ns = EnclosingNamespace{}},
+        Constness::kConst, CppType(unit, mir::LibraryTypeOf(unit.types, type)),
+        VerbatimName{.text = name});
+  };
   std::optional<std::string_view> open;
   for (const ForwardDeclaration& declared : text.DeclaredForward()) {
     const VerbatimName cpp_namespace{.text = declared.cpp_namespace};
@@ -157,11 +164,20 @@ void WriteForwardDeclarations(
       open = declared.cpp_namespace;
       OpenNamespace(file.text, cpp_namespace);
     }
-    Write(file.text, "class ", VerbatimName{.text = declared.cpp_class}, ";\n");
-    WriteStaticDeclaration(
-        file.text, NamespaceVariableOf{.ns = EnclosingNamespace{}},
-        Constness::kConst, definition_type,
-        VerbatimName{.text = declared.cpp_definition});
+    std::visit(
+        Overloaded{
+            [&](const ForwardClass& cls) {
+              Write(
+                  file.text, "class ", VerbatimName{.text = cls.cpp_class},
+                  ";\n");
+              write_constant(
+                  support::LibraryDecl::kObjectDefinition, cls.cpp_definition);
+            },
+            [&](const ForwardTypespec& typespec) {
+              write_constant(
+                  support::LibraryDecl::kTypespec, typespec.cpp_typespec);
+            }},
+        declared.declared);
   }
   if (open.has_value()) CloseNamespace(file.text, VerbatimName{.text = *open});
 }
@@ -291,12 +307,13 @@ auto InBodyNamespace(const mir::CompilationUnit& unit, const TargetText& text)
 //
 // Every file includes what its own text asked for as it named things: the
 // header of a base, the header of a record held by value, the header of a
-// namespace whose function or variable it names. A class it only points at it
-// declares itself, so naming one reads nothing of the unit declaring it. A
-// class cannot be its own ancestor and a record cannot hold itself, and a
-// scope's class holds what it reaches in another unit through the class every
-// scope extends, so two units can include each other's headers without a
-// cycle. Anything other units never read goes into the `.cpp` -- the value of
+// namespace whose function or variable it names. A class it only points at,
+// and a typedef's typespec, it declares itself, so naming one reads nothing of
+// the unit declaring it. A class cannot be its own ancestor and a record
+// cannot hold itself, and a scope's class holds what it reaches in another
+// unit through the class every scope extends, so two units can include each
+// other's headers without a cycle. Anything other units never read goes into
+// the `.cpp` -- the value of
 // the definition a class's objects carry, and, for a class one code file
 // defines, what the class keeps for its own bodies -- so changing it
 // recompiles no other unit.
@@ -311,6 +328,7 @@ auto RenderUnitFiles(
   UnitRecords records = RenderUnitRecords(unit, report);
   const UnitCallables callables = RenderUnitCallables(unit, report);
   const UnitText variables = RenderUnitStaticVariables(unit);
+  const TargetText typedefs = RenderUnitTypedefTypespecs(unit, report);
   const TargetText internal_forwards =
       RenderUnitInternalForwardDeclarations(unit);
   UnitClasses classes = RenderUnitClasses(unit, report);
@@ -408,6 +426,7 @@ auto RenderUnitFiles(
   AppendSection(realized, closures.definitions);
   AppendSection(realized, classes.definitions);
   AppendSection(realized, classes.object_definitions);
+  AppendSection(realized, typedefs);
   AppendSectionInUnnamedNamespace(
       realized, classes.internal_object_definitions);
   AppendSection(realized, callables.of_unit.code);

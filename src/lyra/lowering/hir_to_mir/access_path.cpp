@@ -429,19 +429,6 @@ void RequireSettled(
   }
 }
 
-// The positions the components of the product `within` before the one at
-// `position` take, the first component's first.
-auto PositionsBeforeComponent(
-    const mir::CompilationUnit& unit, mir::TypeId within,
-    base::ComponentIndex position) -> std::uint64_t {
-  std::uint64_t before = 0;
-  for (const mir::TypeId part :
-       mir::ProductElements(unit, within)->first(position.value)) {
-    before += mir::PositionCountOf(unit, part);
-  }
-  return before;
-}
-
 }  // namespace
 
 auto BuildPositionWithin(
@@ -523,7 +510,8 @@ auto PositionOfStep(
           [&](const StepToComponent& component) -> Moved {
             return StepPosition{
                 .offset = literal(
-                    PositionsBeforeComponent(unit, within, component.position)),
+                    mir::PositionLayoutOf(unit, within)
+                        .component_offsets.at(component.position.value)),
                 .names_a_part = std::nullopt};
           },
           // Every member of an untagged union is a view of its storage from

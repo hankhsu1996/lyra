@@ -191,6 +191,14 @@ auto StaticDataSymbol(std::string_view body_name, source::SpanId piece)
 // the callable reaches the datum the same way.
 auto AccessesOfSymbol(std::string_view callable) -> std::string;
 
+// The static datum holding the typespec of the typedef the unit `unit_name`
+// declares at `typedef_path` (LRM 37.25), named by the typedef as Itanium names
+// a class's type information by the class, so every unit naming the typedef
+// reaches the one the declaring unit defines.
+auto TypedefTypespecSymbol(
+    std::string_view unit_name, const support::DefPath& typedef_path)
+    -> std::string;
+
 // What a type contributes to a symbol: what it is -- its kind, what fixes it,
 // and the types it is made of, each in turn -- and a declaration it names by
 // the symbol that declaration is defined under. Two types compose the same part

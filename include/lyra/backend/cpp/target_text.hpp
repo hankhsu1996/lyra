@@ -9,20 +9,36 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 namespace lyra::backend::cpp {
 
-// A class some text names without needing it complete, which the file holding
-// the text declares forward together with the definition its objects carry:
-// `namespace sv_unit_P { class sv_class_c1_D; extern const ObjectDefinition
-// sv_definition_sv_class_c1_D; }`. It holds the namespace, the class and the
-// definition as C++ spells them where the unit declaring the class writes them,
-// so a file declaring them forward and the file defining them name the same
-// entities.
-struct ForwardDeclaration {
-  std::string cpp_namespace;
+// A class some text names without needing it complete, declared together with
+// the definition its objects carry: `class sv_class_c1_D; extern const
+// ObjectDefinition sv_definition_sv_class_c1_D;`.
+struct ForwardClass {
   std::string cpp_class;
   std::string cpp_definition;
+
+  auto operator<=>(const ForwardClass&) const = default;
+};
+
+// The typespec of a typedef (LRM 37.25), which only the bodies building the
+// scope declaring the typedef define, so no header every body writes alike can
+// declare it: `extern const Typespec sv_typespec_t6_pair_t;`.
+struct ForwardTypespec {
+  std::string cpp_typespec;
+
+  auto operator<=>(const ForwardTypespec&) const = default;
+};
+
+// What some text names that the file holding the text declares itself, in the
+// namespace of the unit declaring it, rather than including anything of that
+// unit. It holds each name as C++ spells it where that unit writes it, so a
+// file declaring it forward and the file defining it name the same entity.
+struct ForwardDeclaration {
+  std::string cpp_namespace;
+  std::variant<ForwardClass, ForwardTypespec> declared;
 
   auto operator<=>(const ForwardDeclaration&) const = default;
 };
@@ -41,9 +57,8 @@ struct SourceLine {
 // `OpenLine` applies; the blank lines between sections, which are written only
 // once the next section actually writes something; the source line what is
 // written next stands at, marked the same way; the files what was written
-// needs included ahead of it; and the classes it names that it only needs
-// declared. Whoever lays the text into a file reads the last two once the text
-// is whole.
+// needs included ahead of it; and what it names that it only needs declared.
+// Whoever lays the text into a file reads the last two once the text is whole.
 class TargetText {
  public:
   auto operator+=(std::string_view text) -> TargetText&;
@@ -67,9 +82,9 @@ class TargetText {
     required_files_.insert(std::move(file));
   }
 
-  // States that what is being written names a class it needs only declared,
+  // States that what is being written names something it needs only declared,
   // which the file holding it then declares itself rather than including
-  // anything of the unit declaring the class.
+  // anything of the unit declaring it.
   void DeclareForward(ForwardDeclaration declaration) {
     declared_forward_.insert(std::move(declaration));
   }
