@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/position_layout.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
 
@@ -124,6 +125,12 @@ struct StreamShape {
 // other value, which is held whole.
 [[nodiscard]] auto PositionCountOf(const CompilationUnit& unit, TypeId type)
     -> std::uint64_t;
+
+// How a value of `type` numbers its positions: their count, as above, and the
+// position each component of a product starts at. Worked out once per type of
+// the unit and kept, so it stays valid while the unit lives.
+[[nodiscard]] auto PositionLayoutOf(const CompilationUnit& unit, TypeId type)
+    -> const PositionLayout&;
 
 // Whether a run of positions reaching any of a value of `type` takes all of
 // it: a value no select names part of -- a real (LRM 11.5.1), a tagged union,

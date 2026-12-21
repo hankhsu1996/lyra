@@ -35,6 +35,7 @@
 #include "lyra/mir/foreign_linkage.hpp"
 #include "lyra/mir/library_records.hpp"
 #include "lyra/mir/phase.hpp"
+#include "lyra/mir/position_layout.hpp"
 #include "lyra/mir/record_decl.hpp"
 #include "lyra/mir/record_id.hpp"
 #include "lyra/mir/static_data_id.hpp"
@@ -402,6 +403,11 @@ struct CompilationUnit {
   // capture counting as it is held, so no rewrite changes one; a unit is
   // lowered by one thread, so the answers are kept wherever the unit is read.
   mutable std::unordered_map<TypeId, support::Layout> layouts;
+  // How a value of each type asked about numbers its positions, worked out
+  // once per type and kept for the same reasons as its layout: a structure's
+  // follows every member and is asked at each member, so working it out each
+  // time costs the square of the member count.
+  mutable std::unordered_map<TypeId, PositionLayout> position_layouts;
   // Which phase the unit is in, which only the conversions between them move.
   Phase phase = Phase::kBuilt;
 

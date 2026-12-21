@@ -212,6 +212,11 @@ class ProductBodies : public OperationBodies {
         Unit(), block, mir::BinaryOp::kAdd, zero, sum, count, terms);
   }
 
+  // The position each component starts at, the first's at 0.
+  [[nodiscard]] auto ComponentStarts() const -> std::span<const std::uint64_t> {
+    return mir::PositionLayoutOf(Unit(), WholeType()).component_offsets;
+  }
+
   // The product built from one value per component.
   auto Built(mir::Builder block, std::vector<mir::ExprId> members)
       -> mir::ExprId {
@@ -616,15 +621,14 @@ auto ProductBodies::TakePositions() -> mir::CallableCode {
       [&](mir::CallableCode& code, mir::Builder block,
           const std::vector<mir::LocalId>& p) {
         const HeldRun run = HoldRun(code, block, p[2], p[3]);
+        const std::span<const std::uint64_t> starts = ComponentStarts();
         std::vector<mir::ExprId> members;
-        std::uint64_t at = 0;
         for (std::size_t i = 0; i < Members().size(); ++i) {
           const mir::ExprId into = Member(block, p[0], i);
           const mir::ExprId from = Member(block, p[1], i);
-          const mir::ExprId start = CountLiteral(block, at);
+          const mir::ExprId start = CountLiteral(block, starts[i]);
           members.push_back(
               PartTaken(code, block, Members()[i], into, from, start, run));
-          at += mir::PositionCountOf(Unit(), Members()[i]);
         }
         return Built(block, std::move(members));
       });
@@ -637,15 +641,15 @@ auto ProductBodies::FromPositions() -> mir::CallableCode {
   return Body(
       support::PositionsItem::kFromPositions,
       [&](mir::Builder block, const std::vector<mir::LocalId>& p) {
+        const std::span<const std::uint64_t> starts = ComponentStarts();
         std::vector<mir::ExprId> members;
-        std::uint64_t at = 0;
-        for (const mir::TypeId member : Members()) {
+        for (std::size_t i = 0; i < Members().size(); ++i) {
+          const mir::TypeId member = Members()[i];
           const mir::ExprId bits = block.Add(BuildPackedBitsRead(
-              Unit(), block, Referent(block, p[0], positions_type), at,
+              Unit(), block, Referent(block, p[0], positions_type), starts[i],
               mir::PositionsTypeOf(Unit(), member)));
           members.push_back(
               block.Add(BuildFromPositions(Unit(), block, bits, member)));
-          at += mir::PositionCountOf(Unit(), member);
         }
         return Built(block, std::move(members));
       });
@@ -662,15 +666,14 @@ auto ProductBodies::ToPositions() -> mir::CallableCode {
         const mir::LocalId positions = Declared(
             code, block, positions_type,
             block.Add(BuildDefaultValueExpr(Unit(), block, positions_type)));
-        std::uint64_t at = 0;
+        const std::span<const std::uint64_t> starts = ComponentStarts();
         for (std::size_t i = 0; i < Members().size(); ++i) {
           LayPositions(
               block, positions, positions_type,
               BuildConstantPosition(
-                  Unit(), block, static_cast<std::int64_t>(at)),
+                  Unit(), block, static_cast<std::int64_t>(starts[i])),
               PartPositions(block, Members()[i], Member(block, p[0], i)),
               mir::PositionsTypeOf(Unit(), Members()[i]));
-          at += mir::PositionCountOf(Unit(), Members()[i]);
         }
         return block.ReadLocal(positions, positions_type);
       });
@@ -683,8 +686,9 @@ auto ProductBodies::WritePositions() -> mir::CallableCode {
       [&](mir::CallableCode& code, mir::Builder block,
           const std::vector<mir::LocalId>& p) {
         const PositionsWrite write = HoldPositionsWrite(code, block, p);
-        std::uint64_t at = 0;
+        const std::span<const std::uint64_t> starts = ComponentStarts();
         for (std::size_t i = 0; i < Members().size(); ++i) {
+          const std::uint64_t at = starts[i];
           const std::uint64_t count =
               mir::PositionCountOf(Unit(), Members()[i]);
           WhereReached(
@@ -703,7 +707,6 @@ auto ProductBodies::WritePositions() -> mir::CallableCode {
                             .part_type = Members()[i]}}},
                     CountLiteral(reached, at), write);
               });
-          at += count;
         }
         return block.ReadLocal(write.changed, Unit().builtins.machine_bool);
       });

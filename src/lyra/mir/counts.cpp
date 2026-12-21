@@ -142,14 +142,14 @@ auto StatementsOf(const Block& body) -> std::uint64_t {
 }  // namespace
 
 auto CountsOf(const CompilationUnit& unit) -> std::vector<statistics::Count> {
-  // As for a class: every member of the unit is named here. The layouts kept
-  // on it are answers to questions asked of it, which no unit states, its
-  // phase says where it stands, and its builtin types and the library's
-  // structures are the same in every unit, so none of these is counted. The
-  // table of callables is counted through what declares each, and the static
-  // data the unit defines are counted among the static data it holds.
-  const auto& [name, body_name, source_name, types, constants, builtins, library_records, classes, content, callables, named_callables, static_variables, named_static_variables, static_data, static_data_definitions, supplied_positions, foreign_scope_entries, records, closures, layouts, phase] =
-      unit;
+  // As for a class: every member of the unit is named here. The layouts and
+  // position layouts kept on it are answers to questions asked of it, which no
+  // unit states, its phase says where it stands, and its builtin types and the
+  // library's structures are the same in every unit, so none of these is
+  // counted. The table of callables is counted through what declares each, and
+  // the static data the unit defines are counted among the static data it
+  // holds.
+  const auto& [name, body_name, source_name, types, constants, builtins, library_records, classes, content, callables, named_callables, static_variables, named_static_variables, static_data, static_data_definitions, supplied_positions, foreign_scope_entries, records, closures, layouts, position_layouts, phase] = unit;
 
   HeldByClasses in_classes;
   for (const ClassId id : classes.Ids()) {
