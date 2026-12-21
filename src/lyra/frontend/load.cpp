@@ -149,18 +149,19 @@ auto Elaborate(slang::driver::Driver& driver) -> std::optional<ParseResult> {
       driver.diagEngine.getSeverity(
           slang::diag::BadProceduralForce, slang::SourceLocation::NoLocation) !=
       slang::DiagnosticSeverity::Error;
-  // Lyra's own errors are bounded by the front end's option, read as the front
-  // end reads it for the errors it prints itself. Where the option is not
-  // given, the front end's driver shows twenty, and leaves how far elaboration
-  // goes to its own default, which writing the twenty into the option would
-  // change.
-  constexpr std::uint32_t kFrontEndErrorLimit = 20;
   return ParseResult{
       .compilation = driver.createCompilation(),
       .sources = SlangSourceManager(driver.sourceManager),
       .force_targets = parts_forced ? support::ForceTargets::kParts
-                                    : support::ForceTargets::kWholeVariables,
-      .error_limit = driver.options.errorLimit.value_or(kFrontEndErrorLimit)};
+                                    : support::ForceTargets::kWholeVariables};
+}
+
+auto ErrorLimit(const slang::driver::Driver& driver) -> std::uint32_t {
+  // Read as the front end reads its option for the errors it prints itself.
+  // The twenty stays out of the option, which would also change how far
+  // elaboration goes, which the front end leaves to its own default.
+  constexpr std::uint32_t kFrontEndErrorLimit = 20;
+  return driver.options.errorLimit.value_or(kFrontEndErrorLimit);
 }
 
 auto ReportSlangDiagnostics(

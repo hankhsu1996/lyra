@@ -3,6 +3,7 @@
 #include <concepts>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -29,10 +30,17 @@ namespace lyra::driver {
 // length, so two different sequences of inputs never produce the same stream,
 // and the action is known by that stream's digest. Two actions with one digest
 // are the same step on the same inputs, so whatever one produced the other
-// would have.
+// would have. A file or a program an action reads is also an input of the
+// build that runs it, which a later build finds unchanged before it skips the
+// action along with the rest.
 class Action {
  public:
   explicit Action(std::string_view step);
+
+  // What the step is, as a message about the action names it.
+  [[nodiscard]] auto Step() const -> std::string_view {
+    return step_;
+  }
 
   void Input(std::string_view label, std::string_view bytes);
   void InputDigest(
@@ -47,6 +55,7 @@ class Action {
   [[nodiscard]] auto Digest() const -> stable_hash::Fingerprint;
 
  private:
+  std::string step_;
   stable_hash::StableHasher hasher_;
 };
 
@@ -98,6 +107,16 @@ class RecordEncoder : public base::Encoder {
   }
 };
 
+// What a build does with the result an earlier build kept for an action it asks
+// for. It takes it; or it performs the action as though nothing were kept and
+// keeps what it made in its place, which repairs an entry suspected of being
+// stale; or it performs the action and stops where what it made is other than
+// what was kept, as Go's build cache does when told to verify and rustc when
+// told to verify the hashes of what it reuses. A step that reads something its
+// action does not name, or makes other bytes from the same inputs, is found
+// that way by the build that meets it rather than by a stale program later.
+enum class KeptResults : std::uint8_t { kTake, kReplace, kVerify };
+
 // The results of every action a build asks for, kept across builds in two
 // stores under one directory, as Bazel's remote execution API and LLVM's CAS
 // keep them: the action cache, from an action's digest to the digest of its
@@ -108,11 +127,9 @@ class RecordEncoder : public base::Encoder {
 // directory, and what it produced is then copied into the store.
 class ActionCache {
  public:
-  // A build told to reuse nothing kept still keeps what it performs, so the
-  // entry it replaces is repaired.
   ActionCache(
       std::filesystem::path store, std::filesystem::path scratch,
-      bool reuse_kept);
+      KeptResults kept);
 
   // The result of `action`: the kept one when one is kept with its output
   // still there and taking one is allowed, the one another thread of this
@@ -120,6 +137,8 @@ class ActionCache {
   // and kept. An action is performed at most once in a build, however many ask
   // for it, unless its step throws: the throw reaches the thread that
   // performed it, and a thread waiting on the same action performs it again.
+  // A build verifying what was kept throws where the output kept for `action`
+  // is other than the one `step` made.
   auto Execute(const Action& action, ActionStep step)
       -> diag::Result<ActionResult>;
 
@@ -133,6 +152,35 @@ class ActionCache {
   template <typename T, typename Make>
   auto Execute(const Action& action, diag::DiagnosticSink& sink, Make make)
       -> std::optional<T>;
+
+  // The value of the record an earlier build kept for `action`, where taking
+  // one is allowed. A record that does not read back whole, or names an output
+  // the store no longer keeps, is dropped, so the step that made it is
+  // performed again and kept anew.
+  template <typename T>
+  auto FindRecord(const Action& action) const -> std::optional<T>;
+
+  // Keeps `value` as the record of `action`, for a caller that knows only
+  // once the step has run whether what it made is worth keeping.
+  template <typename T>
+  auto KeepRecord(const Action& action, const T& value)
+      -> diag::Result<ActionResult>;
+
+  // Keeps `observed`, the inputs a build observed, among those kept under
+  // `build`, the action a build is named by before anything it reads is known,
+  // as BuildXL keeps each observed path set under its weak fingerprint. Each
+  // set is kept once and never changed, so several stand under one name: one
+  // per set of inputs a build under that name has read.
+  void KeepObservedInputs(const Action& build, std::string_view observed);
+
+  // The newest of the sets of observed inputs kept under `build` that `holds`,
+  // which is asked of each from the most recently used, where taking one is
+  // allowed; nothing where none holds. The one found counts as used, so a set
+  // no build has found for a while is trimmed as an unused entry is.
+  [[nodiscard]] auto FindObservedInputs(
+      const Action& build,
+      const std::function<bool(std::string_view observed)>& holds) const
+      -> std::optional<std::string>;
 
   // The result an earlier build kept for `action`, with its output still
   // there, where taking one is allowed; nothing otherwise. For an action
@@ -156,7 +204,7 @@ class ActionCache {
 
   // Where a link that optimizes the whole program keeps each module it
   // compiled, in `layout`, under a key the link derives from everything that
-  // compile reads; none for a build that reuses nothing kept, since the link
+  // compile reads; none for a build that takes nothing kept, since the link
   // would read what its directory holds. Each layout has a directory of its
   // own, since each tool prunes only its own files. Clearing the store reaches
   // both. A trim reaches LLVM's as it reaches the store's own entries, since
@@ -168,20 +216,16 @@ class ActionCache {
  private:
   class Claim;
 
+  [[nodiscard]] auto TakesKept() const -> bool;
+
   // What another thread of this build settled `digest` at, waiting while it
   // is performing it; or nothing, once this thread has claimed performing it.
   auto AwaitOrClaim(const stable_hash::Fingerprint& digest)
       -> std::optional<diag::Result<ActionResult>>;
 
-  // The value of the record an earlier build kept for `action`. A record that
-  // does not read back whole, or names an output the store no longer keeps, is
-  // dropped, so the step that made it is performed again and kept anew.
-  template <typename T>
-  auto FindRecord(const Action& action) const -> std::optional<T>;
-
   std::filesystem::path store_;
   std::filesystem::path scratch_;
-  bool reuse_kept_;
+  KeptResults kept_;
   std::mutex mutex_;
   std::condition_variable settled_;
   // Each action a thread of this build is performing or has performed, and
@@ -225,16 +269,21 @@ auto ActionCache::Execute(
   if (!made.has_value() || sink.Entries().size() != reported) {
     return made;
   }
-  RecordEncoder record;
-  base::Encode(record, *made);
-  auto kept = Execute(action, [&record](const std::filesystem::path& output) {
-    return WriteFile(output, record.Bytes());
-  });
-  if (!kept) {
+  if (auto kept = KeepRecord(action, *made); !kept) {
     sink.Report(std::move(kept.error()));
     return std::nullopt;
   }
   return made;
+}
+
+template <typename T>
+auto ActionCache::KeepRecord(const Action& action, const T& value)
+    -> diag::Result<ActionResult> {
+  RecordEncoder record;
+  base::Encode(record, value);
+  return Execute(action, [&record](const std::filesystem::path& output) {
+    return WriteFile(output, record.Bytes());
+  });
 }
 
 template <typename T>

@@ -414,6 +414,24 @@ Rules:
         Scope: the compiler's layers -- src/lyra and include/lyra under hir,
         mir, lir, source and support.
 
+  A039  What reading the design makes is kept under every question it asked
+        of the world outside -- a file's bytes, where a path resolves, what a
+        directory holds, an environment variable -- with the answer each got,
+        and those questions are known only because each is asked through the
+        recorder. One asked around it is an input no kept build's name holds:
+        a build whose answer changed takes a stale result and runs it without
+        a word, as an undeclared input leaves Bazel's build without a sandbox
+        wrong and as rustc lints a query that reads untracked state. So the
+        compiler opens, lists or asks the status of a file, the working
+        directory or the environment only through the recorder. A place that
+        reads around it for a reason of its own -- the store itself, what the
+        build writes, an input of the action that names it, a question every
+        build asks again -- is in READS_AROUND_THE_RECORDER with that reason,
+        and an entry no longer read there fails, so a new one is a decision
+        someone wrote down.
+        Scope: src/lyra/, include/lyra/, except runtime/ and value/, where a
+        simulation does its own I/O, and observed/, the recorder.
+
 When a rule fires, the printed message includes a fixed reminder that the
 fix is to change the ownership boundary, NOT to rename the function.
 
@@ -2074,6 +2092,144 @@ def check_a038(repo_root: Path) -> list[str]:
     return errors
 
 
+# Rule A039
+A039_SKIPPED = tuple(
+    f"{top}/lyra/{layer}/"
+    for top in ("src", "include") for layer in ("runtime", "value", "observed"))
+# A read of the world outside: a stream or a buffer opened on a file, a
+# question of the file system, the environment, the terminal, where the
+# program's own files lie, and the driver's readers built on those. The
+# recorder's own reader is reached by its namespace, and a reader's
+# declaration is none of these.
+A039_READ = re.compile(
+    r"\bstd::(ifstream|fstream)\b"
+    r"|\b(?:std::filesystem|fs)::(exists|is_regular_file|is_directory|status"
+    r"|file_size|last_write_time|canonical|weakly_canonical|equivalent"
+    r"|directory_iterator|recursive_directory_iterator|read_symlink"
+    r"|current_path)\b"
+    r"|\bMemoryBuffer::(getFile\w*)\b"
+    r"|(?<![.>])\b(fopen|getenv|secure_getenv|isatty|opendir|getpwuid_r)"
+    r"\s*\("
+    r"|\b(environ)\b"
+    r"|\bRunfiles::(Create)\b|\b(Rlocation)\s*\("
+    r"|(?<![.>])(?<!observed::)(?<!auto )\b(ReadFile|CopyFile)\s*\(")
+THE_STORE = (
+    "the store of kept results, and where it lies: what a build keeps is "
+    "never what keeping it depends on")
+WRITTEN_BY_THE_BUILD = (
+    "reads back what this build wrote -- an action's output, its scratch, the "
+    "file it was asked to write -- which is no input of anything kept")
+NAMED_BY_ITS_ACTION = (
+    "reads an input of the action that names it by that input's bytes or "
+    "path, so another answer is another action")
+NAMES_THE_BUILD = (
+    "reads what the name every build is first kept under holds -- this "
+    "compiler, the working directory, whether messages are in color")
+ASKED_BY_EVERY_BUILD = (
+    "asks what only the link or the written project reads -- where the "
+    "runtime lies, what kind of file a handed-over object is -- again in "
+    "every build, taken or not, and the link names each such file by its "
+    "bytes")
+COPIED_INTO_A_PROJECT = (
+    "copies what a written project holds -- the runtime, foreign code -- "
+    "into it; a written project is no kept result")
+NOT_AN_INPUT = (
+    "reads what no build makes anything of -- how its own process is "
+    "doing, how progress is shown, what a run of the program is handed")
+NO_ACTION_NAMES_IT_YET = (
+    "hands a host tool the whole environment Lyra runs in, which no action "
+    "running one names yet")
+READS_AROUND_THE_RECORDER = {
+    ("include/lyra/driver/action_cache.hpp", "ReadFile"): THE_STORE,
+    ("src/lyra/driver/action_cache.cpp", "directory_iterator"): THE_STORE,
+    ("src/lyra/driver/action_cache.cpp", "exists"): THE_STORE,
+    ("src/lyra/driver/action_cache.cpp", "getFile"): THE_STORE,
+    ("src/lyra/driver/action_cache.cpp", "getenv"): THE_STORE,
+    ("src/lyra/driver/action_cache.cpp", "getpwuid_r"): THE_STORE,
+    ("src/lyra/driver/action_cache.cpp", "is_regular_file"): THE_STORE,
+    ("src/lyra/driver/action_cache.cpp", "last_write_time"): THE_STORE,
+    ("src/lyra/driver/action_cache.cpp", "recursive_directory_iterator"):
+        THE_STORE,
+    ("src/lyra/driver/action_cache.cpp", "status"): THE_STORE,
+    ("src/lyra/backend/llvm/link_time_optimization.cpp", "last_write_time"):
+        THE_STORE,
+    ("src/lyra/driver/file_output.cpp", "ifstream"): WRITTEN_BY_THE_BUILD,
+    ("src/lyra/driver/file_output.cpp", "ReadFile"): WRITTEN_BY_THE_BUILD,
+    ("src/lyra/driver/pch.cpp", "ifstream"): WRITTEN_BY_THE_BUILD,
+    ("src/lyra/driver/claimed_file.cpp", "is_directory"): WRITTEN_BY_THE_BUILD,
+    ("src/lyra/driver/scratch_directory.cpp", "directory_iterator"):
+        WRITTEN_BY_THE_BUILD,
+    ("src/lyra/driver/scratch_directory.cpp", "opendir"): WRITTEN_BY_THE_BUILD,
+    ("src/lyra/program/program_sink.cpp", "file_size"): WRITTEN_BY_THE_BUILD,
+    ("src/lyra/driver/cpp_build.cpp", "ReadFile"): WRITTEN_BY_THE_BUILD,
+    ("src/lyra/driver/cpp_build.cpp", "ifstream"): (
+        "reads back a probe this build wrote, and the runtime's lists of its "
+        "own sources, which become the flags of the action compiling the "
+        "runtime, whose key holds the digest of the whole tree"),
+    ("src/lyra/driver/pch.cpp", "canonical"): NAMED_BY_ITS_ACTION,
+    ("src/lyra/backend/llvm/link_time_optimization.cpp", "getFile"):
+        NAMED_BY_ITS_ACTION,
+    ("src/lyra/backend/llvm/link_time_optimization.cpp", "ReadFile"):
+        NAMED_BY_ITS_ACTION,
+    ("src/lyra/cli/commands.cpp", "read_symlink"): NAMES_THE_BUILD,
+    ("src/lyra/cli/commands.cpp", "current_path"): NAMES_THE_BUILD,
+    ("src/lyra/cli/command_line.cpp", "current_path"): NAMES_THE_BUILD,
+    ("src/lyra/cli/command_line.cpp", "getenv"): (
+        "reads whether messages are in color, which the name every build is "
+        "first kept under holds, and whether progress is redrawn, which "
+        "nothing kept depends on"),
+    ("src/lyra/cli/command_line.cpp", "isatty"): (
+        "reads whether messages are in color, which the name every build is "
+        "first kept under holds, and whether progress is redrawn, which "
+        "nothing kept depends on"),
+    ("src/lyra/driver/dpi_boundary.cpp", "getFile"): ASKED_BY_EVERY_BUILD,
+    ("src/lyra/driver/dpi_boundary.cpp", "is_regular_file"):
+        ASKED_BY_EVERY_BUILD,
+    ("src/lyra/driver/dpi_boundary.cpp", "equivalent"): ASKED_BY_EVERY_BUILD,
+    ("src/lyra/driver/runtime_export.cpp", "Create"): ASKED_BY_EVERY_BUILD,
+    ("src/lyra/driver/runtime_export.cpp", "Rlocation"): ASKED_BY_EVERY_BUILD,
+    ("src/lyra/driver/runtime_export.cpp", "exists"): ASKED_BY_EVERY_BUILD,
+    ("src/lyra/driver/dpi_boundary.cpp", "CopyFile"): COPIED_INTO_A_PROJECT,
+    ("src/lyra/driver/cpp_build.cpp", "CopyFile"): COPIED_INTO_A_PROJECT,
+    ("src/lyra/driver/runtime_export.cpp", "CopyFile"): COPIED_INTO_A_PROJECT,
+    ("src/lyra/driver/runtime_export.cpp", "recursive_directory_iterator"):
+        COPIED_INTO_A_PROJECT,
+    ("src/lyra/statistics/statistics.cpp", "ifstream"): NOT_AN_INPUT,
+    ("src/lyra/cli/commands.cpp", "getenv"): NOT_AN_INPUT,
+    ("src/lyra/driver/subprocess.cpp", "environ"): NO_ACTION_NAMES_IT_YET,
+}
+
+
+def a039_reads(line: str) -> list[str]:
+    """What a line reads of the world outside, by the name of what it calls."""
+    return [next(group for group in m.groups() if group)
+            for m in A039_READ.finditer(line)]
+
+
+def check_a039(repo_root: Path) -> list[str]:
+    errors = []
+    seen = set()
+    for path, rel in iter_lyra_files(repo_root):
+        if rel.startswith(A039_SKIPPED):
+            continue
+        for lineno, line in enumerate(path.read_text().splitlines(), 1):
+            for read in a039_reads(strip_comment(line)):
+                key = (rel, read)
+                seen.add(key)
+                if key not in READS_AROUND_THE_RECORDER:
+                    errors.append(
+                        f"  {rel}:{lineno}: A039 {read} -- reads the world "
+                        f"outside around the recorder, so no kept build's name "
+                        f"holds the answer; ask it through lyra/observed, or "
+                        f"list it in READS_AROUND_THE_RECORDER with why "
+                        f"nothing kept depends on it")
+    for key in sorted(set(READS_AROUND_THE_RECORDER) - seen):
+        errors.append(
+            f"  {key[0]}: A039 {key[1]} is listed and no longer read there; "
+            f"drop it from READS_AROUND_THE_RECORDER")
+    return errors
+
+
 # Self-tests
 def run_self_tests() -> bool:
     def expect(cond, msg):
@@ -2876,6 +3032,29 @@ def run_self_tests() -> bool:
             "using DerivedPartId = base::Id<DerivedPartIdTag>;",
             "struct ExprId;"):
         ok &= expect(not a038_violations(kept), f"A038 keeps: {kept}")
+
+    # A039
+    for written, read in (
+            ("  std::ifstream in(path);", "ifstream"),
+            ("  if (std::filesystem::exists(path, ec)) {", "exists"),
+            ("  for (const auto& e : fs::directory_iterator(dir)) {",
+             "directory_iterator"),
+            ("  auto buffer = llvm::MemoryBuffer::getFile(path);", "getFile"),
+            ("  const char* value = std::getenv(\"CPATH\");", "getenv"),
+            ("  return ::isatty(STDERR_FILENO) != 0;", "isatty"),
+            ("      std::ranges::subrange(environ, end) |", "environ"),
+            ("  auto text = ReadFile(dir / relpath);", "ReadFile"),
+            ("  if (auto r = driver::CopyFile(from, to); !r) {", "CopyFile")):
+        ok &= expect(a039_reads(written) == [read],
+                     f"A039 reads around the recorder: {written}")
+    for kept in (
+            "  auto text = observed::ReadFile(file);",
+            "auto ReadFile(const std::filesystem::path& path)",
+            "  const auto made = std::filesystem::create_directories(dir);",
+            "  std::ofstream out(path, std::ios::binary);",
+            "  if (lookup.exists(name)) {",
+            "  const auto kind = observed::Status(path);"):
+        ok &= expect(not a039_reads(kept), f"A039 keeps: {kept}")
     return ok
 
 
@@ -2920,6 +3099,7 @@ CHECKS = [
     ("A036 lowering reads the front end's syntax", check_a036),
     ("A037 declaration specifier spelled outside its writer", check_a037),
     ("A038 identity holding one number by hand", check_a038),
+    ("A039 world outside read around the recorder", check_a039),
 ]
 
 

@@ -85,8 +85,9 @@ storage that has ended (`docs/architecture/building_a_program.md`), and `--time-
 `--stats-file` read where a build's cost went off the build itself, as a program built with
 `--runtime-statistics` and run with `+lyra+stats=<file>` after `--` reads where a simulation's work,
 time and memory went off the simulation (`docs/architecture/scheduling.md`). A build is kept in the
-user's cache directory by what it read, so `--rebuild` is how to build as though nothing were kept.
-`-j` says how many units are lowered and compiled at once, one by default
+user's cache directory by what it read, so `--rebuild` is how to build as though nothing were kept,
+and `--verify-kept` builds the same way and stops where a step makes other than what was kept. `-j`
+says how many units are lowered and compiled at once, one by default
 (`docs/architecture/compiling_a_design.md`), and every text Lyra reads finds `__lyra__` defined as 1
 beside the front end's `__slang__` (`docs/architecture/project_model.md`). `lyra --help` is the
 authoritative option list; how each behaves, and why, is in `docs/architecture/`, and

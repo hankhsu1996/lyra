@@ -3,11 +3,10 @@
 #include <algorithm>
 #include <cstddef>
 #include <filesystem>
-#include <fstream>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -15,6 +14,7 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/observed/inputs.hpp"
 
 namespace lyra::cli {
 
@@ -51,12 +51,13 @@ auto Under(const std::filesystem::path& root, std::string_view path)
 // blank after `#!`.
 auto BootstrapEntries(const std::filesystem::path& file)
     -> diag::Result<std::vector<std::string>> {
-  std::ifstream in(file);
-  if (!in) {
+  const auto text = observed::ReadFile(file);
+  if (!text) {
     return diag::Fail(
         diag::DiagCode::kHostInvalidCliArgs,
         "cannot read the bootstrap file '{}'", file.string());
   }
+  std::istringstream in(*text);
   std::string line;
   std::getline(in, line);
   std::erase_if(line, IsBlank);
@@ -102,8 +103,7 @@ auto SharedLibrariesNamedBy(std::span<const ObjectCodeSwitch> switches)
                            std::string_view path) -> diag::Result<std::string> {
     std::filesystem::path file = Under(root, path);
     file += kSharedLibraryExtension;
-    std::error_code ec;
-    if (!std::filesystem::exists(file, ec)) {
+    if (!observed::Exists(file)) {
       return diag::Fail(
           diag::DiagCode::kHostInvalidCliArgs,
           "'{} {}' names no shared library, since '{}' does not exist",

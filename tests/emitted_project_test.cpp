@@ -29,7 +29,6 @@
 
 #include "conformance/framework/process.hpp"
 #include "conformance/framework/process_matchers.hpp"
-#include "lyra/driver/subprocess.hpp"
 #include "tests/framework/cli_fixture.hpp"
 #include "tests/framework/compiles_at_once.hpp"
 #include "tests/framework/debug_lines.hpp"
@@ -107,8 +106,8 @@ TEST(LyraEmittedProject, ProducesPortableBuildableProject) {
   // The directory builds standalone, with no Lyra checkout, through the
   // build.sh it ships.
   const auto program = out_dir / "program";
-  auto sh_or = lyra::driver::FindOnPath("sh");
-  ASSERT_TRUE(sh_or.has_value()) << sh_or.error().Text();
+  auto sh_or = conformance::framework::FindOnPath("sh");
+  ASSERT_TRUE(sh_or.has_value()) << "no sh on PATH";
   const std::vector<std::string> rebuild = {
       "-c", "cd '" + out_dir.string() + "' && sh build.sh"};
   const auto built = RunChildProcess(*sh_or, rebuild);
@@ -125,7 +124,7 @@ TEST(LyraEmittedProject, ProducesPortableBuildableProject) {
   // is the rest of what portable means: the headers satisfy a second
   // implementation, and the program still links the runtime library the first
   // one compiled. Skipped where no second implementation is installed.
-  auto other_or = lyra::driver::FindOnPath("g++");
+  auto other_or = conformance::framework::FindOnPath("g++");
   if (!other_or) return;
   std::filesystem::remove(program);
   const std::vector<std::string> rebuild_other = {
@@ -182,8 +181,8 @@ TEST(LyraEmittedProject, CarriesThePortItTook) {
   ASSERT_THAT(emitted, ExitedWithCode(0)) << emitted.stderr_text;
 
   std::filesystem::remove_all(store);
-  auto sh_or = lyra::driver::FindOnPath("sh");
-  ASSERT_TRUE(sh_or.has_value()) << sh_or.error().Text();
+  auto sh_or = conformance::framework::FindOnPath("sh");
+  ASSERT_TRUE(sh_or.has_value()) << "no sh on PATH";
   const std::vector<std::string> rebuild = {
       "-c", "cd '" + out_dir.string() + "' && sh build.sh"};
   const auto built = RunChildProcess(*sh_or, rebuild);
@@ -202,7 +201,7 @@ TEST(LyraEmittedProject, CarriesThePortItTook) {
 TEST(LyraEmittedProject, KeepsTheLineOfItsCodeOnceFormatted) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
-  if (!lyra::driver::FindOnPath("clang-format")) {
+  if (!conformance::framework::FindOnPath("clang-format")) {
     GTEST_SKIP() << "no clang-format to format the project with";
   }
   auto tmp_or = MakeScratchDir();
@@ -224,8 +223,8 @@ TEST(LyraEmittedProject, KeepsTheLineOfItsCodeOnceFormatted) {
           "emit cpp -g --format --top Test -o '{}' test.sv", out_dir.string()));
   ASSERT_THAT(emitted, ExitedWithCode(0)) << emitted.stderr_text;
 
-  auto sh_or = lyra::driver::FindOnPath("sh");
-  ASSERT_TRUE(sh_or.has_value()) << sh_or.error().Text();
+  auto sh_or = conformance::framework::FindOnPath("sh");
+  ASSERT_TRUE(sh_or.has_value()) << "no sh on PATH";
   const std::vector<std::string> rebuild = {
       "-c", "cd '" + out_dir.string() + "' && sh build.sh"};
   const auto built = RunChildProcess(*sh_or, rebuild);
@@ -261,8 +260,8 @@ TEST(LyraEmittedProject, RebuildsAfterSwitchingOptimization) {
   const auto out_dir = *tmp_or / "out";
   const auto program = out_dir / "program";
 
-  auto sh_or = lyra::driver::FindOnPath("sh");
-  ASSERT_TRUE(sh_or.has_value()) << sh_or.error().Text();
+  auto sh_or = conformance::framework::FindOnPath("sh");
+  ASSERT_TRUE(sh_or.has_value()) << "no sh on PATH";
   const std::vector<std::string> rebuild = {
       "-c", "cd '" + out_dir.string() + "' && sh build.sh"};
 
@@ -359,8 +358,8 @@ TEST_P(LinkTimeOptimizationRefused, StillBuildsAProgram) {
   ASSERT_FALSE(real.empty()) << compiler.name << " was not found";
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
-  auto sh_or = lyra::driver::FindOnPath("sh");
-  ASSERT_TRUE(sh_or.has_value()) << sh_or.error().Text();
+  auto sh_or = conformance::framework::FindOnPath("sh");
+  ASSERT_TRUE(sh_or.has_value()) << "no sh on PATH";
 
   auto tmp_or = MakeScratchDir();
   ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
@@ -461,8 +460,8 @@ TEST(
     AProgramBuiltToCheckItsMemoryReportsAReadOfFreedStorage) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
-  auto sh_or = lyra::driver::FindOnPath("sh");
-  ASSERT_TRUE(sh_or.has_value()) << sh_or.error().Text();
+  auto sh_or = conformance::framework::FindOnPath("sh");
+  ASSERT_TRUE(sh_or.has_value()) << "no sh on PATH";
 
   auto tmp_or = MakeScratchDir();
   ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
@@ -566,8 +565,8 @@ TEST(LyraEmittedProject, BuildsEvenWhenThePrecompiledHeaderIsRefused) {
       "emit", "cpp", "--top", "Test", "-o", out_dir.string(), src.string()};
   const auto emitted = RunChildProcess(lyra, emit);
   ASSERT_THAT(emitted, ExitedWithCode(0)) << emitted.stderr_text;
-  auto sh_or = lyra::driver::FindOnPath("sh");
-  ASSERT_TRUE(sh_or.has_value()) << sh_or.error().Text();
+  auto sh_or = conformance::framework::FindOnPath("sh");
+  ASSERT_TRUE(sh_or.has_value()) << "no sh on PATH";
   const std::vector<std::string> recipe = {
       "-c", "cd '" + out_dir.string() + "' && sh build.sh"};
   const auto first = RunChildProcess(*sh_or, recipe);
@@ -681,8 +680,8 @@ TEST(LyraEmittedProject, TakesTheWidthItIsGiven) {
       "emit", "cpp", "--top", "Test", "-o", out_dir.string(), src.string()};
   const auto emitted = RunChildProcess(lyra, emit);
   ASSERT_THAT(emitted, ExitedWithCode(0)) << emitted.stderr_text;
-  auto sh_or = lyra::driver::FindOnPath("sh");
-  ASSERT_TRUE(sh_or.has_value()) << sh_or.error().Text();
+  auto sh_or = conformance::framework::FindOnPath("sh");
+  ASSERT_TRUE(sh_or.has_value()) << "no sh on PATH";
   ASSERT_GT(CompilesAtOnce(), 1U) << "one at a time is the only width asked";
   for (const std::size_t width : {std::size_t{1}, CompilesAtOnce()}) {
     std::filesystem::remove(program);
@@ -715,8 +714,8 @@ TEST(LyraEmittedProject, BuildsTwiceIntoOneDirectory) {
   const auto out_dir = *tmp_or / "out";
   const auto program = out_dir / "program";
 
-  auto sh_or = lyra::driver::FindOnPath("sh");
-  ASSERT_TRUE(sh_or.has_value()) << sh_or.error().Text();
+  auto sh_or = conformance::framework::FindOnPath("sh");
+  ASSERT_TRUE(sh_or.has_value()) << "no sh on PATH";
   const std::vector<std::string> emit = {
       "emit", "cpp", "--top", "Test", "-o", out_dir.string(), src.string()};
   const std::vector<std::string> recipe = {
@@ -761,8 +760,8 @@ TEST(LyraEmittedProject, PortableProjectBuildsItsDpiSources) {
   std::filesystem::remove_all(*tmp_or / "c");
   std::filesystem::remove_all(*tmp_or / "inc");
 
-  auto sh_or = lyra::driver::FindOnPath("sh");
-  ASSERT_TRUE(sh_or.has_value()) << sh_or.error().Text();
+  auto sh_or = conformance::framework::FindOnPath("sh");
+  ASSERT_TRUE(sh_or.has_value()) << "no sh on PATH";
   const std::vector<std::string> build = {
       "-c", "cd '" + out_dir.string() + "' && sh build.sh"};
   const auto built = RunChildProcess(*sh_or, build);
@@ -793,8 +792,8 @@ TEST(LyraEmittedProject, PortableProjectCarriesForeignCodeHandedOverCompiled) {
   ASSERT_THAT(compiled, ExitedWithCode(0))
       << compiled.stdout_text << compiled.stderr_text;
   const auto out_dir = *tmp_or / "out";
-  auto sh_or = lyra::driver::FindOnPath("sh");
-  ASSERT_TRUE(sh_or.has_value()) << sh_or.error().Text();
+  auto sh_or = conformance::framework::FindOnPath("sh");
+  ASSERT_TRUE(sh_or.has_value()) << "no sh on PATH";
 
   const auto pathed = given / "libpathed.so";
   const std::vector<std::string> make_pathed = {

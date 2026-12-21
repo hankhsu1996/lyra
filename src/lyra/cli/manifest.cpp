@@ -47,6 +47,7 @@
 #include "lyra/driver/runtime_export.hpp"
 #include "lyra/frontend/load.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
+#include "lyra/observed/inputs.hpp"
 #include "lyra/ports/port.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/source/span_table.hpp"
@@ -71,7 +72,7 @@ struct InvocationKey {
   std::string_view option;
 };
 
-constexpr std::array<InvocationKey, 34> kInvocationKeys = {{
+constexpr std::array<InvocationKey, 35> kInvocationKeys = {{
     {.key = "out", .option = "--out"},
     {.key = "error_limit", .option = "--error-limit"},
     {.key = "max_include_depth", .option = "--max-include-depth"},
@@ -98,6 +99,7 @@ constexpr std::array<InvocationKey, 34> kInvocationKeys = {{
     {.key = "format", .option = "--format"},
     {.key = "no_pch", .option = "--no-pch"},
     {.key = "rebuild", .option = "--rebuild"},
+    {.key = "verify_kept", .option = "--verify-kept"},
     {.key = "cache_dir", .option = "--cache-dir"},
     {.key = "ports", .option = "--ports"},
     {.key = "locked", .option = "--locked"},
@@ -806,7 +808,7 @@ auto ReadSourceFiles(
 // command file's directory to read the paths in it.
 auto Reached(const fs::path& path) -> diag::Result<fs::path> {
   std::error_code ec;
-  fs::path reached = fs::weakly_canonical(path, ec);
+  fs::path reached = observed::Resolve(path, ec);
   if (ec) {
     return diag::Fail(
         diag::DiagCode::kHostInvalidManifest, "cannot resolve '{}' ({})",
@@ -1523,7 +1525,7 @@ class ReachedLibraries {
 
   static auto Canonical(const fs::path& path) -> fs::path {
     std::error_code ec;
-    fs::path canonical = fs::weakly_canonical(path, ec);
+    fs::path canonical = observed::Resolve(path, ec);
     return ec ? path : canonical;
   }
 
@@ -1581,8 +1583,7 @@ class ReachedLibraries {
       return {};
     }
 
-    std::error_code ec;
-    if (!fs::exists(manifest, ec)) {
+    if (!observed::Exists(manifest)) {
       return std::unexpected(Refusal(
           span, "'[dependencies] {}' names '{}', which does not exist",
           dependency.name, manifest.string()));
@@ -1985,12 +1986,12 @@ auto FindManifest(const fs::path& start) -> ManifestSearch {
   dir = dir.lexically_normal();
   const fs::path started = dir;
   while (true) {
-    if (fs::exists(dir / kManifestFileName, ec)) {
+    if (observed::Exists(dir / kManifestFileName)) {
       return ManifestFound{.path = dir / kManifestFileName};
     }
     // A repository boundary ends the search: a declaration above a repository's
     // root belongs to whatever contains that repository.
-    if (fs::exists(dir / ".git", ec)) {
+    if (observed::Exists(dir / ".git")) {
       return ManifestAbsent{.started = started, .stopped = dir};
     }
     const fs::path parent = dir.parent_path();
@@ -2090,7 +2091,7 @@ auto LoadDeclarations(
   // linked from elsewhere still declares paths from where the link is.
   std::error_code ec;
   const fs::path dir_lies_at =
-      fs::weakly_canonical(fs::absolute(path, ec).parent_path(), ec);
+      observed::Resolve(fs::absolute(path, ec).parent_path(), ec);
   const fs::path manifest = ec ? path : dir_lies_at / path.filename();
   auto root = LoadManifest(manifest, sources, numbering);
   if (!root) {

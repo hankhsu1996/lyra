@@ -13,7 +13,6 @@
 
 #include "conformance/framework/process.hpp"
 #include "conformance/framework/process_matchers.hpp"
-#include "lyra/driver/subprocess.hpp"
 #include "tests/framework/cli_fixture.hpp"
 
 namespace lyra::test {
@@ -461,7 +460,7 @@ auto ExpectValuesKeptOffTheStack(std::span<const std::string> build_options)
   std::ofstream(src) << design;
   const auto foreign = *tmp_or / "foreign.c";
   std::ofstream(foreign) << kForeignArrays;
-  auto sh_or = lyra::driver::FindOnPath("sh");
+  auto sh_or = conformance::framework::FindOnPath("sh");
   ASSERT_TRUE(sh_or.has_value());
 
   const auto program = *tmp_or / "program";

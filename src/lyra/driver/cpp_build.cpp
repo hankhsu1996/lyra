@@ -39,6 +39,8 @@
 #include "lyra/driver/subprocess.hpp"
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/mir/expr_builders.hpp"
+#include "lyra/observed/inputs.hpp"
+#include "lyra/paths/within.hpp"
 #include "lyra/profiling/time_trace.hpp"
 #include "lyra/source/source_manager.hpp"
 #include "lyra/stable_hash/fingerprint.hpp"
@@ -545,7 +547,7 @@ auto RenderBuildScript(
 auto FormatSources(
     std::span<const std::string> relpaths, const std::filesystem::path& dir)
     -> diag::Result<void> {
-  auto clang_format = FindOnPath("clang-format");
+  auto clang_format = observed::FindProgramByName("clang-format");
   if (!clang_format) {
     return diag::Fail(
         diag::DiagCode::kHostIoError, std::move(clang_format.error()));
@@ -859,7 +861,7 @@ auto CommonDirectory(std::span<const std::filesystem::path> paths)
     -> std::filesystem::path {
   std::filesystem::path common = paths.front();
   for (const std::filesystem::path& p : paths) {
-    while (!IsWithin(common, p)) {
+    while (!paths::IsWithin(common, p)) {
       common = common.parent_path();
     }
   }
@@ -1101,7 +1103,7 @@ auto RenderingAction(
 
 auto FindUsualCompiler() -> std::optional<std::filesystem::path> {
   for (const std::string_view usual : {"clang++", "c++"}) {
-    if (auto found = FindOnPath(usual)) {
+    if (auto found = observed::FindProgramByName(usual)) {
       return *std::move(found);
     }
   }

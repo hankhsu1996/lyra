@@ -16,18 +16,21 @@
 namespace lyra::frontend {
 
 // What the rest of the compiler reads once the front end has run: the
-// elaborated design, where each span of its source is, what a force
-// takes over as the front end was told to read the standard, and how many
-// errors a reader asked to be shown, every one where it is zero, which bounds
-// what the rest of the run reports as it bounds what the front end did. The
-// driver that produced it owns the text every span names a piece of, so it has
-// to outlive this.
+// elaborated design, where each span of its source is, and what a force takes
+// over as the front end was told to read the standard. The driver that
+// produced it owns the text every span names a piece of, so it has to outlive
+// this.
 struct ParseResult {
   std::unique_ptr<slang::ast::Compilation> compilation;
   SlangSourceManager sources;
   support::ForceTargets force_targets;
-  std::uint32_t error_limit;
 };
+
+// How many errors a reader asked the driver to show, every one where it is
+// zero, which bounds what the rest of the run reports as it bounds what the
+// front end prints. Where the option is not given, the front end's driver shows
+// twenty.
+auto ErrorLimit(const slang::driver::Driver& driver) -> std::uint32_t;
 
 // Processes the driver's options with Lyra's reading of the standard beneath
 // them, so any option it was given still overrides that reading. Whether the

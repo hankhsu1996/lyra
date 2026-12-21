@@ -20,8 +20,9 @@
 #include <llvm/ADT/ArrayRef.h>
 #include <llvm/ADT/StringExtras.h>
 #include <llvm/ADT/StringRef.h>
-#include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/SHA256.h>
+
+#include "lyra/observed/inputs.hpp"
 
 namespace lyra::ports {
 
@@ -56,7 +57,11 @@ auto Quoted(std::string_view text) -> std::string {
 
 auto ReadPortMetadata(const fs::path& file)
     -> std::expected<PortMetadata, std::string> {
-  const toml::parse_result parsed = toml::parse_file(file.string());
+  auto text = observed::ReadFile(file);
+  if (!text) {
+    return std::unexpected(std::move(text.error()).TakeText());
+  }
+  const toml::parse_result parsed = toml::parse(*text, file.string());
   if (!parsed) {
     return std::unexpected(
         std::format(
@@ -91,20 +96,12 @@ auto FilesOfPreparedTree(const fs::path& root) -> std::expected<
     std::vector<std::pair<std::string, fs::path>>, std::string> {
   std::vector<std::pair<std::string, fs::path>> files;
   std::error_code walking;
-  fs::recursive_directory_iterator entries(
-      root, fs::directory_options::follow_directory_symlink, walking);
-  for (; !walking && entries != fs::recursive_directory_iterator();
-       entries.increment(walking)) {
-    std::error_code kind;
-    if (!fs::is_regular_file(entries->path(), kind)) {
-      continue;
-    }
-    std::string relative =
-        entries->path().lexically_relative(root).generic_string();
+  for (const fs::path& file : observed::FilesUnder(root, walking)) {
+    std::string relative = file.lexically_relative(root).generic_string();
     if (relative == kPortMetadataFile) {
       continue;
     }
-    files.emplace_back(std::move(relative), entries->path());
+    files.emplace_back(std::move(relative), file);
   }
   if (walking) {
     return std::unexpected(
@@ -120,17 +117,14 @@ auto DigestOf(std::span<const std::pair<std::string, fs::path>> files)
     -> std::expected<std::string, std::string> {
   llvm::SHA256 hash;
   for (const auto& [relative, path] : files) {
-    const auto content = llvm::MemoryBuffer::getFile(path.string());
+    auto content = observed::ReadFile(path);
     if (!content) {
-      return std::unexpected(
-          std::format(
-              "cannot read '{}' ({})", path.string(),
-              content.getError().message()));
+      return std::unexpected(std::move(content.error()).TakeText());
     }
     AddLength(hash, relative.size());
     hash.update(llvm::StringRef(relative));
-    AddLength(hash, (*content)->getBufferSize());
-    hash.update((*content)->getBuffer());
+    AddLength(hash, content->size());
+    hash.update(llvm::StringRef(*content));
   }
   const std::array<std::uint8_t, 32> digest = hash.final();
   return std::format(
@@ -179,11 +173,10 @@ auto PortVersionsIn(
     -> std::vector<std::int64_t> {
   std::vector<std::int64_t> found;
   std::error_code listing;
-  for (fs::directory_iterator entries(store / name / version, listing);
-       !listing && entries != fs::directory_iterator();
-       entries.increment(listing)) {
+  for (const fs::directory_entry& entry :
+       observed::Enumerate(store / name / version, listing)) {
     if (const std::optional<std::int64_t> port_version =
-            ParsePortVersion(entries->path().filename().string())) {
+            ParsePortVersion(entry.path().filename().string())) {
       found.push_back(*port_version);
     }
   }
@@ -223,7 +216,7 @@ auto VerifiedPort(const fs::path& store, const PortIdentity& identity)
   resolved.reserve(files->size());
   for (const fs::path& path : std::views::values(*files)) {
     std::error_code ec;
-    fs::path canonical = fs::weakly_canonical(path, ec);
+    fs::path canonical = observed::Resolve(path, ec);
     if (ec) {
       return std::unexpected(
           std::format("cannot resolve '{}' ({})", path.string(), ec.message()));

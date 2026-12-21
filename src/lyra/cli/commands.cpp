@@ -58,11 +58,13 @@
 #include "lyra/driver/runtime_export.hpp"
 #include "lyra/driver/scratch_directory.hpp"
 #include "lyra/driver/subprocess.hpp"
+#include "lyra/frontend/load.hpp"
 #include "lyra/hir/dump.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/dump.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/dump.hpp"
+#include "lyra/observed/inputs.hpp"
 #include "lyra/ports/port.hpp"
 #include "lyra/profiling/time_trace.hpp"
 #include "lyra/program/program_sink.hpp"
@@ -108,7 +110,7 @@ auto ProgramNoticesOf(
 auto ResolveCompiler(const CommandContext& ctx)
     -> std::optional<std::filesystem::path> {
   if (ctx.args->cxx) {
-    auto named = driver::FindOnPath(*ctx.args->cxx);
+    auto named = observed::FindProgramByName(*ctx.args->cxx);
     if (!named) {
       ctx.sink->Report(
           diag::Make(diag::DiagCode::kHostIoError, std::move(named.error())));
@@ -175,11 +177,11 @@ auto ResolveHostBuild(const CommandContext& ctx, Backend backend)
 // consistent. Flushing after each complete top-level value then keeps peak
 // memory proportional to the largest single object rather than to the design,
 // which is what makes a design of any size dumpable at all.
-auto RunDumpAst(const CommandContext& ctx) -> int {
+auto RunDumpAst(frontend::ParseResult& elaborated) -> int {
   slang::JsonWriter writer;
   writer.setPrettyPrint(true);
 
-  slang::ast::Compilation& compilation = *ctx.elaborated->compilation;
+  slang::ast::Compilation& compilation = *elaborated.compilation;
   slang::ast::ASTSerializer serializer(compilation, writer);
   serializer.setTryConstantFold(false);
 
@@ -222,28 +224,28 @@ auto ParameterPropagationAt(driver::OptimizationLevel optimization)
 // The design every command below the front end drives from. The elaborated
 // AST is handed to its units here, once per run, and every unit reads it until
 // the last of them has been lowered.
-auto DesignOf(const CommandContext& ctx)
+auto DesignOf(const CommandContext& ctx, frontend::ParseResult& elaborated)
     -> std::optional<compiler::ElaboratedDesign> {
   const profiling::StageScope stage("declare units");
   const status::Phase phase("Elaborating");
   return compiler::DeclareUnits(
-      std::move(ctx.elaborated->compilation),
+      std::move(elaborated.compilation),
       support::LoweringPolicy{
           .assertions = ctx.args->assertions,
-          .force_targets = ctx.elaborated->force_targets,
+          .force_targets = elaborated.force_targets,
           .combinational_updates = ctx.args->combinational_updates,
           .parameters = ParameterPropagationAt(ctx.args->code_gen.optimization),
           .process_hints = ctx.args->process_hints},
-      *ctx.sink, ctx.elaborated->sources);
+      *ctx.sink, elaborated.sources);
 }
 
-// This compiler's own executable. Every lowering and both backends are part of
-// it, so what a build keeps of their work is a function of which build of it
-// is running.
-auto ThisCompiler(const CommandContext& ctx) -> std::filesystem::path {
+// This compiler's own executable, started as `program_path`. Every lowering and
+// both backends are part of it, so what a build keeps of their work is a
+// function of which build of it is running.
+auto ThisCompiler(std::string_view program_path) -> std::filesystem::path {
   std::error_code ec;
   auto self = std::filesystem::read_symlink("/proc/self/exe", ec);
-  return ec ? std::filesystem::path(ctx.program_path) : self;
+  return ec ? std::filesystem::path(program_path) : self;
 }
 
 // Writes the design's emitted C++ sources into `dir` and answers with what
@@ -252,10 +254,11 @@ auto ThisCompiler(const CommandContext& ctx) -> std::filesystem::path {
 // the one the user asked for or one a build compiles and then drops; a build
 // hands over the store it keeps what it renders in, as `store`.
 auto WriteCppSources(
-    const CommandContext& ctx, const std::filesystem::path& dir,
-    std::string_view notices, std::optional<driver::RenderingStore> store)
+    const CommandContext& ctx, frontend::ParseResult& elaborated,
+    const std::filesystem::path& dir, std::string_view notices,
+    std::optional<driver::RenderingStore> store)
     -> std::optional<driver::EmittedCppSources> {
-  auto design = DesignOf(ctx);
+  auto design = DesignOf(ctx, elaborated);
   if (!design) {
     return std::nullopt;
   }
@@ -283,7 +286,7 @@ auto WriteCppSources(
   {
     const profiling::StageScope stage("emit C++ root");
     auto root = compiler::WorkOnDesignRoot(
-        lowered->root_spans, ctx.elaborated->sources, *ctx.sink,
+        lowered->root_spans, elaborated.sources, *ctx.sink,
         [&](const source::PresumedLocs& positions,
             diag::DiagnosticSink& refusals) {
           return sources.WriteRoot(lowered->root, positions, refusals);
@@ -300,8 +303,9 @@ auto WriteCppSources(
   return sources.TakeSources();
 }
 
-auto RunDumpHir(const CommandContext& ctx) -> int {
-  auto design = DesignOf(ctx);
+auto RunDumpHir(const CommandContext& ctx, frontend::ParseResult& elaborated)
+    -> int {
+  auto design = DesignOf(ctx, elaborated);
   if (!design) {
     return 1;
   }
@@ -315,8 +319,9 @@ auto RunDumpHir(const CommandContext& ctx) -> int {
   return ctx.sink->HasErrors() ? 1 : 0;
 }
 
-auto RunDumpMir(const CommandContext& ctx) -> int {
-  auto design = DesignOf(ctx);
+auto RunDumpMir(const CommandContext& ctx, frontend::ParseResult& elaborated)
+    -> int {
+  auto design = DesignOf(ctx, elaborated);
   if (!design) {
     return 1;
   }
@@ -338,8 +343,9 @@ auto RunDumpMir(const CommandContext& ctx) -> int {
   return 0;
 }
 
-auto RunDumpLir(const CommandContext& ctx) -> int {
-  auto design = DesignOf(ctx);
+auto RunDumpLir(const CommandContext& ctx, frontend::ParseResult& elaborated)
+    -> int {
+  auto design = DesignOf(ctx, elaborated);
   if (!design) {
     return 1;
   }
@@ -359,7 +365,8 @@ auto RunDumpLir(const CommandContext& ctx) -> int {
   return 0;
 }
 
-auto RunDumpLlvm(const CommandContext& ctx) -> int {
+auto RunDumpLlvm(const CommandContext& ctx, frontend::ParseResult& elaborated)
+    -> int {
   const auto text =
       [](const lir::CompilationUnit& unit,
          diag::DiagnosticSink& sink) -> std::optional<std::string> {
@@ -383,7 +390,7 @@ auto RunDumpLlvm(const CommandContext& ctx) -> int {
   if (!notices) {
     return 1;
   }
-  auto design = DesignOf(ctx);
+  auto design = DesignOf(ctx, elaborated);
   if (!design) {
     return 1;
   }
@@ -399,7 +406,7 @@ auto RunDumpLlvm(const CommandContext& ctx) -> int {
     return 1;
   }
   auto root = compiler::WorkOnDesignRoot(
-      lowered->root_spans, ctx.elaborated->sources, *ctx.sink,
+      lowered->root_spans, elaborated.sources, *ctx.sink,
       [&](const source::PresumedLocs&, diag::DiagnosticSink& refusals) {
         return text(lowered->root, refusals);
       });
@@ -416,7 +423,8 @@ auto RunDumpLlvm(const CommandContext& ctx) -> int {
 // Writes the portable project `emit cpp` produces. The compiler is baked into
 // the project's own build recipe, which is why a command that never builds
 // anything still has to name one.
-auto RunEmitCpp(const CommandContext& ctx) -> int {
+auto RunEmitCpp(const CommandContext& ctx, frontend::ParseResult& elaborated)
+    -> int {
   auto host = ResolveHostBuild(ctx, Backend::kCpp);
   if (!host) {
     return 1;
@@ -430,7 +438,7 @@ auto RunEmitCpp(const CommandContext& ctx) -> int {
     return 1;
   }
   const std::filesystem::path& dir = *ctx.args->out;
-  auto sources = WriteCppSources(ctx, dir, *notices, std::nullopt);
+  auto sources = WriteCppSources(ctx, elaborated, dir, *notices, std::nullopt);
   if (!sources) {
     return 1;
   }
@@ -447,19 +455,6 @@ auto RunEmitCpp(const CommandContext& ctx) -> int {
   }
   fmt::print("emitted: {}\n", dir.string());
   return 0;
-}
-
-// A directory of this invocation's own, which a program is built in and which
-// goes when the command is done with it.
-auto ScratchDir(const CommandContext& ctx)
-    -> std::optional<driver::ScratchDirectory> {
-  auto dir = driver::ScratchDirectory::Create();
-  if (!dir) {
-    ctx.sink->Report(
-        diag::Make(diag::DiagCode::kHostIoError, std::move(dir.error())));
-    return std::nullopt;
-  }
-  return *std::move(dir);
 }
 
 // The design's DPI-C link inputs as the program's link takes them: each source
@@ -592,53 +587,55 @@ auto CppRuntime(
   return linked;
 }
 
-// The C++ backend's program built the plain way: each emitted file compiled
-// at the build's level, and linked with the runtime the build checks for.
+// The way the host compiler optimizes the C++ backend's program whole at the
+// link, where the build asks for that and the compiler accepts a way; nothing
+// where the program is built the plain way. The design's compile and its link
+// both ask, and the probe is an action, so it runs once per compiler.
+auto HostLinkTimeForm(
+    const driver::HostBuild& host, driver::ActionCache& actions)
+    -> std::optional<driver::LinkTimeForm> {
+  switch (host.link_time) {
+    case driver::LinkTimeOptimization::kNone:
+      return std::nullopt;
+    case driver::LinkTimeOptimization::kThin:
+      return driver::AcceptedLinkTimeForm(host, actions);
+  }
+  std::unreachable();
+}
+
+// The C++ backend's program built the plain way: the design's objects linked
+// with the runtime the build checks for.
 auto PlainCppRecipe(
-    std::span<const driver::TranslationUnit> translation_units,
+    std::span<const driver::ActionResult> objects,
     std::span<const driver::DpiLinked> foreign,
-    const std::filesystem::path& project,
     const driver::RuntimeLocation& runtime, const driver::HostBuild& host,
     driver::ActionCache& actions) -> diag::Result<ProgramRecipe> {
-  auto objects = [&] {
-    const profiling::StageScope stage("host compile");
-    return driver::CompileTranslationUnits(
-        project, translation_units, runtime, host, std::nullopt, actions);
-  }();
-  if (!objects) {
-    return std::unexpected(std::move(objects.error()));
-  }
   auto linked = CppRuntime(runtime, host, actions);
   if (!linked) {
     return std::unexpected(std::move(linked.error()));
   }
-  return LinkRecipe(*objects, foreign, *linked, host);
+  return LinkRecipe(objects, foreign, *linked, host);
 }
 
 // The C++ backend's program optimized whole by its host compiler at the link,
-// under `form`, which a probe has accepted: the design's files and the
-// runtime's own sources compiled for that, and linked so.
+// under `form`, which a probe has accepted: the design's objects, compiled for
+// that, linked so with the runtime's own sources compiled the same way.
 auto LinkTimeOptimizedCppRecipe(
     const driver::LinkTimeForm& form,
-    std::span<const driver::TranslationUnit> translation_units,
+    std::span<const driver::ActionResult> design,
     std::span<const driver::DpiLinked> foreign,
-    const std::filesystem::path& project,
     const driver::RuntimeLocation& runtime, const driver::HostBuild& host,
     driver::ActionCache& actions) -> diag::Result<ProgramRecipe> {
-  const profiling::StageScope stage("host compile");
-  auto design = driver::CompileTranslationUnits(
-      project, translation_units, runtime, host, form.compile, actions);
-  if (!design) {
-    return std::unexpected(std::move(design.error()));
-  }
-  auto runtime_objects =
-      driver::CompileRuntimeSources(runtime, host, form.compile, actions);
+  auto runtime_objects = [&] {
+    const profiling::StageScope stage("host compile");
+    return driver::CompileRuntimeSources(runtime, host, form.compile, actions);
+  }();
   if (!runtime_objects) {
     return std::unexpected(std::move(runtime_objects.error()));
   }
   driver::Action action("link, optimizing the whole program");
   std::vector<std::string> linked;
-  for (const driver::ActionResult& object : *design) {
+  for (const driver::ActionResult& object : design) {
     action.InputDigest("object", object.digest);
     linked.push_back(object.path.string());
   }
@@ -669,48 +666,68 @@ auto LinkTimeOptimizedCppRecipe(
       }};
 }
 
-// The C++ backend's program. Each emitted file is compiled by an action
-// reading what the host compiler reads of the project, and the program is
-// linked from what they produced -- with the prebuilt runtime, or the runtime
-// compiled beside it where the build checks the program for a sanitizer, or
-// where the build optimizes at the link, optimized whole with the runtime
-// compiled beside it where the host compiler accepts a way to.
-auto CppProgramRecipe(
-    const CommandContext& ctx, const driver::HostBuild& host,
-    const driver::RuntimeLocation& runtime,
+// The C++ backend's objects of the design: each emitted file compiled by an
+// action reading what the host compiler reads of the project, for the link
+// that optimizes the program whole where the host compiler accepts a way to.
+auto CppProgramObjects(
+    const CommandContext& ctx, frontend::ParseResult& elaborated,
+    const driver::HostBuild& host, const driver::RuntimeLocation& runtime,
     const std::filesystem::path& scratch, driver::ActionCache& actions)
-    -> std::optional<ProgramRecipe> {
+    -> std::optional<program::ProgramObjects> {
   auto notices = ProgramNoticesOf(ctx, runtime);
   if (!notices) {
     return std::nullopt;
   }
   const std::filesystem::path project = scratch / "project";
   auto sources = WriteCppSources(
-      ctx, project, *notices,
+      ctx, elaborated, project, *notices,
       driver::RenderingStore{
-          .actions = &actions, .code_generator = ThisCompiler(ctx)});
+          .actions = &actions,
+          .code_generator = ThisCompiler(ctx.program_path)});
   if (!sources) {
     return std::nullopt;
   }
+  const std::optional<driver::LinkTimeForm> form =
+      HostLinkTimeForm(host, actions);
+  auto objects = [&] {
+    const profiling::StageScope stage("host compile");
+    return driver::CompileTranslationUnits(
+        project, sources->translation_units, runtime, host,
+        form.transform([](const driver::LinkTimeForm& accepted) {
+          return accepted.compile;
+        }),
+        actions);
+  }();
+  if (!objects) {
+    ctx.sink->Report(std::move(objects.error()));
+    return std::nullopt;
+  }
+  return program::ProgramObjects{
+      .objects = *std::move(objects),
+      .dpi_fragments = std::move(sources->dpi_fragments)};
+}
+
+// The C++ backend's program linked from the design's objects -- with the
+// prebuilt runtime, or the runtime compiled beside it where the build checks
+// the program for a sanitizer, or where the build optimizes at the link,
+// optimized whole with the runtime compiled beside it where the host compiler
+// accepts a way to.
+auto CppProgramRecipe(
+    const CommandContext& ctx, const program::ProgramObjects& design,
+    const driver::HostBuild& host, const driver::RuntimeLocation& runtime,
+    const std::filesystem::path& scratch, driver::ActionCache& actions)
+    -> std::optional<ProgramRecipe> {
   auto foreign =
-      BuildDpiLink(ctx, sources->dpi_fragments, runtime, host, project);
+      BuildDpiLink(ctx, design.dpi_fragments, runtime, host, scratch);
   if (!foreign) {
     return std::nullopt;
   }
   auto recipe = [&]() -> diag::Result<ProgramRecipe> {
-    switch (host.link_time) {
-      case driver::LinkTimeOptimization::kNone:
-        break;
-      case driver::LinkTimeOptimization::kThin:
-        if (const auto form = driver::AcceptedLinkTimeForm(host, actions)) {
-          return LinkTimeOptimizedCppRecipe(
-              *form, sources->translation_units, *foreign, project, runtime,
-              host, actions);
-        }
-        break;
+    if (const auto form = HostLinkTimeForm(host, actions)) {
+      return LinkTimeOptimizedCppRecipe(
+          *form, design.objects, *foreign, runtime, host, actions);
     }
-    return PlainCppRecipe(
-        sources->translation_units, *foreign, project, runtime, host, actions);
+    return PlainCppRecipe(design.objects, *foreign, runtime, host, actions);
   }();
   if (!recipe) {
     ctx.sink->Report(std::move(recipe.error()));
@@ -748,7 +765,7 @@ auto LinkTimeOptimizedLlvmRecipe(
     action.Input("runtime flag", flag);
   }
   action.InputExecutable("linker", host.cxx);
-  action.InputExecutable("code generator", ThisCompiler(ctx));
+  action.InputExecutable("code generator", ThisCompiler(ctx.program_path));
   action.Input("level", driver::OptimizationFlag(host.code_gen.optimization));
   AddForeignInputs(action, foreign);
   std::vector<std::filesystem::path> foreign_files = ForeignFiles(foreign);
@@ -794,27 +811,26 @@ auto LinkTimeOptimizedLlvmRecipe(
       }};
 }
 
-// The LLVM backend's program. Each body is taken all the way to its object as
-// it is reached -- what an earlier build kept of that work taken in place of
-// lowering it -- so no body waits on another's, and every form a body passed
-// through is released as it goes.
-auto LlvmProgramRecipe(
-    const CommandContext& ctx, const driver::HostBuild& host,
-    const driver::RuntimeLocation& runtime,
-    const std::filesystem::path& scratch, driver::ActionCache& actions)
-    -> std::optional<ProgramRecipe> {
+// The LLVM backend's objects of the design. Each body is taken all the way to
+// its object as it is reached -- what an earlier build kept of that work taken
+// in place of lowering it -- so no body waits on another's, and every form a
+// body passed through is released as it goes.
+auto LlvmProgramObjects(
+    const CommandContext& ctx, frontend::ParseResult& elaborated,
+    const driver::HostBuild& host, const driver::RuntimeLocation& runtime,
+    driver::ActionCache& actions) -> std::optional<program::ProgramObjects> {
   auto notices = ProgramNoticesOf(ctx, runtime);
   if (!notices) {
     return std::nullopt;
   }
-  auto design = DesignOf(ctx);
+  auto design = DesignOf(ctx, elaborated);
   if (!design) {
     return std::nullopt;
   }
   const program::ObjectBuild objects{
       .code_gen = ctx.args->code_gen,
       .link_time = ctx.args->link_time,
-      .code_generator = ThisCompiler(ctx),
+      .code_generator = ThisCompiler(ctx.program_path),
       .passes = ctx.args->mir_passes,
       .compilation_directory = ctx.root_dir};
   program::ProgramSink sink;
@@ -834,45 +850,71 @@ auto LlvmProgramRecipe(
   auto built = [&] {
     const profiling::StageScope stage("generate root object");
     return compiler::WorkOnDesignRoot(
-        lowered->root_spans, ctx.elaborated->sources, *ctx.sink,
+        lowered->root_spans, elaborated.sources, *ctx.sink,
         [&](const source::PresumedLocs& positions,
             diag::DiagnosticSink& refusals) {
           return std::move(sink).Finish(
               lowered->root, positions, *notices, objects, actions, refusals);
         });
   }();
-  if (!built) {
-    return std::nullopt;
-  }
+  return built;
+}
+
+// The LLVM backend's program linked from the design's objects, by the host
+// alone or optimized whole with the runtime's bitcode first.
+auto LlvmProgramRecipe(
+    const CommandContext& ctx, const program::ProgramObjects& design,
+    const driver::HostBuild& host, const driver::RuntimeLocation& runtime,
+    const std::filesystem::path& scratch, const driver::ActionCache& actions)
+    -> std::optional<ProgramRecipe> {
   auto foreign =
-      BuildDpiLink(ctx, built->dpi_fragments, runtime, host, scratch);
+      BuildDpiLink(ctx, design.dpi_fragments, runtime, host, scratch);
   if (!foreign) {
     return std::nullopt;
   }
   switch (host.link_time) {
     case driver::LinkTimeOptimization::kNone:
       return LinkRecipe(
-          built->objects, *foreign,
+          design.objects, *foreign,
           driver::ExecutionBackendRuntime(
               runtime, ctx.args->code_gen.sanitizer),
           host);
     case driver::LinkTimeOptimization::kThin:
       return LinkTimeOptimizedLlvmRecipe(
-          ctx, built->objects, *foreign, runtime, host, actions);
+          ctx, design.objects, *foreign, runtime, host, actions);
   }
   std::unreachable();
 }
 
+// The design's objects, as `backend` compiles them.
+auto ProgramObjectsFor(
+    const CommandContext& ctx, frontend::ParseResult& elaborated,
+    Backend backend, const driver::HostBuild& host,
+    const driver::RuntimeLocation& runtime,
+    const std::filesystem::path& scratch, driver::ActionCache& actions)
+    -> std::optional<program::ProgramObjects> {
+  switch (backend) {
+    case Backend::kCpp:
+      return CppProgramObjects(
+          ctx, elaborated, host, runtime, scratch, actions);
+    case Backend::kLlvm:
+      return LlvmProgramObjects(ctx, elaborated, host, runtime, actions);
+  }
+  std::unreachable();
+}
+
+// How `backend` links its program from the design's objects.
 auto RecipeFor(
-    const CommandContext& ctx, Backend backend, const driver::HostBuild& host,
+    const CommandContext& ctx, Backend backend,
+    const program::ProgramObjects& design, const driver::HostBuild& host,
     const driver::RuntimeLocation& runtime,
     const std::filesystem::path& scratch, driver::ActionCache& actions)
     -> std::optional<ProgramRecipe> {
   switch (backend) {
     case Backend::kCpp:
-      return CppProgramRecipe(ctx, host, runtime, scratch, actions);
+      return CppProgramRecipe(ctx, design, host, runtime, scratch, actions);
     case Backend::kLlvm:
-      return LlvmProgramRecipe(ctx, host, runtime, scratch, actions);
+      return LlvmProgramRecipe(ctx, design, host, runtime, scratch, actions);
   }
   std::unreachable();
 }
@@ -936,33 +978,65 @@ auto LinkReport(
       failure);
 }
 
-// Places the design's program at `destination`: a copy of the output of the
-// action making it, kept in `store` or performed now and kept there.
-auto PlaceProgram(
-    const CommandContext& ctx, const std::filesystem::path& store,
-    const driver::RuntimeLocation& runtime,
-    const std::filesystem::path& scratch,
-    const std::filesystem::path& destination) -> bool {
-  const Backend backend = ctx.args->backend;
-  auto host = ResolveHostBuild(ctx, backend);
-  if (!host) {
-    return false;
+// The names of the design's tops. The compilation is not const because the
+// front end elaborates its root the first time it is asked for.
+auto TopNames(slang::ast::Compilation& compilation)
+    -> std::vector<std::string> {
+  std::vector<std::string> names;
+  for (const slang::ast::InstanceSymbol* top :
+       compilation.getRoot().topInstances) {
+    names.emplace_back(top->name);
   }
-  // Read before the recipe lowers the design, which takes the front end's
-  // account of it.
-  const std::vector<std::string> uvm_names =
-      UvmForeignNames(*ctx.elaborated->compilation);
-  driver::ActionCache actions(store, scratch, !ctx.args->rebuild);
-  auto recipe = RecipeFor(ctx, backend, *host, runtime, scratch, actions);
+  return names;
+}
+
+// What a build of the program keeps of the part of its work that reading the
+// design decides: the design's objects, what the link reads of the design,
+// and what reading it showed, as it showed it. A later build whose every input
+// answers as it did takes this in place of reading the design, as BuildXL
+// takes a pip's outputs by what the pip read.
+struct DesignRead {
+  program::ProgramObjects design;
+  // Which name the program takes where it is given none.
+  std::vector<std::string> tops;
+  // What a link that made no program tells of the UVM Lyra ships.
+  std::vector<std::string> uvm_names;
+  // The front end's account of the design, then each message of Lyra's own,
+  // and how many of those were warnings, which the count closing the run
+  // includes.
+  std::string front_end_messages;
+  std::vector<std::string> messages;
+  std::uint32_t warnings = 0;
+};
+
+// The design's program ready to be linked: what reading the design made of it,
+// and what its link reads besides.
+struct ProgramToLink {
+  const DesignRead* read;
+  const driver::HostBuild* host;
+  const driver::RuntimeLocation* runtime;
+  driver::ActionCache* actions;
+  std::filesystem::path scratch;
+};
+
+// Places the design's program at `destination`: a copy of the output of the
+// action linking it, kept in the store or performed now and kept there.
+auto PlaceProgram(
+    const CommandContext& ctx, const ProgramToLink& program,
+    const std::filesystem::path& destination) -> bool {
+  const DesignRead& read = *program.read;
+  auto recipe = RecipeFor(
+      ctx, ctx.args->backend, read.design, *program.host, *program.runtime,
+      program.scratch, *program.actions);
   if (!recipe) {
     return false;
   }
-  auto built = actions.Execute(
+  auto built = program.actions->Execute(
       recipe->action,
-      [&uvm_names, link = std::move(recipe->build)](
-          const std::filesystem::path& program) mutable -> diag::Result<void> {
-        return link(program).transform_error([&](driver::LinkFailure failure) {
-          return LinkReport(std::move(failure), uvm_names);
+      [&read, link = std::move(recipe->build)](
+          const std::filesystem::path& linked) mutable -> diag::Result<void> {
+        return link(linked).transform_error([&](driver::LinkFailure failure) {
+          return LinkReport(std::move(failure), read.uvm_names);
         });
       });
   if (!built) {
@@ -979,16 +1053,16 @@ auto PlaceProgram(
 
 // Where `build` writes the program when it was not told: the working
 // directory, under the name the declaration read gives its library, or the
-// design's top where no name was given and it has one. Several tops and no
-// name leave nothing to take, so the program has to be given one.
-auto DefaultProgramPath(const CommandContext& ctx)
+// design's top, of `tops`, where no name was given and it has one. Several
+// tops and no name leave nothing to take, so the program has to be given one.
+auto DefaultProgramPath(
+    const CommandContext& ctx, std::span<const std::string> tops)
     -> std::optional<std::filesystem::path> {
   if (ctx.args->library_name) {
     return std::filesystem::path(*ctx.args->library_name);
   }
-  const auto tops = ctx.elaborated->compilation->getRoot().topInstances;
   if (tops.size() == 1) {
-    return std::filesystem::path(std::string(tops.front()->name));
+    return std::filesystem::path(tops.front());
   }
   ctx.sink->Report(
       diag::Make(
@@ -1000,15 +1074,14 @@ auto DefaultProgramPath(const CommandContext& ctx)
   return std::nullopt;
 }
 
-// Builds the design's program into the place claimed for it, keeping what it
-// builds in `store`. A program the request named is claimed before the design
-// is read; one that takes the design's name is claimed here, which is the
-// first moment that name is known.
+// Links the design's program into the place claimed for it. A program the
+// request named is claimed before the design is read; one that takes the
+// design's name is claimed here, which is the first moment that name is known.
 auto RunBuild(
-    const CommandContext& ctx, const std::filesystem::path& store,
+    const CommandContext& ctx, const ProgramToLink& program,
     std::optional<driver::ClaimedFile> named) -> int {
   if (!named) {
-    const auto destination = DefaultProgramPath(ctx);
+    const auto destination = DefaultProgramPath(ctx, program.read->tops);
     if (!destination) {
       return 1;
     }
@@ -1019,14 +1092,7 @@ auto RunBuild(
     }
     named = *std::move(claimed);
   }
-  auto runtime = ResolveRuntime(ctx);
-  if (!runtime) {
-    return 1;
-  }
-  auto scratch = ScratchDir(ctx);
-  if (!scratch ||
-      !PlaceProgram(
-          ctx, store, *runtime, scratch->Path(), named->WorkingPath())) {
+  if (!PlaceProgram(ctx, program, named->WorkingPath())) {
     return 1;
   }
   if (auto placed = named->Finish(); !placed) {
@@ -1062,38 +1128,6 @@ auto ProgramEnvironment(
       .value = runtime.address_sanitizer.symbolizer.string()}};
 }
 
-// A copy of the design's program that belongs to one run alone, so nothing
-// another process does to what is kept in the store can reach it, and how it
-// is started.
-struct ProgramToRun {
-  driver::ScratchDirectory scratch;
-  driver::ProcessRequest request;
-};
-
-// Builds the design's program for a run, keeping what it builds in `store`.
-auto PlaceProgramToRun(
-    const CommandContext& ctx, const std::filesystem::path& store)
-    -> std::optional<ProgramToRun> {
-  auto runtime = ResolveRuntime(ctx);
-  if (!runtime) {
-    return std::nullopt;
-  }
-  auto scratch = ScratchDir(ctx);
-  if (!scratch) {
-    return std::nullopt;
-  }
-  const std::filesystem::path program = scratch->Path() / "run";
-  if (!PlaceProgram(ctx, store, *runtime, scratch->Path(), program)) {
-    return std::nullopt;
-  }
-  return ProgramToRun{
-      .scratch = *std::move(scratch),
-      .request = driver::ProcessRequest{
-          .exe = program,
-          .args = ctx.args->simulation_args,
-          .environment = ProgramEnvironment(ctx, *runtime)}};
-}
-
 // The request resolved against the design's declaration: everything that is
 // known before the design is read.
 struct Request {
@@ -1114,8 +1148,7 @@ auto RootDir(const Declarations* declared) -> std::filesystem::path {
   }
   std::error_code ec;
   const std::filesystem::path here = std::filesystem::current_path(ec);
-  const std::filesystem::path lies_at =
-      std::filesystem::weakly_canonical(here, ec);
+  const std::filesystem::path lies_at = observed::Resolve(here, ec);
   return ec ? here : lies_at;
 }
 
@@ -1210,76 +1243,314 @@ auto ResolveRequest(const Invocation& invocation) -> std::optional<Request> {
     report(std::move(dpi_inputs.error()));
     return std::nullopt;
   }
+  statistics::RecordWidth(parsed->compile_width);
   return Request{
       .args = *std::move(parsed),
       .dpi_inputs = *std::move(dpi_inputs),
       .root_dir = root_dir};
 }
 
-// Elaborates the design the request describes, printing what the front end
-// said of the source and answering with the design where it arrived at one.
-// Arriving at a design is the whole of what `check` asks. What the front end
-// said is printed before any program is started, so none of it lands among
-// what a program prints.
-auto Elaborate(const Invocation& invocation, const Request& request)
-    -> std::optional<frontend::ParseResult> {
-  statistics::RecordWidth(request.args.compile_width);
+// Elaborates the design resolving the request handed the front end, printing
+// what the front end said of the source, and answers with that and the design
+// where it arrived at one. Arriving at a design is the whole of what `check`
+// asks. What the front end said is printed before any program is started, so
+// none of it lands among what a program prints.
+auto Elaborate(const Invocation& invocation) -> compiler::FrontEndResult {
   auto front_end = [&] {
     const profiling::StageScope stage("front end");
     const status::Phase phase("Elaborating");
     return compiler::RunFrontEnd(*invocation.driver);
   }();
   status::Print(front_end.diagnostics);
-  return std::move(front_end.elaborated);
+  return front_end;
 }
 
-using DesignCommand = std::move_only_function<int(const CommandContext&)>;
+// The sink every message of a run past the request goes into, showing each as
+// it is kept.
+auto SinkFor(const Invocation& invocation) -> diag::DiagnosticSink {
+  return {frontend::ErrorLimit(*invocation.driver), *invocation.report};
+}
 
-// Carries out `command` and answers with its exit code. A failure of the
-// compiler's own that no unit contained ends the command here and joins what
-// the command reported. Work on a unit contains its own failure, which stands
+auto ContextFor(
+    const Invocation& invocation, const Request& request,
+    diag::DiagnosticSink& sink) -> CommandContext {
+  return CommandContext{
+      .args = &request.args,
+      .sink = &sink,
+      .dpi_inputs = request.dpi_inputs,
+      .root_dir = request.root_dir,
+      .program_path = invocation.program_path};
+}
+
+// Carries out `work` and answers with its exit code. A failure of the
+// compiler's own that no unit contained ends the work here and joins what it
+// reported into `sink`. Work on a unit contains its own failure, which stands
 // at a piece of source only that unit's lowering places, so one reaching here
 // stands at none.
-auto Attempt(DesignCommand command, const CommandContext& ctx) -> int {
+auto Attempt(std::move_only_function<int()> work, diag::DiagnosticSink& sink)
+    -> int {
   try {
-    return command(ctx);
+    return work();
   } catch (const std::exception& failure) {
-    ctx.sink->Report(diag::InternalFailure(failure));
+    sink.Report(diag::InternalFailure(failure));
     return kCompilerFailureExit;
   }
 }
 
-// Elaborates the design the request describes and hands it to `command`.
-// Everything the command reports goes into one sink, which shows each message
-// as it is kept and is closed with its count here once the command is done, as
-// clang closes a compile, before a command that did what it was asked says how
-// long it took, as Cargo says its build finished after the count. A failure of
-// the compiler's own anywhere in the run, contained by a unit or not, is what
-// the exit status says.
-auto RunOnRequest(
-    const Invocation& invocation, const Request& request, DesignCommand command)
-    -> int {
-  auto elaborated = Elaborate(invocation, request);
-  if (!elaborated) {
-    return 1;
-  }
-  const Reporter& report = *invocation.report;
-  diag::DiagnosticSink sink(elaborated->error_limit, report);
-  const int exit_code = Attempt(
-      std::move(command), CommandContext{
-                              .args = &request.args,
-                              .elaborated = &*elaborated,
-                              .sink = &sink,
-                              .dpi_inputs = request.dpi_inputs,
-                              .root_dir = request.root_dir,
-                              .program_path = invocation.program_path});
-  status::Print(diag::RenderSummary(sink));
-  const int outcome =
-      sink.HasInternalErrors() ? kCompilerFailureExit : exit_code;
+// Closes a run that showed `counts` and whose work answered `exit_code`: the
+// count, as clang closes a compile, before a run that did what it was asked
+// says how long it took, as Cargo says its build finished after the count. A
+// failure of the compiler's own anywhere in the run, contained by a unit or
+// not, is what the exit status says.
+auto CloseRun(const diag::MessageCounts& counts, int exit_code) -> int {
+  status::Print(diag::RenderSummary(counts));
+  const int outcome = counts.internal_errors ? kCompilerFailureExit : exit_code;
   if (outcome == 0) {
     status::Finished();
   }
   return outcome;
+}
+
+using DesignCommand =
+    std::move_only_function<int(const CommandContext&, frontend::ParseResult&)>;
+
+// Elaborates the design the request describes and hands it to `command`,
+// everything which reports going into one sink.
+auto RunOnRequest(
+    const Invocation& invocation, const Request& request, DesignCommand command)
+    -> int {
+  auto front_end = Elaborate(invocation);
+  if (!front_end.elaborated) {
+    return 1;
+  }
+  diag::DiagnosticSink sink = SinkFor(invocation);
+  const CommandContext ctx = ContextFor(invocation, request, sink);
+  const int exit_code =
+      Attempt([&] { return command(ctx, *front_end.elaborated); }, sink);
+  return CloseRun(diag::CountsOf(sink), exit_code);
+}
+
+// A directory of this invocation's own, which a program is built in and which
+// goes when the command is done with it.
+auto ScratchDir(const Reporter& report)
+    -> std::optional<driver::ScratchDirectory> {
+  auto dir = driver::ScratchDirectory::Create();
+  if (!dir) {
+    report(diag::Make(diag::DiagCode::kHostIoError, std::move(dir.error())));
+    return std::nullopt;
+  }
+  return *std::move(dir);
+}
+
+// The action a build of the program is named by before anything it reads is
+// known, as BuildXL's weak fingerprint names a pip by its command line: this
+// compiler, where it runs, how it shows its messages, and the words of its
+// command line. The words after a standalone `--` go to the program and not to
+// its build, and the command word says only whether the program is run.
+// `--rebuild` asks that what this build keeps replace what was kept for the
+// same build, and `--verify-kept` that it be held against it, so neither is a
+// word of the name that build is kept under.
+auto BuildName(const Invocation& invocation) -> driver::Action {
+  driver::Action name("build the program");
+  name.InputExecutable("compiler", ThisCompiler(invocation.program_path));
+  std::error_code ec;
+  name.Input("working directory", std::filesystem::current_path(ec).string());
+  name.Input("messages", UseColor(*invocation.options) ? "in color" : "plain");
+  for (const std::string& word : invocation.command_line) {
+    if (word != "--rebuild" && word != "--verify-kept") {
+      name.Input("word", word);
+    }
+  }
+  return name;
+}
+
+// The action what reading the design made is kept under: the build's name and
+// the inputs reading the design observed, as BuildXL's strong fingerprint
+// joins the weak one and the observed inputs.
+auto DesignReadAction(
+    const driver::Action& name, std::string_view observed_inputs)
+    -> driver::Action {
+  driver::Action action("read the design");
+  action.InputDigest("build", name.Digest());
+  action.Input("what the build read", observed_inputs);
+  return action;
+}
+
+// What an earlier build named `name` kept of reading the design, where every
+// question one of its sets of observed inputs asked answers now as it did;
+// `asked` holds what this build has already asked. Which question first
+// answered differently in the newest set, where none held, is what the
+// statistics say the build read the design again for.
+auto FindDesignRead(
+    const driver::ActionCache& actions, const driver::Action& name,
+    const observed::Inputs& asked) -> std::optional<DesignRead> {
+  observed::CurrentAnswers now(asked);
+  std::optional<std::string> first_changed;
+  const std::optional<std::string> observed_inputs =
+      actions.FindObservedInputs(name, [&](std::string_view kept) {
+        const auto inputs = observed::DecodeObservedInputs(kept);
+        if (!inputs) {
+          return false;
+        }
+        std::optional<std::string> changed = now.FirstChanged(*inputs);
+        const bool holds = !changed.has_value();
+        if (!first_changed) {
+          first_changed = std::move(changed);
+        }
+        return holds;
+      });
+  std::optional<DesignRead> read =
+      observed_inputs ? actions.FindRecord<DesignRead>(
+                            DesignReadAction(name, *observed_inputs))
+                      : std::nullopt;
+  statistics::RecordKeptBuild(
+      read.has_value(),
+      read.has_value() ? std::nullopt : std::move(first_changed));
+  return read;
+}
+
+// Keeps what reading the design made under the inputs reading it observed.
+// The record goes first, so observed inputs a later build finds name a record
+// that was kept.
+void KeepDesignRead(
+    driver::ActionCache& actions, const driver::Action& name,
+    const std::vector<observed::ObservedInput>& observed_inputs,
+    const DesignRead& read) {
+  const std::string encoded = observed::EncodeObservedInputs(observed_inputs);
+  // What cannot be kept leaves the next build to read the design as this one
+  // did, which fails nothing.
+  if (actions.KeepRecord(DesignReadAction(name, encoded), read)) {
+    actions.KeepObservedInputs(name, encoded);
+  }
+}
+
+// Reads the design and makes its objects, with what the link reads of the
+// design and what reading it showed.
+auto ReadDesign(
+    const Invocation& invocation, const CommandContext& ctx,
+    const driver::HostBuild& host, const driver::RuntimeLocation& runtime,
+    const std::filesystem::path& scratch, driver::ActionCache& actions)
+    -> std::optional<DesignRead> {
+  auto front_end = Elaborate(invocation);
+  if (!front_end.elaborated) {
+    return std::nullopt;
+  }
+  frontend::ParseResult& elaborated = *front_end.elaborated;
+  // Read before the design is lowered, which takes the front end's account of
+  // it.
+  std::vector<std::string> tops = TopNames(*elaborated.compilation);
+  std::vector<std::string> uvm_names = UvmForeignNames(*elaborated.compilation);
+  auto design = ProgramObjectsFor(
+      ctx, elaborated, ctx.args->backend, host, runtime, scratch, actions);
+  if (!design) {
+    return std::nullopt;
+  }
+  std::vector<std::string> messages;
+  for (const diag::DiagnosticSink::Entry& entry : ctx.sink->Entries()) {
+    messages.push_back(invocation.report->Render(entry));
+  }
+  return DesignRead{
+      .design = *std::move(design),
+      .tops = std::move(tops),
+      .uvm_names = std::move(uvm_names),
+      .front_end_messages = std::move(front_end.diagnostics),
+      .messages = std::move(messages),
+      .warnings = ctx.sink->WarningCount()};
+}
+
+// What a command that builds the program does with it once it is ready to be
+// linked: links it and places it.
+using ProgramCommand =
+    std::move_only_function<int(const CommandContext&, const ProgramToLink&)>;
+
+// Where a build of the program works: the store it keeps what it builds in,
+// and the directory of this invocation's own.
+struct BuildPlace {
+  std::filesystem::path store;
+  std::filesystem::path scratch;
+};
+
+// What a build of the program writes: where it works, the store, and each file
+// its command line names for it to write.
+auto WrittenBy(
+    const Invocation& invocation, const Request& request,
+    const BuildPlace& place) -> std::vector<std::filesystem::path> {
+  std::vector<std::filesystem::path> written = {place.scratch, place.store};
+  if (request.args.out) {
+    written.push_back(*request.args.out);
+  }
+  for (const std::optional<std::string>& file :
+       {invocation.options->stats_file, invocation.options->time_trace}) {
+    if (file) {
+      written.emplace_back(*file);
+    }
+  }
+  return written;
+}
+
+// Builds the design's program at `place` and hands it to `command` to place.
+// Where an earlier build of the same name read inputs that all answer now as
+// they did, what it kept of reading the design is taken in place of reading
+// it, and what that build showed then is shown again; otherwise the design is
+// read, and where the whole build succeeds, what reading the design made is
+// kept for the next under the inputs it observed. Those are settled once the
+// design is read, before the link, which is an action of its own named by what
+// it reads. One question answered two ways says an input changed while the
+// design was read, so nothing reading it made follows from one set of inputs,
+// and nothing is kept.
+auto BuildProgram(
+    const Invocation& invocation, const Request& request,
+    const BuildPlace& place, ProgramCommand command) -> int {
+  const std::filesystem::path& scratch = place.scratch;
+  const observed::Inputs& inputs = *invocation.inputs;
+  diag::DiagnosticSink sink = SinkFor(invocation);
+  const CommandContext ctx = ContextFor(invocation, request, sink);
+  std::uint32_t warnings_shown_again = 0;
+  const int exit_code = Attempt(
+      [&]() -> int {
+        auto host = ResolveHostBuild(ctx, request.args.backend);
+        if (!host) {
+          return 1;
+        }
+        auto runtime = ResolveRuntime(ctx);
+        if (!runtime) {
+          return 1;
+        }
+        driver::ActionCache actions(
+            place.store, scratch, request.args.kept_results);
+        const driver::Action name = BuildName(invocation);
+        std::optional<DesignRead> read = FindDesignRead(actions, name, inputs);
+        std::optional<std::vector<observed::ObservedInput>> observed_inputs;
+        if (read) {
+          status::Print(read->front_end_messages);
+          for (const std::string& message : read->messages) {
+            status::Print(message);
+          }
+          warnings_shown_again = read->warnings;
+        } else {
+          read = ReadDesign(invocation, ctx, *host, *runtime, scratch, actions);
+          if (!read) {
+            return 1;
+          }
+          observed_inputs =
+              inputs.Settled(WrittenBy(invocation, request, place));
+        }
+        const int placed = command(
+            ctx, ProgramToLink{
+                     .read = &*read,
+                     .host = &*host,
+                     .runtime = &*runtime,
+                     .actions = &actions,
+                     .scratch = scratch});
+        if (placed == 0 && observed_inputs && !sink.HasErrors()) {
+          KeepDesignRead(actions, name, *observed_inputs, *read);
+        }
+        return placed;
+      },
+      sink);
+  diag::MessageCounts counts = diag::CountsOf(sink);
+  counts.warnings += warnings_shown_again;
+  return CloseRun(counts, exit_code);
 }
 
 // The same for a command that asks nothing of the request before the design is
@@ -1295,7 +1566,7 @@ auto RunOnDesign(const Invocation& invocation, DesignCommand command) -> int {
 // `check` asks only whether the request arrives at a design.
 auto RunCheck(const Invocation& invocation) -> int {
   const auto request = ResolveRequest(invocation);
-  if (!request || !Elaborate(invocation, *request)) {
+  if (!request || !Elaborate(invocation).elaborated) {
     return 1;
   }
   status::Finished();
@@ -1314,10 +1585,17 @@ auto OpenStoreFor(const Invocation& invocation, const Request& request)
   return *std::move(store);
 }
 
-// The store is opened and the program a build was asked to write is claimed
-// before the design is read, so a place that cannot be written costs no
-// compile.
-auto RunBuildCommand(const Invocation& invocation) -> int {
+// Resolves the request of a command that builds the program, opens the store
+// before the design is read, so a store that cannot be written costs no
+// compile, and hands both to `command` with this invocation's own directory.
+auto RunWithBuildPlace(
+    const Invocation& invocation,
+    std::move_only_function<int(const Request&, const BuildPlace&)> command)
+    -> int {
+  auto scratch = ScratchDir(*invocation.report);
+  if (!scratch) {
+    return 1;
+  }
   const auto request = ResolveRequest(invocation);
   if (!request) {
     return 1;
@@ -1326,51 +1604,67 @@ auto RunBuildCommand(const Invocation& invocation) -> int {
   if (!store) {
     return 1;
   }
-  std::optional<driver::ClaimedFile> named;
-  if (request->args.out) {
-    auto claimed = driver::ClaimedFile::Claim(*request->args.out);
-    if (!claimed) {
-      (*invocation.report)(std::move(claimed.error()));
-      return 1;
-    }
-    named = *std::move(claimed);
-  }
-  return RunOnRequest(
-      invocation, *request,
-      [&store, named = std::move(named)](const CommandContext& ctx) mutable {
-        return RunBuild(ctx, *store, std::move(named));
+  return command(
+      *request, BuildPlace{.store = *store, .scratch = scratch->Path()});
+}
+
+// The program a build was asked to write is claimed before the design is read,
+// so a place that cannot be written costs no compile.
+auto RunBuildCommand(const Invocation& invocation) -> int {
+  return RunWithBuildPlace(
+      invocation, [&](const Request& request, const BuildPlace& place) {
+        std::optional<driver::ClaimedFile> named;
+        if (request.args.out) {
+          auto claimed = driver::ClaimedFile::Claim(*request.args.out);
+          if (!claimed) {
+            (*invocation.report)(std::move(claimed.error()));
+            return 1;
+          }
+          named = *std::move(claimed);
+        }
+        return BuildProgram(
+            invocation, request, place,
+            [named = std::move(named)](
+                const CommandContext& ctx,
+                const ProgramToLink& program) mutable {
+              return RunBuild(ctx, program, std::move(named));
+            });
       });
 }
 
-// The store a run keeps what it builds in is opened before the design is read,
-// for the same reason. The build's account of itself is closed before the
-// program starts, so none of it lands among what the program prints, as
+// A run starts a copy of the program in this invocation's own directory, which
+// belongs to this run alone, so nothing another process does to what is kept
+// in the store can reach it. The build's account of itself is closed before
+// the program starts, so none of it lands among what the program prints, as
 // Cargo's `run` ends its build's output before it starts the program.
 auto RunRunCommand(const Invocation& invocation) -> int {
-  const auto request = ResolveRequest(invocation);
-  if (!request) {
-    return 1;
-  }
-  const auto store = OpenStoreFor(invocation, *request);
-  if (!store) {
-    return 1;
-  }
-  std::optional<ProgramToRun> placed;
-  const int built = RunOnRequest(
-      invocation, *request, [&store, &placed](const CommandContext& ctx) {
-        placed = PlaceProgramToRun(ctx, *store);
-        return placed ? 0 : 1;
+  return RunWithBuildPlace(
+      invocation, [&](const Request& request, const BuildPlace& place) {
+        std::optional<driver::ProcessRequest> to_run;
+        const int built = BuildProgram(
+            invocation, request, place,
+            [&](const CommandContext& ctx, const ProgramToLink& program) {
+              std::filesystem::path copy = place.scratch / "run";
+              if (!PlaceProgram(ctx, program, copy)) {
+                return 1;
+              }
+              to_run = driver::ProcessRequest{
+                  .exe = std::move(copy),
+                  .args = ctx.args->simulation_args,
+                  .environment = ProgramEnvironment(ctx, *program.runtime)};
+              return 0;
+            });
+        if (!to_run || built != 0) {
+          return built;
+        }
+        auto exit_code = driver::RunProcessStreaming(*to_run);
+        if (!exit_code) {
+          (*invocation.report)(diag::Make(
+              diag::DiagCode::kHostIoError, std::move(exit_code.error())));
+          return 1;
+        }
+        return *exit_code;
       });
-  if (!placed || built != 0) {
-    return built;
-  }
-  auto exit_code = driver::RunProcessStreaming(placed->request);
-  if (!exit_code) {
-    (*invocation.report)(
-        diag::Make(diag::DiagCode::kHostIoError, std::move(exit_code.error())));
-    return 1;
-  }
-  return *exit_code;
 }
 
 // The directory a project is emitted into is made before the design is read,
@@ -1478,7 +1772,11 @@ auto RunCommand(const Invocation& invocation) -> int {
     case CommandKind::kCheck:
       return RunCheck(invocation);
     case CommandKind::kDumpAst:
-      return RunOnDesign(invocation, RunDumpAst);
+      return RunOnDesign(
+          invocation,
+          [](const CommandContext&, frontend::ParseResult& elaborated) {
+            return RunDumpAst(elaborated);
+          });
     case CommandKind::kDumpHir:
       return RunOnDesign(invocation, RunDumpHir);
     case CommandKind::kDumpMir:

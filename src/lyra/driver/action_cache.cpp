@@ -22,8 +22,10 @@
 
 #include <llvm/Support/MemoryBuffer.h>
 
+#include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diag_code.hpp"
-#include "lyra/driver/file_output.hpp"
+#include "lyra/observed/inputs.hpp"
+#include "lyra/paths/within.hpp"
 #include "lyra/source/source_manager.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/stable_hash/fingerprint.hpp"
@@ -47,33 +49,70 @@ constexpr std::string_view kTrimMarker = "trimmed";
 constexpr std::string_view kActionCacheDir = "ac";
 constexpr std::string_view kContentDir = "cas";
 
+// The inputs builds observed, a directory for each name a build goes by before
+// it reads anything, holding one file per set of observed inputs named by its
+// digest.
+constexpr std::string_view kObservedInputsDir = "observed";
+
 // What a link optimizing a whole program compiled per module, one directory
 // for each layout a link may keep it in.
 constexpr std::string_view kLlvmLinkTimeDir = "thinlto";
 constexpr std::string_view kGccLinkTimeDir = "gcc-lto";
 
+// The files of the directory `dir` named by key.
+void AddFilesOf(
+    const std::filesystem::path& dir,
+    std::vector<std::filesystem::path>& entries) {
+  std::error_code ec;
+  for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+    std::error_code entry_ec;
+    if (entry.is_regular_file(entry_ec)) {
+      entries.push_back(entry.path());
+    }
+  }
+}
+
+// The directory of each name a build goes by that holds observed inputs.
+auto BuildNamesOf(const std::filesystem::path& store)
+    -> std::vector<std::filesystem::path> {
+  std::vector<std::filesystem::path> names;
+  std::error_code ec;
+  for (const auto& name :
+       std::filesystem::directory_iterator(store / kObservedInputsDir, ec)) {
+    names.push_back(name.path());
+  }
+  return names;
+}
+
 // Every entry the store trims: each file in each directory whose files are
-// named by key and laid out flat.
+// named by key, and each set of observed inputs under each name a build goes
+// by.
 auto EntriesOf(const std::filesystem::path& store)
     -> std::vector<std::filesystem::path> {
   std::vector<std::filesystem::path> entries;
   for (const std::string_view dir :
        {kActionCacheDir, kContentDir, kLlvmLinkTimeDir}) {
-    std::error_code ec;
-    for (const auto& entry :
-         std::filesystem::directory_iterator(store / dir, ec)) {
-      std::error_code entry_ec;
-      if (entry.is_regular_file(entry_ec)) {
-        entries.push_back(entry.path());
-      }
-    }
+    AddFilesOf(store / dir, entries);
+  }
+  for (const std::filesystem::path& name : BuildNamesOf(store)) {
+    AddFilesOf(name, entries);
   }
   return entries;
 }
 
+// Removes the directory of each name a build goes by that no longer holds any
+// observed inputs; one a concurrent build has just written into is not empty,
+// and stays.
+void RemoveEmptyBuildNames(const std::filesystem::path& store) {
+  for (const std::filesystem::path& name : BuildNamesOf(store)) {
+    std::error_code ec;
+    std::filesystem::remove(name, ec);
+  }
+}
+
 // Read as a compiler reads its inputs, mapped when large and read whole when
-// small, so hashing a file costs its bytes once; a link hashes the whole
-// runtime library on every build. A file that cannot be read is the empty text.
+// small, so hashing a file costs its bytes once. A file that cannot be read is
+// the empty text.
 auto ReadWholeFile(const std::filesystem::path& path)
     -> std::unique_ptr<llvm::MemoryBuffer> {
   auto buffer = llvm::MemoryBuffer::getFile(path.string());
@@ -81,6 +120,16 @@ auto ReadWholeFile(const std::filesystem::path& path)
     return llvm::MemoryBuffer::getMemBuffer("", path.string());
   }
   return std::move(*buffer);
+}
+
+// The digest of a file an action reads, which a build that skips the action
+// still has to see unchanged. A file that cannot be read is the empty text, so
+// it names the same way every time rather than failing a build that may not
+// need it.
+auto DigestOfInputFile(const std::filesystem::path& file)
+    -> stable_hash::Fingerprint {
+  return observed::DigestFile(file).value_or(
+      stable_hash::FingerprintOfText({}));
 }
 
 void MarkUsed(const std::filesystem::path& entry) {
@@ -208,6 +257,7 @@ void TrimStore(const std::filesystem::path& store) {
       std::filesystem::remove(entry, entry_ec);
     }
   }
+  RemoveEmptyBuildNames(store);
 }
 
 // Performs the step and keeps what it produced. An output that cannot be kept
@@ -287,7 +337,7 @@ auto RegisteredHome() -> std::optional<std::filesystem::path> {
 
 }  // namespace
 
-Action::Action(std::string_view step) {
+Action::Action(std::string_view step) : step_(step) {
   Input("step", step);
 }
 
@@ -304,25 +354,12 @@ void Action::InputDigest(
 
 void Action::InputFile(
     std::string_view label, const std::filesystem::path& file) {
-  Input(label, ReadWholeFile(file)->getBuffer());
+  InputDigest(label, DigestOfInputFile(file));
 }
 
 void Action::InputExecutable(
     std::string_view label, const std::filesystem::path& exe) {
-  std::error_code resolve_ec;
-  const std::filesystem::path resolved =
-      std::filesystem::canonical(exe, resolve_ec);
-  // A file that cannot be read answers the same sentinel every time, so it
-  // names consistently rather than failing a build that may not need it.
-  std::error_code read_ec;
-  const std::filesystem::directory_entry file(
-      resolve_ec ? exe : resolved, read_ec);
-  Input(label, file.path().string());
-  Input(
-      "changed",
-      std::format(
-          "{}", file.last_write_time(read_ec).time_since_epoch().count()));
-  Input("size", std::format("{}", file.file_size(read_ec)));
+  Input(label, observed::IdentifyExecutable(exe));
 }
 
 auto Action::Digest() const -> stable_hash::Fingerprint {
@@ -337,7 +374,7 @@ auto DigestOfFiles(
   for (const auto& file : files) {
     const auto normal = file.lexically_normal();
     const auto named_as =
-        IsWithin(root, normal)
+        paths::IsWithin(root, normal)
             ? normal.lexically_relative(root.lexically_normal())
             : normal;
     named.emplace_back(named_as.generic_string(), normal);
@@ -349,23 +386,17 @@ auto DigestOfFiles(
   hasher.AddNumber(named.size());
   for (const auto& [name, file] : named) {
     hasher.AddText(name);
-    hasher.AddText(ReadWholeFile(file)->getBuffer());
+    hasher.AddFingerprint(DigestOfInputFile(file));
   }
   return hasher.Finish();
 }
 
 auto DigestOfTree(const std::filesystem::path& root)
     -> stable_hash::Fingerprint {
-  std::vector<std::filesystem::path> files;
+  // A tree that cannot be read whole digests what could be read, which an
+  // edit to the tree still changes.
   std::error_code ec;
-  for (const auto& entry : std::filesystem::recursive_directory_iterator(
-           root, std::filesystem::directory_options::follow_directory_symlink,
-           ec)) {
-    if (entry.is_regular_file()) {
-      files.push_back(entry.path());
-    }
-  }
-  return DigestOfFiles(root, files);
+  return DigestOfFiles(root, observed::FilesUnder(root, ec));
 }
 
 auto DigestOfLineTables(const source::LineTables& lines)
@@ -428,19 +459,37 @@ class ActionCache::Claim {
 };
 
 ActionCache::ActionCache(
-    std::filesystem::path store, std::filesystem::path scratch, bool reuse_kept)
-    : store_(std::move(store)),
-      scratch_(std::move(scratch)),
-      reuse_kept_(reuse_kept) {
+    std::filesystem::path store, std::filesystem::path scratch,
+    KeptResults kept)
+    : store_(std::move(store)), scratch_(std::move(scratch)), kept_(kept) {
+}
+
+auto ActionCache::TakesKept() const -> bool {
+  switch (kept_) {
+    case KeptResults::kTake:
+      return true;
+    case KeptResults::kReplace:
+    case KeptResults::kVerify:
+      return false;
+  }
+  std::unreachable();
 }
 
 auto ActionCache::Execute(const Action& action, ActionStep step)
     -> diag::Result<ActionResult> {
   const stable_hash::Fingerprint digest = action.Digest();
-  if (reuse_kept_) {
-    if (auto kept = Kept(store_, digest)) {
-      return *std::move(kept);
-    }
+  std::optional<ActionResult> to_verify;
+  switch (kept_) {
+    case KeptResults::kTake:
+      if (auto kept = Kept(store_, digest)) {
+        return *std::move(kept);
+      }
+      break;
+    case KeptResults::kReplace:
+      break;
+    case KeptResults::kVerify:
+      to_verify = Kept(store_, digest);
+      break;
   }
   if (auto shared = AwaitOrClaim(digest)) {
     return *std::move(shared);
@@ -448,16 +497,72 @@ auto ActionCache::Execute(const Action& action, ActionStep step)
   Claim claim(*this, digest);
   diag::Result<ActionResult> result =
       Perform(store_, scratch_, digest, std::move(step));
+  if (result && to_verify && result->digest != to_verify->digest) {
+    throw InternalError(
+        std::format(
+            "the store keeps for '{}' an output other than what performing it "
+            "makes now, so the step reads something the action does not name, "
+            "or makes other bytes from the same inputs",
+            action.Step()));
+  }
   claim.Settle(result);
   return result;
 }
 
 auto ActionCache::Find(const Action& action) const
     -> std::optional<ActionResult> {
-  if (!reuse_kept_) {
+  if (!TakesKept()) {
     return std::nullopt;
   }
   return Kept(store_, action.Digest());
+}
+
+void ActionCache::KeepObservedInputs(
+    const Action& build, std::string_view observed) {
+  const std::filesystem::path entry =
+      store_ / kObservedInputsDir / stable_hash::HexOf(build.Digest()) /
+      stable_hash::HexOf(stable_hash::FingerprintOfText(observed));
+  std::error_code ec;
+  if (std::filesystem::is_regular_file(entry, ec)) {
+    MarkUsed(entry);
+    return;
+  }
+  // Inputs that cannot be kept leave the next build to compile as this one
+  // did, which fails nothing.
+  if (KeepAt(entry, observed)) {
+    TrimStore(store_);
+  }
+}
+
+auto ActionCache::FindObservedInputs(
+    const Action& build,
+    const std::function<bool(std::string_view observed)>& holds) const
+    -> std::optional<std::string> {
+  if (!TakesKept()) {
+    return std::nullopt;
+  }
+  std::vector<std::filesystem::path> kept;
+  AddFilesOf(
+      store_ / kObservedInputsDir / stable_hash::HexOf(build.Digest()), kept);
+  std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>>
+      by_use;
+  by_use.reserve(kept.size());
+  for (std::filesystem::path& entry : kept) {
+    std::error_code ec;
+    const auto used = std::filesystem::last_write_time(entry, ec);
+    if (!ec) {
+      by_use.emplace_back(used, std::move(entry));
+    }
+  }
+  std::ranges::sort(by_use, std::ranges::greater{});
+  for (const auto& [used, entry] : by_use) {
+    std::string observed(ReadWholeFile(entry)->getBuffer());
+    if (holds(observed)) {
+      MarkUsed(entry);
+      return observed;
+    }
+  }
+  return std::nullopt;
 }
 
 auto ActionCache::Content(const stable_hash::Fingerprint& digest) const
@@ -497,7 +602,7 @@ void ActionCache::Evict(const ActionResult& result) const {
 
 auto ActionCache::LinkTimeCacheDir(LinkTimeCache layout) const
     -> std::optional<std::filesystem::path> {
-  if (!reuse_kept_) {
+  if (!TakesKept()) {
     return std::nullopt;
   }
   switch (layout) {
@@ -621,6 +726,7 @@ auto ClearStore(const std::optional<std::filesystem::path>& located)
       ++removed;
     }
   }
+  RemoveEmptyBuildNames(store);
   return removed;
 }
 
