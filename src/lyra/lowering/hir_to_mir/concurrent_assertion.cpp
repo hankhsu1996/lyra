@@ -303,7 +303,7 @@ class OneTickTest {
         Overloaded{
             [&](const support::SequenceProperty& sequence)
                 -> diag::Result<OneTickAnswer> {
-              auto matched = Matches(sequence.start)(at);
+              auto matched = Evaluate(at, Matches(sequence.start));
               if (!matched) return std::unexpected(std::move(matched.error()));
               return OneTickAnswer{
                   .holds = DeclareLocal(at, *matched),
@@ -326,7 +326,7 @@ class OneTickTest {
             },
             [&](const support::ImplicationProperty& implication)
                 -> diag::Result<OneTickAnswer> {
-              auto matched = Matches(implication.antecedent)(at);
+              auto matched = Evaluate(at, Matches(implication.antecedent));
               if (!matched) return std::unexpected(std::move(matched.error()));
               return Selected(
                   at, *matched, implication.consequent, std::nullopt);
@@ -491,69 +491,109 @@ class OneTickTest {
     throw InternalError("OneTickTest: a connective there is none of");
   }
 
-  // Whether a thread entering `node` matches at this tick, each Boolean read
-  // only where the ones before it on its way left the match open.
-  auto Matches(support::SequenceNodeId node) -> Evaluation {
-    return [this, node](const WalkFrame& at) -> diag::Result<mir::ExprId> {
-      const auto all = [&](std::vector<Evaluation> terms) {
-        return InOrder(at, true, std::move(terms));
-      };
-      return std::visit(
-          Overloaded{
-              [&](const support::TestNode& test) {
-                return all({Condition(test.condition), AnyNext(test.then)});
-              },
-              [&](const support::ForkNode& fork) {
-                return AnyNext(fork.then)(at);
-              },
-              [&](const support::MatchNode&) -> diag::Result<mir::ExprId> {
-                return BuildMachineBool(Unit(), at.Builder(), true);
-              },
-              [&](const support::IntersectNode& intersect) {
-                return all(
-                    {Matches(intersect.left), Matches(intersect.right),
-                     AnyNext(intersect.then)});
-              },
-              // An operand admitting an empty match stands matched from the
-              // tick the thread arrives (LRM 16.9.5).
-              [&](const support::AndNode& both) {
-                std::vector<Evaluation> terms;
-                if (!both.left_matches_empty)
-                  terms.push_back(Matches(both.left));
-                if (!both.right_matches_empty) {
-                  terms.push_back(Matches(both.right));
-                }
-                terms.push_back(AnyNext(both.then));
-                return all(std::move(terms));
-              },
-              [&](const support::FirstMatchNode& first) {
-                return all({Matches(first.operand), AnyNext(first.then)});
-              },
-              [](const support::DelayNode&) { return Unmatched(); },
-              [](const support::CountNode&) { return Unmatched(); },
-              [](const support::RepeatStartNode&) { return Unmatched(); },
-              [](const support::RepeatEndNode&) { return Unmatched(); },
-              [](const support::ActionNode&) { return Unmatched(); }},
-          compiled_->program.sequences.at(node.value));
-    };
+  // Whether every one of `terms` holds, where `all`, or any does, before the
+  // code reading them is written. A term that is itself the same kind of
+  // question joins this one's terms rather than standing as one term, as
+  // `a && b && c` is one chain of tests, so a sequence's depth of nesting
+  // leaves the code it decides at one depth.
+  struct InOrderTerms {
+    bool all = true;
+    std::vector<Evaluation> terms;
+  };
+
+  auto Joined(bool all, std::vector<InOrderTerms> parts) -> InOrderTerms {
+    InOrderTerms joined{.all = all, .terms = {}};
+    for (InOrderTerms& part : parts) {
+      // One term asks the same whichever kind it stands in.
+      if (part.all == all || part.terms.size() == 1) {
+        std::ranges::move(part.terms, std::back_inserter(joined.terms));
+      } else if (part.terms.empty()) {
+        // No terms of the other kind is the one constant that settles this
+        // kind -- true among any, false among all -- whatever the rest say.
+        return std::move(part);
+      } else {
+        joined.terms.emplace_back(
+            [this, part = std::move(part)](const WalkFrame& at) {
+              return Evaluate(at, part);
+            });
+      }
+    }
+    return joined;
   }
 
-  [[noreturn]] static auto Unmatched() -> diag::Result<mir::ExprId> {
+  auto Evaluate(const WalkFrame& at, const InOrderTerms& question)
+      -> diag::Result<mir::ExprId> {
+    return InOrder(at, question.all, question.terms);
+  }
+
+  // Whether a thread entering `node` matches at this tick, each Boolean read
+  // only where the ones before it on its way left the match open.
+  auto Matches(support::SequenceNodeId node) -> InOrderTerms {
+    return std::visit(
+        Overloaded{
+            [&](const support::TestNode& test) {
+              return Joined(
+                  true, {InOrderTerms{
+                             .all = true, .terms = {Condition(test.condition)}},
+                         AnyNext(test.then)});
+            },
+            [&](const support::ForkNode& fork) { return AnyNext(fork.then); },
+            [](const support::MatchNode&) {
+              return InOrderTerms{.all = true, .terms = {}};
+            },
+            [&](const support::IntersectNode& intersect) {
+              return Joined(
+                  true, {Matches(intersect.left), Matches(intersect.right),
+                         AnyNext(intersect.then)});
+            },
+            // An operand admitting an empty match stands matched from the
+            // tick the thread arrives (LRM 16.9.5).
+            [&](const support::AndNode& both) {
+              std::vector<InOrderTerms> parts;
+              if (!both.left_matches_empty) parts.push_back(Matches(both.left));
+              if (!both.right_matches_empty) {
+                parts.push_back(Matches(both.right));
+              }
+              parts.push_back(AnyNext(both.then));
+              return Joined(true, std::move(parts));
+            },
+            [&](const support::FirstMatchNode& first) {
+              return Joined(
+                  true, {Matches(first.operand), AnyNext(first.then)});
+            },
+            [](const support::DelayNode&) -> InOrderTerms {
+              return Unmatched();
+            },
+            [](const support::CountNode&) -> InOrderTerms {
+              return Unmatched();
+            },
+            [](const support::RepeatStartNode&) -> InOrderTerms {
+              return Unmatched();
+            },
+            [](const support::RepeatEndNode&) -> InOrderTerms {
+              return Unmatched();
+            },
+            [](const support::ActionNode&) -> InOrderTerms {
+              return Unmatched();
+            }},
+        compiled_->program.sequences.at(node.value));
+  }
+
+  [[noreturn]] static auto Unmatched() -> InOrderTerms {
     throw InternalError(
         "OneTickTest: a sequence reaching past the tick it is entered at, "
         "which support::IsOneTickProperty answers no for");
   }
 
   // Whether any way on from a node matches at this tick.
-  auto AnyNext(const std::vector<support::SequenceEdge>& edges) -> Evaluation {
-    std::vector<Evaluation> terms;
-    terms.reserve(edges.size());
+  auto AnyNext(const std::vector<support::SequenceEdge>& edges)
+      -> InOrderTerms {
+    std::vector<InOrderTerms> parts;
+    parts.reserve(edges.size());
     for (const support::SequenceEdge& edge : edges) {
-      terms.push_back(Matches(edge.to));
+      parts.push_back(Matches(edge.to));
     }
-    return [this, terms = std::move(terms)](const WalkFrame& at) {
-      return InOrder(at, false, terms);
-    };
+    return Joined(false, std::move(parts));
   }
 
   auto Condition(support::ConditionId condition) -> Evaluation {
@@ -567,7 +607,7 @@ class OneTickTest {
 
   // Whether every one of `terms` holds, where `all`, or any does, each
   // evaluated only where the ones before it left the answer open.
-  auto InOrder(const WalkFrame& at, bool all, std::vector<Evaluation> terms)
+  auto InOrder(const WalkFrame& at, bool all, std::span<const Evaluation> terms)
       -> diag::Result<mir::ExprId> {
     const mir::LocalId held = Flag(at, all);
     auto assigned = all ? AssignAllHoldInOrder(Unit(), at, held, terms)
@@ -883,9 +923,14 @@ auto BuildAttemptClosure(
                     Word(block, word_type, 1)))});
   };
 
+  // The storage answers a one-tick property by asking the closure for its
+  // outcome alone, and any other by asking for each Boolean as its evaluation
+  // reaches it, so each closure holds the code of the one way it is asked.
+  const bool one_tick = support::IsOneTickProperty(code.compiled->program);
   const ArmBody condition_asked =
       [&](const WalkFrame& in) -> diag::Result<mir::Block> {
     mir::Block block;
+    if (one_tick) return block;
     const WalkFrame at = in.WithBlock(&block);
     const auto& conditions = code.compiled->conditions;
     std::vector<ValueArm> arms;
@@ -1115,7 +1160,7 @@ auto BuildAttemptClosure(
   const ArmBody one_tick_outcome =
       [&](const WalkFrame& in) -> diag::Result<mir::Block> {
     mir::Block block;
-    if (!support::IsOneTickProperty(code.compiled->program)) return block;
+    if (!one_tick) return block;
     const WalkFrame at = in.WithBlock(&block);
     OneTickTest test(action, *code.compiled);
     auto settled = test.Property(at, code.compiled->program.root);
