@@ -8,7 +8,6 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/lir/class_id.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/function.hpp"
 #include "lyra/lir/type.hpp"
@@ -116,8 +115,6 @@ auto MakesValue(const Rvalue& value) -> bool {
           },
           [](const CastInstr&) { return false; },
           [](const AggregateInstr&) { return true; },
-          [](const ClosureInstr&) { return true; },
-          [](const TaggedUnionInstr&) { return true; },
           [](const DiscriminantInstr&) { return true; },
           [](const BinaryInstr&) { return true; },
           [](const UnaryInstr&) { return true; },
@@ -169,12 +166,20 @@ auto PlaceType(
               current = *element;
             },
             [&](const ComponentProjection& projection) {
+              if (const auto* array =
+                      unit.types.Get(current).As<UnpackedArrayType>()) {
+                if (projection.index.value >= array->size) {
+                  throw InternalError("lir: component step out of range");
+                }
+                current = array->element_type;
+                return;
+              }
               const std::optional<std::span<const TypeId>> components =
                   ComponentTypes(unit, current);
               if (!components.has_value()) {
                 throw InternalError(
                     "lir: a component step over a type that is neither a "
-                    "product nor a union");
+                    "product, a union nor a fixed-size array");
               }
               if (projection.index.value >= components->size()) {
                 throw InternalError("lir: component step out of range");

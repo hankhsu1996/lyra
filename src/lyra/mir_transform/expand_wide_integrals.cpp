@@ -135,7 +135,7 @@ auto ExpandWideIntegralsOnBody(
   const RebuildRules rules{.expr = [&](BlockRebuild& rebuild, mir::ExprId id) {
     return expander.Node(rebuild, id);
   }};
-  return RebuildCode(code, rules);
+  return RebuildCode(context.unit->types, code, rules);
 }
 
 }  // namespace lyra::mir_transform

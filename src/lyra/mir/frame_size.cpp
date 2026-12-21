@@ -271,7 +271,7 @@ auto ValuesAFrameKeeps(const CompilationUnit& unit, const Block& block)
   std::vector<bool> made(block.exprs.size(), false);
   for (const Expr& expr : block.exprs) {
     ForEachOperand(expr.data, [&](ExprId operand, OperandUse) {
-      switch (WhereOperandIsMade(expr.data, operand)) {
+      switch (WhereOperandIsMade(unit.types, expr, operand)) {
         case OperandMadeIn::kWhereTaken:
           made.at(operand.value) = true;
           break;

@@ -108,10 +108,11 @@ Stated positively: each fixes one rule, and what is allowed or forbidden follows
    _Serves lowering the invoke body before every capture is known: captures are discovered while the
    body is lowered._
 
-7. **field_order and initializer evaluation order are independent.** field_order orders the fields
-   for declaration / emission; a closure construction's `field_inits` carries the source-semantic
-   evaluation order (a side-effecting source is a sequenced temporary first). Neither derives from
-   the other, and reordering by field_order must never change initializer evaluation order.
+7. **A closure's captures are made in field_order, after every source is evaluated.** A
+   side-effecting source is a sequenced temporary first, in the order the source wrote it, so each
+   capture's initializer only reads a binding already made; each capture is then made where its
+   field lies, in field_order, as a braced initializer makes its members. Which order the captures
+   are made in therefore changes no answer.
 
 8. **Every reference to a lifted local resolves through its one handle.** Placement -- flat stack
    frame, inline coroutine frame, shared-owned cell -- is not source-semantic, and whichever it is,
@@ -238,9 +239,10 @@ Each names the requirement it fails.
 - **A closure-specific capture id space, a capture-read node distinct from field access, or a
   positional tuple standing in for the environment,** fails invariant 6: a positional field is only
   known once every capture is, so the body would be rebuilt after it was lowered.
-- **A field's emission-order position or physical offset used as its identity, a canonical-ordering
-  pass that rewrites the invoke body, or field_order used to reorder initializer evaluation,** fails
-  invariants 6 and 7.
+- **A field's emission-order position or physical offset used as its identity, or a
+  canonical-ordering pass that rewrites the invoke body,** fails invariant 6.
+- **A capture's initializer that evaluates a source with an effect** fails invariant 7: making the
+  captures in field_order would then move that effect out of the order the source wrote.
 - **A lifted local some reference reaches in the frame while another reaches it through the handle**
   fails invariant 8.
 - **A lifted local reached through the managed reference, or a class handle reached through the

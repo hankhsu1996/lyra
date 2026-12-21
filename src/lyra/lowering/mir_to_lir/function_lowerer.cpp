@@ -1,5 +1,7 @@
 #include "lyra/lowering/mir_to_lir/function_lowerer.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -33,6 +35,7 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/object_operand.hpp"
+#include "lyra/mir/operand_use.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/storage_part.hpp"
 #include "lyra/mir/type.hpp"
@@ -290,7 +293,7 @@ void FunctionLowerer::BindParam(mir::LocalId param, lir::ValueId argument) {
   const lir::ValueId slot = OpenLocalSlot(param, type);
   AssignFrom(LocalPlace(slot), lir::Use{.value = argument});
   if (NeedsEnd(type)) {
-    OpenScope(EndSlot{.slot = slot});
+    OpenScope(EndValueAt{.place = LocalPlace(slot)});
   }
 }
 
@@ -782,10 +785,6 @@ void FunctionLowerer::EmitValueEnd(lir::Operand value) {
           .target = lir::EndValueTarget{}, .args = {std::move(value)}});
 }
 
-void FunctionLowerer::EmitSlotValueEnd(lir::ValueId slot) {
-  EmitValueEnd(Load(LocalPlace(slot), fn_.values.Get(slot).type));
-}
-
 void FunctionLowerer::MarkStorage(lir::StorageInstr::Op op, lir::ValueId of) {
   EmitStatement(lir::StorageInstr{.op = op, .of = of});
 }
@@ -801,8 +800,8 @@ void FunctionLowerer::EmitCleanup(const EndValue& end) {
   }
 }
 
-void FunctionLowerer::EmitCleanup(const EndSlot& end) {
-  EmitSlotValueEnd(end.slot);
+void FunctionLowerer::EmitCleanup(const EndValueAt& end) {
+  EmitValueEnd(Load(end.place, lir::PlaceType(unit_->Lir(), fn_, end.place)));
 }
 
 void FunctionLowerer::EmitCleanup(const StorageDead& dead) {
@@ -841,18 +840,6 @@ auto FunctionLowerer::ConsumeIntoTransient(lir::Operand value) -> lir::Rvalue {
   return lir::UseInstr{.operand = HandOn(std::move(value))};
 }
 
-auto FunctionLowerer::ConsumeIntoStorage(lir::Operand value)
-    -> lir::AggregateOperand {
-  if (IsConsumedByCopy(value)) {
-    return lir::CopyOperand{.value = std::move(value)};
-  }
-  if (const std::optional<std::size_t> owed = OwedEndAt(value)) {
-    OweOnlyBytesAt(*owed);
-    return lir::MoveOperand{.value = std::move(value)};
-  }
-  return lir::MoveOperand{.value = HandOn(std::move(value))};
-}
-
 void FunctionLowerer::AssignFrom(
     lir::Destination destination, lir::Operand value) {
   std::visit(
@@ -862,22 +849,21 @@ void FunctionLowerer::AssignFrom(
           [&](lir::Transient& defined) {
             Assign(defined, ConsumeIntoTransient(std::move(value)));
           },
-          // Put into storage, it is built there as a composite's part is.
           [&](lir::Place& place) {
+            if (IsConsumedByCopy(value)) {
+              Assign(
+                  std::move(place), lir::CallInstr{
+                                        .target = lir::CopyValueTarget{},
+                                        .args = {std::move(value)}});
+              return;
+            }
+            if (const std::optional<std::size_t> owed = OwedEndAt(value)) {
+              OweOnlyBytesAt(*owed);
+            } else {
+              value = HandOn(std::move(value));
+            }
             Assign(
-                std::move(place),
-                std::visit(
-                    Overloaded{
-                        [](lir::CopyOperand copied) -> lir::Rvalue {
-                          return lir::CallInstr{
-                              .target = lir::CopyValueTarget{},
-                              .args = {std::move(copied.value)}};
-                        },
-                        [](lir::MoveOperand moved) -> lir::Rvalue {
-                          return lir::UseInstr{
-                              .operand = std::move(moved.value)};
-                        }},
-                    ConsumeIntoStorage(std::move(value))));
+                std::move(place), lir::UseInstr{.operand = std::move(value)});
           }},
       destination);
 }
@@ -940,7 +926,7 @@ auto FunctionLowerer::OwedEndOfLocal(mir::LocalId local) const
   }
   const auto owed = owed_end_.find(binding->slot);
   if (owed == owed_end_.end() ||
-      !std::holds_alternative<EndSlot>(*OwedAt(owed->second))) {
+      !std::holds_alternative<EndValueAt>(*OwedAt(owed->second))) {
     return std::nullopt;
   }
   return owed->second;
@@ -988,8 +974,8 @@ void FunctionLowerer::PassEndAt(std::size_t index) {
 }
 
 void FunctionLowerer::OweOnlyStorageAt(std::size_t index) {
-  const lir::ValueId slot = std::get<EndSlot>(*OwedAt(index)).slot;
-  const lir::Operand box = Load(LocalPlace(slot), fn_.values.Get(slot).type);
+  const lir::Place& held = std::get<EndValueAt>(*OwedAt(index)).place;
+  const lir::Operand box = Load(held, lir::PlaceType(unit_->Lir(), fn_, held));
   PassEndAt(index);
   scopes_[index].entry =
       Owed{.cleanup = cleanups_.Add(ReleaseStorage{.storage = box})};
@@ -1053,7 +1039,7 @@ auto FunctionLowerer::DeclareLocal(
     return closed;
   }
   if (NeedsEnd(type)) {
-    OpenScope(EndSlot{.slot = slot});
+    OpenScope(EndValueAt{.place = LocalPlace(slot)});
   }
   return {};
 }
@@ -1616,8 +1602,13 @@ auto FunctionLowerer::OwedValueOf(const Cleanup& cleanup)
   if (const auto* end = std::get_if<EndValue>(&cleanup)) {
     return end->value;
   }
-  if (const auto* slot = std::get_if<EndSlot>(&cleanup)) {
-    return slot->slot;
+  // What a frame slot holds is found by the slot; a part of a value being built
+  // is found by nothing, since only the whole's builder passes its end on.
+  if (const auto* end = std::get_if<EndValueAt>(&cleanup);
+      end != nullptr && end->place.chain.empty()) {
+    if (const auto* slot = std::get_if<lir::Use>(&end->place.base)) {
+      return slot->value;
+    }
   }
   return std::nullopt;
 }
@@ -1632,7 +1623,7 @@ auto FunctionLowerer::RunCleanup(const Cleanup& cleanup) -> diag::Result<void> {
             EmitCleanup(end);
             return {};
           },
-          [&](const EndSlot& end) -> diag::Result<void> {
+          [&](const EndValueAt& end) -> diag::Result<void> {
             EmitCleanup(end);
             return {};
           },
@@ -1951,7 +1942,7 @@ auto FunctionLowerer::HeldInSlot(lir::Operand value, lir::TypeId type)
   const lir::ValueId slot = NewLiveSlot(type);
   AssignFrom(LocalPlace(slot), std::move(value));
   if (NeedsEnd(type)) {
-    OpenScope(EndSlot{.slot = slot});
+    OpenScope(EndValueAt{.place = LocalPlace(slot)});
   }
   return slot;
 }
@@ -3239,22 +3230,121 @@ auto FunctionLowerer::LowerMutatingCall(
       unit_->TranslateType(block.exprs.Get(*receiver).type)));
 }
 
-// A conditional read as a value is made in a slot of its own, which owns it
-// from where the paths rejoin to the end of the full-expression the conditional
-// stands in. A way out of an arm before it stores owes the slot's value
-// nothing.
-auto FunctionLowerer::LowerConditional(
-    const mir::Block& block, const mir::ConditionalExpr& cond, mir::TypeId type)
+// A way out taken while the value is being made owes the slot's value nothing,
+// and the value read out of it is owned by whatever takes it.
+auto FunctionLowerer::LowerAsTemp(
+    const mir::Block& block, mir::ExprId id, lir::TypeId type)
     -> diag::Result<lir::Operand> {
-  const lir::TypeId result_type = unit_->TranslateType(type);
-  const lir::ValueId slot = NewLiveSlot(result_type);
-  if (auto made = LowerConditionalInto(block, cond, LocalPlace(slot)); !made) {
+  const lir::ValueId slot = NewLiveSlot(type);
+  if (auto made = LowerExprInto(block, id, LocalPlace(slot)); !made) {
     return std::unexpected(std::move(made.error()));
   }
-  if (NeedsEnd(result_type)) {
-    OpenScope(EndSlot{.slot = slot});
+  const lir::Operand moved = Load(LocalPlace(slot), type);
+  if (NeedsEnd(type)) {
+    OpenScope(EndValue{.value = std::get<lir::Use>(moved).value});
   }
-  return Load(LocalPlace(slot), result_type);
+  return moved;
+}
+
+auto FunctionLowerer::IsMadeInPlace(
+    const mir::Block& block, mir::ExprId id, lir::TypeId built) const -> bool {
+  const mir::Expr& node = block.exprs.Get(id);
+  if (!mir::BuildsFromParts(unit_->Mir().types, node)) {
+    return false;
+  }
+  if (!std::holds_alternative<lir::TrivialStep>(
+          lir::StepOf(unit_->Lir(), built, support::ValueStep::kCopy))) {
+    return true;
+  }
+  const auto& composite = std::get<mir::CompositeExpr>(node.data);
+  return !std::ranges::all_of(composite.parts, [&](mir::ExprId part) {
+    const mir::ExprData& data = block.exprs.Get(part).data;
+    return mir::NamesAConstant(data) ||
+           std::holds_alternative<mir::FloatingLiteral>(data);
+  });
+}
+
+auto FunctionLowerer::MakeParts(
+    const mir::Block& block, std::span<const PartInit> parts)
+    -> diag::Result<void> {
+  const std::size_t whole = scopes_.size();
+  for (const PartInit& part : parts) {
+    const std::size_t depth = scopes_.size();
+    if (auto made = LowerExprInto(block, part.value, part.into); !made) {
+      return made;
+    }
+    if (auto closed = CloseExtent(depth); !closed) {
+      return closed;
+    }
+    if (NeedsEnd(lir::PlaceType(unit_->Lir(), fn_, part.into))) {
+      OpenScope(EndValueAt{.place = part.into});
+    }
+  }
+  // Every scope opened since the first part is a part's end, now the whole's.
+  PopScopesTo(whole);
+  return {};
+}
+
+// A product's components and a fixed-size array's elements each lie where the
+// type places them, at the position the part is listed at.
+auto FunctionLowerer::LowerCompositeInto(
+    const mir::Block& block, const mir::CompositeExpr& composite,
+    const lir::Place& destination) -> diag::Result<void> {
+  std::vector<PartInit> parts;
+  parts.reserve(composite.parts.size());
+  for (std::size_t i = 0; i < composite.parts.size(); ++i) {
+    lir::Place component = destination;
+    component.chain.emplace_back(
+        lir::ComponentProjection{
+            .index =
+                base::ComponentIndex{.value = static_cast<std::uint32_t>(i)}});
+    parts.push_back(
+        PartInit{.value = composite.parts[i], .into = std::move(component)});
+  }
+  return MakeParts(block, parts);
+}
+
+// The tag comes first, then the member is made at the start of the storage.
+auto FunctionLowerer::LowerTaggedUnionInto(
+    const mir::Block& block, const mir::TaggedUnionExpr& built,
+    const lir::Place& destination) -> diag::Result<void> {
+  EmitStatement(
+      lir::SetDiscriminantInstr{.place = destination, .member = built.member});
+  lir::Place member = destination;
+  member.chain.emplace_back(lir::ComponentProjection{.index = built.member});
+  const std::array<PartInit, 1> parts{
+      PartInit{.value = built.value, .into = std::move(member)}};
+  return MakeParts(block, parts);
+}
+
+// The closure is given its definition first, as a constructor stores its
+// vtable pointer before any member, and then each capture is made where it
+// lies, in the order its declaration lists them, as a braced initializer makes
+// its members.
+auto FunctionLowerer::LowerClosureInto(
+    const mir::Block& block, const mir::ClosureExpr& closure,
+    const lir::Place& destination) -> diag::Result<void> {
+  const mir::ClosureDecl& decl = unit_->Mir().GetClosure(closure.closure);
+  if (closure.field_inits.size() != decl.field_order.size()) {
+    throw InternalError(
+        "mir_to_lir: closure construction does not initialize every capture");
+  }
+  EmitStatement(lir::SetClosureDefinitionInstr{.place = destination});
+  std::vector<PartInit> parts;
+  parts.reserve(decl.field_order.size());
+  for (const mir::FieldId field : decl.field_order) {
+    const auto init =
+        std::ranges::find(closure.field_inits, field, &mir::FieldInit::target);
+    if (init == closure.field_inits.end()) {
+      throw InternalError(
+          "mir_to_lir: closure construction does not initialize a capture");
+    }
+    lir::Place capture = destination;
+    capture.chain.push_back(FieldStep(
+        mir::ClosureFieldTarget{.owner = closure.closure, .slot = field}));
+    parts.push_back(PartInit{.value = init->value, .into = std::move(capture)});
+  }
+  return MakeParts(block, parts);
 }
 
 // The arms are evaluated only on the path that selects them, so the result is
@@ -3374,8 +3464,24 @@ auto FunctionLowerer::LowerExpr(const mir::Block& block, mir::ExprId id)
           [&](const mir::AssignExpr& assign) -> Lowered {
             return LowerAssign(block, assign);
           },
-          [&](const mir::ConditionalExpr& cond) -> Lowered {
-            return LowerConditional(block, cond, type);
+          // A value made on more than one path, or part by part, is made in
+          // storage, and read out of it.
+          [&](const mir::ConditionalExpr&) -> Lowered {
+            return LowerAsTemp(block, id, unit_->TranslateType(type));
+          },
+          [&](const mir::CompositeExpr&) -> Lowered {
+            const lir::TypeId built = unit_->TranslateType(type);
+            if (!IsMadeInPlace(block, id, built)) {
+              return computed();
+            }
+            return LowerAsTemp(block, id, built);
+          },
+          [&](const mir::TaggedUnionExpr&) -> Lowered {
+            return LowerAsTemp(block, id, unit_->TranslateType(type));
+          },
+          [&](const mir::ClosureExpr& closure) -> Lowered {
+            return LowerAsTemp(
+                block, id, unit_->ClosureValueType(closure.closure));
           },
           [&](const mir::BlockExpr& be) -> Lowered {
             return LowerBlockExpr(block.child_scopes.Get(be.scope), be.value);
@@ -3456,10 +3562,7 @@ auto FunctionLowerer::LowerExpr(const mir::Block& block, mir::ExprId id)
           [&](const mir::CastExpr& cast) -> Lowered {
             return LowerReadAsAnother(block, cast.operand, type);
           },
-          [&](const mir::CompositeExpr&) -> Lowered { return computed(); },
-          [&](const mir::TaggedUnionExpr&) -> Lowered { return computed(); },
           [&](const mir::DiscriminantExpr&) -> Lowered { return computed(); },
-          [&](const mir::ClosureExpr&) -> Lowered { return computed(); },
           [&](const mir::UnaryExpr&) -> Lowered { return computed(); },
           [&](const mir::BinaryExpr&) -> Lowered { return computed(); },
       },
@@ -3552,49 +3655,42 @@ auto FunctionLowerer::LowerRvalue(const mir::Block& block, mir::ExprId id)
             }
             return of_type(lir::CastInstr{.operand = *std::move(operand)});
           },
+          // Which build assembles the value follows from the storage its type
+          // names, which translating the type has just settled: an element
+          // list is one element type laid down a known number of times for an
+          // entry to read, which takes each element as a callee takes an
+          // argument, while a product's components and a fixed-size array's
+          // elements each lie where the type places them and are the value's
+          // own. A type naming none of them is a producer that built a
+          // composite of something not composed from parts.
           [&](const mir::CompositeExpr& composite) -> Lowered {
-            auto parts = LowerEachExpr(block, composite.parts);
-            if (!parts) {
-              return std::unexpected(std::move(parts.error()));
-            }
-            // Which build assembles the value follows from the storage its
-            // type names, which translating the type has just settled: a
-            // product's components and a fixed-size array's elements each lie
-            // where the type places them and are the value's own, while an
-            // element list is one element type laid down a known number of
-            // times for an entry to read, which takes each element as a callee
-            // takes an argument. A type naming none of them is a producer that
-            // built a composite of something not composed from parts.
             const lir::TypeId built = unit_->TranslateType(type);
-            if (lir::ProductElements(unit_->Lir(), built).has_value() ||
-                unit_->Types().Get(built).Is<lir::UnpackedArrayType>()) {
-              std::vector<lir::AggregateOperand> owned;
-              owned.reserve(parts->size());
-              for (lir::Operand& part : *parts) {
-                owned.push_back(ConsumeIntoStorage(std::move(part)));
-              }
-              return of_type(lir::AggregateInstr{.parts = std::move(owned)});
-            }
             if (unit_->Types().Get(built).Is<lir::MachineArrayType>()) {
+              auto parts = LowerEachExpr(block, composite.parts);
+              if (!parts) {
+                return std::unexpected(std::move(parts.error()));
+              }
               for (lir::Operand& part : *parts) {
                 part = LendOrHandOn(std::move(part));
               }
               return of_type(lir::ArrayInstr{.elements = *std::move(parts)});
             }
-            throw InternalError(
-                "mir_to_lir: a composite's type names storage that is not "
-                "assembled from parts");
-          },
-          [&](const mir::TaggedUnionExpr& built) -> Lowered {
-            auto value = LowerExpr(block, built.value);
-            if (!value) {
-              return std::unexpected(std::move(value.error()));
+            if (!lir::ProductElements(unit_->Lir(), built).has_value() &&
+                !unit_->Types().Get(built).Is<lir::UnpackedArrayType>()) {
+              throw InternalError(
+                  "mir_to_lir: a composite's type names storage that is not "
+                  "assembled from parts");
             }
-            return of_type(
-                lir::TaggedUnionInstr{
-                    .member = built.member,
-                    .value = ConsumeIntoStorage(*std::move(value))});
+            if (IsMadeInPlace(block, id, built)) {
+              return used();
+            }
+            auto parts = LowerEachExpr(block, composite.parts);
+            if (!parts) {
+              return std::unexpected(std::move(parts.error()));
+            }
+            return of_type(lir::AggregateInstr{.parts = *std::move(parts)});
           },
+          [&](const mir::TaggedUnionExpr&) { return used(); },
           // The tag is read where the union lies, as rustc reads an enum's
           // discriminant.
           [&](const mir::DiscriminantExpr& read) -> Lowered {
@@ -3604,31 +3700,14 @@ auto FunctionLowerer::LowerRvalue(const mir::Block& block, mir::ExprId id)
             }
             return of_type(lir::DiscriminantInstr{.place = *std::move(place)});
           },
-          [&](const mir::ClosureExpr& cl) -> Lowered {
-            // Constructing a closure builds the storage its captures live
-            // in, and nothing else: which body a call runs is already fixed
-            // by the type, so no code identity is stored alongside them.
-            // Initializers are evaluated in the order they are listed --
-            // their source-semantic order -- and each lands at the capture
-            // it targets, since the two orders need not agree.
-            const mir::ClosureDecl& decl = unit_->Mir().GetClosure(cl.closure);
-            if (cl.field_inits.size() != decl.fields.size()) {
-              throw InternalError(
-                  "mir_to_lir: closure construction does not initialize "
-                  "every capture");
-            }
-            std::vector<lir::AggregateOperand> captures(decl.fields.size());
-            for (const mir::FieldInit& init : cl.field_inits) {
-              auto value = LowerExpr(block, init.value);
-              if (!value) {
-                return std::unexpected(std::move(value.error()));
-              }
-              captures[init.target.value] =
-                  ConsumeIntoStorage(*std::move(value));
+          [&](const mir::ClosureExpr& closure) -> Lowered {
+            auto value = LowerExpr(block, id);
+            if (!value) {
+              return std::unexpected(std::move(value.error()));
             }
             return TypedRvalue{
-                .type = unit_->ClosureValueType(cl.closure),
-                .value = lir::ClosureInstr{.captures = std::move(captures)}};
+                .type = unit_->ClosureValueType(closure.closure),
+                .value = ConsumeIntoTransient(*std::move(value))};
           },
           [&](const mir::UnaryExpr& un) -> Lowered {
             auto operand = LowerExpr(block, un.operand);
@@ -3744,10 +3823,7 @@ auto FunctionLowerer::LowerExprInto(
           [&](const mir::BorrowExpr&) { return assigned(); },
           [&](const mir::AddressOfExpr&) { return assigned(); },
           [&](const mir::CastExpr&) { return assigned(); },
-          [&](const mir::CompositeExpr&) { return assigned(); },
-          [&](const mir::TaggedUnionExpr&) { return assigned(); },
           [&](const mir::DiscriminantExpr&) { return assigned(); },
-          [&](const mir::ClosureExpr&) { return assigned(); },
           [&](const mir::FieldAccessExpr&) { return assigned(); },
           [&](const mir::SliceExpr&) { return assigned(); },
           [&](const mir::IndexExpr&) { return assigned(); },
@@ -3756,13 +3832,35 @@ auto FunctionLowerer::LowerExprInto(
           [&](const mir::UnaryExpr&) { return assigned(); },
           [&](const mir::BinaryExpr&) { return assigned(); },
           // A transient is defined once, so only storage takes an arm on each
-          // path.
+          // path, or a part at a time.
           [&](const mir::ConditionalExpr& cond) -> Lowered {
             const auto* place = std::get_if<lir::Place>(&destination);
             if (place == nullptr) {
               return assigned();
             }
             return LowerConditionalInto(block, cond, *place);
+          },
+          [&](const mir::CompositeExpr& composite) -> Lowered {
+            const auto* place = std::get_if<lir::Place>(&destination);
+            if (place == nullptr ||
+                !IsMadeInPlace(block, id, unit_->TranslateType(expr.type))) {
+              return assigned();
+            }
+            return LowerCompositeInto(block, composite, *place);
+          },
+          [&](const mir::TaggedUnionExpr& built) -> Lowered {
+            const auto* place = std::get_if<lir::Place>(&destination);
+            if (place == nullptr) {
+              return assigned();
+            }
+            return LowerTaggedUnionInto(block, built, *place);
+          },
+          [&](const mir::ClosureExpr& closure) -> Lowered {
+            const auto* place = std::get_if<lir::Place>(&destination);
+            if (place == nullptr) {
+              return assigned();
+            }
+            return LowerClosureInto(block, closure, *place);
           },
           [&](const mir::AwaitExpr&) { return assigned(); },
           [&](const mir::WaitExpr&) { return assigned(); },

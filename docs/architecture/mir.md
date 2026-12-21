@@ -534,17 +534,23 @@ what the construct means.
   translating what it is given. Every type is laid out flat at every size, an integral as its words
   and a structure as its members, and no value type owns storage of its own on account of its size,
   so a frame's size follows no size a design declares. A large value is made in its box, never in
-  storage of its own first; no body answers a box, so a caller reading a large call as a value makes
-  it in a box and the body answers into its return place. Making the evaluation order explicit asks
-  no value's size; deciding where each value lies is the step after it, and asks a type how large a
-  value of it is by one query, as rustc's passes ask `layout_of`. A closure kept past the statement
-  building it is made where its keeper keeps it: one whose keeper hands out storage for it -- a
-  region's deferred effects, an assertion's control, a concurrent assertion's attempts -- is made
-  there by a placement new-expression and committed to the keeper in the same expression, as C++'s
-  `emplace` builds an element where its container holds it; a closure any other keeper holds in a
-  box that keeper takes. Every body MIR holds is concrete: an operation over many types is built per
-  site or per type by a builder of the lowering, never stated as a generic function, as clang
-  defines a class's implicit members per class and rustc builds drop glue and clone shims per type.
+  storage of its own first. A part of a value built from parts -- a product's member, a fixed-size
+  array's element, a tagged union's member, a closure's capture -- is made in that value at its
+  turn, as an arm of a choice is made in the choice's value, never apart and then handed over, so a
+  value of N parts keeps no more than itself and one part's own making, as clang builds an
+  initializer list into its destination; the elements of a list handed to an entry are lent instead,
+  made where they are taken. No body answers a box, so a caller reading a large call as a value
+  makes it in a box and the body answers into its return place. Making the evaluation order explicit
+  asks no value's size; deciding where each value lies is the step after it, and asks a type how
+  large a value of it is by one query, as rustc's passes ask `layout_of`. A closure kept past the
+  statement building it is made where its keeper keeps it: one whose keeper hands out storage for it
+  -- a region's deferred effects, an assertion's control, a concurrent assertion's attempts -- is
+  made there by a placement new-expression and committed to the keeper in the same expression, as
+  C++'s `emplace` builds an element where its container holds it; a closure any other keeper holds
+  in a box that keeper takes. Every body MIR holds is concrete: an operation over many types is
+  built per site or per type by a builder of the lowering, never stated as a generic function, as
+  clang defines a class's implicit members per class and rustc builds drop glue and clone shims per
+  type.
 - Who owns each value and until when, stated by the nodes that take values and the scopes that hold
   them, as clang's AST and rustc's THIR state it, and never by a node per copy or per end. A read of
   a place makes a value of its own, independent of the place, as its type copies it: a handle's copy

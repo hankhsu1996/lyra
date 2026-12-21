@@ -27,12 +27,12 @@ auto FrameBytesOf(const CompilationUnit& unit, TypeId type) -> std::size_t;
 // The nodes of `block` whose values a frame keeps beside its locals, in the
 // order the block holds them: each a value one node makes and another reads or
 // its statement discards, which is too large for a frame or takes bytes from
-// one. Of a value no larger,
-// a node computing nothing -- a constant, a declared thing -- names one lying
-// elsewhere; and whatever its size, an arm of a choice is made where the
-// choice's value is, what a new-expression initializes is made in the storage
-// it allocates, and what a suspension waits on is kept by the runtime, so none
-// of them is one.
+// one. Of a value no larger, a node computing nothing -- a constant, a declared
+// thing -- names one lying elsewhere; and whatever its size, an arm of a choice
+// is made where the choice's value is, a part of a value built from parts where
+// it lies in that value, what a new-expression initializes in the storage it
+// allocates, and what a suspension waits on is kept by the runtime, so none of
+// them is one.
 auto ValuesAFrameKeeps(const CompilationUnit& unit, const Block& block)
     -> std::vector<ExprId>;
 

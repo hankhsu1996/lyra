@@ -192,12 +192,11 @@ class FunctionLowerer {
   // can copy is copied, so the transient is a value of its own, and any other
   // is moved, its end and the bytes it lies in going with it.
   auto ConsumeIntoTransient(lir::Operand value) -> lir::Rvalue;
-  // `value` as storage built from it takes it -- a composite's part, or a
-  // place assigned -- as rustc's `consume_by_copy_or_move` answers
-  // `Operand::Copy` or `Operand::Move`: one this body was lent and can copy is
-  // copied there, and any other is relocated there, its end going with it
-  // while the bytes it leaves stay owed to the scope that made them.
-  auto ConsumeIntoStorage(lir::Operand value) -> lir::AggregateOperand;
+  // `value` put where `destination` says. Storage holding nothing yet takes a
+  // value this body was lent and can copy by a copy, and any other by
+  // relocation, its end going with it while the bytes it leaves stay owed to
+  // the scope that made them, as rustc's `consume_by_copy_or_move` answers
+  // `Operand::Copy` or `Operand::Move`.
   void AssignFrom(lir::Destination destination, lir::Operand value);
   // The scope owing the end of `value`, where this body made it and still owes
   // that end, and nothing otherwise.
@@ -217,17 +216,16 @@ class FunctionLowerer {
   // read from: one this body was only lent, or one whose end does nothing,
   // whose copy is its bytes.
   [[nodiscard]] auto IsConsumedByCopy(const lir::Operand& value) const -> bool;
-  // States the end of an owned value, and of the one a frame slot holds.
+  // States the end of an owned value.
   void EmitValueEnd(lir::Operand value);
-  void EmitSlotValueEnd(lir::ValueId slot);
   // States that the bytes the frame keeps for `of` come into use, or go out
   // of it.
   void MarkStorage(lir::StorageInstr::Op op, lir::ValueId of);
   // Runs one kind of cleanup where the code stands: a value's end and its bytes
-  // going out of use, the end of what a slot holds, a slot's bytes going out
+  // going out of use, the end of what a place holds, a slot's bytes going out
   // of use, a variable's end, or storage given back.
   void EmitCleanup(const EndValue& end);
-  void EmitCleanup(const EndSlot& end);
+  void EmitCleanup(const EndValueAt& end);
   void EmitCleanup(const StorageDead& dead);
   void EmitCleanup(const EndVariable& end);
   void EmitCleanup(const ReleaseStorage& release);
@@ -260,7 +258,8 @@ class FunctionLowerer {
   void PopScopesTo(std::size_t depth);
   // Runs `cleanup` where the code stands.
   auto RunCleanup(const Cleanup& cleanup) -> diag::Result<void>;
-  // The value or slot whose end `cleanup` is, by which it is found.
+  // The value or slot whose end `cleanup` is, by which it is found, and nothing
+  // for any other cleanup.
   [[nodiscard]] static auto OwedValueOf(const Cleanup& cleanup)
       -> std::optional<lir::ValueId>;
   // The cleanup the scope at `index` still owes, or nothing where it is a
@@ -368,6 +367,12 @@ class FunctionLowerer {
   // naming storage that has no value of its own -- a cell -- has no reading,
   // and is rejected here.
   auto LowerExpr(const mir::Block& block, mir::ExprId id)
+      -> diag::Result<lir::Operand>;
+  // A value made where it lies, read as an operand: made in a slot of its own,
+  // a value of `type`, and moved out of it, the slot owing only its bytes from
+  // there, as rustc's `as_operand` makes such a value by `as_temp` and answers
+  // `Operand::Move` of the temporary.
+  auto LowerAsTemp(const mir::Block& block, mir::ExprId id, lir::TypeId type)
       -> diag::Result<lir::Operand>;
   // What computes an expression's value, as rustc's `as_rvalue`: the one step
   // that makes it, or the value read or made elsewhere, consumed.
@@ -605,12 +610,38 @@ class FunctionLowerer {
   auto LowerMutatingCall(
       const mir::Block& block, const mir::CallExpr& call, mir::TypeId type)
       -> diag::Result<lir::Operand>;
-  auto LowerConditional(
-      const mir::Block& block, const mir::ConditionalExpr& cond,
-      mir::TypeId type) -> diag::Result<lir::Operand>;
   auto LowerConditionalInto(
       const mir::Block& block, const mir::ConditionalExpr& cond,
       const lir::Place& destination) -> diag::Result<void>;
+  // Whether the composite `id`, a value of `built`, is made where it lies, part
+  // by part: every value MIR builds from parts but one whose copy is its bytes
+  // and whose every part is a constant the unit lays out, which is copied in at
+  // once.
+  [[nodiscard]] auto IsMadeInPlace(
+      const mir::Block& block, mir::ExprId id, lir::TypeId built) const -> bool;
+  // A value built from parts, a tagged union and a closure, each made in the
+  // storage `destination` names, which holds nothing yet, every part where its
+  // position, member or capture lies, as clang emits an initializer list into
+  // its destination.
+  auto LowerCompositeInto(
+      const mir::Block& block, const mir::CompositeExpr& composite,
+      const lir::Place& destination) -> diag::Result<void>;
+  auto LowerTaggedUnionInto(
+      const mir::Block& block, const mir::TaggedUnionExpr& built,
+      const lir::Place& destination) -> diag::Result<void>;
+  auto LowerClosureInto(
+      const mir::Block& block, const mir::ClosureExpr& closure,
+      const lir::Place& destination) -> diag::Result<void>;
+  // One part of a value built from parts, and the storage it is made in.
+  struct PartInit {
+    mir::ExprId value;
+    lir::Place into;
+  };
+  // Makes `parts` in order, each an evaluation of its own whose temporaries end
+  // once the part is made, and owes the end of each until the whole is
+  // complete, then the whole's.
+  auto MakeParts(const mir::Block& block, std::span<const PartInit> parts)
+      -> diag::Result<void>;
 
   // `value` computed and put where `destination` says, as rustc's
   // `push_assign`; a transient holding an owned value owes its end here.

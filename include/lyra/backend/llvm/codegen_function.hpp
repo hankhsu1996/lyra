@@ -163,14 +163,6 @@ class CodeGenFunction {
       -> diag::Result<llvm::Value*>;
   auto AssignValue(lir::TypeId type, llvm::Value* value, llvm::Value* out)
       -> diag::Result<void>;
-  // Builds `part`, a value of `type`, in the unbuilt storage `slot`, as a value
-  // built from parts takes each, the way rustc's codegen stores an aggregate's
-  // operands into its fields: a copy by the type's own step, and a move by
-  // relocating a value lying in storage of its own and storing any other, which
-  // is its own machine value.
-  auto BuildPartInto(
-      lir::TypeId type, const lir::AggregateOperand& part, llvm::Value* slot)
-      -> diag::Result<void>;
   // Where the value `value` of `type` lies, which is what a step of it takes.
   auto LocationOf(lir::TypeId type, llvm::Value* value) -> llvm::Value*;
   // The storage a place names: its type, how a member of that type is held
@@ -191,6 +183,8 @@ class CodeGenFunction {
   auto LowerSetObjectClass(const lir::SetObjectClassInstr& set)
       -> diag::Result<llvm::Value*>;
   auto LowerSetDiscriminant(const lir::SetDiscriminantInstr& set)
+      -> diag::Result<llvm::Value*>;
+  auto LowerSetClosureDefinition(const lir::SetClosureDefinitionInstr& set)
       -> diag::Result<llvm::Value*>;
 
   // A value an operation is handed, with the type it is a value of.
@@ -255,8 +249,8 @@ class CodeGenFunction {
       support::IntegralOp op, const lir::BuiltinTarget& target,
       const lir::CallInstr& call, lir::TypeId result_type, llvm::Value* out)
       -> diag::Result<llvm::Value*>;
-  // Where component `index` of a tuple, or member `index` of a union, lives,
-  // given where the aggregate does.
+  // Where component `index` of a tuple, member `index` of a union, or element
+  // `index` of a fixed-size array lives, given where the aggregate does.
   auto ComponentAddress(
       lir::TypeId aggregate, llvm::Value* value, std::size_t index)
       -> llvm::Value*;
@@ -338,19 +332,12 @@ class CodeGenFunction {
   auto LowerArray(
       const lir::ArrayInstr& array, const DestinationRef& destination)
       -> diag::Result<llvm::Value*>;
-  // A value whose type places its parts, laid out in place: copied out of data
-  // of the module where every part is a constant and a copy of the value is its
-  // bytes, as clang's aggregate build copies a constant initializer, and
-  // otherwise each part built where its position lies, copied or moved as LIR
-  // says the value takes it.
+  // A value whose type places its parts, every one a constant, copied into
+  // `out` out of data of the module, as clang's aggregate build copies a
+  // constant initializer.
   auto LowerAggregate(
       const lir::AggregateInstr& built, lir::TypeId result_type,
-      llvm::Value* out) -> diag::Result<llvm::Value*>;
-  // A tagged union laid out in place: its storage zeroed, its tag stored after
-  // its members, and the member it holds built at its start.
-  auto LowerTaggedUnion(
-      const lir::TaggedUnionInstr& built, lir::TypeId result_type,
-      llvm::Value* out) -> diag::Result<llvm::Value*>;
+      llvm::Value* out) -> llvm::Value*;
   // The storage at `out` zeroed and its tag naming `member`, the member then
   // made at its start by whatever comes next.
   void SetDiscriminant(
@@ -523,13 +510,6 @@ class CodeGenFunction {
   // cell's own address for every domain.
   auto ValueCellContents(support::ValueDomain domain, llvm::Value* cell)
       -> llvm::Value*;
-  // Building a closure in `out`: its start is the address of its definition,
-  // the library's part of every closure, and each operand is taken into the
-  // capture it initializes. A closure's captures are laid out on this side, so
-  // it is this side that fills them.
-  auto LowerClosure(
-      const lir::ClosureInstr& built, lir::TypeId result_type, llvm::Value* out)
-      -> diag::Result<llvm::Value*>;
 
   // The address of the storage a member step reaches. A class's storage extends
   // its base's, so the step names the class that declares the member beside the

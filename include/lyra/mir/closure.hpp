@@ -8,9 +8,8 @@
 namespace lyra::mir {
 
 // Construction of a closure value. `closure` names the declaration (its capture
-// fields and its invoke body) in
-// the unit's closure registry; `field_inits` supplies each captured field's
-// value in evaluation order.
+// fields and its invoke body) in the unit's closure registry; `field_inits`
+// supplies each captured field's value, by the field it targets.
 //
 // What is constructed follows from the invoke's protocol, and `Expr::type`
 // states it. A synchronous invoke constructs a callable object -- a

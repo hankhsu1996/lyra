@@ -23,8 +23,10 @@
 namespace lyra::mir_transform {
 
 BlockRebuild::BlockRebuild(
-    const mir::Block& from, const RebuildRules& rules, source::SpanId around)
-    : from_(&from),
+    const mir::TypePool& types, const mir::Block& from,
+    const RebuildRules& rules, source::SpanId around)
+    : types_(&types),
+      from_(&from),
       rules_(&rules),
       carried_exprs_(from.exprs.size()),
       carried_stmts_(from.stmts.size()),
@@ -32,7 +34,7 @@ BlockRebuild::BlockRebuild(
 }
 
 auto BlockRebuild::Within(const mir::Block& from) const -> BlockRebuild {
-  return {from, *rules_, span_};
+  return {*types_, from, *rules_, span_};
 }
 
 auto BlockRebuild::Expr(mir::ExprId old) -> mir::ExprId {
@@ -53,8 +55,7 @@ auto BlockRebuild::Expr(mir::ExprId old) -> mir::ExprId {
   mir::Expr standing =
       replaced.has_value()
           ? *std::move(replaced)
-          : mir::Expr{
-                .data = WithOperandsCarried(expr.data), .type = expr.type};
+          : mir::Expr{.data = WithOperandsCarried(expr), .type = expr.type};
   standing.type = rules_->type(standing.type);
   const mir::ExprId id = Add(std::move(standing));
   span_ = around;
@@ -166,13 +167,22 @@ auto BlockRebuild::BlockExprSteps(mir::BlockId old, mir::ExprId value)
   return {Add(std::move(rebuild).Finish(std::move(stmts))), carried};
 }
 
-auto BlockRebuild::WithOperandsCarried(const mir::ExprData& data)
-    -> mir::ExprData {
-  return WithOperandsTaken(data, [this](mir::ExprId old) { return Expr(old); });
+// What a node makes in its own value begins an evaluation of its own; every
+// other operand is taken where it stands.
+auto BlockRebuild::WithOperandsCarried(const mir::Expr& expr) -> mir::ExprData {
+  return WithOperandsTaken(expr.data, [&](mir::ExprId old) {
+    switch (mir::WhereOperandIsMade(*types_, expr, old)) {
+      case mir::OperandMadeIn::kTheOperationsValue:
+        return Evaluation(old);
+      case mir::OperandMadeIn::kWhereTaken:
+      case mir::OperandMadeIn::kTheOperationsAllocation:
+      case mir::OperandMadeIn::kTheRuntime:
+        return Expr(old);
+    }
+    throw InternalError("mir_transform: an operand is made in no known place");
+  });
 }
 
-// A block expression's steps and the arms of a choice each begin an
-// evaluation of their own; every other operand is taken where it stands.
 auto BlockRebuild::WithOperandsTaken(
     const mir::ExprData& data,
     const std::function<mir::ExprId(mir::ExprId)>& take) -> mir::ExprData {
@@ -180,12 +190,6 @@ auto BlockRebuild::WithOperandsTaken(
   if (auto* block = std::get_if<mir::BlockExpr>(&taken)) {
     std::tie(block->scope, block->value) =
         BlockExprSteps(block->scope, block->value);
-    return taken;
-  }
-  if (auto* choice = std::get_if<mir::ConditionalExpr>(&taken)) {
-    choice->condition = take(choice->condition);
-    choice->then_value = Evaluation(choice->then_value);
-    choice->else_value = Evaluation(choice->else_value);
     return taken;
   }
   mir::ForEachOperand(taken, [&](mir::ExprId& operand, mir::OperandUse) {
@@ -287,11 +291,12 @@ auto BlockRebuild::WithOperandsCarried(const mir::StmtData& data)
       data);
 }
 
-auto RebuildCode(const mir::CallableCode& code, const RebuildRules& rules)
-    -> mir::CallableCode {
+auto RebuildCode(
+    const mir::TypePool& types, const mir::CallableCode& code,
+    const RebuildRules& rules) -> mir::CallableCode {
   std::optional<mir::Block> body;
   if (code.body.has_value()) {
-    BlockRebuild rebuild(*code.body, rules, code.span);
+    BlockRebuild rebuild(types, *code.body, rules, code.span);
     std::vector<mir::StmtId> stmts = rebuild.Stmts(code.body->root_stmts);
     body = std::move(rebuild).Finish(std::move(stmts));
   }

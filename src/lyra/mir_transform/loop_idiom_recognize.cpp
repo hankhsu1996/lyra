@@ -902,7 +902,7 @@ auto LoopIdiomRecognizeOnBody(
         return RunBuilder(unit, found->second, locals)
             .Build(rebuild, stmt, stmt.span);
       }};
-  mir::CallableCode rewritten = RebuildCode(code, rules);
+  mir::CallableCode rewritten = RebuildCode(unit.types, code, rules);
   rewritten.locals = std::move(locals);
   return rewritten;
 }

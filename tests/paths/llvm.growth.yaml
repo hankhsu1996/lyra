@@ -50,4 +50,3 @@ loop_sizing_by_index:
   - mir.constructors
   - mir.statements
   - mir.types
-record_members_owning_storage: [lir.types, llvm.entries walked, mir.types]

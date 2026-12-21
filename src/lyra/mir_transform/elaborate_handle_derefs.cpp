@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <optional>
-#include <utility>
 #include <variant>
 
 #include "lyra/base/overloaded.hpp"
@@ -72,7 +71,7 @@ auto WithHandlesOpened(
                 }),
             .type = expr.type};
       }};
-  return RebuildCode(code, rules);
+  return RebuildCode(unit.types, code, rules);
 }
 
 }  // namespace
