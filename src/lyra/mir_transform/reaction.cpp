@@ -237,10 +237,10 @@ auto NamesOutsideLocals(
 // The block the loop runs, `loop`, running its statements but `stop`, the one
 // stopping at its head.
 auto LoopBodyWithoutItsStop(
-    const mir::CallableCode& process, const mir::Block& loop, mir::StmtId stop)
-    -> mir::Block {
+    const mir::CompilationUnit& unit, const mir::CallableCode& process,
+    const mir::Block& loop, mir::StmtId stop) -> mir::Block {
   const RebuildRules rules;
-  BlockRebuild rebuild(loop, rules, process.span);
+  BlockRebuild rebuild(unit.types, loop, rules, process.span);
   std::vector<mir::StmtId> ran;
   ran.reserve(loop.root_stmts.size());
   for (const mir::StmtId id : loop.root_stmts) {
@@ -406,7 +406,7 @@ auto MatchReaction(
   // nothing from outside them but the object; the stop it leaves out names the
   // wait and nothing else.
   if (NamesOutsideLocals(
-          LoopBodyWithoutItsStop(code, pass, stop),
+          LoopBodyWithoutItsStop(unit, code, pass, stop),
           std::array{*code.receiver})) {
     return std::nullopt;
   }
@@ -603,7 +603,7 @@ auto SetupOf(
         return mir::ExprStmt{.expr = rebuild.Evaluation(*decl->init)};
       }};
 
-  BlockRebuild rebuild(body, rules, process.span);
+  BlockRebuild rebuild(unit.types, body, rules, process.span);
   std::vector<mir::StmtId> stmts{
       RestoreSelf(unit, process, part.object, rebuild)};
   std::ranges::copy(
@@ -625,13 +625,13 @@ auto PassOf(
 
   const mir::Block empty;
   const RebuildRules rules;
-  BlockRebuild rebuild(empty, rules, process.span);
+  BlockRebuild rebuild(unit.types, empty, rules, process.span);
   std::vector<mir::StmtId> stmts{
       RestoreSelf(unit, process, part.object, rebuild),
       rebuild.Add(
           mir::BlockStmt{
               .scope = rebuild.Add(
-                  LoopBodyWithoutItsStop(process, loop, shape.stop))})};
+                  LoopBodyWithoutItsStop(unit, process, loop, shape.stop))})};
   part.code.body = std::move(rebuild).Finish(std::move(stmts));
   return std::move(part.code);
 }
@@ -648,7 +648,7 @@ auto OnlySetupOf(
       .stmt = [&](BlockRebuild& rebuild, const mir::Stmt& stmt) {
         return AnswerAtBareReturn(unit, rebuild, stmt);
       }};
-  BlockRebuild rebuild(body, rules, process.span);
+  BlockRebuild rebuild(unit.types, body, rules, process.span);
   std::vector<mir::StmtId> stmts{
       RestoreSelf(unit, process, part.object, rebuild)};
   std::ranges::copy(rebuild.Stmts(body.root_stmts), std::back_inserter(stmts));
@@ -807,7 +807,7 @@ auto RewriteRegistrations(
             mir::Direct{.target = hands.as_a_reaction}, std::move(operands),
             expr.type);
       }};
-  return RebuildCode(code, rules);
+  return RebuildCode(unit.types, code, rules);
 }
 
 using ReactionShapes = std::unordered_map<mir::CallableId, ReactionShape>;

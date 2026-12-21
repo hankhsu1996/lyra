@@ -78,12 +78,13 @@ below LIR, at LIR-to-LLVM.
   something else after their end -- so a value read after its storage's end is a miscompile, never a
   lost optimization.
 - Whether a write initializes or assigns: a value put into storage holding none -- a slot's first
-  value, one whose value was ended before, or a part of a body's return place, where an answer is
-  built part by part -- is an assignment naming that storage as its destination, made there or moved
-  in, and every other write is a store into the value already there. A value ended and built anew
-  where it lies -- a tagged union whose live member changes -- is one statement doing both, so the
-  storage holds nothing only within it. Both are stated, so nothing below works out which a write is
-  from the shape of its place, as SIL states `store [init]` beside `store [assign]`.
+  value, one whose value was ended before, what storage just allocated is to hold, or a part of any
+  of them or of a body's return place, where a value is built part by part -- is an assignment
+  naming that storage as its destination, made there or moved in, and every other write is a store
+  into the value already there. A value ended and built anew where it lies -- a tagged union whose
+  live member changes -- is one statement doing both, so the storage holds nothing only within it.
+  Both are stated, so nothing below works out which a write is from the shape of its place, as SIL
+  states `store [init]` beside `store [assign]`.
 - What each step of a value's life does for each type -- a copy into storage holding nothing, a
   relocation into such storage, which ends nothing of its source, a write over a value already
   there, an end -- and whether ending a value of a type does anything, answered once by one query:
@@ -106,16 +107,21 @@ below LIR, at LIR-to-LLVM.
   back if the initialization departs, and only then owned. An object is created whole and owned from
   creation on, before its constructor runs, so a construction that departs ends its owner as any
   owned value is ended.
-- How a value built from parts takes each -- a product's components, a fixed-size array's elements,
-  a closure's captures, a tagged union's member: by copy or by move, stated on the part, as rustc's
-  aggregate takes `Operand::Copy` or `Operand::Move`. A part the body owns moves in and its end goes
-  with it, while the bytes it was made in stay owed to the scope that made them, as rustc keeps a
-  moved-from local's `StorageDead`; one the body was lent is copied. Either is made where the part
-  lies and never passes through a value of its own, since a part may be larger than any frame. A
-  sequence of machine values collected for a span is read by the entry it is handed to, which takes
-  each element as a callee takes an argument: a value lying in storage is lent by its address and
-  the body goes on owning it, and one with no copy -- an execution a fork starts -- is handed over,
-  and the entry takes it.
+- How a value built from parts is made -- a product's components, a fixed-size array's elements, a
+  closure's captures, a tagged union's member: in storage holding nothing yet, each part made where
+  it lies by an assignment naming its component, member or capture, in the order the parts are
+  listed, as clang emits an initializer list into its destination. A tagged union is tagged first
+  and a closure given its definition first, and each part made after. A part made owes its end until
+  the whole is complete, then the whole's holder owes it, as clang pushes a destroy for each member
+  an aggregate initializer builds and deactivates them once it is done; so a part never passes
+  through a value of its own, and making N parts holds no more than the whole and one part's own
+  making. A value whose copy is its bytes and whose every part is a constant the unit lays out is
+  instead one statement copying it in from data. A value built from parts that is wanted as an
+  operand is made in a slot and moved out of it, as rustc's `as_operand` takes `Operand::Move` of a
+  temporary. A sequence of machine values collected for a span is read by the entry it is handed to,
+  which takes each element as a callee takes an argument: a value lying in storage is lent by its
+  address and the body goes on owning it, and one with no copy -- an execution a fork starts -- is
+  handed over, and the entry takes it.
 - The transient-value vocabulary: a computed value with a pure dataflow origin, not backed by a
   named memory location.
 - Where every computed value goes, stated on the step that computes it as Rust's MIR states an

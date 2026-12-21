@@ -69,7 +69,7 @@ auto PrefixOf(const lir::Place& place, std::size_t kept) -> lir::Place {
 }
 
 // The constant `operand` names, where the unit lays it out as data: one of the
-// unit's constants, or a real. Any other operand is built where it lies.
+// unit's constants, or a real.
 auto ConstantNamedBy(
     const lir::CompilationUnit& unit, const lir::Operand& operand)
     -> std::optional<lir::Constant> {
@@ -94,31 +94,20 @@ auto ConstantNamedBy(
       operand);
 }
 
-// The value of `type` built of `parts` as data, where each part is a constant
-// the unit lays out and a copy of the value is its bytes: what clang requires
-// of an initializer it copies out of a constant (`CGExprAgg`).
+// The value of `type` built of `parts` as data, each part a constant the unit
+// lays out, as clang emits an initializer of constants as one copied out of a
+// constant (`CGExprAgg`).
 auto AggregateAsData(
     const lir::CompilationUnit& unit, lir::TypeId type,
-    std::span<const lir::AggregateOperand> parts)
-    -> std::optional<lir::Constant> {
-  if (!std::holds_alternative<lir::TrivialStep>(
-          lir::StepOf(unit, type, support::ValueStep::kCopy))) {
-    return std::nullopt;
-  }
+    std::span<const lir::Operand> parts) -> lir::Constant {
   std::vector<lir::Constant> data;
   data.reserve(parts.size());
-  for (const lir::AggregateOperand& part : parts) {
-    std::optional<lir::Constant> constant = std::visit(
-        Overloaded{
-            [&](const lir::CopyOperand& copied) {
-              return ConstantNamedBy(unit, copied.value);
-            },
-            [&](const lir::MoveOperand& moved) {
-              return ConstantNamedBy(unit, moved.value);
-            }},
-        part);
+  for (const lir::Operand& part : parts) {
+    std::optional<lir::Constant> constant = ConstantNamedBy(unit, part);
     if (!constant) {
-      return std::nullopt;
+      throw InternalError(
+          "llvm codegen: an aggregate is built of a part that is no constant "
+          "the unit lays out -- please report this as a bug");
     }
     data.push_back(*std::move(constant));
   }
@@ -126,24 +115,6 @@ auto AggregateAsData(
     return lir::Constant{lir::ConstantArray{.elements = std::move(data)}};
   }
   return lir::Constant{lir::ConstantRecord{.parts = std::move(data)}};
-}
-
-// The type of the part at `index` of a value whose type places its parts as
-// `fields` says.
-auto PartTypeAt(const FieldsShape& fields, std::size_t index) -> lir::TypeId {
-  return std::visit(
-      Overloaded{
-          [&](const ProductLayout* product) {
-            return product->components[index];
-          },
-          [](const ArrayLayout* array) { return array->element; },
-          [](const TaggedUnionFields*) -> lir::TypeId {
-            throw InternalError(
-                "llvm codegen: an aggregate is built of a tagged union, whose "
-                "member only its own build names -- please report this as a "
-                "bug");
-          }},
-      fields);
 }
 
 }  // namespace
@@ -197,6 +168,9 @@ auto CodeGenFunction::LowerInstrInto(const lir::Instr& instr)
           },
           [&](const lir::SetDiscriminantInstr& set) -> Done {
             return done(LowerSetDiscriminant(set));
+          },
+          [&](const lir::SetClosureDefinitionInstr& set) -> Done {
+            return done(LowerSetClosureDefinition(set));
           },
           [&](const lir::EndAndReplaceInstr& replaced) -> Done {
             return LowerEndAndReplaceInto(replaced);
@@ -256,14 +230,6 @@ auto CodeGenFunction::LowerRvalue(
           },
           [&](const lir::AggregateInstr& built) -> Lowered {
             return LowerAggregate(
-                built, result_type, EnsureDestination(destination));
-          },
-          [&](const lir::TaggedUnionInstr& built) -> Lowered {
-            return LowerTaggedUnion(
-                built, result_type, EnsureDestination(destination));
-          },
-          [&](const lir::ClosureInstr& built) -> Lowered {
-            return LowerClosure(
                 built, result_type, EnsureDestination(destination));
           },
           [&](const lir::ArrayInstr& array) -> Lowered {
@@ -694,9 +660,10 @@ auto CodeGenFunction::ResolvePlaceAddress(
                       }},
                   *taken);
             },
-            // A component step is taken over a product or a union, whose type
-            // lays it out, so its component lies at an offset from it -- every
-            // member of a union at none -- whoever holds it.
+            // A component step is taken over a product, a union or a
+            // fixed-size array, whose type lays it out, so its component lies
+            // at an offset from it -- every member of a union at none --
+            // whoever holds it.
             [&](const lir::ComponentProjection& component)
                 -> diag::Result<llvm::Value*> {
               return ComponentAddress(reached, address, component.index.value);
@@ -2319,26 +2286,15 @@ auto CodeGenFunction::LowerArray(
 
 auto CodeGenFunction::LowerAggregate(
     const lir::AggregateInstr& built, lir::TypeId result_type, llvm::Value* out)
-    -> diag::Result<llvm::Value*> {
-  if (std::optional<lir::Constant> data =
-          AggregateAsData(module_->Unit(), result_type, built.parts)) {
-    const support::ObjectLayout storage =
-        module_->Types().LayoutOf(result_type);
-    const llvm::Align align(storage.layout.align);
-    builder_.CreateMemCpy(
-        out, align, module_->CreateUnnamedGlobalFrom(result_type, *data), align,
-        storage.layout.size);
-    return out;
-  }
-  const FieldsShape fields = module_->Types().FieldsOf(result_type);
-  for (std::size_t i = 0; i < built.parts.size(); ++i) {
-    auto part = BuildPartInto(
-        PartTypeAt(fields, i), built.parts[i],
-        ComponentAddress(result_type, out, i));
-    if (!part) {
-      return std::unexpected(std::move(part.error()));
-    }
-  }
+    -> llvm::Value* {
+  const support::ObjectLayout storage = module_->Types().LayoutOf(result_type);
+  const llvm::Align align(storage.layout.align);
+  builder_.CreateMemCpy(
+      out, align,
+      module_->CreateUnnamedGlobalFrom(
+          result_type,
+          AggregateAsData(module_->Unit(), result_type, built.parts)),
+      align, storage.layout.size);
   return out;
 }
 
@@ -2361,20 +2317,6 @@ auto CodeGenFunction::SelectorArgs(
     }
   }
   return {};
-}
-
-auto CodeGenFunction::LowerTaggedUnion(
-    const lir::TaggedUnionInstr& built, lir::TypeId result_type,
-    llvm::Value* out) -> diag::Result<llvm::Value*> {
-  const TaggedUnionFields& layout =
-      module_->Types().LayoutOfTaggedUnion(result_type);
-  SetDiscriminant(layout, out, built.member);
-  auto made =
-      BuildPartInto(layout.members[built.member.value], built.value, out);
-  if (!made) {
-    return std::unexpected(std::move(made.error()));
-  }
-  return out;
 }
 
 auto CodeGenFunction::LowerSetDiscriminant(const lir::SetDiscriminantInstr& set)
@@ -2557,33 +2499,21 @@ auto CodeGenFunction::LowerNullConst(const lir::NullConst& constant)
       llvm::cast<llvm::PointerType>(module_->Types().Map(constant.type)));
 }
 
-// A capture is a member of the closure value, built where the closure lays it
-// out, copied or moved as LIR says the closure takes it.
-auto CodeGenFunction::LowerClosure(
-    const lir::ClosureInstr& built, lir::TypeId result_type, llvm::Value* out)
-    -> diag::Result<llvm::Value*> {
-  auto definition = module_->DefinitionOf(result_type);
+// The library's part at the start of a closure's storage is the address of its
+// definition, and its captures lie after it, each made there afterwards.
+auto CodeGenFunction::LowerSetClosureDefinition(
+    const lir::SetClosureDefinitionInstr& set) -> diag::Result<llvm::Value*> {
+  auto address = ResolvePlaceAddress(set.place, PlaceAccess::kWrite);
+  if (!address) {
+    return std::unexpected(std::move(address.error()));
+  }
+  auto definition =
+      module_->DefinitionOf(lir::PlaceType(module_->Unit(), *fn_, set.place));
   if (!definition) {
     return std::unexpected(std::move(definition.error()));
   }
-  auto placed = module_->PlacedMembersOf(result_type);
-  if (!placed) {
-    return std::unexpected(std::move(placed.error()));
-  }
-  // The closure is made in `out`, where its value lies: the library's part
-  // at its start is the address of its definition, stored as a constructor
-  // stores a class's table address, and its captures lie after it.
-  builder_.CreateStore(*definition, out);
-  for (std::size_t i = 0; i < built.captures.size(); ++i) {
-    auto made = BuildPartInto(
-        (*placed)->types.at(i), built.captures[i],
-        builder_.CreateConstInBoundsGEP1_64(
-            builder_.getInt8Ty(), out, (*placed)->offsets.at(i)));
-    if (!made) {
-      return std::unexpected(std::move(made.error()));
-    }
-  }
-  return out;
+  builder_.CreateStore(*definition, *address);
+  return nullptr;
 }
 
 }  // namespace lyra::backend::llvm_backend

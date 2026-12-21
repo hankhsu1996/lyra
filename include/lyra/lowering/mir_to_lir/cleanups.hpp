@@ -28,9 +28,12 @@ struct RunFinally {
 struct EndValue {
   lir::ValueId value;
 };
-// The end of the owned value a frame slot holds.
-struct EndSlot {
-  lir::ValueId slot;
+// The end of the owned value lying in `place`: what a frame slot holds, or a
+// part of a value still being built from parts, owed until the whole is
+// complete and then the whole's, as clang pushes a destroy for each member an
+// aggregate initializer has built and deactivates them once it is done.
+struct EndValueAt {
+  lir::Place place;
 };
 // The bytes of a frame slot, owed from where the slot comes into use and so
 // standing below the end of any value it comes to hold, as rustc schedules a
@@ -55,7 +58,7 @@ struct ReleaseStorage {
   lir::Operand storage;
 };
 using Cleanup = std::variant<
-    RunFinally, EndValue, EndSlot, StorageDead, EndVariable, ReleaseStorage>;
+    RunFinally, EndValue, EndValueAt, StorageDead, EndVariable, ReleaseStorage>;
 
 using CleanupId = base::Id<struct CleanupIdTag>;
 

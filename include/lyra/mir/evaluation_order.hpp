@@ -48,9 +48,8 @@ class EvaluationOrder {
   // after it could change, and one with side effects that could change what a
   // later one evaluates to. Each such operand needs a temporary.
   auto OperandsNeedingTemporaries(
-      const Block& block, const ExprData& node,
-      std::span<const ExprId> operands, const OperandEffects& after)
-      -> std::vector<OperandOrder>;
+      const Block& block, const Expr& node, std::span<const ExprId> operands,
+      const OperandEffects& after) -> std::vector<OperandOrder>;
 
  private:
   // What evaluating the node `id` of `block` may do. It has side effects
@@ -69,8 +68,11 @@ class EvaluationOrder {
 };
 
 // Whether `operand` of `node` is unsequenced among the node's other operands,
-// so a target chooses its position: every one is but an arm of a choice, which
-// runs after what chooses it, on every target.
-[[nodiscard]] auto IsUnsequenced(const ExprData& node, ExprId operand) -> bool;
+// so a target chooses its position: every one is but one made in the node's
+// own value, which runs at its turn on every target -- an arm after what
+// chooses it, a part after the parts listed before it, as C++ evaluates the
+// clauses of a braced initializer in order ([dcl.init.list]).
+[[nodiscard]] auto IsUnsequenced(
+    const TypePool& types, const Expr& node, ExprId operand) -> bool;
 
 }  // namespace lyra::mir

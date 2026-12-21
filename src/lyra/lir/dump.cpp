@@ -362,6 +362,9 @@ class LirDumper {
                   "set discriminant {} = {}", FormatPlace(set.place),
                   set.member.value);
             },
+            [&](const SetClosureDefinitionInstr& set) -> std::string {
+              return std::format("set definition {}", FormatPlace(set.place));
+            },
             [&](const StoreInstr& store) -> std::string {
               return std::format(
                   "store {} = {}", FormatPlace(store.place),
@@ -382,8 +385,7 @@ class LirDumper {
               return FormatCall(call);
             },
             [&](const AggregateInstr& built) -> std::string {
-              return std::format(
-                  "aggregate({})", FormatAggregateOperands(built.parts));
+              return std::format("aggregate({})", FormatOperands(built.parts));
             },
             [](const VariableStorageInstr&) -> std::string {
               return "variable storage";
@@ -393,20 +395,11 @@ class LirDumper {
                   "begin variable {}[{}]", FormatOperand(begun.variables),
                   begun.position.value);
             },
-            [&](const ClosureInstr& built) -> std::string {
-              return std::format(
-                  "closure({})", FormatAggregateOperands(built.captures));
-            },
             [&](const ArrayInstr& array) -> std::string {
               return std::format("array({})", FormatOperands(array.elements));
             },
             [&](const CastInstr& cast) -> std::string {
               return std::format("cast {}", FormatOperand(cast.operand));
-            },
-            [&](const TaggedUnionInstr& built) -> std::string {
-              return std::format(
-                  "tagged_union({}: {})", built.member.value,
-                  FormatAggregateOperand(built.value));
             },
             [&](const DiscriminantInstr& read) -> std::string {
               return std::format("discriminant {}", FormatPlace(read.place));
@@ -556,31 +549,6 @@ class LirDumper {
         out += ", ";
       }
       out += FormatOperand(ops[i]);
-    }
-    return out;
-  }
-
-  [[nodiscard]] static auto FormatAggregateOperand(const AggregateOperand& op)
-      -> std::string {
-    return std::visit(
-        Overloaded{
-            [](const CopyOperand& copied) -> std::string {
-              return std::format("copy {}", FormatOperand(copied.value));
-            },
-            [](const MoveOperand& moved) -> std::string {
-              return std::format("move {}", FormatOperand(moved.value));
-            }},
-        op);
-  }
-
-  [[nodiscard]] static auto FormatAggregateOperands(
-      const std::vector<AggregateOperand>& ops) -> std::string {
-    std::string out;
-    for (std::size_t i = 0; i < ops.size(); ++i) {
-      if (i != 0) {
-        out += ", ";
-      }
-      out += FormatAggregateOperand(ops[i]);
     }
     return out;
   }

@@ -208,7 +208,7 @@ class BodyBoxing {
                     const mir::Stmt& stmt) { return Statement(rebuild, stmt); },
         .type =
             [this](mir::TypeId type) { return WithParamsBoxed(*unit_, type); }};
-    BlockRebuild rebuild(*code_->body, rules, code_->span);
+    BlockRebuild rebuild(unit_->types, *code_->body, rules, code_->span);
     std::vector<mir::StmtId> stmts = rebuild.Stmts(code_->body->root_stmts);
     return std::move(rebuild).Finish(std::move(stmts));
   }

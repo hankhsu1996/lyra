@@ -10,9 +10,11 @@
 
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/translation.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/lir/compilation_unit.hpp"
+#include "lyra/lir/constant_id.hpp"
 #include "lyra/lir/function.hpp"
 #include "lyra/lir/record_id.hpp"
 #include "lyra/lir/type.hpp"
@@ -64,6 +66,17 @@ struct PairBody {
     return unit.types.Intern(Type{RecordType{.declaration = id}});
   }
 
+  // A machine integer the unit lays out as data.
+  auto IntegerConstant() -> Operand {
+    unit.constants = base::Translation<ConstantId, ConstantDecl>(
+        1, {ConstantDecl{
+               .type = integer,
+               .value = lir::Constant{ConstantIntegral{
+                   .value = IntegralConstant{
+                       .value_words = {1}, .state_words = {}}}}}});
+    return ConstantRef{.constant = ConstantId{.value = 0}, .type = integer};
+  }
+
   // A value of `type` the body defines once.
   auto Transient(TypeId type) -> Destination {
     return lir::Transient{
@@ -98,12 +111,12 @@ void ExpectRefused(PairBody& body, Instr instr, const std::string& because) {
 // A value made where it is put initializes storage holding nothing yet.
 TEST(LirVerifyTest, AValueMadeIntoAnEmptySlotInitializesIt) {
   PairBody body;
-  const AggregateOperand x = MoveOperand{.value = Use{.value = body.x}};
+  const Operand one = body.IntegerConstant();
   EXPECT_NO_THROW(body.VerifyRunning(
       Instr{
           .data = AssignInstr{
               .destination = PlaceOf(body.slot),
-              .value = AggregateInstr{.parts = {x, x}}}}));
+              .value = AggregateInstr{.parts = {one, one}}}}));
 }
 
 // An aggregate is built of every part its type places, a product's components
@@ -118,12 +131,12 @@ TEST(LirVerifyTest, AnAggregateIsBuiltOfEveryPartItsTypePlaces) {
                                   Type{UnpackedArrayType{
                                       .element_type = body.integer, .size = 2}})
                             : body.pair;
-    const AggregateOperand x = MoveOperand{.value = Use{.value = body.x}};
+    const Operand one = body.IntegerConstant();
     const Instr built{
         .data = AssignInstr{
             .destination = body.Transient(type),
-            .value = AggregateInstr{
-                .parts = std::vector<AggregateOperand>(count, x)}}};
+            .value =
+                AggregateInstr{.parts = std::vector<Operand>(count, one)}}};
     if (because.empty()) {
       EXPECT_NO_THROW(body.VerifyRunning(built));
     } else {
@@ -136,6 +149,23 @@ TEST(LirVerifyTest, AnAggregateIsBuiltOfEveryPartItsTypePlaces) {
   building(true, 1, "every part its type places");
 }
 
+// An aggregate is copied out of data, so each of its parts is a constant the
+// unit lays out; a value with any other part is made where it lies, part by
+// part.
+TEST(LirVerifyTest, AnAggregateIsBuiltOnlyOfConstants) {
+  PairBody body;
+  const Operand one = body.IntegerConstant();
+  ExpectRefused(
+      body,
+      Instr{
+          .data =
+              AssignInstr{
+                  .destination = PlaceOf(body.slot),
+                  .value =
+                      AggregateInstr{.parts = {one, Use{.value = body.x}}}}},
+      "no constant the unit lays out as data");
+}
+
 // A broken function is reported where its body was declared, the instruction
 // it breaks at having been lowered from no piece of source of its own, and by
 // its name alone where its body was declared nowhere.
@@ -143,13 +173,13 @@ TEST(LirVerifyTest, ABrokenFunctionIsReportedWhereItsBodyWasDeclared) {
   const auto reported = [](source::SpanId declared) {
     PairBody body;
     body.fn.span = declared;
-    const AggregateOperand x = MoveOperand{.value = Use{.value = body.x}};
+    const Operand one = body.IntegerConstant();
     try {
       body.VerifyRunning(
           Instr{
               .data = AssignInstr{
                   .destination = body.Transient(body.pair),
-                  .value = AggregateInstr{.parts = {x, x, x}}}});
+                  .value = AggregateInstr{.parts = {one, one, one}}}});
     } catch (const InternalError& error) {
       return diag::InternalFailure(error);
     }
@@ -179,42 +209,32 @@ TEST(LirVerifyTest, AReadIsNeverPutIntoStorage) {
       "where nothing is made");
 }
 
-// A part of a slot lies in a value the slot already holds, so a value put
-// there would overwrite one without ending it; that is a store's work.
-TEST(LirVerifyTest, AValueIsNeverPutIntoAPartOfAHeldValue) {
-  PairBody body;
-  Place part = PlaceOf(body.slot);
-  part.chain.emplace_back(
-      ComponentProjection{.index = base::ComponentIndex{.value = 0}});
-  ExpectRefused(
-      body,
-      Instr{
-          .data =
-              AssignInstr{
-                  .destination = std::move(part),
-                  .value = UseInstr{.operand = Use{.value = body.x}}}},
-      "already holds one");
-}
-
-// The return place holds nothing until the body makes its answer there, so the
-// answer may be built in it part by part, as rustc's clone shim builds `Self`.
-TEST(LirVerifyTest, AnAnswerIsBuiltPartByPartInItsReturnPlace) {
-  PairBody body;
-  body.fn.result_type = body.pair;
-  body.fn.return_place = body.slot;
-  Place first = PlaceOf(body.slot);
-  first.chain.emplace_back(
-      ComponentProjection{.index = base::ComponentIndex{.value = 0}});
-  EXPECT_NO_THROW(body.VerifyRunning(
-      Instr{
-          .data = AssignInstr{
-              .destination = std::move(first),
-              .value = UseInstr{.operand = Use{.value = body.x}}}}));
+// A slot and the return place hold nothing until the body makes a value there,
+// so a value may be built in either part by part, as clang builds an
+// initializer list into its destination and rustc's clone shim builds `Self`.
+TEST(LirVerifyTest, AValueIsBuiltPartByPartInStorageHoldingNothingYet) {
+  const auto building = [](bool in_the_return_place) {
+    PairBody body;
+    if (in_the_return_place) {
+      body.fn.result_type = body.pair;
+      body.fn.return_place = body.slot;
+    }
+    Place first = PlaceOf(body.slot);
+    first.chain.emplace_back(
+        ComponentProjection{.index = base::ComponentIndex{.value = 0}});
+    EXPECT_NO_THROW(body.VerifyRunning(
+        Instr{
+            .data = AssignInstr{
+                .destination = std::move(first),
+                .value = UseInstr{.operand = Use{.value = body.x}}}}));
+  };
+  building(false);
+  building(true);
 }
 
 // What a parameter points at holds whatever its caller left there, so nothing
-// is initialized there; a value is built there anew only by ending the one it
-// holds in the same statement.
+// is initialized there or in any part of it; a value is built there anew only
+// by ending the one it holds in the same statement.
 TEST(LirVerifyTest, AValueIsBuiltWhereAParameterPointsOnlyInPlaceOfOne) {
   const auto pointed = [](PairBody& body) {
     const TypeId to_pair = body.unit.types.Intern(
@@ -229,7 +249,7 @@ TEST(LirVerifyTest, AValueIsBuiltWhereAParameterPointsOnlyInPlaceOfOne) {
   };
 
   PairBody initialized;
-  const AggregateOperand x = MoveOperand{.value = Use{.value = initialized.x}};
+  const Operand one = initialized.IntegerConstant();
   const Place into = pointed(initialized);
   ExpectRefused(
       initialized,
@@ -237,35 +257,29 @@ TEST(LirVerifyTest, AValueIsBuiltWhereAParameterPointsOnlyInPlaceOfOne) {
           .data =
               AssignInstr{
                   .destination = into,
-                  .value = AggregateInstr{.parts = {x, x}}}},
+                  .value = AggregateInstr{.parts = {one, one}}}},
+      "already holds one");
+
+  PairBody in_a_part;
+  Place part = pointed(in_a_part);
+  part.chain.emplace_back(
+      ComponentProjection{.index = base::ComponentIndex{.value = 0}});
+  ExpectRefused(
+      in_a_part,
+      Instr{
+          .data =
+              AssignInstr{
+                  .destination = std::move(part),
+                  .value = UseInstr{.operand = Use{.value = in_a_part.x}}}},
       "already holds one");
 
   PairBody replaced;
-  const AggregateOperand y = MoveOperand{.value = Use{.value = replaced.x}};
+  const Operand two = replaced.IntegerConstant();
   const Place over = pointed(replaced);
   EXPECT_NO_THROW(replaced.VerifyRunning(
       Instr{
           .data = EndAndReplaceInstr{
-              .place = over, .value = AggregateInstr{.parts = {y, y}}}}));
-}
-
-// A tagged union is built holding one of its own members, so a position past
-// the last names storage the type does not have.
-TEST(LirVerifyTest, ATaggedUnionIsBuiltOnlyHoldingAMemberItHas) {
-  PairBody body;
-  const TypeId union_type = body.RecordOfTwo(RecordKind::kTaggedUnion);
-  ExpectRefused(
-      body,
-      Instr{
-          .data =
-              AssignInstr{
-                  .destination = body.Transient(union_type),
-                  .value =
-                      TaggedUnionInstr{
-                          .member = base::ComponentIndex{.value = 2},
-                          .value =
-                              MoveOperand{.value = Use{.value = body.x}}}}},
-      "a member its type does not have");
+              .place = over, .value = AggregateInstr{.parts = {two, two}}}}));
 }
 
 // A union is tagged where its member is then made, so the storage holds

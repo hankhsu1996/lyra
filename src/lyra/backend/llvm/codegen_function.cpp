@@ -339,40 +339,6 @@ auto CodeGenFunction::RelocateValue(
   return out;
 }
 
-auto CodeGenFunction::BuildPartInto(
-    lir::TypeId type, const lir::AggregateOperand& part, llvm::Value* slot)
-    -> diag::Result<void> {
-  return std::visit(
-      Overloaded{
-          [&](const lir::CopyOperand& copied) -> diag::Result<void> {
-            auto value = LowerOperand(copied.value);
-            if (!value) {
-              return std::unexpected(std::move(value.error()));
-            }
-            auto built = CopyValue(type, *value, slot);
-            if (!built) {
-              return std::unexpected(std::move(built.error()));
-            }
-            return {};
-          },
-          [&](const lir::MoveOperand& moved) -> diag::Result<void> {
-            auto value = LowerOperand(moved.value);
-            if (!value) {
-              return std::unexpected(std::move(value.error()));
-            }
-            if (!module_->Types().HasAggregateEvaluationKind(type)) {
-              builder_.CreateStore(*value, slot);
-              return {};
-            }
-            auto built = RelocateValue(type, *value, slot);
-            if (!built) {
-              return std::unexpected(std::move(built.error()));
-            }
-            return {};
-          }},
-      part);
-}
-
 auto CodeGenFunction::AssignValue(
     lir::TypeId type, llvm::Value* value, llvm::Value* out)
     -> diag::Result<void> {

@@ -59,7 +59,7 @@ auto WithLocationsStated(
             BuildCallLocation(unit, at, code, *call, expr.span, rebuild));
         return mir::Expr{.data = std::move(carried), .type = expr.type};
       }};
-  return RebuildCode(code, rules);
+  return RebuildCode(unit.types, code, rules);
 }
 
 // Where the text a bind directive wrote into the object `code` runs on lies,

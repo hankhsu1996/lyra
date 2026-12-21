@@ -22,6 +22,7 @@
 #include "lyra/lir/place_query.hpp"
 #include "lyra/lir/type.hpp"
 #include "lyra/lir/type_id.hpp"
+#include "lyra/lir/value_step.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/value_operation.hpp"
 
@@ -214,40 +215,43 @@ auto AllocatedStorage(const Function& fn) -> std::vector<bool> {
 }
 
 // Whether `place` is storage holding no value until it is initialized: a frame
-// slot, what storage just allocated holds, or the body's answer or a part of it
-// in its return place, which holds nothing until the body makes its answer
-// there, part by part as rustc's clone shim builds its answer field by field. A
-// part of any other storage lies in a value that storage holds. This admits the
-// shapes a construction takes but does not prove each part is made exactly
-// once, which no check here tracks.
+// slot, the body's return place, which holds nothing until the body makes its
+// answer there, or what storage just allocated holds -- or a part of any of
+// them, which holds nothing until the value being built there makes it, part
+// by part as clang builds an initializer list into its destination. A part of
+// any other storage lies in a value that storage holds. This admits the shapes
+// a construction takes but does not prove each part is made exactly once,
+// which no check here tracks.
 auto HoldsNothingYet(
     const Function& fn, const std::vector<bool>& allocated, const Place& place)
     -> bool {
-  if (place.chain.empty()) {
-    return IsPlaceLocal(fn, place.base);
-  }
   const auto* base = std::get_if<Use>(&place.base);
   if (base == nullptr) {
     return false;
   }
-  if (fn.return_place == base->value) {
-    return std::ranges::all_of(place.chain, [](const Projection& step) {
-      return std::visit(
-          Overloaded{
-              [](const ComponentProjection&) { return true; },
-              [](const ElementProjection&) { return true; },
-              // Storage reached through what the answer holds is somebody
-              // else's, which holds a value of its own.
-              [](const DerefProjection&) { return false; },
-              [](const MemberProjection&) { return false; },
-              // Bits are written into the value already there.
-              [](const SliceProjection&) { return false; },
-              [](const IndexProjection&) { return true; }},
-          step);
-    });
+  std::span<const Projection> within = place.chain;
+  if (allocated.at(base->value.value) && !within.empty() &&
+      std::holds_alternative<DerefProjection>(within.front())) {
+    within = within.subspan(1);
+  } else if (!IsPlaceLocal(fn, place.base) && fn.return_place != base->value) {
+    return false;
   }
-  return allocated.at(base->value.value) && place.chain.size() == 1 &&
-         std::holds_alternative<DerefProjection>(place.chain.front());
+  return std::ranges::all_of(within, [](const Projection& step) {
+    return std::visit(
+        Overloaded{
+            [](const ComponentProjection&) { return true; },
+            [](const ElementProjection&) { return true; },
+            [](const IndexProjection&) { return true; },
+            // A member step that opens nothing is a capture of the closure
+            // being built.
+            [](const MemberProjection&) { return true; },
+            // Storage reached through what the value holds is somebody
+            // else's, which holds a value of its own.
+            [](const DerefProjection&) { return false; },
+            // Bits are written into the value already there.
+            [](const SliceProjection&) { return false; }},
+        step);
+  });
 }
 
 // A value is put into storage only where it is made, and only into storage
@@ -290,16 +294,15 @@ void RequireStatedVariable(const Function& fn, VariablePosition position) {
   }
 }
 
-// A tagged union holds only a member its type has, whether it is built whole
-// or tagged ahead of the member made in it.
+// A tagged union is tagged only with a member its type has.
 void RequireOverlaidMember(
     const CompilationUnit& unit, TypeId type, base::ComponentIndex member) {
   const std::optional<std::span<const TypeId>> members =
       OverlaidMembers(unit, type);
   if (!members.has_value() || member.value >= members->size()) {
     throw InternalError(
-        "lir verify: a tagged union is built or tagged holding a member its "
-        "type does not have");
+        "lir verify: a tagged union is tagged holding a member its type does "
+        "not have");
   }
 }
 
@@ -378,6 +381,17 @@ void VerifyInstr(
             RequireInitializes(unit, fn, allocated, set.place, true);
             RequireOverlaidMember(
                 unit, PlaceType(unit, fn, set.place), set.member);
+          },
+          // A closure is given its definition in storage holding nothing yet,
+          // which the captures made after it then initialize.
+          [&](const SetClosureDefinitionInstr& set) {
+            RequireInitializes(unit, fn, allocated, set.place, true);
+            if (!unit.types.Get(PlaceType(unit, fn, set.place))
+                     .Is<ClosureType>()) {
+              throw InternalError(
+                  "lir verify: something other than a closure is given a "
+                  "definition");
+            }
           },
           // What replaces a value is made where it lies, so it has to be a
           // value made, and of the type the storage holds.
@@ -462,9 +476,6 @@ void VerifyRvalue(
                   "lir verify: cast changes its value's representation");
             }
           },
-          [&](const TaggedUnionInstr& built) {
-            RequireOverlaidMember(unit, result_type, built.member);
-          },
           [&](const DiscriminantInstr& read) {
             if (!IsTaggedUnion(unit, PlaceType(unit, fn, read.place))) {
               throw InternalError(
@@ -492,15 +503,34 @@ void VerifyRvalue(
                   "lir verify: an aggregate is built of something other than "
                   "every part its type places");
             }
-          },
-          [&](const ClosureInstr& built) {
-            const auto* closure = unit.types.Get(result_type).As<ClosureType>();
-            if (closure == nullptr ||
-                built.captures.size() !=
-                    unit.closures.Get(closure->closure_id).captures.size()) {
+            // Only a value whose copy is its bytes is copied out of data; any
+            // other is made where it lies, part by part.
+            if (!std::holds_alternative<TrivialStep>(
+                    StepOf(unit, result_type, support::ValueStep::kCopy))) {
               throw InternalError(
-                  "lir verify: a closure is built of something other than "
-                  "every capture its declaration lists");
+                  "lir verify: an aggregate is built of a type whose copy is "
+                  "not its bytes");
+            }
+            for (const Operand& part : built.parts) {
+              const bool laid_out_as_data = std::visit(
+                  Overloaded{
+                      [](const ConstantRef&) { return true; },
+                      [](const FloatConst&) { return true; },
+                      [](const Use&) { return false; },
+                      [](const IntConst&) { return false; },
+                      [](const StrConst&) { return false; },
+                      [](const NullConst&) { return false; },
+                      [](const BoolConst&) { return false; },
+                      [](const VoidConst&) { return false; },
+                      [](const LayoutConst&) { return false; },
+                      [](const AddressConst&) { return false; },
+                      [](const PromiseAddress&) { return false; }},
+                  part);
+              if (!laid_out_as_data) {
+                throw InternalError(
+                    "lir verify: an aggregate is built of a part that is no "
+                    "constant the unit lays out as data");
+              }
             }
           },
           [](const ArrayInstr&) {}, [](const BinaryInstr&) {},

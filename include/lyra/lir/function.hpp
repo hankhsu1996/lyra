@@ -460,34 +460,16 @@ struct CallInstr {
   std::vector<Operand> args;
 };
 
-// How a value built from parts takes each of them, as rustc's aggregate takes
-// an operand by `Operand::Copy` or `Operand::Move`. A copy builds a second
-// value, equal to one the body was lent, where the part lies; a move takes one
-// the body owned there, and its end goes with it. Either way the part is made
-// in place, so no part passes through a value of its own on the way.
-struct CopyOperand {
-  Operand value;
-};
-struct MoveOperand {
-  Operand value;
-};
-using AggregateOperand = std::variant<CopyOperand, MoveOperand>;
-
 // Builds a value whose type places its parts by position -- a tuple, a
 // structure, or a fixed-size unpacked array, whose elements are numbered from
-// the left -- from every part in position order, each of which it owns from
-// then on, as rustc's aggregate builds a tuple, a structure or an array. Its
-// result is the value itself; each part is of the type its position has.
+// the left -- whose every part is a constant of the unit and whose copy is its
+// bytes, so the whole is a constant copied in at once, as clang emits an
+// aggregate initializer of constants. Its result is the value itself; each
+// part is of the type its position has. A value with any other part is made
+// where it lies, each part into its component's place, as clang emits any
+// other initializer list into its destination.
 struct AggregateInstr {
-  std::vector<AggregateOperand> parts;
-};
-
-// Builds a callable value from its captures, in the order its declaration lists
-// them. Its result is that value, whose type names the declaration. Each
-// capture is the closure's from then on -- a value, or the pointer it was
-// handed -- and none of the design's code runs, so the build cannot unwind.
-struct ClosureInstr {
-  std::vector<AggregateOperand> captures;
+  std::vector<Operand> parts;
 };
 
 // Collects `elements` into contiguous storage and names it by a
@@ -499,16 +481,6 @@ struct ClosureInstr {
 // points at, was handed on, and the entry takes it over.
 struct ArrayInstr {
   std::vector<Operand> elements;
-};
-
-// Builds a tagged union holding member `member` as `value`, every other byte
-// of its storage zero, and the tag naming that member (LRM 7.3.2): the peer of
-// an aggregate's build for a value whose type overlays its members, as rustc's
-// MIR builds an enum's variant by an aggregate naming the variant. Its result
-// is the tagged union.
-struct TaggedUnionInstr {
-  base::ComponentIndex member;
-  AggregateOperand value;
 };
 
 // Where one declaration put one of its own members: the member's stable
@@ -556,10 +528,13 @@ struct ElementProjection {
   std::vector<Operand> coordinates;
 };
 
-// Selects one component of whatever product or tagged union the projection
-// has reached, by its position. A product's component is storage of its own
-// (LRM 7.2), an untagged union's one storage among them; a tagged union's
-// member lies at the start of the union's storage (LRM 7.3.2).
+// Selects one component of whatever product, tagged union or fixed-size
+// unpacked array the projection has reached, by its position, which the code
+// states rather than computes, as rustc's `ConstantIndex` selects an array's
+// element. A product's component is storage of its own (LRM 7.2), an untagged
+// union's one storage among them; a tagged union's member lies at the start of
+// the union's storage (LRM 7.3.2); an array's elements are numbered from the
+// left.
 struct ComponentProjection {
   base::ComponentIndex index;
 };
@@ -762,13 +737,23 @@ struct SetDiscriminantInstr {
   base::ComponentIndex member;
 };
 
+// Makes the storage at `place`, which holds nothing, a closure of the type it
+// holds, its captures holding nothing yet, for statements after it to make
+// each capture in place through a member step. A closure's storage starts with
+// the library's part naming the body a call runs, which is stored first, as a
+// C++ constructor stores its class's table address before any member is made
+// (clang's `InitializeVTablePointers`).
+struct SetClosureDefinitionInstr {
+  Place place;
+};
+
 // What computes a value, as rustc's MIR names the right-hand side of an
 // assignment: every instruction that yields one, a call to a callee answering
 // nothing included, whose value is the void one.
 using Rvalue = std::variant<
-    CallInstr, AggregateInstr, TaggedUnionInstr, ClosureInstr, ArrayInstr,
-    DiscriminantInstr, LoadInstr, AddrOfInstr, BinaryInstr, UnaryInstr,
-    CastInstr, VariableStorageInstr, BeginVariableInstr, UseInstr>;
+    CallInstr, AggregateInstr, ArrayInstr, DiscriminantInstr, LoadInstr,
+    AddrOfInstr, BinaryInstr, UnaryInstr, CastInstr, VariableStorageInstr,
+    BeginVariableInstr, UseInstr>;
 
 // A value computed once and consumed where it is used, with a pure dataflow
 // origin and no storage of its own to name.
@@ -806,11 +791,12 @@ struct EndAndReplaceInstr {
 // a write into a value already there, a frame's bytes coming into or going out
 // of use, a variable ending, the storage at a place beginning or ending, an
 // object being given its class, a tagged union being given the member it
-// holds, or a value ended and built anew where it lies.
+// holds, a closure being given its definition, or a value ended and built anew
+// where it lies.
 using InstrData = std::variant<
     AssignInstr, StoreInstr, StorageInstr, EndVariableInstr, BeginStorageInstr,
     EndStorageInstr, SetObjectClassInstr, SetDiscriminantInstr,
-    EndAndReplaceInstr>;
+    SetClosureDefinitionInstr, EndAndReplaceInstr>;
 
 struct Instr {
   InstrData data;

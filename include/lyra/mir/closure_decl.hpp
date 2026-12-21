@@ -22,10 +22,10 @@ namespace lyra::mir {
 struct ClosureDecl {
   base::Arena<FieldDecl, FieldId> fields;
   // A deterministic order over `fields` (a permutation of field ids) that a
-  // backend lists captures in. Not a physical layout (offsets belong to LIR)
-  // and NOT the initializer evaluation order (that rides `ClosureExpr`): it
-  // only pins a stable listing regardless of the order captures were
-  // discovered.
+  // backend lists captures in, and so the order a closure value makes them
+  // in, as a braced initializer makes its members. Not a physical layout
+  // (offsets belong to LIR); it pins one listing whatever order the captures
+  // were discovered in.
   std::vector<FieldId> field_order;
 };
 

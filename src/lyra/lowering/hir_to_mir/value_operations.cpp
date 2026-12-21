@@ -456,7 +456,10 @@ auto ProductBodies::ToBitVec() -> mir::CallableCode {
 // The inverse, out of a run holding exactly the product's bits: a member
 // whose type fixes its width takes that many, and one whose width is the
 // program's takes what the members after it leave where they are empty, so
-// the first such member takes the rest (LRM 11.4.14.4).
+// the first such member takes the rest (LRM 11.4.14.4). Each member is made
+// by steps of its own, which note where it starts and move the cursor past
+// it, so it is made where it lies in the product and the body holds nothing
+// for it beside the product.
 auto ProductBodies::FromBitVec() -> mir::CallableCode {
   const mir::TypeId run = Unit().builtins.bit_vec;
   return BodyOf(
@@ -472,44 +475,59 @@ auto ProductBodies::FromBitVec() -> mir::CallableCode {
         for (const mir::TypeId member : Members()) {
           after += StreamFillOf(Unit(), member).empty_width;
         }
+        // The member of type `member`, made by the steps `make` states: where
+        // it starts, the cursor moved past it, and then the member itself.
+        const auto made = [&](mir::TypeId member, const auto& make) {
+          mir::Block steps;
+          mir::Builder part = block.Into(steps);
+          const mir::ExprId value = make(part);
+          return block.Add(
+              mir::Expr{
+                  .data =
+                      mir::BlockExpr{
+                          .scope = block.AddScope(std::move(steps)),
+                          .value = value},
+                  .type = member});
+        };
+        // The cursor moved `width` bits on, after what `part` holds.
+        const auto advance = [&](mir::Builder part, mir::ExprId width) {
+          SetCount(
+              part, at,
+              mir::BuildMachineIntBinary(
+                  Unit(), part, mir::BinaryOp::kAdd, CountNow(part, at),
+                  width));
+        };
         std::vector<mir::ExprId> members;
         for (const mir::TypeId member : Members()) {
           after -= StreamFillOf(Unit(), member).empty_width;
           if (const std::optional<mir::StreamShape> fixed =
                   mir::FixedStreamShapeOf(Unit(), member)) {
-            const mir::ExprId source = Referent(block, p[0], run);
-            const mir::ExprId start = CountNow(block, at);
-            members.push_back(Held(
-                code, block, member,
-                BuildFromBitstream(
-                    Unit(), block,
-                    BuildRunLoad(Unit(), block, source, start, *fixed),
-                    member)));
-            const mir::ExprId lhs = CountNow(block, at);
-            const mir::ExprId rhs = CountLiteral(block, fixed->width);
-            SetCount(
-                block, at,
-                mir::BuildMachineIntBinary(
-                    Unit(), block, mir::BinaryOp::kAdd, lhs, rhs));
+            members.push_back(made(member, [&](mir::Builder part) {
+              const mir::LocalId start =
+                  DeclaredCount(code, part, CountNow(part, at));
+              advance(part, CountLiteral(part, fixed->width));
+              return BuildFromBitstream(
+                  Unit(), part,
+                  BuildRunLoad(
+                      Unit(), part, Referent(part, p[0], run),
+                      CountNow(part, start), *fixed),
+                  member);
+            }));
             continue;
           }
-          const mir::LocalId allotted = PartAllotment(
-              code, block, length, at, CountLiteral(block, after));
-          const mir::ExprId source = Referent(block, p[0], run);
-          const mir::ExprId start = CountNow(block, at);
-          const mir::ExprId width = CountNow(block, allotted);
-          members.push_back(Held(
-              code, block, member,
-              BuildFromBitVec(
-                  Unit(), block,
-                  BuildRunExtract(Unit(), block, source, start, width),
-                  member)));
-          const mir::ExprId lhs = CountNow(block, at);
-          const mir::ExprId rhs = CountNow(block, allotted);
-          SetCount(
-              block, at,
-              mir::BuildMachineIntBinary(
-                  Unit(), block, mir::BinaryOp::kAdd, lhs, rhs));
+          members.push_back(made(member, [&](mir::Builder part) {
+            const mir::LocalId allotted = PartAllotment(
+                code, part, length, at, CountLiteral(part, after));
+            const mir::LocalId start =
+                DeclaredCount(code, part, CountNow(part, at));
+            advance(part, CountNow(part, allotted));
+            return BuildFromBitVec(
+                Unit(), part,
+                BuildRunExtract(
+                    Unit(), part, Referent(part, p[0], run),
+                    CountNow(part, start), CountNow(part, allotted)),
+                member);
+          }));
         }
         return Built(block, std::move(members));
       });

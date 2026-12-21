@@ -346,7 +346,7 @@ auto InstSimplifyOnBody(
           [&](BlockRebuild& rebuild, mir::ExprId id) {
             return simplifier.Node(rebuild, id, taken_at(rebuild.From(), id));
           }};
-  return RebuildCode(code, rules);
+  return RebuildCode(unit.types, code, rules);
 }
 
 }  // namespace lyra::mir_transform

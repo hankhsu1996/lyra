@@ -2565,21 +2565,37 @@ void VerifyErasures(
 // A value too large for a frame is made only in the storage a new-expression
 // allocates for it, from the heap or from its placement, or, where a body
 // answers its caller, in the storage the caller takes its answer in; it is
-// otherwise only read where it lies. A conditional made in storage makes the
-// arm it chooses there, and a block expression its value, as clang and rustc
-// evaluate both into the destination of what yields them. `made_by_enclosing`
-// are the nodes of `block` the block enclosing it makes in storage this way.
-// The address of code takes such a value in a box, as the body it addresses
-// does.
+// otherwise only read where it lies. A node made in storage makes there what
+// it makes in its own value -- the arm a conditional chooses, each part of a
+// value built from parts -- and a block expression its value, as clang and
+// rustc evaluate each into the destination of what yields it.
+// `made_by_enclosing` are the nodes of `block` the block enclosing it makes in
+// storage this way. The address of code takes such a value in a box, as the
+// body it addresses does.
 void VerifyLargeValuesLieInStorage(
     const CompilationUnit& unit, const Block& block, bool answers_caller,
     std::span<const ExprId> made_by_enclosing, const auto& describe) {
   std::vector<ExprId> made(made_by_enclosing.begin(), made_by_enclosing.end());
+  // The operands of `node` made in storage, where `node` itself is or is not.
+  const auto made_by = [&](const Expr& node, bool node_in_storage) {
+    ForEachOperand(node.data, [&](ExprId operand, OperandUse) {
+      switch (WhereOperandIsMade(unit.types, node, operand)) {
+        case OperandMadeIn::kTheOperationsAllocation:
+          made.push_back(operand);
+          break;
+        case OperandMadeIn::kTheOperationsValue:
+          if (node_in_storage) {
+            made.push_back(operand);
+          }
+          break;
+        case OperandMadeIn::kWhereTaken:
+        case OperandMadeIn::kTheRuntime:
+          break;
+      }
+    });
+  };
   for (const Expr& expr : block.exprs) {
-    if (const auto* allocation = std::get_if<NewExpr>(&expr.data);
-        allocation != nullptr && allocation->initializer.has_value()) {
-      made.push_back(*allocation->initializer);
-    }
+    made_by(expr, false);
   }
   if (answers_caller) {
     for (const Stmt& stmt : block.stmts) {
@@ -2598,13 +2614,9 @@ void VerifyLargeValuesLieInStorage(
       continue;
     }
     made_in_storage.at(id.value) = true;
-    if (const auto* chosen =
-            std::get_if<ConditionalExpr>(&block.exprs.Get(id).data)) {
-      made.push_back(chosen->then_value);
-      made.push_back(chosen->else_value);
-    } else if (
-        const auto* yielded =
-            std::get_if<BlockExpr>(&block.exprs.Get(id).data)) {
+    const Expr& node = block.exprs.Get(id);
+    made_by(node, true);
+    if (const auto* yielded = std::get_if<BlockExpr>(&node.data)) {
       made_in_child.at(yielded->scope.value).push_back(yielded->value);
     }
   }
@@ -2682,8 +2694,8 @@ void VerifyOrderIsExplicit(
     std::vector<ExprId> operands;
     ForEachOperand(
         data, [&](ExprId operand, OperandUse) { operands.push_back(operand); });
-    const std::vector<OperandOrder> orders =
-        order.OperandsNeedingTemporaries(block, data, operands, {});
+    const std::vector<OperandOrder> orders = order.OperandsNeedingTemporaries(
+        block, block.exprs.Get(id), operands, {});
     const auto unordered =
         std::ranges::find_if(orders, &OperandOrder::needs_temporary);
     if (unordered == orders.end()) {

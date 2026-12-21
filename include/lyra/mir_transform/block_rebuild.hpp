@@ -12,6 +12,7 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/source/span_id.hpp"
 
@@ -29,10 +30,12 @@ struct RebuildRules;
 // that node's, as a rewrite's work stands for the node it replaces.
 class BlockRebuild {
  public:
-  // A rebuild of `from`, whose work answering no node of its own is lowered
-  // from `around`: the body `from` is, or none.
+  // A rebuild of `from`, whose nodes are of types `types` holds, whose work
+  // answering no node of its own is lowered from `around`: the body `from` is,
+  // or none.
   BlockRebuild(
-      const mir::Block& from, const RebuildRules& rules, source::SpanId around);
+      const mir::TypePool& types, const mir::Block& from,
+      const RebuildRules& rules, source::SpanId around);
 
   // A rebuild of `from`, a block nested in the node this one is answering, so
   // what the rewrite builds there names that node's piece of source until it
@@ -69,8 +72,8 @@ class BlockRebuild {
 
   // `data`, a node of the block rebuilt from, with each of its operands
   // replaced by what `take` answers for it, a node of the block being built.
-  // An arm of a choice and the value of a block expression begin evaluations
-  // of their own, which the rules answer rather than `take`.
+  // The value of a block expression begins an evaluation of its own after the
+  // block's steps, which the rules answer rather than `take`.
   auto WithOperandsTaken(
       const mir::ExprData& data,
       const std::function<mir::ExprId(mir::ExprId)>& take) -> mir::ExprData;
@@ -93,8 +96,9 @@ class BlockRebuild {
   auto Child(mir::BlockId old) -> mir::BlockId;
   auto BlockExprSteps(mir::BlockId old, mir::ExprId value)
       -> std::pair<mir::BlockId, mir::ExprId>;
-  auto WithOperandsCarried(const mir::ExprData& data) -> mir::ExprData;
+  auto WithOperandsCarried(const mir::Expr& expr) -> mir::ExprData;
 
+  const mir::TypePool* types_;
   const mir::Block* from_;
   const RebuildRules* rules_;
   mir::Block to_;
@@ -124,9 +128,10 @@ struct RebuildRules {
       stmt = [](BlockRebuild&, const mir::Stmt&) { return std::nullopt; };
   // Asked of each node an evaluation of its own begins at, answering what
   // stands there, so a rewrite can give that evaluation steps of its own: a
-  // statement's expression, which is a full-expression; an arm of a choice,
-  // which runs only when chosen; and the value a block expression ends with,
-  // which runs after its steps.
+  // statement's expression, which is a full-expression; what a node makes in
+  // its own value -- an arm of a choice, which runs only when chosen, and each
+  // part of a value built from parts, made where it lies in it; and the value
+  // a block expression ends with, which runs after its steps.
   std::function<mir::ExprId(BlockRebuild&, mir::ExprId)> evaluation =
       [](BlockRebuild& rebuild, mir::ExprId old) { return rebuild.Expr(old); };
   // Asked of each statement's expression whose value the statement discards --
@@ -143,10 +148,11 @@ struct RebuildRules {
   };
 };
 
-// `code` with its body rebuilt under `rules` from its statements. Code with no
-// body has nothing to rebuild and is carried over as it is.
+// `code`, whose nodes are of types `types` holds, with its body rebuilt under
+// `rules` from its statements. Code with no body has nothing to rebuild and is
+// carried over as it is.
 [[nodiscard]] auto RebuildCode(
-    const mir::CallableCode& code, const RebuildRules& rules)
-    -> mir::CallableCode;
+    const mir::TypePool& types, const mir::CallableCode& code,
+    const RebuildRules& rules) -> mir::CallableCode;
 
 }  // namespace lyra::mir_transform

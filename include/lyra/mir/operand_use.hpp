@@ -188,10 +188,11 @@ void ForEachOperand(Data& data, const auto& reach) {
 
 // Where the value an operation takes as an operand is made: where the
 // operation takes it, or elsewhere -- in the value the operation itself makes,
-// as an arm of a choice is, which clang and rustc build into the choice's
-// destination; in the storage the operation allocates, as what a
-// new-expression initializes is ([expr.new]); or by the runtime, which keeps
-// the execution awaited for its awaiter.
+// at its turn, as an arm of a choice is and as each part of a value built from
+// parts is, which clang and rustc build into the destination of what they
+// compose; in the storage the operation allocates, as what a new-expression
+// initializes is ([expr.new]); or by the runtime, which keeps the execution
+// awaited for its awaiter.
 enum class OperandMadeIn : std::uint8_t {
   kWhereTaken,
   kTheOperationsValue,
@@ -199,19 +200,37 @@ enum class OperandMadeIn : std::uint8_t {
   kTheRuntime,
 };
 
+// Whether `node` builds a value from parts -- a product's components, a
+// fixed-size array's elements, a tagged union's member, a closure's captures --
+// each part the initial content of that value, made where it lies in it, as
+// clang initializes each field of an aggregate where the aggregate is
+// (`EmitInitializationToLValue`). A list of elements handed to an entry is not
+// one: the entry reads each where it was made, and what it points into lives
+// with it there.
+[[nodiscard]] inline auto BuildsFromParts(
+    const TypePool& types, const Expr& node) -> bool {
+  return (std::holds_alternative<CompositeExpr>(node.data) &&
+          !types.Get(node.type).Is<MachineArrayType>()) ||
+         std::holds_alternative<TaggedUnionExpr>(node.data) ||
+         std::holds_alternative<ClosureExpr>(node.data);
+}
+
 // Where the value `node` takes as `operand` is made.
 [[nodiscard]] inline auto WhereOperandIsMade(
-    const ExprData& node, ExprId operand) -> OperandMadeIn {
-  if (std::holds_alternative<AwaitExpr>(node)) {
+    const TypePool& types, const Expr& node, ExprId operand) -> OperandMadeIn {
+  if (std::holds_alternative<AwaitExpr>(node.data)) {
     return OperandMadeIn::kTheRuntime;
   }
-  if (const auto* chosen = std::get_if<ConditionalExpr>(&node);
+  if (const auto* chosen = std::get_if<ConditionalExpr>(&node.data);
       chosen != nullptr && operand != chosen->condition) {
     return OperandMadeIn::kTheOperationsValue;
   }
-  if (const auto* allocation = std::get_if<NewExpr>(&node);
+  if (const auto* allocation = std::get_if<NewExpr>(&node.data);
       allocation != nullptr && operand == allocation->initializer) {
     return OperandMadeIn::kTheOperationsAllocation;
+  }
+  if (BuildsFromParts(types, node)) {
+    return OperandMadeIn::kTheOperationsValue;
   }
   return OperandMadeIn::kWhereTaken;
 }

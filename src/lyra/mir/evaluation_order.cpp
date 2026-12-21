@@ -219,14 +219,14 @@ auto EvaluationOrder::EffectsOf(const Block& block, ExprId id)
 }
 
 auto EvaluationOrder::OperandsNeedingTemporaries(
-    const Block& block, const ExprData& node, std::span<const ExprId> operands,
+    const Block& block, const Expr& node, std::span<const ExprId> operands,
     const OperandEffects& after) -> std::vector<OperandOrder> {
   std::vector<OperandOrder> orders(operands.size());
   // What runs after the operand at hand, gathered from the last operand back.
   OperandEffects later = after;
   for (std::size_t at = operands.size(); at-- > 0;) {
     const ExprId operand = operands[at];
-    if (!IsUnsequenced(node, operand)) {
+    if (!IsUnsequenced(*types_, node, operand)) {
       continue;
     }
     const OperandEffects& effects = EffectsOf(block, operand);
@@ -246,8 +246,9 @@ auto EvaluationOrder::OperandsNeedingTemporaries(
   return orders;
 }
 
-auto IsUnsequenced(const ExprData& node, ExprId operand) -> bool {
-  switch (WhereOperandIsMade(node, operand)) {
+auto IsUnsequenced(const TypePool& types, const Expr& node, ExprId operand)
+    -> bool {
+  switch (WhereOperandIsMade(types, node, operand)) {
     case OperandMadeIn::kTheOperationsValue:
       return false;
     case OperandMadeIn::kWhereTaken:

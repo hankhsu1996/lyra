@@ -52,10 +52,10 @@ enum class TakenAs : std::uint8_t {
   // a one is likewise made in a temporary for.
   kInPlace,
   // Built into storage the node or its callee owns -- what a new-expression
-  // allocates, from the heap or from its placement, a capture, an argument of
-  // a body this program compiles, which takes a large one in a box built where
-  // it is handed -- so a large one is made there unless a later operand's step
-  // has to follow it, and a small one is read.
+  // allocates, from the heap or from its placement, an argument of a body this
+  // program compiles, which takes a large one in a box built where it is
+  // handed -- so a large one is made there unless a later operand's step has to
+  // follow it, and a small one is read.
   kHandedOver,
   // Formed where its node is, with no temporary of its own: a place a read or
   // a move takes, or the pointer a dereference opens, which is that place's
@@ -65,7 +65,8 @@ enum class TakenAs : std::uint8_t {
   // since an await stands at the top of its statement and none falls among a
   // block expression's steps.
   kSuspendedOn,
-  // An arm of a choice, which begins an evaluation of its own.
+  // Made in its node's own value, at its turn -- an arm of a choice, a part of
+  // a value built from parts -- which begins an evaluation of its own.
   kApart,
 };
 
@@ -99,7 +100,7 @@ enum class KeptBy : std::uint8_t { kTheFrame, kStorageOfItsOwn };
 auto Taking(
     const mir::CompilationUnit& unit, const mir::Expr& node,
     mir::ExprId operand, mir::OperandUse use) -> TakenAs {
-  switch (mir::WhereOperandIsMade(node.data, operand)) {
+  switch (mir::WhereOperandIsMade(unit.types, node, operand)) {
     case mir::OperandMadeIn::kTheRuntime:
       return TakenAs::kSuspendedOn;
     case mir::OperandMadeIn::kTheOperationsValue:
@@ -108,9 +109,6 @@ auto Taking(
       return TakenAs::kHandedOver;
     case mir::OperandMadeIn::kWhereTaken:
       break;
-  }
-  if (std::holds_alternative<mir::ClosureExpr>(node.data)) {
-    return TakenAs::kHandedOver;
   }
   if (const auto* call = std::get_if<mir::CallExpr>(&node.data)) {
     if (mir::EntersACompiledBody(unit, *call, node.type) &&
@@ -216,8 +214,7 @@ auto OperandOrders(
   for (const auto& entry : operands) {
     ids.push_back(entry.first);
   }
-  return ordering->order->OperandsNeedingTemporaries(
-      block, node.data, ids, after);
+  return ordering->order->OperandsNeedingTemporaries(block, node, ids, after);
 }
 
 // Whether a rewrite giving `given` gives an operand of `node`, a node of
@@ -522,7 +519,7 @@ class BodyTemporaries {
   // The code rewritten, with the temporaries its evaluations declared among its
   // locals.
   auto Rewritten() -> mir::CallableCode {
-    mir::CallableCode rewritten = RebuildCode(*code_, rules_);
+    mir::CallableCode rewritten = RebuildCode(unit_->types, *code_, rules_);
     rewritten.locals = std::move(locals_);
     return rewritten;
   }
