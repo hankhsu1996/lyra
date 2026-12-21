@@ -353,6 +353,128 @@ TEST(LyraManifest, AConfigurationBindsADependencysVirtualInterface) {
   }
 }
 
+// A package and the compilation unit belong to no instance, so no
+// configuration reaches their text (LRM 33.4.1.5), and a cell they name is
+// searched for as any other a library names: in the library, then in each it
+// declared. So a package means what it means where its library is built alone,
+// whatever else the build holds or its configuration lists.
+TEST(LyraManifest, APackageNamesTheCellsOfItsOwnLibrary) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  // `common` declares `base`; `other`, which the root also uses, holds an
+  // interface of the same name.
+  const auto three = *tmp_or / "three";
+  WriteFile(
+      three / "lyra.toml",
+      "[library]\n"
+      "name = \"top\"\n"
+      "files = [\"top.sv\"]\n"
+      "\n"
+      "[design]\n"
+      "top = [\"tb\"]\n"
+      "\n"
+      "[dependencies]\n"
+      "other = { path = \"other\" }\n"
+      "common = { path = \"common\" }\n");
+  WriteFile(three / "top.sv", "module tb;\n  W w ();\nendmodule\n");
+  WriteFile(
+      three / "other" / "lyra.toml",
+      "[library]\nname = \"other\"\nfiles = [\"i.sv\"]\n");
+  WriteFile(
+      three / "other" / "i.sv", "interface I;\n  int x = 3;\nendinterface\n");
+  WriteFile(
+      three / "base" / "lyra.toml",
+      "[library]\nname = \"base\"\nfiles = [\"i.sv\"]\n");
+  WriteFile(
+      three / "base" / "i.sv", "interface I;\n  int x = 1;\nendinterface\n");
+  WriteFile(
+      three / "common" / "lyra.toml",
+      "[library]\n"
+      "name = \"common\"\n"
+      "files = [\"p.sv\", \"w.sv\"]\n"
+      "\n"
+      "[dependencies]\n"
+      "base = { path = \"../base\" }\n");
+  WriteFile(
+      three / "common" / "p.sv",
+      "package P;\n"
+      "  class K;\n"
+      "    virtual I held;\n"
+      "  endclass\n"
+      "endpackage\n");
+  WriteFile(
+      three / "common" / "w.sv",
+      "class U;\n"
+      "  virtual I held;\n"
+      "endclass\n"
+      "module W;\n"
+      "  I i ();\n"
+      "  P::K k = new;\n"
+      "  U u = new;\n"
+      "  initial begin\n"
+      "    k.held = i;\n"
+      "    u.held = i;\n"
+      "    #1 $display(\"package %0d unit %0d\", k.held.x, u.held.x);\n"
+      "  end\n"
+      "endmodule\n");
+  const auto run =
+      RunLyraFrom(lyra, three, std::format("run --backend {}", backend));
+  ASSERT_THAT(run, ExitedWithCode(0)) << backend << ": " << run.stderr_text;
+  EXPECT_NE(run.stdout_text.find("package 1 unit 1"), std::string::npos)
+      << backend << ": " << run.stdout_text;
+
+  // Only the root declares the interface, and its configuration lists the
+  // root for every instance: the package still does not find it.
+  const auto listed = *tmp_or / "listed";
+  WriteFile(
+      listed / "lyra.toml",
+      "[library]\n"
+      "name = \"top\"\n"
+      "files = [\"top.sv\"]\n"
+      "\n"
+      "[design]\n"
+      "top = [\"cfg\"]\n"
+      "\n"
+      "[dependencies]\n"
+      "common = { path = \"common\" }\n");
+  WriteFile(
+      listed / "top.sv",
+      "interface I;\n"
+      "  int x = 7;\n"
+      "endinterface\n"
+      "module tb;\n"
+      "  W w ();\n"
+      "endmodule\n"
+      "config cfg;\n"
+      "  design top.tb;\n"
+      "  default liblist common top;\n"
+      "endconfig\n");
+  WriteFile(
+      listed / "common" / "lyra.toml",
+      "[library]\nname = \"common\"\nfiles = [\"p.sv\", \"w.sv\"]\n");
+  WriteFile(
+      listed / "common" / "p.sv",
+      "package P;\n"
+      "  class K;\n"
+      "    virtual I held;\n"
+      "  endclass\n"
+      "endpackage\n");
+  WriteFile(
+      listed / "common" / "w.sv", "module W;\n  P::K k = new;\nendmodule\n");
+  for (const auto& [from, top] :
+       {std::pair{listed, ""}, std::pair{listed / "common", " --top W"}}) {
+    const auto checked = RunLyraFrom(lyra, from, std::format("check{}", top));
+    EXPECT_THAT(checked, ExitedWithCode(Ne(0))) << from.string();
+    EXPECT_NE(
+        checked.stderr_text.find("unknown interface 'I'"), std::string::npos)
+        << from.string() << ": " << checked.stderr_text;
+  }
+}
+
 // A program holds the work of others -- what the runtime it links is made of,
 // and every library its design was built from -- and prints the notice of each
 // when run with `+lyra+licenses`, in place of a run: the runtime's first, as
