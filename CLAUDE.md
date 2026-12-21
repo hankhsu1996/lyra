@@ -34,30 +34,22 @@ may go there.
 
 `ci` shares a cache while actions stay local; `rbe` runs the actions remotely for a gate that reads
 none of what it produces; `dev` is `rbe` for the edit loop, where top-level outputs come back so the
-binary just built can be run. Under either remote-execution config the concurrency of several
-sessions at once needs no local setting, because the remote scheduler is one queue across every
-invocation -- the coordination that separate Bazel servers on one machine cannot have.
+binary just built can be run. Under either remote-execution config several sessions at once need no
+local setting, because the remote scheduler is one queue across every invocation.
 
-**Which compiler builds Lyra is a setting of its own, apart from where the actions run.** It is the
-static clang of the LLVM release `MODULE.bazel` pins, fetched by the build, wherever they run. It
-compiles for the oldest Linux Lyra supports, whose C library and C++ library the build makes from
-source, so nothing the machine has installed is read, and every program the build links carries its
-libstdc++ inside it (`docs/decisions/a-build-compiles-for-the-oldest-platform-it-supports.md`).
-`--config=gcc` names the remote image's GCC instead, with that image's own library, and runs the
-actions there because that is the only place it exists. Every warning is fatal and each compiler
-warns of things the other does not, so the merge gate builds under both; that build is checked only
-for its warnings and is not a Lyra anyone runs, so what it writes is not held to match the pinned
-clang's (`docs/decisions/the-pinned-clang-builds-the-lyra-that-is-run.md`). A test that drives the
-host C++ compiler finds whichever one the machine executing it has on its PATH, and the remote image
-has GCC and no clang; so a test whose answer is about clang is handed the clang of the release Lyra
-links as a declared input, and runs remotely like any other. That clang is the compiler and its
-headers alone, so a test asking what a whole installation does -- its linker reading bitcode, its
-sanitizer's headers -- runs on a machine with clang installed.
+**Which compiler builds Lyra is a setting of its own, apart from where the actions run**: the static
+clang of the LLVM release `MODULE.bazel` pins, building for the oldest Linux Lyra supports against
+libraries the build makes itself, so nothing installed on the machine is read
+(`docs/decisions/a-build-compiles-for-the-oldest-platform-it-supports.md`). `--config=gcc` builds
+remotely with the image's GCC. Each compiler warns of what the other does not, so the merge gate
+builds under both and checks the GCC build only for its warnings
+(`docs/decisions/the-pinned-clang-builds-the-lyra-that-is-run.md`). A test whose answer is about
+clang is handed the pinned clang as a declared input; one about a whole clang installation, such as
+its linker or its sanitizer's headers, runs on a machine that has one.
 
 **The runtime library a program links is compiled by the clang of the LLVM release Lyra links,
-whichever compiler builds Lyra**, and one number in `MODULE.bazel` names both; by default that clang
-builds Lyra too. A build asked for `--lto` optimizes a design together with that library's bitcode,
-which only that release reads reliably, so moving Lyra's LLVM moves this clang with it
+whichever compiler builds Lyra**, since `--lto` optimizes a design together with that library's
+bitcode, which only that release reads reliably
 (`docs/decisions/the-design-is-optimized-with-the-runtime-at-the-link.md`).
 
 ## Lyra CLI
@@ -74,24 +66,12 @@ lyra update [libraries...]            # Move the lock to each named library's la
 ```
 
 A design is named by `--top` and the files on the command line, or by a `lyra.toml` found by walking
-up from the working directory. Everything after the command words is that command's own line, which
-holds only what it acts on and, for a command reading a design, is the slang driver's; a standalone
-`--` ends it, and what follows is the simulation's own argv, where LRM 21.6 plusargs go.
-`--backend cpp|llvm` picks the backend (llvm when not given), `-O0` to `-O3` trade build time for
-simulation speed as a C++ compiler's do, `-g` states the SystemVerilog file and line of the
-program's code for a debugger, a profiler and a sanitizer's report, `--lto` optimizes the design
-together with the runtime, `--sanitize address` builds a program that stops at its first read of
-storage that has ended (`docs/architecture/building_a_program.md`), and `--time-trace` and
-`--stats-file` read where a build's cost went off the build itself, as a program built with
-`--runtime-statistics` and run with `+lyra+stats=<file>` after `--` reads where a simulation's work,
-time and memory went off the simulation (`docs/architecture/scheduling.md`). A build is kept in the
-user's cache directory by what it read, so `--rebuild` is how to build as though nothing were kept,
-and `--verify-kept` builds the same way and stops where a step makes other than what was kept. `-j`
-says how many units are lowered and compiled at once, one by default
-(`docs/architecture/compiling_a_design.md`), and every text Lyra reads finds `__lyra__` defined as 1
-beside the front end's `__slang__` (`docs/architecture/project_model.md`). `lyra --help` is the
-authoritative option list; how each behaves, and why, is in `docs/architecture/`, and
-`docs/decisions/` holds only the choices of direction behind it.
+up from the working directory. A standalone `--` ends Lyra's command line, and what follows is the
+simulation's own argv, where LRM 21.6 plusargs go. `--backend cpp|llvm` picks the backend, llvm when
+not given. `lyra --help` is the authoritative option list, and `docs/architecture/` says how each
+behaves: `-g`, `--lto` and `--sanitize` in `building_a_program.md`, `-O` and `-j` in
+`compiling_a_design.md`, kept builds, `--rebuild` and `--verify-kept` in `incremental_build.md`, run
+statistics in `scheduling.md`, and the `__lyra__` define in `project_model.md`.
 
 ## SystemVerilog version
 
@@ -158,33 +138,26 @@ The gate asks two things more: that the whole graph still builds optimized, whic
 A test asserts only what one tree answers the same on every run -- a count, a value, a text -- and
 never a duration or a peak memory, which say as much about the machine running it as about the tree.
 
-The targets out of it are one subject: whether the C++ path still builds and runs. `cpp_tests` asks
-that over the whole corpus, once per case, `cli_cpp_tests` of what a run does on that path, and
-`emitted_project_tests` and the few beside it of what such a project does once built. Each carries
-`nightly` and is reached by `--config=nightly`; `--config=full` is both sets. A case of what a run
-does on every path is written once in `tests/cli_path_test.cpp`, which `cli_llvm_tests` holds in the
-gate. Run the nightly set whenever the change touches what the C++ backend emits or how an emitted
-project is built -- which is not the same as editing `backend/cpp`, since the renderer is a function
-of MIR and LIR node shapes. A filtered run names only the tests it ran, so reach for `--config=full`
-whenever a result has to stand as evidence. `docs/ci/README.md` holds the whole strategy: which
-moment answers which question, and what a change selects.
+The targets out of the gate ask whether the C++ path still builds and runs (`cpp_tests`,
+`cli_cpp_tests`, `emitted_project_tests` and the few beside it). Each carries `nightly` and is
+reached by `--config=nightly`; `--config=full` is both sets. Run them whenever the change touches
+what the C++ backend emits or how an emitted project is built, which is not the same as editing
+`backend/cpp`, since the renderer is a function of MIR and LIR node shapes. A case of what a run
+does on every path is written once in `tests/cli_path_test.cpp`. `docs/ci/README.md` holds the whole
+strategy.
 
-One more target is in neither set and is run only by naming it: `external_design_tests` builds and
-runs code written elsewhere for other simulators -- the designs of RTLMeter, Verilator's benchmark
-suite, and the suites `tests/external_design_suites.yaml` describes, today the UVM class library --
-and holds each to what `tests/paths/llvm.external_designs.yaml` records of how far it gets. A case
-is minutes and the suite is half a gigabyte to fetch, so it is `manual`, and one case is the usual
-thing to ask for:
+`external_design_tests` is in neither set and runs only by name: it builds RTLMeter's designs and
+the suites `tests/external_design_suites.yaml` describes (today the UVM class library), each held to
+what `tests/paths/llvm.external_designs.yaml` records. A case is minutes, so it is `manual`, and one
+case is the usual thing to ask for:
 
 ```bash
 bazel test //tests:external_design_tests --test_arg=--gtest_filter='*VeeR_EL2*' --test_output=streamed
 ```
 
-Every run, local or scheduled, reports every case that fails rather than stopping at the first, and
-nothing passes a test binary an argument the gate does not: what a test is handed is part of its
-cache key, so a passing result is shared between a local run and the gate only while both hand it
-the same. To stop the external design suite at its first failure, ask for it on that command line,
-`--test_arg=--gtest_fail_fast`.
+Nothing passes a test binary an argument the gate does not, since what a test is handed is part of
+its cache key; to stop the external design suite at its first failure, ask for it on that command
+line, `--test_arg=--gtest_fail_fast`.
 
 ## Code style
 
@@ -200,11 +173,9 @@ reads follows `docs/messages.md`.
   always-present spare fields, so an invalid combination cannot be spelled. No arm is added without
   a complete lowering path in the same change.
 - **Whatever shape it takes, that set is consumed by a `switch` or a `std::visit`, never by `==`**,
-  so gaining an alternative breaks the build until every consumer says what it means. That last
-  clause is what a catch-all switches off, so `tools/policy/check_architecture.py` takes three
-  rules: A013 that some `switch` names an enumeration's alternatives at all, A020 against a
-  `default:` arm, and A021 against a visit arm that names no alternative. Nothing checks for an `==`
-  consumer; that part is the reader's to catch.
+  so gaining an alternative breaks the build until every consumer says what it means.
+  `tools/policy/check_architecture.py` rejects the catch-all arms that would switch that off;
+  nothing checks for an `==` consumer, so that part is the reader's to catch.
 - **One namespace per directory**; a sub-namespace with no corresponding folder is not one.
 - **ASCII only in source and docs**, enforced by `tools/policy/check_ascii.py`. In markdown,
   backtick underscored SV keywords (`always_comb` and friends) or Prettier mangles them and the
@@ -216,27 +187,21 @@ reads follows `docs/messages.md`.
 
 ## Error handling
 
-| Error type        | When                                                |
-| ----------------- | --------------------------------------------------- |
-| `diag::Result<T>` | Recoverable lowering / backend failures, with codes |
-| `InternalError`   | Compiler bugs (invariant violations)                |
-| `SimulationError` | Failures of the simulated design at run time        |
+| Error type        | When                                                                     |
+| ----------------- | ------------------------------------------------------------------------ |
+| `diag::Result<T>` | Lowering and backend failures, with codes; IR a backend has not done yet |
+| `InternalError`   | Compiler bugs (invariant violations)                                     |
+| `SimulationError` | Failures of the simulated design at run time                             |
 
-These three are the only exception types anyone may throw; `std::` exception types are banned
-outside their own definitions. The dividing question is whether the condition depends on a value the
-simulated program computes: a negative `new[N]` size, a tagged-union access inconsistent with its
-tag, or a malformed run-time format string is the design's failure and gets `SimulationError`, while
-a width, plane, or arena invariant the compiler itself established gets `InternalError` and tells
-the reader to report a bug. An operation a legal program requests that Lyra does not yet carry out
-is also `SimulationError` -- the reader's next step is to ask for support, not to file a bug -- and
-is raised as `SimulationError::LimitOfTheTool`, as is any bound of the tool's own, because the run
-it stops reaches no end the language defines and runs no `final` procedure.
-
-Avoid `assert()` and `<cassert>`; `catch(...)` is allowed only in the command's own top frame, where
-an escaped throw becomes an exit status instead of an abort (`src/lyra/cli/`). A control effect --
-leaving a disabled scope (LRM 9.6.2) -- is not an error and is thrown by the runtime that defines
-it, and the allocation functions a program built to count its run links fail by `std::bad_alloc`, as
-the language defines a throwing allocation function to; nothing else may add a thrown type.
+The dividing question is whether the condition depends on a value the simulated program computes. A
+negative `new[N]` size or a malformed run-time format string is the design's failure
+(`SimulationError`), while an invariant the compiler itself established is a bug to report
+(`InternalError`). An operation a legal program asks for that Lyra does not yet carry out, or a
+bound of the tool's own, is `SimulationError::LimitOfTheTool`, since the reader's next step is to
+ask for support. IR a backend has not implemented is a `diag::Result` failure of kind
+`DiagKind::kUnsupported`, never `InternalError`. What may be thrown, caught or asserted, and where,
+is `tools/policy/check_exceptions.py`'s to enforce, and its comments say why each exception to it
+holds.
 
 ## Approach to changes
 

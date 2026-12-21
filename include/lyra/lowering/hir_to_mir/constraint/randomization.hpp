@@ -10,8 +10,6 @@
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/stmt.hpp"
-#include "lyra/hir/type.hpp"
-#include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/hir_to_mir/container_bodies.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"

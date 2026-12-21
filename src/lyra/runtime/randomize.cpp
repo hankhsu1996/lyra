@@ -29,6 +29,7 @@
 #include "lyra/value/dynamic_array_type.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_value_type.hpp"
+#include "lyra/value/library_value_types.hpp"
 #include "lyra/value/object_ref.hpp"
 #include "lyra/value/queue_type.hpp"
 #include "lyra/value/string.hpp"
@@ -506,14 +507,14 @@ void RandomWalkLeaf(
             const bool chosen = ChosenPart(p, walk, part);
             if (integral == nullptr) {
               // A variable the call holds is a constant to it, whatever its
-              // type (LRM 18.8).
+              // type (LRM 18.8). One it chooses that is not integral is real,
+              // the one other kind a random value may be (LRM 18.4).
               if (!chosen) {
                 return;
               }
               const base::SourceLocationScope bound(p.WrittenAt());
               throw SimulationError::LimitOfTheTool(
-                  "randomizing a random variable of this type is not yet "
-                  "supported");
+                  "randomizing a real value is not yet supported");
             }
             p.Declare(
                 lent, PartOf(walk), storage, *type, chosen, cycle_of(*integral),

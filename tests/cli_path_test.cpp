@@ -3106,6 +3106,94 @@ TEST(LyraRun, AnOrderingOrADisableTheCallCannotCarryOutFailsThatCall) {
   }
 }
 
+// A call of randomize that stops on a random variable it cannot carry out says
+// what in it stopped the call, placed at the call: however the variable is
+// declared, however the call reaches it, and on every path. A real variable
+// whose mode is off is a state variable to the call (LRM 18.8), which then
+// runs.
+TEST(LyraRun, ARandomizeThatStopsOnAVariableSaysWhatItMet) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  const auto design = [](std::string_view declared, std::string_view call) {
+    return std::format(
+        "typedef struct {{ rand bit [3:0] a; rand real x; }} S;\n"
+        "typedef real Real;\n"
+        "class D;\n"
+        "  rand real dr;\n"
+        "endclass\n"
+        "class C;\n"
+        "  rand bit [3:0] a;\n"
+        "  {}\n"
+        "endclass\n"
+        "module Test;\n"
+        "  C o;\n"
+        "  S ls;\n"
+        "  initial begin\n"
+        "    o = new;\n"
+        "    {}\n"
+        "    $display(\"ran\");\n"
+        "  end\n"
+        "endmodule\n",
+        declared, call);
+  };
+  const std::string call = "void'(o.randomize());";
+  const std::string real =
+      "15:11: error: randomizing a real value is not yet supported";
+  for (const auto& [file, text, expected] :
+       {std::tuple<std::string, std::string, std::string>{
+            "property.sv", design("rand real r;", call), real},
+        {"static.sv", design("static rand real r;", call), real},
+        {"shortreal.sv", design("rand shortreal r;", call), real},
+        {"realtime.sv", design("rand realtime r;", call), real},
+        {"typedef.sv", design("rand Real r;", call), real},
+        {"member.sv", design("rand S r;", call), real},
+        {"element.sv", design("rand real r[2];", call), real},
+        {"dynamic.sv",
+         design("rand real r[]; constraint k { r.size() == 2; }", call), real},
+        {"elements.sv", design("rand S r[2];", call), real},
+        {"nested.sv",
+         design("rand D h; function new(); h = new; endfunction", call), real},
+        {"listed.sv", design("S s;", "void'(o.randomize(s));"), real},
+        {"scope.sv", design("", "void'(std::randomize(ls));"), real},
+        {"entry.sv",
+         design(
+             "typedef struct { int k; } K; rand bit [3:0] m[K]; "
+             "function new(); K k; m[k] = 0; endfunction",
+             call),
+         "15:11: error: randomizing an associative array of this index type "
+         "is not yet supported"},
+        {"length.sv",
+         design(
+             "rand bit [3:0] q[]; constraint k { q.size() == 100000000; }",
+             call),
+         "15:11: error: the constraints allow a random array 100000000 "
+         "elements long, past what the run can count"}}) {
+    WriteFile(*tmp_or / file, text);
+    const auto run = RunLyraFrom(
+        lyra, *tmp_or,
+        std::format("run --backend {} --top Test {}", backend, file));
+    EXPECT_THAT(run, ExitedWithCode(Ne(0)))
+        << backend << ": " << file << ": " << run.stderr_text;
+    EXPECT_NE(
+        run.stderr_text.find(std::format("{}:{}", file, expected)),
+        std::string::npos)
+        << backend << ": " << file << ": " << run.stderr_text;
+  }
+
+  WriteFile(
+      *tmp_or / "held.sv",
+      design("rand real r;", "o.r.rand_mode(0); void'(o.randomize());"));
+  const auto held = RunLyraFrom(
+      lyra, *tmp_or,
+      std::format("run --backend {} --top Test held.sv", backend));
+  EXPECT_THAT(held, ExitedWithCode(0)) << backend << ": " << held.stderr_text;
+  EXPECT_EQ(held.stdout_text, "ran\n") << backend;
+}
+
 // Under a tolerant reading, a whole dynamic array or queue of integral values
 // named by an ordering orders its size and each element it holds, as the
 // nearest allowed text would name them, on either side of `before` (LRM
