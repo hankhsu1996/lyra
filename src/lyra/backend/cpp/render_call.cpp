@@ -345,14 +345,43 @@ void WriteCallableCallee(
           // A method of a struct or a union, qualified by its type the way a
           // class method is: `v.::sv_unit_Pkg::s::IsBitIdentical(w)` on the
           // value it is asked of, `::sv_unit_Pkg::s::FromBitstream(b)` for a
-          // question asked of the type.
+          // question asked of the type. One handed its object as a reference to
+          // a variable's storage, whose type needs the record complete, is the
+          // function declared after the record, handed that reference first:
+          // `::sv_unit_Pkg::sv_types::WalkRandom(r, p)`.
           [&](const mir::DeclaredByRecord& owner) {
             const mir::TypeDeclarationRef declaration =
                 mir::RecordDeclarationOf(unit, owner.record);
-            callee.Named(
-                ReceiverPlacement::kIntoCalleeName,
-                CppRecordQualifiedName(declaration.unit_name, declaration.path),
-                "::", CppValueOperationMemberName(owner.answers));
+            const RecordQualifiedName record =
+                CppRecordQualifiedName(declaration.unit_name, declaration.path);
+            const VerbatimName method =
+                CppValueOperationMemberName(owner.answers);
+            const std::optional<ReceiverSpelling> receiver =
+                MemberReceiverOf(unit, decl.code);
+            if (!receiver.has_value()) {
+              callee.Named(
+                  ReceiverPlacement::kIntoCalleeName, record, "::", method);
+              return;
+            }
+            std::visit(
+                Overloaded{
+                    [&](const ReceiverFromThis&) {
+                      callee.Named(
+                          ReceiverPlacement::kIntoCalleeName, record,
+                          "::", method);
+                    },
+                    [&](ReceiverAsParameter) {
+                      callee.Named(
+                          ReceiverPlacement::kIntoArgumentList, record,
+                          "::", method);
+                    },
+                    [&](ReceiverOfNonMemberFunction) {
+                      callee.Named(
+                          ReceiverPlacement::kIntoArgumentList,
+                          RecordNonMemberFunctionName{
+                              .record = record, .method = method});
+                    }},
+                *receiver);
           }},
       unit.OwnerOf(callable));
 }

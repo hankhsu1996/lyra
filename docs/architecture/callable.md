@@ -369,5 +369,7 @@ since nothing runs during resolve to give a class object its generator (LRM 18.1
 
 Current implementation: the C++ backend renders a body whose receiver borrows its object as a member
 function whose first line binds `self` from `this`, a body that takes over its box as a static
-function over the box, and a closure as a struct whose members are its captures with a call
-operator.
+function over the box, a record's method reached through a reference to a variable's storage as a
+function declared just after the record taking that reference first, since the record's class is
+incomplete where its own members are declared, and a closure as a struct whose members are its
+captures with a call operator.
