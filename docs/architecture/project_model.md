@@ -78,20 +78,24 @@ its dpi files       compiled where a source, under its dpi_defines and dpi_incdi
 
 Two things differ by where a library stands. The one being built is also read under its `[design]`,
 and a dependency's `[design]` is not read at all, since roots, their parameters and their sources
-are for where a library is developed. A cell held only by a library the instantiating one did not
-declare is not found, so a library cannot come to rely on what a dependency happens to depend on.
-One thing does cross: an include a library does not find in its own directories is searched for in
-every exported directory of the build, which can supply a header a library is missing and never
-replace one it has, so a library that builds alone is read the same here. The command line stays the
-invocation's and reaches every library, as it does in every SystemVerilog tool.
+are for where a library is developed. A cell held only by a library the naming one did not declare
+is not found, wherever in its text the name is written, so a library cannot come to rely on what a
+dependency happens to depend on. One thing does cross: an include a library does not find in its own
+directories is searched for in every exported directory of the build, which can supply a header a
+library is missing and never replace one it has, so a library that builds alone is read the same
+here. The command line stays the invocation's and reaches every library, as it does in every
+SystemVerilog tool.
 
 **A configuration the root writes stands over every library's own order.** The library list it
 selects for an instance is what that instance searches, and is inherited by everything beneath it
 (LRM 33.4.1.5), in place of the order a library declares, as a configuration stands over the tool's
 order (LRM 33.8). A virtual interface type written under it searches the same list, applying none of
 the configuration's cell or instance clauses, so it names the interface an instance beside it binds
-to and that instance can be assigned to it (LRM 25.9). The configuration is the root's because only
-the root sees the whole build, as only the root manifest's `[patch]` is read in Cargo.
+to and that instance can be assigned to it (LRM 25.9). A package and the text of a compilation unit
+belong to no instance, so no configuration reaches a cell they name, and it is searched for in their
+library's own order; a package has one meaning in a build, whichever instance uses it. The
+configuration is the root's because only the root sees the whole build, as only the root manifest's
+`[patch]` is read in Cargo.
 
 **A build's macros are every library's.** A text macro is named by its name alone (LRM 3.13), and a
 header one library exports is read by each library that includes it, so a value the build gives a
@@ -485,8 +489,8 @@ port names its release's.
 - **A mode the manifest switches on, with a flag to escape it.** It fails one way to run the
   compiler: every invocation would carry the flag.
 - **A dependency's `[design]`, defines or `[compile]` settings reaching its dependent, or a cell
-  found in a library the instantiating one did not declare.** It fails the requirement that a
-  library's cells are decided by its own declaration, never by another library's.
+  found in a library the naming one did not declare.** It fails the requirement that a library's
+  cells are decided by its own declaration, never by another library's.
 - **A version range, or a resolver choosing among releases.** It fails a project keeping the port it
   built against: a range resolves differently as releases appear.
 - **A supported library patched in the project, or the user asked to patch it.** It fails using a
