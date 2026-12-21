@@ -20,19 +20,27 @@ namespace lyra::lowering::hir_to_mir {
 // What the design's activation has to do with the callables one concurrent
 // assertion lowered to.
 struct InstalledConcurrentAssertion {
-  // The processes the design has to register for this assertion: the one that
-  // hands each tick of its clock to the Observed region, and -- where the
-  // source wrote a `disable iff` or an asynchronous abort -- the one watching
-  // those conditions between ticks (LRM 16.12, 16.12.14).
-  std::vector<mir::CallableId> processes;
+  // The process that evaluates the assertion at each tick of its clock, which
+  // the tick wakes in the Observed region (LRM 4.4.2.5, 16.5).
+  mir::CallableId evaluator;
+  // Where the source wrote a `disable iff` or an asynchronous abort, the
+  // process watching those conditions between ticks (LRM 16.12, 16.12.14).
+  std::optional<mir::CallableId> between_ticks;
   // The property's program, as the machine integers the design carries it in
   // (Annex F).
   std::vector<std::int64_t> program;
   // The cell of the assertion's control (LRM 20.11), which decides whether an
   // attempt begins and which statement its outcome runs.
   StaticCellBinding control;
+  // The outcomes the statement gives an action, as the bits its control
+  // allows each by: one with a null statement, or with none where nothing
+  // stands in for it, runs nothing (LRM 16.14.1).
+  std::uint64_t acting_outcomes = 0;
   // The cell holding the assertion's attempts.
   StaticCellBinding attempts;
+  // The cell numbering the local variable contexts of every property the
+  // assertion's body evaluates (LRM 16.10).
+  StaticCellBinding contexts;
 };
 
 // Lowers one concurrent assertion the scope declares into its program and the
@@ -49,8 +57,8 @@ struct InstalledConcurrentAssertion {
     const StaticCellBindings& statics, const hir::ConcurrentAssertionDecl& decl)
     -> diag::Result<InstalledConcurrentAssertion>;
 
-// Fills the storage where the design activates: the property's program and its
-// control.
+// Fills the storage where the design activates: the property's program, its
+// control, and which outcomes run a statement.
 // Nothing about an assertion needs an earlier phase -- what it reads is reached
 // through cells bound in Resolve -- and Activate is where the sampling those
 // cells answer from is armed.

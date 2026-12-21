@@ -4122,6 +4122,30 @@ class HandedClosures {
     }
   }
 
+  // The local of `code` the object `receiver`, a place of `block`, is, where it
+  // is one: the local the place names, or the one a pointer it is reached
+  // through was made to point at, as a closure built in place in a local of
+  // the frame is kept by that local.
+  auto LocalEnteredOn(
+      const CallableCode& code, const Block& block, ExprId receiver)
+      -> std::optional<LocalId> {
+    const ExprData& data = block.exprs.Get(receiver).data;
+    if (const std::optional<LocalId> local = ReferencedLocal(data)) {
+      return local;
+    }
+    const auto* through = std::get_if<DerefExpr>(&data);
+    if (through == nullptr) {
+      return std::nullopt;
+    }
+    const std::vector<Retained> reached =
+        RetainedIn(code, block, through->pointer);
+    if (reached.size() != 1) {
+      return std::nullopt;
+    }
+    const auto* local = std::get_if<Local>(&reached.front().root);
+    return local != nullptr ? std::optional{local->local} : std::nullopt;
+  }
+
   // What each closure `handed`, an operand of `call` in `block` of `code`,
   // hands over depends on ends no sooner than the object `call` is entered on.
   // A local of the frame ends with the block declaring it, so it lasts as long
@@ -4136,7 +4160,7 @@ class HandedClosures {
       ExprId handed, const auto& describe) {
     const std::optional<ExprId> receiver = CalleeReceiver(call.callee);
     const std::optional<LocalId> keeper =
-        receiver.has_value() ? ReferencedLocal(block.exprs.Get(*receiver).data)
+        receiver.has_value() ? LocalEnteredOn(code, block, *receiver)
                              : std::nullopt;
     if (!keeper.has_value()) {
       for (const ClosureId closure : Handed(code, block, handed)) {

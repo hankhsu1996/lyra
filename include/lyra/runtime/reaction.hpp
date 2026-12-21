@@ -527,7 +527,7 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // wake places it, which its kind of process says. Neither changes once it is
   // made and every wake reads both, so they share a byte read in one load.
   support::ScopeExecution runs_in_ : 1;
-  WakePlacement placement_on_wake_ : 1;
+  WakePlacement placement_on_wake_ : 2;
   // How it stood when a reach of its wait last found it not blocked there
   // since the wait began, and blocked where none has, which calls for nothing
   // as a blocked one's reach does. It is told directly, so the wait never is,

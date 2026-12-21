@@ -2,10 +2,13 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <new>
 #include <span>
 #include <utility>
 #include <vector>
 
+#include "lyra/base/function_ref.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/runtime/evaluation_attempts.hpp"
 #include "lyra/runtime/runtime.hpp"
@@ -18,30 +21,53 @@
 namespace lyra::runtime {
 
 PropertyEvaluation::PropertyEvaluation(
+    std::span<const std::int64_t> program, const AssertionControl* control,
+    LocalContexts* contexts) {
+  attempts_.Hold(program, control, contexts);
+  stepping_.Bind([this] { Step(); });
+  testing_.Bind([this] { Test(); });
+  aborting_.Bind([this] { Abort(); });
+}
+
+void PropertyEvaluation::Begin(
+    RuntimeEffects& effects, std::span<const Trigger> clock,
+    std::span<const Trigger> read_between_ticks, Awaiter& waiting) {
+  Arrange(
+      effects, clock.size() + read_between_ticks.size(), clock.size(), waiting);
+  for (const Trigger& trigger : clock) {
+    Watch(trigger);
+  }
+  for (const Trigger& trigger : read_between_ticks) {
+    Watch(trigger);
+  }
+  Observe();
+}
+
+void PropertyEvaluation::Begin(
     RuntimeEffects& effects, std::span<const Trigger* const> clock,
-    std::span<const Trigger* const> read_between_ticks,
-    std::span<const std::int64_t> program, const AssertionControl* control)
-    : effects_(&effects),
-      memberships_(clock.size() + read_between_ticks.size()),
-      clock_watched_(clock.size()),
-      program_(program.begin(), program.end()),
-      control_(control) {
+    std::span<const Trigger* const> read_between_ticks, Awaiter& waiting) {
+  Arrange(
+      effects, clock.size() + read_between_ticks.size(), clock.size(), waiting);
   for (const Trigger* trigger : clock) {
     Watch(*trigger);
   }
   for (const Trigger* trigger : read_between_ticks) {
     Watch(*trigger);
   }
-  // What a tick is measured from is what each clock expression is worth where
-  // the evaluation begins (LRM 9.4.2), and so is a change of a part a
-  // condition tested between ticks reads whose value its leaf compares (LRM
-  // 16.12, 16.12.14).
-  for (const WaitMembership& membership : memberships_) {
-    ArmItsObservation(membership);
+  Observe();
+}
+
+void PropertyEvaluation::Arrange(
+    RuntimeEffects& effects, std::size_t places, std::size_t clock,
+    Awaiter& waiting) {
+  effects_ = &effects;
+  waiting_ = &waiting;
+  clock_watched_ = clock;
+  // No membership is enrolled between reaches, so a block too small is
+  // replaced; one large enough is kept.
+  if (places > memberships_.size()) {
+    memberships_ = std::vector<WaitMembership>(places);
   }
-  stepping_.Bind([this] { Step(); });
-  testing_.Bind([this] { Test(); });
-  aborting_.Bind([this] { Abort(); });
 }
 
 void PropertyEvaluation::Watch(const Trigger& trigger) {
@@ -49,9 +75,35 @@ void PropertyEvaluation::Watch(const Trigger& trigger) {
       memberships_[watched_++], Observer(this), WritesTold::kEach, trigger);
 }
 
-void PropertyEvaluation::Bind(EvaluationAttempt::Closure closure) {
-  attempts_.Hold(program_, control_);
-  attempts_.Mature(std::move(closure));
+void PropertyEvaluation::Observe() {
+  // What a tick is measured from is what each clock expression is worth where
+  // the evaluation begins (LRM 9.4.2), and so is a change of a part a
+  // condition tested between ticks reads whose value its leaf compares (LRM
+  // 16.12, 16.12.14).
+  for (const WaitMembership& membership :
+       std::span{memberships_}.first(watched_)) {
+    ArmItsObservation(membership);
+  }
+}
+
+void PropertyEvaluation::End() {
+  // Each membership enrolled ends, which unlinks it, and a fresh one takes its
+  // place, as a wait set to watch other places does: an enrolment states only
+  // some of what a membership holds.
+  for (std::size_t i = 0; i < watched_; ++i) {
+    std::destroy_at(&memberships_[i]);
+    std::construct_at(&memberships_[i]);
+  }
+  watched_ = 0;
+  clock_watched_ = 0;
+  stepping_.Unlink();
+  testing_.Unlink();
+  aborting_.Unlink();
+  pending_ticks_ = 0;
+  abort_pending_ = false;
+  attempts_.Release();
+  waiting_ = nullptr;
+  effects_ = nullptr;
 }
 
 auto PropertyEvaluation::Answered() const -> bool {
@@ -140,58 +192,90 @@ void PropertyEvaluation::Settled() {
     abort_pending_ = false;
     return;
   }
-  if (Answered()) {
-    effects_->WakeParkedOn(answers_);
+  if (!Answered()) {
+    return;
   }
+  // The answer is an occurrence for the one process waiting on it, which
+  // wakes it only where it is parked at its wait: one stopped from outside
+  // asks again as it is started (LRM 9.7).
+  Activation* const parked = waiting_->Parked();
+  if (parked == nullptr) {
+    return;
+  }
+  auto wake = [this, parked] { effects_->Wake(parked); };
+  effects_->TellOneOccurrence(base::FunctionRef<void()>(wake));
 }
 
-PropertyEvaluationAwaiter::PropertyEvaluationAwaiter(
-    RuntimeEffects& effects, std::span<const Trigger* const> clock,
-    std::span<const Trigger* const> read_between_ticks,
-    std::span<const std::int64_t> program, const AssertionControl* control)
-    : StateAwaiter(OnResuming::kKeepsPendingReports, 1),
-      evaluation_(effects, clock, read_between_ticks, program, control) {
-  EnrolOn(evaluation_.Answers());
+auto PropertyEvaluationPool::Take(
+    std::span<const std::int64_t> program, const AssertionControl* control,
+    LocalContexts* contexts) -> std::unique_ptr<PropertyEvaluation> {
+  if (free_.empty()) {
+    return std::make_unique<PropertyEvaluation>(program, control, contexts);
+  }
+  std::unique_ptr<PropertyEvaluation> taken = std::move(free_.back());
+  free_.pop_back();
+  return taken;
 }
 
-PropertyEvaluationAwaiter::~PropertyEvaluationAwaiter() = default;
+void PropertyEvaluationPool::Give(
+    std::unique_ptr<PropertyEvaluation> evaluation) {
+  evaluation->End();
+  free_.push_back(std::move(evaluation));
+}
+
+PropertyEvaluationAwaiter::~PropertyEvaluationAwaiter() {
+  pool_->Give(std::move(evaluation_));
+}
 
 auto PropertyEvaluationAwaiter::Attempts() -> EvaluationAttempts* {
-  return &evaluation_.Attempts();
+  return &evaluation_->Attempts();
 }
 
-void PropertyEvaluationAwaiter::Bind(EvaluationAttempt::Closure closure) {
-  evaluation_.Bind(std::move(closure));
+auto PropertyEvaluationAwaiter::Allocate(
+    std::size_t size, std::size_t alignment) -> void* {
+  return evaluation_->Attempts().Allocate(size, alignment);
 }
 
-auto PropertyEvaluationAwaiter::Holds() const -> bool {
-  return evaluation_.Answered();
+void PropertyEvaluationAwaiter::Bind(void* made) {
+  evaluation_->Attempts().Commit(made);
+}
+
+void PropertyEvaluationAwaiter::Stop(Stopping& stopping) {
+  if (evaluation_->Answered()) {
+    stopping.CarriesOn();
+  } else {
+    stopping.UntilAnOccurrence();
+  }
 }
 
 auto WaitOnPropertyEvaluation(
     RuntimeEffects& effects, std::span<const Trigger> clock,
-    std::span<const Trigger> read_between_ticks,
-    std::span<const std::int64_t> program, const AssertionControl* control)
-    -> PropertyEvaluationAwaiter {
-  std::vector<const Trigger*> clock_leaves;
-  for (const Trigger& trigger : clock) {
-    clock_leaves.push_back(&trigger);
-  }
-  std::vector<const Trigger*> between_ticks_leaves;
-  for (const Trigger& trigger : read_between_ticks) {
-    between_ticks_leaves.push_back(&trigger);
-  }
-  return WaitOnPropertyEvaluation(
-      effects, clock_leaves, between_ticks_leaves, program, control);
+    std::span<const Trigger> read_between_ticks, PropertyEvaluationPool* pool,
+    std::span<const std::int64_t> program, const AssertionControl* control,
+    LocalContexts* contexts) -> PropertyEvaluationAwaiter {
+  return PropertyEvaluationAwaiter{
+      effects, clock, read_between_ticks, *pool, program, control, contexts};
 }
 
 auto WaitOnPropertyEvaluation(
     RuntimeEffects& effects, std::span<const Trigger* const> clock,
     std::span<const Trigger* const> read_between_ticks,
-    std::span<const std::int64_t> program, const AssertionControl* control)
+    PropertyEvaluationPool* pool, std::span<const std::int64_t> program,
+    const AssertionControl* control, LocalContexts* contexts)
     -> PropertyEvaluationAwaiter {
   return PropertyEvaluationAwaiter{
-      effects, clock, read_between_ticks, program, control};
+      effects, clock, read_between_ticks, *pool, program, control, contexts};
 }
 
 }  // namespace lyra::runtime
+
+auto operator new(
+    std::size_t size, lyra::runtime::PropertyEvaluationAwaiter* wait) -> void* {
+  return wait->Allocate(size, __STDCPP_DEFAULT_NEW_ALIGNMENT__);
+}
+
+auto operator new(
+    std::size_t size, std::align_val_t alignment,
+    lyra::runtime::PropertyEvaluationAwaiter* wait) -> void* {
+  return wait->Allocate(size, static_cast<std::size_t>(alignment));
+}

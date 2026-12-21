@@ -1112,6 +1112,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kPostponedEffects:
     case support::BuiltinFn::kSubmitAtRunEnd:
     case support::BuiltinFn::kObservedEffects:
+    case support::BuiltinFn::kReactiveEffects:
     case support::BuiltinFn::kDynamicArrayConstruct:
     case support::BuiltinFn::kDynamicArrayGeneration:
     case support::BuiltinFn::kDynamicArrayAdopt:
@@ -1157,6 +1158,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kAssertionControlCommit:
     case support::BuiltinFn::kEvaluationAttemptsAllocate:
     case support::BuiltinFn::kEvaluationAttemptsCommit:
+    case support::BuiltinFn::kPropertyEvaluationWaitAllocate:
     case support::BuiltinFn::kAssertionControlDescribe:
     case support::BuiltinFn::kSerializeBits:
     case support::BuiltinFn::kSerializeText:
@@ -1270,6 +1272,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kWaitOnPropertyEvaluation:
     case support::BuiltinFn::kAttemptsOf:
     case support::BuiltinFn::kBindPropertyEvaluation:
+    case support::BuiltinFn::kEvaluationAttemptsBind:
     case support::BuiltinFn::kWaitRecollecting:
     case support::BuiltinFn::kWaitRecollectingWatch:
     case support::BuiltinFn::kWaitUntil:
@@ -1385,7 +1388,8 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kReactionWaitsPerIntervalOnImplicitList:
     case support::BuiltinFn::kReactionWaitsContinuouslyOn:
     case support::BuiltinFn::kRegisterFinal:
-    case support::BuiltinFn::kRunAssertionAction:
+    case support::BuiltinFn::kStartAssertionAction:
+    case support::BuiltinFn::kCallAssertionAction:
     case support::BuiltinFn::kEnterScopeStaticInit:
     case support::BuiltinFn::kEnterNamespaceStaticInit:
     case support::BuiltinFn::kLeaveStaticInit:

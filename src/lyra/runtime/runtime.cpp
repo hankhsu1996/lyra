@@ -22,6 +22,7 @@
 
 #include "lyra/abi/records.hpp"
 #include "lyra/base/diag_message.hpp"
+#include "lyra/base/function_ref.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
@@ -691,7 +692,7 @@ auto Runtime::AdoptReaction(
   return adopted;
 }
 
-void Runtime::RunAction(
+void Runtime::StartAction(
     const ExecutionContext& context, Coroutine<void> coroutine, DrawRng rng) {
   if (const Runner* const running = RunningExecution(); running != nullptr) {
     switch (running->Kind()) {
@@ -699,8 +700,9 @@ void Runtime::RunAction(
         break;
       case RunnerKind::kCoroutineThread:
       case RunnerKind::kReaction:
+      case RunnerKind::kCalledProcess:
         throw InternalError(
-            "Runtime::RunAction: an action starts from the region it is due "
+            "Runtime::StartAction: an action starts from the region it is due "
             "in, between executions, and one is executing -- please report "
             "this as a bug");
     }
@@ -713,6 +715,17 @@ void Runtime::RunAction(
   }
   const ChargedTo<kKeepsStatistics> charged(context.procedure);
   top->Run(*this);
+}
+
+void Runtime::CallAction(
+    const ExecutionContext& context, base::FunctionRef<void()> body,
+    DrawRng rng) {
+  CalledProcess action(context, rng);
+  if constexpr (kKeepsStatistics) {
+    ++TheKeptWork().WorkOf(context.procedure).runs;
+  }
+  const ChargedTo<kKeepsStatistics> charged(context.procedure);
+  action.Run(*this, body);
 }
 
 void Runtime::RegisterFinal(RegisteredFinal registered) {
@@ -802,6 +815,8 @@ auto Runner::State() -> RunningState& {
       return static_cast<CoroutineThread&>(*this).State();
     case RunnerKind::kReaction:
       return static_cast<Reaction&>(*this).State();
+    case RunnerKind::kCalledProcess:
+      return static_cast<CalledProcess&>(*this).State();
     case RunnerKind::kNoThreadRun:
       return static_cast<NoThreadRun&>(*this).State();
   }
@@ -814,6 +829,8 @@ auto Runner::Context() const noexcept -> ExecutionContext {
       return static_cast<const CoroutineThread&>(*this).Context();
     case RunnerKind::kReaction:
       return static_cast<const Reaction&>(*this).Context();
+    case RunnerKind::kCalledProcess:
+      return static_cast<const CalledProcess&>(*this).Context();
     case RunnerKind::kNoThreadRun:
       return static_cast<const NoThreadRun&>(*this).Context();
   }
@@ -826,6 +843,8 @@ auto Runner::Regions() const noexcept -> RegionSet {
       return static_cast<const Reaction&>(*this).Regions();
     case RunnerKind::kCoroutineThread:
       return static_cast<const CoroutineThread&>(*this).Context().regions;
+    case RunnerKind::kCalledProcess:
+      return static_cast<const CalledProcess&>(*this).Context().regions;
     case RunnerKind::kNoThreadRun:
       return static_cast<const NoThreadRun&>(*this).Context().regions;
   }
@@ -838,6 +857,8 @@ auto Runner::Procedure() const noexcept -> ProcedureRef {
       return ProcedureRef(static_cast<const Reaction&>(*this));
     case RunnerKind::kCoroutineThread:
       return static_cast<const CoroutineThread&>(*this).Context().procedure;
+    case RunnerKind::kCalledProcess:
+      return static_cast<const CalledProcess&>(*this).Context().procedure;
     case RunnerKind::kNoThreadRun:
       return static_cast<const NoThreadRun&>(*this).Context().procedure;
   }
@@ -851,6 +872,8 @@ auto Runner::ProcessIfMade() -> RuntimeProcess* {
       return static_cast<CoroutineThread&>(*this).ProcessIfMade();
     case RunnerKind::kReaction:
       return static_cast<Reaction&>(*this).ProcessIfMade();
+    case RunnerKind::kCalledProcess:
+      return static_cast<CalledProcess&>(*this).ProcessIfMade();
     case RunnerKind::kNoThreadRun:
       return nullptr;
   }
@@ -863,6 +886,8 @@ auto Runner::Process() -> RuntimeProcess* {
       return static_cast<CoroutineThread&>(*this).Process();
     case RunnerKind::kReaction:
       return static_cast<Reaction&>(*this).Process();
+    case RunnerKind::kCalledProcess:
+      return static_cast<CalledProcess&>(*this).Process();
     case RunnerKind::kNoThreadRun:
       return nullptr;
   }
@@ -906,24 +931,6 @@ auto Runtime::MakeProcedure(Scope* scope, base::SourceLocation written_at)
   return ProcedureRef(procedures_.emplace_back(
       ProcedureContext{
           .id = NextProcedureId(), .scope = scope, .written_at = written_at}));
-}
-
-auto Runtime::ActionProcedure(
-    ProcedureId deciding, Scope* scope, base::SourceLocation written_at)
-    -> ProcedureRef {
-  const auto key = std::tuple(
-      deciding.value, scope, written_at.IsValid() ? written_at.File() : nullptr,
-      written_at.IsValid() ? written_at.Line() : 0U,
-      written_at.IsValid() ? written_at.Column() : 0U);
-  if (const auto kept = action_procedures_.find(key);
-      kept != action_procedures_.end()) {
-    return kept->second;
-  }
-  const ProcedureRef made = ProcedureRef(procedures_.emplace_back(
-      ProcedureContext{
-          .id = deciding, .scope = scope, .written_at = written_at}));
-  action_procedures_.emplace(key, made);
-  return made;
 }
 
 void Runtime::LeaveNoThread() {
@@ -1274,9 +1281,7 @@ void Runtime::RunExecutions(
       run_one(*scheduled);
     }
   };
-  using Loop = decltype(run_executions);
-  const base::FunctionRef<void()> run(
-      &run_executions, [](void* loop) { (*static_cast<Loop*>(loop))(); });
+  const base::FunctionRef<void()> run(run_executions);
   while (true) {
     const std::expected<void, Unwound> ran = CatchUnwind(run);
     running_.store(nullptr, std::memory_order_release);
@@ -1407,8 +1412,9 @@ auto ContextIn(ProcedureRef procedure, Scope* runs_as, ThreadCreator creator)
 }
 
 // A continuous assignment's driver is a thread of its own (LRM 10.3) that no
-// procedure created; every other kind that starts at time zero is an initial or
-// always procedure (LRM 9.2).
+// procedure created, and what runs a clocking block's sampling or evaluates a
+// concurrent assertion is no procedure at all; every other kind that starts at
+// time zero is an initial or always procedure (LRM 9.2).
 auto CreatorOf(support::StartKind kind) noexcept -> ThreadCreator {
   switch (kind) {
     case support::StartKind::kAlwaysWaitingFirst:
@@ -1418,6 +1424,7 @@ auto CreatorOf(support::StartKind kind) noexcept -> ThreadCreator {
       return ThreadCreator::kInitialOrAlwaysProcedure;
     case support::StartKind::kContinuousDriver:
     case support::StartKind::kObserver:
+    case support::StartKind::kPropertyEvaluator:
       return ThreadCreator::kAnotherConstruct;
   }
   std::unreachable();
@@ -1439,6 +1446,7 @@ auto ProgramRootedIn(Runtime& rt, support::StartKind kind, Scope& unit_instance)
       }
       std::unreachable();
     case support::StartKind::kObserver:
+    case support::StartKind::kPropertyEvaluator:
     case support::StartKind::kAlwaysWaitingFirst:
     case support::StartKind::kContinuousDriver:
     case support::StartKind::kAlwaysExecutingFirst:
@@ -1475,6 +1483,7 @@ auto StaticProcessContext(
     case support::StartKind::kInitialProcedure:
       return program != nullptr ? context.InProgram(*program) : context;
     case support::StartKind::kObserver:
+    case support::StartKind::kPropertyEvaluator:
     case support::StartKind::kAlwaysWaitingFirst:
     case support::StartKind::kContinuousDriver:
     case support::StartKind::kAlwaysExecutingFirst:
@@ -1559,26 +1568,69 @@ void RegisterFinalProcedure(
           .call = std::move(call)});
 }
 
-void RunAssertionAction(
+namespace {
+
+// What a concurrent assertion's action runs in, and the generator it draws
+// from.
+struct ActionStart {
+  ExecutionContext context;
+  DrawRng generator;
+};
+
+// An action due in the Reactive region is reached inside the code on no thread
+// that the attempt's settling handed over, which carries the context of the
+// execution that decided it and the generator handed over to it there (LRM
+// 18.14): no thread creates the action, so it runs in that context and draws
+// from that generator, as a deferred assertion's action does. At the end of
+// the run nothing decides it but the finished trace, and nothing hands one
+// over, so it is a procedure of its own drawing from the next of its
+// instance's initialization RNG, the actions there running in the order their
+// assertions registered (LRM 18.14.1).
+auto ActionStartIn(
+    Runtime& rt, Scope* owning_scope, Scope* unit_instance,
+    base::SourceLocation written_at) -> ActionStart {
+  Runner* const handed = rt.RunningExecution();
+  if (handed == nullptr) {
+    return ActionStart{
+        .context = ContextIn(
+            rt.MakeProcedure(owning_scope, written_at), unit_instance,
+            ThreadCreator::kAnotherConstruct),
+        .generator = unit_instance->InitializationSeeds().Split()};
+  }
+  switch (handed->Kind()) {
+    case RunnerKind::kNoThreadRun:
+      return ActionStart{
+          .context = handed->Context(),
+          .generator = handed->State().generator.Get()};
+    case RunnerKind::kCoroutineThread:
+    case RunnerKind::kReaction:
+    case RunnerKind::kCalledProcess:
+      break;
+  }
+  throw InternalError(
+      "ActionStartIn: an action starts from the region it is due in, between "
+      "executions, and one is executing -- please report this as a bug");
+}
+
+}  // namespace
+
+void StartAssertionAction(
     Scope* owning_scope, Scope* unit_instance, Coroutine<void> coroutine,
     base::SourceLocation written_at) {
   Runtime& rt = AsRuntime(current_runtime());
-  const ProcedureId deciding_procedure = ProcedureOf(rt.RunningProcedure()).id;
-  const ExecutionContext context = ContextIn(
-      deciding_procedure == kNoProcedure.id
-          ? rt.MakeProcedure(owning_scope, written_at)
-          : rt.ActionProcedure(deciding_procedure, owning_scope, written_at),
-      unit_instance, ThreadCreator::kAnotherConstruct);
-  // No thread creates the action, so its generator is one the tick that
-  // decided it hands over (LRM 18.14). At the end of the run nothing decides
-  // it but the finished trace, and nothing hands one over, so it is the next
-  // of its instance's initialization RNG, the actions there running in the
-  // order their assertions registered (LRM 18.14.1).
-  RunningState* const deciding = rt.TryRunning();
-  rt.RunAction(
-      context, std::move(coroutine),
-      deciding != nullptr ? deciding->HandOff()
-                          : unit_instance->InitializationSeeds().Split());
+  const ActionStart start =
+      ActionStartIn(rt, owning_scope, unit_instance, written_at);
+  rt.StartAction(start.context, std::move(coroutine), start.generator);
+}
+
+void CallAssertionAction(
+    Scope* owning_scope, Scope* unit_instance,
+    base::FunctionRef<support::EffectSignature> body,
+    base::SourceLocation written_at) {
+  Runtime& rt = AsRuntime(current_runtime());
+  const ActionStart start =
+      ActionStartIn(rt, owning_scope, unit_instance, written_at);
+  rt.CallAction(start.context, body, start.generator);
 }
 
 void EnterScopeStaticInit(RuntimeEffects& runtime, Scope* unit_instance) {

@@ -4904,6 +4904,95 @@ TEST(LyraRun, TheRunChargesItsTimeAndMemoryToEachProcedureWhenAsked) {
       << longer_stats["work"].dump(2);
 }
 
+// An attempt of a concurrent assertion that has ended leaves its storage to the
+// next one, so once the first attempts have ended a run twice as long
+// allocates no more for an assertion, whether its attempts end at the tick
+// they begin, span a tick, or are disabled, whether or not two of its
+// sequences must end together (LRM 16.9.6), whether it keeps local variables
+// within a tick or across ticks (LRM 16.10), and whether it is queued by a
+// procedure (LRM 16.14.6), local variables included; so does the attempt an
+// expect statement begins each time a loop reaches it (LRM 16.17), whether
+// several processes wait at it at once and then one alone, or an asynchronous
+// abort ends its attempts (LRM 16.12.14). An outcome
+// with no statement runs nothing in the Reactive region (LRM 16.14.1), so these
+// run none.
+TEST(LyraRun, AConcurrentAssertionAllocatesNothingMoreOnceItsAttemptsEnded) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path dir = *tmp_or;
+
+  WriteFile(
+      dir / "attempts.sv",
+      "module Test;\n"
+      "  logic clk = 0;\n"
+      "  logic rst = 0;\n"
+      "  logic a = 1, b = 1;\n"
+      "  initial repeat ($test$plusargs(\"long\") ? 64 : 32) #1 clk = ~clk;\n"
+      "  initial begin #5 rst = 1; #4 rst = 0; end\n"
+      "  assert property (@(posedge clk) disable iff (rst) a |-> b);\n"
+      "  assert property (@(posedge clk) disable iff (rst) a |=> b);\n"
+      "  cover property (@(posedge clk) a ##1 b);\n"
+      "  assert property (@(posedge clk) ((a ##1 b) intersect (a ##1 b)) |-> "
+      "b);\n"
+      "  int d = 0; always @(posedge clk) d <= d + 1;\n"
+      "  property now; int x; (a, x = d) |-> x == d; endproperty\n"
+      "  assert property (@(posedge clk) now);\n"
+      "  property later; int x; (a, x = d) |-> ##2 x < d; endproperty\n"
+      "  assert property (@(posedge clk) later);\n"
+      "  always @(posedge clk) assert property (a |-> b);\n"
+      "  always @(posedge clk) assert property (now);\n"
+      "  always @(posedge clk) assert property (later);\n"
+      "  initial forever expect (@(posedge clk) later);\n"
+      "  initial for (int i = 0; i < 4; i++) fork automatic int k = i; "
+      "repeat (k == 0 ? 100 : 2) expect (@(posedge clk) later); join_none\n"
+      "  int n = 0; initial forever expect (@(posedge clk) reject_on (d % 3 == "
+      "1) later) else n++;\n"
+      "endmodule\n");
+
+  const auto run_for = [&](std::string_view name, std::string_view plusargs) {
+    const std::filesystem::path file = dir / std::format("{}.json", name);
+    const auto ran = RunLyraFrom(
+        lyra, dir,
+        std::format(
+            "run --backend {} --runtime-statistics --top Test attempts.sv -- "
+            "+lyra+stats={} {}",
+            backend, file.string(), plusargs));
+    EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+    return ReadJson(file);
+  };
+  const nlohmann::json shorter = run_for("shorter", "");
+  const nlohmann::json longer = run_for("longer", "+long");
+
+  // What every procedure written at `line` allocated, the clock's process of
+  // an assertion and the watcher of what its disable condition reads alike,
+  // and none where the run kept no procedure of that line.
+  const auto allocated_at = [](const nlohmann::json& stats,
+                               int line) -> std::optional<std::int64_t> {
+    std::optional<std::int64_t> bytes;
+    for (const nlohmann::json& entry : stats["procedures"]) {
+      if (entry.value("line", 0) == line) {
+        bytes =
+            bytes.value_or(0) + entry.value("bytes_allocated", std::int64_t{0});
+      }
+    }
+    return bytes;
+  };
+  for (const int line : {7, 8, 9, 10, 13, 15, 16, 17, 18, 19, 20, 21}) {
+    SCOPED_TRACE(line);
+    const std::optional<std::int64_t> in_shorter = allocated_at(shorter, line);
+    ASSERT_TRUE(in_shorter.has_value()) << shorter["procedures"].dump(2);
+    EXPECT_EQ(allocated_at(longer, line), in_shorter)
+        << longer["procedures"].dump(2);
+  }
+  for (const nlohmann::json* stats : {&shorter, &longer}) {
+    EXPECT_EQ((*stats)["work"].value("Reactive passes", -1), 0)
+        << (*stats)["work"].dump(2);
+  }
+}
+
 // A reaction is ranked only where one pass can run it twice: one change
 // reaches what it waits on along two ways arriving at different times, or
 // through a loop. A ranked reaction is set aside each time a pass takes it,

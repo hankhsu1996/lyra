@@ -1972,9 +1972,9 @@ void VerifyScope(
         scope.concurrent_assertions.Get(id);
     // The action is entered at whichever arm an outcome selects (LRM 16.14).
     std::vector<StmtId> entered_at;
-    const auto arm = [&](const std::optional<StmtId>& stmt) {
-      if (stmt.has_value()) {
-        entered_at.push_back(*stmt);
+    const auto arm = [&](const std::optional<ActionStatement>& action) {
+      if (action.has_value()) {
+        entered_at.push_back(action->stmt);
       }
     };
     std::visit(

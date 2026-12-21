@@ -317,6 +317,10 @@ struct PropertyProgram {
   // assertion reads alike -- no local variable and no value a procedural
   // assertion saved (LRM 16.14.6.1) -- so one answer at a tick serves them all.
   std::vector<bool> shared_conditions;
+  // Whether the disable condition reads only what every attempt reads alike,
+  // so one answer at a moment discards them all or none (LRM 16.12). A
+  // property spec with no disable condition has one no attempt is disabled by.
+  bool shared_disable = false;
   // The property the assertion states.
   PropertyNodeId root;
   // How many counted repetitions of a sequence a thread can stand inside at
@@ -331,6 +335,47 @@ struct PropertyProgram {
   // sees keeps nothing apart.
   std::vector<std::optional<LiveLocalsId>> live_locals;
 };
+
+// Whether `program` is a one-tick property: every attempt has its answer at
+// the tick it starts, since no operator of the property reaches past that tick
+// and no local variable carries a value from one of its parts to another. Such
+// a property is a test of one tick's sampled values, as an immediate
+// assertion's expression is a test of the values it reads (LRM 16.3), so the
+// attempt's closure answers it as generated code
+// (`AttemptEvent::kOneTickOutcome`), and the compiler that writes that code and
+// the library that calls it both ask this.
+[[nodiscard]] auto IsOneTickProperty(const PropertyProgram& program) -> bool;
+
+// What every attempt of a property is where it is one obligation: the trigger
+// read at the tick the attempt begins decides whether it binds, and a bound
+// attempt holds at the first tick from `min` to `max` ticks after that one
+// where the target holds (LRM 16.7), and fails at the window's end without
+// one; `max` may be `kUnbounded`. A sequence with no trigger, `##[m:n] b`,
+// binds every attempt. An unbound attempt of an implication, `a |-> ##[m:n]
+// b`, succeeds vacuously (LRM 16.12.7); one of a sequence, `a ##[m:n] b`,
+// fails (LRM 16.12.2). One still bound when the run ends holds where the
+// window is weak and fails where it is strong (Annex F.5.3.1), unless the run
+// ends before the tick its antecedent's match ends at, `antecedent_ends` after
+// the trigger's -- the next for `a |=> b` (Annex F.3.4.3.3) -- where nothing
+// has implied the target yet and it holds vacuously.
+struct Obligation {
+  std::optional<ConditionId> trigger;
+  ConditionId target;
+  std::uint32_t min = 0;
+  std::uint32_t max = 0;
+  bool implied = false;
+  std::uint32_t antecedent_ends = 0;
+  bool strong = false;
+};
+
+// The obligation every attempt of `program` is, where it is one whose
+// Booleans every attempt reads alike, and whose window reaches past the tick
+// the attempt begins (one that does not is a one-tick property,
+// `IsOneTickProperty`). The attempts of such a property differ only by the
+// tick each began at and what its control allowed then, so the library keeps
+// them as that and nothing more.
+[[nodiscard]] auto ObligationOf(const PropertyProgram& program)
+    -> std::optional<Obligation>;
 
 // The program as the machine integers a design carries, and back. Decoding
 // refuses what no encoding wrote, as a compiler bug.

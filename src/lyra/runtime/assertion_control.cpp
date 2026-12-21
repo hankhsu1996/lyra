@@ -100,8 +100,6 @@ void AssertionControl::Apply(support::AssertionControlType control) {
   const auto set = [&](std::uint64_t bits, bool on) {
     allowed_ = on ? (allowed_ | bits) : (allowed_ & ~bits);
   };
-  const std::uint64_t passes = support::kAssertionPassesVacuously |
-                               support::kAssertionPassesNonvacuously;
   switch (control) {
     case support::AssertionControlType::kLock:
       locked_ = true;
@@ -122,10 +120,10 @@ void AssertionControl::Apply(support::AssertionControlType control) {
       }
       return;
     case support::AssertionControlType::kPassOn:
-      set(passes, true);
+      set(support::kAssertionPasses, true);
       return;
     case support::AssertionControlType::kPassOff:
-      set(passes, false);
+      set(support::kAssertionPasses, false);
       return;
     case support::AssertionControlType::kFailOn:
       set(support::kAssertionFails, true);
@@ -179,20 +177,21 @@ auto AssertionControl::IsImmediateCover() const -> bool {
 auto AssertionControl::KeptIn() const -> DeferredEffects* {
   switch (type_) {
     case support::AssertionType::kConcurrent:
+    case support::AssertionType::kObservedDeferredImmediate:
       return current_runtime().ObservedEffects();
+    case support::AssertionType::kFinalDeferredImmediate:
+      return current_runtime().PostponedEffects();
     case support::AssertionType::kUnique:
     case support::AssertionType::kUnique0:
     case support::AssertionType::kPriority:
       return current_runtime().ViolationReportEffects();
     case support::AssertionType::kSimpleImmediate:
-    case support::AssertionType::kObservedDeferredImmediate:
-    case support::AssertionType::kFinalDeferredImmediate:
     case support::AssertionType::kExpect:
       break;
   }
   throw InternalError(
-      "AssertionControl: only a violation report or a procedural concurrent "
-      "assertion's pending instance is made in its control");
+      "AssertionControl: a simple immediate assertion or an expect runs its "
+      "action where it is, and makes nothing in its control");
 }
 
 auto AssertionControl::Allocate(std::size_t size, std::size_t alignment)
@@ -212,20 +211,24 @@ void AssertionControl::Commit(void* made) const {
     case support::AssertionType::kConcurrent:
       current_runtime().KeepPendingInstance(made, kept_in, *this);
       return;
+    case support::AssertionType::kObservedDeferredImmediate:
+      current_runtime().KeepDeferredObserved(made, kept_in, *this);
+      return;
+    case support::AssertionType::kFinalDeferredImmediate:
+      current_runtime().KeepDeferredFinal(made, kept_in, *this);
+      return;
     case support::AssertionType::kUnique:
     case support::AssertionType::kUnique0:
     case support::AssertionType::kPriority:
       current_runtime().KeepViolationReport(made, kept_in, *this);
       return;
     case support::AssertionType::kSimpleImmediate:
-    case support::AssertionType::kObservedDeferredImmediate:
-    case support::AssertionType::kFinalDeferredImmediate:
     case support::AssertionType::kExpect:
       break;
   }
   throw InternalError(
-      "AssertionControl::Commit: only a violation report or a procedural "
-      "concurrent assertion's pending instance is made in its control");
+      "AssertionControl::Commit: a simple immediate assertion or an expect "
+      "runs its action where it is, and makes nothing in its control");
 }
 
 void AssertionControls::AddIn(AssertionControl& control, const Scope& in) {

@@ -149,6 +149,7 @@ auto Reaction::AsProcedure() const noexcept -> ProcedureContext {
 auto Reaction::WokenIntoAQueue() const -> bool {
   switch (placement_on_wake_) {
     case WakePlacement::kActiveRegion:
+    case WakePlacement::kObservedRegion:
       return true;
     case WakePlacement::kAtTheOccurrence:
       return false;

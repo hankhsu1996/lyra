@@ -180,14 +180,16 @@ class LocalUses {
   [[nodiscard]] auto Running(const RunsItems& items) const -> LocalUse {
     Reading reading;
     LocalUse use;
-    for (const hir::ExprId item : items.items) {
+    for (const hir::MatchItem& item : items.items) {
       const std::optional<hir::ProceduralVarId> whole =
-          WholeLocalAssigned(item);
+          WholeLocalAssigned(item.expr);
       if (!whole.has_value()) {
-        Read(item, reading);
+        Read(item.expr, reading);
         continue;
       }
-      Read(std::get<hir::AssignExpr>(body_->exprs.Get(item).data).rhs, reading);
+      Read(
+          std::get<hir::AssignExpr>(body_->exprs.Get(item.expr).data).rhs,
+          reading);
       use.sets.insert(*whole);
     }
     use.reads = std::move(reading.locals);
@@ -223,6 +225,9 @@ class Compiler {
   // The program lays its nodes out in the order their identities were handed
   // out, which is what each identity names in it.
   auto Compile(const hir::PropertySpec& spec) -> CompiledProperty {
+    compiled_.program.shared_disable =
+        !spec.disable.has_value() ||
+        !uses_.Of(BooleanCondition{.expr = spec.disable->condition}).saved;
     compiled_.program.root = Property(spec.body);
     while (!stands_for_.empty()) Resolve(stands_for_.begin()->first);
     for (const SequenceNodeId node : sequences_.Ids()) {
@@ -325,10 +330,23 @@ class Compiler {
     return BindsArguments{.arguments = arguments};
   }
 
-  static auto ItemsAction(const std::vector<hir::ExprId>& items)
+  static auto ItemsAction(const std::vector<hir::MatchItem>& items)
       -> std::optional<PropertyAction> {
     if (items.empty()) return std::nullopt;
     return RunsItems{.items = items};
+  }
+
+  // Declaration assignments, each run as the match item `(1, v = e)` it is
+  // rewritten to (LRM F.4.3). A task call is never one (LRM 13.3), so none
+  // stops.
+  static auto AssignmentsAction(const std::vector<hir::ExprId>& assignments)
+      -> std::optional<PropertyAction> {
+    std::vector<hir::MatchItem> items;
+    items.reserve(assignments.size());
+    for (const hir::ExprId assignment : assignments) {
+      items.push_back(hir::MatchItem{.expr = assignment, .can_stop = false});
+    }
+    return ItemsAction(items);
   }
 
   // Where a thread that has matched goes: the sequence it follows has
@@ -443,7 +461,7 @@ class Compiler {
               DeclareLocals(entered.locals);
               Entry entry = Sequence(
                   entered.body,
-                  AfterAction(ItemsAction(instance.outputs), then));
+                  AfterAction(AssignmentsAction(instance.outputs), then));
               if (entry.empty && !instance.outputs.empty()) {
                 throw InternalError(
                     "CompileProperty: a formal handed back from a sequence "
@@ -451,7 +469,8 @@ class Compiler {
               }
               entry.edges = AfterAction(
                   ArgumentsAction(instance.arguments),
-                  AfterAction(ItemsAction(entered.initializers), entry.edges));
+                  AfterAction(
+                      AssignmentsAction(entered.initializers), entry.edges));
               return entry;
             }},
         expr.data);
@@ -461,10 +480,13 @@ class Compiler {
   // ticks after the head's match ends, `##0` at that same tick. An empty match
   // of either operand follows LRM 16.9.2.1: `empty ##0 s` and `s ##0 empty`
   // never match, `empty ##n s` is `##(n-1) s`, and `s ##n empty` is
-  // `s ##(n-1) 1`.
+  // `s ##(n-1) 1`. With no head, `##[min:max] tail` is `1[*min:max] ##1 tail`
+  // (Annex F.3.4.2.2): the delay counts from the tick the sequence is entered
+  // at, as though a head had matched there, and it matches empty where `min`
+  // is 0 and the tail does.
   auto Concatenation(
-      hir::SequenceExprId head, std::uint32_t min, std::uint32_t max,
-      hir::SequenceExprId tail, const Edges& then) -> Entry {
+      std::optional<hir::SequenceExprId> head, std::uint32_t min,
+      std::uint32_t max, hir::SequenceExprId tail, const Edges& then) -> Entry {
     const Entry tail_entry = Sequence(tail, then);
     const std::uint32_t at_least_one = std::max(min, 1U);
     Edges after_head;
@@ -475,7 +497,12 @@ class Compiler {
         Append(after_head, Wait(then, at_least_one - 1, Fewer(max, 1)));
       }
     }
-    const Entry head_entry = Sequence(head, after_head);
+    if (!head.has_value()) {
+      return Entry{
+          .edges = std::move(after_head),
+          .empty = min == 0 && tail_entry.empty};
+    }
+    const Entry head_entry = Sequence(*head, after_head);
     Edges edges = head_entry.edges;
     if (head_entry.empty && max >= 1) {
       Append(edges, Wait(tail_entry.edges, at_least_one - 1, Fewer(max, 1)));
@@ -675,7 +702,8 @@ class Compiler {
     entries_.emplace(id, entry);
     stands_for_.emplace(
         entry,
-        AfterAction(ItemsAction(entered.initializers), Property(entered.body)));
+        AfterAction(
+            AssignmentsAction(entered.initializers), Property(entered.body)));
     return entry;
   }
 

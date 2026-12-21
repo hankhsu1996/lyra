@@ -579,6 +579,11 @@ void ForEachChildStmt(const StmtData& data, const auto& enter) {
       enter(*id);
     }
   };
+  const auto action = [&](const std::optional<ActionStatement>& arm) {
+    if (arm.has_value()) {
+      enter(arm->stmt);
+    }
+  };
   std::visit(
       Overloaded{
           [](const EmptyStmt&) {},
@@ -619,18 +624,18 @@ void ForEachChildStmt(const StmtData& data, const auto& enter) {
             }
           },
           [&](const AssertStmt& s) {
-            optional_child(s.pass_stmt);
-            optional_child(s.fail_stmt);
+            action(s.pass_stmt);
+            action(s.fail_stmt);
           },
-          [&](const CoverStmt& s) { optional_child(s.pass_stmt); },
+          [&](const CoverStmt& s) { action(s.pass_stmt); },
           [&](const ConcurrentAssertStmt& s) {
-            optional_child(s.pass_stmt);
-            optional_child(s.fail_stmt);
+            action(s.pass_stmt);
+            action(s.fail_stmt);
           },
-          [&](const ConcurrentCoverStmt& s) { optional_child(s.pass_stmt); },
+          [&](const ConcurrentCoverStmt& s) { action(s.pass_stmt); },
           [&](const ExpectStmt& s) {
-            optional_child(s.pass_stmt);
-            optional_child(s.fail_stmt);
+            action(s.pass_stmt);
+            action(s.fail_stmt);
           },
           [&](const ForStmt& s) { enter(s.body); },
           [&](const ForeachStmt& s) { enter(s.body); },
@@ -700,7 +705,7 @@ void ForEachSequenceOperand(
       Overloaded{
           [&](const SequenceBoolean& s) { operand(s.condition); },
           [&](const SequenceDelay& s) {
-            sequence(s.head);
+            if (s.head.has_value()) sequence(*s.head);
             sequence(s.tail);
           },
           [&](const SequenceRepetition& s) { sequence(s.body); },
@@ -716,7 +721,7 @@ void ForEachSequenceOperand(
           [&](const SequenceFirstMatch& s) { sequence(s.sequence); },
           [&](const SequenceMatchItems& s) {
             sequence(s.sequence);
-            for (const ExprId item : s.items) operand(item);
+            for (const MatchItem& item : s.items) operand(item.expr);
           },
           [&](const SequenceInstance& s) {
             for (const LocalArgument& argument : s.arguments) {

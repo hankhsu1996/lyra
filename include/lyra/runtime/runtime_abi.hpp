@@ -277,8 +277,10 @@ void lyra_rt_register_reaction(
 void lyra_rt_seed_carried_driver(void* unit_instance);
 void lyra_rt_register_final(
     void* self, void* unit_instance, void* closure, const void* written_at);
-void lyra_rt_run_assertion_action(
+void lyra_rt_start_assertion_action(
     void* self, void* unit_instance, void* coroutine, const void* written_at);
+void lyra_rt_call_assertion_action(
+    void* self, void* unit_instance, void* body, const void* written_at);
 
 void lyra_rt_enter_scope_static_init(void* runtime, void* unit_instance);
 void lyra_rt_enter_namespace_static_init(void* runtime, const char* name);
@@ -762,6 +764,7 @@ auto lyra_rt_enumeration_prev(
 auto lyra_rt_nba_effects(void* runtime) -> void*;
 auto lyra_rt_postponed_effects(void* runtime) -> void*;
 auto lyra_rt_observed_effects(void* runtime) -> void*;
+auto lyra_rt_reactive_effects(void* runtime) -> void*;
 auto lyra_rt_deferred_effects_allocate(
     void* effects, std::uint64_t size, std::uint64_t alignment) -> void*;
 void lyra_rt_deferred_effects_commit(void* effects, void* made);
@@ -1006,17 +1009,22 @@ auto lyra_rt_wait_continuously_on(
 
 // The wait an expect statement stops at (LRM 16.17): it watches `clock` and
 // what the conditions tested between ticks read, `read_between_ticks`, and
-// holds the one attempt the statement began, over a property whose program is
-// `program`, which `attempts_of` answers and the `evaluation_attempts` entries
-// below act on. `bind_property_evaluation` gives it the closure of its one
-// attempt, a closure of the waiting body.
+// holds the one attempt the statement began, in an evaluation taken from
+// `pool`, the statement's, over a property whose program is `program`, which
+// `attempts_of` answers and the `evaluation_attempts` entries below act on,
+// numbering its local variable contexts in `contexts`, the pool of the waiting
+// body. `property_evaluation_wait_allocate` hands out a block for the closure
+// of its one attempt, a closure of the waiting body, and
+// `bind_property_evaluation` says it is made.
 auto lyra_rt_wait_on_property_evaluation(
     void* runtime, void* clock, std::uint64_t clock_count,
     void* read_between_ticks, std::uint64_t read_between_ticks_count,
-    void* program, std::uint64_t program_count, const void* control, void* out)
-    -> void*;
+    void* pool, void* program, std::uint64_t program_count, const void* control,
+    void* contexts, void* out) -> void*;
 auto lyra_rt_attempts_of(void* wait) -> void*;
-void lyra_rt_bind_property_evaluation(void* wait, void* closure);
+auto lyra_rt_property_evaluation_wait_allocate(
+    void* wait, std::uint64_t size, std::uint64_t alignment) -> void*;
+void lyra_rt_bind_property_evaluation(void* wait, void* made);
 
 // Every wait above is built in storage the caller gives, as an object of its
 // own construct's class, and every stop is this, at one of them, answering
@@ -1648,18 +1656,23 @@ auto lyra_rt_managedref_sampled_history_at(
 // integers rather than code of the design, which is why one entry serves every
 // assertion.
 //
-// `install` fixes the property's program and the assertion's control.
-// `allocate` hands out storage for one attempt's closure, which the code making
-// it builds in place, and `commit` says the attempt it begins has matured;
-// `tick` says the leading clock ticked and evaluates every attempt at it,
-// which a commit later in the same time step does again for the attempt it
-// opens. `test_disable` asks each closure whether its disable condition holds,
-// and `abort_condition_changed` says an asynchronous abort condition may now
-// hold. `answer` and `action_runs` read what the one attempt an expect
+// `install` fixes the property's program, the assertion's control, the
+// outcomes the statement gives an action, as the bits the control allows each
+// by, and the pool of the body the statement is written in, which numbers the
+// local variable contexts of its attempts. `bind` gives a static assertion the
+// one closure its attempts ask. `allocate` hands out storage for one procedural
+// attempt's closure, which the code making it builds in place, and `commit`
+// says the attempt it begins has matured; `tick` says the leading clock ticked
+// and evaluates every attempt at it, which a commit later in the same time step
+// does again for the attempt it opens. `test_disable` asks whether the disable
+// condition holds, of each closure or, where every attempt reads it alike, of
+// one, and `abort_condition_changed` says an asynchronous abort condition may
+// now hold. `answer` and `action_runs` read what the one attempt an expect
 // statement holds came to and whether the arm it selects may run.
 void lyra_rt_evaluation_attempts_install(
     void* attempts, void* effects, void* program, std::uint64_t program_count,
-    void* control);
+    void* control, std::uint64_t acting_outcomes, void* contexts);
+void lyra_rt_evaluation_attempts_bind(void* attempts, void* closure);
 auto lyra_rt_evaluation_attempts_allocate(
     void* attempts, std::uint64_t size, std::uint64_t alignment) -> void*;
 void lyra_rt_evaluation_attempts_commit(void* attempts, void* made);
@@ -3062,6 +3075,8 @@ void lyra_rt_laidout_sampled_history_construct(void* storage);
 void lyra_rt_managedref_sampled_history_construct(void* storage);
 void lyra_rt_cancellation_target_construct(void* storage);
 void lyra_rt_evaluation_attempts_construct(void* storage);
+void lyra_rt_local_contexts_construct(void* storage);
+void lyra_rt_property_evaluation_pool_construct(void* storage);
 void lyra_rt_assertion_control_construct(void* storage);
 void lyra_rt_timer_construct(void* storage);
 void lyra_rt_loop_blocks_construct(void* storage);
@@ -3092,6 +3107,8 @@ void lyra_rt_laidout_sampled_history_destroy(void* storage);
 void lyra_rt_managedref_sampled_history_destroy(void* storage);
 void lyra_rt_cancellation_target_destroy(void* storage);
 void lyra_rt_evaluation_attempts_destroy(void* storage);
+void lyra_rt_local_contexts_destroy(void* storage);
+void lyra_rt_property_evaluation_pool_destroy(void* storage);
 void lyra_rt_assertion_control_destroy(void* storage);
 void lyra_rt_timer_destroy(void* storage);
 void lyra_rt_loop_blocks_destroy(void* storage);

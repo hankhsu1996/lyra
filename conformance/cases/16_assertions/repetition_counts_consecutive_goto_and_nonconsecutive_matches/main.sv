@@ -1,7 +1,9 @@
 // A repetition counts matches of its operand (LRM 16.9.2). `b[*m:n]` is b at m
 // to n consecutive ticks, its maximum may be `$`, `[*]` is `[*0:$]` and `[+]`
 // is `[*1:$]`; a count of zero matches empty, and `(s ##1 b[*0] ##1 e)` is
-// `(s ##1 e)` (LRM 16.9.2.1). `b[->m:n]` ends at the tick of the m-th to n-th b
+// `(s ##1 e)` (LRM 16.9.2.1). A delay with nothing before it, `##[m:n] b`, is
+// `1[*m:n] ##1 b` (Annex F.3.4.2.2), so it matches empty too where m is 0 and
+// b does. `b[->m:n]` ends at the tick of the m-th to n-th b
 // after its start, which need not be consecutive, and `b[=m:n]` is the same
 // count of b's ending at any tick before the next b. A sequence of more than
 // one tick repeats too, each match followed by the next one tick on.
@@ -46,7 +48,8 @@ module Top;
 
   initial #130 $finish;
 
-  int unbounded = 0, bounded = 0, optional = 0, none = 0, at_least_two = 0;
+  int unbounded = 0, bounded = 0, optional = 0, none = 0, delayed = 0;
+  int at_least_two = 0;
   int plus = 0, star = 0;
   int goto_two = 0, goto_range = 0, nonconsecutive = 0;
   int pair_twice = 0, pair_thrice_on = 0, pair_then_p = 0;
@@ -60,6 +63,8 @@ module Top;
   c_bounded: cover property (@(posedge clk) s ##1 r[*1:2] ##1 e) bounded++;
   c_optional: cover property (@(posedge clk) s ##1 r[*0:1] ##1 e) optional++;
   c_none: cover property (@(posedge clk) s ##1 r[*0] ##1 e) none++;
+  c_delayed: cover property (@(posedge clk) s ##1 (##[0:1] r[*0:1]) ##1 e)
+    delayed++;
   c_at_least_two: cover property (@(posedge clk) s ##1 r[*2:$] ##1 e)
     at_least_two++;
   c_plus: cover property (@(posedge clk) s ##1 r[+] ##1 e) plus++;
@@ -115,6 +120,9 @@ module Top;
     // From 10, no `r` at all and `e` at 11.
     check("s ##1 r[*0:1] ##1 e", optional, 2);
     check("s ##1 r[*0] ##1 e", none, 1);
+    // From 6, one tick of `1` then `e` at 8; from 10, the empty match then
+    // `e` at 11.
+    check("s ##1 (##[0:1] r[*0:1]) ##1 e", delayed, 2);
     check("s ##1 r[*2:$] ##1 e", at_least_two, 1);
     check("s ##1 r[+] ##1 e", plus, 2);
     check("s ##1 r[*] ##1 e", star, 3);

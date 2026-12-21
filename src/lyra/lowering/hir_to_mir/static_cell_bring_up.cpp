@@ -136,6 +136,11 @@ void BringUpStaticCell(
           },
           // The assertion installs its own attempts, beside its clock.
           [](const ConcurrentAttemptsCell&) {},
+          // An expect statement keeping no evaluation yet, a pool numbering no
+          // context yet, and a local variable holding no context's value yet,
+          // are what each starts as.
+          [](const ExpectEvaluationsCell&) {}, [](const LocalContextsCell&) {},
+          [](const PropertyLocalCell&) {},
           // A history is filled where the scope keeps its sampled value
           // functions' histories, once what they read is armed.
           [](const SampledHistoryCell&) {}},

@@ -44,11 +44,12 @@ struct BindsArguments {
   std::vector<hir::LocalArgument> arguments;
 };
 
-// Match items, or the declaration assignments of the local variables an
-// instance declares, run in order on a thread's context and read as of the
-// tick it is at (LRM 16.10, 16.11).
+// Match items, run in order on a thread's context and read as of the tick it
+// is at (LRM 16.10, 16.11), a declaration assignment of a local variable
+// among them as the match item it is rewritten to (LRM F.4.3). An assignment
+// never stops; a match item calling a task can.
 struct RunsItems {
-  std::vector<hir::ExprId> items;
+  std::vector<hir::MatchItem> items;
 };
 
 // Where an `intersect` or an `and` pairs a match of each operand, the thread

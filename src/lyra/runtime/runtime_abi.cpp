@@ -2039,6 +2039,7 @@ using lyra::runtime::LeaseObject;
 using lyra::runtime::LeaveActivation;
 using lyra::runtime::LeaveCancellationTarget;
 using lyra::runtime::LevelConditionAwaiter;
+using lyra::runtime::LocalContexts;
 using lyra::runtime::Logic16;
 using lyra::runtime::Logic32;
 using lyra::runtime::Logic64;
@@ -2076,6 +2077,7 @@ using lyra::runtime::ProcessSuspend;
 using lyra::runtime::ProcessTerminationAwaiter;
 using lyra::runtime::ProgramLifetime;
 using lyra::runtime::PropertyEvaluationAwaiter;
+using lyra::runtime::PropertyEvaluationPool;
 using lyra::runtime::QueueStepAppends;
 using lyra::runtime::QueueTypeAt;
 using lyra::runtime::RaiseDeclinedDeparture;
@@ -3298,6 +3300,10 @@ auto lyra_rt_observed_effects(void* runtime) -> void* {
   return static_cast<RuntimeEffects*>(runtime)->ObservedEffects();
 }
 
+auto lyra_rt_reactive_effects(void* runtime) -> void* {
+  return static_cast<RuntimeEffects*>(runtime)->ReactiveEffects();
+}
+
 auto lyra_rt_assertion_control_allocate(
     void* control, std::uint64_t size, std::uint64_t alignment) -> void* {
   return static_cast<AssertionControl*>(control)->Allocate(size, alignment);
@@ -3560,16 +3566,18 @@ auto lyra_rt_wait_continuously_on(
 auto lyra_rt_wait_on_property_evaluation(
     void* runtime, void* clock, std::uint64_t clock_count,
     void* read_between_ticks, std::uint64_t read_between_ticks_count,
-    void* program, std::uint64_t program_count, const void* control, void* out)
-    -> void* {
+    void* pool, void* program, std::uint64_t program_count, const void* control,
+    void* contexts, void* out) -> void* {
   BuildWait<PropertyEvaluationAwaiter>(out, [&] {
     return WaitOnPropertyEvaluation(
         *static_cast<RuntimeEffects*>(runtime),
         SpanAt<const Trigger* const>(clock, clock_count),
         SpanAt<const Trigger* const>(
             read_between_ticks, read_between_ticks_count),
+        static_cast<PropertyEvaluationPool*>(pool),
         SpanAt<const std::int64_t>(program, program_count),
-        static_cast<const AssertionControl*>(control));
+        static_cast<const AssertionControl*>(control),
+        static_cast<LocalContexts*>(contexts));
   });
   return out;
 }
@@ -3578,10 +3586,14 @@ auto lyra_rt_attempts_of(void* wait) -> void* {
   return static_cast<PropertyEvaluationAwaiter*>(wait)->Attempts();
 }
 
-void lyra_rt_bind_property_evaluation(void* wait, void* closure) {
-  static_cast<PropertyEvaluationAwaiter*>(wait)->Bind(
-      lyra::runtime::EvaluationAttempt::Closure(
-          static_cast<lyra::runtime::ClosureValue*>(closure)));
+auto lyra_rt_property_evaluation_wait_allocate(
+    void* wait, std::uint64_t size, std::uint64_t alignment) -> void* {
+  return static_cast<PropertyEvaluationAwaiter*>(wait)->Allocate(
+      size, alignment);
+}
+
+void lyra_rt_bind_property_evaluation(void* wait, void* made) {
+  static_cast<PropertyEvaluationAwaiter*>(wait)->Bind(made);
 }
 
 auto lyra_rt_park_coroutine(void* runtime, void* stopping, void* wait) -> bool {
@@ -4180,11 +4192,20 @@ void lyra_rt_register_final(
       SourceLocationAt(written_at));
 }
 
-void lyra_rt_run_assertion_action(
+void lyra_rt_start_assertion_action(
     void* self, void* unit_instance, void* coroutine, const void* written_at) {
-  RunAssertionAction(
+  StartAssertionAction(
       static_cast<Scope*>(self), static_cast<Scope*>(unit_instance),
       lyra::runtime::AdoptExecution(coroutine), SourceLocationAt(written_at));
+}
+
+void lyra_rt_call_assertion_action(
+    void* self, void* unit_instance, void* body, const void* written_at) {
+  CallAssertionAction(
+      static_cast<Scope*>(self), static_cast<Scope*>(unit_instance),
+      lyra::runtime::Borrow<lyra::support::EffectSignature>(
+          *static_cast<lyra::runtime::ClosureValue*>(body)),
+      SourceLocationAt(written_at));
 }
 
 void lyra_rt_enter_scope_static_init(void* runtime, void* unit_instance) {
@@ -5080,17 +5101,23 @@ auto lyra_rt_managedref_sampled_history_at(
 
 void lyra_rt_evaluation_attempts_install(
     void* attempts, void* effects, void* program, std::uint64_t program_count,
-    void* control) {
+    void* control, std::uint64_t acting_outcomes, void* contexts) {
   static_cast<EvaluationAttempts*>(attempts)->Install(
       *static_cast<RuntimeEffects*>(effects),
       SpanAt<const std::int64_t>(program, program_count),
-      static_cast<AssertionControl*>(control));
+      static_cast<AssertionControl*>(control), acting_outcomes,
+      static_cast<LocalContexts*>(contexts));
+}
+
+void lyra_rt_evaluation_attempts_bind(void* attempts, void* closure) {
+  static_cast<EvaluationAttempts*>(attempts)->Bind(
+      lyra::runtime::OwnedClosure<lyra::support::AttemptClosureSignature>(
+          static_cast<lyra::runtime::ClosureValue*>(closure)));
 }
 
 auto lyra_rt_evaluation_attempts_allocate(
     void* attempts, std::uint64_t size, std::uint64_t alignment) -> void* {
-  return static_cast<const EvaluationAttempts*>(attempts)->Allocate(
-      size, alignment);
+  return static_cast<EvaluationAttempts*>(attempts)->Allocate(size, alignment);
 }
 
 void lyra_rt_evaluation_attempts_commit(void* attempts, void* made) {
@@ -8218,6 +8245,12 @@ void lyra_rt_cancellation_target_construct(void* storage) {
 void lyra_rt_evaluation_attempts_construct(void* storage) {
   BuildAt<EvaluationAttempts>(storage);
 }
+void lyra_rt_local_contexts_construct(void* storage) {
+  BuildAt<LocalContexts>(storage);
+}
+void lyra_rt_property_evaluation_pool_construct(void* storage) {
+  BuildAt<PropertyEvaluationPool>(storage);
+}
 void lyra_rt_assertion_control_construct(void* storage) {
   BuildAt<AssertionControl>(storage);
 }
@@ -8312,6 +8345,12 @@ void lyra_rt_cancellation_target_destroy(void* storage) {
 }
 void lyra_rt_evaluation_attempts_destroy(void* storage) {
   std::destroy_at(static_cast<EvaluationAttempts*>(storage));
+}
+void lyra_rt_local_contexts_destroy(void* storage) {
+  std::destroy_at(static_cast<LocalContexts*>(storage));
+}
+void lyra_rt_property_evaluation_pool_destroy(void* storage) {
+  std::destroy_at(static_cast<PropertyEvaluationPool*>(storage));
 }
 void lyra_rt_assertion_control_destroy(void* storage) {
   std::destroy_at(static_cast<AssertionControl*>(storage));

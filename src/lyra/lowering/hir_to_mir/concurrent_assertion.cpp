@@ -27,7 +27,7 @@
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
 #include "lyra/lowering/hir_to_mir/condition.hpp"
-#include "lyra/lowering/hir_to_mir/default_value.hpp"
+#include "lyra/lowering/hir_to_mir/container_bodies.hpp"
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
 #include "lyra/lowering/hir_to_mir/kept_piece.hpp"
 #include "lyra/lowering/hir_to_mir/operand_walk.hpp"
@@ -53,9 +53,11 @@
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/support/assertion_control.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/callable_bounds.hpp"
 #include "lyra/support/library_decl.hpp"
+#include "lyra/support/mutability.hpp"
 #include "lyra/support/property_answer.hpp"
 #include "lyra/support/property_program.hpp"
 
@@ -92,8 +94,8 @@ auto Word(mir::Builder block, mir::TypeId type, std::uint64_t value)
 // 16.14.1, 16.14.3).
 struct AssertionDispositions {
   const hir::PropertySpec* spec = nullptr;
-  std::optional<hir::StmtId> pass_stmt;
-  std::optional<hir::StmtId> fail_stmt;
+  std::optional<hir::ActionStatement> pass_stmt;
+  std::optional<hir::ActionStatement> fail_stmt;
   std::optional<hir::AssertionDirective> reports_as;
   hir::ControlledAssertionId control;
 };
@@ -124,7 +126,7 @@ auto DispositionsOf(const hir::ConcurrentAssertion& assertion)
 // What one outcome selects (LRM 16.14.1): the statements the source wrote for
 // it, the tool's own report where a false result reached none, or nothing.
 struct RunsStatements {
-  hir::StmtId stmt;
+  hir::ActionStatement action;
 };
 struct RunsDefaultReport {
   hir::AssertionDirective directive;
@@ -137,7 +139,7 @@ auto PassArmOf(
     const hir::ProceduralBody& body, const AssertionDispositions& dispositions)
     -> ActionArm {
   if (HasRealArm(body, dispositions.pass_stmt)) {
-    return RunsStatements{.stmt = *dispositions.pass_stmt};
+    return RunsStatements{.action = *dispositions.pass_stmt};
   }
   return RunsNothing{};
 }
@@ -151,7 +153,7 @@ auto FailArmOf(
     -> ActionArm {
   if (dispositions.fail_stmt.has_value()) {
     if (HasRealArm(body, dispositions.fail_stmt)) {
-      return RunsStatements{.stmt = *dispositions.fail_stmt};
+      return RunsStatements{.action = *dispositions.fail_stmt};
     }
     return RunsNothing{};
   }
@@ -159,6 +161,29 @@ auto FailArmOf(
     return RunsDefaultReport{.directive = *dispositions.reports_as};
   }
   return RunsNothing{};
+}
+
+// Whether an outcome selecting `arm` runs anything.
+auto Acts(const ActionArm& arm) -> bool {
+  return std::visit(
+      Overloaded{
+          [](const RunsStatements&) { return true; },
+          [](const RunsDefaultReport&) { return true; },
+          [](const RunsNothing&) { return false; }},
+      arm);
+}
+
+// Whether what an outcome selecting `arm` runs can stop before it ends. The
+// tool's own report is a severity task, which never waits (LRM 20.10).
+auto CanStop(const ActionArm& arm) -> bool {
+  return std::visit(
+      Overloaded{
+          [](const RunsStatements& statements) {
+            return statements.action.can_stop;
+          },
+          [](const RunsDefaultReport&) { return false; },
+          [](const RunsNothing&) { return false; }},
+      arm);
 }
 
 // What a call on the storage holding an assertion's attempts, or on one of
@@ -248,22 +273,400 @@ auto DeclareWhetherHolds(
       condition);
 }
 
-// Starts the statement `arm` an attempt's answer selects, as an execution of
-// its own that may stop and resume (LRM 16.3, 16.14.1), from the attempt's
-// closure being lowered into `frame`: a closure of it, which reads what the
-// attempt saved as that closure does (LRM 16.14.6.1).
-auto LowerActionStartInto(
+// Whether a one-tick property holds at the tick it starts, and whether it does
+// so nonvacuously, as the two machine boolean locals the code deciding it
+// assigns. A failure is vacuous or not too, which decides the answer of a
+// negation over it (LRM 16.14.8).
+struct OneTickAnswer {
+  mir::LocalId holds;
+  mir::LocalId nonvacuous;
+};
+
+// The code deciding a one-tick property at the tick an attempt starts
+// (`support::IsOneTickProperty`): the property's own test, as an
+// immediate assertion's expression is (LRM 16.3), each Boolean read as of the
+// Preponed region (LRM 16.5.1) and only where the operators reaching it call
+// for its value -- a consequent where its antecedent matched, the operand an
+// `if` selects. Each operator answers as LRM 16.12 and its vacuity as LRM
+// 16.14.8 define them, on a trace that ends at the tick.
+class OneTickTest {
+ public:
+  OneTickTest(ProcessLowerer& action, const CompiledProperty& compiled)
+      : action_(&action), compiled_(&compiled) {
+  }
+
+  auto Property(const WalkFrame& at, support::PropertyNodeId node)
+      -> diag::Result<OneTickAnswer> {
+    const support::PropertyNode& property =
+        compiled_->program.properties.at(node.value);
+    return std::visit(
+        Overloaded{
+            [&](const support::SequenceProperty& sequence)
+                -> diag::Result<OneTickAnswer> {
+              auto matched = Evaluate(at, Matches(sequence.start));
+              if (!matched) return std::unexpected(std::move(matched.error()));
+              return OneTickAnswer{
+                  .holds = DeclareLocal(at, *matched),
+                  .nonvacuous = Flag(at, true)};
+            },
+            [&](const support::NotProperty& negated)
+                -> diag::Result<OneTickAnswer> {
+              auto operand = Property(at, negated.operand);
+              if (!operand) return operand;
+              mir::Builder block = at.Builder();
+              return OneTickAnswer{
+                  .holds = DeclareLocal(
+                      at, BuildConditionNot(
+                              Unit(), block, Read(block, operand->holds))),
+                  .nonvacuous = operand->nonvacuous};
+            },
+            [&](const support::ConnectiveProperty& connective)
+                -> diag::Result<OneTickAnswer> {
+              return Connective(at, connective);
+            },
+            [&](const support::ImplicationProperty& implication)
+                -> diag::Result<OneTickAnswer> {
+              auto matched = Evaluate(at, Matches(implication.antecedent));
+              if (!matched) return std::unexpected(std::move(matched.error()));
+              return Selected(
+                  at, *matched, implication.consequent, std::nullopt);
+            },
+            [&](const support::IfProperty& selection)
+                -> diag::Result<OneTickAnswer> {
+              auto held = DeclareWhetherHolds(
+                  *action_, Sampled(at),
+                  compiled_->conditions.Get(selection.condition).test);
+              if (!held) return std::unexpected(std::move(held.error()));
+              return Selected(
+                  at, Read(at.Builder(), *held), selection.then,
+                  selection.otherwise);
+            },
+            [](const support::NextTimeProperty&)
+                -> diag::Result<OneTickAnswer> { return Unsettled(); },
+            [](const support::RangeProperty&) -> diag::Result<OneTickAnswer> {
+              return Unsettled();
+            },
+            [](const support::UntilProperty&) -> diag::Result<OneTickAnswer> {
+              return Unsettled();
+            },
+            [](const support::AbortProperty&) -> diag::Result<OneTickAnswer> {
+              return Unsettled();
+            },
+            [](const support::ActionProperty&) -> diag::Result<OneTickAnswer> {
+              return Unsettled();
+            }},
+        property);
+  }
+
+ private:
+  [[noreturn]] static auto Unsettled() -> diag::Result<OneTickAnswer> {
+    throw InternalError(
+        "OneTickTest: a property reaching past the tick it starts at, which "
+        "support::IsOneTickProperty answers no for");
+  }
+
+  [[nodiscard]] auto Unit() const -> mir::CompilationUnit& {
+    return action_->Owner().Unit();
+  }
+
+  [[nodiscard]] static auto Sampled(const WalkFrame& at) -> WalkFrame {
+    return at.WithReadsAsOf(ReadsAsOf::kPreponed);
+  }
+
+  [[nodiscard]] auto Read(mir::Builder block, mir::LocalId local) const
+      -> mir::ExprId {
+    return block.ReadLocal(local, Unit().builtins.machine_bool);
+  }
+
+  auto Flag(const WalkFrame& at, bool value) -> mir::LocalId {
+    return DeclareLocal(at, BuildMachineBool(Unit(), at.Builder(), value));
+  }
+
+  void Assign(mir::Builder block, mir::LocalId local, mir::ExprId value) {
+    block.AppendStmt(
+        mir::ExprStmt{
+            .expr = block.Add(
+                mir::MakeAssignExpr(
+                    Unit().builtins,
+                    block.LocalPlace(local, Unit().builtins.machine_bool),
+                    value))});
+  }
+
+  // A property whose operand is decided only where `selected` holds -- an
+  // implication's consequent where its antecedent matched, an `if`'s operand
+  // where its condition holds -- and `otherwise`, if any, where it does not.
+  // An operand not reached leaves a vacuous success (LRM 16.12.6, 16.12.7,
+  // 16.14.8).
+  auto Selected(
+      const WalkFrame& at, mir::ExprId selected, support::PropertyNodeId then,
+      std::optional<support::PropertyNodeId> otherwise)
+      -> diag::Result<OneTickAnswer> {
+    const OneTickAnswer settled{
+        .holds = Flag(at, true), .nonvacuous = Flag(at, false)};
+    const auto branch =
+        [&](support::PropertyNodeId operand) -> diag::Result<mir::Block> {
+      mir::Block block;
+      const WalkFrame inside = at.WithBlock(&block);
+      auto decided = Property(inside, operand);
+      if (!decided) return std::unexpected(std::move(decided.error()));
+      mir::Builder builder = inside.Builder();
+      Assign(builder, settled.holds, Read(builder, decided->holds));
+      Assign(builder, settled.nonvacuous, Read(builder, decided->nonvacuous));
+      return block;
+    };
+    auto then_block = branch(then);
+    if (!then_block) return std::unexpected(std::move(then_block.error()));
+    mir::Builder block = at.Builder();
+    std::optional<mir::BlockId> else_scope;
+    if (otherwise.has_value()) {
+      auto else_block = branch(*otherwise);
+      if (!else_block) return std::unexpected(std::move(else_block.error()));
+      else_scope = block.AddScope(*std::move(else_block));
+    }
+    block.AppendStmt(
+        mir::IfStmt{
+            .condition = selected,
+            .then_scope = block.AddScope(*std::move(then_block)),
+            .else_scope = else_scope});
+    return settled;
+  }
+
+  // LRM 16.12.4, 16.12.5, 16.12.8, each operand decided at the tick; LRM
+  // 16.14.8 e, f, z, aa for their vacuity.
+  auto Connective(
+      const WalkFrame& at, const support::ConnectiveProperty& connective)
+      -> diag::Result<OneTickAnswer> {
+    auto lhs = Property(at, connective.lhs);
+    if (!lhs) return lhs;
+    auto rhs = Property(at, connective.rhs);
+    if (!rhs) return rhs;
+    mir::CompilationUnit& unit = Unit();
+    mir::Builder block = at.Builder();
+    const mir::ExprId lhs_holds = Read(block, lhs->holds);
+    const mir::ExprId rhs_holds = Read(block, rhs->holds);
+    const std::array either_nonvacuous{
+        Read(block, lhs->nonvacuous), Read(block, rhs->nonvacuous)};
+    switch (connective.connective) {
+      case support::Connective::kAnd:
+        return OneTickAnswer{
+            .holds = DeclareLocal(
+                at, AllHold(unit, block, std::array{lhs_holds, rhs_holds})),
+            .nonvacuous =
+                DeclareLocal(at, AnyHolds(unit, block, either_nonvacuous))};
+      case support::Connective::kOr:
+        return OneTickAnswer{
+            .holds = DeclareLocal(
+                at, AnyHolds(unit, block, std::array{lhs_holds, rhs_holds})),
+            .nonvacuous =
+                DeclareLocal(at, AnyHolds(unit, block, either_nonvacuous))};
+      case support::Connective::kImplies:
+        return OneTickAnswer{
+            .holds = DeclareLocal(
+                at,
+                AnyHolds(
+                    unit, block,
+                    std::array{
+                        BuildConditionNot(unit, block, lhs_holds), rhs_holds})),
+            .nonvacuous = DeclareLocal(
+                at, AllHold(
+                        unit, block,
+                        std::array{
+                            lhs_holds, Read(block, lhs->nonvacuous),
+                            Read(block, rhs->nonvacuous)}))};
+      case support::Connective::kIff: {
+        const mir::ExprId both =
+            AllHold(unit, block, std::array{lhs_holds, rhs_holds});
+        const mir::ExprId neither = AllHold(
+            unit, block,
+            std::array{
+                BuildConditionNot(unit, block, Read(block, lhs->holds)),
+                BuildConditionNot(unit, block, Read(block, rhs->holds))});
+        return OneTickAnswer{
+            .holds = DeclareLocal(
+                at, AnyHolds(unit, block, std::array{both, neither})),
+            .nonvacuous =
+                DeclareLocal(at, AnyHolds(unit, block, either_nonvacuous))};
+      }
+    }
+    throw InternalError("OneTickTest: a connective there is none of");
+  }
+
+  // Whether every one of `terms` holds, where `all`, or any does, before the
+  // code reading them is written. A term that is itself the same kind of
+  // question joins this one's terms rather than standing as one term, as
+  // `a && b && c` is one chain of tests, so a sequence's depth of nesting
+  // leaves the code it decides at one depth.
+  struct InOrderTerms {
+    bool all = true;
+    std::vector<Evaluation> terms;
+  };
+
+  auto Joined(bool all, std::vector<InOrderTerms> parts) -> InOrderTerms {
+    InOrderTerms joined{.all = all, .terms = {}};
+    for (InOrderTerms& part : parts) {
+      // One term asks the same whichever kind it stands in.
+      if (part.all == all || part.terms.size() == 1) {
+        std::ranges::move(part.terms, std::back_inserter(joined.terms));
+      } else if (part.terms.empty()) {
+        // No terms of the other kind is the one constant that settles this
+        // kind -- true among any, false among all -- whatever the rest say.
+        return std::move(part);
+      } else {
+        joined.terms.emplace_back(
+            [this, part = std::move(part)](const WalkFrame& at) {
+              return Evaluate(at, part);
+            });
+      }
+    }
+    return joined;
+  }
+
+  auto Evaluate(const WalkFrame& at, const InOrderTerms& question)
+      -> diag::Result<mir::ExprId> {
+    return InOrder(at, question.all, question.terms);
+  }
+
+  // Whether a thread entering `node` matches at this tick, each Boolean read
+  // only where the ones before it on its way left the match open.
+  auto Matches(support::SequenceNodeId node) -> InOrderTerms {
+    return std::visit(
+        Overloaded{
+            [&](const support::TestNode& test) {
+              return Joined(
+                  true, {InOrderTerms{
+                             .all = true, .terms = {Condition(test.condition)}},
+                         AnyNext(test.then)});
+            },
+            [&](const support::ForkNode& fork) { return AnyNext(fork.then); },
+            [](const support::MatchNode&) {
+              return InOrderTerms{.all = true, .terms = {}};
+            },
+            [&](const support::IntersectNode& intersect) {
+              return Joined(
+                  true, {Matches(intersect.left), Matches(intersect.right),
+                         AnyNext(intersect.then)});
+            },
+            // An operand admitting an empty match stands matched from the
+            // tick the thread arrives (LRM 16.9.5).
+            [&](const support::AndNode& both) {
+              std::vector<InOrderTerms> parts;
+              if (!both.left_matches_empty) parts.push_back(Matches(both.left));
+              if (!both.right_matches_empty) {
+                parts.push_back(Matches(both.right));
+              }
+              parts.push_back(AnyNext(both.then));
+              return Joined(true, std::move(parts));
+            },
+            [&](const support::FirstMatchNode& first) {
+              return Joined(
+                  true, {Matches(first.operand), AnyNext(first.then)});
+            },
+            [](const support::DelayNode&) -> InOrderTerms {
+              return Unmatched();
+            },
+            [](const support::CountNode&) -> InOrderTerms {
+              return Unmatched();
+            },
+            [](const support::RepeatStartNode&) -> InOrderTerms {
+              return Unmatched();
+            },
+            [](const support::RepeatEndNode&) -> InOrderTerms {
+              return Unmatched();
+            },
+            [](const support::ActionNode&) -> InOrderTerms {
+              return Unmatched();
+            }},
+        compiled_->program.sequences.at(node.value));
+  }
+
+  [[noreturn]] static auto Unmatched() -> InOrderTerms {
+    throw InternalError(
+        "OneTickTest: a sequence reaching past the tick it is entered at, "
+        "which support::IsOneTickProperty answers no for");
+  }
+
+  // Whether any way on from a node matches at this tick.
+  auto AnyNext(const std::vector<support::SequenceEdge>& edges)
+      -> InOrderTerms {
+    std::vector<InOrderTerms> parts;
+    parts.reserve(edges.size());
+    for (const support::SequenceEdge& edge : edges) {
+      parts.push_back(Matches(edge.to));
+    }
+    return Joined(false, std::move(parts));
+  }
+
+  auto Condition(support::ConditionId condition) -> Evaluation {
+    return [this, condition](const WalkFrame& at) -> diag::Result<mir::ExprId> {
+      auto held = DeclareWhetherHolds(
+          *action_, Sampled(at), compiled_->conditions.Get(condition).test);
+      if (!held) return std::unexpected(std::move(held.error()));
+      return Read(at.Builder(), *held);
+    };
+  }
+
+  // Whether every one of `terms` holds, where `all`, or any does, each
+  // evaluated only where the ones before it left the answer open.
+  auto InOrder(const WalkFrame& at, bool all, std::span<const Evaluation> terms)
+      -> diag::Result<mir::ExprId> {
+    const mir::LocalId held = Flag(at, all);
+    auto assigned = all ? AssignAllHoldInOrder(Unit(), at, held, terms)
+                        : AssignAnyHoldsInOrder(Unit(), at, held, terms);
+    if (!assigned) return std::unexpected(std::move(assigned.error()));
+    return Read(at.Builder(), held);
+  }
+
+  ProcessLowerer* action_;
+  const CompiledProperty* compiled_;
+};
+
+// The closure an action's body is built as: one that can stop is handed over
+// to the coroutine it runs as, one that cannot is lent for a call.
+auto ActionClosureKind(bool can_stop) -> support::ClosureKind {
+  return can_stop ? support::ClosureKind::kFnOnce : support::ClosureKind::kFn;
+}
+
+// Runs `body`, an action's closure built as its kind says, as an execution of
+// its own from where `frame` stands: started where it can stop, called to its
+// end where it cannot.
+void AppendActionRun(
+    ProcessLowerer& action, const WalkFrame& frame, ClosureBuilder& body,
+    bool can_stop, source::SpanId written_at) {
+  mir::Builder block = frame.Builder();
+  if (can_stop) {
+    const mir::ExprId started = block.Add(body.BuildCallOnce());
+    block.AppendStmt(
+        mir::ExprStmt{
+            .expr = BuildAssertionActionStart(
+                action.Owner(), frame, started, written_at)});
+    return;
+  }
+  const mir::ExprId lent = BuildBorrowedClosure(
+      action.Owner().Unit(), block,
+      MaterializedTemporary(frame, block.Add(body.BuildVoid())));
+  block.AppendStmt(
+      mir::ExprStmt{
+          .expr = BuildAssertionActionCall(
+              action.Owner(), frame, lent, written_at)});
+}
+
+// Runs the statement `arm` an attempt's answer selects, as an execution of its
+// own (LRM 16.3, 16.14.1), from the attempt's closure being lowered into
+// `frame`: a closure of it, which reads what the attempt saved as that closure
+// does (LRM 16.14.6.1).
+auto LowerActionInto(
     ProcessLowerer& action, const WalkFrame& frame, const ActionArm& arm,
     source::SpanId written_at) -> diag::Result<void> {
-  if (std::holds_alternative<RunsNothing>(arm)) return {};
-  mir::CompilationUnit& unit = action.Owner().Unit();
-  ClosureBuilder body(unit, frame, support::ClosureKind::kFnOnce);
+  if (!Acts(arm)) return {};
+  const bool can_stop = CanStop(arm);
+  ClosureBuilder body(
+      action.Owner().Unit(), frame, ActionClosureKind(can_stop));
   const WalkFrame body_frame = body.Frame().WithRunsAsFunctionCall(false);
   auto appended = std::visit(
       Overloaded{
           [&](const RunsStatements& statements) -> diag::Result<void> {
             auto lowered = action.LowerStmt(
-                action.HirBody().stmts.Get(statements.stmt), body_frame);
+                action.HirBody().stmts.Get(statements.action.stmt), body_frame);
             if (!lowered) return std::unexpected(std::move(lowered.error()));
             body.Body().AppendStmt(*std::move(lowered));
             return {};
@@ -275,12 +678,7 @@ auto LowerActionStartInto(
           [](const RunsNothing&) -> diag::Result<void> { return {}; }},
       arm);
   if (!appended) return std::unexpected(std::move(appended.error()));
-  mir::Builder block = frame.Builder();
-  const mir::ExprId started = block.Add(body.BuildCallOnce());
-  block.AppendStmt(
-      mir::ExprStmt{
-          .expr = BuildAssertionActionStart(
-              action.Owner(), frame, started, written_at)});
+  AppendActionRun(action, frame, body, can_stop, written_at);
   return {};
 }
 
@@ -298,21 +696,21 @@ struct AttemptCode {
 
 // One item attached to a sequence's match, run where `frame` stands as the
 // match ends (LRM 16.10, 16.11): an assignment or an increment of a local
-// variable made there, or a subroutine call made in the Reactive region as an
-// action block's statement is, what it is passed by value evaluated there.
+// variable made there, or a subroutine call, what it is passed by value
+// evaluated there, kept for the Reactive region of the slot and made there as
+// an execution of its own, as an action block's statement is.
 auto LowerMatchItemInto(
-    ProcessLowerer& action, const WalkFrame& frame, hir::ExprId item,
+    ProcessLowerer& action, const WalkFrame& frame, const hir::MatchItem& item,
     source::SpanId written_at) -> diag::Result<void> {
   mir::CompilationUnit& unit = action.Owner().Unit();
   const hir::ProceduralBody& body = action.HirBody();
-  mir::Builder block = frame.Builder();
   const auto* call = std::get_if<hir::CallExpr>(
-      &hir::IgnoreStaticMemberBase(body.exprs, item).data);
+      &hir::IgnoreStaticMemberBase(body.exprs, item.expr).data);
   if (call == nullptr) {
-    auto made =
-        LowerExprStmt(action, frame, std::nullopt, hir::ExprStmt{.expr = item});
+    auto made = LowerExprStmt(
+        action, frame, std::nullopt, hir::ExprStmt{.expr = item.expr});
     if (!made) return std::unexpected(std::move(made.error()));
-    block.AppendStmt(*std::move(made));
+    frame.Builder().AppendStmt(*std::move(made));
     return {};
   }
   std::vector<hir::ExprId> operands;
@@ -321,31 +719,39 @@ auto LowerMatchItemInto(
   }
   const ArgumentsEvaluatedEarlier arguments{
       .operands = operands, .statement = &frame};
-  ClosureBuilder deferred(unit, frame, support::ClosureKind::kFnOnce);
+  ClosureBuilder reactive(unit, frame, support::ClosureKind::kFn);
+  RunDeferredBodyOnNoThread(action.Owner(), frame, reactive);
+  ClosureBuilder execution(
+      unit, reactive.Frame(), ActionClosureKind(item.can_stop));
   auto made = LowerExprStmt(
       action,
-      deferred.Frame()
+      execution.Frame()
           .WithRunsAsFunctionCall(false)
           .WithReadsAsOf(ReadsAsOf::kNow)
           .WithArgumentsEvaluatedEarlier(&arguments),
-      std::nullopt, hir::ExprStmt{.expr = item});
+      std::nullopt, hir::ExprStmt{.expr = item.expr});
   if (!made) return std::unexpected(std::move(made.error()));
-  deferred.Body().AppendStmt(*std::move(made));
-  const mir::ExprId started = block.Add(deferred.BuildCallOnce());
+  execution.Body().AppendStmt(*std::move(made));
+  AppendActionRun(
+      action, reactive.Frame(), execution, item.can_stop, written_at);
+  mir::Builder block = frame.Builder();
+  mir::Expr keeper = BuildRegionEffectsCallExpr(
+      action.Owner(), block, support::BuiltinFn::kReactiveEffects);
   block.AppendStmt(
       mir::ExprStmt{
-          .expr = BuildAssertionActionStart(
-              action.Owner(), frame, started, written_at)});
+          .expr = block.Add(BuildEmplacedClosure(
+              unit, frame, std::move(keeper), reactive.BuildVoid()))});
   return {};
 }
 
-// One local variable of the property (LRM 16.10) as an attempt's closure holds
-// it: the variable its code reads and writes, and the value each context of
-// the attempt gives it, kept from one call to the next by context number.
+// One local variable of the property (LRM 16.10) as an attempt's closure
+// reaches it: the variable its code reads and writes, and the cell of the body
+// keeping the value each context gives it from one call to the next, a dynamic
+// array indexed by the context's number.
 struct ContextLocal {
   hir::ProceduralVarId var;
   mir::TypeId type;
-  BodyBindingRef by_context;
+  const StaticCellBinding* by_context;
 };
 
 // The closure of one attempt, made where `frame` stands: the code of the
@@ -359,10 +765,11 @@ struct ContextLocal {
 //
 // Each thread and each instance of a property declaring local variables holds
 // a copy of them of its own, a context the engine numbers (LRM 16.10). The
-// closure keeps each context's values, as a coroutine frame keeps a local
-// across a suspension. Before a condition or an action runs, the variables it
-// reads take their values in the context the event names, and after an action
-// the context keeps those it reads or sets, which hold whatever it wrote.
+// body the statement stands in keeps each context's values, by number, as a
+// class keeps the state every call of its members shares; the closure holds
+// none of it. Before a condition or an action runs, the variables it reads
+// take their values in the context the event names, and after an action the
+// context keeps those it reads or sets, which hold whatever it wrote.
 auto BuildAttemptClosure(
     ProcessLowerer& action, const WalkFrame& frame, const AttemptCode& code,
     std::span<const BoundExpr> saved) -> diag::Result<mir::Expr> {
@@ -370,10 +777,7 @@ auto BuildAttemptClosure(
   const mir::TypeId word_type = unit.builtins.machine_word;
   const std::vector<hir::ProceduralVarId>& locals = code.compiled->locals;
 
-  ClosureBuilder closure(
-      unit, frame,
-      locals.empty() ? support::ClosureKind::kFn
-                     : support::ClosureKind::kFnMut);
+  ClosureBuilder closure(unit, frame, support::ClosureKind::kFn);
   // The event, the condition or action it asks of, the context that acts on,
   // and the second context a copy, a comparison or a join names.
   const mir::LocalId event = closure.AddParam(word_type);
@@ -394,33 +798,37 @@ auto BuildAttemptClosure(
     auto declared = LowerVarDeclaration(action, body_frame, var);
     if (!declared) return std::unexpected(std::move(declared.error()));
     body.AppendStmt(*std::move(declared));
-    const mir::TypeId type = action.Owner().TranslateType(
-        action.HirBody().procedural_vars.Get(var).type);
-    const mir::TypeId by_context_type = mir::AssociativeArrayOf(
-        unit.types, mir::PositionType(unit.types), type);
-    mir::Builder outer = frame.Builder();
     context_locals.push_back(
         ContextLocal{
             .var = var,
-            .type = type,
-            .by_context = SnapshotBindingIntoClosure(
-                action.Owner(), frame, closure,
-                outer.Add(
-                    BuildDefaultValueExpr(unit, outer, by_context_type)))});
+            .type = action.Owner().TranslateType(
+                action.HirBody().procedural_vars.Get(var).type),
+            .by_context = &action.PropertyLocalCellOf(var)});
   }
+  // The values `local` has in every context, as a place reached from `at`.
+  const auto every_context = [&](const WalkFrame& at,
+                                 const ContextLocal& local) {
+    return AccessPath{
+        .owner = at.Builder().Add(BuildStaticStorageAccess(
+            unit, at, local.by_context->home, local.by_context->cell_type,
+            mir::EnclosingHops{})),
+        .descent = {}};
+  };
   // The value `local` has in the context the parameter `which` names.
-  const auto in_context = [&](mir::Builder block, const ContextLocal& local,
+  const auto in_context = [&](const WalkFrame& at, const ContextLocal& local,
                               mir::LocalId which) {
-    const mir::ExprId key = block.Add(
+    mir::Builder block = at.Builder();
+    const mir::ExprId position = block.Add(
         mir::MakeBuiltinCall(
             unit, block.Body(), support::BuiltinFn::kIntegralFromInt,
             std::nullopt, {block.ReadLocal(which, word_type)},
             mir::PositionType(unit.types)));
-    return AccessPath{
-        .owner = block.Add(
-            closure.Bindings().MakeBindingPlace(local.by_context, block)),
-        .descent = {DescentStep{
-            .to = StepToAssocElement{.key = key}, .part_type = local.type}}};
+    AccessPath path = every_context(at, local);
+    path.descent.Append(
+        DescentStep{
+            .to = StepToElement{.position = position},
+            .part_type = local.type});
+    return path;
   };
   const auto variable = [&](mir::Builder block, const WalkFrame& at,
                             hir::ProceduralVarId var) {
@@ -433,6 +841,46 @@ auto BuildAttemptClosure(
     block.AppendStmt(
         mir::ExprStmt{
             .expr = block.Add(BuildStoreExpr(unit, block, to, value))});
+  };
+  // Every variable has a value at the context number `which` names, the
+  // engine having just given that number out. The arrays grow to twice the
+  // number, so they are made again only as often as the count of contexts
+  // live at once doubles, and never shrink, so a body whose contexts have once
+  // reached a count makes none of them again.
+  const auto make_room = [&](const WalkFrame& at, mir::LocalId which) {
+    mir::Builder block = at.Builder();
+    const mir::LocalId number = DeclareLocal(
+        at,
+        block.Add(
+            mir::Expr{
+                .data =
+                    mir::CastExpr{.operand = block.ReadLocal(which, word_type)},
+                .type = unit.builtins.machine_int64}));
+    for (const ContextLocal& local : context_locals) {
+      const mir::TypeId by_context_type = local.by_context->cell_type;
+      const mir::ExprId held = ElementCount(
+          unit, block, by_context_type, OwnerPlace(every_context(at, local)));
+      mir::Block grow;
+      const WalkFrame growing_at = at.WithBlock(&grow);
+      mir::Builder growing = growing_at.Builder();
+      const mir::ExprId twice = mir::BuildMachineIntBinary(
+          unit, growing, mir::BinaryOp::kAdd,
+          mir::BuildMachineIntBinary(
+              unit, growing, mir::BinaryOp::kMul,
+              growing.ReadLocal(number, unit.builtins.machine_int64),
+              mir::BuildMachineIntLiteral(unit, growing, 2)),
+          mir::BuildMachineIntLiteral(unit, growing, 1));
+      store(
+          growing, every_context(growing_at, local),
+          growing.Add(BuildDynamicArrayNew(
+              unit, growing, by_context_type, twice,
+              PathValue(unit, growing, every_context(growing_at, local)))));
+      block.AppendIfThen(
+          mir::BuildMachineIntComparison(
+              unit, block, mir::BinaryOp::kGreaterEqual,
+              block.ReadLocal(number, unit.builtins.machine_int64), held),
+          std::move(grow));
+    }
   };
   const auto context_local =
       [&](hir::ProceduralVarId var) -> const ContextLocal& {
@@ -452,7 +900,7 @@ auto BuildAttemptClosure(
       const ContextLocal& local = context_local(var);
       store(
           block, variable(block, at, local.var),
-          PathValue(unit, block, in_context(block, local, which)));
+          PathValue(unit, block, in_context(at, local, which)));
     }
   };
   // The context `which` names keeps the values of the variables `vars`.
@@ -462,7 +910,7 @@ auto BuildAttemptClosure(
     for (const hir::ProceduralVarId var : vars) {
       const ContextLocal& local = context_local(var);
       store(
-          block, in_context(block, local, which),
+          block, in_context(at, local, which),
           PathValue(unit, block, variable(block, at, local.var)));
     }
   };
@@ -475,9 +923,14 @@ auto BuildAttemptClosure(
                     Word(block, word_type, 1)))});
   };
 
+  // The storage answers a one-tick property by asking the closure for its
+  // outcome alone, and any other by asking for each Boolean as its evaluation
+  // reaches it, so each closure holds the code of the one way it is asked.
+  const bool one_tick = support::IsOneTickProperty(code.compiled->program);
   const ArmBody condition_asked =
       [&](const WalkFrame& in) -> diag::Result<mir::Block> {
     mir::Block block;
+    if (one_tick) return block;
     const WalkFrame at = in.WithBlock(&block);
     const auto& conditions = code.compiled->conditions;
     std::vector<ValueArm> arms;
@@ -530,9 +983,9 @@ auto BuildAttemptClosure(
   const auto outcome = [&](const ActionArm& arm) -> ArmBody {
     return [&](const WalkFrame& in) -> diag::Result<mir::Block> {
       mir::Block block;
-      auto started = LowerActionStartInto(
-          action, in.WithBlock(&block), arm, code.written_at);
-      if (!started) return std::unexpected(std::move(started.error()));
+      auto ran =
+          LowerActionInto(action, in.WithBlock(&block), arm, code.written_at);
+      if (!ran) return std::unexpected(std::move(ran.error()));
       return block;
     };
   };
@@ -594,7 +1047,7 @@ auto BuildAttemptClosure(
                         },
                         [&](const RunsItems& items) -> diag::Result<void> {
                           take_context(sampled, context_param, asked_run.reads);
-                          for (const hir::ExprId item : items.items) {
+                          for (const hir::MatchItem& item : items.items) {
                             auto item_ran = LowerMatchItemInto(
                                 action, sampled, item, code.written_at);
                             if (!item_ran) return item_ran;
@@ -608,10 +1061,10 @@ auto BuildAttemptClosure(
                             const ContextLocal& local = context_local(var);
                             store(
                                 joined,
-                                in_context(joined, local, context_param),
+                                in_context(sampled, local, context_param),
                                 PathValue(
                                     unit, joined,
-                                    in_context(joined, local, other_param)));
+                                    in_context(sampled, local, other_param)));
                           }
                           return {};
                         }},
@@ -631,13 +1084,16 @@ auto BuildAttemptClosure(
   const ArmBody context_start =
       [&](const WalkFrame& in) -> diag::Result<mir::Block> {
     mir::Block block;
-    keep_context(in.WithBlock(&block), context_param, locals);
+    const WalkFrame at = in.WithBlock(&block);
+    make_room(at, context_param);
+    keep_context(at, context_param, locals);
     return block;
   };
   const ArmBody context_copy =
       [&](const WalkFrame& in) -> diag::Result<mir::Block> {
     mir::Block block;
     const WalkFrame at = in.WithBlock(&block);
+    make_room(at, context_param);
     take_context(at, other_param, locals);
     keep_context(at, context_param, locals);
     return block;
@@ -675,9 +1131,11 @@ auto BuildAttemptClosure(
                         return BuildBitIdentity(
                             unit, b,
                             PathValue(
-                                unit, b, in_context(b, *local, context_param)),
+                                unit, b,
+                                in_context(term, *local, context_param)),
                             PathValue(
-                                unit, b, in_context(b, *local, other_param)));
+                                unit, b,
+                                in_context(term, *local, other_param)));
                       });
                 }
                 auto assigned = AssignAllHoldInOrder(unit, within, held, terms);
@@ -698,9 +1156,52 @@ auto BuildAttemptClosure(
     at.Builder().AppendStmt(*std::move(dispatched));
     return block;
   };
+  // A failure leaves the answer at 0, which is `kFails`.
+  const ArmBody one_tick_outcome =
+      [&](const WalkFrame& in) -> diag::Result<mir::Block> {
+    mir::Block block;
+    if (!one_tick) return block;
+    const WalkFrame at = in.WithBlock(&block);
+    OneTickTest test(action, *code.compiled);
+    auto settled = test.Property(at, code.compiled->program.root);
+    if (!settled) return std::unexpected(std::move(settled.error()));
+    mir::Builder builder = at.Builder();
+    const auto answer_is = [&](mir::Builder in_block,
+                               support::OneTickOutcome outcome) {
+      in_block.AppendStmt(
+          mir::ExprStmt{
+              .expr = in_block.Add(
+                  mir::MakeAssignExpr(
+                      unit.builtins, in_block.LocalPlace(answer, word_type),
+                      Word(
+                          in_block, word_type,
+                          static_cast<std::uint64_t>(outcome))))});
+    };
+    mir::Block holds;
+    mir::Builder holding = builder.Into(holds);
+    mir::Block nonvacuously;
+    answer_is(
+        holding.Into(nonvacuously),
+        support::OneTickOutcome::kHoldsNonvacuously);
+    mir::Block vacuously;
+    answer_is(
+        holding.Into(vacuously), support::OneTickOutcome::kHoldsVacuously);
+    holding.AppendStmt(
+        mir::IfStmt{
+            .condition = holding.ReadLocal(
+                settled->nonvacuous, unit.builtins.machine_bool),
+            .then_scope = holding.AddScope(std::move(nonvacuously)),
+            .else_scope = holding.AddScope(std::move(vacuously))});
+    builder.AppendIfThen(
+        builder.ReadLocal(settled->holds, unit.builtins.machine_bool),
+        std::move(holds));
+    return block;
+  };
   // What each event the storage calls the closure for runs.
   const auto body_for = [&](support::AttemptEvent called) -> ArmBody {
     switch (called) {
+      case support::AttemptEvent::kOneTickOutcome:
+        return one_tick_outcome;
       case support::AttemptEvent::kDisableTest:
         return disable_test;
       case support::AttemptEvent::kSucceeded:
@@ -726,7 +1227,8 @@ auto BuildAttemptClosure(
         support::AttemptEvent::kFailed, support::AttemptEvent::kCondition,
         support::AttemptEvent::kAction, support::AttemptEvent::kContextStart,
         support::AttemptEvent::kContextCopy,
-        support::AttemptEvent::kContextSame}) {
+        support::AttemptEvent::kContextSame,
+        support::AttemptEvent::kOneTickOutcome}) {
     arms.push_back(
         ValueArm{
             .values = {static_cast<std::int64_t>(called)},
@@ -739,7 +1241,7 @@ auto BuildAttemptClosure(
   return closure.Build(body.ReadLocal(answer, word_type));
 }
 
-// An attempt of `code` becoming due (LRM 16.14.5, 16.14.6), as a statement of
+// An attempt of `code` becoming due (LRM 16.14.6), as a statement of
 // `frame`'s block: its closure, reading `saved`, made in the attempts, which
 // open it now or at the next tick of its clock.
 auto AppendAttemptBecomingDue(
@@ -779,7 +1281,7 @@ auto ReadBetweenTicks(
 }
 
 // The process watching what the conditions an attempt tests between its ticks
-// read. Each attempt's closure tests the disable condition, since it may read
+// read. An attempt's closure tests the disable condition, since it may read
 // what the attempt saved; an abort condition is read from sampled values (LRM
 // 16.12.14), so a change is first seen at the next time step.
 auto LowerBetweenTicksWatcher(
@@ -849,18 +1351,18 @@ auto LowerBetweenTicksWatcher(
   return code;
 }
 
-// The process of an assertion's leading clock. LRM 16.5 evaluates an assertion
-// in the Observed region, so the process waits wherever any event wait waits
-// and the tick goes to Observed as a deferred effect -- nothing in the engine
-// learns what a concurrent assertion is. A static assertion is the statement
-// reached at every tick of its clock (LRM 16.14.5), so where
-// `matured_at_each_tick` is given, an attempt of that code matures at each
-// tick, its closure made in the attempts, and what it starts reports from the
-// scope `ctor_frame` names.
+// The process of an assertion's leading clock, which evaluates the assertion
+// at each tick. LRM 16.5 evaluates an assertion in the Observed region, which
+// is where the tick wakes the process, so it evaluates as it wakes. A static
+// assertion is the statement reached at every tick of its clock (LRM 16.14.5),
+// so where `begun_at_each_tick` is given, the attempts begin one of that code
+// at each tick. It saves nothing, so every attempt asks one closure, made as
+// the process starts and bound in the attempts, and what it starts reports
+// from the scope `ctor_frame` names.
 auto LowerProcess(
     ProcessLowerer& action, const WalkFrame& ctor_frame,
     const hir::EventControl& clock, const StaticCellBinding& attempts,
-    const std::optional<AttemptCode>& matured_at_each_tick)
+    const std::optional<AttemptCode>& begun_at_each_tick)
     -> diag::Result<mir::CallableCode> {
   mir::CompilationUnit& unit = action.Owner().Unit();
   const mir::TypeId void_type = unit.builtins.void_type;
@@ -871,6 +1373,26 @@ auto LowerProcess(
   CallableBindings bindings(unit, code);
   const mir::LocalId self_id =
       bindings.Declare(ReceiverOrigin{}, self_ptr_type);
+
+  if (begun_at_each_tick.has_value()) {
+    const WalkFrame entry_frame =
+        ctor_frame.WithBindings(&bindings).WithBlock(&code.Body());
+    auto made =
+        BuildAttemptClosure(action, entry_frame, *begun_at_each_tick, {});
+    if (!made) return std::unexpected(std::move(made.error()));
+    mir::Builder entry = entry_frame.Builder();
+    const mir::ExprId evaluator =
+        BuildKeptClosure(unit, entry, *std::move(made));
+    entry.AppendStmt(
+        mir::ExprStmt{
+            .expr = entry.Add(
+                mir::MakeCallExpr(
+                    mir::Direct{
+                        .target = support::BuiltinFn::kEvaluationAttemptsBind,
+                        .receiver =
+                            AttemptsAt(unit, entry_frame, attempts)(entry)},
+                    {evaluator}, void_type))});
+  }
 
   mir::Block body_block;
   const WalkFrame body_frame =
@@ -883,31 +1405,15 @@ auto LowerProcess(
   auto wait = BuildEventWaitStmt(action, body_frame, body_block_builder, clock);
   if (!wait) return std::unexpected(std::move(wait.error()));
   body_block_builder.AppendStmt(*std::move(wait));
-  if (matured_at_each_tick.has_value()) {
-    if (auto due = AppendAttemptBecomingDue(
-            action, body_frame, *matured_at_each_tick, {}, attempts);
-        !due) {
-      return std::unexpected(std::move(due.error()));
-    }
-  }
-
-  ClosureBuilder closure(unit, body_frame, support::ClosureKind::kFn);
-  RunDeferredBodyOnNoThread(action.Owner(), body_frame, closure);
-  closure.Body().AppendStmt(
+  body_block_builder.AppendStmt(
       mir::ExprStmt{
-          .expr = closure.Body().Add(
+          .expr = body_block_builder.Add(
               mir::MakeCallExpr(
                   mir::Direct{
                       .target = support::BuiltinFn::kEvaluationAttemptsTick,
                       .receiver = AttemptsAt(
-                          unit, closure.Frame(), attempts)(closure.Body())},
+                          unit, body_frame, attempts)(body_block_builder)},
                   {}, void_type))});
-
-  mir::Expr keeper = BuildRegionEffectsCallExpr(
-      action.Owner(), body_block_builder, support::BuiltinFn::kObservedEffects);
-  const mir::ExprId kept = body_block_builder.Add(BuildEmplacedClosure(
-      unit, body_frame, std::move(keeper), closure.BuildVoid()));
-  body_block_builder.AppendStmt(mir::ExprStmt{.expr = kept});
 
   mir::Builder entry_builder(code.Body(), body_frame.span);
   const mir::BlockId body_scope_id =
@@ -969,9 +1475,9 @@ auto SavedOperands(
   if (dispositions.spec->disable.has_value()) {
     walk(dispositions.spec->disable->condition);
   }
-  for (const std::optional<hir::StmtId>& arm :
+  for (const std::optional<hir::ActionStatement>& arm :
        {dispositions.pass_stmt, dispositions.fail_stmt}) {
-    if (arm.has_value()) WalkStmt(walk, *arm);
+    if (arm.has_value()) WalkStmt(walk, arm->stmt);
   }
   return saved;
 }
@@ -1023,12 +1529,12 @@ auto InstalledAttemptCode(
 // in, each callable declared by the class the construction `ctor_frame` builds,
 // in the scope it names: its clock's process, and where the source wrote
 // `disable iff` or an asynchronous abort the process watching what those
-// conditions read. A static assertion's process makes the closure of each
-// attempt it begins.
+// conditions read. A static assertion's process makes the one closure every
+// attempt it begins asks.
 auto LowerMachinery(
     ProcessLowerer& action, const WalkFrame& ctor_frame,
     const AnalyzedAssertion& analyzed,
-    const std::optional<AttemptCode>& matured_at_each_tick)
+    const std::optional<AttemptCode>& begun_at_each_tick)
     -> diag::Result<InstalledConcurrentAssertion> {
   const AssertionDispositions& dispositions = analyzed.dispositions;
   const StaticCellBinding& attempts =
@@ -1036,28 +1542,38 @@ auto LowerMachinery(
 
   auto process = LowerProcess(
       action, ctor_frame, dispositions.spec->clock, attempts,
-      matured_at_each_tick);
+      begun_at_each_tick);
   if (!process) return std::unexpected(std::move(process.error()));
   mir::CompilationUnit& unit = action.Owner().Unit();
   const mir::ClassId owner = ctor_frame.current_class.id;
-  std::vector<mir::CallableId> processes;
-  processes.push_back(
-      unit.AddClassCallable(owner, std::nullopt, *std::move(process)));
+  const mir::CallableId evaluator =
+      unit.AddClassCallable(owner, std::nullopt, *std::move(process));
+  std::optional<mir::CallableId> between_ticks;
   if (dispositions.spec->disable.has_value() ||
       !analyzed.compiled.abort_sensitivity.empty()) {
     auto watcher = LowerBetweenTicksWatcher(
         action, ctor_frame, attempts, *dispositions.spec,
         analyzed.compiled.abort_sensitivity, analyzed.saved);
     if (!watcher) return std::unexpected(std::move(watcher.error()));
-    processes.push_back(
-        unit.AddClassCallable(owner, std::nullopt, *std::move(watcher)));
+    between_ticks =
+        unit.AddClassCallable(owner, std::nullopt, *std::move(watcher));
   }
 
+  std::uint64_t acting_outcomes = 0;
+  if (Acts(PassArmOf(action.HirBody(), dispositions))) {
+    acting_outcomes |= support::kAssertionPasses;
+  }
+  if (Acts(FailArmOf(action.HirBody(), dispositions))) {
+    acting_outcomes |= support::kAssertionFails;
+  }
   return InstalledConcurrentAssertion{
-      .processes = std::move(processes),
+      .evaluator = evaluator,
+      .between_ticks = between_ticks,
       .program = support::EncodePropertyProgram(analyzed.compiled.program),
       .control = action.ControlCellOf(dispositions.control),
-      .attempts = attempts};
+      .acting_outcomes = acting_outcomes,
+      .attempts = attempts,
+      .contexts = action.ContextsCell()};
 }
 
 }  // namespace
@@ -1110,7 +1626,6 @@ auto LowerExpectStmt(
     -> diag::Result<mir::Stmt> {
   mir::CompilationUnit& unit = process.Owner().Unit();
   const mir::TypeId word_type = unit.builtins.machine_word;
-  const mir::TypeId void_type = unit.builtins.void_type;
   // An expect reads the process's automatic variables at their values as of
   // the Observed region (LRM 16.5.1, 16.17), so it saves nothing.
   const CompiledProperty compiled =
@@ -1126,8 +1641,9 @@ auto LowerExpectStmt(
   }
 
   // The wait watches the clock and what the conditions tested between ticks
-  // read, and holds the one attempt, so the evaluation ends with the scope the
-  // wait is a local of, however the process leaves it (LRM 16.17).
+  // read, and holds the one attempt in an evaluation the statement keeps, so
+  // the evaluation is given back as the scope the wait is a local of ends,
+  // however the process leaves it (LRM 16.17).
   mir::Block scope;
   const WalkFrame inner = frame.WithBlock(&scope);
   mir::Builder scope_builder = inner.Builder();
@@ -1153,12 +1669,17 @@ auto LowerExpectStmt(
                   {scope_builder.Add(
                        BuildCurrentRuntimeCallExpr(process.Owner().Unit())),
                    *clock, *between_ticks,
+                   scope_builder.Add(BuildStaticStorageAddress(
+                       unit, scope_builder, inner,
+                       process.EvaluationsCellOf(expect.control))),
                    ProgramArray(
                        unit, scope_builder,
                        support::EncodePropertyProgram(compiled.program)),
                    scope_builder.Add(BuildStaticStorageAddress(
                        unit, scope_builder, inner,
-                       process.ControlCellOf(expect.control)))},
+                       process.ControlCellOf(expect.control))),
+                   scope_builder.Add(BuildStaticStorageAddress(
+                       unit, scope_builder, inner, process.ContextsCell()))},
                   wait_type))),
       .type = wait_type};
 
@@ -1187,9 +1708,10 @@ auto LowerExpectStmt(
 
   // The attempt's closure is code of this body and reads its frame -- what an
   // automatic variable or a `ref` formal holds when the Observed region
-  // evaluates is what the property reads (LRM 16.5.1). The wait holds it and
-  // is a local of the frame it reads, so it never runs once what it reads is
-  // gone.
+  // evaluates is what the property reads (LRM 16.5.1). It is made in the wait,
+  // a local of the frame it reads, so it never runs once what it reads is
+  // gone, and its first evaluation is at the next tick of the clock (LRM
+  // 16.17), which only the wait just made hears.
   auto made = BuildAttemptClosure(
       process, inner,
       AttemptCode{
@@ -1200,20 +1722,18 @@ auto LowerExpectStmt(
           .written_at = span},
       {});
   if (!made) return std::unexpected(std::move(made.error()));
-  const mir::ExprId attempt_closure =
-      BuildKeptClosure(unit, scope_builder, *std::move(made));
-
-  // The first evaluation is at the next tick of the clock (LRM 16.17), which
-  // only the wait just made hears.
   scope_builder.AppendStmt(
       mir::ExprStmt{
-          .expr = scope_builder.Add(
-              mir::MakeCallExpr(
-                  mir::Direct{
-                      .target = support::BuiltinFn::kBindPropertyEvaluation,
-                      .receiver =
-                          scope_builder.LocalPlace(wait.local, wait.type)},
-                  {attempt_closure}, void_type))});
+          .expr = scope_builder.Add(BuildEmplacedClosure(
+              unit, inner,
+              mir::MakeAddressOfExpr(
+                  scope_builder.LocalPlace(wait.local, wait.type),
+                  unit.types.Intern(
+                      mir::Type{mir::PointerType{
+                          .pointee = wait.type,
+                          .ownership = mir::PointerOwnership::kBorrowed,
+                          .mutability = support::Mutability::kMutable}})),
+              *std::move(made)))});
   scope_builder.AppendStmt(BuildParkStmt(process.Owner(), scope_builder, wait));
 
   const auto answer_is = [&](mir::Builder block,
@@ -1231,9 +1751,10 @@ auto LowerExpectStmt(
             unit, block.Body(), mir::BinaryOp::kEquality, lhs, rhs,
             unit.builtins.machine_bool));
   };
-  auto pass = HasRealArm(process.HirBody(), expect.pass_stmt)
-                  ? LowerStmtIntoChildScope(process, inner, *expect.pass_stmt)
-                  : diag::Result<mir::Block>{mir::Block{}};
+  auto pass =
+      HasRealArm(process.HirBody(), expect.pass_stmt)
+          ? LowerStmtIntoChildScope(process, inner, expect.pass_stmt->stmt)
+          : diag::Result<mir::Block>{mir::Block{}};
   if (!pass) return std::unexpected(std::move(pass.error()));
   diag::Result<mir::Block> fail = mir::Block{};
   if (!expect.fail_stmt.has_value()) {
@@ -1241,7 +1762,7 @@ auto LowerExpectStmt(
         process.Owner().Unit(), inner.WithBlock(&*fail), support::kErrorReport,
         base::DiagMessage("expect failed"));
   } else if (HasRealArm(process.HirBody(), expect.fail_stmt)) {
-    fail = LowerStmtIntoChildScope(process, inner, *expect.fail_stmt);
+    fail = LowerStmtIntoChildScope(process, inner, expect.fail_stmt->stmt);
   }
   if (!fail) return std::unexpected(std::move(fail.error()));
   // The process goes on whatever arm runs, and the arm runs where the control
@@ -1290,7 +1811,12 @@ void AppendConcurrentAssertionInstall(
                        BuildCurrentRuntimeCallExpr(lowerer.Owner().Unit())),
                    ProgramArray(unit, block, installed.program),
                    block.Add(BuildStaticStorageAddress(
-                       unit, block, activate_frame, installed.control))},
+                       unit, block, activate_frame, installed.control)),
+                   Word(
+                       block, unit.builtins.machine_word,
+                       installed.acting_outcomes),
+                   block.Add(BuildStaticStorageAddress(
+                       unit, block, activate_frame, installed.contexts))},
                   unit.builtins.void_type))});
 }
 

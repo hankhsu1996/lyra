@@ -35,10 +35,11 @@ TEST(LibraryDeclTest, EachDeclarationStatesAConsistentType) {
     SCOPED_TRACE(d.name);
     EXPECT_TRUE(names.insert(d.name).second) << "two declarations share a name";
     EXPECT_FALSE(d.cpp_spelling.empty());
-    // An object of a library class and a keeper are each kept where
-    // they were made.
+    // An object of a library class and a keeper are each kept where they were
+    // made, since what refers to one points at it; a keeper may still lie in
+    // the frame that made it, as a wait does.
     if (d.library_class.has_value() || d.keeper.has_value()) {
-      EXPECT_TRUE(IsAddressOnly(decl));
+      EXPECT_EQ(d.movability, Movability::kImmovable);
     }
     // A spelling written over the arguments needs arguments to write.
     if (d.cpp_spelling_takes_args) {

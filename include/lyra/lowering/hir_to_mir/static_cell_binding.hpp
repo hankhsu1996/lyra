@@ -133,6 +133,28 @@ struct ConcurrentAttemptsCell {
   hir::ControlledAssertionId assertion;
 };
 
+// The evaluations one expect statement keeps between the reaches that wait at
+// it (LRM 16.17), one for each process waiting there at once, which live as
+// long as its control.
+struct ExpectEvaluationsCell {
+  hir::ControlledAssertionId assertion;
+};
+
+// The numbers of the local variable contexts live in the evaluations of the
+// body's properties (LRM 16.10), which every concurrent assertion and expect
+// statement of the body numbers its attempts' contexts in, so that each value a
+// local variable's cell keeps is one context's whichever attempt holds it.
+struct LocalContextsCell {};
+
+// The value the local variable `var` of a property the body holds takes in
+// each context, indexed by the context's number in the body's own numbering
+// (LRM 16.10). It lives as the body's other static storage does, so its
+// capacity outlasts every attempt and grows only as far as the contexts live
+// at once reach.
+struct PropertyLocalCell {
+  hir::ProceduralVarId var;
+};
+
 // What the sampled value function `call` of the body keeps of one piece of its
 // operand, a value per tick of its clock (LRM 16.9.3). It has to have been
 // kept at every tick whether or not the body reached the call then, so it
@@ -143,12 +165,16 @@ struct SampledHistoryCell {
 };
 
 // The cell one statement's assertion control, one concurrent assertion's
-// attempts, or one kept piece of a sampled value function's operand became --
-// what a body keeps past an activation that the source declared no variable
-// for. `cell_type` is the library type the home was declared with, settled once
-// here so no reader recomputes it. `scope` is the scope holding what it is for.
+// attempts, one expect statement's evaluations, the numbering of the body's
+// property contexts, one property local variable's values by context, or one
+// kept piece of a sampled value function's operand became -- what a body keeps
+// past an activation that the source declared no variable for. `cell_type` is
+// the type the home was declared with, settled once here so no reader
+// recomputes it. `scope` is the scope holding what it is for.
 struct StaticCellBinding {
-  std::variant<AssertionControlCell, ConcurrentAttemptsCell, SampledHistoryCell>
+  std::variant<
+      AssertionControlCell, ConcurrentAttemptsCell, ExpectEvaluationsCell,
+      LocalContextsCell, PropertyLocalCell, SampledHistoryCell>
       of;
   hir::ProceduralScopeId scope;
   StaticStorageHome home;
@@ -168,10 +194,11 @@ using StaticCellBindings = std::vector<StaticCellBinding>;
     const StaticStorageOwner& owner, mir::TypeId cell_type)
     -> StaticStorageHome;
 
-// Gives every statement of one body the assertion control tasks select, and
-// every piece its sampled value functions keep, its cell in `owner`. The walk
-// descends the body's scope tree because that is where the statements are -- a
-// scope lists what it holds.
+// Gives every statement of one body the assertion control tasks select, every
+// local variable of the properties it holds, and every piece its sampled value
+// functions keep, its cell in `owner`, and the body evaluating any property
+// the cell numbering its contexts. The walk descends the body's scope tree
+// because that is where the statements are -- a scope lists what it holds.
 auto BindBodyCells(
     const UnitLowerer& unit_lowerer,
     const base::Registry<hir::ProceduralScopeDecl, hir::ProceduralScopeId>&

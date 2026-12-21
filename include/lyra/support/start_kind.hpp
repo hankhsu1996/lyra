@@ -12,11 +12,16 @@ namespace lyra::support {
 enum class StartKind : std::uint8_t {
   // An `always` or `always_ff` procedure whose first action is to wait for a
   // change, by an event control (LRM 9.4.2), or a process the compiler clocks
-  // as one: a concurrent assertion's, a sampled value function's.
+  // as one: a sampled value function's, or what watches the conditions a
+  // concurrent assertion tests between the ticks of its clock.
   kAlwaysWaitingFirst,
   // An execution of the scope that is no procedure and runs inside each
   // occurrence of what it waits for: a clocking block's sampling (LRM 14.13).
   kObserver,
+  // An execution of the scope that is no procedure and evaluates a concurrent
+  // assertion at each tick of its clock, in the Observed region of the slot the
+  // tick happens in (LRM 4.4.2.5, 16.5).
+  kPropertyEvaluator,
   kContinuousDriver,
   kInitialProcedure,
   // An `always` or `always_ff` procedure whose first action is anything but a

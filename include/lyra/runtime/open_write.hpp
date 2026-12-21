@@ -295,7 +295,7 @@ class OpenWrite {
   template <class Copy>
   [[gnu::noinline]] void Announce(const PartPath& further, Copy copy) {
     consulting_->bracket_of->before_modify(
-        BracketRoom(), further, CopyOriginalBy(copy));
+        BracketRoom(), further, CopyOriginal(copy));
   }
 
   // Tells the bracket what forming did and, where it still tells, the step.

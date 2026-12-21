@@ -39,6 +39,7 @@ auto RunsAtTheOccurrence(RuntimeEffects& effects, Observer observer) -> bool {
   const auto woken_there = [](WakePlacement wake) {
     switch (wake) {
       case WakePlacement::kActiveRegion:
+      case WakePlacement::kObservedRegion:
         return false;
       case WakePlacement::kAtTheOccurrence:
         return true;

@@ -17,6 +17,7 @@
 #include "lyra/lowering/hir_to_mir/condition.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/statement/blocks.hpp"
+#include "lyra/lowering/hir_to_mir/static_cell_binding.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/expr.hpp"
@@ -45,12 +46,12 @@ auto FailureText(hir::AssertionDirective directive) -> base::DiagMessage {
 // One arm of an action block, lowered into a scope of its own. LRM 16.3 lets
 // either arm be omitted, and an omitted one is an empty scope.
 auto LowerArmIntoScope(
-    ProcessLowerer& process, WalkFrame frame, std::optional<hir::StmtId> arm)
-    -> diag::Result<mir::Block> {
+    ProcessLowerer& process, WalkFrame frame,
+    std::optional<hir::ActionStatement> arm) -> diag::Result<mir::Block> {
   if (!arm.has_value()) {
     return mir::Block{};
   }
-  return LowerStmtIntoChildScope(process, frame, *arm);
+  return LowerStmtIntoChildScope(process, frame, arm->stmt);
 }
 
 auto BuildDefaultReportScope(
@@ -61,11 +62,11 @@ auto BuildDefaultReportScope(
   return report;
 }
 
-// The commit a deferred assertion's report rides: an observed (`#0`) one
-// matures in Observed and runs in Reactive, a final one in Postponed (LRM
-// 16.4). The report is the body its action runs as, kept by the assertion's
-// own control, which a Kill withdraws it through (LRM 20.11), so the call
-// carries only that coroutine.
+// The commit a deferred assertion's report rides where its action can stop: an
+// observed (`#0`) one matures in Observed and runs in Reactive, a final one in
+// Postponed (LRM 16.4). The report is the body its action runs as, kept by the
+// assertion's own control, which a Kill withdraws it through (LRM 20.11), so
+// the call carries only that coroutine.
 auto DeferredSubmitBuiltin(hir::AssertionTiming timing) -> support::BuiltinFn {
   switch (timing) {
     case hir::AssertionTiming::kObserved:
@@ -81,19 +82,44 @@ auto DeferredSubmitBuiltin(hir::AssertionTiming timing) -> support::BuiltinFn {
 }
 
 // Queues what `fill` writes as a body of its own, which is what a deferred
-// action runs as, on the process's deferred report queue, to mature and run a
-// region later (LRM 16.4); the queuing is what the outcome's arm runs inline.
-// `fill` is handed the body and the frame of the arm, where whatever the
-// action is passed by value is evaluated.
+// action runs as, to mature and run a region later (LRM 16.4); the queuing is
+// what the outcome's arm runs inline. `fill` is handed the body and the frame
+// of the arm, where whatever the action is passed by value is evaluated.
+//
+// A body that cannot stop is called to its end once it is due, so it is made
+// where the assertion's control keeps it, in the effects of the region it
+// matures in, and holds no frame of its own.
 template <typename Fill>
-auto BuildDeferredSubmit(
-    ProcessLowerer& process, WalkFrame frame, hir::AssertionTiming timing,
+auto BuildDeferredActionCall(
+    ProcessLowerer& process, WalkFrame frame,
     hir::ControlledAssertionId control, Fill fill) -> diag::Result<mir::Block> {
+  mir::CompilationUnit& unit = process.Owner().Unit();
   mir::Block scope;
   mir::Builder scope_builder(scope, frame.span);
   const WalkFrame scope_frame = frame.WithBlock(&scope);
-  ClosureBuilder body(
-      process.Owner().Unit(), scope_frame, support::ClosureKind::kFnOnce);
+  ClosureBuilder body(unit, scope_frame, support::ClosureKind::kFn);
+  if (auto filled = fill(body, scope_frame); !filled) {
+    return std::unexpected(std::move(filled.error()));
+  }
+  mir::Expr keeper = BuildStaticStorageAddress(
+      unit, scope_builder, scope_frame, process.ControlCellOf(control));
+  scope_builder.AppendStmt(
+      mir::ExprStmt{
+          .expr = scope_builder.Add(BuildEmplacedClosure(
+              unit, scope_frame, std::move(keeper), body.BuildVoid()))});
+  return scope;
+}
+
+// One that can stop is the coroutine it runs as, handed to the control.
+template <typename Fill>
+auto BuildDeferredActionStart(
+    ProcessLowerer& process, WalkFrame frame, hir::AssertionTiming timing,
+    hir::ControlledAssertionId control, Fill fill) -> diag::Result<mir::Block> {
+  mir::CompilationUnit& unit = process.Owner().Unit();
+  mir::Block scope;
+  mir::Builder scope_builder(scope, frame.span);
+  const WalkFrame scope_frame = frame.WithBlock(&scope);
+  ClosureBuilder body(unit, scope_frame, support::ClosureKind::kFnOnce);
   if (auto filled = fill(body, scope_frame); !filled) {
     return std::unexpected(std::move(filled.error()));
   }
@@ -110,8 +136,21 @@ auto BuildDeferredSubmit(
                                   .target = DeferredSubmitBuiltin(timing),
                                   .receiver = control_place},
                           .arguments = {body_id}},
-                  .type = process.Owner().Unit().builtins.void_type})});
+                  .type = unit.builtins.void_type})});
   return scope;
+}
+
+// A body that runs `arm`, the statement the source wrote, queued as whichever
+// of the two its statement needs.
+template <typename Fill>
+auto BuildDeferredAction(
+    ProcessLowerer& process, WalkFrame frame, hir::AssertionTiming timing,
+    hir::ControlledAssertionId control, const hir::ActionStatement& arm,
+    Fill fill) -> diag::Result<mir::Block> {
+  if (arm.can_stop) {
+    return BuildDeferredActionStart(process, frame, timing, control, fill);
+  }
+  return BuildDeferredActionCall(process, frame, control, fill);
 }
 
 // `then_block` as what runs where `allowed` lets the execution do `what`, and
@@ -186,27 +225,29 @@ auto LowerDeferredCallInto(
   return {};
 }
 
-// The submit of a deferred arm the source wrote a statement for.
-auto BuildDeferredCallSubmit(
+// A deferred arm the source wrote a statement for, which is one subroutine
+// call (LRM 16.4), queued as its action.
+auto BuildDeferredSubroutineCall(
     ProcessLowerer& process, WalkFrame frame, hir::AssertionTiming timing,
-    hir::ControlledAssertionId control, hir::StmtId arm)
+    hir::ControlledAssertionId control, hir::ActionStatement arm)
     -> diag::Result<mir::Block> {
-  return BuildDeferredSubmit(
-      process, frame, timing, control,
+  return BuildDeferredAction(
+      process, frame, timing, control, arm,
       [&](ClosureBuilder& body, const WalkFrame& statement) {
-        return LowerDeferredCallInto(process, body, statement, arm);
+        return LowerDeferredCallInto(process, body, statement, arm.stmt);
       });
 }
 
 // A false result of a deferred assert or assume runs the fail statement the
 // source wrote, nothing where that statement is null, and the tool's own report
-// where the source wrote no else clause (LRM 16.4.1).
+// where the source wrote no else clause (LRM 16.4.1), a severity task, which
+// never waits (LRM 20.10).
 auto BuildDeferredFailArm(
     ProcessLowerer& process, WalkFrame frame, const hir::AssertStmt& a)
     -> diag::Result<mir::Block> {
   if (!a.fail_stmt.has_value()) {
-    return BuildDeferredSubmit(
-        process, frame, a.timing, a.control,
+    return BuildDeferredActionCall(
+        process, frame, a.control,
         [&](ClosureBuilder& body, const WalkFrame&) -> diag::Result<void> {
           AppendDefaultReport(process, body.Frame(), a.directive);
           return {};
@@ -215,7 +256,7 @@ auto BuildDeferredFailArm(
   if (!HasRealArm(process.HirBody(), a.fail_stmt)) {
     return mir::Block{};
   }
-  return BuildDeferredCallSubmit(
+  return BuildDeferredSubroutineCall(
       process, frame, a.timing, a.control, *a.fail_stmt);
 }
 
@@ -248,10 +289,12 @@ void AppendDefaultReport(
       FailureText(directive));
 }
 
-auto HasRealArm(const hir::ProceduralBody& body, std::optional<hir::StmtId> arm)
+auto HasRealArm(
+    const hir::ProceduralBody& body, std::optional<hir::ActionStatement> arm)
     -> bool {
   if (!arm.has_value()) return false;
-  return !std::holds_alternative<hir::EmptyStmt>(body.stmts.Get(*arm).data);
+  return !std::holds_alternative<hir::EmptyStmt>(
+      body.stmts.Get(arm->stmt).data);
 }
 
 auto LowerAssertStmt(
@@ -275,7 +318,7 @@ auto LowerAssertStmt(
   // pass statement runs nothing.
   if (a.timing != hir::AssertionTiming::kSimple) {
     if (HasRealArm(process.HirBody(), a.pass_stmt)) {
-      pass_or = BuildDeferredCallSubmit(
+      pass_or = BuildDeferredSubroutineCall(
           process, checked_frame, a.timing, a.control, *a.pass_stmt);
       if (!pass_or) return std::unexpected(std::move(pass_or.error()));
     }
@@ -284,7 +327,8 @@ auto LowerAssertStmt(
     pass_or = LowerArmIntoScope(process, checked_frame, a.pass_stmt);
     if (!pass_or) return std::unexpected(std::move(pass_or.error()));
     if (a.fail_stmt.has_value()) {
-      fail_or = LowerStmtIntoChildScope(process, checked_frame, *a.fail_stmt);
+      fail_or =
+          LowerStmtIntoChildScope(process, checked_frame, a.fail_stmt->stmt);
     } else {
       fail_or = BuildDefaultReportScope(process, checked_frame, a.directive);
     }
@@ -337,36 +381,39 @@ auto LowerCoverStmt(
   // value met only in passing is not credited. What it records is the
   // coverage whether or not its control lets the statement run (LRM 20.11).
   if (c.timing != hir::AssertionTiming::kSimple) {
-    const auto covered = [&](bool runs_statement) {
-      return BuildDeferredSubmit(
-          process, checked_frame, c.timing, c.control,
-          [&, runs_statement](ClosureBuilder& body, const WalkFrame& statement)
-              -> diag::Result<void> {
-            AppendRecordCoverage(
-                process, body.Frame(), c.control,
-                BuildMachineBool(unit, body.Body(), true));
-            if (!runs_statement || !HasRealArm(process.HirBody(), c.pass_stmt))
-              return {};
-            return LowerDeferredCallInto(
-                process, body, statement, *c.pass_stmt);
-          });
+    const auto records = [&](bool outcome) {
+      return [&, outcome](
+                 ClosureBuilder& body, const WalkFrame&) -> diag::Result<void> {
+        AppendRecordCoverage(
+            process, body.Frame(), c.control,
+            BuildMachineBool(unit, body.Body(), outcome));
+        return {};
+      };
     };
-    auto with_statement = covered(true);
+    auto with_statement =
+        HasRealArm(process.HirBody(), c.pass_stmt)
+            ? BuildDeferredAction(
+                  process, checked_frame, c.timing, c.control, *c.pass_stmt,
+                  [&](ClosureBuilder& body,
+                      const WalkFrame& statement) -> diag::Result<void> {
+                    AppendRecordCoverage(
+                        process, body.Frame(), c.control,
+                        BuildMachineBool(unit, body.Body(), true));
+                    return LowerDeferredCallInto(
+                        process, body, statement, c.pass_stmt->stmt);
+                  })
+            : BuildDeferredActionCall(
+                  process, checked_frame, c.control, records(true));
     if (!with_statement) {
       return std::unexpected(std::move(with_statement.error()));
     }
-    auto without_statement = covered(false);
+    auto without_statement = BuildDeferredActionCall(
+        process, checked_frame, c.control, records(true));
     if (!without_statement) {
       return std::unexpected(std::move(without_statement.error()));
     }
-    auto missed_or = BuildDeferredSubmit(
-        process, checked_frame, c.timing, c.control,
-        [&](ClosureBuilder& body, const WalkFrame&) -> diag::Result<void> {
-          AppendRecordCoverage(
-              process, body.Frame(), c.control,
-              BuildMachineBool(unit, body.Body(), false));
-          return {};
-        });
+    auto missed_or = BuildDeferredActionCall(
+        process, checked_frame, c.control, records(false));
     if (!missed_or) return std::unexpected(std::move(missed_or.error()));
     mir::Block hit;
     mir::Builder hit_builder = block.Into(hit);

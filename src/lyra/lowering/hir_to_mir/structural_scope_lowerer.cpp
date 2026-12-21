@@ -1295,6 +1295,22 @@ void AppendProcessRegistration(
       written_at);
 }
 
+// Registers the processes of one concurrent assertion: the one evaluating it
+// at each tick of its clock, and the one watching what it tests between ticks
+// where it has one, which waits as an `always` procedure does.
+void AppendAssertionRegistration(
+    UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
+    const InstalledConcurrentAssertion& installed, source::SpanId written_at) {
+  AppendProcessRegistration(
+      unit_lowerer, activate_frame, installed.evaluator,
+      support::StartKind::kPropertyEvaluator, written_at);
+  if (installed.between_ticks.has_value()) {
+    AppendProcessRegistration(
+        unit_lowerer, activate_frame, *installed.between_ticks,
+        support::StartKind::kAlwaysWaitingFirst, written_at);
+  }
+}
+
 // Registers `body`, a final procedure of the scope, to be called at the end of
 // simulation (LRM 9.2.3). It is a function rather than a process, so the run is
 // handed a call of it on this scope, which it keeps until then, as a C library
@@ -2916,8 +2932,20 @@ auto BuildAssertionActionStart(
   mir::Builder block = frame.Builder();
   return block.Add(
       mir::MakeCallExpr(
-          mir::Direct{.target = support::BuiltinFn::kRunAssertionAction},
+          mir::Direct{.target = support::BuiltinFn::kStartAssertionAction},
           {OwningScope(frame), CreatingInstance(unit_lowerer, frame), started,
+           BuildSourceLocationIn(unit_lowerer.Unit(), frame, written_at)},
+          unit_lowerer.Unit().builtins.void_type));
+}
+
+auto BuildAssertionActionCall(
+    UnitLowerer& unit_lowerer, const WalkFrame& frame, mir::ExprId lent,
+    source::SpanId written_at) -> mir::ExprId {
+  mir::Builder block = frame.Builder();
+  return block.Add(
+      mir::MakeCallExpr(
+          mir::Direct{.target = support::BuiltinFn::kCallAssertionAction},
+          {OwningScope(frame), CreatingInstance(unit_lowerer, frame), lent,
            BuildSourceLocationIn(unit_lowerer.Unit(), frame, written_at)},
           unit_lowerer.Unit().builtins.void_type));
 }
@@ -4243,11 +4271,8 @@ void StructuralScopeLowerer::PopulateBodies() {
         Refuse(std::move(built.error()));
         continue;
       }
-      for (const mir::CallableId process : built->processes) {
-        AppendProcessRegistration(
-            unit_lowerer, activate_frame, process,
-            support::StartKind::kAlwaysWaitingFirst, stmt.span);
-      }
+      AppendAssertionRegistration(
+          unit_lowerer, activate_frame, *built, stmt.span);
       installed_assertions.push_back(*std::move(built));
     }
 
@@ -4403,9 +4428,9 @@ void StructuralScopeLowerer::PopulateBodies() {
     covergroup_lowerer.PopulateBodies(ctor_frame, scope_bring_up);
   }
 
-  // One process per assertion and clocking event: two assertions under one
-  // event could share the wait, and deciding that two clocks are the same
-  // event means comparing lowered expressions for equality.
+  // One evaluating process per assertion and clocking event: two assertions
+  // under one event could share the wait, and deciding that two clocks are the
+  // same event means comparing lowered expressions for equality.
   for (const hir::ConcurrentAssertionId id :
        hir_scope.concurrent_assertions.Ids()) {
     const hir::ConcurrentAssertionDecl& assertion =
@@ -4421,11 +4446,8 @@ void StructuralScopeLowerer::PopulateBodies() {
       Refuse(std::move(installed.error()));
       continue;
     }
-    for (const mir::CallableId process : installed->processes) {
-      AppendProcessRegistration(
-          unit_lowerer, activate_frame, process,
-          support::StartKind::kAlwaysWaitingFirst, assertion.span);
-    }
+    AppendAssertionRegistration(
+        unit_lowerer, activate_frame, *installed, assertion.span);
     installed_assertions.push_back(*std::move(installed));
   }
 

@@ -203,6 +203,20 @@ enum class AssertionTiming : std::uint8_t {
   kFinal,
 };
 
+// One statement of an action block (LRM 16.3), and whether running it can stop
+// its process before it ends: at a delay or event control, a wait, a fork, or a
+// task enable, which waits for the task to end whether or not the task then
+// waits itself (LRM 9.4, 9.6, 13.3). An action run as an execution of its own
+// (LRM 16.4, 16.14.1) needs a frame that outlives a stop only where it can
+// stop, which the front end's statement shows and nothing later can see as
+// cheaply.
+struct ActionStatement {
+  StmtId stmt;
+  bool can_stop = false;
+
+  auto operator==(const ActionStatement&) const -> bool = default;
+};
+
 // LRM 16.3 / 16.4 immediate assert / assume: the expression is tested where the
 // statement executes, read the way the condition of a procedural if is read.
 // Either arm of the action block may be omitted, and the two omissions mean
@@ -214,8 +228,8 @@ struct AssertStmt {
   AssertionDirective directive;
   AssertionTiming timing;
   ExprId condition;
-  std::optional<StmtId> pass_stmt;
-  std::optional<StmtId> fail_stmt;
+  std::optional<ActionStatement> pass_stmt;
+  std::optional<ActionStatement> fail_stmt;
 
   ControlledAssertionId control;
 
@@ -231,7 +245,7 @@ struct AssertStmt {
 struct CoverStmt {
   AssertionTiming timing;
   ExprId condition;
-  std::optional<StmtId> pass_stmt;
+  std::optional<ActionStatement> pass_stmt;
 
   ControlledAssertionId control;
 
@@ -253,8 +267,8 @@ struct CoverStmt {
 struct ConcurrentAssertStmt {
   AssertionDirective directive;
   PropertySpec spec;
-  std::optional<StmtId> pass_stmt;
-  std::optional<StmtId> fail_stmt;
+  std::optional<ActionStatement> pass_stmt;
+  std::optional<ActionStatement> fail_stmt;
 
   ControlledAssertionId control;
 
@@ -266,7 +280,7 @@ struct ConcurrentAssertStmt {
 // failure, so this form has no fail arm and reaches no report.
 struct ConcurrentCoverStmt {
   PropertySpec spec;
-  std::optional<StmtId> pass_stmt;
+  std::optional<ActionStatement> pass_stmt;
 
   ControlledAssertionId control;
 
@@ -280,8 +294,8 @@ struct ConcurrentCoverStmt {
 // sequence standing as the property is read strongly (Annex F.3.4.3.1).
 struct ExpectStmt {
   PropertySpec spec;
-  std::optional<StmtId> pass_stmt;
-  std::optional<StmtId> fail_stmt;
+  std::optional<ActionStatement> pass_stmt;
+  std::optional<ActionStatement> fail_stmt;
 
   ControlledAssertionId control;
 

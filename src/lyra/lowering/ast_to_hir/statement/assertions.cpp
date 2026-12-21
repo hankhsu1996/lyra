@@ -19,6 +19,8 @@
 #include <slang/ast/Statement.h>
 #include <slang/ast/TimingControl.h>
 #include <slang/ast/expressions/AssertionExpr.h>
+#include <slang/ast/expressions/AssignmentExpressions.h>
+#include <slang/ast/expressions/CallExpression.h>
 #include <slang/ast/expressions/MiscExpressions.h>
 #include <slang/ast/statements/MiscStatements.h>
 #include <slang/ast/symbols/BlockSymbols.h>
@@ -42,32 +44,89 @@ namespace lyra::lowering::ast_to_hir {
 
 namespace {
 
-// One arm of an action block (LRM 16.3). An absent arm is what the source
-// wrote, not a failure to lower one.
+// Whether a statement can stop the process running it before it ends (LRM
+// 9.4, 9.6, 13.3). A fork stops it even where the parent goes on at once,
+// since the branches it starts are the process's children and outlive the
+// statement. A deferred or concurrent assertion written inside queues its
+// action as an execution of its own, so what that action does stops nothing
+// here.
+class StopsBeforeItsEnd
+    : public slang::ast::ASTVisitor<
+          StopsBeforeItsEnd, slang::ast::VisitFlags::AllGood> {
+ public:
+  [[nodiscard]] auto Stops() const -> bool {
+    return stops_;
+  }
+
+  void handle([[maybe_unused]] const slang::ast::TimedStatement& timed) {
+    stops_ = true;
+  }
+  void handle([[maybe_unused]] const slang::ast::WaitStatement& wait) {
+    stops_ = true;
+  }
+  void handle([[maybe_unused]] const slang::ast::WaitForkStatement& wait) {
+    stops_ = true;
+  }
+  void handle([[maybe_unused]] const slang::ast::WaitOrderStatement& wait) {
+    stops_ = true;
+  }
+  void handle(const slang::ast::BlockStatement& block) {
+    if (block.blockKind != slang::ast::StatementBlockKind::Sequential) {
+      stops_ = true;
+      return;
+    }
+    visitDefault(block);
+  }
+  void handle(const slang::ast::AssignmentExpression& assignment) {
+    if (assignment.timingControl != nullptr && !assignment.isNonBlocking()) {
+      stops_ = true;
+    }
+    visitDefault(assignment);
+  }
+  void handle(const slang::ast::CallExpression& call) {
+    if (!call.isSystemCall() &&
+        call.getSubroutineKind() == slang::ast::SubroutineKind::Task) {
+      stops_ = true;
+    }
+    visitDefault(call);
+  }
+  void handle(const slang::ast::ConcurrentAssertionStatement& assertion) {
+    if (assertion.assertionKind == slang::ast::AssertionKind::Expect) {
+      stops_ = true;
+    }
+  }
+  void handle(const slang::ast::ImmediateAssertionStatement& assertion) {
+    if (!assertion.isDeferred) {
+      visitDefault(assertion);
+    }
+  }
+
+ private:
+  bool stops_ = false;
+};
+
+// One arm of an action block (LRM 16.3), added to `body`. An absent arm is
+// what the source wrote, not a failure to lower one.
 auto LowerActionArm(
-    ProcessLowerer& proc, WalkFrame frame, const slang::ast::Statement* action)
-    -> diag::Result<std::optional<hir::Stmt>> {
+    ProcessLowerer& proc, WalkFrame frame, hir::ProceduralBody& body,
+    const slang::ast::Statement* action)
+    -> diag::Result<std::optional<hir::ActionStatement>> {
   if (action == nullptr) {
-    return std::optional<hir::Stmt>{};
+    return std::optional<hir::ActionStatement>{};
   }
   auto stmt_or = proc.LowerStmt(*action, frame);
   if (!stmt_or) return std::unexpected(std::move(stmt_or.error()));
-  return std::optional<hir::Stmt>(*std::move(stmt_or));
-}
-
-auto AddActionArm(hir::ProceduralBody& body, std::optional<hir::Stmt> arm)
-    -> std::optional<hir::StmtId> {
-  if (!arm.has_value()) {
-    return std::nullopt;
-  }
-  return body.stmts.Add(*std::move(arm));
+  StopsBeforeItsEnd stops;
+  action->visit(stops);
+  return std::optional<hir::ActionStatement>(hir::ActionStatement{
+      .stmt = body.stmts.Add(*std::move(stmt_or)), .can_stop = stops.Stops()});
 }
 
 auto AssertStmtOf(
     hir::AssertionDirective directive, hir::AssertionTiming timing,
-    hir::ExprId condition, std::optional<hir::StmtId> pass_stmt,
-    std::optional<hir::StmtId> fail_stmt, hir::ControlledAssertionId control,
-    source::SpanId span) -> hir::Stmt {
+    hir::ExprId condition, std::optional<hir::ActionStatement> pass_stmt,
+    std::optional<hir::ActionStatement> fail_stmt,
+    hir::ControlledAssertionId control, source::SpanId span) -> hir::Stmt {
   return hir::Stmt{
       .label = std::nullopt,
       .data =
@@ -504,13 +563,18 @@ auto InstantiateSequence(
 auto LowerMatchItems(
     ProcessLowerer& proc, const WalkFrame& frame,
     std::span<const slang::ast::Expression* const> written, source::Span span)
-    -> diag::Result<std::vector<hir::Expr>> {
-  std::vector<hir::Expr> items;
+    -> diag::Result<std::vector<hir::MatchItem>> {
+  std::vector<hir::MatchItem> items;
   items.reserve(written.size());
   for (const slang::ast::Expression* item : written) {
     auto lowered = LowerSampledExpr(proc, frame, *item, span);
     if (!lowered) return std::unexpected(std::move(lowered.error()));
-    items.push_back(*std::move(lowered));
+    StopsBeforeItsEnd stops;
+    item->visit(stops);
+    items.push_back(
+        hir::MatchItem{
+            .expr = frame.Exprs().Add(*std::move(lowered)),
+            .can_stop = stops.Stops()});
   }
   return items;
 }
@@ -519,33 +583,14 @@ auto LowerMatchItems(
 // it is.
 auto WithMatchItems(
     const WalkFrame& frame, hir::SequenceExpr sequence,
-    std::vector<hir::Expr> items, source::Span span) -> hir::SequenceExpr {
+    std::vector<hir::MatchItem> items, source::Span span) -> hir::SequenceExpr {
   if (items.empty()) return sequence;
-  std::vector<hir::ExprId> added;
-  added.reserve(items.size());
-  for (hir::Expr& item : items) {
-    added.push_back(frame.Exprs().Add(std::move(item)));
-  }
   return hir::SequenceExpr{
       .data =
           hir::SequenceMatchItems{
               .sequence = frame.SequenceExprs().Add(std::move(sequence)),
-              .items = std::move(added)},
+              .items = std::move(items)},
       .span = frame.InternSpan(span)};
-}
-
-// The head of a concatenation whose source wrote no left operand. LRM 16.7
-// reads `##n s` as `` `true ##n s``, so the delay measures from a tick that
-// matches unconditionally rather than from nothing.
-auto BuildUnconditionalTick(
-    ProcessLowerer& proc, const WalkFrame& frame, source::Span written)
-    -> hir::SequenceExprId {
-  const source::SpanId span = frame.InternSpan(written);
-  const hir::ExprId one = frame.Exprs().Add(
-      hir::MakeIntLiteral(1, proc.Owner().Unit().builtins.int_type, span));
-  return frame.SequenceExprs().Add(
-      hir::SequenceExpr{
-          .data = hir::SequenceBoolean{.condition = one}, .span = span});
 }
 
 auto LowerSequenceConcat(
@@ -561,13 +606,14 @@ auto LowerSequenceConcat(
   auto head_or = LowerSequenceExpr(proc, frame, *first.sequence, span);
   if (!head_or) return std::unexpected(std::move(head_or.error()));
   hir::SequenceExpr result = *std::move(head_or);
-  // A leading delay measures from the unconditional tick above; a zero-length
-  // one is the same sequence written either way, so it needs no case.
+  // A leading delay measures from the tick the sequence begins at (LRM 16.7);
+  // a zero-length one is the same sequence written either way, so it needs no
+  // case.
   if (first.delay.min != 0 || first.delay.max != 0) {
     result = hir::SequenceExpr{
         .data =
             hir::SequenceDelay{
-                .head = BuildUnconditionalTick(proc, frame, span),
+                .head = std::nullopt,
                 .tail = AddSequence(frame, std::move(result)),
                 .delay = TickRangeOf(first.delay)},
         .span = frame.InternSpan(span)};
@@ -1613,20 +1659,20 @@ auto LowerExpectStmt(
   // assertion's leading clock (LRM 16.9.3).
   const WalkFrame clocked =
       parts_or->body_frame.WithAssertionClock(parts_or->clock);
-  auto pass_or = LowerActionArm(proc, clocked, as.ifTrue);
+  hir::ProceduralBody& body = *frame.current_procedural_body;
+  auto pass_or = LowerActionArm(proc, clocked, body, as.ifTrue);
   if (!pass_or) return std::unexpected(std::move(pass_or.error()));
 
-  auto fail_or = LowerActionArm(proc, clocked, as.ifFalse);
+  auto fail_or = LowerActionArm(proc, clocked, body, as.ifFalse);
   if (!fail_or) return std::unexpected(std::move(fail_or.error()));
 
-  hir::ProceduralBody& body = *frame.current_procedural_body;
   return hir::Stmt{
       .label = std::nullopt,
       .data =
           hir::ExpectStmt{
               .spec = *std::move(spec_or),
-              .pass_stmt = AddActionArm(body, *std::move(pass_or)),
-              .fail_stmt = AddActionArm(body, *std::move(fail_or)),
+              .pass_stmt = *pass_or,
+              .fail_stmt = *fail_or,
               .control = DeclareControlledAssertion(
                   frame, support::AssertionType::kExpect, std::nullopt, span)},
       .span = frame.InternSpan(span)};
@@ -1797,17 +1843,14 @@ auto LowerImmediateAssertionStmt(
   if (!cond_or) return std::unexpected(std::move(cond_or.error()));
   const hir::ExprId condition = frame.Exprs().Add(*std::move(cond_or));
 
-  auto pass_or = LowerActionArm(proc, frame, as.ifTrue);
-  if (!pass_or) return std::unexpected(std::move(pass_or.error()));
-
-  auto fail_or = LowerActionArm(proc, frame, as.ifFalse);
-  if (!fail_or) return std::unexpected(std::move(fail_or.error()));
-
   hir::ProceduralBody& body = *frame.current_procedural_body;
-  const std::optional<hir::StmtId> pass_stmt =
-      AddActionArm(body, *std::move(pass_or));
-  const std::optional<hir::StmtId> fail_stmt =
-      AddActionArm(body, *std::move(fail_or));
+  auto pass_or = LowerActionArm(proc, frame, body, as.ifTrue);
+  if (!pass_or) return std::unexpected(std::move(pass_or.error()));
+  const std::optional<hir::ActionStatement> pass_stmt = *pass_or;
+
+  auto fail_or = LowerActionArm(proc, frame, body, as.ifFalse);
+  if (!fail_or) return std::unexpected(std::move(fail_or.error()));
+  const std::optional<hir::ActionStatement> fail_stmt = *fail_or;
 
   const auto control = [&](support::AssertionDirectiveType directive) {
     return DeclareControlledAssertion(
@@ -1868,17 +1911,14 @@ auto LowerConcurrentAssertion(
   // assertion's leading clock (LRM 16.9.3).
   const WalkFrame clocked =
       parts_or->body_frame.WithAssertionClock(parts_or->clock);
-  auto pass_or = LowerActionArm(proc, clocked, as.ifTrue);
-  if (!pass_or) return std::unexpected(std::move(pass_or.error()));
-
-  auto fail_or = LowerActionArm(proc, clocked, as.ifFalse);
-  if (!fail_or) return std::unexpected(std::move(fail_or.error()));
-
   hir::ProceduralBody& body = *frame.current_procedural_body;
-  const std::optional<hir::StmtId> pass_stmt =
-      AddActionArm(body, *std::move(pass_or));
-  const std::optional<hir::StmtId> fail_stmt =
-      AddActionArm(body, *std::move(fail_or));
+  auto pass_or = LowerActionArm(proc, clocked, body, as.ifTrue);
+  if (!pass_or) return std::unexpected(std::move(pass_or.error()));
+  const std::optional<hir::ActionStatement> pass_stmt = *pass_or;
+
+  auto fail_or = LowerActionArm(proc, clocked, body, as.ifFalse);
+  if (!fail_or) return std::unexpected(std::move(fail_or.error()));
+  const std::optional<hir::ActionStatement> fail_stmt = *fail_or;
 
   const auto control = [&](support::AssertionDirectiveType directive) {
     return DeclareControlledAssertion(

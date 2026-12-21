@@ -85,8 +85,9 @@ class AssertionControl {
   // What `control` does to it, where a task has selected it.
   void Apply(support::AssertionControlType control);
 
-  // A deferred assertion's action, queued as RuntimeEffects queues one and
-  // withdrawn by a Kill before it matures (LRM 16.4.1).
+  // A deferred assertion's action that can stop, queued as RuntimeEffects
+  // queues one and withdrawn by a Kill before it matures (LRM 16.4.1). One that
+  // cannot stop is made in the control instead.
   void SubmitObserved(Coroutine<void> body) const;
   void SubmitFinal(Coroutine<void> body) const;
 
@@ -111,10 +112,10 @@ class AssertionControl {
   // region it matures in and matured there unless a source that can flush it
   // moves first, and ended at once while checking is off. Which sources those
   // are is the construct's: a violation report is flushed by its process's
-  // flush points (LRM 12.4.2.1), and a procedural concurrent assertion's
-  // pending instance also by a `disable` of its label or of the process's
-  // outermost scope (LRM 16.14.6.2, 16.14.6.4); either is withdrawn by a Kill
-  // of this control (LRM 20.11).
+  // flush points (LRM 12.4.2.1), and a deferred assertion's action that cannot
+  // stop and a procedural concurrent assertion's pending instance also by a
+  // `disable` of a block that can name it (LRM 16.4.4, 16.14.6.2, 16.14.6.4);
+  // each is withdrawn by a Kill of this control (LRM 20.11).
   [[nodiscard]] auto Allocate(std::size_t size, std::size_t alignment) -> void*;
   void Commit(void* made) const;
 
@@ -125,8 +126,9 @@ class AssertionControl {
 
  private:
   // The effects what the statement queues is made and matures in: the
-  // Observed region's for a pending instance, and wherever a violation report
-  // raised now matures for a report (LRM 12.4.2.1, 16.14.6).
+  // Observed region's for a pending instance and an observed deferred action,
+  // the Postponed region's for a final one, and wherever a violation report
+  // raised now matures for a report (LRM 12.4.2.1, 16.4.1, 16.14.6).
   [[nodiscard]] auto KeptIn() const -> DeferredEffects*;
 
   EvaluationAttempts* attempts_ = nullptr;
@@ -135,9 +137,8 @@ class AssertionControl {
   base::SourceLocation written_at_;
   std::uint64_t evaluated_ = 0;
   std::uint64_t succeeded_ = 0;
-  std::uint64_t allowed_ =
-      support::kAssertionChecks | support::kAssertionPassesVacuously |
-      support::kAssertionPassesNonvacuously | support::kAssertionFails;
+  std::uint64_t allowed_ = support::kAssertionChecks |
+                           support::kAssertionPasses | support::kAssertionFails;
   std::uint64_t generation_ = 0;
   bool locked_ = false;
 };
@@ -216,8 +217,8 @@ class AssertionControls {
 }  // namespace lyra::runtime
 
 // The allocation functions a placement new-expression naming a control calls,
-// so a violation report is made where the control keeps it, as a region's
-// deferred effects have theirs.
+// so what the statement queues is made where the control keeps it, as a
+// region's deferred effects have theirs.
 [[nodiscard]] auto operator new(
     std::size_t size, lyra::runtime::AssertionControl* control) -> void*;
 [[nodiscard]] auto operator new(

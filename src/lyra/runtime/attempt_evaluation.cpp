@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -15,6 +16,7 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/base/retain_mut.hpp"
 #include "lyra/support/property_answer.hpp"
 #include "lyra/support/property_program.hpp"
 
@@ -99,6 +101,12 @@ class Table {
     return &*entry.value;
   }
 
+  // Ends every entry, keeping the storage they lay in.
+  void Clear() {
+    entries_.clear();
+    free_.clear();
+  }
+
   // Ends the entry, answering what it held.
   auto Take(Ref ref) -> std::optional<T> {
     if (Get(ref) == nullptr) return std::nullopt;
@@ -117,6 +125,30 @@ class Table {
   };
   std::vector<Entry> entries_;
   std::vector<std::uint32_t> free_;
+};
+
+// The lists the parts of an evaluation held until they ended, emptied, each
+// keeping the storage it grew for the next part that needs one, as a
+// regular-expression engine keeps a freed thread's capture slots for the next
+// thread it starts.
+template <typename T>
+class VectorPool {
+ public:
+  auto Take() -> std::vector<T> {
+    if (kept_.empty()) return {};
+    std::vector<T> taken = std::move(kept_.back());
+    kept_.pop_back();
+    return taken;
+  }
+
+  void Give(std::vector<T> given) {
+    if (given.capacity() == 0) return;
+    given.clear();
+    kept_.push_back(std::move(given));
+  }
+
+ private:
+  std::vector<std::vector<T>> kept_;
 };
 
 // A thread of a property instance's own sequence.
@@ -149,78 +181,6 @@ struct Thread {
   std::uint32_t lo = 0;
   std::uint32_t hi = 0;
   std::vector<std::uint32_t> counts;
-};
-
-// The contexts every thread and instance holds, by the number this pool gives
-// each, with how many hold each: one held by a single holder is written in
-// place, and one shared is copied first. The host holding their values is the
-// one stepping the evaluation. Where local variables decide nothing, every
-// holder holds one context, empty and never written, of which the host is
-// never told.
-class Contexts {
- public:
-  explicit Contexts(bool used) : used_(used) {
-  }
-
-  void HeldBy(PropertyHost& host) {
-    host_ = &host;
-  }
-
-  auto Start() -> ContextId {
-    if (!used_) return kEmpty;
-    const ContextId context = Allocate();
-    host_->StartContext(context);
-    return context;
-  }
-
-  auto Share(ContextId context) -> ContextId {
-    if (used_) ++holders_[context.value];
-    return context;
-  }
-
-  void Release(ContextId context) {
-    if (!used_) return;
-    if (--holders_[context.value] == 0) free_.push_back(context);
-  }
-
-  // A context with the values of `context` that only its caller holds, for
-  // the caller to write; the caller's share of `context` is given up.
-  auto Own(ContextId context) -> ContextId {
-    if (!used_ || holders_[context.value] == 1) return context;
-    const ContextId copy = Allocate();
-    host_->CopyContext(context, copy);
-    Release(context);
-    return copy;
-  }
-
-  // Whether `lhs` and `rhs` agree on the local variables of the set `live`,
-  // where some later read sees any.
-  [[nodiscard]] auto Same(
-      std::optional<support::LiveLocalsId> live, ContextId lhs,
-      ContextId rhs) const -> bool {
-    return !used_ || !live.has_value() || lhs == rhs ||
-           host_->SameContext(*live, lhs, rhs);
-  }
-
- private:
-  auto Allocate() -> ContextId {
-    if (!free_.empty()) {
-      const ContextId context = free_.back();
-      free_.pop_back();
-      holders_[context.value] = 1;
-      return context;
-    }
-    const ContextId context{static_cast<std::uint32_t>(holders_.size())};
-    holders_.push_back(1);
-    return context;
-  }
-
-  static constexpr ContextId kEmpty{.value = 0};
-
-  bool used_;
-  PropertyHost* host_ = nullptr;
-  std::vector<std::uint32_t> holders_;
-  std::vector<ContextId> free_;
 };
 
 // The operator a frame was entered for: an `intersect` pairs a match of each
@@ -376,13 +336,11 @@ struct ConnectiveState {
   MaybeDone lhs;
   MaybeDone rhs;
 };
-// An implication: the antecedent's matches at this tick, each starting an
-// instance of the consequent once the tick's matching is done, and those
-// instances.
+// An implication: the instances of the consequent its antecedent's matches
+// started.
 struct ImplicationState {
   PropertyNodeId consequent;
   std::uint64_t antecedent_can_end_mark = 0;
-  std::vector<ContextId> matched;
   std::vector<MaybeDone> consequents;
   PropertyOutcome settled = Vacuous(PropertyAnswer::kHoldsStrongly);
 };
@@ -443,6 +401,12 @@ struct Instance {
   ContextId context;
   std::uint64_t start = 0;
   InstanceState state;
+};
+
+// A match of an implication's antecedent, on the context it ended on.
+struct AntecedentMatch {
+  Ref implication;
+  ContextId context;
 };
 
 // Whether some count in [lo, hi] lies in [min, max].
@@ -596,10 +560,35 @@ class ThreadSet {
     return threads_;
   }
 
-  // Every thread held, leaving none.
-  auto Take() -> std::vector<Thread> {
+  // Every thread held, moved to the end of `into`, leaving none. Both keep the
+  // storage they had, so the next tick fills it again.
+  void MoveTo(std::vector<Thread>& into) {
+    std::ranges::move(threads_, std::back_inserter(into));
+    Clear();
+  }
+
+  // Keeps the threads `keeps` accepts, in their order, and lets each other one
+  // go through `drop`.
+  void Retain(const auto& keeps, const auto& drop) {
+    base::RetainMut(threads_, [&](Thread& thread) {
+      if (keeps(thread)) return true;
+      drop(thread);
+      return false;
+    });
     std::ranges::fill(buckets_, kEmpty);
-    return std::exchange(threads_, {});
+    Reindex();
+  }
+
+  // Lets every thread go through `drop`, keeping the storage they lay in.
+  void Clear(const auto& drop) {
+    for (Thread& thread : threads_) drop(thread);
+    Clear();
+  }
+
+  // Forgets every thread, keeping the storage they lay in.
+  void Clear() {
+    threads_.clear();
+    std::ranges::fill(buckets_, kEmpty);
   }
 
  private:
@@ -615,6 +604,10 @@ class ThreadSet {
   // Twice the buckets, so at most half are taken and a probe ends soon.
   void Grow() {
     buckets_.assign(std::max<std::size_t>(16, 2 * buckets_.size()), kEmpty);
+    Reindex();
+  }
+
+  void Reindex() {
     for (std::uint32_t index = 0; index < threads_.size(); ++index) {
       Index(index, PlaceHash(threads_[index]));
     }
@@ -624,30 +617,145 @@ class ThreadSet {
   std::vector<std::uint32_t> buckets_;
 };
 
+// What one tick of an evaluation works through and leaves empty when it is
+// over, and the storage of the lists the parts of an evaluation held until
+// they ended. Only the tick running reads it, so it is the worker's rather
+// than the evaluation's, lent to each tick as a regular-expression engine's
+// pool lends a search its cache: the storage grown for one evaluation serves
+// the next, and an evaluation that is waiting keeps none of it.
+struct TickScratch {
+  // The threads still to visit at this tick.
+  std::vector<Thread> work;
+  // The threads visited at this tick, so a second way of reaching one goes no
+  // further (Annex F.5.2: the ways are existential).
+  ThreadSet visited;
+  // The frames something matched for at this tick, and each match of an
+  // implication's antecedent here, which starts an instance of its consequent
+  // once the tick's matching is done.
+  std::vector<Ref> matched_frames;
+  std::vector<AntecedentMatch> antecedent_matches;
+  // What a step working through one of the lists above reads while the list
+  // fills again.
+  std::vector<AntecedentMatch> starting_consequents;
+  std::vector<Ref> starting_due;
+  std::vector<Ref> frames_joining;
+  std::vector<ContextId> going_on;
+  std::vector<Ref> waiting;
+  // The answers of each pair of an `until` at this tick, on a stack an `until`
+  // inside an operand pushes past and pops while the outer one resolves.
+  std::vector<PropertyOutcome> pair_outcomes;
+  // The lists of threads, frames and instances that have ended.
+  VectorPool<std::uint32_t> spare_counts;
+  VectorPool<SideMatch> spare_matches;
+  VectorPool<ContextId> spare_held;
+  VectorPool<MaybeDone> spare_consequents;
+  VectorPool<StartedOperand> spare_started;
+  VectorPool<UntilPair> spare_pairs;
+  // The descriptions of where an open `intersect` stands, made at every tick
+  // to look up whether its sides can still join.
+  VectorPool<std::uint32_t> spare_descriptions;
+  VectorPool<Description> spare_parts;
+};
+
+// The scratch this worker keeps while no tick holds it, for as long as the
+// worker lives, as a worker's recycled words are: a pointer, so the worker's
+// end runs nothing for it.
+auto IdleScratch() -> TickScratch*& {
+  static thread_local TickScratch* idle = nullptr;
+  return idle;
+}
+
+// A scratch lent for as long as this lives, left empty for the next borrower
+// whatever the tick that held it came to. A tick run while another holds the
+// worker's -- whether an `intersect` can still join is answered by an
+// evaluation of its own -- is lent one of its own. Loans end in the reverse
+// order they began, so the one ending last is the worker's own, which grew the
+// most, and it is the one kept.
+class ScratchLoan {
+ public:
+  ScratchLoan() : scratch_(std::exchange(IdleScratch(), nullptr)) {
+    if (scratch_ == nullptr) scratch_ = std::make_unique<TickScratch>();
+  }
+
+  ScratchLoan(const ScratchLoan&) = delete;
+  auto operator=(const ScratchLoan&) -> ScratchLoan& = delete;
+  ScratchLoan(ScratchLoan&&) = delete;
+  auto operator=(ScratchLoan&&) -> ScratchLoan& = delete;
+
+  ~ScratchLoan() {
+    scratch_->work.clear();
+    scratch_->visited.Clear();
+    scratch_->matched_frames.clear();
+    scratch_->antecedent_matches.clear();
+    scratch_->starting_consequents.clear();
+    scratch_->starting_due.clear();
+    scratch_->frames_joining.clear();
+    scratch_->going_on.clear();
+    scratch_->waiting.clear();
+    scratch_->pair_outcomes.clear();
+    const std::unique_ptr<TickScratch> lent_inside(
+        std::exchange(IdleScratch(), scratch_.release()));
+  }
+
+  [[nodiscard]] auto Get() const -> TickScratch& {
+    return *scratch_;
+  }
+
+ private:
+  std::unique_ptr<TickScratch> scratch_;
+};
+
 }  // namespace
 
 struct AttemptEvaluation::State {
   explicit State(const PreparedProperty& property)
-      : property(&property),
-        program(&property.program),
-        contexts(property.program.has_context) {
+      : property(&property), program(&property.program) {
   }
 
   // An evaluation run on letters every Boolean holds at (Annex F.5.3.1's top
   // letter): a continuation of the trace made of them gives a partial match
   // every match some continuation could, so it answers whether one can still
   // be had. A local variable's value then decides nothing, so no context is
-  // kept and no host is read.
-  static auto OnEveryBooleanHolding(const PreparedProperty& property) -> State {
+  // kept and no host is read, so it numbers no context. It runs within
+  // whatever lent it `scratch`.
+  static auto OnEveryBooleanHolding(
+      const PreparedProperty& property, TickScratch& scratch) -> State {
     State state(property);
-    state.contexts = Contexts(false);
+    state.scratch = &scratch;
     state.every_boolean_holds = true;
     return state;
   }
 
+  // What a call into the evaluation works with while it runs: the host it
+  // reads the design through, the contexts it numbers, and a scratch lent by
+  // this worker.
+  class Stepping {
+   public:
+    Stepping(State& state, PropertyHost* host, ContextNumbering contexts)
+        : state_(&state) {
+      state.host = host;
+      state.contexts = contexts;
+      state.scratch = &loan_.Get();
+    }
+
+    Stepping(const Stepping&) = delete;
+    auto operator=(const Stepping&) -> Stepping& = delete;
+    Stepping(Stepping&&) = delete;
+    auto operator=(Stepping&&) -> Stepping& = delete;
+
+    ~Stepping() {
+      state_->host = nullptr;
+      state_->contexts = ContextNumbering();
+      state_->scratch = nullptr;
+    }
+
+   private:
+    State* state_;
+    ScratchLoan loan_;
+  };
+
   const PreparedProperty* property;
   const support::PropertyProgram* program;
-  Contexts contexts;
   bool every_boolean_holds = false;
   Table<Instance> instances;
   Table<Frame> frames;
@@ -657,27 +765,17 @@ struct AttemptEvaluation::State {
   std::uint64_t tick = 0;
   std::uint64_t mark = 0;
   PropertyOutcome outcome = Vacuous(PropertyAnswer::kPending);
-  PropertyHost* host = nullptr;
-
-  // The threads due at the next tick, and those still to visit at this one.
+  // The threads due at the next tick.
   ThreadSet next;
-  std::vector<Thread> work;
-  // The threads visited at this tick, so a second way of reaching one goes no
-  // further (Annex F.5.2: the ways are existential).
-  ThreadSet visited;
-  // The frames and the implications something matched for at this tick.
-  std::vector<Ref> matched_frames;
-  std::vector<Ref> matched_implications;
   // The instances that start operands at later ticks, and the aborts, each in
   // the order made, so an outer abort reads its condition before an inner one
   // (LRM 16.12.14).
   std::vector<Ref> starting;
   std::vector<Ref> aborts;
 
-  void SteppedBy(PropertyHost& host_in) {
-    host = &host_in;
-    contexts.HeldBy(host_in);
-  }
+  PropertyHost* host = nullptr;
+  ContextNumbering contexts;
+  TickScratch* scratch = nullptr;
 
   [[nodiscard]] auto Holds(ConditionId condition, ContextId context) const
       -> bool {
@@ -702,13 +800,25 @@ struct AttemptEvaluation::State {
         owner);
   }
 
-  void Drop(const Thread& thread) {
-    contexts.Release(thread.context);
+  void Drop(Thread& thread) const {
+    contexts.Release(IntoContext(thread));
   }
 
-  auto Copy(const Thread& thread) -> Thread {
-    Thread copy = thread;
-    contexts.Share(copy.context);
+  // Ends `thread`, answering the share of its context it held.
+  auto IntoContext(Thread& thread) const -> ContextId {
+    scratch->spare_counts.Give(std::move(thread.counts));
+    return thread.context;
+  }
+
+  [[nodiscard]] auto Copy(const Thread& thread) const -> Thread {
+    Thread copy{
+        .node = thread.node,
+        .owner = thread.owner,
+        .context = contexts.Share(thread.context),
+        .lo = thread.lo,
+        .hi = thread.hi,
+        .counts = scratch->spare_counts.Take()};
+    copy.counts.assign(thread.counts.begin(), thread.counts.end());
     return copy;
   }
 
@@ -717,7 +827,7 @@ struct AttemptEvaluation::State {
   [[nodiscard]] auto SameLiveLocals(const Thread& lhs, const Thread& rhs) const
       -> bool {
     return contexts.Same(
-        program->live_locals[lhs.node.value], lhs.context, rhs.context);
+        host, program->live_locals[lhs.node.value], lhs.context, rhs.context);
   }
 
   [[nodiscard]] auto Sequence(SequenceNodeId node) const
@@ -726,7 +836,7 @@ struct AttemptEvaluation::State {
   }
 
   // `thread`, sent on along `edges` from where it stands.
-  void Pass(const Thread& thread, const Edges& edges) {
+  void Pass(Thread thread, const Edges& edges) {
     for (const support::SequenceEdge& edge : edges) {
       Thread sent = Copy(thread);
       sent.node = edge.to;
@@ -735,7 +845,7 @@ struct AttemptEvaluation::State {
       if (edge.next_tick) {
         Schedule(std::move(sent));
       } else {
-        work.push_back(std::move(sent));
+        scratch->work.push_back(std::move(sent));
       }
     }
     Drop(thread);
@@ -771,7 +881,7 @@ struct AttemptEvaluation::State {
       Drop(thread);
       return;
     }
-    const Thread* seen = visited.Find(thread, [&](const Thread& held) {
+    const Thread* seen = scratch->visited.Find(thread, [&](const Thread& held) {
       return held.lo == thread.lo && held.hi == thread.hi &&
              SameLiveLocals(held, thread);
     });
@@ -781,12 +891,12 @@ struct AttemptEvaluation::State {
     }
     // The record keeps the context as the thread arrived, so an action here
     // writes a copy of it.
-    visited.Add(Copy(thread));
+    scratch->visited.Add(Copy(thread));
     std::visit(
         Overloaded{
             [&](const support::TestNode& test) {
               if (Holds(test.condition, thread.context)) {
-                Pass(thread, test.then);
+                Pass(std::move(thread), test.then);
               } else {
                 Drop(thread);
               }
@@ -797,30 +907,33 @@ struct AttemptEvaluation::State {
             [&](const support::CountNode& count) {
               VisitCount(std::move(thread), count);
             },
-            [&](const support::ForkNode& fork) { Pass(thread, fork.then); },
+            [&](const support::ForkNode& fork) {
+              Pass(std::move(thread), fork.then);
+            },
             [&](const support::RepeatStartNode& start) {
               thread.counts[start.slot.value] = 0;
-              Pass(thread, start.then);
+              Pass(std::move(thread), start.then);
             },
             [&](const support::RepeatEndNode& end) {
               VisitRepeatEnd(std::move(thread), end);
             },
             [&](const support::ActionNode& action) {
-              thread.context = contexts.Own(thread.context);
+              thread.context = contexts.Own(host, thread.context);
               Act(action.action, thread.context, thread.context);
-              Pass(thread, action.then);
+              Pass(std::move(thread), action.then);
             },
-            [&](const support::MatchNode&) { Deliver(thread); },
+            [&](const support::MatchNode&) { Deliver(std::move(thread)); },
             [&](const support::IntersectNode& intersect) {
               OpenFrame(
-                  thread, &intersect,
+                  std::move(thread), &intersect,
                   std::array{intersect.left, intersect.right});
             },
             [&](const support::AndNode& both) {
-              OpenFrame(thread, &both, std::array{both.left, both.right});
+              OpenFrame(
+                  std::move(thread), &both, std::array{both.left, both.right});
             },
             [&](const support::FirstMatchNode& first) {
-              OpenFrame(thread, &first, std::array{first.operand});
+              OpenFrame(std::move(thread), &first, std::array{first.operand});
             }},
         Sequence(thread.node));
   }
@@ -912,7 +1025,7 @@ struct AttemptEvaluation::State {
       // Nothing reads the count once the thread has left, so threads leaving
       // after different counts are one.
       thread.counts[end.slot.value] = 0;
-      Pass(thread, end.leave);
+      Pass(std::move(thread), end.leave);
     } else {
       Drop(thread);
     }
@@ -921,13 +1034,18 @@ struct AttemptEvaluation::State {
   // `thread` enters the `intersect`, `and` or `first_match` it stands at,
   // starting a thread of each operand in `starts`, one per side.
   void OpenFrame(
-      const Thread& thread, FrameOperator entered,
+      Thread thread, FrameOperator entered,
       std::span<const SequenceNodeId> starts) {
     Frame frame;
     frame.node = thread.node;
     frame.entered = entered;
     frame.owner = thread.owner;
-    frame.counts = thread.counts;
+    frame.counts = scratch->spare_counts.Take();
+    frame.counts.assign(thread.counts.begin(), thread.counts.end());
+    for (std::size_t side = 0; side < starts.size(); ++side) {
+      frame.matched.at(side) = scratch->spare_matches.Take();
+      frame.held.at(side) = scratch->spare_held.Take();
+    }
     for (std::size_t side = 0; side < starts.size(); ++side) {
       if (MatchesOnEntry(entered, side)) {
         frame.held.at(side).push_back(contexts.Share(thread.context));
@@ -941,13 +1059,13 @@ struct AttemptEvaluation::State {
       started.owner =
           SideOwner{.frame = ref, .side = static_cast<std::uint8_t>(side)};
       std::ranges::fill(started.counts, 0);
-      work.push_back(std::move(started));
+      scratch->work.push_back(std::move(started));
     }
     Drop(thread);
   }
 
   // `thread` has matched the sequence it is a thread of.
-  void Deliver(const Thread& thread) {
+  void Deliver(Thread thread) {
     std::visit(
         Overloaded{
             [&](const SideOwner& owner) { DeliverToFrame(thread, owner); },
@@ -957,26 +1075,25 @@ struct AttemptEvaluation::State {
         thread.owner);
   }
 
-  void DeliverToFrame(const Thread& thread, const SideOwner& owner) {
+  void DeliverToFrame(Thread& thread, const SideOwner& owner) {
     Frame* frame = frames.Get(owner.frame);
     if (frame == nullptr) {
       Drop(thread);
       return;
     }
+    const std::optional<support::LiveLocalsId> live =
+        program->live_locals[thread.node.value];
     frame->matched.at(owner.side)
-        .push_back(
-            SideMatch{
-                .context = thread.context,
-                .live = program->live_locals[thread.node.value]});
+        .push_back(SideMatch{.context = IntoContext(thread), .live = live});
     if (!frame->waits_to_join) {
       frame->waits_to_join = true;
-      matched_frames.push_back(owner.frame);
+      scratch->matched_frames.push_back(owner.frame);
     }
   }
 
   // A sequence standing as a property has matched, or an implication's
   // antecedent has, once for each context a later read can tell apart.
-  void DeliverToInstance(const Thread& thread, const InstanceOwner& owner) {
+  void DeliverToInstance(Thread& thread, const InstanceOwner& owner) {
     Instance* instance = instances.Get(owner.instance);
     if (instance == nullptr) {
       Drop(thread);
@@ -993,21 +1110,24 @@ struct AttemptEvaluation::State {
               sequence.matched = true;
               Drop(thread);
             },
-            [&](ImplicationState& implication) {
+            [&](ImplicationState&) {
               const std::optional<support::LiveLocalsId> live =
                   program->live_locals[thread.node.value];
               const bool seen = std::ranges::any_of(
-                  implication.matched, [&](ContextId context) {
-                    return contexts.Same(live, context, thread.context);
+                  scratch->antecedent_matches,
+                  [&](const AntecedentMatch& match) {
+                    return match.implication == owner.instance &&
+                           contexts.Same(
+                               host, live, match.context, thread.context);
                   });
               if (seen) {
                 Drop(thread);
                 return;
               }
-              if (implication.matched.empty()) {
-                matched_implications.push_back(owner.instance);
-              }
-              implication.matched.push_back(thread.context);
+              scratch->antecedent_matches.push_back(
+                  AntecedentMatch{
+                      .implication = owner.instance,
+                      .context = IntoContext(thread)});
             },
             [&](NotState&) { holds_no_sequence(); },
             [&](ConnectiveState&) { holds_no_sequence(); },
@@ -1024,22 +1144,22 @@ struct AttemptEvaluation::State {
   // tick, an `and` pairs each new match with every one the other side has had,
   // and a `first_match` takes every match of its first tick and no later one.
   void JoinFrames() {
-    const std::vector<Ref> matched = std::move(matched_frames);
-    matched_frames.clear();
-    for (const Ref ref : matched) {
+    scratch->frames_joining.swap(scratch->matched_frames);
+    for (const Ref ref : scratch->frames_joining) {
       Frame* frame = frames.Get(ref);
       if (frame == nullptr) continue;
       frame->waits_to_join = false;
       const std::vector<SideMatch>& left = frame->matched[0];
       const std::vector<SideMatch>& right = frame->matched[1];
-      std::vector<ContextId> going_on;
+      std::vector<ContextId>& going_on = scratch->going_on;
+      going_on.clear();
       // The pair of `lhs` and `rhs` goes on with the left one's context,
       // taking what `join` brings from the right one's.
       const auto pair = [&](ContextId lhs, ContextId rhs,
                             const std::optional<support::ActionId>& join) {
         ContextId joined = contexts.Share(lhs);
         if (join.has_value()) {
-          joined = contexts.Own(joined);
+          joined = contexts.Own(host, joined);
           Act(*join, joined, rhs);
         }
         going_on.push_back(joined);
@@ -1081,27 +1201,29 @@ struct AttemptEvaluation::State {
               }},
           frame->entered);
       for (const ContextId context : going_on) {
-        Pass(
-            Thread{
-                .node = frame->node,
-                .owner = frame->owner,
-                .context = context,
-                .lo = 0,
-                .hi = 0,
-                .counts = frame->counts},
-            ThenOf(frame->entered));
+        Thread joined{
+            .node = frame->node,
+            .owner = frame->owner,
+            .context = context,
+            .lo = 0,
+            .hi = 0,
+            .counts = scratch->spare_counts.Take()};
+        joined.counts.assign(frame->counts.begin(), frame->counts.end());
+        Pass(std::move(joined), ThenOf(frame->entered));
       }
     }
+    scratch->frames_joining.clear();
   }
 
   // The new matches of side `side` of the `and` frame `frame` join the ones it
   // had before, one of each alike, since two alike pair alike with every later
   // match of the other side.
-  void HoldMatches(Frame& frame, std::size_t side) {
+  void HoldMatches(Frame& frame, std::size_t side) const {
     std::vector<ContextId>& held = frame.held.at(side);
-    for (const SideMatch& match : std::exchange(frame.matched.at(side), {})) {
+    std::vector<SideMatch>& matched = frame.matched.at(side);
+    for (const SideMatch& match : matched) {
       const bool alike = std::ranges::any_of(held, [&](ContextId earlier) {
-        return contexts.Same(match.live, earlier, match.context);
+        return contexts.Same(host, match.live, earlier, match.context);
       });
       if (alike) {
         contexts.Release(match.context);
@@ -1109,31 +1231,35 @@ struct AttemptEvaluation::State {
         held.push_back(match.context);
       }
     }
+    matched.clear();
   }
 
   // Each match of an antecedent at this tick starts an instance of the
-  // consequent on its context. Starting one may make instances, so the
-  // implication is found again for each.
+  // consequent on its context, where the implication still is. Starting one
+  // may make instances, so the implication is found again for each.
   void StartConsequents() {
-    for (const Ref ref : std::exchange(matched_implications, {})) {
-      Instance* instance = instances.Get(ref);
-      if (instance == nullptr) continue;
-      auto& implication = std::get<ImplicationState>(instance->state);
-      const PropertyNodeId consequent = implication.consequent;
-      for (const ContextId context : std::exchange(implication.matched, {})) {
-        const MaybeDone started = Start(consequent, context);
-        std::get<ImplicationState>(instances.Get(ref)->state)
-            .consequents.push_back(started);
+    scratch->starting_consequents.swap(scratch->antecedent_matches);
+    for (const AntecedentMatch& match : scratch->starting_consequents) {
+      Instance* instance = instances.Get(match.implication);
+      if (instance == nullptr) {
+        contexts.Release(match.context);
+        continue;
       }
+      const MaybeDone started = Start(
+          std::get<ImplicationState>(instance->state).consequent,
+          match.context);
+      std::get<ImplicationState>(instances.Get(match.implication)->state)
+          .consequents.push_back(started);
     }
+    scratch->starting_consequents.clear();
   }
 
   void Drain() {
-    while (!work.empty() || !matched_frames.empty() ||
-           !matched_implications.empty()) {
-      while (!work.empty()) {
-        Thread thread = std::move(work.back());
-        work.pop_back();
+    while (!scratch->work.empty() || !scratch->matched_frames.empty() ||
+           !scratch->antecedent_matches.empty()) {
+      while (!scratch->work.empty()) {
+        Thread thread = std::move(scratch->work.back());
+        scratch->work.pop_back();
         Visit(std::move(thread));
       }
       JoinFrames();
@@ -1146,13 +1272,103 @@ struct AttemptEvaluation::State {
         Instance{.context = context, .start = tick, .state = std::move(state)});
   }
 
-  void StartThread(SequenceNodeId node, Ref owner, ContextId context) {
+  // A thread of instance `owner` at `node` holding `context`, which has
+  // counted nothing.
+  [[nodiscard]] auto NewThread(
+      SequenceNodeId node, Ref owner, ContextId context) const -> Thread {
     Thread thread;
     thread.node = node;
     thread.owner = InstanceOwner{.instance = owner};
-    thread.context = contexts.Share(context);
+    thread.context = context;
+    thread.counts = scratch->spare_counts.Take();
     thread.counts.assign(program->count_slots, 0);
-    work.push_back(std::move(thread));
+    return thread;
+  }
+
+  // Where a thread starting at a sequence's first node stands once it has
+  // gone as far as it can alone: matched, failed, or arrived at a node whose
+  // visit may need more than the one thread -- a count, a delay, an operator
+  // with operands, or edges that part or wait for the next tick.
+  struct WalkMatched {
+    ContextId context;
+  };
+  struct WalkFailed {};
+  struct WalkArrived {
+    SequenceNodeId node;
+    ContextId context;
+  };
+  struct WalkLeaving {
+    SequenceNodeId node;
+    ContextId context;
+    const Edges* edges;
+  };
+  using WalkEnd =
+      std::variant<WalkMatched, WalkFailed, WalkArrived, WalkLeaving>;
+
+  // The route from `node` on `context`, whose share it takes, followed while
+  // each Boolean and each local variable assignment leads on along one edge
+  // at this tick, as a regular-expression engine runs a pattern with one way
+  // through it without a thread list. A sequence such a route matches or fails
+  // at the tick it starts is then decided here, and the instance it would have
+  // made and resolved at the end of the tick is never made. No route reaches a
+  // node twice at one tick, since every cycle in a sequence waits a tick, so
+  // the nodes passed need no record of having been visited.
+  [[nodiscard]] auto Walk(SequenceNodeId node, ContextId context) const
+      -> WalkEnd {
+    const auto single = [](const Edges& edges) {
+      return edges.size() == 1 && !edges.front().next_tick;
+    };
+    while (true) {
+      const support::SequenceNode& at = Sequence(node);
+      if (const auto* test = std::get_if<support::TestNode>(&at)) {
+        if (!Holds(test->condition, context)) {
+          contexts.Release(context);
+          return WalkFailed{};
+        }
+        if (!single(test->then)) {
+          return WalkLeaving{
+              .node = node, .context = context, .edges = &test->then};
+        }
+        node = test->then.front().to;
+      } else if (const auto* action = std::get_if<support::ActionNode>(&at)) {
+        context = contexts.Own(host, context);
+        Act(action->action, context, context);
+        if (!single(action->then)) {
+          return WalkLeaving{
+              .node = node, .context = context, .edges = &action->then};
+        }
+        node = action->then.front().to;
+      } else if (std::holds_alternative<support::MatchNode>(at)) {
+        return WalkMatched{.context = context};
+      } else {
+        return WalkArrived{.node = node, .context = context};
+      }
+    }
+  }
+
+  // An implication whose antecedent has yet to match.
+  [[nodiscard]] auto StartedImplication(
+      const support::ImplicationProperty& implication) const
+      -> ImplicationState {
+    ImplicationState state;
+    state.consequent = implication.consequent;
+    state.consequents = scratch->spare_consequents.Take();
+    return state;
+  }
+
+  // An instance holding `state` on `context`, whose thread goes on from where
+  // its walk stopped.
+  auto Stopped(ContextId context, InstanceState state, WalkArrived arrived)
+      -> MaybeDone {
+    const Ref ref = AddInstance(context, std::move(state));
+    scratch->work.push_back(NewThread(arrived.node, ref, arrived.context));
+    return Pending(ref);
+  }
+  auto Stopped(ContextId context, InstanceState state, WalkLeaving leaving)
+      -> MaybeDone {
+    const Ref ref = AddInstance(context, std::move(state));
+    Pass(NewThread(leaving.node, ref, leaving.context), *leaving.edges);
+    return Pending(ref);
   }
 
   // An instance of property node `node` starting at this tick on `context`,
@@ -1163,9 +1379,28 @@ struct AttemptEvaluation::State {
             [&](const support::SequenceProperty& sequence) -> MaybeDone {
               SequenceState state;
               state.strong = sequence.strong;
-              const Ref ref = AddInstance(context, state);
-              StartThread(sequence.start, ref, context);
-              return Pending(ref);
+              return std::visit(
+                  Overloaded{
+                      [&](WalkMatched matched) -> MaybeDone {
+                        contexts.Release(matched.context);
+                        contexts.Release(context);
+                        return PropertyOutcome{
+                            .answer = PropertyAnswer::kHoldsStrongly,
+                            .nonvacuous = true};
+                      },
+                      [&](WalkFailed) -> MaybeDone {
+                        contexts.Release(context);
+                        return PropertyOutcome{
+                            .answer = PropertyAnswer::kFails,
+                            .nonvacuous = true};
+                      },
+                      [&](WalkArrived arrived) {
+                        return Stopped(context, state, arrived);
+                      },
+                      [&](WalkLeaving leaving) {
+                        return Stopped(context, state, leaving);
+                      }},
+                  Walk(sequence.start, contexts.Share(context)));
             },
             [&](const support::NotProperty& negated) -> MaybeDone {
               NotState state;
@@ -1180,11 +1415,28 @@ struct AttemptEvaluation::State {
               return Pending(AddInstance(context, std::move(state)));
             },
             [&](const support::ImplicationProperty& implication) -> MaybeDone {
-              ImplicationState state;
-              state.consequent = implication.consequent;
-              const Ref ref = AddInstance(context, std::move(state));
-              StartThread(implication.antecedent, ref, context);
-              return Pending(ref);
+              // An antecedent its walk settles matched once or not at all,
+              // and an implication with one consequent and an antecedent
+              // that can match no more is read as that consequent.
+              return std::visit(
+                  Overloaded{
+                      [&](WalkMatched matched) -> MaybeDone {
+                        contexts.Release(context);
+                        return Start(implication.consequent, matched.context);
+                      },
+                      [&](WalkFailed) -> MaybeDone {
+                        contexts.Release(context);
+                        return Vacuous(PropertyAnswer::kHoldsStrongly);
+                      },
+                      [&](WalkArrived arrived) {
+                        return Stopped(
+                            context, StartedImplication(implication), arrived);
+                      },
+                      [&](WalkLeaving leaving) {
+                        return Stopped(
+                            context, StartedImplication(implication), leaving);
+                      }},
+                  Walk(implication.antecedent, contexts.Share(context)));
             },
             [&](const support::NextTimeProperty& next_time) -> MaybeDone {
               if (next_time.count == 0) {
@@ -1206,6 +1458,7 @@ struct AttemptEvaluation::State {
               state.max = range.max;
               state.strong = range.strong;
               state.next_offset = range.min;
+              state.live = scratch->spare_started.Take();
               const Ref ref = AddInstance(context, std::move(state));
               starting.push_back(ref);
               StartAt(ref);
@@ -1217,6 +1470,7 @@ struct AttemptEvaluation::State {
               state.rhs = until.rhs;
               state.strong = until.strong;
               state.nonvacuous_by_lhs = until.nonvacuous_by_lhs;
+              state.pairs = scratch->spare_pairs.Take();
               const Ref ref = AddInstance(context, std::move(state));
               starting.push_back(ref);
               StartAt(ref);
@@ -1251,7 +1505,7 @@ struct AttemptEvaluation::State {
               return Vacuous(PropertyAnswer::kHoldsStrongly);
             },
             [&](const support::ActionProperty& action) -> MaybeDone {
-              const ContextId own = contexts.Own(context);
+              const ContextId own = contexts.Own(host, context);
               Act(action.action, own, own);
               return Start(action.operand, own);
             }},
@@ -1311,26 +1565,24 @@ struct AttemptEvaluation::State {
   // What an instance starts here begins its own first tick at once, so only
   // those made before this tick are visited.
   void StartDue() {
-    const std::vector<Ref> due = std::exchange(starting, {});
-    std::vector<Ref> kept;
-    for (const Ref ref : due) {
-      if (instances.Get(ref) == nullptr) continue;
-      StartAt(ref);
-      kept.push_back(ref);
-    }
-    kept.insert(kept.end(), starting.begin(), starting.end());
-    starting = std::move(kept);
+    std::vector<Ref>& due = scratch->starting_due;
+    due.swap(starting);
+    std::erase_if(due, [&](Ref ref) { return instances.Get(ref) == nullptr; });
+    for (const Ref ref : due) StartAt(ref);
+    std::ranges::copy(starting, std::back_inserter(due));
+    due.swap(starting);
+    due.clear();
   }
 
   // Every abort whose condition holds now settles at once, the outer before
   // the inner, and what it held ends (LRM 16.12.14). A synchronous one reads
   // its condition only at a tick of the clock.
   void ReadAbortConditions(bool tick_of_clock) {
-    std::vector<Ref> kept;
+    std::erase_if(
+        aborts, [&](Ref ref) { return instances.Get(ref) == nullptr; });
     for (const Ref ref : aborts) {
-      Instance* instance = instances.Get(ref);
+      const Instance* instance = instances.Get(ref);
       if (instance == nullptr) continue;
-      kept.push_back(ref);
       const auto& abort = std::get<AbortState>(instance->state);
       if (abort.fired.has_value() || (abort.sync && !tick_of_clock)) continue;
       if (!Holds(abort.condition, instance->context)) continue;
@@ -1342,7 +1594,6 @@ struct AttemptEvaluation::State {
       fired.operand = *fired.fired;
       Kill(operand);
     }
-    aborts = std::move(kept);
   }
 
   void Kill(const MaybeDone& operand) {
@@ -1356,7 +1607,6 @@ struct AttemptEvaluation::State {
   void Kill(Ref ref) {
     std::optional<Instance> taken = instances.Take(ref);
     if (!taken.has_value()) return;
-    contexts.Release(taken->context);
     std::visit(
         Overloaded{
             [](const SequenceState&) {},
@@ -1366,9 +1616,6 @@ struct AttemptEvaluation::State {
               Kill(connective.rhs);
             },
             [&](const ImplicationState& implication) {
-              for (const ContextId context : implication.matched) {
-                contexts.Release(context);
-              }
               for (const MaybeDone& consequent : implication.consequents) {
                 Kill(consequent);
               }
@@ -1389,6 +1636,28 @@ struct AttemptEvaluation::State {
             },
             [&](const AbortState& abort) { Kill(abort.operand); }},
         taken->state);
+    Recycle(std::move(*taken));
+  }
+
+  // Ends `instance`, whose children have ended or been handed on, keeping the
+  // storage of the lists it held.
+  void Recycle(Instance instance) const {
+    contexts.Release(instance.context);
+    std::visit(
+        Overloaded{
+            [&](ImplicationState& implication) {
+              scratch->spare_consequents.Give(
+                  std::move(implication.consequents));
+            },
+            [&](RangeState& range) {
+              scratch->spare_started.Give(std::move(range.live));
+            },
+            [&](UntilState& until) {
+              scratch->spare_pairs.Give(std::move(until.pairs));
+            },
+            [](SequenceState&) {}, [](NotState&) {}, [](ConnectiveState&) {},
+            [](NextTimeState&) {}, [](AbortState&) {}},
+        instance.state);
   }
 
   // A frame that can match no more -- a side it needs with no partial match
@@ -1402,28 +1671,21 @@ struct AttemptEvaluation::State {
         if (Alive(thread.owner)) MarkSidesLive(thread.owner);
       }
       closed = false;
-      std::vector<Ref> still_open;
-      for (const Ref ref : open_frames) {
+      base::RetainMut(open_frames, [&](Ref ref) {
         const Frame* frame = frames.Get(ref);
-        if (frame == nullptr) continue;
+        if (frame == nullptr) return false;
         const bool ends = frame->first_matched ||
                           !SidesMarked(*frame, frame->live_mark, mark);
         if (ends) {
           CloseFrame(ref);
           closed = true;
-        } else {
-          still_open.push_back(ref);
         }
-      }
-      open_frames = std::move(still_open);
+        return !ends;
+      });
     }
-    for (Thread& thread : next.Take()) {
-      if (Alive(thread.owner)) {
-        next.Add(std::move(thread));
-      } else {
-        Drop(thread);
-      }
-    }
+    next.Retain(
+        [&](const Thread& thread) { return Alive(thread.owner); },
+        [&](Thread& thread) { Drop(thread); });
   }
 
   // Marks the side `owner` names live, and every side holding the frame it
@@ -1451,17 +1713,14 @@ struct AttemptEvaluation::State {
     for (const Thread& thread : next.Threads()) {
       if (property->can_end[thread.node.value]) MarkCanEnd(thread.owner);
     }
-    std::vector<Ref> waiting = open_frames;
+    std::vector<Ref>& waiting = scratch->waiting;
+    waiting.assign(open_frames.begin(), open_frames.end());
     bool passed = true;
     while (passed) {
       passed = false;
-      std::vector<Ref> still_waiting;
-      for (const Ref ref : waiting) {
+      base::RetainMut(waiting, [&](Ref ref) {
         const Frame& frame = *frames.Get(ref);
-        if (!SidesMarked(frame, frame.can_end_mark, mark)) {
-          still_waiting.push_back(ref);
-          continue;
-        }
+        if (!SidesMarked(frame, frame.can_end_mark, mark)) return true;
         const bool goes_on = std::ranges::any_of(
             ThenOf(frame.entered), [&](const support::SequenceEdge& edge) {
               return property->can_end[edge.to.value];
@@ -1478,8 +1737,8 @@ struct AttemptEvaluation::State {
           MarkCanEnd(frame.owner);
           passed = true;
         }
-      }
-      waiting = std::move(still_waiting);
+        return false;
+      });
     }
   }
 
@@ -1526,9 +1785,14 @@ struct AttemptEvaluation::State {
   auto CanJoin(Ref top) -> bool {
     Description described = Describe(top);
     const auto known = property->frame_joins.find(described);
-    if (known != property->frame_joins.end()) return known->second;
-    State run = OnEveryBooleanHolding(*property);
-    const Ref holder = run.AddInstance(run.contexts.Start(), SequenceState{});
+    if (known != property->frame_joins.end()) {
+      scratch->spare_descriptions.Give(std::move(described));
+      return known->second;
+    }
+    const ScratchLoan loan;
+    State run = OnEveryBooleanHolding(*property, loan.Get());
+    const Ref holder =
+        run.AddInstance(run.contexts.Start(run.host), SequenceState{});
     std::vector<std::pair<Ref, Ref>> copied;
     for (const Ref ref : open_frames) {
       const Frame& frame = *frames.Get(ref);
@@ -1542,7 +1806,7 @@ struct AttemptEvaluation::State {
       // Every earlier match of a side is alike on such letters.
       for (std::size_t side = 0; side < frame.held.size(); ++side) {
         if (!frame.held.at(side).empty()) {
-          copy.held.at(side).push_back(run.contexts.Start());
+          copy.held.at(side).push_back(run.contexts.Start(run.host));
         }
       }
       const Ref made = run.frames.Add(std::move(copy));
@@ -1568,7 +1832,7 @@ struct AttemptEvaluation::State {
     for (const Thread& thread : next.Threads()) {
       if (!Within(thread.owner, top)) continue;
       Thread copy = thread;
-      copy.context = run.contexts.Start();
+      copy.context = run.contexts.Start(run.host);
       copy.owner = copied_side(std::get<SideOwner>(thread.owner));
       run.next.Add(std::move(copy));
     }
@@ -1595,7 +1859,7 @@ struct AttemptEvaluation::State {
       return joins;
     };
     while (true) {
-      for (Thread& thread : next.Take()) work.push_back(std::move(thread));
+      next.MoveTo(scratch->work);
       Drain();
       const Frame* frame = frames.Get(joining);
       if (frame != nullptr && frame->joined[0] > 0 && frame->joined[1] > 0) {
@@ -1603,7 +1867,7 @@ struct AttemptEvaluation::State {
       }
       CloseEndedFrames();
       ClearFrameMatches();
-      for (const Thread& thread : visited.Take()) Drop(thread);
+      ForgetVisited();
       if (frames.Get(joining) == nullptr) return found(false);
       Description described = Describe(joining);
       const auto known = property->frame_joins.find(described);
@@ -1621,49 +1885,61 @@ struct AttemptEvaluation::State {
   // so the descriptions are finitely many.
   [[nodiscard]] auto Describe(Ref ref) -> Description {
     const Frame& frame = *frames.Get(ref);
-    Description words{frame.node.value, frame.first_matched ? 1U : 0U};
+    Description words = scratch->spare_descriptions.Take();
+    words.insert(
+        words.end(), {frame.node.value, frame.first_matched ? 1U : 0U});
     words.insert(words.end(), frame.counts.begin(), frame.counts.end());
+    std::vector<Description> parts = scratch->spare_parts.Take();
     const std::size_t sides = SidesOf(frame.entered);
     for (std::size_t side = 0; side < sides; ++side) {
       words.push_back(frame.held.at(side).empty() ? 0U : 1U);
       const Owner owner =
           SideOwner{.frame = ref, .side = static_cast<std::uint8_t>(side)};
-      std::vector<Description> parts;
       for (const Thread& thread : next.Threads()) {
         if (thread.owner != owner) continue;
-        Description part{0, thread.node.value, thread.lo, thread.hi};
+        Description part = scratch->spare_descriptions.Take();
+        part.insert(part.end(), {0U, thread.node.value, thread.lo, thread.hi});
         part.insert(part.end(), thread.counts.begin(), thread.counts.end());
         parts.push_back(std::move(part));
       }
       for (const Ref inner : open_frames) {
         const Frame* entered = frames.Get(inner);
         if (entered == nullptr || entered->owner != owner) continue;
-        Description part{1};
-        const Description described = Describe(inner);
+        Description part = scratch->spare_descriptions.Take();
+        part.push_back(1);
+        Description described = Describe(inner);
         part.insert(part.end(), described.begin(), described.end());
+        scratch->spare_descriptions.Give(std::move(described));
         parts.push_back(std::move(part));
       }
       std::ranges::sort(parts);
-      const auto [repeated, end] = std::ranges::unique(parts);
-      parts.erase(repeated, end);
-      words.push_back(static_cast<std::uint32_t>(parts.size()));
-      for (const Description& part : parts) {
-        words.push_back(static_cast<std::uint32_t>(part.size()));
-        words.insert(words.end(), part.begin(), part.end());
+      const auto distinct_end = std::ranges::unique(parts).begin();
+      words.push_back(static_cast<std::uint32_t>(distinct_end - parts.begin()));
+      for (auto part = parts.begin(); part != distinct_end; ++part) {
+        words.push_back(static_cast<std::uint32_t>(part->size()));
+        words.insert(words.end(), part->begin(), part->end());
       }
+      for (Description& part : parts) {
+        scratch->spare_descriptions.Give(std::move(part));
+      }
+      parts.clear();
     }
+    scratch->spare_parts.Give(std::move(parts));
     return words;
   }
 
   void CloseFrame(Ref ref) {
     std::optional<Frame> frame = frames.Take(ref);
     if (!frame.has_value()) return;
-    for (const auto& side : frame->matched) {
+    for (auto& side : frame->matched) {
       for (const SideMatch& match : side) contexts.Release(match.context);
+      scratch->spare_matches.Give(std::move(side));
     }
-    for (const auto& side : frame->held) {
+    for (auto& side : frame->held) {
       for (const ContextId context : side) contexts.Release(context);
+      scratch->spare_held.Give(std::move(side));
     }
+    scratch->spare_counts.Give(std::move(frame->counts));
   }
 
   // What each open frame matched at this tick and holds for no later one is
@@ -1690,8 +1966,7 @@ struct AttemptEvaluation::State {
       const Running reading = *running;
       const Resolved resolved = ResolveInstance(reading.child);
       if (resolved.forward.has_value()) {
-        const std::optional<Instance> taken = instances.Take(reading.child);
-        contexts.Release(taken->context);
+        Recycle(*instances.Take(reading.child));
         operand = Through(*resolved.forward, reading.keep, reading.carry);
         continue;
       }
@@ -1817,21 +2092,18 @@ struct AttemptEvaluation::State {
   // it is nonvacuous where some consequent instance is.
   auto ResolveImplication(ImplicationState& implication) -> Resolved {
     PropertyOutcome outcome = implication.settled;
-    std::vector<MaybeDone> live;
-    for (MaybeDone& instance : implication.consequents) {
+    base::RetainMut(implication.consequents, [&](MaybeDone& instance) {
       const PropertyOutcome consequent = Resolve(instance);
       if (IsSettled(consequent.answer)) {
         implication.settled.answer =
             std::min(implication.settled.answer, consequent.answer);
         implication.settled.nonvacuous =
             implication.settled.nonvacuous || consequent.nonvacuous;
-      } else {
-        live.push_back(instance);
       }
       outcome.answer = std::min(outcome.answer, consequent.answer);
       outcome.nonvacuous = outcome.nonvacuous || consequent.nonvacuous;
-    }
-    implication.consequents = std::move(live);
+      return !IsSettled(consequent.answer);
+    });
     const bool antecedent_can_end = implication.antecedent_can_end_mark == mark;
     if (antecedent_can_end) {
       outcome.answer = std::min(outcome.answer, PropertyAnswer::kHolds);
@@ -1864,23 +2136,19 @@ struct AttemptEvaluation::State {
         range.first_decided.has_value() ? decides : Reversed(decides);
     std::optional<std::uint64_t> first_decided = range.first_decided;
     std::optional<std::uint64_t> first_nonvacuous = range.first_nonvacuous;
-    std::vector<StartedOperand> live;
-    for (StartedOperand& started : range.live) {
+    base::RetainMut(range.live, [&](StartedOperand& started) {
       const PropertyOutcome outcome = Resolve(started.operand);
       answer = fold(answer, outcome.answer);
       const bool decided = HoldsAsItStands(outcome.answer) == some;
       if (decided) earliest(first_decided, started.offset);
       if (outcome.nonvacuous) earliest(first_nonvacuous, started.offset);
-      if (!IsSettled(outcome.answer)) {
-        live.push_back(started);
-        continue;
-      }
+      if (!IsSettled(outcome.answer)) return true;
       if (outcome.answer == decides) {
         earliest(range.first_decided, started.offset);
       }
       if (outcome.nonvacuous) earliest(range.first_nonvacuous, started.offset);
-    }
-    range.live = std::move(live);
+      return false;
+    });
     const bool more =
         range.max == support::kUnbounded || range.next_offset <= range.max;
     if (more) answer = fold(answer, Unfinished(range.strong));
@@ -1896,48 +2164,54 @@ struct AttemptEvaluation::State {
   // held is read. LRM 16.14.8 v-y: nonvacuous at the first tick an operand is
   // nonvacuous, with q holding at no tick before it and p at every one.
   auto ResolveUntil(UntilState& until) -> Resolved {
-    std::vector<PropertyOutcome> lhs;
-    std::vector<PropertyOutcome> rhs;
+    std::vector<PropertyOutcome>& pair_outcomes = scratch->pair_outcomes;
+    const std::size_t base = pair_outcomes.size();
     for (UntilPair& pair : until.pairs) {
-      lhs.push_back(Resolve(pair.lhs));
-      rhs.push_back(Resolve(pair.rhs));
+      const PropertyOutcome lhs = Resolve(pair.lhs);
+      const PropertyOutcome rhs = Resolve(pair.rhs);
+      pair_outcomes.push_back(lhs);
+      pair_outcomes.push_back(rhs);
     }
+    const auto lhs = [&](std::size_t k) -> const PropertyOutcome& {
+      return pair_outcomes[base + (2 * k)];
+    };
+    const auto rhs = [&](std::size_t k) -> const PropertyOutcome& {
+      return pair_outcomes[base + (2 * k) + 1];
+    };
     for (std::size_t k = 0; k < until.pairs.size(); ++k) {
-      const bool ends = lhs[k].answer == PropertyAnswer::kFails ||
-                        rhs[k].answer == PropertyAnswer::kHoldsStrongly;
+      const bool ends = lhs(k).answer == PropertyAnswer::kFails ||
+                        rhs(k).answer == PropertyAnswer::kHoldsStrongly;
       if (!ends) continue;
       for (std::size_t later = k + 1; later < until.pairs.size(); ++later) {
         Kill(until.pairs[later].lhs);
         Kill(until.pairs[later].rhs);
       }
       until.pairs.resize(k + 1);
-      lhs.resize(k + 1);
-      rhs.resize(k + 1);
       until.stopped = true;
       break;
     }
     PropertyAnswer answer = Unfinished(until.strong);
     for (std::size_t k = until.pairs.size(); k-- > 0;) {
       answer = (until.stopped && k + 1 == until.pairs.size())
-                   ? rhs[k].answer
-                   : std::max(rhs[k].answer, std::min(lhs[k].answer, answer));
+                   ? rhs(k).answer
+                   : std::max(rhs(k).answer, std::min(lhs(k).answer, answer));
     }
     const auto counts = [&](std::size_t k) {
-      return lhs[k].nonvacuous ||
-             (!until.nonvacuous_by_lhs && rhs[k].nonvacuous);
+      return lhs(k).nonvacuous ||
+             (!until.nonvacuous_by_lhs && rhs(k).nonvacuous);
     };
     bool nonvacuous = until.nonvacuous;
     for (std::size_t k = 0; k < until.pairs.size() && !nonvacuous; ++k) {
       nonvacuous = counts(k);
-      if (HoldsAsItStands(rhs[k].answer) || !HoldsAsItStands(lhs[k].answer))
+      if (HoldsAsItStands(rhs(k).answer) || !HoldsAsItStands(lhs(k).answer))
         break;
     }
     // A tick where p held and q failed, both for good, is passed.
     std::size_t passed = 0;
     while (passed < until.pairs.size() &&
            (!until.stopped || passed + 1 != until.pairs.size()) &&
-           lhs[passed].answer == PropertyAnswer::kHoldsStrongly &&
-           rhs[passed].answer == PropertyAnswer::kFails) {
+           lhs(passed).answer == PropertyAnswer::kHoldsStrongly &&
+           rhs(passed).answer == PropertyAnswer::kFails) {
       until.nonvacuous = until.nonvacuous || counts(passed);
       ++passed;
     }
@@ -1945,29 +2219,28 @@ struct AttemptEvaluation::State {
         until.pairs.begin(),
         until.pairs.begin() + static_cast<std::ptrdiff_t>(passed));
     const PropertyOutcome outcome{.answer = answer, .nonvacuous = nonvacuous};
+    Resolved resolved = Answered(outcome);
     // Where p has settled at the tick that stopped the range, q there is the
     // answer.
     if (until.stopped && until.pairs.size() == 1 &&
-        IsSettled(lhs[passed].answer)) {
+        IsSettled(lhs(passed).answer)) {
       const UntilPair last = until.pairs.front();
       until.pairs.clear();
-      return Resolved{
-          .outcome = outcome,
-          .forward = Through(
-              last.rhs, !until.nonvacuous_by_lhs,
-              until.nonvacuous || lhs[passed].nonvacuous)};
+      resolved.forward = Through(
+          last.rhs, !until.nonvacuous_by_lhs,
+          until.nonvacuous || lhs(passed).nonvacuous);
     }
-    return Answered(outcome);
+    pair_outcomes.resize(base);
+    return resolved;
   }
 
-  void Tick(PropertyHost& host_in) {
-    SteppedBy(host_in);
+  void Tick() {
     tick = started ? tick + 1 : 0;
-    work = next.Take();
+    next.MoveTo(scratch->work);
     ReadAbortConditions(true);
     if (!started) {
       started = true;
-      root = Start(program->root, contexts.Start());
+      root = Start(program->root, contexts.Start(host));
     }
     StartDue();
     Drain();
@@ -1975,12 +2248,35 @@ struct AttemptEvaluation::State {
     MarkWhatCanEnd();
     outcome = Resolve(root);
     ClearFrameMatches();
-    for (const Thread& thread : visited.Take()) Drop(thread);
+    ForgetVisited();
   }
 
-  void TestAborts(PropertyHost& host_in) {
+  void ForgetVisited() const {
+    scratch->visited.Clear([&](Thread& thread) { Drop(thread); });
+  }
+
+  // Where an evaluation stands before its first tick, with every list keeping
+  // the storage it grew. What it held still -- the instances, frames and
+  // threads of an attempt disabled before it settled -- ends here, between
+  // ticks, when nothing is held in the worker's lists.
+  void Restart() {
+    Kill(root);
+    for (const Ref ref : open_frames) CloseFrame(ref);
+    next.Clear([&](Thread& thread) { Drop(thread); });
+    instances.Clear();
+    frames.Clear();
+    open_frames.clear();
+    root = MaybeDone{};
+    started = false;
+    tick = 0;
+    mark = 0;
+    outcome = Vacuous(PropertyAnswer::kPending);
+    starting.clear();
+    aborts.clear();
+  }
+
+  void TestAborts() {
     if (!started) return;
-    SteppedBy(host_in);
     ReadAbortConditions(false);
     outcome = Resolve(root);
   }
@@ -1989,10 +2285,11 @@ struct AttemptEvaluation::State {
   // of matches ending at one tick on letters every Boolean holds at.
   static auto FreshIntersectJoins(
       const PreparedProperty& property, SequenceNodeId node) -> bool {
-    State run = OnEveryBooleanHolding(property);
+    const ScratchLoan loan;
+    State run = OnEveryBooleanHolding(property, loan.Get());
     Thread entering;
     entering.node = node;
-    entering.context = run.contexts.Start();
+    entering.context = run.contexts.Start(run.host);
     entering.owner = InstanceOwner{
         .instance = run.AddInstance(entering.context, SequenceState{})};
     entering.counts.assign(property.program.count_slots, 0);
@@ -2071,12 +2368,20 @@ auto AttemptEvaluation::operator=(AttemptEvaluation&&) noexcept
     -> AttemptEvaluation& = default;
 AttemptEvaluation::~AttemptEvaluation() = default;
 
-void AttemptEvaluation::Tick(PropertyHost& host) {
-  state_->Tick(host);
+void AttemptEvaluation::Restart(ContextNumbering contexts) {
+  const State::Stepping stepping(*state_, nullptr, contexts);
+  state_->Restart();
 }
 
-void AttemptEvaluation::TestAborts(PropertyHost& host) {
-  state_->TestAborts(host);
+void AttemptEvaluation::Tick(PropertyHost& host, ContextNumbering contexts) {
+  const State::Stepping stepping(*state_, &host, contexts);
+  state_->Tick();
+}
+
+void AttemptEvaluation::TestAborts(
+    PropertyHost& host, ContextNumbering contexts) {
+  const State::Stepping stepping(*state_, &host, contexts);
+  state_->TestAborts();
 }
 
 auto AttemptEvaluation::Outcome() const -> PropertyOutcome {

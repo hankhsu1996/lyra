@@ -1224,6 +1224,38 @@ auto ProcessLowerer::AttemptsCellOf(hir::ControlledAssertionId assertion) const
   return found->second;
 }
 
+auto ProcessLowerer::EvaluationsCellOf(
+    hir::ControlledAssertionId assertion) const -> const StaticCellBinding& {
+  const auto found = expect_evaluations_.find(assertion);
+  if (found == expect_evaluations_.end()) {
+    throw InternalError(
+        "ProcessLowerer::EvaluationsCellOf: an expect statement was given no "
+        "evaluations to keep between its reaches -- please report this as a "
+        "bug");
+  }
+  return found->second;
+}
+
+auto ProcessLowerer::ContextsCell() const -> const StaticCellBinding& {
+  if (!local_contexts_.has_value()) {
+    throw InternalError(
+        "ProcessLowerer::ContextsCell: a body evaluating a property was given "
+        "no numbering of its contexts -- please report this as a bug");
+  }
+  return *local_contexts_;
+}
+
+auto ProcessLowerer::PropertyLocalCellOf(hir::ProceduralVarId var) const
+    -> const StaticCellBinding& {
+  const auto found = property_locals_.find(var);
+  if (found == property_locals_.end()) {
+    throw InternalError(
+        "ProcessLowerer::PropertyLocalCellOf: a local variable of a property "
+        "was given no cell -- please report this as a bug");
+  }
+  return found->second;
+}
+
 auto ProcessLowerer::ControlPlace(
     const WalkFrame& frame, hir::ControlledAssertionId assertion) const
     -> mir::ExprId {

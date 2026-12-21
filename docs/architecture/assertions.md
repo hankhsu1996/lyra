@@ -108,14 +108,14 @@ conditions causing a queued evaluation attempt" (LRM 16.14.6). That is the only 
 two placements differ, and so there is one start rule.
 
 A declarative assertion is the same statement standing in an `always` procedure (LRM 16.14.5),
-reached at every tick, so its clock's process is where its attempt matures. A procedural assertion's
-`b` is whether control reached the statement, which is no function of the trace, so it is observed
-rather than evaluated, through the queue LRM 16.14.6 describes. That queue is the deferred report's
-(below): the entry is submitted into the region's own list where the statement is reached, records
-the sources that can withdraw it -- the assertion's own label block, the outermost scope of the
-enclosing procedure, and the creating process's execution pass, whose flush points LRM 16.14.6.2
-names -- and acts only if all of them still stand. What a matured entry does is start an attempt
-rather than issue a report. **Where an assertion sits in HIR follows from this, not from the
+reached at every tick, so the tick of its clock is where its attempt begins. A procedural
+assertion's `b` is whether control reached the statement, which is no function of the trace, so it
+is observed rather than evaluated, through the queue LRM 16.14.6 describes. That queue is the
+deferred report's (below): the entry is submitted into the region's own list where the statement is
+reached, records the sources that can withdraw it -- the assertion's own label block, the outermost
+scope of the enclosing procedure, and the creating process's execution pass, whose flush points LRM
+16.14.6.2 names -- and acts only if all of them still stand. What a matured entry does is start an
+attempt rather than issue a report. **Where an assertion sits in HIR follows from this, not from the
 grammar:** an enabling condition that is a position in the control flow is recorded by being at that
 position, so a procedural assertion is a statement; one whose `b` is 1 is a declaration of its
 scope. Neither has an evaluation path the other lacks.
@@ -183,18 +183,22 @@ thread arrived. F.3.4.2 defines `and` over `intersect` with each operand written
 once. `within` and `throughout` are their F.3.4.2 forms over `intersect`. A thread's local variables
 follow F.5.5: each operand of `or` goes on with its own values, and a pair joined by `intersect` or
 `and` goes on with the left one's, taking each variable the right one assigned. A match item runs at
-the end of the match it is attached to, in the order written (LRM 16.10, 16.11). An instance that
-declares local variables starts on its own copy of them: its formals that are local variables first,
-every actual read before any formal is set, then its declaration assignments. A recursive instance
-(LRM 16.12.17) is such an instance of the property it repeats, so a recursion counting down a local
+the end of the match it is attached to, in the order written (LRM 16.10, 16.11); a subroutine call
+among them evaluates what it is passed by value there, and is made in the Reactive region of that
+time step as an execution of its own, as an action block's statement is. An instance that declares
+local variables starts on its own copy of them: its formals that are local variables first, every
+actual read before any formal is set, then its declaration assignments. A recursive instance (LRM
+16.12.17) is such an instance of the property it repeats, so a recursion counting down a local
 formal holds one instance per step that is still unsettled, and an instance whose answer is one
 operand's passes that operand's on.
 
-Advancing is one function at every level: an evaluation's threads go on according to the letter of
-the tick, the same for every evaluation of every attempt. A single merged set per assertion,
-advanced like a state register, fails both joins above. One clocking event per assertion is what
-makes a tick a single advance; a multiclock property (LRM 16.13) is defined by rewriting it into an
-unclocked one over time steps (F.5.1), which belongs in lowering, before this model is reached.
+In the engine, advancing is one function at every level: an evaluation's threads go on according to
+the letter of the tick, the same for every evaluation of every attempt. A single merged set per
+assertion, advanced like a state register, fails both joins above; only a property that has neither
+can be run that way, which is what an obligation is (below). One clocking event per assertion is
+what makes a tick a single advance; a multiclock property (LRM 16.13) is defined by rewriting it
+into an unclocked one over time steps (F.5.1), which belongs in lowering, before this model is
+reached.
 
 ### What an evaluation answers, and when an attempt reports
 
@@ -257,34 +261,67 @@ holds where a strong one does not. An immediate assertion has no vacuous success
 ### Where it runs
 
 **What advances attempts is a synthesized process, one per assertion and clocking event.** It waits
-on the clocking event and, at each tick, submits one closure to the Observed region of that time
-step (LRM 16.5), which opens the matured attempts, advances every live one, and for each that
-resolved submits its action to the Reactive region (LRM 16.14.1), where it starts as an execution of
-no lineage, since an action may wait and two attempts resolving together owe two actions side by
-side. Waking is not evaluating: the process wakes where any value-change wait wakes, and the tick's
-work goes to Observed as a deferred effect, which places evaluation where the standard does without
-the engine learning what an assertion is. Evaluating where the process wakes fails LRM 16.5: the
-values a design writes in Active and NBA are what the region order settles before an assertion
-looks. An attempt as a coroutine fails the merge the three levels rest on: two partial matches have
-to be compared to be merged, and a suspended frame cannot be.
+on the clocking event, and each tick wakes it in the Observed region of that time step (LRM 4.4.2.5,
+16.5), where it advances every live attempt, begins the matured ones and a static assertion's own,
+and for each that resolved with an answer selecting a statement runs that statement in the Reactive
+region (LRM 16.14.1), as an execution of no lineage, since two attempts resolving together owe two
+actions side by side: started where the statement may wait, called to its end where it cannot
+(`scheduling.md`). The statement runs as the procedure whose execution decided it -- the assertion's
+own process, or for a procedural assertion the procedure that queued the attempt -- and draws from
+the generator that execution handed over where the attempt settled, as a deferred assertion's action
+does (LRM 18.14). Where the source writes a `disable iff` or an asynchronous abort, a second process
+waits on what those conditions read and tests them between ticks (LRM 16.12, 16.12.14). An answer
+that selects none -- a success with no pass statement, or an outcome the assertion control turned
+off -- places nothing there, and the statements of one assertion's attempts resolving at one tick
+are run by one entry in the region, in the order their attempts resolved. Where a satisfied wait
+places the process is chosen where the process is registered, as a clocking block's sampling is
+placed at the occurrence, so the engine learns nothing of what an assertion is. Waking it in the
+Active region fails LRM 16.5: the values a design writes in Active and NBA are what the region order
+settles before an assertion looks, and handing the tick on from there to Observed costs a second
+context and a kept effect on every tick, for nothing the standard asks. An attempt as a coroutine
+fails the merge the three levels rest on: two partial matches have to be compared to be merged, and
+a suspended frame cannot be.
 
-**The property is compiled to a program at HIR-to-MIR, and one engine in the library runs every
-program.** HIR holds the sequence and property tree as LRM 16.7 and 16.12 write it, which is what
-the user wrote (`hir.md`). Every range bound and repetition count is an elaboration-time constant
-(LRM 16.7), so the lowering compiles the tree to a program as a regular-expression library compiles
-a pattern: the parts of each sequence and property and how they connect, every bound a number in it.
-The design carries the program as a constant, and the engine, compiled once into the runtime, states
-what each operator means (Annex F) for every assertion. A named sequence or property instance enters
-its declaration instantiated, the body with the actuals substituted (F.4.1), as a call of a template
-enters its specialization; a recursive one enters again the instantiation it stands within, so that
-one is a part of the program entered from more than one place. So what a build writes for an
-assertion follows its text and none of its bounds. A matcher generated for each assertion fails
-that: it is several hundred statements beside the text, paid by every assertion of a design that
-states them by the thousand.
+**The property is compiled to a program at HIR-to-MIR, and what runs it each tick is chosen by the
+program's shape.** HIR holds the sequence and property tree as LRM 16.7 and 16.12 write it, which is
+what the user wrote (`hir.md`). Every range bound and repetition count is an elaboration-time
+constant (LRM 16.7), so the lowering compiles the tree to a program as a regular-expression library
+compiles a pattern: the parts of each sequence and property and how they connect, every bound a
+number in it. The design carries the program as a constant. A named sequence or property instance
+enters its declaration instantiated, the body with the actuals substituted (F.4.1), as a call of a
+template enters its specialization; a recursive one enters again the instantiation it stands within,
+so that one is a part of the program entered from more than one place. So what a build writes for an
+assertion follows its text and none of its bounds.
+
+What a tick costs is held to what a person writing the same check by hand would pay, so the program
+is run in one of three ways, each the one such a person would write for its shape:
+
+- **A one-tick property**, which settles at the tick it begins -- one with no temporal operator,
+  such as `a |-> b` -- is a check written as code, as a deferred immediate assertion's is. The
+  attempt's closure answers the tick's outcome directly, reading each Boolean only where the answer
+  still depends on it, so the property's connectives carry vacuity as LRM 16.14.8 says, and no
+  attempt is held past its tick.
+- **An obligation** -- a trigger Boolean, or none, then a delay window `##[m:n]` or `##[m:$]`, then
+  a target Boolean, with no local variable and no match item -- is a queue of the ticks it was
+  triggered at, each with what its control allowed as it began (LRM 20.11). Every entry waits the
+  same window, so the oldest is always the next to fail and the entries inside the window are a run
+  at the front: a tick reads the target only where the front is inside its window, and settles as
+  many entries as it reports. This is the fixed-timeout timer queue. It runs a static assertion's
+  attempts, which share one closure; a procedural assertion's attempts each hold what they saved,
+  which their action may read, so they run as the third way.
+- **Every other property** is run by one engine in the library, compiled once into the runtime,
+  which states what each operator means (Annex F) for every assertion, by the three levels above.
+
+Which way runs a program is a function of the program alone, asked by the lowering to write the
+closure's answer to it and by the library to choose how to run it, as a calling convention is
+computed by caller and callee from one signature, so nothing crosses between them for it. The first
+two are written as code because the code is no larger than the Booleans it reads; a matcher
+generated for every property is several hundred statements beside the text, paid by every assertion
+of a design that states them by the thousand, so the general case stays in the library.
 
 **The design's expressions stay generated code, and the attempts are runtime storage.** The program
 names each Boolean and each action -- a match item, a declaration assignment, the setting of a
-formal, a join -- by number, and never reads a value of the design. Each attempt is a closure, the
+formal, a join -- by number, and never reads a value of the design. Each attempt asks a closure, the
 attempt's code bound to the values it was made with, one type per statement and any number of values
 of it; it answers the engine's questions about one numbered Boolean or action on one thread's
 values, and whatever else reads what an attempt saved -- a test of the disable condition, the
@@ -299,14 +336,26 @@ holds a share, because the values a thread arrives with decide the merge before 
 an action always writes a copy. The program states, for each part, the variables a later read can
 see from there. The engine names that set when it asks the closure whether two contexts are one, and
 the closure compares those variables alone. How many attempts are live and how many threads each
-carries is storage belonging to whatever replicates the statement, as its control does. A MIR node
+carries is storage belonging to whatever replicates the statement, as its control does. That storage
+keeps what a settled attempt leaves for the next one, as a regular-expression engine keeps its
+working state between searches: the attempt's evaluation, every list inside it, and the block its
+closure lay in. So once as many of an assertion's attempts have been in flight together as ever will
+be, it allocates nothing per tick, but for the values of a property's local variables, which an
+attempt holds for as long as it must remember them. An attempt begins in the evaluation the last
+settled one left and takes its first tick there, and is kept in flight only where that tick leaves
+it unsettled. A static assertion saves nothing, so all its attempts read the design through one
+closure, made where its process starts. What a tick works through and leaves empty belongs to the
+thread running ticks, not to any evaluation: it is lent to each tick, as a regular-expression
+engine's pool lends a search its cache, so an attempt that is waiting keeps none of it. A MIR node
 for a sequence, a property or an attempt fails `mir.md`'s mechanical translation, and an engine
 reading the design's expressions would be an interpreter inside a compiler. MIR gains one library
 type, the member holding an assertion's attempts, and LIR nothing.
 
 **The disable condition reads current values, not sampled ones** (LRM 16.12), tested from the start
 of the attempt in the Observed region through its end inclusive. A disabled evaluation is a third
-outcome, neither success nor failure, and runs no action statement (LRM 16.14.1).
+outcome, neither success nor failure, and runs no action statement (LRM 16.14.1). Each attempt is
+tested on its own, but one that reads no value an attempt saved has one answer for all of them at a
+moment, so it is asked once per test and that answer is read for every attempt in flight.
 
 ### The expect statement
 
@@ -319,12 +368,16 @@ being evaluated when the process stops waiting. So the wait is what watches the 
 disable condition while the process is parked: a tick is handed to the Observed region of now and a
 change the disable condition reads to the Active region, each through a queue node the wait holds,
 running code of the waiting body bound to its frame. The wait is a local of that frame, so ending
-the scope takes the queued work with it. The process is woken once, by the answer, into the region
-its own set runs woken work in; a disabled attempt answers nothing and wakes nothing. Waking the
-process at each tick to step the attempt fails LRM 16.5 for a program's process, which would run
-after the Observed region it is evaluated in. A clocking event only the waiting process could decide
-has nothing to watch it and is refused. A sequence standing as the property is read strongly
-(F.3.4.3.1).
+the scope takes the queued work with it. The evaluation the wait holds -- the prepared property, the
+attempt's state, the block its closure is made in -- belongs to the statement, which keeps one per
+process waiting at it at once: a reach takes a free one and builds one only where none is, and the
+wait gives it back as it ends, its attempt ended and its contexts returned, so a statement reached
+in a loop allocates nothing once its first reach has. The process is woken once, by the answer, into
+the region its own set runs woken work in; a disabled attempt answers nothing and wakes nothing.
+Waking the process at each tick to step the attempt fails LRM 16.5 for a program's process, which
+would run after the Observed region it is evaluated in. A clocking event only the waiting process
+could decide has nothing to watch it and is refused. A sequence standing as the property is read
+strongly (F.3.4.3.1).
 
 ## Deferred reports
 
@@ -381,11 +434,13 @@ only if every one still stands.** The assertion's own label block and the outerm
 enclosing procedure are recorded as a `disable` target's cancellation source and the generation
 captured from it, so a `disable` withdraws a report through the one act it already performs,
 advancing its target's generation, and no second cancellation mechanism stands beside it. The
-process's execution pass is a token the reports hold and a flush point marks withdrawn; the process
-going away withdraws nothing, since termination is no flush point and a report queued in a body's
-last pass still matures. The generation of the statement's assertion control is a fourth source,
-which a Kill advances (below). What a report records is per construct, which is how one queue serves
-two clauses: a deferred assertion records all of them, a violation report its process pass and its
+process's execution pass is a token the reports hold and a flush point marks withdrawn. A flush
+point that finds no report holding the pass leaves it standing for the next pass, so a process whose
+reports all mature between its flush points makes one token, not one per pass. The process going
+away withdraws nothing, since termination is no flush point and a report queued in a body's last
+pass still matures. The generation of the statement's assertion control is a fourth source, which a
+Kill advances (below). What a report records is per construct, which is how one queue serves two
+clauses: a deferred assertion records all of them, a violation report its process pass and its
 control. One validity token per process alone fails LRM 16.4.4, since it cannot tell one assertion's
 reports from another's. A cancellation source that notifies its dependents fails twice: it has to
 find them, and it is one-shot, where a scope a `disable` ended is live again when next entered.
@@ -395,16 +450,18 @@ hold it is committed to its acting region and the record dropped, after which ne
 nor a re-execution reaches it. The observed form's residual glitch is reproduced, not removed:
 removing it would answer differently from the standard.
 
-**The action is a body of its own, built where the statement is and started once it is due.** The
-action is one subroutine call, and the subroutine may be a task, so what a report carries is a body
-started at maturity as an execution of no lineage in the region it acts in (`scheduling.md`). It
-takes the scope of what reached the statement and a generator that one hands over. Each argument the
-call reads as a value is evaluated at the statement and carried in, as a C++ lambda's init-capture
-is, and one it designates -- a `ref` or `const ref` actual -- is designated in the body when the
-call runs; arguments are evaluated on every outcome that selects the action, so a flush discards the
-call and keeps their effects. The default report is the same shape with no call, and a deferred
-`cover` holds back the hit it records with its statement, so a withdrawn report credits nothing. MIR
-states the deferred action and where it matures, as a callable and a call, and nothing of sources,
+**The action is a body of its own, built where the statement is and run once it is due.** The action
+is one subroutine call, and the subroutine may be a task, so what a report carries is a body run at
+maturity as an execution of no lineage in the region it acts in (`scheduling.md`). A body that can
+stop is started as a process with a frame of its own; one that cannot is called to its end, made
+where the assertion's control keeps it in the effects of the region it matures in. It takes the
+scope of what reached the statement and a generator that one hands over. Each argument the call
+reads as a value is evaluated at the statement and carried in, as a C++ lambda's init-capture is,
+and one it designates -- a `ref` or `const ref` actual -- is designated in the body when the call
+runs; arguments are evaluated on every outcome that selects the action, so a flush discards the call
+and keeps their effects. The default report is the same shape with no call, and a deferred `cover`
+holds back the hit it records with its statement, so a withdrawn report credits nothing. MIR states
+the deferred action and where it matures, as a callable and a call, and nothing of sources,
 generations or queues.
 
 ## Assertion control
