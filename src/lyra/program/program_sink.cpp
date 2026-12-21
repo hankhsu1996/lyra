@@ -1096,8 +1096,7 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_randomize_object", &lyra_rt_randomize_object);
   add("lyra_rt_randomize_object_listed", &lyra_rt_randomize_object_listed);
   add("lyra_rt_randomize_scope", &lyra_rt_randomize_scope);
-  add("lyra_rt_randomize_list", &lyra_rt_randomize_list);
-  add("lyra_rt_randomize_list_randc", &lyra_rt_randomize_list_randc);
+  add("lyra_rt_randomize_list_part", &lyra_rt_randomize_list_part);
   add("lyra_rt_randomize_list_bits", &lyra_rt_randomize_list_bits);
   add("lyra_rt_randomize_list_bits_randc", &lyra_rt_randomize_list_bits_randc);
   add("lyra_rt_randomize_reach_objects", &lyra_rt_randomize_reach_objects);
@@ -1106,17 +1105,21 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_constraint_members", &lyra_rt_constraint_members);
   add("lyra_rt_constraint_rand", &lyra_rt_constraint_rand);
   add("lyra_rt_constraint_randc", &lyra_rt_constraint_randc);
-  add("lyra_rt_random_walk_fixed_array", &lyra_rt_random_walk_fixed_array);
+  add("lyra_rt_random_walk_mode", &lyra_rt_random_walk_mode);
+  add("lyra_rt_random_walk_array", &lyra_rt_random_walk_array);
   add("lyra_rt_random_walk_resizable_array",
       &lyra_rt_random_walk_resizable_array);
   add("lyra_rt_random_walk_enter", &lyra_rt_random_walk_enter);
+  add("lyra_rt_random_walk_enter_entry", &lyra_rt_random_walk_enter_entry);
+  add("lyra_rt_random_walk_enter_member", &lyra_rt_random_walk_enter_member);
+  add("lyra_rt_random_walk_members", &lyra_rt_random_walk_members);
+  add("lyra_rt_random_walk_visits_values", &lyra_rt_random_walk_visits_values);
   add("lyra_rt_random_walk_leave", &lyra_rt_random_walk_leave);
   add("lyra_rt_random_walk_leaf", &lyra_rt_random_walk_leaf);
   add("lyra_rt_random_walk_end", &lyra_rt_random_walk_end);
   add("lyra_rt_constraint_variable", &lyra_rt_constraint_variable);
   add("lyra_rt_constraint_constant", &lyra_rt_constraint_constant);
   add("lyra_rt_randomize_nested", &lyra_rt_randomize_nested);
-  add("lyra_rt_randomize_list_nested", &lyra_rt_randomize_list_nested);
   add("lyra_rt_constraint_block_enabled", &lyra_rt_constraint_block_enabled);
   add("lyra_rt_static_constraint_block_enabled",
       &lyra_rt_static_constraint_block_enabled);

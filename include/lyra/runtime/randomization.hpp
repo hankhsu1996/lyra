@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -8,7 +9,8 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
-#include <unordered_set>
+#include <utility>
+#include <variant>
 #include <vector>
 
 #include "lyra/runtime/constraint_cycle.hpp"
@@ -57,74 +59,113 @@ class RandomizeSettings {
   bool past_budget_reported_ = false;
 };
 
-// A random variable as whatever keeps something of it names it: the variable
-// the source declares, by where its storage lies, and the positions that reach
-// an element of it, at any depth, empty for the variable itself. An owner
-// keeping modes and cycles names a property by its offset within its object,
-// where every property lies at a place its class fixes, so a copy of the
-// object (LRM 8.12) names its own alike, and a static property by its address;
-// a call, which spans objects, names every variable it holds by its address.
-// An element is named by its positions rather than its own storage, which
-// moves when an array holding it is resized and is then free for another
-// variable (LRM 18.8).
+// A part of a random variable as its owner names it: the variable the source
+// declares, then the steps that reach the part from it, none for the variable
+// itself. A random variable is a tree of parts (LRM 18.4): a structure's
+// members, an array's elements, an associative array's entries. An owner names
+// a property by its offset within its object, where every property lies at a
+// place its class fixes, so a copy of the object (LRM 8.12) names its own
+// alike, and any other variable by its address. A part is named by its steps
+// rather than its own storage, which moves when an array holding it is resized
+// and is then free for another part (LRM 18.8). An entry is named by its index
+// (LRM 7.8), as the words that order it, since it has no position.
 struct RandomVariablePath {
+  struct Member {
+    std::uint32_t member;
+    auto operator==(const Member&) const -> bool = default;
+  };
+  struct Element {
+    std::size_t position;
+    auto operator==(const Element&) const -> bool = default;
+  };
+  struct Entry {
+    std::vector<std::uint64_t> index;
+    auto operator==(const Entry&) const -> bool = default;
+  };
+  using Step = std::variant<Member, Element, Entry>;
+
   std::uintptr_t declared;
-  std::vector<std::size_t> positions;
+  std::vector<Step> steps;
 
   auto operator==(const RandomVariablePath&) const -> bool = default;
 
-  // The same path one position deeper.
-  [[nodiscard]] auto Into(std::size_t position) const -> RandomVariablePath {
+  // The same path one step deeper.
+  [[nodiscard]] auto Into(Step step) const -> RandomVariablePath {
     RandomVariablePath deeper = *this;
-    deeper.positions.push_back(position);
+    deeper.steps.push_back(std::move(step));
     return deeper;
   }
 
+  // Whether this path is `other` or reaches a part within it.
+  [[nodiscard]] auto Within(const RandomVariablePath& other) const -> bool {
+    return declared == other.declared && steps.size() >= other.steps.size() &&
+           std::ranges::equal(
+               std::span(steps).first(other.steps.size()), other.steps);
+  }
+
   struct Hash {
-    auto operator()(const RandomVariablePath& path) const -> std::size_t {
-      std::size_t h = std::hash<std::uintptr_t>{}(path.declared);
-      for (const std::size_t position : path.positions) {
-        h = (h ^ position) * 0x100000001b3ULL;
-      }
-      return h;
-    }
+    auto operator()(const RandomVariablePath& path) const -> std::size_t;
   };
 };
 
-// What one owner keeps of its randomization between calls: which of its
-// random variables and constraint blocks are switched off (LRM 18.8, 18.9),
-// and where each of its `randc` variables is in its cycle (LRM 18.4.2). An
+class RandomizationModes;
+
+// A part of a random variable as a call names it, across every owner it
+// reaches: whose part it is, and the path that owner names it by.
+struct RandomPart {
+  RandomizationModes* owner = nullptr;
+  RandomVariablePath path;
+
+  auto operator==(const RandomPart&) const -> bool = default;
+
+  struct Hash {
+    auto operator()(const RandomPart& part) const -> std::size_t;
+  };
+};
+
+// What one owner keeps of its randomization between calls: which parts of its
+// random variables and which constraint blocks are switched off (LRM 18.8,
+// 18.9), and where each of its `randc` parts is in its cycle (LRM 18.4.2). An
 // object keeps one for its own properties and blocks; the run keeps one for
 // every static property and static block, whose state every object of the
 // class shares (LRM 18.4.2, 18.5.10).
 //
-// A variable is named by a `RandomVariablePath`, and a block by its name, which
-// is one block's across a class and every class extending it (LRM 18.5.2).
-// Every variable and every block starts on, so only those switched away from
-// the owner's default are kept.
+// A part of a variable is named by a `RandomVariablePath`, and a block by its
+// name, which is one block's across a class and every class extending it (LRM
+// 18.5.2). Switching a part switches every part within it, and switching the
+// owner switches every part it has (LRM 18.8), so a part's mode is what the
+// latest call reaching it set: the setting kept for the nearest part around it,
+// itself included, and the owner's otherwise. A setting is kept only for a
+// part a call named, and one call replaces every setting within the part it
+// names, so what is kept grows with the calls a program makes and never with
+// how many parts a call reaches. A block's mode is the setting kept for it,
+// and the owner's otherwise (LRM 18.9).
 class RandomizationModes {
  public:
-  [[nodiscard]] auto RandEnabled(const RandomVariablePath& variable) const
-      -> bool;
-  void SetRand(const RandomVariablePath& variable, bool on);
+  [[nodiscard]] auto RandEnabled(const RandomVariablePath& part) const -> bool;
+  void SetRand(const RandomVariablePath& part, bool on);
   void SetAllRand(bool on);
+  // The array at `array` holds only its first `count` elements now, so the
+  // mode and the cycle of every part within a later element are forgotten: an
+  // element it gains later is new, and starts on (LRM 18.4).
+  void ForgetFrom(const RandomVariablePath& array, std::size_t count);
 
   [[nodiscard]] auto ConstraintEnabled(const std::string& block) const -> bool;
   void SetConstraint(const std::string& block, bool on);
   void SetAllConstraints(bool on);
 
-  // The cycle of the `randc` variable `variable`, over the positions `width`
-  // bits hold or the first `count` of them.
+  // The cycle of the `randc` part `part`, over the positions `width` bits
+  // hold or the first `count` of them.
   [[nodiscard]] auto CycleOf(
-      const RandomVariablePath& variable, std::uint64_t width,
+      const RandomVariablePath& part, std::uint64_t width,
       std::optional<std::uint64_t> count) -> ConstraintCycle&;
 
  private:
   bool rand_default_ = true;
-  std::unordered_set<RandomVariablePath, RandomVariablePath::Hash>
-      rand_flipped_;
+  std::unordered_map<RandomVariablePath, bool, RandomVariablePath::Hash>
+      rand_settings_;
   bool constraint_default_ = true;
-  std::unordered_set<std::string> constraint_flipped_;
+  std::unordered_map<std::string, bool> constraint_settings_;
   std::unordered_map<
       RandomVariablePath, ConstraintCycle, RandomVariablePath::Hash>
       cycles_;

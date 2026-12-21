@@ -32,66 +32,50 @@ namespace lyra::runtime {
 
 class RuntimeEffects;
 
-// What a part of a random variable takes from the variable it lies in, as its
+// What a part of a random variable takes from the parts around it, as its
 // type's code walks it: the path its owner keeps its mode and its cycle under,
-// whether every array it lies in is chosen, the members of the enumeration it
-// is where it is one, and the innermost array around it whose size the
-// program chooses.
+// how it is declared random, which an array passes to its elements and a
+// structure decides member by member (LRM 18.4), the members of the
+// enumeration it is where it is one, the innermost array around it whose size
+// the program chooses, and whether it lies within a part the call lists (LRM
+// 18.11).
 struct DeclaredPart {
   RandomVariablePath path;
-  bool enabled = false;
+  support::RandomQualifier qualifier = support::RandomQualifier::kNone;
   const value::Enumeration* members = nullptr;
   std::optional<std::int64_t> within;
-
-  // The part at `position` of this one, where whether this one is chosen is
-  // `chosen` and `array` is the array around that part whose size the program
-  // chooses.
-  [[nodiscard]] auto Into(
-      std::size_t position, bool chosen,
-      std::optional<std::int64_t> array) const -> DeclaredPart {
-    return DeclaredPart{
-        .path = path.Into(position),
-        .enabled = chosen,
-        .members = members,
-        .within = array};
-  }
-};
-
-// A declaring walk chooses each value it reaches as the source declares it,
-// where its owner's mode is on (LRM 18.4, 18.8).
-struct DeclaringWalk {
-  support::RandomQualifier declared = support::RandomQualifier::kNone;
-};
-// A listing walk chooses the whole of each value it reaches, or, where the
-// call names bits of an integral variable, only those bits; cyclically where
-// the value is declared `randc`, which a list does not change (LRM 18.11).
-struct ListingWalk {
-  std::optional<value::BitPositions> chosen_bits;
-  support::RandomQualifier declared = support::RandomQualifier::kNone;
-};
-// A nesting walk joins the object each handle it reaches names, where the
-// handle's mode is on, or, where the call lists the handle, whatever its mode
-// (LRM 18.11).
-struct NestingWalk {
   bool listed = false;
 };
-// What a walk of a random variable is for (LRM 18.4, 18.11).
-using WalkPurpose = std::variant<DeclaringWalk, ListingWalk, NestingWalk>;
+
+// A declaring walk declares each value it reaches, chosen where the call
+// chooses it (LRM 18.4, 18.8, 18.11), cyclically where it is declared `randc`;
+// of an integral variable whose bits the call names, only those bits.
+struct DeclaringWalk {
+  std::optional<value::BitPositions> chosen_bits;
+};
+// A nesting walk joins the object each handle it reaches names, where the
+// call chooses the handle (LRM 18.4, 18.11).
+struct NestingWalk {};
+// A mode walk reaches one part and chooses nothing: the part a `rand_mode()`
+// call names, to switch its mode or answer it (LRM 18.8), or one a call lists
+// (LRM 18.11).
+struct ModeWalk {};
+// What a walk of a random variable is for (LRM 18.4, 18.8, 18.11).
+using WalkPurpose = std::variant<DeclaringWalk, NestingWalk, ModeWalk>;
 
 // One part of a walk: what it takes from the parts around it, and, once it is
-// an array, whether its elements are chosen and the array around them whose
-// size the program chooses.
+// an array, the array around its elements whose size the program chooses.
 struct WalkedPart {
   DeclaredPart part;
-  bool elements_chosen = false;
   std::optional<std::int64_t> elements_within;
 };
 
-// The walk in progress: what it is for, the whole variable it began on, whose
-// owner keeps the mode of every part, and the parts it is inside.
+// The walk in progress: what it is for, the whole variable it began on, the
+// owner that keeps the mode of every part of it, and the parts it is inside.
 struct RandomWalk {
   WalkPurpose purpose;
   ErasedReference whole;
+  RandomizationModes* modes = nullptr;
   std::vector<WalkedPart> parts;
 };
 
@@ -219,52 +203,55 @@ class ConstraintProblem final : public GcObject {
   [[nodiscard]] auto MembersOf(const ErasedReference& lent) const
       -> const value::Enumeration*;
 
-  // A variable the call lists, chosen whether or not it is declared random
-  // (LRM 18.11, 18.12), as an integral part of one at `path`, of the
-  // enumeration `members` declares where it is one, running through `cycle`
-  // where it is declared `randc`: an element of the array `within` answers
-  // where it is one of an array whose size the program chooses. Only
-  // `chosen_bits` of it are chosen where the call names bits of it, the rest
-  // held as they are. And such an array, listed, lying within the array
-  // `within` where it lies within one, answered as which array it is.
-  void List(
-      const ErasedReference& lent, const RandomVariablePath& path,
-      const void* value, const value::ValueType& type, ConstraintCycle* cycle,
-      const value::Enumeration* members, std::optional<std::int64_t> within,
-      std::optional<value::BitPositions> chosen_bits);
-  [[nodiscard]] auto ListArray(
-      const ErasedReference& whole, const RandomVariablePath& path,
-      ArrayResizer resize, std::optional<std::int64_t> within) -> std::int64_t;
-  // Once every variable is listed, and before any constraint reads one, each
-  // bit of a listed variable the call did not choose holds what it holds now
-  // (LRM 18.3: as two-state), a constant to whatever reads it.
+  // The part `part` is one the call lists of the object or the scope it is
+  // made on (LRM 18.11, 18.12), stated before any walk reaches it, so every
+  // part within it is chosen whichever walk reaches it first. Whether the
+  // call lists the part the owner `owner` names by `path`, itself.
+  void ListPart(const RandomPart& part);
+  [[nodiscard]] auto ListsPart(
+      const RandomizationModes* owner, const RandomVariablePath& path) const
+      -> bool;
+  // Once every variable the call lists is declared, and before any constraint
+  // reads one, each bit of one the call names only some bits of, and did not
+  // choose, holds what it holds now (LRM 18.3: as two-state), a constant to
+  // whatever reads it.
   void HoldWhatIsNotChosen();
 
-  // The storage `lent` names, the part at `path`, holding `value` now, of the
-  // integral type `type`, declared random as `declared` says with its mode
-  // `enabled`; `cycle` is the order a `randc` variable runs through, which its
-  // owner keeps; `members`, where the variable's type is an enumeration, the
+  // The storage `lent` names, the part `part`, holding `value` now, of the
+  // integral type `type`, which the call chooses where `chosen` is set;
+  // `cycle` is the order a `randc` variable runs through, which its owner
+  // keeps; `members`, where the variable's type is an enumeration, the
   // members it declares. Every random variable is declared before any
   // constraint names one, so a constraint never reads one as the value it
-  // holds. Storage declared already stays as it was. `within` is the array the
+  // holds. Where the call names bits of it, only `chosen_bits` of it are
+  // chosen, the rest held as they are (LRM 18.11); storage declared already
+  // is chosen as each declaration choosing it says. `within` is the array the
   // storage is an element of, where it is an element of one declared as an
   // array is below.
   void Declare(
-      const ErasedReference& lent, const RandomVariablePath& path,
-      const void* value, const value::ValueType& type,
-      support::RandomQualifier declared, bool enabled, ConstraintCycle* cycle,
+      const ErasedReference& lent, const RandomPart& part, const void* value,
+      const value::ValueType& type, bool chosen, ConstraintCycle* cycle,
       const value::Enumeration* members,
-      std::optional<std::int64_t> within = std::nullopt);
+      std::optional<std::int64_t> within = std::nullopt,
+      std::optional<value::BitPositions> chosen_bits = std::nullopt);
+  // Whether the call chooses a part declared random as `declared` says, its
+  // mode `enabled`: a part of the object the call is made on, or of the scope
+  // `std::randomize()` is called in, where it lies within a part the call
+  // lists, as `listed` says, if the call lists any (LRM 18.11, 18.12); and
+  // any other part as its declaration and its mode say (LRM 18.8). A step may
+  // hold it all the same.
+  [[nodiscard]] auto Chosen(
+      support::RandomQualifier declared, bool enabled, bool listed) const
+      -> bool;
 
-  // A dynamic array or a queue declared random (LRM 18.4), the part at
-  // `path`, answered as which array it is; its elements are declared after it,
-  // within it. Whether its size is chosen is whether a constraint names it and
-  // its mode is `enabled`. `within` is the array it is an element of, where it
-  // lies in one whose size the program chooses.
+  // A dynamic array or a queue declared random (LRM 18.4), the part `part`,
+  // answered as which array it is; its elements are declared after it, within
+  // it. Its size is chosen where the call chooses the array, as `chosen`
+  // says, and a constraint names it. `within` is the array it is an element
+  // of, where it lies in one whose size the program chooses.
   [[nodiscard]] auto DeclareArray(
-      const ErasedReference& whole, const RandomVariablePath& path,
-      ArrayResizer resize, bool enabled, std::optional<std::int64_t> within)
-      -> std::int64_t;
+      const ErasedReference& whole, const RandomPart& part, ArrayResizer resize,
+      bool chosen, std::optional<std::int64_t> within) -> std::int64_t;
   // The term for the size of the array the storage `whole` names, holding
   // `count` elements now: a variable where the call may choose it, and the
   // size it has otherwise. A size is chosen only where some constraint reads
@@ -293,14 +280,11 @@ class ConstraintProblem final : public GcObject {
   // A `foreach` or a reduction over the array `array` names, whose size is
   // open, is stated once that size is chosen and held (LRM 18.5.7.1).
   void Iterate(const ErasedReference& array);
-  // The array the storage `array` names is walked as a part of a variable
-  // declared random as `declared` says, its elements chosen where `enabled`
-  // is set, or as a part of one the call lists; whether the call chooses its
-  // elements decides what reading one it does not hold is (LRM 18.5.12).
-  void DeclareElementsOf(
-      const ErasedReference& array, support::RandomQualifier declared,
-      bool enabled);
-  void ListElementsOf(const ErasedReference& array);
+  // The array the storage `array` names is walked as a part of a random
+  // variable, its elements chosen where `chosen` is set; whether the call
+  // chooses its elements decides what reading one it does not hold is (LRM
+  // 18.5.12).
+  void DeclareElementsOf(const ErasedReference& array, bool chosen);
   // The constraints stated between these two are within a `foreach` over the
   // array `array` names.
   void EnterIteration(const ErasedReference& array);
@@ -523,16 +507,15 @@ class ConstraintProblem final : public GcObject {
   void MarkPrepared() {
     ++prepared_;
   }
-  // The array of handles the storage `array` names, the part at `path`, its
-  // mode `enabled`, lying within the array `within` where it lies within one,
-  // walked to join the objects its elements name (LRM 18.4), answered as
-  // which array it is: where the call may choose its size, the objects join
-  // once the size is chosen and held, since which objects join is settled
-  // before any constraint of theirs is solved (LRM 18.6.2).
+  // The array of handles the storage `array` names, the part `part`, chosen
+  // where `chosen` is set, lying within the array `within` where it lies
+  // within one, walked to join the objects its elements name (LRM 18.4),
+  // answered as which array it is: where the call may choose its size, the
+  // objects join once the size is chosen and held, since which objects join
+  // is settled before any constraint of theirs is solved (LRM 18.6.2).
   [[nodiscard]] auto JoinsElementsOf(
-      const ErasedReference& array, const RandomVariablePath& path,
-      ArrayResizer resize, bool enabled, std::optional<std::int64_t> within)
-      -> std::int64_t;
+      const ErasedReference& array, const RandomPart& part, ArrayResizer resize,
+      bool chosen, std::optional<std::int64_t> within) -> std::int64_t;
   // Whether the objects named by elements lying within the array `array` join
   // once the size of it, or of an array around it, is held, rather than now.
   [[nodiscard]] auto JoinsLater(std::int64_t array) const -> bool;
@@ -582,7 +565,7 @@ class ConstraintProblem final : public GcObject {
     // The part of a random variable it is, which a step holds it by; none for
     // a variable the source does not declare random and the call does not
     // list.
-    std::optional<RandomVariablePath> path = std::nullopt;
+    std::optional<RandomPart> part = std::nullopt;
   };
   // An array whose size the program chooses: its elements, and the variable
   // its size is where a constraint reads it while the call may choose it. A
@@ -590,7 +573,7 @@ class ConstraintProblem final : public GcObject {
   // description stated again.
   struct RandomArray {
     ErasedReference whole;
-    RandomVariablePath path;
+    RandomPart part;
     ArrayResizer resize;
     bool enabled;
     // The array it lies within, where it lies within one whose size the
@@ -640,14 +623,9 @@ class ConstraintProblem final : public GcObject {
   // for.
   [[nodiscard]] auto ChooseDistributions(CircuitLiteral& condition) -> bool;
 
-  // Whether the call chooses the storage `storage` as its declaration, its
-  // mode and the call's list say; a step may hold it all the same.
-  [[nodiscard]] auto Chosen(
-      support::RandomQualifier declared, bool enabled,
-      const void* storage) const -> bool;
-  // A new variable, the part at `path` where it is one, answering its term.
+  // A new variable, the part `part` where it is one, answering its term.
   auto AddVariable(
-      const ErasedReference& lent, std::optional<RandomVariablePath> path,
+      const ErasedReference& lent, std::optional<RandomPart> part,
       const void* value, const value::ValueType& type, bool random,
       ConstraintCycle* cycle, const value::Enumeration* members)
       -> std::int64_t;
@@ -813,9 +791,10 @@ class ConstraintProblem final : public GcObject {
   std::unordered_map<GcObject*, std::vector<GcObject*>> reaches_;
   // The object whose random variables and handles are being stated.
   GcObject* stating_ = nullptr;
-  // The storage the call lists of the calling object or scope, where it lists
-  // any.
-  std::optional<std::unordered_set<const void*>> listed_;
+  // The parts the call lists of the calling object or scope, where it lists
+  // any: one for each variable it names, few enough to be looked through one
+  // by one.
+  std::optional<std::vector<RandomPart>> listed_;
   ConstraintCircuit circuit_;
   std::vector<StatedTerm> terms_;
   std::vector<Variable> variables_;
@@ -876,12 +855,11 @@ class ConstraintProblem final : public GcObject {
   bool restate_ = false;
   // What the call's steps hold, from one statement to the next: values, and
   // the sizes of arrays; and the sizes found open in an earlier statement.
-  std::unordered_set<RandomVariablePath, RandomVariablePath::Hash> held_;
-  std::unordered_set<RandomVariablePath, RandomVariablePath::Hash> opened_;
+  std::unordered_set<RandomPart, RandomPart::Hash> held_;
+  std::unordered_set<RandomPart, RandomPart::Hash> opened_;
   // How many elements each array whose size the call may choose held before
   // the call grew it, which a size no constraint reads keeps (LRM 18.4).
-  std::unordered_map<RandomVariablePath, std::size_t, RandomVariablePath::Hash>
-      length_before_;
+  std::unordered_map<RandomPart, std::size_t, RandomPart::Hash> length_before_;
   // How to put back each change a step made, in the order made.
   std::vector<std::function<void()>> undo_;
   // The outermost arrays whose snapshot from before the call `undo_` holds, by

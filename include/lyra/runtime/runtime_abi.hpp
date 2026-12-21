@@ -435,8 +435,7 @@ auto lyra_rt_randomize_object_listed(
     void* object, void* runtime, const void* location, void* out) -> void*;
 auto lyra_rt_randomize_scope(void* runtime, const void* location, void* out)
     -> void*;
-void lyra_rt_randomize_list(const void* problem, const void* reference);
-void lyra_rt_randomize_list_randc(const void* problem, const void* reference);
+void lyra_rt_randomize_list_part(const void* problem);
 void lyra_rt_randomize_list_bits(
     const void* problem, std::int64_t chosen_first, std::int64_t chosen_count,
     const void* reference);
@@ -451,15 +450,27 @@ void lyra_rt_constraint_members(
 void lyra_rt_constraint_rand(const void* problem, const void* reference);
 void lyra_rt_constraint_randc(const void* problem, const void* reference);
 // A random variable walked by its own type's code (LRM 18.4), after a call
-// above begins the walk on the whole of it: each array it holds by a reference
-// to it, one whose size the program chooses with its type's record too, each
-// value it holds by a reference and its type's record, and the position of
-// each element entered before it and left after it.
-void lyra_rt_random_walk_fixed_array(
-    const void* problem, const void* reference);
+// above, or the walk to the part a `rand_mode()` call names (LRM 18.8) or a
+// call lists, begins the walk on the whole of it: each array it holds by a
+// reference to it, one whose size the program chooses with its type's record
+// too, each value it holds by a reference and its type's record, and each part
+// entered before it and left after it -- an element by its position, an entry
+// by where its index lies, its type's record and the kind that orders it, a
+// member by its place and whether it is declared `randc`, followed by its
+// enumeration where it is of one -- and asked, before a member that can hold no
+// random handle, whether it visits the values it reaches.
+void lyra_rt_random_walk_mode(const void* problem, const void* reference);
+void lyra_rt_random_walk_array(const void* problem, const void* reference);
 void lyra_rt_random_walk_resizable_array(
     const void* problem, const void* reference, const void* type);
 void lyra_rt_random_walk_enter(const void* problem, std::int64_t position);
+void lyra_rt_random_walk_enter_entry(
+    const void* problem, const void* index, const void* type,
+    std::int64_t kind);
+void lyra_rt_random_walk_enter_member(
+    const void* problem, std::int64_t member, bool cyclic);
+void lyra_rt_random_walk_members(const void* problem, const void* enumeration);
+auto lyra_rt_random_walk_visits_values(const void* problem) -> bool;
 void lyra_rt_random_walk_leave(const void* problem);
 void lyra_rt_random_walk_leaf(
     const void* problem, const void* reference, const void* type);
@@ -471,7 +482,6 @@ auto lyra_rt_constraint_constant(
     const void* problem, const void* value, const void* value_type)
     -> std::int64_t;
 void lyra_rt_randomize_nested(const void* problem, const void* reference);
-void lyra_rt_randomize_list_nested(const void* problem, const void* reference);
 auto lyra_rt_constraint_block_enabled(void* object, const void* name) -> bool;
 auto lyra_rt_static_constraint_block_enabled(const void* key) -> bool;
 auto lyra_rt_constraint_negate(const void* problem, std::int64_t a)
@@ -605,15 +615,12 @@ auto lyra_rt_constraint_array_size(
 void lyra_rt_constraint_want(const void* problem, std::int64_t variable);
 auto lyra_rt_randomize_next_step(const void* problem) -> bool;
 
-// LRM 18.8 and 18.9. A variable crosses as a reference to it, which names the
-// object or the run owning it; a block by its name on an object, or a static
-// block by its key; the answer of a query is an `int` laid out in `out`.
-void lyra_rt_rand_mode_set(
-    const void* declared, void* positions, std::uint64_t positions_count,
-    bool on);
-auto lyra_rt_rand_mode_get(
-    const void* declared, void* positions, std::uint64_t positions_count,
-    void* out) -> void*;
+// LRM 18.8 and 18.9. A part of a variable crosses as the problem whose mode
+// walk has reached it, which knows the object or the run owning it; a block by
+// its name on an object, or a static block by its key; the answer of a query
+// is an `int` laid out in `out`.
+void lyra_rt_rand_mode_set(const void* problem, bool on);
+auto lyra_rt_rand_mode_get(const void* problem, void* out) -> void*;
 void lyra_rt_object_rand_mode_set(void* object, bool on);
 void lyra_rt_constraint_mode_set(void* object, const void* name, bool on);
 auto lyra_rt_constraint_mode_get(void* object, const void* name, void* out)

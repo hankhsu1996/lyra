@@ -1,8 +1,11 @@
 #pragma once
 
+#include <functional>
 #include <optional>
+#include <span>
 #include <vector>
 
+#include "lyra/base/component_index.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/callable_code.hpp"
@@ -11,6 +14,7 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/mutability.hpp"
 #include "lyra/support/value_operation.hpp"
 
@@ -65,12 +69,44 @@ namespace lyra::lowering::hir_to_mir {
     -> mir::Expr;
 
 // One part of a random variable walked for a call of `randomize()` (LRM
-// 18.4), the part of `type` the reference `part` names, for the problem
-// `problem`: walked by its own type's code where the type implements the walk,
-// and otherwise named to the problem with its type's record.
-[[nodiscard]] auto RandomWalkStep(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId part,
-    mir::ExprId problem, mir::TypeId type) -> mir::Expr;
+// 18.4), of `type`, for the problem `problem()` reads, as the reference
+// `part()` makes names it: walked by its own type's code where the type
+// implements the walk, and otherwise named to the problem with its type's
+// record; but a structure none of whose members is random holds nothing a call
+// chooses, so it is not walked and neither is asked.
+void AppendRandomWalkStep(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId type,
+    const std::function<mir::ExprId()>& part,
+    const std::function<mir::ExprId()>& problem);
+
+// A call of one of the walk's own entries, handed the problem and then
+// `operands`.
+struct RandomWalkCall {
+  support::BuiltinFn entry;
+  std::vector<mir::ExprId> operands;
+};
+
+// Each of `calls`, in order, as a statement, for the problem `problem()`
+// reads.
+void AppendRandomWalkCalls(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    std::span<const RandomWalkCall> calls,
+    const std::function<mir::ExprId()>& problem);
+
+// The enumeration a value of `type` is made of, arrays of any kind peeled,
+// whose members are all a chosen one takes (LRM 18.5); nothing for any other
+// type.
+[[nodiscard]] auto EnumerationMadeOf(
+    const mir::CompilationUnit& unit, mir::TypeId type)
+    -> std::optional<mir::TypeId>;
+
+// The walk's step into the member `member` of a structure of `structure`:
+// entered by its place and whether its type declares it `randc` (LRM 18.4),
+// then told the enumeration it is made of, arrays peeled, where it is made of
+// one (LRM 18.5).
+[[nodiscard]] auto RandomWalkEnterMember(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId structure,
+    base::ComponentIndex member) -> std::vector<RandomWalkCall>;
 
 // How many elements the array of `type` lying at `array` holds, an array whose
 // elements a position names, as a machine count: its type's count for a

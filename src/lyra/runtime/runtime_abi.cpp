@@ -2670,16 +2670,8 @@ auto lyra_rt_randomize_scope(void* runtime, const void* location, void* out)
           *static_cast<RuntimeEffects*>(runtime), SourceLocationAt(location)));
 }
 
-void lyra_rt_randomize_list(const void* problem, const void* reference) {
-  lyra::runtime::RandomWalkList(
-      Read<ObjectRef>(problem), ErasedAt(reference),
-      lyra::support::RandomQualifier::kRand);
-}
-
-void lyra_rt_randomize_list_randc(const void* problem, const void* reference) {
-  lyra::runtime::RandomWalkList(
-      Read<ObjectRef>(problem), ErasedAt(reference),
-      lyra::support::RandomQualifier::kRandc);
+void lyra_rt_randomize_list_part(const void* problem) {
+  lyra::runtime::RandomizeListPart(Read<ObjectRef>(problem));
 }
 
 void lyra_rt_randomize_list_bits(
@@ -2729,10 +2721,12 @@ void lyra_rt_constraint_randc(const void* problem, const void* reference) {
       lyra::support::RandomQualifier::kRandc);
 }
 
-void lyra_rt_random_walk_fixed_array(
-    const void* problem, const void* reference) {
-  lyra::runtime::RandomWalkFixedArray(
-      Read<ObjectRef>(problem), ErasedAt(reference));
+void lyra_rt_random_walk_mode(const void* problem, const void* reference) {
+  lyra::runtime::RandomWalkMode(Read<ObjectRef>(problem), ErasedAt(reference));
+}
+
+void lyra_rt_random_walk_array(const void* problem, const void* reference) {
+  lyra::runtime::RandomWalkArray(Read<ObjectRef>(problem), ErasedAt(reference));
 }
 void lyra_rt_random_walk_resizable_array(
     const void* problem, const void* reference, const void* type) {
@@ -2743,6 +2737,24 @@ void lyra_rt_random_walk_resizable_array(
 }
 void lyra_rt_random_walk_enter(const void* problem, std::int64_t position) {
   lyra::runtime::RandomWalkEnter(Read<ObjectRef>(problem), position);
+}
+void lyra_rt_random_walk_enter_entry(
+    const void* problem, const void* index, const void* type,
+    std::int64_t kind) {
+  lyra::runtime::RandomWalkEnterEntry(
+      Read<ObjectRef>(problem), index, &lyra::runtime::TypeAt(type), kind);
+}
+void lyra_rt_random_walk_enter_member(
+    const void* problem, std::int64_t member, bool cyclic) {
+  lyra::runtime::RandomWalkEnterMember(
+      Read<ObjectRef>(problem), member, cyclic);
+}
+void lyra_rt_random_walk_members(const void* problem, const void* enumeration) {
+  lyra::runtime::RandomWalkMembers(
+      Read<ObjectRef>(problem), Read<Enumeration>(enumeration));
+}
+auto lyra_rt_random_walk_visits_values(const void* problem) -> bool {
+  return lyra::runtime::RandomWalkVisitsValues(Read<ObjectRef>(problem));
 }
 void lyra_rt_random_walk_leave(const void* problem) {
   lyra::runtime::RandomWalkLeave(Read<ObjectRef>(problem));
@@ -2774,11 +2786,6 @@ auto lyra_rt_constraint_constant(
 
 void lyra_rt_randomize_nested(const void* problem, const void* reference) {
   lyra::runtime::RandomWalkNested(
-      Read<ObjectRef>(problem), ErasedAt(reference));
-}
-
-void lyra_rt_randomize_list_nested(const void* problem, const void* reference) {
-  lyra::runtime::RandomWalkListNested(
       Read<ObjectRef>(problem), ErasedAt(reference));
 }
 
@@ -3141,21 +3148,12 @@ auto lyra_rt_randomize_next_step(const void* problem) -> bool {
   return lyra::runtime::RandomizeNextStep(Read<ObjectRef>(problem));
 }
 
-void lyra_rt_rand_mode_set(
-    const void* declared, void* positions, std::uint64_t positions_count,
-    bool on) {
-  lyra::runtime::RandModeSet(
-      ErasedAt(declared),
-      SpanAt<const std::int64_t>(positions, positions_count), on);
+void lyra_rt_rand_mode_set(const void* problem, bool on) {
+  lyra::runtime::RandModeSet(Read<ObjectRef>(problem), on);
 }
 
-auto lyra_rt_rand_mode_get(
-    const void* declared, void* positions, std::uint64_t positions_count,
-    void* out) -> void* {
-  return Emplace(
-      out, lyra::runtime::RandModeGet(
-               ErasedAt(declared),
-               SpanAt<const std::int64_t>(positions, positions_count)));
+auto lyra_rt_rand_mode_get(const void* problem, void* out) -> void* {
+  return Emplace(out, lyra::runtime::RandModeGet(Read<ObjectRef>(problem)));
 }
 
 void lyra_rt_object_rand_mode_set(void* object, bool on) {

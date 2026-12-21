@@ -135,10 +135,11 @@ inline constexpr auto kPositionedArrayTraits =
     std::to_array<const support::LanguageTrait*>(
         {&support::kMemoryWords, &support::kRandomWalk});
 
-// An associative array's: it is a memory, addressed by its keys (LRM 21.4.1).
-// It is a random variable too (LRM 18.4), whose walk is not yet carried out.
+// An associative array's: it is a memory, addressed by its keys (LRM 21.4.1),
+// and a random variable (LRM 18.4).
 inline constexpr auto kAssociativeArrayTraits =
-    std::to_array<const support::LanguageTrait*>({&support::kMemoryWords});
+    std::to_array<const support::LanguageTrait*>(
+        {&support::kMemoryWords, &support::kRandomWalk});
 
 // How many operations `methods` and the requirements of `traits` are together.
 consteval auto OperationCount(

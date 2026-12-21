@@ -25,6 +25,7 @@
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/var.hpp"
 #include "lyra/support/random_qualifier.hpp"
+#include "lyra/value/container_core.hpp"
 #include "lyra/value/dynamic_array_type.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_value_type.hpp"
@@ -79,7 +80,7 @@ auto VariablePathOf(const ErasedReference& declared) -> RandomVariablePath {
                       ? at
                       : at - std::bit_cast<std::uintptr_t>(
                                  static_cast<const void*>(*object)),
-      .positions = {}};
+      .steps = {}};
 }
 
 auto Begin(
@@ -242,29 +243,29 @@ auto CycleOf(
       part.path, std::bit_width(count == 0 ? 0 : count - 1), count);
 }
 
-}  // namespace
-
-namespace {
-
 // The walk the problem `problem` names begun on the whole of the variable
-// `whole` names, for `purpose`: the whole is the walk's first part, chosen
-// where its mode is on, of the members its enumeration declares where it is
-// one.
+// `whole` names, declared random as `declared` says, for `purpose`: the whole
+// is the walk's first part, of the members its enumeration declares where it
+// is one.
 void BeginWalk(
     const value::ObjectRef& problem, const ErasedReference& whole,
-    WalkPurpose purpose) {
+    WalkPurpose purpose, support::RandomQualifier declared) {
   ConstraintProblem& p = ProblemOf(problem);
+  RandomizationModes& modes = ModesOf(whole);
+  RandomVariablePath path = VariablePathOf(whole);
+  const bool listed = p.ListsPart(&modes, path);
   p.Walk() = RandomWalk{
       .purpose = purpose,
       .whole = whole,
+      .modes = &modes,
       .parts = {WalkedPart{
           .part =
               DeclaredPart{
-                  .path = VariablePathOf(whole),
-                  .enabled = true,
+                  .path = std::move(path),
+                  .qualifier = declared,
                   .members = p.MembersOf(whole),
-                  .within = std::nullopt},
-          .elements_chosen = false,
+                  .within = std::nullopt,
+                  .listed = listed},
           .elements_within = std::nullopt}}};
 }
 
@@ -278,13 +279,43 @@ auto PartAt(RandomWalk& walk) -> WalkedPart& {
   return walk.parts.back();
 }
 
-// The part the walk is at, by the variable it lies in and its positions there,
-// which outlive any array around it being resized. A call spans objects, so it
-// keeps the variable by its address.
-auto PartPathOf(RandomWalk& walk) -> RandomVariablePath {
-  return RandomVariablePath{
-      .declared = std::bit_cast<std::uintptr_t>(walk.whole.storage),
-      .positions = PartAt(walk).part.path.positions};
+// The part the walk is at, as the call names it.
+auto PartOf(RandomWalk& walk) -> RandomPart {
+  return RandomPart{.owner = walk.modes, .path = PartAt(walk).part.path};
+}
+
+// The walk goes into the part `step` reaches from the one it is at, declared
+// random as `qualifier` says, of the enumeration `members` declares where it
+// is of one, lying within the array `within` where it lies within one. It
+// lies within a part the call lists where the part around it does, or where
+// it is one the call lists itself.
+void EnterPart(
+    ConstraintProblem& p, RandomVariablePath::Step step,
+    support::RandomQualifier qualifier, const value::Enumeration* members,
+    std::optional<std::int64_t> within) {
+  RandomWalk& walk = p.Walk();
+  const DeclaredPart& around = PartAt(walk).part;
+  RandomVariablePath path = around.path.Into(std::move(step));
+  const bool listed = around.listed || p.ListsPart(walk.modes, path);
+  walk.parts.push_back(
+      WalkedPart{
+          .part =
+              DeclaredPart{
+                  .path = std::move(path),
+                  .qualifier = qualifier,
+                  .members = members,
+                  .within = within,
+                  .listed = listed},
+          .elements_within = std::nullopt});
+}
+
+// Whether the call chooses the part `part` of the walk `walk`: as it lists,
+// or as the part's declaration and its owner's mode say.
+auto ChosenPart(
+    const ConstraintProblem& p, const RandomWalk& walk,
+    const DeclaredPart& part) -> bool {
+  return p.Chosen(
+      part.qualifier, walk.modes->RandEnabled(part.path), part.listed);
 }
 
 }  // namespace
@@ -292,106 +323,151 @@ auto PartPathOf(RandomWalk& walk) -> RandomVariablePath {
 void RandomWalkDeclare(
     const value::ObjectRef& problem, const ErasedReference& whole,
     support::RandomQualifier declared) {
-  BeginWalk(problem, whole, DeclaringWalk{.declared = declared});
-}
-void RandomWalkList(
-    const value::ObjectRef& problem, const ErasedReference& whole,
-    support::RandomQualifier declared) {
   BeginWalk(
-      problem, whole,
-      ListingWalk{.chosen_bits = std::nullopt, .declared = declared});
+      problem, whole, DeclaringWalk{.chosen_bits = std::nullopt}, declared);
 }
 void RandomWalkListBits(
     const value::ObjectRef& problem, std::int64_t first, std::int64_t width,
     const ErasedReference& whole, support::RandomQualifier declared) {
   BeginWalk(
       problem, whole,
-      ListingWalk{
+      DeclaringWalk{
           .chosen_bits =
               value::BitPositions{
                   .lsb = static_cast<std::uint64_t>(first),
-                  .width = static_cast<std::uint64_t>(width)},
-          .declared = declared});
+                  .width = static_cast<std::uint64_t>(width)}},
+      declared);
 }
 void RandomWalkNested(
     const value::ObjectRef& problem, const ErasedReference& whole) {
-  BeginWalk(problem, whole, NestingWalk{.listed = false});
+  BeginWalk(problem, whole, NestingWalk{}, support::RandomQualifier::kRand);
 }
-void RandomWalkListNested(
+void RandomWalkMode(
     const value::ObjectRef& problem, const ErasedReference& whole) {
-  BeginWalk(problem, whole, NestingWalk{.listed = true});
+  BeginWalk(problem, whole, ModeWalk{}, support::RandomQualifier::kNone);
+}
+
+void RandomizeListPart(const value::ObjectRef& problem) {
+  ConstraintProblem& p = ProblemOf(problem);
+  p.ListPart(PartOf(p.Walk()));
 }
 
 namespace {
 
 // The array the storage `array` names, which the walk is at (LRM 18.4): its
-// elements are chosen where its mode and the array's own are both on, and lie
-// within the arrays around it. The problem keeps whether the call chooses
-// them.
+// elements lie within the arrays around it. The problem keeps whether the
+// call chooses them.
 auto EnterArrayPart(ConstraintProblem& p, const ErasedReference& array)
     -> WalkedPart& {
   RandomWalk& walk = p.Walk();
   WalkedPart& at = PartAt(walk);
-  at.elements_chosen =
-      at.part.enabled && ModesOf(walk.whole).RandEnabled(at.part.path);
   at.elements_within = at.part.within;
   std::visit(
       Overloaded{
-          [&](const DeclaringWalk& declaring) {
-            p.DeclareElementsOf(array, declaring.declared, at.elements_chosen);
+          [&](const DeclaringWalk&) {
+            p.DeclareElementsOf(array, ChosenPart(p, walk, at.part));
           },
-          [&](const ListingWalk&) { p.ListElementsOf(array); },
-          [](const NestingWalk&) {}},
+          [](const NestingWalk&) {}, [](const ModeWalk&) {}},
       walk.purpose);
   return at;
 }
 
 }  // namespace
 
-void RandomWalkFixedArray(
+void RandomWalkArray(
     const value::ObjectRef& problem, const ErasedReference& array) {
   EnterArrayPart(ProblemOf(problem), array);
 }
 
-// One whose size the program chooses is declared, or listed, before its
-// elements, as the array they lie within, and made as long as the solve
-// chooses by `resize`. One of handles whose size the call may choose joins the
-// objects its elements name once that size is chosen (LRM 18.4, 18.6.2).
+// One whose size the program chooses is declared before its elements, as the
+// array they lie within, and made as long as the solve chooses by `resize`.
+// One of handles whose size the call may choose joins the objects its
+// elements name once that size is chosen (LRM 18.4, 18.6.2).
 void RandomWalkResizableArray(
     const value::ObjectRef& problem, const ErasedReference& array,
     const ArrayResizer& resize) {
   ConstraintProblem& p = ProblemOf(problem);
   RandomWalk& walk = p.Walk();
-  const RandomVariablePath path = PartPathOf(walk);
   WalkedPart& at = EnterArrayPart(p, array);
+  const RandomPart part = PartOf(walk);
+  const bool chosen = ChosenPart(p, walk, at.part);
   std::visit(
       Overloaded{
           [&](const DeclaringWalk&) {
-            at.elements_within = p.DeclareArray(
-                array, path, resize, at.elements_chosen, at.part.within);
-          },
-          [&](const ListingWalk&) {
             at.elements_within =
-                p.ListArray(array, path, resize, at.part.within);
+                p.DeclareArray(array, part, resize, chosen, at.part.within);
           },
-          [&](const NestingWalk& nesting) {
-            at.elements_within = p.JoinsElementsOf(
-                array, path, resize, nesting.listed || at.elements_chosen,
-                at.part.within);
-          }},
+          [&](const NestingWalk&) {
+            at.elements_within =
+                p.JoinsElementsOf(array, part, resize, chosen, at.part.within);
+          },
+          [](const ModeWalk&) {}},
       walk.purpose);
 }
 
+// An element is declared as its array is, and is of the enumeration its array
+// is of.
 void RandomWalkEnter(const value::ObjectRef& problem, std::int64_t position) {
-  RandomWalk& walk = ProblemOf(problem).Walk();
-  const WalkedPart& at = PartAt(walk);
-  walk.parts.push_back(
-      WalkedPart{
-          .part = at.part.Into(
-              static_cast<std::size_t>(position), at.elements_chosen,
-              at.elements_within),
-          .elements_chosen = false,
-          .elements_within = std::nullopt});
+  ConstraintProblem& p = ProblemOf(problem);
+  const WalkedPart& at = PartAt(p.Walk());
+  EnterPart(
+      p,
+      RandomVariablePath::Element{
+          .position = static_cast<std::size_t>(position)},
+      at.part.qualifier, at.part.members, at.elements_within);
+}
+
+// An entry is named by the words that order its index (LRM 7.8).
+void RandomWalkEnterEntry(
+    const value::ObjectRef& problem, const void* index,
+    const value::ValueType* index_type, std::int64_t kind) {
+  ConstraintProblem& p = ProblemOf(problem);
+  std::optional<std::vector<std::uint64_t>> key = value::AssociativeIndexKey(
+      static_cast<value::IndexKind>(kind), *index_type, index);
+  if (!key.has_value()) {
+    const base::SourceLocationScope bound(p.WrittenAt());
+    throw SimulationError::LimitOfTheTool(
+        "randomizing an associative array of this index type is not yet "
+        "supported");
+  }
+  const WalkedPart& at = PartAt(p.Walk());
+  EnterPart(
+      p, RandomVariablePath::Entry{.index = *std::move(key)}, at.part.qualifier,
+      at.part.members, at.elements_within);
+}
+
+// A member of a structure is declared random by its own qualifier (LRM 18.4),
+// and is of the enumeration its own type is of, which the walk is told next.
+void RandomWalkEnterMember(
+    const value::ObjectRef& problem, std::int64_t member, bool cyclic) {
+  ConstraintProblem& p = ProblemOf(problem);
+  const WalkedPart& at = PartAt(p.Walk());
+  EnterPart(
+      p,
+      RandomVariablePath::Member{.member = static_cast<std::uint32_t>(member)},
+      cyclic ? support::RandomQualifier::kRandc
+             : support::RandomQualifier::kRand,
+      nullptr, at.part.within);
+}
+
+void RandomWalkMembers(
+    const value::ObjectRef& problem, const value::Enumeration& members) {
+  PartAt(ProblemOf(problem).Walk()).part.members = &members;
+}
+
+// A walk reaching the objects handles name has nothing to do in a part that
+// can hold no handle, which the type's code then skips.
+auto RandomWalkVisitsValues(const value::ObjectRef& problem) -> bool {
+  return std::visit(
+      Overloaded{
+          [](const DeclaringWalk&) { return true; },
+          [](const NestingWalk&) { return false; },
+          [](const ModeWalk&) -> bool {
+            throw InternalError(
+                "randomize: a walk for a part's mode enters a structure's "
+                "members -- please report this as a bug");
+          }},
+      ProblemOf(problem).Walk().purpose);
 }
 
 void RandomWalkLeave(const value::ObjectRef& problem) {
@@ -409,51 +485,42 @@ void RandomWalkLeaf(
   RandomWalk& walk = p.Walk();
   const DeclaredPart& part = PartAt(walk).part;
   void* const storage = lent.storage;
-  RandomizationModes& modes = ModesOf(walk.whole);
+  RandomizationModes& modes = *walk.modes;
   const value::IntegralValueType* integral = type->AsIntegral();
+  const bool handle = type == &value::LibraryTypeOf<value::ObjectRef>();
   // The order a `randc` value runs through, which its owner keeps.
   const auto cycle_of =
-      [&](support::RandomQualifier declared,
-          const value::IntegralValueType& value_type) -> ConstraintCycle* {
-    return declared == support::RandomQualifier::kRandc
+      [&](const value::IntegralValueType& value_type) -> ConstraintCycle* {
+    return support::IsCyclic(part.qualifier)
                ? &CycleOf(modes, part, value_type.Shape().width)
                : nullptr;
   };
   std::visit(
       Overloaded{
           [&](const DeclaringWalk& declaring) {
-            // A handle declared random is a variable of no value the call
-            // chooses: the object it names joins the call instead (LRM 18.4).
-            if (type == &value::LibraryTypeOf<value::ObjectRef>()) {
+            // A random handle is a variable of no value the call chooses: the
+            // object it names joins the call instead (LRM 18.4).
+            if (handle) {
               return;
             }
+            const bool chosen = ChosenPart(p, walk, part);
             if (integral == nullptr) {
+              // A variable the call holds is a constant to it, whatever its
+              // type (LRM 18.8).
+              if (!chosen) {
+                return;
+              }
               const base::SourceLocationScope bound(p.WrittenAt());
               throw SimulationError::LimitOfTheTool(
                   "randomizing a random variable of this type is not yet "
                   "supported");
             }
-            const bool chosen = part.enabled && modes.RandEnabled(part.path);
             p.Declare(
-                lent, PartPathOf(walk), storage, *type, declaring.declared,
-                chosen, cycle_of(declaring.declared, *integral), part.members,
-                part.within);
+                lent, PartOf(walk), storage, *type, chosen, cycle_of(*integral),
+                part.members, part.within, declaring.chosen_bits);
           },
-          [&](const ListingWalk& listing) {
-            if (integral == nullptr) {
-              const base::SourceLocationScope bound(p.WrittenAt());
-              throw SimulationError::LimitOfTheTool(
-                  "randomizing a listed variable of this type is not yet "
-                  "supported");
-            }
-            p.List(
-                lent, PartPathOf(walk), storage, *type,
-                cycle_of(listing.declared, *integral), part.members,
-                part.within, listing.chosen_bits);
-          },
-          [&](const NestingWalk& nesting) {
-            if (!nesting.listed &&
-                (!part.enabled || !modes.RandEnabled(part.path))) {
+          [&](const NestingWalk&) {
+            if (!handle || !ChosenPart(p, walk, part)) {
               return;
             }
             if (part.within.has_value() && p.JoinsLater(*part.within)) {
@@ -464,6 +531,11 @@ void RandomWalkLeaf(
             if (ObjectRootOf(reached) != nullptr) {
               p.AddNested(reached);
             }
+          },
+          [](const ModeWalk&) {
+            throw InternalError(
+                "randomize: a walk for a part's mode reaches a value -- "
+                "please report this as a bug");
           }},
       walk.purpose);
 }
@@ -476,12 +548,6 @@ void ConstraintMembersOf(
     const value::ObjectRef& problem, const ErasedReference& variable,
     const value::Enumeration& members) {
   ProblemOf(problem).Members(variable, members);
-}
-
-auto NamedMembers(
-    const value::ObjectRef& problem, const ErasedReference& variable)
-    -> const value::Enumeration* {
-  return ProblemOf(problem).MembersOf(variable);
 }
 
 auto ConstraintArraySize(
@@ -780,34 +846,15 @@ void ConstraintUniqueRequire(
   ProblemOf(p).UniqueRequire(set, guard);
 }
 
-namespace {
-
-// The random variable the storage `declared` names is the root of, at
-// `positions` within it.
-auto PathAt(
-    const ErasedReference& declared, std::span<const std::int64_t> positions)
-    -> RandomVariablePath {
-  RandomVariablePath path = VariablePathOf(declared);
-  path.positions.reserve(positions.size());
-  for (const std::int64_t position : positions) {
-    path.positions.push_back(static_cast<std::size_t>(position));
-  }
-  return path;
+void RandModeSet(const value::ObjectRef& problem, bool on) {
+  RandomWalk& walk = ProblemOf(problem).Walk();
+  walk.modes->SetRand(PartAt(walk).part.path, on);
 }
 
-}  // namespace
-
-void RandModeSet(
-    const ErasedReference& declared, std::span<const std::int64_t> positions,
-    bool on) {
-  ModesOf(declared).SetRand(PathAt(declared, positions), on);
-}
-
-auto RandModeGet(
-    const ErasedReference& declared, std::span<const std::int64_t> positions)
-    -> value::Int {
+auto RandModeGet(const value::ObjectRef& problem) -> value::Int {
+  RandomWalk& walk = ProblemOf(problem).Walk();
   return value::Int::FromInt(
-      ModesOf(declared).RandEnabled(PathAt(declared, positions)) ? 1 : 0);
+      walk.modes->RandEnabled(PartAt(walk).part.path) ? 1 : 0);
 }
 
 void ObjectRandModeSet(GcObject* object, bool on) {

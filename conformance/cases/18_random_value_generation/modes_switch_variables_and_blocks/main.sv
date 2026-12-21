@@ -1,10 +1,12 @@
 // rand_mode() switches whether a random variable is chosen, through the
 // variable, one element of an array or every member of a structure, or for
 // every random variable of an object at once, and answers its state (LRM
-// 18.8). An element keeps its mode when the array holding it is resized, the
-// mode belonging to the element at that index and not to where it lies. A
-// variable switched off keeps its value and its
-// constraints are checked against it (LRM 18.11.1). constraint_mode() switches
+// 18.8). Switching an array switches each of its elements, and switching an
+// object switches every variable of it, so the latest call that reaches an
+// element decides it. An element keeps its mode when the array holding it is
+// resized, the mode belonging to the element at that index and not to where it
+// lies. A variable switched off keeps its value and its constraints are checked
+// against it (LRM 18.11.1). constraint_mode() switches
 // a constraint block the same way, through the block or for every block of an
 // object, and a static block's mode is its class's, shared by every object
 // (LRM 18.9, 18.5.10).
@@ -35,12 +37,15 @@ module Top;
   int element_mode_after;
   bit pair_kept;
   bit all_blocks_off;
+  bit array_on_chosen;
+  int whole_element_mode;
 
   initial begin
     Packet p;
     Packet q;
     int wide_a;
     int wide_b;
+    int lanes_moved;
     p = new;
     q = new;
     a_mode_after = -1;
@@ -54,6 +59,8 @@ module Top;
     element_mode_after = -1;
     pair_kept = 0;
     all_blocks_off = 0;
+    array_on_chosen = 0;
+    whole_element_mode = -1;
 
     p.a.rand_mode(0);
     a_mode_after = p.a.rand_mode();
@@ -93,6 +100,21 @@ module Top;
     void'(q.randomize() with { a > 100; b > 100; });
     object_off_kept = q.a == 200 && q.b == 201;
 
+    // One array switched on in an object switched off has its elements
+    // chosen, each element taking the mode of the array around it.
+    q.a = 5;
+    q.b = 5;
+    q.lanes.rand_mode(1);
+    q.lanes = new[4];
+    foreach (q.lanes[i]) q.lanes[i] = 77;
+    lanes_moved = 0;
+    for (int i = 0; i < 10; i++) begin
+      void'(q.randomize());
+      foreach (q.lanes[j]) if (q.lanes[j] != 77) lanes_moved++;
+      foreach (q.lanes[j]) q.lanes[j] = 77;
+    end
+    array_on_chosen = lanes_moved > 0 && q.a == 5 && q.b == 5;
+
     // The element at index 1 stays switched off across every resize, and
     // no other variable takes its mode.
     void'(p.randomize());
@@ -115,6 +137,7 @@ module Top;
     // The array's size goes unconstrained with every block off, so the
     // array is held.
     p.lanes.rand_mode(0);
+    whole_element_mode = p.lanes[2].rand_mode();
     p.constraint_mode(0);
     wide_a = 0;
     for (int i = 0; i < 40; i++) begin
@@ -147,6 +170,11 @@ module Top;
       $fatal(1, "a structure switched off had a member chosen");
     if (all_blocks_off !== 1)
       $fatal(1, "an object's blocks switched off still constrained it");
+    if (array_on_chosen !== 1)
+      $fatal(1, "an array switched on in an object switched off was not chosen");
+    if (whole_element_mode !== 0)
+      $fatal(1, "an element of an array switched off answered %0d",
+             whole_element_mode);
     $display("All checks passed");
   end
 endmodule

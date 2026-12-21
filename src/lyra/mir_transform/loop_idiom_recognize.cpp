@@ -27,14 +27,13 @@
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir_transform/block_rebuild.hpp"
 #include "lyra/mir_transform/loop_analysis.hpp"
+#include "lyra/mir_transform/node_ref.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::mir_transform {
 
 namespace {
-
-using Node = NodeRef;
 
 // Whether `expr` calls an entry that computes a value and changes nothing:
 // reaching what a cell holds, a value as a position, and a value at another
@@ -52,8 +51,8 @@ auto CallsOnlyToCompute(const mir::Expr& expr) -> bool {
 struct BitStoreOfLoad {
   InductionVariable induction;
   mir::TypeId variable_type;
-  Node written_variable;
-  Node bound;
+  NodeRef written_variable;
+  NodeRef bound;
   // The block naming the move's nodes, and the local the bit read is held
   // in, if one is.
   const mir::Block* moved_in = nullptr;
@@ -76,24 +75,6 @@ struct BitStoreOfLoad {
   LoopLocals locals;
 };
 
-// The node a chain of block expressions starting at `node` ends with, and the
-// blocks of their steps, outermost first.
-struct Chain {
-  Node value;
-  std::vector<const mir::Block*> steps;
-};
-
-auto ChainOf(Node node) -> Chain {
-  Chain chain{.value = node, .steps = {}};
-  while (const auto* block =
-             std::get_if<mir::BlockExpr>(&chain.value.Get().data)) {
-    const mir::Block& steps = chain.value.block->child_scopes.Get(block->scope);
-    chain.steps.push_back(&steps);
-    chain.value = Node{.block = &steps, .id = block->value};
-  }
-  return chain;
-}
-
 // Reads one loop as the moves it makes, or answers nothing where it is not a
 // loop moving one bit a pass whose run can come out as each pass would leave
 // it.
@@ -110,8 +91,8 @@ class LoopReading {
         loop.step.size() != 1 || loop.break_label.has_value()) {
       return std::nullopt;
     }
-    const Node condition{.block = &holding, .id = *loop.condition};
-    const Node step{.block = &holding, .id = loop.step.front()};
+    const NodeRef condition{.block = &holding, .id = *loop.condition};
+    const NodeRef step{.block = &holding, .id = loop.step.front()};
     if (!std::holds_alternative<mir::BlockExpr>(condition.Get().data) ||
         !std::holds_alternative<mir::BlockExpr>(step.Get().data)) {
       return std::nullopt;
@@ -142,7 +123,7 @@ class LoopReading {
   // recurrence's start off the value entering from ahead of the loop.
   [[nodiscard]] auto EnteringValue(
       const mir::Block& holding, const mir::ForStmt& loop) const
-      -> std::optional<Node> {
+      -> std::optional<NodeRef> {
     const InductionVariable& induction = found_.induction;
     const mir::Stmt* before = nullptr;
     for (const mir::StmtId id : holding.root_stmts) {
@@ -163,13 +144,13 @@ class LoopReading {
           !decl->init.has_value()) {
         return std::nullopt;
       }
-      return Node{.block = &holding, .id = *decl->init};
+      return NodeRef{.block = &holding, .id = *decl->init};
     }
     const auto* evaluated = std::get_if<mir::ExprStmt>(&before->data);
     if (evaluated == nullptr) {
       return std::nullopt;
     }
-    const Node write{.block = &holding, .id = evaluated->expr};
+    const NodeRef write{.block = &holding, .id = evaluated->expr};
     if (const auto* assign = std::get_if<mir::AssignExpr>(&write.Get().data)) {
       if (induction.in_cell ||
           UnderlyingObjectOf(*unit_, write.At(assign->target)) !=
@@ -202,7 +183,7 @@ class LoopReading {
     if (type.bit_width > 62) {
       return std::nullopt;
     }
-    const auto number = [&](Node node) -> std::optional<std::int64_t> {
+    const auto number = [&](NodeRef node) -> std::optional<std::int64_t> {
       const mir::IntegralConstant* constant =
           mir::IntegralPlanesNamedBy(unit_->constants, node.Get().data);
       if (constant == nullptr || node.Get().type != found_.variable_type ||
@@ -225,7 +206,7 @@ class LoopReading {
     return *bound - *start;
   }
   // The loop runs while the variable is below a bound no pass changes.
-  auto ReadCondition(Node condition) -> bool {
+  auto ReadCondition(NodeRef condition) -> bool {
     const Chain chain = ChainOf(condition);
     for (const mir::Block* steps : chain.steps) {
       if (!Declares(*steps)) {
@@ -242,7 +223,7 @@ class LoopReading {
     if (less == nullptr || less->op != mir::BinaryOp::kLessThan) {
       return false;
     }
-    const Node variable = Resolved(chain.value.At(less->lhs));
+    const NodeRef variable = Resolved(chain.value.At(less->lhs));
     std::optional<InductionVariable> read =
         InductionVariableReadBy(*unit_, variable);
     if (!read.has_value()) {
@@ -258,7 +239,7 @@ class LoopReading {
   }
 
   // Each pass ends by adding one to the variable.
-  auto ReadStep(Node step) -> bool {
+  auto ReadStep(NodeRef step) -> bool {
     const Chain chain = ChainOf(step);
     for (const mir::Block* steps : chain.steps) {
       if (!steps->root_stmts.empty()) {
@@ -266,8 +247,8 @@ class LoopReading {
       }
     }
     const mir::Expr& write = chain.value.Get();
-    std::optional<Node> target;
-    std::optional<Node> value;
+    std::optional<NodeRef> target;
+    std::optional<NodeRef> value;
     if (const auto* assign = std::get_if<mir::AssignExpr>(&write.data)) {
       if (found_.induction.in_cell) {
         return false;
@@ -309,7 +290,7 @@ class LoopReading {
           return false;
         }
         found_.locals.insert_or_assign(
-            decl->target, Node{.block = &block, .id = *decl->init});
+            decl->target, NodeRef{.block = &block, .id = *decl->init});
         continue;
       }
       if (const auto* nested = std::get_if<mir::BlockStmt>(&stmt.data)) {
@@ -324,7 +305,7 @@ class LoopReading {
           return false;
         }
         move_stmt_ = &stmt;
-        move_expr_ = Node{.block = &block, .id = evaluated->expr};
+        move_expr_ = NodeRef{.block = &block, .id = evaluated->expr};
         continue;
       }
       return false;
@@ -343,13 +324,13 @@ class LoopReading {
         return false;
       }
     }
-    const Node assign = chain.value;
+    const NodeRef assign = chain.value;
     found_.moved_in = assign.block;
     const auto* write = std::get_if<mir::AssignExpr>(&assign.Get().data);
     if (write == nullptr) {
       return false;
     }
-    const Node bit = assign.At(write->target);
+    const NodeRef bit = assign.At(write->target);
     // A bit that is a tagged union's member is there only while the tag names
     // it, which its own access checks, so the move is no plain run of bits.
     const auto* written = std::get_if<mir::SliceExpr>(&bit.Get().data);
@@ -363,8 +344,9 @@ class LoopReading {
     }
     found_.destination = written->receiver;
     found_.written_at = written->start;
-    Node value = assign.At(write->value);
-    if (const std::optional<Node> init = LoopLocalRead(value, found_.locals)) {
+    NodeRef value = assign.At(write->value);
+    if (const std::optional<NodeRef> init =
+            LoopLocalRead(value, found_.locals)) {
       if (init->block != assign.block) {
         return false;
       }
@@ -386,7 +368,7 @@ class LoopReading {
     found_.source = read->receiver;
     found_.read_at = read->start;
     effects_ = {assign, bit};
-    for (Node reached = bit.At(found_.destination);;) {
+    for (NodeRef reached = bit.At(found_.destination);;) {
       if (const auto* outer =
               std::get_if<mir::SliceExpr>(&reached.Get().data)) {
         reached = reached.At(outer->receiver);
@@ -421,7 +403,7 @@ class LoopReading {
     for (const mir::StmtId id : steps.root_stmts) {
       const auto& decl = std::get<mir::LocalDeclStmt>(steps.stmts.Get(id).data);
       found_.locals.insert_or_assign(
-          decl.target, Node{.block = &steps, .id = *decl.init});
+          decl.target, NodeRef{.block = &steps, .id = *decl.init});
     }
     return true;
   }
@@ -436,7 +418,7 @@ class LoopReading {
           return false;
         }
         found_.locals.try_emplace(
-            decl->target, Node{.block = &block, .id = *decl->init});
+            decl->target, NodeRef{.block = &block, .id = *decl->init});
         return true;
       }
       const auto* nested = std::get_if<mir::BlockStmt>(&stmt.data);
@@ -444,7 +426,7 @@ class LoopReading {
              &stmt == move_stmt_;
     };
     const auto admitted_expr = [&](mir::ExprId id) {
-      return Admits(Node{.block = &block, .id = id});
+      return Admits(NodeRef{.block = &block, .id = id});
     };
     const auto scanned = [&](const mir::Block& nested) { return Scan(nested); };
     return std::ranges::all_of(block.stmts, admitted_stmt) &&
@@ -452,7 +434,7 @@ class LoopReading {
            std::ranges::all_of(block.child_scopes, scanned);
   }
 
-  auto Admits(Node node) -> bool {
+  auto Admits(NodeRef node) -> bool {
     const mir::Expr& expr = node.Get();
     const mir::ExprData& data = expr.data;
     if (node == step_write_ ||
@@ -460,7 +442,7 @@ class LoopReading {
       return true;
     }
     if (const auto* read = std::get_if<mir::CopyExpr>(&data)) {
-      const Node place = node.At(read->place);
+      const NodeRef place = node.At(read->place);
       if (found_.held.has_value() &&
           mir::ReferencedLocal(place.Get().data) == found_.held) {
         ++held_reads_;
@@ -485,7 +467,7 @@ class LoopReading {
 
   // Whether reading `place` leaves what the move writes alone, or is the read
   // the move takes its bit from.
-  auto ReadsApart(Node place) -> bool {
+  auto ReadsApart(NodeRef place) -> bool {
     const std::optional<UnderlyingObject> read =
         UnderlyingObjectOf(*unit_, place);
     const std::optional<UnderlyingObject> written = WrittenObject();
@@ -501,22 +483,22 @@ class LoopReading {
 
   [[nodiscard]] auto WrittenObject() const -> std::optional<UnderlyingObject> {
     return UnderlyingObjectOf(
-        *unit_, Node{.block = found_.moved_in, .id = found_.destination});
+        *unit_, NodeRef{.block = found_.moved_in, .id = found_.destination});
   }
 
   // The read `node` follows to what it is the value of: a local the loop
   // declares is its initializer.
-  [[nodiscard]] auto Resolved(Node node) const -> Node {
-    const std::optional<Node> init = LoopLocalRead(node, found_.locals);
+  [[nodiscard]] auto Resolved(NodeRef node) const -> NodeRef {
+    const std::optional<NodeRef> init = LoopLocalRead(node, found_.locals);
     return init.has_value() ? Resolved(*init) : node;
   }
 
-  [[nodiscard]] auto IsVariableRead(Node node) const -> bool {
+  [[nodiscard]] auto IsVariableRead(NodeRef node) const -> bool {
     return InductionVariableReadBy(*unit_, node) == found_.induction;
   }
 
   // Whether `node` is the constant 1 at the loop variable's type.
-  [[nodiscard]] auto IsOne(Node node) const -> bool {
+  [[nodiscard]] auto IsOne(NodeRef node) const -> bool {
     const mir::IntegralConstant* constant =
         mir::IntegralPlanesNamedBy(unit_->constants, node.Get().data);
     if (constant == nullptr || node.Get().type != found_.variable_type ||
@@ -532,16 +514,17 @@ class LoopReading {
   auto Finish() -> std::optional<BitStoreOfLoad> {
     const LoopLocals& locals = found_.locals;
     const LoopEvolution evolution(*unit_, receiver_, locals, found_.induction);
-    const Node written_at{.block = found_.moved_in, .id = found_.written_at};
-    const Node read_at{.block = found_.moved_in, .id = found_.read_at};
-    const Node destination{.block = found_.moved_in, .id = found_.destination};
-    const Node source{.block = found_.moved_in, .id = found_.source};
+    const NodeRef written_at{.block = found_.moved_in, .id = found_.written_at};
+    const NodeRef read_at{.block = found_.moved_in, .id = found_.read_at};
+    const NodeRef destination{
+        .block = found_.moved_in, .id = found_.destination};
+    const NodeRef source{.block = found_.moved_in, .id = found_.source};
     const std::optional<AddRecurrence> written =
         evolution.AddRecurrenceOf(written_at);
     const std::optional<AddRecurrence> read =
         evolution.AddRecurrenceOf(read_at);
     const std::optional<UnderlyingObject> written_object = WrittenObject();
-    const auto expandable = [&](Node node) {
+    const auto expandable = [&](NodeRef node) {
       return IsSafeToExpand(node, locals);
     };
     if (!written.has_value() || !read.has_value() ||
@@ -599,14 +582,14 @@ class LoopReading {
   std::optional<mir::LocalId> receiver_;
   BitStoreOfLoad found_;
   const mir::Stmt* move_stmt_ = nullptr;
-  Node move_expr_;
-  Node step_write_;
+  NodeRef move_expr_;
+  NodeRef step_write_;
   // The bit the move reads, a step of the place it reads.
-  Node read_bit_;
+  NodeRef read_bit_;
   // The move's write and every call reaching what it writes.
-  std::vector<Node> effects_;
+  std::vector<NodeRef> effects_;
   int held_reads_ = 0;
-  std::optional<Node> entering_;
+  std::optional<NodeRef> entering_;
 };
 
 // Calls `visit` with each block of `block`, `block` first.
@@ -659,7 +642,7 @@ class RunBuilder {
     };
     const auto expanded = [&](mir::ExprId id) {
       return ExpandCode(
-          Node{.block = loop_->moved_in, .id = id}, into, loop_->locals);
+          NodeRef{.block = loop_->moved_in, .id = id}, into, loop_->locals);
     };
     declare(start_read_, expanded(loop_->read_at));
     declare(start_written_, expanded(loop_->written_at));
@@ -813,7 +796,7 @@ class RunBuilder {
           mir::LocalDeclStmt{
               .target = *source_value_,
               .init = ExpandCode(
-                  Node{.block = loop_->moved_in, .id = loop_->source}, into,
+                  NodeRef{.block = loop_->moved_in, .id = loop_->source}, into,
                   loop_->locals)});
     }
     const mir::ExprId read = into(
@@ -825,8 +808,8 @@ class RunBuilder {
     const mir::ExprId written = into(
         mir::MakeSliceExpr(
             ExpandCode(
-                Node{.block = loop_->moved_in, .id = loop_->destination}, into,
-                loop_->locals),
+                NodeRef{.block = loop_->moved_in, .id = loop_->destination},
+                into, loop_->locals),
             Local(start_written_, into), run_));
     body.AppendStmt(
         mir::ExprStmt{
@@ -841,7 +824,7 @@ class RunBuilder {
   // What the bits are read from: the storage the loop reads them from, or the
   // value it reads them from, computed once.
   [[nodiscard]] auto Source(const Into& into) const -> mir::ExprId {
-    const Node source{.block = loop_->moved_in, .id = loop_->source};
+    const NodeRef source{.block = loop_->moved_in, .id = loop_->source};
     if (!source_value_.has_value()) {
       return ExpandCode(source, into, loop_->locals);
     }

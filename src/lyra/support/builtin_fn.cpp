@@ -2677,25 +2677,15 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "randomize_scope",
           .declaration = RuntimeFunction("RandomizeScope"),
           .takes_the_runtime_handle = true};
-    case BuiltinFn::kRandomizeListNested:
+    case BuiltinFn::kRandomizeListPart:
       return {
-          .name = "randomize_list_nested",
-          .declaration = RuntimeFunction("RandomizeListNested"),
+          .name = "randomize_list_part",
+          .declaration = RuntimeFunction("RandomizeListPart"),
           .takes_the_location = false};
     case BuiltinFn::kRandomizeReachObjects:
       return {
           .name = "randomize_reach_objects",
           .declaration = RuntimeFunction("RandomizeReachObjects"),
-          .takes_the_location = false};
-    case BuiltinFn::kRandomizeList:
-      return {
-          .name = "randomize_list",
-          .declaration = RuntimeFunction("RandomizeList"),
-          .takes_the_location = false};
-    case BuiltinFn::kRandomizeListRandc:
-      return {
-          .name = "randomize_list_randc",
-          .declaration = RuntimeFunction("RandomizeListRandc"),
           .takes_the_location = false};
     case BuiltinFn::kRandomizeListBits:
       return {
@@ -2722,10 +2712,15 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "constraint_randc",
           .declaration = RuntimeFunction("ConstraintRandc"),
           .takes_the_location = false};
-    case BuiltinFn::kRandomWalkFixedArray:
+    case BuiltinFn::kRandomWalkMode:
       return {
-          .name = "random_walk_fixed_array",
-          .declaration = RuntimeFunction("RandomWalkFixedArray"),
+          .name = "random_walk_mode",
+          .declaration = RuntimeFunction("RandomWalkMode"),
+          .takes_the_location = false};
+    case BuiltinFn::kRandomWalkArray:
+      return {
+          .name = "random_walk_array",
+          .declaration = RuntimeFunction("RandomWalkArray"),
           .takes_the_location = false};
     case BuiltinFn::kRandomWalkResizableArray:
       return {
@@ -2736,6 +2731,26 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "random_walk_enter",
           .declaration = RuntimeFunction("RandomWalkEnter"),
+          .takes_the_location = false};
+    case BuiltinFn::kRandomWalkEnterEntry:
+      return {
+          .name = "random_walk_enter_entry",
+          .declaration = RuntimeFunction("RandomWalkEnterEntry"),
+          .takes_the_location = false};
+    case BuiltinFn::kRandomWalkEnterMember:
+      return {
+          .name = "random_walk_enter_member",
+          .declaration = RuntimeFunction("RandomWalkEnterMember"),
+          .takes_the_location = false};
+    case BuiltinFn::kRandomWalkMembers:
+      return {
+          .name = "random_walk_members",
+          .declaration = RuntimeFunction("RandomWalkMembers"),
+          .takes_the_location = false};
+    case BuiltinFn::kRandomWalkVisitsValues:
+      return {
+          .name = "random_walk_visits_values",
+          .declaration = RuntimeFunction("RandomWalkVisitsValues"),
           .takes_the_location = false};
     case BuiltinFn::kRandomWalkLeave:
       return {

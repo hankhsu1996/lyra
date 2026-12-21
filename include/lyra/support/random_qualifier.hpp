@@ -24,4 +24,17 @@ enum class RandomQualifier : std::uint8_t {
   return false;
 }
 
+// Whether a declaration so qualified is `randc`, whose values a call runs
+// through in a cycle (LRM 18.4.2).
+[[nodiscard]] constexpr auto IsCyclic(RandomQualifier random) -> bool {
+  switch (random) {
+    case RandomQualifier::kNone:
+    case RandomQualifier::kRand:
+      return false;
+    case RandomQualifier::kRandc:
+      return true;
+  }
+  return false;
+}
+
 }  // namespace lyra::support

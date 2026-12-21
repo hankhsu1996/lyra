@@ -13,6 +13,7 @@
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/constraint_cycle.hpp"
+#include "lyra/runtime/randomization.hpp"
 #include "lyra/runtime/rng.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/var.hpp"
@@ -31,6 +32,7 @@ using lyra::test::kWrittenAt;
 using lyra::runtime::ConstraintProblem;
 using lyra::runtime::DrawRng;
 using lyra::runtime::ErasedReference;
+using lyra::runtime::RandomPart;
 using lyra::runtime::RandomSeed;
 using lyra::runtime::RandomVariablePath;
 using lyra::value::BitVector;
@@ -54,11 +56,15 @@ auto Lent(T& storage) -> ErasedReference {
   return ErasedReference{.holder = {}, .storage = &storage};
 }
 
-// The path naming the whole of the variable `storage`.
+// The part naming the whole of the variable `storage`, which one owner keeps
+// the modes of.
 template <typename T>
-auto PathOf(T& storage) -> RandomVariablePath {
-  return RandomVariablePath{
-      .declared = std::bit_cast<std::uintptr_t>(&storage), .positions = {}};
+auto PartOf(T& storage) -> RandomPart {
+  static lyra::runtime::RandomizationModes modes;
+  return RandomPart{
+      .owner = &modes,
+      .path = RandomVariablePath{
+          .declared = std::bit_cast<std::uintptr_t>(&storage), .steps = {}}};
 }
 
 // The term of `storage` once it is declared as `declared` says, as a
@@ -69,8 +75,8 @@ auto TermOf(
     lyra::support::RandomQualifier declared,
     lyra::runtime::ConstraintCycle* cycle = nullptr) -> std::int64_t {
   problem.Declare(
-      Lent(storage), PathOf(storage), &storage, TypeOf<T>(), declared, true,
-      cycle, nullptr);
+      Lent(storage), PartOf(storage), &storage, TypeOf<T>(),
+      problem.Chosen(declared, true, false), cycle, nullptr);
   return problem.Named(Lent(storage), &storage, TypeOf<T>());
 }
 
@@ -386,7 +392,7 @@ TEST(ConstraintProblemTest, ASizeChosenFirstKeepsItsSoftConstraints) {
         TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
     std::size_t chosen = 0;
     const std::int64_t array = problem.DeclareArray(
-        Lent(whole), PathOf(whole),
+        Lent(whole), PartOf(whole),
         lyra::runtime::ArrayResizer{
             .count = [] { return std::size_t{0}; },
             .resize = [&](std::size_t count) { chosen = count; },
@@ -567,15 +573,13 @@ TEST(ConstraintProblemTest, APositionReadFromBitsAListingHoldsIsHeld) {
     BitVector<4> d = BitVector<4>::FromInt(0);
     ConstraintProblem problem(
         TheRun(), rng, lyra::value::ObjectRef{}, true, kWrittenAt);
-    problem.List(
-        Lent(k), PathOf(k), &k, TypeOf<BitVector<4>>(), nullptr, nullptr,
+    problem.Declare(
+        Lent(k), PartOf(k), &k, TypeOf<BitVector<4>>(), true, nullptr, nullptr,
         std::nullopt, lyra::value::BitPositions{.lsb = 0, .width = 1});
-    problem.List(
-        Lent(v), PathOf(v), &v, TypeOf<BitVector<4>>(), nullptr, nullptr,
-        std::nullopt, std::nullopt);
-    problem.List(
-        Lent(d), PathOf(d), &d, TypeOf<BitVector<4>>(), nullptr, nullptr,
-        std::nullopt, std::nullopt);
+    problem.Declare(
+        Lent(v), PartOf(v), &v, TypeOf<BitVector<4>>(), true, nullptr, nullptr);
+    problem.Declare(
+        Lent(d), PartOf(d), &d, TypeOf<BitVector<4>>(), true, nullptr, nullptr);
     problem.HoldWhatIsNotChosen();
     const std::int64_t tk = problem.Named(Lent(k), &k, TypeOf<BitVector<4>>());
     const std::int64_t part = Bits(problem, v, 0, 1);

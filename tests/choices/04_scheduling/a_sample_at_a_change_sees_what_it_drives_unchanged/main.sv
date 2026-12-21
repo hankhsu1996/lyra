@@ -6,11 +6,15 @@
 // standard leaves open whether that comes before such a sample (LRM 4.7). Lyra
 // runs the sample and the callback at the change, before any process the change
 // woke, so each sees what the assignment drives as it was before the change,
-// whatever drives its operand: a net, or a variable a continuous assignment
-// drives. Two assignments of one variable are two such processes, and Lyra
-// evaluates them in the order they are written, so a sample at the change of
-// the first sees the second as it was; a callback on the first sees it so, and
-// a write of the first from foreign code leaves the second alone.
+// whatever drives its operand: a net, a variable a continuous assignment
+// drives, or a variable a procedure writes. Two assignments of one variable
+// are two such processes, and Lyra evaluates them in the order they are
+// written, so a sample at the change of the first sees the second as it was
+// and a sample at the change of the second sees the first as it is after,
+// whatever the other's target is -- a net another assignment also drives
+// included -- and whether or not the procedure's write is the last before it
+// stops; a callback on the first sees the second as it was, and a write of the
+// first from foreign code leaves the second alone.
 `timescale 1ns / 1ns
 
 module Top;
@@ -45,18 +49,63 @@ module Top;
   endgroup
   on_the_first sampled_first = new;
 
+  // The second target a net another assignment drives too; written with more
+  // of the execution after it.
+  logic f = 1'b0, f_other = 1'b0;
+  logic f1;
+  wire f2;
+  assign f1 = f;
+  assign f2 = f;
+  assign f2 = f_other;
+  covergroup on_the_first_beside_a_net @(posedge f1);
+    net_at_the_rise: coverpoint (f2 === 1'b0) {bins unchanged = {1'b1};}
+  endgroup
+  on_the_first_beside_a_net sampled_beside_a_net = new;
+
+  // The sample on the second, the first a net another assignment drives too;
+  // written last before its procedure ends.
+  logic g = 1'b0, g_other = 1'b0;
+  wire g1;
+  logic g2;
+  assign g1 = g;
+  assign g1 = g_other;
+  assign g2 = g;
+  covergroup on_the_second @(posedge g2);
+    first_at_the_rise: coverpoint (g1 === 1'bx) {bins changed = {1'b1};}
+  endgroup
+  on_the_second sampled_second = new;
+  initial #1 g = 1'b1;
+
   logic [7:0] d = 8'd0;
   logic [7:0] d1, d2;
   assign d1 = d;
   assign d2 = d;
+
+  logic e = 1'b0;
+  logic e1;
+  assign e1 = e;
+  covergroup on_the_write @(posedge e);
+    e1_at_the_rise: coverpoint e1 {bins zero = {1'b0};}
+  endgroup
+  on_the_write sampled_write = new;
 
   initial begin
     if (place() !== 0) $fatal(1, "placing the callback failed");
     #1 a = 1'b1;
     b = 1'b1;
     c = 1'b1;
+    f = 1'b1;
+    e = 1'b1;
     #1;
+    if (sampled_beside_a_net.net_at_the_rise.get_inst_coverage() != 100.0)
+      $fatal(1, "f2 at the rise of f1 was not sampled at 0");
+    if (sampled_second.first_at_the_rise.get_inst_coverage() != 100.0)
+      $fatal(1, "g1 at the rise of g2 was not sampled at x");
     if (c2 !== 1'b1) $fatal(1, "c2 is %b, expected 1", c2);
+    if (e1 !== 1'b1) $fatal(1, "e1 is %b, expected 1", e1);
+    if (sampled_write.e1_at_the_rise.get_inst_coverage() != 100.0)
+      $fatal(1, "e1 at the rise of e was sampled covering %0.1f%% of the bin of 0, expected 100%%",
+             sampled_write.e1_at_the_rise.get_inst_coverage());
     if (sampled_first.second_at_the_rise.get_inst_coverage() != 100.0)
       $fatal(1, "c2 at the rise of c1 was sampled covering %0.1f%% of the bin of 0, expected 100%%",
              sampled_first.second_at_the_rise.get_inst_coverage());

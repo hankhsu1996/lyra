@@ -11,6 +11,7 @@
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/mir_transform/node_ref.hpp"
 
 // What a rewrite of a loop asks of the values the loop's passes compute, in
 // the terms LLVM's loop analyses answer it: which object a place is part of
@@ -19,23 +20,6 @@
 // the loop's induction variable (`ScalarEvolution`'s add recurrences), and how
 // a value a pass computes is stated again ahead of the loop (`SCEVExpander`).
 namespace lyra::mir_transform {
-
-// A node and the block naming it, as an analysis follows operands across the
-// blocks a loop's statements hold.
-struct NodeRef {
-  const mir::Block* block = nullptr;
-  mir::ExprId id;
-
-  [[nodiscard]] auto Get() const -> const mir::Expr& {
-    return block->exprs.Get(id);
-  }
-  // Another node of the same block.
-  [[nodiscard]] auto At(mir::ExprId other) const -> NodeRef {
-    return {.block = block, .id = other};
-  }
-
-  auto operator==(const NodeRef&) const -> bool = default;
-};
 
 // The call `expr` makes to reach storage a write lands in: a write in progress
 // opened on it, or the whole of what that write holds.

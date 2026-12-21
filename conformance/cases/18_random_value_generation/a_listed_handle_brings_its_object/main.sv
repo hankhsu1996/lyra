@@ -6,7 +6,9 @@
 // their modes say, and the objects its own random handles reach; and it is
 // asked to prepare and to finish (LRM 18.6.2). A listed handle brings its
 // object whatever the handle's own mode, a listed array of handles each object
-// it holds, and a null handle none. A handle the call does not list brings
+// it holds, and a null handle none. A listed dynamic array of handles takes the
+// size its constraints choose, a new element null and an object it no longer
+// holds left as it was (LRM 18.4). A handle the call does not list brings
 // nothing, though an object it names still joins where a listed handle names
 // it as well, and a constraint reading that object through either handle reads
 // the variable the call chooses. Every other variable of the calling object is
@@ -179,6 +181,17 @@ module Top;
     h.tail.push_back(fresh());
     check(h.randomize(tail) == 1 && h.tail[0].v > 9,
            "a listed queue of handles did not bring the object it holds");
+    h.dyn = new[1];
+    h.dyn[0] = fresh();
+    check(h.randomize(dyn) with { dyn.size() == 3; } == 1 && h.dyn.size() == 3 &&
+           h.dyn[0].v > 9 && h.dyn[1] == null && h.dyn[2] == null,
+           "a listed dynamic array of handles did not take the size its constraint chose");
+    h.dyn = '{fresh(), fresh(), fresh()};
+    l = h.dyn[1];
+    other = h.dyn[2];
+    check(h.randomize(dyn) with { dyn.size() == 1; } == 1 && h.dyn.size() == 1 &&
+           h.dyn[0].v > 9 && l.v == 0 && other.v == 0,
+           "a listed dynamic array of handles made shorter chose an object it no longer holds");
 
     h.inherited = fresh();
     check(h.randomize(inherited) == 1 && h.inherited.v > 9,

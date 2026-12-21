@@ -5,6 +5,7 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/hir/compilation_unit.hpp"
@@ -26,6 +27,7 @@
 #include "lyra/support/dpi_abi.hpp"
 #include "lyra/support/float_width.hpp"
 #include "lyra/support/library_decl.hpp"
+#include "lyra/support/random_qualifier.hpp"
 #include "lyra/support/value_operation.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -117,13 +119,22 @@ void UnitLowerer::DefineRecord(const hir::Type& source, mir::RecordId id) {
   if (const auto* structure = source.As<hir::UnpackedStructType>()) {
     const hir::UnpackedStructDefinition& product =
         hir_->DefinitionOf(*structure);
-    for (const auto& field : product.fields) {
+    std::vector<mir::RandomMember> random;
+    for (std::uint32_t i = 0; i < product.fields.size(); ++i) {
+      const hir::UnpackedAggregateField& field = product.fields[i];
       DefineRecordsWithin(field.type);
+      if (support::IsRandom(field.random)) {
+        random.push_back(
+            mir::RandomMember{
+                .position = base::ComponentIndex{.value = i},
+                .qualifier = field.random});
+      }
     }
     unit_.records.Define(
         id, declared(
                 mir::StructRecord{
-                    .members = TranslateMemberTypes(*this, product.fields)}));
+                    .members = TranslateMemberTypes(*this, product.fields),
+                    .random = std::move(random)}));
     return;
   }
   const hir::UnpackedUnionDefinition& definition =
@@ -180,7 +191,8 @@ auto UnitLowerer::CStructureOf(
           .path =
               support::DefPath{
                   .data = {support::ForeignLayoutStep{.position = position}}},
-          .shape = mir::StructRecord{.members = std::move(members)},
+          .shape =
+              mir::StructRecord{.members = std::move(members), .random = {}},
           .layout = mir::CLayout{.declared_name = structure.name}});
   const mir::TypeId type = unit_.types.Intern(mir::Type{record});
   c_structures_.emplace_back(structure, type);

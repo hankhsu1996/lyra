@@ -27,6 +27,7 @@
 #include "lyra/lowering/hir_to_mir/class_code.hpp"
 #include "lyra/lowering/hir_to_mir/class_shape.hpp"
 #include "lyra/lowering/hir_to_mir/constraint/randomization.hpp"
+#include "lyra/lowering/hir_to_mir/container_bodies.hpp"
 #include "lyra/lowering/hir_to_mir/covergroup_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/declared_initial_value.hpp"
 #include "lyra/lowering/hir_to_mir/declared_scope.hpp"
@@ -46,6 +47,7 @@
 #include "lyra/mir/callable_id.hpp"
 #include "lyra/mir/class.hpp"
 #include "lyra/mir/class_ref.hpp"
+#include "lyra/mir/enum_table.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/field.hpp"
@@ -53,6 +55,7 @@
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
+#include "lyra/mir/value_parts.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_callback.hpp"
 #include "lyra/support/library_decl.hpp"
@@ -660,22 +663,9 @@ void ClassDeclLowerer::DefineRandomizationHooks(
         {body.Handed()});
   };
   // Each random variable the class declares (LRM 18.4), an instance one
-  // through the object and a static one through its cell, visited part by part
-  // with the type the source wrote, which says whether it holds handles, whose
-  // objects are what is random of it.
-  const auto each_random_variable = [&](HookBody& body, const auto& visit) {
+  // through the object and a static one through its cell, visited whole.
+  const auto each_random_variable = [&](HookBody& body, const auto& walk) {
     mir::CompilationUnit& unit = body.Unit();
-    const auto walk = [&](const AccessPath& path, hir::TypeId hir_type,
-                          mir::TypeId type, support::RandomQualifier random) {
-      for (const RandomPart& part :
-           RandomPartsOf(unit_lowerer.Hir(), hir_type, random)) {
-        visit(
-            PathToPart(unit_lowerer, body.Block(), path, hir_type, part),
-            part.type,
-            part.members.empty() ? type : unit_lowerer.TranslateType(part.type),
-            part.random);
-      }
-    };
     for (const hir::FieldId id : declared.properties.Ids()) {
       const hir::DeclaredProperty& field = declared.properties.Get(id);
       if (!support::IsRandom(field.random)) {
@@ -694,7 +684,7 @@ void ClassDeclLowerer::DefineRandomizationHooks(
                               .owner = class_id_, .slot = slot},
                       .type = type},
               .descent = {}},
-          field.type, type, field.random);
+          type, field.random);
     }
     for (const hir::StaticPropertyId id : declared.static_properties.Ids()) {
       const hir::DeclaredStatic& property = declared.static_properties.Get(id);
@@ -709,7 +699,7 @@ void ClassDeclLowerer::DefineRandomizationHooks(
                   mir::ObservableCellOf(unit.types, type),
                   mir::EnclosingHops{})),
               .descent = {}},
-          property.type, type, property.random);
+          type, property.random);
     }
   };
 
@@ -718,23 +708,27 @@ void ClassDeclLowerer::DefineRandomizationHooks(
         unit_lowerer, hir_class_->span, shape, make_frame, handed, true);
     begin(body, support::LibraryCallback::kClassRandVariables);
     each_random_variable(
-        body, [&](const AccessPath& path, hir::TypeId hir_type,
-                  mir::TypeId type, support::RandomQualifier random) {
-          if (HoldsHandles(unit_lowerer.Hir().types, hir_type)) {
+        body, [&](const AccessPath& path, mir::TypeId type,
+                  support::RandomQualifier random) {
+          if (mir::HoldsHandles(body.Unit(), type)) {
             return;
           }
           const NamedReference named = body.Name(path, type);
-          if (const std::optional<mir::ExprId> members =
-                  ChosenMembers(unit_lowerer, body.Block(), hir_type)) {
+          if (const std::optional<mir::TypeId> enumeration =
+                  EnumerationMadeOf(body.Unit(), type)) {
             body.Run(
                 mir::Direct{.target = support::BuiltinFn::kConstraintMembers},
-                {body.Problem(), named.Reference(body.Block()), *members});
+                {body.Problem(), named.Reference(body.Block()),
+                 mir::BuildEnumMemberTable(
+                     body.Unit(), body.Block(), *enumeration)});
           }
           AppendRandomWalk(
               body.Unit(), body.Block(), [&] { return body.Problem(); },
-              random == support::RandomQualifier::kRandc
-                  ? support::BuiltinFn::kConstraintRandc
-                  : support::BuiltinFn::kConstraintRand,
+              RandomWalkCall{
+                  .entry = support::IsCyclic(random)
+                               ? support::BuiltinFn::kConstraintRandc
+                               : support::BuiltinFn::kConstraintRand,
+                  .operands = {named.Reference(body.Block())}},
               {}, named);
         });
     finish(body, support::LibraryCallback::kClassRandVariables);
@@ -819,14 +813,18 @@ void ClassDeclLowerer::DefineRandomizationHooks(
         unit_lowerer, hir_class_->span, shape, make_frame, handed, true);
     begin(body, support::LibraryCallback::kClassRandObjects);
     each_random_variable(
-        body, [&](const AccessPath& path, hir::TypeId hir_type,
-                  mir::TypeId type, support::RandomQualifier) {
-          if (!HoldsHandles(unit_lowerer.Hir().types, hir_type)) {
+        body, [&](const AccessPath& path, mir::TypeId type,
+                  support::RandomQualifier) {
+          if (!mir::MayHoldRandomHandle(body.Unit(), type)) {
             return;
           }
+          const NamedReference named = body.Name(path, type);
           AppendRandomWalk(
               body.Unit(), body.Block(), [&] { return body.Problem(); },
-              support::BuiltinFn::kRandomizeNested, {}, body.Name(path, type));
+              RandomWalkCall{
+                  .entry = support::BuiltinFn::kRandomizeNested,
+                  .operands = {named.Reference(body.Block())}},
+              {}, named);
         });
     finish(body, support::LibraryCallback::kClassRandObjects);
   }
