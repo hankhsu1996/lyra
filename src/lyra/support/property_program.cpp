@@ -506,8 +506,7 @@ auto DelayedTestFrom(
   std::vector<Way> ways;
   std::optional<ConditionId> condition;
   bool waits_only = true;
-  const auto walk = [&](this const auto& self,
-                        const std::vector<SequenceEdge>& from,
+  const auto walk = [&](const auto& self, const std::vector<SequenceEdge>& from,
                         Way way) -> void {
     for (const SequenceEdge& edge : from) {
       const Way taken = edge.next_tick ? later(way, 1, 1) : way;
@@ -524,9 +523,11 @@ auto DelayedTestFrom(
                 ways.push_back(taken);
               },
               [&](const DelayNode& delay) {
-                self(delay.then, later(taken, delay.min, bound(delay.max)));
+                self(
+                    self, delay.then,
+                    later(taken, delay.min, bound(delay.max)));
               },
-              [&](const ForkNode& fork) { self(fork.then, taken); },
+              [&](const ForkNode& fork) { self(self, fork.then, taken); },
               [&](const CountNode&) { waits_only = false; },
               [&](const RepeatStartNode&) { waits_only = false; },
               [&](const RepeatEndNode&) { waits_only = false; },
@@ -538,7 +539,7 @@ auto DelayedTestFrom(
           program.sequences.at(edge.to.value));
     }
   };
-  walk(edges, Way{.min = 0, .max = 0});
+  walk(walk, edges, Way{.min = 0, .max = 0});
   if (!waits_only || ways.empty()) return std::nullopt;
   std::ranges::sort(ways, {}, &Way::min);
   Way merged = ways.front();
