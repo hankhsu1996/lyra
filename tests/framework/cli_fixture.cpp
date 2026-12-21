@@ -13,11 +13,9 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <utility>
 #include <vector>
 
 #include "conformance/framework/process.hpp"
-#include "lyra/driver/subprocess.hpp"
 #include "lyra/ports/port.hpp"
 #include "tools/cpp/runfiles/runfiles.h"
 
@@ -52,9 +50,10 @@ auto ResolveNamedTool(const char* variable) -> std::filesystem::path {
 }
 
 auto ResolveOnPath(std::string_view executable) -> std::filesystem::path {
-  auto found = lyra::driver::FindOnPath(executable);
-  EXPECT_TRUE(found) << found.error().Text();
-  return found ? *std::move(found) : std::filesystem::path{};
+  std::optional<std::filesystem::path> found =
+      conformance::framework::FindOnPath(executable);
+  EXPECT_TRUE(found) << "'" << executable << "' is not on PATH";
+  return found.value_or(std::filesystem::path{});
 }
 
 }  // namespace

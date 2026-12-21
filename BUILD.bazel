@@ -163,9 +163,43 @@ cc_library(
     includes = ["include"],
     visibility = ["//visibility:public"],
     deps = [
+        ":observed",
         ":toml",
         "@llvm-project//llvm:Support",
     ],
+)
+
+# What a build asks of what lies outside it -- files, directories, the
+# environment, the programs it runs -- and the answer each question got, so a
+# later build can tell whether any answer changed without doing the work again.
+# The front end reports its own questions, and Lyra asks its own through this
+# wherever what reading the design makes depends on the answer.
+cc_library(
+    name = "observed",
+    srcs = glob(["src/lyra/observed/*.cpp"]),
+    hdrs = glob(["include/lyra/observed/*.hpp"]),
+    copts = LYRA_COPTS,
+    includes = ["include"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":base",
+        ":paths",
+        ":stable_hash",
+        "@llvm-project//llvm:Support",
+        "@slang",
+    ],
+)
+
+# Where a path lies against another, by spelling, kept apart from `base`
+# because `base`'s headers are shipped with the runtime library and a program
+# asks nothing of the sort.
+cc_library(
+    name = "paths",
+    srcs = glob(["src/lyra/paths/*.cpp"]),
+    hdrs = glob(["include/lyra/paths/*.hpp"]),
+    copts = LYRA_COPTS,
+    includes = ["include"],
+    visibility = ["//visibility:public"],
 )
 
 # The fingerprint of what something was built from, kept apart from `support`
@@ -709,6 +743,8 @@ cc_library(
         ":dpi",
         ":hir",
         ":mir",
+        ":observed",
+        ":paths",
         ":profiling",
         ":stable_hash",
         ":statistics",
@@ -744,6 +780,7 @@ cc_library(
         ":lir",
         ":mir",
         ":mir_transform",
+        ":observed",
         ":ports",
         ":profiling",
         ":program",

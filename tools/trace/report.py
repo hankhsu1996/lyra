@@ -160,6 +160,15 @@ def summary(args):
     if "width" in stats:
         print(f"width {stats['width']}")
         print()
+    kept = stats.get("kept_build")
+    if kept is not None:
+        if kept.get("taken"):
+            print("took what an earlier build kept of reading the design")
+        elif kept.get("first_changed"):
+            print(f"read the design, since {kept['first_changed']} changed")
+        else:
+            print("read the design, which no earlier build had read")
+        print()
     if stats.get("stages"):
         print("stages that ran alone")
     for stage in stats.get("stages", []):

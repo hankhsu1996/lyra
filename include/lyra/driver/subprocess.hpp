@@ -5,7 +5,6 @@
 #include <filesystem>
 #include <span>
 #include <string>
-#include <string_view>
 #include <vector>
 
 #include "lyra/base/diag_message.hpp"
@@ -37,11 +36,6 @@ struct ProcessRequest {
   std::vector<std::string> args;
   std::vector<EnvironmentVariable> environment;
 };
-
-// Resolve an executable `name` to an absolute path. An absolute or
-// parent-qualified name is checked directly; a bare name is searched on PATH.
-auto FindOnPath(std::string_view name)
-    -> std::expected<std::filesystem::path, base::DiagMessage>;
 
 // Run `exe args...`, or the process `request` describes, capturing stdout and
 // stderr. A non-zero exit code is a successful result (reported via

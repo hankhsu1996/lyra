@@ -33,6 +33,13 @@ void Enable();
 // stage of several units took has to be read against.
 void RecordWidth(std::size_t width);
 
+// Whether the build took what an earlier build on the same command line kept
+// in place of compiling, and where it did not, the first question among the
+// inputs an earlier build observed that now answers differently -- which is
+// what the build compiled again for. A build no earlier one matches has no
+// such question.
+void RecordKeptBuild(bool taken, std::optional<std::string> first_changed);
+
 // A stage that runs alone, held for as long as it runs. Its peak is the most
 // memory the process or a tool it ran held from the stage's start to its end:
 // one process holds every unit of a design, so the peak of the whole run says

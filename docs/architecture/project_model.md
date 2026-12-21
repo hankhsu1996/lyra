@@ -241,18 +241,18 @@ differs per run makes it a record of somebody's last experiment. The line is dra
 or reports on it?** Sources, include directories, defines, library search, the top, the
 compilation-unit model, every option and warning level saying how the text is read (the language
 version among them) and the assertion policy change the program. `-o`, `--backend`, `-O`, `--lto`,
-`--sanitize`, `--rebuild`, `--no-pch`, `--format`, `--color`, `--jobs`, `--cxx`, `--cache-dir`,
-`--ports`, `--locked`, `--time-trace` and `--stats-file` change only how this run produces it --
-`--backend` cannot change the program at all (`north_star.md` invariant 3) -- and each is refused in
-the file by name, with the rule. The front end's tool limits are refused the same way: raising a
-limit changes only whether the tool gives up before saying what the design computes, so a manifest
-carrying one would record one machine's patience as a fact of the design. How the front end shows
-its diagnostics and how many threads it uses have no key at all, and the file refuses one as it
-refuses any key it does not know. A warning's level is different: a form reported as an error is a
-program that does not build, so the level the library's text is written for is a fact of the design,
-as Cargo's `[lints]` table is of a package. Every established manifest format draws the same line as
-a file boundary: Cargo splits `Cargo.toml` from `.cargo/config.toml`, npm `package.json` from
-`.npmrc`.
+`--sanitize`, `--rebuild`, `--verify-kept`, `--no-pch`, `--format`, `--color`, `--jobs`, `--cxx`,
+`--cache-dir`, `--ports`, `--locked`, `--time-trace` and `--stats-file` change only how this run
+produces it -- `--backend` cannot change the program at all (`north_star.md` invariant 3) -- and
+each is refused in the file by name, with the rule. The front end's tool limits are refused the same
+way: raising a limit changes only whether the tool gives up before saying what the design computes,
+so a manifest carrying one would record one machine's patience as a fact of the design. How the
+front end shows its diagnostics and how many threads it uses have no key at all, and the file
+refuses one as it refuses any key it does not know. A warning's level is different: a form reported
+as an error is a program that does not build, so the level the library's text is written for is a
+fact of the design, as Cargo's `[lints]` table is of a package. Every established manifest format
+draws the same line as a file boundary: Cargo splits `Cargo.toml` from `.cargo/config.toml`, npm
+`package.json` from `.npmrc`.
 
 **An unknown key is an error, and the top-level table namespace is closed.** A key this version does
 not know is reserved for free, and an older Lyra meeting a newer manifest fails loudly instead of

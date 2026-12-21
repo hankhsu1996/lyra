@@ -10,13 +10,13 @@
 #include <fstream>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <toml.hpp>
 #include <utility>
 
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/driver/claimed_file.hpp"
+#include "lyra/observed/inputs.hpp"
 #include "lyra/ports/port.hpp"
 
 namespace lyra::cli {
@@ -63,11 +63,15 @@ auto LockFile::Find(std::string_view name) const -> const ports::PortMetadata* {
 }
 
 auto ReadLockFile(const fs::path& path) -> diag::Result<LockFile> {
-  std::error_code looking;
-  if (!fs::exists(path, looking)) {
+  if (!observed::Exists(path)) {
     return LockFile{};
   }
-  const toml::parse_result parsed = toml::parse_file(path.string());
+  auto text = observed::ReadFile(path);
+  if (!text) {
+    return diag::Fail(
+        diag::DiagCode::kHostInvalidManifest, std::move(text.error()));
+  }
+  const toml::parse_result parsed = toml::parse(*text, path.string());
   if (!parsed) {
     return diag::Fail(
         diag::DiagCode::kHostInvalidManifest, "'{}' cannot be read ({})",

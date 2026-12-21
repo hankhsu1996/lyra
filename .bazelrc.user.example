@@ -1,22 +1,31 @@
-# Copy to `.bazelrc.user` to add settings that are yours rather than the
-# project's. The file is git-ignored, and `.bazelrc` imports it last so
-# anything here wins. Nothing in it is required: the project builds without it.
+# Copy to `.bazelrc.user` to add what this checkout chooses rather than the
+# project. The file is git-ignored, and `.bazelrc` imports it at its end.
+# Bazel takes options command by command -- `common`, then `build`, then
+# `test` -- and within one command from `.bazelrc`, this file included, before
+# `~/.bazelrc`, a later option replacing an earlier one. Nothing in it is
+# required: the project builds without it.
 
-# How much of this machine a build may take. Bazel schedules on core count and
-# assumes no memory budget, so on a box with more cores than memory-per-core a
-# build can outgrow the machine.
-# build --local_resources=cpu=HOST_CPUS*0.7
-# build --local_resources=memory=HOST_RAM*0.5
+# Applies a config to every build of this checkout without naming it on the
+# command line. `dev` executes remotely and brings back what the edit loop
+# reads; it needs a BuildBuddy key.
+# build --config=dev
 
-# A cache shared across checkouts, so a second clone reuses the first's work.
-# It grows to whatever bound it is given and needs one.
-# build --disk_cache=~/.cache/bazel-disk
-
-# A BuildBuddy key, which `--config=ci` and `--config=rbe` need and neither
-# defines. Both configs work only for someone who has an account; the project
-# never requires one. A key you reuse across checkouts belongs in `~/.bazelrc`;
-# put it here when this checkout should use its own.
+# A BuildBuddy key, which `--config=ci`, `--config=rbe` and `--config=dev` need
+# and none defines. They work only for someone who has an account; the project
+# never requires one. A key every checkout on the machine uses belongs in
+# `~/.bazelrc`; put it here when this checkout should use its own.
 # build --remote_header=x-buildbuddy-api-key=YOUR_KEY_HERE
 
-# Applies a config to every build without naming it on the command line.
-# build --config=rbe
+# What belongs to the machine rather than to one checkout goes in `~/.bazelrc`,
+# where every checkout on it reads it once:
+#
+# How much of the machine local actions may take. Bazel schedules on core count
+# and assumes no memory budget, so both are named; its memory resource is
+# called `memory`, and any other name bounds nothing.
+# common --local_resources=cpu=HOST_CPUS*0.5
+# common --local_resources=memory=HOST_RAM*0.5
+#
+# A cache shared across checkouts, so a second clone reuses the first's work.
+# It grows to whatever bound it is given and needs one.
+# common --disk_cache=~/.cache/bazel-disk
+# common --experimental_disk_cache_gc_max_size=20G

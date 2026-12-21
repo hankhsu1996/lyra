@@ -16,6 +16,7 @@
 #include "lyra/cli/manifest.hpp"
 #include "lyra/cli/object_code_switches.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/driver/action_cache.hpp"
 #include "lyra/driver/dpi_boundary.hpp"
 #include "lyra/driver/notices.hpp"
 #include "lyra/driver/pch.hpp"
@@ -82,8 +83,7 @@ struct ParsedArgs {
   // cache directory is known, which every command that reads the store
   // refuses.
   std::optional<std::filesystem::path> store;
-  // Build as though the store held nothing, and keep what was built.
-  bool rebuild = false;
+  driver::KeptResults kept_results = driver::KeptResults::kTake;
   // The name the declaration gives the library being built, where one was read
   // and gives one.
   std::optional<std::string> library_name;
@@ -131,6 +131,7 @@ struct CliOptions {
   std::optional<bool> locked;
   std::optional<std::string> cache_dir;
   std::optional<bool> rebuild;
+  std::optional<bool> verify_kept;
   std::optional<std::string> cxx;
   std::optional<std::int32_t> jobs;
   std::optional<std::string> out;

@@ -24,6 +24,7 @@
 #include "lyra/diag/sink.hpp"
 #include "lyra/driver/signals.hpp"
 #include "lyra/frontend/slang_diagnostic_renderer.hpp"
+#include "lyra/observed/inputs.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/status/status.hpp"
 
@@ -58,6 +59,11 @@ auto RunLyra(int argc, char** argv) -> int {
   auto command = lyra::cli::TakeCommandWords(argv_split.lyra);
   const std::optional<lyra::cli::CommandKind> named =
       command ? std::optional{*command} : std::nullopt;
+
+  // What a build reads begins with its command line, which may name a command
+  // file, and every variable that file expands.
+  lyra::observed::Inputs inputs;
+  const lyra::observed::Capture capture(inputs);
 
   // The front end's line holds its options whichever command is named, since
   // a declaration's `[compile]` table states them and `update` reads one.
@@ -117,9 +123,12 @@ auto RunLyra(int argc, char** argv) -> int {
           .driver = &driver,
           .options = &cli_options,
           .command = *command,
+          .command_line =
+              {std::next(argv_split.lyra.begin()), argv_split.lyra.end()},
           .simulation_args = std::move(argv_split.child),
           .program_path = program_path,
-          .report = &report});
+          .report = &report,
+          .inputs = &inputs});
   lyra::status::Clear();
   if (auto written = lyra::cli::WriteSelfReport(*self_report); !written) {
     report(std::move(written.error()));

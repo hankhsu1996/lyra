@@ -91,13 +91,15 @@ sends while its progress line waits. So a build that has already failed can be e
 waited out with what it found already on the screen, and one that reaches its error limit says so
 then, as clang says it in place of the first error past its limit. Units report in the order the
 design lists them whichever finished first, so the messages are the same on every run, at most as
-many units late as are lowered at once. How many warnings and errors there were is said once the
-command is done, as clang closes a compile with its count, and before the line saying how long the
-command took, as Cargo counts a package's warnings before it says the build finished. `run` closes
-that account before the program starts, as Cargo's `run` does, so nothing the build says lands among
-what the program prints. The status says nothing of memory. No compiler or build tool shows it in
-its default output, a finished build states its memory per stage in `--stats-file`, and the last
-status of a build killed for memory already names the phase and the pieces under way.
+many units late as are lowered at once. A build that takes what an earlier one kept of reading the
+design shows what that build showed while reading it, as Cargo shows again what rustc said of a
+crate it does not compile again. How many warnings and errors there were is said once the command is
+done, as clang closes a compile with its count, and before the line saying how long the command
+took, as Cargo counts a package's warnings before it says the build finished. `run` closes that
+account before the program starts, as Cargo's `run` does, so nothing the build says lands among what
+the program prints. The status says nothing of memory. No compiler or build tool shows it in its
+default output, a finished build states its memory per stage in `--stats-file`, and the last status
+of a build killed for memory already names the phase and the pieces under way.
 
 Which commands show it follows from what else their streams are for. A command whose product is what
 it prints shows nothing. `run` shows it only on a terminal, because what a run prints belongs to the

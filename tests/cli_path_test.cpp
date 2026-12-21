@@ -7276,14 +7276,288 @@ TEST(LyraCoalescedCombUpdates, AReaderIsToldTheNetChange) {
       << backend << ": " << ran.stdout_text;
 }
 
+// A build whose every input answers as it did for an earlier build on the same
+// command line reads no design: it links what that build kept, and says so in
+// its statistics, which still say how wide it was asked to build. Whatever the
+// earlier build read answering otherwise -- a source's bytes, a file it
+// included, a file an include search now finds first, a file now gone -- has it
+// read the design again, and its statistics name the first question that
+// answered otherwise. Bytes written again unchanged are no change, nor is a
+// file the build never reached, and inputs answering as those of any earlier
+// build, not only the last, take that one. Whatever each build kept or took is
+// what building everything again makes.
+TEST(LyraBuild, ABuildWhoseInputsAnswerAsBeforeReadsNoDesign) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const auto dir = *tmp_or;
+  std::filesystem::create_directories(dir / "first");
+  std::filesystem::create_directories(dir / "second");
+  const auto write_design = [&](std::string_view said) {
+    WriteFile(
+        dir / "design.sv", std::format(
+                               "`include \"value.svh\"\n"
+                               "module Test;\n"
+                               "  initial $display(\"{}=%0d\", `VALUE);\n"
+                               "endmodule\n",
+                               said));
+  };
+  const auto write_value = [&](std::string_view searched, int value) {
+    WriteFile(
+        dir / searched / "value.svh", std::format("`define VALUE {}\n", value));
+  };
+  struct Built {
+    std::string printed;
+    nlohmann::json kept_build;
+    std::size_t bodies = 0;
+    std::size_t width = 0;
+  };
+  const auto build = [&](std::string_view after) {
+    const std::string args = std::format(
+        "--backend {} --cache-dir store --stats-file stats.json -I first -I "
+        "second --top Test design.sv",
+        backend);
+    const auto run = RunLyraFrom(lyra, dir, "run " + args);
+    EXPECT_THAT(run, ExitedWithCode(0))
+        << backend << " " << after << ": " << run.stderr_text;
+    const nlohmann::json stats = ReadJson(dir / "stats.json");
+    const auto verified = RunLyraFrom(lyra, dir, "run --verify-kept " + args);
+    EXPECT_THAT(verified, ExitedWithCode(0))
+        << backend << " " << after << ": " << verified.stderr_text;
+    if (stats.is_discarded()) {
+      ADD_FAILURE() << backend << " " << after << ": no report of itself";
+      return Built{};
+    }
+    return Built{
+        .printed = run.stdout_text,
+        .kept_build = stats.at("kept_build"),
+        .bodies = stats.at("bodies").size(),
+        .width = stats.at("width").get<std::size_t>()};
+  };
+  const auto expect_taken = [&](const Built& built, std::string_view printed,
+                                std::string_view after) {
+    EXPECT_EQ(built.kept_build.value("taken", false), true)
+        << backend << " " << after << ": " << built.kept_build.dump();
+    EXPECT_EQ(built.bodies, 0U) << backend << " " << after;
+    EXPECT_EQ(built.width, 1U)
+        << backend << " " << after << ": a build is as wide as it was asked";
+    EXPECT_NE(built.printed.find(printed), std::string::npos)
+        << backend << " " << after << ": " << built.printed;
+  };
+  // A build that read the design again, for a question naming `changed`.
+  const auto expect_read = [&](const Built& built, std::string_view printed,
+                               std::string_view changed,
+                               std::string_view after) {
+    EXPECT_EQ(built.kept_build.value("taken", true), false)
+        << backend << " " << after << ": " << built.kept_build.dump();
+    EXPECT_NE(built.bodies, 0U) << backend << " " << after;
+    EXPECT_NE(built.printed.find(printed), std::string::npos)
+        << backend << " " << after << ": " << built.printed;
+    const nlohmann::json first_changed =
+        built.kept_build.value("first_changed", nlohmann::json());
+    EXPECT_TRUE(
+        first_changed.is_string() &&
+        first_changed.get<std::string>().find(changed) != std::string::npos)
+        << backend << " " << after << ": " << built.kept_build.dump();
+  };
+
+  write_design("value");
+  write_value("second", 1);
+  const Built first = build("first");
+  EXPECT_EQ(first.kept_build.value("taken", true), false)
+      << backend << ": " << first.kept_build.dump();
+  EXPECT_TRUE(
+      first.kept_build.value("first_changed", nlohmann::json(1)).is_null())
+      << backend << ": no earlier build has a question to answer otherwise: "
+      << first.kept_build.dump();
+  expect_taken(build("again"), "value=1\n", "nothing changed");
+  write_design("value");
+  expect_taken(build("rewritten"), "value=1\n", "the source written again");
+
+  write_value("second", 2);
+  expect_read(build("included"), "value=2\n", "value.svh", "an included edit");
+  expect_taken(build("again"), "value=2\n", "nothing changed since");
+  write_value("first", 3);
+  expect_read(build("found first"), "value=3\n", "value.svh", "found first");
+  write_value("second", 5);
+  expect_taken(build("unread"), "value=3\n", "a file the search never reached");
+  std::filesystem::remove(dir / "first" / "value.svh");
+  expect_read(build("gone"), "value=5\n", "value.svh", "a read file gone");
+  write_value("first", 3);
+  expect_taken(build("as before"), "value=3\n", "an earlier build's inputs");
+  write_design("said");
+  expect_read(build("source"), "said=3\n", "design.sv", "a source edit");
+}
+
+// What reading a design reads is everything the project around it states: its
+// declaration, a dependency's source, a file a pattern on the command line
+// matches, an environment variable a command file names. Each changing has the
+// next build read the design again. Foreign code is not read by reading the
+// design but by the link, so an edit to it links again what was kept. A build
+// asked to build as though nothing were kept reads the design whatever was.
+// Whatever each build kept or took is what building everything again makes.
+TEST(LyraBuild, ABuildReadsTheDesignAgainForWhatItsProjectStates) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const auto root = std::filesystem::weakly_canonical(*tmp_or);
+  const auto project = root / "project";
+  const auto prim = root / "prim";
+  WriteProjectNamingItsFiles(project, prim);
+  const auto store = root / "store";
+  const auto stats = root / "stats.json";
+  // Whether a build run from `dir` with `variable` set took what was kept,
+  // after checking it ran and printed `printed`.
+  const auto taken_from = [&](const std::filesystem::path& dir,
+                              std::string_view variable, std::string_view args,
+                              std::string_view printed,
+                              std::string_view after) {
+    std::filesystem::remove(stats);
+    const auto run_with = [&](std::string_view verifying) {
+      return conformance::framework::RunShellScript(
+          std::format(
+              "cd '{}' && {} '{}' run{} --backend {} --cache-dir '{}' "
+              "--stats-file '{}' {}",
+              dir.string(), variable, lyra.string(), verifying, backend,
+              store.string(), stats.string(), args));
+    };
+    const auto run = run_with("");
+    EXPECT_THAT(run, ExitedWithCode(0))
+        << backend << " " << after << ": " << run.stderr_text;
+    EXPECT_NE(run.stdout_text.find(printed), std::string::npos)
+        << backend << " " << after << ": " << run.stdout_text;
+    const nlohmann::json report = ReadJson(stats);
+    const auto verified = run_with(" --verify-kept");
+    EXPECT_THAT(verified, ExitedWithCode(0))
+        << backend << " " << after << ": " << verified.stderr_text;
+    return !report.is_discarded() && report.contains("kept_build") &&
+           report.at("kept_build").is_object() &&
+           report.at("kept_build").value("taken", false);
+  };
+  const auto in_project = [&](std::string_view args, std::string_view printed,
+                              std::string_view after) {
+    return taken_from(project, "", args, printed, after);
+  };
+
+  EXPECT_FALSE(in_project("", "c/model.c\n", "first"));
+  EXPECT_TRUE(in_project("", "c/model.c\n", "unchanged"));
+  WriteFile(
+      project / "c" / "model.c",
+      "#include <stdio.h>\n"
+      "void model(void) {\n"
+      "  printf(\"foreign edited\\n\");\n"
+      "  fflush(stdout);\n"
+      "}\n");
+  EXPECT_TRUE(in_project("", "foreign edited\n", "foreign code"));
+  WriteFile(
+      prim / "rtl" / "stage.sv",
+      "module stage;\n  initial $info(\"stage edited\");\nendmodule\n");
+  EXPECT_FALSE(in_project("", "foreign edited\n", "a dependency"));
+  std::ofstream(project / "lyra.toml", std::ios::app) << "\n";
+  EXPECT_FALSE(in_project("", "foreign edited\n", "the declaration"));
+  EXPECT_TRUE(in_project("", "foreign edited\n", "unchanged since"));
+  EXPECT_FALSE(in_project("--rebuild", "foreign edited\n", "--rebuild"));
+
+  const auto named = root / "named";
+  WriteFile(
+      named / "src" / "test.sv",
+      "module Test;\n  initial $display(\"value=%0d\", `VALUE);\nendmodule\n");
+  WriteFile(named / "values.f", "+define+VALUE=${LYRA_TEST_VALUE}\n");
+  const auto on_the_line = [&](int value, std::string_view after) {
+    return taken_from(
+        named, std::format("LYRA_TEST_VALUE={}", value),
+        "--top Test -f values.f 'src/*.sv'", std::format("value={}\n", value),
+        after);
+  };
+  EXPECT_FALSE(on_the_line(1, "named first"));
+  EXPECT_TRUE(on_the_line(1, "named again"));
+  EXPECT_FALSE(on_the_line(2, "the variable changed"));
+  WriteFile(named / "src" / "other.sv", "module Other;\nendmodule\n");
+  EXPECT_FALSE(on_the_line(2, "the pattern matches another file"));
+  EXPECT_TRUE(on_the_line(2, "named unchanged"));
+}
+
+// A build taking what an earlier one kept shows what that build showed while
+// reading the design and counts its warnings in the closing count. A build
+// that failed kept nothing, so the next reads the design again and fails the
+// same way.
+TEST(LyraBuild, ABuildTakingWhatWasKeptShowsWhatItsReadingShowed) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  WriteFile(
+      *tmp_or / "warns.sv",
+      "module Leaf(input uwire a);\n"
+      "endmodule\n"
+      "module Test;\n"
+      "  wire w = 1'b1;\n"
+      "  Leaf leaf(w);\n"
+      "endmodule\n");
+  WriteFile(
+      *tmp_or / "fails.sv",
+      "module Leaf (inout wire [3:0] p);\n"
+      "endmodule\n"
+      "module Test;\n"
+      "  wire [7:0] q;\n"
+      "  Leaf leaf (.p(q));\n"
+      "endmodule\n");
+  const auto build = [&](std::string_view source) {
+    std::filesystem::remove(*tmp_or / "stats.json");
+    return RunLyraFrom(
+        lyra, *tmp_or,
+        std::format(
+            "run --backend {} --cache-dir store --no-color --stats-file "
+            "stats.json --top Test {}",
+            backend, source));
+  };
+  const auto taken = [&] {
+    const nlohmann::json stats = ReadJson(*tmp_or / "stats.json");
+    return !stats.is_discarded() && stats.contains("kept_build") &&
+           stats.at("kept_build").is_object() &&
+           stats.at("kept_build").value("taken", false);
+  };
+  for (const std::string_view attempt : {"first", "again"}) {
+    const auto warned = build("warns.sv");
+    EXPECT_THAT(warned, ExitedWithCode(0))
+        << backend << " " << attempt << ": " << warned.stderr_text;
+    EXPECT_NE(
+        warned.stderr_text.find(
+            "warns.sv:5:8: warning: port 'a' connects a 'uwire' net"),
+        std::string::npos)
+        << backend << " " << attempt << ": " << warned.stderr_text;
+    EXPECT_NE(
+        warned.stderr_text.find("1 warning generated.\n"), std::string::npos)
+        << backend << " " << attempt << ": " << warned.stderr_text;
+    EXPECT_EQ(taken(), attempt == "again") << backend << " " << attempt;
+  }
+  for (const std::string_view attempt : {"first", "again"}) {
+    const auto failed = build("fails.sv");
+    EXPECT_THAT(failed, ExitedWithCode(Ne(0)))
+        << backend << " " << attempt << ": " << failed.stderr_text;
+    EXPECT_NE(
+        failed.stderr_text.find(
+            "fails.sv:5:8: error: an inout port connected to a net of a "
+            "different width is not yet supported"),
+        std::string::npos)
+        << backend << " " << attempt << ": " << failed.stderr_text;
+    EXPECT_FALSE(taken()) << backend << " " << attempt;
+  }
+}
+
 // What a build makes names a source by its path from the directory of the
 // manifest declaring the design, and a source outside that directory by its
 // absolute path, as Cargo hands rustc its workspace's files: a report, the
 // name `__FILE__` gives (LRM 20.10, 22.13) and foreign code's own `__FILE__`
 // alike, while a line directive's name stays as it was written. So the same
 // design built from another directory of the project, or from outside it,
-// performs nothing anew. A manifest linked from elsewhere declares its paths
-// from where the link is.
+// reads the design again but performs no step past it anew. A manifest linked
+// from elsewhere declares its paths from where the link is.
 TEST(LyraBuild, ADesignIsKeptWhereverItIsBuiltFrom) {
   const std::string& backend = ThePathName();
   const auto lyra = ResolveLyra();
@@ -7300,7 +7574,11 @@ TEST(LyraBuild, ADesignIsKeptWhereverItIsBuiltFrom) {
   const auto store = root / "store";
   const std::string common =
       std::format("run --backend {} --cache-dir '{}'", backend, store.string());
-  std::optional<std::size_t> kept;
+  // Each build here goes by a name of its own, by where it runs or what its
+  // command line says, so each keeps a record of the whole build beside the
+  // steps every one of them shares.
+  std::optional<std::size_t> steps;
+  std::size_t builds = 0;
   const std::array<std::pair<std::filesystem::path, std::string>, 3> from = {
       {{project, common},
        {project / "rtl", common},
@@ -7323,10 +7601,11 @@ TEST(LyraBuild, ADesignIsKeptWhereverItIsBuiltFrom) {
         << backend << " from " << dir.string() << ": " << run.stderr_text;
     EXPECT_NE(run.stderr_text.find(stage_report), std::string::npos)
         << backend << " from " << dir.string() << ": " << run.stderr_text;
-    if (!kept) {
-      kept = KeptActions(store);
+    ++builds;
+    if (!steps) {
+      steps = KeptActions(store) - 1;
     }
-    EXPECT_EQ(KeptActions(store), *kept)
+    EXPECT_EQ(KeptActions(store), *steps + builds)
         << backend << " from " << dir.string()
         << " performed a step anew for a design that did not change";
   }

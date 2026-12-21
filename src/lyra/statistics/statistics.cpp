@@ -62,10 +62,17 @@ struct ChildRecord {
   ChildUsage usage;
 };
 
+struct KeptBuildRecord {
+  bool taken = false;
+  std::optional<std::string> first_changed;
+};
+
 struct State {
   std::atomic<bool> enabled = false;
   std::mutex lock;
   std::size_t width = 0;
+  // Absent for a command that builds no program, and so never looks.
+  std::optional<KeptBuildRecord> kept_build;
   std::vector<StagePeak> stages;
   // By name: a body is recorded once per form and once for what it left, from
   // whichever thread reached each, and bodies finish in whatever order the
@@ -167,6 +174,16 @@ void RecordWidth(std::size_t width) {
   State& state = TheState();
   const std::scoped_lock lock(state.lock);
   state.width = width;
+}
+
+void RecordKeptBuild(bool taken, std::optional<std::string> first_changed) {
+  if (!Enabled()) {
+    return;
+  }
+  State& state = TheState();
+  const std::scoped_lock lock(state.lock);
+  state.kept_build = KeptBuildRecord{
+      .taken = taken, .first_changed = std::move(first_changed)};
 }
 
 StageMemory::StageMemory(std::string_view stage) {
@@ -336,8 +353,17 @@ auto Write(const std::filesystem::path& path)
          {"wall_us", child.usage.wall_us},
          {"cpu_us", child.usage.cpu_us}});
   }
+  nlohmann::ordered_json kept_build = nullptr;
+  if (state.kept_build.has_value()) {
+    kept_build = {
+        {"taken", state.kept_build->taken}, {"first_changed", nullptr}};
+    if (state.kept_build->first_changed.has_value()) {
+      kept_build["first_changed"] = *state.kept_build->first_changed;
+    }
+  }
   const nlohmann::ordered_json document = {
       {"width", state.width},
+      {"kept_build", std::move(kept_build)},
       {"stages", std::move(stages)},
       {"bodies", std::move(bodies)},
       {"design_root_start", std::move(design_root_start)},

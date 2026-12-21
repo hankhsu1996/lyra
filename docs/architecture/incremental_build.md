@@ -1,17 +1,20 @@
 # Incremental Build
 
-The compiler realizes this contract from HIR down. Taking a body from its HIR to what a backend
-compiles -- the object of its code on the execution backend, its C++ files on the C++ backend -- is
-one action, named by the fingerprint of the HIR the body is lowered from -- its code, and every
-declaration of another unit that HIR holds as its unit read it -- and of every setting that work
-reads, so a build after an edit lowers again only the bodies whose HIR or settings changed, as rustc
-reuses a codegen unit only where every query it read answers as before. Each step after that --
-compiling a module or an emitted file to an object, linking the program -- is an action kept under
-the digest of everything it reads, so a body lowered again to the same text is not compiled again.
-The front end and the lowering to HIR run whole on every build, with no query memoized and no key
-finer than a body. The rules here constrain every layer regardless, because they are what keeps a
-query-based implementation of the rest possible -- a design that assumes whole-design lowering
-forecloses it.
+The compiler realizes this contract from HIR down, and for a build as a whole above it. Taking a
+body from its HIR to what a backend compiles -- the object of its code on the execution backend, its
+C++ files on the C++ backend -- is one action, named by the fingerprint of the HIR the body is
+lowered from -- its code, and every declaration of another unit that HIR holds as its unit read it
+-- and of every setting that work reads, so a build after an edit lowers again only the bodies whose
+HIR or settings changed, as rustc reuses a codegen unit only where every query it read answers as
+before. Each step after that -- compiling a module or an emitted file to an object, linking the
+program -- is an action kept under the digest of everything it reads, so a body lowered again to the
+same text is not compiled again. The front end and the lowering to HIR run whole whenever they run,
+with no query memoized and no key finer than a body; a build whose command line is an earlier
+build's, and to which the world outside gives every answer it gave that build, takes what that build
+made of reading the design and runs neither, as BuildXL takes a pip's result where its weak
+fingerprint and every input it observed match. The rules here constrain every layer regardless,
+because they are what keeps a query-based implementation of the rest possible -- a design that
+assumes whole-design lowering forecloses it.
 
 ## Purpose
 
@@ -113,11 +116,11 @@ of the compile.
     record that does not read back whole, or names an output the store no longer keeps, is a miss.
     An identity a record holds is written as its number, which the reading build takes to mean what
     it did for the writing one only because the record's key names the executable that wrote it and
-    everything the step read. A kept result holds no diagnostic, so a step that reported anything is
-    not kept, and a build taking a kept result has nothing of the step's to print; Bazel and rustc
-    instead keep what the step printed beside its result and print it again, which a step that warns
-    and succeeds would need here. An action is performed at most once in a build however many ask
-    for it.
+    everything the step read. A step's kept result holds no diagnostic, so a step that reported
+    anything is not kept, and a build taking one has nothing of the step's to print. Reading the
+    design is kept with what it showed, which a build taking it shows again and counts, as Bazel and
+    rustc keep what a step printed beside its result: a design that warns would otherwise never be
+    taken. An action is performed at most once in a build however many ask for it.
 13. **An entry is named by what its step reads, never by the SystemVerilog sources.** A body's
     lowering is named by its HIR whole, which states every fact of the design the lowering reads --
     each declaration of another unit included, as the lowering to HIR read it -- the settings the
@@ -133,7 +136,22 @@ of the compile.
     objects are the same however many there were. A body's own name is another value, from its code
     alone -- each type by what it is, each declaration of another unit by the key every unit names
     it under, and no local variable by its identifier -- so an edit to another unit renames no body
-    and lowers again only those whose copy of what it changed differs (invariant 4).
+    and lowers again only those whose copy of what it changed differs (invariant 4). Reading the
+    design is named in two steps, because what it reads is known only once it has read it: first by
+    this compiler, the working directory, whether messages are shown in color and the words of its
+    command line -- all but `--rebuild` and `--verify-kept`, which ask that what is kept under that
+    name be replaced, or held against what this build makes -- and then by every question reading
+    the design asked of what lies outside it -- the bytes of a file, where a path resolves, what a
+    pattern matches, an environment variable, which program a name finds -- with the answer each
+    got, as BuildXL names a pip by its weak fingerprint and then by the inputs it observed, and
+    ccache's direct mode by the arguments and then by every file the compile included. Each question
+    is recorded where it is asked, from before the command line is read, since a command file it
+    names is read there, and the set is closed once the design is read, so what the link reads names
+    the link and not the reading; what the build writes is no input, so a question about it is left
+    out. The front end reports every question it asks, and Lyra asks its own through the same
+    recorder wherever what reading the design makes depends on the answer; a question asked around
+    it -- what kind of file a handed-over object is, where the runtime library lies -- is asked
+    again by every build, taken or not, and nothing kept rests on its answer.
 14. **An entry never changes, and the store is shared.** One store per user serves every checkout
     and every configuration of every design, so two that agree share an entry and two that differ
     get different ones, and nothing one does can change what another reads. An entry is written
@@ -189,9 +207,9 @@ invariant 4.
   the query graph, so no fingerprint covers it.
 - A synchronization point between the signature stage and the link. It fails invariant 9: any
   barrier there stalls units that have no dependency on each other.
-- A kept program or object named by the sources and options that produced it. It fails invariant 13:
-  a stale program has no fallback the way a stale prepared header does, which is refused and
-  compiled again; it is simply executed.
+- A kept program or object named by a list of the sources and options that produced it, written by
+  hand rather than recorded as they are read. It fails invariant 13: a stale program has no fallback
+  the way a stale prepared header does, which is refused and compiled again; it is simply executed.
 - An entry changed in place, or a program handed out as a link into the store. It fails invariant
   14: another checkout reading the entry, or a program already handed out, would change under it.
 - A store kept per project directory. It fails invariant 14: every checkout recompiles every
@@ -258,6 +276,7 @@ details and violates this contract.
 
 | The change                          | What re-runs                                                                                                                |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Nothing reading the design read     | nothing; the link is found kept, or runs alone where only foreign code changed                                              |
 | A body of unit U                    | U's lowering to HIR, and past HIR only the bodies whose HIR changed                                                         |
 | A declaration U publishes           | U's stages, and the post-barrier stages of every consumer of U's signature                                                  |
 | A declaration U does not publish    | U's stages only; no consumer can read it, so none depends on it                                                             |
@@ -288,8 +307,9 @@ parameter there settled to -- comes in its environment, and, above `-O0`, which 
 every instance of its unit holds alike is worked out from the elaboration of each before any body
 lowers. The front end works the environment out from its tree of the whole design, and what that
 consulted is no recorded read: an upward name lands where it does because of every scope its search
-passed. While that is so, no lowering to HIR can be reused across builds, and like a query reading
-state its tracking cannot see, it is computed again every time. What it decided, and every
+passed. While that is so, no one unit's lowering to HIR can be reused across builds, and like a
+query reading state its tracking cannot see, it is computed again whenever anything the whole
+reading read has changed; where nothing has, the reading is taken whole. What it decided, and every
 declaration of another unit it read, is written into the HIR it makes, and the work past HIR reads
 nothing of the design but that HIR, which is why that work can be named by it and reused.
 
@@ -305,8 +325,21 @@ A command that builds opens the store before it reads the design, and refuses wh
 the one found cannot be made or written in, as Go's build cache, ccache and rustc's incremental
 directory refuse: a build that kept nothing would compile everything again on every run, with
 nothing it printed to say why. A build removes entries unused for five days, at most once a day, as
-Go's cache does. `--rebuild` builds as though the store were empty and writes what it built, which
-repairs an entry suspected of being stale; `lyra cache clear` empties it. The host compiler's own
-system -- its standard library and C runtime -- is stood in for by the compiler's identity, the file
-its path resolves to with its modification time and size, which is the trade ccache makes by
-default; Lyra's own build is part of the name of an object Lyra's code generator compiled.
+Go's cache does. The inputs each build observed are kept under the build's first name, several sets
+to a name, and tried most recently used first, so going back to an earlier state of the sources
+takes what was kept for it; they are trimmed with the other entries, and a name with none left under
+it goes with them. `--rebuild` builds as though the store were empty and writes what it built over
+what was kept for the same build, which repairs an entry suspected of being stale;
+`lyra cache clear` empties the store. `--verify-kept` builds as though the store were empty too, and
+stops at the first step whose output is other than what was kept for it, as Go's build cache does
+under `GODEBUG=gocacheverify=1` and rustc under `-Z incremental-verify-ich`: a step that reads
+something its action does not name, or makes other bytes from the same inputs, then fails the build
+that meets it rather than handing a stale program to a later one, and the tests of what a build
+keeps run it after each build they take. A read of a file, a directory or the environment around the
+recorder is refused by `tools/policy/check_architecture.py` unless it is listed there with why
+nothing kept depends on it, as rustc lints a query that reads untracked state. The host compiler's
+own system -- its standard library and C runtime -- is stood in for by the compiler's identity, the
+file its path resolves to with its modification time and size, which is the trade ccache makes by
+default; Lyra's own build is part of the name of an object Lyra's code generator compiled. The
+environment a host tool runs in -- a variable the host compiler or linker reads, such as `CPATH` or
+`LIBRARY_PATH` -- is not yet an input of the action running it.

@@ -18,7 +18,7 @@
 #include "lyra/diag/sink.hpp"
 #include "lyra/driver/claimed_file.hpp"
 #include "lyra/driver/dpi_boundary.hpp"
-#include "lyra/frontend/load.hpp"
+#include "lyra/observed/inputs.hpp"
 #include "lyra/source/span_table.hpp"
 #include "lyra/status/status.hpp"
 
@@ -49,7 +49,13 @@ class Reporter {
 
   // A message as a sink keeps it, shown the moment it is kept.
   void operator()(const diag::DiagnosticSink::Entry& entry) const {
-    status::Print(diag::RenderDiagnostic(entry, *renderer_));
+    status::Print(Render(entry));
+  }
+
+  // The text a message is shown as.
+  [[nodiscard]] auto Render(const diag::DiagnosticSink::Entry& entry) const
+      -> std::string {
+    return diag::RenderDiagnostic(entry, *renderer_);
   }
 
  private:
@@ -65,9 +71,15 @@ struct Invocation {
   slang::driver::Driver* driver;
   const CliOptions* options;
   CommandKind command;
+  // The words of the command's own line, as given: after the command words and
+  // before a standalone `--`.
+  std::vector<std::string> command_line;
   std::vector<std::string> simulation_args;
   std::string_view program_path;
   const Reporter* report;
+  // Every question the invocation has asked of what lies outside it, from
+  // before its command line was read.
+  const observed::Inputs* inputs;
 };
 
 // The exit status of a run in which the compiler failed through a fault of its
@@ -91,15 +103,10 @@ struct SelfReport {
 auto StartSelfReport(const CliOptions& options) -> diag::Result<SelfReport>;
 auto WriteSelfReport(SelfReport& report) -> diag::Result<void>;
 
-// What a command that reads a design receives: the request, what the front end
-// elaborated from it, and the channel for anything it has to report. A command
-// reads this and returns the process exit code; nothing else about the
-// invocation is visible to it.
-//
-// The elaboration is not const: a command that reads past it lowers it to HIR
-// and takes the AST as it does, because that is where the front end's own
-// account of the design stops being read. How far past it a command goes is
-// the command's own business.
+// What every step of a command that reads a design receives: the request, and
+// the channel for anything it has to report. What the front end elaborated is
+// handed only to the steps that read the design, since a build whose inputs
+// did not change links its program without elaborating anything.
 //
 // A command writes what it has to report into the sink and renders nothing.
 // Every stage above it already writes there, so one account covers the whole
@@ -109,7 +116,6 @@ auto WriteSelfReport(SelfReport& report) -> diag::Result<void>;
 // reference member would make the type unassignable for no gain.
 struct CommandContext {
   const ParsedArgs* args;
-  frontend::ParseResult* elaborated;
   diag::DiagnosticSink* sink;
   std::span<const driver::DpiLinkInput> dpi_inputs;
   // What the build makes names a source under this directory by its path from

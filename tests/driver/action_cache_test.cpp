@@ -24,6 +24,7 @@ namespace {
 using lyra::driver::Action;
 using lyra::driver::ActionCache;
 using lyra::driver::ActionResult;
+using lyra::driver::KeptResults;
 
 // Two threads of one build ask for the same action, and the step of the one
 // performing it throws. The throw reaches that thread, and the other, which
@@ -38,8 +39,8 @@ TEST(ActionCache, AStepThatThrowsReleasesWhoeverWaitsOnIt) {
   std::filesystem::remove_all(scratch);
   // Shared with the second thread, which outlives this test if it never
   // returns.
-  const auto cache =
-      std::make_shared<ActionCache>(scratch / "store", scratch, true);
+  const auto cache = std::make_shared<ActionCache>(
+      scratch / "store", scratch, KeptResults::kTake);
   const Action action("throw once");
 
   std::promise<void> claimed;
@@ -87,13 +88,13 @@ TEST(ActionCache, AStepThatThrowsReleasesWhoeverWaitsOnIt) {
 }
 
 // A result is found only while the store still keeps the output it names, and
-// never by a build told to reuse nothing; the bytes it names are found by
+// never by a build told to take nothing kept; the bytes it names are found by
 // their digest alone.
 TEST(ActionCache, AKeptResultIsFoundOnlyWhileItsOutputIsKept) {
   const auto scratch =
       std::filesystem::path(::testing::TempDir()) / "action_cache_find";
   std::filesystem::remove_all(scratch);
-  ActionCache cache(scratch / "store", scratch, true);
+  ActionCache cache(scratch / "store", scratch, KeptResults::kTake);
   const Action action("keep a record");
   EXPECT_FALSE(cache.Find(action).has_value());
 
@@ -110,12 +111,57 @@ TEST(ActionCache, AKeptResultIsFoundOnlyWhileItsOutputIsKept) {
   EXPECT_EQ(found->digest, kept->digest);
   EXPECT_TRUE(cache.Content(kept->digest).has_value());
 
-  const ActionCache reusing_nothing(scratch / "store", scratch, false);
-  EXPECT_FALSE(reusing_nothing.Find(action).has_value());
+  for (const KeptResults taking_nothing :
+       {KeptResults::kReplace, KeptResults::kVerify}) {
+    const ActionCache building_anew(scratch / "store", scratch, taking_nothing);
+    EXPECT_FALSE(building_anew.Find(action).has_value());
+  }
 
   std::filesystem::remove(found->path);
   EXPECT_FALSE(cache.Find(action).has_value());
   EXPECT_FALSE(cache.Content(kept->digest).has_value());
+}
+
+// A build verifying what was kept performs every action it asks for, and stops
+// where what it makes is other than what was kept for the same action: the
+// step read something the action does not name, or made other bytes from the
+// same inputs. An action nothing was kept for, or one making what was kept, is
+// performed and answered as in any build.
+TEST(ActionCache, AVerifyingBuildStopsWhereAStepMakesOtherThanWasKept) {
+  const auto scratch =
+      std::filesystem::path(::testing::TempDir()) / "action_cache_verify";
+  std::filesystem::remove_all(scratch);
+  const auto writing = [](std::string bytes) {
+    return [bytes = std::move(bytes)](const std::filesystem::path& output) {
+      std::ofstream(output) << bytes;
+      return lyra::diag::Result<void>{};
+    };
+  };
+  const Action action("read what the action does not name");
+  ActionCache taking(scratch / "store", scratch, KeptResults::kTake);
+  ASSERT_TRUE(taking.Execute(action, writing("as first read")).has_value());
+
+  ActionCache verifying(scratch / "store", scratch, KeptResults::kVerify);
+  const auto same = verifying.Execute(action, writing("as first read"));
+  ASSERT_TRUE(same.has_value()) << same.error().message;
+  EXPECT_TRUE(same->performed);
+  const auto never_kept =
+      verifying.Execute(Action("kept nowhere"), writing("anything"));
+  ASSERT_TRUE(never_kept.has_value()) << never_kept.error().message;
+  EXPECT_TRUE(never_kept->performed);
+
+  ActionCache verifying_again(scratch / "store", scratch, KeptResults::kVerify);
+  try {
+    const auto made =
+        verifying_again.Execute(action, writing("as the file reads now"));
+    ADD_FAILURE() << "a step making other bytes than were kept was answered ("
+                  << made.has_value() << ")";
+  } catch (const lyra::InternalError& error) {
+    EXPECT_NE(
+        std::string(error.what()).find("read what the action does not name"),
+        std::string::npos)
+        << error.what();
+  }
 }
 
 // The home the password database records for the user running this test, where

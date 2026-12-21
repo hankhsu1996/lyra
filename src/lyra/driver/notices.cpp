@@ -9,7 +9,7 @@
 
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
-#include "lyra/driver/file_output.hpp"
+#include "lyra/observed/inputs.hpp"
 
 namespace lyra::driver {
 
@@ -32,9 +32,10 @@ void AppendNotice(std::string& out, std::string_view notice) {
 auto ProgramNotices(
     const std::filesystem::path& runtime_notices,
     std::span<const LibraryNotices> libraries) -> diag::Result<std::string> {
-  auto runtime_text = ReadFile(runtime_notices);
+  auto runtime_text = observed::ReadFile(runtime_notices);
   if (!runtime_text) {
-    return std::unexpected(std::move(runtime_text.error()));
+    return diag::Fail(
+        diag::DiagCode::kHostIoError, std::move(runtime_text.error()));
   }
   std::string notices;
   AppendNotice(notices, *runtime_text);
@@ -43,7 +44,7 @@ auto ProgramNotices(
     // of the runtime's.
     std::string block = library.name + "\n";
     for (const std::filesystem::path& file : library.files) {
-      auto text = ReadFile(file);
+      auto text = observed::ReadFile(file);
       if (!text) {
         return diag::Fail(
             diag::DiagCode::kHostIoError,

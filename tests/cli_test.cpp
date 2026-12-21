@@ -37,7 +37,6 @@
 #include "conformance/framework/process.hpp"
 #include "conformance/framework/process_matchers.hpp"
 #include "lyra/driver/runtime_export.hpp"
-#include "lyra/driver/subprocess.hpp"
 #include "lyra/ports/port.hpp"
 #include "tests/framework/cli_fixture.hpp"
 #include "tests/framework/compiles_at_once.hpp"
@@ -399,7 +398,7 @@ TEST(LyraManifest, RefusesWhatAFileCannotDeclare) {
     // What the command line says beside the file.
     std::string_view options = {};
   };
-  static constexpr std::array<Refusal, 20> kRefusals = {
+  static constexpr std::array<Refusal, 21> kRefusals = {
       {{.name = "unknown-key.toml",
         .body = "[design]\ntops = [\"a\"]\n",
         .expected = "unknown-key.toml:2:1: error: '[design] tops' is not a "
@@ -461,6 +460,9 @@ TEST(LyraManifest, RefusesWhatAFileCannotDeclare) {
        {.name = "invocation-key.toml",
         .body = "[compile]\nlto = true\n",
         .expected = "note: pass '--lto' on the command line instead"},
+       {.name = "verify-key.toml",
+        .body = "[compile]\nverify_kept = true\n",
+        .expected = "note: pass '--verify-kept' on the command line instead"},
        {.name = "debug-key.toml",
         .body = "[compile]\ndebug = true\n",
         .expected = "note: pass '-g' on the command line instead"},
@@ -4433,7 +4435,7 @@ TEST(LyraBuild, TheLlvmProgramRunsOnItsOwn) {
 // LRM Annex J switches, where a root applies only to the paths after it. The
 // program, moved and run from elsewhere, loads each library from where it was
 // named, and a library is part of what keeps a program: one changed is linked
-// again.
+// again, and the design, which reading it does not read, is not read again.
 TEST(LyraBuild, ForeignCodeHandedOverCompiledJoinsTheProgram) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -4450,13 +4452,13 @@ TEST(LyraBuild, ForeignCodeHandedOverCompiledJoinsTheProgram) {
   std::filesystem::create_directories(moved.parent_path());
   const auto build = [&](const std::vector<std::string>& how) {
     std::vector<std::string> args = {
-        "build",          "--backend",   "llvm",
-        "--top",          "Test",        "-o",
-        program.string(), "--cache-dir", (*tmp_or / "cache").string(),
-        "--dpi-link",     "object.o",    "--dpi-link",
-        "libarchive.a",   "-sv_lib",     "shared/libshared",
-        "-sv_root",       "plain",       "-sv_liblist",
-        "libraries"};
+        "build",          "--backend",    "llvm",
+        "--top",          "Test",         "-o",
+        program.string(), "--cache-dir",  (*tmp_or / "cache").string(),
+        "--dpi-link",     "object.o",     "--dpi-link",
+        "libarchive.a",   "-sv_lib",      "shared/libshared",
+        "-sv_root",       "plain",        "-sv_liblist",
+        "libraries",      "--stats-file", "stats.json"};
     args.insert(args.end(), how.begin(), how.end());
     args.push_back(src.string());
     return RunChildProcess(lyra, args, std::nullopt, *tmp_or);
@@ -4488,6 +4490,11 @@ TEST(LyraBuild, ForeignCodeHandedOverCompiledJoinsTheProgram) {
   const auto rebuilt = build({});
   ASSERT_THAT(rebuilt, ExitedWithCode(0))
       << rebuilt.stdout_text << rebuilt.stderr_text;
+  const nlohmann::json stats = ReadJson(*tmp_or / "stats.json");
+  ASSERT_FALSE(stats.is_discarded()) << "the build wrote no report of itself";
+  EXPECT_TRUE(stats.at("kept_build").value("taken", false))
+      << "an archive changed had the design read again: "
+      << stats.at("kept_build").dump();
   const auto ran = run_moved();
   EXPECT_NE(ran.stdout_text.find("foreign 21 25 23 24"), std::string::npos)
       << ran.stdout_text;
@@ -5314,14 +5321,23 @@ TEST(LyraCommandLine, AMessageIsInColorExactlyWhereItIsAskedFor) {
 // and the program's entry, and linking what they produced.
 constexpr std::size_t kActionsBuildingOneModule = 8;
 
-// Every step of a build is kept under what it read, so building a design again
-// performs nothing new; compiling it at another level changes what every step
-// reads, and changing the module's code changes only what its body's lowering
-// and two compiles, the design root, which names the body each object runs,
-// and the link read. How wide it was built changes nothing any step reads, so
-// that keeps none. `build` writes the one file it was asked for and `run`
-// writes nothing, and nothing kept can be reached through what a command handed
-// back: clearing the store leaves both the built program and a later run whole.
+// Every step of a build is kept under what it read, and the whole build under
+// its command line and what reading the design read, so building a design
+// again performs nothing new. Building it as though nothing were kept writes
+// what it built over what was kept for the same build rather than beside it,
+// so a record suspected of being stale is replaced where the next build looks;
+// verifying what was kept builds everything again, keeps nothing beside it, and
+// stops where a step makes other than what was kept for it, which a store whose
+// records were made to name other outputs has it do.
+// A command line that differs in any other word is another build:
+// building it wider reads the design again and keeps that build, though no
+// step reads how wide it was built. Compiling at another level changes what
+// every step reads, and changing the module's code changes only what its
+// body's lowering and two compiles, the design root, which names the body each
+// object runs, and the link read. `build` writes the one file it was asked for
+// and `run` writes nothing, and nothing kept can be reached through what a
+// command handed back: clearing the store leaves nothing of what it kept, and
+// both the built program and a later run whole.
 TEST(LyraBuild, KeepsAProgramByWhatBuiltIt) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -5344,25 +5360,42 @@ TEST(LyraBuild, KeepsAProgramByWhatBuiltIt) {
   ASSERT_THAT(first, ExitedWithCode(0)) << first.stderr_text;
   EXPECT_TRUE(std::filesystem::is_regular_file(work / "Test"))
       << "an anonymous design with one top names its program after the top";
-  EXPECT_EQ(KeptActions(store), kActionsBuildingOneModule);
+  std::size_t builds = 1;
+  EXPECT_EQ(KeptActions(store), kActionsBuildingOneModule + builds);
 
   auto again = RunLyraFrom(lyra, work, "build " + common + " design.sv");
   ASSERT_THAT(again, ExitedWithCode(0)) << again.stderr_text;
-  EXPECT_EQ(KeptActions(store), kActionsBuildingOneModule)
+  EXPECT_EQ(KeptActions(store), kActionsBuildingOneModule + builds)
       << "an unchanged design built again performed a step anew";
+
+  auto rebuilt =
+      RunLyraFrom(lyra, work, "build --rebuild " + common + " design.sv");
+  ASSERT_THAT(rebuilt, ExitedWithCode(0)) << rebuilt.stderr_text;
+  EXPECT_EQ(KeptActions(store), kActionsBuildingOneModule + builds)
+      << "a build as though nothing were kept kept its record beside the one "
+         "it was asked to replace";
+
+  auto verified =
+      RunLyraFrom(lyra, work, "build --verify-kept " + common + " design.sv");
+  ASSERT_THAT(verified, ExitedWithCode(0)) << verified.stderr_text;
+  EXPECT_EQ(KeptActions(store), kActionsBuildingOneModule + builds)
+      << "a build verifying what was kept kept a record beside the one it "
+         "verified";
 
   ASSERT_GT(CompilesAtOnce(), 1U) << "a build one unit at a time is no wider";
   auto wider = RunLyraFrom(
       lyra, work,
       std::format("build -j {} {} design.sv", CompilesAtOnce(), common));
   ASSERT_THAT(wider, ExitedWithCode(0)) << wider.stderr_text;
-  EXPECT_EQ(KeptActions(store), kActionsBuildingOneModule)
+  ++builds;
+  EXPECT_EQ(KeptActions(store), kActionsBuildingOneModule + builds)
       << "a design built wider performed a step anew";
 
   auto optimized =
       RunLyraFrom(lyra, work, "build -O2 " + common + " design.sv");
   ASSERT_THAT(optimized, ExitedWithCode(0)) << optimized.stderr_text;
-  EXPECT_EQ(KeptActions(store), 2 * kActionsBuildingOneModule)
+  ++builds;
+  EXPECT_EQ(KeptActions(store), (2 * kActionsBuildingOneModule) + builds)
       << "a design compiled at another level was handed what was kept for the "
          "first";
 
@@ -5372,7 +5405,8 @@ TEST(LyraBuild, KeepsAProgramByWhatBuiltIt) {
   EXPECT_NE(changed.stdout_text.find("value=2"), std::string::npos)
       << "a changed design ran the program kept for the old one: "
       << changed.stdout_text;
-  EXPECT_EQ(KeptActions(store), (2 * kActionsBuildingOneModule) + 5)
+  ++builds;
+  EXPECT_EQ(KeptActions(store), (2 * kActionsBuildingOneModule) + 5 + builds)
       << "a change to the module's text performed anew a step that does not "
          "read it";
 
@@ -5380,11 +5414,28 @@ TEST(LyraBuild, KeepsAProgramByWhatBuiltIt) {
       << "the working directory holds the design and the one program built, "
          "and nothing a run wrote";
 
+  std::vector<std::filesystem::path> records;
+  for (const auto& entry : std::filesystem::directory_iterator(store / "ac")) {
+    records.push_back(entry.path());
+  }
+  ASSERT_FALSE(records.empty());
+  const std::string one_output = ReadWholeFile(records.front());
+  for (const std::filesystem::path& record : records) {
+    WriteFile(record, one_output);
+  }
+  const auto misled =
+      RunLyraFrom(lyra, work, "run --verify-kept " + common + " design.sv");
+  EXPECT_THAT(misled, ExitedWithCode(Ne(0)));
+  EXPECT_THAT(
+      misled.stderr_text, HasSubstr("other than what performing it makes now"));
+
   auto cleared = RunLyraFrom(
       lyra, work, std::format("cache clear --cache-dir '{}'", store.string()));
   ASSERT_THAT(cleared, ExitedWithCode(0)) << cleared.stderr_text;
   EXPECT_EQ(KeptActions(store), 0U);
   EXPECT_EQ(CountEntries(store / "cas"), 0U);
+  EXPECT_EQ(CountEntries(store / "observed"), 0U)
+      << "clearing the store left a place for a build's observed inputs";
   const auto held = RunChildProcess(work / "Test", {});
   EXPECT_THAT(held, ExitedWithCode(0)) << held.stderr_text;
   EXPECT_NE(held.stdout_text.find("value=1"), std::string::npos)
@@ -5402,6 +5453,41 @@ TEST(LyraBuild, KeepsAProgramByWhatBuiltIt) {
   EXPECT_NE(
       into_directory.stderr_text.find("is a directory"), std::string::npos)
       << into_directory.stderr_text;
+}
+
+// An option that changes which files a build reads names another build, even
+// where everything the first build read is unchanged: told to search another
+// directory for an included file, the build reads the file found there, never
+// what was kept from the file the first found.
+TEST(LyraBuild, AnotherIncludeDirectoryIsAnotherBuild) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const auto work = *tmp_or / "work";
+  for (const auto& [directory, width] :
+       {std::pair{"a", 4}, std::pair{"b", 8}}) {
+    std::filesystem::create_directories(work / directory);
+    std::ofstream(work / directory / "defs.svh")
+        << std::format("`define WIDTH {}\n", width);
+  }
+  std::ofstream(work / "design.sv")
+      << "`include \"defs.svh\"\n"
+      << "module Test;\n"
+      << "  initial $display(\"width=%0d\", `WIDTH);\n"
+      << "endmodule\n";
+  const std::string common = std::format(
+      "run --backend llvm --cache-dir '{}'", (*tmp_or / "store").string());
+
+  const auto from_a = RunLyraFrom(lyra, work, common + " -I a design.sv");
+  ASSERT_THAT(from_a, ExitedWithCode(0)) << from_a.stderr_text;
+  EXPECT_THAT(from_a.stdout_text, HasSubstr("width=4"));
+
+  const auto from_b = RunLyraFrom(lyra, work, common + " -I b design.sv");
+  ASSERT_THAT(from_b, ExitedWithCode(0)) << from_b.stderr_text;
+  EXPECT_THAT(from_b.stdout_text, HasSubstr("width=8"))
+      << "a build searching another directory took what was kept for the "
+         "first";
 }
 
 // A build names a source inside the project by its path from the directory of
@@ -5469,8 +5555,8 @@ TEST(LyraCommandLine, LeavesBehindOnlyWhatItWasAskedFor) {
   std::filesystem::create_directories(cache_home);
   WriteTrivialSource(work / "design.sv");
 
-  auto sh_or = lyra::driver::FindOnPath("sh");
-  ASSERT_TRUE(sh_or.has_value()) << sh_or.error().Text();
+  auto sh_or = conformance::framework::FindOnPath("sh");
+  ASSERT_TRUE(sh_or.has_value()) << "no sh on PATH";
   const auto run = [&](std::string_view args) {
     const std::vector<std::string> argv = {
         "-c",
@@ -5490,8 +5576,9 @@ TEST(LyraCommandLine, LeavesBehindOnlyWhatItWasAskedFor) {
   ASSERT_THAT(ran, ExitedWithCode(0)) << ran.stderr_text;
   EXPECT_EQ(CountEntries(temporary), 0U)
       << "a run left what it built in the temporary directory";
-  EXPECT_EQ(KeptActions(store), kActionsBuildingOneModule)
-      << "what the run built is kept in the user's cache directory";
+  EXPECT_EQ(KeptActions(store), kActionsBuildingOneModule + 1)
+      << "what the run built, each step and the whole, is kept in the user's "
+         "cache directory";
 
   const auto built = run("build --backend llvm -o program design.sv");
   ASSERT_THAT(built, ExitedWithCode(0)) << built.stderr_text;
@@ -5729,8 +5816,8 @@ TEST(LyraBuild, ABuildThatIsEndedLeavesNothingItStarted) {
       << "a build killed outright is expected to leave the directory it built "
          "in, which is what the next build is then seen to remove";
 
-  auto sh_or = lyra::driver::FindOnPath("sh");
-  ASSERT_TRUE(sh_or.has_value()) << sh_or.error().Text();
+  auto sh_or = conformance::framework::FindOnPath("sh");
+  ASSERT_TRUE(sh_or.has_value()) << "no sh on PATH";
   const std::vector<std::string> next = {
       "-c", std::format(
                 "TMPDIR='{}' '{}' build --backend llvm --cache-dir '{}' --top "
@@ -6111,10 +6198,12 @@ auto WriteTwoUnitDesign(const std::filesystem::path& path) -> void {
 // through, and per scope a unit lowers. The statistics hold what a span
 // cannot: each stage's peak memory, what each unit left behind and whether
 // this run made it or took it from the store, how often each kind of work
-// ran, and how long each tool the build ran took. Building the same design
-// again takes every body's lowering, every object and the program from the
-// store, so no body is lowered past HIR, no unit is made and nothing is
-// spawned.
+// ran, and how long each tool the build ran took. Building the design again
+// after a comment is added at its end reads the design, and takes every
+// body's lowering, every object and the program from the store, so no body is
+// lowered past HIR, no unit is made and nothing is spawned. Building it a third
+// time unchanged takes what reading the design made too, and the reports it
+// writes over the second's are of that run, which read nothing.
 TEST(LyraBuild, ARunReportsWhereItsCostWent) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -6123,11 +6212,8 @@ TEST(LyraBuild, ARunReportsWhereItsCostWent) {
   const auto src = *tmp_or / "test.sv";
   WriteTwoUnitDesign(src);
 
-  for (const bool first : {true, false}) {
-    SCOPED_TRACE(first ? "first build" : "second build");
-    const auto trace_path = *tmp_or / "trace.json";
-    const auto stats_path = *tmp_or / "stats.json";
-    const std::vector<std::string> args = {
+  const auto build_args = [&](std::string_view build) {
+    return std::vector<std::string>{
         "build",
         "--backend",
         "llvm",
@@ -6138,13 +6224,23 @@ TEST(LyraBuild, ARunReportsWhereItsCostWent) {
         "--cache-dir",
         (*tmp_or / "cache").string(),
         "--time-trace",
-        trace_path.string(),
+        (*tmp_or / std::format("{}-trace.json", build)).string(),
         "--time-trace-granularity",
         "0",
         "--stats-file",
-        stats_path.string(),
+        (*tmp_or / std::format("{}-stats.json", build)).string(),
         src.string()};
-    const auto built = RunChildProcess(lyra, args);
+  };
+
+  for (const bool first : {true, false}) {
+    SCOPED_TRACE(first ? "first build" : "second build");
+    const std::string_view build = first ? "first" : "second";
+    const auto trace_path = *tmp_or / std::format("{}-trace.json", build);
+    const auto stats_path = *tmp_or / std::format("{}-stats.json", build);
+    if (!first) {
+      std::ofstream(src, std::ios::app) << "// read again\n";
+    }
+    const auto built = RunChildProcess(lyra, build_args(build));
     ASSERT_THAT(built, ExitedWithCode(0))
         << built.stdout_text << built.stderr_text;
 
@@ -6240,6 +6336,21 @@ TEST(LyraBuild, ARunReportsWhereItsCostWent) {
             [](const std::string& scope) { return scope.contains("g["); }))
         << "no span names a generate block";
   }
+
+  const auto taken = RunChildProcess(lyra, build_args("second"));
+  ASSERT_THAT(taken, ExitedWithCode(0))
+      << taken.stdout_text << taken.stderr_text;
+  const nlohmann::json stats = ReadJson(*tmp_or / "second-stats.json");
+  ASSERT_FALSE(stats.is_discarded()) << "a build taking what was kept wrote "
+                                        "no numbers of its own run";
+  for (const nlohmann::json& stage : stats.value("stages", nlohmann::json())) {
+    EXPECT_NE(stage.at("name").get<std::string>(), "front end")
+        << "a build taking what reading the design made reports reading it";
+  }
+  EXPECT_EQ(stats.at("children").size(), 0U);
+  const nlohmann::json trace = ReadJson(*tmp_or / "second-trace.json");
+  ASSERT_FALSE(trace.is_discarded());
+  EXPECT_FALSE(SpanDetails(trace).contains("front end"));
 }
 
 // A build that names no backend is a build on the LLVM backend: every unit
@@ -6374,8 +6485,8 @@ TEST(LyraBuild, ALongBuildSaysWhichPhaseItIsIn) {
   WriteTrivialSource(root / "test.sv");
   WriteCompilerThatNeverFinishes(compiler, root / "started");
 
-  auto sh_or = lyra::driver::FindOnPath("sh");
-  ASSERT_TRUE(sh_or.has_value()) << sh_or.error().Text();
+  auto sh_or = conformance::framework::FindOnPath("sh");
+  ASSERT_TRUE(sh_or.has_value()) << "no sh on PATH";
   const std::string script = std::format(
       "TMPDIR='{0}' '{1}' build --rebuild --backend llvm --cxx '{2}' "
       "--cache-dir '{3}' --top Test -o '{4}' '{5}' 2> '{6}' &\n"

@@ -24,7 +24,6 @@
 #include <sys/resource.h>
 #include <sys/time.h>
 #include <sys/wait.h>
-#include <system_error>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -42,14 +41,6 @@ namespace {
 // what tells a person why it failed is at the start.
 constexpr std::size_t kKeptPerStream = std::size_t{4} * 1024 * 1024;
 constexpr std::string_view kRestNotShown = "... the rest is not shown ...\n";
-
-auto IsExecutableFile(const std::filesystem::path& path) -> bool {
-  std::error_code ec;
-  if (!std::filesystem::is_regular_file(path, ec) || ec) {
-    return false;
-  }
-  return access(path.c_str(), X_OK) == 0;
-}
 
 auto BuildArgv(const std::string& exe, std::span<const std::string> args)
     -> std::vector<std::string> {
@@ -383,42 +374,6 @@ auto RunProcesses(
 }
 
 }  // namespace
-
-auto FindOnPath(std::string_view name)
-    -> std::expected<std::filesystem::path, base::DiagMessage> {
-  const std::filesystem::path candidate(name);
-  if (candidate.is_absolute() || candidate.has_parent_path()) {
-    auto absolute = std::filesystem::absolute(candidate);
-    if (IsExecutableFile(absolute)) {
-      return absolute;
-    }
-    return std::unexpected(
-        base::DiagMessage("'{}' is not an executable file", absolute.string()));
-  }
-  const char* path_env = std::getenv("PATH");
-  if (path_env == nullptr) {
-    return std::unexpected(
-        base::DiagMessage(
-            "PATH is not set, so '{}' cannot be found", candidate.string()));
-  }
-  std::string_view path(path_env);
-  while (!path.empty()) {
-    const auto sep = path.find(':');
-    const auto entry = path.substr(0, sep);
-    if (!entry.empty()) {
-      auto full = std::filesystem::path(entry) / candidate;
-      if (IsExecutableFile(full)) {
-        return full;
-      }
-    }
-    if (sep == std::string_view::npos) {
-      break;
-    }
-    path.remove_prefix(sep + 1);
-  }
-  return std::unexpected(
-      base::DiagMessage("'{}' is not on PATH", candidate.string()));
-}
 
 auto RunProcessCaptured(
     const std::filesystem::path& exe, std::span<const std::string> args)

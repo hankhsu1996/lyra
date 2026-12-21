@@ -45,10 +45,21 @@ auto RenderDiagnostic(
   return out;
 }
 
+auto CountsOf(const DiagnosticSink& sink) -> MessageCounts {
+  return MessageCounts{
+      .errors = sink.ErrorCount(),
+      .warnings = sink.WarningCount(),
+      .internal_errors = sink.HasInternalErrors()};
+}
+
 auto RenderSummary(const DiagnosticSink& sink) -> std::string {
+  return RenderSummary(CountsOf(sink));
+}
+
+auto RenderSummary(const MessageCounts& counts) -> std::string {
   std::string out;
-  const std::uint32_t error_count = sink.ErrorCount();
-  const std::uint32_t warning_count = sink.WarningCount();
+  const std::uint32_t error_count = counts.errors;
+  const std::uint32_t warning_count = counts.warnings;
   if (error_count == 0 && warning_count == 0) {
     return out;
   }
@@ -67,7 +78,7 @@ auto RenderSummary(const DiagnosticSink& sink) -> std::string {
   out += std::format("{} generated.\n", summary);
   // Asked once for the run, however many of its failures were the compiler's
   // own.
-  if (sink.HasInternalErrors()) {
+  if (counts.internal_errors) {
     out += std::format("{}\n", BugReportRequest());
   }
   return out;
