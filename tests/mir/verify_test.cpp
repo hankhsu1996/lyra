@@ -3581,7 +3581,8 @@ TEST(MirVerifyTest, AnAnswerDependsOnWhatItsEntryBoundsByIt) {
 // entered on keeps them in that object, so they refer to nothing that ends
 // before it: not a local declared in a block the object outlives, not a value
 // the call's evaluation makes; while a local the object's own block, or one
-// around it, declares lasts as long as the object.
+// around it, declares lasts as long as the object. An object reached through
+// a pointer the frame made to a local of its own is that local.
 TEST(MirVerifyTest, AClosureAnObjectKeepsRefersToNothingEndingBeforeIt) {
   enum class Captures : std::uint8_t { kOuterLocal, kInnerLocal, kMadeValue };
   const auto binding = [](Captures captures) {
@@ -3618,15 +3619,39 @@ TEST(MirVerifyTest, AClosureAnObjectKeepsRefersToNothingEndingBeforeIt) {
       const OneFieldClosure attempt = DeclareAClosure(
           u, reference, support::ClosureKind::kFnMut, {word, word, word, word},
           word);
-      const ExprId attempt_handed =
-          BoxedAndUnsized(u, steps_at, attempt, captured);
+      // The closure is made in the object and kept there, reached through a
+      // pointer to it held in the frame, as an expect statement's wait keeps
+      // its attempt's.
+      const TypeId wait_pointer = u.types.Intern(
+          Type{PointerType{
+              .pointee = wait,
+              .ownership = PointerOwnership::kBorrowed,
+              .mutability = support::Mutability::kMutable}});
+      const LocalId held = code.AddLocal(wait_pointer);
+      steps_at.AppendStmt(
+          LocalDeclStmt{
+              .target = held,
+              .init = steps_at.Add(MakeAddressOfExpr(
+                  steps_at.LocalPlace(keeper, wait), wait_pointer))});
+      const ExprId made = steps_at.Add(MakePlacementNewExpr(
+          MakeClosure(steps_at, attempt, captured),
+          PlacementAllocation{
+              .allocate = support::BuiltinFn::kPropertyEvaluationWaitAllocate,
+              .arguments = {steps_at.ReadLocal(held, wait_pointer)}},
+          u.types.Intern(
+              Type{PointerType{
+                  .pointee = attempt.type,
+                  .ownership = PointerOwnership::kBorrowed,
+                  .mutability = support::Mutability::kMutable}})));
       steps_at.AppendStmt(
           ExprStmt{
               .expr = steps_at.Add(MakeCallExpr(
                   Direct{
                       .target = support::BuiltinFn::kBindPropertyEvaluation,
-                      .receiver = steps_at.LocalPlace(keeper, wait)},
-                  {attempt_handed}, u.builtins.void_type))});
+                      .receiver = steps_at.Deref(
+                          u.types, steps_at.LocalPlace(held, wait_pointer),
+                          wait)},
+                  {made}, u.builtins.void_type))});
       const ExprId yielded = steps_at.ReadLocal(outer, value);
       const BlockId scope = body.AddScope(std::move(steps));
       body.AppendStmt(

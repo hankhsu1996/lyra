@@ -63,6 +63,16 @@ enum class AttemptAnswer : std::uint8_t {
   kDisabled,
 };
 
+// What an attempt of a one-tick property comes to at the tick it starts: a
+// failure, or a success that is vacuous or not (LRM 16.14.8), which decides
+// whether its pass statement runs (LRM 20.11). Whether a failure is vacuous
+// decides nothing an attempt does.
+enum class OneTickOutcome : std::uint8_t {
+  kFails,
+  kHoldsVacuously,
+  kHoldsNonvacuously,
+};
+
 // What the closure of one attempt of a concurrent assertion is called for
 // (LRM 16.14.6). The closure is the code of the attempt bound to the values it
 // was made with -- those a procedural assertion saved where it was queued (LRM
@@ -94,6 +104,11 @@ enum class AttemptEvent : std::uint8_t {
   // Answers 1 where the context and the other hold the same value of each
   // variable in the set asked, the variables a later read can still see.
   kContextSame,
+  // Answers what the attempt comes to at the tick it starts, as a
+  // `OneTickOutcome`, where its property is a one-tick property
+  // (`IsOneTickProperty`): the property's own test, reading each Boolean only
+  // where the operators reaching it call for its value.
+  kOneTickOutcome,
 };
 
 }  // namespace lyra::support

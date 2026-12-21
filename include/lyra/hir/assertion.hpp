@@ -54,10 +54,10 @@ struct SequenceBoolean {
 
 // `s1 ##[m:n] s2`: `s2` begins somewhere between m and n ticks after `s1` ends,
 // where a delay of 0 makes the two share that tick (LRM 16.7). The form written
-// with no left operand carries a head that matches at one tick unconditionally,
-// which is the reading the standard gives it.
+// with no left operand, `##[m:n] s2`, has no head, and measures the delay from
+// the tick the sequence begins at.
 struct SequenceDelay {
-  SequenceExprId head;
+  std::optional<SequenceExprId> head;
   SequenceExprId tail;
   TickRange delay;
 
@@ -122,13 +122,22 @@ struct SequenceFirstMatch {
   auto operator==(const SequenceFirstMatch&) const -> bool = default;
 };
 
+// One item attached to a sequence's match, and whether running it can stop, as
+// a statement of an action block can: a call of a task can (LRM 13.3, 16.11).
+struct MatchItem {
+  ExprId expr;
+  bool can_stop = false;
+
+  auto operator==(const MatchItem&) const -> bool = default;
+};
+
 // `(s, item, ...)`: at the end of each match of s the items run in the order
 // written, each an assignment or an increment of a local variable, or a
 // subroutine call made in the Reactive region as an action block's is (LRM
 // 16.10, 16.11). What an item reads is read as of the match.
 struct SequenceMatchItems {
   SequenceExprId sequence;
-  std::vector<ExprId> items;
+  std::vector<MatchItem> items;
 
   auto operator==(const SequenceMatchItems&) const -> bool = default;
 };

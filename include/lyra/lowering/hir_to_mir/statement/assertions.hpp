@@ -1,9 +1,9 @@
 #pragma once
 
-// Lowering of simple immediate assertion statements: `assert` / `assume` and
-// `cover` without a timing qualifier (LRM 16.3), and the two things every form
-// of the family shares: what a false result reports when the source wrote no
-// fail statement, and whether an arm carries anything to run.
+// Lowering of immediate assertion statements: `assert` / `assume` and `cover`,
+// simple or deferred (LRM 16.3, 16.4), and the two things every form of the
+// family shares: what a false result reports when the source wrote no fail
+// statement, and whether an arm carries anything to run.
 
 #include <optional>
 #include <string>
@@ -33,7 +33,8 @@ void AppendDefaultReport(
 // is what replaces the tool's own report, even where the clause is a null
 // statement (LRM 16.4.1, 16.14.1).
 [[nodiscard]] auto HasRealArm(
-    const hir::ProceduralBody& body, std::optional<hir::StmtId> arm) -> bool;
+    const hir::ProceduralBody& body, std::optional<hir::ActionStatement> arm)
+    -> bool;
 
 auto LowerAssertStmt(
     ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,

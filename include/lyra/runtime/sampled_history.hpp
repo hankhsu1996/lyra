@@ -7,9 +7,16 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/value/concepts.hpp"
-#include "lyra/value/wide.hpp"
 
 namespace lyra::runtime {
+
+// A history was read or recorded before the design activated it. Defined in
+// the library's own source, as the next one is, so a read or a record at every
+// tick inlines wherever it is made.
+[[noreturn]] void SampledHistoryReachedBeforeActivation();
+
+// A read reached a tick deeper than the history was installed to keep.
+[[noreturn]] void SampledHistoryReadBeyondItsDepth();
 
 // What the ticks of one clocking event have settled for one expression (LRM
 // 16.9.3). A value change function compares the sampled value of this time step
@@ -72,9 +79,7 @@ class SampledHistory {
   [[nodiscard]] auto At(std::int64_t back) const -> const T& {
     RequireInstalled();
     if (back < 1 || std::cmp_greater(back, entries_.size())) {
-      throw InternalError(
-          "SampledHistory::At: a read reaches a tick this history was not "
-          "declared deep enough to keep");
+      SampledHistoryReadBeyondItsDepth();
     }
     const auto offset = static_cast<std::size_t>(back - 1);
     return entries_[(newest_ + entries_.size() - offset) % entries_.size()];
@@ -90,11 +95,7 @@ class SampledHistory {
   }
 
   void RequireInstalled() const {
-    if (entries_.empty()) {
-      throw InternalError(
-          "SampledHistory: a history was reached before the design activated "
-          "it, so it holds no default sampled value to answer with");
-    }
+    if (entries_.empty()) SampledHistoryReachedBeforeActivation();
   }
 
   // A ring rather than a shifted sequence: the depth is fixed, so recording a

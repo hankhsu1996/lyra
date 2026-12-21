@@ -25,13 +25,16 @@ struct Activation;
 
 // Where an execution woken by what it waits for is placed: in the Active region
 // of its region set, in the slot the occurrence happened in, as every thread
-// is; or at the occurrence itself, running before the execution that made it
-// occur goes on, as a callback an occurrence invokes does. A covergroup's
-// clocking event is the second: the group is sampled as it occurs, as though
-// the process triggering it called `sample` (LRM 19.3).
+// is; at the occurrence itself, running before the execution that made it
+// occur goes on, as a callback an occurrence invokes does; or in the Observed
+// region of that slot, where a property is evaluated when its clocking event
+// triggers it (LRM 4.4.2.5). A covergroup's clocking event is the second: the
+// group is sampled as it occurs, as though the process triggering it called
+// `sample` (LRM 19.3).
 enum class WakePlacement : std::uint8_t {
   kActiveRegion,
   kAtTheOccurrence,
+  kObservedRegion,
 };
 
 // What created a thread, which is what the standard asks before it lets process
@@ -307,8 +310,9 @@ struct RunningState {
   // split of `object_seeds` where there is one -- a static initializer's
   // object is seeded from its instance's initialization RNG (LRM 18.14.1) --
   // and of `generator` otherwise, as a thread seeds the objects it makes.
-  // `owner` is the process whose thread this is the state of, or null for code
-  // on no thread, which never stops inside a disable target.
+  // `owner` is the process whose thread this is the state of, or null for what
+  // never stops inside a disable target: code on no thread, and a process whose
+  // body is called to its end.
   RunningState(
       DrawRng& generator, InitializationRng* object_seeds,
       RuntimeProcess* owner)
@@ -364,10 +368,11 @@ struct RunningState {
 };
 
 // What is running: the frames of a coroutine's thread, a reaction's
-// evaluation, or code on no thread.
+// evaluation, a process whose body is called to its end, or code on no thread.
 enum class RunnerKind : std::uint8_t {
   kCoroutineThread,
   kReaction,
+  kCalledProcess,
   kNoThreadRun,
 };
 
@@ -380,10 +385,9 @@ enum class RunnerKind : std::uint8_t {
 // alone, which the engine's loop calls with nothing around it, has nothing to
 // put back.
 //
-// The kinds are three and fixed, and one stands for every static process, so
-// it states which it is in a byte rather than through a table of functions, as
-// an LLVM value states its subclass; each entry below is a switch over that
-// byte.
+// The kinds are fixed, and one stands for every static process, so it states
+// which it is in a byte rather than through a table of functions, as an LLVM
+// value states its subclass; each entry below is a switch over that byte.
 class Runner {
  public:
   Runner(const Runner&) = delete;
@@ -409,7 +413,8 @@ class Runner {
   // so it may not throw.
   [[nodiscard]] auto Procedure() const noexcept -> ProcedureRef;
   // The process it runs as, where that has an object: none for code on no
-  // thread, and none yet for a reaction the language has not asked about.
+  // thread, and none yet for a reaction or a called process the language has
+  // not asked about.
   [[nodiscard]] auto ProcessIfMade() -> RuntimeProcess*;
   // The same, its object made now where the language asks for it.
   [[nodiscard]] auto Process() -> RuntimeProcess*;

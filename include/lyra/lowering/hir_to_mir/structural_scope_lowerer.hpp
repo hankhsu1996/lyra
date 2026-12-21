@@ -652,6 +652,11 @@ void DescribeScope(
 [[nodiscard]] auto BuildAssertionActionStart(
     UnitLowerer& unit_lowerer, const WalkFrame& frame, mir::ExprId started,
     source::SpanId written_at) -> mir::ExprId;
+// The same for a statement that cannot stop: `lent`, a synchronous closure of
+// it borrowed for the call, which calls it to its end.
+[[nodiscard]] auto BuildAssertionActionCall(
+    UnitLowerer& unit_lowerer, const WalkFrame& frame, mir::ExprId lent,
+    source::SpanId written_at) -> mir::ExprId;
 
 // The time unit and precision of the time scope a declaration in `declaring`
 // lies in (LRM 3.14.2.2), or in the unit's own scope where `declaring` is

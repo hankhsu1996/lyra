@@ -14,6 +14,7 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/base/function_ref.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
@@ -631,9 +632,7 @@ void NetName::ShowReaches(
       told += count;
     }
   };
-  runtime.TellOneOccurrence({&tell, [](void* callable) {
-                               (*static_cast<decltype(tell)*>(callable))();
-                             }});
+  runtime.TellOneOccurrence(base::FunctionRef<void()>(tell));
 }
 
 auto NetName::Overridden() const -> bool {

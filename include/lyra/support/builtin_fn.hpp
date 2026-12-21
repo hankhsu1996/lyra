@@ -304,18 +304,23 @@ enum class BuiltinFn : std::uint16_t {
   kSampledHistoryAt,
   // LRM 16.14.1 concurrent assertion evaluation, reached through the storage
   // that holds one property's attempts. `Install` fixes the property's program
-  // and the assertion's control (LRM 20.11). `Allocate` hands out storage for
-  // one attempt's closure and `Commit` says the attempt it begins has matured;
-  // `Tick` says the leading clock ticked and evaluates every attempt at it,
-  // which a commit later in the same time step does again for the attempt it
-  // opens (LRM 16.14.5, 16.14.6), settling those that answered and starting the
-  // statement each answer selects in Reactive where its control allowed it.
-  // `TestDisable` asks each closure whether its disable condition holds
-  // between ticks (LRM 16.12), and `AbortConditionChanged` says an asynchronous
-  // abort condition may now hold (LRM 16.12.14).
-  // `Answer` and `ActionRuns` read what the one attempt an expect statement
+  // and the assertion's control (LRM 20.11). `Bind` gives a static assertion
+  // the one closure every attempt it begins asks, which saves nothing.
+  // `Allocate` hands out storage for one procedural attempt's closure and
+  // `Commit` says the attempt it begins has matured; `Tick` says the leading
+  // clock ticked, begins a static assertion's attempt, and evaluates every
+  // attempt at it, which a commit later in the same time step does again for
+  // the attempt it opens (LRM 16.14.5, 16.14.6), settling those that answered
+  // and starting the statement each answer selects in Reactive where its
+  // control allowed it.
+  // `TestDisable` asks whether the disable condition holds between ticks (LRM
+  // 16.12), of each closure or, where every attempt reads it alike, of one, and
+  // `AbortConditionChanged` says an asynchronous abort condition may now hold
+  // (LRM 16.12.14).
+  // `Answer` and `ActionRuns` read what the attempt an expect statement's wait
   // holds came to, and whether the arm that answer selects may run.
   kEvaluationAttemptsInstall,
+  kEvaluationAttemptsBind,
   kEvaluationAttemptsAllocate,
   kEvaluationAttemptsCommit,
   kEvaluationAttemptsTick,
@@ -324,11 +329,14 @@ enum class BuiltinFn : std::uint16_t {
   kEvaluationAttemptsAnswer,
   kEvaluationAttemptsActionRuns,
   // LRM 16.17 the wait an expect statement stops at, which watches the clock
-  // and the disable condition and holds the one attempt the statement began;
-  // that attempt, which the wait answers; and the attempt's closure, a closure
-  // of the waiting body and so handed to the wait once it exists.
+  // and the disable condition and holds the one attempt the statement began,
+  // in an evaluation the statement keeps between reaches; that attempt, which
+  // the wait answers; and the attempt's closure, a closure of the waiting body
+  // and so made once the wait exists, in a block the wait hands out, and bound
+  // to it.
   kWaitOnPropertyEvaluation,
   kAttemptsOf,
+  kPropertyEvaluationWaitAllocate,
   kBindPropertyEvaluation,
   // LRM 10.3.3 the timer a delayed continuous assignment propagates through.
   // `Bind` names, once, what firing does; `Arm` schedules the one event
@@ -695,9 +703,12 @@ enum class BuiltinFn : std::uint16_t {
   // LRM 19.9: the coverage database is written once the run has ended, after
   // the final procedures.
   kSubmitAtRunEnd,
-  // LRM 16.5: the Observed region's effects of the current slot, where a
-  // concurrent assertion's tick is evaluated.
+  // LRM 14.10: the Observed region's effects of the current slot, where a
+  // clocking block's event is triggered.
   kObservedEffects,
+  // LRM 16.11: the Reactive region's effects of the current slot, where a
+  // subroutine call attached to a sequence's match is made.
+  kReactiveEffects,
   // What each keeper of deferred effects implements keeping by: the
   // allocation function a placement new-expression on the keeper names, which
   // hands out storage for one effect, and the commit of the effect made in it,
@@ -1634,10 +1645,12 @@ enum class BuiltinFn : std::uint16_t {
   // A final procedure is a function the run calls at the end of simulation
   // (LRM 9.2.3), so what registers it is a closure calling it on its scope.
   kRegisterFinal,
-  // A concurrent assertion's pass or fail statement, started as an execution of
-  // its own when an attempt's outcome selects it (LRM 16.14.1), from what a
-  // registered process is started from.
-  kRunAssertionAction,
+  // A concurrent assertion's pass or fail statement, run as an execution of its
+  // own when an attempt's outcome selects it (LRM 16.14.1), from what a
+  // registered process is started from: one that can stop started and kept
+  // until it ends, one that cannot called to its end.
+  kStartAssertionAction,
+  kCallAssertionAction,
   // The extent a static initializer draws inside (LRM 18.14.1): entered before
   // the initializers a body runs and left on every way out of them, so a
   // randomization call made before any procedure starts has the generator the

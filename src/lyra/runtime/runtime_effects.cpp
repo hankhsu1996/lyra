@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "lyra/base/diag_message.hpp"
+#include "lyra/base/function_ref.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
@@ -79,7 +80,8 @@ auto RunningPass(RuntimeEffects& effects)
 // more, which is the whole of the flush-point set LRM 12.4.2.1 lists.
 auto ViolationReportValidity(RuntimeEffects& effects)
     -> DeferredReportValidity {
-  return DeferredReportValidity{.pass = RunningPass(effects), .targets = {}};
+  return DeferredReportValidity{
+      .pass = RunningPass(effects), .targets = std::nullopt};
 }
 
 // What a deferred assertion report records: the same pass, and in addition the
@@ -90,7 +92,7 @@ auto AssertionReportValidity(RuntimeEffects& effects)
     -> DeferredReportValidity {
   return DeferredReportValidity{
       .pass = RunningPass(effects),
-      .targets = effects.Running().targets.ReportTargets()};
+      .targets = effects.Running().targets.ForReport()};
 }
 
 // A deferred assertion's action, started once it is due, as an execution of no
@@ -100,8 +102,33 @@ auto AssertionReportValidity(RuntimeEffects& effects)
 auto StartWhenDue(RuntimeEffects& effects, Coroutine<void> action) {
   return [&runtime = AsRuntime(effects), taken = TakeNoThreadContext(effects),
           action = std::move(action)]() mutable {
-    runtime.RunAction(taken.context, std::move(action), taken.generator);
+    runtime.StartAction(taken.context, std::move(action), taken.generator);
   };
+}
+
+// The same for an action that cannot stop, called to its end once it is due.
+auto CallWhenDue(RuntimeEffects& effects, OwnedEffect action) {
+  return [&runtime = AsRuntime(effects), taken = TakeNoThreadContext(effects),
+          action = std::move(action)]() mutable {
+    auto call = [&action] { action.Call(); };
+    runtime.CallAction(
+        taken.context, base::FunctionRef<void()>(call), taken.generator);
+  };
+}
+
+// An observed deferred assertion reached once its slot is in the Postponed
+// region has no Observed or Reactive region left to mature and act in.
+void RequireObservedRegionsAhead(
+    const RuntimeEffects& effects, const AssertionControl& control) {
+  const Runtime::Phase phase = AsRuntime(effects).CurrentPhase();
+  if (phase != Runtime::Phase::kInPostponed && phase != Runtime::Phase::kOver) {
+    return;
+  }
+  const base::SourceLocationScope bound(control.WrittenAt());
+  throw SimulationError::LimitOfTheTool(
+      "an observed deferred assertion cannot be reached once its time "
+      "step's Observed region, where its report matures, and Reactive "
+      "region, where its action runs, have passed");
 }
 
 // Kept apart from the one call that can reach it, which every write asks, so
@@ -205,6 +232,10 @@ void RuntimeEffects::PlaceWoken(
     case WakePlacement::kAtTheOccurrence:
       RunExecutionAtTheOccurrence(woken);
       return;
+    case WakePlacement::kObservedRegion:
+      AsRuntime(*this).event_queue_.Current()[support::Region::kObserved].Place(
+          woken);
+      return;
   }
   UnknownWakePlacement();
 }
@@ -289,6 +320,10 @@ auto RuntimeEffects::ObservedEffects() -> DeferredEffects* {
   return &EffectsAt(Now(), support::Region::kObserved);
 }
 
+auto RuntimeEffects::ReactiveEffects() -> DeferredEffects* {
+  return &EffectsAt(Now(), support::Region::kReactive);
+}
+
 auto RuntimeEffects::ViolationReportEffects() -> DeferredEffects* {
   return &EffectsAt(
       Now(), AsRuntime(*this).CurrentPhase() == Runtime::Phase::kInPostponed
@@ -336,14 +371,7 @@ void RuntimeEffects::KeepPendingInstance(
 
 void RuntimeEffects::SubmitDeferredObserved(
     Coroutine<void> body, const AssertionControl& control) {
-  const Runtime::Phase phase = AsRuntime(*this).CurrentPhase();
-  if (phase == Runtime::Phase::kInPostponed || phase == Runtime::Phase::kOver) {
-    const base::SourceLocationScope bound(control.WrittenAt());
-    throw SimulationError::LimitOfTheTool(
-        "an observed deferred assertion cannot be reached once its time "
-        "step's Observed region, where its report matures, and Reactive "
-        "region, where its action runs, have passed");
-  }
+  RequireObservedRegionsAhead(*this, control);
   // LRM 16.4.1: the report is queued now and matures in Observed only if every
   // source it recorded still stands, then runs its action in the Reactive
   // region. Maturing discards the record, so the committed Reactive effect is
@@ -382,6 +410,41 @@ void RuntimeEffects::SubmitDeferredFinal(
        action = std::move(action)]() mutable {
         if (validity.Holds() && queued_under.Holds()) action();
       });
+}
+
+void RuntimeEffects::KeepDeferredObserved(
+    void* made, DeferredEffects& matures_in, const AssertionControl& control) {
+  // What is made has to be ended whatever happens, so it is taken before the
+  // check that refuses it.
+  OwnedEffect action = matures_in.Take(made);
+  RequireObservedRegionsAhead(*this, control);
+  const CapturedControl queued_under{
+      .control = &control, .generation = control.Generation()};
+  // As a body that can stop is queued, matured in Observed and run in
+  // Reactive (LRM 16.4.1).
+  matures_in.Emplace(
+      [this, validity = AssertionReportValidity(*this), queued_under,
+       action = CallWhenDue(*this, std::move(action))]() mutable {
+        if (!validity.Holds() || !queued_under.Holds()) return;
+        Submit(Now(), support::Region::kReactive, std::move(action));
+      });
+}
+
+void RuntimeEffects::KeepDeferredFinal(
+    void* made, DeferredEffects& matures_in, const AssertionControl& control) {
+  auto action = CallWhenDue(*this, matures_in.Take(made));
+  // Once the simulation is over no region runs, so the action is called as it
+  // is reached, inside what reached it.
+  if (AsRuntime(*this).CurrentPhase() == Runtime::Phase::kOver) {
+    action();
+    return;
+  }
+  const CapturedControl queued_under{
+      .control = &control, .generation = control.Generation()};
+  matures_in.Emplace([validity = AssertionReportValidity(*this), queued_under,
+                      action = std::move(action)]() mutable {
+    if (validity.Holds() && queued_under.Holds()) action();
+  });
 }
 
 namespace {
@@ -931,6 +994,7 @@ auto RuntimeEffects::RunningThread() -> CoroutineThread& {
       case RunnerKind::kCoroutineThread:
         return static_cast<CoroutineThread&>(*running);
       case RunnerKind::kReaction:
+      case RunnerKind::kCalledProcess:
       case RunnerKind::kNoThreadRun:
         break;
     }

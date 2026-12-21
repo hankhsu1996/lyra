@@ -34,7 +34,7 @@ auto ProcessNodeOf(const value::ObjectRef& self) -> RuntimeProcess& {
 auto ControlledProcessOf(const value::ObjectRef& self, std::string_view method)
     -> RuntimeProcess& {
   RuntimeProcess& target = ProcessNodeOf(self);
-  if (!CreatedByInitialOrAlways(target.Context().creator)) {
+  if (!CreatedByInitialOrAlways(target.Creator())) {
     throw SimulationError(
         "'process::{}' applies only to a process an initial or always "
         "procedure created, or a fork of one",

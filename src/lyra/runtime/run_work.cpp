@@ -259,9 +259,7 @@ auto KeptWork::WorkOf(support::Region region) -> RegionWork& {
 }
 
 // The run numbers its procedures densely as it makes them, so the table grows
-// to the highest number charged. A procedure is named as the run made it, by
-// the context it is first seen in: an assertion's action runs as the
-// procedure that decided it, written where the assertion is.
+// to the highest number charged.
 auto KeptWork::WorkOf(ProcedureRef procedure) -> ProcedureWork& {
   const ProcedureContext named = ProcedureOf(procedure);
   const std::size_t at = named.id.value;

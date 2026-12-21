@@ -148,14 +148,6 @@ class BitsOriginal {
 // library's own source for a copy a unit's write makes of a part of its type.
 using CopyOriginal = base::FunctionRef<OwnedOriginal(EffectStorage&)>;
 
-// The same lent from `copy`, which copies the part, for as long as it lives.
-template <class Copy>
-[[nodiscard]] auto CopyOriginalBy(Copy& copy) -> CopyOriginal {
-  return {&copy, [](void* copier, EffectStorage& storage) -> OwnedOriginal {
-            return (*static_cast<Copy*>(copier))(storage);
-          }};
-}
-
 // Orders paths by their steps, so that a path comes before every path it is a
 // prefix of, and those come right after it.
 struct ByStep {

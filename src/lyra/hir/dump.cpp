@@ -3630,13 +3630,13 @@ class HirDumper {
 
   void DumpActionBlock(
       const ProceduralBody& p, std::string_view arm,
-      std::optional<StmtId> stmt) {
-    if (!stmt.has_value()) {
+      std::optional<ActionStatement> action) {
+    if (!action.has_value()) {
       return;
     }
-    Line(std::format("{}:", arm));
+    Line(std::format("{}:{}", arm, action->can_stop ? " can stop" : ""));
     Indent();
-    DumpStmt(p, *stmt);
+    DumpStmt(p, action->stmt);
     Dedent();
   }
 
@@ -3793,7 +3793,7 @@ class HirDumper {
                       "Sequence[{}] Delay {}", id.value,
                       FormatTickRange(d.delay)));
               Indent();
-              DumpSequenceExpr(p, d.head);
+              if (d.head.has_value()) DumpSequenceExpr(p, *d.head);
               DumpSequenceExpr(p, d.tail);
               Dedent();
             },
@@ -3841,7 +3841,12 @@ class HirDumper {
               Line(std::format("Sequence[{}] MatchItems", id.value));
               Indent();
               DumpSequenceExpr(p, m.sequence);
-              DumpAssertionExprs(p, "item", m.items);
+              for (const MatchItem& item : m.items) {
+                Line(
+                    std::format(
+                        "item{} Expr[{}] {}", item.can_stop ? " can stop" : "",
+                        item.expr.value, FormatProcExpr(p, item.expr)));
+              }
               Dedent();
             },
             [&](const SequenceInstance& s) {

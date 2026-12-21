@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <new>
 #include <optional>
 #include <span>
@@ -11,6 +12,7 @@
 #include "lyra/base/time.hpp"
 #include "lyra/runtime/attempt_evaluation.hpp"
 #include "lyra/runtime/closure.hpp"
+#include "lyra/runtime/pending_obligations.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/timer.hpp"
 #include "lyra/support/callable_bounds.hpp"
@@ -23,25 +25,101 @@ class AssertionControl;
 class RuntimeEffects;
 class EvaluationAttempts;
 
-// One evaluation attempt of a property (LRM 16.14.1, 16.17): the closure it
-// was made from, and the evaluation it carries.
+// The blocks one storage's attempt closures lie in, kept as LLVM's `Recycler`
+// keeps the nodes of one size it handed out: a block goes on a free list as
+// its closure ends and is handed out again for a later attempt's, so a run
+// holds as many as it ever had in use at once. Every closure one assertion
+// makes is of one type, so every block it asks for is of one size.
 //
-// The closure is generated code bound to the values the attempt was made
-// with -- what a procedural assertion saved where it was queued (LRM
-// 16.14.6.1), and nothing for every other placement -- and it holds the
-// attempt's local variable contexts, so whatever reads either is a call of it
-// (`support::AttemptEvent`). The evaluation is the library's, run over the
-// property's program, and asks the closure for each Boolean and assignment.
+// A closure made elsewhere and handed over in its box -- the one a static
+// assertion's attempts share -- ends into the free list like the rest and is
+// freed with it, which is why these blocks are the storage's own and not the
+// run's, whose blocks only it hands out.
+class ClosureRecycler {
+ public:
+  // Ends a closure and puts the block it lay in on the free list.
+  struct EndAndRecycle {
+    ClosureRecycler* recycler;
+    void operator()(ClosureValue* closure) const noexcept;
+  };
+
+  ClosureRecycler() = default;
+  ClosureRecycler(const ClosureRecycler&) = delete;
+  auto operator=(const ClosureRecycler&) -> ClosureRecycler& = delete;
+  ClosureRecycler(ClosureRecycler&&) = delete;
+  auto operator=(ClosureRecycler&&) -> ClosureRecycler& = delete;
+  ~ClosureRecycler();
+
+  // A block of `size` bytes at the default alignment.
+  [[nodiscard]] auto Allocate(std::size_t size) -> void*;
+
+ private:
+  struct FreeBlock {
+    FreeBlock* next;
+  };
+
+  void Deallocate(void* block) noexcept;
+
+  FreeBlock* free_ = nullptr;
+  std::size_t size_ = 0;
+};
+
+// What answers the evaluation of an attempt: its closure, generated code bound
+// to the values the attempt was made with -- what a procedural assertion saved
+// where it was queued (LRM 16.14.6.1), and nothing for every other placement
+// -- so whatever reads them, or the values of the attempt's local variable
+// contexts the body keeps beside the statement, is a call of it
+// (`support::AttemptEvent`). The attempts of a static assertion save nothing
+// and read what one another read, so they share one evaluator.
+struct Evaluator {
+  // The closure as the library holds it, in a block of the storage holding the
+  // attempts, called with the event, what the event asks of, the context that
+  // acts on and the second context it names.
+  using Closure = std::unique_ptr<ClosureValue, ClosureRecycler::EndAndRecycle>;
+
+  // What the closure answers when asked `event` of `asked` on `context`, with
+  // `other` the second context an event names.
+  [[nodiscard]] auto Answer(
+      support::AttemptEvent event, std::uint64_t asked = 0,
+      std::uint64_t context = 0, std::uint64_t other = 0) const
+      -> std::uint64_t;
+
+  // What the closure does for `event`, on `asked`, `context` and `other` as
+  // the event names them.
+  void Run(
+      support::AttemptEvent event, std::uint64_t asked = 0,
+      std::uint64_t context = 0, std::uint64_t other = 0) const;
+
+  Closure closure;
+  // Where the closure was made for one attempt, by a procedure's statement
+  // queuing an instance that matured (LRM 16.14.6), what that procedure's
+  // instance ran in as it matured: the procedure decides the attempt's action
+  // at whichever tick it settles. None for the evaluator a static assertion
+  // binds, whose attempts its own process decides, or where no outcome runs a
+  // statement.
+  std::optional<NoThreadContext> queued_in;
+};
+
+// One evaluation attempt of a property (LRM 16.14.1, 16.17): the evaluation
+// it carries, which is the library's, run over the property's program, asking
+// an evaluator for each Boolean and assignment -- one of its own where its
+// closure was made for it, or else the one its static assertion binds.
 class EvaluationAttempt {
  public:
-  // The closure as the library holds it, called with the event, what the event
-  // asks of, the context that acts on and the second context it names.
-  using Closure = OwnedClosure<support::AttemptClosureSignature>;
+  // What an attempt is made of, as Rust's `into_parts` splits a value: its own
+  // evaluator, whose closure the statement its answer selects still runs, and
+  // the evaluation, which a later attempt runs in once it is restarted.
+  struct Parts {
+    std::optional<Evaluator> own;
+    AttemptEvaluation evaluation;
+  };
 
-  // An attempt of `property` keeping `allowed`, what its control allowed as it
-  // began (LRM 20.11).
+  // An attempt running `evaluation`, which stands before its first tick, asking
+  // `own` where it has an evaluator of its own, and keeping `allowed`, what its
+  // control allowed as it began (LRM 20.11).
   EvaluationAttempt(
-      Closure closure, const PreparedProperty& property, std::uint64_t allowed);
+      std::optional<Evaluator> own, AttemptEvaluation evaluation,
+      std::uint64_t allowed);
 
   EvaluationAttempt(const EvaluationAttempt&) = delete;
   auto operator=(const EvaluationAttempt&) -> EvaluationAttempt& = delete;
@@ -49,19 +127,19 @@ class EvaluationAttempt {
   auto operator=(EvaluationAttempt&&) noexcept -> EvaluationAttempt& = default;
   ~EvaluationAttempt() = default;
 
-  // What the closure answers when called for `event`, asked of `asked` on
-  // `context`, with `other` the second context an event names.
-  auto Call(
-      support::AttemptEvent event, std::uint64_t asked = 0,
-      std::uint64_t context = 0, std::uint64_t other = 0) -> std::uint64_t;
+  // The evaluator this attempt holds of its own, or null where it asks the one
+  // its assertion bound.
+  [[nodiscard]] auto OwnEvaluator() -> Evaluator* {
+    return own_.has_value() ? &*own_ : nullptr;
+  }
 
-  // A tick of the leading clock, read by `attempts`, which answers a
-  // condition every attempt reads alike once for all of them.
-  void Tick(EvaluationAttempts& attempts);
+  // A tick of the leading clock, answered by `evaluator`, and by `attempts`
+  // for a condition every attempt reads alike once for all of them.
+  void Tick(Evaluator& evaluator, EvaluationAttempts& attempts);
 
   // The time step moved since the last tick: an asynchronous abort reads its
   // condition (LRM 16.12.14).
-  void TestAborts(EvaluationAttempts& attempts);
+  void TestAborts(Evaluator& evaluator, EvaluationAttempts& attempts);
 
   // Whether no continuation of the trace can change the attempt's answer.
   [[nodiscard]] auto Settled() const -> bool;
@@ -75,8 +153,10 @@ class EvaluationAttempt {
   // 16.14.8).
   [[nodiscard]] auto ActionRuns() const -> bool;
 
+  [[nodiscard]] auto IntoParts() && -> Parts;
+
  private:
-  Closure closure_;
+  std::optional<Evaluator> own_;
   AttemptEvaluation evaluation_;
   std::uint64_t allowed_;
 };
@@ -88,18 +168,39 @@ class EvaluationAttempt {
 // attempts that reach their answers at the same tick owe two actions. An
 // expect statement begins one, and its process waits for that one's answer.
 //
-// An attempt matures where its closure is made here: where a procedural
-// assertion's pending instance matures (LRM 16.14.6), at every tick of a static
-// assertion's clock, which LRM 16.14.5 makes the same statement reached in an
-// `always` procedure, and where an expect is reached, which begins its one
-// attempt at the next tick (LRM 16.17). This storage alone knows whether the
-// current time step has ticked, which decides whether the attempt begins now
-// or waits for the next tick (LRM 16.14.6).
+// An attempt matures where a procedural assertion's pending instance matures
+// (LRM 16.14.6), its closure made here with what it saved, and where an expect
+// is reached, which begins its one attempt at the next tick (LRM 16.17). This
+// storage alone knows whether the current time step has ticked, which decides
+// whether the attempt begins now or waits for the next tick (LRM 16.14.6). A
+// static assertion begins one at every tick of its clock, which LRM 16.14.5
+// makes the same statement reached in an `always` procedure; it saves nothing,
+// so each is evaluated by the one evaluator its procedure binds here as it
+// starts.
 //
-// The property's program is given at installation and decoded once; every
-// attempt runs it. A condition that reads no local variable and no saved value
-// is the same for every attempt at one tick, so it is asked of one attempt's
-// closure and its answer kept for the rest of that tick.
+// The property's program is given at installation and decoded once, and what
+// it is decides how an attempt is carried. An attempt of a one-tick property
+// is answered at the tick it starts by its closure's code and leaves nothing
+// in flight (`support::IsOneTickProperty`). Where every attempt of a static
+// assertion is one obligation (`support::ObligationOf`), its attempts in
+// flight are kept as nothing but the tick each began at and what its control
+// allowed then. Every other attempt runs the program in an evaluation of its
+// own. A condition that reads no local variable and no saved value is the
+// same for every attempt at one tick, so it is asked of one attempt's closure
+// and its answer kept for the rest of that tick; so is a disable condition
+// that reads no saved value, at each moment it is tested.
+//
+// What a settled attempt leaves is used again here, as a regular-expression
+// engine keeps its threads and their storage between searches: the block its
+// closure lay in once the closure ends, and its evaluation at once. An attempt
+// takes its first tick in the evaluation the last one left, and is kept as an
+// attempt in flight only where that tick leaves it pending, so one its first
+// tick settles leaves nothing behind. The values of local variables are kept
+// by the body the statement is written in, by context number, and the numbers
+// come from that body's pool, so they follow the contexts live at once and not
+// the attempts made. So once as many attempts and contexts have been in flight
+// together as ever will be, a run allocates nothing more for them however
+// long it is.
 class EvaluationAttempts {
  public:
   EvaluationAttempts() = default;
@@ -113,16 +214,23 @@ class EvaluationAttempts {
   ~EvaluationAttempts() = default;
 
   // Fixes the property's program, as the machine integers the design carries
-  // it in, and the control whose state decides whether an attempt begins and
+  // it in, the control whose state decides whether an attempt begins and
   // which statement its outcome may run (LRM 20.11), which reaches these
-  // attempts again to abort them.
+  // attempts again to abort them, and `acting_outcomes`, the outcomes whose
+  // statement does anything, in the bits that control allows each by. An
+  // outcome outside it starts nothing in the Reactive region (LRM 16.14.1).
+  //
+  // `contexts` is the pool of the body the statement is written in, which
+  // numbers the local variable contexts of every attempt where the property
+  // declares local variables (LRM 16.10).
   //
   // Registering here is what puts the answers of attempts the run ends in the
   // middle of before the design's `final` procedures, which read what those
   // statements wrote.
   void Install(
       RuntimeEffects& effects, std::span<const std::int64_t> program,
-      AssertionControl* control);
+      AssertionControl* control, std::uint64_t acting_outcomes,
+      LocalContexts* contexts);
 
   // Fixes the same for the one attempt of an expect statement, whose process
   // reads the answer itself (LRM 16.17): nothing runs when it settles and
@@ -130,25 +238,34 @@ class EvaluationAttempts {
   // never goes on. `control` decides which arm an answer may run; nothing
   // turns an expect off or aborts it (LRM 20.11).
   void Hold(
-      std::span<const std::int64_t> program, const AssertionControl* control);
+      std::span<const std::int64_t> program, const AssertionControl* control,
+      LocalContexts* contexts);
 
-  // Hands out storage for one attempt's closure, which the code making it
-  // builds in place and commits.
-  [[nodiscard]] auto Allocate(std::size_t size, std::size_t alignment) const
-      -> void*;
+  // The evaluator of every attempt of an installed assertion that saves
+  // nothing, whose closure the procedure beginning them made once in `box`;
+  // the box is ended here as a block of this storage.
+  void Bind(OwnedClosure<support::AttemptClosureSignature> box);
+
+  // Hands the code maturing an attempt -- a procedural assertion's, or an
+  // expect statement's as it is reached -- a block for the attempt's closure,
+  // which it builds in place and commits.
+  [[nodiscard]] auto Allocate(std::size_t size, std::size_t alignment) -> void*;
 
   // The closure made in what `Allocate` handed out has matured.
   void Commit(void* made);
 
-  // The attempt `closure` begins has matured: it begins at the tick of the
-  // leading clock in this time step, or where that has not come, at the next
-  // one (LRM 16.14.6, 16.17).
-  void Mature(EvaluationAttempt::Closure closure);
+  // The process waiting on the held attempt stopped waiting, answered or not:
+  // the attempt ends wherever it stands, in flight or matured, giving back the
+  // contexts it held and the block its closure lay in, and the storage stands
+  // as it did before it held one, keeping every block and evaluation it has.
+  void Release();
 
-  // A tick of the leading clock: every matured attempt begins where checking is
-  // on now (LRM 20.11), and every attempt is evaluated at it. One whose disable
-  // condition holds is discarded: a disabled attempt is neither a success nor a
-  // failure and runs no statement (LRM 16.12, 16.14.1).
+  // A tick of the leading clock: every attempt in flight is evaluated at it,
+  // then every matured attempt begins where checking is on now (LRM 20.11),
+  // and so does one of the bound evaluator where there is one, each taking its
+  // first tick. One whose disable condition holds is discarded: a disabled
+  // attempt is neither a success nor a failure and runs no statement (LRM
+  // 16.12, 16.14.1).
   void Tick();
 
   // What the disable condition reads changed between ticks: every attempt
@@ -182,12 +299,17 @@ class EvaluationAttempts {
   // that answer holds, and failed otherwise.
   void SettleAtEndOfRun();
 
-  // Whether `condition` holds for `attempt` on `context` at this moment. One
-  // every attempt reads alike is asked of the first attempt to ask it since
-  // the moment began, and its answer kept for the rest.
+  // How every attempt here numbers its local variable contexts.
+  [[nodiscard]] auto Contexts() const -> ContextNumbering {
+    return contexts_;
+  }
+
+  // Whether `condition` holds on `context` at this moment, as `evaluator`
+  // answers it. One every attempt reads alike is asked of the first attempt to
+  // ask it since the moment began, and its answer kept for the rest.
   auto ConditionHolds(
-      EvaluationAttempt& attempt, support::ConditionId condition,
-      ContextId context) -> bool;
+      Evaluator& evaluator, support::ConditionId condition, ContextId context)
+      -> bool;
 
  private:
   // Where the storage stands: before the design activates it, nothing is known
@@ -197,10 +319,15 @@ class EvaluationAttempts {
   // and its control reaches these attempts again to abort them; a held attempt
   // keeps its answer for the process waiting on it, and its control only
   // decides which arm may run.
+  //
+  // An installed assertion that saves nothing asks one evaluator for every
+  // attempt, bound once its procedure begins.
   struct Uninstalled {};
   struct Installed {
     RuntimeEffects* effects;
     const AssertionControl* control;
+    std::uint64_t acting_outcomes;
+    std::optional<Evaluator> bound;
   };
   struct Held {
     support::AttemptAnswer answer;
@@ -208,29 +335,117 @@ class EvaluationAttempts {
     const AssertionControl* control;
   };
 
-  // What installing and holding share: the program, decoded and prepared once.
-  void Activate(std::span<const std::int64_t> program);
+  // The statement a settled attempt's answer selected, which runs in the
+  // Reactive region of now as an execution of no lineage drawing from what
+  // the procedure deciding it hands over (LRM 16.14.1): the one that queued
+  // the attempt's instance, or the assertion's own process.
+  struct SelectedStatement {
+    std::optional<Evaluator> own;
+    support::AttemptEvent event;
+    NoThreadContext taken;
+  };
+
+  // How the attempts are carried, which the program decides as the storage is
+  // activated, and for a static assertion, which every attempt is one
+  // obligation of, its procedure's binding of the evaluator they share. An
+  // attempt of a one-tick property is answered as it begins and leaves nothing
+  // in flight; pending obligations keep a static assertion's attempts as the
+  // ticks they began at; every other attempt in flight runs an evaluation of
+  // its own, and a settled one's evaluation, restarted, waits for a later one.
+  struct OneTickChecks {};
+  struct InFlightEvaluations {
+    std::vector<EvaluationAttempt> attempts;
+    std::vector<AttemptEvaluation> idle;
+  };
+  using Carried =
+      std::variant<OneTickChecks, InFlightEvaluations, PendingObligations>;
+
+  // What installing and holding share: the program, decoded and prepared once,
+  // and how its attempts number their contexts in `contexts`.
+  void Activate(std::span<const std::int64_t> program, LocalContexts* contexts);
   void RequireInstalled() const;
   // The control of an activated storage.
   [[nodiscard]] auto Control() const -> const AssertionControl&;
-  void Open(EvaluationAttempt::Closure closure);
-  // Evaluates the attempts from `first` on at this tick.
-  void Evaluate(std::size_t first);
+  // The outcomes whose statement does anything, in the bits the control allows
+  // each by.
+  [[nodiscard]] auto ActingOutcomes() const -> std::uint64_t;
+  // An evaluator of `closure`, which ends as a block of this storage.
+  [[nodiscard]] auto EvaluatorOver(ClosureValue* closure) -> Evaluator;
+  // The attempt `own` evaluates has matured: it begins at the tick of the
+  // leading clock in this time step, or where that has not come, at the next
+  // one (LRM 16.14.6, 16.17).
+  void Mature(Evaluator own);
+  // Every matured attempt begins, then one of the bound evaluator where there
+  // is one, each taking its first tick.
+  void BeginMaturedAndBound();
+  // An attempt begins and takes its first tick, asking `own` where it has an
+  // evaluator of its own.
+  void Begin(std::optional<Evaluator> own);
+  // An attempt of a one-tick property begins and concludes, as its evaluator
+  // answers, keeping `allowed` of what its control allowed.
+  void CheckOneTick(std::optional<Evaluator> own, std::uint64_t allowed);
+  // An attempt begins in an evaluation `in_flight` keeps, and is kept there
+  // where its first tick leaves it pending.
+  void BeginEvaluation(
+      InFlightEvaluations& in_flight, std::optional<Evaluator> own,
+      std::uint64_t allowed);
+  // The evaluator bound for every attempt with no evaluator of its own, null
+  // where none is.
+  [[nodiscard]] auto BoundEvaluator() -> Evaluator*;
+  // The evaluator an attempt asks, given the one it has of its own, if any.
+  [[nodiscard]] auto EvaluatorOf(Evaluator* own) -> Evaluator&;
+  // Evaluates every attempt in flight at this tick.
+  void Evaluate(InFlightEvaluations& in_flight);
+  // A tick of the obligations every attempt of the bound evaluator is: those
+  // in flight are evaluated and one begins, as an attempt with an evaluation
+  // would, the whole of them withdrawn where the disable condition holds.
+  void TickObligations(PendingObligations& obligations);
+  // What pending obligations ask at a tick, answered here.
+  class ObligationAnswers;
+  // Evaluates `attempt` at this tick, concluding it where that settles it or
+  // its disable condition holds; whether it is still in flight.
+  auto Advance(InFlightEvaluations& in_flight, EvaluationAttempt& attempt)
+      -> bool;
   // A new moment the shared conditions are read at.
   void ForgetSharedConditions();
-  void Conclude(EvaluationAttempt attempt);
-  void ConcludeDisabled();
+  // Whether the disable condition holds at this moment, as `evaluator` answers
+  // it.
+  auto Disabled(Evaluator& evaluator) -> bool;
+  void Conclude(InFlightEvaluations& in_flight, EvaluationAttempt attempt);
+  void ConcludeDisabled(
+      InFlightEvaluations& in_flight, EvaluationAttempt attempt);
+  // An attempt concluded, holding or not, and whether the statement its answer
+  // selects runs, which `own`, where it has an evaluator of its own, starts.
+  void Report(std::optional<Evaluator> own, bool holds, bool runs);
+  // An attempt was disabled (LRM 16.12).
+  void ReportDisabled();
+  // Restarts the evaluation `attempt` ran, giving back every context it held,
+  // and keeps it in `in_flight` for a later attempt to run in; what is left is
+  // the attempt's own evaluator, if it had one.
+  auto Recycle(InFlightEvaluations& in_flight, EvaluationAttempt attempt)
+      -> std::optional<Evaluator>;
+  // Starts every statement selected since the last time this ran.
+  void StartSelected();
 
+  // First, so it is ended last, once every closure in its blocks has been.
+  ClosureRecycler recycler_;
   PreparedProperty property_;
-  std::vector<EvaluationAttempt> attempts_;
-  // The matured assertion queue (LRM 16.14.6): the closures that wait for a
-  // tick.
-  std::vector<EvaluationAttempt::Closure> matured_;
+  ContextNumbering contexts_;
+  Carried carried_;
+  // The matured assertion queue (LRM 16.14.6): the evaluators of the attempts
+  // that wait for a tick.
+  std::vector<Evaluator> matured_;
+  // The statements selected and not yet started, which one Reactive effect
+  // starts, submitted as the first is selected.
+  std::vector<SelectedStatement> selected_;
   // The time step the clock last ticked in.
   std::optional<SimTime> ticked_at_;
   // Each shared condition's answer at this moment, where one was asked: 0 or
   // 1, or none.
   std::vector<std::optional<bool>> shared_answers_;
+  // The disable condition's answer at this moment, where every attempt reads
+  // it alike and one was asked.
+  std::optional<bool> shared_disabled_;
   // What a change of an installed assertion's asynchronous abort condition
   // schedules, bound to the procedure installing the storage, and while it is
   // pending, what the abort test runs in, taken where the change was told.

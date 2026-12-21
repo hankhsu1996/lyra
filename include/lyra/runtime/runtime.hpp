@@ -10,13 +10,13 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <variant>
 #include <vector>
 
 #include "lyra/base/diag_message.hpp"
+#include "lyra/base/function_ref.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/base/time.hpp"
@@ -92,14 +92,15 @@ struct RuntimeOptions {
 //   its sensitivity in the order it was made.
 // - An `always_comb` or `always_latch` is triggered after all initial and
 //   always procedures have been started (LRM 9.2.2.2).
-// - An execution of the scope that is no procedure and runs inside each
-//   occurrence of what it waits for starts in the turn of the procedures
-//   waiting for a change, so it is waiting, as they are, before anything it
-//   waits for can occur.
+// - An execution of the scope that is no procedure and is woken by what it
+//   waits for -- inside each occurrence, or into the Observed region -- starts
+//   in the turn of the procedures waiting for a change, so it is waiting, as
+//   they are, before anything it waits for can occur.
 constexpr auto TurnOf(support::StartKind kind) -> std::size_t {
   switch (kind) {
     case support::StartKind::kAlwaysWaitingFirst:
     case support::StartKind::kObserver:
+    case support::StartKind::kPropertyEvaluator:
       return 0;
     case support::StartKind::kContinuousDriver:
       return 1;
@@ -226,8 +227,16 @@ class Runtime final : public RuntimeEffects {
   // the statement is due in, where nothing runs ahead of it, or the end of the
   // run, where nothing queued would run at all. Public because the entries
   // that start an assertion's actions live outside this class.
-  void RunAction(
+  void StartAction(
       const ExecutionContext& context, Coroutine<void> coroutine, DrawRng rng);
+  // The same for a statement that cannot stop, called here to its end as an
+  // execution of no lineage whose process is made only where the language asks
+  // for it, so it needs no frame of its own. Nothing suspends it, so it may be
+  // called inside whatever runs, as a final procedure reaching a final
+  // deferred assertion does, and gives what runs its place back as it returns.
+  void CallAction(
+      const ExecutionContext& context, base::FunctionRef<void()> body,
+      DrawRng rng);
 
   // LRM 9.2.3: a `final` procedure is called at the end of simulation, after
   // the last slot, in the order the procedures registered.
@@ -359,13 +368,6 @@ class Runtime final : public RuntimeEffects {
   // where the source writes it.
   [[nodiscard]] auto MakeProcedure(
       Scope* scope, base::SourceLocation written_at) -> ProcedureRef;
-  // The procedure an assertion's action runs as: the one numbered `deciding`,
-  // whose evaluation decided it, written at `written_at` in `scope`. Kept once
-  // for each such procedure and place, so running the action again makes
-  // nothing.
-  [[nodiscard]] auto ActionProcedure(
-      ProcedureId deciding, Scope* scope, base::SourceLocation written_at)
-      -> ProcedureRef;
 
   // The procedure what is running belongs to: the running process's or that
   // of the code running on no thread, or that of whatever made the effect or
@@ -588,18 +590,11 @@ class Runtime final : public RuntimeEffects {
   // modified, whose net change is told when it ends. Declared before
   // everything that holds a place, each of which leaves the list as it ends.
   IntrusiveList<IntervalAccumulator> interval_accumulators_;
-  // Every procedure the run made that is no reaction, where nothing moves it,
-  // and the one each assertion's action runs as, by the procedure that decided
-  // it and where it is written. Declared before everything that refers to
-  // one -- a thread, a timer, an effect -- so it outlives all of them, and a
-  // run stopped from outside reads a whole one however late it is asked.
+  // Every procedure the run made that is no reaction, where nothing moves it.
+  // Declared before everything that refers to one -- a thread, a timer, an
+  // effect -- so it outlives all of them, and a run stopped from outside reads
+  // a whole one however late it is asked.
   std::deque<ProcedureContext> procedures_;
-  std::map<
-      std::tuple<
-          std::uint64_t, const Scope*, const char*, std::uint32_t,
-          std::uint32_t>,
-      ProcedureRef>
-      action_procedures_;
   // Where every deferred effect of the run gets its bytes, whichever slot and
   // region holds it, and every original an interval keeps, so it
   // outlives every slot and every place.
@@ -780,13 +775,16 @@ void RegisterReaction(
     base::SourceLocation written_at, const abi::ReactionDefinition* reaction);
 
 // Where a static process of `kind` is placed once what it waits for is
-// satisfied: inside the occurrence where it is an observer (LRM 14.7), and in
-// the Active region of its region set otherwise.
+// satisfied: inside the occurrence where it is an observer (LRM 14.7), in the
+// Observed region where it evaluates a property (LRM 4.4.2.5), and in the
+// Active region of its region set otherwise.
 [[nodiscard]] constexpr auto WakePlacementOf(support::StartKind kind) noexcept
     -> WakePlacement {
   switch (kind) {
     case support::StartKind::kObserver:
       return WakePlacement::kAtTheOccurrence;
+    case support::StartKind::kPropertyEvaluator:
+      return WakePlacement::kObservedRegion;
     case support::StartKind::kInitialProcedure:
     case support::StartKind::kAlwaysWaitingFirst:
     case support::StartKind::kContinuousDriver:
@@ -831,11 +829,17 @@ void Exit(RuntimeEffects& runtime, base::SourceLocation at);
 // still pending (LRM 16.14.1, 16.12.2), with what a registered process is
 // started from. No process starts the action, so `wait fork` and
 // `disable fork` do not reach it (LRM 9.6.1, 9.6.3). It is the work of the
-// procedure whose evaluation decided it, and counts as that procedure; one the
-// end of the run decides, where no procedure is in force, is a procedure of
-// its own.
-void RunAssertionAction(
+// procedure whose evaluation decided it, and runs as that procedure, as a
+// deferred assertion's action does; one the end of the run decides, where no
+// procedure is in force, is a procedure of its own. A statement that can stop
+// is started, and kept until it ends; one that cannot is called to its end,
+// borrowed for the call.
+void StartAssertionAction(
     Scope* owning_scope, Scope* unit_instance, Coroutine<void> coroutine,
+    base::SourceLocation written_at);
+void CallAssertionAction(
+    Scope* owning_scope, Scope* unit_instance,
+    base::FunctionRef<support::EffectSignature> body,
     base::SourceLocation written_at);
 
 // A static initializer runs before any procedure starts (LRM 10.5, 26.2), so

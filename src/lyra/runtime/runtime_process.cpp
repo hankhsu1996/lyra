@@ -44,7 +44,10 @@ constexpr abi::ObjectDefinition kProcessObjectDefinition{
 }  // namespace
 
 // Code on no thread is a runner that executes no process, so each entry below
-// is asked only of the other two.
+// is asked only of the others. A called process is asked about only while its
+// call is under way, and process control never acts on it, since no initial
+// or always procedure creates it (LRM 9.7), so what stops or starts an
+// execution from outside is never asked of it.
 
 auto ProcessExecution::Activity() const -> ProcessExecutionState {
   switch (Kind()) {
@@ -52,18 +55,22 @@ auto ProcessExecution::Activity() const -> ProcessExecutionState {
       return static_cast<const CoroutineThread&>(*this).Activity();
     case RunnerKind::kReaction:
       return static_cast<const Reaction&>(*this).Activity();
+    case RunnerKind::kCalledProcess:
+      return ProcessExecutionState::kRunning;
     case RunnerKind::kNoThreadRun:
       break;
   }
   std::unreachable();
 }
 
-// A reaction never stops: its evaluation is what stops it.
+// A reaction never stops: its evaluation is what stops it. A called process
+// never stops at all.
 auto ProcessExecution::Leaf() -> Activation* {
   switch (Kind()) {
     case RunnerKind::kCoroutineThread:
       return static_cast<CoroutineThread&>(*this).Leaf();
     case RunnerKind::kReaction:
+    case RunnerKind::kCalledProcess:
       return nullptr;
     case RunnerKind::kNoThreadRun:
       break;
@@ -79,6 +86,9 @@ void ProcessExecution::ReleaseExecution(RuntimeEffects& effects) {
     case RunnerKind::kReaction:
       static_cast<Reaction&>(*this).ReleaseExecution(effects);
       return;
+    case RunnerKind::kCalledProcess:
+      static_cast<CalledProcess&>(*this).ReleaseExecution();
+      return;
     case RunnerKind::kNoThreadRun:
       break;
   }
@@ -93,6 +103,7 @@ void ProcessExecution::StopFromOutside() {
     case RunnerKind::kReaction:
       static_cast<Reaction&>(*this).StopFromOutside();
       return;
+    case RunnerKind::kCalledProcess:
     case RunnerKind::kNoThreadRun:
       break;
   }
@@ -107,12 +118,14 @@ void ProcessExecution::StartAgain(RuntimeEffects& effects, bool departure_due) {
     case RunnerKind::kReaction:
       static_cast<Reaction&>(*this).StartAgain(effects, departure_due);
       return;
+    case RunnerKind::kCalledProcess:
     case RunnerKind::kNoThreadRun:
       break;
   }
   std::unreachable();
 }
 
+// Nothing runs a called process but the call already under way.
 void ProcessExecution::TakeOffWhatRunsIt() noexcept {
   switch (Kind()) {
     case RunnerKind::kCoroutineThread:
@@ -121,6 +134,8 @@ void ProcessExecution::TakeOffWhatRunsIt() noexcept {
     case RunnerKind::kReaction:
       static_cast<Reaction&>(*this).TakeOffWhatRunsIt();
       return;
+    case RunnerKind::kCalledProcess:
+      return;
     case RunnerKind::kNoThreadRun:
       break;
   }
@@ -128,12 +143,14 @@ void ProcessExecution::TakeOffWhatRunsIt() noexcept {
 }
 
 // An imported task's call is the foreign call that may stop, and only a body
-// that can stop makes one, which a reaction's never does.
+// that can stop makes one, which neither a reaction's nor a called process's
+// does.
 auto ProcessExecution::HasLiveForeignCall() const -> bool {
   switch (Kind()) {
     case RunnerKind::kCoroutineThread:
       return static_cast<const CoroutineThread&>(*this).HasLiveForeignCall();
     case RunnerKind::kReaction:
+    case RunnerKind::kCalledProcess:
       return false;
     case RunnerKind::kNoThreadRun:
       break;
@@ -147,6 +164,8 @@ auto ProcessExecution::HeldState() const -> const RunningState* {
       return static_cast<const CoroutineThread&>(*this).HeldState();
     case RunnerKind::kReaction:
       return static_cast<const Reaction&>(*this).HeldState();
+    case RunnerKind::kCalledProcess:
+      return static_cast<const CalledProcess&>(*this).HeldState();
     case RunnerKind::kNoThreadRun:
       break;
   }
@@ -155,8 +174,10 @@ auto ProcessExecution::HeldState() const -> const RunningState* {
 
 RuntimeProcess::RuntimeProcess(
     const abi::ObjectDefinition& definition, ProcessExecution& execution,
-    DrawRng generator)
-    : ClassObject(definition, generator), execution_(&execution) {
+    DrawRng generator, ThreadCreator creator)
+    : ClassObject(definition, generator),
+      execution_(&execution),
+      creator_(creator) {
 }
 
 RuntimeProcess::~RuntimeProcess() = default;
@@ -164,7 +185,8 @@ RuntimeProcess::~RuntimeProcess() = default;
 auto RuntimeProcess::Create(ProcessExecution& execution, DrawRng generator)
     -> std::shared_ptr<RuntimeProcess> {
   std::unique_ptr<RuntimeProcess> created(new RuntimeProcess(
-      kProcessObjectDefinition<RuntimeProcess>, execution, generator));
+      kProcessObjectDefinition<RuntimeProcess>, execution, generator,
+      execution.Context().creator));
   // The process ends through the reference from here, which every holder of
   // it shares.
   return std::static_pointer_cast<RuntimeProcess>(
@@ -176,6 +198,9 @@ auto RuntimeProcess::Shared() -> std::shared_ptr<RuntimeProcess> {
 }
 
 auto RuntimeProcess::EndedTheRun() const -> bool {
+  if (terminated_) {
+    return false;
+  }
   const RunningState* const held = execution_->HeldState();
   return held != nullptr && held->ended_the_run;
 }
@@ -201,7 +226,8 @@ auto CoroutineProcess::Create(
 CoroutineProcess::CoroutineProcess(
     ExecutionContext context, Coroutine<void> coroutine, DrawRng generator)
     : RuntimeProcess(
-          kProcessObjectDefinition<CoroutineProcess>, thread_, generator),
+          kProcessObjectDefinition<CoroutineProcess>, thread_, generator,
+          context.creator),
       thread_(*this, context, std::move(coroutine)) {
 }
 
@@ -459,8 +485,8 @@ void RuntimeProcess::RequestTermination(ProcessTerminationCause cause) {
 
 void RuntimeProcess::SettleTerminated(
     ProcessTerminationCause cause, RuntimeEffects& services) {
+  termination_cause_ = EndedTheRun() ? ProcessTerminationCause::kKilled : cause;
   terminated_ = true;
-  termination_cause_ = cause;
   execution_->ReleaseExecution(services);
   services.WakeParkedOn(termination_);
   if (owned_by_ == nullptr) {
@@ -598,6 +624,55 @@ auto CoroutineThread::EndRunOut(RuntimeEffects& effects) -> bool {
   }
   RuntimeProcess::ReleaseTerminatedLineage(process);
   return killed;
+}
+
+CalledProcess::CalledProcess(const ExecutionContext& context, DrawRng generator)
+    : ProcessExecution(RunnerKind::kCalledProcess),
+      context_(context),
+      generator_(generator),
+      state_(generator_, nullptr, nullptr) {
+}
+
+CalledProcess::~CalledProcess() = default;
+
+// The body is one stretch, so one handler stands around it, as around a
+// reaction's pass. A process made while it ran ends as the body did, and is
+// held until its own release has been decided, since what its ending tells
+// may drop every other hold on it. A raised error is reported only once the
+// process has ended, as a thread's is, under this process's identity.
+void CalledProcess::Run(
+    RuntimeEffects& effects, base::FunctionRef<void()> body) {
+  const RunnerGuard running(effects, *this);
+  const std::expected<void, Unwound> ran = CatchUnwind(body);
+  if (made_ != nullptr) {
+    const std::shared_ptr<RuntimeProcess> held = made_->Shared();
+    held->SettleTerminated(
+        ran.has_value() ? ProcessTerminationCause::kCompleted
+                        : ProcessTerminationCause::kKilled,
+        effects);
+    RuntimeProcess::ReleaseTerminatedLineage(*held);
+  }
+  if (!ran.has_value() && !ran.error().control_effect) {
+    ReportRaisedError(effects, ran.error().raised);
+  }
+}
+
+// The process takes over the generator, drawn from or not, and what runs
+// draws from the one the process holds from then on, which its `srandom()`
+// seeds (LRM 18.13.3).
+auto CalledProcess::Process() -> RuntimeProcess* {
+  if (made_ == nullptr) {
+    std::shared_ptr<RuntimeProcess> made =
+        RuntimeProcess::Create(*this, generator_);
+    made_ = made.get();
+    state_.generator.DrawFrom(made_->Generator());
+    AsRuntime(current_runtime()).AdoptProcess(std::move(made));
+  }
+  return made_;
+}
+
+void CalledProcess::ReleaseExecution() {
+  made_ = nullptr;
 }
 
 }  // namespace lyra::runtime

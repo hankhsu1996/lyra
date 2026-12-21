@@ -1,11 +1,12 @@
 #pragma once
 
-#include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
+#include "lyra/base/function_ref.hpp"
 #include "lyra/runtime/cancellation.hpp"
 #include "lyra/runtime/class_object.hpp"
 #include "lyra/runtime/coroutine.hpp"
@@ -44,12 +45,13 @@ enum class ProcessTerminationCause : std::uint8_t {
   kKilled,
 };
 
-// One run -- one execution pass -- of a process's pending deferred reports: the
-// deferred assertion reports of LRM 16.4.1 and the unique / priority violation
-// reports of LRM 12.4.2.1, which share the one per-process queue. A flush point
-// marks it withdrawn, which withdraws that pass's reports together without any
-// of them being found. Termination is not a flush point, so a report queued
-// before the body ended still matures, however soon the process itself goes.
+// The execution passes of a process whose pending deferred reports one flush
+// point withdraws together: the deferred assertion reports of LRM 16.4.1 and
+// the unique / priority violation reports of LRM 12.4.2.1, which share the one
+// per-process queue. A flush point marks it withdrawn, which withdraws those
+// reports together without any of them being found. Termination is not a flush
+// point, so a report queued before the body ended still matures, however soon
+// the process itself goes.
 struct DeferredReportEpoch {
   bool withdrawn = false;
 };
@@ -64,24 +66,22 @@ struct DeferredReportEpoch {
 // kept alive by the reports that recorded it.
 struct DeferredReportValidity {
   std::shared_ptr<const DeferredReportEpoch> pass;
-  std::vector<CapturedTarget> targets;
+  std::optional<ReportTargets> targets;
 
   [[nodiscard]] auto Holds() const -> bool {
     return (pass == nullptr || !pass->withdrawn) &&
-           std::ranges::all_of(targets, [](const CapturedTarget& captured) {
-             return captured.Holds();
-           });
+           (!targets.has_value() || targets->Hold());
   }
 };
 
-// What executes a process -- the frames of a coroutine's thread, or a
-// reaction's evaluation, which are the two kinds of runner that run as a
-// process. It is something that runs, and it carries out what process control
-// asks of it besides: being stopped and started again from outside, being
-// taken off whatever would run it, being released; and it answers whether it
-// is running, whether a foreign call holds it, and what of its running state
-// outlives a stop. Nothing is asked of it once it is released. Each entry is a
-// switch over which of the two its runner's kind says it is.
+// What executes a process -- the frames of a coroutine's thread, a reaction's
+// evaluation, or a body called to its end, which are the kinds of runner that
+// run as a process. It is something that runs, and it carries out what process
+// control asks of it besides: being stopped and started again from outside,
+// being taken off whatever would run it, being released; and it answers
+// whether it is running, whether a foreign call holds it, and what of its
+// running state outlives a stop. Nothing is asked of it once it is released.
+// Each entry is a switch over which of them its runner's kind says it is.
 class ProcessExecution : public Runner {
  public:
   ProcessExecution(const ProcessExecution&) = delete;
@@ -191,10 +191,17 @@ class RuntimeProcess : public ClassObject {
   auto operator=(RuntimeProcess&&) noexcept -> RuntimeProcess& = delete;
   ~RuntimeProcess();
 
-  // What its execution runs in, where process control reads what created its
-  // thread before it acts (LRM 9.7).
+  // What its execution runs in, while it runs.
   [[nodiscard]] auto Context() const noexcept -> ExecutionContext {
     return execution_->Context();
+  }
+
+  // What created its thread, which process control reads before it acts (LRM
+  // 9.7), on a process that has ended as on one that runs. It is the node's,
+  // since an execution that runs to its end in one call is gone once its
+  // process ends.
+  [[nodiscard]] auto Creator() const noexcept -> ThreadCreator {
+    return creator_;
   }
 
   // The process's execution state: what process control left it in, and
@@ -261,7 +268,8 @@ class RuntimeProcess : public ClassObject {
   [[nodiscard]] auto DepartureIsDue() const -> bool;
 
   // LRM 20.2: whether this execution ended the run, after which nothing of the
-  // design runs in it again, whether or not it has settled yet.
+  // design runs in it again, while it has yet to settle. One that settled after
+  // ending the run settled as killed.
   [[nodiscard]] auto EndedTheRun() const -> bool;
 
   // LRM 9.7: whether this execution's own termination was requested or
@@ -305,9 +313,13 @@ class RuntimeProcess : public ClassObject {
   }
 
   // LRM 16.4.2 / 12.4.2.1: reaching a flush point clears this process's
-  // deferred report queue, discarding every report still pending.
+  // deferred report queue, discarding every report still pending. A pass no
+  // report holds any more has nothing to withdraw, so it stands for the next
+  // one, and a process whose reports all mature before it next reaches a flush
+  // point makes no pass after its first.
   void FlushDeferredReports() noexcept {
-    if (deferred_report_epoch_ != nullptr) {
+    if (deferred_report_epoch_ != nullptr &&
+        deferred_report_epoch_.use_count() > 1) {
       deferred_report_epoch_->withdrawn = true;
       deferred_report_epoch_.reset();
     }
@@ -395,15 +407,19 @@ class RuntimeProcess : public ClassObject {
   // asked. Sets terminal state + cause, releases the execution (which ends
   // every wait it held and its place in any queue), wakes what awaits this
   // process's termination, and tells whoever keeps it that it has ended, which
-  // asks that owner's `wait fork` (LRM 9.6.1).
+  // asks that owner's `wait fork` (LRM 9.6.1). One that ended the run left its
+  // body by that, however its body then ended, so it settles as killed (LRM
+  // 20.2), and nothing asks its execution afterwards.
   void SettleTerminated(
       ProcessTerminationCause cause, RuntimeEffects& services);
 
  protected:
   // An object ended as `definition` says, which is how its own class ends.
+  // `creator` is what created the thread `execution` is, given apart from it
+  // because an execution held in the process is made after this part.
   RuntimeProcess(
       const abi::ObjectDefinition& definition, ProcessExecution& execution,
-      DrawRng generator);
+      DrawRng generator, ThreadCreator creator);
 
  private:
   // The set that keeps a process is what places and moves it.
@@ -425,8 +441,9 @@ class RuntimeProcess : public ClassObject {
   void Dismantle(RuntimeEffects& services);
 
   ProcessExecution* execution_;
-  // Held by every deferred report this process has pending; null when it has
-  // none, which is also the state a flush point leaves it in.
+  ThreadCreator creator_;
+  // Held by every deferred report this process has pending in the current pass;
+  // null before its first report and after a flush point withdrew a pass.
   std::shared_ptr<DeferredReportEpoch> deferred_report_epoch_;
   bool suspended_ = false;
   bool terminated_ = false;
@@ -640,6 +657,52 @@ class CoroutineProcess final : public RuntimeProcess {
       ExecutionContext context, Coroutine<void> coroutine, DrawRng generator);
 
   CoroutineThread thread_;
+};
+
+// A process whose body cannot stop, run as one call where it starts: what is in
+// force for it, its generator, and what it runs in lie in the frame calling
+// it, and its object is made only where the language asks for it (LRM 9.7), as
+// a reaction's is. It holds no frame of its own, so nothing resumes it, stops
+// it from outside or finds it blocked; process control cannot act on it,
+// since no initial or always procedure creates it. Its place never moves,
+// since its state draws from the generator beside it.
+class CalledProcess final : public ProcessExecution {
+ public:
+  CalledProcess(const ExecutionContext& context, DrawRng generator);
+  CalledProcess(const CalledProcess&) = delete;
+  auto operator=(const CalledProcess&) -> CalledProcess& = delete;
+  CalledProcess(CalledProcess&&) = delete;
+  auto operator=(CalledProcess&&) -> CalledProcess& = delete;
+  ~CalledProcess();
+
+  // Calls `body` as this process, to its end, then ends the process as the
+  // body ended: by running out, or left by a departure or a run-time error,
+  // which is reported here, as a landing reports it (LRM 9.7, 20.10).
+  void Run(RuntimeEffects& effects, base::FunctionRef<void()> body);
+
+  [[nodiscard]] auto State() -> RunningState& {
+    return state_;
+  }
+  [[nodiscard]] auto Context() const noexcept -> ExecutionContext {
+    return context_;
+  }
+  [[nodiscard]] auto ProcessIfMade() -> RuntimeProcess* {
+    return made_;
+  }
+  [[nodiscard]] auto Process() -> RuntimeProcess*;
+
+  // Its process has ended with the call, which holds nothing else to release.
+  void ReleaseExecution();
+  [[nodiscard]] auto HeldState() const -> const RunningState* {
+    return &state_;
+  }
+
+ private:
+  ExecutionContext context_;
+  DrawRng generator_;
+  RunningState state_;
+  // Null until the language asks for it, and once it has ended.
+  RuntimeProcess* made_ = nullptr;
 };
 
 }  // namespace lyra::runtime

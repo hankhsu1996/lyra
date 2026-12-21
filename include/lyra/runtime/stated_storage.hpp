@@ -154,6 +154,9 @@ constexpr void ForEachDeclaredObjectClass(const Visit& visit) {
   visit(LibraryDecl::kCancellationTarget, BuiltIn<CancellationTarget>{});
   visit(LibraryDecl::kTimer, BuiltIn<Timer>{});
   visit(LibraryDecl::kEvaluationAttempts, BuiltIn<EvaluationAttempts>{});
+  visit(LibraryDecl::kLocalContexts, BuiltIn<LocalContexts>{});
+  visit(
+      LibraryDecl::kPropertyEvaluationPool, BuiltIn<PropertyEvaluationPool>{});
   visit(LibraryDecl::kAssertionControl, BuiltIn<AssertionControl>{});
   visit(LibraryDecl::kLoopBlocks, BuiltIn<LoopBlocks>{});
   visit(

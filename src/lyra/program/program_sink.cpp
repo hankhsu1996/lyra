@@ -109,7 +109,8 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_register_reaction", &lyra_rt_register_reaction);
   add("lyra_rt_seed_carried_driver", &lyra_rt_seed_carried_driver);
   add("lyra_rt_register_final", &lyra_rt_register_final);
-  add("lyra_rt_run_assertion_action", &lyra_rt_run_assertion_action);
+  add("lyra_rt_start_assertion_action", &lyra_rt_start_assertion_action);
+  add("lyra_rt_call_assertion_action", &lyra_rt_call_assertion_action);
   add("lyra_rt_enter_scope_static_init", &lyra_rt_enter_scope_static_init);
   add("lyra_rt_enter_namespace_static_init",
       &lyra_rt_enter_namespace_static_init);
@@ -197,6 +198,7 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_postponed_effects", &lyra_rt_postponed_effects);
   add("lyra_rt_submit_at_run_end", &lyra_rt_submit_at_run_end);
   add("lyra_rt_observed_effects", &lyra_rt_observed_effects);
+  add("lyra_rt_reactive_effects", &lyra_rt_reactive_effects);
   add("lyra_rt_deferred_effects_allocate", &lyra_rt_deferred_effects_allocate);
   add("lyra_rt_deferred_effects_commit", &lyra_rt_deferred_effects_commit);
   add("lyra_rt_assertion_control_allocate",
@@ -249,6 +251,8 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_wait_on_property_evaluation",
       &lyra_rt_wait_on_property_evaluation);
   add("lyra_rt_attempts_of", &lyra_rt_attempts_of);
+  add("lyra_rt_property_evaluation_wait_allocate",
+      &lyra_rt_property_evaluation_wait_allocate);
   add("lyra_rt_bind_property_evaluation", &lyra_rt_bind_property_evaluation);
   add("lyra_rt_access_report_for_waited_evaluation",
       &lyra_rt_access_report_for_waited_evaluation);
@@ -826,6 +830,7 @@ void BindValueEntries(const auto& add) {
       &lyra_rt_managedref_sampled_history_at);
   add("lyra_rt_evaluation_attempts_install",
       &lyra_rt_evaluation_attempts_install);
+  add("lyra_rt_evaluation_attempts_bind", &lyra_rt_evaluation_attempts_bind);
   add("lyra_rt_evaluation_attempts_allocate",
       &lyra_rt_evaluation_attempts_allocate);
   add("lyra_rt_evaluation_attempts_commit",
@@ -1533,6 +1538,9 @@ void BindStorageEntries(const auto& add) {
   add("lyra_rt_timer_construct", &lyra_rt_timer_construct);
   add("lyra_rt_evaluation_attempts_construct",
       &lyra_rt_evaluation_attempts_construct);
+  add("lyra_rt_local_contexts_construct", &lyra_rt_local_contexts_construct);
+  add("lyra_rt_property_evaluation_pool_construct",
+      &lyra_rt_property_evaluation_pool_construct);
   add("lyra_rt_assertion_control_construct",
       &lyra_rt_assertion_control_construct);
   add("lyra_rt_loop_blocks_construct", &lyra_rt_loop_blocks_construct);
@@ -1581,6 +1589,9 @@ void BindStorageEntries(const auto& add) {
   add("lyra_rt_timer_destroy", &lyra_rt_timer_destroy);
   add("lyra_rt_evaluation_attempts_destroy",
       &lyra_rt_evaluation_attempts_destroy);
+  add("lyra_rt_local_contexts_destroy", &lyra_rt_local_contexts_destroy);
+  add("lyra_rt_property_evaluation_pool_destroy",
+      &lyra_rt_property_evaluation_pool_destroy);
   add("lyra_rt_assertion_control_destroy", &lyra_rt_assertion_control_destroy);
   add("lyra_rt_loop_blocks_destroy", &lyra_rt_loop_blocks_destroy);
 }

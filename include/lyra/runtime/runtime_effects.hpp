@@ -94,7 +94,8 @@ class RuntimeEffects {
 
   // `woken`, which runs in `regions`, is placed as `placement` says: runnable
   // in the current slot, in the Active region of that region set -- Reactive
-  // for a program's (LRM 4.5, 24.3.1) -- or run at the occurrence itself, once
+  // for a program's (LRM 4.5, 24.3.1) -- or in its Observed region, where a
+  // property is evaluated (LRM 4.4.2.5); or run at the occurrence itself, once
   // the waits it reached have all been asked and before whatever made it
   // occur goes on, where Lyra takes a clocking block's samples (LRM 14.13) and
   // as a covergroup is sampled (LRM 19.3). Both are handed over by whoever
@@ -286,10 +287,13 @@ class RuntimeEffects {
   // signal only the last value the pass's drives gave it (LRM 14.16.2).
   [[nodiscard]] auto PassEndEffects() -> DeferredEffects*;
   [[nodiscard]] auto PostponedEffects() -> DeferredEffects*;
-  // LRM 16.5: the deferred effects of the Observed region of the current
-  // slot, where a concurrent assertion is evaluated once every region in
-  // which that step settles the values it reads has run.
+  // The deferred effects of the Observed and the Reactive region of the
+  // current slot, where a construct the standard places in one of them puts
+  // its effect: a clocking block's event (LRM 14.10) and an observed deferred
+  // assertion's report (LRM 16.4.1) in Observed, a subroutine call attached to
+  // a sequence's match in Reactive (LRM 16.11).
   [[nodiscard]] auto ObservedEffects() -> DeferredEffects*;
+  [[nodiscard]] auto ReactiveEffects() -> DeferredEffects*;
   // LRM 12.4.2.1: the effects a violation report made now is made in and
   // matures in -- the Observed region's of the current slot, or, once the slot
   // has reached its Postponed region, after which no earlier region runs again,
@@ -329,6 +333,13 @@ class RuntimeEffects {
       Coroutine<void> body, const AssertionControl& control);
   void SubmitDeferredFinal(
       Coroutine<void> body, const AssertionControl& control);
+  // The same for an action that cannot stop, made at `made` in the effects of
+  // the region it matures in, `matures_in`, and called to its end once it is
+  // due, so it needs no frame of its own.
+  void KeepDeferredObserved(
+      void* made, DeferredEffects& matures_in, const AssertionControl& control);
+  void KeepDeferredFinal(
+      void* made, DeferredEffects& matures_in, const AssertionControl& control);
 
   // LRM 20.11: every control the design registered, which a task selects
   // from.

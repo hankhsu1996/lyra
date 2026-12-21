@@ -474,26 +474,28 @@ engine to ask "is this an X?", the neutral verb set is missing a primitive -- ad
 not teach the engine the construct. Which region set a thread runs in is not such a note: the
 standard places a thread by it as it places one by time (LRM 24.3.1), so it is part of the
 placement, chosen where the placement is and never read by the dispatch. Nor is where a satisfied
-wait places an execution: in the Active region of its set, as every thread is, or at the occurrence
-itself, once every wait it reached has been asked and before the execution that made it occur goes
-on, which is where Lyra takes a clocking block's samples, as its event is processed (LRM 14.13), and
-how a covergroup is sampled on its event (LRM 19.3). It is held beside the region set, chosen where
-the execution is started and passed on to nothing it starts, and read by the one verb that wakes; an
-asynchronous runtime holds the same choice in the same place, as the dispatcher of a coroutine's
-context, one of which resumes a coroutine in whatever resumed it. The executions an occurrence wakes
-there run, of those waiting on one part, in the order their waits enrolled on it, which stopping at
-a wait again never changes, and a wait first made from inside the occurrence enrols behind every one
-already there, so executions that began to wait in some order keep that order across every
-occurrence they wait out; the placements they then make into one region of one slot run in the order
-made. A clocking block's drives rely on exactly this to land, of those maturing together, in the
-order they were made (LRM 14.16.2; [verification_constructs.md](verification_constructs.md)).
-Running it only once the waits have all been asked is what an event library does when it copies its
-listeners before calling them: no code of the design runs while the list it was reached through is
-walked. What follows a place it does not show -- a driver giving a net the whole of an object the
-net does not show, or the storage standing for a place while a procedural continuous assignment
-covers part of it -- writes there too, before any execution the occurrence woke: its write is an
-update of its own, so a wait the occurrence reached judges the occurrence by what it left, an `iff`
-included (LRM 9.4.2.3), and everything run at it reads what follows from it.
+wait places an execution: in the Active region of its set, as every thread is; in the Observed
+region, where a concurrent assertion's process evaluates each tick of its clock (LRM 4.4.2.5, 16.5);
+or at the occurrence itself, once every wait it reached has been asked and before the execution that
+made it occur goes on, which is where Lyra takes a clocking block's samples, as its event is
+processed (LRM 14.13), and how a covergroup is sampled on its event (LRM 19.3). It is held beside
+the region set, chosen where the execution is started and passed on to nothing it starts, and read
+by the one verb that wakes; an asynchronous runtime holds the same choice in the same place, as the
+dispatcher of a coroutine's context, one of which resumes a coroutine in whatever resumed it. The
+executions an occurrence wakes there run, of those waiting on one part, in the order their waits
+enrolled on it, which stopping at a wait again never changes, and a wait first made from inside the
+occurrence enrols behind every one already there, so executions that began to wait in some order
+keep that order across every occurrence they wait out; the placements they then make into one region
+of one slot run in the order made. A clocking block's drives rely on exactly this to land, of those
+maturing together, in the order they were made (LRM 14.16.2;
+[verification_constructs.md](verification_constructs.md)). Running it only once the waits have all
+been asked is what an event library does when it copies its listeners before calling them: no code
+of the design runs while the list it was reached through is walked. What follows a place it does not
+show -- a driver giving a net the whole of an object the net does not show, or the storage standing
+for a place while a procedural continuous assignment covers part of it -- writes there too, before
+any execution the occurrence woke: its write is an update of its own, so a wait the occurrence
+reached judges the occurrence by what it left, an `iff` included (LRM 9.4.2.3), and everything run
+at it reads what follows from it.
 
 ## Deferred work is a closure submit, not a suspension
 
@@ -608,9 +610,15 @@ it under. A membership naming a closure rather than an activation fails the sing
 primitive above, since every consumer of a fired membership would branch on which it got.
 
 An assertion's action is another execution of no lineage. Its placement is known -- Reactive, or
-Postponed for a final deferred assertion -- but what runs there is a procedural statement that may
-wait (LRM 16.3, 16.4, 16.14.1), so the region starts it as an execution rather than calling it, and
-runs it to its first stop at once, since nothing in the region runs ahead of it.
+Postponed for a final deferred assertion -- and what runs there is a procedural statement (LRM 16.3,
+16.4, 16.14.1). One that may wait is started as an execution rather than called, and run to its
+first stop at once, since nothing in the region runs ahead of it. One that cannot -- a `$display`,
+an `$error`, a function call -- is called to its end on the region's own stack, as a C++ function
+runs on its caller's frame; whether a statement can stop is read off the front end's tree as it
+becomes HIR, as clang marks a function a coroutine only where its body awaits. Such a call is still
+a process of its own (LRM 9.7): `process::self()` names it and finds it finished afterwards, and a
+function it calls may not schedule what outlives it (LRM 13.4.4). Its process is made only when
+something asks for it, as a reaction's is, since nothing can reach it otherwise.
 
 A covergroup sampled on its clocking event is a third (LRM 19.3): `new` starts it, the standard
 makes no process of it, and each occurrence of its event runs it in place, once every wait the
@@ -1098,15 +1106,14 @@ or timer it made runs, an action its assertion decided runs, or a final procedur
 while it is built -- from its placing to its handing over to its parent -- or while one of its
 phases runs, and while what a declaration's initializer started there runs, which no procedure runs;
 and the run itself otherwise, from the program's start. A procedure is the one the run made (LRM
-9.2), so two instances of one `always` are two owners, and is named as the run made it, though an
-action it decides is written elsewhere. Time is read as the owner changes, as a scheduler charges a
-task's time at each switch, so each owner's time is its own however executions nest; an allocation
-is charged to the owner in force as it is made, through the counting build's own allocation
-functions, so it is what each allocated, not what it holds. A scope's own object is allocated before
-its construction begins, and so is charged to its parent, or for the root to the run. For each
-procedure the run also counts its executions run and woken. A write that changed nothing is not
-counted: that is decided in the design's own code, which asks the library nothing, and its cost is
-already the writer's time.
+9.2), so two instances of one `always` are two owners, and is named as the run made it; an action it
+decides runs as it. Time is read as the owner changes, as a scheduler charges a task's time at each
+switch, so each owner's time is its own however executions nest; an allocation is charged to the
+owner in force as it is made, through the counting build's own allocation functions, so it is what
+each allocated, not what it holds. A scope's own object is allocated before its construction begins,
+and so is charged to its parent, or for the root to the run. For each procedure the run also counts
+its executions run and woken. A write that changed nothing is not counted: that is decided in the
+design's own code, which asks the library nothing, and its cost is already the writer's time.
 
 It also counts the bytes the run holds: every block its allocation functions hand out and take back,
 at the size the C library made it, so the count is the same on every run of one build. It keeps what

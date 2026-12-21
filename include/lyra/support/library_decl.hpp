@@ -169,6 +169,13 @@ enum class LibraryDecl : std::uint8_t {
   // yet begun. An attempt's closure is made in the storage it hands out and
   // kept there, as a region's deferred effects keep theirs.
   kEvaluationAttempts,
+  // LRM 16.10 the numbers of the local variable contexts live in the
+  // evaluations of one body's properties, which index the values the body
+  // keeps for each of those local variables.
+  kLocalContexts,
+  // LRM 16.17 the evaluations one expect statement keeps between the reaches
+  // that wait at it, one for each process waiting there at once.
+  kPropertyEvaluationPool,
   // LRM 20.11 what the assertion control tasks set for one assertion, expect
   // statement or violation report. It is also where the statement's violation
   // reports (LRM 12.4.2.1) and a procedural concurrent assertion's pending
@@ -1456,9 +1463,15 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       return &kForeignTaskCallWait;
     }
     case LibraryDecl::kPropertyEvaluationWait: {
-      static constexpr LibraryDeclData kPropertyEvaluationWait = kWait(
-          "property evaluation wait", "property_evaluation_wait", 888,
-          "lyra::runtime::PropertyEvaluationAwaiter");
+      static constexpr LibraryDeclData kPropertyEvaluationWait = [] {
+        LibraryDeclData declaration = kWait(
+            "property evaluation wait", "property_evaluation_wait", 40,
+            "lyra::runtime::PropertyEvaluationAwaiter");
+        declaration.keeper = KeeperEntries{
+            .allocate = BuiltinFn::kPropertyEvaluationWaitAllocate,
+            .commit = BuiltinFn::kBindPropertyEvaluation};
+        return declaration;
+      }();
       return &kPropertyEvaluationWait;
     }
     // A reference a call binds is copied together with the lease keeping
@@ -1600,6 +1613,18 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         return declaration;
       }();
       return &kEvaluationAttempts;
+    }
+    case LibraryDecl::kLocalContexts: {
+      static constexpr LibraryDeclData kLocalContexts = kKeptObject(
+          "property local variable contexts", "local_contexts",
+          "lyra::runtime::LocalContexts");
+      return &kLocalContexts;
+    }
+    case LibraryDecl::kPropertyEvaluationPool: {
+      static constexpr LibraryDeclData kPropertyEvaluationPool = kKeptObject(
+          "property evaluation pool", "property_evaluation_pool",
+          "lyra::runtime::PropertyEvaluationPool");
+      return &kPropertyEvaluationPool;
     }
     case LibraryDecl::kAssertionControl: {
       static constexpr LibraryDeclData kAssertionControl = [] {

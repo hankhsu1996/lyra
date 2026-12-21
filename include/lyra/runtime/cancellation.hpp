@@ -4,6 +4,7 @@
 #include <exception>
 #include <expected>
 #include <list>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -128,16 +129,32 @@ struct CapturedTarget {
   }
 };
 
+// The targets a deferred report queued inside some records (LRM 16.4.4). Two
+// of them can withdraw it and no other can: the innermost, which is how a
+// `disable` names one assertion, since a statement label is a named block
+// (LRM 16.3); and the outermost, whose disable is the flush of the whole
+// queue. Disabling a target between them cancels nothing, so nothing between
+// them is recorded. Inside one target, it is both.
+struct ReportTargets {
+  CapturedTarget outermost;
+  CapturedTarget innermost;
+
+  [[nodiscard]] auto Hold() const -> bool {
+    return outermost.Holds() && innermost.Holds();
+  }
+};
+
 // The disable targets what is running is inside, outermost first (LRM 9.6.2):
 // those it was started inside, then those its own frames entered. A process is
 // found through each by a membership the target holds, so that a `disable`
-// from elsewhere wakes or ends it; a reaction's run and code that runs on no
-// thread hold none, since neither stops while inside one, so only what they
-// run can disable a target they are inside.
+// from elsewhere wakes or ends it; a reaction's run, a process whose body is
+// called to its end, and code that runs on no thread hold none, since none of
+// them stops while inside one, so only what they run can disable a target they
+// are inside.
 class EnclosingTargets {
  public:
-  // `owner` is the process inside them, or null for a reaction's run and code
-  // on no thread.
+  // `owner` is the process inside them, or null for a reaction's run, a
+  // process whose body is called to its end, and code on no thread.
   explicit EnclosingTargets(RuntimeProcess* owner) : owner_(owner) {
   }
   EnclosingTargets(const EnclosingTargets&) = delete;
@@ -216,22 +233,13 @@ class EnclosingTargets {
     return ended;
   }
 
-  // The targets a deferred report queued now records (LRM 16.4.4). Two of
-  // them can withdraw it and no other can: the innermost, which is how a
-  // `disable` names one assertion, since a statement label is a named block
-  // (LRM 16.3); and the outermost, whose disable is the flush of the whole
-  // queue. Disabling a target between them cancels nothing, so nothing between
-  // them is recorded.
-  [[nodiscard]] auto ReportTargets() const -> std::vector<CapturedTarget> {
-    std::vector<CapturedTarget> recorded;
-    if (entries_.empty()) {
-      return recorded;
-    }
-    recorded.push_back(entries_.front().captured);
-    if (entries_.size() > 1) {
-      recorded.push_back(entries_.back().captured);
-    }
-    return recorded;
+  // The targets a deferred report queued now records, none where this is
+  // inside none.
+  [[nodiscard]] auto ForReport() const -> std::optional<ReportTargets> {
+    if (entries_.empty()) return std::nullopt;
+    return ReportTargets{
+        .outermost = entries_.front().captured,
+        .innermost = entries_.back().captured};
   }
 
  private:

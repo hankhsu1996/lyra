@@ -204,6 +204,13 @@ class ProcessLowerer {
               [&](const ConcurrentAttemptsCell& attempts) {
                 attempts_.emplace(attempts.assertion, binding);
               },
+              [&](const ExpectEvaluationsCell& evaluations) {
+                expect_evaluations_.emplace(evaluations.assertion, binding);
+              },
+              [&](const LocalContextsCell&) { local_contexts_ = binding; },
+              [&](const PropertyLocalCell& local) {
+                property_locals_.emplace(local.var, binding);
+              },
               [&](const SampledHistoryCell& kept) {
                 kept_histories_.Add(
                     kept.call, kept.kept, binding.home, binding.cell_type);
@@ -464,6 +471,16 @@ class ProcessLowerer {
   // body has in flight, where whatever replicates the statement holds them.
   [[nodiscard]] auto AttemptsCellOf(hir::ControlledAssertionId assertion) const
       -> const StaticCellBinding&;
+  // The cell holding the evaluations an expect statement of this body keeps
+  // between the reaches that wait at it.
+  [[nodiscard]] auto EvaluationsCellOf(
+      hir::ControlledAssertionId assertion) const -> const StaticCellBinding&;
+  // The cell numbering the local variable contexts of every property this
+  // body evaluates, and the cell keeping the local variable `var`'s value in
+  // each of them (LRM 16.10).
+  [[nodiscard]] auto ContextsCell() const -> const StaticCellBinding&;
+  [[nodiscard]] auto PropertyLocalCellOf(hir::ProceduralVarId var) const
+      -> const StaticCellBinding&;
   [[nodiscard]] auto ControlPlace(
       const WalkFrame& frame, hir::ControlledAssertionId assertion) const
       -> mir::ExprId;
@@ -626,6 +643,10 @@ class ProcessLowerer {
   // The cell each controlled statement of the body was given, by its id.
   std::map<hir::ControlledAssertionId, StaticCellBinding> controls_;
   std::map<hir::ControlledAssertionId, StaticCellBinding> attempts_;
+  std::map<hir::ControlledAssertionId, StaticCellBinding> expect_evaluations_;
+  // Present where the body evaluates a property.
+  std::optional<StaticCellBinding> local_contexts_;
+  std::map<hir::ProceduralVarId, StaticCellBinding> property_locals_;
   // The cells each sampled value function of the body keeps its pieces in.
   KeptHistories kept_histories_;
 

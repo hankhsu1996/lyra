@@ -1,7 +1,9 @@
 #include "lyra/runtime/evaluation_attempts.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <new>
 #include <optional>
 #include <span>
@@ -11,6 +13,7 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/base/retain_mut.hpp"
 #include "lyra/runtime/assertion_control.hpp"
 #include "lyra/runtime/attempt_evaluation.hpp"
 #include "lyra/runtime/closure.hpp"
@@ -32,65 +35,187 @@ auto SelectedBy(bool holds) -> support::AttemptEvent {
                : support::AttemptEvent::kFailed;
 }
 
-// What the evaluation of one attempt asks, answered by the attempt's closure,
+// Whether the statement an answer selects may run, as the control allowed
+// when the attempt began and by whether a success was vacuous (LRM 20.11,
+// 16.14.8): a success runs the pass statement where passing that way was
+// allowed, and a failure the fail statement where failing was.
+auto SelectedStatementRuns(std::uint64_t allowed, bool holds, bool nonvacuous)
+    -> bool {
+  if (!holds) return (allowed & support::kAssertionFails) != 0;
+  return (allowed & (nonvacuous ? support::kAssertionPassesNonvacuously
+                                : support::kAssertionPassesVacuously)) != 0;
+}
+
+// What an attempt of a one-tick property comes to: whether it succeeded, and
+// whether the statement its answer selects may run.
+struct OneTickConclusion {
+  bool holds;
+  bool runs;
+};
+
+auto ConclusionOf(support::OneTickOutcome outcome, std::uint64_t allowed)
+    -> OneTickConclusion {
+  switch (outcome) {
+    case support::OneTickOutcome::kFails:
+      return {
+          .holds = false, .runs = SelectedStatementRuns(allowed, false, false)};
+    case support::OneTickOutcome::kHoldsVacuously:
+      return {
+          .holds = true, .runs = SelectedStatementRuns(allowed, true, false)};
+    case support::OneTickOutcome::kHoldsNonvacuously:
+      return {
+          .holds = true, .runs = SelectedStatementRuns(allowed, true, true)};
+  }
+  std::unreachable();
+}
+
+// Every tick of every assertion tests what these fail on, so each failure is
+// called rather than built where it is tested.
+[[noreturn]] [[gnu::cold]] [[gnu::noinline]] void ReachedBeforeActivation() {
+  throw InternalError(
+      "EvaluationAttempts: an assertion was reached before the design "
+      "activated it, so nothing here knows the property it evaluates or the "
+      "control deciding what it may do");
+}
+
+[[noreturn]] [[gnu::cold]] [[gnu::noinline]] void BeganBeforeBinding() {
+  throw InternalError(
+      "EvaluationAttempts: an attempt with no evaluator of its own began "
+      "before its procedure bound the assertion's");
+}
+
+[[noreturn]] [[gnu::cold]] [[gnu::noinline]] void QueuedAsAnObligation() {
+  throw InternalError(
+      "EvaluationAttempts: an attempt with an evaluator of its own began where "
+      "every attempt is an obligation of the one its static assertion bound");
+}
+
+// What the evaluation of one attempt asks, answered by its evaluator's closure,
 // or for a condition every attempt reads alike, by what the attempts kept of
 // it at this moment. The closure takes every number as a machine word.
 class AttemptHost final : public PropertyHost {
  public:
-  AttemptHost(EvaluationAttempt& attempt, EvaluationAttempts& attempts)
-      : attempt_(&attempt), attempts_(&attempts) {
+  AttemptHost(Evaluator& evaluator, EvaluationAttempts& attempts)
+      : evaluator_(&evaluator), attempts_(&attempts) {
   }
 
   auto Holds(support::ConditionId condition, ContextId context)
       -> bool override {
-    return attempts_->ConditionHolds(*attempt_, condition, context);
+    return attempts_->ConditionHolds(*evaluator_, condition, context);
   }
   void Act(
       support::ActionId action, ContextId context, ContextId other) override {
-    attempt_->Call(
+    evaluator_->Run(
         support::AttemptEvent::kAction, action.value, context.value,
         other.value);
   }
   void StartContext(ContextId context) override {
-    attempt_->Call(support::AttemptEvent::kContextStart, 0, context.value);
+    evaluator_->Run(support::AttemptEvent::kContextStart, 0, context.value);
   }
   void CopyContext(ContextId from, ContextId to) override {
-    attempt_->Call(
+    evaluator_->Run(
         support::AttemptEvent::kContextCopy, 0, to.value, from.value);
   }
   auto SameContext(support::LiveLocalsId live, ContextId lhs, ContextId rhs)
       -> bool override {
-    return attempt_->Call(
+    return evaluator_->Answer(
                support::AttemptEvent::kContextSame, live.value, lhs.value,
                rhs.value) != 0;
   }
 
  private:
-  EvaluationAttempt* attempt_;
+  Evaluator* evaluator_;
   EvaluationAttempts* attempts_;
 };
 
 }  // namespace
 
-EvaluationAttempt::EvaluationAttempt(
-    Closure closure, const PreparedProperty& property, std::uint64_t allowed)
-    : closure_(std::move(closure)), evaluation_(property), allowed_(allowed) {
+// Every Boolean is one every attempt reads alike, since an obligation's
+// property declares no local variable, so it is asked as one attempt's would
+// be; an attempt concluded is reported as one with an evaluation is.
+class EvaluationAttempts::ObligationAnswers final : public ObligationHost {
+ public:
+  ObligationAnswers(Evaluator& evaluator, EvaluationAttempts& attempts)
+      : evaluator_(&evaluator), attempts_(&attempts) {
+  }
+
+  auto Holds(support::ConditionId condition) -> bool override {
+    return attempts_->ConditionHolds(
+        *evaluator_, condition, ContextId{.value = 0});
+  }
+  void Concluded(bool holds, bool nonvacuous, std::uint64_t allowed) override {
+    attempts_->Report(
+        std::nullopt, holds, SelectedStatementRuns(allowed, holds, nonvacuous));
+  }
+
+ private:
+  Evaluator* evaluator_;
+  EvaluationAttempts* attempts_;
+};
+
+void ClosureRecycler::EndAndRecycle::operator()(
+    ClosureValue* closure) const noexcept {
+  closure->End();
+  recycler->Deallocate(closure);
 }
 
-auto EvaluationAttempt::Call(
+ClosureRecycler::~ClosureRecycler() {
+  while (free_ != nullptr) {
+    FreeBlock* const block = std::exchange(free_, free_->next);
+    ::operator delete(block);
+  }
+}
+
+auto ClosureRecycler::Allocate(std::size_t size) -> void* {
+  if (size_ == 0) size_ = size;
+  if (size != size_) {
+    throw InternalError(
+        "ClosureRecycler::Allocate: one assertion's attempt closures are of "
+        "more than one size");
+  }
+  if (free_ == nullptr) {
+    return ::operator new(std::max(size, sizeof(FreeBlock)));
+  }
+  return std::exchange(free_, free_->next);
+}
+
+void ClosureRecycler::Deallocate(void* block) noexcept {
+  free_ = std::construct_at(
+      static_cast<FreeBlock*>(block), FreeBlock{.next = free_});
+}
+
+auto Evaluator::Answer(
     support::AttemptEvent event, std::uint64_t asked, std::uint64_t context,
-    std::uint64_t other) -> std::uint64_t {
-  return closure_(static_cast<std::uint64_t>(event), asked, context, other);
+    std::uint64_t other) const -> std::uint64_t {
+  return detail::DefinitionAt<support::AttemptClosureSignature>(*closure).call(
+      closure.get(), static_cast<std::uint64_t>(event), asked, context, other);
 }
 
-void EvaluationAttempt::Tick(EvaluationAttempts& attempts) {
-  AttemptHost host(*this, attempts);
-  evaluation_.Tick(host);
+void Evaluator::Run(
+    support::AttemptEvent event, std::uint64_t asked, std::uint64_t context,
+    std::uint64_t other) const {
+  detail::DefinitionAt<support::AttemptClosureSignature>(*closure).call(
+      closure.get(), static_cast<std::uint64_t>(event), asked, context, other);
 }
 
-void EvaluationAttempt::TestAborts(EvaluationAttempts& attempts) {
-  AttemptHost host(*this, attempts);
-  evaluation_.TestAborts(host);
+EvaluationAttempt::EvaluationAttempt(
+    std::optional<Evaluator> own, AttemptEvaluation evaluation,
+    std::uint64_t allowed)
+    : own_(std::move(own)),
+      evaluation_(std::move(evaluation)),
+      allowed_(allowed) {
+}
+
+void EvaluationAttempt::Tick(
+    Evaluator& evaluator, EvaluationAttempts& attempts) {
+  AttemptHost host(evaluator, attempts);
+  evaluation_.Tick(host, attempts.Contexts());
+}
+
+void EvaluationAttempt::TestAborts(
+    Evaluator& evaluator, EvaluationAttempts& attempts) {
+  AttemptHost host(evaluator, attempts);
+  evaluation_.TestAborts(host, attempts.Contexts());
 }
 
 auto EvaluationAttempt::Settled() const -> bool {
@@ -102,116 +227,238 @@ auto EvaluationAttempt::Holds() const -> bool {
 }
 
 auto EvaluationAttempt::ActionRuns() const -> bool {
-  // A success runs the pass statement where passing that way was allowed,
-  // vacuously or not (LRM 16.14.8), and a failure the fail statement where
-  // failing was.
-  if (!Holds()) {
-    return (allowed_ & support::kAssertionFails) != 0;
-  }
-  return (allowed_ & (evaluation_.Outcome().nonvacuous
-                          ? support::kAssertionPassesNonvacuously
-                          : support::kAssertionPassesVacuously)) != 0;
+  return SelectedStatementRuns(
+      allowed_, Holds(), evaluation_.Outcome().nonvacuous);
 }
 
-void EvaluationAttempts::Activate(std::span<const std::int64_t> program) {
+auto EvaluationAttempt::IntoParts() && -> Parts {
+  return Parts{.own = std::move(own_), .evaluation = std::move(evaluation_)};
+}
+
+void EvaluationAttempts::Activate(
+    std::span<const std::int64_t> program, LocalContexts* contexts) {
   property_ = Prepare(support::DecodePropertyProgram(program));
+  shared_answers_.assign(
+      property_.program.shared_conditions.size(), std::nullopt);
+  contexts_ = property_.program.has_context ? ContextNumbering(*contexts)
+                                            : ContextNumbering();
+  if (support::IsOneTickProperty(property_.program)) {
+    carried_.emplace<OneTickChecks>();
+  } else {
+    carried_.emplace<InFlightEvaluations>();
+  }
 }
 
 void EvaluationAttempts::Install(
     RuntimeEffects& effects, std::span<const std::int64_t> program,
-    AssertionControl* control) {
-  Activate(program);
+    AssertionControl* control, std::uint64_t acting_outcomes,
+    LocalContexts* contexts) {
+  Activate(program, contexts);
   aborting_.Bind([this] {
     const NoThreadContext taken = *std::exchange(aborts_run_in_, std::nullopt);
     taken.Enter();
     TestAborts();
   });
-  state_ = Installed{.effects = &effects, .control = control};
+  state_ = Installed{
+      .effects = &effects,
+      .control = control,
+      .acting_outcomes = acting_outcomes,
+      .bound = std::nullopt};
   control->Watch(*this);
   effects.RegisterConcurrentAssertion(*this);
 }
 
 void EvaluationAttempts::Hold(
-    std::span<const std::int64_t> program, const AssertionControl* control) {
-  Activate(program);
+    std::span<const std::int64_t> program, const AssertionControl* control,
+    LocalContexts* contexts) {
+  Activate(program, contexts);
   state_ = Held{
       .answer = support::AttemptAnswer::kPending,
       .action_runs = false,
       .control = control};
 }
 
-auto EvaluationAttempts::Allocate(std::size_t size, std::size_t alignment) const
+auto EvaluationAttempts::Allocate(std::size_t size, std::size_t alignment)
     -> void* {
+  // Every closure one statement makes is of one type, so every block is of its
+  // closure's size.
   RequireInstalled();
-  // A closure's storage is given back by whatever ends its box, which
-  // frees it as storage of the default alignment.
   if (alignment > __STDCPP_DEFAULT_NEW_ALIGNMENT__) {
     throw InternalError(
         "EvaluationAttempts::Allocate: an attempt's closure asks more "
-        "alignment than the storage it is given back as has");
+        "alignment than the storage's blocks have");
   }
-  return ::operator new(size);
+  return recycler_.Allocate(size);
 }
 
 void EvaluationAttempts::Commit(void* made) {
-  Mature(EvaluationAttempt::Closure(static_cast<ClosureValue*>(made)));
+  Mature(EvaluatorOver(static_cast<ClosureValue*>(made)));
 }
 
-void EvaluationAttempts::Mature(EvaluationAttempt::Closure closure) {
+void EvaluationAttempts::Bind(
+    OwnedClosure<support::AttemptClosureSignature> box) {
+  auto* installed = std::get_if<Installed>(&state_);
+  if (installed == nullptr) {
+    throw InternalError(
+        "EvaluationAttempts::Bind: only an installed assertion's procedure "
+        "binds the evaluator its attempts share");
+  }
+  installed->bound.emplace(EvaluatorOver(std::move(box).IntoRaw()));
+  // Every attempt is now the bound evaluator's, so where each is one
+  // obligation, the attempts are carried as that. A one-tick property is none.
+  if (const std::optional<support::Obligation> each =
+          support::ObligationOf(property_.program)) {
+    carried_.emplace<PendingObligations>(*each);
+  }
+}
+
+auto EvaluationAttempts::EvaluatorOver(ClosureValue* closure) -> Evaluator {
+  return Evaluator{
+      .closure = Evaluator::Closure(
+          closure, ClosureRecycler::EndAndRecycle{.recycler = &recycler_}),
+      .queued_in = std::nullopt};
+}
+
+auto EvaluationAttempts::BoundEvaluator() -> Evaluator* {
+  auto* installed = std::get_if<Installed>(&state_);
+  return installed != nullptr && installed->bound.has_value()
+             ? &*installed->bound
+             : nullptr;
+}
+
+void EvaluationAttempts::Mature(Evaluator own) {
   RequireInstalled();
+  if (const auto* installed = std::get_if<Installed>(&state_);
+      installed != nullptr && installed->acting_outcomes != 0) {
+    own.queued_in = TakeNoThreadContext(*installed->effects);
+  }
   if (ticked_at_ != current_runtime().Now()) {
-    matured_.push_back(std::move(closure));
+    matured_.push_back(std::move(own));
     return;
   }
   // This time step's tick has come, so the attempt begins at it, evaluated
-  // over the same sampled values every other attempt was.
-  const std::size_t first = attempts_.size();
-  Open(std::move(closure));
-  Evaluate(first);
+  // over the same sampled values every other attempt was, and its disable
+  // condition as it stands now.
+  shared_disabled_.reset();
+  Begin(std::move(own));
 }
 
-void EvaluationAttempts::Open(EvaluationAttempt::Closure closure) {
+void EvaluationAttempts::Begin(std::optional<Evaluator> own) {
   // LRM 20.11: with checking off no attempt begins; the attempt keeps what its
-  // control allowed as it began.
+  // control allowed as it began, of the outcomes whose statement does
+  // anything, so an outcome whose statement does nothing starts nothing.
   const std::uint64_t allowed = Control().Allowed();
   if ((allowed & support::kAssertionChecks) == 0) {
     return;
   }
-  attempts_.emplace_back(std::move(closure), property_, allowed);
+  std::visit(
+      Overloaded{
+          [&](const OneTickChecks&) {
+            CheckOneTick(std::move(own), allowed & ActingOutcomes());
+          },
+          [&](InFlightEvaluations& in_flight) {
+            BeginEvaluation(
+                in_flight, std::move(own), allowed & ActingOutcomes());
+          },
+          [](const PendingObligations&) { QueuedAsAnObligation(); }},
+      carried_);
+}
+
+void EvaluationAttempts::CheckOneTick(
+    std::optional<Evaluator> own, std::uint64_t allowed) {
+  Evaluator& evaluator = EvaluatorOf(own.has_value() ? &*own : nullptr);
+  if (Disabled(evaluator)) {
+    ReportDisabled();
+    return;
+  }
+  const OneTickConclusion concluded = ConclusionOf(
+      static_cast<support::OneTickOutcome>(
+          evaluator.Answer(support::AttemptEvent::kOneTickOutcome)),
+      allowed);
+  Report(std::move(own), concluded.holds, concluded.runs);
+}
+
+void EvaluationAttempts::BeginEvaluation(
+    InFlightEvaluations& in_flight, std::optional<Evaluator> own,
+    std::uint64_t allowed) {
+  if (in_flight.idle.empty()) in_flight.idle.emplace_back(property_);
+  EvaluationAttempt attempt(
+      std::move(own), std::move(in_flight.idle.back()), allowed);
+  in_flight.idle.pop_back();
+  if (Advance(in_flight, attempt)) {
+    in_flight.attempts.push_back(std::move(attempt));
+  }
+}
+
+auto EvaluationAttempts::EvaluatorOf(Evaluator* own) -> Evaluator& {
+  if (own != nullptr) return *own;
+  Evaluator* bound = BoundEvaluator();
+  if (bound == nullptr) BeganBeforeBinding();
+  return *bound;
 }
 
 void EvaluationAttempts::Tick() {
   RequireInstalled();
   ticked_at_ = current_runtime().Now();
   ForgetSharedConditions();
-  std::vector<EvaluationAttempt::Closure> matured = std::move(matured_);
-  matured_.clear();
-  for (EvaluationAttempt::Closure& closure : matured) {
-    Open(std::move(closure));
-  }
-  Evaluate(0);
+  shared_disabled_.reset();
+  std::visit(
+      Overloaded{
+          [&](const OneTickChecks&) { BeginMaturedAndBound(); },
+          // The attempts in flight are evaluated before those beginning now,
+          // as they began earlier.
+          [&](InFlightEvaluations& in_flight) {
+            Evaluate(in_flight);
+            BeginMaturedAndBound();
+          },
+          // Every attempt is the bound evaluator's, so none ever matured.
+          [&](PendingObligations& obligations) {
+            TickObligations(obligations);
+          }},
+      carried_);
 }
 
-void EvaluationAttempts::Evaluate(std::size_t first) {
-  // The attempts still in flight are moved down over those that left, so a
-  // tick allocates nothing.
-  std::size_t kept = first;
-  for (std::size_t index = first; index < attempts_.size(); ++index) {
-    EvaluationAttempt& attempt = attempts_[index];
-    if (attempt.Call(support::AttemptEvent::kDisableTest) != 0) {
-      ConcludeDisabled();
-      continue;
-    }
-    attempt.Tick(*this);
-    if (attempt.Settled()) {
-      Conclude(std::move(attempt));
-      continue;
-    }
-    if (kept != index) attempts_[kept] = std::move(attempt);
-    ++kept;
+void EvaluationAttempts::BeginMaturedAndBound() {
+  for (Evaluator& own : matured_) Begin(std::move(own));
+  matured_.clear();
+  if (BoundEvaluator() != nullptr) Begin(std::nullopt);
+}
+
+void EvaluationAttempts::Evaluate(InFlightEvaluations& in_flight) {
+  base::RetainMut(
+      in_flight.attempts, [this, &in_flight](EvaluationAttempt& attempt) {
+        return Advance(in_flight, attempt);
+      });
+}
+
+void EvaluationAttempts::TickObligations(PendingObligations& obligations) {
+  Evaluator& bound = EvaluatorOf(nullptr);
+  // A disabled attempt concludes nothing (LRM 16.12), and every attempt reads
+  // the disable condition alike, the one beginning now included.
+  if (Disabled(bound)) {
+    obligations.Withdraw();
+    return;
   }
-  attempts_.erase(
-      attempts_.begin() + static_cast<std::ptrdiff_t>(kept), attempts_.end());
+  // LRM 20.11: with checking off no attempt begins.
+  const std::uint64_t allowed = Control().Allowed();
+  ObligationAnswers answers(bound, *this);
+  obligations.Tick(
+      answers, (allowed & support::kAssertionChecks) != 0
+                   ? std::optional(allowed & ActingOutcomes())
+                   : std::nullopt);
+}
+
+auto EvaluationAttempts::Advance(
+    InFlightEvaluations& in_flight, EvaluationAttempt& attempt) -> bool {
+  Evaluator& evaluator = EvaluatorOf(attempt.OwnEvaluator());
+  if (Disabled(evaluator)) {
+    ConcludeDisabled(in_flight, std::move(attempt));
+    return false;
+  }
+  attempt.Tick(evaluator, *this);
+  if (!attempt.Settled()) return true;
+  Conclude(in_flight, std::move(attempt));
+  return false;
 }
 
 void EvaluationAttempts::AbortConditionChanged() {
@@ -232,86 +479,134 @@ void EvaluationAttempts::AbortConditionChanged() {
 void EvaluationAttempts::TestAborts() {
   RequireInstalled();
   ForgetSharedConditions();
-  std::size_t kept = 0;
-  for (std::size_t index = 0; index < attempts_.size(); ++index) {
-    EvaluationAttempt& attempt = attempts_[index];
-    attempt.TestAborts(*this);
-    if (attempt.Settled()) {
-      Conclude(std::move(attempt));
-      continue;
-    }
-    if (kept != index) attempts_[kept] = std::move(attempt);
-    ++kept;
-  }
-  attempts_.erase(
-      attempts_.begin() + static_cast<std::ptrdiff_t>(kept), attempts_.end());
+  // Only a property an evaluation runs has an abort operator to test.
+  std::visit(
+      Overloaded{
+          [](const OneTickChecks&) {},
+          [&](InFlightEvaluations& in_flight) {
+            base::RetainMut(
+                in_flight.attempts, [&](EvaluationAttempt& attempt) {
+                  attempt.TestAborts(
+                      EvaluatorOf(attempt.OwnEvaluator()), *this);
+                  if (!attempt.Settled()) return true;
+                  Conclude(in_flight, std::move(attempt));
+                  return false;
+                });
+          },
+          [](const PendingObligations&) {}},
+      carried_);
 }
 
 auto EvaluationAttempts::ConditionHolds(
-    EvaluationAttempt& attempt, support::ConditionId condition,
-    ContextId context) -> bool {
+    Evaluator& evaluator, support::ConditionId condition, ContextId context)
+    -> bool {
   if (!property_.program.shared_conditions.at(condition.value)) {
-    return attempt.Call(
+    return evaluator.Answer(
                support::AttemptEvent::kCondition, condition.value,
                context.value) != 0;
   }
   std::optional<bool>& answer = shared_answers_.at(condition.value);
   if (!answer.has_value()) {
-    answer =
-        attempt.Call(support::AttemptEvent::kCondition, condition.value) != 0;
+    answer = evaluator.Answer(
+                 support::AttemptEvent::kCondition, condition.value) != 0;
   }
   return *answer;
 }
 
 void EvaluationAttempts::ForgetSharedConditions() {
-  shared_answers_.assign(
-      property_.program.shared_conditions.size(), std::nullopt);
+  std::ranges::fill(shared_answers_, std::nullopt);
 }
 
-void EvaluationAttempts::Conclude(EvaluationAttempt attempt) {
+auto EvaluationAttempts::Disabled(Evaluator& evaluator) -> bool {
+  if (!property_.program.shared_disable) {
+    return evaluator.Answer(support::AttemptEvent::kDisableTest) != 0;
+  }
+  if (!shared_disabled_.has_value()) {
+    shared_disabled_ =
+        evaluator.Answer(support::AttemptEvent::kDisableTest) != 0;
+  }
+  return *shared_disabled_;
+}
+
+void EvaluationAttempts::Conclude(
+    InFlightEvaluations& in_flight, EvaluationAttempt attempt) {
   const bool holds = attempt.Holds();
   const bool runs = attempt.ActionRuns();
+  Report(Recycle(in_flight, std::move(attempt)), holds, runs);
+}
+
+void EvaluationAttempts::Report(
+    std::optional<Evaluator> own, bool holds, bool runs) {
   std::visit(
       Overloaded{
           [&](const Installed& installed) {
             if (!runs) return;
-            const support::AttemptEvent event = SelectedBy(holds);
-            // LRM 16.14.1: the statement runs in the Reactive region, as an
-            // execution of no lineage drawing from what the tick deciding it
-            // hands over.
-            installed.effects->Submit(
-                installed.effects->Now(), support::Region::kReactive,
-                [answered = std::move(attempt), event,
-                 taken = TakeNoThreadContext(*installed.effects)]() mutable {
-                  taken.Enter();
-                  answered.Call(event);
-                });
+            if (selected_.empty()) {
+              installed.effects->Submit(
+                  installed.effects->Now(), support::Region::kReactive,
+                  [this] { StartSelected(); });
+            }
+            const NoThreadContext taken =
+                own.has_value() && own->queued_in.has_value()
+                    ? *own->queued_in
+                    : TakeNoThreadContext(*installed.effects);
+            selected_.push_back(
+                SelectedStatement{
+                    .own = std::move(own),
+                    .event = SelectedBy(holds),
+                    .taken = taken});
           },
           [&](Held& held) {
             held.answer = holds ? support::AttemptAnswer::kHolds
                                 : support::AttemptAnswer::kFails;
             held.action_runs = runs;
           },
-          [](const Uninstalled&) {
-            throw InternalError(
-                "EvaluationAttempts::Conclude: an attempt settled before the "
-                "design activated its storage");
-          }},
+          [](const Uninstalled&) { ReachedBeforeActivation(); }},
       state_);
+}
+
+void EvaluationAttempts::StartSelected() {
+  // One selected while these start is started after them, by this pass, so
+  // the list is read by position as it grows.
+  std::size_t next = 0;
+  while (next < selected_.size()) {
+    SelectedStatement statement = std::move(selected_[next++]);
+    statement.taken.Enter();
+    EvaluatorOf(statement.own.has_value() ? &*statement.own : nullptr)
+        .Run(statement.event);
+  }
+  selected_.clear();
 }
 
 void EvaluationAttempts::TestDisable() {
   RequireInstalled();
-  std::erase_if(attempts_, [this](EvaluationAttempt& attempt) {
-    if (attempt.Call(support::AttemptEvent::kDisableTest) == 0) {
-      return false;
-    }
-    ConcludeDisabled();
-    return true;
-  });
+  shared_disabled_.reset();
+  std::visit(
+      Overloaded{
+          [](const OneTickChecks&) {},
+          [&](InFlightEvaluations& in_flight) {
+            base::RetainMut(
+                in_flight.attempts, [&](EvaluationAttempt& attempt) {
+                  if (!Disabled(EvaluatorOf(attempt.OwnEvaluator()))) {
+                    return true;
+                  }
+                  ConcludeDisabled(in_flight, std::move(attempt));
+                  return false;
+                });
+          },
+          [&](PendingObligations& obligations) {
+            if (Disabled(EvaluatorOf(nullptr))) obligations.Withdraw();
+          }},
+      carried_);
 }
 
-void EvaluationAttempts::ConcludeDisabled() {
+void EvaluationAttempts::ConcludeDisabled(
+    InFlightEvaluations& in_flight, EvaluationAttempt attempt) {
+  Recycle(in_flight, std::move(attempt));
+  ReportDisabled();
+}
+
+void EvaluationAttempts::ReportDisabled() {
   // A held attempt that is disabled answers nothing, so its process is never
   // woken (LRM 16.12, 16.17).
   if (auto* held = std::get_if<Held>(&state_)) {
@@ -319,8 +614,46 @@ void EvaluationAttempts::ConcludeDisabled() {
   }
 }
 
+auto EvaluationAttempts::Recycle(
+    InFlightEvaluations& in_flight, EvaluationAttempt attempt)
+    -> std::optional<Evaluator> {
+  EvaluationAttempt::Parts parts = std::move(attempt).IntoParts();
+  parts.evaluation.Restart(contexts_);
+  in_flight.idle.push_back(std::move(parts.evaluation));
+  return std::move(parts.own);
+}
+
 void EvaluationAttempts::Discard() {
-  attempts_.clear();
+  std::visit(
+      Overloaded{
+          [](const OneTickChecks&) {},
+          [&](InFlightEvaluations& in_flight) {
+            for (EvaluationAttempt& attempt : in_flight.attempts) {
+              Recycle(in_flight, std::move(attempt));
+            }
+            in_flight.attempts.clear();
+          },
+          [](PendingObligations& obligations) { obligations.Withdraw(); }},
+      carried_);
+}
+
+void EvaluationAttempts::Release() {
+  auto* held = std::get_if<Held>(&state_);
+  if (held == nullptr) {
+    throw InternalError(
+        "EvaluationAttempts::Release: only a held attempt is released by the "
+        "process waiting on it");
+  }
+  Discard();
+  matured_.clear();
+  // The next attempt held here matures where another process reaches the
+  // statement, and begins at the first tick this storage hears after that
+  // (LRM 16.17), never at one heard for this attempt.
+  ticked_at_.reset();
+  ForgetSharedConditions();
+  shared_disabled_.reset();
+  held->answer = support::AttemptAnswer::kPending;
+  held->action_runs = false;
 }
 
 auto EvaluationAttempts::Answer() const -> std::uint64_t {
@@ -352,22 +685,50 @@ void EvaluationAttempts::SettleAtEndOfRun() {
         "EvaluationAttempts::SettleAtEndOfRun: a held attempt is never "
         "registered for the end of the run");
   }
-  std::vector<EvaluationAttempt> attempts = std::move(attempts_);
-  attempts_.clear();
   matured_.clear();
-  for (EvaluationAttempt& attempt : attempts) {
-    if (attempt.ActionRuns()) {
-      attempt.Call(SelectedBy(attempt.Holds()));
-    }
-  }
+  std::visit(
+      Overloaded{
+          [](const OneTickChecks&) {},
+          [&](InFlightEvaluations& in_flight) {
+            std::vector<EvaluationAttempt> attempts =
+                std::move(in_flight.attempts);
+            in_flight.attempts.clear();
+            for (EvaluationAttempt& attempt : attempts) {
+              if (attempt.ActionRuns()) {
+                EvaluatorOf(attempt.OwnEvaluator())
+                    .Run(SelectedBy(attempt.Holds()));
+              }
+            }
+          },
+          [&](PendingObligations& obligations) {
+            Evaluator& bound = EvaluatorOf(nullptr);
+            obligations.Finish(
+                [&](bool holds, bool nonvacuous, std::uint64_t allowed) {
+                  if (SelectedStatementRuns(allowed, holds, nonvacuous)) {
+                    bound.Run(SelectedBy(holds));
+                  }
+                });
+          }},
+      carried_);
 }
 
 void EvaluationAttempts::RequireInstalled() const {
-  if (std::holds_alternative<Uninstalled>(state_)) {
-    throw InternalError(
-        "EvaluationAttempts: an assertion was reached before the design "
-        "activated it, so nothing here knows the property it evaluates");
-  }
+  if (std::holds_alternative<Uninstalled>(state_)) ReachedBeforeActivation();
+}
+
+auto EvaluationAttempts::ActingOutcomes() const -> std::uint64_t {
+  return std::visit(
+      Overloaded{
+          [](const Installed& installed) { return installed.acting_outcomes; },
+          // An expect's arms are its process's, which reads whether the one
+          // its answer selects may run.
+          [](const Held&) {
+            return support::kAssertionPasses | support::kAssertionFails;
+          },
+          [](const Uninstalled&) -> std::uint64_t {
+            ReachedBeforeActivation();
+          }},
+      state_);
 }
 
 auto EvaluationAttempts::Control() const -> const AssertionControl& {
@@ -376,9 +737,7 @@ auto EvaluationAttempts::Control() const -> const AssertionControl& {
           [](const Installed& installed) { return installed.control; },
           [](const Held& held) { return held.control; },
           [](const Uninstalled&) -> const AssertionControl* {
-            throw InternalError(
-                "EvaluationAttempts: an assertion was reached before the "
-                "design activated it, so no control decides what it may do");
+            ReachedBeforeActivation();
           }},
       state_);
 }

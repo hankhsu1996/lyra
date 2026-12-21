@@ -1,7 +1,10 @@
 #include "lyra/runtime/attempt_evaluation.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <functional>
 #include <gtest/gtest.h>
 #include <map>
@@ -10,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/runtime/pending_obligations.hpp"
 #include "lyra/support/property_answer.hpp"
 #include "lyra/support/property_program.hpp"
 
@@ -17,6 +21,8 @@ namespace {
 
 using lyra::runtime::AttemptEvaluation;
 using lyra::runtime::ContextId;
+using lyra::runtime::ContextNumbering;
+using lyra::runtime::LocalContexts;
 using lyra::runtime::Prepare;
 using lyra::runtime::PreparedProperty;
 using lyra::runtime::PropertyHost;
@@ -167,6 +173,7 @@ class Builder {
       std::uint32_t count_slots = 0) -> PropertyProgram {
     program_.root = root;
     program_.shared_conditions.assign(conditions, !has_context);
+    program_.shared_disable = !has_context;
     program_.has_context = has_context;
     program_.count_slots = count_slots;
     program_.live_locals.assign(
@@ -186,16 +193,25 @@ class Builder {
   PropertyProgram program_;
 };
 
+// How an evaluation of `property` numbers its contexts in `pool`, as the
+// storage of the assertion holding it decides.
+auto NumberingIn(const PropertyProgram& property, LocalContexts& pool)
+    -> ContextNumbering {
+  return property.has_context ? ContextNumbering(pool) : ContextNumbering();
+}
+
 // The answer after each tick of the trace.
 auto Answers(
     const PropertyProgram& property, TraceHost& host,
     const std::vector<Letter>& trace) -> std::vector<PropertyAnswer> {
   const PreparedProperty prepared = Prepare(property);
   AttemptEvaluation evaluation(prepared);
+  LocalContexts pool;
+  const ContextNumbering contexts = NumberingIn(property, pool);
   std::vector<PropertyAnswer> answers;
   for (const Letter& letter : trace) {
     host.At(letter);
-    evaluation.Tick(host);
+    evaluation.Tick(host, contexts);
     answers.push_back(evaluation.Outcome().answer);
   }
   return answers;
@@ -206,9 +222,11 @@ auto Final(
     const std::vector<Letter>& trace) -> PropertyOutcome {
   const PreparedProperty prepared = Prepare(property);
   AttemptEvaluation evaluation(prepared);
+  LocalContexts pool;
+  const ContextNumbering contexts = NumberingIn(property, pool);
   for (const Letter& letter : trace) {
     host.At(letter);
-    evaluation.Tick(host);
+    evaluation.Tick(host, contexts);
   }
   return evaluation.Outcome();
 }
@@ -363,9 +381,11 @@ auto AskedAtLast(
     const std::vector<Letter>& trace, ConditionId condition) -> std::size_t {
   const PreparedProperty prepared = Prepare(property);
   AttemptEvaluation evaluation(prepared);
+  LocalContexts pool;
+  const ContextNumbering contexts = NumberingIn(property, pool);
   for (const Letter& letter : trace) {
     host.At(letter);
-    evaluation.Tick(host);
+    evaluation.Tick(host, contexts);
   }
   return host.Asked(condition);
 }
@@ -481,9 +501,11 @@ TEST(AttemptEvaluation, AnUnreadLocalKeepsNoThreadApart) {
   repeated.live_locals.assign(repeated.sequences.size(), std::nullopt);
   const PreparedProperty prepared = Prepare(repeated);
   AttemptEvaluation evaluation(prepared);
+  LocalContexts pool;
+  const ContextNumbering contexts = NumberingIn(repeated, pool);
   for (clock = 0; clock < 40; ++clock) {
     host.At("ab");
-    evaluation.Tick(host);
+    evaluation.Tick(host, contexts);
   }
   EXPECT_EQ(host.Asked(Cond(2)), 1U);
 }
@@ -1039,6 +1061,249 @@ TEST(PropertyProgram, EncodingRoundTrips) {
     EXPECT_EQ(decoded.live_locals, property.live_locals);
     EXPECT_EQ(decoded.root, property.root);
   }
+}
+
+// One attempt as it concluded: the tick it began at, the tick it concluded at
+// (the trace's length where the run ended first), whether it held, and
+// whether a success was nonvacuous.
+struct AttemptConcluded {
+  std::size_t began = 0;
+  std::size_t at = 0;
+  bool holds = false;
+  bool nonvacuous = false;
+};
+
+// The attempts, one line each, so two runs compare as text a reader can
+// follow.
+auto Described(const std::vector<AttemptConcluded>& attempts) -> std::string {
+  std::string text;
+  for (const AttemptConcluded& attempt : attempts) {
+    text += std::format(
+        "began {} at {} {} {}\n", attempt.began, attempt.at,
+        attempt.holds ? "holds" : "fails",
+        attempt.nonvacuous ? "nonvacuously" : "vacuously");
+  }
+  return text;
+}
+
+// Every attempt of `property` begun at each tick of `trace`, as the engine
+// evaluates one per attempt, in the order they conclude: those in flight
+// oldest first, then the one beginning, then at the run's end each still in
+// flight by its answer as it stands (Annex F.5.3.1).
+auto ByEngine(
+    const PropertyProgram& property, TraceHost& host,
+    const std::vector<Letter>& trace) -> std::vector<AttemptConcluded> {
+  const PreparedProperty prepared = Prepare(property);
+  const ContextNumbering contexts;
+  std::vector<std::pair<std::size_t, AttemptEvaluation>> in_flight;
+  std::vector<AttemptConcluded> concluded;
+  const auto conclude = [&](std::size_t began, std::size_t at,
+                            const AttemptEvaluation& evaluation) {
+    const PropertyOutcome outcome = evaluation.Outcome();
+    concluded.push_back(
+        AttemptConcluded{
+            .began = began,
+            .at = at,
+            .holds = lyra::support::HoldsAsItStands(outcome.answer),
+            .nonvacuous = outcome.nonvacuous});
+  };
+  for (std::size_t tick = 0; tick < trace.size(); ++tick) {
+    host.At(trace[tick]);
+    in_flight.emplace_back(tick, AttemptEvaluation(prepared));
+    std::erase_if(in_flight, [&](auto& attempt) {
+      attempt.second.Tick(host, contexts);
+      if (!lyra::support::IsSettled(attempt.second.Outcome().answer)) {
+        return false;
+      }
+      conclude(attempt.first, tick, attempt.second);
+      return true;
+    });
+  }
+  for (const auto& [began, evaluation] : in_flight) {
+    conclude(began, trace.size(), evaluation);
+  }
+  return concluded;
+}
+
+// The same attempts as pending obligations evaluate them. What each attempt's
+// control allowed is the tick it began at, so each conclusion names its
+// attempt.
+class ObligationTrace final : public lyra::runtime::ObligationHost {
+ public:
+  explicit ObligationTrace(const std::vector<Letter>& trace) : trace_(&trace) {
+  }
+
+  auto Run(const lyra::support::Obligation& obligation)
+      -> std::vector<AttemptConcluded> {
+    lyra::runtime::PendingObligations pending(obligation);
+    for (tick_ = 0; tick_ < trace_->size(); ++tick_) {
+      pending.Tick(*this, tick_);
+    }
+    pending.Finish([this](bool holds, bool nonvacuous, std::uint64_t allowed) {
+      Concluded(holds, nonvacuous, allowed);
+    });
+    return std::move(concluded_);
+  }
+
+  auto Holds(ConditionId condition) -> bool override {
+    return Has(trace_->at(tick_), condition == Cond(0) ? 'a' : 'b');
+  }
+  void Concluded(bool holds, bool nonvacuous, std::uint64_t allowed) override {
+    concluded_.push_back(
+        AttemptConcluded{
+            .began = allowed,
+            .at = tick_,
+            .holds = holds,
+            .nonvacuous = nonvacuous});
+  }
+
+ private:
+  const std::vector<Letter>* trace_;
+  std::size_t tick_ = 0;
+  std::vector<AttemptConcluded> concluded_;
+};
+
+// The forms an obligation is written in.
+enum class ObligationForm : std::uint8_t {
+  // `a |-> ##[lo:hi] b`
+  kImplies,
+  // `a |=> ##[lo:hi] b`
+  kImpliesNext,
+  // `a ##[lo:hi] b`
+  kSequence,
+  // `##[lo:hi] b`
+  kSequenceWithNoTrigger,
+};
+
+// An obligation written in `form`, with `a` and `b` conditions 0 and 1, laid
+// out as the property compiler lays out a delay (LRM 16.7): `##0` the read
+// now, `##1` a step to the next tick, any other window a delay node, and a
+// sequence with no trigger starting at its window.
+auto ObligationProgram(
+    ObligationForm form, std::uint32_t lo, std::uint32_t hi, bool strong)
+    -> PropertyProgram {
+  Builder b;
+  const SequenceNodeId read_b = b.Seq(
+      program::TestNode{
+          .condition = Cond(1), .then = {Builder::Now(b.Match())}});
+  std::vector<program::SequenceEdge> window;
+  if (lo == 0) window.push_back(Builder::Now(read_b));
+  const std::uint32_t from = std::max(lo, 1U);
+  if (from == 1 && hi == 1) {
+    window.push_back(Builder::Next(read_b));
+  } else {
+    window.push_back(
+        Builder::Now(b.Seq(
+            program::DelayNode{
+                .min = from, .max = hi, .then = {Builder::Now(read_b)}})));
+  }
+  const auto window_start = [&] {
+    return window.size() == 1 && !window.front().next_tick
+               ? window.front().to
+               : b.Seq(program::ForkNode{.then = window});
+  };
+  const auto implication = [&](bool next) {
+    const PropertyNodeId consequent = b.Prop(
+        program::SequenceProperty{.start = window_start(), .strong = strong});
+    const SequenceNodeId match = b.Match();
+    const SequenceNodeId read_a = b.Seq(
+        program::TestNode{
+            .condition = Cond(0),
+            .then = {next ? Builder::Next(match) : Builder::Now(match)}});
+    return b.Prop(
+        program::ImplicationProperty{
+            .antecedent = read_a, .consequent = consequent});
+  };
+  switch (form) {
+    case ObligationForm::kImplies:
+      return b.Finish(implication(false), 2);
+    case ObligationForm::kImpliesNext:
+      return b.Finish(implication(true), 2);
+    case ObligationForm::kSequence: {
+      const SequenceNodeId read_a =
+          b.Seq(program::TestNode{.condition = Cond(0), .then = window});
+      return b.Finish(
+          b.Prop(program::SequenceProperty{.start = read_a, .strong = strong}),
+          2);
+    }
+    case ObligationForm::kSequenceWithNoTrigger:
+      return b.Finish(
+          b.Prop(
+              program::SequenceProperty{
+                  .start = window_start(), .strong = strong}),
+          2);
+  }
+  std::unreachable();
+}
+
+// Every trace of up to six ticks over `a` and `b`, an attempt begun at each
+// tick: pending obligations conclude each attempt where the engine does, the
+// same way, in the same order.
+TEST(PendingObligations, AnswerEveryAttemptAsTheEngineDoes) {
+  struct Window {
+    std::uint32_t lo;
+    std::uint32_t hi;
+  };
+  constexpr std::array<Window, 7> kWindows{
+      Window{.lo = 0, .hi = 1},         Window{.lo = 1, .hi = 1},
+      Window{.lo = 1, .hi = 3},         Window{.lo = 2, .hi = 2},
+      Window{.lo = 0, .hi = 3},         Window{.lo = 2, .hi = kUnbounded},
+      Window{.lo = 0, .hi = kUnbounded}};
+  const std::array<Letter, 4> letters{"", "a", "b", "ab"};
+  TraceHost host({Named('a'), Named('b')}, {});
+  for (const ObligationForm form :
+       {ObligationForm::kImplies, ObligationForm::kImpliesNext,
+        ObligationForm::kSequence, ObligationForm::kSequenceWithNoTrigger}) {
+    const bool next = form == ObligationForm::kImpliesNext;
+    for (const Window window : kWindows) {
+      for (const bool strong : {false, true}) {
+        const PropertyProgram property =
+            ObligationProgram(form, window.lo, window.hi, strong);
+        const std::optional<lyra::support::Obligation> obligation =
+            lyra::support::ObligationOf(property);
+        ASSERT_TRUE(obligation.has_value())
+            << "form " << static_cast<int>(form) << " [" << window.lo << ":"
+            << window.hi << "]";
+        EXPECT_EQ(obligation->min, window.lo + (next ? 1 : 0));
+        for (std::size_t length = 1; length <= 6; ++length) {
+          std::vector<std::size_t> digits(length, 0);
+          while (true) {
+            std::vector<Letter> trace;
+            trace.reserve(length);
+            for (const std::size_t digit : digits) {
+              trace.push_back(letters.at(digit));
+            }
+            ASSERT_EQ(
+                Described(ObligationTrace(trace).Run(*obligation)),
+                Described(ByEngine(property, host, trace)))
+                << "form " << static_cast<int>(form) << " [" << window.lo << ":"
+                << window.hi << "] strong " << strong << " trace length "
+                << length;
+            std::size_t at = 0;
+            while (at < length && ++digits[at] == letters.size()) {
+              digits[at++] = 0;
+            }
+            if (at == length) break;
+          }
+        }
+      }
+    }
+  }
+}
+
+// A one-tick property, a property that counts a repetition, or one that
+// reads a local variable is no obligation.
+TEST(PendingObligations, OnlyAnObligationIsOne) {
+  Builder one_tick;
+  EXPECT_FALSE(
+      lyra::support::ObligationOf(
+          one_tick.Finish(one_tick.Boolean(Cond(0), false), 1))
+          .has_value());
+  EXPECT_FALSE(
+      lyra::support::ObligationOf(
+          RepetitionProgram(program::CountKind::kGoto, 2, 2))
+          .has_value());
+  EXPECT_FALSE(lyra::support::ObligationOf(CountdownProgram()).has_value());
 }
 
 }  // namespace

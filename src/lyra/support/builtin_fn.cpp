@@ -57,6 +57,9 @@ constexpr MachineSignature kAttemptClosure =
 constexpr CallableBounds kEffectFnStatic{
     .trait = CalledClosure{.asks = ClosureKind::kFn, .signature = kEffect},
     .outlives = Outlives::kStatic};
+constexpr CallableBounds kEffectFnTheCall{
+    .trait = CalledClosure{.asks = ClosureKind::kFn, .signature = kEffect},
+    .outlives = Outlives::kTheCall};
 constexpr CallableBounds kEffectFnTheAnswer{
     .trait = CalledClosure{.asks = ClosureKind::kFn, .signature = kEffect},
     .outlives = Outlives::kTheAnswer};
@@ -667,6 +670,12 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "evaluation_attempts_install",
           .declaration = Method{"Install"},
           .takes_the_location = false};
+    case BuiltinFn::kEvaluationAttemptsBind:
+      return {
+          .name = "evaluation_attempts_bind",
+          .declaration = Method{"Bind"},
+          .takes_the_location = false,
+          .callables = {kAttemptClosureFnMutStatic}};
     case BuiltinFn::kEvaluationAttemptsAllocate:
       return {
           .name = "evaluation_attempts_allocate",
@@ -714,6 +723,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "attempts_of",
           .declaration = Method{"Attempts"},
+          .takes_the_location = false};
+    case BuiltinFn::kPropertyEvaluationWaitAllocate:
+      return {
+          .name = "property_evaluation_wait_allocate",
+          .declaration = AllocationFunction{},
           .takes_the_location = false};
     case BuiltinFn::kBindPropertyEvaluation:
       return {
@@ -1268,6 +1282,12 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "observed_effects",
           .declaration = Method{"ObservedEffects"},
+          .takes_the_runtime_handle = true,
+          .takes_the_location = false};
+    case BuiltinFn::kReactiveEffects:
+      return {
+          .name = "reactive_effects",
+          .declaration = Method{"ReactiveEffects"},
           .takes_the_runtime_handle = true,
           .takes_the_location = false};
     case BuiltinFn::kDeferredEffectsAllocate:
@@ -3169,12 +3189,18 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = RuntimeFunction("RegisterFinalProcedure"),
           .takes_the_location = false,
           .callables = {kEffectFnOnceStatic}};
-    case BuiltinFn::kRunAssertionAction:
+    case BuiltinFn::kStartAssertionAction:
       return {
-          .name = "run_assertion_action",
-          .declaration = RuntimeFunction("RunAssertionAction"),
+          .name = "start_assertion_action",
+          .declaration = RuntimeFunction("StartAssertionAction"),
           .takes_the_location = false,
           .callables = {kStartedStatic}};
+    case BuiltinFn::kCallAssertionAction:
+      return {
+          .name = "call_assertion_action",
+          .declaration = RuntimeFunction("CallAssertionAction"),
+          .takes_the_location = false,
+          .callables = {kEffectFnTheCall}};
     case BuiltinFn::kEnterScopeStaticInit:
       return {
           .name = "enter_scope_static_init",

@@ -219,7 +219,7 @@ class Observable {
     if (!WatchedPerInterval()) {
       return false;
     }
-    return Accumulate(at, CopyOriginalBy(copy));
+    return Accumulate(at, CopyOriginal(copy));
   }
   // The same of the bits `bits` of the integral value at `at`, whose words
   // `live` names: only the words they lie in are kept, so a write of a few bits

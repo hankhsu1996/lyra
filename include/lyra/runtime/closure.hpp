@@ -132,6 +132,12 @@ class OwnedClosure<R(Params...)> {
         box_.get(), params...);
   }
 
+  // Gives the box up with the closure in it still live, to a holder that ends
+  // it and gives its storage back itself, as Rust's `Box::into_raw` does.
+  [[nodiscard]] auto IntoRaw() && -> ClosureValue* {
+    return box_.release();
+  }
+
  private:
   std::unique_ptr<ClosureValue, EndClosure> box_;
 };
