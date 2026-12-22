@@ -1,14 +1,11 @@
 # Compiler Overview
 
-The compiler holds to this contract except in three places. Units do not reach HIR side by side:
-declaring a unit and lowering its bodies to HIR take turns, one unit at a time in the order the
-design lists them, and only what follows a unit's HIR runs beside the other units
-([`compiling_a_design.md`](compiling_a_design.md)). The lowerings of one unit are sorted into bodies
-by a digest of their HIR dump's text, and a generate block's bodies are grouped by a digest of its
-scope's dump the same way, so a lowering step reads a dumper's output, which invariant 8 forbids; in
-both, the comparison that decides two are one body is still made on the HIR itself. And a failure
-the compiler does not throw -- a fault in memory, an abort, a fatal error inside the code generator
--- unwinds nothing, so it collects nothing and names no place.
+The compiler holds to this contract except in two places. The lowerings of one unit are sorted into
+bodies by a digest of their HIR dump's text, and a generate block's bodies are grouped by a digest
+of its scope's dump the same way, so a lowering step reads a dumper's output, which invariant 8
+forbids; in both, the comparison that decides two are one body is still made on the HIR itself. And
+a failure the compiler does not throw -- a fault in memory, an abort, a fatal error inside the code
+generator -- unwinds nothing, so it collects nothing and names no place.
 
 ## Purpose
 
@@ -62,7 +59,8 @@ flowchart TB
   SP --> D["per unit:<br/>derive the signature from that unit's own declarations"]
   D --> BAR{{"barrier: every unit's signature exists"}}
 
-  BAR --> U["per unit, as wide as the build allows, with no edge to any other:<br/>AST to HIR to MIR"]
+  BAR --> H["per unit, one at a time, with no edge to any other:<br/>AST to HIR"]
+  H --> U["per unit, as wide as the build allows, with no edge to any other:<br/>HIR to MIR"]
   U --> LIR["MIR to LIR to LLVM IR to an object<br/>at the build's level, kept by what built it"]
   U --> CPP["MIR to C++ source to an object"]
   LIR --> COL["collected in the order the design lists its units"]
@@ -96,8 +94,9 @@ stated of the foreign name space, so it compiles once the last unit has been col
 collection of statements, as the link is a collection of objects.
 
 One thing on either side of the barrier is read by every unit, and it is not a look at the design
-either: the frontend's elaborated AST, which elaborates what a reader first touches. How the units
-read it at once is [`compiling_a_design.md`](compiling_a_design.md)'s.
+either: the frontend's elaborated AST, which elaborates what a reader first touches. The units
+therefore take turns at it until each has its HIR, waiting for the reader before them and for
+nothing it produced ([`compiling_a_design.md`](compiling_a_design.md)).
 
 ### What a run produces when something fails
 

@@ -32,8 +32,8 @@ of the compile.
 - The rule that invalidation is bounded by ownership.
 - The staging that makes units independent of each other: every unit's signature is derived before
   any unit's bodies are lowered, and a unit's later work consumes only what other units publish.
-- The rule that the only cross-unit synchronization points are that staging barrier and the final
-  link.
+- The rule that work waits for what other units produced at two points only, that staging barrier
+  and the final link.
 - The store every kept result lives in, what names an entry, and what may change one.
 
 ## Does Not Own
@@ -83,10 +83,10 @@ of the compile.
    no cycle to detect. _This is the property the rest of the staging rests on; if it ever fails, the
    whole design collapses back into ordered compilation._
 9. **Signatures for the whole design are derived before any unit's bodies are lowered.** That
-   ordering is the only cross-unit synchronization the pipeline has before the link. It exists
-   because the design admits mutual reference between units, exactly as a compilation unit admits it
-   between its own declarations: a body cannot reference what has not been declared, whatever scope
-   "declared" is measured in.
+   ordering is the only wait for what other units produced that a unit has before the link. It
+   exists because the design admits mutual reference between units, exactly as a compilation unit
+   admits it between its own declarations: a body cannot reference what has not been declared,
+   whatever scope "declared" is measured in.
 10. **After that point a unit's remaining work names no other unit's work.** Each stage's inputs are
     the unit's own prior stage plus what the units it references publish -- their signatures and the
     values of the lowerings it reaches -- so the stages of different units interleave freely: one
@@ -210,8 +210,10 @@ invariant 4.
 - A stage that reaches a fact about another unit around its signature -- through a whole-design
   view, a global table, or a shared frontend graph. It fails invariant 11: the fact is then outside
   the query graph, so no fingerprint covers it.
-- A synchronization point between the signature stage and the link. It fails invariant 9: any
-  barrier there stalls units that have no dependency on each other.
+- A unit waiting, between the signature stage and the link, for what another unit produced. It fails
+  invariant 9: any barrier there stalls units that have no dependency on each other. Taking turns at
+  the front end is not one, since the unit waits for the reader before it and takes nothing from it
+  ([`compiling_a_design.md`](compiling_a_design.md)).
 - A kept program or object named by a list of the sources and options that produced it, written by
   hand rather than recorded as they are read. It fails invariant 13: a stale program has no fallback
   the way a stale prepared header does, which is refused and compiled again; it is simply executed.
@@ -321,9 +323,9 @@ nothing the reading read has changed, the reading is taken whole. What it decide
 declaration of another unit it read, is written into the HIR it makes, and the work past HIR reads
 nothing of the design but that HIR, which is why that work can be named by it and reused. The
 fingerprint of each body's HIR is therefore where reuse starts, as rustc reuses from the hash of
-each owner's HIR, and computing it is the cost every body pays on every build; what lowers that cost
-of reading the design is reading it for several units at once, which is how rustc answers the cost
-of its own front half.
+each owner's HIR, and computing it is the cost every body pays on every build that reads the design.
+That cost is lowered by making the reading itself cheaper, since one unit reads the front end at a
+time ([`compiling_a_design.md`](compiling_a_design.md)).
 
 ### The store
 
