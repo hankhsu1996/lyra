@@ -221,9 +221,10 @@ void BoundMembers::Move(
   }
 }
 
-auto BoundMembers::NamedInPreponed(const ErasedReference* reference) const
+auto BoundMembers::NamedInPreponed(
+    const ErasedReference* reference, SimTime now) const
     -> const ErasedReference* {
-  if (reference->member == nullptr || moved_in_ != current_runtime().Now()) {
+  if (reference->member == nullptr || moved_in_ != now) {
     return reference;
   }
   const auto at = members_.find(reference->member);

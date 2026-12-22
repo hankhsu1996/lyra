@@ -3,6 +3,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 #include <utility>
 
 #include "lyra/base/internal_error.hpp"
@@ -158,6 +159,31 @@ class Container final : public Core {
   }
   [[nodiscard]] auto GetUnchecked(std::size_t index) -> decltype(auto) {
     return Impl::GetUnchecked(*this, index);
+  }
+  // The element a path's step names where it lies, with its type (LRM 7.5,
+  // 7.10); no place past the last. An associative array's entries are named
+  // by an index and not by a position, so it answers none.
+  [[nodiscard]] auto PartAtStep(std::uint32_t step) const -> ValuePart
+    requires RunTimeSizedArray<Core>
+  {
+    if (step >= this->Count()) {
+      return {.at = nullptr, .type = nullptr};
+    }
+    const auto& element = GetUnchecked(step);
+    return {
+        .at = &element,
+        .type = &TypeOfPart<std::remove_cvref_t<decltype(element)>>()};
+  }
+  [[nodiscard]] auto PartAtStepMut(std::uint32_t step) -> ValuePartMut
+    requires RunTimeSizedArray<Core>
+  {
+    if (step >= this->Count()) {
+      return {.at = nullptr, .type = nullptr};
+    }
+    auto& element = GetUnchecked(step);
+    return {
+        .at = &element,
+        .type = &TypeOfPart<std::remove_cvref_t<decltype(element)>>()};
   }
   template <typename... Args>
   [[nodiscard]] auto ElementPlace(Args&&... args) -> decltype(auto) {

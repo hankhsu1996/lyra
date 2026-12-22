@@ -16,15 +16,15 @@
 #include <utility>
 #include <vector>
 
+#include "lyra/base/function_ref.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/base/simulation_error.hpp"
-#include "lyra/base/time.hpp"
 #include "lyra/runtime/interval_accumulator.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/part_waits.hpp"
+#include "lyra/runtime/preponed_snapshot.hpp"
 #include "lyra/runtime/reaction.hpp"
 #include "lyra/runtime/run_work.hpp"
 #include "lyra/runtime/running_state.hpp"
@@ -37,6 +37,7 @@
 #include "lyra/runtime/wait.hpp"
 #include "lyra/support/event_edge.hpp"
 #include "lyra/value/integral_words.hpp"
+#include "lyra/value/kept_copy.hpp"
 #include "lyra/value/value_type.hpp"
 
 namespace lyra::runtime {
@@ -527,22 +528,10 @@ auto Inside(std::vector<Entry>& entries, const PartPath& at) {
   return std::ranges::subrange(inside, past_inside);
 }
 
-// The loose originals lying somewhere inside the part at `at`: those whose
-// steps the part's steps begin.
-auto LooseInside(std::vector<PartOriginalAt>& loose, const PartPath& at) {
-  return loose | std::views::filter([&](const PartOriginalAt& entry) {
-           return at.IsPrefixOf(entry.at);
-         });
-}
-
-// Puts back the originals of `parts`, `bits` and `loose`, none lying in
-// another of the first two, and the last newest first; `TakeOut` takes them
-// out again in the opposite order.
-template <class Parts, class Bits, class Loose>
-void PutBack(Parts& parts, Bits& bits, Loose& loose) {
-  for (const PartOriginalAt& entry : std::views::reverse(loose)) {
-    entry.original->Exchange();
-  }
+// Puts back the originals of `parts` and `bits`, none lying in another;
+// `TakeOut` takes them out again.
+template <class Parts, class Bits>
+void PutBack(Parts& parts, Bits& bits) {
   for (const PartOriginalAt& entry : parts) {
     entry.original->Exchange();
   }
@@ -550,61 +539,31 @@ void PutBack(Parts& parts, Bits& bits, Loose& loose) {
     entry.bits.Exchange();
   }
 }
-template <class Parts, class Bits, class Loose>
-void TakeOut(Parts& parts, Bits& bits, Loose& loose) {
+template <class Parts, class Bits>
+void TakeOut(Parts& parts, Bits& bits) {
   for (BitsOriginalAt& entry : bits) {
     entry.bits.Exchange();
   }
   for (const PartOriginalAt& entry : parts) {
     entry.original->Exchange();
   }
-  for (const PartOriginalAt& entry : loose) {
-    entry.original->Exchange();
-  }
-}
-
-// A copy `copy` makes of what the part it copies holds, in bytes `storage`
-// hands out, with the originals of `parts`, `bits` and `loose`, all inside
-// that part, put back while it is made.
-template <class Parts, class Bits, class Loose>
-auto CopyWithOriginals(
-    Parts& parts, Bits& bits, Loose& loose, CopyOriginal copy,
-    EffectStorage& storage) -> OwnedOriginal {
-  PutBack(parts, bits, loose);
-  const ScopeExit take_out([&] { TakeOut(parts, bits, loose); });
-  return copy(storage);
 }
 
 // Keeps the original of the part at `at`, an exact path, in `kept`, which
 // holds none of a part holding it, in bytes `storage` hands out. The originals
 // of the parts and bits inside it are what they held before they were first
 // modified, so they are put back while this part is copied and taken out again
-// after, and the part's original takes their place. Where `loose` is handed,
-// the loose originals inside the part are put back and replaced too, and
-// every original replaced goes to `replaced` rather than ending.
+// after, and the part's original takes their place.
 void KeepIn(
-    KeptOriginals& kept, const PartPath& at, CopyOriginal copy,
-    EffectStorage& storage, std::vector<PartOriginalAt>* loose = nullptr,
-    std::vector<OwnedOriginal>* replaced = nullptr) {
+    IntervalAccumulator& kept, const PartPath& at, CopyOriginal copy,
+    EffectStorage& storage) {
   const auto parts = Inside(kept.parts, at);
   const auto bits = Inside(kept.bits, at);
-  std::vector<PartOriginalAt> no_loose;
-  std::vector<PartOriginalAt>& loose_kept =
-      loose == nullptr ? no_loose : *loose;
-  auto loose_inside = LooseInside(loose_kept, at);
-  OwnedOriginal original =
-      CopyWithOriginals(parts, bits, loose_inside, copy, storage);
-  if (replaced != nullptr) {
-    for (PartOriginalAt& entry : parts) {
-      replaced->push_back(std::move(entry.original));
-    }
-    for (PartOriginalAt& entry : loose_inside) {
-      replaced->push_back(std::move(entry.original));
-    }
-  }
-  std::erase_if(loose_kept, [&](const PartOriginalAt& entry) {
-    return at.IsPrefixOf(entry.at);
-  });
+  OwnedOriginal original = [&] {
+    PutBack(parts, bits);
+    const ScopeExit take_out([&] { TakeOut(parts, bits); });
+    return copy(storage);
+  }();
   kept.bits.erase(bits.begin(), bits.end());
   kept.parts.insert(
       kept.parts.erase(parts.begin(), parts.end()),
@@ -616,7 +575,7 @@ void KeepIn(
 // path reaches can share its steps, so the entry is the one at those steps
 // over the same words.
 void KeepBitsIn(
-    KeptOriginals& kept, const PartPath& at, value::IntegralView live,
+    IntervalAccumulator& kept, const PartPath& at, value::IntegralView live,
     value::BitPositions bits) {
   auto entry =
       std::ranges::lower_bound(kept.bits, at, ByStep{}, &BitsOriginalAt::at);
@@ -657,52 +616,12 @@ auto AccumulateAt(
   return true;
 }
 
-// Drops what `preponed` kept for an earlier time slot than `now`, which then
-// keeps nothing until the slot first modifies or reads the place.
-void StartSlot(PreponedOriginals& preponed, SimTime now) {
-  if (preponed.slot == now) {
-    return;
-  }
-  preponed.slot = now;
-  preponed.parts.clear();
-  preponed.bits.clear();
-  preponed.loose.clear();
-  preponed.read.clear();
-  preponed.replaced.clear();
-}
-
-// Keeps in `preponed` what the part at `at` held in the Preponed region of the
-// current slot, where nothing kept there holds it yet: `copy` copies it as it
-// stands, which it does until this modification. A part an inexact path
-// reaches is kept loose, unless a loose original of the same part is kept.
-void KeepPreponedIn(
-    PreponedOriginals& preponed, RuntimeEffects& effects, const PartPath& at,
-    CopyOriginal copy) {
-  StartSlot(preponed, effects.Now());
-  if (Holds(preponed.parts, at)) {
-    return;
-  }
-  EffectStorage& storage = effects.StorageForEffects();
-  if (!at.IsInexact()) {
-    KeepIn(preponed, at, copy, storage, &preponed.loose, &preponed.replaced);
-    return;
-  }
-  OwnedOriginal original = copy(storage);
-  const bool kept =
-      std::ranges::any_of(preponed.loose, [&](const PartOriginalAt& entry) {
-        return entry.original->Live() == original->Live();
-      });
-  if (!kept) {
-    preponed.loose.push_back({.at = at, .original = std::move(original)});
-  }
-}
-
 }  // namespace
 
 auto Observable::KeepOriginals(const PartPath& at, CopyOriginal copy) -> bool {
   RuntimeEffects& effects = current_runtime();
-  if (PreponedOriginals* const preponed = extension_->preponed.get()) {
-    KeepPreponedIn(*preponed, effects, at, copy);
+  if (PreponedSnapshot* const preponed = extension_->preponed.get()) {
+    preponed->BeforeModify(at, effects.Now());
   }
   IntervalAccumulator* const accumulator = extension_->accumulator.get();
   if (accumulator == nullptr) {
@@ -713,8 +632,8 @@ auto Observable::KeepOriginals(const PartPath& at, CopyOriginal copy) -> bool {
   });
 }
 
-void Observable::KeepPreponedAt(const PartPath& at, CopyOriginal copy) {
-  KeepPreponedIn(*extension_->preponed, current_runtime(), at, copy);
+void Observable::KeepPreponed(const PartPath& at) {
+  extension_->preponed->BeforeModify(at, current_runtime().Now());
 }
 
 auto Observable::BeforeModifyBits(
@@ -724,11 +643,8 @@ auto Observable::BeforeModifyBits(
     return false;
   }
   RuntimeEffects& effects = current_runtime();
-  if (PreponedOriginals* const preponed = extension_->preponed.get()) {
-    StartSlot(*preponed, effects.Now());
-    if (!Holds(preponed->parts, at)) {
-      KeepBitsIn(*preponed, at, live, bits);
-    }
+  if (PreponedSnapshot* const preponed = extension_->preponed.get()) {
+    preponed->BeforeModifyBits(at, bits, effects.Now());
   }
   IntervalAccumulator* const accumulator = extension_->accumulator.get();
   if (accumulator == nullptr) {
@@ -739,104 +655,56 @@ auto Observable::BeforeModifyBits(
   });
 }
 
-void Observable::ArmSampling() {
+void Observable::ArmSampling(const value::ValueType& type, const void* live) {
   Extension& extension = TheExtension();
   if (extension.preponed != nullptr) {
     return;
   }
-  extension.preponed = std::make_unique<PreponedOriginals>();
-  extension.preponed->slot = current_runtime().Now();
+  extension.preponed =
+      std::make_unique<PreponedSnapshot>(type, live, std::nullopt);
 }
 
-void Observable::ArmSamplingAt(const PartPath& at, CopyOriginal make_default) {
-  ArmSampling();
-  PreponedOriginals& preponed = *extension_->preponed;
-  RuntimeEffects& effects = current_runtime();
-  StartSlot(preponed, effects.Now());
-  if (Holds(preponed.parts, at)) {
+void Observable::ArmSampling(
+    const value::ValueType& type, void* live,
+    base::FunctionRef<void()> show_default) {
+  Extension& extension = TheExtension();
+  if (extension.preponed != nullptr) {
     return;
   }
-  KeepIn(
-      preponed, at, make_default, effects.StorageForEffects(), &preponed.loose,
-      &preponed.replaced);
-}
-
-auto Observable::ArmedPreponed() -> PreponedOriginals& {
-  PreponedOriginals* const preponed =
-      extension_ == nullptr ? nullptr : extension_->preponed.get();
-  if (preponed == nullptr) {
-    throw InternalError(
-        "Observable: a sampled value was asked of a place nothing armed to "
-        "answer for one -- please report this as a bug");
-  }
-  StartSlot(*preponed, current_runtime().Now());
-  return *preponed;
+  const value::KeptCopy shown(type, live);
+  show_default();
+  extension.preponed =
+      std::make_unique<PreponedSnapshot>(type, live, current_runtime().Now());
+  type.Assign(live, shown.Bytes());
 }
 
 namespace {
 
-// Where what the part at `at`, which lies at `live`, held in the Preponed
-// region of the current slot lies, where a part holding it, or the part
-// itself, was kept: within that original, where the part lies within the part
-// kept. None where no such part was kept.
-auto HeldWithin(
-    const PreponedOriginals& preponed, const PartPath& at, const void* live)
+// What a sampled read of the place lying at `live` answers before anything
+// armed it. Kept apart from the read every armed place answers, so that read
+// builds no exception and needs no frame of its own.
+[[gnu::cold]] [[gnu::noinline]] auto PreponedBeforeArming(const void* live)
     -> const void* {
-  const auto at_or_before = std::ranges::upper_bound(
-      preponed.parts, at, ByStep{}, &PartOriginalAt::at);
-  if (at_or_before == preponed.parts.begin() ||
-      !std::prev(at_or_before)->at.IsPrefixOf(at)) {
-    return nullptr;
+  // An initializer may read a variable before the design arms it, and then no
+  // time slot has begun, so no Preponed region either: the default sampled
+  // value is what its declaration assigns (LRM 16.5.1), which the cell holds
+  // once that declaration has run, as any other read during initialization
+  // finds it (LRM 10.5).
+  if (!current_runtime().RegionsHaveBegun()) {
+    return live;
   }
-  const PartOriginal& holding = *std::prev(at_or_before)->original;
-  const std::optional<std::size_t> offset =
-      value::OffsetWithin(holding.Live(), holding.Size(), live);
-  if (!offset.has_value()) {
-    throw SimulationError::LimitOfTheTool(
-        "a sampled value of an element of an array, read through a reference, "
-        "in the time slot the array was written whole is not yet supported");
-  }
-  return value::Offset(holding.Kept(), *offset);
+  throw InternalError(
+      "Observable: a sampled value was asked of a place nothing armed to "
+      "answer for one -- please report this as a bug");
 }
 
 }  // namespace
 
-auto Observable::PreponedAt(
-    const PartPath& at, const void* live, CopyOriginal copy) -> const void* {
-  // The answer at time zero is the default sampled value (LRM 16.5.1). Arming
-  // keeps it where it is not what the place holds, as a net's, which is its
-  // type's, and which a read reaching the net arms it to keep. An initializer
-  // may read a variable before the design arms it, and then no time slot has
-  // begun, so no Preponed region either, and the default is what its
-  // declaration assigns, which the cell holds once that declaration has run,
-  // as any other read during initialization finds it (LRM 10.5).
-  if (!Sampled() && !current_runtime().RegionsHaveBegun()) {
-    return live;
+auto Observable::Preponed(const void* live, SimTime now) const -> const void* {
+  if (Sampled()) [[likely]] {
+    return extension_->preponed->Preponed(live, now);
   }
-  PreponedOriginals& preponed = ArmedPreponed();
-  if (const void* const held = HeldWithin(preponed, at, live)) {
-    return held;
-  }
-  // Originals inside the part were kept: the part as it held them is copied
-  // once, with them put back, and every read of it in the slot finds that.
-  const auto parts = Inside(preponed.parts, at);
-  const auto bits = Inside(preponed.bits, at);
-  auto loose = LooseInside(preponed.loose, at);
-  if (parts.empty() && bits.empty() && std::ranges::empty(loose)) {
-    return live;
-  }
-  const auto read =
-      std::ranges::find_if(preponed.read, [&](const PartOriginalAt& entry) {
-        return entry.at == at && entry.original->Live() == live;
-      });
-  if (read != preponed.read.end()) {
-    return read->original->Kept();
-  }
-  OwnedOriginal copied = CopyWithOriginals(
-      parts, bits, loose, copy, current_runtime().StorageForEffects());
-  const void* const kept = copied->Kept();
-  preponed.read.push_back({.at = at, .original = std::move(copied)});
-  return kept;
+  return PreponedBeforeArming(live);
 }
 
 auto Observable::EveryEnrolled() -> std::vector<Enrolled> {

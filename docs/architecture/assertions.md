@@ -2,9 +2,7 @@
 
 The compiler does not yet carry out the whole of the concurrent assertion model below. Lowering
 refuses by name a property with more than one clocking event, which it does not rewrite as F.5.1
-defines, and `cover sequence`. A run stops at a sampled read, through a reference, of an element of
-an array the same time slot wrote whole, since the copy kept of the whole holds no element by where
-it lies. The rules below bind each of them regardless.
+defines, and `cover sequence`. The rules below bind each of them regardless.
 
 Every construct the compiler carries answers where it stands, except the ones this doc is about. A
 deferred assertion acts later in the time step it was reached in, and may be withdrawn before it
@@ -37,20 +35,23 @@ their current value instead -- an automatic variable, an assertion local variabl
 cast -- and the exceptions are stated on the variable or the cast, so an expression mixing them is
 composed over each part's own answer: `$past(b[i])` is the past `b` at the current `i`.
 
-**It is kept at the first change of each part in the slot.** Armed storage keeps, before the first
-write that reaches a part of it in a time slot, the value that part held, and drops it when the slot
-ends. A sampled read of a part answers what was kept for it or for a part containing it, and the
-part's current value where nothing was, since nothing changed it since the slot began. A part is
-named by the steps that reach it, whether a select written at the read or the path a reference was
-formed by, so `$sampled(mem[i])` and a port connected to `mem[2]` each answer their own element. A
-net keeps the same way wherever what it shows changes: a driver's value shown, positions resolution
-lays, an override. A name that comes to name other storage within a slot -- a member under a force
-or a release, one a connection has show its object, one written from foreign code -- is read through
-what it named when the slot began, while every other read sees the move at once (LRM 10.6.2): its
-first move of a slot keeps that, and each storage it moves to is armed as it moves, so what it names
-when any later slot begins has kept its Preponed value from then. At time zero the storage a
-connection moves a member to has the member's own default, since it is of the member's type and one
-continuous driver alone writes it.
+**It is kept as a copy the next changing slot brings up to date.** Armed storage keeps, from the
+moment it is armed, a copy of its whole value and the time slot that copy answers for. The first
+change of the storage in a slot brings the copy up to what the storage held as the slot began, by
+copying each part the last changing slot changed, and records the part about to change; every later
+change in the slot only records its part. A sampled read answers from the copy where the copy
+answers for the current slot, and from the storage itself otherwise, since nothing changed it since
+the slot began. A part is named by the steps that reach it, whether a select written at the read or
+the path a reference was formed by, so `$sampled(mem[i])` and a port connected to `mem[2]` each
+answer their own element, found in the copy where it lies there. A net keeps the same way wherever
+what it shows changes: a driver's value shown, positions resolution lays, an override. A name that
+comes to name other storage within a slot -- a member under a force or a release, one a connection
+has show its object, one written from foreign code -- is read through what it named when the slot
+began, while every other read sees the move at once (LRM 10.6.2): its first move of a slot keeps
+that, and each storage it moves to is armed as it moves, so what it names when any later slot begins
+has kept its Preponed value from then. At time zero the storage a connection moves a member to has
+the member's own default, since it is of the member's type and one continuous driver alone writes
+it.
 
 Arming goes through the name the reading scope reads, in Activate, after Initialize has run the
 declaration assignments the default is defined by (`elaboration_lifecycle.md`). A variable reached
@@ -59,13 +60,16 @@ a `ref static` formal is refused, since the standard does not settle whether it 
 call passes or an automatic (`language_conformance.md`). At time zero the whole slot answers the
 default sampled value, which is the value the declaration assigns for a static variable and the
 type's default for a net. A place nothing samples, and a slot a sampled place does not change in,
-cost nothing, and a change costs one copy of the part it reaches, the first time in its slot. A move
-of a name a sampled read reads costs one kept reference, the first time in its slot, and a sampled
-read through a name compares one time unless such a name moved in the slot. A read through a
-reference costs the part it names; a select written at the read is not yet read that way, and takes
-its part from the whole variable's Preponed value, copied once in a slot that changed anything
-inside it. A pass over Preponed that snapshots every armed place fails the bound the engine is built
-on, since that work follows the slots that pass rather than the changes made.
+cost nothing; a slot that changes one costs a record per part it changes, however often it changes
+each, and, at its first change, a copy of each part the last changing slot recorded, so the cost
+follows the parts changed and not the size of the place. The copy is a second value of each armed
+place, made once; where the place holds a handle the copy holds a reference, so an object the place
+let go of lives until the next slot that changes the place. A move of a name a sampled read reads
+costs one kept reference, the first time in its slot, and a sampled read through a name compares one
+time unless such a name moved in the slot. A sampled read compares one time and, where the slot
+changed the place, finds the part as far into the copy as it lies into the place. A pass over
+Preponed that snapshots every armed place fails the bound the engine is built on, since that work
+follows the slots that pass rather than the changes made.
 
 **A property of an object is kept by the object, as its classes require.** No scope holds a
 property, so no scope arms one. Each class keeps the properties its own bodies take `$sampled` of in
@@ -80,7 +84,8 @@ is also a property's default sampled value, since a property is no static variab
 value at a past tick of a property is kept by nothing, since the front end refuses `$past` and a
 value change function of a non-static property or method however it is named
 (`language_conformance.md`). An object of a class that samples nothing pays nothing, and one that
-does pays a copy of each sampled property in a slot that writes it.
+does keeps a copy of each sampled property from the moment it is made and writes the property over
+it at the first write of each slot that writes the object.
 
 **A clocking event is an event control.** What a sampled value function or an assertion samples
 against is the trigger set any value-change wait builds, translated as an `@(...)` is. Where the

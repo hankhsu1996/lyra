@@ -208,12 +208,11 @@ auto RunOf(value::BitPositions bits) -> PositionRun {
 auto Change::Reaching(
     const value::ConstIntegralView& storage, value::BitPositions reached)
     -> Change {
-  const auto first_word = static_cast<std::size_t>(reached.lsb / 64U);
-  const std::size_t count =
-      value::WordCountForBits(reached.lsb + reached.width) - first_word;
+  const value::WordRun words = value::WordsHolding(reached);
+  const std::size_t count = words.end - words.first;
   BitWords bits{
       .reached = RunOf(reached),
-      .first_word = first_word,
+      .first_word = words.first,
       .count = count,
       .words = base::FixedArray<std::uint64_t, 4>(BitWords::kRuns * count)};
   KeepWords(

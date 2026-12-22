@@ -20,6 +20,21 @@ auto Stated(const TupleType& type, std::size_t index) -> const TupleComponent& {
   return stated[index];
 }
 
+// The component a path's step names in the tuple at `tuple`, read or written
+// as `Bytes` is; none past the last. A tuple type opens with the numbers every
+// type states, so the type handed is the tuple type's own address.
+template <class Part, class Bytes>
+auto ComponentAtStep(const ValueType& type, Bytes* tuple, std::uint32_t step)
+    -> Part {
+  const auto& tuple_type = *std::bit_cast<const TupleType*>(&type);
+  if (step >= tuple_type.Components().size()) {
+    return {.at = nullptr, .type = nullptr};
+  }
+  return {
+      .at = tuple_type.ComponentAt(tuple, step),
+      .type = tuple_type.Components()[step].type};
+}
+
 }  // namespace
 
 auto TupleType::ComponentAt(void* laid_out, std::size_t index) const -> void* {
@@ -33,18 +48,8 @@ auto TupleType::ComponentAt(const void* laid_out, std::size_t index) const
 
 extern "C" {
 constinit const StepWitnessTable lyra_rt_tuple_step_witness_table{
-    .part = [](const ValueType& type, const void* value,
-               std::uint32_t step) -> ValuePart {
-      // A tuple type opens with the numbers every type states, so the type
-      // handed is the tuple type's own address.
-      const auto& tuple = *std::bit_cast<const TupleType*>(&type);
-      if (step >= tuple.Components().size()) {
-        return {.at = nullptr, .type = nullptr};
-      }
-      return {
-          .at = tuple.ComponentAt(value, step),
-          .type = tuple.Components()[step].type};
-    }};
+    .part = &ComponentAtStep<ValuePart, const void>,
+    .part_mut = &ComponentAtStep<ValuePartMut, void>};
 }
 
 }  // namespace lyra::value

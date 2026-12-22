@@ -318,17 +318,12 @@ void RefEndTakeover(
   LentAt<T>(reference).EndTakeover(level, first, count, at);
 }
 
-// Where what a reference names held in the Preponed region lies (LRM
-// 16.5.1), for a value `type` lays out, copied as it stood where something
-// modified it in the time slot.
-auto LaidOutRefSampledGet(
-    void* reference, const value::ValueType& type, base::SourceLocation at)
-    -> const void* {
+// Where what a reference names held in the Preponed region lies (LRM 16.5.1),
+// for a value laid out as bytes the reference's own type does not state, which
+// what holds the storage answers.
+auto RefSampledBytes(void* reference, base::SourceLocation at) -> const void* {
   const base::SourceLocationScope bound(at);
-  return ErasedAt(reference).Preponed(
-      [&](EffectStorage& into, void* live) -> OwnedOriginal {
-        return NewOriginal<LaidOutOriginal>(into, type, live);
-      });
+  return ErasedAt(reference).Preponed();
 }
 
 // The integral type an entry is told where it builds or reads values of one
@@ -523,21 +518,6 @@ auto LaidOutRefDriveTakeover(
 template <value::HeldAsWords T>
 auto WideHeldAt(void* bytes, std::int64_t width) -> value::WideAt<T::kDomain> {
   return {.bytes = bytes, .width = static_cast<std::uint64_t>(width)};
-}
-
-// Where what a reference names held in the Preponed region lies (LRM
-// 16.5.1), for words `width` bits wide, copied as it stood where something
-// modified it in the time slot.
-template <value::HeldAsWords T>
-auto WideRefSampledGet(
-    void* reference, std::int64_t width, base::SourceLocation at) -> const
-    void* {
-  const base::SourceLocationScope bound(at);
-  return ErasedAt(reference).Preponed(
-      [&](EffectStorage& into, void* live) -> OwnedOriginal {
-        return NewOriginal<WordsOriginal<value::WideAt<T::kDomain>>>(
-            into, WideHeldAt<T>(live, width));
-      });
 }
 
 // A write a variable's takeover overrides (LRM 10.6), handed to the variable
@@ -1164,19 +1144,30 @@ auto DesignateFixedArrayElement(
   return ElementDesignation(
       within, element, formed, [&] { return ElementStepAt(position); }, out);
 }
-// A dynamic array or a queue moves and ends its elements as it grows and
-// shrinks (LRM 7.5, 7.10), so it is kept whole, as its type copies it, before
-// a write steps into it.
+// A write stepping into an element a dynamic array or a queue holds modifies
+// that element and nothing else of the array, as a write through a reference
+// to the element does (LRM 7.5, 7.10).
 template <typename ArrayType>
 auto DesignateFoundElement(
     const void* designation, const ArrayType& type, const void* position,
     void* out) -> void* {
   const ErasedDesignation& within = DesignationAt(designation);
-  within.write->BeforeModifyLaidOut(type.Type(), within.at);
   value::Formation formed{};
   void* element = FoundElementMut(type, within.at, position, formed);
   return ElementDesignation(
       within, element, formed, [&] { return ElementStepAt(position); }, out);
+}
+// The same into a queue, whose step one past its last appends an element and
+// so changes the queue whole, which is kept, as its type copies it, before
+// that step.
+auto DesignateQueueElement(
+    const void* designation, const value::QueueType& type, const void* position,
+    void* out) -> void* {
+  const ErasedDesignation& within = DesignationAt(designation);
+  if (QueueStepAppends(within.at, PositionNamedAt(position))) {
+    within.write->BeforeModifyLaidOut(type.Type(), within.at);
+  }
+  return DesignateFoundElement(designation, type, position, out);
 }
 // The same into an associative array, the entry an index names having no
 // position, so the path the write reports stops there (LRM 7.8).
@@ -1975,6 +1966,7 @@ using lyra::runtime::DelayTicksReal;
 using lyra::runtime::DesignateAssociativeArrayElement;
 using lyra::runtime::DesignateFixedArrayElement;
 using lyra::runtime::DesignateFoundElement;
+using lyra::runtime::DesignateQueueElement;
 using lyra::runtime::DesignationAt;
 using lyra::runtime::DiagnosticDispatcher;
 using lyra::runtime::DriveFrom;
@@ -2024,7 +2016,6 @@ using lyra::runtime::InstantiationTable;
 using lyra::runtime::IntegralTypeAt;
 using lyra::runtime::IntOf;
 using lyra::runtime::JoinAwaiter;
-using lyra::runtime::LaidOutRefSampledGet;
 using lyra::runtime::LaidOutRefSet;
 using lyra::runtime::LandDesignation;
 using lyra::runtime::LandLaidOutDesignation;
@@ -2095,6 +2086,7 @@ using lyra::runtime::ReferToProperty;
 using lyra::runtime::ReferToStorage;
 using lyra::runtime::RefGet;
 using lyra::runtime::RefReportsTo;
+using lyra::runtime::RefSampledBytes;
 using lyra::runtime::RefSampledGet;
 using lyra::runtime::RefSet;
 using lyra::runtime::ResolvedNet;
@@ -2149,7 +2141,6 @@ using lyra::runtime::WaitRecollecting;
 using lyra::runtime::WaitUntil;
 using lyra::runtime::WatchedPlace;
 using lyra::runtime::WeakObjectRef;
-using lyra::runtime::WideRefSampledGet;
 using lyra::value::BitVec;
 using lyra::value::ByteString;
 using lyra::value::DpiOpenArray;
@@ -4853,12 +4844,9 @@ void lyra_rt_laidout_ref_arm_sampling(void* reference) {
   ArmSamplingThrough(ErasedAt(reference));
 }
 
-auto lyra_rt_laidout_ref_sampled_get(
-    void* reference, const void* location, const void* answer_type) -> const
-    void* {
-  return LaidOutRefSampledGet(
-      reference, lyra::runtime::TypeAt(answer_type),
-      SourceLocationAt(location));
+auto lyra_rt_laidout_ref_sampled_get(void* reference, const void* location)
+    -> const void* {
+  return RefSampledBytes(reference, SourceLocationAt(location));
 }
 
 auto lyra_rt_string_cell_get(void* cell) -> const void* {
@@ -7908,7 +7896,7 @@ auto lyra_rt_laidout_queue_designate_element(
     const void* designation, const void* position, const void* location,
     const void* array_type, void* out) -> void* {
   const lyra::base::SourceLocationScope bound(SourceLocationAt(location));
-  return DesignateFoundElement(
+  return DesignateQueueElement(
       designation, QueueTypeAt(array_type), position, out);
 }
 
@@ -9907,10 +9895,9 @@ void lyra_rt_bit_wide_ref_set(
 void lyra_rt_bit_wide_ref_arm_sampling(void* reference) {
   ArmSamplingThrough(ErasedAt(reference));
 }
-auto lyra_rt_bit_wide_ref_sampled_get(
-    void* reference, std::int64_t width, const void* location) -> const void* {
-  return WideRefSampledGet<BitWide>(
-      reference, width, SourceLocationAt(location));
+auto lyra_rt_bit_wide_ref_sampled_get(void* reference, const void* location)
+    -> const void* {
+  return RefSampledBytes(reference, SourceLocationAt(location));
 }
 auto lyra_rt_bit_wide_ref_open_for_write(
     void* reference, std::int64_t width, void* out) -> void* {
@@ -10089,10 +10076,9 @@ void lyra_rt_logic_wide_ref_set(
 void lyra_rt_logic_wide_ref_arm_sampling(void* reference) {
   ArmSamplingThrough(ErasedAt(reference));
 }
-auto lyra_rt_logic_wide_ref_sampled_get(
-    void* reference, std::int64_t width, const void* location) -> const void* {
-  return WideRefSampledGet<LogicWide>(
-      reference, width, SourceLocationAt(location));
+auto lyra_rt_logic_wide_ref_sampled_get(void* reference, const void* location)
+    -> const void* {
+  return RefSampledBytes(reference, SourceLocationAt(location));
 }
 auto lyra_rt_logic_wide_ref_open_for_write(
     void* reference, std::int64_t width, void* out) -> void* {

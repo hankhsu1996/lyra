@@ -5,7 +5,6 @@
 #include <type_traits>
 
 #include "lyra/value/integral.hpp"
-#include "lyra/value/integral_words.hpp"
 #include "lyra/value/value_type.hpp"
 
 namespace lyra::value {
@@ -42,6 +41,11 @@ class IntegralValueType {
     static constinit const IntegralValueType kType{kShapeOf<T>};
     return kType;
   }
+  // The library's type of the integral type of `shape`, one for each shape the
+  // process asks for, kept for the process's life, as LLVM keeps one integer
+  // type per width in its context: a value whose width the library is told
+  // only where it is built is still handed a type that outlives it.
+  [[nodiscard]] static auto Of(IntegralShape shape) -> const IntegralValueType&;
 
   [[nodiscard]] auto Type() const -> const ValueType& {
     return type_;

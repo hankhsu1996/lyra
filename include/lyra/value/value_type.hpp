@@ -23,24 +23,33 @@ class QueueType;
 class ValueType;
 
 // One part of a value: where it lies and its type, no place where the value
-// holds no such part.
+// holds no such part; and the same of a value that may be written through it.
 struct ValuePart {
   const void* at;
   const ValueType* type;
 };
+struct ValuePartMut {
+  void* at;
+  const ValueType* type;
+};
 
 // What a value answers about the part one step of a path into it names (LRM
-// 7.2, 7.4) -- an element of a fixed-size array by its position, a component
-// of a product by its index -- handed the value's type first, as Swift's
-// generic code reaches a field through the offsets its type's metadata lists.
-// A write asks it of the value it replaced and of the one it left, so a wait
-// on a part below the one written is told whether that part changed. A type
-// that states none is answered as a whole: an array whose size the run sets,
-// whose elements a whole write moves and ends; a tagged union, whose member
-// holds a value only under its tag; a string.
+// 7.2, 7.4, 7.5, 7.10) -- an element of an array by its position, whether the
+// type lays it out within the value or the array keeps it in storage of its
+// own, a component of a product by its index -- handed the value's type
+// first, as Swift's generic code reaches a field through the offsets its
+// type's metadata lists; once for a value only read and once for one written,
+// as Rust's `Index` and `IndexMut` are. A write asks it of the value it
+// replaced and of the one it left, so a wait on a part below the one written
+// is told whether that part changed, and a sampled value is kept and read part
+// by part through it. A type that states none is answered as a whole: an
+// associative array, whose entries no position names; a tagged union, whose
+// member holds a value only under its tag; a string.
 struct StepWitnessTable {
   ValuePart (*part)(
       const ValueType& type, const void* value, std::uint32_t step);
+  ValuePartMut (*part_mut)(
+      const ValueType& type, void* value, std::uint32_t step);
 };
 
 // Where a type states one of its numbers: how far into the record the number
@@ -282,18 +291,18 @@ class ValueType {
   }
 
   // Whether the type answers the part a step of a path names, and the part
-  // step `step` names in the value at `value`, no place where it holds none.
+  // step `step` names in the value at `value`, read or written, no place where
+  // it holds none.
   [[nodiscard]] auto HasSteps() const -> bool {
     return witnesses_->steps != nullptr;
   }
   [[nodiscard]] auto PartAtStep(const void* value, std::uint32_t step) const
       -> ValuePart {
-    if (witnesses_->steps == nullptr) {
-      throw InternalError(
-          "a path steps into a value whose type states no part a path steps "
-          "to -- please report this as a bug");
-    }
-    return witnesses_->steps->part(*this, value, step);
+    return Steps().part(*this, value, step);
+  }
+  [[nodiscard]] auto PartAtStepMut(void* value, std::uint32_t step) const
+      -> ValuePartMut {
+    return Steps().part_mut(*this, value, step);
   }
 
   // Which record this type opens; and this type as an integral one, as a
@@ -340,6 +349,15 @@ class ValueType {
   template <typename Record, ValueTypeKind kOpens>
   [[nodiscard]] auto Opened() const -> const Record* {
     return kind_ == kOpens ? std::bit_cast<const Record*>(this) : nullptr;
+  }
+
+  [[nodiscard]] auto Steps() const -> const StepWitnessTable& {
+    if (witnesses_->steps == nullptr) {
+      throw InternalError(
+          "a path steps into a value whose type states no part a path steps "
+          "to -- please report this as a bug");
+    }
+    return *witnesses_->steps;
   }
 
   const ValueWitnessTable* witnesses_;

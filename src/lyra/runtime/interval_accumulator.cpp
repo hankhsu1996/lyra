@@ -51,20 +51,19 @@ BitsOriginal::BitsOriginal(value::IntegralView live) : live_(live) {
 }
 
 void BitsOriginal::Keep(value::BitPositions bits) {
-  const auto first = static_cast<std::size_t>(bits.lsb / 64U);
-  const auto last = static_cast<std::size_t>((bits.lsb + bits.width - 1) / 64U);
+  const value::WordRun words = value::WordsHolding(bits);
   if (value_.Size() == 0) {
-    first_ = first;
-    Take(first, last + 1, false);
+    first_ = words.first;
+    Take(words.first, words.end, false);
     return;
   }
-  if (first < first_) {
-    Take(first, first_, true);
-    first_ = first;
+  if (words.first < first_) {
+    Take(words.first, first_, true);
+    first_ = words.first;
   }
   const std::size_t end = first_ + value_.Size();
-  if (last >= end) {
-    Take(end, last + 1, false);
+  if (words.end > end) {
+    Take(end, words.end, false);
   }
 }
 

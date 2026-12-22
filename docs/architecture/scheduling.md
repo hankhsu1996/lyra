@@ -403,11 +403,13 @@ from the original against what the part then holds, so a value written and writt
 interval wakes nothing. What is kept follows what the writes touched: a write of bits of a packed
 value keeps the words those bits lie in, the words kept of one value forming one run from the first
 the interval modified to the last, and a member of an unpacked union keeps the union every member
-reads; an array whose size the run sets is kept whole, at its first modification in the interval. A
-part a path names inexactly -- past the bounded depth, or through a reference into an array whose
-size changes -- is never kept itself; it is accumulated only where a part holding it is kept, and
-told as it lands otherwise, its reader comparing the part's value as above. A class property's
-write, and any occurrence that is no write of a variable, are told as they land.
+reads; an array whose size the run sets is kept whole before a write that can change its shape -- a
+write of an associative array's entry, which may make it, or of a queue's element one past its last,
+which appends it -- and an element it already holds is kept as any other part. A part a path names
+inexactly -- past the bounded depth, or through a reference into an array whose size changes -- is
+never kept itself; it is accumulated only where a part holding it is kept, and told as it lands
+otherwise, its reader comparing the part's value as above. A class property's write, and any
+occurrence that is no write of a variable, are told as they land.
 
 The interval ends as the execution ends, and whenever such a reader begins or stops listening --
 armed, stopped or started again, or moved by a force or a release -- so none is told what changed

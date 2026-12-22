@@ -4,16 +4,19 @@
 #include <vector>
 
 #include "lyra/base/function_ref.hpp"
+#include "lyra/base/time.hpp"
 #include "lyra/runtime/interval_accumulator.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/owned_call.hpp"
 #include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/part_waits.hpp"
+#include "lyra/runtime/preponed_snapshot.hpp"
 #include "lyra/runtime/region.hpp"
 #include "lyra/runtime/wait.hpp"
 #include "lyra/runtime/waits_reached.hpp"
 #include "lyra/support/event_edge.hpp"
 #include "lyra/value/integral_words.hpp"
+#include "lyra/value/value_type.hpp"
 
 namespace lyra::runtime {
 
@@ -80,7 +83,7 @@ class RareWriteState {
 // The place then keeps them in a list of their own and nothing more, so a
 // write asks one pointer whether there is anything else to consult and walks
 // that list asking nothing; the tree, the originals a per-interval observer is
-// told from, those a sampled read answers from, and what the place's kind
+// told from, the copy a sampled read answers from, and what the place's kind
 // keeps are made the first time one is needed. Once any other wait enrols,
 // those join it at the root, ahead of it, so they keep their place before it.
 //
@@ -208,22 +211,22 @@ class Observable {
   }
 
   // Whether something samples the place (LRM 16.5.1): every modification of it
-  // then keeps what it held in the Preponed region, whoever waits on it.
+  // then has it keep what it held in the Preponed region, whoever waits on it.
   [[nodiscard]] auto Sampled() const noexcept -> bool {
     return extension_ != nullptr && extension_->preponed != nullptr;
   }
 
   // Asked by every modification of the part at `at` immediately before it
   // changes the part, with no code run in between. Where the place is sampled,
-  // the part's original, which `copy` makes, is kept as what it held in the
-  // Preponed region of the current time slot, unless one of a part holding it
-  // is kept already. Where a per-interval observer watches, the open interval
-  // keeps it the same way, and the answer is whether the interval accumulated
-  // the modification -- an interval is open and the original of the part or of
-  // a part holding it is kept. A part an inexact path reaches is never kept
-  // for an interval, since what such a path names is more than the part; it is
-  // accumulated only where a part holding it is. Where neither keeps anything,
-  // which is nearly every place, it is a null test.
+  // it goes on answering for what it held in the Preponed region of the
+  // current time slot. Where a per-interval observer watches, the open interval
+  // keeps the part's original, which `copy` makes, unless the original of a
+  // part holding it is kept already, and the answer is whether the interval
+  // accumulated the modification -- an interval is open and the original of
+  // the part or of a part holding it is kept. A part an inexact path reaches is
+  // never kept for an interval, since what such a path names is more than the
+  // part; it is accumulated only where a part holding it is. Where neither
+  // keeps anything, which is nearly every place, it is a null test.
   template <class Copy>
   [[nodiscard]] auto BeforeModify(const PartPath& at, Copy copy) -> bool {
     if (!KeepsOriginals()) {
@@ -240,42 +243,36 @@ class Observable {
       -> bool;
 
   // The same of a modification no interval accumulates -- a net moving what
-  // it shows, which tells its waits as it lands -- where only what the part
-  // held in the Preponed region is kept.
-  template <class Copy>
-  void BeforeModifyPreponed(const PartPath& at, Copy copy) {
+  // it shows, which tells its waits as it lands -- which matters only where
+  // something samples the place.
+  void BeforeModifyPreponed(const PartPath& at) {
     if (Sampled()) {
-      KeepPreponedAt(at, CopyOriginal(copy));
+      KeepPreponed(at);
     }
   }
 
-  // Has the place keep what it holds in the Preponed region of each time slot
-  // from now on (LRM 16.5.1), for as long as it lives. Arming an armed place
-  // changes nothing, since every read wants the same answer.
-  void ArmSampling();
+  // Has the place, whose value of `type` lies at `live` for as long as the
+  // place does, answer for what it held in the Preponed region of each time
+  // slot from now on (LRM 16.5.1), for as long as it lives. Arming an armed
+  // place changes nothing, since every read wants the same answer.
+  void ArmSampling(const value::ValueType& type, const void* live);
 
-  // The same, where what the part at `at` holds in the Preponed region of the
-  // current slot is not what it holds now: the original `make_default` makes
-  // holds it, as a net's default sampled value at time zero is its type's
-  // default whatever it shows (LRM 16.5.1). Nothing is kept where an earlier
-  // modification of this slot already kept the part.
-  template <class Make>
-  void ArmSampling(const PartPath& at, Make make_default) {
-    ArmSamplingAt(at, CopyOriginal(make_default));
-  }
+  // The same, where what the place holds in the Preponed region of the current
+  // slot is not what it holds now but what `show_default` has it show, as a
+  // net's default sampled value at time zero is its type's default whatever it
+  // shows (LRM 16.5.1). The place shows what it showed again before this
+  // returns, and nothing is told of either change.
+  void ArmSampling(
+      const value::ValueType& type, void* live,
+      base::FunctionRef<void()> show_default);
 
-  // Where the value the part at `at`, which lies at `live`, held in the
-  // Preponed region of the current time slot lies (LRM 16.5.1, 4.4.2.1):
-  // `live` where nothing has modified the part in this slot, the original the
-  // first modification kept where that is the part's own, and otherwise a copy
-  // `copy` makes with every original inside the part put back, kept until the
-  // slot ends so that every read of the part in it finds the same. Asked only
+  // Where the value the part lying at `live` held in the Preponed region of
+  // the time slot `now` lies (LRM 16.5.1, 4.4.2.1): `live` where nothing has
+  // modified the place in this slot, and the same part of what the place held
+  // then otherwise, which every read of the part in the slot finds. Asked only
   // of a place something armed.
-  template <class Copy>
-  [[nodiscard]] auto Preponed(const PartPath& at, const void* live, Copy copy)
-      -> const void* {
-    return PreponedAt(at, live, CopyOriginal(copy));
-  }
+  [[nodiscard]] auto Preponed(const void* live, SimTime now) const -> const
+      void*;
 
   // One wait enrolled here, with the part it is enrolled at.
   struct Enrolled {
@@ -319,14 +316,14 @@ class Observable {
   // Everything a write of the place consults beyond what it places in a queue
   // with nothing asked: every other wait, as the tree of its parts; the
   // originals of what an interval modified, once a per-interval observer
-  // enrols; the originals of what the current time slot modified, once
-  // something samples the place; and what a variable keeps once it is taken
-  // over. Made the first time one is needed and kept for the place's life, so
-  // nothing a walk of its waits reaches is ever moved.
+  // enrols; what the place held in the Preponed region of the slot that last
+  // modified it, once something samples the place; and what a variable keeps
+  // once it is taken over. Made the first time one is needed and kept for the
+  // place's life, so nothing a walk of its waits reaches is ever moved.
   struct Extension {
     Node root;
     std::unique_ptr<IntervalAccumulator> accumulator;
-    std::unique_ptr<PreponedOriginals> preponed;
+    std::unique_ptr<PreponedSnapshot> preponed;
     std::unique_ptr<RareWriteState> rare;
 
     // Whether any wait is kept here, which is then where every wait of the
@@ -354,13 +351,7 @@ class Observable {
 
   [[nodiscard]] auto KeepOriginals(const PartPath& at, CopyOriginal copy)
       -> bool;
-  void KeepPreponedAt(const PartPath& at, CopyOriginal copy);
-  [[nodiscard]] auto PreponedAt(
-      const PartPath& at, const void* live, CopyOriginal copy) -> const void*;
-  void ArmSamplingAt(const PartPath& at, CopyOriginal make_default);
-  // What the armed place keeps of the current time slot, which drops what it
-  // kept of an earlier one.
-  [[nodiscard]] auto ArmedPreponed() -> PreponedOriginals&;
+  void KeepPreponed(const PartPath& at);
 
   // The region set everything reached alone runs in, design code's (LRM
   // 24.3.1), whose Active region's queue a change places it all into.

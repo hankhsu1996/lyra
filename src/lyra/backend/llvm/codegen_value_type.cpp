@@ -560,8 +560,9 @@ auto CodeGenValueTypes::GetAddrOfLaidOutType(lir::TypeId type)
   constant->setLinkage(*linkage);
   // The table, each witness where the library's declaration of it lays it
   // out, and the library's answer for the part a path's step names, which
-  // reads it off the type it is handed: a fixed-size array's element by
-  // position, a tuple's component by index. A tagged union states none: a
+  // reads it off the type it is handed: an array's element by position, a
+  // tuple's component by index. An associative array states none, its entries
+  // named by an index and not a position; nor does a tagged union, whose
   // member holds a value only under its tag.
   ConstantRecord witnesses(ctx, sizeof(value::ValueWitnessTable));
   for (const Witness& witness : ValueWitnesses()) {
@@ -573,16 +574,19 @@ auto CodeGenValueTypes::GetAddrOfLaidOutType(lir::TypeId type)
     case value::ValueTypeKind::kFixedArray:
       steps = owner_->LibraryData(kFixedArrayStepWitnessTableSymbol);
       break;
-    // A tuple's record is the one a product laid out by its own type opens; a
-    // container is a product of its core, and answers whole.
+    case value::ValueTypeKind::kDynamicArray:
+      steps = owner_->LibraryData(kDynamicArrayStepWitnessTableSymbol);
+      break;
+    case value::ValueTypeKind::kQueue:
+      steps = owner_->LibraryData(kQueueStepWitnessTableSymbol);
+      break;
+    // A tuple's record is the one a product laid out by its own type opens.
     case value::ValueTypeKind::kOther:
       if (std::holds_alternative<const ProductLayout*>(fields)) {
         steps = owner_->LibraryData(kTupleStepWitnessTableSymbol);
       }
       break;
     case value::ValueTypeKind::kIntegral:
-    case value::ValueTypeKind::kDynamicArray:
-    case value::ValueTypeKind::kQueue:
     case value::ValueTypeKind::kAssociativeArray:
       break;
   }

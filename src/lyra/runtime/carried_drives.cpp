@@ -196,7 +196,7 @@ auto CarriedDrives::WrittenByOneDesignDriver(const ErasedReference& object)
   return std::visit(
       Overloaded{
           [](std::monostate) { return false; },
-          [&](const VariableCell*) {
+          [&](const HeldByVariable&) {
             return current_runtime().Bound().WrittenByOneDesignDriver(
                 *object.member);
           },

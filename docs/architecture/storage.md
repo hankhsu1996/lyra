@@ -88,8 +88,9 @@ actual; an unpacked array element is both. Every rule below follows from taking 
    variable, and LRM 9.4.2, which makes a property's change one on its object. Consequence: nothing
    that survives a bind carries a coordinate, because re-evaluating it later is not the same
    question. What keeps a sampled value asks which part of its holder a reference names -- the
-   whole, or the part the steps it was formed by reach -- since a write through it keeps that part's
-   value before the write, and a sampled read through it answers that part's (LRM 16.5.1)._
+   whole, or the part the steps it was formed by reach -- since a write through it records that part
+   as changed, and a sampled read through it answers that part where the kept copy holds it (LRM
+   16.5.1)._
 
 5. **Forming a reference or a designation is an operation on the aggregate, and it reports what
    forming did.** Binding to an absent associative entry allocates it before any read or write

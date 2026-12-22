@@ -126,6 +126,22 @@ class Tuple {
     }
     return kLocates.at(step)(*this);
   }
+  [[nodiscard]] auto PartAtStepMut(std::uint32_t step) -> ValuePartMut {
+    using Locate = ValuePartMut (*)(Tuple&);
+    static constexpr auto kLocates =
+        []<std::size_t... Is>(std::index_sequence<Is...>) {
+          return std::array<Locate, sizeof...(Is)>{
+              +[](Tuple& product) -> ValuePartMut {
+                return {
+                    .at = &product.template Component<Is>(),
+                    .type = &TypeOfPart<Element<Is>>()};
+              }...};
+        }(std::index_sequence_for<Ts...>{});
+    if (step >= kLocates.size()) {
+      return {.at = nullptr, .type = nullptr};
+    }
+    return kLocates.at(step)(*this);
+  }
 
  private:
   template <std::size_t I>

@@ -3,7 +3,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <map>
 #include <memory>
+#include <mutex>
+#include <tuple>
 
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_words.hpp"
@@ -126,6 +129,22 @@ struct IntegralOperations {
 };
 
 }  // namespace
+
+auto IntegralValueType::Of(IntegralShape shape) -> const IntegralValueType& {
+  using Key = std::tuple<std::uint64_t, Signedness, StateDomain>;
+  static std::mutex guarded;
+  // Never destroyed: a type handed out is named by whatever outlives the run
+  // that asked for it, up to the process's end.
+  static auto& types =
+      *new std::map<Key, std::unique_ptr<const IntegralValueType>>();
+  const std::scoped_lock lock(guarded);
+  std::unique_ptr<const IntegralValueType>& type =
+      types[Key{shape.width, shape.signedness, shape.domain}];
+  if (type == nullptr) {
+    type = std::make_unique<const IntegralValueType>(shape);
+  }
+  return *type;
+}
 
 extern "C" {
 constinit const ValueWitnessTable lyra_rt_integral_value_witness_table =

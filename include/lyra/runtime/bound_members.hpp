@@ -181,10 +181,11 @@ class BoundMembers {
   // slot began, and whatever storage it comes to name answers too.
   void ArmSampling(const ErasedReference& name);
 
-  // What `reference` named in the Preponed region of the current time slot,
+  // What `reference` named in the Preponed region of the time slot `now`,
   // which its sampled value is read through (LRM 16.5.1): what its member named
   // then, where the member moved in this slot, and otherwise `reference`.
-  [[nodiscard]] auto NamedInPreponed(const ErasedReference* reference) const
+  [[nodiscard]] auto NamedInPreponed(
+      const ErasedReference* reference, SimTime now) const
       -> const ErasedReference*;
 
  private:

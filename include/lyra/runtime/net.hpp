@@ -99,9 +99,7 @@ void ShowDriverValue(
     net.StoreReachedAlone(already_shown, overwrite);
     return;
   }
-  net.BeforeModifyPreponed(PartPath{}, [&](EffectStorage& into) {
-    return NewOriginalOf(into, shown);
-  });
+  net.BeforeModifyPreponed(PartPath{});
   if (!net.HasEnrolled()) {
     overwrite();
     return;
@@ -1486,13 +1484,11 @@ class PositionalNet : public ConnectableNet {
   }
 
   // Where what the net showed in the Preponed region of the current time slot
-  // lies, laid out as its value is, until the slot ends (LRM 16.5.1).
+  // lies, laid out as its value is (LRM 16.5.1).
   [[nodiscard]] auto SampledBytes(base::SourceLocation at) const -> const
       void* {
     const base::SourceLocationScope bound(at);
-    return Member().Preponed([&](EffectStorage& into, void* live) {
-      return Itself().NewOriginalAt(into, live);
-    });
+    return Member().Preponed();
   }
   // The same, of a type held as the value itself.
   [[nodiscard]] auto SampledGet(base::SourceLocation at) const -> const T&
@@ -1752,9 +1748,7 @@ class PositionalNet : public ConnectableNet {
   void LayPositions(
       const value::ConstIntegralView& positions, std::int64_t start,
       value::BitPositions within, UntoldChange& untold) {
-    this->BeforeModifyPreponed(PartPath{}, [&](EffectStorage& into) {
-      return NewOriginalOf(into, Itself().held_);
-    });
+    this->BeforeModifyPreponed(PartPath{});
     Itself().LayPositions(positions, start, within, untold);
   }
 
@@ -1764,20 +1758,20 @@ class PositionalNet : public ConnectableNet {
   // 16.5.1, 6.8 Table 6-7).
   static void ArmOwnSampling(Observable& net) {
     auto& self = static_cast<Self&>(static_cast<PositionalNet&>(net));
+    const value::ValueType& type = self.held_.Type();
     if (current_runtime().Now() != 0) {
-      self.Observable::ArmSampling();
+      self.Observable::ArmSampling(type, self.held_.Bytes());
       return;
     }
-    self.Observable::ArmSampling(PartPath{}, [&](EffectStorage& into) {
-      OwnedOriginal original = NewOriginalOf(into, self.held_);
+    auto show_default = [&] {
       UntoldChange untold;
       self.LayPositions(
           NetPositions(self.PositionCount(), value::FourStateBit::kUnknown)
               .View(),
           0, {.lsb = 0, .width = self.PositionCount()}, untold);
-      original->Exchange();
-      return original;
-    });
+    };
+    self.Observable::ArmSampling(
+        type, self.held_.Bytes(), base::FunctionRef<void()>(show_default));
   }
 
   // Which of the net's own positions a write of `written` lands in, and the
@@ -2141,17 +2135,6 @@ class ResolvedNet<T> : public PositionalNet<ResolvedNet<T>, T> {
     return held_.Bytes();
   }
 
-  // The original of the whole value of the net's type lying at `live`.
-  [[nodiscard]] auto NewOriginalAt(EffectStorage& into, void* live) const
-      -> OwnedOriginal {
-    if constexpr (value::HeldAsWords<T>) {
-      return NewOriginal<WordsOriginal<value::WideAt<T::kDomain>>>(
-          into, value::WideAt<T::kDomain>{.bytes = live, .width = count_});
-    } else {
-      return NewOriginal<ValueOriginal<T>>(into, *static_cast<T*>(live));
-    }
-  }
-
   // The storage of a net of `count` positions, which keeps words at its tail
   // at that width and holds any other value as itself.
   [[nodiscard]] static auto HeldFor(std::uint64_t count) -> HeldAs {
@@ -2285,16 +2268,6 @@ class ResolvedNet<T> : public PositionalNet<ResolvedNet<T>, T> {
     return held_.Bytes();
   }
 
-  // The original of the whole value of the net's type lying at `live`.
-  [[nodiscard]] auto NewOriginalAt(EffectStorage& into, void* live) const
-      -> OwnedOriginal {
-    if constexpr (value::LaidOutByType<T>) {
-      return NewOriginal<LaidOutOriginal>(into, held_.Type(), live);
-    } else {
-      return NewOriginal<ValueOriginal<T>>(into, *static_cast<T*>(live));
-    }
-  }
-
   [[no_unique_address]] NetPositionNumbering<T> numbering_;
   // The net's own value, last, so a value it lays out after itself lies where
   // the net ends.
@@ -2361,13 +2334,11 @@ class UnresolvedNet : public Observable {
   }
 
   // Where what the net showed in the Preponed region of the current time slot
-  // lies, laid out as its value is, until the slot ends (LRM 16.5.1).
+  // lies, laid out as its value is (LRM 16.5.1).
   [[nodiscard]] auto SampledBytes(base::SourceLocation at) const -> const
       void* {
     const base::SourceLocationScope bound(at);
-    return Member().Preponed([&](EffectStorage& into, void* live) {
-      return NewOriginalAt(into, live);
-    });
+    return Member().Preponed();
   }
   // The same, of a type held as the value itself.
   [[nodiscard]] auto SampledGet(base::SourceLocation at) const -> const T&
@@ -2553,16 +2524,6 @@ class UnresolvedNet : public Observable {
     }
   }
 
-  // The original of the whole value of the net's type lying at `live`.
-  [[nodiscard]] auto NewOriginalAt(EffectStorage& into, void* live) const
-      -> OwnedOriginal {
-    if constexpr (value::LaidOutByType<T>) {
-      return NewOriginal<LaidOutOriginal>(into, held_.Type(), live);
-    } else {
-      return NewOriginal<ValueOriginal<T>>(into, *static_cast<T*>(live));
-    }
-  }
-
   // Sets the one driver's contribution to the value lying at `bytes`, of the
   // net's own type, built where the contribution lies, since a value of it may
   // be larger than a frame keeps.
@@ -2582,9 +2543,7 @@ class UnresolvedNet : public Observable {
     if (held_.IsBitIdentical(*shown)) {
       return;
     }
-    this->BeforeModifyPreponed(PartPath{}, [&](EffectStorage& into) {
-      return NewOriginalOf(into, held_);
-    });
+    this->BeforeModifyPreponed(PartPath{});
     ReplaceHeld(
         held_, this->WatchedInside(PartPath{}), [&] { held_.Assign(*shown); },
         [&](const Change& change) {
@@ -2736,16 +2695,14 @@ class UnresolvedNet : public Observable {
   // 6-7).
   static void ArmOwnSampling(Observable& net) {
     auto& self = static_cast<UnresolvedNet&>(net);
+    const value::ValueType& type = self.held_.Type();
     if (current_runtime().Now() != 0) {
-      self.Observable::ArmSampling();
+      self.Observable::ArmSampling(type, self.held_.Bytes());
       return;
     }
-    self.Observable::ArmSampling(PartPath{}, [&](EffectStorage& into) {
-      OwnedOriginal original = NewOriginalOf(into, self.held_);
-      self.held_.Assign(self.nondriving_);
-      original->Exchange();
-      return original;
-    });
+    auto show_default = [&] { self.held_.Assign(self.nondriving_); };
+    self.Observable::ArmSampling(
+        type, self.held_.Bytes(), base::FunctionRef<void()>(show_default));
   }
 
   NetShowing<HeldAs> showing_{

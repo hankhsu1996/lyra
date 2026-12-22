@@ -13,10 +13,10 @@
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/observable.hpp"
 #include "lyra/runtime/part_path.hpp"
+#include "lyra/runtime/preponed_snapshot.hpp"
 #include "lyra/runtime/randomization.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/wait.hpp"
-#include "lyra/value/any_value.hpp"
 #include "lyra/value/value_type.hpp"
 
 namespace lyra::runtime {
@@ -34,23 +34,6 @@ struct EndHandedOver {
       EndObject(object);
     }
   }
-};
-
-// What one property of an object held before the time slot `slot` first wrote
-// the object: the storage it lies in, which is what a read of it names, and a
-// copy of what that held, laid out as the property's type lays it out.
-struct KeptProperty {
-  const void* live = nullptr;
-  const value::ValueType* type = nullptr;
-  value::AnyValue held;
-};
-
-// What an object keeps for the sampled reads of its class (LRM 16.5.1): the
-// last time slot that wrote it, or that made it, and what each property those
-// reads read held before that slot first wrote it.
-struct KeptProperties {
-  SimTime slot = 0;
-  std::vector<KeptProperty> kept;
 };
 
 // Whether a class of the lineage `definition` starts reads the sampled value of
@@ -82,10 +65,14 @@ void KeepWhatTheLineageSamples(GcObject* object) {
 
 }  // namespace
 
+// What reads the object's properties: the waits on them, what is told once the
+// object is gone, and, where its class reads the sampled value of some (LRM
+// 16.5.1), what each of those held in the Preponed region of the slot that
+// last wrote the object.
 struct GcObject::Watchers {
   Observable properties;
   IntrusiveHList<WaitMembership> expiry;
-  std::optional<KeptProperties> sampled;
+  std::optional<std::vector<PreponedSnapshot>> sampled;
 };
 
 GcObject::GcObject() : creators_share_(this, EndHandedOver{}) {
@@ -159,8 +146,7 @@ void GcObject::StartSampling() {
   if (!LineageKeepsSampled(definition)) {
     return;
   }
-  WatchersOf().sampled.emplace(
-      KeptProperties{.slot = current_runtime().Now(), .kept = {}});
+  WatchersOf().sampled.emplace();
   KeepWhatTheLineageSamples(this);
 }
 
@@ -172,14 +158,10 @@ void GcObject::BeforeWrite() {
   if (!Samples()) {
     return;
   }
-  KeptProperties& sampled = *watchers_->sampled;
   const SimTime now = current_runtime().Now();
-  if (sampled.slot == now) {
-    return;
+  for (PreponedSnapshot& property : *watchers_->sampled) {
+    property.BeforeModify(PartPath{}, now);
   }
-  sampled.slot = now;
-  sampled.kept.clear();
-  KeepWhatTheLineageSamples(this);
 }
 
 void GcObject::KeepSampled(const void* property, const value::ValueType& type) {
@@ -188,25 +170,22 @@ void GcObject::KeepSampled(const void* property, const value::ValueType& type) {
         "GcObject: an object keeps a sampled property while nothing samples "
         "its properties -- please report this as a bug");
   }
-  std::vector<KeptProperty>& kept = watchers_->sampled->kept;
-  if (std::ranges::contains(kept, property, &KeptProperty::live)) {
+  std::vector<PreponedSnapshot>& kept = *watchers_->sampled;
+  if (std::ranges::any_of(kept, [&](const PreponedSnapshot& snapshot) {
+        return snapshot.Contains(property);
+      })) {
     return;
   }
-  kept.push_back(
-      KeptProperty{
-          .live = property,
-          .type = &type,
-          .held = value::AnyValue::CopyOf(type, property)});
+  kept.emplace_back(type, property, current_runtime().Now());
 }
 
-auto GcObject::Preponed(const void* storage) const -> const void* {
-  if (!Samples() || watchers_->sampled->slot != current_runtime().Now()) {
+auto GcObject::Preponed(const void* storage, SimTime now) const -> const void* {
+  if (!Samples()) {
     return storage;
   }
-  for (const KeptProperty& kept : watchers_->sampled->kept) {
-    if (const auto offset =
-            value::OffsetWithin(kept.live, kept.type->Size(), storage)) {
-      return value::Offset(kept.held.Bytes(), *offset);
+  for (const PreponedSnapshot& property : *watchers_->sampled) {
+    if (property.Contains(storage)) {
+      return property.Preponed(storage, now);
     }
   }
   throw InternalError(

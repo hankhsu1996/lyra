@@ -248,8 +248,8 @@ constexpr std::array kInstalls{ThroughWrapper{
 // reads them, and the address of any other value of its own laying it out after
 // itself; a net keeps the address of what it shows, whatever that is laid out
 // by. So only a cell of an object the library keeps has an entry reading one,
-// and so does the one driver of an unresolved net. A reference read, or
-// sampled, answers where what it names lies, so it is told nothing of it.
+// and so does the one driver of an unresolved net. A reference read answers
+// where what it names lies, so it is told nothing of it.
 constexpr std::array kLoads{
     ThroughWrapper{
         .wrapper = support::LibraryDecl::kCell,
@@ -335,9 +335,9 @@ constexpr std::array kStores{
     kThroughAReferenceToWords,
     kThroughAReferenceToALaidOutValue};
 // What a variable, a net or a reference held in the Preponed region (LRM
-// 16.5.1). A cell and a net hold a value of their own type, so they are told
-// nothing of it; a reference names a part of what holds it, and the part, as
-// it stood, is copied as a store through the reference takes it.
+// 16.5.1), which what holds the storage keeps as a value of its own type from
+// the moment it is armed, so none is told anything of the value: a reference
+// is answered where the part it names lies in that value.
 constexpr std::array kSampledReads{
     ThroughWrapper{
         .wrapper = support::LibraryDecl::kCell,
@@ -348,9 +348,9 @@ constexpr std::array kSampledReads{
     ThroughWrapper{
         .wrapper = support::LibraryDecl::kUnresolvedNet,
         .realized = {.domains = kUnresolvedNetValues}},
-    kThroughAReferenceToBytesOrAnObject,
-    kThroughAReferenceToWords,
-    kThroughAReferenceToALaidOutValue};
+    ThroughWrapper{
+        .wrapper = support::LibraryDecl::kVariableReference,
+        .realized = {.domains = kVariableValues, .told = ToldNothing{}}}};
 // A three-state driver is a gate's, driving the 4-state part of a net its
 // output is connected to (LRM 28.6, 23.3.3); one giving words wider than a word
 // is told how wide they are, as a driver of positions is.
