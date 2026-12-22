@@ -83,8 +83,9 @@ struct RandomWalk {
 // own text names directly (LRM 18.5.9, 18.5.13.2): bits of the storage of its
 // own a name reaches, lying in the variable the source declares; the size of
 // an array; each element an array holds, however many the call makes it hold;
-// every part of a declared variable, where the text names it whole; a part of
-// one at a position the call chooses, which stands for every part of it until
+// every part of a declared variable, where the text names it whole; a part at a
+// position the call chooses, which stands for every part of each declared
+// variable some position reaches, past a handle an element is among them, until
 // the answer places it; or no part, for a name reached through a handle that
 // is null, which names no object (LRM 8.4). Each is identified by storage,
 // never by what the call chooses of it, so it names the same thing whether the
@@ -106,7 +107,7 @@ struct EveryPartOfVariable {
   const void* declared = nullptr;
 };
 struct PartPlacedByCall {
-  const void* declared = nullptr;
+  std::vector<const void*> declared;
 };
 struct NoPart {};
 using ConstraintPrimary = std::variant<
@@ -151,12 +152,13 @@ using StatedTerm = std::variant<CircuitBits, EvaluationError>;
 // size the constraints allow. A call is answered in steps, the description
 // stated again after each: the array is grown so; what a function is handed
 // is chosen ahead of the constraints its answer enters (LRM 18.5.11); a size
-// a `foreach` or a reduction iterates over is chosen against everything
-// stated, and held, before the iteration is stated (LRM 18.5.7.1); and an
-// answer whose size passes what an array holds holds what it drew while the
-// array is grown to it and its new elements are chosen. A step holds what it
-// chose, so no later one draws it again, and the call fails at the first
-// error the last statement meets, reported, or where a step finds no answer.
+// a `foreach` or a reduction iterates over is chosen, and held, before the
+// iteration is stated (LRM 18.5.7.1); and an answer whose size passes what an
+// array holds holds what it drew while the array is grown to it and its new
+// elements are chosen. A step holds what the rest waits for, so no later one
+// draws it again, and nothing that a part of the description not stated yet
+// could still constrain. The call fails at the first error the last statement
+// meets, reported, or where a step finds no answer.
 //
 // An answer is drawn from a generator split from the one the problem is
 // handed -- the object's own for a class's `randomize()` (LRM 18.14.3), the
@@ -289,6 +291,13 @@ class ConstraintProblem final : public GcObject {
   // array `array` names.
   void EnterIteration(const ErasedReference& array);
   void LeaveIteration();
+  // The constraints stated between these two are of the answers that give
+  // `term` the value of `value`, a term none of whose bits the call chooses, so
+  // a comparison of `term` among them is one of that value. What such a
+  // constraint reads at a position no such answer takes is then none of what it
+  // evaluates (LRM 18.5.12).
+  void EnterAssumption(std::int64_t term, std::int64_t value);
+  void LeaveAssumption();
   // Whether reading an element the array `array` names does not hold is an
   // evaluation error (LRM 18.5.12): where the call chooses its elements,
   // unless the call chooses its size too, past which an element reads as its
@@ -296,10 +305,31 @@ class ConstraintProblem final : public GcObject {
   // `foreach` over the array, where the size is a state variable (LRM
   // 18.5.7.1).
   [[nodiscard]] auto PastEndFails(const ErasedReference& array) -> bool;
-  // The variable `term` is one a function a constraint calls is handed, so
-  // it is chosen before the constraints the call's answer enters (LRM
-  // 18.5.11).
-  void Want(std::int64_t term);
+  // A value the program computes from random variables where a constraint is
+  // evaluated -- a function's answer, or a handle through which a constraint
+  // names a variable -- is begun, and each term it is computed from is named to
+  // it: it reads the random variables the term does, the size of an array whose
+  // elements the term reads where that is open, and, where the term reads
+  // another such value not known yet, what that one waits for. Functions are
+  // called before constraints are solved, their answers state variables (LRM
+  // 18.5.11): the variables a computation reads are chosen and held first, and
+  // it is ready once they are. Until then nothing that follows from its value
+  // is stated, and where a constraint reads it, an unknown value `width` bits
+  // wide stands for it, each other random variable of that constraint ordered
+  // after them.
+  [[nodiscard]] auto Computation() -> std::int64_t;
+  void ComputationReads(std::int64_t computation, std::int64_t term);
+  [[nodiscard]] auto ComputationReady(std::int64_t computation) const -> bool;
+  [[nodiscard]] auto ComputationUnknown(
+      std::int64_t computation, std::int64_t width) -> std::int64_t;
+  // Whether `term` has a value that reads none not known yet.
+  [[nodiscard]] auto Known(std::int64_t term) const -> bool;
+  // What a name gives where which part it names follows from `why`, a term
+  // that is not known: the error `why` is, or, where it waits for a value, an
+  // unknown one `width` bits wide waiting for the same. Until then the name may
+  // turn out to be any random variable's.
+  [[nodiscard]] auto UnnamedPart(std::int64_t why, std::int64_t width)
+      -> std::int64_t;
   // Ends a statement of the description: whether the call takes a step and
   // states the description again, or has its answer, or has failed. The
   // answer, where there is one, is drawn and kept for landing.
@@ -399,10 +429,11 @@ class ConstraintProblem final : public GcObject {
   [[nodiscard]] auto PrimaryEveryPart(const ErasedReference& declared)
       -> std::int64_t;
   [[nodiscard]] auto PrimaryNoPart() -> std::int64_t;
-  // `position` is a position the primary `primary` is reached by; where the
-  // call chooses it, the primary is a part the call places, since which part
-  // it reaches is not settled until the answer is.
-  void PrimaryPlacedBy(std::int64_t primary, std::int64_t position);
+  // The primary reached at `position`, a term the call chooses, so that which
+  // part it is is not settled until the answer is; and `part`, one a position
+  // reaches, which the primary `placed` may turn out to be.
+  [[nodiscard]] auto PrimaryPlacedBy(std::int64_t position) -> std::int64_t;
+  void PrimaryMayBe(std::int64_t placed, std::int64_t part);
 
   // Whether the constraints under the guard `guard` are stated (LRM 18.5.12):
   // not where it is false, nor where it has no value, which fails the call;
@@ -446,7 +477,8 @@ class ConstraintProblem final : public GcObject {
   // An item of the distribution `distribution`: the values from `low` to
   // `high`, weighing `weight` each where `per_value` is set (`:=`) and
   // `weight` together otherwise (`:/`). The weight is a value the
-  // description reads, not one it chooses.
+  // description reads, not one it chooses, known by the time an item is
+  // chosen.
   void DistributionItem(
       std::int64_t distribution, std::int64_t low, std::int64_t high,
       std::int64_t weight, bool per_value);
@@ -614,9 +646,21 @@ class ConstraintProblem final : public GcObject {
   // where a disable drops it.
   [[nodiscard]] auto Asked(const Soft& soft) -> CircuitLiteral;
 
-  // The bits of a term the description reads rather than chooses, least
-  // significant first, which a weight's and a range's bounds are.
-  [[nodiscard]] auto HeldBits(std::int64_t term) const -> std::vector<bool>;
+  // The random variables, by their index, that `term` reads, and those that
+  // each value it reads that is not known yet waits for.
+  [[nodiscard]] auto RandomVariablesRead(std::int64_t term) const
+      -> std::unordered_set<std::size_t>;
+  [[nodiscard]] auto AwaitedBy(std::int64_t term) const
+      -> std::unordered_set<std::size_t>;
+  // A value `width` bits wide not known until the variables `awaits` are held,
+  // which `unnamed` says is what a name gives whose part is not known.
+  [[nodiscard]] auto AwaitedValue(
+      std::unordered_set<std::size_t> awaits, std::int64_t width, bool unnamed)
+      -> std::int64_t;
+  // Bits the description reads rather than chooses, which a weight's and a
+  // range's bounds are, as their values.
+  [[nodiscard]] auto HeldBits(const CircuitBits& bits) const
+      -> std::vector<bool>;
   // Which item of each distribution its subject takes, each required where
   // its guard holds, `condition` being every constraint so far; false where
   // a distribution required to hold has no item the constraints leave room
@@ -629,6 +673,9 @@ class ConstraintProblem final : public GcObject {
       const void* value, const value::ValueType& type, bool random,
       ConstraintCycle* cycle, const value::Enumeration* members)
       -> std::int64_t;
+  // Makes the size of the array `a`, which the storage `whole` names and whose
+  // size is no variable yet, one of this statement's.
+  void MakeSizeVariable(const ErasedReference& whole, std::size_t a);
   // The generator every draw of the call takes from.
   [[nodiscard]] auto CallGenerator() -> DrawRng&;
   // `variable` holding the value whose bits are `bits`, low bit first.
@@ -642,13 +689,26 @@ class ConstraintProblem final : public GcObject {
   // it was taken, or, for one that had to be taken, whether it found an
   // answer, which fails the call where it did not. An array whose size may
   // pass what it holds is grown to the largest size the hard constraints
-  // allow; what a function is handed
-  // is chosen by the constraints reading it alone (LRM 18.5.11); a size an
-  // iteration waits for is chosen against everything stated, and held with
-  // whatever is chosen with it or before it (LRM 18.5.7.1, 18.5.9).
+  // allow, once no value not known yet bears on that size. What the rest of
+  // the description waits for -- the variables a computation reads (LRM
+  // 18.5.11), a size an iteration waits for (LRM 18.5.7.1) -- is chosen where
+  // no other variable it waits for is ordered before it, and held with whatever
+  // is chosen before it (LRM 18.5.9). It is chosen against every constraint but
+  // those split off from it: one reading a value not yet known, or a variable
+  // ordered a step after it (LRM 18.5.11).
   [[nodiscard]] auto Grow() -> bool;
-  [[nodiscard]] auto ChooseWanted() -> bool;
-  [[nodiscard]] auto ChooseIterated() -> bool;
+  [[nodiscard]] auto ChooseAwaited() -> bool;
+  // The variables the rest of the description waits for, by their index: every
+  // one, and those that a part of it not stated yet waits for -- a name whose
+  // part is not known, a `foreach` whose array's size is open. Such a part may
+  // constrain any variable once it is stated, so while there is one a step
+  // holds what it waits for, and what is chosen before that, and no more.
+  [[nodiscard]] auto Awaited() const -> std::unordered_set<std::size_t>;
+  [[nodiscard]] auto AwaitedByTheUnstated() const
+      -> std::unordered_set<std::size_t>;
+  // By input, whether a hard constraint ties it, directly or through others, to
+  // a value not known yet.
+  [[nodiscard]] auto TiedToPending() const -> std::vector<bool>;
   // After the last solve, an answer whose size passes what its array holds:
   // what was drawn is held, the array grown to the size, and its new
   // elements chosen in a statement of their own.
@@ -692,15 +752,40 @@ class ConstraintProblem final : public GcObject {
   // How late each input is chosen (LRM 18.5.9): its height is the longest run
   // of orderings from it to one nothing is ordered after, so an input no
   // ordering names is chosen with the last set. A size is ordered before the
-  // elements its array holds (LRM 18.4), so it is chosen in a set above the
-  // last whether or not the array holds any yet. A circle of orderings is an
-  // error of the call.
+  // elements its array holds (LRM 18.4), and a variable a computation reads
+  // before what reads its value (LRM 18.5.11), so each is chosen in a set above
+  // the last whether or not what follows it is stated yet. A circle of
+  // orderings is an error of the call.
   [[nodiscard]] auto Heights() const -> std::vector<std::size_t>;
-  // The orderings in force, each as what is chosen first and what after it:
-  // those the description states, in the order it states them, then a size
-  // before the elements its array holds.
-  [[nodiscard]] auto Orderings() const -> std::vector<
-      std::pair<std::vector<std::uint32_t>, std::vector<std::uint32_t>>>;
+  // An order between two sets of inputs: `first` is chosen before `after`, and
+  // at least `steps` steps before it.
+  struct Precedence {
+    std::vector<std::uint32_t> first;
+    std::vector<std::uint32_t> after;
+    std::size_t steps = 0;
+  };
+  // The orderings in force, which take no step: those the description states,
+  // in the order it states them, then a size before the elements its array
+  // holds.
+  [[nodiscard]] auto Orderings() const -> std::vector<Precedence>;
+  // What each constraint the description states reads: a soft one whether a
+  // disable drops it too, and a distribution its items' ranges and weights.
+  struct ConstraintInputs {
+    std::vector<std::vector<std::uint32_t>> hard;
+    std::vector<std::vector<std::uint32_t>> soft;
+    std::vector<std::vector<std::uint32_t>> distributions;
+  };
+  [[nodiscard]] auto InputsRead() -> ConstraintInputs;
+  // The orderings in force and those a computation sets: each other random
+  // variable of a constraint reading a value not known yet is chosen a step
+  // after the variables the value waits for (LRM 18.5.11).
+  [[nodiscard]] auto Precedences(const ConstraintInputs& read) const
+      -> std::vector<Precedence>;
+  // How many steps each input waits behind the variables chosen first. A
+  // circle through a computed value is an error of the call; a circle of
+  // orderings alone keeps every depth and is reported by the heights.
+  [[nodiscard]] auto Depths(std::span<const Precedence> precedences) const
+      -> std::vector<std::size_t>;
   // The value drawn for `variable`, its bits least significant first, and
   // the count a size's bits give.
   [[nodiscard]] auto DrawnBits(const Variable& variable) const
@@ -711,6 +796,11 @@ class ConstraintProblem final : public GcObject {
   // reads it reads no variable the condition does: which constraints read a
   // size is then whether the program's text does (LRM 18.4).
   [[nodiscard]] auto Defined(CircuitLiteral condition) -> std::int64_t;
+  // Begins a new permutation of each `randc` variable whose constraints are not
+  // those of the last call (LRM 18.4.2). What a call's constraints are is asked
+  // of the first statement that could choose anything, once for each variable:
+  // a later one reads what the call has chosen since, which no call shares.
+  void RestartChangedCycles();
   // Chooses each `randc` variable's next value before anything else (LRM
   // 18.4.2), pinning it in `condition`; false where one has none left.
   [[nodiscard]] auto ChooseCycles(CircuitLiteral& condition) -> bool;
@@ -736,8 +826,6 @@ class ConstraintProblem final : public GcObject {
   void Unstated(std::int64_t term);
   // The call fails with `error`, reported unless an earlier one was.
   void Fail(const EvaluationError& error);
-  [[nodiscard]] auto VariableOf(std::int64_t term) const
-      -> std::optional<std::size_t>;
   [[nodiscard]] auto PrimaryAt(std::int64_t primary) const
       -> const ConstraintPrimary&;
   // Where the next soft constraint stands, its own text naming the primaries
@@ -810,9 +898,14 @@ class ConstraintProblem final : public GcObject {
   std::vector<std::pair<ConstraintPrimary, ConstraintPrimary>> order_;
   // The first ordering or disable stated that names a part the call places.
   std::optional<std::string_view> unplaced_;
-  struct WeightedValues {
+  // An item of a distribution as the description states it: `member` holds
+  // where the subject is one of its values.
+  struct WeightedRange {
     CircuitLiteral member;
-    Natural weight;
+    CircuitBits low;
+    CircuitBits high;
+    CircuitBits weight;
+    bool per_value;
   };
   // A distribution, and where a soft one stands, which becomes the soft
   // constraint of the item chosen. One something it reads has no value for is
@@ -822,10 +915,14 @@ class ConstraintProblem final : public GcObject {
     CircuitLiteral guard;
     bool is_signed;
     std::optional<SoftStanding> soft;
-    std::vector<WeightedValues> items;
-    std::optional<Natural> default_weight;
+    std::vector<WeightedRange> items;
+    std::optional<CircuitBits> default_weight;
     bool stated = true;
   };
+  // What all the values of `item` weigh together, in the order `is_signed`
+  // says a range compares by.
+  [[nodiscard]] auto WeightOf(const WeightedRange& item, bool is_signed) const
+      -> Natural;
   std::vector<WeightedChoice> distributions_;
   // Each uniqueness set: its members, each with the bit saying it is one.
   struct UniqueMemberTerm {
@@ -839,14 +936,36 @@ class ConstraintProblem final : public GcObject {
   std::unordered_set<const void*> chosen_elements_;
   // The arrays the `foreach` constraints being stated iterate over.
   std::vector<const void*> iterating_;
+  // The terms the constraints being stated assume the values of.
+  struct Assumption {
+    std::int64_t term;
+    std::int64_t value;
+  };
+  std::vector<Assumption> assumed_;
+  // The term standing for `term` in what is being stated: the value assumed of
+  // it, or itself where none is.
+  [[nodiscard]] auto AsAssumed(std::int64_t term) const -> std::int64_t;
   // The bit saying an open size holds a position, by array and position.
   std::unordered_map<
       std::size_t, std::unordered_map<std::int64_t, std::int64_t>>
       holds_;
   // Which soft constraints the last answer kept, by their place in `soft_`.
   std::vector<bool> kept_;
-  // The variables a function is handed, by their index, in this statement.
-  std::unordered_set<std::size_t> wanted_;
+  // The random variables each computation of this statement reads, by their
+  // index.
+  std::vector<std::unordered_set<std::size_t>> computations_;
+  // A value not known yet: the inputs standing for its bits, the variables it
+  // waits for, by their index, and whether it is what a name gives whose part
+  // is not known yet.
+  struct PendingValue {
+    std::vector<std::uint32_t> inputs;
+    std::unordered_set<std::size_t> awaits;
+    bool unnamed;
+  };
+  std::vector<PendingValue> pending_;
+  // The random variables, by their index, that the position of a name the call
+  // places reads.
+  std::unordered_set<std::size_t> placing_;
   // The first error this statement met.
   std::optional<EvaluationError> statement_error_;
   // Whether this statement found a size open after reading its array as
@@ -867,6 +986,8 @@ class ConstraintProblem final : public GcObject {
   // The positions `randc` variables a step held took, which landing takes
   // from their cycles.
   std::vector<std::pair<ConstraintCycle*, std::uint64_t>> held_cycles_;
+  // The cycles whose constraints this call has compared with the last call's.
+  std::unordered_set<const ConstraintCycle*> compared_cycles_;
   std::size_t prepared_ = 0;
   bool failed_ = false;
   // The value drawn for each input of the circuit, once solved.

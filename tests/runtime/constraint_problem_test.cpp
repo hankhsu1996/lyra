@@ -93,6 +93,20 @@ auto Bits(
   return problem.PrimaryBits(first, count, Lent(storage), Lent(storage));
 }
 
+// The bit of `storage` reached at `position`, which holds zero where the call
+// does not choose it, and places the bit where the call does.
+template <class T>
+auto BitAt(ConstraintProblem& problem, T& storage, std::int64_t position)
+    -> std::int64_t {
+  const std::int64_t bit = Bits(problem, storage, 0, 1);
+  if (!problem.Chooses(position)) {
+    return bit;
+  }
+  const std::int64_t placed = problem.PrimaryPlacedBy(position);
+  problem.PrimaryMayBe(placed, bit);
+  return placed;
+}
+
 // The guard of a constraint under no condition.
 auto Always(ConstraintProblem& problem) -> std::int64_t {
   BitVector<1> on = BitVector<1>::FromInt(1);
@@ -407,9 +421,8 @@ TEST(ConstraintProblemTest, AUniqueSetDiffersPairwise) {
   }
 }
 
-// LRM 18.5.11: a variable a function is handed is chosen first, by the
-// constraints reading it alone, and held after; LRM 18.6.3: a call that then
-// fails leaves it as it was.
+// LRM 18.5.11: a variable a function is handed is chosen first and held after;
+// LRM 18.6.3: a call that then fails leaves it as it was.
 TEST(ConstraintProblemTest, WhatIsChosenFirstIsHeldThenPutBack) {
   DrawRng rng{RandomSeed{23}};
   BitVector<8> x = BitVector<8>::FromInt(0);
@@ -419,7 +432,7 @@ TEST(ConstraintProblemTest, WhatIsChosenFirstIsHeldThenPutBack) {
       TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
   const std::int64_t first_y = TermOf(problem, y, kRand);
   const std::int64_t first_x = TermOf(problem, x, kRand);
-  problem.Want(first_y);
+  problem.ComputationReads(problem.Computation(), first_y);
   problem.Require(
       problem.Equal(first_y, problem.Constant(&seven, TypeOf<BitVector<8>>())));
   problem.Require(problem.Less(first_x, first_y, false));
@@ -588,9 +601,7 @@ TEST(ConstraintProblemTest, AnOrderingOfAPartTheCallPlacesIsAnError) {
     const std::int64_t tk = TermOf(problem, k, kRand);
     std::ignore = TermOf(problem, v, kRand);
     std::ignore = TermOf(problem, d, kRand);
-    const std::int64_t part = Bits(problem, v, 0, 1);
-    problem.PrimaryPlacedBy(part, tk);
-    problem.SolveBefore(part, Whole(problem, d));
+    problem.SolveBefore(BitAt(problem, v, tk), Whole(problem, d));
     EXPECT_THROW(std::ignore = problem.NextStep(), lyra::SimulationError);
   }
   {
@@ -603,10 +614,8 @@ TEST(ConstraintProblemTest, AnOrderingOfAPartTheCallPlacesIsAnError) {
       const std::int64_t tk = TermOf(problem, k, kRand);
       std::ignore = TermOf(problem, v, kRand);
       std::ignore = TermOf(problem, d, kRand);
-      problem.Want(tk);
-      const std::int64_t part = Bits(problem, v, 0, 1);
-      problem.PrimaryPlacedBy(part, tk);
-      problem.SolveBefore(part, Whole(problem, d));
+      problem.ComputationReads(problem.Computation(), tk);
+      problem.SolveBefore(BitAt(problem, v, tk), Whole(problem, d));
     };
     state();
     ASSERT_TRUE(problem.NextStep());
@@ -637,9 +646,9 @@ TEST(ConstraintProblemTest, APositionReadFromBitsAListingHoldsIsHeld) {
         Lent(d), PartOf(d), &d, TypeOf<BitVector<4>>(), true, nullptr, nullptr);
     problem.HoldWhatIsNotChosen();
     const std::int64_t tk = problem.Named(Lent(k), &k, TypeOf<BitVector<4>>());
-    const std::int64_t part = Bits(problem, v, 0, 1);
-    problem.PrimaryPlacedBy(part, problem.Slice(tk, from_chosen ? 0 : 2, 2));
-    problem.SolveBefore(part, Whole(problem, d));
+    problem.SolveBefore(
+        BitAt(problem, v, problem.Slice(tk, from_chosen ? 0 : 2, 2)),
+        Whole(problem, d));
     if (from_chosen) {
       EXPECT_THROW(std::ignore = problem.Solve(), lyra::SimulationError);
     } else {

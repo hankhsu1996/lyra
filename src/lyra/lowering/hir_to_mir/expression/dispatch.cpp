@@ -821,6 +821,17 @@ auto BoundPlace(
   return std::nullopt;
 }
 
+// Where the value of `expr` lies, if the frame binds it: what it is bound to
+// holds the value itself, or refers to the storage holding it.
+auto BoundContents(
+    const ProcessLowerer& lowerer, const hir::Expr& expr,
+    const WalkFrame& frame) -> std::optional<mir::Expr> {
+  return BoundPlace(lowerer, expr, frame).transform([&](mir::Expr bound) {
+    return PlaceContents(
+        lowerer.Owner().Unit(), frame, std::move(bound), false);
+  });
+}
+
 }  // namespace
 
 auto ProcessLowerer::SaveValues(
@@ -839,7 +850,7 @@ auto ProcessLowerer::SaveValues(
 
 auto ProcessLowerer::LowerExpr(const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<mir::Expr> {
-  if (std::optional<mir::Expr> bound = BoundPlace(*this, expr, frame)) {
+  if (std::optional<mir::Expr> bound = BoundContents(*this, expr, frame)) {
     return frame.Builder().AsValue(Owner().Unit().types, *std::move(bound));
   }
   if (IsArgumentEvaluatedEarlier(*this, expr, frame)) {
@@ -852,7 +863,7 @@ auto ProcessLowerer::LowerExpr(const hir::Expr& expr, WalkFrame frame)
 
 auto ProcessLowerer::LowerAsPlace(const hir::Expr& expr, WalkFrame frame)
     -> diag::Result<mir::Expr> {
-  if (std::optional<mir::Expr> bound = BoundPlace(*this, expr, frame)) {
+  if (std::optional<mir::Expr> bound = BoundContents(*this, expr, frame)) {
     return *std::move(bound);
   }
   if (IsArgumentEvaluatedEarlier(*this, expr, frame)) {

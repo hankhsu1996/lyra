@@ -1,3 +1,4 @@
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <optional>
@@ -15,7 +16,7 @@
 #include "lyra/hir/constraint_id.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/stmt.hpp"
-#include "lyra/lowering/hir_to_mir/access_path.hpp"
+#include "lyra/hir/type.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/constraint/constraint_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/constraint/constraint_writer.hpp"
@@ -47,17 +48,22 @@ auto GuardTerm(const ConstraintWriter& w, std::optional<mir::LocalId> guard)
   return guard.has_value() ? w.ReadTerm(*guard) : NumberTerm(w, 1);
 }
 
-// The width of one singular element of an array of the HIR type `type`, at any
-// depth.
-auto SingularElementWidth(const ConstraintWriter& w, hir::TypeId type)
-    -> std::int64_t {
+// The width of one singular element of the array `array` names, at any depth,
+// which must be integral for the solver to hold it.
+auto SingularElementWidth(const ConstraintWriter& w, hir::ExprId array)
+    -> diag::Result<std::int64_t> {
   UnitLowerer& unit_lowerer = w.Lowerer().Owner();
-  hir::TypeId element = type;
+  const hir::Expr& named = HirExpr(w, array);
+  hir::TypeId element = named.type;
   while (const std::optional<hir::TypeId> inner =
              unit_lowerer.Hir().types.Get(element).ContainerElementType()) {
     element = *inner;
   }
-  return WidthOfType(w, unit_lowerer.TranslateType(element));
+  const mir::TypeId type = unit_lowerer.TranslateType(element);
+  if (!IsIntegralType(w, type)) {
+    return Unsupported(named.span, "an array whose elements are not integral");
+  }
+  return WidthOfType(w, type);
 }
 
 // The primaries `primaries` holds, as the one list a constraint names.
@@ -86,26 +92,40 @@ auto GuardWithin(
           : truth);
 }
 
-// The constraints under `body`, written where the problem admits `guard`, a
-// term held in a local: where the guard can be evaluated and is not false
-// (LRM 18.5.12). Where it is false, the constraints under it are eliminated,
-// and none of them is evaluated.
-auto LowerGuardedInto(
-    const ConstraintWriter& w, hir::ConstraintId body, mir::LocalId guard)
+// `then` written where the problem admits `guard`, a term held in a local:
+// where the guard can be evaluated and is not false (LRM 18.5.12). Where it is
+// false, the constraints under it are eliminated, and none of them is
+// evaluated.
+auto WhereAdmitted(
+    const ConstraintWriter& w, mir::LocalId guard, const PartStatement& then)
     -> diag::Result<void> {
   mir::Block admitted;
-  if (auto r = LowerConstraintInto(
-          w.At(w.Frame().WithBlock(&admitted)), body, guard);
-      !r) {
-    return r;
-  }
-  mir::Builder block = w.Block();
-  block.AppendIfThen(
+  if (auto r = then(w.At(w.Frame().WithBlock(&admitted))); !r) return r;
+  w.Block().AppendIfThen(
       w.Call(
           BuiltinFn::kConstraintAdmits, {w.Problem(), w.ReadTerm(guard)},
           w.Unit().builtins.machine_bool),
       std::move(admitted));
   return {};
+}
+
+// The constraints under `body`, written where the problem admits `guard`.
+auto LowerGuardedInto(
+    const ConstraintWriter& w, hir::ConstraintId body, mir::LocalId guard)
+    -> diag::Result<void> {
+  return WhereAdmitted(w, guard, [&](const ConstraintWriter& admitted) {
+    return LowerConstraintInto(admitted, body, guard);
+  });
+}
+
+// What an iteration over an array whose size is open states, which is that it
+// waits until the size is chosen and held (LRM 18.5.7.1).
+auto WaitsForSize() -> SizedStatement {
+  return [](const ConstraintWriter& w,
+            const VariablePlace& sized) -> diag::Result<void> {
+    IterationWaits(w, sized);
+    return {};
+  };
 }
 
 // The expressions a constraint `id` states is the conjunction of, each a
@@ -118,6 +138,257 @@ auto Conjuncts(const ConstraintWriter& w, hir::ExprId id)
     return {id};
   }
   return RunOperands(w.Lowerer().HirExprs(), w.Frame(), *e);
+}
+
+// The body of `foreach` once for each tuple of indices of the array `array`,
+// which `w` reaches, under `guard` (LRM 18.5.7): in the loops a `foreach`
+// statement over the array has, over the elements the array holds once a step
+// has chosen and held its size, which until then the constraint waits for (LRM
+// 18.5.7.1). While it is stated, a read past those elements cannot be
+// evaluated.
+auto LowerForeachLoopsInto(
+    const ConstraintWriter& w, const hir::ForeachConstraint& foreach,
+    std::optional<mir::LocalId> guard) -> diag::Result<void> {
+  const PartStatement each =
+      [&](const ConstraintWriter& at) -> diag::Result<void> {
+    auto loops = LowerForeachLoops(
+        at.Lowerer(), at.Frame(), std::nullopt, foreach.array,
+        foreach.loop_vars,
+        [&](const WalkFrame& in, BreakTarget&) -> diag::Result<mir::Block> {
+          mir::Block pass;
+          if (auto r = LowerConstraintInto(
+                  at.Within(in.WithBlock(&pass), foreach.loop_vars),
+                  foreach.body, guard);
+              !r) {
+            return std::unexpected(std::move(r.error()));
+          }
+          return pass;
+        });
+    if (!loops) return std::unexpected(std::move(loops.error()));
+    at.Block().AppendStmt(*std::move(loops));
+    return {};
+  };
+  // No one storage is the array where the call chooses a position on the way to
+  // it, and its indices are then its declaration's, so it has no size to wait
+  // for either.
+  if (ChosenSelectOf(w, foreach.array).has_value()) {
+    return each(w);
+  }
+  auto array = PlaceOf(w, foreach.array);
+  if (!array) return std::unexpected(std::move(array.error()));
+  const auto* variable = std::get_if<VariablePlace>(&*array);
+  if (variable == nullptr) {
+    return each(w);
+  }
+  return WhereSizeIsOpen(
+      w, *array, HirExpr(w, foreach.array).type, WaitsForSize(),
+      [&](const ConstraintWriter& at) -> diag::Result<void> {
+        at.Effect(
+            BuiltinFn::kConstraintEnterIteration,
+            {ReferenceTo(at, *variable).Reference(at.Block())});
+        if (auto r = each(at); !r) return r;
+        at.Effect(BuiltinFn::kConstraintLeaveIteration, {});
+        return {};
+      });
+}
+
+// `foreach` written where `w` is, under `guard`, and `missing` where its array
+// is reached through a read that finds nothing.
+auto LowerForeachInto(
+    const ConstraintWriter& w, const hir::ForeachConstraint& foreach,
+    std::optional<mir::LocalId> guard, const TermStatement& missing)
+    -> diag::Result<void>;
+
+// `foreach` where `entry`, on the way to its array, is an element of an
+// associative array at a key the call does not choose: iterated with `entry`
+// standing for what a read of it names, so that iterating adds no entry (LRM
+// 7.8.7, 7.9.11).
+auto LowerForeachThroughEntryInto(
+    const ConstraintWriter& w, const hir::ForeachConstraint& foreach,
+    const PositionedElement& entry, std::optional<mir::LocalId> guard,
+    const TermStatement& missing) -> diag::Result<void> {
+  const TermStatement fails = Failing(guard);
+  const PartStatement at_key =
+      [&](const ConstraintWriter& at) -> diag::Result<void> {
+    auto from = PlaceOf(at, entry.from);
+    if (!from) return std::unexpected(std::move(from.error()));
+    auto key = PositionReadNow(at, entry, *from);
+    if (!key) return std::unexpected(std::move(key.error()));
+    return WithBound(
+        at, entry.index.expr, *key,
+        [&](const ConstraintWriter& keyed) -> diag::Result<void> {
+          const mir::LocalId absent = keyed.Bind(
+              MirTypeOf(keyed, entry.select),
+              AbsentElement(keyed, entry, *from));
+          auto held = HoldsBoundPosition(keyed, entry, *from);
+          if (!held) return std::unexpected(std::move(held.error()));
+          return WithEntryOrAbsent(
+              keyed, entry, *from, absent, *held,
+              [&](const ConstraintWriter& named) {
+                return LowerForeachInto(named, foreach, guard, missing);
+              });
+        });
+  };
+  return WhereNamed(
+      w, entry.from, 1,
+      [&](const ConstraintWriter& at) {
+        return WhereEvaluable(at, entry.index.expr, at_key, fails);
+      },
+      missing, fails);
+}
+
+// The way to the array is settled one select at a time, the one nearest where
+// it begins first. Where the indices are the array's own to say and it is
+// reached at a position the call may choose, it is the one at whichever
+// position the answer takes: each array some position reaches is iterated under
+// the condition that the answer takes that position, and one no object holds
+// has no element (LRM 8.4, 18.5.7). At a key an associative array does not hold
+// it is the array its `default:` clause gives (LRM 7.9.11), and past any other
+// array it is an empty one (LRM 7.4.5). The body is written once, whether the
+// position is chosen or is held by then.
+auto LowerForeachInto(
+    const ConstraintWriter& w, const hir::ForeachConstraint& foreach,
+    std::optional<mir::LocalId> guard, const TermStatement& missing)
+    -> diag::Result<void> {
+  const TermStatement fails = Failing(guard);
+  const std::optional<PositionedElement> element =
+      ChosenSelectOf(w, foreach.array);
+  if (const std::optional<PositionedElement> entry = EntrySelectOf(
+          w, element.has_value() ? element->from : foreach.array)) {
+    return LowerForeachThroughEntryInto(w, foreach, *entry, guard, missing);
+  }
+  if (!element.has_value() ||
+      !ForeachReadsArray(
+          w.Lowerer().Owner(), HirExpr(w, foreach.array).type,
+          foreach.loop_vars)) {
+    return WhereNamed(
+        w, foreach.array, 1,
+        [&](const ConstraintWriter& at) {
+          return LowerForeachLoopsInto(at, foreach, guard);
+        },
+        missing, fails);
+  }
+  const hir::ExprId index = element->index.expr;
+  const bool keyed = w.Lowerer()
+                         .Owner()
+                         .Hir()
+                         .types.Get(HirExpr(w, element->from).type)
+                         .Is<hir::AssociativeArrayType>();
+  const PartStatement at_each_position =
+      [&](const ConstraintWriter& at) -> diag::Result<void> {
+    auto from = PlaceOf(at, element->from);
+    if (!from) return std::unexpected(std::move(from.error()));
+    auto index_term = IndexTerm(at, *element, *from);
+    if (!index_term) return std::unexpected(std::move(index_term.error()));
+    // Where the position is held, the answer takes it, so what reaching the
+    // array there meets fails the call.
+    auto reached = ByIndexChoice(
+        at, index, *index_term, 1, StatesNothing(),
+        [&](const ConstraintWriter& held, mir::ExprId position) {
+          return WithBound(
+              held, index, position, [&](const ConstraintWriter& in) {
+                return WhereNamed(
+                    in, foreach.array, 1, StatesNothing(), missing, fails);
+              });
+        },
+        fails);
+    if (!reached) return reached;
+    return WhereKnown(
+        at, *index_term,
+        [&](const ConstraintWriter& known) -> diag::Result<void> {
+          const mir::TypeId term_type = known.Unit().builtins.machine_int64;
+          // The array one pass reaches, iterated under the condition the local
+          // `taken` holds, while which the index reads as `position` does.
+          const auto iterate = [&](const ConstraintWriter& in,
+                                   mir::LocalId taken, mir::LocalId position) {
+            const mir::LocalId there = GuardWithin(
+                in, guard,
+                SymbolicValue{
+                    .term = in.ReadTerm(taken),
+                    .type = in.Unit().builtins.bit1});
+            return WhereAdmitted(
+                in, there,
+                [&](const ConstraintWriter& admitted) -> diag::Result<void> {
+                  admitted.Effect(
+                      BuiltinFn::kConstraintEnterAssumption,
+                      {admitted.ReadTerm(*index_term),
+                       admitted.ReadTerm(position)});
+                  if (auto r = LowerForeachInto(
+                          admitted, foreach, there, IgnoringTerm());
+                      !r) {
+                    return r;
+                  }
+                  admitted.Effect(BuiltinFn::kConstraintLeaveAssumption, {});
+                  return {};
+                });
+          };
+          const auto takes = [&](const ConstraintWriter& in,
+                                 mir::LocalId position) {
+            return in.Term(
+                BuiltinFn::kConstraintEqual,
+                {in.ReadTerm(*index_term), in.ReadTerm(position)});
+          };
+          if (!keyed) {
+            return AtEachPosition(
+                known, *element, *from,
+                [&](const ConstraintWriter& in) -> diag::Result<void> {
+                  auto here = TermOf(in, index);
+                  if (!here) return std::unexpected(std::move(here.error()));
+                  const mir::LocalId position = in.Bind(term_type, *here);
+                  return iterate(
+                      in, in.Bind(term_type, takes(in, position)), position);
+                });
+          }
+          // Whether the answer takes none of the keys visited so far, which is
+          // what the pass for a key not held is stated under; the index is then
+          // no one key, and reads as itself.
+          const mir::LocalId none =
+              known.Bind(term_type, NumberTermOfWidth(known, 1, 1));
+          return AtEachEntryAndAbsent(
+              known, *element, *from,
+              [&](const ConstraintWriter& in,
+                  mir::LocalId held) -> diag::Result<void> {
+                const mir::LocalId taken =
+                    in.Bind(term_type, in.ReadTerm(none));
+                const mir::LocalId position =
+                    in.Bind(term_type, in.ReadTerm(*index_term));
+                auto entry = WhereHolds(
+                    in,
+                    in.Block().ReadLocal(held, in.Unit().builtins.machine_bool),
+                    [&](const ConstraintWriter& at) -> diag::Result<void> {
+                      auto here = TermOf(at, index);
+                      if (!here)
+                        return std::unexpected(std::move(here.error()));
+                      at.AssignTerm(position, *here);
+                      at.AssignTerm(taken, takes(at, position));
+                      at.AssignTerm(
+                          none, at.Term(
+                                    BuiltinFn::kConstraintLogicalAnd,
+                                    {at.ReadTerm(none),
+                                     at.Term(
+                                         BuiltinFn::kConstraintLogicalNot,
+                                         {at.ReadTerm(taken)})}));
+                      return {};
+                    },
+                    StatesNothing());
+                if (!entry) return entry;
+                return iterate(in, taken, position);
+              });
+        },
+        StatesNothing());
+  };
+  // Which arrays the positions reach is not settled while the size of what
+  // holds them is open.
+  return WhereNamed(
+      w, element->from, 1,
+      [&](const ConstraintWriter& at) -> diag::Result<void> {
+        auto from = PlaceOf(at, element->from);
+        if (!from) return std::unexpected(std::move(from.error()));
+        return WhereSizeIsOpen(
+            at, *from, HirExpr(at, element->from).type, WaitsForSize(),
+            at_each_position);
+      },
+      missing, fails);
 }
 
 auto LowerConstraintInto(
@@ -170,24 +441,18 @@ auto LowerConstraintInto(
             if (!term) return std::unexpected(std::move(term.error()));
             const mir::LocalId held =
                 w.Bind(w.Unit().builtins.machine_int64, *term);
-            mir::Block evaluated;
-            const ConstraintWriter in_evaluated =
-                w.At(w.Frame().WithBlock(&evaluated));
-            std::vector<mir::LocalId> named;
-            if (auto r = NamedDirectly(in_evaluated, c.condition, named); !r) {
-              return r;
-            }
-            in_evaluated.Effect(
-                BuiltinFn::kConstraintPrefer,
-                {Guarded(in_evaluated, guard, in_evaluated.ReadTerm(held)),
-                 PrimaryList(in_evaluated, named)});
-            w.Block().AppendIfThen(
-                w.Call(
-                    BuiltinFn::kConstraintAdmits,
-                    {w.Problem(), w.ReadTerm(held)},
-                    w.Unit().builtins.machine_bool),
-                std::move(evaluated));
-            return {};
+            return WhereAdmitted(
+                w, held, [&](const ConstraintWriter& at) -> diag::Result<void> {
+                  std::vector<mir::LocalId> named;
+                  if (auto r = NamedDirectly(at, c.condition, named); !r) {
+                    return r;
+                  }
+                  at.Effect(
+                      BuiltinFn::kConstraintPrefer,
+                      {Guarded(at, guard, at.ReadTerm(held)),
+                       PrimaryList(at, named)});
+                  return {};
+                });
           },
           // LRM 18.5.3: each item's bounds at the subject's width, compared
           // as the subject is, and its weight as the value it reads. A soft
@@ -310,13 +575,19 @@ auto LowerConstraintInto(
                 member(w, *term, always(w));
                 continue;
               }
+              auto element_width = SingularElementWidth(w, item);
+              if (!element_width) {
+                return std::unexpected(std::move(element_width.error()));
+              }
               // An array that cannot be reached, or one past the elements the
-              // call chooses, cannot be evaluated (LRM 18.5.12), which the set
-              // is told as a member of it.
-              const ErrorStatement member_error =
+              // call chooses, cannot be evaluated (LRM 18.5.12), and which
+              // array a name through a computed value names is not known until
+              // the value is (LRM 18.5.11). The set is told of either as one
+              // member standing for the array's elements.
+              const TermStatement stand_in =
                   [&](const ConstraintWriter& at,
-                      mir::ExprId error) -> diag::Result<void> {
-                member(at, error, always(at));
+                      mir::ExprId term) -> diag::Result<void> {
+                member(at, term, always(at));
                 return {};
               };
               // The members the array `item` names stand for, each a member
@@ -360,9 +631,7 @@ auto LowerConstraintInto(
                             in,
                             in.Term(
                                 BuiltinFn::kConstraintUnknown,
-                                {NumberTermOfWidth(
-                                    in, 0,
-                                    SingularElementWidth(in, named.type))}),
+                                {NumberTermOfWidth(in, 0, *element_width)}),
                             present);
                         return {};
                       });
@@ -421,12 +690,7 @@ auto LowerConstraintInto(
                             // array gives (LRM 7.4.5).
                             return WithBound(
                                 x, element->select,
-                                BuildAbsentElementExpr(
-                                    x.Lowerer().Owner(), x.Frame(),
-                                    HirExpr(x, element->from).type,
-                                    NamedIn(
-                                        x.Unit(), PathOf(*array), x.Block()),
-                                    MirTypeOf(x, element->select)),
+                                AbsentElement(x, *element, *array),
                                 [&](const ConstraintWriter& y) {
                                   return walk_where(
                                       y,
@@ -444,11 +708,7 @@ auto LowerConstraintInto(
                                 x,
                                 x.Term(
                                     BuiltinFn::kConstraintUnknown,
-                                    {NumberTermOfWidth(
-                                        x, 0,
-                                        SingularElementWidth(
-                                            x, HirExpr(x, element->select)
-                                                   .type))}),
+                                    {NumberTermOfWidth(x, 0, *element_width)}),
                                 x.ReadTerm(past));
                             return {};
                           });
@@ -461,7 +721,7 @@ auto LowerConstraintInto(
                             return WithoutElement(
                                 x, *element, *array, held,
                                 [&](const ConstraintWriter& y) {
-                                  return member_error(
+                                  return stand_in(
                                       y, NoElementTerm(y, element->select));
                                 });
                           });
@@ -473,8 +733,8 @@ auto LowerConstraintInto(
                             at.Unit().builtins.machine_int64,
                             NumberTermOfWidth(at, 1, 1)));
               };
-              if (auto r =
-                      WhereNamed(w, item, walk, member_error, member_error);
+              if (auto r = WhereNamed(
+                      w, item, *element_width, walk, stand_in, stand_in);
                   !r) {
                 return r;
               }
@@ -484,61 +744,10 @@ auto LowerConstraintInto(
                 {w.ReadTerm(set), GuardTerm(w, guard)});
             return {};
           },
-          // LRM 18.5.7: the body once for each tuple of indices, in the loops
-          // a `foreach` statement over the array has, over the elements the
-          // array holds once a step has chosen and held its size, which until
-          // then the constraint waits for (LRM 18.5.7.1). While it is stated,
-          // a read past those elements cannot be evaluated. An array that
-          // cannot be reached cannot be iterated, which fails the call where
-          // the constraint applies (LRM 18.5.12).
-          [&](const hir::ForeachConstraint& c) -> diag::Result<void> {
-            const PartStatement each =
-                [&](const ConstraintWriter& at) -> diag::Result<void> {
-              auto loops = LowerForeachLoops(
-                  at.Lowerer(), at.Frame(), std::nullopt, c.array, c.loop_vars,
-                  [&](const WalkFrame& in,
-                      BreakTarget&) -> diag::Result<mir::Block> {
-                    mir::Block pass;
-                    if (auto r = LowerConstraintInto(
-                            at.Within(in.WithBlock(&pass), c.loop_vars), c.body,
-                            guard);
-                        !r) {
-                      return std::unexpected(std::move(r.error()));
-                    }
-                    return pass;
-                  });
-              if (!loops) return std::unexpected(std::move(loops.error()));
-              at.Block().AppendStmt(*std::move(loops));
-              return {};
-            };
-            const PartStatement once_sized =
-                [&](const ConstraintWriter& at) -> diag::Result<void> {
-              auto array = PlaceOf(at, c.array);
-              if (!array) return std::unexpected(std::move(array.error()));
-              const auto* variable = std::get_if<VariablePlace>(&*array);
-              if (variable == nullptr) {
-                return each(at);
-              }
-              const auto reference = [&](const ConstraintWriter& in) {
-                return ReferenceTo(in, *variable).Reference(in.Block());
-              };
-              return WhereSizeIsOpen(
-                  at, *array, HirExpr(at, c.array).type,
-                  [](const ConstraintWriter& in,
-                     const VariablePlace& sized) -> diag::Result<void> {
-                    IterationWaits(in, sized);
-                    return {};
-                  },
-                  [&](const ConstraintWriter& in) -> diag::Result<void> {
-                    in.Effect(
-                        BuiltinFn::kConstraintEnterIteration, {reference(in)});
-                    if (auto r = each(in); !r) return r;
-                    in.Effect(BuiltinFn::kConstraintLeaveIteration, {});
-                    return {};
-                  });
-            };
-            const ErrorStatement fails = Failing(guard);
-            return WhereNamed(w, c.array, once_sized, fails, fails);
+          // An array that cannot be reached cannot be iterated, which fails the
+          // call where the constraint applies (LRM 18.5.12).
+          [&](const hir::ForeachConstraint& c) {
+            return LowerForeachInto(w, c, guard, Failing(guard));
           },
           // LRM 18.5.9: every item of the first list before every item of
           // the second. An item reached through a null handle, or as a member
@@ -546,7 +755,7 @@ auto LowerConstraintInto(
           // position cannot be evaluated fails the call (LRM 8.4, 11.9,
           // 18.5.12).
           [&](const hir::SolveBeforeConstraint& c) -> diag::Result<void> {
-            const ErrorStatement fails = Failing(guard);
+            const TermStatement fails = Failing(guard);
             const auto primaries = [&](std::span<const hir::ExprId> items)
                 -> diag::Result<std::vector<mir::LocalId>> {
               std::vector<mir::LocalId> out;

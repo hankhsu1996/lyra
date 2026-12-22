@@ -9,7 +9,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -1053,16 +1052,12 @@ auto CovergroupOf(const CoverageItemRef& item) -> CovergroupId {
 void RequireCoverageItem(
     const CompilationUnit& unit, const CoverageItemRef& item, const auto& by,
     std::vector<std::string>& lines) {
-  const auto [covergroup, position, is_cross] = std::visit(
+  const CovergroupId covergroup = CovergroupOf(item);
+  const std::string_view kind = std::visit(
       Overloaded{
-          [](const CoverpointRef& point) {
-            return std::tuple{point.covergroup, point.coverpoint.value, false};
-          },
-          [](const CrossRef& cross) {
-            return std::tuple{cross.covergroup, cross.cross.value, true};
-          }},
+          [](const CoverpointRef&) -> std::string_view { return "coverpoint"; },
+          [](const CrossRef&) -> std::string_view { return "cross"; }},
       item);
-  const std::string_view kind = is_cross ? "cross" : "coverpoint";
   if (covergroup.value >= unit.covergroups.size() ||
       !unit.covergroups.IsPublished(covergroup)) {
     lines.push_back(
@@ -1073,8 +1068,24 @@ void RequireCoverageItem(
     return;
   }
   const PublishedCovergroup& published = unit.covergroups.Published(covergroup);
-  if (position >=
-      (is_cross ? published.cross_count : published.coverpoints.size())) {
+  struct Place {
+    std::size_t position;
+    std::size_t declared;
+  };
+  const auto [position, declared] = std::visit(
+      Overloaded{
+          [&](const CoverpointRef& point) {
+            return Place{
+                .position = point.coverpoint.value,
+                .declared = published.coverpoints.size()};
+          },
+          [&](const CrossRef& cross) {
+            return Place{
+                .position = cross.cross.value,
+                .declared = published.cross_count};
+          }},
+      item);
+  if (position >= declared) {
     lines.push_back(
         std::format(
             "hir verify: {} names {} {} of covergroup '{}', which declares no "

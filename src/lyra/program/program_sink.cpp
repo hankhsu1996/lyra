@@ -1208,6 +1208,7 @@ void BindValueEntries(const auto& add) {
       &lyra_rt_constraint_primary_no_part);
   add("lyra_rt_constraint_primary_placed_by",
       &lyra_rt_constraint_primary_placed_by);
+  add("lyra_rt_constraint_primary_may_be", &lyra_rt_constraint_primary_may_be);
   add("lyra_rt_constraint_no_object", &lyra_rt_constraint_no_object);
   add("lyra_rt_constraint_no_element", &lyra_rt_constraint_no_element);
   add("lyra_rt_constraint_wrong_tag", &lyra_rt_constraint_wrong_tag);
@@ -1220,6 +1221,10 @@ void BindValueEntries(const auto& add) {
       &lyra_rt_constraint_enter_iteration);
   add("lyra_rt_constraint_leave_iteration",
       &lyra_rt_constraint_leave_iteration);
+  add("lyra_rt_constraint_enter_assumption",
+      &lyra_rt_constraint_enter_assumption);
+  add("lyra_rt_constraint_leave_assumption",
+      &lyra_rt_constraint_leave_assumption);
   add("lyra_rt_constraint_past_end_fails", &lyra_rt_constraint_past_end_fails);
   add("lyra_rt_constraint_admits", &lyra_rt_constraint_admits);
   add("lyra_rt_constraint_held_as", &lyra_rt_constraint_held_as);
@@ -1239,7 +1244,15 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_constraint_unique_member", &lyra_rt_constraint_unique_member);
   add("lyra_rt_constraint_unique_require", &lyra_rt_constraint_unique_require);
   add("lyra_rt_constraint_array_size", &lyra_rt_constraint_array_size);
-  add("lyra_rt_constraint_want", &lyra_rt_constraint_want);
+  add("lyra_rt_constraint_computation", &lyra_rt_constraint_computation);
+  add("lyra_rt_constraint_computation_reads",
+      &lyra_rt_constraint_computation_reads);
+  add("lyra_rt_constraint_computation_ready",
+      &lyra_rt_constraint_computation_ready);
+  add("lyra_rt_constraint_computation_unknown",
+      &lyra_rt_constraint_computation_unknown);
+  add("lyra_rt_constraint_known", &lyra_rt_constraint_known);
+  add("lyra_rt_constraint_unnamed_part", &lyra_rt_constraint_unnamed_part);
   add("lyra_rt_randomize_next_step", &lyra_rt_randomize_next_step);
   add("lyra_rt_rand_mode_set", &lyra_rt_rand_mode_set);
   add("lyra_rt_rand_mode_get", &lyra_rt_rand_mode_get);

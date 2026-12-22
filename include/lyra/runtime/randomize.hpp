@@ -301,6 +301,11 @@ void ConstraintEnterIteration(
   ConstraintEnterIteration(problem, array.Erased());
 }
 void ConstraintLeaveIteration(const value::ObjectRef& problem);
+// The constraints stated between entering and leaving are of the answers that
+// give `term` the value of `value`.
+void ConstraintEnterAssumption(
+    const value::ObjectRef& problem, std::int64_t term, std::int64_t value);
+void ConstraintLeaveAssumption(const value::ObjectRef& problem);
 // Whether reading an element the array `array` names does not hold is an
 // evaluation error (LRM 18.5.12).
 [[nodiscard]] auto ConstraintPastEndFails(
@@ -324,12 +329,32 @@ template <value::LyraValue T>
 
 // Ends a statement of the description, answering whether the call takes a
 // step and states it again: grows an array the constraints read past, or
-// chooses and holds what a function is handed (LRM 18.5.11), a size an
+// chooses and holds what a computed value reads (LRM 18.5.11), a size an
 // iteration waits for (LRM 18.5.7.1), or an answer's size past what its array
 // holds; otherwise draws the answer.
 [[nodiscard]] auto RandomizeNextStep(const value::ObjectRef& problem) -> bool;
-// The variable `variable` is handed to a function a constraint calls.
-void ConstraintWant(const value::ObjectRef& p, std::int64_t variable);
+// A value the program computes from random variables where a constraint is
+// evaluated, a function's answer among them (LRM 18.5.11): begun, and the term
+// of each random variable it reads, or of another such value it is reached
+// through, named to it; whether all it reads is chosen, so that it is
+// computed; and the term standing for it, `width` bits wide, until it is.
+[[nodiscard]] auto ConstraintComputation(const value::ObjectRef& p)
+    -> std::int64_t;
+void ConstraintComputationReads(
+    const value::ObjectRef& p, std::int64_t computation, std::int64_t term);
+[[nodiscard]] auto ConstraintComputationReady(
+    const value::ObjectRef& p, std::int64_t computation) -> bool;
+[[nodiscard]] auto ConstraintComputationUnknown(
+    const value::ObjectRef& p, std::int64_t computation, std::int64_t width)
+    -> std::int64_t;
+// Whether `term` has a value that reads no such value still to be computed,
+// and, where it does not, what a name gives, `width` bits wide, whose part
+// follows from it.
+[[nodiscard]] auto ConstraintKnown(const value::ObjectRef& p, std::int64_t term)
+    -> bool;
+[[nodiscard]] auto ConstraintUnnamedPart(
+    const value::ObjectRef& p, std::int64_t why, std::int64_t width)
+    -> std::int64_t;
 
 [[nodiscard]] auto ConstraintConstantErased(
     const value::ObjectRef& problem, const void* value,
@@ -463,8 +488,10 @@ template <value::LyraValue D>
 }
 [[nodiscard]] auto ConstraintPrimaryNoPart(const value::ObjectRef& p)
     -> std::int64_t;
-void ConstraintPrimaryPlacedBy(
-    const value::ObjectRef& p, std::int64_t primary, std::int64_t position);
+[[nodiscard]] auto ConstraintPrimaryPlacedBy(
+    const value::ObjectRef& p, std::int64_t position) -> std::int64_t;
+void ConstraintPrimaryMayBe(
+    const value::ObjectRef& p, std::int64_t placed, std::int64_t part);
 
 // Whether the constraints under the guard `guard` are stated (LRM 18.5.12).
 [[nodiscard]] auto ConstraintAdmits(

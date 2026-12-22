@@ -10,7 +10,6 @@
 #include <numeric>
 #include <optional>
 #include <span>
-#include <tuple>
 #include <util.h>
 #include <utility>
 #include <vector>
@@ -584,10 +583,16 @@ auto ConstraintBdd::Build(
       Node{.level = out.levels_, .low = 1, .high = 1}};
   out.counts_ = {Natural{}, Natural{1}};
   std::map<std::pair<DdNode*, bool>, std::uint32_t> copied;
-  // Each entry is a node and whether its edge is negated, and whether its
-  // children are copied already.
-  std::vector<std::tuple<DdNode*, bool, bool>> stack{
-      {Cudd_Regular(projected), Cudd_IsComplement(projected), false}};
+  // A node read through an edge that may be negated.
+  struct Visit {
+    DdNode* node;
+    bool negated;
+    bool children_copied;
+  };
+  std::vector<Visit> stack{
+      {.node = Cudd_Regular(projected),
+       .negated = Cudd_IsComplement(projected) != 0,
+       .children_copied = false}};
   const auto copy_of = [&](DdNode* node, bool negated) -> std::uint32_t {
     if (Cudd_IsConstant(node) != 0) {
       // The constant node is true, and false read negated.
@@ -596,7 +601,7 @@ auto ConstraintBdd::Build(
     return copied.at({node, negated});
   };
   while (!stack.empty()) {
-    const auto [node, negated, children_done] = stack.back();
+    const auto [node, negated, children_copied] = stack.back();
     stack.pop_back();
     if (Cudd_IsConstant(node) != 0 || copied.contains({node, negated})) {
       continue;
@@ -605,10 +610,17 @@ auto ConstraintBdd::Build(
     DdNode* const else_child = Cudd_E(node);
     const bool then_negated = negated != (Cudd_IsComplement(then_child) != 0);
     const bool else_negated = negated != (Cudd_IsComplement(else_child) != 0);
-    if (!children_done) {
-      stack.emplace_back(node, negated, true);
-      stack.emplace_back(Cudd_Regular(then_child), then_negated, false);
-      stack.emplace_back(Cudd_Regular(else_child), else_negated, false);
+    if (!children_copied) {
+      stack.push_back(
+          {.node = node, .negated = negated, .children_copied = true});
+      stack.push_back(
+          {.node = Cudd_Regular(then_child),
+           .negated = then_negated,
+           .children_copied = false});
+      stack.push_back(
+          {.node = Cudd_Regular(else_child),
+           .negated = else_negated,
+           .children_copied = false});
       continue;
     }
     const std::uint32_t high = copy_of(Cudd_Regular(then_child), then_negated);

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <expected>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <variant>
@@ -276,6 +277,23 @@ auto BuildLevelLoopStmt(
 
 }  // namespace
 
+auto ForeachReadsArray(
+    const UnitLowerer& unit_lowerer, hir::TypeId type,
+    std::span<const std::optional<hir::ProceduralVarId>> loop_vars) -> bool {
+  std::optional<hir::TypeId> iterated = type;
+  for (const std::optional<hir::ProceduralVarId>& var : loop_vars) {
+    if (!iterated.has_value()) {
+      return false;
+    }
+    const Dimension dimension = DimensionOf(unit_lowerer, *iterated);
+    if (var.has_value() && ReadsTheArray(dimension.indices)) {
+      return true;
+    }
+    iterated = dimension.element;
+  }
+  return false;
+}
+
 auto IndexTypeOf(const UnitLowerer& unit_lowerer, hir::TypeId type)
     -> std::optional<mir::TypeId> {
   const auto* associative =
@@ -430,7 +448,6 @@ auto LowerForeachLoops(
 
   std::vector<Level> levels;
   std::optional<hir::TypeId> iterated = array.type;
-  bool reads_array = false;
   for (std::size_t position = 0; position < loop_vars_listed.size();
        ++position) {
     if (!iterated.has_value()) {
@@ -445,7 +462,6 @@ auto LowerForeachLoops(
       continue;
     }
     const hir::ProceduralVarId var = *loop_vars_listed[position];
-    reads_array = reads_array || ReadsTheArray(dimension.indices);
     levels.push_back(
         Level{
             .position = position,
@@ -482,7 +498,7 @@ auto LowerForeachLoops(
   // once, ahead of every loop, and each dimension that reads it names the
   // result.
   std::optional<SettledPath> settled_array;
-  if (reads_array) {
+  if (ForeachReadsArray(unit_lowerer, array.type, loop_vars_listed)) {
     auto base = EvaluateSelectedBase(process, wrapper_frame, array_id);
     if (!base) return std::unexpected(std::move(base.error()));
     settled_array = std::move(base->path);

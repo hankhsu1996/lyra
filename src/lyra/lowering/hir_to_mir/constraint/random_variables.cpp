@@ -22,6 +22,7 @@
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_definition.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
+#include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/callee_interface.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/constraint/constraint_writer.hpp"
@@ -31,6 +32,7 @@
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/type.hpp"
@@ -57,12 +59,25 @@ auto PositionOf(const ConstraintWriter& w, hir::ExprId expr) -> Position {
       .expr = expr, .chosen = IsIntegral(w, expr) && MentionsVariable(w, expr)};
 }
 
-// The root `id` is where a name's selects begin there. An expression the frame
-// binds stands for the value it was bound to.
+// The root an expression the frame binds is: the storage it names where it is
+// bound to a reference, and otherwise the value it was bound to.
+auto BoundRoot(const ConstraintWriter& w, hir::ExprId id) -> Root {
+  const BoundExpr& bound =
+      *std::ranges::find(w.Frame().bound_exprs, id, &BoundExpr::expr);
+  CallableBindings& bindings = *w.Frame().bindings;
+  const mir::TypeId held =
+      bindings.TypeOf(bindings.EnsureCarrier(bound.origin));
+  if (w.Unit().types.Get(held).FindValueType().has_value()) {
+    return StorageRoot{};
+  }
+  return HeldValueRoot{};
+}
+
+// The root `id` is where a name's selects begin there.
 auto RootOf(const ConstraintWriter& w, hir::ExprId id) -> Root {
   const hir::Expr& expr = HirExpr(w, id);
   if (w.Frame().Binds(id)) {
-    return HeldValueRoot{};
+    return BoundRoot(w, id);
   }
   const auto* primary = std::get_if<hir::PrimaryExpr>(&expr.data);
   if (primary == nullptr) {
@@ -174,23 +189,26 @@ auto LiesInVariable(
       root);
 }
 
-// What a method reads of `receiver`, the string, array or object it acts on,
-// that a variable of the problem may stand in, for a method that is not an
-// operation over integral values. Of those such a method reads
-// characters, keys, a length or the object's state, none a value the call
-// chooses (LRM 18.4); the size of an array the call chooses is asked by
-// `size()`, which names the array (LRM 18.5.7.1). So a receiver is read only
-// for how it is reached: the positions its selects are taken at, and the
-// value they begin from where that is computed rather than named.
-auto ReceiverReads(const ConstraintWriter& w, hir::ExprId receiver)
+// What reaching the part `name` names reads, that a variable of the problem may
+// stand in: the positions its selects are taken at, the value they begin from
+// where that is computed rather than named, and the one a static member is
+// named through. It is all that is read of the string, array or object a method
+// acts on, where the method is not an operation over integral values: such a
+// method reads characters, keys, a length or the object's state, none a value
+// the call chooses (LRM 18.4), and the size of an array the call chooses is
+// asked by `size()`, which names the array (LRM 18.5.7.1).
+auto ReachReads(const ConstraintWriter& w, hir::ExprId name)
     -> std::vector<hir::ExprId> {
-  const Reach reach = ReachOf(w, receiver);
+  const Reach reach = ReachOf(w, name);
   std::vector<hir::ExprId> reads;
   for (const Position& position : PositionsOf(w, reach)) {
     reads.push_back(position.expr);
   }
   if (const auto* temporary = std::get_if<TemporaryRoot>(&reach.root)) {
     reads.push_back(temporary->expr);
+  }
+  if (reach.ignored.has_value()) {
+    reads.push_back(*reach.ignored);
   }
   return reads;
 }
@@ -322,16 +340,17 @@ auto SelectsPart(const ConstraintWriter& w, const hir::Projection& projection)
 auto ReachOf(const ConstraintWriter& w, hir::ExprId name) -> Reach {
   if (w.Frame().Binds(name)) {
     return Reach{
-        .root = HeldValueRoot{}, .projections = {}, .ignored = std::nullopt};
+        .root = BoundRoot(w, name), .projections = {}, .ignored = std::nullopt};
   }
   hir::Place place = hir::PlaceOf(w.Lowerer().HirExprs(), name);
   const auto bound = std::ranges::find_if(
       place.projections,
       [&](const hir::Projection& p) { return w.Frame().Binds(p.from); });
   if (bound != place.projections.end()) {
+    const Root root = BoundRoot(w, bound->from);
     place.projections.erase(std::next(bound), place.projections.end());
     return Reach{
-        .root = HeldValueRoot{},
+        .root = root,
         .projections = std::move(place.projections),
         .ignored = std::nullopt};
   }
@@ -438,7 +457,7 @@ auto Operands(const ConstraintWriter& w, hir::ExprId id)
           [&](const hir::CallExpr& e) -> std::vector<hir::ExprId> {
             std::vector<hir::ExprId> out;
             if (const auto* m = std::get_if<hir::MethodCallRef>(&e.callee)) {
-              out = ReceiverReads(w, m->receiver);
+              out = ReachReads(w, m->receiver);
             }
             // An operation over integral values reads the bits of the value
             // it is handed, which a variable of the problem may be, as an
@@ -447,7 +466,7 @@ auto Operands(const ConstraintWriter& w, hir::ExprId id)
                 m != nullptr && m->receiver.has_value()) {
               out = support::RuntimeEntryOf(m->method).integral.has_value()
                         ? std::vector<hir::ExprId>{*m->receiver}
-                        : ReceiverReads(w, *m->receiver);
+                        : ReachReads(w, *m->receiver);
             }
             for (const std::optional<hir::ExprId>& argument : e.arguments) {
               if (argument.has_value()) out.push_back(*argument);
@@ -468,12 +487,10 @@ auto Operands(const ConstraintWriter& w, hir::ExprId id)
           [&](const hir::ElementSelectExpr&) { return evaluated(); },
           [&](const hir::RangeSelectExpr&) { return evaluated(); },
           [&](const hir::MemberAccessExpr&) { return evaluated(); },
-          [](const hir::ClassPropertyAccessExpr&) -> std::vector<hir::ExprId> {
-            return {};
+          [&](const hir::ClassPropertyAccessExpr&) {
+            return ReachReads(w, id);
           },
-          [](const hir::StaticMemberAccessExpr& e) -> std::vector<hir::ExprId> {
-            return {e.member};
-          },
+          [&](const hir::StaticMemberAccessExpr&) { return evaluated(); },
           [](const hir::InterfaceMemberAccessExpr&)
               -> std::vector<hir::ExprId> { return {}; },
           [](const hir::InterfaceInstanceAccessExpr&)
@@ -684,6 +701,41 @@ auto PositionedElementOf(const ConstraintWriter& w, hir::ExprId id)
           .select = projection.select,
           .from = projection.from,
           .index = PositionOf(w, p->index)};
+    }
+  }
+  return found;
+}
+
+auto EntrySelectOf(const ConstraintWriter& w, hir::ExprId name)
+    -> std::optional<PositionedElement> {
+  std::optional<PositionedElement> found;
+  for (const hir::Projection& projection : ReachOf(w, name).projections) {
+    if (const auto* p = std::get_if<hir::IndexProjection>(&projection.kind);
+        p != nullptr && w.Lowerer()
+                            .Owner()
+                            .Hir()
+                            .types.Get(HirExpr(w, projection.from).type)
+                            .Is<hir::AssociativeArrayType>()) {
+      found = PositionedElement{
+          .select = projection.select,
+          .from = projection.from,
+          .index = PositionOf(w, p->index)};
+    }
+  }
+  return found;
+}
+
+auto ChosenSelectOf(const ConstraintWriter& w, hir::ExprId name)
+    -> std::optional<PositionedElement> {
+  std::optional<PositionedElement> found;
+  for (const hir::Projection& projection : ReachOf(w, name).projections) {
+    for (const Position& position : PositionsOf(w, projection)) {
+      if (position.chosen) {
+        found = PositionedElement{
+            .select = projection.select,
+            .from = projection.from,
+            .index = position};
+      }
     }
   }
   return found;

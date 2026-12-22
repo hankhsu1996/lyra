@@ -963,12 +963,39 @@ each element of it; 7.4.6 allows the comparison of two unpacked arrays; and 18.5
 whose argument reads random variables. A handle read as a condition takes the meaning of the nearest
 text allowed, `h != null` (8.4), as Lyra reads `if (h)` in a procedure. A subexpression whose type
 is not integral or real, and the truth of a condition of such a type, are no part of what the solver
-solves (18.3), so each is computed before the constraints are solved, as a function's answer is, and
-the random variables it reads are chosen first (18.5.11). Lyra carries them out that way. `pick` is
-chosen before `n`, so a call fails where the `pick` chosen leaves `n` no value; the text
-`if (pick) n inside {A}; else n inside {B};` (18.5.6) solves `pick` and `n` together, so write the
-`if`. `row` is chosen before `same` and `total` are, which then follow it. The truth of `h` is a
-state variable to the solver, which solves `a`, `b` and `x` together around it.
+solves (18.3), so each is a value the program computes, as a function's answer is, and the random
+variables it reads are chosen before the others of the constraint reading it (18.5.11). Lyra carries
+them out that way. `pick` is chosen before `n`, so a call fails where the `pick` chosen leaves `n`
+no value; the text `if (pick) n inside {A}; else n inside {B};` (18.5.6) solves `pick` and `n`
+together, so write the `if`. `row` is chosen before `same` and `total` are, which then follow it.
+The truth of `h` is a state variable to the solver, which solves `a`, `b` and `x` together around
+it.
+
+#### A `foreach` over an array an index selects
+
+```systemverilog
+class Rows;
+  rand int k;
+  int rows[int][];
+  constraint c { foreach (rows[k][j]) rows[k][j] != 7; }
+endclass
+```
+
+12.7.3 and 18.5.7.1: "Its argument is an identifier that designates any type of packed or unpacked
+array followed by a comma-separated list of loop variables". The grammar's identifier may carry a
+constant index on the names before its last one and none on the last (Syntax 23-7), so
+`foreach (rows[7][j])` is outside it, and an index that is not constant is outside it anywhere on
+the way. Forbidden.
+
+The front end accepts it with no diagnostic, reading the last brackets as the loop variables and
+every one before them as a select. What that selects is itself an array, since "A multidimensional
+array is an array of arrays" (7.4.4), so the meaning is the allowed text's: the loop iterates that
+array as `foreach` iterates one a name designates, and a procedure and a constraint read it alike.
+In a constraint an index a random variable decides selects the array at the position the answer
+takes, as the same select in an expression does (18.5.7.1, and _A member through a null handle at a
+position the call chooses_ below), and an element the array does not hold is what a read of it gives
+(7.4.5, 7.8.6, 7.9.11). Where the outer index is a loop's own, write the loop over both dimensions,
+`foreach (rows[i, j])`.
 
 ### Forbidden or not settled, accepted by the front end, and refused by Lyra
 
@@ -1507,6 +1534,37 @@ its first character at the left bound, a shorter text leaving zero elements afte
 one losing its last characters. A dynamic array or a queue takes one element per character, which no
 reading disputes.
 
+#### Which variables a function's argument is chosen before
+
+```systemverilog
+class C;
+  rand bit [3:0] operand;
+  rand bit [4:0] tag;
+  rand bit c;
+  function bit [4:0] got(bit [3:0] o); return o + 9; endfunction
+  constraint answer { tag == got(operand); }
+  constraint tie { c -> operand < 4; !c -> operand > 12; }
+endclass
+```
+
+18.5.11: "Random variables used as function arguments shall establish an implicit variable ordering
+or priority. Constraints that include only variables with higher priority are solved before other,
+lower priority constraints." Its example, `x <= F(y)`, "forces y to be solved before x", and it adds
+that "this subdivision can cause the overall constraints to fail". `operand` is of higher priority
+than `tag`; the clause does not say what priority `c` has, which no constraint reading an answer
+names. Were it lower, `operand` would be chosen without `tie`, and the call would fail wherever the
+value chosen is 4 to 12.
+
+Lyra gives an argument priority over the other random variables of each constraint that reads the
+answer, the guard the constraint is under included, and over no other variable: those are what the
+example orders, and only the constraint reading the answer needs the argument to be state. `tie`
+then names no variable of lower priority, so it is solved with `operand`, and the call never fails.
+A constraint naming both an argument and a variable below it, `{operand, tag} != 0` say, is of the
+lower priority and is solved after the argument is chosen, so a value chosen for the argument may
+leave it no answer. An ordering the program writes joins the same order, and one that closes a
+circle with it is an error of the call ("Circular dependencies created by the implicit variable
+ordering shall result in an error").
+
 #### Which constraints over an array's elements wait for its size
 
 ```systemverilog
@@ -1538,11 +1596,12 @@ makes its size a state variable: the size is chosen first against everything sta
 iteration would read standing for any value, and held, and the iteration is then stated over it, so
 only there may a call that has an answer fail. What is held is that size, with whatever an ordering
 puts before it; another size, and a variable ordered before something else, is chosen again with the
-elements. Every other constraint reading an element is solved with the size, so the call above never
-fails: it answers size 1. Write `solve ... before` where a further order is meant. Ordering an
-element before its array's size closes a circle through the size, which 18.5.9 forbids ("There shall
-be no circular dependencies in the ordering") and 18.5.11 makes an error where an implicit ordering
-closes it, so it is an error of the call, which says the size closed it.
+elements. Until the iteration is stated it may bear on any variable, so nothing but the size and
+what comes before it is held. Every other constraint reading an element is solved with the size, so
+the call above never fails: it answers size 1. Write `solve ... before` where a further order is
+meant. Ordering an element before its array's size closes a circle through the size, which 18.5.9
+forbids ("There shall be no circular dependencies in the ordering") and 18.5.11 makes an error where
+an implicit ordering closes it, so it is an error of the call, which says the size closed it.
 
 #### A position past the elements an array holds, where the call chooses its size
 

@@ -54,6 +54,14 @@ auto LowerForeachLoops(
     std::span<const std::optional<hir::ProceduralVarId>> loop_vars,
     const ForeachPass& pass) -> diag::Result<mir::Stmt>;
 
+// Whether a `foreach` over an array of `type` binding `loop_vars` reads the
+// array to know which indices it visits, as it does where some dimension it
+// iterates has a size or keys the running program holds, rather than a declared
+// range (LRM 12.7.3).
+[[nodiscard]] auto ForeachReadsArray(
+    const UnitLowerer& unit_lowerer, hir::TypeId type,
+    std::span<const std::optional<hir::ProceduralVarId>> loop_vars) -> bool;
+
 // The type an index of the outermost dimension of `type` is held in as a
 // `foreach` visits it: an associative array's index type, and an `int` for
 // every dimension indexed by position (LRM 12.7.3). An associative array whose

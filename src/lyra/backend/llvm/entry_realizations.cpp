@@ -1527,6 +1527,8 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kConstraintIterate:
     case support::BuiltinFn::kConstraintEnterIteration:
     case support::BuiltinFn::kConstraintLeaveIteration:
+    case support::BuiltinFn::kConstraintEnterAssumption:
+    case support::BuiltinFn::kConstraintLeaveAssumption:
     case support::BuiltinFn::kConstraintAdmits:
     case support::BuiltinFn::kConstraintHeldAs:
     case support::BuiltinFn::kConstraintUnselected:
@@ -1536,6 +1538,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kConstraintPrimaryEveryPart:
     case support::BuiltinFn::kConstraintPrimaryNoPart:
     case support::BuiltinFn::kConstraintPrimaryPlacedBy:
+    case support::BuiltinFn::kConstraintPrimaryMayBe:
     case support::BuiltinFn::kConstraintRequire:
     case support::BuiltinFn::kConstraintPrefer:
     case support::BuiltinFn::kConstraintDisableSoft:
@@ -1548,7 +1551,12 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kConstraintUniqueMember:
     case support::BuiltinFn::kConstraintUniqueRequire:
     case support::BuiltinFn::kConstraintArraySize:
-    case support::BuiltinFn::kConstraintWant:
+    case support::BuiltinFn::kConstraintComputation:
+    case support::BuiltinFn::kConstraintComputationReads:
+    case support::BuiltinFn::kConstraintComputationReady:
+    case support::BuiltinFn::kConstraintComputationUnknown:
+    case support::BuiltinFn::kConstraintKnown:
+    case support::BuiltinFn::kConstraintUnnamedPart:
     case support::BuiltinFn::kRandomizeNextStep:
     case support::BuiltinFn::kRandModeSet:
     case support::BuiltinFn::kRandModeGet:

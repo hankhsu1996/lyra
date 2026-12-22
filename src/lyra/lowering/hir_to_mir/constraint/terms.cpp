@@ -35,7 +35,6 @@
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
-#include "lyra/lowering/hir_to_mir/statement/foreach.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/value_range.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -74,12 +73,22 @@ auto SizeNow(const ConstraintWriter& w, const NamedReference& named)
           w.Unit().builtins.int_type)));
 }
 
+// How many bits the value `id` gives has, which must be integral for the solver
+// to hold it.
+auto IntegralWidthOf(const ConstraintWriter& w, hir::ExprId id)
+    -> diag::Result<std::int64_t> {
+  if (!IsIntegral(w, id)) {
+    return Unsupported(HirExpr(w, id).span, "a value that is not integral");
+  }
+  return WidthOf(w, id);
+}
+
 // The term of the value `id` gives, which no variable stands in, evaluated
 // where `w` is.
 auto ValueTerm(const ConstraintWriter& w, hir::ExprId id)
     -> diag::Result<mir::ExprId> {
-  if (!IsIntegral(w, id)) {
-    return Unsupported(HirExpr(w, id).span, "a value that is not integral");
+  if (auto width = IntegralWidthOf(w, id); !width) {
+    return std::unexpected(std::move(width.error()));
   }
   auto value = Evaluated(w, id);
   if (!value) return std::unexpected(std::move(value.error()));
@@ -131,7 +140,8 @@ auto VariableTerm(const ConstraintWriter& w, hir::ExprId id)
         HirExpr(w, id).span, "a random variable that is not integral");
   }
   return ReachedTerm(
-      w, id, [&](const ConstraintWriter& at) -> diag::Result<mir::ExprId> {
+      w, id, WidthOf(w, id),
+      [&](const ConstraintWriter& at) -> diag::Result<mir::ExprId> {
         auto place = VariablePlaceOf(at, id);
         if (!place) return std::unexpected(std::move(place.error()));
         return PlaceTerm(at, *place);
@@ -150,14 +160,13 @@ auto VariableTerm(const ConstraintWriter& w, hir::ExprId id)
 // result of such an access to the tool (LRM 8.4, 11.9), and a position past
 // the element that cannot be evaluated there is the error it meets (LRM
 // 18.5.12). Where the call chooses none of the index's bits, the index holds
-// one value, and the term is the one at that position.
+// one value, and the term is the one at that position; and where the index is
+// not known, what stands for the part until it is (LRM 18.5.11).
 auto ChoiceTerm(
     const ConstraintWriter& w, hir::ExprId name,
     const PositionedElement& element, const Place& array, std::int64_t width,
     const PartForm& form) -> diag::Result<mir::ExprId> {
-  UnitLowerer& unit_lowerer = w.Lowerer().Owner();
-  mir::CompilationUnit& unit = w.Unit();
-  const mir::TypeId term_type = unit.builtins.machine_int64;
+  const mir::TypeId term_type = w.Unit().builtins.machine_int64;
   // The term of the part, written where the frame binds the element's index to
   // a position, or the element to what a read past the array gives.
   const PartForm reached =
@@ -167,12 +176,12 @@ auto ChoiceTerm(
     }
     return TermStated(at, [&](mir::LocalId result) {
       return WhereNamed(
-          at, name, Assigning(result, form),
+          at, name, width, Assigning(result, form),
           [&](const ConstraintWriter& in, mir::ExprId) -> diag::Result<void> {
             in.AssignTerm(result, NumberTermOfWidth(in, 0, width));
             return {};
           },
-          AssigningError(result));
+          AssigningTerm(result));
     });
   };
   auto index_term = IndexTerm(w, element, array);
@@ -186,15 +195,10 @@ auto ChoiceTerm(
       SizeChosenIn(w, array, HirExpr(w, element.from).type);
   return TermStated(w, [&](mir::LocalId result) {
     return ByIndexChoice(
-        w, element, *index_term,
+        w, element.index.expr, *index_term, width,
         [&](const ConstraintWriter& at) -> diag::Result<void> {
           auto past_end = WithBound(
-              at, element.select,
-              BuildAbsentElementExpr(
-                  unit_lowerer, at.Frame(), HirExpr(at, element.from).type,
-                  NamedIn(unit, PathOf(array), at.Block()),
-                  MirTypeOf(at, element.select)),
-              reached);
+              at, element.select, AbsentElement(at, element, array), reached);
           if (!past_end) return std::unexpected(std::move(past_end.error()));
           const mir::LocalId absent = at.Bind(term_type, *past_end);
           const mir::LocalId so_far = at.Bind(
@@ -237,7 +241,8 @@ auto ChoiceTerm(
           if (!term) return std::unexpected(std::move(term.error()));
           at.AssignTerm(result, *term);
           return {};
-        });
+        },
+        AssigningTerm(result));
   });
 }
 
@@ -265,7 +270,8 @@ auto ReachedPositionedTerm(
     const PositionedElement& element, std::int64_t width, const PartForm& form)
     -> diag::Result<mir::ExprId> {
   return ReachedTerm(
-      w, name, [&](const ConstraintWriter& at) -> diag::Result<mir::ExprId> {
+      w, name, width,
+      [&](const ConstraintWriter& at) -> diag::Result<mir::ExprId> {
         auto array = PlaceOf(at, element.from);
         if (!array) return std::unexpected(std::move(array.error()));
         return PositionedTerm(at, name, element, *array, width, form);
@@ -517,17 +523,17 @@ auto SubjectExtremeTerm(
 using ArrayForm = std::function<diag::Result<mir::ExprId>(
     const ConstraintWriter&, const Place& array)>;
 
-// The term `form` makes of the array `array_id` names, written where the array
-// can be reached.
+// The term `form` makes of the array `array_id` names, `width` bits wide,
+// written where the array can be reached.
 auto ArrayTerm(
-    const ConstraintWriter& w, hir::ExprId array_id, const ArrayForm& form)
-    -> diag::Result<mir::ExprId> {
+    const ConstraintWriter& w, hir::ExprId array_id, std::int64_t width,
+    const ArrayForm& form) -> diag::Result<mir::ExprId> {
   if (IsArraySlice(w, array_id)) {
     return Unsupported(
         HirExpr(w, array_id).span, "a slice of an unpacked array");
   }
   return ReachedTerm(
-      w, array_id,
+      w, array_id, width,
       [&](const ConstraintWriter& at) -> diag::Result<mir::ExprId> {
         auto place = PlaceOf(at, array_id);
         if (!place) return std::unexpected(std::move(place.error()));
@@ -619,7 +625,7 @@ auto ElementsMatch(
     return at.ReadTerm(any);
   };
   const PartForm found_in = [&](const ConstraintWriter& at) {
-    return ArrayTerm(at, array, found_in_place);
+    return ArrayTerm(at, array, 1, found_in_place);
   };
   const std::optional<PositionedElement> element =
       PositionedElementOf(w, array);
@@ -673,12 +679,13 @@ auto ReachedNameOf(const ReachedPart& part, hir::ExprId id) -> hir::ExprId {
       part);
 }
 
-// The term of the size of `array`, an array a variable of the problem is
+// The term of `id`, the size of `array`, an array a variable of the problem is
 // (LRM 18.5.7.1).
-auto ArraySizeTerm(const ConstraintWriter& w, hir::ExprId array)
+auto ArraySizeTerm(const ConstraintWriter& w, hir::ExprId id, hir::ExprId array)
     -> diag::Result<mir::ExprId> {
   return ReachedTerm(
-      w, array, [&](const ConstraintWriter& at) -> diag::Result<mir::ExprId> {
+      w, array, WidthOf(w, id),
+      [&](const ConstraintWriter& at) -> diag::Result<mir::ExprId> {
         auto place = VariablePlaceOf(at, array);
         if (!place) return std::unexpected(std::move(place.error()));
         return SizeTerm(at, *place);
@@ -688,9 +695,8 @@ auto ArraySizeTerm(const ConstraintWriter& w, hir::ExprId array)
 // The term of the part `id` selects of a value no random variable lies in --
 // of a parameter or what a function returns, within a union (LRM 18.4), a
 // character of a string -- read as the description is stated: the value is
-// reached, what a function returns held once the random variables its
-// arguments read are chosen (LRM 18.5.11), and the part read there. A position
-// a variable of the problem decides cannot yet select such a part.
+// reached, and the part read there. A position a variable of the problem
+// decides cannot yet select such a part.
 auto HeldPartTerm(const ConstraintWriter& w, hir::ExprId id)
     -> diag::Result<mir::ExprId> {
   if (std::ranges::any_of(
@@ -701,8 +707,11 @@ auto HeldPartTerm(const ConstraintWriter& w, hir::ExprId id)
         "reaching a part of a value no random variable lies in at a position "
         "a variable of the problem decides");
   }
-  return ReachedTerm(
-      w, id, [&](const ConstraintWriter& at) { return ValueTerm(at, id); });
+  auto width = IntegralWidthOf(w, id);
+  if (!width) return std::unexpected(std::move(width.error()));
+  return ReachedTerm(w, id, *width, [&](const ConstraintWriter& at) {
+    return ValueTerm(at, id);
+  });
 }
 
 // Whether the value `id` gives is one the solver holds: an integral or real
@@ -742,33 +751,32 @@ auto ReadsOnlySolverValues(const ConstraintWriter& w, hir::ExprId id) -> bool {
   return std::ranges::all_of(OperandsEvaluated(w, id), solver);
 }
 
-// The term `form` makes of what the program computes of `id` where the
-// constraint is evaluated, after the random variables `id` reads are chosen
-// (LRM 18.5.11). They are wanted where the evaluation stands, through each
-// handle it has evaluated and bound, and where it meets an error too, since
-// what it meets before they are chosen is not what it meets once they are.
-auto ComputedFirst(
-    const ConstraintWriter& w, hir::ExprId id,
-    auto (*form)(const ConstraintWriter&, hir::ExprId)
-        ->diag::Result<mir::ExprId>) -> diag::Result<mir::ExprId> {
-  const PartForm computed =
-      [&](const ConstraintWriter& at) -> diag::Result<mir::ExprId> {
-    if (auto r = WantVariables(at, id); !r) {
-      return std::unexpected(std::move(r.error()));
-    }
-    return form(at, id);
-  };
-  if (!MayMeetError(w, id)) {
-    return computed(w);
-  }
+// The term of what the program computes of `id` where the constraint is
+// evaluated, `form` making it, `width` bits wide, of the value once the random
+// variables `id` reads are chosen; until they are, the value is unknown (LRM
+// 18.5.11), and so is whether it can be evaluated.
+auto ComputedTerm(
+    const ConstraintWriter& w, hir::ExprId id, std::int64_t width,
+    const PartForm& form) -> diag::Result<mir::ExprId> {
   return TermStated(w, [&](mir::LocalId result) {
-    return WhereEvaluable(
-        w, id, Assigning(result, computed),
-        [&](const ConstraintWriter& at,
-            mir::ExprId error) -> diag::Result<void> {
-          if (auto r = WantVariables(at, id); !r) return r;
-          return AssigningError(result)(at, error);
-        });
+    return WhereComputed(
+        w, id, width,
+        Assigning(
+            result,
+            [&](const ConstraintWriter& at) {
+              return EvaluatedTerm(at, id, form);
+            }),
+        AssigningTerm(result));
+  });
+}
+
+// The term of the value the program computes of `id`.
+auto ComputedValueTerm(const ConstraintWriter& w, hir::ExprId id)
+    -> diag::Result<mir::ExprId> {
+  auto width = IntegralWidthOf(w, id);
+  if (!width) return std::unexpected(std::move(width.error()));
+  return ComputedTerm(w, id, *width, [&](const ConstraintWriter& at) {
+    return ValueTerm(at, id);
   });
 }
 
@@ -874,7 +882,7 @@ auto ReductionTerm(
   };
   const hir::Expr& array = HirExpr(w, reduction.array);
   return ArrayTerm(
-      w, reduction.array,
+      w, reduction.array, WidthOf(w, id),
       [&](const ConstraintWriter& at,
           const Place& place) -> diag::Result<mir::ExprId> {
         return TermStated(at, [&](mir::LocalId folded) {
@@ -1102,7 +1110,8 @@ auto ConditionTerm(const ConstraintWriter& w, hir::ExprId id)
   if (IsSolverValue(w, id)) {
     return TermOf(w, id);
   }
-  return ComputedFirst(w, id, TruthTerm);
+  return ComputedTerm(
+      w, id, 1, [&](const ConstraintWriter& at) { return TruthTerm(at, id); });
 }
 
 auto TermOf(const ConstraintWriter& w, hir::ExprId id)
@@ -1128,7 +1137,7 @@ auto TermOf(const ConstraintWriter& w, hir::ExprId id)
     return std::visit(
         Overloaded{
             [&](const ProblemVariable&) { return VariableTerm(w, id); },
-            [&](const ArraySize& p) { return ArraySizeTerm(w, p.array); },
+            [&](const ArraySize& p) { return ArraySizeTerm(w, id, p.array); },
             [&](const ReducedElements& p) {
               return ReductionTerm(w, id, p.reduction);
             },
@@ -1139,7 +1148,7 @@ auto TermOf(const ConstraintWriter& w, hir::ExprId id)
   // handle, an unpacked aggregate -- is no part of what it solves (LRM 18.3):
   // the program computes it, as it computes a function's answer.
   if (!ReadsOnlySolverValues(w, id)) {
-    return ComputedFirst(w, id, ValueTerm);
+    return ComputedValueTerm(w, id);
   }
   const hir::Expr& expr = HirExpr(w, id);
   // An operator, a conversion, a concatenation and a pattern mean what they
@@ -1196,8 +1205,8 @@ auto TermOf(const ConstraintWriter& w, hir::ExprId id)
           // LRM 18.5.11: a function is called before the constraints its
           // answer enters are solved, and the answer is a value they read;
           // the random variables its arguments are written with are chosen
-          // first, so the call reads them as chosen.
-          [&](const hir::CallExpr&) { return ComputedFirst(w, id, ValueTerm); },
+          // before those constraints, so the call reads them as chosen.
+          [&](const hir::CallExpr&) { return ComputedValueTerm(w, id); },
           // A member lies where the packed aggregate's layout puts it (LRM
           // 7.2.1, 7.3.1).
           [&](const hir::MemberAccessExpr& e) -> diag::Result<mir::ExprId> {
@@ -1264,9 +1273,12 @@ auto TermOf(const ConstraintWriter& w, hir::ExprId id)
           // and the value is evaluated only for the error it may meet (LRM
           // 18.5.12); it may be a null handle, since only a member that is not
           // static needs an object (LRM 8.4).
-          [&](const hir::StaticMemberAccessExpr& e) {
-            return EvaluatedTerm(
-                w, e.base_value, [&](const ConstraintWriter& at) {
+          [&](const hir::StaticMemberAccessExpr& e)
+              -> diag::Result<mir::ExprId> {
+            auto width = IntegralWidthOf(w, id);
+            if (!width) return std::unexpected(std::move(width.error()));
+            return ComputedTerm(
+                w, e.base_value, *width, [&](const ConstraintWriter& at) {
                   return TermOf(at, e.member);
                 });
           },

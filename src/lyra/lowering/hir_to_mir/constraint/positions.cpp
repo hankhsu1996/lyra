@@ -1,3 +1,4 @@
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <optional>
@@ -9,9 +10,13 @@
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
+#include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
+#include "lyra/lowering/hir_to_mir/condition.hpp"
 #include "lyra/lowering/hir_to_mir/constraint/constraint_writer.hpp"
+#include "lyra/lowering/hir_to_mir/constraint/randomization.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
+#include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/statement/foreach.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
@@ -70,6 +75,54 @@ auto WithElementRead(
 auto ElementTypeOf(const ConstraintWriter& w, hir::TypeId array_type)
     -> std::optional<hir::TypeId> {
   return w.Lowerer().Owner().Hir().types.Get(array_type).ContainerElementType();
+}
+
+// The local a loop over the positions of an array leaves each in, and its type.
+struct VisitedPosition {
+  mir::LocalId local;
+  mir::TypeId type;
+};
+
+// The local a loop over the positions of what `element` selects from visits
+// each in, declared where `w` is.
+auto PositionVisited(
+    const ConstraintWriter& w, const PositionedElement& element)
+    -> diag::Result<VisitedPosition> {
+  mir::Builder block = w.Block();
+  const std::optional<mir::TypeId> type =
+      IndexTypeOf(w.Lowerer().Owner(), HirExpr(w, element.from).type);
+  if (!type.has_value()) {
+    return Unsupported(
+        HirExpr(w, element.index.expr).span,
+        "a position a variable of the problem decides in an array whose index "
+        "is a wildcard");
+  }
+  return VisitedPosition{
+      .local = w.Bind(
+          *type, block.Add(BuildDefaultValueExpr(w.Unit(), block, *type))),
+      .type = *type};
+}
+
+// The visited `position` as the index of `element` holds it.
+auto AsIndex(
+    const ConstraintWriter& w, mir::Builder block,
+    const PositionedElement& element, const VisitedPosition& position)
+    -> mir::ExprId {
+  return ConvertToType(
+      w.Unit(), block, block.ReadLocal(position.local, position.type),
+      MirTypeOf(w, element.index.expr));
+}
+
+// Whether the type of the index of `element` can hold the visited `position`.
+auto FitsIndex(
+    const ConstraintWriter& w, mir::Builder block,
+    const PositionedElement& element, const VisitedPosition& position)
+    -> mir::ExprId {
+  return mir::BuildMachineIntComparison(
+      w.Unit(), block, mir::BinaryOp::kEquality,
+      BuildToInt64Call(w.Unit(), block, AsIndex(w, block, element, position)),
+      BuildToInt64Call(
+          w.Unit(), block, block.ReadLocal(position.local, position.type)));
 }
 
 }  // namespace
@@ -139,6 +192,16 @@ auto PositionReadNow(
   });
 }
 
+auto HoldsBoundPosition(
+    const ConstraintWriter& w, const PositionedElement& element,
+    const Place& array) -> diag::Result<mir::ExprId> {
+  auto index = Evaluated(w, element.index.expr);
+  if (!index) return index;
+  return BuildHoldsIndexExpr(
+      w.Lowerer().Owner(), w.Frame(), HirExpr(w, element.from).type,
+      NamedIn(w.Unit(), PathOf(array), w.Block()), *index);
+}
+
 auto AtHeldPosition(
     const ConstraintWriter& w, const PositionedElement& element,
     const Place& array, mir::ExprId position, const PartStatement& held,
@@ -146,13 +209,9 @@ auto AtHeldPosition(
   return WithBound(
       w, element.index.expr, position,
       [&](const ConstraintWriter& at) -> diag::Result<void> {
-        auto index = Evaluated(at, element.index.expr);
-        if (!index) return std::unexpected(std::move(index.error()));
-        mir::Builder block = at.Block();
-        const mir::ExprId holds = BuildHoldsIndexExpr(
-            w.Lowerer().Owner(), at.Frame(), HirExpr(w, element.from).type,
-            NamedIn(at.Unit(), PathOf(array), block), *index);
-        return WhereHolds(at, holds, held, not_held);
+        auto holds = HoldsBoundPosition(at, element, array);
+        if (!holds) return std::unexpected(std::move(holds.error()));
+        return WhereHolds(at, *holds, held, not_held);
       });
 }
 
@@ -221,12 +280,7 @@ auto TermAtHeldPosition(
     const auto absent =
         [&](const ConstraintWriter& at) -> diag::Result<mir::LocalId> {
       auto term = WithBound(
-          at, element.select,
-          BuildAbsentElementExpr(
-              at.Lowerer().Owner(), at.Frame(), HirExpr(at, element.from).type,
-              NamedIn(at.Unit(), PathOf(array), at.Block()),
-              MirTypeOf(at, element.select)),
-          form);
+          at, element.select, AbsentElement(at, element, array), form);
       if (!term) return std::unexpected(std::move(term.error()));
       return at.Bind(at.Unit().builtins.machine_int64, *term);
     };
@@ -275,33 +329,57 @@ auto IndexTerm(
       });
 }
 
+auto UnnamedPart(const ConstraintWriter& w, mir::ExprId why, std::int64_t width)
+    -> mir::ExprId {
+  return w.Term(BuiltinFn::kConstraintUnnamedPart, {why, w.Machine(width)});
+}
+
+auto WhereKnown(
+    const ConstraintWriter& w, mir::LocalId term, const PartStatement& then,
+    const PartStatement& unknown) -> diag::Result<void> {
+  return WhereHolds(
+      w,
+      w.Call(
+          BuiltinFn::kConstraintKnown, {w.Problem(), w.ReadTerm(term)},
+          w.Unit().builtins.machine_bool),
+      then, unknown);
+}
+
 auto ByIndexChoice(
-    const ConstraintWriter& w, const PositionedElement& element,
-    mir::LocalId index_term, const PartStatement& chosen,
-    const PositionStatement& held) -> diag::Result<void> {
+    const ConstraintWriter& w, hir::ExprId position, mir::LocalId term,
+    std::int64_t width, const PartStatement& chosen,
+    const PositionStatement& held, const TermStatement& cannot)
+    -> diag::Result<void> {
   mir::CompilationUnit& unit = w.Unit();
-  if (WidthOf(w, element.index.expr) > 64) {
+  if (WidthOf(w, position) > 64) {
     return Unsupported(
-        HirExpr(w, element.index.expr).span,
+        HirExpr(w, position).span,
         "a position wider than 64 bits a variable of the problem decides");
   }
   const PartStatement at_held_value = [&](const ConstraintWriter& in) {
     mir::Builder block = in.Block();
     const mir::ExprId held_value =
-        in.Term(BuiltinFn::kConstraintHeldValue, {in.ReadTerm(index_term)});
+        in.Term(BuiltinFn::kConstraintHeldValue, {in.ReadTerm(term)});
     return held(
-        in,
-        block.Add(
-            mir::MakeBuiltinCall(
-                unit, block.Body(), BuiltinFn::kIntegralFromInt, std::nullopt,
-                {held_value}, MirTypeOf(w, element.index.expr))));
+        in, block.Add(
+                mir::MakeBuiltinCall(
+                    unit, block.Body(), BuiltinFn::kIntegralFromInt,
+                    std::nullopt, {held_value}, MirTypeOf(w, position))));
   };
-  return WhereHolds(
-      w,
-      w.Call(
-          BuiltinFn::kConstraintChooses, {w.Problem(), w.ReadTerm(index_term)},
-          unit.builtins.machine_bool),
-      chosen, at_held_value);
+  return WhereKnown(
+      w, term,
+      [&](const ConstraintWriter& known) {
+        return WhereHolds(
+            known,
+            known.Call(
+                BuiltinFn::kConstraintChooses,
+                {known.Problem(), known.ReadTerm(term)},
+                unit.builtins.machine_bool),
+            chosen, at_held_value);
+      },
+      [&](const ConstraintWriter& in) {
+        return cannot(in, UnnamedPart(in, in.ReadTerm(term), width));
+      });
 }
 
 auto EachIndexLoop(
@@ -325,51 +403,139 @@ auto EachIndexLoop(
 auto AtEachPosition(
     const ConstraintWriter& w, const PositionedElement& element,
     const Place& array, const PartStatement& each) -> diag::Result<void> {
-  UnitLowerer& unit_lowerer = w.Lowerer().Owner();
-  mir::CompilationUnit& unit = w.Unit();
   mir::Builder block = w.Block();
-  const hir::TypeId base_type = HirExpr(w, element.from).type;
-  const std::optional<mir::TypeId> position_type =
-      IndexTypeOf(unit_lowerer, base_type);
-  if (!position_type.has_value()) {
-    return Unsupported(
-        HirExpr(w, element.index.expr).span,
-        "a position a variable of the problem decides in an array whose index "
-        "is a wildcard");
-  }
-  const mir::TypeId index_type = MirTypeOf(w, element.index.expr);
-  const mir::LocalId position = w.Bind(
-      *position_type,
-      block.Add(BuildDefaultValueExpr(unit, block, *position_type)));
+  const auto position = PositionVisited(w, element);
+  if (!position) return std::unexpected(std::move(position.error()));
 
   mir::Block pass;
   mir::Builder pass_block = block.Into(pass);
-  const mir::ExprId fits = mir::BuildMachineIntComparison(
-      unit, pass_block, mir::BinaryOp::kEquality,
-      BuildToInt64Call(
-          unit, pass_block,
-          ConvertToType(
-              unit, pass_block, pass_block.ReadLocal(position, *position_type),
-              index_type)),
-      BuildToInt64Call(
-          unit, pass_block, pass_block.ReadLocal(position, *position_type)));
+  const mir::ExprId fits = FitsIndex(w, pass_block, element, *position);
   mir::Block fitting;
   const ConstraintWriter in_fitting = w.At(w.Frame().WithBlock(&fitting));
-  mir::Builder fitting_block = in_fitting.Block();
   if (auto r = WithBound(
           in_fitting, element.index.expr,
-          ConvertToType(
-              unit, fitting_block,
-              fitting_block.ReadLocal(position, *position_type), index_type),
-          each);
+          AsIndex(w, in_fitting.Block(), element, *position), each);
       !r) {
     return r;
   }
   pass_block.AppendIfThen(fits, std::move(fitting));
 
   block.AppendStmt(EachIndexLoop(
-      w, base_type, PathOf(array), position, *position_type,
-      block.AddScope(std::move(pass))));
+      w, HirExpr(w, element.from).type, PathOf(array), position->local,
+      position->type, block.AddScope(std::move(pass))));
+  return {};
+}
+
+auto AbsentElement(
+    const ConstraintWriter& w, const PositionedElement& element,
+    const Place& array) -> mir::ExprId {
+  return BuildAbsentElementExpr(
+      w.Lowerer().Owner(), w.Frame(), HirExpr(w, element.from).type,
+      NamedIn(w.Unit(), PathOf(array), w.Block()),
+      MirTypeOf(w, element.select));
+}
+
+auto WithEntryOrAbsent(
+    const ConstraintWriter& w, const PositionedElement& element,
+    const Place& array, mir::LocalId absent, mir::ExprId held,
+    const PartStatement& then) -> diag::Result<void> {
+  const mir::TypeId type = MirTypeOf(w, element.select);
+  mir::Builder block = w.Block();
+  const NamedReference elsewhere = ReferenceBound(
+      w, AccessPath{.owner = block.LocalPlace(absent, type), .descent = {}});
+  // Naming the entry adds one where the array holds none (LRM 7.8.7), so it is
+  // named only on the arm that has found it.
+  BlockBuilder entry(w.Frame());
+  const ConstraintWriter at = w.At(entry.Frame());
+  auto key = Evaluated(at, element.index.expr);
+  if (!key) return std::unexpected(std::move(key.error()));
+  const Place there =
+      ElementPlace(at, array, HirExpr(w, element.from).type, *key, type);
+  const NamedReference here =
+      ReferenceBound(at, NamedIn(w.Unit(), PathOf(there), at.Block()));
+  return WithBound(
+      w, element.select,
+      block.Add(
+          mir::Expr{
+              .data =
+                  mir::ConditionalExpr{
+                      .condition = held,
+                      .then_value =
+                          block.Add(entry.Build(here.Reference(at.Block()))),
+                      .else_value = elsewhere.Reference(block)},
+              .type = elsewhere.reference_type}),
+      then);
+}
+
+auto AtEachEntryAndAbsent(
+    const ConstraintWriter& w, const PositionedElement& element,
+    const Place& array, const EntryStatement& each) -> diag::Result<void> {
+  mir::CompilationUnit& unit = w.Unit();
+  const mir::TypeId flag = unit.builtins.machine_bool;
+  const auto key = PositionVisited(w, element);
+  if (!key) return std::unexpected(std::move(key.error()));
+  // Whether the traversal `step` finds an entry, whose key it leaves in `key`.
+  const auto finds = [&](const ConstraintWriter& at, BuiltinFn step) {
+    BlockBuilder steps(at.Frame());
+    mir::Builder block = at.Block();
+    const mir::ExprId entries = PathValue(
+        unit, steps.Body(), NamedIn(unit, PathOf(array), steps.Body()));
+    return ReduceToCondition(
+        unit, block,
+        block.Add(BuildAssociativeTraversal(
+            unit, steps, step, entries,
+            AccessPath{
+                .owner = steps.Body().LocalPlace(key->local, key->type),
+                .descent = {}},
+            key->type, unit.builtins.int_type)));
+  };
+  const mir::LocalId absent =
+      w.Bind(MirTypeOf(w, element.select), AbsentElement(w, element, array));
+  const mir::LocalId held = w.Bind(flag, finds(w, BuiltinFn::kAssocFirst));
+  const mir::LocalId more = w.Bind(flag, w.Bool(false));
+
+  mir::Block pass;
+  const ConstraintWriter in = w.At(w.Frame().WithBlock(&pass));
+  const auto read = [&](const ConstraintWriter& at, mir::LocalId local) {
+    return at.Block().ReadLocal(local, flag);
+  };
+  const mir::LocalId reached = in.Bind(flag, in.Bool(true));
+  auto fits = WhereHolds(
+      in, read(in, held),
+      [&](const ConstraintWriter& at) -> diag::Result<void> {
+        at.Assign(reached, flag, FitsIndex(at, at.Block(), element, *key));
+        return {};
+      },
+      StatesNothing());
+  if (!fits) return fits;
+  auto stated = WhereHolds(
+      in, read(in, reached),
+      [&](const ConstraintWriter& at) {
+        return WithBound(
+            at, element.index.expr, AsIndex(at, at.Block(), element, *key),
+            [&](const ConstraintWriter& keyed) {
+              return WithEntryOrAbsent(
+                  keyed, element, array, absent, read(keyed, held),
+                  [&](const ConstraintWriter& named) {
+                    return each(named, held);
+                  });
+            });
+      },
+      StatesNothing());
+  if (!stated) return stated;
+  in.Assign(more, flag, read(in, held));
+  auto next = WhereHolds(
+      in, read(in, held),
+      [&](const ConstraintWriter& at) -> diag::Result<void> {
+        at.Assign(held, flag, finds(at, BuiltinFn::kAssocNext));
+        return {};
+      },
+      StatesNothing());
+  if (!next) return next;
+  w.Block().AppendStmt(
+      mir::DoWhileStmt{
+          .condition = read(w, more),
+          .scope = w.Block().AddScope(std::move(pass))});
   return {};
 }
 

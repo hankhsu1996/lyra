@@ -2971,10 +2971,15 @@ auto lyra_rt_constraint_primary_no_part(const void* problem) -> std::int64_t {
   return lyra::runtime::ConstraintPrimaryNoPart(Read<ObjectRef>(problem));
 }
 
-void lyra_rt_constraint_primary_placed_by(
-    const void* problem, std::int64_t primary, std::int64_t position) {
-  lyra::runtime::ConstraintPrimaryPlacedBy(
-      Read<ObjectRef>(problem), primary, position);
+auto lyra_rt_constraint_primary_placed_by(
+    const void* problem, std::int64_t position) -> std::int64_t {
+  return lyra::runtime::ConstraintPrimaryPlacedBy(
+      Read<ObjectRef>(problem), position);
+}
+
+void lyra_rt_constraint_primary_may_be(
+    const void* problem, std::int64_t placed, std::int64_t part) {
+  lyra::runtime::ConstraintPrimaryMayBe(Read<ObjectRef>(problem), placed, part);
 }
 
 auto lyra_rt_constraint_no_object(const void* problem, const void* location)
@@ -3032,6 +3037,16 @@ void lyra_rt_constraint_enter_iteration(
 
 void lyra_rt_constraint_leave_iteration(const void* problem) {
   lyra::runtime::ConstraintLeaveIteration(Read<ObjectRef>(problem));
+}
+
+void lyra_rt_constraint_enter_assumption(
+    const void* problem, std::int64_t term, std::int64_t value) {
+  lyra::runtime::ConstraintEnterAssumption(
+      Read<ObjectRef>(problem), term, value);
+}
+
+void lyra_rt_constraint_leave_assumption(const void* problem) {
+  lyra::runtime::ConstraintLeaveAssumption(Read<ObjectRef>(problem));
 }
 
 auto lyra_rt_constraint_past_end_fails(
@@ -3129,8 +3144,37 @@ auto lyra_rt_constraint_array_size(
       Read<ObjectRef>(problem), ErasedAt(reference), count);
 }
 
-void lyra_rt_constraint_want(const void* problem, std::int64_t variable) {
-  lyra::runtime::ConstraintWant(Read<ObjectRef>(problem), variable);
+auto lyra_rt_constraint_computation(const void* problem) -> std::int64_t {
+  return lyra::runtime::ConstraintComputation(Read<ObjectRef>(problem));
+}
+
+void lyra_rt_constraint_computation_reads(
+    const void* problem, std::int64_t computation, std::int64_t term) {
+  lyra::runtime::ConstraintComputationReads(
+      Read<ObjectRef>(problem), computation, term);
+}
+
+auto lyra_rt_constraint_computation_ready(
+    const void* problem, std::int64_t computation) -> bool {
+  return lyra::runtime::ConstraintComputationReady(
+      Read<ObjectRef>(problem), computation);
+}
+
+auto lyra_rt_constraint_computation_unknown(
+    const void* problem, std::int64_t computation, std::int64_t bits)
+    -> std::int64_t {
+  return lyra::runtime::ConstraintComputationUnknown(
+      Read<ObjectRef>(problem), computation, bits);
+}
+
+auto lyra_rt_constraint_known(const void* problem, std::int64_t term) -> bool {
+  return lyra::runtime::ConstraintKnown(Read<ObjectRef>(problem), term);
+}
+
+auto lyra_rt_constraint_unnamed_part(
+    const void* problem, std::int64_t why, std::int64_t bits) -> std::int64_t {
+  return lyra::runtime::ConstraintUnnamedPart(
+      Read<ObjectRef>(problem), why, bits);
 }
 
 auto lyra_rt_randomize_next_step(const void* problem) -> bool {

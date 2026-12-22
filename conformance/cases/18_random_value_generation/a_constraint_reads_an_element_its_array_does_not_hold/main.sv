@@ -6,9 +6,15 @@
 // index is a constant, a state variable, a string, or a random variable the
 // call does not choose (LRM 18.8), whether the array is keyed by a type or by
 // any integral value (LRM 7.8.1), whether the element is an operand, a
-// function's argument (LRM 18.5.11) or a soft constraint's (LRM 18.5.13), and
-// an element the array does hold reads as it is.
+// function's argument (LRM 18.5.11), a soft constraint's (LRM 18.5.13) or an
+// array a `foreach` iterates (LRM 18.5.7), and an element the array does hold
+// reads as it is.
 module Top;
+  typedef struct {
+    int one;
+    int listed[];
+  } Listed;
+
   class Reader;
     int by_number[int];
     int with_default[int];
@@ -16,6 +22,16 @@ module Top;
     int queued[$];
     int sized[];
     int wild[*];
+    int rows[int][];
+    int rows_with_default[int][];
+    int fixed_rows[int][2];
+    int wild_rows[*][];
+    int named_rows[string][];
+    int keyed_rows[int][int];
+    int planes[int][int][];
+    int stacks[int][][];
+    Listed records[int];
+    static int shared_rows[int][];
     int at = 7;
     string name = "absent";
     rand int held_at;
@@ -29,6 +45,11 @@ module Top;
     rand int from_call;
     rand int from_soft;
     rand int present;
+    rand int picked;
+    rand int beside_row;
+    rand int beside_default_row;
+    rand int beside_fixed_row;
+    rand int beside_held_row;
     function int twice(int v);
       return 2 * v;
     endfunction
@@ -44,7 +65,41 @@ module Top;
       soft from_soft == by_number[5] + queued[at];
       present == by_number[1] + queued[1] + sized[0];
     }
+    // A row not held has no element, or those of the row the default gives, or
+    // the elements of its declaration, each the element type's default.
+    constraint iterates {
+      beside_row == 1;
+      foreach (rows[3][j]) beside_row == 2;
+      foreach (rows[at][j]) beside_row == 2;
+      foreach (wild_rows[3][j]) beside_row == 2;
+      foreach (named_rows[name][j]) beside_row == 2;
+      foreach (keyed_rows[3][j]) beside_row == 2;
+      foreach (planes[3][4][j]) beside_row == 2;
+      foreach (planes[1][4][j]) beside_row == 2;
+      foreach (planes[3][picked][j]) beside_row == 2;
+      foreach (stacks[3][picked][j]) beside_row == 2;
+      foreach (records[3].listed[j]) beside_row == 2;
+      foreach (shared_rows[3][j]) beside_row == 2;
+      beside_default_row inside {[4:6]};
+      foreach (rows_with_default[3][j])
+        beside_default_row != rows_with_default[3][j];
+      beside_fixed_row inside {[0:1]};
+      foreach (fixed_rows[3][j]) beside_fixed_row != fixed_rows[3][j];
+      beside_held_row inside {[7:9]};
+      foreach (rows_with_default[1][j])
+        beside_held_row != rows_with_default[1][j];
+    }
     function new();
+      rows[1] = '{1};
+      rows_with_default = '{1: '{7, 8}, default: '{4, 5}};
+      fixed_rows[1] = '{3, 4};
+      wild_rows[1] = '{1};
+      named_rows["here"] = '{1};
+      keyed_rows[1][1] = 1;
+      planes[1][1] = '{1};
+      stacks[1] = '{'{1}};
+      records[1] = '{one: 1, listed: '{1}};
+      shared_rows[1] = '{1};
       by_number[1] = 10;
       with_default = '{default: 4};
       with_default[1] = 20;
@@ -89,6 +144,36 @@ module Top;
       $fatal(1, "the dynamic array holds %0d elements", r.sized.size());
     if (r.wild.size() !== 1)
       $fatal(1, "the array keyed by any value holds %0d entries", r.wild.size());
+    if (r.beside_default_row !== 6)
+      $fatal(1, "a missing row iterated as its default gave %0d", r.beside_default_row);
+    if (r.beside_fixed_row !== 1)
+      $fatal(1, "a missing row of a fixed size gave %0d", r.beside_fixed_row);
+    if (r.beside_held_row !== 9)
+      $fatal(1, "a row the array holds gave %0d", r.beside_held_row);
+    if (r.rows.size() !== 1)
+      $fatal(1, "the array of rows holds %0d entries", r.rows.size());
+    if (r.rows_with_default.size() !== 1)
+      $fatal(1, "the array of rows with a default holds %0d entries",
+             r.rows_with_default.size());
+    if (r.fixed_rows.size() !== 1)
+      $fatal(1, "the array of fixed rows holds %0d entries", r.fixed_rows.size());
+    if (r.wild_rows.size() !== 1)
+      $fatal(1, "the array of rows keyed by any value holds %0d entries",
+             r.wild_rows.size());
+    if (r.named_rows.size() !== 1)
+      $fatal(1, "the array of named rows holds %0d entries", r.named_rows.size());
+    if (r.keyed_rows.size() !== 1)
+      $fatal(1, "the array of keyed rows holds %0d entries", r.keyed_rows.size());
+    if (r.planes.size() !== 1 || r.planes[1].size() !== 1)
+      $fatal(1, "the array of planes holds %0d entries, its plane %0d",
+             r.planes.size(), r.planes[1].size());
+    if (r.stacks.size() !== 1)
+      $fatal(1, "the array of stacks holds %0d entries", r.stacks.size());
+    if (r.records.size() !== 1)
+      $fatal(1, "the array of records holds %0d entries", r.records.size());
+    if (Reader::shared_rows.size() !== 1)
+      $fatal(1, "the shared array of rows holds %0d entries",
+             Reader::shared_rows.size());
     $display("All checks passed");
   end
 endmodule

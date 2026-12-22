@@ -82,16 +82,16 @@ auto WhereHolds(
   return {};
 }
 
-auto AssigningError(mir::LocalId result) -> ErrorStatement {
+auto AssigningTerm(mir::LocalId result) -> TermStatement {
   return
       [result](
-          const ConstraintWriter& at, mir::ExprId error) -> diag::Result<void> {
-        at.AssignTerm(result, error);
+          const ConstraintWriter& at, mir::ExprId term) -> diag::Result<void> {
+        at.AssignTerm(result, term);
         return {};
       };
 }
 
-auto StatesNoError() -> ErrorStatement {
+auto IgnoringTerm() -> TermStatement {
   return [](const ConstraintWriter&, mir::ExprId) -> diag::Result<void> {
     return {};
   };
@@ -109,14 +109,14 @@ auto Guarded(
        condition});
 }
 
-auto Failing(std::optional<mir::LocalId> guard) -> ErrorStatement {
-  return [guard](
-             const ConstraintWriter& at,
-             mir::ExprId error) -> diag::Result<void> {
-    at.Effect(
-        support::BuiltinFn::kConstraintRequire, {Guarded(at, guard, error)});
-    return {};
-  };
+auto Failing(std::optional<mir::LocalId> guard) -> TermStatement {
+  return
+      [guard](
+          const ConstraintWriter& at, mir::ExprId term) -> diag::Result<void> {
+        at.Effect(
+            support::BuiltinFn::kConstraintRequire, {Guarded(at, guard, term)});
+        return {};
+      };
 }
 
 auto TermStated(
