@@ -4,6 +4,7 @@
 #include <memory>
 #include <utility>
 
+#include "lyra/base/time.hpp"
 #include "lyra/runtime/class_definition.hpp"
 #include "lyra/value/object_ref.hpp"
 
@@ -90,20 +91,22 @@ class GcObject : public ObjectHeader,
   // Whether the object keeps what its sampled properties held.
   [[nodiscard]] auto Samples() const -> bool;
 
-  // A write to one of this object's properties is about to land. The first
-  // of a time slot has the object keep what its sampled properties hold, which
-  // is what they held in the slot's Preponed region.
+  // A write to one of this object's properties is about to land, which may
+  // modify any of them, so each sampled property counts as modified in the
+  // current time slot.
   void BeforeWrite();
 
   // Keeps what the property lying at `property`, a value of `type`, holds now,
-  // unless the current slot kept it already. Asked only while the object
-  // keeps its sampled properties.
+  // from now on, unless the object keeps it already. Asked as the object
+  // starts sampling.
   void KeepSampled(const void* property, const value::ValueType& type);
 
-  // Where what the part of a property lying at `storage` held in the Preponed
-  // region of the current time slot lies: what the object kept, where a write
-  // in the slot kept it, and `storage` itself otherwise.
-  [[nodiscard]] auto Preponed(const void* storage) const -> const void*;
+  // Where what the part of a sampled property lying at `storage` held in the
+  // Preponed region of the time slot `now` lies: in what the object kept,
+  // where a write in the slot modified the object, and `storage` itself
+  // otherwise.
+  [[nodiscard]] auto Preponed(const void* storage, SimTime now) const -> const
+      void*;
 
   // Which of this object's random variables and constraint blocks are on (LRM
   // 18.8, 18.9) and where each `randc` variable is in its cycle (LRM 18.4.2),

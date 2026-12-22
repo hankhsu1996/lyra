@@ -8,6 +8,7 @@
 #include "lyra/runtime/word_recycler.hpp"
 #include "lyra/value/frame_bound.hpp"
 #include "lyra/value/integral.hpp"
+#include "lyra/value/integral_value_type.hpp"
 #include "lyra/value/integral_words.hpp"
 #include "lyra/value/wide.hpp"
 
@@ -48,6 +49,16 @@ class WordsStorage : public TailValue<WordsStorage<kDomain>> {
 
   [[nodiscard]] auto Width() const -> std::uint64_t {
     return width_;
+  }
+  // The type of the value held, as a storage of a value laid out by its type
+  // answers the type it is told.
+  [[nodiscard]] auto Type() const -> const value::ValueType& {
+    return value::IntegralValueType::Of(
+               value::IntegralShape{
+                   .width = width_,
+                   .signedness = value::Signedness::kUnsigned,
+                   .domain = kDomain})
+        .Type();
   }
   [[nodiscard]] auto ByteSize() const -> std::size_t {
     return BytesFor(width_);

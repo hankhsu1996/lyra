@@ -1,6 +1,8 @@
 #include "lyra/value/queue_type.hpp"
 
+#include <bit>
 #include <cstddef>
+#include <cstdint>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/value/container_core.hpp"
@@ -35,6 +37,30 @@ auto QueueType::GetUnchecked(const void* queue, std::size_t index) -> const
 
 auto QueueType::GetUnchecked(void* queue, std::size_t index) -> void* {
   return StorageAt(CoreOf(queue), index);
+}
+
+namespace {
+
+// The element a path's step names in the queue at `queue`, read or written as
+// `Bytes` is; none past the last. Only a queue type's table names this, so the
+// type it is handed opens that record.
+template <class Part, class Bytes>
+auto ElementAtStep(const ValueType& type, Bytes* queue, std::uint32_t step)
+    -> Part {
+  if (step >= QueueType::Count(queue)) {
+    return {.at = nullptr, .type = nullptr};
+  }
+  return {
+      .at = QueueType::GetUnchecked(queue, step),
+      .type = &std::bit_cast<const QueueType*>(&type)->ElementType().Type()};
+}
+
+}  // namespace
+
+extern "C" {
+constinit const StepWitnessTable lyra_rt_queue_step_witness_table{
+    .part = &ElementAtStep<ValuePart, const void>,
+    .part_mut = &ElementAtStep<ValuePartMut, void>};
 }
 
 }  // namespace lyra::value

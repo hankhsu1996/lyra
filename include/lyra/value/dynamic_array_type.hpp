@@ -76,4 +76,10 @@ class DynamicArrayType {
 
 static_assert(std::is_standard_layout_v<DynamicArrayType>);
 
+// Any dynamic array's element a path's step names, read off the array type it
+// is handed. The table of every dynamic array type names it.
+extern "C" {
+extern const StepWitnessTable lyra_rt_dynamic_array_step_witness_table;
+}
+
 }  // namespace lyra::value

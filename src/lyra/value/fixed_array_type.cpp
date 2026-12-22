@@ -97,20 +97,29 @@ void FixedArrayType::Building::Finish() {
   finished_ = true;
 }
 
+namespace {
+
+// The element a path's step names in the fixed-size array at `array`, read or
+// written as `Bytes` is; none past the last. Only a fixed-size array type's
+// table names this, so the type it is handed opens that record.
+template <class Part, class Bytes>
+auto ElementAtStep(const ValueType& type, Bytes* array, std::uint32_t step)
+    -> Part {
+  const auto& array_type = *std::bit_cast<const FixedArrayType*>(&type);
+  if (step >= array_type.Count()) {
+    return {.at = nullptr, .type = nullptr};
+  }
+  return {
+      .at = array_type.GetUnchecked(array, step),
+      .type = &array_type.ElementType().Type()};
+}
+
+}  // namespace
+
 extern "C" {
 constinit const StepWitnessTable lyra_rt_fixed_array_step_witness_table{
-    .part = [](const ValueType& type, const void* value,
-               std::uint32_t step) -> ValuePart {
-      // Only a fixed-size array type's table names this, so the type it is
-      // handed opens that record.
-      const auto& array = *std::bit_cast<const FixedArrayType*>(&type);
-      if (step >= array.Count()) {
-        return {.at = nullptr, .type = nullptr};
-      }
-      return {
-          .at = array.GetUnchecked(value, step),
-          .type = &array.ElementType().Type()};
-    }};
+    .part = &ElementAtStep<ValuePart, const void>,
+    .part_mut = &ElementAtStep<ValuePartMut, void>};
 }
 
 }  // namespace lyra::value

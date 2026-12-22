@@ -1571,9 +1571,8 @@ auto lyra_rt_laidout_ref_get(void* reference) -> const void*;
 void lyra_rt_laidout_ref_set(
     void* reference, const void* value, const void* value_type);
 void lyra_rt_laidout_ref_arm_sampling(void* reference);
-auto lyra_rt_laidout_ref_sampled_get(
-    void* reference, const void* location, const void* answer_type) -> const
-    void*;
+auto lyra_rt_laidout_ref_sampled_get(void* reference, const void* location)
+    -> const void*;
 auto lyra_rt_string_cell_get(void* cell) -> const void*;
 void lyra_rt_string_cell_initialize(void* cell, const void* prototype) noexcept;
 void lyra_rt_string_cell_set(void* cell, const void* value);
@@ -3841,8 +3840,8 @@ auto lyra_rt_bit_wide_ref_get(void* reference) -> const void*;
 void lyra_rt_bit_wide_ref_set(
     void* reference, std::int64_t width, const void* value);
 void lyra_rt_bit_wide_ref_arm_sampling(void* reference);
-auto lyra_rt_bit_wide_ref_sampled_get(
-    void* reference, std::int64_t width, const void* location) -> const void*;
+auto lyra_rt_bit_wide_ref_sampled_get(void* reference, const void* location)
+    -> const void*;
 auto lyra_rt_bit_wide_ref_open_for_write(
     void* reference, std::int64_t width, void* out) -> void*;
 void lyra_rt_bit_wide_value_cell_construct(std::int64_t width, void* storage);
@@ -3920,8 +3919,8 @@ auto lyra_rt_logic_wide_ref_get(void* reference) -> const void*;
 void lyra_rt_logic_wide_ref_set(
     void* reference, std::int64_t width, const void* value);
 void lyra_rt_logic_wide_ref_arm_sampling(void* reference);
-auto lyra_rt_logic_wide_ref_sampled_get(
-    void* reference, std::int64_t width, const void* location) -> const void*;
+auto lyra_rt_logic_wide_ref_sampled_get(void* reference, const void* location)
+    -> const void*;
 auto lyra_rt_logic_wide_ref_open_for_write(
     void* reference, std::int64_t width, void* out) -> void*;
 void lyra_rt_logic_wide_value_cell_construct(std::int64_t width, void* storage);

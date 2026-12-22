@@ -54,21 +54,25 @@ concept ReadsBitStream =
 template <LyraValue T>
 auto TypeOfPart() -> const ValueType&;
 
-// A value of `T` answers the part each step of a path names in it, each kind
-// of value holding parts by its own layout: a fixed-size array its element at
-// a position (LRM 7.4), a product its component by the component's index (LRM
-// 7.2).
+// A value of `T` answers the part each step of a path names in it, read and
+// written, each kind of value holding parts by its own layout: an array its
+// element at a position (LRM 7.4, 7.5, 7.10), a product its component by the
+// component's index (LRM 7.2).
 template <typename T>
-concept AnswersPartsAtSteps = requires(const T& value, std::uint32_t step) {
-  { value.PartAtStep(step) } -> std::same_as<ValuePart>;
-};
+concept AnswersPartsAtSteps =
+    requires(const T& value, T& written, std::uint32_t step) {
+      { value.PartAtStep(step) } -> std::same_as<ValuePart>;
+      { written.PartAtStepMut(step) } -> std::same_as<ValuePartMut>;
+    };
 
 // The part a step of a path names in a value of `T`, which `T` answers.
 template <AnswersPartsAtSteps T>
 inline constexpr StepWitnessTable kStepWitnessTableOf{
-    .part = [](const ValueType&, const void* value,
-               std::uint32_t step) -> ValuePart {
-      return static_cast<const T*>(value)->PartAtStep(step);
+    .part = [](const ValueType&, const void* value, std::uint32_t step)
+        -> ValuePart { return static_cast<const T*>(value)->PartAtStep(step); },
+    .part_mut = [](const ValueType&, void* value,
+                   std::uint32_t step) -> ValuePartMut {
+      return static_cast<T*>(value)->PartAtStepMut(step);
     }};
 
 // What `T` answers each operation of its table with, which is what `T` itself

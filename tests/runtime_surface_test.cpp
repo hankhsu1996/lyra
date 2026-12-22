@@ -218,7 +218,7 @@ auto IsTheDesignsOwn(std::string_view mangled, std::string_view demangled)
 // type its design shaped therefore carries these; each is a few comparisons.
 // The list is what makes that a decision rather than a drift: an entry is added
 // only with the reason it has to be read where it is used.
-constexpr std::array<std::string_view, 14> kFoldedByTheWritePath = {
+constexpr std::array<std::string_view, 15> kFoldedByTheWritePath = {
     // Asked by every store of a cell or a net as it opens, whether the write
     // has anything to consult beyond the reactions it wakes with nothing
     // asked; where it has not, which is nearly every write, the second is all
@@ -255,8 +255,11 @@ constexpr std::array<std::string_view, 14> kFoldedByTheWritePath = {
     // Asked by every store of a cell that no wait is enrolled on, and by every
     // change of what a net shows, whether something samples the place, so the
     // store keeps the part's value before it; for a place nothing samples the
-    // answer is no, and asking it is all such a store pays.
-    "lyra::runtime::Observable::Sampled() const"};
+    // answer is no, and asking it is all such a store pays. The second is that
+    // question asked by a net, which leaves the keeping to the library.
+    "lyra::runtime::Observable::Sampled() const",
+    "lyra::runtime::Observable::BeforeModifyPreponed(lyra::runtime::PartPath "
+    "const&)"};
 
 // Whether a symbol is an entity of the runtime namespace itself, or something
 // local to one, rather than a standard-library template that merely names a

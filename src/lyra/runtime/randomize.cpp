@@ -62,7 +62,7 @@ auto ModesOf(const ErasedReference& variable) -> RandomizationModes& {
           [](std::monostate) -> RandomizationModes& {
             return StaticRandomizationModes();
           },
-          [](VariableCell*) -> RandomizationModes& {
+          [](const HeldByVariable&) -> RandomizationModes& {
             return StaticRandomizationModes();
           },
           [](const HeldByNet&) -> RandomizationModes& {

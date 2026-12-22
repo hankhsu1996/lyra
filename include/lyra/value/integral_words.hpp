@@ -267,6 +267,22 @@ struct BitPositions {
   std::uint64_t width = 0;
 };
 
+// The 64-bit words some bits of a value lie in, from word `first` up to and
+// not including word `end`.
+struct WordRun {
+  std::size_t first = 0;
+  std::size_t end = 0;
+
+  auto operator==(const WordRun&) const -> bool = default;
+};
+
+// The words the bits `bits`, at least one, lie in.
+[[nodiscard]] constexpr auto WordsHolding(BitPositions bits) -> WordRun {
+  return {
+      .first = static_cast<std::size_t>(bits.lsb / 64U),
+      .end = WordCountForBits(bits.lsb + bits.width)};
+}
+
 // Word `index` of a plane, which the plane has. Every operation works in 64
 // bits whatever integer a word is held in: a word is widened as it is read and
 // narrowed as it is written, and a plane held in a narrower integer has no

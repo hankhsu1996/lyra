@@ -455,7 +455,7 @@ template <class HeldAs>
 class Cell : public VariableCell {
  public:
   // A value of the cell's type that the cell keeps for itself: what an
-  // overridden write lands in, what a takeover holds, what sampling retains.
+  // overridden write lands in, what a takeover holds.
   using Owned = typename HeldAs::Owned;
 
   Cell(const Cell&) = delete;
@@ -568,17 +568,21 @@ class Cell : public VariableCell {
     return takeovers == nullptr ? nullptr : takeovers->Beneath();
   }
 
+  // Has the cell answer for what it held in the Preponed region of each time
+  // slot from now on (LRM 16.5.1).
+  void ArmSampling() {
+    Observable::ArmSampling(storage_.Type(), WhereHeld(storage_));
+  }
+
   // Where what the cell held in the Preponed region of the current time slot
   // lies -- its value before anything in that slot ran (LRM 4.4.2.1, 16.5.1)
   // -- laid out as the cell holds its value. A static variable's default
   // sampled value is the value its declaration assigns, which the declaration
   // writes without a modification keeping anything, so a cell armed before or
   // after it answers that value at time zero. Asked only of an armed cell.
-  [[nodiscard]] auto SampledAt(base::SourceLocation at) -> const void* {
+  [[nodiscard]] auto SampledAt(base::SourceLocation at) const -> const void* {
     const base::SourceLocationScope bound(at);
-    return this->Preponed(
-        PartPath{}, WhereHeld(storage_),
-        [&](EffectStorage& into) { return NewOriginalOf(into, storage_); });
+    return this->Preponed(WhereHeld(storage_), current_runtime().Now());
   }
 
   // Tells whoever waits on the part of the cell at `reached`, on what that part
@@ -648,7 +652,8 @@ class Cell : public VariableCell {
 
   // The store of a write that consults more than the reactions it wakes with
   // nothing asked: waits told what it did, the originals a per-interval
-  // observer or a sampled value keeps, or the takeovers over the cell. The
+  // observer keeps, the parts a sampled value records, or the takeovers over
+  // the cell. The
   // value arriving is compared with the one it would replace before anything
   // is written, so telling whoever waits keeps no copy of the old value,
   // except the old words a packed value's moved bits are found from and the
@@ -925,16 +930,6 @@ class ValueOriginal final : public PartOriginal {
     std::swap(*live_, *before_);
   }
 
-  [[nodiscard]] auto Kept() const -> const void* override {
-    return &*before_;
-  }
-  [[nodiscard]] auto Live() const -> const void* override {
-    return live_;
-  }
-  [[nodiscard]] auto Size() const -> std::size_t override {
-    return sizeof(Part);
-  }
-
  private:
   Part* live_;
   value::SmallBox<Part> before_;
@@ -960,16 +955,6 @@ class WordsOriginal final : public PartOriginal {
         before_.begin(), before_.end(), static_cast<std::byte*>(live_.bytes));
   }
 
-  [[nodiscard]] auto Kept() const -> const void* override {
-    return before_.data();
-  }
-  [[nodiscard]] auto Live() const -> const void* override {
-    return live_.bytes;
-  }
-  [[nodiscard]] auto Size() const -> std::size_t override {
-    return before_.size();
-  }
-
  private:
   Wide live_;
   std::vector<std::byte> before_;
@@ -989,16 +974,6 @@ class LaidOutOriginal final : public PartOriginal {
 
   void Exchange() override {
     ExchangeLaidOut(*type_, live_, before_.Bytes());
-  }
-
-  [[nodiscard]] auto Kept() const -> const void* override {
-    return before_.Bytes();
-  }
-  [[nodiscard]] auto Live() const -> const void* override {
-    return live_;
-  }
-  [[nodiscard]] auto Size() const -> std::size_t override {
-    return type_->Size();
   }
 
  private:
@@ -1025,8 +1000,8 @@ inline auto NewOriginalOf(EffectStorage& into, LaidOutStorage& storage)
   return NewOriginal<LaidOutOriginal>(into, storage.Type(), storage.Bytes());
 }
 
-// Where each kind of storage holds the whole value, which is where the
-// original it keeps says the value lies.
+// Where each kind of storage holds the whole value, which a sampled read of
+// the whole storage names.
 template <value::LyraValue T>
 auto WhereHeld(const ValueStorageCore<T>& storage) -> const void* {
   return &storage.Get();
@@ -1094,9 +1069,19 @@ struct NetHolding {
 // changes it -- resolving, taking its one driver's value, or a forced one --
 // and the net tells its own waits when it does, so a wait reached through a
 // reference to it enrols on the net, and a write through one never happens.
-// One word, as every other holder is, since every reference carries one.
+// One word: what the net keeps of itself for its references says the rest.
 struct HeldByNet {
   const NetHolding* holding;
+};
+
+// A variable something may wait on, and how to arm it to answer for its
+// sampled value (LRM 16.5.1), which only the cell's own storage knows the type
+// of: a reference to a part of it knows the part's type and not the
+// variable's, so the reference carries the cell's own arming beside it, as a
+// trait object carries its table beside its data.
+struct HeldByVariable {
+  VariableCell* cell;
+  void (*arm_sampling)(VariableCell& cell);
 };
 
 // What holds the storage a reference names, which is what a write through the
@@ -1106,7 +1091,7 @@ struct HeldByNet {
 // function, which nothing can wait on (LRM 13.4.4), and an element an index
 // named none of.
 using StorageHolder =
-    std::variant<std::monostate, VariableCell*, GcObject*, HeldByNet>;
+    std::variant<std::monostate, HeldByVariable, GcObject*, HeldByNet>;
 
 // A reference in a form that names no type: where a value lies, and what holds
 // that storage. What a reference does that does not depend on the type of the
@@ -1115,10 +1100,6 @@ using StorageHolder =
 struct ErasedReference {
   StorageHolder holder;
   void* storage = nullptr;
-  // Whether the storage is the whole of a variable, which is when the
-  // reference stands for the variable itself. Only where the reference is
-  // formed can say so: a part can lie at the address its whole does.
-  bool whole = false;
   // The member of a scope this reference was bound into, where it was: one
   // standing for a variable a continuous assignment drives (LRM 10.3.2,
   // 23.3.3). The member is what a force acts on (LRM 10.6.2), and a copy of
@@ -1129,6 +1110,10 @@ struct ErasedReference {
   // Which part of what holds it the storage is: the path the reference was
   // formed by, from the whole.
   PartPath path{};
+  // Whether the storage is the whole of a variable, which is when the
+  // reference stands for the variable itself. Only where the reference is
+  // formed can say so: a part can lie at the address its whole does.
+  bool whole = false;
 
   // Whether the reference says which part of what holds it it names: the
   // whole, or a part by the path it was formed by. One formed by no path,
@@ -1147,8 +1132,8 @@ struct ErasedReference {
     return std::visit(
         Overloaded{
             [] [[gnu::always_inline]] (std::monostate) { return true; },
-            [] [[gnu::always_inline]] (const VariableCell* variable) {
-              return variable->Quiet();
+            [] [[gnu::always_inline]] (const HeldByVariable& variable) {
+              return variable.cell->Quiet();
             },
             [] [[gnu::always_inline]] (const GcObject* object) {
               return object->Quiet();
@@ -1230,21 +1215,10 @@ struct ErasedReference {
   // Where what the reference named held in the Preponed region of the current
   // time slot lies (LRM 4.4.2.1, 16.5.1), laid out as that storage is, until
   // the slot ends. What the reference named then is what it names now, unless
-  // its member moved in the slot. What holds that storage answers, `copy`
-  // copying the part lying at the address it is handed as it stands, and
-  // storage nothing holds answers where it lies. Asked only of a reference
-  // whose holder something armed.
-  template <class Copy>
-  [[nodiscard]] auto Preponed(Copy copy) const -> const void* {
-    return PreponedCopiedBy(
-        {&copy,
-         [](void* copier, EffectStorage& into, void* live) -> OwnedOriginal {
-           return (*static_cast<Copy*>(copier))(into, live);
-         }});
-  }
-  [[nodiscard]] auto PreponedCopiedBy(
-      base::FunctionRef<OwnedOriginal(EffectStorage& into, void* live)> copy)
-      const -> const void*;
+  // its member moved in the slot. What holds that storage answers, and storage
+  // nothing holds answers where it lies. Asked only of a reference whose
+  // holder something armed.
+  [[nodiscard]] auto Preponed() const -> const void*;
 
   // The reference to a part of what this one names, at `storage`, reached by
   // the further steps `within` and which forming did `formed` to. The part has
@@ -1397,13 +1371,23 @@ void WriteLaidOutThrough(
 // it is, which the reference's own type decides.
 template <class C>
 auto WholeVariable(const ErasedReference& reference) -> C& {
-  if (!reference.whole ||
-      !std::holds_alternative<VariableCell*>(reference.holder)) {
+  const auto* const variable = std::get_if<HeldByVariable>(&reference.holder);
+  if (!reference.whole || variable == nullptr) {
     throw InternalError(
         "WholeVariable: a reference names something other than the whole of a "
         "variable");
   }
-  return static_cast<C&>(**std::get_if<VariableCell*>(&reference.holder));
+  return static_cast<C&>(*variable->cell);
+}
+
+// What holds the storage of `variable` for a reference into it, formed where
+// the cell's own type is known, which a reference knowing the cell only as a
+// variable arms it through.
+template <class HeldAs>
+auto HolderOf(Cell<HeldAs>& variable) -> HeldByVariable {
+  return {.cell = &variable, .arm_sampling = [](VariableCell& cell) {
+            static_cast<Cell<HeldAs>&>(cell).ArmSampling();
+          }};
 }
 
 // A reference to the whole of a variable, which names its value where every
@@ -1414,16 +1398,14 @@ auto WholeVariable(const ErasedReference& reference) -> C& {
 template <value::LyraValue T>
 auto WholeReference(Var<T>& variable) -> ErasedReference {
   return {
-      .holder = static_cast<VariableCell*>(&variable),
+      .holder = HolderOf(variable),
       .storage = HandleTo(variable.Storage()),
       .whole = true};
 }
 template <class HeldAs>
 auto WholeReference(TailCell<HeldAs>& variable) -> ErasedReference {
   return {
-      .holder = static_cast<VariableCell*>(&variable),
-      .storage = variable.Bytes(),
-      .whole = true};
+      .holder = HolderOf(variable), .storage = variable.Bytes(), .whole = true};
 }
 
 // Arms what `name` names to answer for its sampled value (LRM 16.5.1), as a
@@ -1456,7 +1438,7 @@ class VariableRef {
   VariableRef() = default;
   explicit VariableRef(Var<T>& cell)
       : erased_{
-            .holder = static_cast<VariableCell*>(&cell),
+            .holder = HolderOf(cell),
             .storage = &cell.Storage(),
             .whole = true} {
   }
@@ -1619,10 +1601,7 @@ class VariableRef {
   }
   [[nodiscard]] auto SampledGet(base::SourceLocation at) const -> const T& {
     const base::SourceLocationScope bound(at);
-    return *static_cast<const T*>(
-        erased_.Preponed([](EffectStorage& into, void* live) {
-          return NewOriginal<ValueOriginal<T>>(into, *static_cast<T*>(live));
-        }));
+    return *static_cast<const T*>(erased_.Preponed());
   }
 
   // A write through the reference changed the part at `within` of what it
@@ -2262,11 +2241,15 @@ class Designation {
   }
 
   // An array whose size changes moves and ends its elements as it grows and
-  // shrinks (LRM 7.5, 7.8, 7.10), so it is kept whole before a step into it.
+  // shrinks (LRM 7.5, 7.8, 7.10), so it is kept whole before a step into it
+  // that can change its shape; a step into an element it already holds
+  // modifies that element and nothing else of it.
   template <typename Key>
   auto DesignateElement(const Key& key) {
     if constexpr (ResizableArray<Part>) {
-      write_->BeforeModifyPart(*part_);
+      if (StepCanReshape(*part_, key)) {
+        write_->BeforeModifyPart(*part_);
+      }
     }
     value::Formation formed{};
     auto& element = value::ElementMut(*part_, key, formed);

@@ -119,6 +119,12 @@ class UnpackedArray {
     }
     return {.at = &items_[step], .type = &TypeOfPart<T>()};
   }
+  [[nodiscard]] auto PartAtStepMut(std::uint32_t step) -> ValuePartMut {
+    if (step >= N) {
+      return {.at = nullptr, .type = nullptr};
+    }
+    return {.at = &items_[step], .type = &TypeOfPart<T>()};
+  }
 
   // LRM 7.4.5: an invalid-index write lands where no read reaches, which is no
   // element of the array.

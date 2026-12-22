@@ -87,4 +87,10 @@ class QueueType {
 
 static_assert(std::is_standard_layout_v<QueueType>);
 
+// Any queue's element a path's step names, read off the queue type it is
+// handed. The table of every queue type names it.
+extern "C" {
+extern const StepWitnessTable lyra_rt_queue_step_witness_table;
+}
+
 }  // namespace lyra::value

@@ -156,6 +156,10 @@ inline constexpr std::string_view kFixedArrayStepWitnessTableSymbol =
     "lyra_rt_fixed_array_step_witness_table";
 inline constexpr std::string_view kTupleStepWitnessTableSymbol =
     "lyra_rt_tuple_step_witness_table";
+inline constexpr std::string_view kDynamicArrayStepWitnessTableSymbol =
+    "lyra_rt_dynamic_array_step_witness_table";
+inline constexpr std::string_view kQueueStepWitnessTableSymbol =
+    "lyra_rt_queue_step_witness_table";
 inline constexpr std::string_view kTypeLacksOperationSymbol =
     "lyra_rt_type_lacks_operation";
 

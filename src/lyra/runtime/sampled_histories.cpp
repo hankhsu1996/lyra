@@ -7,7 +7,6 @@
 #include <utility>
 
 #include "lyra/base/internal_error.hpp"
-#include "lyra/runtime/interval_accumulator.hpp"
 #include "lyra/runtime/var.hpp"
 #include "lyra/value/any_value.hpp"
 #include "lyra/value/value_type.hpp"
@@ -79,9 +78,7 @@ auto SampledHistories::Settled(const Kept& kept) const -> const void* {
   if (inner_ != nullptr) {
     return EntryOf(inner_->KeptHolding(kept.NamedNow()), inner_back_).Bytes();
   }
-  return kept.NamedNow().Preponed([&](EffectStorage& into, void* live) {
-    return NewOriginal<LaidOutOriginal>(into, *kept.type, live);
-  });
+  return kept.NamedNow().Preponed();
 }
 
 void SampledHistories::Commit() {
