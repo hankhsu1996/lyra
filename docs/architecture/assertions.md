@@ -560,7 +560,23 @@ from the moment its storage exists.
 it as the statement is reached, a deferred one decides there which action it queues, a concurrent
 attempt records it as it opens, an `expect` as its wait begins. This one rule is LRM 20.11's
 "executing is not affected" for every statement alike. A deferred assertion reached while checking
-is off queues nothing, and a violation report raised then is dropped as it is made.
+is off queues nothing, and a violation report raised then is dropped as it is made. An immediate
+assertion reached while checking is off evaluates nothing of itself, its expression included, so a
+call written there is not made. LRM 20.11 says only that Off stops the checking, and a disabled
+assertion's expression goes unevaluated in C, under `NDEBUG`, in Java and in Rust's `debug_assert!`,
+which is why a testbench is told never to put work it needs in an assertion.
+
+**A build that checks no assertions is the run with every statement `$assertoff` selects turned off
+before time zero and kept off, as no Unlock reaches.** Such a statement is lowered as one that does
+nothing, with no control and no attempt, so it costs the run nothing; the blocks it opens are scopes
+of the design all the same, nested as written, and what they declare is declared as the checked
+build declares it, so a static variable in an action exists from time zero, starts at its initial
+value and is read by name from anywhere. A `disable` naming such a block reaches a block nothing
+runs in, and a control task naming one selects no statement. An expect and the violation reports of
+`unique` and `priority`, which `$assertoff` does not select, are kept, and what an `always_comb`
+wakes on is still read off its whole text (LRM 9.2.2.2.1). A checker instance is not one of these
+statements: what it holds besides its assertions runs whatever the controls say (LRM 17). A form
+this build lowers no part of names the build as the way past a refusal of it, and no other does.
 
 **Kill reaches what has begun by two means, chosen by who holds the work.** The control holds its
 assertion's attempts, so a Kill discards them where they are. A report the region holds is not the

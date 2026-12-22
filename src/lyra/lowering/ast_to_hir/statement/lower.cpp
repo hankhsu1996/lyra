@@ -27,6 +27,7 @@
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/source/span_id.hpp"
+#include "lyra/support/assertion_policy.hpp"
 #include "lyra/support/takeover_level.hpp"
 
 namespace lyra::lowering::ast_to_hir {
@@ -315,23 +316,36 @@ auto LowerStatement(
       return LowerReturnStmt(
           proc, frame, stmt.as<slang::ast::ReturnStatement>(), span);
 
-    case slang::ast::StatementKind::ImmediateAssertion:
-      if (support::ElidesAssertions(proc.Owner().AssertionPolicy())) {
+    // An assertion the build turns off still has control reach it, and what
+    // it does there is nothing -- which is what an empty statement is -- while
+    // the blocks it opens are the design's all the same.
+    case slang::ast::StatementKind::ImmediateAssertion: {
+      if (support::AssertionsDisabled(proc.Owner().AssertionPolicy())) {
+        DefineScopesOf(proc, frame, stmt);
         return LowerEmptyStmt(frame.InternSpan(span));
       }
-      return LowerImmediateAssertionStmt(
+      auto lowered = LowerImmediateAssertionStmt(
           proc, frame, stmt.as<slang::ast::ImmediateAssertionStatement>(),
           span);
+      if (!lowered) {
+        return RefusalTheUncheckedBuildGetsPast(std::move(lowered.error()));
+      }
+      return lowered;
+    }
 
     case slang::ast::StatementKind::ConcurrentAssertion: {
       const auto& assertion =
           stmt.as<slang::ast::ConcurrentAssertionStatement>();
-      // An assertion nothing evaluates still has control reach it, and what
-      // it does there is nothing -- which is what an empty statement is.
       if (!EvaluatedInSimulation(assertion, proc.Owner().AssertionPolicy())) {
+        DefineScopesOf(proc, frame, stmt);
         return LowerEmptyStmt(frame.InternSpan(span));
       }
-      return LowerConcurrentAssertionStmt(proc, frame, assertion, span);
+      auto lowered = LowerConcurrentAssertionStmt(proc, frame, assertion, span);
+      if (!lowered &&
+          !EvaluatedInSimulation(assertion, support::AssertionPolicy::kSkip)) {
+        return RefusalTheUncheckedBuildGetsPast(std::move(lowered.error()));
+      }
+      return lowered;
     }
 
     case slang::ast::StatementKind::ProceduralAssign:
@@ -349,19 +363,11 @@ auto LowerStatement(
           frame.InternSpan(span), diag::DiagCode::kUnsupportedStatementForm,
           "'wait_order' is not yet supported");
 
-    // LRM 17 checkers observe the design and never drive it, so a design with
-    // them removed behaves identically and the policy may drop them whole.
-    // Without it they are reported, so no design is quietly reduced to one that
-    // checks nothing.
     case slang::ast::StatementKind::ProceduralChecker:
-      if (support::ElidesAssertions(proc.Owner().AssertionPolicy())) {
-        return LowerEmptyStmt(frame.InternSpan(span));
-      }
-      return std::unexpected(
-          diag::Make(
-              frame.InternSpan(span), diag::DiagCode::kUnsupportedStatementForm,
-              "a checker instantiation is not yet supported")
-              .WithNote("pass '--assertions skip' to leave it out"));
+      // LRM 17.3.
+      return diag::Fail(
+          frame.InternSpan(span), diag::DiagCode::kUnsupportedStatementForm,
+          "a checker instantiation is not yet supported");
 
     case slang::ast::StatementKind::RandSequence:
       // LRM 18.17.

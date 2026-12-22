@@ -12,6 +12,7 @@
 
 namespace slang::ast {
 class BlockStatement;
+class Statement;
 class StatementList;
 }  // namespace slang::ast
 
@@ -26,5 +27,15 @@ auto LowerBlockStmt(
     ProcessLowerer& proc, WalkFrame frame,
     const slang::ast::BlockStatement& block, source::Span span)
     -> diag::Result<hir::Stmt>;
+
+// Defines the scope of each block a statement that never runs opens, nested as
+// the source nests them, as lowering the statement would have. A block is a
+// scope of the design whether or not anything in it runs (LRM 9.3.4): its
+// static variables are written in it, and a name elsewhere reaches it (LRM
+// 23.9). Nothing that runs is lowered, so a variable that lives only while its
+// block runs has nowhere to live and is not declared.
+void DefineScopesOf(
+    ProcessLowerer& proc, const WalkFrame& frame,
+    const slang::ast::Statement& stmt);
 
 }  // namespace lyra::lowering::ast_to_hir

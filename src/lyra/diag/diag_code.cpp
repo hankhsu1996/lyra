@@ -122,11 +122,6 @@ constexpr std::array kEntries{
             .kind = DiagKind::kError,
             .name = "sampled_value_of_a_ref_static_argument"}},
     std::pair{
-        DiagCode::kErrorNamesWhatAnAssertionLeftOutDeclares,
-        DiagCodeInfo{
-            .kind = DiagKind::kError,
-            .name = "names_what_an_assertion_left_out_declares"}},
-    std::pair{
         DiagCode::kErrorTooManyErrors,
         DiagCodeInfo{.kind = DiagKind::kError, .name = "too_many_errors"}},
 

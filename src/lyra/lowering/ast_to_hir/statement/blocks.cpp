@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include <slang/ast/ASTVisitor.h>
 #include <slang/ast/Statement.h>
 #include <slang/ast/Symbol.h>
 #include <slang/ast/statements/LoopStatements.h>
@@ -158,6 +159,34 @@ auto ForkScopeKind(hir::JoinMode mode) -> hir::ProceduralScopeKind {
   throw InternalError("ForkScopeKind: unknown join mode");
 }
 
+auto ScopeKindOf(const slang::ast::BlockStatement& block)
+    -> hir::ProceduralScopeKind {
+  if (block.blockKind == slang::ast::StatementBlockKind::Sequential) {
+    return SequentialKindOf(block);
+  }
+  return ForkScopeKind(JoinModeOf(block.blockKind));
+}
+
+class ScopeDefiner : public slang::ast::ASTVisitor<
+                         ScopeDefiner, slang::ast::VisitFlags::Statements> {
+ public:
+  ScopeDefiner(ProcessLowerer& proc, WalkFrame frame)
+      : proc_(&proc), frame_(std::move(frame)) {
+  }
+
+  void handle(const slang::ast::BlockStatement& block) {
+    ProceduralScope scope(
+        *proc_, frame_, block.blockSymbol, ScopeKindOf(block));
+    ScopeDefiner inner(*proc_, scope.Frame());
+    block.body.visit(inner);
+    scope.Seal();
+  }
+
+ private:
+  ProcessLowerer* proc_;
+  WalkFrame frame_;
+};
+
 // LRM 9.3.2 parallel block. Each parallel statement becomes one branch. A
 // function body cannot suspend, so the frontend rejects `join` / `join_any`
 // there; `join_none` spawns without awaiting and needs no coroutine host.
@@ -166,13 +195,12 @@ auto LowerForkStmt(
     const slang::ast::BlockStatement& block, source::Span span)
     -> diag::Result<hir::Stmt> {
   const hir::JoinMode mode = JoinModeOf(block.blockKind);
-  const hir::ProceduralScopeKind kind = ForkScopeKind(mode);
 
   // LRM 9.3.2: a fork's block_item_declarations are variables of the fork's
   // scope, initialized in the parent at block entry before any branch spawns.
   // They lower in the parent execution context but attach to the fork scope,
   // so only a branch is ever lowered as one its fork may not wait for.
-  ProceduralScope scope(proc, frame, block.blockSymbol, kind);
+  ProceduralScope scope(proc, frame, block.blockSymbol, ScopeKindOf(block));
   const WalkFrame& fork_scope_frame = scope.Frame();
 
   const ForkBody body = SplitForkBody(block);
@@ -248,8 +276,7 @@ auto LowerBlockStmt(
   if (block.blockKind != slang::ast::StatementBlockKind::Sequential) {
     return LowerForkStmt(proc, frame, block, span);
   }
-  ProceduralScope scope(
-      proc, frame, block.blockSymbol, SequentialKindOf(block));
+  ProceduralScope scope(proc, frame, block.blockSymbol, ScopeKindOf(block));
   const WalkFrame& body_frame = scope.Frame();
 
   std::vector<hir::StmtId> kids;
@@ -274,6 +301,13 @@ auto LowerBlockStmt(
       .data =
           hir::BlockStmt{.statements = std::move(kids), .scope = scope.Seal()},
       .span = frame.InternSpan(span)};
+}
+
+void DefineScopesOf(
+    ProcessLowerer& proc, const WalkFrame& frame,
+    const slang::ast::Statement& stmt) {
+  ScopeDefiner definer(proc, frame);
+  stmt.visit(definer);
 }
 
 }  // namespace lyra::lowering::ast_to_hir

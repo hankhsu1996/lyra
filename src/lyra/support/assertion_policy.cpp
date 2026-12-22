@@ -4,14 +4,14 @@
 
 namespace lyra::support {
 
-auto ElidesAssertions(AssertionPolicy policy) -> bool {
+auto AssertionsDisabled(AssertionPolicy policy) -> bool {
   switch (policy) {
     case AssertionPolicy::kCheck:
       return false;
     case AssertionPolicy::kSkip:
       return true;
   }
-  throw InternalError("ElidesAssertions: unknown assertion policy");
+  throw InternalError("AssertionsDisabled: unknown assertion policy");
 }
 
 }  // namespace lyra::support

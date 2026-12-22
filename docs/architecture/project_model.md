@@ -144,8 +144,8 @@ stating none takes the tool's default (LRM 3.14.2.3, 22.7); one that needs its o
 states it with `` `begin_keywords `` (LRM 22.14). `single_unit` and `coalesce_comb_updates` are each
 library's own, the first deciding the units its text is read in and the second the dialect each of
 its units is lowered in ([scheduling.md](scheduling.md)); where the command line gives either, its
-answer is every library's. `assertions` is the root's, since eliding an assertion changes nothing
-the design computes.
+answer is every library's. `assertions` is the root's, since it turns checking off for the whole
+run, as `$assertoff` naming no scope does (LRM 20.11).
 
 A cell is named `cell` in the build's default library and `library.cell` in any other, so a
 library's cell has one name where the library is built and another where it is depended on, and the
@@ -262,12 +262,17 @@ draws the same line as a file boundary: Cargo splits `Cargo.toml` from `.cargo/c
 not know is reserved for free, and an older Lyra meeting a newer manifest fails loudly instead of
 building a subtly different design, which is also why there is no schema-version field.
 
-**A construct family may be given a policy only if eliding it cannot change what the design
-computes.** An assertion observes and never drives (LRM 16), so `assertions = "check" | "skip"`
-passes; a covergroup fails, since `get_coverage` and `$get_coverage` hand the design what was
-counted (LRM 19.8, 19.9). Each family gets its own field and its own values, never a shared on-off
-switch. `coalesce_comb_updates` is no policy in this sense but a dialect: a different schedule of
-the standard's, asked for as the one the design is written in ([scheduling.md](scheduling.md)).
+**A construct family may be given a policy only where the standard gives the design a control that
+turns the family off, and the policy is that control held off from before time zero to the end of
+the run.** What the design computes is then what the standard says it computes with the control off,
+and the build carries nothing the off state never runs. Leaving a family out instead is not the same
+program: an immediate assertion's expression may call a function that changes state (LRM 16.3), and
+an action may declare static variables the design reads (LRM 6.21). `assertions = "check" | "skip"`
+is `$assertoff` held so ([assertions.md](assertions.md)); a covergroup passes on the same terms, as
+`stop()` held for the run (LRM 19.8), its queries answering what a stopped covergroup counted. Each
+family gets its own field and its own values, never a shared on-off switch. `coalesce_comb_updates`
+is no policy in this sense but a dialect: a different schedule of the standard's, asked for as the
+one the design is written in ([scheduling.md](scheduling.md)).
 
 **One table per question the design answers, not per consumer.** `[compile]` holds what the front
 end reads (`std`, `timescale`, `single_unit`, `compat`, the tolerances, the ways text is read before

@@ -144,15 +144,11 @@ auto AccessesStated(
     -> diag::Result<hir::AccessSummary> {
   auto reads = proc.Owner().StaticPrefixesOf(proc, code.accesses.reads, frame);
   if (!reads) return std::unexpected(std::move(reads.error()));
-  // A variable the build leaves out of the design with the statement that
-  // declares it (LRM 16) is no storage, so nothing excludes it or orders
-  // anything by it, whether the code declares it or the left-out statement
-  // writes it. A covergroup's options are the coverage library's (LRM 19.7),
-  // held where no wait watches, so a write of them wakes nothing to order.
+  // A covergroup's options are the coverage library's (LRM 19.7), held where
+  // no wait watches, so a write of them wakes nothing to order.
   const auto static_prefixes_of = [&](std::vector<AccessedPart> parts) {
     std::erase_if(parts, [&](const AccessedPart& part) {
-      return proc.Owner().InBlockLeftOut(*part.symbol) ||
-             IsCovergroupMember(*part.symbol);
+      return IsCovergroupMember(*part.symbol);
     });
     return proc.Owner().StaticPrefixesOf(proc, parts, frame);
   };

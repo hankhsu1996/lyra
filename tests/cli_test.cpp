@@ -22,7 +22,6 @@
 #include <fstream>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
-#include <iterator>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -3404,166 +3403,96 @@ TEST(LyraRun, ADesignErrorEndsTheRunThroughItsFinalProcedures) {
       << "stdout: " << run.stdout_text;
 }
 
-// A build asked to leave the design's assertions out of it checks none of them,
-// and the design computes what it computes with them checked, since an
-// assertion validates a behavior of the design rather than producing one
-// (LRM 16.2). What an assertion's action declares leaves with it, wherever the
-// assertion is written, so a dump of the design records none of it, an
-// `always_comb` calling the function that holds it has nothing of it to leave
-// out of its list, and a name elsewhere reaching it -- in the unit or from
-// another -- is refused for reading what exists only while checked. A `disable`
-// or an assertion control task naming what was left out reaches nothing of the
-// design, and does nothing.
-TEST(LyraRun, ABuildLeavingAssertionsOutComputesWhatTheDesignComputes) {
+// A build checking no assertions leaves out exactly the statements it turns
+// off (LRM 20.11), so only a refusal of one of those says the build would get
+// past it; an expect, which no assertion control turns off, is refused under
+// either build without saying so. A checker instance runs what it holds besides
+// its assertions whatever the build checks (LRM 17), so it is refused under
+// either, while a checker declared and never instantiated runs nothing.
+TEST(LyraDump, ARefusalSaysTheUncheckedBuildGetsPastItOnlyWhereItDoes) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
   auto tmp_or = MakeScratchDir();
   ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const auto& dir = *tmp_or;
 
-  const auto src = *tmp_or / "test.sv";
-  std::ofstream(src)
-      << "package P;\n"
-      << "  function automatic int f();\n"
-      << "    a_in_package: assert (0) else begin : fact\n"
-      << "      static int in_package;\n"
-      << "      in_package = in_package + 1;\n"
-      << "    end\n"
-      << "    return 0;\n"
-      << "  endfunction\n"
-      << "  function automatic int g();\n"
-      << "    a_in_listed: assert (0) else begin : noted\n"
-      << "      static int in_listed;\n"
-      << "      in_listed = in_listed + 1;\n"
-      << "    end\n"
-      << "    return 0;\n"
-      << "  endfunction\n"
-      << "endpackage\n"
-      << "class C;\n"
-      << "  task t();\n"
-      << "    a_in_method: assert (0) else begin\n"
-      << "      static int in_method;\n"
-      << "      in_method = in_method + 1;\n"
-      << "    end\n"
-      << "  endtask\n"
-      << "endclass\n"
-      << "module Test;\n"
-      << "  logic clk = 0;\n"
-      << "  int ticks = 0;\n"
-      << "  task u();\n"
-      << "    a_in_task: assert (0) else begin\n"
-      << "      static int in_task;\n"
-      << "      in_task = in_task + 1;\n"
-      << "    end\n"
-      << "  endtask\n"
-      << "  initial begin\n"
-      << "    static C c = new;\n"
-      << "    c.t();\n"
-      << "    u();\n"
-      << "    void'(P::f());\n"
-      << "  end\n"
-      << "  int from_package;\n"
-      << "  always_comb from_package = P::g() + ticks;\n"
-      << "  initial repeat (4) #5 clk = ~clk;\n"
-      << "  always_ff @(posedge clk) ticks <= ticks + 1;\n"
-      << "  a_concurrent: assert property (@(posedge clk) ticks < 0)\n"
-      << "    else $fatal(1, \"a concurrent assertion was checked\");\n"
-      << "  a_counting: assert property (@(posedge clk) ticks < 0)\n"
-      << "    else begin : act\n"
-      << "      int failures;\n"
-      << "      failures = failures + 1;\n"
-      << "      $fatal(1, \"an assertion with a block was checked\");\n"
-      << "    end\n"
-      << "  initial begin : p\n"
-      << "    a_procedural: assert property (@(posedge clk) ticks < 0)\n"
-      << "      else begin : pact\n"
-      << "        static int seen;\n"
-      << "        seen = seen + 1;\n"
-      << "      end\n"
-      << "  end\n"
-      << "  initial begin\n"
-      << "    $dumpfile(\"" << (*tmp_or / "left_out.vcd").string() << "\");\n"
-      << "    $dumpvars;\n"
-      << "    a_immediate: assert (ticks < 0)\n"
-      << "      else $fatal(1, \"an immediate assertion was checked\");\n"
-      << "    a_immediate_counting: assert (ticks < 0)\n"
-      << "      else begin : iact\n"
-      << "        static int in_immediate;\n"
-      << "        in_immediate = in_immediate + 1;\n"
-      << "      end\n"
-      << "  end\n"
-      << "  initial begin\n"
-      << "    #1;\n"
-      << "    $assertoff(0, a_counting);\n"
-      << "    $asserton(0, Test.a_counting.act);\n"
-      << "    disable a_counting.act;\n"
-      << "    disable p.a_procedural.pact;\n"
-      << "  end\n"
-      << "  final $display(\"ticks=%0d\", ticks);\n"
-      << "endmodule\n";
+  const std::string_view kModuleHead =
+      "checker only_asserts(logic clk, logic a);\n"
+      "  assert property (@(posedge clk) a);\n"
+      "endchecker\n"
+      "module Test;\n"
+      "  logic clk = 0;\n"
+      "  logic clk2 = 0;\n"
+      "  logic a = 0;\n";
+  WriteFile(
+      dir / "assert.sv",
+      std::format(
+          "{}  assert property (@(posedge clk) a |=> @(posedge clk2) a);\n"
+          "endmodule\n",
+          kModuleHead));
+  WriteFile(
+      dir / "expect.sv",
+      std::format(
+          "{}  initial expect (@(posedge clk) a |=> @(posedge clk2) a);\n"
+          "endmodule\n",
+          kModuleHead));
+  WriteFile(
+      dir / "instance.sv",
+      std::format("{}  only_asserts c (clk, a);\nendmodule\n", kModuleHead));
+  WriteFile(
+      dir / "procedural.sv", std::format(
+                                 "{}  always @(posedge clk) begin\n"
+                                 "    only_asserts c (clk, a);\n"
+                                 "  end\n"
+                                 "endmodule\n",
+                                 kModuleHead));
+  WriteFile(
+      dir / "declared.sv", std::format(
+                               "{}  checker declared_here(logic c);\n"
+                               "    assert property (@(posedge c) 1);\n"
+                               "  endchecker\n"
+                               "endmodule\n",
+                               kModuleHead));
 
-  const std::vector<std::string> args = {"run",          "--backend", "llvm",
-                                         "--assertions", "skip",      "--top",
-                                         "Test",         src.string()};
-  const auto run = RunChildProcess(lyra, args);
-  ASSERT_THAT(run, ExitedWithCode(0)) << run.stdout_text << run.stderr_text;
-  EXPECT_NE(run.stdout_text.find("ticks=2"), std::string::npos)
-      << run.stdout_text;
-  std::ifstream dumped(*tmp_or / "left_out.vcd");
-  const std::string dump{
-      std::istreambuf_iterator<char>(dumped), std::istreambuf_iterator<char>()};
-  EXPECT_TRUE(dump.contains("ticks")) << dump;
-  EXPECT_FALSE(dump.contains("failures")) << dump;
-  EXPECT_FALSE(dump.contains("seen")) << dump;
-  EXPECT_FALSE(dump.contains("in_immediate")) << dump;
-  EXPECT_FALSE(dump.contains("in_task")) << dump;
-  EXPECT_FALSE(dump.contains("in_listed")) << dump;
-  EXPECT_EQ(run.stdout_text.find("was checked"), std::string::npos)
-      << run.stdout_text;
-  EXPECT_EQ(run.stderr_text.find("was checked"), std::string::npos)
-      << run.stderr_text;
+  const auto dump = [&](std::string_view source, std::string_view policy) {
+    return RunLyraFrom(
+        lyra, dir,
+        std::format("dump hir --assertions {} --top Test {}", policy, source));
+  };
+  const std::string_view kMultiClock =
+      "error: a property carrying more than one clocking event is not yet "
+      "supported in a concurrent assertion";
+  const std::string_view kNote =
+      "note: pass '--assertions skip' to leave the assertion out";
 
-  const auto reading = *tmp_or / "reading.sv";
-  std::ofstream(reading)
-      << "module Test;\n"
-      << "  logic clk = 0;\n"
-      << "  a: assert property (@(posedge clk) 0) else begin : act\n"
-      << "    int failures;\n"
-      << "    failures = failures + 1;\n"
-      << "  end\n"
-      << "  final $display(\"%0d\", a.act.failures);\n"
-      << "endmodule\n";
-  const std::vector<std::string> reading_args = {
-      "run",  "--backend", "llvm", "--assertions",
-      "skip", "--top",     "Test", reading.string()};
-  const auto refused = RunChildProcess(lyra, reading_args);
-  EXPECT_THAT(refused, ExitedWithCode(1)) << refused.stderr_text;
-  EXPECT_TRUE(refused.stderr_text.contains(
-      "error: 'failures' is declared in an assertion that '--assertions "
-      "skip' leaves out of the design"))
-      << refused.stderr_text;
+  const auto asserted = dump("assert.sv", "check");
+  EXPECT_THAT(asserted, ExitedWithCode(1)) << asserted.stderr_text;
+  EXPECT_THAT(asserted.stderr_text, HasSubstr(kMultiClock));
+  EXPECT_THAT(asserted.stderr_text, HasSubstr(kNote));
+  const auto asserted_unchecked = dump("assert.sv", "skip");
+  EXPECT_THAT(asserted_unchecked, ExitedWithCode(0))
+      << asserted_unchecked.stderr_text;
 
-  const auto reaching = *tmp_or / "reaching.sv";
-  std::ofstream(reaching)
-      << "module Leaf;\n"
-      << "  logic clk = 0;\n"
-      << "  a: assert property (@(posedge clk) 0) else begin : act\n"
-      << "    int failures;\n"
-      << "    failures = failures + 1;\n"
-      << "  end\n"
-      << "endmodule\n"
-      << "module Test;\n"
-      << "  Leaf u();\n"
-      << "  final $display(\"%0d\", u.a.act.failures);\n"
-      << "endmodule\n";
-  const std::vector<std::string> reaching_args = {
-      "run",  "--backend", "llvm", "--assertions",
-      "skip", "--top",     "Test", reaching.string()};
-  const auto refused_across = RunChildProcess(lyra, reaching_args);
-  EXPECT_THAT(refused_across, ExitedWithCode(1)) << refused_across.stderr_text;
-  EXPECT_TRUE(refused_across.stderr_text.contains(
-      "error: 'failures' is declared in an assertion that '--assertions "
-      "skip' leaves out of the design"))
-      << refused_across.stderr_text;
+  for (const std::string_view policy : {"check", "skip"}) {
+    SCOPED_TRACE(policy);
+    const auto expected = dump("expect.sv", policy);
+    EXPECT_THAT(expected, ExitedWithCode(1)) << expected.stderr_text;
+    EXPECT_THAT(expected.stderr_text, HasSubstr(kMultiClock));
+    EXPECT_THAT(expected.stderr_text, Not(HasSubstr("--assertions")));
+
+    for (const std::string_view source : {"instance.sv", "procedural.sv"}) {
+      SCOPED_TRACE(source);
+      const auto instantiated = dump(source, policy);
+      EXPECT_THAT(instantiated, ExitedWithCode(1)) << instantiated.stderr_text;
+      EXPECT_THAT(
+          instantiated.stderr_text,
+          HasSubstr("error: a checker instantiation is not yet supported"));
+      EXPECT_THAT(instantiated.stderr_text, Not(HasSubstr("--assertions")));
+    }
+
+    const auto declared = dump("declared.sv", policy);
+    EXPECT_THAT(declared, ExitedWithCode(0)) << declared.stderr_text;
+  }
 }
 
 // Variable initialization is simulation activity at time zero (LRM 4), not

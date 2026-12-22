@@ -9,7 +9,6 @@
 #include <string>
 #include <string_view>
 #include <tuple>
-#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -178,12 +177,10 @@ auto NodeSpan(const slang::ast::AssertionExpr& expr, source::Span enclosing)
 
 auto RefuseAssertionForm(source::SpanId span, base::DiagFormat<> what)
     -> std::unexpected<diag::Diagnostic> {
-  return std::unexpected(
-      diag::Make(
-          span, diag::DiagCode::kUnsupportedStatementForm,
-          "{} is not yet supported in a concurrent assertion",
-          base::DiagMessage(what).Text())
-          .WithNote("pass '--assertions skip' to leave the assertion out"));
+  return diag::Fail(
+      span, diag::DiagCode::kUnsupportedStatementForm,
+      "{} is not yet supported in a concurrent assertion",
+      base::DiagMessage(what).Text());
 }
 
 auto TickRangeOf(const slang::ast::SequenceRange& range) -> hir::TickRange {
@@ -1691,8 +1688,8 @@ auto EvaluatedInSimulation(
     // verify, so no policy value makes it evaluate.
     case slang::ast::AssertionKind::Restrict:
       return false;
-    // LRM 16.17: the process waits at an expect for its answer, so no policy
-    // value removes it.
+    // LRM 16.17: the process waits at an expect for its answer, and no
+    // assertion control reaches one (LRM 20.11), so no policy value removes it.
     case slang::ast::AssertionKind::Expect:
       return true;
     case slang::ast::AssertionKind::Assert:
@@ -1701,7 +1698,14 @@ auto EvaluatedInSimulation(
     case slang::ast::AssertionKind::CoverSequence:
       break;
   }
-  return !support::ElidesAssertions(policy);
+  return !support::AssertionsDisabled(policy);
+}
+
+auto RefusalTheUncheckedBuildGetsPast(diag::Diagnostic refusal)
+    -> std::unexpected<diag::Diagnostic> {
+  return std::unexpected(
+      std::move(refusal).WithNote(
+          "pass '--assertions skip' to leave the assertion out"));
 }
 
 auto StaticConcurrentAssertionOf(const slang::ast::ProceduralBlockSymbol& proc)
@@ -1745,81 +1749,6 @@ auto StaticConcurrentAssertionOf(const slang::ast::ProceduralBlockSymbol& proc)
   }
   found.assertion = &assertion;
   return found;
-}
-
-namespace {
-
-// The outermost blocks a statement opens: one the front end made a scope of,
-// and below a block it made none of, the ones inside. What a block holds is
-// left out with it, so nothing below one is listed.
-class OpenedBlocks : public slang::ast::ASTVisitor<
-                         OpenedBlocks, slang::ast::VisitFlags::Statements> {
- public:
-  explicit OpenedBlocks(
-      std::unordered_set<const slang::ast::StatementBlockSymbol*>& blocks)
-      : blocks_(&blocks) {
-  }
-
-  void handle(const slang::ast::BlockStatement& block) {
-    if (block.blockSymbol != nullptr) {
-      blocks_->insert(block.blockSymbol);
-      return;
-    }
-    visitDefault(block);
-  }
-
- private:
-  std::unordered_set<const slang::ast::StatementBlockSymbol*>* blocks_;
-};
-
-// The blocks each statement of a body the build leaves out opens.
-class StatementsLeftOut
-    : public slang::ast::ASTVisitor<
-          StatementsLeftOut, slang::ast::VisitFlags::Statements> {
- public:
-  explicit StatementsLeftOut(support::AssertionPolicy policy)
-      : policy_(policy) {
-  }
-
-  // An assertion simulation does not evaluate (LRM 16.14.4) or the policy
-  // elides (LRM 16), as its own statement's lowering leaves it out. A checker
-  // it drops (LRM 17) opens no block of the body: what the checker declares is
-  // its instance's (LRM 17.3).
-  void handle(const slang::ast::ConcurrentAssertionStatement& stmt) {
-    Visit(stmt, !EvaluatedInSimulation(stmt, policy_));
-  }
-  void handle(const slang::ast::ImmediateAssertionStatement& stmt) {
-    Visit(stmt, support::ElidesAssertions(policy_));
-  }
-
-  auto
-  Take() && -> std::unordered_set<const slang::ast::StatementBlockSymbol*> {
-    return std::move(blocks_);
-  }
-
- private:
-  template <typename S>
-  void Visit(const S& stmt, bool left_out) {
-    if (!left_out) {
-      visitDefault(stmt);
-      return;
-    }
-    OpenedBlocks opened(blocks_);
-    stmt.visitStmts(opened);
-  }
-
-  support::AssertionPolicy policy_;
-  std::unordered_set<const slang::ast::StatementBlockSymbol*> blocks_;
-};
-
-}  // namespace
-
-auto BlocksLeftOut(
-    const slang::ast::Statement& body, support::AssertionPolicy policy)
-    -> std::unordered_set<const slang::ast::StatementBlockSymbol*> {
-  StatementsLeftOut left_out(policy);
-  body.visit(left_out);
-  return std::move(left_out).Take();
 }
 
 auto LowerImmediateAssertionStmt(
