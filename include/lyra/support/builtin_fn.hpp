@@ -325,12 +325,13 @@ enum class BuiltinFn : std::uint16_t {
   // and the assertion's control (LRM 20.11). `Bind` gives a static assertion
   // the one closure every attempt it begins asks, which saves nothing.
   // `Allocate` hands out storage for one procedural attempt's closure and
-  // `Commit` says the attempt it begins has matured; `Tick` says the leading
-  // clock ticked, begins a static assertion's attempt, and evaluates every
-  // attempt at it, which a commit later in the same time step does again for
-  // the attempt it opens (LRM 16.14.5, 16.14.6), settling those that answered
-  // and starting the statement each answer selects in Reactive where its
-  // control allowed it.
+  // `Commit` says the attempt it begins has matured; `Tick` says a clock of the
+  // property, by the number its program gives it, ticked: every attempt is
+  // evaluated at it, and at the leading clock a static assertion's attempt
+  // begins, which a commit later in the same time step does again for the
+  // attempt it opens (LRM 16.14.5, 16.14.6). Those that answered are settled,
+  // and the statement each answer selects starts in Reactive where its control
+  // allowed it.
   // `TestDisable` asks whether the disable condition holds between ticks (LRM
   // 16.12), of each closure or, where every attempt reads it alike, of one, and
   // `AbortConditionChanged` says an asynchronous abort condition may now hold
@@ -346,8 +347,9 @@ enum class BuiltinFn : std::uint16_t {
   kEvaluationAttemptsAbortConditionChanged,
   kEvaluationAttemptsAnswer,
   kEvaluationAttemptsActionRuns,
-  // LRM 16.17 the wait an expect statement stops at, which watches the clock
-  // and the disable condition and holds the one attempt the statement began,
+  // LRM 16.17 the wait an expect statement stops at, which watches the leaves
+  // of the property's clocks, told which clock each is of, and the disable
+  // condition, and holds the one attempt the statement began,
   // in an evaluation the statement keeps between reaches; that attempt, which
   // the wait answers; and the attempt's closure, a closure of the waiting body
   // and so made once the wait exists, in a block the wait hands out, and bound

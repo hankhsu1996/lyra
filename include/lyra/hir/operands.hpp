@@ -191,7 +191,9 @@ void ReachConditions(
 }
 
 void ReachPropertySpec(const PropertySpec& spec, const auto& reach) {
-  ReachEventControl(spec.clock, OperandSlot::kOperand, reach);
+  for (const AssertionClockId clock : spec.clocks.Ids()) {
+    ReachEventControl(spec.clocks.Get(clock), OperandSlot::kOperand, reach);
+  }
   if (spec.disable.has_value()) {
     reach(spec.disable->condition, OperandSlot::kOperand);
     ReachSensitivity(spec.disable->sensitivity, reach);
@@ -738,7 +740,8 @@ void ForEachSequenceOperand(
               operand(initializer);
             sequence(entered.body);
             for (const ExprId output : s.outputs) operand(output);
-          }},
+          },
+          [&](const SequenceClocking& s) { sequence(s.operand); }},
       node.data);
 }
 
@@ -811,7 +814,8 @@ void ForEachPropertyOperand(
               operand(initializer);
             property(entered.body);
             entering.pop_back();
-          }},
+          },
+          [&](const PropertyClocking& p) { property(p.operand); }},
       node.data);
 }
 

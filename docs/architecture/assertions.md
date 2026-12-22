@@ -1,8 +1,8 @@
 # Assertions
 
 The compiler does not yet carry out the whole of the concurrent assertion model below. Lowering
-refuses by name a property with more than one clocking event, which it does not rewrite as F.5.1
-defines, and `cover sequence`. The rules below bind each of them regardless.
+refuses by name `cover sequence` and the end of a sequence read as a value (`triggered` and
+`matched`, LRM 16.13.5, 16.13.6). The rules below bind each of them regardless.
 
 Every construct the compiler carries answers where it stands, except the ones this doc is about. A
 deferred assertion acts later in the time step it was reached in, and may be withdrawn before it
@@ -215,31 +215,65 @@ the one below, because Annex F writes the joins between them with different quan
 on what those threads match: `intersect` passes on each pair of matches at one tick, `and` each pair
 of a match of one operand with a match of the other at or before it, at the later one's tick (LRM
 16.9.5), and `first_match` the matches of the first tick there are any. Written where a property
-stands, an `and` or `or` of two sequences is still the sequence operator: read as a property, each
-operand would be a sequential property, which may not admit an empty match (LRM 16.12.2), and
-wherever that reading is legal the two agree. An `and` keeps each operand's earlier matches, one of
-each that a later read cannot tell apart, and an operand admitting an empty match has matched as the
-thread arrived. F.3.4.2 defines `and` over `intersect` with each operand written twice, so a nested
-`and` compiled from that form doubles at every level; run as its own operator, each operand runs
-once. `within` and `throughout` are their F.3.4.2 forms over `intersect`. A thread's local variables
-follow F.5.5: each operand of `or` goes on with its own values, and a pair joined by `intersect` or
-`and` goes on with the left one's, taking each variable the right one assigned. A match item runs at
-the end of the match it is attached to, in the order written (LRM 16.10, 16.11); a subroutine call
-among them evaluates what it is passed by value there, and is made in the Reactive region of that
-time step as an execution of its own, as an action block's statement is. An instance that declares
-local variables starts on its own copy of them: its formals that are local variables first, every
-actual read before any formal is set, then its declaration assignments. A recursive instance (LRM
-16.12.17) is such an instance of the property it repeats, so a recursion counting down a local
-formal holds one instance per step that is still unsettled, and an instance whose answer is one
-operand's passes that operand's on.
+stands, an `and` or `or` of two sequences of one clock is still the sequence operator: read as a
+property, each operand would be a sequential property, which may not admit an empty match (LRM
+16.12.2), and wherever that reading is legal the two agree. Where the two read at different clocks
+it is the property operator, since no sequence operator but `##0` and `##1` joins them (LRM 16.13.1,
+16.13.2). An `and` keeps each operand's earlier matches, one of each that a later read cannot tell
+apart, and an operand admitting an empty match has matched as the thread arrived. F.3.4.2 defines
+`and` over `intersect` with each operand written twice, so a nested `and` compiled from that form
+doubles at every level; run as its own operator, each operand runs once. `within` and `throughout`
+are their F.3.4.2 forms over `intersect`. A thread's local variables follow F.5.5: each operand of
+`or` goes on with its own values, and a pair joined by `intersect` or `and` goes on with the left
+one's, taking each variable the right one assigned. A match item runs at the end of the match it is
+attached to, in the order written (LRM 16.10, 16.11); a subroutine call among them evaluates what it
+is passed by value there, and is made in the Reactive region of that time step as an execution of
+its own, as an action block's statement is. An instance that declares local variables starts on its
+own copy of them: its formals that are local variables first, every actual read before any formal is
+set, then its declaration assignments. A recursive instance (LRM 16.12.17) is such an instance of
+the property it repeats, so a recursion counting down a local formal holds one instance per step
+that is still unsettled, and an instance whose answer is one operand's passes that operand's on.
 
 In the engine, advancing is one function at every level: an evaluation's threads go on according to
-the letter of the tick, the same for every evaluation of every attempt. A single merged set per
+the letter of the step, the same for every evaluation of every attempt. A single merged set per
 assertion, advanced like a state register, fails both joins above; only a property that has neither
-can be run that way, which is what an obligation is (below). One clocking event per assertion is
-what makes a tick a single advance; a multiclock property (LRM 16.13) is defined by rewriting it
-into an unclocked one over time steps (F.5.1), which belongs in lowering, before this model is
-reached.
+can be run that way, which is what an obligation is (below).
+
+### A property of several clocks
+
+**A part of a property begins at a time step, and reads at the first tick of its own clock from
+there.** F.5.1 defines a Boolean under a clock that way, so where one part hands over to the next
+names a step and no clock: `##0`, `|->`, `#-#`, `if` and `case` go on at the step what precedes them
+ended, and `##1`, `|=>` and `#=#` at the next (LRM 16.13.1, 16.13.2, F.3.4.3.3). A change of clock
+is therefore no construct of its own, only a hand-over whose far side waits for another clock, and
+with one clock nothing waits. What reads or counts at ticks -- a Boolean, a delay, a counted
+Boolean, an operator ranging over ticks, a synchronous abort -- states its clock; what joins or
+branches states none, and an asynchronous abort belongs to none. An operator that moves through time
+counts the clock that flows into it, whatever its operand's is, and begins at that clock's first
+tick (F.5.1.2). A local variable a property declares is set at the first tick of the clock the
+property begins with, once for each where it begins with several (LRM 16.13.7).
+
+**A time step is evaluated once every clock ticking in it has been heard.** Which of two processes
+wakes first is not fixed (LRM 4.7), and an abort under one clock can decide what a Boolean under
+another would, so evaluating at each clock as it is heard would answer by that order. The clocks
+heard in one pass of the Observed region are evaluated together as the pass ends. A clock heard in a
+later pass of the same step is read at that step by what still waits for it; what the earlier pass
+settled stays settled, since its action may have run in the Reactive region between them. A clock
+tick is a time step its event occurs in, so two occurrences in one step are one tick (LRM 16.5).
+
+**A step no clock ticks at is evaluated only where something can be read there.** With one clock the
+step after a tick is the next tick, since a clocking event equal to the one in force changes nothing
+(LRM 16.13.1). With several, a part handed over to the next step begins there whatever ticks, and
+three things can tell: an asynchronous abort, whose condition is read at every time step from the
+one it begins at (LRM 16.12.14); a condition of one that changed; and the end of the run, which asks
+what has begun. So a property with such an abort is evaluated at the next step the run has where a
+part is due there, and at the end of the run one more step is taken where time moved past the last.
+No time step is made for it. An asynchronous abort is read in the Observed region with everything
+else at its step, under one clock too, so of two aborts holding at one step the outer decides.
+
+What a property of several clocks costs follows from this: a process per clock it reads at, and at
+each step one of them ticks, the attempts in flight. A clock written over by another before anything
+reads at it is none of them.
 
 ### What an evaluation answers, and when an attempt reports
 
@@ -270,8 +304,7 @@ the range not yet reached counts as holds for a weak one and as pending for a st
 answers the least of its left operand's instances up to the first tick its right operand holds, and
 while none has, what its strength says of the trace as it stands. An abort answers holds, or fails,
 at the first tick its condition holds while its operand is unsettled, and its operand's answer
-otherwise; an asynchronous one also tests its condition in each time step between ticks (LRM
-16.12.14).
+otherwise; an asynchronous one tests its condition at each time step, ticks or none (LRM 16.12.14).
 
 **Strength belongs to each sequence; the statement only gives the default.** LRM 16.12.2 reads a
 bare sequence as `weak` in an `assert` or `assume` and `strong` in a `cover`; `strong(s)` and
@@ -303,25 +336,26 @@ holds where a strong one does not. An immediate assertion has no vacuous success
 
 **What advances attempts is a synthesized process, one per assertion and clocking event.** It waits
 on the clocking event, and each tick wakes it in the Observed region of that time step (LRM 4.4.2.5,
-16.5), where it advances every live attempt, begins the matured ones and a static assertion's own,
-and for each that resolved with an answer selecting a statement runs that statement in the Reactive
-region (LRM 16.14.1), as an execution of no lineage, since two attempts resolving together owe two
-actions side by side: started where the statement may wait, called to its end where it cannot
-(`scheduling.md`). The statement runs as the procedure whose execution decided it -- the assertion's
-own process, or for a procedural assertion the procedure that queued the attempt -- and draws from
-the generator that execution handed over where the attempt settled, as a deferred assertion's action
-does (LRM 18.14). Where the source writes a `disable iff` or an asynchronous abort, a second process
-waits on what those conditions read and tests them between ticks (LRM 16.12, 16.12.14). An answer
-that selects none -- a success with no pass statement, or an outcome the assertion control turned
-off -- places nothing there, and the statements of one assertion's attempts resolving at one tick
-are run by one entry in the region, in the order their attempts resolved. Where a satisfied wait
-places the process is chosen where the process is registered, as a clocking block's sampling is
-placed at the occurrence, so the engine learns nothing of what an assertion is. Waking it in the
-Active region fails LRM 16.5: the values a design writes in Active and NBA are what the region order
-settles before an assertion looks, and handing the tick on from there to Observed costs a second
-context and a kept effect on every tick, for nothing the standard asks. An attempt as a coroutine
-fails the merge the three levels rest on: two partial matches have to be compared to be merged, and
-a suspended frame cannot be.
+16.5), where every live attempt advances and, at the clock the property begins with (LRM 16.16.1),
+the matured ones and a static assertion's own begin. The statement the answer of each that resolved
+selects, where it selects one, runs in the Reactive region (LRM 16.14.1), as an execution of no
+lineage, since two attempts resolving together owe two actions side by side: started where the
+statement may wait, called to its end where it cannot (`scheduling.md`). The statement runs as the
+procedure whose execution decided it -- the assertion's own process, or for a procedural assertion
+the procedure that queued the attempt -- and draws from the generator that execution handed over
+where the attempt settled, as a deferred assertion's action does (LRM 18.14). Where the source
+writes a `disable iff` or an asynchronous abort, one more process waits on what those conditions
+read and has them tested between ticks (LRM 16.12, 16.12.14). An answer that selects none -- a
+success with no pass statement, or an outcome the assertion control turned off -- places nothing
+there, and the statements of one assertion's attempts resolving at one tick are run by one entry in
+the region, in the order their attempts resolved. Where a satisfied wait places the process is
+chosen where the process is registered, as a clocking block's sampling is placed at the occurrence,
+so the engine learns nothing of what an assertion is. Waking it in the Active region fails LRM 16.5:
+the values a design writes in Active and NBA are what the region order settles before an assertion
+looks, and handing the tick on from there to Observed costs a second context and a kept effect on
+every tick, for nothing the standard asks. An attempt as a coroutine fails the merge the three
+levels rest on: two partial matches have to be compared to be merged, and a suspended frame cannot
+be.
 
 **The property is compiled to a program at HIR-to-MIR, and what runs it each tick is chosen by the
 program's shape.** HIR holds the sequence and property tree as LRM 16.7 and 16.12 write it, which is
@@ -335,7 +369,8 @@ so that one is a part of the program entered from more than one place. So what a
 assertion follows its text and none of its bounds.
 
 What a tick costs is held to what a person writing the same check by hand would pay, so the program
-is run in one of three ways, each the one such a person would write for its shape:
+is run in one of three ways, each the one such a person would write for its shape, the first two for
+a property of one clock:
 
 - **A one-tick property**, which settles at the tick it begins -- one with no temporal operator,
   such as `a |-> b` -- is a check written as code, as a deferred immediate assertion's is. The
@@ -403,22 +438,22 @@ moment, so it is asked once per test and that answer is read for every attempt i
 `expect` is a wait (LRM 16.17): the process reaching it starts a single attempt at the next tick,
 blocks until the attempt succeeds or fails, and goes on once the Observed region the property
 completed in is over. The property may read the process's automatics and `ref` formals as of the
-Observed region, every occurrence of the clock is a tick evaluated in the Observed region of its
-time step -- for a program's process too, which is woken only in Reactive -- and the property stops
-being evaluated when the process stops waiting. So the wait is what watches the clock and the
-disable condition while the process is parked: a tick is handed to the Observed region of now and a
-change the disable condition reads to the Active region, each through a queue node the wait holds,
-running code of the waiting body bound to its frame. The wait is a local of that frame, so ending
-the scope takes the queued work with it. The evaluation the wait holds -- the prepared property, the
-attempt's state, the block its closure is made in -- belongs to the statement, which keeps one per
-process waiting at it at once: a reach takes a free one and builds one only where none is, and the
-wait gives it back as it ends, its attempt ended and its contexts returned, so a statement reached
-in a loop allocates nothing once its first reach has. The process is woken once, by the answer, into
-the region its own set runs woken work in; a disabled attempt answers nothing and wakes nothing.
-Waking the process at each tick to step the attempt fails LRM 16.5 for a program's process, which
-would run after the Observed region it is evaluated in. A clocking event only the waiting process
-could decide has nothing to watch it and is refused. A sequence standing as the property is read
-strongly (F.3.4.3.1).
+Observed region, every tick of its clocks is evaluated in the Observed region of its time step --
+for a program's process too, which is woken only in Reactive -- and the property stops being
+evaluated when the process stops waiting. So the wait is what watches the clocks and the disable
+condition while the process is parked: a tick is handed to the Observed region of now and a change
+the disable condition reads to the Active region, each through a queue node the wait holds, running
+code of the waiting body bound to its frame. The wait is a local of that frame, so ending the scope
+takes the queued work with it. The evaluation the wait holds -- the prepared property, the attempt's
+state, the block its closure is made in -- belongs to the statement, which keeps one per process
+waiting at it at once: a reach takes a free one and builds one only where none is, and the wait
+gives it back as it ends, its attempt ended and its contexts returned, so a statement reached in a
+loop allocates nothing once its first reach has. The process is woken once, by the answer, into the
+region its own set runs woken work in; a disabled attempt answers nothing and wakes nothing. Waking
+the process at each tick to step the attempt fails LRM 16.5 for a program's process, which would run
+after the Observed region it is evaluated in. A clocking event only the waiting process could decide
+has nothing to watch it and is refused. A sequence standing as the property is read strongly
+(F.3.4.3.1).
 
 ## Deferred reports
 

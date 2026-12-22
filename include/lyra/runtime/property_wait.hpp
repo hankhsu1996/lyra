@@ -20,12 +20,13 @@ class RuntimeEffects;
 
 // An evaluation of the one attempt an expect statement starts as it is reached
 // (LRM 16.17), told of what it advances on while the process that reached the
-// statement waits: each occurrence of the clock is one more tick for the
-// Observed region of the time step it happened in to evaluate (LRM 16.5), and
-// each change to what a condition tested between ticks reads is one more
-// moment the disable condition is tested at, in the Active region after it
-// (LRM 16.12), and one more at which the asynchronous abort conditions are, as
-// the next time step samples them (LRM 16.12.14). None wakes anyone; the
+// statement waits: an occurrence of one of the property's clocking events is a
+// tick of that clock, which the Observed region of the time step it happened in
+// evaluates the property at (LRM 16.5), together with every other clock that
+// ticked in it, and each change to what a condition tested between ticks reads
+// is one more moment the disable condition is tested at, in the Active region
+// after it (LRM 16.12), and makes the next time step, which samples the change,
+// one more the property is evaluated at (LRM 16.12.14). None wakes anyone; the
 // process is woken once, by the answer, which lands it after the Observed
 // region that settled it.
 //
@@ -50,15 +51,19 @@ class PropertyEvaluation {
   ~PropertyEvaluation() = default;
 
   // A reach begins, whose process waits at `waiting`: watches each place of
-  // `clock` and of `read_between_ticks` from what it holds now, the leaves
-  // laid out in one array or each where its builder left it. The attempt
-  // matures as its closure is committed to `Attempts()`, and its first
-  // evaluation is at the next tick of the clock (LRM 16.17).
+  // `clocks` and of `read_between_ticks` from what it holds now, the leaves
+  // laid out in one array or each where its builder left it. The leaf of
+  // `clocks` at one position is of the clocking event of the property's clock
+  // `clock_of_leaf` names at it. The attempt matures as its closure is
+  // committed to `Attempts()`, and its first evaluation is at the next tick of
+  // the leading clock (LRM 16.17).
   void Begin(
-      RuntimeEffects& effects, std::span<const Trigger> clock,
+      RuntimeEffects& effects, std::span<const Trigger> clocks,
+      std::span<const std::int64_t> clock_of_leaf,
       std::span<const Trigger> read_between_ticks, Awaiter& waiting);
   void Begin(
-      RuntimeEffects& effects, std::span<const Trigger* const> clock,
+      RuntimeEffects& effects, std::span<const Trigger* const> clocks,
+      std::span<const std::int64_t> clock_of_leaf,
       std::span<const Trigger* const> read_between_ticks, Awaiter& waiting);
 
   // The reach is over, answered or not: nothing it watched or queued is left,
@@ -81,17 +86,20 @@ class PropertyEvaluation {
   [[nodiscard]] auto Disabled() const -> bool;
 
  private:
-  // Makes room for `places` memberships, of which the first `clock` are the
-  // clock's, for the reach beginning to wait at `waiting`.
+  // Makes room for `places` memberships, of which the first are the clocks',
+  // each of the clock `clock_of_leaf` names at its position, for the reach
+  // beginning to wait at `waiting`.
   void Arrange(
-      RuntimeEffects& effects, std::size_t places, std::size_t clock,
-      Awaiter& waiting);
+      RuntimeEffects& effects, std::size_t places,
+      std::span<const std::int64_t> clock_of_leaf, Awaiter& waiting);
   void Watch(const Trigger& trigger);
   // Each place watched is watched from what it holds now.
   void Observe();
   void Step();
+  // Evaluates the property at the next time step, whether or not a clock ticks
+  // at it.
+  void StepAtNextSlot();
   void Test();
-  void Abort();
   void Settled();
 
   RuntimeEffects* effects_ = nullptr;
@@ -102,15 +110,14 @@ class PropertyEvaluation {
   // places than any before it, because the places watched point at these.
   std::vector<WaitMembership> memberships_;
   std::size_t watched_ = 0;
-  // How many of the memberships, from the first, are the clock's, which is
-  // what tells a tick from a change a condition tested between ticks reads.
-  std::size_t clock_watched_ = 0;
+  // The clock each of the memberships, from the first, is of, as many as there
+  // are of clocks, which is what tells a tick from a change a condition tested
+  // between ticks reads.
+  std::vector<std::uint64_t> clock_of_;
   Timer stepping_;
   Timer testing_;
-  Timer aborting_;
-  // The ticks the clock reached since the Observed region last stepped.
-  std::uint64_t pending_ticks_ = 0;
-  bool abort_pending_ = false;
+  Timer next_slot_;
+  bool next_slot_pending_ = false;
 };
 
 // The evaluations one expect statement keeps between reaches, as a
@@ -154,14 +161,16 @@ class PropertyEvaluationAwaiter final : public Awaiter {
  public:
   template <class Leaf>
   PropertyEvaluationAwaiter(
-      RuntimeEffects& effects, std::span<Leaf> clock,
+      RuntimeEffects& effects, std::span<Leaf> clocks,
+      std::span<const std::int64_t> clock_of_leaf,
       std::span<Leaf> read_between_ticks, PropertyEvaluationPool& pool,
       std::span<const std::int64_t> program, const AssertionControl* control,
       LocalContexts* contexts)
       : Awaiter(OnResuming::kKeepsPendingReports),
         pool_(&pool),
         evaluation_(pool.Take(program, control, contexts)) {
-    evaluation_->Begin(effects, clock, read_between_ticks, *this);
+    evaluation_->Begin(
+        effects, clocks, clock_of_leaf, read_between_ticks, *this);
   }
   PropertyEvaluationAwaiter(const PropertyEvaluationAwaiter&) = delete;
   auto operator=(const PropertyEvaluationAwaiter&)
@@ -195,14 +204,17 @@ class PropertyEvaluationAwaiter final : public Awaiter {
 // statement's `control`, holding an evaluation of `pool`, the statement's, and
 // numbering its local variable contexts in `contexts`, the pool of the body it
 // is written in. The leaves are read here and not kept, laid out in one array
-// or each where its builder left it.
+// or each where its builder left it, those of `clocks` each of the clock
+// `clock_of_leaf` names at its position.
 auto WaitOnPropertyEvaluation(
-    RuntimeEffects& effects, std::span<const Trigger> clock,
+    RuntimeEffects& effects, std::span<const Trigger> clocks,
+    std::span<const std::int64_t> clock_of_leaf,
     std::span<const Trigger> read_between_ticks, PropertyEvaluationPool* pool,
     std::span<const std::int64_t> program, const AssertionControl* control,
     LocalContexts* contexts) -> PropertyEvaluationAwaiter;
 auto WaitOnPropertyEvaluation(
-    RuntimeEffects& effects, std::span<const Trigger* const> clock,
+    RuntimeEffects& effects, std::span<const Trigger* const> clocks,
+    std::span<const std::int64_t> clock_of_leaf,
     std::span<const Trigger* const> read_between_ticks,
     PropertyEvaluationPool* pool, std::span<const std::int64_t> program,
     const AssertionControl* control, LocalContexts* contexts)

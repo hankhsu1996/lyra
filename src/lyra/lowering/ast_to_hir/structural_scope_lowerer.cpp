@@ -1389,8 +1389,7 @@ auto StructuralScopeLowerer::PopulateClockingMember(
   DefineBlockVariable(
       scope, declared.block_event, ClockingBlockEventName(),
       owner_->Unit().types.Intern(hir::Type{hir::EventType{}}), {});
-  auto event =
-      LowerEventControl(*this, frame, ClockingEvent{&block.getEvent()}, span);
+  auto event = LowerEventControl(*this, frame, block.getEvent(), span);
   if (!event) return std::unexpected(std::move(event.error()));
   std::vector<hir::Clockvar> clockvars;
   clockvars.reserve(declared.clockvars.size());

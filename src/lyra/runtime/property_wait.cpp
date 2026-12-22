@@ -26,15 +26,20 @@ PropertyEvaluation::PropertyEvaluation(
   attempts_.Hold(program, control, contexts);
   stepping_.Bind([this] { Step(); });
   testing_.Bind([this] { Test(); });
-  aborting_.Bind([this] { Abort(); });
+  next_slot_.Bind([this] {
+    next_slot_pending_ = false;
+    stepping_.ArmNow(*effects_, support::Region::kObserved);
+  });
 }
 
 void PropertyEvaluation::Begin(
-    RuntimeEffects& effects, std::span<const Trigger> clock,
+    RuntimeEffects& effects, std::span<const Trigger> clocks,
+    std::span<const std::int64_t> clock_of_leaf,
     std::span<const Trigger> read_between_ticks, Awaiter& waiting) {
   Arrange(
-      effects, clock.size() + read_between_ticks.size(), clock.size(), waiting);
-  for (const Trigger& trigger : clock) {
+      effects, clocks.size() + read_between_ticks.size(), clock_of_leaf,
+      waiting);
+  for (const Trigger& trigger : clocks) {
     Watch(trigger);
   }
   for (const Trigger& trigger : read_between_ticks) {
@@ -44,11 +49,13 @@ void PropertyEvaluation::Begin(
 }
 
 void PropertyEvaluation::Begin(
-    RuntimeEffects& effects, std::span<const Trigger* const> clock,
+    RuntimeEffects& effects, std::span<const Trigger* const> clocks,
+    std::span<const std::int64_t> clock_of_leaf,
     std::span<const Trigger* const> read_between_ticks, Awaiter& waiting) {
   Arrange(
-      effects, clock.size() + read_between_ticks.size(), clock.size(), waiting);
-  for (const Trigger* trigger : clock) {
+      effects, clocks.size() + read_between_ticks.size(), clock_of_leaf,
+      waiting);
+  for (const Trigger* trigger : clocks) {
     Watch(*trigger);
   }
   for (const Trigger* trigger : read_between_ticks) {
@@ -58,11 +65,11 @@ void PropertyEvaluation::Begin(
 }
 
 void PropertyEvaluation::Arrange(
-    RuntimeEffects& effects, std::size_t places, std::size_t clock,
-    Awaiter& waiting) {
+    RuntimeEffects& effects, std::size_t places,
+    std::span<const std::int64_t> clock_of_leaf, Awaiter& waiting) {
   effects_ = &effects;
   waiting_ = &waiting;
-  clock_watched_ = clock;
+  clock_of_.assign(clock_of_leaf.begin(), clock_of_leaf.end());
   // No membership is enrolled between reaches, so a block too small is
   // replaced; one large enough is kept.
   if (places > memberships_.size()) {
@@ -95,12 +102,11 @@ void PropertyEvaluation::End() {
     std::construct_at(&memberships_[i]);
   }
   watched_ = 0;
-  clock_watched_ = 0;
+  clock_of_.clear();
   stepping_.Unlink();
   testing_.Unlink();
-  aborting_.Unlink();
-  pending_ticks_ = 0;
-  abort_pending_ = false;
+  next_slot_.Unlink();
+  next_slot_pending_ = false;
   attempts_.Release();
   waiting_ = nullptr;
   effects_ = nullptr;
@@ -136,8 +142,8 @@ void PropertyEvaluation::Reached(const WaitMembership& membership) {
   }
   const auto position =
       static_cast<std::size_t>(&membership - memberships_.data());
-  if (position < clock_watched_) {
-    ++pending_ticks_;
+  if (position < clock_of_.size()) {
+    attempts_.Tick(clock_of_[position]);
     stepping_.ArmNow(*effects_, support::Region::kObserved);
     return;
   }
@@ -145,14 +151,14 @@ void PropertyEvaluation::Reached(const WaitMembership& membership) {
 }
 
 void PropertyEvaluation::Step() {
-  // Every tick the clock reached since the last of these is a step of its
-  // own, all over this time step's sampled values.
-  while (pending_ticks_ != 0 && !Disabled() && !Answered()) {
-    --pending_ticks_;
-    attempts_.Tick();
+  if (Disabled() || Answered()) {
+    return;
   }
-  pending_ticks_ = 0;
+  attempts_.Step();
   Settled();
+  if (!Disabled() && !Answered() && attempts_.DueAtNextStep()) {
+    StepAtNextSlot();
+  }
 }
 
 void PropertyEvaluation::Test() {
@@ -163,33 +169,27 @@ void PropertyEvaluation::Test() {
   Settled();
   // An abort condition is read from sampled values (LRM 16.12.14), which see
   // the change at the next time step.
+  if (!Disabled()) StepAtNextSlot();
+}
+
+void PropertyEvaluation::StepAtNextSlot() {
   Runtime& run = AsRuntime(current_runtime());
-  if (abort_pending_ || Disabled() ||
+  if (next_slot_pending_ ||
       !run.CanSchedule(run.Now() + 1, support::Region::kPreActive)) {
     return;
   }
-  abort_pending_ = true;
-  run.ScheduleAtNextSlot(aborting_);
-}
-
-void PropertyEvaluation::Abort() {
-  abort_pending_ = false;
-  if (Disabled() || Answered()) {
-    return;
-  }
-  attempts_.TestAborts();
-  Settled();
+  next_slot_pending_ = true;
+  run.ScheduleAtNextSlot(next_slot_);
 }
 
 void PropertyEvaluation::Settled() {
   // A disabled evaluation answers nothing, so nothing is evaluated again and
   // the process is never woken (LRM 16.12, 16.17).
   if (Disabled()) {
-    pending_ticks_ = 0;
     stepping_.Unlink();
     testing_.Unlink();
-    aborting_.Unlink();
-    abort_pending_ = false;
+    next_slot_.Unlink();
+    next_slot_pending_ = false;
     return;
   }
   if (!Answered()) {
@@ -249,22 +249,26 @@ void PropertyEvaluationAwaiter::Stop(Stopping& stopping) {
 }
 
 auto WaitOnPropertyEvaluation(
-    RuntimeEffects& effects, std::span<const Trigger> clock,
+    RuntimeEffects& effects, std::span<const Trigger> clocks,
+    std::span<const std::int64_t> clock_of_leaf,
     std::span<const Trigger> read_between_ticks, PropertyEvaluationPool* pool,
     std::span<const std::int64_t> program, const AssertionControl* control,
     LocalContexts* contexts) -> PropertyEvaluationAwaiter {
   return PropertyEvaluationAwaiter{
-      effects, clock, read_between_ticks, *pool, program, control, contexts};
+      effects, clocks,  clock_of_leaf, read_between_ticks,
+      *pool,   program, control,       contexts};
 }
 
 auto WaitOnPropertyEvaluation(
-    RuntimeEffects& effects, std::span<const Trigger* const> clock,
+    RuntimeEffects& effects, std::span<const Trigger* const> clocks,
+    std::span<const std::int64_t> clock_of_leaf,
     std::span<const Trigger* const> read_between_ticks,
     PropertyEvaluationPool* pool, std::span<const std::int64_t> program,
     const AssertionControl* control, LocalContexts* contexts)
     -> PropertyEvaluationAwaiter {
   return PropertyEvaluationAwaiter{
-      effects, clock, read_between_ticks, *pool, program, control, contexts};
+      effects, clocks,  clock_of_leaf, read_between_ticks,
+      *pool,   program, control,       contexts};
 }
 
 }  // namespace lyra::runtime

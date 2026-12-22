@@ -5,7 +5,7 @@
 #include <expected>
 #include <iterator>
 #include <ranges>
-#include <utility>
+#include <span>
 #include <variant>
 #include <vector>
 
@@ -110,16 +110,14 @@ auto DefaultClockingEvent(const slang::ast::Scope& scope)
   return &clocking->as<slang::ast::ClockingBlockSymbol>().getEvent();
 }
 
-namespace {
-
-auto WrittenClockEntries(
+auto ResolvedClockingEvent(
     const WalkFrame& frame, const slang::ast::TimingControl& written,
-    source::Span span) -> diag::Result<std::vector<ClockEntry>> {
+    source::Span span) -> diag::Result<ClockingEvent> {
   if (written.kind == slang::ast::TimingControlKind::EventList) {
-    std::vector<ClockEntry> entries;
+    ClockingEvent entries;
     for (const slang::ast::TimingControl* event :
          written.as<slang::ast::EventListControl>().events) {
-      auto resolved = WrittenClockEntries(frame, *event, span);
+      auto resolved = ResolvedClockingEvent(frame, *event, span);
       if (!resolved) return resolved;
       std::ranges::copy(*resolved, std::back_inserter(entries));
     }
@@ -127,12 +125,13 @@ auto WrittenClockEntries(
   }
   if (written.kind != slang::ast::TimingControlKind::SignalEvent) {
     throw InternalError(
-        "ResolvedClockEntries: a clocking event reached lowering that is "
+        "ResolvedClockingEvent: a clocking event reached lowering that is "
         "neither an event nor a list of them");
   }
   const auto& event = written.as<slang::ast::SignalEventControl>();
   if (!slang::analysis::ClockInference::isInferredClockCall(event.expr)) {
-    return std::vector<ClockEntry>{&event};
+    return ClockingEvent{
+        ClockEntry{.event = &event, .written_within = frame.expansion_stack}};
   }
   // The call is bound in the declaration whose formal it is the default of,
   // which is how the instance it stands for is found among those enclosing it.
@@ -147,7 +146,7 @@ auto WrittenClockEntries(
       });
   if (instance == innermost_first.end()) {
     throw InternalError(
-        "ResolvedClockEntries: an '$inferred_clock' stood outside every "
+        "ResolvedClockingEvent: an '$inferred_clock' stood outside every "
         "instance of the declaration whose formal it defaults");
   }
   if (!instance->clock.has_value()) {
@@ -156,8 +155,10 @@ auto WrittenClockEntries(
         "this '$inferred_clock' names no clocking event, because none is in "
         "force where its sequence or property is instantiated");
   }
-  return ResolvedClockEntries(frame, *instance->clock, span);
+  return *instance->clock;
 }
+
+namespace {
 
 // Whether two names reach one instance: the same steps to the scope holding
 // what each names last.
@@ -190,46 +191,55 @@ auto IsSameEntry(const ClockEntry& first, const ClockEntry& second) -> bool {
                        *published.reached_through, *other.reached_through);
           },
           [](const auto&, const auto&) { return false; }},
-      first, second);
+      first.event, second.event);
 }
 
 }  // namespace
 
-auto ResolvedClockEntries(
-    const WalkFrame& frame, const ClockingEvent& clock, source::Span span)
-    -> diag::Result<std::vector<ClockEntry>> {
-  return std::visit(
-      Overloaded{
-          [&](const slang::ast::TimingControl* written)
-              -> diag::Result<std::vector<ClockEntry>> {
-            return WrittenClockEntries(frame, *written, span);
-          },
-          [](const ClockOfAnotherInstance& published)
-              -> diag::Result<std::vector<ClockEntry>> {
-            return std::vector<ClockEntry>{published};
-          }},
-      clock);
-}
-
-auto IsSameClock(
-    const WalkFrame& frame, const ClockingEvent& first,
-    const ClockingEvent& second, source::Span span) -> diag::Result<bool> {
-  auto first_entries = ResolvedClockEntries(frame, first, span);
-  if (!first_entries) return std::unexpected(std::move(first_entries.error()));
-  auto second_entries = ResolvedClockEntries(frame, second, span);
-  if (!second_entries) {
-    return std::unexpected(std::move(second_entries.error()));
-  }
-  const auto covers = [](const std::vector<ClockEntry>& outer,
-                         const std::vector<ClockEntry>& inner) {
+auto IsSameClock(const ClockingEvent& first, const ClockingEvent& second)
+    -> bool {
+  const auto covers = [](const ClockingEvent& outer,
+                         const ClockingEvent& inner) {
     return std::ranges::all_of(inner, [&](const ClockEntry& entry) {
       return std::ranges::any_of(outer, [&](const ClockEntry& other) {
         return IsSameEntry(other, entry);
       });
     });
   };
-  return covers(*first_entries, *second_entries) &&
-         covers(*second_entries, *first_entries);
+  return covers(first, second) && covers(second, first);
+}
+
+auto ClockLookupKey(const ClockingEvent& event) -> const slang::ast::Symbol* {
+  // One clock may list its events in any order and one of them twice, so the
+  // least of what they name is the same however it was written.
+  const auto named =
+      event | std::views::transform([](const ClockEntry& entry) {
+        return std::visit(
+            Overloaded{
+                [](const slang::ast::SignalEventControl* written)
+                    -> const slang::ast::Symbol* {
+                  return written->expr.getSymbolReference();
+                },
+                [](const ClockOfAnotherInstance& published)
+                    -> const slang::ast::Symbol* { return published.block; }},
+            entry.event);
+      });
+  return std::ranges::min(named);
+}
+
+auto IsSameExpansion(
+    std::span<const ExpansionInstance> first,
+    std::span<const ExpansionInstance> second) -> bool {
+  return std::ranges::equal(
+      first, second,
+      [](const ExpansionInstance& instance, const ExpansionInstance& other) {
+        if (instance.instance != other.instance ||
+            instance.clock.has_value() != other.clock.has_value()) {
+          return false;
+        }
+        return !instance.clock.has_value() ||
+               IsSameClock(*instance.clock, *other.clock);
+      });
 }
 
 auto DefaultDisableCondition(const slang::ast::Scope& scope)

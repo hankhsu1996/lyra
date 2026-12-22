@@ -1369,17 +1369,19 @@ void AppendProcessRegistration(
       described);
 }
 
-// Registers the processes of one concurrent assertion: the one evaluating it
-// at each tick of its clock, and the one watching what it tests between ticks
-// where it has one, which waits as an `always` procedure does. Both are the
-// assertion, as the source writes it.
+// Registers the processes of one concurrent assertion: one evaluating it at
+// each tick of each clock it reads, and the one watching what it tests between
+// ticks where it has one, which waits as an `always` procedure does. Each is
+// the assertion, as the source writes it.
 void AppendAssertionRegistration(
     UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
     const InstalledConcurrentAssertion& installed, source::SpanId written_at,
     const ProcedureDescription& described) {
-  AppendProcessRegistration(
-      unit_lowerer, activate_frame, installed.evaluator,
-      support::StartKind::kPropertyEvaluator, written_at, described);
+  for (const mir::CallableId evaluator : installed.evaluators) {
+    AppendProcessRegistration(
+        unit_lowerer, activate_frame, evaluator,
+        support::StartKind::kPropertyEvaluator, written_at, described);
+  }
   if (installed.between_ticks.has_value()) {
     AppendProcessRegistration(
         unit_lowerer, activate_frame, *installed.between_ticks,

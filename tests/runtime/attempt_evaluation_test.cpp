@@ -25,11 +25,14 @@ using lyra::runtime::ContextNumbering;
 using lyra::runtime::LocalContexts;
 using lyra::runtime::Prepare;
 using lyra::runtime::PreparedProperty;
+using lyra::runtime::PropertyClocks;
 using lyra::runtime::PropertyHost;
 using lyra::runtime::PropertyOutcome;
 using lyra::support::ActionId;
+using lyra::support::ClockId;
 using lyra::support::ConditionId;
 using lyra::support::CountSlotId;
+using lyra::support::kLeadingClock;
 using lyra::support::kUnbounded;
 using lyra::support::LiveLocalsId;
 using lyra::support::PropertyAnswer;
@@ -37,6 +40,10 @@ using lyra::support::PropertyNodeId;
 using lyra::support::PropertyProgram;
 using lyra::support::SequenceNodeId;
 namespace program = lyra::support;
+
+auto Clock(std::uint32_t number) -> ClockId {
+  return ClockId{.value = number};
+}
 
 auto Cond(std::uint32_t number) -> ConditionId {
   return ConditionId{.value = number};
@@ -62,9 +69,11 @@ auto Live(std::uint32_t number) -> std::optional<LiveLocalsId> {
   return LiveLocalsId{.value = number};
 }
 
-// A trace is one letter per clock tick; a letter names the Booleans that hold
-// at that tick by their characters, and carries the value a local variable
-// may take as its one digit.
+// A trace is one letter per step, each a tick of a property with one clock; a
+// letter names the Booleans that hold at that step by their characters, and
+// carries the value a local variable may take as its one digit. Where a
+// property has a second clock, `L` and `S` name the leading and the second one
+// as ticking.
 using Letter = std::string;
 using Context = std::vector<int>;
 
@@ -163,7 +172,9 @@ class Builder {
         program::SequenceProperty{
             .start =
                 Seq(program::TestNode{
-                    .condition = condition, .then = {Now(Match())}}),
+                    .clock = kLeadingClock,
+                    .condition = condition,
+                    .then = {Now(Match())}}),
             .strong = strong});
   }
   // The program, with the one local variable a context holds, where it has
@@ -183,10 +194,10 @@ class Builder {
   }
 
   static auto Now(SequenceNodeId to) -> program::SequenceEdge {
-    return program::SequenceEdge{.to = to, .next_tick = false};
+    return program::SequenceEdge{.to = to, .next_step = false};
   }
   static auto Next(SequenceNodeId to) -> program::SequenceEdge {
-    return program::SequenceEdge{.to = to, .next_tick = true};
+    return program::SequenceEdge{.to = to, .next_step = true};
   }
 
  private:
@@ -200,7 +211,15 @@ auto NumberingIn(const PropertyProgram& property, LocalContexts& pool)
   return property.has_context ? ContextNumbering(pool) : ContextNumbering();
 }
 
-// The answer after each tick of the trace.
+// The clocks of one property reach the step of `letter`: its one clock ticks at
+// it, or of two, those the letter names.
+void Reach(PropertyClocks& clocks, std::uint32_t count, const Letter& letter) {
+  clocks.BeginStep();
+  if (count == 1 || Has(letter, 'L')) clocks.Tick(kLeadingClock);
+  if (count > 1 && Has(letter, 'S')) clocks.Tick(Clock(1));
+}
+
+// The answer after each step of the trace.
 auto Answers(
     const PropertyProgram& property, TraceHost& host,
     const std::vector<Letter>& trace) -> std::vector<PropertyAnswer> {
@@ -208,10 +227,12 @@ auto Answers(
   AttemptEvaluation evaluation(prepared);
   LocalContexts pool;
   const ContextNumbering contexts = NumberingIn(property, pool);
+  PropertyClocks clocks(property.clock_count);
   std::vector<PropertyAnswer> answers;
   for (const Letter& letter : trace) {
     host.At(letter);
-    evaluation.Tick(host, contexts);
+    Reach(clocks, property.clock_count, letter);
+    evaluation.Step(host, contexts, clocks);
     answers.push_back(evaluation.Outcome().answer);
   }
   return answers;
@@ -224,9 +245,11 @@ auto Final(
   AttemptEvaluation evaluation(prepared);
   LocalContexts pool;
   const ContextNumbering contexts = NumberingIn(property, pool);
+  PropertyClocks clocks(property.clock_count);
   for (const Letter& letter : trace) {
     host.At(letter);
-    evaluation.Tick(host, contexts);
+    Reach(clocks, property.clock_count, letter);
+    evaluation.Step(host, contexts, clocks);
   }
   return evaluation.Outcome();
 }
@@ -242,14 +265,20 @@ auto DelayProgram(std::uint32_t lo, std::uint32_t hi) -> PropertyProgram {
   Builder b;
   const SequenceNodeId read_b = b.Seq(
       program::TestNode{
-          .condition = Cond(1), .then = {Builder::Now(b.Match())}});
+          .clock = kLeadingClock,
+          .condition = Cond(1),
+          .then = {Builder::Now(b.Match())}});
   const SequenceNodeId delay = b.Seq(
       program::DelayNode{
+          .clock = kLeadingClock,
           .min = lo - 1,
           .max = hi == kUnbounded ? kUnbounded : hi - 1,
           .then = {Builder::Now(read_b)}});
   const SequenceNodeId read_a = b.Seq(
-      program::TestNode{.condition = Cond(0), .then = {Builder::Next(delay)}});
+      program::TestNode{
+          .clock = kLeadingClock,
+          .condition = Cond(0),
+          .then = {Builder::Next(delay)}});
   return b.Finish(
       b.Prop(program::SequenceProperty{.start = read_a, .strong = true}), 2);
 }
@@ -285,11 +314,21 @@ TEST(AttemptEvaluation, CountRangesJoinOnlyWhereTheWindowIsReachedTheSame) {
   Builder b;
   const SequenceNodeId read_b = b.Seq(
       program::TestNode{
-          .condition = Cond(0), .then = {Builder::Now(b.Match())}});
+          .clock = kLeadingClock,
+          .condition = Cond(0),
+          .then = {Builder::Now(b.Match())}});
   const SequenceNodeId three = b.Seq(
-      program::DelayNode{.min = 3, .max = 3, .then = {Builder::Now(read_b)}});
+      program::DelayNode{
+          .clock = kLeadingClock,
+          .min = 3,
+          .max = 3,
+          .then = {Builder::Now(read_b)}});
   const SequenceNodeId two = b.Seq(
-      program::DelayNode{.min = 2, .max = 2, .then = {Builder::Now(three)}});
+      program::DelayNode{
+          .clock = kLeadingClock,
+          .min = 2,
+          .max = 2,
+          .then = {Builder::Now(three)}});
   const SequenceNodeId fork = b.Seq(
       program::ForkNode{.then = {Builder::Now(three), Builder::Now(two)}});
   const PropertyProgram either = b.Finish(
@@ -306,9 +345,12 @@ auto RepetitionProgram(
   Builder b;
   const SequenceNodeId read_c = b.Seq(
       program::TestNode{
-          .condition = Cond(1), .then = {Builder::Now(b.Match())}});
+          .clock = kLeadingClock,
+          .condition = Cond(1),
+          .then = {Builder::Now(b.Match())}});
   const SequenceNodeId repeat = b.Seq(
       program::CountNode{
+          .clock = kLeadingClock,
           .kind = kind,
           .condition = Cond(0),
           .min = lo,
@@ -359,9 +401,15 @@ TEST(AttemptEvaluation, ASequenceRepeatsByItsOwnCount) {
           .leave = {Builder::Now(match)},
           .again = {}});
   const SequenceNodeId read_b = b.Seq(
-      program::TestNode{.condition = Cond(1), .then = {Builder::Now(end)}});
+      program::TestNode{
+          .clock = kLeadingClock,
+          .condition = Cond(1),
+          .then = {Builder::Now(end)}});
   const SequenceNodeId read_a = b.Seq(
-      program::TestNode{.condition = Cond(0), .then = {Builder::Next(read_b)}});
+      program::TestNode{
+          .clock = kLeadingClock,
+          .condition = Cond(0),
+          .then = {Builder::Next(read_b)}});
   const SequenceNodeId start = b.Seq(
       program::RepeatStartNode{
           .slot = Slot(0), .then = {Builder::Now(read_a)}});
@@ -383,9 +431,11 @@ auto AskedAtLast(
   AttemptEvaluation evaluation(prepared);
   LocalContexts pool;
   const ContextNumbering contexts = NumberingIn(property, pool);
+  PropertyClocks clocks(property.clock_count);
   for (const Letter& letter : trace) {
     host.At(letter);
-    evaluation.Tick(host, contexts);
+    Reach(clocks, property.clock_count, letter);
+    evaluation.Step(host, contexts, clocks);
   }
   return host.Asked(condition);
 }
@@ -398,6 +448,7 @@ TEST(AttemptEvaluation, ALeftRepetitionsCountKeepsNoThreadApart) {
   Builder b;
   const SequenceNodeId wait_c = b.Seq(
       program::CountNode{
+          .clock = kLeadingClock,
           .kind = program::CountKind::kGoto,
           .condition = Cond(2),
           .min = 1,
@@ -411,9 +462,15 @@ TEST(AttemptEvaluation, ALeftRepetitionsCountKeepsNoThreadApart) {
           .leave = {Builder::Next(wait_c)},
           .again = {}});
   const SequenceNodeId read_b = b.Seq(
-      program::TestNode{.condition = Cond(1), .then = {Builder::Now(end)}});
+      program::TestNode{
+          .clock = kLeadingClock,
+          .condition = Cond(1),
+          .then = {Builder::Now(end)}});
   const SequenceNodeId read_a = b.Seq(
-      program::TestNode{.condition = Cond(0), .then = {Builder::Next(read_b)}});
+      program::TestNode{
+          .clock = kLeadingClock,
+          .condition = Cond(0),
+          .then = {Builder::Next(read_b)}});
   const SequenceNodeId start = b.Seq(
       program::RepeatStartNode{
           .slot = Slot(0), .then = {Builder::Now(read_a)}});
@@ -434,7 +491,9 @@ TEST(AttemptEvaluation, WaysToOnePlaceAreOneThread) {
   Builder b;
   const SequenceNodeId read_b = b.Seq(
       program::TestNode{
-          .condition = Cond(1), .then = {Builder::Now(b.Match())}});
+          .clock = kLeadingClock,
+          .condition = Cond(1),
+          .then = {Builder::Now(b.Match())}});
   const SequenceNodeId end = b.Seq(
       program::RepeatEndNode{
           .slot = Slot(0),
@@ -443,12 +502,20 @@ TEST(AttemptEvaluation, WaysToOnePlaceAreOneThread) {
           .leave = {Builder::Next(read_b)},
           .again = {}});
   const SequenceNodeId second_a = b.Seq(
-      program::TestNode{.condition = Cond(0), .then = {Builder::Now(end)}});
+      program::TestNode{
+          .clock = kLeadingClock,
+          .condition = Cond(0),
+          .then = {Builder::Now(end)}});
   const SequenceNodeId first_a = b.Seq(
       program::TestNode{
-          .condition = Cond(0), .then = {Builder::Next(second_a)}});
+          .clock = kLeadingClock,
+          .condition = Cond(0),
+          .then = {Builder::Next(second_a)}});
   const SequenceNodeId one_a = b.Seq(
-      program::TestNode{.condition = Cond(0), .then = {Builder::Now(end)}});
+      program::TestNode{
+          .clock = kLeadingClock,
+          .condition = Cond(0),
+          .then = {Builder::Now(end)}});
   const SequenceNodeId fork = b.Seq(
       program::ForkNode{.then = {Builder::Now(one_a), Builder::Now(first_a)}});
   const SequenceNodeId start = b.Seq(
@@ -475,7 +542,9 @@ TEST(AttemptEvaluation, AnUnreadLocalKeepsNoThreadApart) {
   Builder b;
   const SequenceNodeId read_c = b.Seq(
       program::TestNode{
-          .condition = Cond(2), .then = {Builder::Now(b.Match())}});
+          .clock = kLeadingClock,
+          .condition = Cond(2),
+          .then = {Builder::Now(b.Match())}});
   const SequenceNodeId end = b.Seq(
       program::RepeatEndNode{
           .slot = Slot(0),
@@ -486,9 +555,15 @@ TEST(AttemptEvaluation, AnUnreadLocalKeepsNoThreadApart) {
   const SequenceNodeId assign =
       b.Seq(program::ActionNode{.action = Act(0), .then = {Builder::Now(end)}});
   const SequenceNodeId read_a = b.Seq(
-      program::TestNode{.condition = Cond(0), .then = {Builder::Now(assign)}});
+      program::TestNode{
+          .clock = kLeadingClock,
+          .condition = Cond(0),
+          .then = {Builder::Now(assign)}});
   const SequenceNodeId read_b = b.Seq(
-      program::TestNode{.condition = Cond(1), .then = {Builder::Now(end)}});
+      program::TestNode{
+          .clock = kLeadingClock,
+          .condition = Cond(1),
+          .then = {Builder::Now(end)}});
   const SequenceNodeId fork = b.Seq(
       program::ForkNode{.then = {Builder::Now(read_a), Builder::Now(read_b)}});
   const SequenceNodeId start = b.Seq(
@@ -503,9 +578,11 @@ TEST(AttemptEvaluation, AnUnreadLocalKeepsNoThreadApart) {
   AttemptEvaluation evaluation(prepared);
   LocalContexts pool;
   const ContextNumbering contexts = NumberingIn(repeated, pool);
+  PropertyClocks clocks(repeated.clock_count);
   for (clock = 0; clock < 40; ++clock) {
     host.At("ab");
-    evaluation.Tick(host, contexts);
+    Reach(clocks, repeated.clock_count, "ab");
+    evaluation.Step(host, contexts, clocks);
   }
   EXPECT_EQ(host.Asked(Cond(2)), 1U);
 }
@@ -519,14 +596,26 @@ TEST(AttemptEvaluation, IntersectAndFirstMatchTakeTheirMatches) {
   const SequenceNodeId inner_match = b.Match();
   const SequenceNodeId read_b = b.Seq(
       program::TestNode{
-          .condition = Cond(1), .then = {Builder::Now(inner_match)}});
+          .clock = kLeadingClock,
+          .condition = Cond(1),
+          .then = {Builder::Now(inner_match)}});
   const SequenceNodeId window = b.Seq(
-      program::DelayNode{.min = 0, .max = 2, .then = {Builder::Now(read_b)}});
+      program::DelayNode{
+          .clock = kLeadingClock,
+          .min = 0,
+          .max = 2,
+          .then = {Builder::Now(read_b)}});
   const SequenceNodeId left = b.Seq(
-      program::TestNode{.condition = Cond(0), .then = {Builder::Next(window)}});
+      program::TestNode{
+          .clock = kLeadingClock,
+          .condition = Cond(0),
+          .then = {Builder::Next(window)}});
   const SequenceNodeId two = b.Seq(
       program::DelayNode{
-          .min = 2, .max = 2, .then = {Builder::Now(inner_match)}});
+          .clock = kLeadingClock,
+          .min = 2,
+          .max = 2,
+          .then = {Builder::Now(inner_match)}});
   const SequenceNodeId both = b.Seq(
       program::IntersectNode{
           .left = left,
@@ -542,15 +631,26 @@ TEST(AttemptEvaluation, IntersectAndFirstMatchTakeTheirMatches) {
   const SequenceNodeId done = f.Match();
   const SequenceNodeId operand_match = f.Match();
   const SequenceNodeId read_c = f.Seq(
-      program::TestNode{.condition = Cond(2), .then = {Builder::Now(done)}});
+      program::TestNode{
+          .clock = kLeadingClock,
+          .condition = Cond(2),
+          .then = {Builder::Now(done)}});
   const SequenceNodeId then_b = f.Seq(
       program::TestNode{
-          .condition = Cond(1), .then = {Builder::Now(operand_match)}});
+          .clock = kLeadingClock,
+          .condition = Cond(1),
+          .then = {Builder::Now(operand_match)}});
   const SequenceNodeId up_to_two = f.Seq(
-      program::DelayNode{.min = 0, .max = 1, .then = {Builder::Now(then_b)}});
+      program::DelayNode{
+          .clock = kLeadingClock,
+          .min = 0,
+          .max = 1,
+          .then = {Builder::Now(then_b)}});
   const SequenceNodeId read_a = f.Seq(
       program::TestNode{
-          .condition = Cond(0), .then = {Builder::Next(up_to_two)}});
+          .clock = kLeadingClock,
+          .condition = Cond(0),
+          .then = {Builder::Next(up_to_two)}});
   const SequenceNodeId first = f.Seq(
       program::FirstMatchNode{
           .operand = read_a, .then = {Builder::Next(read_c)}});
@@ -586,8 +686,12 @@ TEST(AttemptEvaluation, AnIntersectWhoseSidesCannotEndTogetherFails) {
   TraceHost host({Named('y')}, {});
   // Every node's end is the program's first node, its match.
   const auto two_ticks = program::DelayNode{
-      .min = 1, .max = 1, .then = {Builder::Now(SeqNode(0))}};
+      .clock = kLeadingClock,
+      .min = 1,
+      .max = 1,
+      .then = {Builder::Now(SeqNode(0))}};
   const auto two_ys = program::CountNode{
+      .clock = kLeadingClock,
       .kind = program::CountKind::kNonconsecutive,
       .condition = Cond(0),
       .min = 2,
@@ -603,7 +707,10 @@ TEST(AttemptEvaluation, AnIntersectWhoseSidesCannotEndTogetherFails) {
       (std::vector{kPending}));
 
   const auto four_ticks = program::DelayNode{
-      .min = 3, .max = 3, .then = {Builder::Now(SeqNode(0))}};
+      .clock = kLeadingClock,
+      .min = 3,
+      .max = 3,
+      .then = {Builder::Now(SeqNode(0))}};
   EXPECT_EQ(
       Answers(IntersectProgram(four_ticks, two_ticks, false), host, {"y"}),
       (std::vector{kFails}));
@@ -638,9 +745,15 @@ auto AndProgram(
 TEST(AttemptEvaluation, AnAndMatchesWhereItsLaterSideDoes) {
   TraceHost host({Named('y'), Named('z')}, {});
   const auto two_ticks = program::DelayNode{
-      .min = 1, .max = 1, .then = {Builder::Now(SeqNode(0))}};
+      .clock = kLeadingClock,
+      .min = 1,
+      .max = 1,
+      .then = {Builder::Now(SeqNode(0))}};
   const auto four_ticks = program::DelayNode{
-      .min = 3, .max = 3, .then = {Builder::Now(SeqNode(0))}};
+      .clock = kLeadingClock,
+      .min = 3,
+      .max = 3,
+      .then = {Builder::Now(SeqNode(0))}};
   EXPECT_EQ(
       Answers(AndProgram(four_ticks, two_ticks, false), host, {"", "", "", ""}),
       (std::vector{kHolds, kHolds, kHolds, kHoldsStrongly}));
@@ -649,6 +762,7 @@ TEST(AttemptEvaluation, AnAndMatchesWhereItsLaterSideDoes) {
       (std::vector{kPending, kPending, kPending, kHoldsStrongly}));
 
   const auto two_ys = program::CountNode{
+      .clock = kLeadingClock,
       .kind = program::CountKind::kNonconsecutive,
       .condition = Cond(0),
       .min = 2,
@@ -659,12 +773,14 @@ TEST(AttemptEvaluation, AnAndMatchesWhereItsLaterSideDoes) {
       (std::vector{kPending, kPending, kPending, kHoldsStrongly}));
 
   const auto one_y = program::CountNode{
+      .clock = kLeadingClock,
       .kind = program::CountKind::kConsecutive,
       .condition = Cond(0),
       .min = 1,
       .max = 1,
       .then = {Builder::Now(SeqNode(0))}};
   const auto wait_z = program::CountNode{
+      .clock = kLeadingClock,
       .kind = program::CountKind::kGoto,
       .condition = Cond(1),
       .min = 1,
@@ -694,10 +810,17 @@ TEST(AttemptEvaluation, APartialMatchThatCannotEndRunsItsMatchItems) {
       program::ActionNode{
           .action = Act(0), .then = {Builder::Next(side_match)}});
   const SequenceNodeId to_call = b.Seq(
-      program::DelayNode{.min = 1, .max = 1, .then = {Builder::Now(call)}});
+      program::DelayNode{
+          .clock = kLeadingClock,
+          .min = 1,
+          .max = 1,
+          .then = {Builder::Now(call)}});
   const SequenceNodeId two_ticks = b.Seq(
       program::DelayNode{
-          .min = 1, .max = 1, .then = {Builder::Now(side_match)}});
+          .clock = kLeadingClock,
+          .min = 1,
+          .max = 1,
+          .then = {Builder::Now(side_match)}});
   const SequenceNodeId both = b.Seq(
       program::IntersectNode{
           .left = to_call,
@@ -706,6 +829,7 @@ TEST(AttemptEvaluation, APartialMatchThatCannotEndRunsItsMatchItems) {
           .then = {Builder::Now(match)}});
   const SequenceNodeId wait_c = b.Seq(
       program::CountNode{
+          .clock = kLeadingClock,
           .kind = program::CountKind::kGoto,
           .condition = Cond(0),
           .min = 1,
@@ -729,20 +853,29 @@ TEST(AttemptEvaluation, AlwaysOfAnImplicationHoldsUntilAConsequentFails) {
   Builder b;
   const SequenceNodeId read_b = b.Seq(
       program::TestNode{
-          .condition = Cond(1), .then = {Builder::Now(b.Match())}});
+          .clock = kLeadingClock,
+          .condition = Cond(1),
+          .then = {Builder::Now(b.Match())}});
   const SequenceNodeId one = b.Seq(
-      program::DelayNode{.min = 1, .max = 1, .then = {Builder::Now(read_b)}});
+      program::DelayNode{
+          .clock = kLeadingClock,
+          .min = 1,
+          .max = 1,
+          .then = {Builder::Now(read_b)}});
   const PropertyNodeId consequent =
       b.Prop(program::SequenceProperty{.start = one, .strong = false});
   const SequenceNodeId antecedent = b.Seq(
       program::TestNode{
-          .condition = Cond(0), .then = {Builder::Now(b.Match())}});
+          .clock = kLeadingClock,
+          .condition = Cond(0),
+          .then = {Builder::Now(b.Match())}});
   const PropertyNodeId implication = b.Prop(
       program::ImplicationProperty{
           .antecedent = antecedent, .consequent = consequent});
   const PropertyProgram always = b.Finish(
       b.Prop(
           program::RangeProperty{
+              .clock = kLeadingClock,
               .quantifier = program::Quantifier::kEvery,
               .operand = implication,
               .min = 0,
@@ -769,6 +902,7 @@ TEST(AttemptEvaluation, OperatorsOverTimeSettleOrStayOpen) {
     return b.Finish(
         b.Prop(
             program::UntilProperty{
+                .clock = kLeadingClock,
                 .lhs = lhs,
                 .rhs = rhs,
                 .strong = strong,
@@ -786,12 +920,14 @@ TEST(AttemptEvaluation, OperatorsOverTimeSettleOrStayOpen) {
   Builder later;
   const PropertyNodeId next_a = later.Prop(
       program::NextTimeProperty{
+          .clock = kLeadingClock,
           .operand = later.Boolean(Cond(0), false),
           .count = 1,
           .strong = false});
   const PropertyProgram until_later = later.Finish(
       later.Prop(
           program::UntilProperty{
+              .clock = kLeadingClock,
               .lhs = next_a,
               .rhs = later.Boolean(Cond(1), false),
               .strong = true,
@@ -806,6 +942,7 @@ TEST(AttemptEvaluation, OperatorsOverTimeSettleOrStayOpen) {
   const PropertyProgram eventually = e.Finish(
       e.Prop(
           program::RangeProperty{
+              .clock = kLeadingClock,
               .quantifier = program::Quantifier::kSome,
               .operand = read_b,
               .min = 0,
@@ -821,7 +958,10 @@ TEST(AttemptEvaluation, OperatorsOverTimeSettleOrStayOpen) {
   const PropertyProgram next_time = n.Finish(
       n.Prop(
           program::NextTimeProperty{
-              .operand = later_b, .count = 2, .strong = false}),
+              .clock = kLeadingClock,
+              .operand = later_b,
+              .count = 2,
+              .strong = false}),
       2);
   EXPECT_EQ(
       Answers(next_time, host, {"b", "", "b"}),
@@ -837,18 +977,24 @@ TEST(AttemptEvaluation, AbortsNegationAndSelection) {
     Builder b;
     const SequenceNodeId read_b = b.Seq(
         program::TestNode{
-            .condition = Cond(1), .then = {Builder::Now(b.Match())}});
+            .clock = kLeadingClock,
+            .condition = Cond(1),
+            .then = {Builder::Now(b.Match())}});
     const SequenceNodeId three = b.Seq(
-        program::DelayNode{.min = 3, .max = 3, .then = {Builder::Now(read_b)}});
+        program::DelayNode{
+            .clock = kLeadingClock,
+            .min = 3,
+            .max = 3,
+            .then = {Builder::Now(read_b)}});
     const PropertyNodeId operand =
         b.Prop(program::SequenceProperty{.start = three, .strong = true});
     return b.Finish(
         b.Prop(
             program::AbortProperty{
+                .clock = kLeadingClock,
                 .condition = Cond(2),
                 .operand = operand,
-                .accept = accept,
-                .sync = true}),
+                .accept = accept}),
         3);
   };
   EXPECT_EQ(
@@ -861,9 +1007,14 @@ TEST(AttemptEvaluation, AbortsNegationAndSelection) {
   Builder n;
   const SequenceNodeId read_b = n.Seq(
       program::TestNode{
-          .condition = Cond(1), .then = {Builder::Now(n.Match())}});
+          .clock = kLeadingClock,
+          .condition = Cond(1),
+          .then = {Builder::Now(n.Match())}});
   const SequenceNodeId read_a = n.Seq(
-      program::TestNode{.condition = Cond(0), .then = {Builder::Next(read_b)}});
+      program::TestNode{
+          .clock = kLeadingClock,
+          .condition = Cond(0),
+          .then = {Builder::Next(read_b)}});
   const PropertyNodeId sequence =
       n.Prop(program::SequenceProperty{.start = read_a, .strong = false});
   const PropertyProgram negated =
@@ -898,21 +1049,31 @@ TEST(AttemptEvaluation, ALocalVariableIsEachAttemptsOwn) {
   Builder b;
   const SequenceNodeId same = b.Seq(
       program::TestNode{
-          .condition = Cond(1), .then = {Builder::Now(b.Match())}});
+          .clock = kLeadingClock,
+          .condition = Cond(1),
+          .then = {Builder::Now(b.Match())}});
   const SequenceNodeId one = b.Seq(
-      program::DelayNode{.min = 1, .max = 1, .then = {Builder::Now(same)}});
+      program::DelayNode{
+          .clock = kLeadingClock,
+          .min = 1,
+          .max = 1,
+          .then = {Builder::Now(same)}});
   const PropertyNodeId consequent =
       b.Prop(program::SequenceProperty{.start = one, .strong = false});
   const SequenceNodeId assign = b.Seq(
       program::ActionNode{.action = Act(0), .then = {Builder::Now(b.Match())}});
   const SequenceNodeId antecedent = b.Seq(
-      program::TestNode{.condition = Cond(0), .then = {Builder::Now(assign)}});
+      program::TestNode{
+          .clock = kLeadingClock,
+          .condition = Cond(0),
+          .then = {Builder::Now(assign)}});
   const PropertyNodeId implication = b.Prop(
       program::ImplicationProperty{
           .antecedent = antecedent, .consequent = consequent});
   const PropertyProgram always = b.Finish(
       b.Prop(
           program::RangeProperty{
+              .clock = kLeadingClock,
               .quantifier = program::Quantifier::kEvery,
               .operand = implication,
               .min = 0,
@@ -933,7 +1094,11 @@ auto CountdownProgram() -> PropertyProgram {
   const PropertyNodeId call =
       b.Prop(program::ActionProperty{.action = Act(1), .operand = p});
   const PropertyNodeId next = b.Prop(
-      program::NextTimeProperty{.operand = call, .count = 1, .strong = false});
+      program::NextTimeProperty{
+          .clock = kLeadingClock,
+          .operand = call,
+          .count = 1,
+          .strong = false});
   const PropertyNodeId holds_a = b.Boolean(Cond(0), false);
   const PropertyNodeId step = b.Prop(
       program::ConnectiveProperty{
@@ -966,6 +1131,108 @@ TEST(AttemptEvaluation, ARecursivePropertyCountsDownItsFormal) {
   EXPECT_EQ(Answers(countdown, host, {"a", "a", ""}).at(2), kFails);
 }
 
+// `@(L) a ##0 @(S) b`, or with `##1` between the two (LRM 16.13.1).
+auto HandOverProgram(bool next_step) -> PropertyProgram {
+  Builder b;
+  const SequenceNodeId read_b = b.Seq(
+      program::TestNode{
+          .clock = Clock(1),
+          .condition = Cond(1),
+          .then = {Builder::Now(b.Match())}});
+  const SequenceNodeId read_a = b.Seq(
+      program::TestNode{
+          .clock = kLeadingClock,
+          .condition = Cond(0),
+          .then = {next_step ? Builder::Next(read_b) : Builder::Now(read_b)}});
+  PropertyProgram property = b.Finish(
+      b.Prop(program::SequenceProperty{.start = read_a, .strong = true}), 2);
+  property.clock_count = 2;
+  return property;
+}
+
+TEST(AttemptEvaluation, AClockChangeWaitsForTheFirstTickItAdmits) {
+  TraceHost host({Named('a'), Named('b')}, {});
+  const PropertyProgram same = HandOverProgram(false);
+  EXPECT_EQ(Answers(same, host, {"LSab"}), (std::vector{kHoldsStrongly}));
+  EXPECT_EQ(
+      Answers(same, host, {"La", "b", "Lb", "Sb"}),
+      (std::vector{kPending, kPending, kPending, kHoldsStrongly}));
+  const PropertyProgram next = HandOverProgram(true);
+  EXPECT_EQ(
+      Answers(next, host, {"LSab", "b", "S"}),
+      (std::vector{kPending, kPending, kFails}));
+}
+
+// The clocks of one time step may be heard one after another, so a step is
+// evaluated again where one ticks after it was (LRM 4.7).
+TEST(AttemptEvaluation, AClockTickingLateInAStepIsReadAtThatStep) {
+  TraceHost host({Named('a'), Named('b')}, {});
+  const auto after_a_late_tick = [&](bool next_step) {
+    const PropertyProgram property = HandOverProgram(next_step);
+    const PreparedProperty prepared = Prepare(property);
+    AttemptEvaluation evaluation(prepared);
+    const ContextNumbering contexts;
+    PropertyClocks clocks(property.clock_count);
+    host.At("ab");
+    clocks.BeginStep();
+    clocks.Tick(kLeadingClock);
+    evaluation.Step(host, contexts, clocks);
+    clocks.Tick(Clock(1));
+    evaluation.Step(host, contexts, clocks);
+    return evaluation.Outcome().answer;
+  };
+  EXPECT_EQ(after_a_late_tick(false), kHoldsStrongly);
+  EXPECT_EQ(after_a_late_tick(true), kPending);
+}
+
+// `@(L) a |=> accept_on (c) @(S) b`: the consequent begins at the next step,
+// though no clock ticks there, and its asynchronous abort reads its condition
+// from then on (LRM 16.12.14, Annex F.3.4.3.3).
+TEST(AttemptEvaluation, AnAbortIsReadAtAStepNoClockTicksAt) {
+  TraceHost host({Named('a'), Named('b'), Named('c')}, {});
+  Builder b;
+  const PropertyNodeId consequent = b.Prop(
+      program::SequenceProperty{
+          .start = b.Seq(
+              program::TestNode{
+                  .clock = Clock(1),
+                  .condition = Cond(1),
+                  .then = {Builder::Now(b.Match())}}),
+          .strong = true});
+  const PropertyNodeId aborted = b.Prop(
+      program::AbortProperty{
+          .clock = std::nullopt,
+          .condition = Cond(2),
+          .operand = consequent,
+          .accept = true});
+  const SequenceNodeId read_a = b.Seq(
+      program::TestNode{
+          .clock = kLeadingClock,
+          .condition = Cond(0),
+          .then = {Builder::Next(b.Match())}});
+  PropertyProgram property = b.Finish(
+      b.Prop(
+          program::ImplicationProperty{
+              .antecedent = read_a, .consequent = aborted}),
+      3);
+  property.clock_count = 2;
+  EXPECT_EQ(Answers(property, host, {"La", "c", "S"}).at(1), kHoldsStrongly);
+  EXPECT_EQ(Answers(property, host, {"Lac", "", "S"}).at(2), kFails);
+
+  const PreparedProperty prepared = Prepare(property);
+  AttemptEvaluation evaluation(prepared);
+  const ContextNumbering contexts;
+  PropertyClocks clocks(property.clock_count);
+  std::vector<bool> due;
+  for (const Letter& letter : {"La", ""}) {
+    host.At(letter);
+    Reach(clocks, property.clock_count, letter);
+    evaluation.Step(host, contexts, clocks);
+    due.push_back(evaluation.DueAtNextStep());
+  }
+  EXPECT_EQ(due, (std::vector{true, false}));
+}
+
 // A program holding a node of every kind, each node's fields values no other
 // field holds, so a field read back in another's place changes the encoding.
 // Its root names one of its properties, as the decoder requires.
@@ -973,10 +1240,16 @@ auto EveryKindProgram() -> PropertyProgram {
   PropertyProgram every;
   every.sequences = {
       program::TestNode{
-          .condition = Cond(1), .then = {Builder::Next(SeqNode(2))}},
+          .clock = Clock(64),
+          .condition = Cond(1),
+          .then = {Builder::Next(SeqNode(2))}},
       program::DelayNode{
-          .min = 57, .max = 58, .then = {Builder::Next(SeqNode(59))}},
+          .clock = Clock(65),
+          .min = 57,
+          .max = 58,
+          .then = {Builder::Next(SeqNode(59))}},
       program::CountNode{
+          .clock = Clock(66),
           .kind = program::CountKind::kGoto,
           .condition = Cond(3),
           .min = 4,
@@ -1014,35 +1287,47 @@ auto EveryKindProgram() -> PropertyProgram {
       program::ImplicationProperty{
           .antecedent = SeqNode(36), .consequent = PropNode(37)},
       program::NextTimeProperty{
-          .operand = PropNode(38), .count = 39, .strong = true},
+          .clock = Clock(67),
+          .operand = PropNode(38),
+          .count = 39,
+          .strong = true},
       program::RangeProperty{
+          .clock = Clock(68),
           .quantifier = program::Quantifier::kEvery,
           .operand = PropNode(40),
           .min = 41,
           .max = 42,
           .strong = true},
       program::RangeProperty{
+          .clock = Clock(69),
           .quantifier = program::Quantifier::kSome,
           .operand = PropNode(43),
           .min = 44,
           .max = 45,
           .strong = false},
       program::UntilProperty{
+          .clock = Clock(70),
           .lhs = PropNode(46),
           .rhs = PropNode(47),
           .strong = true,
           .nonvacuous_by_lhs = false},
       program::AbortProperty{
+          .clock = Clock(61),
           .condition = Cond(48),
           .operand = PropNode(49),
-          .accept = false,
-          .sync = true},
+          .accept = false},
+      program::AbortProperty{
+          .clock = std::nullopt,
+          .condition = Cond(62),
+          .operand = PropNode(63),
+          .accept = true},
       program::IfProperty{
           .condition = Cond(50),
           .then = PropNode(51),
           .otherwise = PropNode(52)},
       program::ActionProperty{.action = Act(53), .operand = PropNode(54)}};
   every.shared_conditions = {true, false};
+  every.clock_count = 71;
   every.root = PropNode(10);
   every.count_slots = 56;
   every.has_context = true;
@@ -1059,6 +1344,7 @@ TEST(PropertyProgram, EncodingRoundTrips) {
     EXPECT_EQ(decoded.sequences.size(), property.sequences.size());
     EXPECT_EQ(decoded.properties.size(), property.properties.size());
     EXPECT_EQ(decoded.live_locals, property.live_locals);
+    EXPECT_EQ(decoded.clock_count, property.clock_count);
     EXPECT_EQ(decoded.root, property.root);
   }
 }
@@ -1107,11 +1393,13 @@ auto ByEngine(
             .holds = lyra::support::HoldsAsItStands(outcome.answer),
             .nonvacuous = outcome.nonvacuous});
   };
+  PropertyClocks clocks(property.clock_count);
   for (std::size_t tick = 0; tick < trace.size(); ++tick) {
     host.At(trace[tick]);
+    Reach(clocks, property.clock_count, trace[tick]);
     in_flight.emplace_back(tick, AttemptEvaluation(prepared));
     std::erase_if(in_flight, [&](auto& attempt) {
-      attempt.second.Tick(host, contexts);
+      attempt.second.Step(host, contexts, clocks);
       if (!lyra::support::IsSettled(attempt.second.Outcome().answer)) {
         return false;
       }
@@ -1185,7 +1473,9 @@ auto ObligationProgram(
   Builder b;
   const SequenceNodeId read_b = b.Seq(
       program::TestNode{
-          .condition = Cond(1), .then = {Builder::Now(b.Match())}});
+          .clock = kLeadingClock,
+          .condition = Cond(1),
+          .then = {Builder::Now(b.Match())}});
   std::vector<program::SequenceEdge> window;
   if (lo == 0) window.push_back(Builder::Now(read_b));
   const std::uint32_t from = std::max(lo, 1U);
@@ -1195,10 +1485,13 @@ auto ObligationProgram(
     window.push_back(
         Builder::Now(b.Seq(
             program::DelayNode{
-                .min = from, .max = hi, .then = {Builder::Now(read_b)}})));
+                .clock = kLeadingClock,
+                .min = from,
+                .max = hi,
+                .then = {Builder::Now(read_b)}})));
   }
   const auto window_start = [&] {
-    return window.size() == 1 && !window.front().next_tick
+    return window.size() == 1 && !window.front().next_step
                ? window.front().to
                : b.Seq(program::ForkNode{.then = window});
   };
@@ -1208,6 +1501,7 @@ auto ObligationProgram(
     const SequenceNodeId match = b.Match();
     const SequenceNodeId read_a = b.Seq(
         program::TestNode{
+            .clock = kLeadingClock,
             .condition = Cond(0),
             .then = {next ? Builder::Next(match) : Builder::Now(match)}});
     return b.Prop(
@@ -1220,8 +1514,9 @@ auto ObligationProgram(
     case ObligationForm::kImpliesNext:
       return b.Finish(implication(true), 2);
     case ObligationForm::kSequence: {
-      const SequenceNodeId read_a =
-          b.Seq(program::TestNode{.condition = Cond(0), .then = window});
+      const SequenceNodeId read_a = b.Seq(
+          program::TestNode{
+              .clock = kLeadingClock, .condition = Cond(0), .then = window});
       return b.Finish(
           b.Prop(program::SequenceProperty{.start = read_a, .strong = strong}),
           2);

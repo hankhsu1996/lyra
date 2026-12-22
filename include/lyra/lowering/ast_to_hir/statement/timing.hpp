@@ -41,14 +41,21 @@ auto LowerDelayOrEventControl(
 
 // An `event_control` (LRM 9.4.2), each of whose entries waits for a change in a
 // value or for an event to be triggered (LRM 15.5.2). A clocking event is one
-// of these by whichever of LRM 16.9.3's rules supplied it -- a timing control
-// the front end built, or the clocking event another instance's clocking block
-// publishes -- so counting its ticks needs no second vocabulary. One a sampled
-// value function counts ticks of may stand outside any procedure, so it is
-// lowered wherever an expression is.
+// of these by whichever of LRM 16.9.3's rules supplied it -- events the source
+// wrote, or the clocking event another instance's clocking block publishes --
+// so counting its ticks needs no second vocabulary. One a sampled value
+// function counts ticks of may stand outside any procedure, so it is lowered
+// wherever an expression is.
 template <typename Lowerer>
 auto LowerEventControl(
     Lowerer& lowerer, WalkFrame frame, const ClockingEvent& clock,
+    source::Span span) -> diag::Result<hir::EventControl>;
+
+// The same, of the control the source wrote as `written`, read where `frame`
+// stands.
+template <typename Lowerer>
+auto LowerEventControl(
+    Lowerer& lowerer, WalkFrame frame, const slang::ast::TimingControl& written,
     source::Span span) -> diag::Result<hir::EventControl>;
 
 // LRM 9.4.5 Table 9-3: a blocking assignment carrying an intra-assignment

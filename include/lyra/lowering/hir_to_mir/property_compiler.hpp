@@ -74,6 +74,10 @@ struct CompiledAction {
 // number does, which the attempt's closure answers.
 struct CompiledProperty {
   support::PropertyProgram program;
+  // The clock of the assertion each clock the program names is, the leading
+  // one first. A clock the assertion names that no part of the property reads
+  // or counts at is none of them.
+  std::vector<hir::AssertionClockId> clocks;
   base::Arena<CompiledCondition, support::ConditionId> conditions;
   base::Arena<CompiledAction, support::ActionId> actions;
   // The local variables of every instance in the property, each held once in

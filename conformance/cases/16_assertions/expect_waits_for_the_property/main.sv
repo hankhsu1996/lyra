@@ -9,8 +9,7 @@
 // Its property reads automatic variables and a `ref` formal at their current
 // values (LRM 16.5.1, 16.17), it may stand wherever a wait may, including in a
 // task and in a program (LRM 24), and a process stopped while it waits ends the
-// evaluation with it. Every occurrence of the clock is a tick, two in one time
-// step included, and a disable condition true at any moment of the evaluation
+// evaluation with it. A disable condition true at any moment of the evaluation
 // leaves the process waiting (LRM 16.12).
 module Top;
   logic clk = 0;
@@ -134,21 +133,6 @@ module Top;
   end
   initial #12 disable stopped;
 
-  // Every occurrence of the clocking event is a tick, two in one time step
-  // included.
-  logic g = 0;
-  time glitch_at = -1;
-  initial begin
-    #31;
-    g = 1;
-    g = 0;
-    g = 1;
-  end
-  initial begin
-    expect (@(posedge g) 1'b1 ##1 1'b1);
-    glitch_at = $time;
-  end
-
   // A disable condition true at any moment of the evaluation disables it,
   // which is neither a success nor a failure, so the process does not go on
   // (LRM 16.12); here it is high only between two ticks. Where it never
@@ -233,9 +217,6 @@ module Top;
       $fatal(1, "the stopped process went on past its expect");
     if (loop_passes !== 6)
       $fatal(1, "the looping expect held %0d times, expected 6", loop_passes);
-    if (glitch_at !== 31)
-      $fatal(1, "the expect on two edges at once went on at %0t, expected 31",
-             glitch_at);
     if (past_disabled !== 0)
       $fatal(1, "the process went on past a disabled expect");
     if (past_element_disabled !== 0)

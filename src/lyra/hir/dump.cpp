@@ -3804,6 +3804,15 @@ class HirDumper {
               DumpLocalArguments(p, s.arguments);
               DumpAssertionExprs(p, "output", s.outputs);
               Dedent();
+            },
+            [&](const SequenceClocking& c) {
+              Line(
+                  std::format(
+                      "Sequence[{}] Clocking Clock[{}]", id.value,
+                      c.clock.value));
+              Indent();
+              DumpSequenceExpr(p, c.operand);
+              Dedent();
             }},
         p.sequence_exprs.Get(id).data);
   }
@@ -3983,6 +3992,15 @@ class HirDumper {
               Indent();
               DumpLocalArguments(p, i.arguments);
               Dedent();
+            },
+            [&](const PropertyClocking& c) {
+              Line(
+                  std::format(
+                      "Property[{}] Clocking Clock[{}]", id.value,
+                      c.clock.value));
+              Indent();
+              DumpPropertyExpr(p, c.operand);
+              Dedent();
             }},
         p.property_exprs.Get(id).data);
   }
@@ -4016,7 +4034,12 @@ class HirDumper {
   }
 
   void DumpPropertySpec(const ProceduralBody& p, const PropertySpec& spec) {
-    Line(std::format("clock={}", FormatEventControl(spec.clock)));
+    for (const AssertionClockId id : spec.clocks.Ids()) {
+      Line(
+          std::format(
+              "Clock[{}]={}", id.value,
+              FormatEventControl(spec.clocks.Get(id))));
+    }
     if (spec.disable.has_value()) {
       Line(
           std::format(

@@ -5,6 +5,7 @@
 #include <optional>
 #include <ranges>
 #include <string>
+#include <unordered_map>
 #include <variant>
 #include <vector>
 
@@ -12,6 +13,7 @@
 #include "lyra/base/id.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/registry.hpp"
+#include "lyra/hir/assertion.hpp"
 #include "lyra/hir/class_decl.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/pattern_id.hpp"
@@ -20,6 +22,7 @@
 #include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/hir/structural_hops.hpp"
 #include "lyra/hir/structural_scope.hpp"
+#include "lyra/hir/timing.hpp"
 #include "lyra/hir/with_clause_depth.hpp"
 #include "lyra/source/span.hpp"
 #include "lyra/source/span_id.hpp"
@@ -34,11 +37,12 @@ namespace slang::ast {
 class AssertionInstanceExpression;
 class ClassType;
 class ClockingBlockSymbol;
+class DisableIffAssertionExpr;
 class HierarchicalReference;
+class SignalEventControl;
 class Symbol;
 class Scope;
 class Statement;
-class TimingControl;
 class VariableSymbol;
 }  // namespace slang::ast
 
@@ -61,20 +65,48 @@ struct ClockOfAnotherInstance {
   const slang::ast::HierarchicalReference* reached_through;
 };
 
-// A clocking event in force (LRM 16.9.3, 16.16): one the source wrote, read
-// where it is written, or one another instance publishes.
-using ClockingEvent =
-    std::variant<const slang::ast::TimingControl*, ClockOfAnotherInstance>;
+struct ExpansionInstance;
+
+// One entry of a clocking event's list (LRM 9.4.2.1): an event the source
+// wrote, or the clocking event of another instance's clocking block, whose own
+// events that instance publishes. The sequence and property instances it was
+// written within go with it, outermost first, since what its names bind to
+// depends on them and the clock is read outside them too: an action block
+// counts ticks of a clock a deeper instance names.
+struct ClockEntry {
+  std::variant<const slang::ast::SignalEventControl*, ClockOfAnotherInstance>
+      event;
+  std::vector<ExpansionInstance> written_within;
+};
+
+// A clocking event in force (LRM 16.9.3, 16.16), as the events it stands for:
+// one written `$inferred_clock` stands for those of the clock it names (LRM
+// 16.14.7).
+using ClockingEvent = std::vector<ClockEntry>;
+
+// An assertion while its property is still being walked: what the parts of the
+// property state about the whole of it, wherever in it they stand.
+struct OpenAssertion {
+  // The clocks named so far, each distinct one once, as the events it stands
+  // for and as what waits for it.
+  std::vector<ClockingEvent> clocking_events;
+  base::Arena<hir::EventControl, hir::AssertionClockId> clocks;
+  // The clocks whose events name a declaration, by that declaration.
+  std::unordered_multimap<const slang::ast::Symbol*, hir::AssertionClockId>
+      clocks_naming;
+  // The one `disable iff` written over the whole property, null where none is,
+  // and the disable condition in force, once met.
+  const slang::ast::DisableIffAssertionExpr* disable_clause = nullptr;
+  std::optional<hir::DisableCondition> disable;
+};
 
 // A named sequence or property instance whose body is being lowered, and the
 // clock in force where the instance stands, which a `$inferred_clock` among
-// its formals' defaults stands for (LRM 16.14.7); none where no clock is. A
-// clock the source wrote is resolved wherever it is used, against the
-// instances recorded beside it. The instance carries its declaration, the
-// actual arguments its body was expanded with, and the hierarchical name it
-// reached its declaration by, where it named one: a name the body writes binds
-// in the scope declaring it (LRM 16.8, 11.12), which is the scope that name
-// reached.
+// its formals' defaults stands for (LRM 16.14.7); none where no clock is. The
+// instance carries its declaration, the actual arguments its body was expanded
+// with, and the hierarchical name it reached its declaration by, where it named
+// one: a name the body writes binds in the scope declaring it (LRM 16.8,
+// 11.12), which is the scope that name reached.
 struct ExpansionInstance {
   const slang::ast::AssertionInstanceExpression* instance;
   std::optional<ClockingEvent> clock;
@@ -227,13 +259,17 @@ struct WalkFrame {
   // property or a sequence.
   bool reads_sampled_values = false;
 
-  // The clocking event of the concurrent assertion whose property or action
-  // block is being lowered, which is the clock a sampled value function there
-  // counts ticks of (LRM 16.9.3, by the clock flow of 16.13.3). None outside
-  // them, and in the assertion's own clock and disable condition, where a
-  // sampled value function writes its clock; there the enclosing procedure or
-  // the scope's default clocking answers instead.
+  // The clock in force in the part of a concurrent assertion's property being
+  // lowered, or the leading clock in its action block, which is the clock a
+  // sampled value function there counts ticks of (LRM 16.9.3, by the clock flow
+  // of 16.13.3). None outside them, and in the assertion's clocks and disable
+  // condition, where a sampled value function writes its clock; there the
+  // enclosing procedure or the scope's default clocking answers instead.
   std::optional<ClockingEvent> assertion_clock;
+
+  // The assertion whose property is being lowered. Owned by the caller that
+  // opened it; null outside a property.
+  OpenAssertion* open_assertion = nullptr;
 
   // The sequence and property instances whose bodies enclose what is being
   // lowered, outermost first, as the front end's clock inference keeps them.
@@ -484,12 +520,20 @@ struct WalkFrame {
     return next;
   }
 
-  // Enters the property or an action block of a concurrent assertion clocked by
-  // `clock`.
-  [[nodiscard]] auto WithAssertionClock(const ClockingEvent& clock) const
-      -> WalkFrame {
+  // Enters a part of a concurrent assertion's property that `clock` flows into,
+  // or its action block where `clock` leads it.
+  [[nodiscard]] auto WithAssertionClock(
+      const std::optional<ClockingEvent>& clock) const -> WalkFrame {
     WalkFrame next = *this;
     next.assertion_clock = clock;
+    return next;
+  }
+
+  // Enters the property of an assertion the caller just opened.
+  [[nodiscard]] auto WithOpenAssertion(OpenAssertion* assertion) const
+      -> WalkFrame {
+    WalkFrame next = *this;
+    next.open_assertion = assertion;
     return next;
   }
 

@@ -1054,9 +1054,11 @@ auto lyra_rt_wait_per_interval_on_implicit_list(const void* report, void* out)
 auto lyra_rt_wait_continuously_on(
     void* triggers, std::uint64_t triggers_count, void* out) -> void*;
 
-// The wait an expect statement stops at (LRM 16.17): it watches `clock` and
-// what the conditions tested between ticks read, `read_between_ticks`, and
-// holds the one attempt the statement began, in an evaluation taken from
+// The wait an expect statement stops at (LRM 16.17): it watches the leaves of
+// the clocking events of the property's clocks, `clocks`, each of the clock its
+// program numbers as `clock_of_leaf` says at the leaf's position, and what the
+// conditions tested between ticks read, `read_between_ticks`, and holds the
+// one attempt the statement began, in an evaluation taken from
 // `pool`, the statement's, over a property whose program is `program`, which
 // `attempts_of` answers and the `evaluation_attempts` entries below act on,
 // numbering its local variable contexts in `contexts`, the pool of the waiting
@@ -1064,7 +1066,8 @@ auto lyra_rt_wait_continuously_on(
 // of its one attempt, a closure of the waiting body, and
 // `bind_property_evaluation` says it is made.
 auto lyra_rt_wait_on_property_evaluation(
-    void* runtime, void* clock, std::uint64_t clock_count,
+    void* runtime, void* clocks, std::uint64_t clocks_count,
+    void* clock_of_leaf, std::uint64_t clock_of_leaf_count,
     void* read_between_ticks, std::uint64_t read_between_ticks_count,
     void* pool, void* program, std::uint64_t program_count, const void* control,
     void* contexts, void* out) -> void*;
@@ -1723,9 +1726,10 @@ auto lyra_rt_unmanagedref_sampled_history_at(
 // local variable contexts of its attempts. `bind` gives a static assertion the
 // one closure its attempts ask. `allocate` hands out storage for one procedural
 // attempt's closure, which the code making it builds in place, and `commit`
-// says the attempt it begins has matured; `tick` says the leading clock ticked
-// and evaluates every attempt at it, which a commit later in the same time step
-// does again for the attempt it opens. `test_disable` asks whether the disable
+// says the attempt it begins has matured; `tick` says `clock`, one of those the
+// property's program numbers, ticked, and has every attempt evaluated at it,
+// which a commit later in the same time step does again for the attempt it
+// opens. `test_disable` asks whether the disable
 // condition holds, of each closure or, where every attempt reads it alike, of
 // one, and `abort_condition_changed` says an asynchronous abort condition may
 // now hold. `answer` and `action_runs` read what the one attempt an expect
@@ -1737,7 +1741,7 @@ void lyra_rt_evaluation_attempts_bind(void* attempts, void* closure);
 auto lyra_rt_evaluation_attempts_allocate(
     void* attempts, std::uint64_t size, std::uint64_t alignment) -> void*;
 void lyra_rt_evaluation_attempts_commit(void* attempts, void* made);
-void lyra_rt_evaluation_attempts_tick(void* attempts);
+void lyra_rt_evaluation_attempts_tick(void* attempts, std::uint64_t clock);
 void lyra_rt_evaluation_attempts_test_disable(void* attempts);
 void lyra_rt_evaluation_attempts_abort_condition_changed(void* attempts);
 auto lyra_rt_evaluation_attempts_answer(const void* attempts) -> std::uint64_t;

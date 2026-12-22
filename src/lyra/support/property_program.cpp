@@ -43,7 +43,7 @@ class Writer {
     Number(static_cast<std::int64_t>(edges.size()));
     for (const SequenceEdge& edge : edges) {
       Named(edge.to);
-      Flag(edge.next_tick);
+      Flag(edge.next_step);
     }
   }
   auto Take() -> std::vector<std::int64_t> {
@@ -92,7 +92,7 @@ class Reader {
     edges.reserve(count);
     for (std::uint32_t i = 0; i < count; ++i) {
       const auto to = Named<SequenceNodeId>();
-      edges.push_back(SequenceEdge{.to = to, .next_tick = Flag()});
+      edges.push_back(SequenceEdge{.to = to, .next_step = Flag()});
     }
     return edges;
   }
@@ -114,15 +114,18 @@ void Write(Writer& out, const SequenceNode& node) {
   std::visit(
       Overloaded{
           [&](const TestNode& test) {
+            out.Named(test.clock);
             out.Named(test.condition);
             out.Edges(test.then);
           },
           [&](const DelayNode& delay) {
+            out.Named(delay.clock);
             out.Index(delay.min);
             out.Index(delay.max);
             out.Edges(delay.then);
           },
           [&](const CountNode& count) {
+            out.Named(count.clock);
             out.Number(static_cast<std::int64_t>(count.kind));
             out.Named(count.condition);
             out.Index(count.min);
@@ -186,11 +189,13 @@ void Write(Writer& out, const PropertyNode& node) {
             out.Named(implication.consequent);
           },
           [&](const NextTimeProperty& next) {
+            out.Named(next.clock);
             out.Named(next.operand);
             out.Index(next.count);
             out.Flag(next.strong);
           },
           [&](const RangeProperty& range) {
+            out.Named(range.clock);
             out.Number(static_cast<std::int64_t>(range.quantifier));
             out.Named(range.operand);
             out.Index(range.min);
@@ -198,16 +203,17 @@ void Write(Writer& out, const PropertyNode& node) {
             out.Flag(range.strong);
           },
           [&](const UntilProperty& until) {
+            out.Named(until.clock);
             out.Named(until.lhs);
             out.Named(until.rhs);
             out.Flag(until.strong);
             out.Flag(until.nonvacuous_by_lhs);
           },
           [&](const AbortProperty& abort) {
+            out.Maybe(abort.clock);
             out.Named(abort.condition);
             out.Named(abort.operand);
             out.Flag(abort.accept);
-            out.Flag(abort.sync);
           },
           [&](const IfProperty& selection) {
             out.Named(selection.condition);
@@ -256,22 +262,26 @@ auto ReadQuantifier(Reader& in) -> Quantifier {
 
 template <>
 auto Reader::Read<TestNode>() -> TestNode {
+  const auto clock = Named<ClockId>();
   const auto condition = Named<ConditionId>();
-  return TestNode{.condition = condition, .then = Edges()};
+  return TestNode{.clock = clock, .condition = condition, .then = Edges()};
 }
 template <>
 auto Reader::Read<DelayNode>() -> DelayNode {
+  const auto clock = Named<ClockId>();
   const std::uint32_t min = Index();
   const std::uint32_t max = Index();
-  return DelayNode{.min = min, .max = max, .then = Edges()};
+  return DelayNode{.clock = clock, .min = min, .max = max, .then = Edges()};
 }
 template <>
 auto Reader::Read<CountNode>() -> CountNode {
+  const auto clock = Named<ClockId>();
   const CountKind kind = ReadCountKind(*this);
   const auto condition = Named<ConditionId>();
   const std::uint32_t min = Index();
   const std::uint32_t max = Index();
   return CountNode{
+      .clock = clock,
       .kind = kind,
       .condition = condition,
       .min = min,
@@ -361,17 +371,21 @@ auto Reader::Read<ImplicationProperty>() -> ImplicationProperty {
 }
 template <>
 auto Reader::Read<NextTimeProperty>() -> NextTimeProperty {
+  const auto clock = Named<ClockId>();
   const auto operand = Named<PropertyNodeId>();
   const std::uint32_t count = Index();
-  return NextTimeProperty{.operand = operand, .count = count, .strong = Flag()};
+  return NextTimeProperty{
+      .clock = clock, .operand = operand, .count = count, .strong = Flag()};
 }
 template <>
 auto Reader::Read<RangeProperty>() -> RangeProperty {
+  const auto clock = Named<ClockId>();
   const Quantifier quantifier = ReadQuantifier(*this);
   const auto operand = Named<PropertyNodeId>();
   const std::uint32_t min = Index();
   const std::uint32_t max = Index();
   return RangeProperty{
+      .clock = clock,
       .quantifier = quantifier,
       .operand = operand,
       .min = min,
@@ -380,22 +394,27 @@ auto Reader::Read<RangeProperty>() -> RangeProperty {
 }
 template <>
 auto Reader::Read<UntilProperty>() -> UntilProperty {
+  const auto clock = Named<ClockId>();
   const auto lhs = Named<PropertyNodeId>();
   const auto rhs = Named<PropertyNodeId>();
   const bool strong = Flag();
   return UntilProperty{
-      .lhs = lhs, .rhs = rhs, .strong = strong, .nonvacuous_by_lhs = Flag()};
+      .clock = clock,
+      .lhs = lhs,
+      .rhs = rhs,
+      .strong = strong,
+      .nonvacuous_by_lhs = Flag()};
 }
 template <>
 auto Reader::Read<AbortProperty>() -> AbortProperty {
+  const std::optional<ClockId> clock = Maybe<ClockId>();
   const auto condition = Named<ConditionId>();
   const auto operand = Named<PropertyNodeId>();
-  const bool accept = Flag();
   return AbortProperty{
+      .clock = clock,
       .condition = condition,
       .operand = operand,
-      .accept = accept,
-      .sync = Flag()};
+      .accept = Flag()};
 }
 template <>
 auto Reader::Read<IfProperty>() -> IfProperty {
@@ -440,7 +459,7 @@ auto MatchesWhereEntered(const PropertyProgram& program, SequenceNodeId node)
     -> bool {
   const auto all_now = [&](const std::vector<SequenceEdge>& edges) {
     return std::ranges::all_of(edges, [&](const SequenceEdge& edge) {
-      return !edge.next_tick && MatchesWhereEntered(program, edge.to);
+      return !edge.next_step && MatchesWhereEntered(program, edge.to);
     });
   };
   return std::visit(
@@ -509,13 +528,13 @@ auto DelayedTestFrom(
   const auto walk = [&](const auto& self, const std::vector<SequenceEdge>& from,
                         Way way) -> void {
     for (const SequenceEdge& edge : from) {
-      const Way taken = edge.next_tick ? later(way, 1, 1) : way;
+      const Way taken = edge.next_step ? later(way, 1, 1) : way;
       std::visit(
           Overloaded{
               [&](const TestNode& test) {
                 waits_only =
                     waits_only && test.then.size() == 1 &&
-                    !test.then.front().next_tick &&
+                    !test.then.front().next_step &&
                     std::holds_alternative<MatchNode>(
                         program.sequences.at(test.then.front().to.value)) &&
                     condition.value_or(test.condition) == test.condition;
@@ -618,11 +637,15 @@ auto SuccessorsOf(const SequenceNode& node) -> std::vector<SequenceEdge> {
 }
 
 auto IsOneTickProperty(const PropertyProgram& program) -> bool {
-  return !program.has_context && SettlesWhereStarted(program, program.root);
+  return program.clock_count == 1 && !program.has_context &&
+         SettlesWhereStarted(program, program.root);
 }
 
 auto ObligationOf(const PropertyProgram& program) -> std::optional<Obligation> {
-  if (program.has_context || !program.shared_disable) return std::nullopt;
+  if (program.clock_count != 1 || program.has_context ||
+      !program.shared_disable) {
+    return std::nullopt;
+  }
   // A window reaching past the tick an attempt begins, on a target every
   // attempt reads alike, after `trigger`, where there is one, which every
   // attempt reads alike too.
@@ -675,13 +698,13 @@ auto ObligationOf(const PropertyProgram& program) -> std::optional<Obligation> {
             program.sequences.at(trigger->then.front().to.value))) {
       return std::nullopt;
     }
-    const bool match_next_tick = trigger->then.front().next_tick;
+    const bool match_next_tick = trigger->then.front().next_step;
     return obligation(
         trigger->condition,
         DelayedTestFrom(
             program,
             {SequenceEdge{
-                .to = consequent->start, .next_tick = match_next_tick}}),
+                .to = consequent->start, .next_step = match_next_tick}}),
         true, match_next_tick ? 1U : 0U, consequent->strong);
   }
   return std::nullopt;
@@ -696,6 +719,7 @@ auto EncodePropertyProgram(const PropertyProgram& program)
   }
   Writer out;
   out.Named(program.root);
+  out.Index(program.clock_count);
   out.Index(program.count_slots);
   out.Flag(program.has_context);
   out.Number(static_cast<std::int64_t>(program.shared_conditions.size()));
@@ -716,6 +740,7 @@ auto DecodePropertyProgram(std::span<const std::int64_t> encoded)
   Reader in(encoded);
   PropertyProgram program;
   program.root = in.Named<PropertyNodeId>();
+  program.clock_count = in.Index();
   program.count_slots = in.Index();
   program.has_context = in.Flag();
   const std::uint32_t conditions = in.Index();

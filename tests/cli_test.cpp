@@ -3635,18 +3635,20 @@ TEST(LyraDump, ARefusalSaysTheUncheckedBuildGetsPastItOnlyWhereItDoes) {
       "endchecker\n"
       "module Test;\n"
       "  logic clk = 0;\n"
-      "  logic clk2 = 0;\n"
-      "  logic a = 0;\n";
+      "  logic a = 0;\n"
+      "  sequence twice;\n"
+      "    @(posedge clk) a ##1 a;\n"
+      "  endsequence\n";
   WriteFile(
       dir / "assert.sv",
       std::format(
-          "{}  assert property (@(posedge clk) a |=> @(posedge clk2) a);\n"
+          "{}  assert property (@(posedge clk) a |=> twice.triggered);\n"
           "endmodule\n",
           kModuleHead));
   WriteFile(
       dir / "expect.sv",
       std::format(
-          "{}  initial expect (@(posedge clk) a |=> @(posedge clk2) a);\n"
+          "{}  initial expect (@(posedge clk) a |=> twice.triggered);\n"
           "endmodule\n",
           kModuleHead));
   WriteFile(
@@ -3672,15 +3674,14 @@ TEST(LyraDump, ARefusalSaysTheUncheckedBuildGetsPastItOnlyWhereItDoes) {
         lyra, dir,
         std::format("dump hir --assertions {} --top Test {}", policy, source));
   };
-  const std::string_view kMultiClock =
-      "error: a property carrying more than one clocking event is not yet "
-      "supported in a concurrent assertion";
+  const std::string_view kSequenceEnd =
+      "error: a sequence or property instance is not yet supported here";
   const std::string_view kNote =
       "note: pass '--assertions skip' to leave the assertion out";
 
   const auto asserted = dump("assert.sv", "check");
   EXPECT_THAT(asserted, ExitedWithCode(1)) << asserted.stderr_text;
-  EXPECT_THAT(asserted.stderr_text, HasSubstr(kMultiClock));
+  EXPECT_THAT(asserted.stderr_text, HasSubstr(kSequenceEnd));
   EXPECT_THAT(asserted.stderr_text, HasSubstr(kNote));
   const auto asserted_unchecked = dump("assert.sv", "skip");
   EXPECT_THAT(asserted_unchecked, ExitedWithCode(0))
@@ -3690,7 +3691,7 @@ TEST(LyraDump, ARefusalSaysTheUncheckedBuildGetsPastItOnlyWhereItDoes) {
     SCOPED_TRACE(policy);
     const auto expected = dump("expect.sv", policy);
     EXPECT_THAT(expected, ExitedWithCode(1)) << expected.stderr_text;
-    EXPECT_THAT(expected.stderr_text, HasSubstr(kMultiClock));
+    EXPECT_THAT(expected.stderr_text, HasSubstr(kSequenceEnd));
     EXPECT_THAT(expected.stderr_text, Not(HasSubstr("--assertions")));
 
     for (const std::string_view source : {"instance.sv", "procedural.sv"}) {
@@ -4230,7 +4231,7 @@ TEST(LyraRun, ARunWhoseTimeNeverAdvancesNamesTheProcessesKeepingItThere) {
       "module Test;\n"
       "  bit c;\n"
       "  initial #1 c = 1;\n"
-      "  assert property (@(c) 1) begin #0 c = ~c; end\n"
+      "  assert property (@(c) 1) forever #0;\n"
       "endmodule\n");
   EXPECT_NE(
       acted.stderr_text.find("acting.sv:4:3: note: this process in 'Test' ran"),

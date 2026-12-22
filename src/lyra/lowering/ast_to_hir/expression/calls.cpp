@@ -267,18 +267,19 @@ auto WrittenArgument(
 // context settling none is refused, which is the error the standard requires;
 // sampling against a guess would answer wrongly rather than not at all.
 template <typename Lowerer>
-auto ResolveClockingEvent(
+auto CountedClockingEvent(
     Lowerer& lowerer, const WalkFrame& frame,
     const slang::ast::CallExpression& call, std::size_t clock_arg,
     std::string_view name, source::Span span) -> diag::Result<ClockingEvent> {
   if (const slang::ast::Expression* written = WrittenArgument(call, clock_arg);
       written != nullptr) {
-    return ClockingEvent{
-        &written->as<slang::ast::ClockingEventExpression>().timingControl};
+    return ResolvedClockingEvent(
+        frame, written->as<slang::ast::ClockingEventExpression>().timingControl,
+        span);
   }
-  if (std::optional<ClockingEvent> clock = ClockInForce(lowerer, frame)) {
-    return *std::move(clock);
-  }
+  auto clock_or = ClockInForce(lowerer, frame, span);
+  if (!clock_or) return std::unexpected(std::move(clock_or.error()));
+  if (clock_or->has_value()) return **std::move(clock_or);
   return diag::Fail(
       frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
       "'{}' names no clocking event and none is settled where it is "
@@ -315,7 +316,7 @@ auto LowerSampledClock(
     const slang::ast::Expression* gate, std::string_view name,
     source::Span span) -> diag::Result<hir::EventControl> {
   auto clock_or =
-      ResolveClockingEvent(lowerer, frame, call, clock_arg, name, span);
+      CountedClockingEvent(lowerer, frame, call, clock_arg, name, span);
   if (!clock_or) return std::unexpected(std::move(clock_or.error()));
   auto event_or = LowerEventControl(lowerer, frame, *clock_or, span);
   if (!event_or) return std::unexpected(std::move(event_or.error()));

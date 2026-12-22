@@ -114,7 +114,7 @@ class EvaluationAttempt {
     AttemptEvaluation evaluation;
   };
 
-  // An attempt running `evaluation`, which stands before its first tick, asking
+  // An attempt running `evaluation`, which stands before its first step, asking
   // `own` where it has an evaluator of its own, and keeping `allowed`, what its
   // control allowed as it began (LRM 20.11).
   EvaluationAttempt(
@@ -133,13 +133,18 @@ class EvaluationAttempt {
     return own_.has_value() ? &*own_ : nullptr;
   }
 
-  // A tick of the leading clock, answered by `evaluator`, and by `attempts`
-  // for a condition every attempt reads alike once for all of them.
-  void Tick(Evaluator& evaluator, EvaluationAttempts& attempts);
+  // The step the clocks of `attempts` stand at, answered by `evaluator`, and
+  // by `attempts` for a condition every attempt reads alike once for all of
+  // them.
+  void Step(Evaluator& evaluator, EvaluationAttempts& attempts);
 
-  // The time step moved since the last tick: an asynchronous abort reads its
+  // The time step moved since the last step: an asynchronous abort reads its
   // condition (LRM 16.12.14).
   void TestAborts(Evaluator& evaluator, EvaluationAttempts& attempts);
+
+  // Whether some part of the attempt goes on at the next step, whatever ticks
+  // there.
+  [[nodiscard]] auto DueAtNextStep() const -> bool;
 
   // Whether no continuation of the trace can change the attempt's answer.
   [[nodiscard]] auto Settled() const -> bool;
@@ -163,20 +168,28 @@ class EvaluationAttempt {
 
 // Every attempt of one property still in flight, and those matured but not yet
 // begun. A concurrent assertion begins an attempt wherever its enabling
-// condition holds at a tick of its clock and each carries its own result, so
-// what is held here is a list of attempts and never one merged state: two
-// attempts that reach their answers at the same tick owe two actions. An
-// expect statement begins one, and its process waits for that one's answer.
+// condition holds at a tick of its leading clock and each carries its own
+// result, so what is held here is a list of attempts and never one merged
+// state: two attempts that reach their answers at the same tick owe two
+// actions. An expect statement begins one, and its process waits for that
+// one's answer.
 //
 // An attempt matures where a procedural assertion's pending instance matures
 // (LRM 16.14.6), its closure made here with what it saved, and where an expect
 // is reached, which begins its one attempt at the next tick (LRM 16.17). This
-// storage alone knows whether the current time step has ticked, which decides
-// whether the attempt begins now or waits for the next tick (LRM 16.14.6). A
-// static assertion begins one at every tick of its clock, which LRM 16.14.5
-// makes the same statement reached in an `always` procedure; it saves nothing,
-// so each is evaluated by the one evaluator its procedure binds here as it
-// starts.
+// storage alone knows whether the leading clock has ticked in the current time
+// step, which decides whether the attempt begins now or waits for the next
+// tick (LRM 16.14.6). A static assertion begins one at every tick of its
+// leading clock, which LRM 16.14.5 makes the same statement reached in an
+// `always` procedure; it saves nothing, so each is evaluated by the one
+// evaluator its procedure binds here as it starts.
+//
+// A property is evaluated once at a time step, over every clock of it that
+// ticks there (Annex F.5.1). A property of one clock is evaluated as that
+// clock ticks. The clocks of a property of several tick one after another, so
+// each is noted as it does and the property is evaluated once the pass of the
+// region they tick in has run them all. One that ticks only in a later pass of
+// the time step carries on what was waiting for it.
 //
 // The property's program is given at installation and decoded once, and what
 // it is decides how an attempt is carried. An attempt of a one-tick property
@@ -193,9 +206,9 @@ class EvaluationAttempt {
 // What a settled attempt leaves is used again here, as a regular-expression
 // engine keeps its threads and their storage between searches: the block its
 // closure lay in once the closure ends, and its evaluation at once. An attempt
-// takes its first tick in the evaluation the last one left, and is kept as an
-// attempt in flight only where that tick leaves it pending, so one its first
-// tick settles leaves nothing behind. The values of local variables are kept
+// takes its first step in the evaluation the last one left, and is kept as an
+// attempt in flight only where that step leaves it pending, so one its first
+// step settles leaves nothing behind. The values of local variables are kept
 // by the body the statement is written in, by context number, and the numbers
 // come from that body's pool, so they follow the contexts live at once and not
 // the attempts made. So once as many attempts and contexts have been in flight
@@ -260,13 +273,23 @@ class EvaluationAttempts {
   // as it did before it held one, keeping every block and evaluation it has.
   void Release();
 
-  // A tick of the leading clock: every attempt in flight is evaluated at it,
-  // then every matured attempt begins where checking is on now (LRM 20.11),
-  // and so does one of the bound evaluator where there is one, each taking its
-  // first tick. One whose disable condition holds is discarded: a disabled
-  // attempt is neither a success nor a failure and runs no statement (LRM
-  // 16.12, 16.14.1).
-  void Tick();
+  // The clock `clock`, one of those the property's program numbers, ticks. An
+  // installed assertion is evaluated at this time step, now where the property
+  // has one clock, and once every clock ticking in this pass has where it has
+  // several; a held attempt is evaluated where its wait says so.
+  void Tick(std::uint64_t clock);
+
+  // The property is evaluated at this time step, at every clock that has
+  // ticked in it, or at none where it is read between ticks. Where it has one
+  // clock, its next step is the clock's next tick (LRM 16.13.1), so between
+  // ticks its attempts only read their asynchronous abort conditions (LRM
+  // 16.12.14).
+  void Step();
+
+  // Whether a time step no clock may tick at has to be evaluated after this
+  // one: an attempt goes on there, and may reach an asynchronous abort whose
+  // condition holds only then.
+  [[nodiscard]] auto DueAtNextStep() const -> bool;
 
   // What the disable condition reads changed between ticks: every attempt
   // whose condition holds is aborted, settling nothing and running no
@@ -274,14 +297,12 @@ class EvaluationAttempts {
   void TestDisable();
 
   // What an asynchronous abort condition of an installed assertion reads
-  // changed: its attempts read the condition as the next time step samples
-  // it, before anything of that step runs (LRM 16.12.14). A held attempt's
-  // wait arranges that moment itself, as it does each tick.
+  // changed: the property is evaluated at the next time step, whose sampled
+  // values are the first to show it, in the Observed region with whatever ticks
+  // there, so of two aborts holding at one step the outer decides (LRM 4.4.2.5,
+  // 16.12.14). A held attempt's wait arranges that step itself, as it does each
+  // tick.
   void AbortConditionChanged();
-
-  // Every attempt in flight reads its asynchronous abort conditions as this
-  // time step samples them, and settles where one holds (LRM 16.12.14).
-  void TestAborts();
 
   // Aborts every attempt in flight, a Kill (LRM 20.11). One matured is no
   // attempt yet and is kept; it begins only where checking is on when its tick
@@ -302,6 +323,11 @@ class EvaluationAttempts {
   // How every attempt here numbers its local variable contexts.
   [[nodiscard]] auto Contexts() const -> ContextNumbering {
     return contexts_;
+  }
+
+  // The property's clocks at the step every attempt here is evaluated at.
+  [[nodiscard]] auto Clocks() const -> const PropertyClocks& {
+    return clocks_;
   }
 
   // Whether `condition` holds on `context` at this moment, as `evaluator`
@@ -364,6 +390,25 @@ class EvaluationAttempts {
   // and how its attempts number their contexts in `contexts`.
   void Activate(std::span<const std::int64_t> program, LocalContexts* contexts);
   void RequireInstalled() const;
+  [[nodiscard]] auto HasOneClock() const -> bool;
+  // The step now is this time step.
+  void ReachThisStep();
+  // Evaluates the property at the step now. Every attempt in flight takes the
+  // step, then where the leading clock ticks every matured attempt begins where
+  // checking is on now (LRM 20.11), and so does one of the bound evaluator
+  // where there is one, each taking its first step. One whose disable condition
+  // holds is discarded: a disabled attempt is neither a success nor a failure
+  // and runs no statement (LRM 16.12, 16.14.1).
+  void TakeStep();
+  // Evaluates the property once this pass has run everything it held, in
+  // `taken`.
+  void StepAtPassEnd(RuntimeEffects& effects, const NoThreadContext& taken);
+  // Evaluates the property at the next time step, whether or not a clock ticks
+  // at it.
+  void StepAtNextSlot(RuntimeEffects& effects);
+  // Every attempt in flight reads its asynchronous abort conditions as this
+  // time step samples them, and settles where one holds (LRM 16.12.14).
+  void TestAborts();
   // The control of an activated storage.
   [[nodiscard]] auto Control() const -> const AssertionControl&;
   // The outcomes whose statement does anything, in the bits the control allows
@@ -375,17 +420,18 @@ class EvaluationAttempts {
   // leading clock in this time step, or where that has not come, at the next
   // one (LRM 16.14.6, 16.17).
   void Mature(Evaluator own);
-  // Every matured attempt begins, then one of the bound evaluator where there
-  // is one, each taking its first tick.
-  void BeginMaturedAndBound();
-  // An attempt begins and takes its first tick, asking `own` where it has an
+  // Whether the leading clock has ticked in this time step.
+  [[nodiscard]] auto LeadingClockTicksNow() const -> bool;
+  // Every matured attempt begins, each taking its first step.
+  void BeginMatured();
+  // An attempt begins and takes its first step, asking `own` where it has an
   // evaluator of its own.
   void Begin(std::optional<Evaluator> own);
   // An attempt of a one-tick property begins and concludes, as its evaluator
   // answers, keeping `allowed` of what its control allowed.
   void CheckOneTick(std::optional<Evaluator> own, std::uint64_t allowed);
   // An attempt begins in an evaluation `in_flight` keeps, and is kept there
-  // where its first tick leaves it pending.
+  // where its first step leaves it pending.
   void BeginEvaluation(
       InFlightEvaluations& in_flight, std::optional<Evaluator> own,
       std::uint64_t allowed);
@@ -394,7 +440,7 @@ class EvaluationAttempts {
   [[nodiscard]] auto BoundEvaluator() -> Evaluator*;
   // The evaluator an attempt asks, given the one it has of its own, if any.
   [[nodiscard]] auto EvaluatorOf(Evaluator* own) -> Evaluator&;
-  // Evaluates every attempt in flight at this tick.
+  // Evaluates every attempt in flight at this step.
   void Evaluate(InFlightEvaluations& in_flight);
   // A tick of the obligations every attempt of the bound evaluator is: those
   // in flight are evaluated and one begins, as an attempt with an evaluation
@@ -402,7 +448,7 @@ class EvaluationAttempts {
   void TickObligations(PendingObligations& obligations);
   // What pending obligations ask at a tick, answered here.
   class ObligationAnswers;
-  // Evaluates `attempt` at this tick, concluding it where that settles it or
+  // Evaluates `attempt` at this step, concluding it where that settles it or
   // its disable condition holds; whether it is still in flight.
   auto Advance(InFlightEvaluations& in_flight, EvaluationAttempt& attempt)
       -> bool;
@@ -438,19 +484,28 @@ class EvaluationAttempts {
   // The statements selected and not yet started, which one Reactive effect
   // starts, submitted as the first is selected.
   std::vector<SelectedStatement> selected_;
-  // The time step the clock last ticked in.
-  std::optional<SimTime> ticked_at_;
+  // The property's clocks at the last time step the property was evaluated at,
+  // and which that is.
+  PropertyClocks clocks_;
+  std::optional<SimTime> stepped_at_;
+  // Whether the property has several clocks and an asynchronous abort, whose
+  // condition is read at time steps none of them ticks at.
+  bool reads_between_ticks_ = false;
+  // Whether the end of this pass is to evaluate the property.
+  bool step_due_ = false;
+  // The step the bound evaluator's last attempt began at, 0 before the first.
+  std::uint64_t bound_began_at_ = 0;
   // Each shared condition's answer at this moment, where one was asked: 0 or
   // 1, or none.
   std::vector<std::optional<bool>> shared_answers_;
   // The disable condition's answer at this moment, where every attempt reads
   // it alike and one was asked.
   std::optional<bool> shared_disabled_;
-  // What a change of an installed assertion's asynchronous abort condition
-  // schedules, bound to the procedure installing the storage, and while it is
-  // pending, what the abort test runs in, taken where the change was told.
-  Timer aborting_;
-  std::optional<NoThreadContext> aborts_run_in_;
+  // What asks an installed assertion to be evaluated at the next time step,
+  // bound to the procedure installing the storage, and while it is pending,
+  // what the evaluation runs in, taken where it was asked for.
+  Timer next_slot_;
+  std::optional<NoThreadContext> next_slot_runs_in_;
   std::variant<Uninstalled, Installed, Held> state_;
 };
 

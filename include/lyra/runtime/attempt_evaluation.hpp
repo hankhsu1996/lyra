@@ -2,6 +2,7 @@
 
 #include <compare>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -157,6 +158,61 @@ class ContextNumbering {
   LocalContexts* pool_ = nullptr;
 };
 
+// The clocks of one property as the run's steps pass, a step being a time step
+// the property is evaluated at (Annex F.5.1): which of them have ticked at the
+// step now, and how many ticks each has had. With one clock each step is a tick
+// of it. With several a step may be a tick of none, where the property is read
+// between their ticks. A clock tick is the time step its event occurs in (LRM
+// 16.5), so a clock ticks once at a step.
+class PropertyClocks {
+ public:
+  PropertyClocks() = default;
+  explicit PropertyClocks(std::uint32_t count) : clocks_(count) {
+  }
+
+  // The next step begins, none of the clocks having ticked at it yet.
+  void BeginStep() {
+    ++step_;
+  }
+
+  // `clock` ticks at the step now, its first tick at it or another of its
+  // event.
+  void Tick(support::ClockId clock) {
+    Clock& ticking = clocks_[clock.value];
+    if (ticking.last_step == step_) return;
+    ++ticking.ticks;
+    ticking.last_step = step_;
+  }
+
+  // The number of the step now, 0 before the first.
+  [[nodiscard]] auto StepNow() const -> std::uint64_t {
+    return step_;
+  }
+
+  // Whether `clock` has ticked at the step now.
+  [[nodiscard]] auto TicksNow(support::ClockId clock) const -> bool {
+    return clocks_[clock.value].last_step == step_;
+  }
+
+  // How many times `clock` has ticked, the step now included.
+  [[nodiscard]] auto TicksSoFar(support::ClockId clock) const -> std::uint64_t {
+    return clocks_[clock.value].ticks;
+  }
+
+ private:
+  // No step is numbered so, for a clock that has never ticked.
+  static constexpr std::uint64_t kNever =
+      std::numeric_limits<std::uint64_t>::max();
+
+  struct Clock {
+    std::uint64_t ticks = 0;
+    std::uint64_t last_step = kNever;
+  };
+
+  std::uint64_t step_ = 0;
+  std::vector<Clock> clocks_;
+};
+
 // What a property has come to (Annex F.5.3.2), and whether the evaluation is
 // nonvacuous (LRM 16.14.8).
 struct PropertyOutcome {
@@ -186,17 +242,17 @@ struct PreparedProperty {
 auto Prepare(support::PropertyProgram program) -> PreparedProperty;
 
 // The evaluation one attempt of a property carries (LRM 16.14.1), run over
-// the property's program from the tick the attempt starts at: the threads of
+// the property's program from the step the attempt starts at: the threads of
 // every sequence in progress, each a place in a sequence with the counts and
 // the context it holds (Annex F.5.5), and the instances of every property in
 // progress, one per start where the property quantifies over starts -- each
 // match of an implication's antecedent, each tick of `always` or `until` --
 // whose answers combine as Annex F.5.3 combines them.
 //
-// Only what is still pending once a tick is over is held here: a sequence a
-// route with one way through it matches or fails at the tick it starts is
-// followed at once and leaves nothing, and the lists one tick works through
-// are the worker's, lent to the tick. Every context the evaluation holds is
+// Only what is still pending once a step is over is held here: a sequence a
+// route with one way through it matches or fails at the step it starts is
+// followed at once and leaves nothing, and the lists one step works through
+// are the worker's, lent to the step. Every context the evaluation holds is
 // numbered by `contexts`, which each call names, since the host keeping their
 // values may be shared with other evaluations.
 class AttemptEvaluation {
@@ -209,20 +265,28 @@ class AttemptEvaluation {
   auto operator=(AttemptEvaluation&&) noexcept -> AttemptEvaluation&;
   ~AttemptEvaluation();
 
-  // Back to where an evaluation stands before its first tick, keeping the
+  // Back to where an evaluation stands before its first step, keeping the
   // storage it grew, so the next attempt of the property runs in it. Every
   // context it still held is given back to `contexts`.
   void Restart(ContextNumbering contexts);
 
-  // One tick of the clock: the first starts the property.
-  void Tick(PropertyHost& host, ContextNumbering contexts);
+  // The step `clocks` stand at, evaluated at every clock that has ticked at it:
+  // the first starts the property. Evaluated again at the same step, it
+  // carries on only what waited for a clock that has ticked since.
+  void Step(
+      PropertyHost& host, ContextNumbering contexts,
+      const PropertyClocks& clocks);
 
   // The time step moved between ticks: an asynchronous abort reads its
   // condition (LRM 16.12.14).
   void TestAborts(PropertyHost& host, ContextNumbering contexts);
 
-  // What the property has come to on the ticks so far.
+  // What the property has come to on the steps so far.
   [[nodiscard]] auto Outcome() const -> PropertyOutcome;
+
+  // Whether some part of the property goes on at the next step, whatever ticks
+  // there.
+  [[nodiscard]] auto DueAtNextStep() const -> bool;
 
  private:
   friend auto Prepare(support::PropertyProgram program) -> PreparedProperty;
