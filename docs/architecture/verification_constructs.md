@@ -471,18 +471,28 @@ a library.
   anything else a select reaches, an element, a bit or a member of a packed structure, as the part
   around it.
 - **The solver builds an and-inverter circuit of the terms**, and draws variables no constraint ties
-  together apart. A group's bits are decided in one fixed order -- set by set where orderings name
-  some of them (below), and within a set its variables as declared, each from its most significant
-  bit -- so what a call draws follows from the problem and the object's generator alone, never from
-  what any call drew or built before (LRM 18.14). Where the condition fits a decision diagram of a
-  bounded number of live nodes, built in that order, the diagram counts every completion and the
-  draw is exactly uniform (LRM 18.5.9); a diagram is kept by the condition it holds and reused by
-  the next call stating the same one. Where it does not fit, each variable tries a few values drawn
-  at random and keeps the first a satisfiability solver says something completes, and a bit still
-  open takes a random side among those something completes: every answer meets the constraints and
-  none is out of reach, but where one side of a bit holds far more completions than the other the
-  two are taken equally often, which the run reports the first time a call draws so; the run's
-  command line may raise the bound. It finds an answer wherever one exists.
+  together apart. A group is drawn set by set where orderings name some of its bits (below), and
+  every set uniformly among the values the rest can complete (LRM 18.5.9). How a set is drawn is
+  decided by its condition and the run's node budget alone, never by the generator, so what a call
+  draws follows from the problem and the object's generator alone, never from what any call drew or
+  built before (LRM 18.14). The condition is split into its conjuncts and built as a decision
+  diagram over its inputs in the order walks from the conjuncts meet them, the deepest conjunct and
+  the deeper operand first (Malik et al., ICCAD 1988), each conjunct's new inputs set among those of
+  its own already placed rather than after all of them (Fujii, Ootomo and Hori, ICCAD 1993). That
+  keeps the operands of a comparison, and a value and the sum it equals, side by side bit by bit,
+  whatever bound each alone is given. The conjuncts are joined in turn, each next the one reading
+  fewest inputs none before it reads (a conjunction schedule; Moon, Hachtel and Somenzi, FMCAD
+  2000), which keeps the conjuncts about one element of an array together, and a conjunct whose
+  diagram or whose joining passes the budget, or whose joining grows the diagram by more than both
+  its own diagram and its share of what is left, is left out. Where none is left out, the diagram
+  counts every completion and is drawn from exactly. Where some is, every value of the drawn bits
+  the condition reads is listed by a satisfiability solver, each found ruled out before the next is
+  asked for (as UniGen does where the solutions are few), and one is chosen by index where there are
+  at most about a thousand; past that, a value drawn from the diagram is kept only where the whole
+  condition holds, which is uniform among the values it holds, and a call none of whose draws is
+  kept in tens of thousands stops as a limit of the tool, its message naming the budget the command
+  line may raise. What a condition is drawn by is kept by the condition and reused by the next call
+  stating the same one.
 - **A `randc` variable takes the next value of a keyed permutation of its range**, or, where
   constraints reach it, a value among those they allow that the permutation has not yet taken; a new
   permutation begins when none is left, and when the constraints on it differ from the previous
@@ -522,10 +532,13 @@ runtime links its solvers -- CUDD and CaDiCaL, built from source by the reposito
 files, so a program optimized together with the runtime compiles them too -- rather than piping a
 description to a solver process. And drawing uniformly among the solutions of an arbitrary condition
 is #P-hard, so no solver meets LRM 18.5.9 for every constraint: a decision diagram meets it exactly
-where it fits, and where it does not, no open tool draws uniformly either. What Lyra keeps that they
-leave out, and the standard asks for, is that an object's values depend on its own generator alone,
-by deciding every bit by whether something completes it and never by which completion a solver
-happened to find.
+where it fits (Yuan et al., ICCAD 1999), and the tools that scale past it draw from a distribution
+skewed by how the constraints are written (Kitchen, Berkeley 2010, section 1.2). Lyra draws
+uniformly wherever it draws at all, by a diagram of what fits and a check of the rest (a draw from a
+uniform generator of a superset kept only where it lies in the set is uniform over the set; Ziat and
+Pepin, arXiv 2611.34372, Prop. 2.4), and says so where it cannot rather than answering from another
+distribution. That an object's values depend on its own generator alone holds throughout, since no
+draw reads which completion a solver happened to find.
 
 ## Forbidden shapes
 
@@ -580,7 +593,12 @@ happened to find.
 - **Returning the assignment a solver finds, aimed by random values given it.** It fails LRM 18.14:
   the solver's choice depends on what it learned answering earlier questions, so one object's values
   would depend on what every other object asked.
-- **A decision diagram whose variables are reordered to keep it small.** It fails a draw that
+- **A value drawn by taking each bit's two sides equally often where the diagram does not fit, or
+  from any other distribution than the uniform one.** It fails LRM 18.5.9: a bit whose two sides
+  hold different numbers of completions taken equally often weighs every completion of the smaller
+  side more, and a testbench reading such a draw sees values the standard makes rare as often as
+  common ones.
+- **A decision diagram whose variables the package reorders as it builds.** It fails a draw that
   follows from the problem and the generator alone: whether a condition fits the budget would come
   to depend on what the package did before.
 - **A compiled table of each constraint read by an interpreter in the runtime.** It fails the

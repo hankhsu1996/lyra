@@ -7,7 +7,6 @@
 #include <functional>
 #include <gtest/gtest.h>
 #include <optional>
-#include <string>
 #include <tuple>
 
 #include "lyra/base/simulation_error.hpp"
@@ -173,39 +172,95 @@ TEST(ConstraintProblemTest, ACallAdvancesTheGeneratorTheSameWhateverItDraws) {
   EXPECT_EQ(easy_rng.StateText(), hard_rng.StateText());
 }
 
-// LRM 18.5.9: an answer drawn past what the run can count still meets every
-// constraint, and the run says once that it was not drawn uniformly, with how
-// to raise the limit a run's command line sets.
-TEST(ConstraintProblemTest, ADrawPastTheBudgetIsReportedOnce) {
-  lyra::runtime::Runtime run{lyra::runtime::RuntimeOptions{
+// A run whose node budget is four, which no condition below fits whole.
+auto ARunOfFourNodes() -> lyra::runtime::Runtime& {
+  static lyra::runtime::Runtime run{lyra::runtime::RuntimeOptions{
       .command_line = {"program", "+lyra+randomize+nodes=4"}}};
+  return run;
+}
+
+// LRM 18.5.9: a condition whose diagram does not fit the budget, with too
+// many answers to list, is drawn uniformly. Of the 32,640 pairs with x < y
+// over 8 bits, x = k holds 255 - k of them, so x averages about 84.7, where
+// drawing x first and then y above it would average 127.
+TEST(ConstraintProblemTest, ManyAnswersADiagramCannotHoldAreDrawnUniformly) {
   DrawRng rng{RandomSeed{40}};
-  testing::internal::CaptureStderr();
-  for (int round = 0; round < 3; ++round) {
+  constexpr int kDraws = 2000;
+  std::int64_t total = 0;
+  for (int round = 0; round < kDraws; ++round) {
     BitVector<8> x = BitVector<8>::FromInt(0);
     BitVector<8> y = BitVector<8>::FromInt(0);
     ConstraintProblem problem(
-        run, rng, lyra::value::ObjectRef{}, false, kWrittenAt);
+        ARunOfFourNodes(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
     const std::int64_t tx = TermOf(problem, x, kRand);
     const std::int64_t ty = TermOf(problem, y, kRand);
     problem.Require(problem.Less(tx, ty, false));
     ASSERT_TRUE(problem.Solve());
     problem.Commit();
-    EXPECT_LT(x.ToInt64(), y.ToInt64());
+    ASSERT_LT(x.ToInt64(), y.ToInt64());
+    total += x.ToInt64();
   }
-  const std::string printed = testing::internal::GetCapturedStderr();
-  const std::string warning =
-      "test.sv:1:1: warning: 'randomize' drew values without a uniform "
-      "distribution; its "
-      "constraints have too many solutions to count\n";
-  const std::size_t first = printed.find(warning);
-  ASSERT_NE(first, std::string::npos) << printed;
-  EXPECT_EQ(printed.find(warning, first + 1), std::string::npos) << printed;
-  EXPECT_NE(
-      printed.find(
-          "note: raise the limit with '+lyra+randomize+nodes=<count>'"),
-      std::string::npos)
-      << printed;
+  // The mean of 2000 draws has a standard deviation of about 1.35, so 80 and
+  // 90 lie three and a half of them or more from 84.7.
+  EXPECT_GT(total, 80 * kDraws);
+  EXPECT_LT(total, 90 * kDraws);
+}
+
+// LRM 18.5.9: a condition whose diagram does not fit the budget, with few
+// answers, is drawn uniformly among them. a * b == 36 over 8 bits holds for
+// 384 pairs: 128 with a odd, 128 with a twice an odd number, 128 with a four
+// times one.
+TEST(ConstraintProblemTest, FewAnswersADiagramCannotHoldAreDrawnUniformly) {
+  DrawRng rng{RandomSeed{41}};
+  constexpr int kDraws = 1500;
+  std::array<int, 3> by_twos{};
+  for (int round = 0; round < kDraws; ++round) {
+    BitVector<8> a = BitVector<8>::FromInt(0);
+    BitVector<8> b = BitVector<8>::FromInt(0);
+    BitVector<8> product = BitVector<8>::FromInt(36);
+    ConstraintProblem problem(
+        ARunOfFourNodes(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
+    const std::int64_t ta = TermOf(problem, a, kRand);
+    const std::int64_t tb = TermOf(problem, b, kRand);
+    problem.Require(problem.Equal(
+        problem.Multiply(ta, tb),
+        problem.Constant(&product, TypeOf<BitVector<8>>())));
+    ASSERT_TRUE(problem.Solve());
+    problem.Commit();
+    ASSERT_EQ((a.ToInt64() * b.ToInt64()) % 256, 36);
+    ++by_twos.at(
+        static_cast<std::size_t>(
+            std::countr_zero(static_cast<std::uint64_t>(a.ToInt64()))));
+  }
+  // A third each, within six standard deviations (about 110).
+  for (const int count : by_twos) {
+    EXPECT_GT(count, 390);
+    EXPECT_LT(count, 610);
+  }
+}
+
+// LRM 18.5.9 asks for a uniform draw, which the run cannot make where the
+// answers are too many to list and too few among what it can count to be
+// found by drawing; the call stops as a limit of the tool rather than drawing
+// from another distribution. x == y + 1 over 32 bits holds for 2^32 pairs of
+// 2^64.
+TEST(ConstraintProblemTest, ACallTheRunCannotDrawUniformlyStops) {
+  DrawRng rng{RandomSeed{42}};
+  BitVector<32> x = BitVector<32>::FromInt(0);
+  BitVector<32> y = BitVector<32>::FromInt(0);
+  BitVector<32> one = BitVector<32>::FromInt(1);
+  ConstraintProblem problem(
+      ARunOfFourNodes(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
+  const std::int64_t tx = TermOf(problem, x, kRand);
+  const std::int64_t ty = TermOf(problem, y, kRand);
+  problem.Require(problem.Equal(
+      tx, problem.Add(ty, problem.Constant(&one, TypeOf<BitVector<32>>()))));
+  try {
+    std::ignore = problem.Solve();
+    ADD_FAILURE() << "the call drew without stopping";
+  } catch (const lyra::SimulationError& error) {
+    EXPECT_EQ(error.CausedBy(), lyra::SimulationError::Cause::kTheTool);
+  }
 }
 
 // LRM 18.5.9: `s -> d == 0` unordered makes s = 1 one draw in about 257; with

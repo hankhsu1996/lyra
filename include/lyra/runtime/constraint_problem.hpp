@@ -631,10 +631,6 @@ class ConstraintProblem final : public GcObject {
       -> std::int64_t;
   // The generator every draw of the call takes from.
   [[nodiscard]] auto CallGenerator() -> DrawRng&;
-  // The values `variable` may take where it is chosen: the members its
-  // enumeration names, or none where it may take any value.
-  [[nodiscard]] static auto MemberValues(const Variable& variable)
-      -> std::vector<std::vector<bool>>;
   // `variable` holding the value whose bits are `bits`, low bit first.
   [[nodiscard]] auto Pin(
       const Variable& variable, const std::vector<bool>& bits)
@@ -873,8 +869,6 @@ class ConstraintProblem final : public GcObject {
   std::vector<std::pair<ConstraintCycle*, std::uint64_t>> held_cycles_;
   std::size_t prepared_ = 0;
   bool failed_ = false;
-  // Whether some draw of the call was made past the budget.
-  bool drew_past_budget_ = false;
   // The value drawn for each input of the circuit, once solved.
   std::vector<bool> answer_;
   // The value each `randc` variable took, which landing takes from its cycle.
