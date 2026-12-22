@@ -2,10 +2,9 @@
 
 The compiler does not yet carry out the whole of the concurrent assertion model below. Lowering
 refuses by name a property with more than one clocking event, which it does not rewrite as F.5.1
-defines, `cover sequence`, and a value change function of a property of an object. A run stops at a
-sampled read, through a reference, of an element of an array the same time slot wrote whole, since
-the copy kept of the whole holds no element by where it lies. The rules below bind each of them
-regardless.
+defines, and `cover sequence`. A run stops at a sampled read, through a reference, of an element of
+an array the same time slot wrote whole, since the copy kept of the whole holds no element by where
+it lies. The rules below bind each of them regardless.
 
 Every construct the compiler carries answers where it stands, except the ones this doc is about. A
 deferred assertion acts later in the time step it was reached in, and may be withdrawn before it
@@ -78,9 +77,9 @@ depends on what it declares, and a body that starts or stops sampling a property
 that unit compiles. An object did not exist in the Preponed region of the slot that made it, so
 there it answers with what each property held before its constructor ran, the type's default; that
 is also a property's default sampled value, since a property is no static variable (LRM 16.5.1). A
-value at a past tick of a property is kept by nothing: `$past` takes only an expression an assertion
-allows (LRM 16.9.3), which names no property of an object (LRM 16.6), and a value change function of
-one is not yet carried out. An object of a class that samples nothing pays nothing, and one that
+value at a past tick of a property is kept by nothing, since the front end refuses `$past` and a
+value change function of a non-static property or method however it is named
+(`language_conformance.md`). An object of a class that samples nothing pays nothing, and one that
 does pays a copy of each sampled property in a slot that writes it.
 
 **A clocking event is an event control.** What a sampled value function or an assertion samples

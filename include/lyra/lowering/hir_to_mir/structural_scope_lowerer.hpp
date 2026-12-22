@@ -587,19 +587,19 @@ auto PropertyNameOf(Lowerer& lowerer, const hir::ClassPropertyTarget& target)
 // once the time slot writes it, so the read goes through a reference to it and
 // states the property to the class whose body reads it, whose objects keep it.
 // Such a read names a property of the object the body runs on, since the front
-// end refuses one through any other handle (LRM 16.6). What a property held at
-// an earlier tick is kept by no history, which the scope keeps rather than the
-// object.
+// end refuses one through any other handle (LRM 16.6). No read reaches a
+// property at an earlier tick: the front end refuses a past or value change
+// sampled value of one (LRM 16.6, 16.9.3).
 template <typename Lowerer>
 auto BuildClassPropertyAccess(
     Lowerer& lowerer, const WalkFrame& frame, mir::ExprId receiver,
     const hir::ClassPropertyTarget& target, mir::TypeId reached)
     -> diag::Result<mir::Expr> {
   if (!frame.prior_ticks.empty()) {
-    return diag::Fail(
-        frame.span, diag::DiagCode::kUnsupportedExpressionForm,
-        "a value at an earlier tick of a property of an object is not yet "
-        "supported");
+    throw InternalError(
+        "BuildClassPropertyAccess: a property of an object is read at an "
+        "earlier tick, which the front end refuses -- please report this as "
+        "a bug");
   }
   mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
