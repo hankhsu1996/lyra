@@ -666,20 +666,39 @@ void DescribeScope(
     const StructuralScopeLowerer& lowerer, const ScopeTable& scopes,
     mir::ScopeDeclarations& declarations);
 
+// What the source writes a procedure as, which a report on a counted run names
+// it by: the construct, in the standard's words, and the name the source gives
+// it, empty where it gives none. The unit states it as a constant every
+// object running the procedure shares.
+struct ProcedureDescription {
+  std::string construct;
+  std::string name;
+};
+
+// What the source writes `assertion` as, a statement evaluating a property,
+// whose evaluation and the statements it selects run as executions of their
+// own (LRM 16.14, 16.17): the statement, by its directive, and the name its
+// label gives it (LRM 16.14, 39.3.2).
+[[nodiscard]] auto DescriptionOf(const hir::ControlledAssertionDecl& assertion)
+    -> ProcedureDescription;
+
 // The call starting `started`, the coroutine a call of a closure answered,
 // whose captures are the values it runs with, written into `frame`'s block:
 // the statement a concurrent assertion's answer selects (LRM 16.14.1). The call
 // names the scope; the instance whose text creates the execution, which holds
 // the seeds LRM 18.14.1 splits its generator from and whose code it evaluates;
-// and where the source writes it.
+// and where and as what the source writes the assertion, which a counted run
+// charges the statement's execution to.
 [[nodiscard]] auto BuildAssertionActionStart(
     UnitLowerer& unit_lowerer, const WalkFrame& frame, mir::ExprId started,
-    source::SpanId written_at) -> mir::ExprId;
+    source::SpanId written_at, const ProcedureDescription& described)
+    -> mir::ExprId;
 // The same for a statement that cannot stop: `lent`, a synchronous closure of
 // it borrowed for the call, which calls it to its end.
 [[nodiscard]] auto BuildAssertionActionCall(
     UnitLowerer& unit_lowerer, const WalkFrame& frame, mir::ExprId lent,
-    source::SpanId written_at) -> mir::ExprId;
+    source::SpanId written_at, const ProcedureDescription& described)
+    -> mir::ExprId;
 
 // Hands `body`, a body of the unit's namespace keeping a history that code of
 // the namespace reads (LRM 16.9.3), to the run in `activate_frame`'s block, as

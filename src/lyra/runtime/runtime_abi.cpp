@@ -4209,27 +4209,33 @@ void lyra_rt_seed_carried_driver(void* unit_instance) {
 }
 
 void lyra_rt_register_final(
-    void* self, void* unit_instance, void* closure, const void* written_at) {
+    void* self, void* unit_instance, void* closure, const void* written_at,
+    const void* description) {
   RegisterFinalProcedure(
       static_cast<Scope*>(self), static_cast<Scope*>(unit_instance),
       AdoptClosure<lyra::support::EffectSignature>(closure),
-      SourceLocationAt(written_at));
+      SourceLocationAt(written_at),
+      static_cast<const lyra::abi::ProcedureDescription*>(description));
 }
 
 void lyra_rt_start_assertion_action(
-    void* self, void* unit_instance, void* coroutine, const void* written_at) {
+    void* self, void* unit_instance, void* coroutine, const void* written_at,
+    const void* description) {
   StartAssertionAction(
       static_cast<Scope*>(self), static_cast<Scope*>(unit_instance),
-      lyra::runtime::AdoptExecution(coroutine), SourceLocationAt(written_at));
+      lyra::runtime::AdoptExecution(coroutine), SourceLocationAt(written_at),
+      static_cast<const lyra::abi::ProcedureDescription*>(description));
 }
 
 void lyra_rt_call_assertion_action(
-    void* self, void* unit_instance, void* body, const void* written_at) {
+    void* self, void* unit_instance, void* body, const void* written_at,
+    const void* description) {
   CallAssertionAction(
       static_cast<Scope*>(self), static_cast<Scope*>(unit_instance),
       lyra::runtime::Borrow<lyra::support::EffectSignature>(
           *static_cast<lyra::runtime::ClosureValue*>(body)),
-      SourceLocationAt(written_at));
+      SourceLocationAt(written_at),
+      static_cast<const lyra::abi::ProcedureDescription*>(description));
 }
 
 void lyra_rt_enter_scope_static_init(void* runtime, void* unit_instance) {

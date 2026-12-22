@@ -750,21 +750,32 @@ struct AccessSummary {
   const Trampoline* trampoline = nullptr;
 };
 
+// What the source writes a procedure as, for a report naming it: the
+// construct, in the standard's words, and the name the source gives it, empty
+// where it gives none, as it gives none to a procedure (LRM 9.2) and need not
+// to an assertion (LRM 16.14). Every object running the procedure shares it,
+// a bind directive's included, since neither depends on where the text lies.
+struct ProcedureDescription {
+  const char* construct = nullptr;
+  const char* name = nullptr;
+};
+
 // A static process as compiled (Annex P): what kind of process it is, which
 // says when it starts with its instance and what created its thread (LRM 9.2,
 // 9.7), the summary of what its body accesses, which the run reads where the
 // process is registered, none where the build states none: a hint the run may
 // leave unused, and one left unsaid costs the run what it would have saved,
-// never an answer; and where the source writes it, where every object starting
-// it shares that. Every instance starting the process shares it, since a unit
-// holds each distinct constant once. Where the source writes it is handed
-// beside it as well, and is that alone where a bind directive wrote it apart
-// for each object (LRM 23.11), so the record states none. The kind is held as
-// the number a constant record writes.
+// never an answer; where the source writes it, where every object starting it
+// shares that; and what the source writes it as. Every instance starting the
+// process shares it, since a unit holds each distinct constant once. Where the
+// source writes it is handed beside it as well, and is that alone where a bind
+// directive wrote it apart for each object (LRM 23.11), so the record states
+// none. The kind is held as the number a constant record writes.
 struct ProcessDefinition {
   std::uint8_t kind = 0;
   const AccessSummary* summary = nullptr;
   const base::SourceLocation::Impl* written_at = nullptr;
+  const ProcedureDescription* description = nullptr;
 
   [[nodiscard]] auto Kind() const -> support::StartKind {
     return static_cast<support::StartKind>(kind);
@@ -1053,11 +1064,20 @@ constexpr void ForEachField(const AccessSummary& record, const Visit& visit) {
 
 template <typename Visit>
 constexpr void ForEachField(
+    const ProcedureDescription& record, const Visit& visit) {
+  const auto& [construct, name] = record;
+  visit(construct);
+  visit(name);
+}
+
+template <typename Visit>
+constexpr void ForEachField(
     const ProcessDefinition& record, const Visit& visit) {
-  const auto& [kind, summary, written_at] = record;
+  const auto& [kind, summary, written_at, description] = record;
   visit(kind);
   visit(summary);
   visit(written_at);
+  visit(description);
 }
 
 template <typename Visit>

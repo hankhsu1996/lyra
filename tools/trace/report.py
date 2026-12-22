@@ -12,8 +12,9 @@ procedure and each scope took.
 memory, the time each per-unit stage took summed over units with the slowest
 unit, the bodies by what they left behind, how often each kind of work ran, how
 long each tool the build ran took, and for a program's run the procedures that
-took the most time, the same added up over every instance of the place they are
-written, and the scopes that allocated the most.
+took the most time, each named by what the source writes it as and where, the
+same added up over every instance of the text they are written as and over
+every procedure of each construct, and the scopes that allocated the most.
 
 `compare` holds a run against a base and exits with the number of regressions,
 so a check can be built on it. Counts -- bodies, and for each definition its
@@ -96,6 +97,33 @@ def place(procedure):
     return f"{procedure['file']}:{procedure['line']}:{procedure['column']}"
 
 
+def written_as(procedure):
+    """What the source writes a procedure as: the construct, and its name."""
+    name = procedure["name"]
+    return procedure["construct"] + (f" {name}" if name else "")
+
+
+def totals_by(procedures, key):
+    """The procedures summed for each value `key` gives, the most costly first."""
+    grouped = {}
+    for procedure in procedures:
+        grouped.setdefault(key(procedure), []).append(procedure)
+    totals = [
+        (
+            value,
+            {
+                "instances": len({p["scope"] for p in group}),
+                "procedures": len(group),
+                "runs": sum(p["runs"] for p in group),
+                "busy_ns": sum(p["busy_ns"] for p in group),
+                "bytes_allocated": sum(p["bytes_allocated"] for p in group),
+            },
+        )
+        for value, group in grouped.items()
+    ]
+    return sorted(totals, key=lambda item: item[1]["busy_ns"], reverse=True)
+
+
 def usage(owner):
     return (
         f"{owner['busy_ns'] / 1e9:>12.6f} s"
@@ -117,31 +145,34 @@ def owners(stats):
     print("procedures, by time")
     for procedure in procedures[:SHOWN_OWNERS]:
         print(
-            f"  {procedure['scope'] + ' ' + place(procedure):<48}"
+            f"  {procedure['scope'] + ' ' + written_as(procedure):<48}"
+            f"{place(procedure):<32}"
             f"{procedure['runs']:>10} runs{procedure['woken']:>10} woken"
             f"{usage(procedure)}"
         )
 
-    # One place written once is as many procedures as it has instances (LRM
-    # 9.2), so what the source line costs is their sum.
-    by_place = {}
-    for procedure in procedures:
-        total = by_place.setdefault(
-            place(procedure),
-            {"instances": 0, "runs": 0, "busy_ns": 0, "bytes_allocated": 0},
-        )
-        total["instances"] += 1
-        total["runs"] += procedure["runs"]
-        total["busy_ns"] += procedure["busy_ns"]
-        total["bytes_allocated"] += procedure["bytes_allocated"]
+    # One construct written once runs in every instance (LRM 9.2), and in one
+    # instance may be several procedures, as an assertion is one evaluating it
+    # and one acting on it when the run ends, so what the source text costs is
+    # their sum. One place may hold two constructs, a procedure and an assertion
+    # it reaches.
     print()
-    print("places, by time summed over their instances")
-    for written_at, total in sorted(
-        by_place.items(), key=lambda item: item[1]["busy_ns"], reverse=True
+    print("written text, by time summed over its instances")
+    for (as_written, written_at), summed in totals_by(
+        procedures, lambda p: (written_as(p), place(p))
     )[:SHOWN_OWNERS]:
         print(
-            f"  {written_at:<48}{total['instances']:>10} instances"
-            f"{total['runs']:>10} runs{usage(total)}"
+            f"  {as_written:<48}{written_at:<32}"
+            f"{summed['instances']:>10} instances"
+            f"{summed['runs']:>10} runs{usage(summed)}"
+        )
+
+    print()
+    print("constructs, by time summed over every procedure of each")
+    for construct, summed in totals_by(procedures, lambda p: p["construct"]):
+        print(
+            f"  {construct:<48}{summed['procedures']:>10} procedures"
+            f"{summed['runs']:>10} runs{usage(summed)}"
         )
 
     print()

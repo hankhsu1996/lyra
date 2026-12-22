@@ -614,7 +614,9 @@ struct InterfacePortConnection {
 };
 
 // One connection of the instance `instance` names, as this scope reaches it --
-// the element of an instance array included (LRM 23.3.3, 23.3.3.5).
+// the element of an instance array included (LRM 23.3.3, 23.3.3.5). It is
+// written at `span`: where the expression it connects is, and where the
+// instance is when the source writes none for it.
 struct PortConnection {
   source::SpanId span;
   OwnedChildStep instance;

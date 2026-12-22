@@ -22,6 +22,7 @@
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/delay3.hpp"
 #include "lyra/lowering/ast_to_hir/accesses.hpp"
+#include "lyra/lowering/ast_to_hir/name_in_a_path.hpp"
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
 #include "lyra/lowering/ast_to_hir/strength.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
@@ -190,6 +191,7 @@ auto StructuralScopeLowerer::LowerGateInstance(
 
   return hir::GateInstance{
       .span = frame.InternSpan(span),
+      .name = NameInAPath(gate),
       .kind = *std::move(kind),
       .strength = strength,
       .delay = std::move(delay),

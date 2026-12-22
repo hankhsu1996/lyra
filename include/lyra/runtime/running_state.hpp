@@ -14,6 +14,10 @@
 #include "lyra/runtime/rng.hpp"
 #include "lyra/support/combinational_updates.hpp"
 
+namespace lyra::abi {
+struct ProcedureDescription;
+}  // namespace lyra::abi
+
 namespace lyra::runtime {
 
 class ProgramThreads;
@@ -92,6 +96,10 @@ struct ProcedureContext {
   // from outside, and a crash -- may neither allocate nor call anything that
   // does.
   base::SourceLocation written_at{};
+  // What the source writes it as, a constant of the program's too. Null for
+  // the run's own work and a scope's static initialization, which the source
+  // writes as no procedure.
+  const abi::ProcedureDescription* description = nullptr;
 };
 
 // What belongs to no procedure: the run's own work, where no scope is reported.

@@ -20,6 +20,7 @@ namespace slang::ast {
 class ConcurrentAssertionStatement;
 class ImmediateAssertionStatement;
 class ProceduralBlockSymbol;
+class Statement;
 class StatementBlockSymbol;
 }  // namespace slang::ast
 
@@ -68,10 +69,11 @@ struct StaticConcurrentAssertion {
 [[nodiscard]] auto RefusalTheUncheckedBuildGetsPast(diag::Diagnostic refusal)
     -> std::unexpected<diag::Diagnostic>;
 
-// Declares the statement being lowered, written at `span`, as one the
-// assertion control tasks select (LRM 20.11), in the scope it stands in.
+// Declares `statement`, the statement being lowered, written at `span`, as one
+// the assertion control tasks select (LRM 20.11), in the scope it stands in.
 [[nodiscard]] auto DeclareControlledAssertion(
-    const WalkFrame& frame, support::AssertionType type,
+    const WalkFrame& frame, const slang::ast::Statement& statement,
+    support::AssertionType type,
     std::optional<support::AssertionDirectiveType> directive, source::Span span)
     -> hir::ControlledAssertionId;
 

@@ -143,7 +143,11 @@ auto Reaction::Context() const noexcept -> ExecutionContext {
 }
 
 auto Reaction::AsProcedure() const noexcept -> ProcedureContext {
-  return {.id = ProcedureNumber(), .scope = scope_, .written_at = WrittenAt()};
+  return {
+      .id = ProcedureNumber(),
+      .scope = scope_,
+      .written_at = WrittenAt(),
+      .description = definition_->process->description};
 }
 
 auto Reaction::WokenIntoAQueue() const -> bool {

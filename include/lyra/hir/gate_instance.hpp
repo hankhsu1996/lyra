@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -97,13 +99,19 @@ struct PullGate {
 
 using GateKind = std::variant<NInputGate, NOutputGate, EnableGate, PullGate>;
 
-// LRM 28.3: one instance of a built-in gate. Its terminals are expressions of
-// the scope it stands in, as a continuous assignment's sides are. It drives
-// its outputs at `strength` (LRM 28.3.2, 28.10), each change of them taking
-// `delay` where it has one (LRM 28.16), and evaluates again whenever something
-// in `sensitivity_list` changes, which is what its inputs read.
+// The keyword that instantiates a gate of `kind` (LRM A.3.4).
+[[nodiscard]] auto KeywordOf(const GateKind& kind) -> std::string_view;
+
+// LRM 28.3: one instance of a built-in gate, named `name` where the source
+// names it, which it need not, and empty where it does not. Its terminals are
+// expressions of the scope it stands in, as a continuous assignment's sides
+// are. It drives its outputs at `strength` (LRM 28.3.2, 28.10), each change of
+// them taking `delay` where it has one (LRM 28.16), and evaluates again
+// whenever something in `sensitivity_list` changes, which is what its inputs
+// read.
 struct GateInstance {
   source::SpanId span;
+  std::string name;
   GateKind kind;
   support::DriveStrength strength;
   std::optional<Delay3> delay;

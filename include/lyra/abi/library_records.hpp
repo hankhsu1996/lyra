@@ -36,6 +36,7 @@ constexpr void ForEachLibraryRecord(const Visit& visit) {
   visit.template operator()<Trampoline>(Decl::kTrampoline);
   visit.template operator()<Refusal>(Decl::kRefusal);
   visit.template operator()<AccessSummary>(Decl::kAccessSummary);
+  visit.template operator()<ProcedureDescription>(Decl::kProcedureDescription);
   visit.template operator()<ProcessDefinition>(Decl::kProcessDefinition);
   visit.template operator()<ReactionDefinition>(Decl::kReactionDefinition);
   visit.template operator()<ClassObjectInfo>(Decl::kClassObjectInfo);

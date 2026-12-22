@@ -57,6 +57,7 @@
 
 namespace lyra::abi {
 struct ObjectDefinition;
+struct ProcedureDescription;
 struct ProcessDefinition;
 struct ReactionDefinition;
 struct ScopeDeclarations;
@@ -365,10 +366,11 @@ class Runtime final : public RuntimeEffects {
   }
 
   // A procedure made now, numbered so, which the run keeps until it ends:
-  // `scope` is what a report raised while it runs names, and `written_at`
-  // where the source writes it.
+  // `scope` is what a report raised while it runs names, `written_at` where
+  // the source writes it, and `description` what it writes it as.
   [[nodiscard]] auto MakeProcedure(
-      Scope* scope, base::SourceLocation written_at) -> ProcedureRef;
+      Scope* scope, base::SourceLocation written_at,
+      const abi::ProcedureDescription* description) -> ProcedureRef;
 
   // The procedure what is running belongs to: the running process's or that
   // of the code running on no thread, or that of whatever made the effect or
@@ -816,12 +818,14 @@ void SeedCarriedDriver(Scope* unit_instance);
 
 // Reached by the generated registration of a final procedure: keeps `call`, a
 // final procedure bound to its instance, to be called at the end of
-// simulation (LRM 9.2.3). The other operands are those a process registration
+// simulation (LRM 9.2.3), as the procedure `description` says the source
+// writes at `written_at`. The two scopes are those a process registration
 // takes.
 void RegisterFinalProcedure(
     Scope* owning_scope, Scope* unit_instance,
     OwnedClosure<support::EffectSignature> call,
-    base::SourceLocation written_at);
+    base::SourceLocation written_at,
+    const abi::ProcedureDescription* description);
 
 // LRM 24.7 `$exit`: ends the program the running thread originates in, the
 // running thread with it; from any other thread it is ignored, and says so at
@@ -835,16 +839,19 @@ void Exit(RuntimeEffects& runtime, base::SourceLocation at);
 // `disable fork` do not reach it (LRM 9.6.1, 9.6.3). It is the work of the
 // procedure whose evaluation decided it, and runs as that procedure, as a
 // deferred assertion's action does; one the end of the run decides, where no
-// procedure is in force, is a procedure of its own. A statement that can stop
-// is started, and kept until it ends; one that cannot is called to its end,
-// borrowed for the call.
+// procedure is in force, is a procedure of its own, written where its
+// assertion is and as what it is, which `written_at` and `description` say. A
+// statement that can stop is started, and kept until it ends; one that cannot
+// is called to its end, borrowed for the call.
 void StartAssertionAction(
     Scope* owning_scope, Scope* unit_instance, Coroutine<void> coroutine,
-    base::SourceLocation written_at);
+    base::SourceLocation written_at,
+    const abi::ProcedureDescription* description);
 void CallAssertionAction(
     Scope* owning_scope, Scope* unit_instance,
     base::FunctionRef<support::EffectSignature> body,
-    base::SourceLocation written_at);
+    base::SourceLocation written_at,
+    const abi::ProcedureDescription* description);
 
 // A static initializer runs before any procedure starts (LRM 10.5, 26.2), so
 // the generator it draws from cannot be a process's. LRM 18.14.1 names the one

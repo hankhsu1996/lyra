@@ -2947,8 +2947,10 @@ TEST(LyraRun, TheRunNamesTheDefaultCompatibilityMode) {
 // A port with a `uwire` net on either side is warned of where the nets on its
 // two sides are not merged into one (LRM 23.3.3.6): where they are of
 // different net types, and where the connection holds a variable beside the
-// net; not where both are `uwire` nets of one width. A warning is told whatever
-// the lowering that found it goes on to meet.
+// net; not where both are `uwire` nets of one width. It is told where the
+// source writes the connection: at the expression, or where it writes none, at
+// the port's name or the `.*` standing for it (LRM 23.3.2.3, 23.3.2.4). A
+// warning is told whatever the lowering that found it goes on to meet.
 TEST(LyraRun, AUwirePortWhoseNetsAreNotMergedIsWarnedOf) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -2969,13 +2971,15 @@ TEST(LyraRun, AUwirePortWhoseNetsAreNotMergedIsWarnedOf) {
           "  assign q = 2'b11;\n"
           "endmodule\n"
           "module Test;\n"
-          "  wire apart;\n"
+          "  wire apart, o;\n"
           "  uwire together, to_uwire, beside_variable;\n"
           "  logic variable;\n"
           "  UwireOut a (.o(apart));\n"
           "  UwireOut b (.o(together));\n"
           "  WireOut c (.p(to_uwire));\n"
           "  PairOut d (.q({beside_variable, variable}));\n"
+          "  UwireOut e (.o);\n"
+          "  UwireOut f (.*);\n"
           "  initial #1 $display(\"%b %b %b %b\", apart, together, to_uwire,\n"
           "                      beside_variable);\n"
           "endmodule\n");
@@ -2990,17 +2994,25 @@ TEST(LyraRun, AUwirePortWhoseNetsAreNotMergedIsWarnedOf) {
         at, port);
   };
   EXPECT_EQ(
-      CountOccurrences(run.stderr_text, warned("uwire_ports.sv:14:12", "o")),
+      CountOccurrences(run.stderr_text, warned("uwire_ports.sv:14:18", "o")),
       1U)
       << run.stderr_text;
   EXPECT_EQ(CountOccurrences(run.stderr_text, "uwire_ports.sv:15:"), 0U)
       << run.stderr_text;
   EXPECT_EQ(
-      CountOccurrences(run.stderr_text, warned("uwire_ports.sv:16:11", "p")),
+      CountOccurrences(run.stderr_text, warned("uwire_ports.sv:16:17", "p")),
       1U)
       << run.stderr_text;
   EXPECT_EQ(
-      CountOccurrences(run.stderr_text, warned("uwire_ports.sv:17:11", "q")),
+      CountOccurrences(run.stderr_text, warned("uwire_ports.sv:17:17", "q")),
+      1U)
+      << run.stderr_text;
+  EXPECT_EQ(
+      CountOccurrences(run.stderr_text, warned("uwire_ports.sv:18:16", "o")),
+      1U)
+      << run.stderr_text;
+  EXPECT_EQ(
+      CountOccurrences(run.stderr_text, warned("uwire_ports.sv:19:15", "o")),
       1U)
       << run.stderr_text;
 
@@ -3020,7 +3032,7 @@ TEST(LyraRun, AUwirePortWhoseNetsAreNotMergedIsWarnedOf) {
   EXPECT_THAT(refused, ExitedWithCode(1)) << refused.stderr_text;
   EXPECT_EQ(
       CountOccurrences(
-          refused.stderr_text, warned("then_refused.sv:10:12", "o")),
+          refused.stderr_text, warned("then_refused.sv:10:18", "o")),
       1U)
       << refused.stderr_text;
   EXPECT_EQ(
@@ -3067,7 +3079,7 @@ TEST(LyraRun, AReportFoundTwiceInOneTextIsToldOnce) {
       lyra, *tmp_or, "build --backend llvm -o twice --top Test twice.sv");
   EXPECT_THAT(built, ExitedWithCode(1)) << built.stderr_text;
   EXPECT_EQ(
-      CountOccurrences(built.stderr_text, "twice.sv:6:12: warning: port 'o'"),
+      CountOccurrences(built.stderr_text, "twice.sv:6:18: warning: port 'o'"),
       1U)
       << built.stderr_text;
   EXPECT_EQ(
@@ -4114,7 +4126,8 @@ TEST(LyraRun, ARunWhoseTimeNeverAdvancesNamesTheProcessesKeepingItThere) {
   // One module bound into two instances by two bind directives (LRM 23.11) is
   // one definition whose two instances differ only in the text that binds
   // them, and each instance's process -- the connection computing what its
-  // input is given -- is named at its own directive. The probe's assignment
+  // input is given -- is named where its own directive writes the connection.
+  // The probe's assignment
   // copies that input into the variable the output port names, which is what
   // the connection reads, and a copy is no process, so each connection is
   // named as woken by its own write.
@@ -4134,16 +4147,16 @@ TEST(LyraRun, ARunWhoseTimeNeverAdvancesNamesTheProcessesKeepingItThere) {
       "bind Test.m1 Probe p (.a(x + 1), .b(x));\n");
   EXPECT_NE(
       looped.stderr_text.find(
-          "bound.sv:11:20: note: this process in 'Test.m0' ran"),
+          "bound.sv:11:26: note: this process in 'Test.m0' ran"),
       std::string::npos)
       << looped.stderr_text;
   EXPECT_NE(
       looped.stderr_text.find(
-          "bound.sv:12:20: note: this process in 'Test.m1' ran"),
+          "bound.sv:12:26: note: this process in 'Test.m1' ran"),
       std::string::npos)
       << looped.stderr_text;
   for (const auto& [instance, at] :
-       {std::pair{"m0", "11:20"}, std::pair{"m1", "12:20"}}) {
+       {std::pair{"m0", "11:26"}, std::pair{"m1", "12:26"}}) {
     EXPECT_THAT(
         links_under(
             looped.stderr_text,

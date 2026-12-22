@@ -502,4 +502,9 @@ struct Stmt {
 [[nodiscard]] auto ConcurrentAssertionOf(const StmtData& data)
     -> std::optional<ConcurrentAssertion>;
 
+// The assertion `assertion` is, as the assertion control tasks select it and
+// as the source names it (LRM 16.14, 20.11).
+[[nodiscard]] auto ControlOf(const ConcurrentAssertion& assertion)
+    -> ControlledAssertionId;
+
 }  // namespace lyra::hir

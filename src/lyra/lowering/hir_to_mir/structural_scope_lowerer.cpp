@@ -1175,17 +1175,84 @@ auto AddProcessCallables(
       .summary = code.summary};
 }
 
+// The unit's record of what the source writes a procedure as. It is a value,
+// which every object running the procedure shares, and holds no position, so
+// moving the text changes it nowhere.
+auto InternProcedureDescription(
+    const mir::CompilationUnit& unit, const ProcedureDescription& described)
+    -> mir::ConstantId {
+  using Record = abi::ProcedureDescription;
+  mir::LibraryRecordBuilder<Record> record(unit);
+  record.Set(
+      &Record::construct,
+      mir::ConstantValue{mir::CStringValue{.text = described.construct}});
+  record.Set(
+      &Record::name,
+      mir::ConstantValue{mir::CStringValue{.text = described.name}});
+  return std::move(record).Intern();
+}
+
+// A construct the source gives no name.
+auto Unnamed(std::string_view construct) -> ProcedureDescription {
+  return {.construct = std::string{construct}, .name = {}};
+}
+
+// What the source writes a procedure of `kind` as (LRM 9.2), which it names
+// none of.
+auto DescriptionOf(const hir::ProcessKind& kind) -> ProcedureDescription {
+  return std::visit(
+      Overloaded{
+          [](const hir::InitialProcess&) {
+            return Unnamed("initial procedure");
+          },
+          [](const hir::FinalProcess&) { return Unnamed("final procedure"); },
+          [](const hir::AlwaysProcess&) { return Unnamed("always procedure"); },
+          [](const hir::AlwaysFfProcess&) {
+            return Unnamed("always_ff procedure");
+          },
+          [](const hir::AlwaysCombProcess&) {
+            return Unnamed("always_comb procedure");
+          },
+          [](const hir::AlwaysLatchProcess&) {
+            return Unnamed("always_latch procedure");
+          }},
+      kind);
+}
+
+// What the source writes each of the drives a gate instance makes as: the
+// gate, by its keyword, named as the instance is (LRM 28.3).
+auto DescriptionOf(const hir::GateInstance& gate) -> ProcedureDescription {
+  return {
+      .construct = std::format("{} gate", hir::KeywordOf(gate.kind)),
+      .name = gate.name};
+}
+
+// What the source writes the processes a clocking block makes as: the block,
+// named as it is (LRM 14.3).
+auto DescriptionOf(const hir::ClockingBlockDecl& clocking)
+    -> ProcedureDescription {
+  return {.construct = "clocking block", .name = clocking.name};
+}
+
+// What the process keeping a sampled value function's history (LRM 16.9.3) is
+// described as: the call it keeps the history for, the one construct asking
+// for it.
+constexpr std::string_view kSampledValueFunction = "sampled value function";
+
 // The unit's record of a static process it starts: what kind of process it
-// is, the summary of what it accesses, and where the source writes it,
+// is, the summary of what it accesses, where the source writes it,
 // `written_at`, unless a bind directive wrote it apart for each object (LRM
-// 23.11). It is a value, which every instance starting the process shares, so
-// nothing tells one object's process from another's by it.
+// 23.11), and what it writes it as. It is a value, which every instance
+// starting the process shares, so nothing tells one object's process from
+// another's by it.
 auto InternProcessDefinition(
     UnitLowerer& unit_lowerer, support::StartKind kind,
-    std::optional<mir::ConstantId> summary, source::SpanId written_at)
-    -> mir::ConstantId {
+    std::optional<mir::ConstantId> summary, source::SpanId written_at,
+    const ProcedureDescription& described) -> mir::ConstantId {
   using Record = abi::ProcessDefinition;
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  const mir::ConstantId description =
+      InternProcedureDescription(unit, described);
   mir::LibraryRecordBuilder<Record> record(unit);
   record.Set(
       &Record::kind, mir::NumberConstant(static_cast<std::int64_t>(kind)));
@@ -1200,20 +1267,24 @@ auto InternProcessDefinition(
       mir::SuppliedPositionIndex(unit, written_at).has_value()
           ? mir::NullConstant()
           : mir::ConstantValue{mir::SourceLocationAddress(unit, written_at)});
+  record.Set(
+      &Record::description, mir::AddressConstant(
+                                mir::ConstantRef{.constant = description},
+                                unit.constants.Get(description).type));
   return std::move(record).Intern();
 }
 
 // Hands `process` to the run, in the scope's `activate` body, as a static
 // process of `kind` that evaluates the code of `runs_as` (LRM 9.2, 24.3.1),
 // with where the source writes it, which a bind directive may write apart for
-// each object (LRM 23.11). Its body runs on the scope, which its summary of
-// accesses is read on. Every process is handed over as the coroutine it is;
-// the rewrite of a body that stops only at its head hands it over as a
-// reaction instead.
+// each object (LRM 23.11), and what it writes it as. Its body runs on the
+// scope, which its summary of accesses is read on. Every process is handed
+// over as the coroutine it is; the rewrite of a body that stops only at its
+// head hands it over as a reaction instead.
 void AppendRegistration(
     UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
     mir::ExprId runs_as, ProcessCallables process, support::StartKind kind,
-    source::SpanId written_at) {
+    source::SpanId written_at, const ProcedureDescription& described) {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder block = activate_frame.Builder();
   block.AppendStmt(
@@ -1226,7 +1297,8 @@ void AppendRegistration(
                    mir::BuildConstantAddress(
                        unit,
                        InternProcessDefinition(
-                           unit_lowerer, kind, process.summary, written_at),
+                           unit_lowerer, kind, process.summary, written_at,
+                           described),
                        block),
                    BuildSourceLocationIn(unit, activate_frame, written_at),
                    StartedBody(unit_lowerer, activate_frame, process.body)},
@@ -1246,7 +1318,7 @@ void AppendRegistration(
 void AppendDriverRegistration(
     UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
     mir::ClassId owner, mir::ExprId runs_as, LoweredDrive drive,
-    source::SpanId written_at) {
+    source::SpanId written_at, const ProcedureDescription& described) {
   std::visit(
       Overloaded{
           [&](ProcessCode& code) {
@@ -1254,7 +1326,7 @@ void AppendDriverRegistration(
                 unit_lowerer, activate_frame, runs_as,
                 AddProcessCallables(
                     unit_lowerer.Unit(), owner, std::move(code)),
-                support::StartKind::kContinuousDriver, written_at);
+                support::StartKind::kContinuousDriver, written_at, described);
           },
           [&](const CarriedDrive&) {
             mir::Builder block = activate_frame.Builder();
@@ -1277,47 +1349,51 @@ void AppendDriverRegistration(
 void AppendProcessRegistration(
     UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
     ProcessCallables process, support::StartKind kind,
-    source::SpanId written_at) {
+    source::SpanId written_at, const ProcedureDescription& described) {
   AppendRegistration(
       unit_lowerer, activate_frame,
-      CreatingInstance(unit_lowerer, activate_frame), process, kind,
-      written_at);
+      CreatingInstance(unit_lowerer, activate_frame), process, kind, written_at,
+      described);
 }
 
 // The same for a process the tool synthesizes, of whose accesses the run is
 // told nothing ahead.
 void AppendProcessRegistration(
     UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
-    mir::CallableId body, support::StartKind kind, source::SpanId written_at) {
+    mir::CallableId body, support::StartKind kind, source::SpanId written_at,
+    const ProcedureDescription& described) {
   AppendProcessRegistration(
       unit_lowerer, activate_frame,
-      ProcessCallables{.body = body, .summary = std::nullopt}, kind,
-      written_at);
+      ProcessCallables{.body = body, .summary = std::nullopt}, kind, written_at,
+      described);
 }
 
 // Registers the processes of one concurrent assertion: the one evaluating it
 // at each tick of its clock, and the one watching what it tests between ticks
-// where it has one, which waits as an `always` procedure does.
+// where it has one, which waits as an `always` procedure does. Both are the
+// assertion, as the source writes it.
 void AppendAssertionRegistration(
     UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
-    const InstalledConcurrentAssertion& installed, source::SpanId written_at) {
+    const InstalledConcurrentAssertion& installed, source::SpanId written_at,
+    const ProcedureDescription& described) {
   AppendProcessRegistration(
       unit_lowerer, activate_frame, installed.evaluator,
-      support::StartKind::kPropertyEvaluator, written_at);
+      support::StartKind::kPropertyEvaluator, written_at, described);
   if (installed.between_ticks.has_value()) {
     AppendProcessRegistration(
         unit_lowerer, activate_frame, *installed.between_ticks,
-        support::StartKind::kAlwaysWaitingFirst, written_at);
+        support::StartKind::kAlwaysWaitingFirst, written_at, described);
   }
 }
 
 // Registers `body`, a final procedure of the scope, to be called at the end of
 // simulation (LRM 9.2.3). It is a function rather than a process, so the run is
 // handed a call of it on this scope, which it keeps until then, as a C library
-// keeps what `atexit` is handed.
+// keeps what `atexit` is handed, with where and as what the source writes it.
 void AppendFinalRegistration(
     UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
-    mir::CallableId body, source::SpanId written_at) {
+    mir::CallableId body, source::SpanId written_at,
+    const ProcedureDescription& described) {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder block = activate_frame.Builder();
   ClosureBuilder call(unit, activate_frame, support::ClosureKind::kFn);
@@ -1333,7 +1409,10 @@ void AppendFinalRegistration(
                   mir::Direct{.target = support::BuiltinFn::kRegisterFinal},
                   {OwningScope(activate_frame),
                    CreatingInstance(unit_lowerer, activate_frame), kept,
-                   BuildSourceLocationIn(unit, activate_frame, written_at)},
+                   BuildSourceLocationIn(unit, activate_frame, written_at),
+                   mir::BuildConstantAddress(
+                       unit, InternProcedureDescription(unit, described),
+                       block)},
                   unit.builtins.void_type))});
 }
 
@@ -1830,7 +1909,7 @@ auto InstallUnconnectedInputPart(
   AppendDriverRegistration(
       unit_lowerer, activate_frame, frame.current_class.id,
       CreatingInstance(unit_lowerer, activate_frame), *std::move(drive),
-      activate_frame.span);
+      activate_frame.span, Unnamed("unconnected_drive"));
   return {};
 }
 
@@ -1890,7 +1969,7 @@ void InstallClockingBlocks(
           frames.ctor.current_class.id, std::nullopt, std::move(*execution));
       AppendProcessRegistration(
           unit_lowerer, frames.activate, body, support::StartKind::kObserver,
-          clocking.span);
+          clocking.span, DescriptionOf(clocking));
       return {};
     };
     if (auto r = started(LowerClockingSampler(lowerer, frames.ctor, id)); !r) {
@@ -1952,7 +2031,7 @@ void InstallClockingBlocks(
                 AppendDriverRegistration(
                     unit_lowerer, frames.activate, frames.ctor.current_class.id,
                     CreatingInstance(unit_lowerer, frames.activate),
-                    *std::move(driver), clockvar.span);
+                    *std::move(driver), clockvar.span, DescriptionOf(clocking));
                 return {};
               },
               [](const hir::VariableSignal&) -> diag::Result<void> {
@@ -2118,7 +2197,7 @@ auto InstallPortConnection(
   }
   AppendDriverRegistration(
       unit_lowerer, activate_frame, frame.current_class.id, runs_as,
-      *std::move(method_or), pc.span);
+      *std::move(method_or), pc.span, Unnamed("port connection"));
   return {};
 }
 
@@ -2818,7 +2897,8 @@ void AppendDesignRootProcessRegistration(
                        InternProcessDefinition(
                            unit_lowerer,
                            support::StartKind::kAlwaysWaitingFirst,
-                           std::nullopt, written_at),
+                           std::nullopt, written_at,
+                           Unnamed(kSampledValueFunction)),
                        block),
                    BuildSourceLocationIn(unit, activate_frame, written_at),
                    block.Add(
@@ -2966,28 +3046,67 @@ void DescribeScope(
   }
 }
 
+auto DescriptionOf(const hir::ControlledAssertionDecl& assertion)
+    -> ProcedureDescription {
+  const auto construct = [&]() -> std::string_view {
+    switch (assertion.type) {
+      case support::AssertionType::kConcurrent:
+        break;
+      case support::AssertionType::kExpect:
+        return "expect statement";
+      case support::AssertionType::kSimpleImmediate:
+      case support::AssertionType::kObservedDeferredImmediate:
+      case support::AssertionType::kFinalDeferredImmediate:
+      case support::AssertionType::kUnique:
+      case support::AssertionType::kUnique0:
+      case support::AssertionType::kPriority:
+        throw InternalError(
+            "DescriptionOf: only a statement evaluating a property runs "
+            "executions of its own");
+    }
+    switch (assertion.directive.value()) {
+      case support::AssertionDirectiveType::kAssert:
+        return "assert property";
+      case support::AssertionDirectiveType::kCover:
+        return "cover property";
+      case support::AssertionDirectiveType::kAssume:
+        return "assume property";
+    }
+    throw InternalError("DescriptionOf: unknown AssertionDirectiveType");
+  };
+  return {.construct = std::string{construct()}, .name = assertion.name};
+}
+
 auto BuildAssertionActionStart(
     UnitLowerer& unit_lowerer, const WalkFrame& frame, mir::ExprId started,
-    source::SpanId written_at) -> mir::ExprId {
+    source::SpanId written_at, const ProcedureDescription& described)
+    -> mir::ExprId {
+  mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder block = frame.Builder();
   return block.Add(
       mir::MakeCallExpr(
           mir::Direct{.target = support::BuiltinFn::kStartAssertionAction},
           {OwningScope(frame), CreatingInstance(unit_lowerer, frame), started,
-           BuildSourceLocationIn(unit_lowerer.Unit(), frame, written_at)},
-          unit_lowerer.Unit().builtins.void_type));
+           BuildSourceLocationIn(unit, frame, written_at),
+           mir::BuildConstantAddress(
+               unit, InternProcedureDescription(unit, described), block)},
+          unit.builtins.void_type));
 }
 
 auto BuildAssertionActionCall(
     UnitLowerer& unit_lowerer, const WalkFrame& frame, mir::ExprId lent,
-    source::SpanId written_at) -> mir::ExprId {
+    source::SpanId written_at, const ProcedureDescription& described)
+    -> mir::ExprId {
+  mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder block = frame.Builder();
   return block.Add(
       mir::MakeCallExpr(
           mir::Direct{.target = support::BuiltinFn::kCallAssertionAction},
           {OwningScope(frame), CreatingInstance(unit_lowerer, frame), lent,
-           BuildSourceLocationIn(unit_lowerer.Unit(), frame, written_at)},
-          unit_lowerer.Unit().builtins.void_type));
+           BuildSourceLocationIn(unit, frame, written_at),
+           mir::BuildConstantAddress(
+               unit, InternProcedureDescription(unit, described), block)},
+          unit.builtins.void_type));
 }
 
 auto ApplyInstanceSelects(
@@ -4321,7 +4440,9 @@ void StructuralScopeLowerer::PopulateBodies() {
         continue;
       }
       AppendAssertionRegistration(
-          unit_lowerer, activate_frame, *built, stmt.span);
+          unit_lowerer, activate_frame, *built, stmt.span,
+          DescriptionOf(
+              p.body.controlled_assertions.Get(hir::ControlOf(*held))));
       installed_assertions.push_back(*std::move(built));
     }
 
@@ -4342,9 +4463,10 @@ void StructuralScopeLowerer::PopulateBodies() {
     // an `always_comb` is at time zero holds of an `always_latch` too (LRM
     // 9.2.2.3).
     using support::StartKind;
+    const ProcedureDescription described = DescriptionOf(p.kind);
     const auto starts_as = [&](StartKind kind) {
       AppendProcessRegistration(
-          unit_lowerer, activate_frame, process, kind, p.span);
+          unit_lowerer, activate_frame, process, kind, p.span, described);
     };
     const auto starts_as_always = [&] {
       starts_as(
@@ -4359,7 +4481,8 @@ void StructuralScopeLowerer::PopulateBodies() {
             },
             [&](const hir::FinalProcess&) {
               AppendFinalRegistration(
-                  unit_lowerer, activate_frame, process.body, p.span);
+                  unit_lowerer, activate_frame, process.body, p.span,
+                  described);
             },
             [&](const hir::AlwaysProcess&) { starts_as_always(); },
             [&](const hir::AlwaysFfProcess&) { starts_as_always(); },
@@ -4437,7 +4560,7 @@ void StructuralScopeLowerer::PopulateBodies() {
     AppendDriverRegistration(
         unit_lowerer, activate_frame, class_id_,
         CreatingInstance(unit_lowerer, activate_frame), *std::move(method_or),
-        assign.span);
+        assign.span, Unnamed("continuous assignment"));
   }
 
   // A gate instance drives each of its outputs as a continuous assignment
@@ -4450,11 +4573,12 @@ void StructuralScopeLowerer::PopulateBodies() {
       Refuse(std::move(drives.error()));
       continue;
     }
+    const ProcedureDescription described = DescriptionOf(gate);
     for (LoweredDrive& drive : *drives) {
       AppendDriverRegistration(
           unit_lowerer, activate_frame, class_id_,
           CreatingInstance(unit_lowerer, activate_frame), std::move(drive),
-          gate.span);
+          gate.span, described);
     }
   }
 
@@ -4496,7 +4620,9 @@ void StructuralScopeLowerer::PopulateBodies() {
       continue;
     }
     AppendAssertionRegistration(
-        unit_lowerer, activate_frame, *installed, assertion.span);
+        unit_lowerer, activate_frame, *installed, assertion.span,
+        DescriptionOf(assertion.action.controlled_assertions.Get(
+            hir::ControlOf(assertion.assertion))));
     installed_assertions.push_back(*std::move(installed));
   }
 
@@ -4539,7 +4665,8 @@ void StructuralScopeLowerer::PopulateBodies() {
               unit_lowerer.Unit().AddClassCallable(
                   ctor_frame.current_class.id, std::nullopt,
                   std::move(sampler->code)),
-              support::StartKind::kAlwaysWaitingFirst, sampler->written_at);
+              support::StartKind::kAlwaysWaitingFirst, sampler->written_at,
+              Unnamed(kSampledValueFunction));
           fills.push_back(std::move(sampler->fill));
         }
       };

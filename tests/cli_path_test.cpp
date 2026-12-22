@@ -3679,7 +3679,7 @@ TEST(LyraBuild, AProgramBuiltForADebuggerNamesTheLineOfItsCode) {
 // written there (LRM 23.11), and is placed where the directive wrote it, in
 // each object a directive of its own bound into, though both objects run one
 // code: a connection whose format fails fails at its own directive, and each
-// connection's drive is charged to its own directive's line.
+// connection's drive is charged to the connection its own directive writes.
 TEST(LyraRun, BoundTextIsPlacedWhereItsDirectiveWroteItInEachObject) {
   const std::string& backend = ThePathName();
   const auto lyra = ResolveLyra();
@@ -3728,16 +3728,16 @@ TEST(LyraRun, BoundTextIsPlacedWhereItsDirectiveWroteItInEachObject) {
       << counted.stdout_text << counted.stderr_text;
   const nlohmann::json stats = ReadJson(file);
   ASSERT_TRUE(stats.contains("procedures")) << stats.dump(2);
-  std::set<std::pair<std::string, int>> drives;
+  std::set<std::tuple<std::string, int, int>> drives;
   for (const nlohmann::json& entry : stats["procedures"]) {
     const std::string scope = entry.value("scope", "");
     if (scope == "Test.a" || scope == "Test.b") {
-      drives.emplace(scope, entry.value("line", 0));
+      drives.emplace(scope, entry.value("line", 0), entry.value("column", 0));
     }
   }
   EXPECT_EQ(
-      drives,
-      (std::set<std::pair<std::string, int>>{{"Test.a", 13}, {"Test.b", 15}}))
+      drives, (std::set<std::tuple<std::string, int, int>>{
+                  {"Test.a", 13, 27}, {"Test.b", 15, 27}}))
       << stats["procedures"].dump(2);
 }
 
@@ -5200,9 +5200,10 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
 }
 
 // A counting run also says which procedure each run, each wake, and the run's
-// time and memory went to, named by the instance it belongs to and the place
-// its source is written, and what building each instance took. Two instances
-// of one procedure are two procedures (LRM 9.2), so each has its own entry.
+// time and memory went to, named by the instance it belongs to, what the
+// source writes it as and the place it is written, and what building each
+// instance took. Two instances of one procedure are two procedures (LRM 9.2),
+// so each has its own entry.
 // What a procedure forks is its own work, and what it writes wakes is the
 // woken one's run, so every entry is a procedure the source writes. An action
 // an assertion's attempt decides runs as the procedure that decided it, which
@@ -5242,7 +5243,36 @@ TEST(LyraRun, TheRunChargesItsTimeAndMemoryToEachProcedureWhenAsked) {
       "  end\n"
       "  assert property (@(posedge clk)\n"
       "    rises == 1 |-> strong(##[1:20] rises == 99)) else rises = 0;\n"
-      "endmodule\n");
+      "  logic c, l, f, s; bit t;\n"
+      "  always_comb c = clk;\n"
+      "  always_latch if (clk) l = c;\n"
+      "  always_ff @(posedge clk) f <= c;\n"
+      "  wire w = c & l;\n"
+      "  and gate_cl (gated, c, l);\n"
+      "  or (either, c, l);\n"
+      "  clocking cb @(posedge clk); input c; endclocking\n"
+      "  check_c: assert property (@(posedge clk) c |-> c);\n"
+      "  cover property (@(posedge clk) c);\n"
+      "  held: assume property (@(posedge clk) c || !c);\n"
+      "  always @(posedge clk) inner: assert property (c || !c);\n"
+      "  always @(posedge clk) s <= $rose(c, @(posedge clk));\n"
+      "  always @(posedge clk) begin : alone assert property (c || !c); end\n"
+      "  always @(posedge clk) begin : shared t <= c;"
+      " assert property (t || !t); end\n"
+      "  logic [3:0] bus;\n"
+      "  Pass p (.i(c), .o1(bus[1:0]), .o2(bus[3:2]));\n"
+      "  Pulled pu (.i());\n"
+      "endmodule\n"
+      "module Pass (input logic i, output logic [1:0] o1, o2);\n"
+      "  assign o1 = {i, i};\n"
+      "  assign o2 = {i, ~i};\n"
+      "endmodule\n"
+      "`unconnected_drive pull1\n"
+      "module Pulled (input logic i);\n"
+      "  logic seen_i;\n"
+      "  always @(i) seen_i = i;\n"
+      "endmodule\n"
+      "`nounconnected_drive\n");
 
   const std::filesystem::path file = dir / "procedures.json";
   const auto ran = RunLyraFrom(
@@ -5293,8 +5323,8 @@ TEST(LyraRun, TheRunChargesItsTimeAndMemoryToEachProcedureWhenAsked) {
   EXPECT_EQ(entry_at("Test", 18).value("runs", -1), 1);
   // The drive across each instance's output port, which converts what the
   // port holds to the connected variable's type, is a continuous assignment
-  // the instantiation creates (LRM 4.9.6, 23.3.3), written where the instance
-  // is.
+  // the instantiation creates (LRM 4.9.6, 23.3.3), written where the
+  // connection is.
   EXPECT_GE(entry_at("Test", 10).value("runs", -1), 1);
   EXPECT_GE(entry_at("Test", 11).value("runs", -1), 1);
   // The clocked procedure's assertion fails at each rise, and the action that
@@ -5310,9 +5340,81 @@ TEST(LyraRun, TheRunChargesItsTimeAndMemoryToEachProcedureWhenAsked) {
   for (const nlohmann::json& entry : settled) {
     EXPECT_GE(entry.value("runs", -1), 1) << entry.dump(2);
   }
-  // Fourteen procedures: two in each instance, eight in `Test`, and the two
-  // drives.
-  EXPECT_EQ(procedures.size(), 14U) << procedures.dump(2);
+  // Each entry says what the source writes its procedure as, in the
+  // standard's words, and the name the source gives it, none where it gives
+  // none: a procedure has none (LRM 9.2), and an assertion is named by its
+  // label (LRM 16.14) -- which is a named block holding the statement alone,
+  // whichever way the source writes it (LRM 9.3.5) -- a gate by its instance
+  // (LRM 28.3) and a clocking block by its identifier (LRM 14.3). What the
+  // tool keeps for a construct -- the
+  // action the end of the run decides, the history a sampled value function
+  // reads -- is described as that construct, and so is a drive the
+  // instantiation creates: a port connection, and what an unconnected input
+  // is pulled to (LRM 22.9).
+  using Described = std::tuple<std::string, int, std::string, std::string>;
+  std::multiset<Described> described;
+  for (const nlohmann::json& entry : procedures) {
+    described.emplace(
+        entry.value("scope", ""), entry.value("line", 0),
+        entry.value("construct", ""), entry.value("name", ""));
+  }
+  EXPECT_EQ(
+      described, (std::multiset<Described>{
+                     {"Test.a", 2, "initial procedure", ""},
+                     {"Test.a", 3, "always procedure", ""},
+                     {"Test.b", 2, "initial procedure", ""},
+                     {"Test.b", 3, "always procedure", ""},
+                     {"Test", 9, "continuous assignment", ""},
+                     {"Test", 10, "port connection", ""},
+                     {"Test", 11, "port connection", ""},
+                     {"Test", 13, "initial procedure", ""},
+                     {"Test", 14, "initial procedure", ""},
+                     {"Test", 18, "final procedure", ""},
+                     {"Test", 20, "always procedure", ""},
+                     {"Test", 22, "assert property", ""},
+                     {"Test", 24, "assert property", ""},
+                     {"Test", 24, "assert property", ""},
+                     {"Test", 27, "always_comb procedure", ""},
+                     {"Test", 28, "always_latch procedure", ""},
+                     {"Test", 29, "always_ff procedure", ""},
+                     {"Test", 30, "continuous assignment", ""},
+                     {"Test", 31, "and gate", "gate_cl"},
+                     {"Test", 32, "or gate", ""},
+                     {"Test", 33, "clocking block", "cb"},
+                     {"Test", 34, "assert property", "check_c"},
+                     {"Test", 35, "cover property", ""},
+                     {"Test", 36, "assume property", "held"},
+                     {"Test", 37, "always procedure", ""},
+                     {"Test", 37, "assert property", "inner"},
+                     {"Test", 38, "always procedure", ""},
+                     {"Test", 38, "sampled value function", ""},
+                     {"Test", 39, "always procedure", ""},
+                     {"Test", 39, "assert property", "alone"},
+                     {"Test", 40, "always procedure", ""},
+                     {"Test", 40, "assert property", ""},
+                     {"Test", 42, "port connection", ""},
+                     {"Test", 42, "port connection", ""},
+                     {"Test", 43, "unconnected_drive", ""},
+                     {"Test.p", 46, "continuous assignment", ""},
+                     {"Test.p", 47, "continuous assignment", ""},
+                     {"Test.pu", 52, "always procedure", ""}}))
+      << procedures.dump(2);
+
+  // A port connection's procedure is placed at the connection the source
+  // writes, so two of one instance are told apart.
+  const auto columns_at = [&](std::string_view scope, int line) {
+    std::multiset<int> columns;
+    for (const nlohmann::json& entry : entries_at(scope, line)) {
+      columns.insert(entry.value("column", 0));
+    }
+    return columns;
+  };
+  EXPECT_EQ(columns_at("Test", 10), (std::multiset<int>{25}))
+      << procedures.dump(2);
+  EXPECT_EQ(columns_at("Test", 11), (std::multiset<int>{25}))
+      << procedures.dump(2);
+  EXPECT_EQ(columns_at("Test", 42), (std::multiset<int>{22, 37}))
+      << procedures.dump(2);
 
   ASSERT_TRUE(stats.contains("scopes")) << stats.dump(2);
   std::set<std::string> scopes;
@@ -6279,7 +6381,7 @@ TEST(LyraRun, AnInoutPortConnectedToANetOfAnotherWidthIsNotYetSupported) {
       << backend << run.stdout_text << run.stderr_text;
   EXPECT_NE(
       run.stderr_text.find(
-          "widths.sv:5:8: error: an inout port connected to a net of a "
+          "widths.sv:5:17: error: an inout port connected to a net of a "
           "different width is not yet supported"),
       std::string::npos)
       << backend << run.stderr_text;
@@ -7661,7 +7763,7 @@ TEST(LyraRun, WhatTheBuildReportsComesBeforeWhatTheProgramPrints) {
       std::format("run --backend {} --no-color --top Test test.sv", backend));
   EXPECT_THAT(run, ExitedWithCode(0)) << backend << ": " << run.stderr_text;
   const std::size_t built = run.stderr_text.find(
-      "test.sv:5:8: warning: port 'a' connects a 'uwire' net");
+      "test.sv:5:13: warning: port 'a' connects a 'uwire' net");
   const std::size_t closed = run.stderr_text.find("1 warning generated.\n");
   const std::size_t printed =
       run.stderr_text.find("test.sv:6:11: warning: from the program");
@@ -8076,7 +8178,7 @@ TEST(LyraBuild, ABuildHittingTheCacheShowsWhatItsReadingShowed) {
         << backend << " " << attempt << ": " << warned.stderr_text;
     EXPECT_NE(
         warned.stderr_text.find(
-            "warns.sv:5:8: warning: port 'a' connects a 'uwire' net"),
+            "warns.sv:5:13: warning: port 'a' connects a 'uwire' net"),
         std::string::npos)
         << backend << " " << attempt << ": " << warned.stderr_text;
     EXPECT_NE(
@@ -8090,7 +8192,7 @@ TEST(LyraBuild, ABuildHittingTheCacheShowsWhatItsReadingShowed) {
         << backend << " " << attempt << ": " << failed.stderr_text;
     EXPECT_NE(
         failed.stderr_text.find(
-            "fails.sv:5:8: error: an inout port connected to a net of a "
+            "fails.sv:5:17: error: an inout port connected to a net of a "
             "different width is not yet supported"),
         std::string::npos)
         << backend << " " << attempt << ": " << failed.stderr_text;
@@ -8330,7 +8432,7 @@ TEST(LyraBuild, ABodyIsLoweredAgainOnlyWhereWhatItsLoweringReadsChanged) {
         << backend << " " << attempt << ": " << refused.stderr_text;
     EXPECT_NE(
         refused.stderr_text.find(
-            "widths.sv:5:8: error: an inout port connected to a net of a "
+            "widths.sv:5:17: error: an inout port connected to a net of a "
             "different width is not yet supported"),
         std::string::npos)
         << backend << " " << attempt << ": " << refused.stderr_text;

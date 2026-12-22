@@ -12,6 +12,7 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/abi/records.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/source_location.hpp"
@@ -156,6 +157,8 @@ auto ArrayText(std::span<const std::string> rows) -> std::string {
   return text + "\n  ]";
 }
 
+// Each procedure by the instance it belongs to, what the source writes it as,
+// and where.
 auto ProceduresText(const KeptWork& kept) -> std::string {
   std::vector<std::string> rows;
   // The first is the run's own share, and a number no procedure was charged
@@ -164,12 +167,19 @@ auto ProceduresText(const KeptWork& kept) -> std::string {
     if (work.procedure.id == kNoProcedure.id) {
       continue;
     }
+    const abi::ProcedureDescription* const described =
+        work.procedure.description;
+    if (described == nullptr) {
+      throw InternalError(
+          "ProceduresText: every procedure the source writes is described");
+    }
     const base::SourceLocation at = work.procedure.written_at;
     rows.push_back(
         std::format(
-            "{{\"scope\": {}, \"file\": {}, \"line\": {}, \"column\": {}, "
-            "\"runs\": {}, \"woken\": {}, {}}}",
+            "{{\"scope\": {}, \"construct\": {}, \"name\": {}, \"file\": {}, "
+            "\"line\": {}, \"column\": {}, \"runs\": {}, \"woken\": {}, {}}}",
             JsonString(ScopeName(work.procedure.scope)),
+            JsonString(described->construct), JsonString(described->name),
             JsonString(at.IsValid() ? at.File() : ""),
             at.IsValid() ? at.Line() : 0, at.IsValid() ? at.Column() : 0,
             work.runs, work.woken, UsageText(work.usage)));

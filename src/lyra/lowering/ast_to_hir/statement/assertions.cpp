@@ -1660,22 +1660,30 @@ auto LowerExpectStmt(
               .pass_stmt = *pass_or,
               .fail_stmt = *fail_or,
               .control = DeclareControlledAssertion(
-                  frame, support::AssertionType::kExpect, std::nullopt, span)},
+                  frame, as, support::AssertionType::kExpect, std::nullopt,
+                  span)},
       .span = frame.InternSpan(span)};
 }
 
 }  // namespace
 
 auto DeclareControlledAssertion(
-    const WalkFrame& frame, support::AssertionType type,
+    const WalkFrame& frame, const slang::ast::Statement& statement,
+    support::AssertionType type,
     std::optional<support::AssertionDirectiveType> directive, source::Span span)
     -> hir::ControlledAssertionId {
+  // A label is the named block the front end puts around the statement alone
+  // (LRM 9.3.5), so the statement's name is that block's.
+  const OpenProceduralScope& standing = frame.OpenScope();
   const hir::ControlledAssertionId id =
       frame.current_procedural_body->controlled_assertions.Add(
           hir::ControlledAssertionDecl{
               .type = type,
               .directive = directive,
-              .span = frame.InternSpan(span)});
+              .span = frame.InternSpan(span),
+              .name = standing.labelled == &statement
+                          ? standing.source_name.value_or(std::string{})
+                          : std::string{}});
   frame.OpenScope().controlled_assertions.push_back(id);
   return id;
 }
@@ -1772,7 +1780,7 @@ auto LowerImmediateAssertionStmt(
 
   const auto control = [&](support::AssertionDirectiveType directive) {
     return DeclareControlledAssertion(
-        frame, ImmediateTypeOf(timing), directive, span);
+        frame, as, ImmediateTypeOf(timing), directive, span);
   };
   switch (as.assertionKind) {
     case slang::ast::AssertionKind::Assert:
@@ -1840,7 +1848,7 @@ auto LowerConcurrentAssertion(
 
   const auto control = [&](support::AssertionDirectiveType directive) {
     return DeclareControlledAssertion(
-        frame, support::AssertionType::kConcurrent, directive, span);
+        frame, as, support::AssertionType::kConcurrent, directive, span);
   };
   const auto assert_form = [&](hir::AssertionDirective directive,
                                support::AssertionDirectiveType selected_by)
