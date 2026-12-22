@@ -32,9 +32,14 @@ auto BodyDeclaring(const slang::ast::DefinitionSymbol& nested)
   return *body;
 }
 
+auto NameInLibrary(const slang::SourceLibrary& library, std::string_view name)
+    -> std::string {
+  if (library.isDefault) return std::string{name};
+  return std::format("{}.{}", library.name, name);
+}
+
 auto CellName(const slang::ast::DefinitionSymbol& cell) -> std::string {
-  if (cell.sourceLibrary.isDefault) return std::string{cell.name};
-  return std::format("{}.{}", cell.sourceLibrary.name, cell.name);
+  return NameInLibrary(cell.sourceLibrary, cell.name);
 }
 
 // A design element declared inside another (LRM 23.4) is no cell, and neither

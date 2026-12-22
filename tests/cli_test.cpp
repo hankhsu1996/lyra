@@ -1919,6 +1919,133 @@ TEST(LyraManifest, EachLibraryIsReadInTheUnitsItStates) {
   }
 }
 
+// Each library is compiled into a library of its own (LRM 33.5.3), so a file
+// several libraries list is read into each of them, under each one's macros,
+// whatever the others list, and an instance binds the copy its own library
+// holds. Here every library reads `Shared.sv` its own way: the root through its
+// library and its design or by searching a directory of its own, `left`
+// directly, `right` directly, through its command file and a command file that
+// one names, and `found` only by searching. A file one library lists more than
+// once is one file of it, as the front end reads a command file given with
+// '-F'. A package is the exception the standard makes. The package name space
+// is one for the design (LRM 3.13), so a package two libraries list is declared
+// twice, which the front end reports under a name the build may relax.
+TEST(LyraManifest, AFileSeveralLibrariesListIsReadIntoEach) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  WriteFile(
+      *tmp_or / "shared" / "Shared.sv",
+      "function automatic string read_in();\n"
+      "  return `LIB;\n"
+      "endfunction\n"
+      "interface SharedPort;\nendinterface\n"
+      "program SharedProgram;\n"
+      "  initial $display(\"program read in %s\", read_in());\n"
+      "endprogram\n"
+      "module Shared;\n"
+      "  SharedPort port ();\n"
+      "  SharedProgram program_ ();\n"
+      "  initial $display(\"Shared read in %s\", read_in());\n"
+      "endmodule\n"
+      "module Bound;\n"
+      "  initial $display(\"bound in %s\", read_in());\n"
+      "endmodule\n"
+      "bind Shared Bound bound ();\n");
+  const auto declare = [&](std::string_view name, std::string_view text) {
+    WriteFile(
+        *tmp_or / name / "lyra.toml",
+        std::format(
+            "[library]\nname = \"{0}\"\ndefines = [\"LIB=\\\"{0}\\\"\"]\n{1}",
+            name, text));
+  };
+  WriteFile(
+      *tmp_or / "left" / "left.sv",
+      "module Left;\n  Shared s ();\nendmodule\n");
+  declare("left", "files = [\"../shared/Shared.sv\", \"left.sv\"]\n");
+  WriteFile(
+      *tmp_or / "right" / "right.sv",
+      "module Right;\n  Shared s ();\nendmodule\n");
+  WriteFile(
+      *tmp_or / "right" / "right.f",
+      "../shared/Shared.sv\nright.sv\n-f again.f\n");
+  WriteFile(*tmp_or / "right" / "again.f", "../shared/Shared.sv\n");
+  declare(
+      "right",
+      "files = [\"../shared/Shared.sv\"]\ncommand_files = [\"right.f\"]\n");
+  WriteFile(
+      *tmp_or / "found" / "found.sv",
+      "module Found;\n  Shared s ();\nendmodule\n");
+  declare(
+      "found",
+      "files = [\"found.sv\"]\nsearchdir = [\"../shared\"]\n"
+      "searchext = [\".sv\"]\n");
+  WriteFile(
+      *tmp_or / "app" / "top.sv",
+      "module Top;\n"
+      "  Shared s ();\n"
+      "  Left l ();\n"
+      "  Right r ();\n"
+      "  Found f ();\n"
+      "endmodule\n");
+  for (const std::string_view reads :
+       {"files = [\"../shared/Shared.sv\"]\n"
+        "\n[design]\ntop = [\"Top\"]\n"
+        "files = [\"../shared/Shared.sv\", \"top.sv\"]\n",
+        "searchdir = [\"../shared\"]\nsearchext = [\".sv\"]\n"
+        "\n[design]\ntop = [\"Top\"]\nfiles = [\"top.sv\"]\n"}) {
+    declare(
+        "app", std::format(
+                   "{}\n[dependencies]\nleft = {{ path = \"../left\" }}\n"
+                   "right = {{ path = \"../right\" }}\n"
+                   "found = {{ path = \"../found\" }}\n",
+                   reads));
+    for (const std::string_view units : {"", "--single-unit"}) {
+      const auto run = RunLyraFrom(
+          lyra, *tmp_or / "app", std::format("run --backend llvm {}", units));
+      ASSERT_THAT(run, ExitedWithCode(0))
+          << reads << units << ": " << run.stderr_text;
+      for (const std::string_view library : {"app", "left", "right", "found"}) {
+        for (const std::string_view what :
+             {"Shared read in", "program read in", "bound in"}) {
+          const std::string line = std::format("{} {}\n", what, library);
+          EXPECT_EQ(CountOccurrences(run.stdout_text, line), 1)
+              << reads << units << ": '" << line << "' in: " << run.stdout_text;
+        }
+      }
+    }
+  }
+
+  WriteFile(
+      *tmp_or / "shared" / "shared_pkg.sv",
+      "package SharedPkg;\n  localparam int W = 3;\nendpackage\n");
+  declare("left", "files = [\"../shared/shared_pkg.sv\"]\n");
+  WriteFile(
+      *tmp_or / "app" / "top.sv",
+      "module Top;\n  initial $display(\"W %0d\", SharedPkg::W);\nendmodule\n");
+  const auto declare_app = [&](std::string_view warnings) {
+    declare(
+        "app", std::format(
+                   "files = [\"../shared/shared_pkg.sv\", \"top.sv\"]\n"
+                   "\n[design]\ntop = [\"Top\"]\n"
+                   "\n[dependencies]\nleft = {{ path = \"../left\" }}\n{}",
+                   warnings));
+  };
+  declare_app("");
+  const auto twice = RunLyraFrom(lyra, *tmp_or / "app", "check");
+  EXPECT_THAT(twice, ExitedWithCode(Ne(0))) << twice.stdout_text;
+  EXPECT_NE(
+      twice.stderr_text.find("error: duplicate definition of 'SharedPkg'"),
+      std::string::npos)
+      << twice.stderr_text;
+  declare_app("\n[compile.warnings]\nduplicate-definition = \"warn\"\n");
+  const auto relaxed = RunLyraFrom(lyra, *tmp_or / "app", "run --backend llvm");
+  ASSERT_THAT(relaxed, ExitedWithCode(0)) << relaxed.stderr_text;
+  EXPECT_NE(relaxed.stdout_text.find("W 3"), std::string::npos)
+      << relaxed.stdout_text;
+}
+
 // One build is read under one language version, one default time scale and one
 // value of each option the front end reads over the whole build, the command
 // line's where it gives one, else the root's, and for the language version

@@ -638,6 +638,12 @@ auto Resolve(const std::filesystem::path& path, std::error_code& ec)
   return resolved;
 }
 
+auto Canonical(const std::filesystem::path& path) -> std::filesystem::path {
+  std::error_code ec;
+  std::filesystem::path resolved = Resolve(path, ec);
+  return ec ? path : resolved;
+}
+
 auto Enumerate(const std::filesystem::path& path, std::error_code& ec)
     -> std::vector<std::filesystem::directory_entry> {
   auto [entries, answer] = EnumerateDirectory(path, ec);

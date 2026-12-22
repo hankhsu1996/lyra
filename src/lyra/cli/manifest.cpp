@@ -1467,7 +1467,7 @@ class ReachedLibraries {
     declared_by_.emplace(
         LibraryName(root.library),
         FoundDeclaration{
-            .file = Canonical(root.path),
+            .file = observed::Canonical(root.path),
             .shown =
                 std::format("the library declared by '{}'", root.path.string()),
             .port = std::nullopt});
@@ -1523,12 +1523,6 @@ class ReachedLibraries {
     std::optional<ports::PreparedPort> port;
   };
 
-  static auto Canonical(const fs::path& path) -> fs::path {
-    std::error_code ec;
-    fs::path canonical = observed::Resolve(path, ec);
-    return ec ? path : canonical;
-  }
-
   // Every refusal is placed at the entry of the depending file that names the
   // dependency, which is where the build reached it from. A port is a release
   // used as it was published, so what it reaches is published too, as a
@@ -1560,7 +1554,7 @@ class ReachedLibraries {
       return std::unexpected(std::move(found.error()));
     }
     const fs::path manifest = found->file;
-    const fs::path file = Canonical(manifest);
+    const fs::path file = observed::Canonical(manifest);
     if (const auto met = declared_by_.find(dependency.name);
         met != declared_by_.end()) {
       if (met->second.file != file) {
