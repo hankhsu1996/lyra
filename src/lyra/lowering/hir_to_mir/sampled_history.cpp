@@ -13,6 +13,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
@@ -465,6 +466,7 @@ auto KeepSampledHistories(
   // before it.
   std::vector<hir::ExprId> filled;
   for (const hir::ExprId id : SampledValueCalls(reader.HirExprs())) {
+    const diag::FailureContext at(reader.HirExprs().Get(id).span);
     const std::vector<KeptPiece> kept = reader.Histories().PiecesOf(id);
     // An operand keeping no piece reads only what answers as it is now, at
     // every tick alike (LRM 16.5.1), so nothing has a tick to record and no

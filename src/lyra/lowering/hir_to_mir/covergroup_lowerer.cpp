@@ -15,6 +15,7 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/class_declaration.hpp"
 #include "lyra/hir/covergroup.hpp"
 #include "lyra/hir/expr.hpp"
@@ -2137,6 +2138,7 @@ CovergroupLowerer::CovergroupLowerer(
 
 void CovergroupLowerer::DeclareShape(
     ClassShape* declaring_shape, std::optional<StaticStorageHome> type_event) {
+  const diag::FailureContext at(decl_->span);
   UnitLowerer& unit_lowerer = *unit_lowerer_;
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   const hir::CovergroupId self = covergroup_;
@@ -2212,6 +2214,7 @@ void CovergroupLowerer::DeclareShape(
 
 void CovergroupLowerer::PopulateBodies(
     const WalkFrame& declaring_frame, const StorageBringUp& bring_up) {
+  const diag::FailureContext at(decl_->span);
   UnitLowerer& unit_lowerer = *unit_lowerer_;
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   const ClassShape& shape = unit_lowerer.GetClassShape(class_id_);

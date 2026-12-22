@@ -43,6 +43,13 @@ class FailureContext {
   explicit FailureContext(source::SpanId span);
   ~FailureContext();
 
+  // The work goes on at another piece of source, done with the one it was at.
+  // Every build walks every expression of a body, so such a walk keeps one
+  // context and moves it rather than making one at each.
+  void MoveTo(source::SpanId span) {
+    span_ = span;
+  }
+
   // Work on something named, which the name outlives. A unit is named as it is
   // compiled; a lowering is named by the instance it is lowered for, which is
   // all there is to name it by until units are found; a pass is one rewrite of

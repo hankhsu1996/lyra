@@ -16,7 +16,6 @@
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/ast_to_hir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
-#include "lyra/source/span.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -37,15 +36,15 @@ namespace lyra::lowering::ast_to_hir {
 template <ExprLowerer Lowerer>
 auto AddPattern(
     Lowerer& lowerer, WalkFrame frame, const slang::ast::Pattern& pattern,
-    hir::TypeId subject, source::Span span) -> diag::Result<hir::PatternId>;
+    hir::TypeId subject) -> diag::Result<hir::PatternId>;
 
 // Lowers a whole predicate clause sequence. One loop for every `if` / `?:`
 // in either context: the plain LRM 12.4 predicate is the one-clause,
 // pattern-free case of the same sequence, not a separate shape.
 template <ExprLowerer Lowerer, typename Conditions>
 auto LowerConditionClauses(
-    Lowerer& lowerer, WalkFrame frame, const Conditions& conditions,
-    source::Span span) -> diag::Result<std::vector<hir::ConditionClause>> {
+    Lowerer& lowerer, WalkFrame frame, const Conditions& conditions)
+    -> diag::Result<std::vector<hir::ConditionClause>> {
   std::vector<hir::ConditionClause> clauses;
   clauses.reserve(conditions.size());
   for (const auto& condition : conditions) {
@@ -56,8 +55,7 @@ auto LowerConditionClauses(
     std::optional<hir::PatternId> pattern_id;
     if (condition.pattern != nullptr) {
       auto pattern_or = AddPattern(
-          lowerer, frame, *condition.pattern, frame.Exprs().Get(expr_id).type,
-          span);
+          lowerer, frame, *condition.pattern, frame.Exprs().Get(expr_id).type);
       if (!pattern_or) return std::unexpected(std::move(pattern_or.error()));
       pattern_id = *pattern_or;
     }

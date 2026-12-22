@@ -6,7 +6,7 @@ struct CompilationUnit;
 struct ScopeConstruction;
 
 // Checks what this layer states about a finished unit, and throws InternalError
-// naming everything that breaks it.
+// at the first thing that breaks it, placed where the source wrote that thing.
 //
 // Each thing the source wrote is said once, so within one body or scope every
 // expression is reached exactly once: from the expression it is an operand of,
@@ -24,9 +24,6 @@ struct ScopeConstruction;
 // What `construction` says a specialization of the unit builds is held to what
 // the unit's scopes state: a child for each object of each instance member,
 // and at each generate what its construct counts out.
-//
-// A unit is reported whole rather than at its first violation, one line per
-// expression, so one run over a design says everything that shares.
 void Verify(const CompilationUnit& unit, const ScopeConstruction& construction);
 
 }  // namespace lyra::hir

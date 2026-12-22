@@ -21,6 +21,7 @@
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/verify.hpp"
+#include "lyra/mir/visit.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/float_width.hpp"
 #include "lyra/support/layout.hpp"
@@ -269,7 +270,7 @@ auto FrameBytesOf(const CompilationUnit& unit, TypeId type) -> std::size_t {
 auto ValuesAFrameKeeps(const CompilationUnit& unit, const Block& block)
     -> std::vector<ExprId> {
   std::vector<bool> made(block.exprs.size(), false);
-  for (const Expr& expr : block.exprs) {
+  VisitExprs(block, [&](ExprId, const Expr& expr) {
     ForEachOperand(expr.data, [&](ExprId operand, OperandUse) {
       switch (WhereOperandIsMade(unit.types, expr, operand)) {
         case OperandMadeIn::kWhereTaken:
@@ -281,20 +282,19 @@ auto ValuesAFrameKeeps(const CompilationUnit& unit, const Block& block)
           break;
       }
     });
-  }
-  for (const Stmt& stmt : block.stmts) {
+  });
+  VisitStmts(block, [&](StmtId, const Stmt& stmt) {
     ForEachDiscarded(stmt.data, [&](ExprId id) { made.at(id.value) = true; });
-  }
+  });
   std::vector<ExprId> kept;
-  for (const ExprId id : block.exprs.Ids()) {
-    const TypeId type = block.exprs.Get(id).type;
+  VisitExprs(block, [&](ExprId id, const Expr& expr) {
     if (made.at(id.value) && !ValueLiesInStorage(block, id) &&
-        (IsTooLargeForAFrame(unit, type) ||
+        (IsTooLargeForAFrame(unit, expr.type) ||
          (!EvaluatesNothing(unit, block, id) &&
-          FrameBytesOf(unit, type) > 0))) {
+          FrameBytesOf(unit, expr.type) > 0))) {
       kept.push_back(id);
     }
-  }
+  });
   return kept;
 }
 

@@ -275,18 +275,21 @@ class ProcessLowerer {
       const hir::SubroutineDecl& ctor, const WalkFrame& frame,
       std::vector<mir::LocalId>& params);
 
-  // Walks the constructor's body statements into `frame.current_block`,
-  // assuming the formals have already been registered and any base-call
-  // arguments the caller wants placed before them are already in the block.
-  auto LowerConstructorBodyInto(const WalkFrame& frame) -> diag::Result<void>;
+  // Walks the body statements of the constructor `ctor` into
+  // `frame.current_block`, assuming the formals have already been registered
+  // and any base-call arguments the caller wants placed before them are already
+  // in the block.
+  auto LowerConstructorBodyInto(
+      const hir::SubroutineDecl& ctor, const WalkFrame& frame)
+      -> diag::Result<void>;
 
   // What a construction does first where it is handed a report (LRM 9.4.2):
-  // it states the cells `summary` says constructing reads, as the record of
-  // what the construction accesses says, before what it reaches through a
-  // handle is stated as it is reached. `report` is the parameter it is handed
-  // it by.
+  // it states the cells the constructor `ctor` says constructing reads, as the
+  // record of what the construction accesses says, before what it reaches
+  // through a handle is stated as it is reached. `report` is the parameter it
+  // is handed it by.
   auto BuildConstructionReport(
-      const WalkFrame& frame, const hir::AccessSummary& summary,
+      const hir::SubroutineDecl& ctor, const WalkFrame& frame,
       mir::LocalId report) -> diag::Result<void>;
 
   // Central expression dispatcher. One switch over `hir::Expr::data` routing

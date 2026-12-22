@@ -17,6 +17,7 @@
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/case_keyword.hpp"
 #include "lyra/hir/operands.hpp"
 #include "lyra/hir/procedural_body.hpp"
@@ -1593,6 +1594,7 @@ auto LowerConcurrentAssertion(
     const StorageBringUp& bring_up, const DeclaredScopes& scopes,
     const StaticCellBindings& statics, const hir::ConcurrentAssertionDecl& decl)
     -> diag::Result<InstalledConcurrentAssertion> {
+  const diag::FailureContext at(decl.span);
   ProcessLowerer action(
       lowerer.Owner(), &lowerer, decl.action, std::nullopt, ctor_frame, scopes,
       statics);

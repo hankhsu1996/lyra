@@ -1,6 +1,5 @@
 #include "lyra/mir_transform/expand_wide_integrals.hpp"
 
-#include <algorithm>
 #include <optional>
 #include <span>
 #include <utility>
@@ -20,6 +19,7 @@
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/type_interface.hpp"
+#include "lyra/mir/visit.hpp"
 #include "lyra/mir/wide_integral_operator.hpp"
 #include "lyra/mir_transform/block_rebuild.hpp"
 #include "lyra/mir_transform/pass.hpp"
@@ -110,17 +110,14 @@ class Expander {
 // legalized unit states otherwise.
 auto ExpandsAny(const mir::CompilationUnit& unit, const mir::Block& block)
     -> bool {
-  for (const mir::Expr& expr : block.exprs) {
-    const std::optional<mir::IntegralOperator> applied =
-        mir::IntegralOperatorOf(unit, block, expr);
-    if (applied.has_value() &&
-        mir::WideOperatorExpansionOf(unit, block, expr, *applied).has_value()) {
-      return true;
-    }
-  }
-  return std::ranges::any_of(block.child_scopes, [&](const mir::Block& child) {
-    return ExpandsAny(unit, child);
-  });
+  return mir::AnyExpr(
+      block, [&](const mir::Block& in, mir::ExprId, const mir::Expr& expr) {
+        const std::optional<mir::IntegralOperator> applied =
+            mir::IntegralOperatorOf(unit, in, expr);
+        return applied.has_value() &&
+               mir::WideOperatorExpansionOf(unit, in, expr, *applied)
+                   .has_value();
+      });
 }
 
 }  // namespace

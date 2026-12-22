@@ -24,6 +24,7 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/translation.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/construction_table.hpp"
 #include "lyra/hir/derived_part.hpp"
 #include "lyra/hir/procedural_scope.hpp"
@@ -1806,6 +1807,7 @@ void InstallExternDefinition(
 auto InstallNetJoin(
     StructuralScopeLowerer& lowerer, WalkFrame resolve_frame,
     const hir::NetJoin& join) -> diag::Result<void> {
+  const diag::FailureContext at(join.span);
   mir::CompilationUnit& unit = lowerer.Owner().Unit();
   const WalkFrame joined = resolve_frame.WithSpan(join.span);
   mir::Builder block = joined.Builder();
@@ -1958,6 +1960,7 @@ void InstallClockingBlocks(
   std::set<hir::StructuralDataObjectId> installed_commits;
   const auto install = [&](hir::ClockingBlockId id) -> diag::Result<void> {
     const hir::ClockingBlockDecl& clocking = hir_scope.clocking_blocks.Get(id);
+    const diag::FailureContext at_block(clocking.span);
     const ClockingFields& fields = lowerer.ClockingFieldsOf(id);
     const hir::TypeId event_type =
         hir_scope.structural_data_objects.Get(clocking.block_event).type;
@@ -1977,6 +1980,7 @@ void InstallClockingBlocks(
     }
     for (const hir::ClockvarId at : clocking.clockvars.Ids()) {
       const hir::Clockvar& clockvar = clocking.clockvars.Get(at);
+      const diag::FailureContext at_clockvar(clockvar.span);
       const ClockvarFields& own = fields.clockvars.Get(at);
       if (own.copy.has_value()) {
         install_cell(
@@ -2073,6 +2077,7 @@ auto InstallPortConnection(
     StructuralScopeLowerer& lowerer, WalkFrame frame, WalkFrame resolve_frame,
     WalkFrame init_frame, WalkFrame activate_frame,
     const hir::PortConnection& pc) -> diag::Result<void> {
+  const diag::FailureContext at(pc.span);
   mir::Builder resolve_block = resolve_frame.Builder();
   const hir::StructuralScope& hir_scope = lowerer.HirScope();
   UnitLowerer& unit_lowerer = lowerer.Owner();
@@ -3261,6 +3266,7 @@ auto StructuralScopeLowerer::ForRoot(
 auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
   UnitLowerer& unit_lowerer = *owner_;
   const hir::StructuralScope& hir_scope = *hir_scope_;
+  const diag::FailureContext at_scope(hir_scope.span);
 
   // The identity is minted before the shape is populated so the class's own
   // `self_pointer_type` can name it. What the unit published of the scope took
@@ -3399,6 +3405,7 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
   // reaches it is the scope's own activation, its sampler, and the reads that
   // asked for it (LRM 16.9.3).
   for (const hir::ExprId call : SampledValueCalls(hir_scope.exprs)) {
+    const diag::FailureContext at(hir_scope.exprs.Get(call).span);
     for (KeptPiece& kept : KeptPieces(hir_scope, call)) {
       const mir::TypeId cell_type = SampledHistoryTypeOf(
           unit_lowerer, hir_scope.exprs.Get(kept.piece).type, kept.kept_as);
@@ -3431,10 +3438,12 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
   clockvar_fields.reserve(hir_scope.clocking_blocks.size());
   for (const hir::ClockingBlockId id : hir_scope.clocking_blocks.Ids()) {
     const hir::ClockingBlockDecl& block = hir_scope.clocking_blocks.Get(id);
+    const diag::FailureContext at_block(block.span);
     clocking_occurrences.push_back(own_field(event_cell));
     std::vector<ClockvarFields>& fields = clockvar_fields.emplace_back();
     fields.reserve(block.clockvars.size());
     for (const hir::Clockvar& clockvar : block.clockvars) {
+      const diag::FailureContext at_clockvar(clockvar.span);
       ClockvarFields own{.copy = {}, .landing = {}, .commit = {}};
       if (clockvar.input.has_value() &&
           std::holds_alternative<hir::DelaySkew>(clockvar.input->skew)) {
@@ -3644,6 +3653,7 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
   for (const hir::StructuralSubroutineId sub_id :
        hir_scope.structural_subroutines.Ids()) {
     const hir::SubroutineDecl& s = hir_scope.structural_subroutines.Get(sub_id);
+    const diag::FailureContext at(s.span);
     const mir::CallableId body = take(dispatch[sub_id.value]);
     declared_subroutines.push_back(
         DeclaredCallable{
@@ -3692,10 +3702,11 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
   std::vector<StaticCellBindings> process_statics;
   process_statics.reserve(hir_scope.processes.size());
   for (const hir::ProcessId id : hir_scope.processes.Ids()) {
+    const hir::Process& process = hir_scope.processes.Get(id);
+    const diag::FailureContext at(process.span);
     process_statics.push_back(BindBodyCells(
         unit_lowerer, hir_scope.procedural_scopes,
-        InstanceStorage{.owner = class_id_, .shape = &shape},
-        hir_scope.processes.Get(id).body));
+        InstanceStorage{.owner = class_id_, .shape = &shape}, process.body));
   }
   process_static_bindings_ = {
       hir_scope.processes.size(), std::move(process_statics)};
@@ -3704,10 +3715,13 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
   assertion_statics.reserve(hir_scope.concurrent_assertions.size());
   for (const hir::ConcurrentAssertionId id :
        hir_scope.concurrent_assertions.Ids()) {
+    const hir::ConcurrentAssertionDecl& assertion =
+        hir_scope.concurrent_assertions.Get(id);
+    const diag::FailureContext at(assertion.span);
     assertion_statics.push_back(BindBodyCells(
         unit_lowerer, hir_scope.procedural_scopes,
         InstanceStorage{.owner = class_id_, .shape = &shape},
-        hir_scope.concurrent_assertions.Get(id).action));
+        assertion.action));
   }
   assertion_static_bindings_ = {
       hir_scope.concurrent_assertions.size(), std::move(assertion_statics)};
@@ -3814,6 +3828,7 @@ void StructuralScopeLowerer::Refuse(diag::Diagnostic refused) {
 void StructuralScopeLowerer::PopulateBodies() {
   UnitLowerer& unit_lowerer = *owner_;
   const hir::StructuralScope& hir_scope = *hir_scope_;
+  const diag::FailureContext at_scope(hir_scope.span);
 
   const ClassShape& shape = unit_lowerer.GetClassShape(class_id_);
   mir::Class mir_class = shape.OpenClass();
@@ -4325,6 +4340,7 @@ void StructuralScopeLowerer::PopulateBodies() {
   for (const hir::StructuralSubroutineId sub_id :
        hir_scope.structural_subroutines.Ids()) {
     const auto& src = hir_scope.structural_subroutines.Get(sub_id);
+    const diag::FailureContext at(src.span);
     const DeclaredCallable& declared = declared_subroutines_.Get(sub_id);
     // A subroutine's body keeps the name the source declared it under, which is
     // what its symbol is spelled from; one the scope published overrides the
@@ -4426,9 +4442,11 @@ void StructuralScopeLowerer::PopulateBodies() {
   std::vector<InstalledConcurrentAssertion> installed_assertions;
   for (const hir::ProcessId id : hir_scope.processes.Ids()) {
     const auto& p = hir_scope.processes.Get(id);
+    const diag::FailureContext at_process(p.span);
     const StaticCellBindings& statics = process_static_bindings_.Get(id);
     for (const hir::StmtId stmt_id : p.body.stmts.Ids()) {
       const hir::Stmt& stmt = p.body.stmts.Get(stmt_id);
+      const diag::FailureContext at(stmt.span);
       const std::optional<hir::ConcurrentAssertion> held =
           hir::ConcurrentAssertionOf(stmt.data);
       if (!held.has_value()) continue;

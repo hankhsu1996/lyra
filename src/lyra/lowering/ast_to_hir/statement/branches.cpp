@@ -139,7 +139,7 @@ auto LowerConditionalStmt(
     const slang::ast::ConditionalStatement& cs, source::Span span)
     -> diag::Result<hir::Stmt> {
   const auto if_check = LowerUniquePriorityCheck(frame, cs, cs.check, span);
-  auto clauses_or = LowerConditionClauses(proc, frame, cs.conditions, span);
+  auto clauses_or = LowerConditionClauses(proc, frame, cs.conditions);
   if (!clauses_or) return std::unexpected(std::move(clauses_or.error()));
   auto then_stmt = proc.LowerStmt(cs.ifTrue, frame);
   if (!then_stmt) return std::unexpected(std::move(then_stmt.error()));
@@ -174,8 +174,8 @@ auto LowerPatternCaseStmt(
   std::vector<hir::PatternCaseItem> items;
   items.reserve(cs.items.size());
   for (const auto& item : cs.items) {
-    auto pat_or = AddPattern(
-        proc, frame, *item.pattern, frame.Exprs().Get(cond_id).type, span);
+    auto pat_or =
+        AddPattern(proc, frame, *item.pattern, frame.Exprs().Get(cond_id).type);
     if (!pat_or) return std::unexpected(std::move(pat_or.error()));
     std::optional<hir::ExprId> filter_id;
     if (item.filter != nullptr) {

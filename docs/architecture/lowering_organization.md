@@ -260,14 +260,18 @@ Position").
     than anything the language confines to a procedure.
 
 14. Whoever walks says what it is working on, and nothing at a failing site does. The unit step
-    names the unit; each lowering names the declaration, the statement and the expression it is
-    translating, by the place in the source each was lowered from where it was lowered from one;
-    each stage below HIR also says which body it is working on, by the place the body was declared
-    at where it was declared somewhere, and each rewrite of MIR names itself. Below MIR the body is
-    a function with a name, which is said too, since several functions may be lowered from one
-    declaration and one from none. A failure leaving such a walk collects what was said above it,
-    innermost first, and nothing is composed unless that happens. _Requirement: a broken invariant
-    on a design of a thousand units is reported at the part of the design being worked on
+    names the unit; every walk over a body -- a lowering, a verification, a rewrite and the search a
+    rewrite makes before it -- says the statement and the expression it is at, and whoever lowers a
+    declaration, or something made from one, says that declaration, each by the place in the source
+    it was written at where it was written at one; each stage below HIR also says which body it is
+    working on, by the place the body was declared at where it was declared somewhere, and each
+    rewrite of MIR names itself. A walk that looks nothing up has nothing to say, and the step that
+    declares a unit and publishes its signature names the unit alone, since numbering a place there
+    only to report by it would let text no code is lowered from decide what is rebuilt. Below MIR
+    the body is a function with a name, which is said too, since several functions may be lowered
+    from one declaration and one from none. A failure leaving such a walk collects what was said
+    above it, innermost first, and nothing is composed unless that happens. _Requirement: a broken
+    invariant on a design of a thousand units is reported at the part of the design being worked on
     ([`compiler_overview.md`](compiler_overview.md)), while the several hundred sites that can fail
     each hold only an id or a type, and saying where costs nothing when nothing fails._
 

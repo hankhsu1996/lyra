@@ -29,6 +29,7 @@
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/verify.hpp"
+#include "lyra/mir/visit.hpp"
 #include "lyra/mir_transform/block_rebuild.hpp"
 #include "lyra/mir_transform/state_caller_locations.hpp"
 #include "lyra/support/builtin_fn.hpp"
@@ -232,28 +233,20 @@ auto NeedsATemporary(
 auto HasOrderToMakeExplicit(
     const mir::CompilationUnit& unit, const mir::Block& block,
     const ForEvaluationOrder& ordering) -> bool {
-  return std::ranges::any_of(
-             block.exprs,
-             [&](const mir::Expr& expr) {
-               return NeedsATemporary(unit, block, expr, ordering);
-             }) ||
-         std::ranges::any_of(block.child_scopes, [&](const mir::Block& child) {
-           return HasOrderToMakeExplicit(unit, child, ordering);
-         });
+  return mir::AnyExpr(
+      block, [&](const mir::Block& in, mir::ExprId, const mir::Expr& expr) {
+        return NeedsATemporary(unit, in, expr, ordering);
+      });
 }
 
 // Whether any node of `block`, or of a block nested in it, is of a type too
 // large for a frame.
 auto MakesALargeValue(const mir::CompilationUnit& unit, const mir::Block& block)
     -> bool {
-  return std::ranges::any_of(
-             block.exprs,
-             [&](const mir::Expr& expr) {
-               return mir::IsTooLargeForAFrame(unit, expr.type);
-             }) ||
-         std::ranges::any_of(block.child_scopes, [&](const mir::Block& child) {
-           return MakesALargeValue(unit, child);
-         });
+  return mir::AnyExpr(
+      block, [&](const mir::Block&, mir::ExprId, const mir::Expr& expr) {
+        return mir::IsTooLargeForAFrame(unit, expr.type);
+      });
 }
 
 // The call an await standing at the top of `stmt`, a statement of `block`,
@@ -365,14 +358,10 @@ auto CheckedMemberOf(
 // a tagged union.
 auto ReachesACheckedMember(
     const mir::CompilationUnit& unit, const mir::Block& block) -> bool {
-  return std::ranges::any_of(
-             block.exprs,
-             [&](const mir::Expr& expr) {
-               return CheckedMemberOf(unit, block, expr).has_value();
-             }) ||
-         std::ranges::any_of(block.child_scopes, [&](const mir::Block& child) {
-           return ReachesACheckedMember(unit, child);
-         });
+  return mir::AnyExpr(
+      block, [&](const mir::Block& in, mir::ExprId, const mir::Expr& expr) {
+        return CheckedMemberOf(unit, in, expr).has_value();
+      });
 }
 
 // How an access takes a tagged union's member, which a mismatch with the tag
@@ -418,13 +407,12 @@ using Consumers =
 auto ConsumersOf(const mir::CompilationUnit& unit, const mir::Block& block)
     -> Consumers {
   Consumers consumers(block.exprs.size());
-  for (const mir::ExprId id : block.exprs.Ids()) {
+  mir::VisitExprs(block, [&](mir::ExprId id, const mir::Expr& expr) {
     mir::ForEachOperandAsTaken(
-        unit.types, block.exprs.Get(id),
-        [&](mir::ExprId operand, mir::OperandUse use) {
+        unit.types, expr, [&](mir::ExprId operand, mir::OperandUse use) {
           consumers.at(operand.value) = std::pair{id, use};
         });
-  }
+  });
   return consumers;
 }
 

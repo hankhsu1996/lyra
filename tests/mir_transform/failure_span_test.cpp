@@ -1,11 +1,15 @@
 #include <exception>
+#include <format>
 #include <gtest/gtest.h>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
+#include "lyra/mir/binary_op.hpp"
+#include "lyra/mir/block_id.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/callable.hpp"
 #include "lyra/mir/callable_code.hpp"
@@ -89,6 +93,22 @@ auto UnitCallingFromNoSpan(const Spans& numbered) -> mir::CompilationUnit {
   return unit;
 }
 
+// A unit whose one body, declared at `declared`, holds what `write` builds from
+// the piece of source at `written`.
+template <typename Write>
+auto UnitWriting(const Spans& numbered, const Write& write)
+    -> mir::CompilationUnit {
+  mir::CompilationUnit unit;
+  unit.name = "U";
+  unit.phase = mir::Phase::kBuilt;
+  mir::CallableCode code = mir::CallableCode::Defined(numbered.declared);
+  code.result_type = unit.builtins.void_type;
+  write(unit, mir::Builder(code.Body(), numbered.written));
+  const mir::CallableId id = unit.AddNamespaceCallable(std::move(code));
+  unit.named_callables.push_back(mir::NamedCallable{.name = "f", .body = id});
+  return unit;
+}
+
 auto ReportOf(mir::CompilationUnit unit) -> diag::Diagnostic {
   try {
     std::ignore = Transform(std::move(unit), PassOptions{});
@@ -119,6 +139,74 @@ TEST(
   EXPECT_EQ(report.span, numbered.written);
   EXPECT_NE(report.message.find("(in pass '"), std::string::npos)
       << report.message;
+}
+
+// A rewrite failing while it looks for what it rewrites, before it rebuilds
+// anything, is reported at the node it was looking at.
+TEST(MirTransformFailureSpan, AFailureInARewritesSearchStandsAtTheNode) {
+  constexpr mir::ExprId kMissing{999};
+  const Spans numbered = SpansOfABody();
+  const auto fails_in = [&](std::string_view pass, const auto& write) {
+    const diag::Diagnostic report = ReportOf(UnitWriting(numbered, write));
+    EXPECT_EQ(report.span, numbered.written) << report.message;
+    EXPECT_NE(
+        report.message.find(std::format("(in pass '{}'", pass)),
+        std::string::npos)
+        << report.message;
+  };
+  fails_in("InstSimplify", [&](mir::CompilationUnit& unit, mir::Builder block) {
+    block.Add(
+        mir::Expr{
+            .data = mir::CopyExpr{.place = kMissing},
+            .type = unit.builtins.machine_bool});
+  });
+  fails_in(
+      "ExpandWideIntegrals",
+      [&](mir::CompilationUnit& unit, mir::Builder block) {
+        block.Add(
+            mir::Expr{
+                .data =
+                    mir::BinaryExpr{
+                        .op = mir::BinaryOp::kAdd,
+                        .lhs = kMissing,
+                        .rhs = kMissing},
+                .type = unit.builtins.machine_bool});
+      });
+  fails_in(
+      "LoopIdiomRecognize", [&](mir::CompilationUnit&, mir::Builder block) {
+        const mir::BlockId body = block.AddScope(mir::Block{});
+        block.AppendStmt(
+            mir::ForStmt{
+                .init = {},
+                .condition = kMissing,
+                .step = {kMissing},
+                .scope = body});
+      });
+  fails_in(
+      "ElaborateHandleDerefs",
+      [&](mir::CompilationUnit& unit, mir::Builder block) {
+        block.Add(
+            mir::Expr{
+                .data = mir::DerefExpr{.pointer = kMissing},
+                .type = unit.builtins.machine_bool});
+      });
+  fails_in(
+      "StateCallerLocations",
+      [&](mir::CompilationUnit& unit, mir::Builder block) {
+        block.Add(
+            mir::MakeCallExpr(
+                mir::Direct{
+                    .target =
+                        mir::CallableTarget{.callable = mir::CallableId{999}}},
+                {}, unit.builtins.void_type));
+      });
+  fails_in(
+      "OrderEvaluation", [&](mir::CompilationUnit& unit, mir::Builder block) {
+        block.Add(
+            mir::Expr{
+                .data = mir::BorrowExpr{.operand = kMissing},
+                .type = unit.builtins.machine_bool});
+      });
 }
 
 }  // namespace

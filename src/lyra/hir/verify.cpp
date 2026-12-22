@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -16,6 +17,7 @@
 #include "lyra/base/arena.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/assertion.hpp"
 #include "lyra/hir/class_decl.hpp"
 #include "lyra/hir/class_declaration.hpp"
@@ -51,6 +53,7 @@
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/unit_definition.hpp"
 #include "lyra/hir/value_ref.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/def_path.hpp"
 
@@ -376,11 +379,32 @@ struct Reach {
   OperandSlot slot;
 };
 
-// The reaches of each expression of one arena, and the reaches that name an
-// expression the arena does not hold: an id is a position in the arena of the
-// body that minted it, so one carried into another body lands outside it or on
-// an unrelated node.
+auto DescribeReach(const base::Arena<Expr, ExprId>& exprs, const Reach& reach)
+    -> std::string {
+  const std::string holder = reach.from.has_value()
+                                 ? Describe(exprs.Get(*reach.from).data)
+                                 : std::string{reach.holder};
+  switch (reach.slot) {
+    case OperandSlot::kOperand:
+      return holder;
+    case OperandSlot::kReport:
+      return std::format("the report of {}", holder);
+    case OperandSlot::kSensitivity:
+      return std::format("the sensitivity of {}", holder);
+    case OperandSlot::kShared:
+      return std::format("the value {} shares", holder);
+    case OperandSlot::kHistory:
+      return std::format("the clock of {}", holder);
+  }
+  throw InternalError("hir::DescribeReach: unknown OperandSlot");
+}
+
+// The reaches of each expression of one arena. `where` names the body or scope
+// the arena is of, and is asked only once there is something to report: the
+// verifier runs over every body of every unit, and composing a name for each
+// costs more than the count itself.
 struct ArenaReaches {
+  std::function<std::string()> where;
   const base::Arena<Expr, ExprId>* exprs;
   const base::Arena<Pattern, PatternId>* patterns;
   // The trees a property is written in, which only a procedural body has.
@@ -389,18 +413,21 @@ struct ArenaReaches {
   // body has.
   const base::Arena<Constraint, ConstraintId>* constraints = nullptr;
   std::vector<std::vector<Reach>> at;
-  std::vector<std::pair<ExprId, Reach>> outside;
 
-  explicit ArenaReaches(const ProceduralBody& body)
-      : exprs(&body.exprs),
+  ArenaReaches(const ProceduralBody& body, std::function<std::string()> where)
+      : where(std::move(where)),
+        exprs(&body.exprs),
         patterns(&body.patterns),
         properties(body.Trees().properties),
         constraints(&body.constraints),
         at(body.exprs.size()) {
   }
 
-  explicit ArenaReaches(const StructuralScope& scope)
-      : exprs(&scope.exprs), patterns(&scope.patterns), at(scope.exprs.size()) {
+  ArenaReaches(const StructuralScope& scope, std::function<std::string()> where)
+      : where(std::move(where)),
+        exprs(&scope.exprs),
+        patterns(&scope.patterns),
+        at(scope.exprs.size()) {
   }
 };
 
@@ -409,7 +436,9 @@ struct ArenaReaches {
 // every reach of it, and what it holds is evaluated when it is, so its own
 // operands are followed on its first reach and not again. An expression
 // nothing holds is never reached, and so is no reach of its operands: nothing
-// evaluates it.
+// evaluates it. An id is a position in the arena of the body that minted it, so
+// one carried into another body lands outside it or on an unrelated node, and
+// one outside is refused where its holder is.
 struct Reacher {
   ArenaReaches* reaches;
   std::optional<ExprId> from;
@@ -418,8 +447,12 @@ struct Reacher {
   void operator()(ExprId id, OperandSlot slot) const {
     const Reach reach{.from = from, .holder = holder, .slot = slot};
     if (id.value >= reaches->at.size()) {
-      reaches->outside.emplace_back(id, reach);
-      return;
+      throw InternalError(
+          std::format(
+              "hir verify: {} in {} names expression {}, which the arena it "
+              "indexes does not hold",
+              DescribeReach(*reaches->exprs, reach), reaches->where(),
+              id.value));
     }
     switch (slot) {
       case OperandSlot::kReport:
@@ -437,9 +470,10 @@ struct Reacher {
     if (reached.size() > 1) {
       return;
     }
+    const Expr& expr = reaches->exprs->Get(id);
+    const diag::FailureContext standing_at(expr.span);
     ForEachOperand(
-        reaches->exprs->Get(id).data,
-        Reacher{.reaches = reaches, .from = id, .holder = {}});
+        expr.data, Reacher{.reaches = reaches, .from = id, .holder = {}});
   }
 
   void ThroughPattern(PatternId id) const {
@@ -483,68 +517,36 @@ auto ReachFrom(
   return Reacher{.reaches = &reaches, .from = from, .holder = holder};
 }
 
-auto DescribeReach(const base::Arena<Expr, ExprId>& exprs, const Reach& reach)
-    -> std::string {
-  const std::string holder = reach.from.has_value()
-                                 ? Describe(exprs.Get(*reach.from).data)
-                                 : std::string{reach.holder};
-  switch (reach.slot) {
-    case OperandSlot::kOperand:
-      return holder;
-    case OperandSlot::kReport:
-      return std::format("the report of {}", holder);
-    case OperandSlot::kSensitivity:
-      return std::format("the sensitivity of {}", holder);
-    case OperandSlot::kShared:
-      return std::format("the value {} shares", holder);
-    case OperandSlot::kHistory:
-      return std::format("the clock of {}", holder);
-  }
-  throw InternalError("hir::DescribeReach: unknown OperandSlot");
-}
-
 // Reaches what the statement `id` of `body` holds, and what every statement
 // under it does.
 void ReachFromStmt(
     const ProceduralBody& body, ArenaReaches& reaches, StmtId id) {
-  const StmtData& data = body.stmts.Get(id).data;
-  ForEachExpr(data, ReachFrom(reaches, std::nullopt, KindOf(data)));
+  const Stmt& stmt = body.stmts.Get(id);
+  const diag::FailureContext at(stmt.span);
+  ForEachExpr(stmt.data, ReachFrom(reaches, std::nullopt, KindOf(stmt.data)));
   ForEachChildStmt(
-      data, [&](StmtId child) { ReachFromStmt(body, reaches, child); });
+      stmt.data, [&](StmtId child) { ReachFromStmt(body, reaches, child); });
 }
 
-// Adds one line to `lines` for each expression reached more than once, and one
-// for each reach that left the arena. `where` names the body or scope, and is
-// asked only once there is something to report: this runs over every body of
-// every unit, and composing a name for each costs more than the count itself.
-void Report(
-    const ArenaReaches& reaches, const auto& where,
-    std::vector<std::string>& lines) {
-  for (const auto& [id, reach] : reaches.outside) {
-    lines.push_back(
-        std::format(
-            "hir verify: {} in {} names expression {}, which the arena it "
-            "indexes does not hold",
-            DescribeReach(*reaches.exprs, reach), where(), id.value));
+// The expression `id` is reached at most once.
+void VerifyReachedOnce(
+    const ArenaReaches& reaches, ExprId id, const Expr& expr) {
+  const std::vector<Reach>& reached = reaches.at.at(id.value);
+  if (reached.size() < 2) {
+    return;
   }
-  for (const ExprId id : reaches.exprs->Ids()) {
-    const std::vector<Reach>& reached = reaches.at.at(id.value);
-    if (reached.size() < 2) {
-      continue;
+  std::string standing;
+  for (const Reach& reach : reached | std::views::take(3)) {
+    if (!standing.empty()) {
+      standing += ", ";
     }
-    std::string standing;
-    for (const Reach& reach : reached | std::views::take(3)) {
-      if (!standing.empty()) {
-        standing += ", ";
-      }
-      standing += DescribeReach(*reaches.exprs, reach);
-    }
-    lines.push_back(
-        std::format(
-            "hir verify: {} (expression {}) in {} is reached {} times: {}",
-            Describe(reaches.exprs->Get(id).data), id.value, where(),
-            reached.size(), standing));
+    standing += DescribeReach(*reaches.exprs, reach);
   }
+  throw InternalError(
+      std::format(
+          "hir verify: {} (expression {}) in {} is reached {} times: {}",
+          Describe(expr.data), id.value, reaches.where(), reached.size(),
+          standing));
 }
 
 void ForEachClassRead(const Primary& primary, const auto& read) {
@@ -653,14 +655,13 @@ void ForEachClassRead(
       data);
 }
 
-// Adds one line to `lines` where `unit` holds no declaration of `cls`, which
-// `reader` names something reading. A unit holds what another unit published
-// of every class it reads, and nothing below HIR reads a signature.
+// `unit` holds a declaration of `cls`, which `reader` names something reading.
+// A unit holds what another unit published of every class it reads, and nothing
+// below HIR reads a signature.
 void RequireDeclaration(
-    const CompilationUnit& unit, ClassId cls, const auto& reader,
-    std::vector<std::string>& lines) {
+    const CompilationUnit& unit, ClassId cls, const auto& reader) {
   if (unit.classes.HasDeclaration(cls)) return;
-  lines.push_back(
+  throw InternalError(
       std::format(
           "hir verify: {} reads class '{}' of unit '{}', of which unit '{}' "
           "holds no declaration",
@@ -668,24 +669,17 @@ void RequireDeclaration(
           unit.classes.KeyOf(cls).unit_name, unit.name));
 }
 
-// Adds one line to `lines` for each expression `reaches` reached that reads a
-// class the unit holds no declaration of.
-void ReportClassReads(
-    const CompilationUnit& unit, const ArenaReaches& reaches, const auto& where,
-    std::vector<std::string>& lines) {
-  for (const ExprId id : reaches.exprs->Ids()) {
-    if (reaches.at.at(id.value).empty()) continue;
-    const ExprData& data = reaches.exprs->Get(id).data;
-    ForEachClassRead(unit, *reaches.exprs, data, [&](ClassId cls) {
-      RequireDeclaration(
-          unit, cls,
-          [&] {
-            return std::format(
-                "{} (expression {}) in {}", Describe(data), id.value, where());
-          },
-          lines);
+// The unit holds a declaration of each class the expression `id` reads.
+void VerifyClassReads(
+    const CompilationUnit& unit, const ArenaReaches& reaches, ExprId id,
+    const Expr& expr) {
+  ForEachClassRead(unit, *reaches.exprs, expr.data, [&](ClassId cls) {
+    RequireDeclaration(unit, cls, [&] {
+      return std::format(
+          "{} (expression {}) in {}", Describe(expr.data), id.value,
+          reaches.where());
     });
-  }
+  });
 }
 
 // What a report says of a reference to the namespace `owner` where the unit
@@ -731,57 +725,49 @@ auto MissingNamespaceSubroutine(
       unit.namespaces.Declaration(owner).subroutines.size());
 }
 
-// Adds one line to `lines` for each expression `reaches` reached that names a
-// member of a namespace the unit holds no declaration of, or one that
-// namespace does not declare. What a read set or a sampled cell names is a
-// read one of these expressions makes, so it is checked here.
-void ReportNamespaceMembers(
-    const CompilationUnit& unit, const ArenaReaches& reaches, const auto& where,
-    std::vector<std::string>& lines) {
-  for (const ExprId id : reaches.exprs->Ids()) {
-    if (reaches.at.at(id.value).empty()) continue;
-    const ExprData& data = reaches.exprs->Get(id).data;
-    std::vector<std::optional<std::string>> missing;
-    if (const auto* primary = std::get_if<PrimaryExpr>(&data)) {
-      if (const auto* r = std::get_if<NamespaceValueRef>(&primary->data)) {
-        missing.push_back(MissingNamespaceVariable(unit, *r));
-      }
-    }
-    if (const auto* call = std::get_if<CallExpr>(&data)) {
-      if (const auto* r = std::get_if<NamespaceSubroutineRef>(&call->callee)) {
-        missing.push_back(
-            MissingNamespaceSubroutine(unit, r->owner, r->subroutine));
-      }
-      if (const auto* r = std::get_if<ForeignImportRef>(&call->callee)) {
-        const auto* space =
-            r->declaring_scope.has_value()
-                ? std::get_if<NamespaceDeclaringScope>(&*r->declaring_scope)
-                : nullptr;
-        if (space != nullptr) {
-          for (const std::optional<NamespaceSubroutineId>& evaluator :
-               space->defaults) {
-            if (!evaluator.has_value()) continue;
-            missing.push_back(
-                MissingNamespaceSubroutine(unit, space->owner, *evaluator));
-          }
-        }
-      }
-    }
-    for (const std::optional<std::string>& reported : missing) {
-      if (!reported.has_value()) continue;
-      lines.push_back(
+// A member of a namespace the expression `id` names is one the unit holds a
+// declaration of the namespace of, and one that namespace declares. What a read
+// set or a sampled cell names is a read one of these expressions makes, so it
+// is checked here.
+void VerifyNamespaceMembers(
+    const CompilationUnit& unit, const ArenaReaches& reaches, ExprId id,
+    const Expr& expr) {
+  const auto require = [&](const std::optional<std::string>& missing) {
+    if (missing.has_value()) {
+      throw InternalError(
           std::format(
-              "hir verify: {} (expression {}) in {} names {}", Describe(data),
-              id.value, where(), *reported));
+              "hir verify: {} (expression {}) in {} names {}",
+              Describe(expr.data), id.value, reaches.where(), *missing));
+    }
+  };
+  if (const auto* primary = std::get_if<PrimaryExpr>(&expr.data)) {
+    if (const auto* r = std::get_if<NamespaceValueRef>(&primary->data)) {
+      require(MissingNamespaceVariable(unit, *r));
+    }
+  }
+  const auto* call = std::get_if<CallExpr>(&expr.data);
+  if (call == nullptr) return;
+  if (const auto* r = std::get_if<NamespaceSubroutineRef>(&call->callee)) {
+    require(MissingNamespaceSubroutine(unit, r->owner, r->subroutine));
+  }
+  const auto* imported = std::get_if<ForeignImportRef>(&call->callee);
+  if (imported == nullptr || !imported->declaring_scope.has_value()) return;
+  const auto* space =
+      std::get_if<NamespaceDeclaringScope>(&*imported->declaring_scope);
+  if (space == nullptr) return;
+  for (const std::optional<NamespaceSubroutineId>& evaluator :
+       space->defaults) {
+    if (evaluator.has_value()) {
+      require(MissingNamespaceSubroutine(unit, space->owner, *evaluator));
     }
   }
 }
 
-// Adds one line to `lines` for each formal of `subroutine` bound to a
-// namespace's variable the unit does not hold.
-void ReportNamespaceFormals(
+// The unit holds each namespace's variable a formal of `subroutine` is bound
+// to.
+void VerifyNamespaceFormals(
     const CompilationUnit& unit, const SubroutineDecl& subroutine,
-    const auto& where, std::vector<std::string>& lines) {
+    const auto& where) {
   for (std::size_t position = 0; position < subroutine.params.size();
        ++position) {
     const auto* kept =
@@ -789,7 +775,7 @@ void ReportNamespaceFormals(
     if (kept == nullptr) continue;
     if (const std::optional<std::string> reported =
             MissingNamespaceVariable(unit, *kept)) {
-      lines.push_back(
+      throw InternalError(
           std::format(
               "hir verify: formal {} of {} binds {}", position, where(),
               *reported));
@@ -797,51 +783,46 @@ void ReportNamespaceFormals(
   }
 }
 
-// Adds one line to `lines` where what a namespace unit defines does not match
-// what its entry for itself declares: a variable at every position defined,
-// a subroutine of its scope for every subroutine.
-void VerifyNamespaceDefinition(
-    const CompilationUnit& unit, std::vector<std::string>& lines) {
+// What a namespace unit defines matches what its entry for itself declares: a
+// variable at every position defined, a subroutine of its scope for every
+// subroutine.
+void VerifyNamespaceDefinition(const CompilationUnit& unit) {
   const bool is_namespace = !hir::RootsAnObject(unit.definition);
   if (unit.namespace_definition.has_value() != is_namespace) {
-    lines.push_back(
+    throw InternalError(
         std::format(
             "hir verify: unit '{}' {} what a namespace defines, and {} one",
             unit.name,
             unit.namespace_definition.has_value() ? "holds" : "lacks",
             is_namespace ? "is" : "is not"));
-    return;
   }
   if (!unit.namespace_definition.has_value()) return;
   const NamespaceDefinition& defined = *unit.namespace_definition;
   if (const std::optional<std::string> unheld =
           UnheldNamespace(unit, defined.entry)) {
-    lines.push_back(
+    throw InternalError(
         std::format("hir verify: unit '{}' defines {}", unit.name, *unheld));
-    return;
   }
   if (!unit.namespaces.IsOwn(defined.entry)) {
-    lines.push_back(
+    throw InternalError(
         std::format(
             "hir verify: unit '{}' defines namespace '{}', another unit",
             unit.name, unit.namespaces.KeyOf(defined.entry).unit_name));
-    return;
   }
   const NamespaceDeclaration& declared =
       unit.namespaces.Declaration(defined.entry);
   if (defined.variables.size() != declared.variables.size() ||
       defined.subroutines.size() != declared.subroutines.size()) {
-    lines.push_back(
+    throw InternalError(
         std::format(
             "hir verify: unit '{}' defines {} variables and {} subroutines of "
             "a namespace declaring {} and {}",
             unit.name, defined.variables.size(), defined.subroutines.size(),
             declared.variables.size(), declared.subroutines.size()));
-    return;
   }
   for (const NamespaceVariableId id : defined.variables.Ids()) {
     if (defined.variables.IsDefined(id)) continue;
-    lines.push_back(
+    throw InternalError(
         std::format(
             "hir verify: unit '{}' defines no variable '{}' its namespace "
             "declares",
@@ -854,6 +835,7 @@ void VerifyNamespaceDefinition(
     const StructuralSubroutineId body = defined.subroutines.Get(id);
     if (body.value >= subroutines.size()) continue;
     const SubroutineDecl& decl = subroutines.Get(body);
+    const diag::FailureContext at(decl.span);
     const NamespaceSubroutine& listed = declared.subroutines.Get(id);
     if (decl.params.size() != listed.defaults.size()) continue;
     for (std::size_t j = 0; j < decl.params.size(); ++j) {
@@ -862,7 +844,7 @@ void VerifyNamespaceDefinition(
             return defined.subroutines.Get(evaluator);
           });
       if (stated == decl.params[j].default_evaluator) continue;
-      lines.push_back(
+      throw InternalError(
           std::format(
               "hir verify: subroutine '{}' of namespace '{}' names another "
               "evaluator for formal {} than its scope's subroutine does",
@@ -871,23 +853,22 @@ void VerifyNamespaceDefinition(
   }
 }
 
-// Adds one line to `lines` where a behavior `declared` names -- one a method
-// overrides, or one of an interface class and what answers it -- is no method
-// of a class the unit holds that introduces a behavior (LRM 8.20). A behavior
-// is named by the introducing method's position, which nothing but this
-// checks against what that class declares.
+// A behavior `declared` names -- one a method overrides, or one of an interface
+// class and what answers it -- is a method of a class the unit holds that
+// introduces a behavior (LRM 8.20). A behavior is named by the introducing
+// method's position, which nothing but this checks against what that class
+// declares.
 void VerifyBehaviorsOf(
     const CompilationUnit& unit, const ClassDeclaration& declared,
-    const auto& by, std::vector<std::string>& lines) {
+    const auto& by) {
   const auto require = [&](const ClassMethodTarget& behavior) {
-    RequireDeclaration(unit, behavior.owner, by, lines);
-    if (!unit.classes.HasDeclaration(behavior.owner)) return;
+    RequireDeclaration(unit, behavior.owner, by);
     const DeclaredMethods& methods =
         unit.classes.Declaration(behavior.owner).methods;
     if (behavior.method.value >= methods.size() ||
         !std::holds_alternative<IntroducesVirtual>(
             methods.Get(behavior.method).dispatch)) {
-      lines.push_back(
+      throw InternalError(
           std::format(
               "hir verify: {} names method {} of class '{}' as a behavior, "
               "which introduces none",
@@ -907,25 +888,23 @@ void VerifyBehaviorsOf(
   }
 }
 
-// Adds one line to `lines` where `defaults` does not state one evaluator per
-// formal of `interface`, or names one past the `count` callables of whatever
-// declares it: the two lists are read side by side, and nothing else holds
-// them in step.
+// `defaults` states one evaluator per formal of `interface`, and names none
+// past the `count` callables of whatever declares it: the two lists are read
+// side by side, and nothing else holds them in step.
 template <typename Id>
 void VerifyDefaults(
     const CalleeInterface& interface,
     const std::vector<std::optional<Id>>& defaults, std::size_t count,
-    const auto& what, std::vector<std::string>& lines) {
+    const auto& what) {
   if (defaults.size() != interface.params.size()) {
-    lines.push_back(
+    throw InternalError(
         std::format(
             "hir verify: {} states {} defaults for {} formals", what(),
             defaults.size(), interface.params.size()));
-    return;
   }
   for (const std::optional<Id>& evaluator : defaults) {
     if (evaluator.has_value() && evaluator->value >= count) {
-      lines.push_back(
+      throw InternalError(
           std::format(
               "hir verify: {} names evaluator {} of a declarer of {}", what(),
               evaluator->value, count));
@@ -933,33 +912,31 @@ void VerifyDefaults(
   }
 }
 
-// Adds one line to `lines` where a constructor's evaluators are not one per
-// formal, or where one is no method of the class it names. That is the class
-// that wrote the default, which may be one this class extends (LRM 8.17), so
-// the unit holds its declaration as it holds that of every class it reads.
+// A constructor's evaluators are one per formal, each a method of the class it
+// names. That is the class that wrote the default, which may be one this class
+// extends (LRM 8.17), so the unit holds its declaration as it holds that of
+// every class it reads.
 void VerifyConstructorDefaults(
-    const CompilationUnit& unit, ClassId of, const DeclaredConstructor& entered,
-    std::vector<std::string>& lines) {
+    const CompilationUnit& unit, ClassId of,
+    const DeclaredConstructor& entered) {
   const auto what = [&] {
     return std::format(
         "the constructor of class '{}'",
         support::DisplayOf(unit.classes.PathOf(of)));
   };
   if (entered.defaults.size() != entered.interface.params.size()) {
-    lines.push_back(
+    throw InternalError(
         std::format(
             "hir verify: {} states {} defaults for {} formals", what(),
             entered.defaults.size(), entered.interface.params.size()));
-    return;
   }
   for (const std::optional<ClassMethodTarget>& evaluator : entered.defaults) {
     if (!evaluator.has_value()) continue;
-    RequireDeclaration(unit, evaluator->owner, what, lines);
-    if (!unit.classes.HasDeclaration(evaluator->owner)) continue;
+    RequireDeclaration(unit, evaluator->owner, what);
     const std::size_t count =
         unit.classes.Declaration(evaluator->owner).methods.size();
     if (evaluator->method.value >= count) {
-      lines.push_back(
+      throw InternalError(
           std::format(
               "hir verify: {} names evaluator {} of a declarer of {}", what(),
               evaluator->method.value, count));
@@ -969,25 +946,21 @@ void VerifyConstructorDefaults(
 
 // Every list of evaluators the unit holds, of each class, scope class and
 // namespace it holds the declaration of.
-void VerifyDeclaredDefaults(
-    const CompilationUnit& unit, std::vector<std::string>& lines) {
+void VerifyDeclaredDefaults(const CompilationUnit& unit) {
   for (const ClassId id : unit.classes.Ids()) {
     if (!unit.classes.HasDeclaration(id)) continue;
     const ClassDeclaration& declared = unit.classes.Declaration(id);
     const std::size_t count = declared.methods.size();
     for (const MethodId at : declared.methods.Ids()) {
       const DeclaredMethod& method = declared.methods.Get(at);
-      VerifyDefaults(
-          method.prototype.interface, method.defaults, count,
-          [&] {
-            return std::format(
-                "method '{}' of class '{}'", method.prototype.name,
-                support::DisplayOf(unit.classes.PathOf(id)));
-          },
-          lines);
+      VerifyDefaults(method.prototype.interface, method.defaults, count, [&] {
+        return std::format(
+            "method '{}' of class '{}'", method.prototype.name,
+            support::DisplayOf(unit.classes.PathOf(id)));
+      });
     }
     if (declared.constructor.has_value()) {
-      VerifyConstructorDefaults(unit, id, *declared.constructor, lines);
+      VerifyConstructorDefaults(unit, id, *declared.constructor);
     }
   }
   for (const ScopeClassId id : unit.scope_classes.Ids()) {
@@ -996,13 +969,11 @@ void VerifyDeclaredDefaults(
     for (const ScopeCallable& callable : scope.callables) {
       VerifyDefaults(
           callable.prototype.interface, callable.defaults,
-          scope.callables.size(),
-          [&] {
+          scope.callables.size(), [&] {
             return std::format(
                 "subroutine '{}' of scope class '{}'", callable.prototype.name,
                 support::DisplayOf(unit.scope_classes.KeyOf(id).class_path));
-          },
-          lines);
+          });
     }
   }
   for (const NamespaceId id : unit.namespaces.Ids()) {
@@ -1011,13 +982,11 @@ void VerifyDeclaredDefaults(
     for (const NamespaceSubroutine& subroutine : declared.subroutines) {
       VerifyDefaults(
           subroutine.prototype.interface, subroutine.defaults,
-          declared.subroutines.size(),
-          [&] {
+          declared.subroutines.size(), [&] {
             return std::format(
                 "subroutine '{}' of namespace '{}'", subroutine.prototype.name,
                 unit.namespaces.KeyOf(id).unit_name);
-          },
-          lines);
+          });
     }
   }
 }
@@ -1047,11 +1016,10 @@ auto CovergroupOf(const CoverageItemRef& item) -> CovergroupId {
       item);
 }
 
-// Adds one line to `lines` where `item` names a covergroup the unit holds no
-// declaration of, or a coverpoint or cross that covergroup's declaration lacks.
+// `item` names a covergroup the unit holds a declaration of, and a coverpoint
+// or cross that declaration has.
 void RequireCoverageItem(
-    const CompilationUnit& unit, const CoverageItemRef& item, const auto& by,
-    std::vector<std::string>& lines) {
+    const CompilationUnit& unit, const CoverageItemRef& item, const auto& by) {
   const CovergroupId covergroup = CovergroupOf(item);
   const std::string_view kind = std::visit(
       Overloaded{
@@ -1060,12 +1028,11 @@ void RequireCoverageItem(
       item);
   if (covergroup.value >= unit.covergroups.size() ||
       !unit.covergroups.IsPublished(covergroup)) {
-    lines.push_back(
+    throw InternalError(
         std::format(
             "hir verify: {} names a {} of covergroup {}, of which the unit "
             "holds no declaration",
             by(), kind, covergroup.value));
-    return;
   }
   const PublishedCovergroup& published = unit.covergroups.Published(covergroup);
   struct Place {
@@ -1086,7 +1053,7 @@ void RequireCoverageItem(
           }},
       item);
   if (position >= declared) {
-    lines.push_back(
+    throw InternalError(
         std::format(
             "hir verify: {} names {} {} of covergroup '{}', which declares no "
             "such {}",
@@ -1095,17 +1062,15 @@ void RequireCoverageItem(
   }
 }
 
-// Adds one line to `lines` where `item` is no item `through` declares or
-// extends one declaring it, which is how it reaches the items it names (LRM
-// 19.4.1).
+// `item` is one `through` declares, or one a covergroup it extends does, which
+// is how it reaches the items it names (LRM 19.4.1).
 void RequireItemThrough(
     const CompilationUnit& unit, CovergroupId through,
-    const CoverageItemRef& item, const auto& by,
-    std::vector<std::string>& lines) {
-  RequireCoverageItem(unit, item, by, lines);
+    const CoverageItemRef& item, const auto& by) {
+  RequireCoverageItem(unit, item, by);
   const CovergroupId owner = CovergroupOf(item);
   if (!IsOrExtends(unit, through, owner)) {
-    lines.push_back(
+    throw InternalError(
         std::format(
             "hir verify: {} names an item of covergroup {} through covergroup "
             "{}, which neither is nor extends it",
@@ -1113,43 +1078,39 @@ void RequireItemThrough(
   }
 }
 
-// Adds one line to `lines` for each item a use of a covergroup in `exprs`
-// names that is no item of that covergroup or of one it extends.
-void ReportCoverageItems(
-    const CompilationUnit& unit, const base::Arena<Expr, ExprId>& exprs,
-    const auto& where, std::vector<std::string>& lines) {
+// An item `expr` names of a covergroup it uses is one of that covergroup or of
+// one it extends.
+void VerifyCoverageItems(
+    const CompilationUnit& unit, const ArenaReaches& reaches,
+    const Expr& expr) {
   const auto check = [&](CovergroupId covergroup,
                          const std::optional<CoverageItemRef>& item) {
     if (item.has_value()) {
-      RequireItemThrough(unit, covergroup, *item, where, lines);
+      RequireItemThrough(unit, covergroup, *item, reaches.where);
     }
   };
-  for (const ExprId id : exprs.Ids()) {
-    const ExprData& data = exprs.Get(id).data;
-    if (const auto* call = std::get_if<CovergroupMethodCallExpr>(&data)) {
-      check(call->covergroup, call->item);
-    } else if (
-        const auto* options = std::get_if<CovergroupOptionsExpr>(&data)) {
-      check(options->covergroup, options->item);
-    }
+  if (const auto* call = std::get_if<CovergroupMethodCallExpr>(&expr.data)) {
+    check(call->covergroup, call->item);
+  } else if (
+      const auto* options = std::get_if<CovergroupOptionsExpr>(&expr.data)) {
+    check(options->covergroup, options->item);
   }
 }
 
-// Adds one line to `lines` for each class of the coverage library the unit
-// resolved members of that it holds no declaration of; a read of a class
-// closes over the classes it extends, which declare the rest of its members.
+// The unit holds a declaration of each class of the coverage library it
+// resolved members of; a read of a class closes over the classes it extends,
+// which declare the rest of its members.
 void VerifyCoverageLibrary(
-    const CompilationUnit& unit, const CoverageLibraryMembers& library,
-    std::vector<std::string>& lines) {
+    const CompilationUnit& unit, const CoverageLibraryMembers& library) {
   const auto by = [] { return std::string{"the coverage library"}; };
   for (const ClassId cls :
        {library.registry.cls, library.group_type.cls,
         library.group_instance.cls, library.item.cls, library.coverpoint.cls,
         library.cross.cls, library.selection.cls}) {
-    RequireDeclaration(unit, cls, by, lines);
+    RequireDeclaration(unit, cls, by);
   }
   for (const auto& entry : library.coverpoint_classes) {
-    RequireDeclaration(unit, entry.first, by, lines);
+    RequireDeclaration(unit, entry.first, by);
   }
 }
 
@@ -1158,8 +1119,7 @@ void VerifyCoverageLibrary(
 // out from the class embedding it and is counted by its coverpoints' classes,
 // and a unit lowering a covergroup makes and calls the coverage library's
 // classes.
-void VerifyClassReadsOfDeclarations(
-    const CompilationUnit& unit, std::vector<std::string>& lines) {
+void VerifyClassReadsOfDeclarations(const CompilationUnit& unit) {
   for (const ClassId id : unit.classes.Ids()) {
     if (!unit.classes.HasDeclaration(id)) continue;
     const ClassDeclaration& declared = unit.classes.Declaration(id);
@@ -1169,12 +1129,12 @@ void VerifyClassReadsOfDeclarations(
           support::DisplayOf(unit.classes.PathOf(id)));
     };
     if (declared.base.has_value()) {
-      RequireDeclaration(unit, *declared.base, by, lines);
+      RequireDeclaration(unit, *declared.base, by);
     }
     for (const ClassId iface : declared.implements) {
-      RequireDeclaration(unit, iface, by, lines);
+      RequireDeclaration(unit, iface, by);
     }
-    VerifyBehaviorsOf(unit, declared, by, lines);
+    VerifyBehaviorsOf(unit, declared, by);
   }
   for (const CovergroupId id : unit.covergroups.Ids()) {
     if (!unit.covergroups.IsPublished(id)) continue;
@@ -1184,55 +1144,70 @@ void VerifyClassReadsOfDeclarations(
           "covergroup '{}'", support::DisplayOf(unit.covergroups.PathOf(id)));
     };
     if (published.factory.has_value()) {
-      RequireDeclaration(unit, published.factory->owner, by, lines);
+      RequireDeclaration(unit, published.factory->owner, by);
     }
     for (const PublishedCoverpoint& point : published.coverpoints) {
-      RequireDeclaration(unit, point.library_class, by, lines);
+      RequireDeclaration(unit, point.library_class, by);
     }
   }
   if (unit.coverage_library.has_value()) {
-    VerifyCoverageLibrary(unit, *unit.coverage_library, lines);
+    VerifyCoverageLibrary(unit, *unit.coverage_library);
   }
 }
 
 // A synchronous drive landed on the instance its target is reached on names the
 // member access of the target that reaches it, under the selects the drive
 // wrote: the one expression evaluating the instance for both (LRM 14.16).
-void ReportDriveReceivers(
-    const base::Arena<Expr, ExprId>& exprs, const auto& where,
-    std::vector<std::string>& lines) {
-  for (const ExprId id : exprs.Ids()) {
-    const auto* assign = std::get_if<AssignExpr>(&exprs.Get(id).data);
-    if (assign == nullptr) continue;
-    const auto* deferred = std::get_if<NonBlockingEffect>(&assign->timing);
-    if (deferred == nullptr || !deferred->control.has_value()) continue;
-    const auto* drive = std::get_if<ClockingDriveControl>(&*deferred->control);
-    if (drive == nullptr) continue;
-    const auto* published = std::get_if<PublishedLanding>(&drive->landing);
-    if (published == nullptr) continue;
-    const auto* target = std::get_if<InstanceOfTarget>(&published->receiver);
-    if (target == nullptr) continue;
-    ExprId written = assign->lhs;
-    for (;;) {
-      const ExprData& data = exprs.Get(written).data;
-      if (const auto* sel = std::get_if<ElementSelectExpr>(&data)) {
-        written = sel->base_value;
-      } else if (const auto* range = std::get_if<RangeSelectExpr>(&data)) {
-        written = range->base_value;
-      } else {
-        break;
-      }
+void VerifyDriveReceiver(
+    const ArenaReaches& reaches, ExprId id, const Expr& expr) {
+  const auto* assign = std::get_if<AssignExpr>(&expr.data);
+  if (assign == nullptr) return;
+  const auto* deferred = std::get_if<NonBlockingEffect>(&assign->timing);
+  if (deferred == nullptr || !deferred->control.has_value()) return;
+  const auto* drive = std::get_if<ClockingDriveControl>(&*deferred->control);
+  if (drive == nullptr) return;
+  const auto* published = std::get_if<PublishedLanding>(&drive->landing);
+  if (published == nullptr) return;
+  const auto* target = std::get_if<InstanceOfTarget>(&published->receiver);
+  if (target == nullptr) return;
+  ExprId written = assign->lhs;
+  for (;;) {
+    const ExprData& data = reaches.exprs->Get(written).data;
+    if (const auto* sel = std::get_if<ElementSelectExpr>(&data)) {
+      written = sel->base_value;
+    } else if (const auto* range = std::get_if<RangeSelectExpr>(&data)) {
+      written = range->base_value;
+    } else {
+      break;
     }
-    if (written != target->access ||
-        !std::holds_alternative<InterfaceMemberAccessExpr>(
-            exprs.Get(written).data)) {
-      lines.push_back(
-          std::format(
-              "in {}: the drive (expression {}) is landed on the instance "
-              "expression {} reaches, which is not the member access of its "
-              "target",
-              where(), id.value, target->access.value));
+  }
+  if (written != target->access ||
+      !std::holds_alternative<InterfaceMemberAccessExpr>(
+          reaches.exprs->Get(written).data)) {
+    throw InternalError(
+        std::format(
+            "hir verify: the drive (expression {}) in {} is landed on the "
+            "instance expression {} reaches, which is not the member access of "
+            "its target",
+            id.value, reaches.where(), target->access.value));
+  }
+}
+
+// Each expression of one arena holds what one node states by itself, once every
+// reach into the arena is counted. An expression nothing reaches is evaluated
+// by nothing, so what it would read is read by nothing.
+void VerifyNodes(const CompilationUnit& unit, const ArenaReaches& reaches) {
+  diag::FailureContext at(source::SpanId{});
+  for (const ExprId id : reaches.exprs->Ids()) {
+    const Expr& expr = reaches.exprs->Get(id);
+    at.MoveTo(expr.span);
+    VerifyReachedOnce(reaches, id, expr);
+    if (!reaches.at.at(id.value).empty()) {
+      VerifyClassReads(unit, reaches, id, expr);
+      VerifyNamespaceMembers(unit, reaches, id, expr);
     }
+    VerifyDriveReceiver(reaches, id, expr);
+    VerifyCoverageItems(unit, reaches, expr);
   }
 }
 
@@ -1243,8 +1218,8 @@ void ReportDriveReceivers(
 void VerifyBody(
     const CompilationUnit& unit, const ProceduralBody& body,
     std::span<const StmtId> entered_at, const auto& reach_from_owner,
-    const auto& where, std::vector<std::string>& lines) {
-  ArenaReaches reaches{body};
+    const auto& where) {
+  ArenaReaches reaches{body, where};
   for (const StmtId id : entered_at) {
     ReachFromStmt(body, reaches, id);
   }
@@ -1262,17 +1237,13 @@ void VerifyBody(
     }
   }
   reach_from_owner(reaches);
-  Report(reaches, where, lines);
-  ReportClassReads(unit, reaches, where, lines);
-  ReportNamespaceMembers(unit, reaches, where, lines);
-  ReportDriveReceivers(body.exprs, where, lines);
-  ReportCoverageItems(unit, body.exprs, where, lines);
+  VerifyNodes(unit, reaches);
 }
 
 void VerifySubroutine(
     const CompilationUnit& unit, const SubroutineDecl& subroutine,
-    const auto& reach_from_owner, const auto& where,
-    std::vector<std::string>& lines) {
+    const auto& reach_from_owner, const auto& where) {
+  const diag::FailureContext at(subroutine.span);
   // A prototype states a signature and has no statement to enter at (LRM
   // 8.21).
   const std::vector<StmtId> entered_at =
@@ -1287,15 +1258,15 @@ void VerifySubroutine(
             ReachFrom(reaches, std::nullopt, "a subroutine"));
         reach_from_owner(reaches);
       },
-      where, lines);
-  ReportNamespaceFormals(unit, subroutine, where, lines);
+      where);
+  VerifyNamespaceFormals(unit, subroutine, where);
 }
 
 void VerifyClass(
-    const CompilationUnit& unit, const ReplicatedClass& replicated,
-    std::vector<std::string>& lines) {
+    const CompilationUnit& unit, const ReplicatedClass& replicated) {
   const ClassId id = replicated.id;
   const ClassDecl& cls = replicated.code;
+  const diag::FailureContext at(cls.span);
   const auto owner = [&] {
     return std::format(
         "class '{}' in unit '{}'", support::DisplayOf(unit.classes.PathOf(id)),
@@ -1305,24 +1276,29 @@ void VerifyClass(
     const SubroutineDecl& decl = cls.methods.Get(method);
     VerifySubroutine(
         unit, decl, [](ArenaReaches&) {},
-        [&] { return std::format("method '{}' of {}", decl.name, owner()); },
-        lines);
+        [&] { return std::format("method '{}' of {}", decl.name, owner()); });
   }
   VerifySubroutine(
       unit, cls.constructor,
       [&](ArenaReaches& reaches) {
         const auto from_base =
             ReachFrom(reaches, std::nullopt, "a base constructor call");
-        for (const ExprId argument : cls.base_call.arguments) {
-          from_base(argument, OperandSlot::kOperand);
+        {
+          const diag::FailureContext in_base_call(cls.base_call.span);
+          for (const ExprId argument : cls.base_call.arguments) {
+            from_base(argument, OperandSlot::kOperand);
+          }
         }
+        // The constructor runs each initializer, and the class is where it is
+        // written.
+        const diag::FailureContext in_class(cls.span);
         const auto from_init =
             ReachFrom(reaches, std::nullopt, "a property initializer");
         for (const FieldInit& init : cls.field_inits) {
           from_init(init.value, OperandSlot::kOperand);
         }
       },
-      [&] { return std::format("the constructor of {}", owner()); }, lines);
+      [&] { return std::format("the constructor of {}", owner()); });
   VerifyBody(
       unit, cls.static_init, {},
       [&](ArenaReaches& reaches) {
@@ -1332,8 +1308,7 @@ void VerifyClass(
           from_init(init.value, OperandSlot::kOperand);
         }
       },
-      [&] { return std::format("the static initializers of {}", owner()); },
-      lines);
+      [&] { return std::format("the static initializers of {}", owner()); });
 }
 
 void ReachBinElements(std::span<const ExprId> elements, const auto& reach) {
@@ -1417,14 +1392,13 @@ void ReachCross(const Cross& cross, const auto& reach) {
   }
 }
 
-// Adds one line to `lines` for each item `group` names that its declaration
-// or a covergroup it extends lacks: a cross's coverpoints, a coverpoint
-// `binsof` selects and the construct whose bins it selects, and what an item
-// replaces, which is an item of the same kind of a covergroup it extends (LRM
-// 19.4.1). Its own declaration publishes as many items as it declares.
+// Each item `group` names is one its declaration or a covergroup it extends
+// has: a cross's coverpoints, a coverpoint `binsof` selects and the construct
+// whose bins it selects, and what an item replaces, which is an item of the
+// same kind of a covergroup it extends (LRM 19.4.1). Its own declaration
+// publishes as many items as it declares.
 void VerifyCovergroupItems(
-    const CompilationUnit& unit, CovergroupId id, const CovergroupDecl& group,
-    std::vector<std::string>& lines) {
+    const CompilationUnit& unit, CovergroupId id, const CovergroupDecl& group) {
   const auto by = [&] {
     return std::format(
         "covergroup '{}' in unit '{}'",
@@ -1433,7 +1407,7 @@ void VerifyCovergroupItems(
   const PublishedCovergroup& published = unit.covergroups.Published(id);
   if (published.coverpoints.size() != group.coverpoints.size() ||
       published.cross_count != group.crosses.size()) {
-    lines.push_back(
+    throw InternalError(
         std::format(
             "hir verify: {} publishes {} coverpoints and {} crosses and "
             "declares {} and {}",
@@ -1441,12 +1415,12 @@ void VerifyCovergroupItems(
             group.coverpoints.size(), group.crosses.size()));
   }
   const auto named = [&](const CoverageItemRef& item) {
-    RequireItemThrough(unit, id, item, by, lines);
+    RequireItemThrough(unit, id, item, by);
   };
   const auto replaced = [&](const CoverageItemRef& item) {
     named(item);
     if (CovergroupOf(item) == id) {
-      lines.push_back(
+      throw InternalError(
           std::format(
               "hir verify: {} replaces an item of its own declaration", by()));
     }
@@ -1463,7 +1437,7 @@ void VerifyCovergroupItems(
       if (binsof == nullptr) continue;
       named(binsof->point);
       if (!std::ranges::contains(cross.targets, binsof->point)) {
-        lines.push_back(
+        throw InternalError(
             std::format(
                 "hir verify: {} selects the bins of a coverpoint its cross "
                 "does not cross",
@@ -1473,7 +1447,7 @@ void VerifyCovergroupItems(
           binsof->point.coverpoint.value < group.coverpoints.size() &&
           binsof->construct->value >=
               group.coverpoints.Get(binsof->point.coverpoint).bins.size()) {
-        lines.push_back(
+        throw InternalError(
             std::format(
                 "hir verify: {} selects the bins of construct {}, which its "
                 "coverpoint lacks",
@@ -1486,10 +1460,10 @@ void VerifyCovergroupItems(
 // A covergroup holds every expression it evaluates in its own body, outside any
 // statement: what it samples, its bins, its options and its sampling event.
 void VerifyCovergroup(
-    const CompilationUnit& unit, const ReplicatedCovergroup& replicated,
-    std::vector<std::string>& lines) {
+    const CompilationUnit& unit, const ReplicatedCovergroup& replicated) {
   const CovergroupId id = replicated.id;
   const CovergroupDecl& group = replicated.code;
+  const diag::FailureContext at(group.span);
   VerifyBody(
       unit, group.body, {},
       [&](ArenaReaches& reaches) {
@@ -1526,10 +1500,9 @@ void VerifyCovergroup(
         return std::format(
             "covergroup '{}' in unit '{}'",
             support::DisplayOf(unit.covergroups.PathOf(id)), unit.name);
-      },
-      lines);
+      });
 
-  VerifyCovergroupItems(unit, id, group, lines);
+  VerifyCovergroupItems(unit, id, group);
 }
 
 void ReachFromDataObjects(ArenaReaches& reaches, const StructuralScope& scope) {
@@ -1613,6 +1586,7 @@ void ReachFromConnections(ArenaReaches& reaches, const StructuralScope& scope) {
   }
   const auto from_port = ReachFrom(reaches, std::nullopt, "a port connection");
   for (const PortConnection& connection : scope.port_connections) {
+    const diag::FailureContext at(connection.span);
     std::visit(
         Overloaded{
             [&](const DataPortConnection& data) {
@@ -1638,6 +1612,7 @@ void ReachFromConnections(ArenaReaches& reaches, const StructuralScope& scope) {
   }
   const auto from_join = ReachFrom(reaches, std::nullopt, "a net join");
   for (const NetJoin& join : scope.net_joins) {
+    const diag::FailureContext at(join.span);
     for (const NetSide& side : join.sides) {
       for (const ExprId operand : side) {
         from_join(operand, OperandSlot::kOperand);
@@ -1650,8 +1625,7 @@ void ReachFromConnections(ArenaReaches& reaches, const StructuralScope& scope) {
 // declaration states, so it names one of its alternatives, and there is one
 // such entry per object its dimensions count out.
 void VerifyInstanceMembers(
-    const StructuralScope& scope, const std::string& label,
-    std::vector<std::string>& lines) {
+    const StructuralScope& scope, const std::string& label) {
   for (const InstanceMemberId id : scope.instance_members.Ids()) {
     const InstanceMemberDecl& instance = scope.instance_members.Get(id);
     std::size_t objects = 1;
@@ -1664,7 +1638,7 @@ void VerifyInstanceMembers(
           return alternative < instance.alternatives.size();
         });
     if (!every_one_built) {
-      lines.push_back(
+      throw InternalError(
           std::format(
               "hir verify: instance member '{}' of {} says how {} of its {} "
               "objects are built, from {} alternatives",
@@ -1701,8 +1675,8 @@ auto ValuesHandedTo(const StructuralScope& scope) -> std::size_t {
 // 27.4).
 void VerifyConstruction(
     const CompilationUnit& unit, const StructuralScope& scope,
-    const ScopeConstruction& built, const std::string& label,
-    std::vector<std::string>& lines) {
+    const ScopeConstruction& built, const std::string& label) {
+  const diag::FailureContext at(scope.span);
   bool makes_each_object =
       built.instances.size() == scope.instance_members.size();
   for (const InstanceMemberId m : scope.instance_members.Ids()) {
@@ -1711,24 +1685,23 @@ void VerifyConstruction(
                                  scope.instance_members.Get(m).taken.size();
   }
   if (!makes_each_object) {
-    lines.push_back(
+    throw InternalError(
         std::format(
             "hir verify: the construction of {} makes other than one child "
             "per object of each instance member",
             label));
   }
   if (built.generates.size() != scope.generates.size()) {
-    lines.push_back(
+    throw InternalError(
         std::format(
             "hir verify: the construction of {} builds {} generates of its {}",
             label, built.generates.size(), scope.generates.size()));
-    return;
   }
   for (const GenerateId id : scope.generates.Ids()) {
     const std::vector<BlockConstruction>& constructions =
         built.generates[id.value];
-    const auto says = [&](std::string_view what) {
-      lines.push_back(
+    const auto refuse = [&](std::string_view what) {
+      throw InternalError(
           std::format(
               "hir verify: the construction of generate {} of {} {}", id.value,
               label, what));
@@ -1742,7 +1715,7 @@ void VerifyConstruction(
             [&](const SingleBlock&) {
               if (constructions.size() != 1 ||
                   !constructions.front().body.has_value()) {
-                says("builds other than its one block");
+                refuse("builds other than its one block");
               }
             },
             [&](const BlocksRepeat&) {
@@ -1751,7 +1724,7 @@ void VerifyConstruction(
                       constructions, [](const BlockConstruction& p) {
                         return !p.body.has_value();
                       })) {
-                says("counts out a block of no body");
+                refuse("counts out a block of no body");
               }
             },
             [&](const BlocksChoose& chosen) {
@@ -1760,24 +1733,23 @@ void VerifyConstruction(
                       constructions, [](const BlockConstruction& p) {
                         return p.body.has_value();
                       }) > 1) {
-                says("builds other than one of the alternatives written");
+                refuse("builds other than one of the alternatives written");
               }
             }},
         scope.generates.Get(id).counting);
     for (const BlockConstruction& construction : constructions) {
       if (!construction.body.has_value()) continue;
       if (construction.body->value >= unit.block_bodies.size()) {
-        says("builds a body the unit does not hold");
-        continue;
+        refuse("builds a body the unit does not hold");
       }
       const StructuralScope& body =
           unit.block_bodies.Get(*construction.body).scope;
       if (ValuesHandedTo(body) != handed) {
-        says("builds a body handed other than its loop's index");
+        refuse("builds a body handed other than its loop's index");
       }
       VerifyConstruction(
           unit, body, construction.built,
-          std::format("block body {}", construction.body->value), lines);
+          std::format("block body {}", construction.body->value));
     }
   }
 }
@@ -1788,8 +1760,7 @@ void VerifyConstruction(
 // named by what that scope published, so the reader's code states nothing of
 // which body that scope is.
 void VerifyRoutesStayOrPublish(
-    const StructuralScope& scope, const std::string& label,
-    std::vector<std::string>& lines) {
+    const StructuralScope& scope, const std::string& label) {
   const auto in_own_scope = [](const auto& route) {
     const auto* base = std::get_if<InUnitBase>(&route.base);
     return base != nullptr && base->hops.value == 0 && route.steps.empty();
@@ -1801,7 +1772,7 @@ void VerifyRoutesStayOrPublish(
             [](const PublishedMemberLeaf&) { return false; }},
         route.leaf);
     if (own_identity && !in_own_scope(route)) {
-      lines.push_back(
+      throw InternalError(
           std::format(
               "hir verify: a route of {} names a declaration by its own "
               "scope's identity, from outside that scope",
@@ -1815,7 +1786,7 @@ void VerifyRoutesStayOrPublish(
             [](const PublishedDisableTargetLeaf&) { return false; }},
         route.leaf);
     if (own_identity && !in_own_scope(route)) {
-      lines.push_back(
+      throw InternalError(
           std::format(
               "hir verify: a disable route of {} names a target by its own "
               "scope's identity, from outside that scope",
@@ -1828,8 +1799,9 @@ void VerifyRoutesStayOrPublish(
 // the name of every scope and body under it, and there are few scopes.
 void VerifyScope(
     const CompilationUnit& unit, const StructuralScope& scope,
-    const std::string& label, std::vector<std::string>& lines) {
-  ArenaReaches reaches{scope};
+    const std::string& label) {
+  const diag::FailureContext at(scope.span);
+  ArenaReaches reaches{scope, [&] { return label; }};
   ReachFromDataObjects(reaches, scope);
   const auto reach_delay3 = [](const Delay3& delay, const auto& from) {
     std::visit(
@@ -1851,6 +1823,7 @@ void VerifyScope(
   const auto from_assign =
       ReachFrom(reaches, std::nullopt, "a continuous assignment");
   for (const ContinuousAssign& assign : scope.continuous_assigns) {
+    const diag::FailureContext at_assign(assign.span);
     from_assign(assign.lhs, OperandSlot::kOperand);
     from_assign(assign.rhs, OperandSlot::kOperand);
     if (assign.delay.has_value()) {
@@ -1865,6 +1838,7 @@ void VerifyScope(
     ReachSensitivity(output.writes, from_gate);
   };
   for (const GateInstance& gate : scope.gate_instances) {
+    const diag::FailureContext at_gate(gate.span);
     std::visit(
         Overloaded{
             [&](const NInputGate& g) {
@@ -1901,8 +1875,10 @@ void VerifyScope(
     from_clocking(delay.duration, OperandSlot::kOperand);
   };
   for (const ClockingBlockDecl& clocking : scope.clocking_blocks) {
+    const diag::FailureContext at_clocking(clocking.span);
     ReachEventControl(clocking.event, OperandSlot::kOperand, from_clocking);
     for (const Clockvar& clockvar : clocking.clockvars) {
+      const diag::FailureContext at_clockvar(clockvar.span);
       from_clocking(clockvar.signal, OperandSlot::kOperand);
       ReachSensitivity(clockvar.signal_reads, from_clocking);
       if (clockvar.input.has_value()) {
@@ -1933,14 +1909,13 @@ void VerifyScope(
       }
     }
   }
-  Report(reaches, [&] { return label; }, lines);
-  ReportClassReads(unit, reaches, [&] { return label; }, lines);
-  ReportNamespaceMembers(unit, reaches, [&] { return label; }, lines);
-  VerifyInstanceMembers(scope, label, lines);
-  VerifyRoutesStayOrPublish(scope, label, lines);
+  VerifyNodes(unit, reaches);
+  VerifyInstanceMembers(scope, label);
+  VerifyRoutesStayOrPublish(scope, label);
 
   for (const ProcessId id : scope.processes.Ids()) {
     const Process& process = scope.processes.Get(id);
+    const diag::FailureContext at_process(process.span);
     const std::vector<StmtId> entered_at{process.root_stmt};
     VerifyBody(
         unit, process.body, entered_at,
@@ -1967,20 +1942,19 @@ void VerifyScope(
                   }},
               process.kind);
         },
-        [&] { return std::format("process {} of {}", id.value, label); },
-        lines);
+        [&] { return std::format("process {} of {}", id.value, label); });
   }
   for (const SubroutineDecl& subroutine : scope.structural_subroutines) {
     VerifySubroutine(
         unit, subroutine, [](ArenaReaches&) {},
         [&] {
           return std::format("subroutine '{}' of {}", subroutine.name, label);
-        },
-        lines);
+        });
   }
   for (const ConcurrentAssertionId id : scope.concurrent_assertions.Ids()) {
     const ConcurrentAssertionDecl& declared =
         scope.concurrent_assertions.Get(id);
+    const diag::FailureContext at_assertion(declared.span);
     // The action is entered at whichever arm an outcome selects (LRM 16.14).
     std::vector<StmtId> entered_at;
     const auto arm = [&](const std::optional<ActionStatement>& action) {
@@ -2013,8 +1987,7 @@ void VerifyScope(
         },
         [&] {
           return std::format("concurrent assertion {} of {}", id.value, label);
-        },
-        lines);
+        });
   }
 }
 
@@ -2022,44 +1995,34 @@ void VerifyScope(
 
 void Verify(
     const CompilationUnit& unit, const ScopeConstruction& construction) {
-  std::vector<std::string> lines;
-  VerifyScope(
-      unit, unit.root_scope,
-      std::format("the root scope of unit '{}'", unit.name), lines);
+  // What the unit holds of other units' declarations is written nowhere in it,
+  // so a fault in that stands at the unit.
+  const diag::FailureContext at(unit.root_scope.span);
+  const std::string root =
+      std::format("the root scope of unit '{}'", unit.name);
+  VerifyScope(unit, unit.root_scope, root);
   for (const BlockBodyId id : unit.block_bodies.Ids()) {
     VerifyScope(
         unit, unit.block_bodies.Get(id).scope,
-        std::format("block body {} of unit '{}'", id.value, unit.name), lines);
+        std::format("block body {} of unit '{}'", id.value, unit.name));
   }
-  VerifyConstruction(
-      unit, unit.root_scope, construction,
-      std::format("the root scope of unit '{}'", unit.name), lines);
+  VerifyConstruction(unit, unit.root_scope, construction, root);
   const auto verify_replicated = [&](const StructuralScope& scope) {
     for (const ReplicatedClass& cls : scope.replicated_classes) {
-      VerifyClass(unit, cls, lines);
+      VerifyClass(unit, cls);
     }
     for (const ReplicatedCovergroup& covergroup :
          scope.replicated_covergroups) {
-      VerifyCovergroup(unit, covergroup, lines);
+      VerifyCovergroup(unit, covergroup);
     }
   };
   verify_replicated(unit.root_scope);
   for (const BlockBodyId id : unit.block_bodies.Ids()) {
     verify_replicated(unit.block_bodies.Get(id).scope);
   }
-  VerifyClassReadsOfDeclarations(unit, lines);
-  VerifyNamespaceDefinition(unit, lines);
-  VerifyDeclaredDefaults(unit, lines);
-  std::string report;
-  for (const std::string& line : lines) {
-    if (!report.empty()) {
-      report += '\n';
-    }
-    report += line;
-  }
-  if (!lines.empty()) {
-    throw InternalError(report);
-  }
+  VerifyClassReadsOfDeclarations(unit);
+  VerifyNamespaceDefinition(unit);
+  VerifyDeclaredDefaults(unit);
 }
 
 }  // namespace lyra::hir

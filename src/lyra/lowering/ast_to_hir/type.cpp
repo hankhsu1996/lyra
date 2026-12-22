@@ -30,6 +30,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/class_decl.hpp"
 #include "lyra/hir/integral_constant.hpp"
@@ -842,22 +843,17 @@ auto IntroducingOf(const slang::ast::Symbol& member)
 // is called on (LRM 18.5.10). A `pure` block states only that every class
 // extending it defines one (LRM 18.5.1).
 auto LowerConstraintBlockDecl(
-    UnitLowerer& unit_lowerer, const slang::ast::ClassType& cls,
-    const slang::ast::ConstraintBlockSymbol& block,
-    const WalkFrame& class_frame, source::Span span)
-    -> diag::Result<hir::SubroutineDecl> {
-  auto void_type =
-      unit_lowerer.InternType(cls.getCompilation().getVoidType(), span);
-  if (!void_type) return std::unexpected(std::move(void_type.error()));
+    UnitLowerer& unit_lowerer, const slang::ast::ConstraintBlockSymbol& block,
+    const WalkFrame& class_frame) -> diag::Result<hir::SubroutineDecl> {
+  const auto [body_owner, declared_at] = unit_lowerer.EnterOwner(block);
+  const diag::FailureContext at(declared_at);
   hir::ProceduralBody body;
   ProcessLowerer lowerer(unit_lowerer, block);
   OpenProceduralScope root{
       unit_lowerer.LookupProceduralScope(block),
       hir::ProceduralScopeKind::kConstraintBlock, NameInAPath(block)};
   const WalkFrame frame =
-      class_frame
-          .WithProceduralBody(&body, unit_lowerer.EnterOwner(block).owner)
-          .WithOpenScope(&root);
+      class_frame.WithProceduralBody(&body, body_owner).WithOpenScope(&root);
   const bool is_pure = block.flags.has(slang::ast::ConstraintBlockFlags::Pure);
   const bool is_static =
       block.flags.has(slang::ast::ConstraintBlockFlags::Static);
@@ -872,7 +868,7 @@ auto LowerConstraintBlockDecl(
                 hir::ConstraintStmt{
                     .constraints =
                         body.constraints.Add(*std::move(constraints))},
-            .span = frame.InternSpan(span)});
+            .span = declared_at});
   }
   body.root_scope = frame.SealScope(std::move(root));
 
@@ -880,13 +876,13 @@ auto LowerConstraintBlockDecl(
       .name = std::string{block.name},
       .kind = is_static ? hir::SubroutineKind::kStaticConstraintBlock
                         : hir::SubroutineKind::kConstraintBlock,
-      .result_type = *void_type,
+      .result_type = unit_lowerer.Unit().builtins.void_type,
       .params = {},
       .result_var = std::nullopt,
       .body = std::move(body),
       .root_stmt = root_stmt,
       .summary = {},
-      .span = frame.InternSpan(span)};
+      .span = declared_at};
 }
 
 // The bodies of a class whose static variables the class keeps (LRM 6.21): its
@@ -1180,6 +1176,7 @@ auto UnitLowerer::InternOwnClass(
   auto decl_owner = std::make_unique<hir::ClassDecl>();
   hir::ClassDecl& decl = *decl_owner;
   decl.span = EnterOwner(cls).declared_at;
+  const diag::FailureContext at(decl.span);
   decl.fixed_name = FixedNameOf(cls);
 
   // A class is the declaration scope that owns the lexical scopes of every
@@ -1661,6 +1658,7 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
     -> hir::ClassDecl {
   const slang::ast::ClassType& cls = *pending.cls;
   hir::ClassDecl& decl = *pending.decl;
+  const diag::FailureContext at(decl.span);
   // What lowering the class's body states or refuses without a span of its
   // own stands at the class.
   const source::Span span = frontend::PointSpanOf(cls.location);
@@ -1726,8 +1724,7 @@ auto UnitLowerer::PopulateClassBody(PendingClassBody& pending)
   }
 
   for (const auto* block : members.constraint_blocks) {
-    auto block_decl =
-        LowerConstraintBlockDecl(*this, cls, *block, class_frame, span);
+    auto block_decl = LowerConstraintBlockDecl(*this, *block, class_frame);
     if (!block_decl) {
       Report(std::move(block_decl.error()));
       continue;

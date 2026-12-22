@@ -27,8 +27,9 @@ struct CompilationUnit;
 enum class Checks : std::uint8_t { kEveryBuild, kAll };
 
 // Checks what this layer states about the bodies of a unit in the phase it is
-// in, making `checks`, and throws InternalError naming the body that breaks it
-// and `when` the unit was checked.
+// in, making `checks`, and throws InternalError at the first node that breaks
+// it, placed where the source wrote that node, naming the body it is in and
+// `when` the unit was checked.
 //
 // A body's result type is its call protocol, so a body that is not a coroutine
 // returns to its caller before anything else runs and cannot suspend: nothing

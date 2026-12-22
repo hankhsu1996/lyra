@@ -22,6 +22,7 @@
 #include "lyra/mir/referenced_declarations.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/mir/visit.hpp"
 #include "lyra/statistics/statistics.hpp"
 
 namespace lyra::mir {
@@ -74,7 +75,7 @@ auto TallestExpression(const Block& block) -> std::uint64_t {
     return height.at(id.value);
   };
   std::uint64_t tallest = 0;
-  for (const ExprId root : block.exprs.Ids()) {
+  VisitExprs(block, [&](ExprId root, const Expr&) {
     // An expression is visited twice: once to reach its operands, and once
     // they are measured, to measure it.
     std::vector<std::pair<ExprId, bool>> unvisited{{root, false}};
@@ -101,7 +102,7 @@ auto TallestExpression(const Block& block) -> std::uint64_t {
       height_of(id) = measured;
       tallest = std::max(tallest, measured);
     }
-  }
+  });
   return tallest;
 }
 

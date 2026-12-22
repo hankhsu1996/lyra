@@ -10,6 +10,7 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/mir/closure_decl.hpp"
 #include "lyra/mir/closure_signature.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -419,6 +420,7 @@ class RetainedWalk {
   // reaches first.
   void Retains(const Block& in, ExprId id, bool chosen) {
     const Expr& expr = in.exprs.Get(id);
+    const diag::FailureContext at(expr.span);
     if (IsPlace(expr.data)) {
       LiesIn(in, id, chosen);
     } else if (!ReachesStaticObject(expr.type, chosen)) {

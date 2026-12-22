@@ -26,6 +26,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/conversion.hpp"
 #include "lyra/hir/expr.hpp"
@@ -462,6 +463,8 @@ auto LowerSubroutineDeclImpl(
     UnitLowerer& unit_lowerer, const slang::ast::SubroutineSymbol& sym,
     WalkFrame frame, const slang::ast::Expression* base_call_ast)
     -> diag::Result<SubroutineLoweringResult> {
+  const auto [body_owner, declared_at] = unit_lowerer.EnterOwner(sym);
+  const diag::FailureContext at(declared_at);
   auto return_type_or = unit_lowerer.InternType(
       sym.getReturnType(), frontend::PointSpanOf(sym.location));
   if (!return_type_or) {
@@ -491,7 +494,6 @@ auto LowerSubroutineDeclImpl(
   OpenProceduralScope root{
       unit_lowerer.LookupProceduralScope(sym),
       ToHirProceduralScopeKind(sym.subroutineKind), NameInAPath(sym)};
-  const auto [body_owner, declared_at] = unit_lowerer.EnterOwner(sym);
   const WalkFrame body_frame =
       frame.WithProceduralBody(&body, body_owner).WithOpenScope(&root);
 
@@ -740,6 +742,7 @@ auto LowerEvaluatorDecl(
   const WalkFrame body_frame =
       frame.WithProceduralBody(&body, frame.source_owner).WithOpenScope(&root);
   const source::SpanId declared_at = body_frame.InternSpan(span);
+  const diag::FailureContext at(declared_at);
   std::vector<hir::SubroutineParam> params;
   params.reserve(parameters.size());
   for (const slang::ast::FormalArgumentSymbol* parameter : parameters) {
@@ -901,6 +904,8 @@ auto LowerConstructorDecl(
 auto LowerMethodPrototypeDecl(
     UnitLowerer& unit_lowerer, const slang::ast::MethodPrototypeSymbol& proto,
     WalkFrame class_frame) -> diag::Result<hir::SubroutineDecl> {
+  const auto [body_owner, declared_at] = unit_lowerer.EnterOwner(proto);
+  const diag::FailureContext at(declared_at);
   auto return_type_or = unit_lowerer.InternType(
       proto.getReturnType(), frontend::PointSpanOf(proto.location));
   if (!return_type_or) {
@@ -918,7 +923,6 @@ auto LowerMethodPrototypeDecl(
   OpenProceduralScope root{
       class_frame.ProceduralScopes().Declare(),
       ToHirProceduralScopeKind(proto.subroutineKind), NameInAPath(proto)};
-  const auto [body_owner, declared_at] = unit_lowerer.EnterOwner(proto);
   const WalkFrame body_frame =
       class_frame.WithProceduralBody(&body, body_owner).WithOpenScope(&root);
 

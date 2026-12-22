@@ -17,6 +17,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/registry.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/assertion.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
@@ -396,6 +397,7 @@ class Compiler {
   // nonempty match of it ends.
   auto Sequence(hir::SequenceExprId id, const Edges& then) -> Entry {
     const hir::SequenceExpr& expr = body_->sequence_exprs.Get(id);
+    const diag::FailureContext at(expr.span);
     return std::visit(
         Overloaded{
             [&](const hir::SequenceBoolean& boolean) {
@@ -728,6 +730,7 @@ class Compiler {
   // The property `id` states.
   auto Property(hir::PropertyExprId id) -> PropertyNodeId {
     const hir::PropertyExpr& expr = body_->property_exprs.Get(id);
+    const diag::FailureContext at(expr.span);
     return std::visit(
         Overloaded{
             [&](const hir::PropertySequence& sequence) {

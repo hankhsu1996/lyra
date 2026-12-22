@@ -135,8 +135,7 @@ auto LowerConditionalExpr(
     Lowerer& lowerer, WalkFrame frame,
     const slang::ast::ConditionalExpression& cond, source::Span span)
     -> diag::Result<hir::Expr> {
-  auto clauses_or =
-      LowerConditionClauses(lowerer, frame, cond.conditions, span);
+  auto clauses_or = LowerConditionClauses(lowerer, frame, cond.conditions);
   if (!clauses_or) return std::unexpected(std::move(clauses_or.error()));
   auto then_or = lowerer.LowerExpr(cond.left(), frame);
   if (!then_or) return std::unexpected(std::move(then_or.error()));

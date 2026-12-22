@@ -11,6 +11,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/case_keyword.hpp"
 #include "lyra/hir/packed_layout.hpp"
 #include "lyra/hir/pattern.hpp"
@@ -128,6 +129,7 @@ void CollectPatternTests(
     Lowerer& lowerer, const Subject& subject, hir::PatternId pattern_id,
     hir::CaseKeyword keyword, std::vector<Evaluation>& tests) {
   const hir::Pattern& pattern = lowerer.HirPatterns().Get(pattern_id);
+  const diag::FailureContext in_pattern(pattern.span);
   std::visit(
       Overloaded{
           [](const hir::WildcardPattern&) {},
@@ -138,13 +140,16 @@ void CollectPatternTests(
           // of its bits.
           [&](const hir::ConstantPattern& c) {
             tests.emplace_back(
-                [&lowerer, subject, keyword, value = c.value](
+                [&lowerer, subject, keyword, value = c.value,
+                 span = pattern.span](
                     const WalkFrame& at) -> diag::Result<mir::ExprId> {
+                  const diag::FailureContext in_constant(span);
+                  const WalkFrame written = at.WithSpan(span);
                   auto& owner = lowerer.Owner();
                   auto& unit = owner.Unit();
-                  mir::Builder block = at.Builder();
+                  mir::Builder block = written.Builder();
                   auto constant_or =
-                      lowerer.LowerExpr(lowerer.HirExprs().Get(value), at);
+                      lowerer.LowerExpr(lowerer.HirExprs().Get(value), written);
                   if (!constant_or) {
                     return std::unexpected(std::move(constant_or.error()));
                   }
@@ -161,10 +166,11 @@ void CollectPatternTests(
           [&](const hir::TaggedPattern& tagged) {
             tests.emplace_back(
                 [&lowerer, subject, keyword, of = pattern.subject_type,
-                 member = tagged.member_index](
+                 member = tagged.member_index, span = pattern.span](
                     const WalkFrame& at) -> diag::Result<mir::ExprId> {
+                  const diag::FailureContext in_tag(span);
                   auto& owner = lowerer.Owner();
-                  mir::Builder block = at.Builder();
+                  mir::Builder block = at.WithSpan(span).Builder();
                   return BuildHoldsMember(
                       owner, block, Read(owner, block, subject), of, member,
                       keyword);
@@ -199,7 +205,8 @@ void BindPatternIdentifiers(
     const Subject& subject, hir::PatternId pattern_id) {
   auto& owner = lowerer.Owner();
   const hir::Pattern& pattern = lowerer.HirPatterns().Get(pattern_id);
-  mir::Builder assigned = matched.Builder();
+  const diag::FailureContext in_pattern(pattern.span);
+  mir::Builder assigned = matched.WithSpan(pattern.span).Builder();
   std::visit(
       Overloaded{
           [&](const hir::WildcardPattern&) {},
@@ -209,7 +216,8 @@ void BindPatternIdentifiers(
             const mir::LocalId local = matched.bindings->DeclareNamed(
                 PatternOrigin{.pattern = pattern_id}, variable.name, type);
 
-            mir::Builder declared = declared_in.Builder();
+            mir::Builder declared =
+                declared_in.WithSpan(pattern.span).Builder();
             declared.AppendStmt(
                 mir::LocalDeclStmt{
                     .target = local,

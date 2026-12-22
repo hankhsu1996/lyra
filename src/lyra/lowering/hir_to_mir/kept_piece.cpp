@@ -9,6 +9,7 @@
 #include "lyra/base/arena.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/conversion.hpp"
 #include "lyra/hir/operands.hpp"
 #include "lyra/hir/primary.hpp"
@@ -265,6 +266,7 @@ struct PieceWalk {
 
   [[nodiscard]] auto Answer(hir::ExprId id) const -> PastAnswer {
     const hir::Expr& expr = arenas->exprs->Get(id);
+    const diag::FailureContext at(expr.span);
     return std::visit(
         Overloaded{
             [&](const hir::PrimaryExpr& p) { return AnswerOfPrimary(p.data); },
@@ -358,7 +360,9 @@ auto PiecesOf(const OperandArenas& arenas, hir::ExprId call)
     -> std::vector<KeptPiece> {
   std::vector<KeptPiece> kept;
   const PieceWalk walk{.arenas = &arenas, .kept = &kept};
-  const hir::ExprId subject = SampledOperandOf(arenas.exprs->Get(call));
+  const hir::Expr& expr = arenas.exprs->Get(call);
+  const diag::FailureContext at(expr.span);
+  const hir::ExprId subject = SampledOperandOf(expr);
   if (IsKept(walk.Answer(subject))) {
     walk.Keep(
         KeptPiece{.piece = subject, .through = {}, .kept_as = KeptAsValue{}});

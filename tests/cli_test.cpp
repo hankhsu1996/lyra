@@ -5213,10 +5213,30 @@ TEST(LyraCommandLine, ACommandTakesOnlyWhatItActsOn) {
   // command reading one says beside the front end's own `-D`.
   constexpr std::string_view kToolMacros =
       "`__lyra__` and `__slang__` defined as 1";
+  // A command making a program says where the program writes, and a command
+  // reading a design says how each choice is taken that nobody made.
+  constexpr std::string_view kStreams =
+      "The simulation writes what `$display`, `$write` and `$strobe` print to "
+      "standard output";
+  constexpr std::string_view kStandard =
+      "The design is read as IEEE 1800-2023 where neither `--std` nor "
+      "lyra.toml names another version";
   struct Help {
     std::vector<std::string> args;
     std::vector<std::string_view> listed;
     std::vector<std::string_view> unlisted;
+    // Text the help lays out over as many lines as its columns make.
+    std::vector<std::string_view> says = {};
+  };
+  const auto on_one_line = [](std::string_view text) {
+    std::string joined;
+    for (const char c : text) {
+      const bool space = c == ' ' || c == '\n';
+      if (!space || !joined.ends_with(' ')) {
+        joined += space ? ' ' : c;
+      }
+    }
+    return joined;
   };
   const std::vector<Help> helps = {
       {.args = {"update", "--help"},
@@ -5229,11 +5249,31 @@ TEST(LyraCommandLine, ACommandTakesOnlyWhatItActsOn) {
        .listed =
            {"USAGE: lyra check [options] files...", "--top", "--ports",
             kToolMacros},
-       .unlisted = {"--lto", "--cache-dir"}},
+       .unlisted = {"--lto", "--cache-dir"},
+       .says = {kStandard}},
+      {.args = {"build", "--help"},
+       .listed = {"USAGE: lyra build [options] files...", "--out"},
+       .unlisted = {},
+       .says =
+           {kStreams, kStandard,
+            "`$finish` and `$stop` report to standard error",
+            "unevaluated; check unless given here or in lyra.toml",
+            "is no change; off unless given here or in lyra.toml",
+            "nor from `run` off a terminal (auto)",
+            "./<library name or top> when not given",
+            "units to build at once; 1 when not given",
+            "$XDG_CACHE_HOME/lyra, then ~/.cache/lyra, when not given",
+            "or nothing (none); auto when not given",
+            "every one runs when not given"}},
+      {.args = {"run", "--help"},
+       .listed = {"USAGE: lyra run [options] files..."},
+       .unlisted = {"-o,--out"},
+       .says = {kStreams, kStandard}},
       {.args = {"--help"},
        .listed =
            {"USAGE: lyra <command>", "--top", "--lto", "--ports", kToolMacros},
-       .unlisted = {}}};
+       .unlisted = {},
+       .says = {kStreams, kStandard}}};
   for (const Help& help : helps) {
     const auto shown = RunChildProcess(lyra, help.args);
     EXPECT_THAT(shown, ExitedWithCode(0)) << shown.stderr_text;
@@ -5247,6 +5287,11 @@ TEST(LyraCommandLine, ACommandTakesOnlyWhatItActsOn) {
           shown.stdout_text.find(std::format("  {}", text)), std::string::npos)
           << help.args.front() << " lists '" << text
           << "': " << shown.stdout_text;
+    }
+    const std::string said = on_one_line(shown.stdout_text);
+    for (const std::string_view text : help.says) {
+      EXPECT_NE(said.find(text), std::string::npos)
+          << help.args.front() << " says no '" << text << "': " << said;
     }
   }
 }

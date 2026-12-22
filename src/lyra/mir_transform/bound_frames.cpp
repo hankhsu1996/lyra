@@ -21,6 +21,7 @@
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
+#include "lyra/mir/visit.hpp"
 #include "lyra/mir_transform/block_rebuild.hpp"
 #include "lyra/mir_transform/evaluation_temporaries.hpp"
 #include "lyra/value/frame_bound.hpp"
@@ -71,14 +72,10 @@ auto BoxingChanges(const mir::CompilationUnit& unit, mir::TypeId type) -> bool {
 // Whether boxing changes any node of `block`, or of a block nested in it.
 auto BoxingChanges(const mir::CompilationUnit& unit, const mir::Block& block)
     -> bool {
-  return std::ranges::any_of(
-             block.exprs,
-             [&](const mir::Expr& expr) {
-               return BoxingChanges(unit, expr.type);
-             }) ||
-         std::ranges::any_of(block.child_scopes, [&](const mir::Block& child) {
-           return BoxingChanges(unit, child);
-         });
+  return mir::AnyExpr(
+      block, [&](const mir::Block&, mir::ExprId, const mir::Expr& expr) {
+        return BoxingChanges(unit, expr.type);
+      });
 }
 
 // The values `block` and the blocks nested in it make and read that `apart`,

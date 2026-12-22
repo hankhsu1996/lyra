@@ -58,6 +58,14 @@
 namespace lyra::mir {
 namespace {
 
+// Where each body here is declared, where each statement and expression of one
+// is written, and where what stands in no body is.
+constexpr source::SpanId kDeclared{
+    .owner = {.value = 0}, .local_id = {.value = 0}};
+constexpr source::SpanId kWritten{
+    .owner = {.value = 0}, .local_id = {.value = 1}};
+constexpr source::SpanId kNowhere{};
+
 // Checks `unit` as it would be held in `phase`, making `checks`.
 void VerifyIn(Phase phase, CompilationUnit unit, Checks checks = Checks::kAll) {
   unit.phase = phase;
@@ -75,19 +83,19 @@ void Verify(const CompilationUnit& unit) {
 // lowering writes most statements into a child scope rather than the body's
 // top level.
 void AddAwaitingBody(CompilationUnit& unit, TypeId result) {
-  CallableCode code = CallableCode::Defined(source::SpanId{});
+  CallableCode code = CallableCode::Defined(kDeclared);
   code.result_type = result;
   const TypeId delay = WaitBuiltBy(unit.types, support::BuiltinFn::kDelay);
   const LocalId held = code.locals.Add(LocalDecl{.type = delay});
   Block inner;
-  Builder inner_at(inner, source::SpanId{});
+  Builder inner_at(inner, kWritten);
   const ExprId wait = inner_at.Add(
       Expr{
           .data = WaitExpr{.wait = inner_at.LocalPlace(held, delay)},
           .type = unit.builtins.void_type});
   inner_at.AppendStmt(ExprStmt{.expr = wait});
   const BlockId scope = code.Body().child_scopes.Add(std::move(inner));
-  Builder code_body(code.Body(), source::SpanId{});
+  Builder code_body(code.Body(), kWritten);
   code_body.AppendStmt(BlockStmt{.scope = scope});
   const CallableId id = unit.AddNamespaceCallable(std::move(code));
   unit.named_callables.push_back(NamedCallable{.name = "f", .body = id});
@@ -109,6 +117,7 @@ TEST(MirVerifyTest, ASuspensionIsRefusedOnlyWhereNothingCouldResumeIt) {
     EXPECT_NE(message.find("'f' of unit 'U'"), std::string::npos) << message;
     EXPECT_NE(message.find("nothing could resume it"), std::string::npos)
         << message;
+    EXPECT_EQ(diag::InternalFailure(error).span, kDeclared);
   }
 
   CompilationUnit coroutine_unit;
@@ -122,7 +131,7 @@ template <typename Fill>
 auto UnitWithCode(const Fill& fill) -> CompilationUnit {
   CompilationUnit unit;
   unit.name = "U";
-  CallableCode code = CallableCode::Defined(source::SpanId{});
+  CallableCode code = CallableCode::Defined(kDeclared);
   code.result_type = unit.builtins.void_type;
   fill(unit, code);
   const CallableId id = unit.AddNamespaceCallable(std::move(code));
@@ -141,7 +150,7 @@ auto FourOf(const TypePool& types, TypeId element) -> TypeId {
 template <typename Fill>
 auto UnitWithBody(const Fill& fill) -> CompilationUnit {
   return UnitWithCode([&](CompilationUnit& unit, CallableCode& code) {
-    fill(unit, Builder(code.Body(), source::SpanId{}));
+    fill(unit, Builder(code.Body(), kWritten));
   });
 }
 
@@ -216,14 +225,18 @@ auto ObjectDefinitionOf(
 }
 
 // The verifier refuses `unit` as every backend reads it, and its refusal says
-// `why`.
-void ExpectRefused(const CompilationUnit& unit, std::string_view why) {
+// `why` and stands at `where`: at the node it is about, at the body where what
+// it says is of the body itself, and nowhere where it is of the unit.
+void ExpectRefused(
+    const CompilationUnit& unit, std::string_view why,
+    source::SpanId where = kWritten) {
   try {
     Verify(unit);
     ADD_FAILURE() << "accepted a unit whose refusal says \"" << why << "\"";
   } catch (const InternalError& error) {
     const std::string message = error.what();
     EXPECT_NE(message.find(why), std::string::npos) << message;
+    EXPECT_EQ(diag::InternalFailure(error).span, where) << message;
   }
 }
 
@@ -269,28 +282,17 @@ auto AddComputation(const CompilationUnit& unit, Builder block) -> ExprId {
           .type = unit.builtins.int_type});
 }
 
-// Whether verifying `unit` refuses it with a message holding `reason`.
-auto RefusedFor(const CompilationUnit& unit, std::string_view reason) -> bool {
-  try {
-    Verify(unit);
-  } catch (const InternalError& error) {
-    return std::string_view(error.what()).find(reason) !=
-           std::string_view::npos;
-  }
-  return false;
-}
-
 // Awaiting an execution and stopping at a wait end differently, so each is
 // refused where its operand is what the other waits on.
 TEST(MirVerifyTest, ASuspensionWaitsOnWhatItsKindWaitsOn) {
   const auto suspending_on = [](bool awaits) {
     CompilationUnit unit;
     unit.name = "U";
-    CallableCode code = CallableCode::Defined(source::SpanId{});
+    CallableCode code = CallableCode::Defined(kDeclared);
     code.result_type = unit.builtins.coroutine_void;
     const LocalId held =
         code.locals.Add(LocalDecl{.type = unit.builtins.coroutine_void});
-    Builder code_body(code.Body(), source::SpanId{});
+    Builder code_body(code.Body(), kWritten);
     // An await takes a value, and a stop the place holding its wait.
     const ExprId operand =
         awaits ? code_body.Add(
@@ -307,8 +309,8 @@ TEST(MirVerifyTest, ASuspensionWaitsOnWhatItsKindWaitsOn) {
     unit.AddNamespaceCallable(std::move(code));
     return unit;
   };
-  EXPECT_TRUE(RefusedFor(suspending_on(true), "not an execution"));
-  EXPECT_TRUE(RefusedFor(suspending_on(false), "not a wait"));
+  ExpectRefused(suspending_on(true), "not an execution");
+  ExpectRefused(suspending_on(false), "not a wait");
 }
 
 // A node that computes is evaluated at every place reaching it, so a body that
@@ -366,7 +368,7 @@ TEST(MirVerifyTest, AComputationUnderDifferentArmsIsNotReachedTwice) {
             ExprStmt{.expr = conditional(body, flag(u, body), call, inner)});
       })));
 
-  EXPECT_TRUE(RefusedFor(
+  ExpectRefused(
       UnitWithBody([&](const CompilationUnit& u, Builder body) {
         const ExprId computed = AddComputation(u, body);
         const ExprId sum = AddSum(u, body, computed, computed);
@@ -379,28 +381,18 @@ TEST(MirVerifyTest, AComputationUnderDifferentArmsIsNotReachedTwice) {
                             .data = NullLiteral{},
                             .type = body.Get(sum).type}))});
       }),
-      "one run evaluates it at two of them"));
+      "one run evaluates it at two of them");
 
-  EXPECT_THROW(
-      Verify(UnitWithBody([&](const CompilationUnit& u, Builder body) {
+  ExpectRefused(
+      UnitWithBody([&](const CompilationUnit& u, Builder body) {
         const ExprId test = body.Add(
             Expr{
-                .data = CastExpr{.operand = AddCall(u, body)},
+                .data = CastExpr{.operand = AddComputation(u, body)},
                 .type = u.builtins.machine_bool});
-        const ExprId as_value = body.Add(
-            Expr{
-                .data = CastExpr{.operand = test},
-                .type = u.builtins.int_type});
         body.AppendStmt(
-            ExprStmt{
-                .expr = conditional(
-                    body, test, as_value,
-                    body.Add(
-                        Expr{
-                            .data = NullLiteral{},
-                            .type = u.builtins.int_type}))});
-      })),
-      InternalError);
+            ExprStmt{.expr = conditional(body, test, test, flag(u, body))});
+      }),
+      "one run evaluates it at two of them");
 }
 
 // A node that names a thing, spells a constant, forms a place or reads a value
@@ -426,7 +418,7 @@ TEST(MirVerifyTest, ANodeThatComputesNothingMayStandAtSeveralPlaces) {
       Verify(UnitWithCode([](CompilationUnit& u, CallableCode& code) {
         const LocalId local =
             code.locals.Add(LocalDecl{.type = u.builtins.int_type});
-        Builder body(code.Body(), source::SpanId{});
+        Builder body(code.Body(), kWritten);
         const ExprId read = body.ReadLocal(local, u.builtins.int_type);
         body.AppendStmt(ExprStmt{.expr = AddSum(u, body, read, read)});
       })));
@@ -444,20 +436,20 @@ TEST(MirVerifyTest, ANodeThatComputesNothingMayStandAtSeveralPlaces) {
     body.AppendStmt(
         ExprStmt{.expr = AddSum(u, body, body.Read(place), body.Read(place))});
   })));
-  EXPECT_TRUE(RefusedFor(
+  ExpectRefused(
       UnitWithBody([&](const CompilationUnit& u, Builder body) {
         const ExprId read = body.Read(place_over(u, body, null(u, body)));
         body.AppendStmt(ExprStmt{.expr = AddSum(u, body, read, read)});
       }),
-      "one run evaluates it at two of them"));
-  EXPECT_TRUE(RefusedFor(
+      "one run evaluates it at two of them");
+  ExpectRefused(
       UnitWithBody([&](const CompilationUnit& u, Builder body) {
         const ExprId place = place_over(u, body, AddComputation(u, body));
         body.AppendStmt(
             ExprStmt{
                 .expr = AddSum(u, body, body.Read(place), body.Read(place))});
       }),
-      "one run evaluates it at two of them"));
+      "one run evaluates it at two of them");
 
   const auto read_through_local = [](PointerOwnership ownership) {
     return UnitWithCode([ownership](CompilationUnit& u, CallableCode& code) {
@@ -465,16 +457,16 @@ TEST(MirVerifyTest, ANodeThatComputesNothingMayStandAtSeveralPlaces) {
           Type{PointerType{
               .pointee = u.builtins.int_type, .ownership = ownership}});
       const LocalId local = code.locals.Add(LocalDecl{.type = pointer});
-      Builder body(code.Body(), source::SpanId{});
+      Builder body(code.Body(), kWritten);
       const ExprId read = body.Read(body.Deref(
           u.types, body.LocalPlace(local, pointer), u.builtins.int_type));
       body.AppendStmt(ExprStmt{.expr = AddSum(u, body, read, read)});
     });
   };
   EXPECT_NO_THROW(Verify(read_through_local(PointerOwnership::kUnique)));
-  EXPECT_TRUE(RefusedFor(
+  ExpectRefused(
       read_through_local(PointerOwnership::kBorrowed),
-      "one run evaluates it at two of them"));
+      "one run evaluates it at two of them");
 
   const auto member_of_local = [](bool untagged_union) {
     return UnitWithCode(
@@ -492,7 +484,7 @@ TEST(MirVerifyTest, ANodeThatComputesNothingMayStandAtSeveralPlaces) {
           const TypeId type =
               u.types.Intern(Type{RecordType{.declaration = record}});
           const LocalId local = code.locals.Add(LocalDecl{.type = type});
-          Builder body(code.Body(), source::SpanId{});
+          Builder body(code.Body(), kWritten);
           const ExprId member = body.Add(
               Expr{
                   .data =
@@ -515,13 +507,13 @@ TEST(MirVerifyTest, ANodeThatComputesNothingMayStandAtSeveralPlaces) {
 // refusal names the node and the operand that has to run first; two without
 // side effects stay where they are.
 TEST(MirVerifyTest, TwoOperandsATargetCouldReorderAreRefused) {
-  EXPECT_TRUE(RefusedFor(
+  ExpectRefused(
       UnitWithBody([](const CompilationUnit& u, Builder body) {
         body.AppendStmt(
             ExprStmt{
                 .expr = AddSum(u, body, AddCall(u, body), AddCall(u, body))});
       }),
-      "an operand a target could run in the other order to another answer"));
+      "an operand a target could run in the other order to another answer");
   EXPECT_NO_THROW(Verify(UnitWithBody([](const CompilationUnit& u,
                                          Builder body) {
     body.AppendStmt(
@@ -628,7 +620,7 @@ TEST(MirVerifyTest, AValueBoundAmongStepsIsNamedAtEachPlace) {
   EXPECT_NO_THROW(
       Verify(UnitWithBody([](const CompilationUnit& u, Builder body) {
         Block steps;
-        Builder steps_at(steps, source::SpanId{});
+        Builder steps_at(steps, kWritten);
         const ExprId call = AddCall(u, steps_at);
         steps_at.AppendStmt(ExprStmt{.expr = call});
         const ExprId literal = steps_at.Add(
@@ -645,10 +637,10 @@ TEST(MirVerifyTest, AValueBoundAmongStepsIsNamedAtEachPlace) {
                         .type = u.builtins.int_type})});
       })));
 
-  EXPECT_THROW(
-      Verify(UnitWithBody([](const CompilationUnit& u, Builder body) {
+  ExpectRefused(
+      UnitWithBody([](const CompilationUnit& u, Builder body) {
         Block steps;
-        Builder steps_at(steps, source::SpanId{});
+        Builder steps_at(steps, kWritten);
         const ExprId call = AddCall(u, steps_at);
         steps_at.AppendStmt(ExprStmt{.expr = call});
         const BlockId scope = body.AddScope(std::move(steps));
@@ -657,9 +649,9 @@ TEST(MirVerifyTest, AValueBoundAmongStepsIsNamedAtEachPlace) {
                 .expr = body.Add(
                     Expr{
                         .data = BlockExpr{.scope = scope, .value = call},
-                        .type = u.builtins.int_type})});
-      })),
-      InternalError);
+                        .type = u.builtins.effects})});
+      }),
+      "one run evaluates it at two of them");
 }
 
 // A field is accessed on the object, and what reaches an object is dereferenced
@@ -673,7 +665,7 @@ TEST(MirVerifyTest, AFieldIsAccessedOnTheObjectAPointerReaches) {
               .pointee = u.builtins.int_type,
               .ownership = PointerOwnership::kBorrowed}});
       Block inner;
-      Builder inner_at(inner, source::SpanId{});
+      Builder inner_at(inner, kWritten);
       const ExprId pointer =
           inner_at.Add(Expr{.data = NullLiteral{}, .type = pointer_type});
       const ExprId receiver =
@@ -725,7 +717,7 @@ TEST(MirVerifyTest, AMemberFunctionIsEnteredOnTheObjectAPointerReaches) {
       // The member function called, of a class of the unit, entered on its
       // object alone, with a body that does nothing.
       Class cls;
-      CallableCode member = CallableCode::Defined(source::SpanId{});
+      CallableCode member = CallableCode::Defined(kDeclared);
       member.result_type = u.builtins.void_type;
       const ClassId owner = u.DeclareClass();
       const CallableId called =
@@ -748,7 +740,8 @@ TEST(MirVerifyTest, AMemberFunctionIsEnteredOnTheObjectAPointerReaches) {
   };
 
   EXPECT_NO_THROW(Verify(call_on(true)));
-  EXPECT_THROW(Verify(call_on(false)), InternalError);
+  ExpectRefused(
+      call_on(false), "on what reaches an object rather than on the object");
 }
 
 // A reference is never re-seated by a store, and only a reference held as a
@@ -807,7 +800,7 @@ TEST(MirVerifyTest, ALocalBorrowingStorageIsReseatedOnlyAsALoopsCursor) {
               .pointee = u.builtins.int_type,
               .ownership = PointerOwnership::kBorrowed}});
       const LocalId cursor = code.AddLocal(borrowed);
-      Builder body(code.Body(), source::SpanId{});
+      Builder body(code.Body(), kWritten);
       body.AppendStmt(
           LocalDeclStmt{
               .target = cursor,
@@ -1063,7 +1056,7 @@ TEST(MirVerifyTest, StorageIsWrittenOnlyThroughWhatMayWriteIt) {
           u.types, support::LibraryDecl::kVariableReference, held, mutability);
       const LocalId local = code.locals.Add(LocalDecl{.type = reference});
       code.params.push_back(local);
-      Builder body(code.Body(), source::SpanId{});
+      Builder body(code.Body(), kWritten);
       const ExprId receiver = body.LocalPlace(local, reference);
       std::vector<ExprId> arguments;
       TypeId answer = u.builtins.void_type;
@@ -1098,7 +1091,7 @@ TEST(MirVerifyTest, StorageIsWrittenOnlyThroughWhatMayWriteIt) {
           Type{ReferenceType{.referent = cell, .mutability = mutability}});
       const LocalId local = code.locals.Add(LocalDecl{.type = reference});
       code.params.push_back(local);
-      Builder body(code.Body(), source::SpanId{});
+      Builder body(code.Body(), kWritten);
       const ExprId receiver =
           body.Deref(u.types, body.LocalPlace(local, reference), cell);
       const ExprId value = body.Add(Expr{.data = NullLiteral{}, .type = held});
@@ -1124,7 +1117,7 @@ TEST(MirVerifyTest, StorageIsWrittenOnlyThroughWhatMayWriteIt) {
           FourOf(u.types, element), lender);
       const LocalId local = code.locals.Add(LocalDecl{.type = reference});
       code.params.push_back(local);
-      Builder body(code.Body(), source::SpanId{});
+      Builder body(code.Body(), kWritten);
       const ExprId at =
           body.Add(Expr{.data = NullLiteral{}, .type = PositionType(u.types)});
       const TypeId part = VariableReferenceTo(
@@ -1309,7 +1302,7 @@ TEST(MirVerifyTest, ABodyDeclaredNotToUnwindCallsOnlyWhatCannotUnwind) {
                           bool can_unwind) {
     return UnitWithCode([=](CompilationUnit& u, CallableCode& code) {
       code.can_unwind = can_unwind;
-      Builder body(code.Body(), source::SpanId{});
+      Builder body(code.Body(), kWritten);
       const TypeId container =
           keyed ? AssociativeArrayOf(
                       u.types, u.builtins.int_type, u.builtins.int_type)
@@ -1347,7 +1340,7 @@ TEST(MirVerifyTest, ABodyDeclaredNotToUnwindCallsOnlyWhatCannotUnwind) {
   const auto placing = [](support::BuiltinFn allocate) {
     return UnitWithCode([=](CompilationUnit& u, CallableCode& code) {
       code.can_unwind = false;
-      Builder body(code.Body(), source::SpanId{});
+      Builder body(code.Body(), kWritten);
       const TypeId held = u.builtins.int_type;
       const TypeId place = u.types.Intern(
           Type{PointerType{
@@ -1513,7 +1506,8 @@ TEST(MirVerifyTest, AValueTooLargeForAFrameLiesInAllocatedStorage) {
       UnitWithCode([](CompilationUnit& u, CallableCode& code) {
         code.locals.Add(LocalDecl{.type = TooLargeForAFrame(u)});
       });
-  ExpectRefused(held_in_a_local, "declares a local too large for a frame");
+  ExpectRefused(
+      held_in_a_local, "declares a local too large for a frame", kDeclared);
 
   // As built, a unit states every value plainly and none is held through a
   // box yet: only the phase the backends read holds it to frames.
@@ -1528,7 +1522,7 @@ TEST(MirVerifyTest, AnAssignmentLandsOnAPlace) {
     return UnitWithCode([to_a_place](CompilationUnit& u, CallableCode& code) {
       const LocalId local =
           code.locals.Add(LocalDecl{.type = u.builtins.int_type});
-      Builder body(code.Body(), source::SpanId{});
+      Builder body(code.Body(), kWritten);
       const ExprId named =
           body.Add(MakeLocalRefExpr(local, u.builtins.int_type));
       const ExprId target =
@@ -1552,30 +1546,53 @@ TEST(MirVerifyTest, AnAssignmentLandsOnAPlace) {
   ExpectRefused(assigning(false), "which names no place");
 }
 
-// A broken body is reported where the body was declared, the nodes it breaks
-// at having been lowered from no piece of source of their own.
-TEST(MirVerifyTest, ABrokenBodyIsReportedWhereItWasDeclared) {
-  constexpr source::SpanId kDeclared{
-      .owner = {.value = 0}, .local_id = {.value = 0}};
-  const CompilationUnit unit =
-      UnitWithCode([&](CompilationUnit& u, CallableCode& code) {
-        code.span = kDeclared;
-        Builder body(code.Body(), source::SpanId{});
+// A refusal stands at the innermost thing around what it refuses that was
+// written somewhere: the expression refused, though the one it is an operand
+// of, its statement and the body are each written elsewhere; the statement,
+// where it is the statement that is refused; and, where the node refused was
+// written nowhere, the body it stands in.
+TEST(MirVerifyTest, ARefusalStandsAtTheInnermostNodeWrittenSomewhere) {
+  const auto written_at = [](std::uint32_t piece) {
+    return source::SpanId{.owner = {.value = 0}, .local_id = {.value = piece}};
+  };
+  const source::SpanId operand = written_at(2);
+  const source::SpanId operation = written_at(3);
+  const source::SpanId statement = written_at(4);
+  const auto assigning_to_no_place = [&](source::SpanId assigned_at) {
+    return UnitWithCode([=](CompilationUnit& u, CallableCode& code) {
+      const ExprId value =
+          Builder(code.Body(), operand)
+              .Add(Expr{.data = NullLiteral{}, .type = u.builtins.int_type});
+      const ExprId assigned =
+          Builder(code.Body(), assigned_at)
+              .Add(
+                  Expr{
+                      .data = AssignExpr{.target = value, .value = value},
+                      .type = u.builtins.int_type});
+      const ExprId negated =
+          Builder(code.Body(), operation)
+              .Add(
+                  Expr{
+                      .data =
+                          UnaryExpr{.op = UnaryOp::kMinus, .operand = assigned},
+                      .type = u.builtins.int_type});
+      Builder(code.Body(), statement).AppendStmt(ExprStmt{.expr = negated});
+    });
+  };
+  ExpectRefused(
+      assigning_to_no_place(kWritten), "which names no place", kWritten);
+  ExpectRefused(
+      assigning_to_no_place(kNowhere), "which names no place", kDeclared);
+
+  ExpectRefused(
+      UnitWithCode([=](CompilationUnit& u, CallableCode& code) {
+        code.result_type = u.builtins.int_type;
         const ExprId value =
-            body.Add(Expr{.data = NullLiteral{}, .type = u.builtins.int_type});
-        body.AppendStmt(
-            ExprStmt{
-                .expr = body.Add(
-                    Expr{
-                        .data = AssignExpr{.target = value, .value = value},
-                        .type = u.builtins.int_type})});
-      });
-  try {
-    Verify(unit);
-    FAIL() << "a body assigning to no place was accepted";
-  } catch (const InternalError& error) {
-    EXPECT_EQ(diag::InternalFailure(error).span, kDeclared);
-  }
+            Builder(code.Body(), operand)
+                .Add(Expr{.data = NullLiteral{}, .type = u.builtins.integer});
+        Builder(code.Body(), statement).AppendStmt(ReturnStmt{.value = value});
+      }),
+      "hands what it answers", statement);
 }
 
 // A move hands a local's value on together with the local's end, so it is the
@@ -1617,14 +1634,14 @@ TEST(MirVerifyTest, AMoveIsTheLastUseOfAWholeLocal) {
       const TypeId type = u.builtins.int_type;
       const LocalId moved = code.locals.Add(LocalDecl{.type = type});
       const LocalId taker = code.locals.Add(LocalDecl{.type = type});
-      Builder body(code.Body(), source::SpanId{});
+      Builder body(code.Body(), kWritten);
       // Declared by a block expression, whose value moves it and then names
       // it.
       if (shape == Shape::kNamedInItsBlocksValue) {
         const TypeId pair =
             u.types.Intern(Type{TupleType{.elements = {type, type}}});
         Block steps;
-        Builder steps_at(steps, source::SpanId{});
+        Builder steps_at(steps, kWritten);
         steps_at.AppendStmt(
             LocalDeclStmt{
                 .target = moved,
@@ -1686,7 +1703,7 @@ TEST(MirVerifyTest, AMoveIsTheLastUseOfAWholeLocal) {
       }
       if (shape == Shape::kAddressKeptInANestedBlock) {
         Block nested;
-        Builder nested_at(nested, source::SpanId{});
+        Builder nested_at(nested, kWritten);
         nested_at.AppendStmt(
             LocalDeclStmt{
                 .target = code.locals.Add(LocalDecl{.type = pointer}),
@@ -1754,7 +1771,7 @@ TEST(MirVerifyTest, AMoveIsTheLastUseOfAWholeLocal) {
           body.AppendStmt(ExprStmt{.expr = assign_address(body, kept)});
         } else {
           Block nested;
-          Builder nested_at(nested, source::SpanId{});
+          Builder nested_at(nested, kWritten);
           nested_at.AppendStmt(
               ExprStmt{.expr = assign_address(nested_at, kept)});
           body.AppendStmt(BlockStmt{.scope = body.AddScope(std::move(nested))});
@@ -1762,7 +1779,7 @@ TEST(MirVerifyTest, AMoveIsTheLastUseOfAWholeLocal) {
       }
       if (shape == Shape::kNamedInTheMovingStatement) {
         Block steps;
-        Builder steps_at(steps, source::SpanId{});
+        Builder steps_at(steps, kWritten);
         steps_at.AppendStmt(ExprStmt{.expr = copy_of_moved(steps_at)});
         const ExprId value = steps_at.Add(
             Expr{
@@ -1785,7 +1802,7 @@ TEST(MirVerifyTest, AMoveIsTheLastUseOfAWholeLocal) {
                           shape == Shape::kInABranch ||
                           shape == Shape::kInALoopBody;
       Block inner;
-      Builder inner_at(inner, source::SpanId{});
+      Builder inner_at(inner, kWritten);
       Builder at = inside ? inner_at : body;
       ExprId taken = at.Add(
           Expr{
@@ -1883,9 +1900,9 @@ TEST(MirVerifyTest, AMoveIsTheLastUseOfAWholeLocal) {
     const LocalId cursor = code.locals.Add(LocalDecl{.type = holder});
     const LocalId moved = code.locals.Add(LocalDecl{.type = type});
     const LocalId taker = code.locals.Add(LocalDecl{.type = type});
-    Builder body(code.Body(), source::SpanId{});
+    Builder body(code.Body(), kWritten);
     Block each;
-    Builder each_at(each, source::SpanId{});
+    Builder each_at(each, kWritten);
     each_at.AppendStmt(
         LocalDeclStmt{
             .target = moved,
@@ -1978,7 +1995,7 @@ TEST(MirVerifyTest, WhatHoldsAcrossABodyIsCheckedWhereEveryCheckIsAsked) {
         }
       });
   EXPECT_NO_THROW(VerifyIn(Phase::kLegalized, crowded, Checks::kEveryBuild));
-  ExpectRefused(crowded, "bytes of values in its frame, more than");
+  ExpectRefused(crowded, "bytes of values in its frame, more than", kDeclared);
 }
 
 // What a move takes is the whole value a local holds, which the place moved
@@ -1991,7 +2008,7 @@ TEST(MirVerifyTest, EveryBuildRefusesAMoveOfPartOfALocal) {
             u.types.Intern(Type{TupleType{.elements = {type, type}}});
         const LocalId local = code.locals.Add(LocalDecl{.type = pair});
         const LocalId taker = code.locals.Add(LocalDecl{.type = type});
-        Builder body(code.Body(), source::SpanId{});
+        Builder body(code.Body(), kWritten);
         body.AppendStmt(
             LocalDeclStmt{
                 .target = local,
@@ -2034,7 +2051,7 @@ TEST(MirVerifyTest, AMoveTakesAValueALocalHoldsInItsBox) {
           Type{PointerType{.pointee = type, .ownership = ownership}});
       const LocalId held = code.locals.Add(LocalDecl{.type = owner});
       const LocalId taker = code.locals.Add(LocalDecl{.type = type});
-      Builder body(code.Body(), source::SpanId{});
+      Builder body(code.Body(), kWritten);
       body.AppendStmt(
           LocalDeclStmt{
               .target = held,
@@ -2090,7 +2107,7 @@ TEST(MirVerifyTest, AValueHandedMeetsTheTypeItIsHandedTo) {
     return UnitWithCode([=](CompilationUnit& u, CallableCode& code) {
       const TypeId held = u.builtins.int_type;
       code.result_type = held;
-      Builder body(code.Body(), source::SpanId{});
+      Builder body(code.Body(), kWritten);
       const ExprId value = body.Add(
           Expr{
               .data = NullLiteral{},
@@ -2184,7 +2201,7 @@ TEST(MirVerifyTest, ALocalIsNamedAtTheTypeItIsDeclared) {
       const LocalId local = code.locals.Add(
           LocalDecl{.type = reference(support::Mutability::kMutable)});
       code.params.push_back(local);
-      Builder body(code.Body(), source::SpanId{});
+      Builder body(code.Body(), kWritten);
       const ExprId read = body.Read(body.Deref(
           u.types, body.LocalPlace(local, reference(named_as)),
           u.builtins.int_type));
@@ -2222,7 +2239,7 @@ TEST(MirVerifyTest, AnAddressMovesByACountAndYieldsWhatItPointsAt) {
           held, wrong == Wrong::kTakenThroughAnOwner
                     ? PointerOwnership::kUnique
                     : PointerOwnership::kBorrowed);
-      Builder body(code.Body(), source::SpanId{});
+      Builder body(code.Body(), kWritten);
       const ExprId start =
           body.Add(Expr{.data = NullLiteral{}, .type = address});
       const ExprId count = body.Add(
@@ -2290,7 +2307,7 @@ TEST(MirVerifyTest, ACompositesPartsAreOfTheirPositionsTypes) {
         case Built::kNeither:
           break;
       }
-      Builder body(code.Body(), source::SpanId{});
+      Builder body(code.Body(), kWritten);
       std::vector<ExprId> values;
       for (const bool of_its_type : of_position_type) {
         values.push_back(body.Add(
@@ -2445,19 +2462,21 @@ TEST(MirVerifyTest, AConstantIsAValueOfItsType) {
   };
 
   EXPECT_NO_THROW(Verify(stating(Wrong::kNothing)));
-  ExpectRefused(stating(Wrong::kEntryMember), "states a text");
-  ExpectRefused(
-      stating(Wrong::kViewOfOtherEntries),
-      "a view of a constant that is no array of its element");
-  ExpectRefused(stating(Wrong::kTooFewParts), "a structure of 0 parts");
-  ExpectRefused(
-      stating(Wrong::kPointerAtOtherType),
-      "the address of a constant at another type than its own");
-  ExpectRefused(stating(Wrong::kBitsNotCanonical), "bits not canonical");
-  ExpectRefused(stating(Wrong::kArrayOfOtherLength), "an array of 1 elements");
-  ExpectRefused(
-      stating(Wrong::kFixedArrayOfOtherLength), "an array of 2 elements");
-  ExpectRefused(stating(Wrong::kFloatingNotAReal), "a floating-point value");
+  for (const auto& [wrong, refusal] : std::array{
+           std::pair{Wrong::kEntryMember, "states a text"},
+           std::pair{
+               Wrong::kViewOfOtherEntries,
+               "a view of a constant that is no array of its element"},
+           std::pair{Wrong::kTooFewParts, "a structure of 0 parts"},
+           std::pair{
+               Wrong::kPointerAtOtherType,
+               "the address of a constant at another type than its own"},
+           std::pair{Wrong::kBitsNotCanonical, "bits not canonical"},
+           std::pair{Wrong::kArrayOfOtherLength, "an array of 1 elements"},
+           std::pair{Wrong::kFixedArrayOfOtherLength, "an array of 2 elements"},
+           std::pair{Wrong::kFloatingNotAReal, "a floating-point value"}}) {
+    ExpectRefused(stating(wrong), refusal, kNowhere);
+  }
   ExpectRefused(naming_at_other_type(), "hands a constant it names");
 }
 
@@ -2473,7 +2492,7 @@ TEST(MirVerifyTest, CodeNamedAsAValueIsOfTheTypeTheCodeHas) {
         [named_as, at_its_own_type](CompilationUnit& u, CallableCode& code) {
           // A body of a class of the unit taking an `int` and doing nothing,
           // which is also the entry of itself where the class gives it one.
-          CallableCode named = CallableCode::Defined(source::SpanId{});
+          CallableCode named = CallableCode::Defined(kDeclared);
           named.result_type = u.builtins.void_type;
           named.params.push_back(named.AddLocal(u.builtins.int_type));
           const TypeId own = FunctionTypeOf(u.types, named);
@@ -2495,7 +2514,7 @@ TEST(MirVerifyTest, CodeNamedAsAValueIsOfTheTypeTheCodeHas) {
               named_as == Named::kBody
                   ? ReferenceTarget{FunctionRef{.callable = slot}}
                   : ReferenceTarget{DispatchEntryRef{.method = slot}};
-          Builder body(code.Body(), source::SpanId{});
+          Builder body(code.Body(), kWritten);
           const ExprId reference = body.Add(
               Expr{.data = ReferenceExpr{.target = target}, .type = stated});
           body.AppendStmt(
@@ -2524,7 +2543,7 @@ TEST(MirVerifyTest, CodeNamedAsAValueIsOfTheTypeTheCodeHas) {
 TEST(MirVerifyTest, ACastReadsAValueAsATypeEveryTargetConvertsItTo) {
   const auto casting = [](auto from, auto to) {
     return UnitWithCode([=](CompilationUnit& u, CallableCode& code) {
-      Builder body(code.Body(), source::SpanId{});
+      Builder body(code.Body(), kWritten);
       const ExprId value =
           body.Add(Expr{.data = NullLiteral{}, .type = from(u)});
       const ExprId cast =
@@ -2660,7 +2679,7 @@ TEST(MirVerifyTest, ACallOfADeclaredOperationHandsWhatItsDeclarationTakes) {
       const TypeId type = type_of(u);
       const LocalId value = code.AddLocal(type);
       const LocalId other = code.AddLocal(u.builtins.int_type);
-      Builder body(code.Body(), source::SpanId{});
+      Builder body(code.Body(), kWritten);
       Handed handed = hand(
           u, body, body.LocalPlace(value, type),
           body.LocalPlace(other, u.builtins.int_type));
@@ -2797,7 +2816,7 @@ TEST(MirVerifyTest, ACallOfADeclaredOperationHandsWhatItsDeclarationTakes) {
       const LocalId start = code.AddLocal(position);
       const LocalId run = code.AddLocal(run_of(u));
       const LocalId written_at = code.AddLocal(u.builtins.source_location);
-      Builder body(code.Body(), source::SpanId{});
+      Builder body(code.Body(), kWritten);
       body.AppendStmt(
           ExprStmt{
               .expr = body.Add(
@@ -2860,14 +2879,14 @@ TEST(MirVerifyTest, ABlockExpressionYieldsNothingThatEndsWithIt) {
   const auto yielding = [](const auto& yield) {
     return UnitWithCode([&](CompilationUnit& u, CallableCode& code) {
       const TypeId array = FourOf(u.types, u.builtins.int_type);
-      Builder body(code.Body(), source::SpanId{});
+      Builder body(code.Body(), kWritten);
       const LocalId outer = code.locals.Add(LocalDecl{.type = array});
       body.AppendStmt(
           LocalDeclStmt{
               .target = outer,
               .init = body.Add(Expr{.data = NullLiteral{}, .type = array})});
       Block steps;
-      Builder steps_at(steps, source::SpanId{});
+      Builder steps_at(steps, kWritten);
       const LocalId own = code.locals.Add(LocalDecl{.type = array});
       steps_at.AppendStmt(
           LocalDeclStmt{
@@ -3154,7 +3173,7 @@ auto DeclareAClosure(
   ClosureDecl closure;
   const FieldId field = closure.fields.Add(FieldDecl{.type = captured});
   closure.field_order = {field};
-  CallableCode invoke = CallableCode::Defined(source::SpanId{});
+  CallableCode invoke = CallableCode::Defined(kDeclared);
   invoke.receiver = invoke.AddLocal(u.types.Intern(
       Type{PointerType{
           .pointee = closure_type,
@@ -3168,7 +3187,7 @@ auto DeclareAClosure(
     invoke.params.push_back(invoke.AddLocal(param));
   }
   invoke.result_type = result;
-  Builder body(invoke.Body(), source::SpanId{});
+  Builder body(invoke.Body(), kWritten);
   body.AppendStmt(
       ReturnStmt{
           .value = result == u.builtins.void_type
@@ -3222,7 +3241,7 @@ void CommitAnEffect(
     CompilationUnit& u, CallableCode& code, TypeId captured,
     const Capture& capture) {
   const OneFieldClosure effect = DeclareAnEffect(u, captured);
-  Builder body(code.Body(), source::SpanId{});
+  Builder body(code.Body(), kWritten);
   const TypeId keeper_pointer = u.builtins.deferred_effects_ptr;
   const LocalId keeper = code.AddLocal(keeper_pointer);
   body.AppendStmt(
@@ -3293,7 +3312,7 @@ auto UnitPassingOnACapture(const Referent& referent, const Made& made)
     ClosureDecl closure;
     const FieldId field = closure.fields.Add(FieldDecl{.type = reference});
     closure.field_order = {field};
-    CallableCode invoke = CallableCode::Defined(source::SpanId{});
+    CallableCode invoke = CallableCode::Defined(kDeclared);
     const TypeId receiver_type = u.types.Intern(
         Type{PointerType{
             .pointee = outer_type,
@@ -3317,11 +3336,11 @@ auto UnitPassingOnACapture(const Referent& referent, const Made& made)
                                   .owner = outer, .slot = field}},
                   .type = type}));
         });
-    Builder(invoke.Body(), source::SpanId{})
+    Builder(invoke.Body(), kWritten)
         .AppendStmt(ReturnStmt{.value = std::nullopt});
     u.AddClosureBody(outer, std::move(invoke));
     u.DefineClosure(outer, std::move(closure));
-    Builder body(code.Body(), source::SpanId{});
+    Builder body(code.Body(), kWritten);
     const ExprId init = made(u, code, body, reference);
     body.AppendStmt(
         ExprStmt{
@@ -3532,7 +3551,7 @@ TEST(MirVerifyTest, AnAnswerDependsOnWhatItsEntryBoundsByIt) {
     return UnitWithCode([=](CompilationUnit& u, CallableCode& code) {
       const TypeId value = u.builtins.int_type;
       const TypeId reference = ReadOnlyReferenceTo(u, value);
-      Builder body(code.Body(), source::SpanId{});
+      Builder body(code.Body(), kWritten);
       const ExprId captured =
           borrows_a_made_value
               ? BorrowOfAMadeValue(code, body, value, reference)
@@ -3591,11 +3610,11 @@ TEST(MirVerifyTest, AClosureAnObjectKeepsRefersToNothingEndingBeforeIt) {
       const TypeId reference = ReadOnlyReferenceTo(u, value);
       const TypeId wait =
           WaitBuiltBy(u.types, support::BuiltinFn::kWaitOnPropertyEvaluation);
-      Builder body(code.Body(), source::SpanId{});
+      Builder body(code.Body(), kWritten);
       const LocalId outer = DeclaredNull(code, body, value);
       const LocalId keeper = DeclaredNull(code, body, wait);
       Block steps;
-      Builder steps_at(steps, source::SpanId{});
+      Builder steps_at(steps, kWritten);
       const auto borrow_of = [&](LocalId local) {
         return steps_at.Add(
             Expr{
@@ -3685,8 +3704,7 @@ TEST(MirVerifyTest, AnEntryAnotherUnitDefinesHoldsNothingOfItsOwn) {
           RecordDecl{
               .defining_unit = defining, .path = {}, .shape = StructRecord{}});
       if (declared.record_methods) {
-        DeclareEquality(
-            u, RecordId{0}, CallableCode::Defined(source::SpanId{}));
+        DeclareEquality(u, RecordId{0}, CallableCode::Defined(kDeclared));
       }
       const CallableId subroutine = u.AddSubroutineOfUnit(defining);
       const StaticVariableId variable = u.static_variables.Add(
@@ -3705,13 +3723,13 @@ TEST(MirVerifyTest, AnEntryAnotherUnitDefinesHoldsNothingOfItsOwn) {
   EXPECT_NO_THROW(Verify(unit_declaring({})));
   ExpectRefused(
       unit_declaring({.own_unit = true}),
-      "declares as another unit's its own record");
+      "declares as another unit's its own record", kNowhere);
   ExpectRefused(
       unit_declaring({.record_methods = true}),
-      "states methods of its own for the record");
+      "states methods of its own for the record", kNowhere);
   ExpectRefused(
       unit_declaring({.named = false}),
-      "declares with no name a subroutine another unit defines");
+      "declares with no name a subroutine another unit defines", kNowhere);
 }
 
 // A definition several bodies each state alike -- a record's method here --
@@ -3722,15 +3740,15 @@ TEST(MirVerifyTest, AnEntryAnotherUnitDefinesHoldsNothingOfItsOwn) {
 TEST(MirVerifyTest, ASharedDefinitionNamesNothingOneBodyHas) {
   const auto unit_whose_method_calls = [](bool a_named_function) {
     return UnitWithCode([&](CompilationUnit& u, CallableCode&) {
-      CallableCode callee = CallableCode::Defined(source::SpanId{});
+      CallableCode callee = CallableCode::Defined(kDeclared);
       callee.result_type = u.builtins.void_type;
       const CallableId called = u.AddNamespaceCallable(std::move(callee));
       if (a_named_function) {
         u.named_callables.push_back(NamedCallable{.name = "g", .body = called});
       }
-      CallableCode method = CallableCode::Defined(source::SpanId{});
+      CallableCode method = CallableCode::Defined(kDeclared);
       method.result_type = u.builtins.void_type;
-      Builder body(method.Body(), source::SpanId{});
+      Builder body(method.Body(), kWritten);
       const ExprId call = body.Add(
           Expr{
               .data =
@@ -3754,9 +3772,9 @@ TEST(MirVerifyTest, ASharedDefinitionNamesNothingOneBodyHas) {
       unit_whose_method_calls(false), "names a function only one body has");
   ExpectRefused(
       UnitWithCode([](CompilationUnit& u, CallableCode&) {
-        CallableCode method = CallableCode::Defined(source::SpanId{});
+        CallableCode method = CallableCode::Defined(kDeclared);
         method.result_type = u.builtins.void_type;
-        Builder body(method.Body(), source::SpanId{});
+        Builder body(method.Body(), kWritten);
         body.AppendStmt(ExprStmt{.expr = AddOwnSourceLocation(u, body)});
         u.records.Add(
             RecordDecl{
@@ -3772,7 +3790,7 @@ TEST(MirVerifyTest, ASharedDefinitionNamesNothingOneBodyHas) {
   const auto unit_whose_method_records = [](bool a_place_in_the_source) {
     return UnitWithCode(
         [a_place_in_the_source](CompilationUnit& u, CallableCode&) {
-          CallableCode method = CallableCode::Defined(source::SpanId{});
+          CallableCode method = CallableCode::Defined(kDeclared);
           method.result_type = u.builtins.void_type;
           u.records.Add(
               RecordDecl{
@@ -3793,8 +3811,8 @@ TEST(MirVerifyTest, ASharedDefinitionNamesNothingOneBodyHas) {
   };
   EXPECT_NO_THROW(Verify(unit_whose_method_records(false)));
   ExpectRefused(
-      unit_whose_method_records(true),
-      "names a static datum only one body has");
+      unit_whose_method_records(true), "names a static datum only one body has",
+      kNowhere);
 }
 
 // What a class several bodies each state holds for the library is stated alike
@@ -3859,16 +3877,17 @@ TEST(MirVerifyTest, WhatSeveralBodiesStateReachesNoClassOneBodyHas) {
   };
   EXPECT_EQ(refusal_of(unit_whose_definition_names(true)), "");
   ExpectRefused(
-      unit_whose_definition_names(false), "names a class only one body has");
+      unit_whose_definition_names(false), "names a class only one body has",
+      kNowhere);
 
   ExpectRefused(
       UnitWithBody([&](CompilationUnit& u, Builder) {
         const ClassId own = u.DeclareClass();
         u.DefineClass(
             own, class_named(support::UnnamedClass{.disambiguator = 0}));
-        CallableCode method = CallableCode::Defined(source::SpanId{});
+        CallableCode method = CallableCode::Defined(kDeclared);
         method.result_type = u.builtins.void_type;
-        Builder body(method.Body(), source::SpanId{});
+        Builder body(method.Body(), kWritten);
         const ExprId object =
             body.Add(Expr{.data = NullLiteral{}, .type = u.builtins.int_type});
         const ExprId member = body.Add(
@@ -3916,7 +3935,7 @@ TEST(MirVerifyTest, ADeclaredClassHoldsNothingAndAnOwnBodyIsHere) {
         const ClassId id = u.DeclareClass();
         if (declared.method_body) {
           u.AddClassCallable(
-              id, std::nullopt, CallableCode::Defined(source::SpanId{}));
+              id, std::nullopt, CallableCode::Defined(kDeclared));
         }
         u.DefineClass(id, std::move(cls));
         if (declared.object_record) {
@@ -3948,23 +3967,24 @@ TEST(MirVerifyTest, ADeclaredClassHoldsNothingAndAnOwnBodyIsHere) {
   EXPECT_NO_THROW(Verify(unit_declaring({})));
   ExpectRefused(
       unit_declaring({.own_unit = true}),
-      "declares as another unit's its own class");
-  ExpectRefused(unit_declaring({.twice = true}), "declares twice the class");
+      "declares as another unit's its own class", kNowhere);
+  ExpectRefused(
+      unit_declaring({.twice = true}), "declares twice the class", kNowhere);
   ExpectRefused(
       unit_declaring({.method_body = true}),
-      "holds code or data of its own for the class");
+      "holds code or data of its own for the class", kNowhere);
   ExpectRefused(
       unit_declaring({.object_record = true}),
-      "defines static datum 0, which another defines");
+      "defines static datum 0, which another defines", kNowhere);
   ExpectRefused(
       unit_declaring({.own_method_without_body = true}),
-      "leaves with no body a method of a class it defines");
+      "leaves with no body a method of a class it defines", kNowhere);
   ExpectRefused(
       unit_declaring({.own_construction_without_body = true}),
-      "leaves with no body the construction of a class it defines");
+      "leaves with no body the construction of a class it defines", kNowhere);
   ExpectRefused(
       unit_declaring({.own_subroutine_without_body = true}),
-      "leaves with no body its own subroutine");
+      "leaves with no body its own subroutine", kNowhere);
 }
 
 // Each callable's owner states who declares it and where it stands, and what
@@ -3987,7 +4007,7 @@ TEST(MirVerifyTest, TheOwnersOfAUnitsCallablesCohere) {
       cls.base = ClassRef{ClassObjectRootRef{}};
       u.DefineClass(id, std::move(cls));
       const auto member = [&] {
-        CallableCode code = CallableCode::Defined(source::SpanId{});
+        CallableCode code = CallableCode::Defined(kDeclared);
         code.result_type = u.builtins.void_type;
         return code;
       };
@@ -4023,16 +4043,17 @@ TEST(MirVerifyTest, TheOwnersOfAUnitsCallablesCohere) {
   };
 
   EXPECT_NO_THROW(Verify(unit_keyed(Keyed::kByTheUnit)));
-  ExpectRefused(unit_keyed(Keyed::kNeverStated), "never states the taken");
+  ExpectRefused(
+      unit_keyed(Keyed::kNeverStated), "never states the taken", kNowhere);
   ExpectRefused(
       unit_keyed(Keyed::kASecondConstruction),
-      "gives a class a second construction");
+      "gives a class a second construction", kNowhere);
   ExpectRefused(
       unit_keyed(Keyed::kOneOperationTwice),
-      "answers one operation of a record twice");
+      "answers one operation of a record twice", kNowhere);
   ExpectRefused(
       unit_keyed(Keyed::kAClosureWithNoBody),
-      "declares closure 0 with no body to invoke");
+      "declares closure 0 with no body to invoke", kNowhere);
 }
 
 // A record this unit defines states the body of every method it declares;
@@ -4046,14 +4067,15 @@ TEST(MirVerifyTest, ARecordThisUnitDefinesStatesEveryMethod) {
               .path = {},
               .shape = StructRecord{}});
       CallableCode code =
-          with_body ? CallableCode::Defined(source::SpanId{}) : CallableCode{};
+          with_body ? CallableCode::Defined(kDeclared) : CallableCode{};
       code.result_type = u.builtins.void_type;
       DeclareEquality(u, RecordId{0}, std::move(code));
     });
   };
   EXPECT_NO_THROW(Verify(unit_with_method(true)));
   ExpectRefused(
-      unit_with_method(false), "leaves with no body a method of a record");
+      unit_with_method(false), "leaves with no body a method of a record",
+      kNowhere);
 }
 
 // A static datum is defined by the unit defining what it is of: the record of
@@ -4072,7 +4094,7 @@ TEST(MirVerifyTest, AStaticDatumIsDefinedWhereItsEntityIs) {
   const auto unit_with = [](Datum datum) {
     return UnitWithBody([datum](CompilationUnit& u, Builder body) {
       const auto own_function = [&] {
-        CallableCode code = CallableCode::Defined(source::SpanId{});
+        CallableCode code = CallableCode::Defined(kDeclared);
         code.result_type = u.builtins.void_type;
         return CallableAccesses{
             .callable = u.AddNamespaceCallable(std::move(code))};
@@ -4115,17 +4137,19 @@ TEST(MirVerifyTest, AStaticDatumIsDefinedWhereItsEntityIs) {
   ExpectRefused(
       unit_with(Datum::kAccessesOfAnOwnCallableOnlyNamed),
       "names but does not define static datum 0, which only this unit can "
-      "define");
+      "define",
+      kNowhere);
   ExpectRefused(
       unit_with(Datum::kAccessesOfAnotherUnitsCallableDefined),
-      "defines static datum 0, which another defines");
+      "defines static datum 0, which another defines", kNowhere);
   ExpectRefused(
       unit_with(Datum::kDefinitionOfAnOwnClassOnlyNamed),
       "names but does not define static datum 0, which only this unit can "
-      "define");
+      "define",
+      kNowhere);
   ExpectRefused(
       unit_with(Datum::kPlaceInTheSourceDefined),
-      "defines static datum 0, which another defines");
+      "defines static datum 0, which another defines", kNowhere);
 }
 
 // A behavior a class leaves to what extends it has no body anywhere (LRM
@@ -4143,9 +4167,8 @@ TEST(MirVerifyTest, OnlyDispatchReachesAMethodLeftAbstract) {
       const ExprId receiver =
           body.Add(MakeDerefExpr(pointer, u.builtins.int_type));
       Class cls;
-      CallableCode member = left_abstract
-                                ? CallableCode{}
-                                : CallableCode::Defined(source::SpanId{});
+      CallableCode member =
+          left_abstract ? CallableCode{} : CallableCode::Defined(kDeclared);
       member.result_type = u.builtins.void_type;
       const ClassId owner = u.DeclareClass();
       const CallableId called = u.AddClassCallable(
@@ -4198,7 +4221,7 @@ TEST(MirVerifyTest, CodeNamedAsAValueIsAMethodOrANamespaceBody) {
       const ClassId owner = u.DeclareClass();
       Class cls;
       cls.base = ClassRef{ClassObjectRootRef{}};
-      CallableCode body = CallableCode::Defined(source::SpanId{});
+      CallableCode body = CallableCode::Defined(kDeclared);
       body.result_type = u.builtins.void_type;
       const TypeId type = FunctionTypeOf(u.types, body);
       CallableCode decl = std::move(body);
@@ -4254,7 +4277,7 @@ TEST(MirVerifyTest, CodeNamedAsAValueIsAMethodOrANamespaceBody) {
       const ReferenceTarget target =
           as_entry ? ReferenceTarget{DispatchEntryRef{.method = callable}}
                    : ReferenceTarget{FunctionRef{.callable = callable}};
-      Builder at(code.Body(), source::SpanId{});
+      Builder at(code.Body(), kWritten);
       at.AppendStmt(
           LocalDeclStmt{
               .target = code.locals.Add(LocalDecl{.type = type}),
@@ -4314,7 +4337,7 @@ TEST(MirVerifyTest, ACallReportingAtItsCallerIsHandedWhereThatIs) {
           code.locals.Add(LocalDecl{.type = u.builtins.source_location});
       code.params.push_back(handed);
       code.caller_location = handed;
-      Builder body(code.Body(), source::SpanId{});
+      Builder body(code.Body(), kWritten);
       finish(
           u, body,
           body.Add(MakeCopyExpr(
@@ -4406,11 +4429,11 @@ template <typename Fill>
 auto UnitWhoseCleanupHolds(const Fill& fill) -> CompilationUnit {
   return UnitWithCode([&](CompilationUnit& unit, CallableCode& code) {
     Block labelled;
-    Builder labelled_at(labelled, source::SpanId{});
+    Builder labelled_at(labelled, kWritten);
     Block cleanup;
     fill(unit, code, labelled_at.Into(cleanup));
     labelled_at.AppendFinally(Block{}, std::move(cleanup));
-    Builder body(code.Body(), source::SpanId{});
+    Builder body(code.Body(), kWritten);
     body.AppendStmt(
         BlockStmt{
             .scope = body.AddScope(std::move(labelled)),
@@ -4438,7 +4461,7 @@ TEST(MirVerifyTest, ACleanupLeavesOnlyByRunningToItsEnd) {
   ExpectRefused(
       UnitWhoseCleanupHolds([](CompilationUnit& u, CallableCode&,
                                Builder cleanup) {
-        CallableCode callee = CallableCode::Defined(source::SpanId{});
+        CallableCode callee = CallableCode::Defined(kDeclared);
         callee.result_type = u.builtins.void_type;
         const CallableId called = u.AddNamespaceCallable(std::move(callee));
         AppendCall(

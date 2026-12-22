@@ -1,6 +1,5 @@
 #include "lyra/mir_transform/loop_analysis.hpp"
 
-#include <algorithm>
 #include <cstddef>
 #include <optional>
 #include <utility>
@@ -15,6 +14,7 @@
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
+#include "lyra/mir/visit.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::mir_transform {
@@ -215,14 +215,10 @@ auto LoopEvolution::IsLoopInvariant(NodeRef node) const -> bool {
 }
 
 auto LoopEvolution::IsInvariantIn(const mir::Block& block) const -> bool {
-  return std::ranges::all_of(
-             block.exprs.Ids(),
-             [&](mir::ExprId id) {
-               return IsLoopInvariant(NodeRef{.block = &block, .id = id});
-             }) &&
-         std::ranges::all_of(block.child_scopes, [&](const mir::Block& nested) {
-           return IsInvariantIn(nested);
-         });
+  return !mir::AnyExpr(
+      block, [&](const mir::Block& in, mir::ExprId id, const mir::Expr&) {
+        return !IsLoopInvariant(NodeRef{.block = &in, .id = id});
+      });
 }
 
 auto LoopEvolution::AddRecurrenceOf(NodeRef node) const

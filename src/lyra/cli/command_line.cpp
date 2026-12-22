@@ -659,7 +659,8 @@ void Register(LyraOption option, slang::CommandLine& cmd, CliOptions& opts) {
       cmd.add(
           "--assertions", opts.assertions,
           "check the design's assertions, or run it with them turned off "
-          "throughout, their conditions unevaluated",
+          "throughout, their conditions unevaluated; check unless given here "
+          "or in lyra.toml",
           "check|skip");
       return;
     case LyraOption::kCoalesceCombUpdates:
@@ -667,7 +668,8 @@ void Register(LyraOption option, slang::CommandLine& cmd, CliOptions& opts) {
           "--coalesce-comb-updates", opts.coalesce_comb_updates,
           "trigger an always_comb or always_latch by the net change an "
           "execution of another leaves, not by each change it makes, so a "
-          "value written and written back is no change");
+          "value written and written back is no change; off unless given here "
+          "or in lyra.toml");
       return;
     case LyraOption::kConfig:
       cmd.add(
@@ -731,7 +733,7 @@ void Register(LyraOption option, slang::CommandLine& cmd, CliOptions& opts) {
       cmd.add(
           "--cache-dir", opts.cache_dir,
           "where built programs, compiled units and prepared headers are kept "
-          "for reuse",
+          "for reuse; $XDG_CACHE_HOME/lyra, then ~/.cache/lyra, when not given",
           "<dir>", slang::CommandLineFlags::FilePath);
       return;
     case LyraOption::kRebuild:
@@ -755,15 +757,16 @@ void Register(LyraOption option, slang::CommandLine& cmd, CliOptions& opts) {
     case LyraOption::kJobs:
       cmd.add(
           "-j,--jobs", opts.jobs,
-          "how many of the design's units to build at once; "
-          "0 asks for one per processor",
+          "how many of the design's units to build at once; 1 when not given, "
+          "and 0 asks for one per processor",
           "<count>");
       return;
     case LyraOption::kOut:
       cmd.add(
           "-o,--out", opts.out,
-          "where to write the output: the program for `build`, the project "
-          "directory for `emit cpp`",
+          "where to write the output: the program for `build`, ./<library name "
+          "or top> when not given; the project directory for `emit cpp`, which "
+          "has to be given",
           "<path>", slang::CommandLineFlags::FilePath);
       return;
     case LyraOption::kBackend:
@@ -827,15 +830,17 @@ void Register(LyraOption option, slang::CommandLine& cmd, CliOptions& opts) {
       cmd.add(
           "--progress", opts.progress,
           "how the command shows what it is doing: redrawn in place on a "
-          "terminal and a line at intervals elsewhere (auto), lines wherever "
-          "it is written (plain), or nothing (none)",
+          "terminal and a line at intervals elsewhere, but nothing from "
+          "`dump`, nor from `run` off a terminal (auto), lines wherever it is "
+          "written (plain), or nothing (none); auto when not given",
           "auto|plain|none");
       return;
     case LyraOption::kMirEnablePasses:
       cmd.add(
           "--mir-enable-passes", opts.mir_enable_passes,
           "run (+Name) or skip (-Name) each named optional rewrite of MIR, or "
-          "skip every one (none), for finding which one changed an answer",
+          "skip every one (none), for finding which one changed an answer; "
+          "every one runs when not given",
           "<+Name|-Name,...>|none");
       return;
     case LyraOption::kMirVerifyEach:
@@ -929,6 +934,14 @@ void PrintHelp(slang::CommandLine& cmd, std::optional<CommandKind> command) {
   constexpr std::string_view kToolMacros =
       "Every text the design is read from has `__lyra__` and `__slang__` "
       "defined as 1;\n`-U __lyra__` or `-U __slang__` removes either.";
+  // The front end lists `--std` too, and names no default.
+  constexpr std::string_view kStandard =
+      "The design is read as IEEE 1800-2023 where neither `--std` nor "
+      "lyra.toml names\nanother version.";
+  constexpr std::string_view kSimulationStreams =
+      "The simulation writes what `$display`, `$write` and `$strobe` print to "
+      "standard\noutput, and what `$info`, `$warning`, `$error`, `$fatal`, a "
+      "failing assertion,\n`$finish` and `$stop` report to standard error.";
   std::vector<std::string> paragraphs;
   if (!command) {
     paragraphs.emplace_back("lyra -- a SystemVerilog simulator");
@@ -937,7 +950,12 @@ void PrintHelp(slang::CommandLine& cmd, std::optional<CommandKind> command) {
   if (!command || FindCommand(*command).takes_simulation_args) {
     paragraphs.emplace_back(kSimulationArgs);
   }
+  // A command that takes a backend turns the design into a program.
+  if (!command || FindCommand(*command).takes.Contains(LyraOption::kBackend)) {
+    paragraphs.emplace_back(kSimulationStreams);
+  }
   if (!command || ReadsADesign(*command)) {
+    paragraphs.emplace_back(kStandard);
     paragraphs.emplace_back(kToolMacros);
   }
   fmt::print(
