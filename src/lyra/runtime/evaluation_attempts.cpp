@@ -206,16 +206,20 @@ EvaluationAttempt::EvaluationAttempt(
       allowed_(allowed) {
 }
 
-void EvaluationAttempt::Tick(
+void EvaluationAttempt::Step(
     Evaluator& evaluator, EvaluationAttempts& attempts) {
   AttemptHost host(evaluator, attempts);
-  evaluation_.Tick(host, attempts.Contexts());
+  evaluation_.Step(host, attempts.Contexts(), attempts.Clocks());
 }
 
 void EvaluationAttempt::TestAborts(
     Evaluator& evaluator, EvaluationAttempts& attempts) {
   AttemptHost host(evaluator, attempts);
   evaluation_.TestAborts(host, attempts.Contexts());
+}
+
+auto EvaluationAttempt::DueAtNextStep() const -> bool {
+  return evaluation_.DueAtNextStep();
 }
 
 auto EvaluationAttempt::Settled() const -> bool {
@@ -242,6 +246,14 @@ void EvaluationAttempts::Activate(
       property_.program.shared_conditions.size(), std::nullopt);
   contexts_ = property_.program.has_context ? ContextNumbering(*contexts)
                                             : ContextNumbering();
+  clocks_ = PropertyClocks(property_.program.clock_count);
+  reads_between_ticks_ =
+      !HasOneClock() &&
+      std::ranges::any_of(
+          property_.program.properties, [](const support::PropertyNode& node) {
+            const auto* abort = std::get_if<support::AbortProperty>(&node);
+            return abort != nullptr && !abort->clock.has_value();
+          });
   if (support::IsOneTickProperty(property_.program)) {
     carried_.emplace<OneTickChecks>();
   } else {
@@ -254,10 +266,14 @@ void EvaluationAttempts::Install(
     AssertionControl* control, std::uint64_t acting_outcomes,
     LocalContexts* contexts) {
   Activate(program, contexts);
-  aborting_.Bind([this] {
-    const NoThreadContext taken = *std::exchange(aborts_run_in_, std::nullopt);
-    taken.Enter();
-    TestAborts();
+  // The slot has come, and its Observed region evaluates properties: once
+  // every clock ticking in that pass has.
+  next_slot_.Bind([this, &effects] {
+    effects.ObservedEffects()->Emplace(
+        [this, &effects,
+         taken = *std::exchange(next_slot_runs_in_, std::nullopt)] {
+          StepAtPassEnd(effects, taken);
+        });
   });
   state_ = Installed{
       .effects = &effects,
@@ -332,15 +348,22 @@ void EvaluationAttempts::Mature(Evaluator own) {
       installed != nullptr && installed->acting_outcomes != 0) {
     own.queued_in = TakeNoThreadContext(*installed->effects);
   }
-  if (ticked_at_ != current_runtime().Now()) {
+  // Where the end of this pass is to evaluate the property, one maturing
+  // before then begins there, if the leading clock has ticked by it.
+  if (step_due_ || !LeadingClockTicksNow()) {
     matured_.push_back(std::move(own));
     return;
   }
-  // This time step's tick has come, so the attempt begins at it, evaluated
-  // over the same sampled values every other attempt was, and its disable
-  // condition as it stands now.
+  // The leading clock's tick of this time step has come, so the attempt begins
+  // at it, evaluated over the same sampled values every other attempt was, and
+  // its disable condition as it stands now.
   shared_disabled_.reset();
   Begin(std::move(own));
+}
+
+auto EvaluationAttempts::LeadingClockTicksNow() const -> bool {
+  return stepped_at_ == current_runtime().Now() &&
+         clocks_.TicksNow(support::kLeadingClock);
 }
 
 void EvaluationAttempts::Begin(std::optional<Evaluator> own) {
@@ -397,31 +420,110 @@ auto EvaluationAttempts::EvaluatorOf(Evaluator* own) -> Evaluator& {
   return *bound;
 }
 
-void EvaluationAttempts::Tick() {
-  RequireInstalled();
-  ticked_at_ = current_runtime().Now();
-  ForgetSharedConditions();
-  shared_disabled_.reset();
+void EvaluationAttempts::Tick(std::uint64_t clock) {
+  ReachThisStep();
+  clocks_.Tick(support::ClockId{static_cast<std::uint32_t>(clock)});
   std::visit(
       Overloaded{
-          [&](const OneTickChecks&) { BeginMaturedAndBound(); },
+          [&](const Installed& installed) {
+            if (HasOneClock()) {
+              TakeStep();
+              return;
+            }
+            StepAtPassEnd(
+                *installed.effects, TakeNoThreadContext(*installed.effects));
+          },
+          [](const Held&) {},
+          [](const Uninstalled&) { ReachedBeforeActivation(); }},
+      state_);
+}
+
+void EvaluationAttempts::Step() {
+  if (HasOneClock() && stepped_at_ != current_runtime().Now()) {
+    TestAborts();
+    return;
+  }
+  ReachThisStep();
+  TakeStep();
+}
+
+auto EvaluationAttempts::DueAtNextStep() const -> bool {
+  if (!reads_between_ticks_) return false;
+  const auto* in_flight = std::get_if<InFlightEvaluations>(&carried_);
+  return in_flight != nullptr &&
+         std::ranges::any_of(
+             in_flight->attempts, [](const EvaluationAttempt& attempt) {
+               return attempt.DueAtNextStep();
+             });
+}
+
+auto EvaluationAttempts::HasOneClock() const -> bool {
+  return property_.program.clock_count == 1;
+}
+
+void EvaluationAttempts::ReachThisStep() {
+  const SimTime now = current_runtime().Now();
+  if (stepped_at_ == now) return;
+  stepped_at_ = now;
+  clocks_.BeginStep();
+}
+
+void EvaluationAttempts::StepAtPassEnd(
+    RuntimeEffects& effects, const NoThreadContext& taken) {
+  if (step_due_) return;
+  step_due_ = true;
+  effects.PassEndEffects()->Emplace([this, taken] {
+    step_due_ = false;
+    taken.Enter();
+    Step();
+  });
+}
+
+void EvaluationAttempts::StepAtNextSlot(RuntimeEffects& effects) {
+  if (next_slot_runs_in_.has_value()) return;
+  Runtime& run = AsRuntime(current_runtime());
+  if (!run.CanSchedule(run.Now() + 1, support::Region::kPreActive)) return;
+  // The property is evaluated on no thread, as at a tick (LRM 16.5).
+  next_slot_runs_in_ = TakeNoThreadContext(effects);
+  run.ScheduleAtNextSlot(next_slot_);
+}
+
+void EvaluationAttempts::TakeStep() {
+  RequireInstalled();
+  ForgetSharedConditions();
+  shared_disabled_.reset();
+  // The bound evaluator's attempts begin one to a tick of the leading clock.
+  const bool leading_ticks = clocks_.TicksNow(support::kLeadingClock);
+  const bool begins_bound =
+      leading_ticks &&
+      std::exchange(bound_began_at_, clocks_.StepNow()) != clocks_.StepNow();
+  const auto begin_attempts = [&] {
+    if (leading_ticks) BeginMatured();
+    if (begins_bound && BoundEvaluator() != nullptr) Begin(std::nullopt);
+  };
+  std::visit(
+      Overloaded{
+          [&](const OneTickChecks&) { begin_attempts(); },
           // The attempts in flight are evaluated before those beginning now,
           // as they began earlier.
           [&](InFlightEvaluations& in_flight) {
             Evaluate(in_flight);
-            BeginMaturedAndBound();
+            begin_attempts();
           },
           // Every attempt is the bound evaluator's, so none ever matured.
           [&](PendingObligations& obligations) {
-            TickObligations(obligations);
+            if (begins_bound) TickObligations(obligations);
           }},
       carried_);
+  if (const auto* installed = std::get_if<Installed>(&state_);
+      installed != nullptr && DueAtNextStep()) {
+    StepAtNextSlot(*installed->effects);
+  }
 }
 
-void EvaluationAttempts::BeginMaturedAndBound() {
+void EvaluationAttempts::BeginMatured() {
   for (Evaluator& own : matured_) Begin(std::move(own));
   matured_.clear();
-  if (BoundEvaluator() != nullptr) Begin(std::nullopt);
 }
 
 void EvaluationAttempts::Evaluate(InFlightEvaluations& in_flight) {
@@ -455,7 +557,7 @@ auto EvaluationAttempts::Advance(
     ConcludeDisabled(in_flight, std::move(attempt));
     return false;
   }
-  attempt.Tick(evaluator, *this);
+  attempt.Step(evaluator, *this);
   if (!attempt.Settled()) return true;
   Conclude(in_flight, std::move(attempt));
   return false;
@@ -468,12 +570,7 @@ void EvaluationAttempts::AbortConditionChanged() {
         "EvaluationAttempts::AbortConditionChanged: only an installed "
         "assertion's watcher reports a change of an abort condition");
   }
-  if (aborts_run_in_.has_value()) return;
-  Runtime& run = AsRuntime(current_runtime());
-  if (!run.CanSchedule(run.Now() + 1, support::Region::kPreActive)) return;
-  // The conditions are read on no thread, as a tick reads them (LRM 16.5).
-  aborts_run_in_ = TakeNoThreadContext(*installed->effects);
-  run.ScheduleAtNextSlot(aborting_);
+  StepAtNextSlot(*installed->effects);
 }
 
 void EvaluationAttempts::TestAborts() {
@@ -649,7 +746,7 @@ void EvaluationAttempts::Release() {
   // The next attempt held here matures where another process reaches the
   // statement, and begins at the first tick this storage hears after that
   // (LRM 16.17), never at one heard for this attempt.
-  ticked_at_.reset();
+  stepped_at_.reset();
   ForgetSharedConditions();
   shared_disabled_.reset();
   held->answer = support::AttemptAnswer::kPending;
@@ -686,6 +783,14 @@ void EvaluationAttempts::SettleAtEndOfRun() {
         "registered for the end of the run");
   }
   matured_.clear();
+  // Time moved on past the last step, so what was due at the next one began
+  // there, though no clock ticked at it.
+  const bool one_more_step =
+      !HasOneClock() && stepped_at_ != current_runtime().Now();
+  if (one_more_step) {
+    ReachThisStep();
+    ForgetSharedConditions();
+  }
   std::visit(
       Overloaded{
           [](const OneTickChecks&) {},
@@ -694,6 +799,9 @@ void EvaluationAttempts::SettleAtEndOfRun() {
                 std::move(in_flight.attempts);
             in_flight.attempts.clear();
             for (EvaluationAttempt& attempt : attempts) {
+              if (one_more_step) {
+                attempt.Step(EvaluatorOf(attempt.OwnEvaluator()), *this);
+              }
               if (attempt.ActionRuns()) {
                 EvaluatorOf(attempt.OwnEvaluator())
                     .Run(SelectedBy(attempt.Holds()));

@@ -2,13 +2,12 @@
 
 #include <algorithm>
 #include <expected>
-#include <map>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -31,6 +30,7 @@
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
+#include "lyra/hir/assertion_clock.hpp"
 #include "lyra/hir/expr_builders.hpp"
 #include "lyra/lowering/ast_to_hir/accesses.hpp"
 #include "lyra/lowering/ast_to_hir/inferred_clocking.hpp"
@@ -234,20 +234,18 @@ auto PropertyInstanceBodyOf(const slang::ast::AssertionExpr& expr)
   return InstanceBodyOf(expr);
 }
 
-// The clocking event of the clocking block an instance's declaration stands
+// The clocking event of the clocking block the declaration of `instance` stands
 // in, which clocks the sequence or property it declares (LRM 16.16 b), as
-// `frame` reaches it; nothing for any other node. The declaration is reached by
-// a hierarchical name, by a name a body reached that way wrote, or plainly; a
+// `frame`, the one its body is lowered in, reaches it; nothing for a
+// declaration standing anywhere else. The declaration is reached by a
+// hierarchical name, by a name a body reached that way wrote, or plainly; a
 // block such a name finds outside the reader's own instance clocks by what the
 // instance declaring it publishes.
 auto DeclaredClockOf(
-    UnitLowerer& owner, const slang::ast::AssertionExpr& expr,
-    const WalkFrame& frame) -> std::optional<ClockingEvent> {
-  const auto* instance = InstanceOf(expr);
-  if (instance == nullptr) {
-    return std::nullopt;
-  }
-  const slang::ast::Scope* scope = instance->symbol.getParentScope();
+    UnitLowerer& owner, const slang::ast::AssertionInstanceExpression& instance,
+    const WalkFrame& frame, source::Span span)
+    -> diag::Result<std::optional<ClockingEvent>> {
+  const slang::ast::Scope* scope = instance.symbol.getParentScope();
   if (scope == nullptr ||
       scope->asSymbol().kind != slang::ast::SymbolKind::ClockingBlock) {
     return std::nullopt;
@@ -255,11 +253,11 @@ auto DeclaredClockOf(
   const auto& block = scope->asSymbol().as<slang::ast::ClockingBlockSymbol>();
   ClockOfAnotherInstance reach{
       .block = &block,
-      .declaration = &instance->symbol,
-      .reached_through = ReachedThrough(*instance)};
+      .declaration = &instance.symbol,
+      .reached_through = ReachedThrough(instance)};
   if (reach.reached_through == nullptr) {
     if (const ExpansionInstance* through =
-            ExpansionDeclaringBeside(frame, instance->symbol)) {
+            ExpansionDeclaringBeside(frame, instance.symbol)) {
       reach.declaration = &through->instance->symbol;
       reach.reached_through = ReachedThrough(*through->instance);
     }
@@ -267,55 +265,113 @@ auto DeclaredClockOf(
   if (reach.reached_through != nullptr &&
       !NamesOwnDeclaration(
           owner.StartOf(frame, *reach.declaration, *reach.reached_through))) {
-    return ClockingEvent{reach};
+    return ClockingEvent{
+        ClockEntry{.event = reach, .written_within = frame.expansion_stack}};
   }
-  return ClockingEvent{&block.getEvent()};
+  auto event = ResolvedClockingEvent(frame, block.getEvent(), span);
+  if (!event) return std::unexpected(std::move(event.error()));
+  return *std::move(event);
 }
 
-// Whether a clocking event met inside an assertion's body is another clock
-// than the one in force there, which makes the assertion multiclocked (LRM
-// 16.13). One identical to it changes nothing (LRM 16.13.3).
-auto BeginsAnotherClock(
-    const ClockingEvent& event, const WalkFrame& frame, source::Span span)
-    -> diag::Result<bool> {
-  if (!frame.assertion_clock.has_value()) {
-    throw InternalError(
-        "BeginsAnotherClock: an assertion's body lowered with no clock");
-  }
-  auto same = IsSameClock(frame, *frame.assertion_clock, event, span);
-  if (!same) return std::unexpected(std::move(same.error()));
-  return !*same;
-}
-
-// An instance standing inside an assertion's body: the body it stands for, and
-// the frame that body is lowered in, which records where the instance stood.
-struct EnteredInstance {
-  const slang::ast::AssertionExpr* body;
-  WalkFrame frame;
-};
-
-// The body of `instance`, which `expr` stands at, entered. An instance whose
-// declaration is clocked otherwise than the assertion is refused rather than
-// read under the wrong clock.
-auto EnterNestedInstance(
-    UnitLowerer& owner, const slang::ast::AssertionExpr& expr,
-    const slang::ast::AssertionInstanceExpression& instance,
-    const WalkFrame& frame, source::Span span)
-    -> diag::Result<EnteredInstance> {
-  if (const std::optional<ClockingEvent> declared =
-          DeclaredClockOf(owner, expr, frame)) {
-    auto another = BeginsAnotherClock(*declared, frame, span);
-    if (!another) return std::unexpected(std::move(another.error()));
-    if (*another) {
-      return RefuseAssertionForm(
-          frame.InternSpan(span),
-          "a sequence or property clocked by a clocking block other than "
-          "the assertion's clock");
+// The clock `event` is among those the property being lowered has named, as
+// one of them where it is identical to it (LRM 16.13.3) and as another one
+// otherwise. What the event reads is lowered as of no clock.
+auto DeclareAssertionClock(
+    ProcessLowerer& proc, const WalkFrame& frame, const ClockingEvent& event,
+    source::Span span) -> diag::Result<hir::AssertionClockId> {
+  OpenAssertion& assertion = *frame.open_assertion;
+  const slang::ast::Symbol* named = ClockLookupKey(event);
+  const auto [first, last] = assertion.clocks_naming.equal_range(named);
+  for (const auto& [symbol, clock] : std::ranges::subrange(first, last)) {
+    if (IsSameClock(assertion.clocking_events[clock.value], event)) {
+      return clock;
     }
   }
-  return EnteredInstance{
-      .body = &instance.body,
-      .frame = frame.WithExpansionInstance(instance, frame.assertion_clock)};
+  auto control = LowerEventControl(
+      proc, frame.WithAssertionClock(std::nullopt), event, span);
+  if (!control) return std::unexpected(std::move(control.error()));
+  assertion.clocking_events.push_back(event);
+  const hir::AssertionClockId added = assertion.clocks.Add(*std::move(control));
+  assertion.clocks_naming.emplace(named, added);
+  return added;
+}
+
+// The clock in force where `frame` stands in a property, or nothing where none
+// is, in which case what stands there names its own (LRM 16.16).
+auto AssertionClockOf(
+    ProcessLowerer& proc, const WalkFrame& frame, source::Span span)
+    -> diag::Result<std::optional<hir::AssertionClockId>> {
+  if (!frame.assertion_clock.has_value()) return std::nullopt;
+  auto clock = DeclareAssertionClock(proc, frame, *frame.assertion_clock, span);
+  if (!clock) return std::unexpected(std::move(clock.error()));
+  return *clock;
+}
+
+// The part of a property a clocking event is written over: the frame it is
+// lowered in, and the clock that begins there, or nothing where the event is
+// the clock already in force, which changes nothing (LRM 16.13.3).
+struct ClockedPart {
+  WalkFrame frame;
+  std::optional<hir::AssertionClockId> begins;
+};
+
+// The part `event` is written over, entered from `frame`; no event leaves the
+// clock flowing on.
+auto EnterClockedPart(
+    ProcessLowerer& proc, const WalkFrame& frame,
+    const std::optional<ClockingEvent>& event, source::Span span)
+    -> diag::Result<ClockedPart> {
+  if (!event.has_value()) {
+    return ClockedPart{.frame = frame, .begins = std::nullopt};
+  }
+  auto in_force = AssertionClockOf(proc, frame, span);
+  if (!in_force) return std::unexpected(std::move(in_force.error()));
+  auto clock = DeclareAssertionClock(proc, frame, *event, span);
+  if (!clock) return std::unexpected(std::move(clock.error()));
+  return ClockedPart{
+      .frame = frame.WithAssertionClock(event),
+      .begins = *in_force == *clock ? std::nullopt : std::optional{*clock}};
+}
+
+// The body of `instance` entered where it stands within a property, which the
+// clock its declaration is under begins (LRM 16.16 b).
+auto EnterNestedInstance(
+    ProcessLowerer& proc,
+    const slang::ast::AssertionInstanceExpression& instance,
+    const WalkFrame& frame, source::Span span) -> diag::Result<ClockedPart> {
+  const WalkFrame entered =
+      frame.WithExpansionInstance(instance, frame.assertion_clock);
+  auto declared = DeclaredClockOf(proc.Owner(), instance, entered, span);
+  if (!declared) return std::unexpected(std::move(declared.error()));
+  return EnterClockedPart(proc, entered, *declared, span);
+}
+
+// `sequence` as what the clock `begins` is written over, where one begins.
+auto UnderClock(
+    const WalkFrame& frame, std::optional<hir::AssertionClockId> begins,
+    hir::SequenceExpr sequence) -> hir::SequenceExpr {
+  if (!begins.has_value()) return sequence;
+  const source::SpanId span = sequence.span;
+  return hir::SequenceExpr{
+      .data =
+          hir::SequenceClocking{
+              .clock = *begins,
+              .operand = frame.SequenceExprs().Add(std::move(sequence))},
+      .span = span};
+}
+
+// `property` as what the clock `begins` is written over, where one begins.
+auto UnderClock(
+    const WalkFrame& frame, std::optional<hir::AssertionClockId> begins,
+    hir::PropertyExpr property) -> hir::PropertyExpr {
+  if (!begins.has_value()) return property;
+  const source::SpanId span = property.span;
+  return hir::PropertyExpr{
+      .data =
+          hir::PropertyClocking{
+              .clock = *begins,
+              .operand = frame.PropertyExprs().Add(std::move(property))},
+      .span = span};
 }
 
 auto AddSequence(const WalkFrame& frame, hir::SequenceExpr expr)
@@ -379,14 +435,20 @@ auto LowerSequenceExpr(
     -> diag::Result<hir::SequenceExpr>;
 
 // The local variables an instance declares (LRM 16.10), declared for the body
-// it is entered into: what sets them where a thread enters the instance, and
-// what each `inout` or `output` formal hands back to the actual written for it
-// at the end of each match.
+// it is entered into: the declaration assignments that run where a thread
+// enters the instance, and what each `inout` or `output` formal hands back to
+// the actual written for it at the end of each match.
 struct InstanceLocals {
   std::vector<hir::ProceduralVarId> locals;
-  std::vector<hir::LocalArgument> arguments;
   std::vector<hir::ExprId> initializers;
   std::vector<hir::ExprId> outputs;
+};
+
+// Those variables as one instance enters them, its formals among them set to
+// the actuals written for it.
+struct EnteredLocals {
+  InstanceLocals declared;
+  std::vector<hir::LocalArgument> arguments;
 };
 
 // `value` as a value of `type`.
@@ -416,20 +478,39 @@ auto AddAssignment(
           .span = span});
 }
 
-// The actual `caller` reads for each formal of `formals` that is a local
-// variable and an input, as of where the instance it is written for starts
-// (LRM 16.10), with the variable `local_of` gives that formal.
+// The variable declared for `formal` of `expansion`, whose local variables are
+// declared.
+auto LocalOfFormal(
+    const ProcessLowerer& proc,
+    const slang::ast::AssertionInstanceExpression& expansion,
+    const slang::ast::AssertionPortSymbol& formal) -> hir::ProceduralVarId {
+  const auto declared = std::ranges::find_if(
+      expansion.localVars, [&](const slang::ast::LocalAssertionVarSymbol* var) {
+        return var->formalPort == &formal;
+      });
+  const std::optional<hir::ProceduralVarId> local =
+      declared == expansion.localVars.end()
+          ? std::nullopt
+          : proc.LookupProceduralVar(**declared);
+  if (!local.has_value()) {
+    throw InternalError(
+        "LocalOfFormal: the front end declares a local variable for every "
+        "formal that is one (LRM 16.10)");
+  }
+  return *local;
+}
+
+// The actual `caller` reads for each formal of `instance` that is a local
+// variable and an input, as of where the instance starts (LRM 16.10), each for
+// the variable of `expansion`, the body `instance` enters.
 auto LowerLocalArguments(
     ProcessLowerer& proc, const WalkFrame& caller,
-    std::span<const std::tuple<
-        const slang::ast::AssertionPortSymbol*,
-        slang::ast::AssertionInstanceExpression::ActualArg>>
-        formals,
-    const auto& local_of, source::Span span)
+    const slang::ast::AssertionInstanceExpression& instance,
+    const slang::ast::AssertionInstanceExpression& expansion, source::Span span)
     -> diag::Result<std::vector<hir::LocalArgument>> {
   const source::SpanId at = caller.InternSpan(span);
   std::vector<hir::LocalArgument> arguments;
-  for (const auto& [formal, bound] : formals) {
+  for (const auto& [formal, bound] : instance.arguments) {
     if (!formal->isLocalVar() ||
         formal->direction == slang::ast::ArgumentDirection::Out) {
       continue;
@@ -441,7 +522,7 @@ auto LowerLocalArguments(
           "LowerLocalArguments: the front end binds an expression to every "
           "formal that is a local variable (LRM 16.8.2)");
     }
-    const hir::ProceduralVarId local = local_of(*formal);
+    const hir::ProceduralVarId local = LocalOfFormal(proc, expansion, *formal);
     auto value = proc.LowerExpr(**actual, caller.ReadingSampledValues());
     if (!value) return std::unexpected(std::move(value.error()));
     arguments.push_back(
@@ -455,17 +536,14 @@ auto LowerLocalArguments(
   return arguments;
 }
 
-// The local variables `instance` declares, for the body `entered` lowers. A
-// formal that is a local variable is set from the actual `caller` reads, as of
-// the instance's start, before any declaration assignment runs (LRM 16.10).
+// The local variables `instance` declares, for the body `entered` lowers, with
+// what each hands back to an actual `caller` reads.
 auto DeclareInstanceLocals(
     ProcessLowerer& proc, const WalkFrame& caller, const WalkFrame& entered,
     const slang::ast::AssertionInstanceExpression& instance, source::Span span)
     -> diag::Result<InstanceLocals> {
   const source::SpanId at = caller.InternSpan(span);
   InstanceLocals declared;
-  std::map<const slang::ast::AssertionPortSymbol*, hir::ProceduralVarId>
-      formals;
   for (const slang::ast::LocalAssertionVarSymbol* var : instance.localVars) {
     auto type = proc.Owner().InternType(var->getType(), span);
     if (!type) return std::unexpected(std::move(type.error()));
@@ -483,7 +561,6 @@ auto DeclareInstanceLocals(
           entered, reference, entered.Exprs().Add(*std::move(value)), at));
       continue;
     }
-    formals.emplace(var->formalPort, local);
     if (var->formalPort->direction == slang::ast::ArgumentDirection::In) {
       continue;
     }
@@ -506,28 +583,31 @@ auto DeclareInstanceLocals(
     declared.outputs.push_back(AddAssignment(
         entered, caller.Exprs().Add(*std::move(target)), reference, at));
   }
-  auto arguments = LowerLocalArguments(
-      proc, caller, instance.arguments,
-      [&](const slang::ast::AssertionPortSymbol& formal) {
-        const auto found = formals.find(&formal);
-        if (found == formals.end()) {
-          throw InternalError(
-              "DeclareInstanceLocals: the front end declares a local variable "
-              "for every formal that is one (LRM 16.10)");
-        }
-        return found->second;
-      },
-      span);
-  if (!arguments) return std::unexpected(std::move(arguments.error()));
-  declared.arguments = *std::move(arguments);
   return declared;
 }
 
+// The local variables `instance` declares, for the body `entered` lowers, and
+// the actuals `caller` sets its formals from: a formal that is a local variable
+// is set as of the instance's start, before any declaration assignment runs
+// (LRM 16.10).
+auto EnterInstanceLocals(
+    ProcessLowerer& proc, const WalkFrame& caller, const WalkFrame& entered,
+    const slang::ast::AssertionInstanceExpression& instance, source::Span span)
+    -> diag::Result<EnteredLocals> {
+  auto declared = DeclareInstanceLocals(proc, caller, entered, instance, span);
+  if (!declared) return std::unexpected(std::move(declared.error()));
+  auto arguments = LowerLocalArguments(proc, caller, instance, instance, span);
+  if (!arguments) return std::unexpected(std::move(arguments.error()));
+  return EnteredLocals{
+      .declared = *std::move(declared), .arguments = *std::move(arguments)};
+}
+
 // An instance of a named sequence entering `body`, its declaration
-// instantiated, with the local variables `declared` there.
+// instantiated, with the local variables `entered_with` there.
 auto InstantiateSequence(
-    const WalkFrame& frame, InstanceLocals declared, hir::SequenceExprId body,
-    source::Span span) -> hir::SequenceExpr {
+    const WalkFrame& frame, EnteredLocals entered_with,
+    hir::SequenceExprId body, source::Span span) -> hir::SequenceExpr {
+  InstanceLocals& declared = entered_with.declared;
   const hir::SequenceInstantiationId entered =
       frame.current_procedural_body->sequence_instantiations.Add(
           hir::SequenceInstantiation{
@@ -538,7 +618,7 @@ auto InstantiateSequence(
       .data =
           hir::SequenceInstance{
               .instantiation = entered,
-              .arguments = std::move(declared.arguments),
+              .arguments = std::move(entered_with.arguments),
               .outputs = std::move(declared.outputs)},
       .span = frame.InternSpan(span)};
 }
@@ -704,20 +784,18 @@ auto LowerSequenceExpr(
       if (instance == nullptr) {
         return LowerBooleanSequence(proc, frame, simple, span);
       }
-      auto entered_or =
-          EnterNestedInstance(proc.Owner(), expr, *instance, frame, span);
+      auto entered_or = EnterNestedInstance(proc, *instance, frame, span);
       if (!entered_or) return std::unexpected(std::move(entered_or.error()));
-      auto locals_or = DeclareInstanceLocals(
-          proc, frame, entered_or->frame, *instance, span);
+      auto locals_or =
+          EnterInstanceLocals(proc, frame, entered_or->frame, *instance, span);
       if (!locals_or) return std::unexpected(std::move(locals_or.error()));
       auto body_or =
-          LowerSequenceExpr(proc, entered_or->frame, *entered_or->body, span);
+          LowerSequenceExpr(proc, entered_or->frame, instance->body, span);
       if (!body_or) return std::unexpected(std::move(body_or.error()));
+      const hir::SequenceExprId body = AddSequence(
+          frame, UnderClock(frame, entered_or->begins, *std::move(body_or)));
       return ApplyRepetition(
-          frame,
-          InstantiateSequence(
-              frame, *std::move(locals_or),
-              AddSequence(entered_or->frame, *std::move(body_or)), span),
+          frame, InstantiateSequence(frame, *std::move(locals_or), body, span),
           simple.repetition, span);
     }
     case slang::ast::AssertionExprKind::SequenceConcat:
@@ -787,16 +865,14 @@ auto LowerSequenceExpr(
     }
     case slang::ast::AssertionExprKind::Clocking: {
       const auto& clocking = expr.as<slang::ast::ClockingAssertionExpr>();
-      // LRM 16.13.
-      auto another =
-          BeginsAnotherClock(ClockingEvent{&clocking.clocking}, frame, span);
-      if (!another) return std::unexpected(std::move(another.error()));
-      if (*another) {
-        return RefuseAssertionForm(
-            frame.InternSpan(span),
-            "a sequence carrying a clocking event of its own");
-      }
-      return LowerSequenceExpr(proc, frame, clocking.expr, span);
+      auto event = ResolvedClockingEvent(frame, clocking.clocking, span);
+      if (!event) return std::unexpected(std::move(event.error()));
+      auto part_or = EnterClockedPart(proc, frame, *event, span);
+      if (!part_or) return std::unexpected(std::move(part_or.error()));
+      auto operand_or =
+          LowerSequenceExpr(proc, part_or->frame, clocking.expr, span);
+      if (!operand_or) return std::unexpected(std::move(operand_or.error()));
+      return UnderClock(frame, part_or->begins, *std::move(operand_or));
     }
 
     // The property-only operators. The front end holds a sequence position to
@@ -1030,6 +1106,71 @@ auto LowerSequenceAsProperty(
       span);
 }
 
+// The property the sequence `id` states, `in_force` flowing into it. An `and`
+// or an `or` whose operands read at more than one clock is the property
+// operator over them, since no sequence operator joins operands of different
+// clocks (LRM 16.13.1, 16.13.2); anything else is the sequence itself.
+auto PropertyOfSequence(
+    const WalkFrame& frame, hir::SequenceExprId id,
+    hir::AssertionClockId in_force, hir::Strength strength)
+    -> hir::PropertyExpr {
+  const hir::SequenceExpr sequence = frame.SequenceExprs().Get(id);
+  const auto stated = [&](hir::PropertyExprData data) {
+    return hir::PropertyExpr{.data = std::move(data), .span = sequence.span};
+  };
+  const auto operand = [&](hir::SequenceExprId of,
+                           hir::AssertionClockId clock) {
+    return AddProperty(frame, PropertyOfSequence(frame, of, clock, strength));
+  };
+  const auto joined = [&](const hir::SequenceBinary& binary,
+                          hir::PropertyConnective connective) {
+    return stated(
+        hir::PropertyBinary{
+            .connective = connective,
+            .lhs = operand(binary.lhs, in_force),
+            .rhs = operand(binary.rhs, in_force)});
+  };
+  if (hir::ClocksRead(
+          *frame.current_procedural_body->Trees().properties, id, in_force)
+          .size() > 1) {
+    if (const auto* clocking =
+            std::get_if<hir::SequenceClocking>(&sequence.data)) {
+      return stated(
+          hir::PropertyClocking{
+              .clock = clocking->clock,
+              .operand = operand(clocking->operand, clocking->clock)});
+    }
+    if (const auto* binary = std::get_if<hir::SequenceBinary>(&sequence.data)) {
+      switch (binary->op) {
+        case hir::SequenceOperator::kAnd:
+          return joined(*binary, hir::PropertyConnective::kAnd);
+        case hir::SequenceOperator::kOr:
+          return joined(*binary, hir::PropertyConnective::kOr);
+        case hir::SequenceOperator::kIntersect:
+        case hir::SequenceOperator::kWithin:
+          break;
+      }
+    }
+  }
+  return stated(hir::PropertySequence{.sequence = id, .strength = strength});
+}
+
+// `and` or `or` between two sequences standing where a property does.
+auto LowerJoinedSequences(
+    ProcessLowerer& proc, const WalkFrame& frame,
+    const slang::ast::AssertionExpr& expr, hir::Strength strength,
+    source::Span span) -> diag::Result<hir::PropertyExpr> {
+  auto sequence_or = LowerSequenceExpr(proc, frame, expr, span);
+  if (!sequence_or) return std::unexpected(std::move(sequence_or.error()));
+  auto in_force_or = AssertionClockOf(proc, frame, span);
+  if (!in_force_or) return std::unexpected(std::move(in_force_or.error()));
+  // Where no clock is in force, every part is under one written over it, so
+  // which this names is never read.
+  return PropertyOfSequence(
+      frame, AddSequence(frame, *std::move(sequence_or)),
+      in_force_or->value_or(hir::AssertionClockId{0}), strength);
+}
+
 // `nexttime`, `always` and `eventually` and their strong forms (LRM 16.12.10,
 // 16.12.11, 16.12.13). A count the source leaves out is one tick for
 // `nexttime`, and every tick from the first on for `always` and
@@ -1141,6 +1282,29 @@ auto LowerAbort(
       span);
 }
 
+// The condition `written` of a `disable iff`. LRM 16.12 tests it across the
+// whole interval from the start of an attempt to its end, not at that
+// interval's ticks, so what it reads is watched for change; one that rises and
+// falls between two ticks is visible no other way. It is read outside the
+// assertion's clocks: a sampled value function there counts ticks of a clock it
+// writes, which the front end requires (LRM 16.9.3).
+auto LowerDisableCondition(
+    ProcessLowerer& proc, const WalkFrame& frame,
+    const slang::ast::Expression& written)
+    -> diag::Result<hir::DisableCondition> {
+  const WalkFrame unclocked = frame.WithAssertionClock(std::nullopt);
+  auto condition_or = proc.LowerExpr(written, unclocked);
+  if (!condition_or) return std::unexpected(std::move(condition_or.error()));
+  const hir::ExprId condition = frame.Exprs().Add(*std::move(condition_or));
+  auto sensitivity_or = CellsOfWaitedExpression(
+      proc, unclocked, written, condition, support::EventEdge::kAnyChange);
+  if (!sensitivity_or) {
+    return std::unexpected(std::move(sensitivity_or.error()));
+  }
+  return hir::DisableCondition{
+      .condition = condition, .sensitivity = *std::move(sensitivity_or)};
+}
+
 // Whether two instances of one declaration were given the same actual for each
 // formal that is not a local variable, compared as the front end compares two
 // expressions. Such an actual is substituted into the body where the
@@ -1184,65 +1348,14 @@ auto SameSubstitutedActuals(
              second.arguments | std::views::filter(substituted), same);
 }
 
-// A recursive instance (LRM 16.12.17), which the front end leaves unexpanded
-// where it repeats a recursive expansion enclosing it on every actual
-// substituted into the body, binding that instance's arguments where it
-// stands. It enters the instantiation of the nearest such enclosing
-// expansion, since that instantiation is the one it stands for, with each
-// formal that is a local variable set to the actual written here (LRM 16.10).
-auto LowerRecursiveInstance(
-    ProcessLowerer& proc, const WalkFrame& frame,
-    const slang::ast::AssertionInstanceExpression& recursive, source::Span span)
-    -> diag::Result<hir::PropertyExpr> {
-  const auto enclosing = frame.expansion_stack | std::views::reverse;
-  const auto repeated =
-      std::ranges::find_if(enclosing, [&](const ExpansionInstance& expansion) {
-        return SameSubstitutedActuals(*expansion.instance, recursive);
-      });
-  if (repeated == enclosing.end()) {
-    throw InternalError(
-        "LowerRecursiveInstance: a recursive instance stood outside every "
-        "expansion it repeats");
-  }
-  const slang::ast::AssertionInstanceExpression& target = *repeated->instance;
-  auto arguments = LowerLocalArguments(
-      proc, frame, recursive.arguments,
-      [&](const slang::ast::AssertionPortSymbol& formal) {
-        const auto declared = std::ranges::find_if(
-            target.localVars,
-            [&](const slang::ast::LocalAssertionVarSymbol* var) {
-              return var->formalPort == &formal;
-            });
-        const std::optional<hir::ProceduralVarId> local =
-            declared == target.localVars.end()
-                ? std::nullopt
-                : proc.LookupProceduralVar(**declared);
-        if (!local.has_value()) {
-          throw InternalError(
-              "LowerRecursiveInstance: the expansion a recursive instance "
-              "repeats declares a local variable for each formal that is one");
-        }
-        return *local;
-      },
-      span);
-  if (!arguments) return std::unexpected(std::move(arguments.error()));
-  return PropertyAt(
-      frame,
-      hir::PropertyInstance{
-          .instantiation = proc.PropertyInstantiationOf(target),
-          .arguments = *std::move(arguments)},
-      span);
-}
-
-// An instance of a named property entering `body`, its declaration
-// instantiated as `entered`, with the local variables `declared` there.
-auto InstantiateProperty(
+// The declaration of a named property instantiated as `entered`, with the local
+// variables `declared` there and the body `body`.
+void DefineInstantiation(
     const WalkFrame& frame, hir::PropertyInstantiationId entered,
-    InstanceLocals declared, hir::PropertyExpr body, source::Span span)
-    -> hir::PropertyExpr {
+    InstanceLocals declared, hir::PropertyExpr body) {
   if (!declared.outputs.empty()) {
     throw InternalError(
-        "InstantiateProperty: a property's formal that is a local variable is "
+        "DefineInstantiation: a property's formal that is a local variable is "
         "an input (LRM A.2.10)");
   }
   frame.current_procedural_body->property_instantiations.Define(
@@ -1250,33 +1363,89 @@ auto InstantiateProperty(
                    .locals = std::move(declared.locals),
                    .initializers = std::move(declared.initializers),
                    .body = AddProperty(frame, std::move(body))});
+}
+
+// What an instance standing where `frame` stands enters: the expansion
+// `expansion` of a named property, whose body the clock in force there flows
+// into (LRM 16.13.3). An expansion a recursive instance reaches again under the
+// same clocks is the one already instantiated.
+auto InstantiateProperty(
+    ProcessLowerer& proc, const WalkFrame& frame,
+    const slang::ast::AssertionInstanceExpression& expansion,
+    hir::Strength strength, source::Span span)
+    -> diag::Result<hir::PropertyInstantiationId> {
+  auto part_or = EnterNestedInstance(proc, expansion, frame, span);
+  if (!part_or) return std::unexpected(std::move(part_or.error()));
+  const std::span<const ExpansionInstance> standing =
+      part_or->frame.expansion_stack;
+  if (const auto instantiated = proc.PropertyInstantiationOf(standing)) {
+    return *instantiated;
+  }
+  auto locals_or =
+      DeclareInstanceLocals(proc, frame, part_or->frame, expansion, span);
+  if (!locals_or) return std::unexpected(std::move(locals_or.error()));
+  const hir::PropertyInstantiationId entered =
+      proc.DeclarePropertyInstantiation(
+          *frame.current_procedural_body, standing);
+  auto body_or =
+      LowerPropertyExpr(proc, part_or->frame, expansion.body, strength, span);
+  if (!body_or) return std::unexpected(std::move(body_or.error()));
+  DefineInstantiation(
+      frame, entered, *std::move(locals_or),
+      UnderClock(frame, part_or->begins, *std::move(body_or)));
+  return entered;
+}
+
+// A recursive instance (LRM 16.12.17), which the front end leaves unexpanded
+// where it repeats a recursive expansion enclosing it on every actual
+// substituted into the body, binding that instance's arguments where it
+// stands. It stands for the nearest such enclosing expansion, entered again
+// from where that expansion stands under the clock in force here, with each
+// formal that is a local variable set to the actual written here (LRM 16.10).
+auto LowerRecursiveInstance(
+    ProcessLowerer& proc, const WalkFrame& frame,
+    const slang::ast::AssertionInstanceExpression& recursive,
+    hir::Strength strength, source::Span span)
+    -> diag::Result<hir::PropertyExpr> {
+  WalkFrame outside = frame;
+  std::vector<ExpansionInstance>& enclosing = outside.expansion_stack;
+  while (!enclosing.empty() &&
+         !SameSubstitutedActuals(*enclosing.back().instance, recursive)) {
+    enclosing.pop_back();
+  }
+  if (enclosing.empty()) {
+    throw InternalError(
+        "LowerRecursiveInstance: a recursive instance stood outside every "
+        "expansion it repeats");
+  }
+  const slang::ast::AssertionInstanceExpression& expansion =
+      *enclosing.back().instance;
+  enclosing.pop_back();
+  auto entered = InstantiateProperty(proc, outside, expansion, strength, span);
+  if (!entered) return std::unexpected(std::move(entered.error()));
+  auto arguments = LowerLocalArguments(proc, frame, recursive, expansion, span);
+  if (!arguments) return std::unexpected(std::move(arguments.error()));
   return PropertyAt(
       frame,
       hir::PropertyInstance{
-          .instantiation = entered, .arguments = std::move(declared.arguments)},
+          .instantiation = *entered, .arguments = *std::move(arguments)},
       span);
 }
 
 auto LowerPropertyInstance(
     ProcessLowerer& proc, const WalkFrame& frame,
-    const slang::ast::AssertionExpr& expr,
     const slang::ast::AssertionInstanceExpression& instance,
     hir::Strength strength, source::Span span)
     -> diag::Result<hir::PropertyExpr> {
-  auto entered_or =
-      EnterNestedInstance(proc.Owner(), expr, instance, frame, span);
-  if (!entered_or) return std::unexpected(std::move(entered_or.error()));
-  auto locals_or =
-      DeclareInstanceLocals(proc, frame, entered_or->frame, instance, span);
-  if (!locals_or) return std::unexpected(std::move(locals_or.error()));
-  const hir::PropertyInstantiationId entered =
-      proc.DeclarePropertyInstantiation(
-          *frame.current_procedural_body, instance);
-  auto body_or = LowerPropertyExpr(
-      proc, entered_or->frame, *entered_or->body, strength, span);
-  if (!body_or) return std::unexpected(std::move(body_or.error()));
-  return InstantiateProperty(
-      frame, entered, *std::move(locals_or), *std::move(body_or), span);
+  auto entered = InstantiateProperty(proc, frame, instance, strength, span);
+  if (!entered) return std::unexpected(std::move(entered.error()));
+  auto arguments = LowerLocalArguments(proc, frame, instance, instance, span);
+  if (!arguments) return std::unexpected(std::move(arguments.error()));
+  return PropertyAt(
+      frame,
+      hir::PropertyInstance{
+          .instantiation = *entered, .arguments = *std::move(arguments)},
+      span);
 }
 
 auto LowerPropertyExpr(
@@ -1288,11 +1457,10 @@ auto LowerPropertyExpr(
   if (const slang::ast::AssertionInstanceExpression* instance =
           InstanceOf(expr)) {
     if (instance->isRecursiveProperty) {
-      return LowerRecursiveInstance(proc, frame, *instance, span);
+      return LowerRecursiveInstance(proc, frame, *instance, strength, span);
     }
     if (PropertyInstanceBodyOf(expr) != nullptr) {
-      return LowerPropertyInstance(
-          proc, frame, expr, *instance, strength, span);
+      return LowerPropertyInstance(proc, frame, *instance, strength, span);
     }
   }
 
@@ -1316,17 +1484,21 @@ auto LowerPropertyExpr(
           return LowerFollowedBy(
               proc, frame, binary, hir::ConsequentStart::kNextTick, strength,
               span);
-        // Between two sequences these are the sequence operators (LRM 16.9.5,
-        // 16.9.7). Read as properties, each operand would be a sequential
-        // property, which may not admit an empty match (LRM 16.12.2); wherever
-        // that reading is legal the two mean the same.
+        // Between two sequences of one clock these are the sequence operators
+        // (LRM 16.9.5, 16.9.7). Read as properties, each operand would be a
+        // sequential property, which may not admit an empty match (LRM
+        // 16.12.2); wherever that reading is legal the two mean the same.
         case slang::ast::BinaryAssertionOperator::And:
-          if (expr.isSequence()) break;
+          if (expr.isSequence()) {
+            return LowerJoinedSequences(proc, frame, expr, strength, span);
+          }
           return LowerConnective(
               proc, frame, binary, hir::PropertyConnective::kAnd, strength,
               span);
         case slang::ast::BinaryAssertionOperator::Or:
-          if (expr.isSequence()) break;
+          if (expr.isSequence()) {
+            return LowerJoinedSequences(proc, frame, expr, strength, span);
+          }
           return LowerConnective(
               proc, frame, binary, hir::PropertyConnective::kOr, strength,
               span);
@@ -1406,21 +1578,30 @@ auto LowerPropertyExpr(
           span);
     case slang::ast::AssertionExprKind::Clocking: {
       const auto& clocking = expr.as<slang::ast::ClockingAssertionExpr>();
-      // LRM 16.13.
-      auto another =
-          BeginsAnotherClock(ClockingEvent{&clocking.clocking}, frame, span);
-      if (!another) return std::unexpected(std::move(another.error()));
-      if (*another) {
+      auto event = ResolvedClockingEvent(frame, clocking.clocking, span);
+      if (!event) return std::unexpected(std::move(event.error()));
+      auto part_or = EnterClockedPart(proc, frame, *event, span);
+      if (!part_or) return std::unexpected(std::move(part_or.error()));
+      auto operand_or = LowerPropertyExpr(
+          proc, part_or->frame, clocking.expr, strength, span);
+      if (!operand_or) return std::unexpected(std::move(operand_or.error()));
+      return UnderClock(frame, part_or->begins, *std::move(operand_or));
+    }
+    case slang::ast::AssertionExprKind::DisableIff: {
+      const auto& clause = expr.as<slang::ast::DisableIffAssertionExpr>();
+      if (&clause != frame.open_assertion->disable_clause) {
         return RefuseAssertionForm(
             frame.InternSpan(span),
-            "a property carrying more than one clocking event");
+            "a 'disable iff' clause anywhere but on the property itself");
       }
-      return LowerPropertyExpr(proc, frame, clocking.expr, strength, span);
+      if (const slang::ast::Expression* condition =
+              ResolveWrittenDisable(*frame.reader_scope, clause.condition)) {
+        auto disable = LowerDisableCondition(proc, frame, *condition);
+        if (!disable) return std::unexpected(std::move(disable.error()));
+        frame.open_assertion->disable = *std::move(disable);
+      }
+      return LowerPropertyExpr(proc, frame, clause.expr, strength, span);
     }
-    case slang::ast::AssertionExprKind::DisableIff:
-      return RefuseAssertionForm(
-          frame.InternSpan(span),
-          "a 'disable iff' clause anywhere but on the property itself");
 
     // A sequence standing where a property does, which LRM 16.12.2 reads at
     // the strength the statement gives it.
@@ -1438,194 +1619,93 @@ auto LowerPropertyExpr(
       "expression rather than handing one on");
 }
 
-// LRM 16.12 property_spec, unwrapped from the outside in: the clocking event,
-// then the disable condition, then the property, with what the source left
-// unwritten resolved. A named sequence or property instance is unwrapped
-// alongside them, because the clocking event it declares -- in its body, or by
-// being declared in a clocking block (LRM 16.16 b) -- leads the assertion, and
-// is read where it is written. Each is then instantiated as what it names.
-struct UnwrappedInstance {
-  const slang::ast::AssertionInstanceExpression* instance;
-  // Where its actuals are read, and where its body is.
-  WalkFrame caller;
-  WalkFrame entered;
+// The `disable iff` clause of the assertion whose property is `spec` (LRM
+// 16.12), or nothing where it states none: one written over the whole property,
+// in the statement or in a declaration an instance alone there names.
+auto DisableClauseOf(const slang::ast::AssertionExpr& spec)
+    -> const slang::ast::DisableIffAssertionExpr* {
+  const slang::ast::AssertionExpr* whole = &spec;
+  while (whole != nullptr) {
+    switch (whole->kind) {
+      case slang::ast::AssertionExprKind::Clocking:
+        whole = &whole->as<slang::ast::ClockingAssertionExpr>().expr;
+        continue;
+      case slang::ast::AssertionExprKind::DisableIff:
+        return &whole->as<slang::ast::DisableIffAssertionExpr>();
+      case slang::ast::AssertionExprKind::Simple:
+        whole = InstanceBodyOf(*whole);
+        continue;
+      case slang::ast::AssertionExprKind::SequenceConcat:
+      case slang::ast::AssertionExprKind::SequenceWithMatch:
+      case slang::ast::AssertionExprKind::Unary:
+      case slang::ast::AssertionExprKind::Binary:
+      case slang::ast::AssertionExprKind::FirstMatch:
+      case slang::ast::AssertionExprKind::StrongWeak:
+      case slang::ast::AssertionExprKind::Abort:
+      case slang::ast::AssertionExprKind::Conditional:
+      case slang::ast::AssertionExprKind::Case:
+      case slang::ast::AssertionExprKind::Invalid:
+        return nullptr;
+    }
+  }
+  return nullptr;
+}
+
+// A property as the assertion written over it evaluates it, and the clock that
+// leads it (LRM 16.16.1), whose ticks a sampled value function in the action
+// block counts (LRM 16.9.3).
+struct AssertedProperty {
+  hir::PropertySpec spec;
+  ClockingEvent leading_clock;
 };
 
-struct PropertySpecParts {
-  // A statement left with no clock is refused before its parts exist. One the
-  // source wrote is resolved where the instances it may name are recorded.
-  ClockingEvent clock;
-  const slang::ast::Expression* disable_condition;
-  const slang::ast::AssertionExpr* body;
-  // The frame the clock, the disable condition, the body and the action blocks
-  // are lowered in, which records the instances unwrapped on the way to the
-  // body, each where it stood.
-  WalkFrame body_frame;
-  // Each instance unwrapped, outermost first, whose instantiation the body is
-  // within.
-  std::vector<UnwrappedInstance> unwrapped;
-};
-
-// The leading clock starts as the clock in force where the statement stands,
-// and each clocking event met replaces it (LRM 16.13.3). `inherited_disable` is
-// the condition the statement takes where its property states none. A statement
-// left with no clock has no ticks to be evaluated at, and is refused.
-auto SplitPropertySpec(
+// The property_spec `spec` (LRM 16.12), lowered from the clock in force where
+// the statement stands. `inherited_disable` is the condition the statement
+// takes where its property states none. A property under no clocking event has
+// no ticks to be evaluated at, and is refused.
+auto LowerPropertySpec(
     ProcessLowerer& proc, const WalkFrame& frame,
     const slang::ast::AssertionExpr& spec,
-    const slang::ast::Expression* inherited_disable, source::Span span)
-    -> diag::Result<PropertySpecParts> {
-  std::optional<ClockingEvent> clock = ClockInForce(proc, frame);
-  const slang::ast::Expression* written_disable = nullptr;
-  WalkFrame body_frame = frame;
-  std::vector<UnwrappedInstance> unwrapped;
-  const slang::ast::AssertionExpr* cursor = &spec;
-  while (true) {
-    if (cursor->kind == slang::ast::AssertionExprKind::Clocking) {
-      const auto& clocking = cursor->as<slang::ast::ClockingAssertionExpr>();
-      clock = ClockingEvent{&clocking.clocking};
-      cursor = &clocking.expr;
-      continue;
-    }
-    if (cursor->kind == slang::ast::AssertionExprKind::DisableIff &&
-        written_disable == nullptr) {
-      const auto& disable = cursor->as<slang::ast::DisableIffAssertionExpr>();
-      written_disable = &disable.condition;
-      cursor = &disable.expr;
-      continue;
-    }
-    if (const auto* body = InstanceBodyOf(*cursor); body != nullptr) {
-      const slang::ast::AssertionInstanceExpression& instance =
-          *InstanceOf(*cursor);
-      WalkFrame caller = body_frame;
-      body_frame = body_frame.WithExpansionInstance(instance, clock);
-      unwrapped.push_back(
-          UnwrappedInstance{
-              .instance = &instance,
-              .caller = std::move(caller),
-              .entered = body_frame});
-      if (std::optional<ClockingEvent> declared =
-              DeclaredClockOf(proc.Owner(), *cursor, body_frame)) {
-        clock = *std::move(declared);
-      }
-      cursor = body;
-      continue;
-    }
-    break;
+    const slang::ast::Expression* inherited_disable, hir::Strength strength,
+    source::Span span) -> diag::Result<AssertedProperty> {
+  auto clock_or = ClockInForce(proc, frame, span);
+  if (!clock_or) return std::unexpected(std::move(clock_or.error()));
+  OpenAssertion assertion;
+  assertion.disable_clause = DisableClauseOf(spec);
+  const WalkFrame standing =
+      frame.WithOpenAssertion(&assertion).WithAssertionClock(*clock_or);
+  // The clock in force at the property is the first of its clocks.
+  auto in_force = AssertionClockOf(proc, standing, span);
+  if (!in_force) return std::unexpected(std::move(in_force.error()));
+  if (assertion.disable_clause == nullptr && inherited_disable != nullptr) {
+    auto disable = LowerDisableCondition(proc, frame, *inherited_disable);
+    if (!disable) return std::unexpected(std::move(disable.error()));
+    assertion.disable = *std::move(disable);
   }
-  if (!clock.has_value()) {
+  auto body_or = LowerPropertyExpr(proc, standing, spec, strength, span);
+  if (!body_or) return std::unexpected(std::move(body_or.error()));
+  const hir::PropertyExprId body = AddProperty(frame, *std::move(body_or));
+  if (assertion.clocks.empty()) {
     return diag::Fail(
         frame.InternSpan(span), diag::DiagCode::kUnsupportedStatementForm,
         "this concurrent assertion names no clocking event and none is settled "
         "where it is written, so there are no ticks for it to be evaluated at");
   }
-  const slang::ast::Expression* disable =
-      written_disable != nullptr
-          ? ResolveWrittenDisable(*frame.reader_scope, *written_disable)
-          : inherited_disable;
-  return PropertySpecParts{
-      .clock = *std::move(clock),
-      .disable_condition = disable,
-      .body = cursor,
-      .body_frame = std::move(body_frame),
-      .unwrapped = std::move(unwrapped)};
-}
-
-// The property `body` states inside the sequence instances unwrapped on the
-// way to it, whose local variables `sequences` holds outermost first. Where
-// there are any, `body` is the sequence they enter, which stands as a property
-// at `strength` (LRM 16.12.2).
-auto LowerUnwrappedBody(
-    ProcessLowerer& proc, const WalkFrame& frame,
-    const slang::ast::AssertionExpr& body, std::span<InstanceLocals> sequences,
-    hir::Strength strength, source::Span span)
-    -> diag::Result<hir::PropertyExpr> {
-  if (sequences.empty()) {
-    return LowerPropertyExpr(proc, frame, body, strength, span);
+  const std::set<hir::AssertionClockId> leading = hir::LeadingClocks(
+      *frame.current_procedural_body->Trees().properties, body,
+      hir::AssertionClockId{0});
+  if (leading.size() != 1) {
+    throw InternalError(
+        "LowerPropertySpec: the front end holds an assertion to one leading "
+        "clock (LRM 16.16.1)");
   }
-  auto sequence_or = LowerSequenceExpr(proc, frame, body, span);
-  if (!sequence_or) return std::unexpected(std::move(sequence_or.error()));
-  hir::SequenceExpr sequence = *std::move(sequence_or);
-  for (InstanceLocals& locals : sequences | std::views::reverse) {
-    sequence = InstantiateSequence(
-        frame, std::move(locals), AddSequence(frame, std::move(sequence)),
-        span);
-  }
-  return PropertyAt(
-      frame,
-      hir::PropertySequence{
-          .sequence = AddSequence(frame, std::move(sequence)),
-          .strength = strength},
-      span);
-}
-
-// The disable condition is read outside the assertion's clock: a sampled
-// value function there counts ticks of a clock it writes, which the front end
-// requires (LRM 16.9.3).
-auto LowerPropertySpec(
-    ProcessLowerer& proc, const PropertySpecParts& parts,
-    hir::Strength strength, source::Span span)
-    -> diag::Result<hir::PropertySpec> {
-  const WalkFrame& frame = parts.body_frame;
-  auto event_or = LowerEventControl(proc, frame, parts.clock, span);
-  if (!event_or) return std::unexpected(std::move(event_or.error()));
-
-  // LRM 16.12 tests the disable condition across the whole interval from the
-  // start of an attempt to its end, not at that interval's ticks, so what it
-  // reads is carried here the way every other construct sensitive to a value
-  // carries it. A condition that rises and falls between two ticks is visible
-  // no other way.
-  std::optional<hir::DisableCondition> disable;
-  if (parts.disable_condition != nullptr) {
-    auto cond_or = proc.LowerExpr(*parts.disable_condition, frame);
-    if (!cond_or) return std::unexpected(std::move(cond_or.error()));
-    const hir::ExprId condition = frame.Exprs().Add(*std::move(cond_or));
-    auto sensitivity_or = CellsOfWaitedExpression(
-        proc, frame, *parts.disable_condition, condition,
-        support::EventEdge::kAnyChange);
-    if (!sensitivity_or) {
-      return std::unexpected(std::move(sensitivity_or.error()));
-    }
-    disable = hir::DisableCondition{
-        .condition = condition, .sensitivity = *std::move(sensitivity_or)};
-  }
-
-  // The local variables each unwrapped instance declares are named in the body
-  // and in the actuals of the instances within it, and what a property instance
-  // enters is named by a recursive instance in the body, so all are declared
-  // before the body is lowered, and the body is entered by each instance,
-  // innermost nearest.
-  std::vector<InstanceLocals> declared;
-  std::vector<hir::PropertyInstantiationId> instantiations;
-  for (const UnwrappedInstance& unwrapped : parts.unwrapped) {
-    auto locals_or = DeclareInstanceLocals(
-        proc, unwrapped.caller.WithAssertionClock(parts.clock),
-        unwrapped.entered.WithAssertionClock(parts.clock), *unwrapped.instance,
-        span);
-    if (!locals_or) return std::unexpected(std::move(locals_or.error()));
-    declared.push_back(*std::move(locals_or));
-    if (NamesProperty(*unwrapped.instance)) {
-      instantiations.push_back(proc.DeclarePropertyInstantiation(
-          *frame.current_procedural_body, *unwrapped.instance));
-    }
-  }
-  // A sequence holds no property instance (LRM 16.8), so every instance
-  // unwrapped from the first sequence instance on is of a sequence.
-  auto body_or = LowerUnwrappedBody(
-      proc, frame.WithAssertionClock(parts.clock), *parts.body,
-      std::span(declared).subspan(instantiations.size()), strength, span);
-  if (!body_or) return std::unexpected(std::move(body_or.error()));
-  hir::PropertyExpr body = *std::move(body_or);
-  for (auto&& [entered, locals] :
-       std::views::zip(instantiations, declared) | std::views::reverse) {
-    body = InstantiateProperty(
-        frame, entered, std::move(locals), std::move(body), span);
-  }
-
-  return hir::PropertySpec{
-      .clock = *std::move(event_or),
-      .disable = std::move(disable),
-      .body = AddProperty(frame, std::move(body))};
+  return AssertedProperty{
+      .spec =
+          hir::PropertySpec{
+              .clocks = std::move(assertion.clocks),
+              .disable = std::move(assertion.disable),
+              .body = body},
+      .leading_clock = assertion.clocking_events[leading.begin()->value]};
 }
 
 // LRM 16.17: the process reaching an expect waits for one evaluation of its
@@ -1637,17 +1717,12 @@ auto LowerExpectStmt(
     ProcessLowerer& proc, WalkFrame frame,
     const slang::ast::ConcurrentAssertionStatement& as, source::Span span)
     -> diag::Result<hir::Stmt> {
-  auto parts_or =
-      SplitPropertySpec(proc, frame, as.propertySpec, nullptr, span);
-  if (!parts_or) return std::unexpected(std::move(parts_or.error()));
-  auto spec_or =
-      LowerPropertySpec(proc, *parts_or, hir::Strength::kStrong, span);
-  if (!spec_or) return std::unexpected(std::move(spec_or.error()));
+  auto property_or = LowerPropertySpec(
+      proc, frame, as.propertySpec, nullptr, hir::Strength::kStrong, span);
+  if (!property_or) return std::unexpected(std::move(property_or.error()));
 
-  // A sampled value function in an action block counts ticks of the
-  // assertion's leading clock (LRM 16.9.3).
   const WalkFrame clocked =
-      parts_or->body_frame.WithAssertionClock(parts_or->clock);
+      frame.WithAssertionClock(property_or->leading_clock);
   hir::ProceduralBody& body = *frame.current_procedural_body;
   auto pass_or = LowerActionArm(proc, clocked, body, as.ifTrue);
   if (!pass_or) return std::unexpected(std::move(pass_or.error()));
@@ -1659,7 +1734,7 @@ auto LowerExpectStmt(
       .label = std::nullopt,
       .data =
           hir::ExpectStmt{
-              .spec = *std::move(spec_or),
+              .spec = std::move(property_or->spec),
               .pass_stmt = *pass_or,
               .fail_stmt = *fail_or,
               .control = DeclareControlledAssertion(
@@ -1829,17 +1904,13 @@ auto LowerConcurrentAssertion(
 
   // A concurrent assertion inherits its scope's default disable condition
   // where its property states none (LRM 16.15).
-  auto parts_or = SplitPropertySpec(
+  auto property_or = LowerPropertySpec(
       proc, frame, as.propertySpec,
-      DefaultDisableCondition(*frame.reader_scope), span);
-  if (!parts_or) return std::unexpected(std::move(parts_or.error()));
-  auto spec_or = LowerPropertySpec(proc, *parts_or, strength, span);
-  if (!spec_or) return std::unexpected(std::move(spec_or.error()));
+      DefaultDisableCondition(*frame.reader_scope), strength, span);
+  if (!property_or) return std::unexpected(std::move(property_or.error()));
 
-  // A sampled value function in an action block counts ticks of the
-  // assertion's leading clock (LRM 16.9.3).
   const WalkFrame clocked =
-      parts_or->body_frame.WithAssertionClock(parts_or->clock);
+      frame.WithAssertionClock(property_or->leading_clock);
   hir::ProceduralBody& body = *frame.current_procedural_body;
   auto pass_or = LowerActionArm(proc, clocked, body, as.ifTrue);
   if (!pass_or) return std::unexpected(std::move(pass_or.error()));
@@ -1858,7 +1929,7 @@ auto LowerConcurrentAssertion(
       -> hir::ConcurrentAssertion {
     return hir::ConcurrentAssertStmt{
         .directive = directive,
-        .spec = *std::move(spec_or),
+        .spec = std::move(property_or->spec),
         .pass_stmt = pass_stmt,
         .fail_stmt = fail_stmt,
         .control = control(selected_by)};
@@ -1875,7 +1946,7 @@ auto LowerConcurrentAssertion(
           support::AssertionDirectiveType::kAssume);
     case slang::ast::AssertionKind::CoverProperty:
       return hir::ConcurrentAssertion{hir::ConcurrentCoverStmt{
-          .spec = *std::move(spec_or),
+          .spec = std::move(property_or->spec),
           .pass_stmt = pass_stmt,
           .control = control(support::AssertionDirectiveType::kCover)}};
     // A cover sequence counts every match of an attempt rather than the

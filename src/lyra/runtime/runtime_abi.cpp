@@ -3632,14 +3632,16 @@ auto lyra_rt_wait_continuously_on(
 }
 
 auto lyra_rt_wait_on_property_evaluation(
-    void* runtime, void* clock, std::uint64_t clock_count,
+    void* runtime, void* clocks, std::uint64_t clocks_count,
+    void* clock_of_leaf, std::uint64_t clock_of_leaf_count,
     void* read_between_ticks, std::uint64_t read_between_ticks_count,
     void* pool, void* program, std::uint64_t program_count, const void* control,
     void* contexts, void* out) -> void* {
   BuildWait<PropertyEvaluationAwaiter>(out, [&] {
     return WaitOnPropertyEvaluation(
         *static_cast<RuntimeEffects*>(runtime),
-        SpanAt<const Trigger* const>(clock, clock_count),
+        SpanAt<const Trigger* const>(clocks, clocks_count),
+        SpanAt<const std::int64_t>(clock_of_leaf, clock_of_leaf_count),
         SpanAt<const Trigger* const>(
             read_between_ticks, read_between_ticks_count),
         static_cast<PropertyEvaluationPool*>(pool),
@@ -5235,8 +5237,8 @@ void lyra_rt_evaluation_attempts_commit(void* attempts, void* made) {
   static_cast<EvaluationAttempts*>(attempts)->Commit(made);
 }
 
-void lyra_rt_evaluation_attempts_tick(void* attempts) {
-  static_cast<EvaluationAttempts*>(attempts)->Tick();
+void lyra_rt_evaluation_attempts_tick(void* attempts, std::uint64_t clock) {
+  static_cast<EvaluationAttempts*>(attempts)->Tick(clock);
 }
 
 void lyra_rt_evaluation_attempts_test_disable(void* attempts) {

@@ -5,6 +5,7 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/base/arena.hpp"
 #include "lyra/base/id.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
@@ -32,6 +33,13 @@ struct PropertyInstantiationIdTag {
   static constexpr bool kStableWithinBody = true;
 };
 using PropertyInstantiationId = base::Id<PropertyInstantiationIdTag>;
+
+// A clock of an assertion, by its place among the clocking events its property
+// names.
+struct AssertionClockIdTag {
+  static constexpr bool kStableWithinBody = true;
+};
+using AssertionClockId = base::Id<AssertionClockIdTag>;
 
 // A window of clock ticks, counted from the tick a sequence element is measured
 // against (LRM 16.7). A window whose upper bound is `$` has no `max`: it is
@@ -166,10 +174,20 @@ struct SequenceInstance {
   auto operator==(const SequenceInstance&) const -> bool = default;
 };
 
+// `@(event) s`: the ticks s is read and counted at are those of `clock`, up to
+// a clocking event within it (LRM 16.13.3). An event that is the clock already
+// in force changes nothing and has no node.
+struct SequenceClocking {
+  AssertionClockId clock;
+  SequenceExprId operand;
+
+  auto operator==(const SequenceClocking&) const -> bool = default;
+};
+
 using SequenceExprData = std::variant<
     SequenceBoolean, SequenceDelay, SequenceRepetition,
     SequenceBooleanRepetition, SequenceBinary, SequenceThroughout,
-    SequenceFirstMatch, SequenceMatchItems, SequenceInstance>;
+    SequenceFirstMatch, SequenceMatchItems, SequenceInstance, SequenceClocking>;
 
 struct SequenceExpr {
   SequenceExprData data;
@@ -347,9 +365,10 @@ struct PropertyAbort {
 
 // An instance of a named property (LRM 16.12), entering its instantiation as
 // a sequence instance does. A recursive property's own instances enter the
-// instantiation they stand within (LRM 16.12.17); its Restriction 4 keeps the
-// actuals substituted along a recursion to finitely many, so the
-// instantiations a recursion enters are finitely many too.
+// instantiation they stand within, or where they stand under another clock, the
+// one of that clock (LRM 16.12.17); its Restriction 4 keeps the actuals
+// substituted along a recursion to finitely many, so the instantiations a
+// recursion enters are finitely many too.
 struct PropertyInstance {
   PropertyInstantiationId instantiation;
   std::vector<LocalArgument> arguments;
@@ -357,10 +376,19 @@ struct PropertyInstance {
   auto operator==(const PropertyInstance&) const -> bool = default;
 };
 
+// `@(event) p`: a clocking event over a property, as one over a sequence is.
+struct PropertyClocking {
+  AssertionClockId clock;
+  PropertyExprId operand;
+
+  auto operator==(const PropertyClocking&) const -> bool = default;
+};
+
 using PropertyExprData = std::variant<
     PropertySequence, PropertyImplication, PropertyFollowedBy, PropertyNot,
     PropertyBinary, PropertyConditional, PropertyCase, PropertyNextTime,
-    PropertyRange, PropertyUntil, PropertyAbort, PropertyInstance>;
+    PropertyRange, PropertyUntil, PropertyAbort, PropertyInstance,
+    PropertyClocking>;
 
 struct PropertyExpr {
   PropertyExprData data;
@@ -375,6 +403,8 @@ struct PropertyExpr {
 // each instance entering it runs. The local variables it declares exist only
 // inside it, and each entry has its own copy of them (LRM 16.10); their
 // declaration assignments run on entry once the formals are set, then the body.
+// The body is written under the clock in force where the instances entering it
+// stand (LRM 16.13.3).
 struct SequenceInstantiation {
   std::vector<ProceduralVarId> locals;
   std::vector<ExprId> initializers;
@@ -406,12 +436,13 @@ struct DisableCondition {
 };
 
 // A property together with what it is evaluated against (LRM 16.12): the
-// clocking event whose ticks the evaluation advances over, and the condition
-// that preempts an attempt. The clock is always present -- where the source
-// writes none it is inferred, and a property for which no rule yields one is
-// refused rather than evaluated against a guess (LRM 16.14.6, 14.12).
+// clocking events its parts are under, each distinct one once, and the
+// condition that preempts an attempt. The first clock is the one flowing into
+// the body, inferred where the source writes none over the whole of it (LRM
+// 16.14.6, 14.12). Where a body has none flowing into it, every part of it is
+// under a clock it names itself, and the first is only the first named.
 struct PropertySpec {
-  EventControl clock;
+  base::Arena<EventControl, AssertionClockId> clocks;
   std::optional<DisableCondition> disable;
   PropertyExprId body;
 

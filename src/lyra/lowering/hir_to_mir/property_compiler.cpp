@@ -9,6 +9,7 @@
 #include <ranges>
 #include <set>
 #include <span>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -19,6 +20,7 @@
 #include "lyra/base/registry.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/assertion.hpp"
+#include "lyra/hir/assertion_clock.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/operands.hpp"
@@ -33,7 +35,9 @@ namespace lyra::lowering::hir_to_mir {
 
 namespace {
 
+using hir::AssertionClockId;
 using support::ActionId;
+using support::ClockId;
 using support::ConditionId;
 using support::kUnbounded;
 using support::PropertyNodeId;
@@ -42,7 +46,7 @@ using support::SequenceNodeId;
 using Edges = std::vector<SequenceEdge>;
 
 auto Now(SequenceNodeId to) -> SequenceEdge {
-  return SequenceEdge{.to = to, .next_tick = false};
+  return SequenceEdge{.to = to, .next_step = false};
 }
 
 auto Append(Edges& edges, const Edges& more) -> void {
@@ -229,7 +233,9 @@ class Compiler {
     compiled_.program.shared_disable =
         !spec.disable.has_value() ||
         !uses_.Of(BooleanCondition{.expr = spec.disable->condition}).saved;
-    compiled_.program.root = Property(spec.body);
+    const AssertionClockId in_force{0};
+    NumberClocks(spec.body, in_force);
+    compiled_.program.root = Property(spec.body, in_force, {});
     while (!stands_for_.empty()) Resolve(stands_for_.begin()->first);
     for (const SequenceNodeId node : sequences_.Ids()) {
       compiled_.program.sequences.push_back(sequences_.Get(node));
@@ -241,6 +247,48 @@ class Compiler {
   }
 
  private:
+  // The instances a property was entered through whose local variables are not
+  // yet set, outermost first. With several clocks they are set at the first
+  // tick of the clock leading each part of the property, which a property has
+  // more than one of where it joins parts under different clocks, so each part
+  // sets them for itself (Annex F.4.3).
+  using Unset = std::vector<hir::PropertyExprId>;
+
+  // The clocks the property reads or counts at, its leading one first.
+  void NumberClocks(hir::PropertyExprId body, AssertionClockId in_force) {
+    const std::set<AssertionClockId> leading =
+        hir::LeadingClocks(Trees(), body, in_force);
+    compiled_.clocks.assign(leading.begin(), leading.end());
+    std::ranges::copy_if(
+        hir::ClocksRead(Trees(), body, in_force),
+        std::back_inserter(compiled_.clocks),
+        [&](AssertionClockId clock) { return !leading.contains(clock); });
+    compiled_.program.clock_count =
+        static_cast<std::uint32_t>(compiled_.clocks.size());
+  }
+
+  [[nodiscard]] auto Trees() const -> hir::PropertyTrees {
+    return *body_->Trees().properties;
+  }
+
+  // Whether a thread can be somewhere other than at a tick of the clock of
+  // what it enters. With one clock every step of the evaluation is a tick of
+  // it, so nothing ever waits for the first.
+  [[nodiscard]] auto HasSeveralClocks() const -> bool {
+    return compiled_.clocks.size() > 1;
+  }
+
+  [[nodiscard]] auto ClockOf(AssertionClockId clock) const -> ClockId {
+    const auto found = std::ranges::find(compiled_.clocks, clock);
+    if (found == compiled_.clocks.end()) {
+      throw InternalError(
+          "CompileProperty: a part of the property reads at a clock that none "
+          "of its parts was found to");
+    }
+    return ClockId{
+        static_cast<std::uint32_t>(found - compiled_.clocks.begin())};
+  }
+
   auto AddSequence(support::SequenceNode node) -> SequenceNodeId {
     return sequences_.Add(std::move(node));
   }
@@ -294,14 +342,12 @@ class Compiler {
   // an `and` brings to the thread going on: the local variables it assigns.
   auto JoinOf(hir::SequenceExprId right) -> std::optional<ActionId> {
     std::vector<hir::ProceduralVarId> assigned;
-    hir::ForEachSequenceOperand(
-        *body_->Trees().properties, right, [&](hir::ExprId operand) {
-          const std::optional<hir::ProceduralVarId> local =
-              AssignedLocal(operand);
-          if (local.has_value() && !std::ranges::contains(assigned, *local)) {
-            assigned.push_back(*local);
-          }
-        });
+    hir::ForEachSequenceOperand(Trees(), right, [&](hir::ExprId operand) {
+      const std::optional<hir::ProceduralVarId> local = AssignedLocal(operand);
+      if (local.has_value() && !std::ranges::contains(assigned, *local)) {
+        assigned.push_back(*local);
+      }
+    });
     if (assigned.empty()) return std::nullopt;
     return AddAction(JoinsLocals{.locals = std::move(assigned)});
   }
@@ -357,22 +403,74 @@ class Compiler {
     return {Now(AddSequence(support::MatchNode{}))};
   }
 
-  // `edges` taken from `lo` to `hi` ticks after the tick a thread arrives.
-  auto Wait(Edges edges, std::uint32_t lo, std::uint32_t hi) -> Edges {
-    if (edges.empty() || (lo == 0 && hi == 0)) return edges;
-    if (lo == 1 && hi == 1 &&
-        std::ranges::none_of(
-            edges, [](const SequenceEdge& edge) { return edge.next_tick; })) {
-      for (SequenceEdge& edge : edges) edge.next_tick = true;
-      return edges;
+  // `edges` taken at the next step (`##1`), whatever clock ticks there.
+  auto NextStep(Edges edges) -> Edges {
+    if (edges.empty()) return edges;
+    if (std::ranges::any_of(edges, &SequenceEdge::next_step)) {
+      edges = {Now(StartOf(std::move(edges)))};
     }
-    return {Now(AddSequence(
-        support::DelayNode{.min = lo, .max = hi, .then = std::move(edges)}))};
+    for (SequenceEdge& edge : edges) edge.next_step = true;
+    return edges;
+  }
+
+  // `edges` taken from `lo` to `hi` ticks of `clock` after the first one at or
+  // after the step a thread arrives at.
+  auto FromFirstTick(
+      Edges edges, std::uint32_t lo, std::uint32_t hi, AssertionClockId clock)
+      -> Edges {
+    if (edges.empty()) return edges;
+    if (!HasSeveralClocks()) {
+      return FromMatch(std::move(edges), lo, hi, clock);
+    }
+    return {Now(AddDelay(std::move(edges), lo, hi, clock))};
+  }
+
+  // `edges` taken from `lo` to `hi` ticks after the step a match ends at (LRM
+  // 16.7). None and one are that step and the next, where the clock may change
+  // (LRM 16.13.1); any other delay counts ticks of `clock`, one of which the
+  // match ends at.
+  auto FromMatch(
+      Edges edges, std::uint32_t lo, std::uint32_t hi, AssertionClockId clock)
+      -> Edges {
+    if (edges.empty() || (lo == 0 && hi == 0)) return edges;
+    if (lo == 1 && hi == 1) return NextStep(std::move(edges));
+    return {Now(AddDelay(std::move(edges), lo, hi, clock))};
+  }
+
+  auto AddDelay(
+      Edges edges, std::uint32_t lo, std::uint32_t hi, AssertionClockId clock)
+      -> SequenceNodeId {
+    return AddSequence(
+        support::DelayNode{
+            .clock = ClockOf(clock),
+            .min = lo,
+            .max = hi,
+            .then = std::move(edges)});
+  }
+
+  // `##[lo:hi] tail` with nothing before it, `tail` the sequence entered by
+  // `edges`: `1[*lo:hi] ##1 tail` (Annex F.3.4.2.2), so the delay counts from
+  // the first tick of `clock`, and what counts nothing is the tail itself. A
+  // tail under another clock starts from the step after the last tick counted.
+  auto Headless(
+      const Edges& edges, std::uint32_t lo, std::uint32_t hi,
+      hir::SequenceExprId tail, AssertionClockId clock) -> Edges {
+    if (lo == 0 && hi == 0) return edges;
+    if (hir::LeadingClock(Trees(), tail, clock) == clock) {
+      return FromFirstTick(edges, lo, hi, clock);
+    }
+    Edges entered;
+    if (lo == 0) entered = edges;
+    Append(
+        entered,
+        FromFirstTick(
+            NextStep(edges), std::max(lo, 1U) - 1, Fewer(hi, 1), clock));
+    return entered;
   }
 
   // A node a thread entering the sequence starts at.
   auto StartOf(Edges edges) -> SequenceNodeId {
-    if (edges.size() == 1 && !edges.front().next_tick) {
+    if (edges.size() == 1 && !edges.front().next_step) {
       return edges.front().to;
     }
     return AddSequence(support::ForkNode{.then = std::move(edges)});
@@ -381,10 +479,12 @@ class Compiler {
   // A count of a Boolean's matches, one node whatever the bounds.
   auto Counted(
       support::CountKind kind, hir::ExprId condition, std::uint32_t min,
-      std::uint32_t max, const Edges& then, bool empty) -> Entry {
+      std::uint32_t max, const Edges& then, bool empty, AssertionClockId clock)
+      -> Entry {
     return Entry{
         .edges = {Now(AddSequence(
             support::CountNode{
+                .clock = ClockOf(clock),
                 .kind = kind,
                 .condition = AddCondition(BooleanCondition{.expr = condition}),
                 .min = min,
@@ -393,9 +493,11 @@ class Compiler {
         .empty = empty};
   }
 
-  // The sequence `id`, a thread leaving through `then` at the tick each
-  // nonempty match of it ends.
-  auto Sequence(hir::SequenceExprId id, const Edges& then) -> Entry {
+  // The sequence `id`, `clock` flowing into it, a thread leaving through
+  // `then` at the tick each nonempty match of it ends.
+  auto Sequence(
+      hir::SequenceExprId id, AssertionClockId clock, const Edges& then)
+      -> Entry {
     const hir::SequenceExpr& expr = body_->sequence_exprs.Get(id);
     const diag::FailureContext at(expr.span);
     return std::visit(
@@ -404,6 +506,7 @@ class Compiler {
               return Entry{
                   .edges = {Now(AddSequence(
                       support::TestNode{
+                          .clock = ClockOf(clock),
                           .condition = AddCondition(
                               BooleanCondition{.expr = boolean.condition}),
                           .then = then}))},
@@ -412,36 +515,36 @@ class Compiler {
             [&](const hir::SequenceDelay& delay) {
               return Concatenation(
                   delay.head, delay.delay.min, BoundOf(delay.delay), delay.tail,
-                  then);
+                  clock, then);
             },
             [&](const hir::SequenceRepetition& repetition) {
               return Repetition(
                   repetition.body, repetition.count.min,
-                  BoundOf(repetition.count), then);
+                  BoundOf(repetition.count), clock, then);
             },
             [&](const hir::SequenceBooleanRepetition& repetition) {
-              return BooleanRepetition(repetition, then);
+              return BooleanRepetition(repetition, clock, then);
             },
             [&](const hir::SequenceBinary& binary) {
-              return Binary(binary, then);
+              return Binary(binary, clock, then);
             },
             // `b throughout s` is `(b[*0:$]) intersect s` (Annex F.3.4.2.4).
             [&](const hir::SequenceThroughout& throughout) {
               return Intersect(
                   Counted(
                       support::CountKind::kConsecutive, throughout.condition, 1,
-                      kUnbounded, Match(), true),
-                  Sequence(throughout.sequence, Match()),
+                      kUnbounded, Match(), true, clock),
+                  Sequence(throughout.sequence, clock, Match()),
                   JoinOf(throughout.sequence), then);
             },
             [&](const hir::SequenceFirstMatch& first) {
-              return FirstMatch(first.sequence, then);
+              return FirstMatch(first.sequence, clock, then);
             },
             // The front end refuses items attached to a sequence admitting an
             // empty match (LRM 16.11), which would end without running them.
             [&](const hir::SequenceMatchItems& attached) {
               Entry entry = Sequence(
-                  attached.sequence,
+                  attached.sequence, clock,
                   AfterAction(ItemsAction(attached.items), then));
               if (entry.empty) {
                 throw InternalError(
@@ -452,8 +555,9 @@ class Compiler {
             },
             // The instantiation is compiled where the instance stands, since
             // its nodes go on to what follows the instance. The formals and
-            // then the declarations are set where a thread enters it, before
-            // anything of its body is read (LRM 16.10), and the front end
+            // then the declarations are set at the first tick of the clock
+            // leading its body once a thread enters it, before anything of
+            // the body is read (LRM 16.10, Annex F.4.3), and the front end
             // refuses an `inout` or `output` formal of a sequence admitting
             // an empty match, which would end without handing it back (LRM
             // 16.8.2).
@@ -462,18 +566,27 @@ class Compiler {
                   body_->sequence_instantiations.Get(instance.instantiation);
               DeclareLocals(entered.locals);
               Entry entry = Sequence(
-                  entered.body,
+                  entered.body, clock,
                   AfterAction(AssignmentsAction(instance.outputs), then));
               if (entry.empty && !instance.outputs.empty()) {
                 throw InternalError(
                     "CompileProperty: a formal handed back from a sequence "
                     "that admits an empty match");
               }
-              entry.edges = AfterAction(
-                  ArgumentsAction(instance.arguments),
-                  AfterAction(
-                      AssignmentsAction(entered.initializers), entry.edges));
+              if (!instance.arguments.empty() ||
+                  !entered.initializers.empty()) {
+                entry.edges = FromFirstTick(
+                    AfterAction(
+                        ArgumentsAction(instance.arguments),
+                        AfterAction(
+                            AssignmentsAction(entered.initializers),
+                            entry.edges)),
+                    0, 0, hir::LeadingClock(Trees(), entered.body, clock));
+              }
               return entry;
+            },
+            [&](const hir::SequenceClocking& clocking) {
+              return Sequence(clocking.operand, clocking.clock, then);
             }},
         expr.data);
   }
@@ -482,34 +595,42 @@ class Compiler {
   // ticks after the head's match ends, `##0` at that same tick. An empty match
   // of either operand follows LRM 16.9.2.1: `empty ##0 s` and `s ##0 empty`
   // never match, `empty ##n s` is `##(n-1) s`, and `s ##n empty` is
-  // `s ##(n-1) 1`. With no head, `##[min:max] tail` is `1[*min:max] ##1 tail`
-  // (Annex F.3.4.2.2): the delay counts from the tick the sequence is entered
-  // at, as though a head had matched there, and it matches empty where `min`
-  // is 0 and the tail does.
+  // `s ##(n-1) 1`. With no head, the delay counts from the tick the sequence is
+  // entered at, as though a head had matched there, and the sequence matches
+  // empty where `min` is 0 and the tail does.
   auto Concatenation(
       std::optional<hir::SequenceExprId> head, std::uint32_t min,
-      std::uint32_t max, hir::SequenceExprId tail, const Edges& then) -> Entry {
-    const Entry tail_entry = Sequence(tail, then);
-    const std::uint32_t at_least_one = std::max(min, 1U);
+      std::uint32_t max, hir::SequenceExprId tail, AssertionClockId clock,
+      const Edges& then) -> Entry {
+    const Entry tail_entry = Sequence(tail, clock, then);
+    const std::uint32_t before_last = std::max(min, 1U) - 1;
+    if (!head.has_value()) {
+      Edges edges = Headless(tail_entry.edges, min, max, tail, clock);
+      if (tail_entry.empty && max >= 1) {
+        Append(edges, FromFirstTick(then, before_last, Fewer(max, 1), clock));
+      }
+      return Entry{
+          .edges = std::move(edges), .empty = min == 0 && tail_entry.empty};
+    }
     Edges after_head;
     if (min == 0) Append(after_head, tail_entry.edges);
     if (max >= 1) {
-      Append(after_head, Wait(tail_entry.edges, at_least_one, max));
+      Append(
+          after_head, FromMatch(tail_entry.edges, before_last + 1, max, clock));
       if (tail_entry.empty) {
-        Append(after_head, Wait(then, at_least_one - 1, Fewer(max, 1)));
+        Append(after_head, FromMatch(then, before_last, Fewer(max, 1), clock));
       }
     }
-    if (!head.has_value()) {
-      return Entry{
-          .edges = std::move(after_head),
-          .empty = min == 0 && tail_entry.empty};
-    }
-    const Entry head_entry = Sequence(*head, after_head);
+    const Entry head_entry = Sequence(*head, clock, after_head);
     Edges edges = head_entry.edges;
     if (head_entry.empty && max >= 1) {
-      Append(edges, Wait(tail_entry.edges, at_least_one - 1, Fewer(max, 1)));
+      Append(
+          edges,
+          Headless(tail_entry.edges, before_last, Fewer(max, 1), tail, clock));
       if (tail_entry.empty && max >= 2) {
-        Append(edges, Wait(then, std::max(min, 2U) - 2, Fewer(max, 2)));
+        Append(
+            edges,
+            FromFirstTick(then, std::max(min, 2U) - 2, Fewer(max, 2), clock));
       }
     }
     return Entry{.edges = std::move(edges), .empty = false};
@@ -523,25 +644,25 @@ class Compiler {
   // empty match only where fewer than two iterations may be all there is.
   auto Repetition(
       hir::SequenceExprId operand, std::uint32_t min, std::uint32_t max,
-      const Edges& then) -> Entry {
+      AssertionClockId clock, const Edges& then) -> Entry {
     if (max == 0) return Entry{.edges = {}, .empty = true};
-    if (min == 1 && max == 1) return Sequence(operand, then);
+    if (min == 1 && max == 1) return Sequence(operand, clock, then);
     const hir::SequenceExpr& expr = body_->sequence_exprs.Get(operand);
     if (const auto* boolean = std::get_if<hir::SequenceBoolean>(&expr.data)) {
       return Counted(
           support::CountKind::kConsecutive, boolean->condition,
-          std::max(min, 1U), max, then, min == 0);
+          std::max(min, 1U), max, then, min == 0, clock);
     }
     const support::CountSlotId slot{.value = compiled_.program.count_slots++};
     const SequenceNodeId end = sequences_.Declare();
-    const Entry iteration = Sequence(operand, {Now(end)});
+    const Entry iteration = Sequence(operand, clock, {Now(end)});
     sequences_.Define(
         end, support::RepeatEndNode{
                  .slot = slot,
                  .min = iteration.empty ? 1 : std::max(min, 1U),
                  .max = max,
                  .leave = then,
-                 .again = Wait(iteration.edges, 1, 1)});
+                 .again = NextStep(iteration.edges)});
     const SequenceNodeId start = AddSequence(
         support::RepeatStartNode{.slot = slot, .then = iteration.edges});
     return Entry{
@@ -551,8 +672,8 @@ class Compiler {
   // `b[->m:n]` and `b[=m:n]` (LRM 16.9.2). `b[->0]` is the empty match alone,
   // and `b[=0:n]` admits it, since it is `b[->0:n] ##1 !b[*0:$]`.
   auto BooleanRepetition(
-      const hir::SequenceBooleanRepetition& repetition, const Edges& then)
-      -> Entry {
+      const hir::SequenceBooleanRepetition& repetition, AssertionClockId clock,
+      const Edges& then) -> Entry {
     const std::uint32_t min = repetition.count.min;
     const std::uint32_t max = BoundOf(repetition.count);
     switch (repetition.kind) {
@@ -560,11 +681,11 @@ class Compiler {
         if (max == 0) return Entry{.edges = {}, .empty = true};
         return Counted(
             support::CountKind::kGoto, repetition.condition, std::max(min, 1U),
-            max, then, min == 0);
+            max, then, min == 0, clock);
       case hir::BooleanRepetition::kNonconsecutive:
         return Counted(
             support::CountKind::kNonconsecutive, repetition.condition, min, max,
-            then, min == 0);
+            then, min == 0, clock);
     }
     throw InternalError("CompileProperty: unknown Boolean repetition");
   }
@@ -572,11 +693,16 @@ class Compiler {
   // `s ##1 1[*0:$]`: a match of `s` at the tick it ends and at every tick
   // after, since `s ##1 empty` is `s ##0 1` (LRM 16.9.2.1); an empty match of
   // `s` leaves `1[*0:$]`, which matches at every tick from the one entered at.
-  auto Extended(hir::SequenceExprId operand, const Edges& then) -> Entry {
+  auto Extended(
+      hir::SequenceExprId operand, AssertionClockId clock, const Edges& then)
+      -> Entry {
+    const AssertionClockId ticks = hir::LeadingClock(Trees(), operand, clock);
     Edges continued = then;
-    Append(continued, Wait(then, 1, kUnbounded));
-    Entry entry = Sequence(operand, continued);
-    if (entry.empty) Append(entry.edges, Wait(then, 0, kUnbounded));
+    Append(continued, FromMatch(then, 1, kUnbounded, ticks));
+    Entry entry = Sequence(operand, clock, continued);
+    if (entry.empty) {
+      Append(entry.edges, FromFirstTick(then, 0, kUnbounded, ticks));
+    }
     return entry;
   }
 
@@ -632,25 +758,33 @@ class Compiler {
   // The composition of two sequences started where it is entered (LRM 16.9.5,
   // 16.9.6, 16.9.7, 16.9.10), `within` through `intersect` as Annex F.3.4.2.4
   // defines it.
-  auto Binary(const hir::SequenceBinary& binary, const Edges& then) -> Entry {
+  auto Binary(
+      const hir::SequenceBinary& binary, AssertionClockId clock,
+      const Edges& then) -> Entry {
     switch (binary.op) {
       case hir::SequenceOperator::kIntersect:
         return Intersect(
-            Sequence(binary.lhs, Match()), Sequence(binary.rhs, Match()),
-            JoinOf(binary.rhs), then);
+            Sequence(binary.lhs, clock, Match()),
+            Sequence(binary.rhs, clock, Match()), JoinOf(binary.rhs), then);
       case hir::SequenceOperator::kOr:
-        return Either(Sequence(binary.lhs, then), Sequence(binary.rhs, then));
+        return Either(
+            Sequence(binary.lhs, clock, then),
+            Sequence(binary.rhs, clock, then));
       case hir::SequenceOperator::kAnd:
         return Both(
-            Sequence(binary.lhs, Match()), Sequence(binary.rhs, Match()),
-            JoinOf(binary.rhs), then);
+            Sequence(binary.lhs, clock, Match()),
+            Sequence(binary.rhs, clock, Match()), JoinOf(binary.rhs), then);
       // `(1[*0:$] ##1 s1 ##1 1[*0:$]) intersect s2`: the left operand is the
       // extended `s1` started at any tick from the one entered at.
       case hir::SequenceOperator::kWithin: {
-        const Entry inner = Extended(binary.lhs, Match());
+        const Entry inner = Extended(binary.lhs, clock, Match());
         return Intersect(
-            Entry{.edges = Wait(inner.edges, 0, kUnbounded), .empty = false},
-            Sequence(binary.rhs, Match()), JoinOf(binary.rhs), then);
+            Entry{
+                .edges = FromFirstTick(
+                    inner.edges, 0, kUnbounded,
+                    hir::LeadingClock(Trees(), binary.lhs, clock)),
+                .empty = false},
+            Sequence(binary.rhs, clock, Match()), JoinOf(binary.rhs), then);
       }
     }
     throw InternalError("CompileProperty: unknown sequence operator");
@@ -658,8 +792,10 @@ class Compiler {
 
   // `first_match(s)` (LRM 16.9.8). An empty match of `s` ends before any
   // other, so it is the only one.
-  auto FirstMatch(hir::SequenceExprId operand, const Edges& then) -> Entry {
-    const Entry entry = Sequence(operand, Match());
+  auto FirstMatch(
+      hir::SequenceExprId operand, AssertionClockId clock, const Edges& then)
+      -> Entry {
+    const Entry entry = Sequence(operand, clock, Match());
     if (entry.empty || entry.edges.empty()) {
       return Entry{.edges = {}, .empty = entry.empty};
     }
@@ -670,42 +806,102 @@ class Compiler {
         .empty = false};
   }
 
-  // The nonempty matches of `id`, as the node a thread entering it starts
-  // at, each match ending at a match node. An empty match is no match of an
-  // antecedent (LRM 16.12.7) and admits none where a sequence stands as a
-  // property (LRM 16.12.2).
-  auto Matches(hir::SequenceExprId id, bool one_tick_later) -> SequenceNodeId {
-    if (!one_tick_later) return StartOf(Sequence(id, Match()).edges);
-    // `s |=> p` is `(s ##1 1) |-> p` (Annex F.3.4.3.3).
-    const Entry entry = Sequence(id, Wait(Match(), 1, 1));
-    Edges edges = entry.edges;
-    if (entry.empty) Append(edges, Match());
-    return StartOf(std::move(edges));
+  // `edges`, the way into a sequence led by `leading`, taken once the local
+  // variables of `unset` are set at the first tick of that clock (Annex F.4.3).
+  auto SettingLocals(const Unset& unset, Edges edges, AssertionClockId leading)
+      -> Edges {
+    if (unset.empty()) return edges;
+    return FromFirstTick(AfterSetting(unset, std::move(edges)), 0, 0, leading);
+  }
+
+  auto AfterSetting(const Unset& unset, Edges edges) -> Edges {
+    for (const hir::PropertyExprId id : unset | std::views::reverse) {
+      const auto& instance =
+          std::get<hir::PropertyInstance>(body_->property_exprs.Get(id).data);
+      edges = AfterAction(
+          ArgumentsAction(instance.arguments),
+          AfterAction(
+              AssignmentsAction(
+                  body_->property_instantiations.Get(instance.instantiation)
+                      .initializers),
+              edges));
+    }
+    return edges;
+  }
+
+  // `operand`, which begins at a tick of `clock`: an operator reading a
+  // condition where it begins, or counting ticks from there. `strength` is what
+  // it answers where the clock never ticks again. Where a step need not be a
+  // tick of it, the property is what a match of `1` there implies, or for a
+  // strong one what follows it (Annex F.5.1.2).
+  auto BeginningAtTick(
+      PropertyNodeId operand, hir::Strength strength, const Unset& unset,
+      AssertionClockId clock) -> PropertyNodeId {
+    if (!HasSeveralClocks()) return operand;
+    const SequenceNodeId tick =
+        StartOf(FromFirstTick(AfterSetting(unset, Match()), 0, 0, clock));
+    const auto implied = [&](PropertyNodeId consequent) {
+      return AddProperty(
+          support::ImplicationProperty{
+              .antecedent = tick, .consequent = consequent});
+    };
+    if (!IsStrong(strength)) return implied(operand);
+    return Negated(implied(Negated(operand)));
+  }
+
+  auto Negated(PropertyNodeId operand) -> PropertyNodeId {
+    return AddProperty(support::NotProperty{.operand = operand});
+  }
+
+  // The property the instance `id` enters, evaluated once its formals and then
+  // its declarations are set on the context it is evaluated on, before anything
+  // of the body is read (LRM 16.10). With several clocks each part of the body
+  // sets them where it begins, so they are handed down to it.
+  auto Instance(
+      hir::PropertyExprId id, const hir::PropertyInstance& instance,
+      AssertionClockId clock, Unset unset) -> PropertyNodeId {
+    const hir::PropertyInstantiation& entered =
+        body_->property_instantiations.Get(instance.instantiation);
+    if (!HasSeveralClocks()) {
+      return AfterAction(
+          ArgumentsAction(instance.arguments),
+          EntryOf(instance.instantiation, clock, {}));
+    }
+    if (!instance.arguments.empty() || !entered.initializers.empty()) {
+      unset.push_back(id);
+    }
+    return EntryOf(instance.instantiation, clock, unset);
   }
 
   // The node an instance enters the instantiation `id` at, past the setting of
   // its formals, which each instance entering it does with its own actuals:
   // the declaration assignments, run on the context it is evaluated on, then
   // the body, so each instance runs them on its own (LRM 16.10). The first
-  // instance reaching it compiles it. An instance within its own body enters it
+  // instance reaching it compiles it, once for each clock flowing into it and
+  // each `unset` it is handed. An instance within its own body enters it
   // again (LRM 16.12.17), so its node is named before the body is compiled, and
   // stands for the body's outermost node, as a forward reference does for the
   // value it names. That node may be another instantiation's entry still being
   // compiled, where the body is an instance and the advance in time lies in
   // the one enclosing it, so what it stands for is taken once every body is.
-  auto EntryOf(hir::PropertyInstantiationId id) -> PropertyNodeId {
-    if (const auto found = entries_.find(id); found != entries_.end()) {
+  auto EntryOf(
+      hir::PropertyInstantiationId id, AssertionClockId clock,
+      const Unset& unset) -> PropertyNodeId {
+    const EntryKey key{id, clock, unset};
+    if (const auto found = entries_.find(key); found != entries_.end()) {
       return found->second;
     }
     const hir::PropertyInstantiation& entered =
         body_->property_instantiations.Get(id);
     DeclareLocals(entered.locals);
     const PropertyNodeId entry = properties_.Declare();
-    entries_.emplace(id, entry);
+    entries_.emplace(key, entry);
+    const PropertyNodeId body = Property(entered.body, clock, unset);
     stands_for_.emplace(
         entry,
-        AfterAction(
-            AssignmentsAction(entered.initializers), Property(entered.body)));
+        HasSeveralClocks()
+            ? body
+            : AfterAction(AssignmentsAction(entered.initializers), body));
     return entry;
   }
 
@@ -727,40 +923,57 @@ class Compiler {
     properties_.Define(entry, std::move(stood_for));
   }
 
-  // The property `id` states.
-  auto Property(hir::PropertyExprId id) -> PropertyNodeId {
+  // The property `id` states, `clock` flowing into it, setting the local
+  // variables of `unset` where it begins.
+  auto Property(
+      hir::PropertyExprId id, AssertionClockId clock, const Unset& unset)
+      -> PropertyNodeId {
     const hir::PropertyExpr& expr = body_->property_exprs.Get(id);
     const diag::FailureContext at(expr.span);
+    const auto same_start = [&](hir::PropertyExprId operand) {
+      return Property(operand, clock, unset);
+    };
+    const auto later = [&](hir::PropertyExprId operand) {
+      return Property(operand, clock, {});
+    };
     return std::visit(
         Overloaded{
+            // An empty match admits none where a sequence stands as a property
+            // (LRM 16.12.2).
             [&](const hir::PropertySequence& sequence) {
               return AddProperty(
                   support::SequenceProperty{
-                      .start = Matches(sequence.sequence, false),
+                      .start = StartOf(SettingLocals(
+                          unset,
+                          Sequence(sequence.sequence, clock, Match()).edges,
+                          hir::LeadingClock(
+                              Trees(), sequence.sequence, clock))),
                       .strong = IsStrong(sequence.strength)});
             },
             [&](const hir::PropertyImplication& implication) {
               return Implication(
                   implication.antecedent, implication.start,
-                  Property(implication.consequent));
+                  hir::NamesClock(Trees(), implication.consequent), clock,
+                  unset, [&](const Unset& unset_there) {
+                    return Property(implication.consequent, clock, unset_there);
+                  });
             },
-            // `s #-# p` is `not (s |-> not p)` (Annex F.3.4.3.3).
+            // `s #-# p` is `not (s |-> not p)` (Annex F.3.4.3.6).
             [&](const hir::PropertyFollowedBy& followed) {
-              const PropertyNodeId negated = AddProperty(
-                  support::NotProperty{
-                      .operand = Property(followed.consequent)});
-              return AddProperty(
-                  support::NotProperty{
-                      .operand = Implication(
-                          followed.antecedent, followed.start, negated)});
+              return Negated(Implication(
+                  followed.antecedent, followed.start,
+                  hir::NamesClock(Trees(), followed.consequent), clock, unset,
+                  [&](const Unset& unset_there) {
+                    return Negated(
+                        Property(followed.consequent, clock, unset_there));
+                  }));
             },
             [&](const hir::PropertyNot& negation) {
-              return AddProperty(
-                  support::NotProperty{.operand = Property(negation.operand)});
+              return Negated(same_start(negation.operand));
             },
             [&](const hir::PropertyBinary& binary) {
-              const PropertyNodeId lhs = Property(binary.lhs);
-              const PropertyNodeId rhs = Property(binary.rhs);
+              const PropertyNodeId lhs = same_start(binary.lhs);
+              const PropertyNodeId rhs = same_start(binary.rhs);
               return AddProperty(
                   support::ConnectiveProperty{
                       .connective = ConnectiveOf(binary.connective),
@@ -771,38 +984,49 @@ class Compiler {
               const ConditionId condition =
                   AddCondition(BooleanCondition{.expr = conditional.condition});
               const PropertyNodeId then_property =
-                  Property(conditional.then_property);
+                  later(conditional.then_property);
               std::optional<PropertyNodeId> otherwise;
               if (conditional.else_property.has_value()) {
-                otherwise = Property(*conditional.else_property);
+                otherwise = later(*conditional.else_property);
               }
-              return AddProperty(
-                  support::IfProperty{
-                      .condition = condition,
-                      .then = then_property,
-                      .otherwise = otherwise});
+              return BeginningAtTick(
+                  AddProperty(
+                      support::IfProperty{
+                          .condition = condition,
+                          .then = then_property,
+                          .otherwise = otherwise}),
+                  hir::Strength::kWeak, unset, clock);
             },
-            [&](const hir::PropertyCase& selection) { return Case(selection); },
+            [&](const hir::PropertyCase& selection) {
+              return BeginningAtTick(
+                  Case(selection, clock), hir::Strength::kWeak, unset, clock);
+            },
             [&](const hir::PropertyNextTime& next) {
-              return AddProperty(
-                  support::NextTimeProperty{
-                      .operand = Property(next.operand),
-                      .count = next.count,
-                      .strong = IsStrong(next.strength)});
+              return BeginningAtTick(
+                  AddProperty(
+                      support::NextTimeProperty{
+                          .clock = ClockOf(clock),
+                          .operand = later(next.operand),
+                          .count = next.count,
+                          .strong = IsStrong(next.strength)}),
+                  next.strength, unset, clock);
             },
             [&](const hir::PropertyRange& range) {
-              return AddProperty(
-                  support::RangeProperty{
-                      .quantifier = QuantifierOf(range.op),
-                      .operand = Property(range.operand),
-                      .min = range.range.min,
-                      .max = BoundOf(range.range),
-                      .strong = IsStrong(range.strength)});
+              return BeginningAtTick(
+                  AddProperty(
+                      support::RangeProperty{
+                          .clock = ClockOf(clock),
+                          .quantifier = QuantifierOf(range.op),
+                          .operand = later(range.operand),
+                          .min = range.range.min,
+                          .max = BoundOf(range.range),
+                          .strong = IsStrong(range.strength)}),
+                  range.strength, unset, clock);
             },
-            // `p until_with q` is `p until (p and q)` (Annex F.3.4.3.4).
+            // `p until_with q` is `p until (p and q)` (Annex F.3.4.3.8).
             [&](const hir::PropertyUntil& until) {
-              const PropertyNodeId lhs = Property(until.lhs);
-              PropertyNodeId rhs = Property(until.rhs);
+              const PropertyNodeId lhs = later(until.lhs);
+              PropertyNodeId rhs = later(until.rhs);
               if (until.overlapping) {
                 rhs = AddProperty(
                     support::ConnectiveProperty{
@@ -810,12 +1034,15 @@ class Compiler {
                         .lhs = lhs,
                         .rhs = rhs});
               }
-              return AddProperty(
-                  support::UntilProperty{
-                      .lhs = lhs,
-                      .rhs = rhs,
-                      .strong = IsStrong(until.strength),
-                      .nonvacuous_by_lhs = until.overlapping});
+              return BeginningAtTick(
+                  AddProperty(
+                      support::UntilProperty{
+                          .clock = ClockOf(clock),
+                          .lhs = lhs,
+                          .rhs = rhs,
+                          .strong = IsStrong(until.strength),
+                          .nonvacuous_by_lhs = until.overlapping}),
+                  until.strength, unset, clock);
             },
             [&](const hir::PropertyAbort& abort) {
               const ConditionId condition =
@@ -823,39 +1050,81 @@ class Compiler {
               std::ranges::copy(
                   abort.sensitivity,
                   std::back_inserter(compiled_.abort_sensitivity));
-              const PropertyNodeId operand = Property(abort.operand);
-              return AddProperty(
-                  support::AbortProperty{
-                      .condition = condition,
-                      .operand = operand,
-                      .accept = AcceptsOnAbort(abort.outcome),
-                      .sync = abort.synchronous});
+              // A condition reads no local variable (LRM 16.12.14), so it is
+              // read before the operand's are set as well as after. A
+              // synchronous one leads the property by its own clock (LRM
+              // 16.16.1), so what is unset is set at that clock.
+              const auto aborting = [&](PropertyNodeId operand) {
+                return AddProperty(
+                    support::AbortProperty{
+                        .clock = abort.synchronous
+                                     ? std::optional(ClockOf(clock))
+                                     : std::nullopt,
+                        .condition = condition,
+                        .operand = operand,
+                        .accept = AcceptsOnAbort(abort.outcome)});
+              };
+              if (!abort.synchronous || unset.empty()) {
+                return aborting(same_start(abort.operand));
+              }
+              return BeginningAtTick(
+                  aborting(later(abort.operand)), hir::Strength::kWeak, unset,
+                  clock);
             },
-            // The formals are set where the instance starts, before anything
-            // of what it enters is read (LRM 16.10).
             [&](const hir::PropertyInstance& instance) {
-              return AfterAction(
-                  ArgumentsAction(instance.arguments),
-                  EntryOf(instance.instantiation));
+              return Instance(id, instance, clock, unset);
+            },
+            [&](const hir::PropertyClocking& clocking) {
+              return Property(clocking.operand, clocking.clock, unset);
             }},
         expr.data);
   }
 
+  // `antecedent |-> consequent` and `antecedent |=> consequent`, `consequent`
+  // giving the property of it that sets what it is handed. An empty match is no
+  // match of the antecedent of the first (LRM 16.12.7). The second starts the
+  // consequent a tick after the match, `(s ##1 1) |-> p`, or where a clocking
+  // event is written in either operand, a step after it (Annex F.3.4.3.3), so
+  // after an empty match it starts where the implication does, and sets there
+  // for itself what the antecedent did not (Annex F.4.3).
   auto Implication(
       hir::SequenceExprId antecedent, hir::ConsequentStart start,
-      PropertyNodeId consequent) -> PropertyNodeId {
-    return AddProperty(
-        support::ImplicationProperty{
-            .antecedent = Matches(antecedent, StartsNextTick(start)),
-            .consequent = consequent});
-  }
-
-  static auto StartsNextTick(hir::ConsequentStart start) -> bool {
+      bool consequent_names_clock, AssertionClockId clock, const Unset& unset,
+      const std::function<PropertyNodeId(const Unset&)>& consequent)
+      -> PropertyNodeId {
+    const AssertionClockId leading =
+        hir::LeadingClock(Trees(), antecedent, clock);
+    const auto implied = [&](Edges matches) {
+      return AddProperty(
+          support::ImplicationProperty{
+              .antecedent =
+                  StartOf(SettingLocals(unset, std::move(matches), leading)),
+              .consequent = consequent({})});
+    };
     switch (start) {
       case hir::ConsequentStart::kSameTick:
-        return false;
-      case hir::ConsequentStart::kNextTick:
-        return true;
+        return implied(Sequence(antecedent, clock, Match()).edges);
+      case hir::ConsequentStart::kNextTick: {
+        const bool next_step = !HasSeveralClocks() || consequent_names_clock ||
+                               hir::NamesClock(Trees(), antecedent);
+        const Entry entry = Sequence(
+            antecedent, clock,
+            next_step ? NextStep(Match())
+                      : Edges{Now(AddDelay(Match(), 1, 1, clock))});
+        if (!entry.empty) return implied(entry.edges);
+        if (!unset.empty()) {
+          const PropertyNodeId after_match = implied(entry.edges);
+          return AddProperty(
+              support::ConnectiveProperty{
+                  .connective = support::Connective::kAnd,
+                  .lhs = after_match,
+                  .rhs = consequent(unset)});
+        }
+        Edges edges = entry.edges;
+        Append(
+            edges, next_step ? Match() : FromFirstTick(Match(), 0, 0, clock));
+        return implied(std::move(edges));
+      }
     }
     throw InternalError("CompileProperty: unknown consequent start");
   }
@@ -863,17 +1132,18 @@ class Compiler {
   // A `case` property is a chain of selections, one per item, the default at
   // its end; with no default and no item taken it holds vacuously (LRM
   // 16.12.16, 16.14.8 af).
-  auto Case(const hir::PropertyCase& selection) -> PropertyNodeId {
+  auto Case(const hir::PropertyCase& selection, AssertionClockId clock)
+      -> PropertyNodeId {
     std::optional<PropertyNodeId> otherwise;
     if (selection.default_property.has_value()) {
-      otherwise = Property(*selection.default_property);
+      otherwise = Property(*selection.default_property, clock, {});
     }
     for (const hir::PropertyCaseItem& item :
          selection.items | std::views::reverse) {
       const ConditionId condition = AddCondition(
           CaseItemCondition{
               .subject = selection.subject, .labels = item.labels});
-      const PropertyNodeId then_property = Property(item.property);
+      const PropertyNodeId then_property = Property(item.property, clock, {});
       otherwise = AddProperty(
           support::IfProperty{
               .condition = condition,
@@ -921,8 +1191,11 @@ class Compiler {
   base::Registry<support::PropertyNode, PropertyNodeId> properties_;
   Locals declared_locals_;
   LocalUses uses_;
-  // The node each property instantiation is entered at, once it has one.
-  std::map<hir::PropertyInstantiationId, PropertyNodeId> entries_;
+  // The node each property instantiation is entered at, once it has one, under
+  // each clock flowing into it and with each `Unset` it is handed.
+  using EntryKey =
+      std::tuple<hir::PropertyInstantiationId, AssertionClockId, Unset>;
+  std::map<EntryKey, PropertyNodeId> entries_;
   // Each entry not yet given its node, and the node its body built.
   std::map<PropertyNodeId, PropertyNodeId> stands_for_;
 };

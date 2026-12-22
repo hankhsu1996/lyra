@@ -24,6 +24,7 @@ namespace lyra::runtime {
 
 namespace {
 
+using support::ClockId;
 using support::ConditionId;
 using support::HoldsAsItStands;
 using support::IsSettled;
@@ -184,7 +185,7 @@ struct Thread {
 };
 
 // The operator a frame was entered for: an `intersect` pairs a match of each
-// of its two sides at one tick, an `and` a match of each at any ticks, and
+// of its two sides at one step, an `and` a match of each at any steps, and
 // either may run a join on the pair; a `first_match` has one side.
 using FrameOperator = std::variant<
     const support::IntersectNode*, const support::AndNode*,
@@ -241,7 +242,7 @@ struct SideMatch {
 // An `intersect`, an `and` or a `first_match` a thread entered (LRM 16.9.5,
 // 16.9.6, 16.9.8): the node it entered at and the operator there, what the
 // entering thread held, to go on with where the frame matches, what each side
-// matched at this tick and how many of those an `intersect` has paired, what
+// matched at this step and how many of those an `intersect` has paired, what
 // each side of an `and` matched before, one of each alike, and whether a match
 // not yet joined waits.
 // A side is marked live while a thread of it is due, and marked as able to end
@@ -261,7 +262,7 @@ struct Frame {
 };
 
 // Whether the sides of `frame` carrying `mark` in `marks` are enough for it
-// to match again: every side, where it pairs matches of one tick or has one
+// to match again: every side, where it pairs matches of one step or has one
 // side; for an `and`, a side that can match again, and every side that has
 // not matched yet.
 auto SidesMarked(
@@ -344,7 +345,15 @@ struct ImplicationState {
   std::vector<MaybeDone> consequents;
   PropertyOutcome settled = Vacuous(PropertyAnswer::kHoldsStrongly);
 };
+// The tick of its clock a property counting ticks starts at, by how many that
+// clock had had by then, so how many more it has had since is how far the
+// property has come (LRM 16.12.10, 16.12.11, 16.12.12, 16.12.13).
+struct CountedFrom {
+  ClockId clock;
+  std::uint64_t ticks = 0;
+};
 struct NextTimeState {
+  CountedFrom start;
   PropertyNodeId operand;
   std::uint32_t count = 0;
   bool strong = false;
@@ -360,6 +369,7 @@ struct StartedOperand {
 // settled one failed (`always`) or held (`eventually`) and the first one was
 // nonvacuous.
 struct RangeState {
+  CountedFrom start;
   support::Quantifier quantifier = support::Quantifier::kEvery;
   PropertyNodeId operand;
   std::uint32_t min = 0;
@@ -376,6 +386,7 @@ struct UntilPair {
   MaybeDone rhs;
 };
 struct UntilState {
+  CountedFrom start;
   PropertyNodeId lhs;
   PropertyNodeId rhs;
   bool strong = false;
@@ -385,10 +396,12 @@ struct UntilState {
   bool stopped = false;
   bool nonvacuous = false;
 };
+// The clock a synchronous abort reads its condition at, none for an
+// asynchronous one.
 struct AbortState {
+  std::optional<ClockId> clock;
   ConditionId condition;
   bool accept = false;
-  bool sync = false;
   MaybeDone operand;
   std::optional<PropertyOutcome> fired;
 };
@@ -399,7 +412,6 @@ using InstanceState = std::variant<
 
 struct Instance {
   ContextId context;
-  std::uint64_t start = 0;
   InstanceState state;
 };
 
@@ -481,7 +493,7 @@ auto CountWindow(const support::SequenceNode& node)
       node);
 }
 
-// What reading an instance of a property this tick came to, and, where its
+// What reading an instance of a property this step came to, and, where its
 // answer is now one operand's for good, that operand to read in its place.
 struct Resolved {
   PropertyOutcome outcome;
@@ -561,7 +573,7 @@ class ThreadSet {
   }
 
   // Every thread held, moved to the end of `into`, leaving none. Both keep the
-  // storage they had, so the next tick fills it again.
+  // storage they had, so the next step fills it again.
   void MoveTo(std::vector<Thread>& into) {
     std::ranges::move(threads_, std::back_inserter(into));
     Clear();
@@ -570,11 +582,14 @@ class ThreadSet {
   // Keeps the threads `keeps` accepts, in their order, and lets each other one
   // go through `drop`.
   void Retain(const auto& keeps, const auto& drop) {
+    const std::size_t held = threads_.size();
     base::RetainMut(threads_, [&](Thread& thread) {
       if (keeps(thread)) return true;
       drop(thread);
       return false;
     });
+    // A thread keeps its index until one before it goes.
+    if (threads_.size() == held) return;
     std::ranges::fill(buckets_, kEmpty);
     Reindex();
   }
@@ -585,8 +600,10 @@ class ThreadSet {
     Clear();
   }
 
-  // Forgets every thread, keeping the storage they lay in.
+  // Forgets every thread, keeping the storage they lay in. The buckets are as
+  // many as the threads ever held, so they are swept only where one is taken.
   void Clear() {
+    if (threads_.empty()) return;
     threads_.clear();
     std::ranges::fill(buckets_, kEmpty);
   }
@@ -617,31 +634,30 @@ class ThreadSet {
   std::vector<std::uint32_t> buckets_;
 };
 
-// What one tick of an evaluation works through and leaves empty when it is
+// What one step of an evaluation works through and leaves empty when it is
 // over, and the storage of the lists the parts of an evaluation held until
-// they ended. Only the tick running reads it, so it is the worker's rather
-// than the evaluation's, lent to each tick as a regular-expression engine's
+// they ended. Only the step running reads it, so it is the worker's rather
+// than the evaluation's, lent to each step as a regular-expression engine's
 // pool lends a search its cache: the storage grown for one evaluation serves
 // the next, and an evaluation that is waiting keeps none of it.
-struct TickScratch {
-  // The threads still to visit at this tick.
+struct StepScratch {
+  // The threads still to visit at this step.
   std::vector<Thread> work;
-  // The threads visited at this tick, so a second way of reaching one goes no
+  // The threads visited at this step, so a second way of reaching one goes no
   // further (Annex F.5.2: the ways are existential).
   ThreadSet visited;
-  // The frames something matched for at this tick, and each match of an
+  // The frames something matched for at this step, and each match of an
   // implication's antecedent here, which starts an instance of its consequent
-  // once the tick's matching is done.
+  // once the step's matching is done.
   std::vector<Ref> matched_frames;
   std::vector<AntecedentMatch> antecedent_matches;
-  // What a step working through one of the lists above reads while the list
-  // fills again.
+  // What a pass over one of the lists above reads while the list fills again.
   std::vector<AntecedentMatch> starting_consequents;
   std::vector<Ref> starting_due;
   std::vector<Ref> frames_joining;
   std::vector<ContextId> going_on;
-  std::vector<Ref> waiting;
-  // The answers of each pair of an `until` at this tick, on a stack an `until`
+  std::vector<Ref> frames_unmarked;
+  // The answers of each pair of an `until` at this step, on a stack an `until`
   // inside an operand pushes past and pops while the outer one resolves.
   std::vector<PropertyOutcome> pair_outcomes;
   // The lists of threads, frames and instances that have ended.
@@ -651,22 +667,22 @@ struct TickScratch {
   VectorPool<MaybeDone> spare_consequents;
   VectorPool<StartedOperand> spare_started;
   VectorPool<UntilPair> spare_pairs;
-  // The descriptions of where an open `intersect` stands, made at every tick
+  // The descriptions of where an open `intersect` stands, made at every step
   // to look up whether its sides can still join.
   VectorPool<std::uint32_t> spare_descriptions;
   VectorPool<Description> spare_parts;
 };
 
-// The scratch this worker keeps while no tick holds it, for as long as the
+// The scratch this worker keeps while no step holds it, for as long as the
 // worker lives, as a worker's recycled words are: a pointer, so the worker's
 // end runs nothing for it.
-auto IdleScratch() -> TickScratch*& {
-  static thread_local TickScratch* idle = nullptr;
+auto IdleScratch() -> StepScratch*& {
+  static thread_local StepScratch* idle = nullptr;
   return idle;
 }
 
 // A scratch lent for as long as this lives, left empty for the next borrower
-// whatever the tick that held it came to. A tick run while another holds the
+// whatever the step that held it came to. A step run while another holds the
 // worker's -- whether an `intersect` can still join is answered by an
 // evaluation of its own -- is lent one of its own. Loans end in the reverse
 // order they began, so the one ending last is the worker's own, which grew the
@@ -674,7 +690,7 @@ auto IdleScratch() -> TickScratch*& {
 class ScratchLoan {
  public:
   ScratchLoan() : scratch_(std::exchange(IdleScratch(), nullptr)) {
-    if (scratch_ == nullptr) scratch_ = std::make_unique<TickScratch>();
+    if (scratch_ == nullptr) scratch_ = std::make_unique<StepScratch>();
   }
 
   ScratchLoan(const ScratchLoan&) = delete;
@@ -691,18 +707,18 @@ class ScratchLoan {
     scratch_->starting_due.clear();
     scratch_->frames_joining.clear();
     scratch_->going_on.clear();
-    scratch_->waiting.clear();
+    scratch_->frames_unmarked.clear();
     scratch_->pair_outcomes.clear();
-    const std::unique_ptr<TickScratch> lent_inside(
+    const std::unique_ptr<StepScratch> lent_inside(
         std::exchange(IdleScratch(), scratch_.release()));
   }
 
-  [[nodiscard]] auto Get() const -> TickScratch& {
+  [[nodiscard]] auto Get() const -> StepScratch& {
     return *scratch_;
   }
 
  private:
-  std::unique_ptr<TickScratch> scratch_;
+  std::unique_ptr<StepScratch> scratch_;
 };
 
 }  // namespace
@@ -713,13 +729,13 @@ struct AttemptEvaluation::State {
   }
 
   // An evaluation run on letters every Boolean holds at (Annex F.5.3.1's top
-  // letter): a continuation of the trace made of them gives a partial match
-  // every match some continuation could, so it answers whether one can still
-  // be had. A local variable's value then decides nothing, so no context is
-  // kept and no host is read, so it numbers no context. It runs within
-  // whatever lent it `scratch`.
+  // letter), a clock being one: a continuation of the trace made of them gives
+  // a partial match every match some continuation could, so it answers whether
+  // one can still be had. A local variable's value then decides nothing, so no
+  // context is kept and no host is read, so it numbers no context. It runs
+  // within whatever lent it `scratch`.
   static auto OnEveryBooleanHolding(
-      const PreparedProperty& property, TickScratch& scratch) -> State {
+      const PreparedProperty& property, StepScratch& scratch) -> State {
     State state(property);
     state.scratch = &scratch;
     state.every_boolean_holds = true;
@@ -727,13 +743,16 @@ struct AttemptEvaluation::State {
   }
 
   // What a call into the evaluation works with while it runs: the host it
-  // reads the design through, the contexts it numbers, and a scratch lent by
-  // this worker.
+  // reads the design through, the clocks as they stand, where the call is a
+  // step, the contexts it numbers, and a scratch lent by this worker.
   class Stepping {
    public:
-    Stepping(State& state, PropertyHost* host, ContextNumbering contexts)
+    Stepping(
+        State& state, PropertyHost* host, const PropertyClocks* clocks,
+        ContextNumbering contexts)
         : state_(&state) {
       state.host = host;
+      state.clocks = clocks;
       state.contexts = contexts;
       state.scratch = &loan_.Get();
     }
@@ -745,6 +764,7 @@ struct AttemptEvaluation::State {
 
     ~Stepping() {
       state_->host = nullptr;
+      state_->clocks = nullptr;
       state_->contexts = ContextNumbering();
       state_->scratch = nullptr;
     }
@@ -761,12 +781,16 @@ struct AttemptEvaluation::State {
   Table<Frame> frames;
   std::vector<Ref> open_frames;
   MaybeDone root;
-  bool started = false;
-  std::uint64_t tick = 0;
+  // The number of the step evaluated last, 0 before the first.
+  std::uint64_t step = 0;
   std::uint64_t mark = 0;
   PropertyOutcome outcome = Vacuous(PropertyAnswer::kPending);
-  // The threads due at the next tick.
+  // The threads due at the next step.
   ThreadSet next;
+  // The threads standing where a clock is read that has not ticked at the step
+  // evaluated last. A clock ticking later in that step takes them on, and
+  // otherwise the next step does.
+  ThreadSet waiting;
   // The instances that start operands at later ticks, and the aborts, each in
   // the order made, so an outer abort reads its condition before an inner one
   // (LRM 16.12.14).
@@ -774,8 +798,19 @@ struct AttemptEvaluation::State {
   std::vector<Ref> aborts;
 
   PropertyHost* host = nullptr;
+  const PropertyClocks* clocks = nullptr;
   ContextNumbering contexts;
-  TickScratch* scratch = nullptr;
+  StepScratch* scratch = nullptr;
+
+  // Whether `clock` ticks at this step.
+  [[nodiscard]] auto Ticks(ClockId clock) const -> bool {
+    return every_boolean_holds || clocks->TicksNow(clock);
+  }
+
+  // This step, a tick of `clock`, as what counts that clock's ticks starts.
+  [[nodiscard]] auto CountingFromHere(ClockId clock) const -> CountedFrom {
+    return CountedFrom{.clock = clock, .ticks = clocks->TicksSoFar(clock)};
+  }
 
   [[nodiscard]] auto Holds(ConditionId condition, ContextId context) const
       -> bool {
@@ -842,7 +877,7 @@ struct AttemptEvaluation::State {
       sent.node = edge.to;
       sent.lo = 0;
       sent.hi = 0;
-      if (edge.next_tick) {
+      if (edge.next_step) {
         Schedule(std::move(sent));
       } else {
         scratch->work.push_back(std::move(sent));
@@ -851,14 +886,24 @@ struct AttemptEvaluation::State {
     Drop(thread);
   }
 
-  // `thread` due at the next tick, as one with a thread already due there that
+  // `thread` due at the next step.
+  void Schedule(Thread thread) {
+    Hold(std::move(thread), next);
+  }
+
+  // `thread` standing where a clock is read that has not ticked at this step.
+  void AwaitTick(Thread thread) {
+    Hold(std::move(thread), waiting);
+  }
+
+  // `thread` held in `held_threads`, as one with a thread already there that
   // is the same partial match. At a counted node two count ranges join where
   // the counts missing between them are fewer than the window holds, so the
   // joined range reaches the window at exactly the ticks one of them would --
   // what keeps a window of any width one thread.
-  void Schedule(Thread thread) {
+  void Hold(Thread thread, ThreadSet& held_threads) const {
     const auto window = CountWindow(Sequence(thread.node));
-    Thread* due = next.Find(thread, [&](const Thread& held) {
+    Thread* due = held_threads.Find(thread, [&](const Thread& held) {
       if (!SameLiveLocals(held, thread)) return false;
       if (!window.has_value()) return true;
       const auto [min, max] = *window;
@@ -868,12 +913,18 @@ struct AttemptEvaluation::State {
              upper_start - lower_end <= max - min + 1;
     });
     if (due == nullptr) {
-      next.Add(std::move(thread));
+      held_threads.Add(std::move(thread));
       return;
     }
     due->lo = std::min(due->lo, thread.lo);
     due->hi = std::max(due->hi, thread.hi);
     Drop(thread);
+  }
+
+  // Each partial match held for a later evaluation, once a step's is over.
+  void ForEachHeld(const auto& visit) const {
+    for (const Thread& thread : next.Threads()) visit(thread);
+    for (const Thread& thread : waiting.Threads()) visit(thread);
   }
 
   void Visit(Thread thread) {
@@ -895,17 +946,27 @@ struct AttemptEvaluation::State {
     std::visit(
         Overloaded{
             [&](const support::TestNode& test) {
-              if (Holds(test.condition, thread.context)) {
+              if (!Ticks(test.clock)) {
+                AwaitTick(std::move(thread));
+              } else if (Holds(test.condition, thread.context)) {
                 Pass(std::move(thread), test.then);
               } else {
                 Drop(thread);
               }
             },
             [&](const support::DelayNode& delay) {
-              VisitDelay(std::move(thread), delay);
+              if (Ticks(delay.clock)) {
+                VisitDelay(std::move(thread), delay);
+              } else {
+                AwaitTick(std::move(thread));
+              }
             },
             [&](const support::CountNode& count) {
-              VisitCount(std::move(thread), count);
+              if (Ticks(count.clock)) {
+                VisitCount(std::move(thread), count);
+              } else {
+                AwaitTick(std::move(thread));
+              }
             },
             [&](const support::ForkNode& fork) {
               Pass(std::move(thread), fork.then);
@@ -938,7 +999,7 @@ struct AttemptEvaluation::State {
         Sequence(thread.node));
   }
 
-  // A delay at this tick (LRM 16.7): the thread passes on where a count it
+  // A delay at a tick (LRM 16.7): the thread passes on where a count it
   // holds is in the window, and stays for the next tick, every count one
   // higher, while one can still grow into it.
   void VisitDelay(Thread thread, const support::DelayNode& delay) {
@@ -955,7 +1016,7 @@ struct AttemptEvaluation::State {
     }
   }
 
-  // A counted repetition of a Boolean at this tick (LRM 16.9.2). A letter
+  // A counted repetition of a Boolean at a tick (LRM 16.9.2). A letter
   // every Boolean holds at satisfies the Boolean's negation too (Annex F.5),
   // so there the thread goes both ways.
   void VisitCount(Thread thread, const support::CountNode& count) {
@@ -1138,11 +1199,11 @@ struct AttemptEvaluation::State {
         instance->state);
   }
 
-  // What an `intersect`, an `and` or a `first_match` matched at this tick goes
+  // What an `intersect`, an `and` or a `first_match` matched at this step goes
   // on from the node the frame was entered at, each match or pair of matches
   // once (LRM 16.9.5, 16.9.6, 16.9.8): an `intersect` pairs the matches of one
-  // tick, an `and` pairs each new match with every one the other side has had,
-  // and a `first_match` takes every match of its first tick and no later one.
+  // step, an `and` pairs each new match with every one the other side has had,
+  // and a `first_match` takes every match of its first step and no later one.
   void JoinFrames() {
     scratch->frames_joining.swap(scratch->matched_frames);
     for (const Ref ref : scratch->frames_joining) {
@@ -1234,7 +1295,7 @@ struct AttemptEvaluation::State {
     matched.clear();
   }
 
-  // Each match of an antecedent at this tick starts an instance of the
+  // Each match of an antecedent at this step starts an instance of the
   // consequent on its context, where the implication still is. Starting one
   // may make instances, so the implication is found again for each.
   void StartConsequents() {
@@ -1269,7 +1330,7 @@ struct AttemptEvaluation::State {
 
   auto AddInstance(ContextId context, InstanceState state) -> Ref {
     return instances.Add(
-        Instance{.context = context, .start = tick, .state = std::move(state)});
+        Instance{.context = context, .state = std::move(state)});
   }
 
   // A thread of instance `owner` at `node` holding `context`, which has
@@ -1288,7 +1349,8 @@ struct AttemptEvaluation::State {
   // Where a thread starting at a sequence's first node stands once it has
   // gone as far as it can alone: matched, failed, or arrived at a node whose
   // visit may need more than the one thread -- a count, a delay, an operator
-  // with operands, or edges that part or wait for the next tick.
+  // with operands, or edges that part or wait for the next step -- or that
+  // reads a clock yet to tick.
   struct WalkMatched {
     ContextId context;
   };
@@ -1307,20 +1369,23 @@ struct AttemptEvaluation::State {
 
   // The route from `node` on `context`, whose share it takes, followed while
   // each Boolean and each local variable assignment leads on along one edge
-  // at this tick, as a regular-expression engine runs a pattern with one way
+  // at this step, as a regular-expression engine runs a pattern with one way
   // through it without a thread list. A sequence such a route matches or fails
-  // at the tick it starts is then decided here, and the instance it would have
-  // made and resolved at the end of the tick is never made. No route reaches a
-  // node twice at one tick, since every cycle in a sequence waits a tick, so
+  // at the step it starts is then decided here, and the instance it would have
+  // made and resolved at the end of the step is never made. No route reaches a
+  // node twice at one step, since every cycle in a sequence waits a step, so
   // the nodes passed need no record of having been visited.
   [[nodiscard]] auto Walk(SequenceNodeId node, ContextId context) const
       -> WalkEnd {
     const auto single = [](const Edges& edges) {
-      return edges.size() == 1 && !edges.front().next_tick;
+      return edges.size() == 1 && !edges.front().next_step;
     };
     while (true) {
       const support::SequenceNode& at = Sequence(node);
       if (const auto* test = std::get_if<support::TestNode>(&at)) {
+        if (!Ticks(test->clock)) {
+          return WalkArrived{.node = node, .context = context};
+        }
         if (!Holds(test->condition, context)) {
           contexts.Release(context);
           return WalkFailed{};
@@ -1371,8 +1436,8 @@ struct AttemptEvaluation::State {
     return Pending(ref);
   }
 
-  // An instance of property node `node` starting at this tick on `context`,
-  // whose share it takes.
+  // An instance of property node `node` starting at this step on `context`,
+  // whose share it takes. One counting the ticks of a clock starts at one.
   auto Start(PropertyNodeId node, ContextId context) -> MaybeDone {
     return std::visit(
         Overloaded{
@@ -1443,6 +1508,7 @@ struct AttemptEvaluation::State {
                 return Start(next_time.operand, context);
               }
               NextTimeState state;
+              state.start = CountingFromHere(next_time.clock);
               state.operand = next_time.operand;
               state.count = next_time.count;
               state.strong = next_time.strong;
@@ -1452,6 +1518,7 @@ struct AttemptEvaluation::State {
             },
             [&](const support::RangeProperty& range) -> MaybeDone {
               RangeState state;
+              state.start = CountingFromHere(range.clock);
               state.quantifier = range.quantifier;
               state.operand = range.operand;
               state.min = range.min;
@@ -1466,6 +1533,7 @@ struct AttemptEvaluation::State {
             },
             [&](const support::UntilProperty& until) -> MaybeDone {
               UntilState state;
+              state.start = CountingFromHere(until.clock);
               state.lhs = until.lhs;
               state.rhs = until.rhs;
               state.strong = until.strong;
@@ -1477,16 +1545,17 @@ struct AttemptEvaluation::State {
               return Pending(ref);
             },
             [&](const support::AbortProperty& abort) -> MaybeDone {
-              if (Holds(abort.condition, context)) {
+              if (ReadsConditionNow(abort.clock) &&
+                  Holds(abort.condition, context)) {
                 contexts.Release(context);
                 return Vacuous(
                     abort.accept ? PropertyAnswer::kHoldsStrongly
                                  : PropertyAnswer::kFails);
               }
               AbortState state;
+              state.clock = abort.clock;
               state.condition = abort.condition;
               state.accept = abort.accept;
-              state.sync = abort.sync;
               const Ref ref = AddInstance(context, std::move(state));
               aborts.push_back(ref);
               const MaybeDone operand =
@@ -1512,18 +1581,23 @@ struct AttemptEvaluation::State {
         program->properties[node.value]);
   }
 
-  // Whatever the instance `ref` starts at this tick of its own: the operand of
-  // `nexttime` once its count of ticks has passed, and an instance of the
-  // operand at each tick of an `always` or `eventually` range or of `until`.
+  // Whatever the instance `ref` starts at this step: the operand of `nexttime`
+  // once its count of ticks has passed, and an instance of the operand at each
+  // tick of an `always` or `eventually` range or of `until`. A tick is counted
+  // where what it starts is not started yet, so a step its clock does not tick
+  // at starts nothing.
   void StartAt(Ref ref) {
     const Instance* instance = instances.Get(ref);
     if (instance == nullptr) return;
-    const std::uint64_t offset = tick - instance->start;
     const ContextId context = instance->context;
+    const auto ticks_since = [&](const CountedFrom& start) {
+      return clocks->TicksSoFar(start.clock) - start.ticks;
+    };
     std::visit(
         Overloaded{
             [&](const NextTimeState& next_time) {
-              if (next_time.started.has_value() || offset != next_time.count) {
+              if (next_time.started.has_value() ||
+                  ticks_since(next_time.start) != next_time.count) {
                 return;
               }
               const MaybeDone started =
@@ -1532,6 +1606,7 @@ struct AttemptEvaluation::State {
                   started;
             },
             [&](const RangeState& range) {
+              const std::uint64_t offset = ticks_since(range.start);
               if (offset != range.next_offset) return;
               if (range.max != support::kUnbounded && offset > range.max) {
                 return;
@@ -1544,6 +1619,7 @@ struct AttemptEvaluation::State {
               state.next_offset = offset + 1;
             },
             [&](const UntilState& until) {
+              const std::uint64_t offset = ticks_since(until.start);
               if (until.stopped || offset != until.next_offset) return;
               // Starting an operand may add instances and move this one, so
               // both operands are read before either starts.
@@ -1563,7 +1639,7 @@ struct AttemptEvaluation::State {
   }
 
   // What an instance starts here begins its own first tick at once, so only
-  // those made before this tick are visited.
+  // those made before this step are visited.
   void StartDue() {
     std::vector<Ref>& due = scratch->starting_due;
     due.swap(starting);
@@ -1574,17 +1650,24 @@ struct AttemptEvaluation::State {
     due.clear();
   }
 
-  // Every abort whose condition holds now settles at once, the outer before
-  // the inner, and what it held ends (LRM 16.12.14). A synchronous one reads
-  // its condition only at a tick of the clock.
-  void ReadAbortConditions(bool tick_of_clock) {
+  // Whether an abort reading its condition at `clock`, or at every time step
+  // where it names none, reads it now: a synchronous one does at a tick of its
+  // clock, which nothing does between steps (LRM 16.12.14).
+  [[nodiscard]] auto ReadsConditionNow(std::optional<ClockId> clock) const
+      -> bool {
+    return !clock.has_value() || (clocks != nullptr && Ticks(*clock));
+  }
+
+  // Every abort whose condition is read now and holds settles at once, the
+  // outer before the inner, and what it held ends (LRM 16.12.14).
+  void ReadAbortConditions() {
     std::erase_if(
         aborts, [&](Ref ref) { return instances.Get(ref) == nullptr; });
     for (const Ref ref : aborts) {
       const Instance* instance = instances.Get(ref);
       if (instance == nullptr) continue;
       const auto& abort = std::get<AbortState>(instance->state);
-      if (abort.fired.has_value() || (abort.sync && !tick_of_clock)) continue;
+      if (abort.fired.has_value() || !ReadsConditionNow(abort.clock)) continue;
       if (!Holds(abort.condition, instance->context)) continue;
       auto& fired = std::get<AbortState>(instances.Get(ref)->state);
       fired.fired = Vacuous(
@@ -1661,15 +1744,16 @@ struct AttemptEvaluation::State {
   }
 
   // A frame that can match no more -- a side it needs with no partial match
-  // due, or a `first_match` past its first tick -- ends, and what it held with
-  // it, until none does.
+  // held, or a `first_match` past its first match -- ends, and what it held
+  // with it, until none does. What is held is read for the sides it keeps
+  // live, so only where a frame is open.
   void CloseEndedFrames() {
-    bool closed = true;
+    bool closed = !open_frames.empty();
     while (closed) {
       ++mark;
-      for (const Thread& thread : next.Threads()) {
+      ForEachHeld([&](const Thread& thread) {
         if (Alive(thread.owner)) MarkSidesLive(thread.owner);
-      }
+      });
       closed = false;
       base::RetainMut(open_frames, [&](Ref ref) {
         const Frame* frame = frames.Get(ref);
@@ -1683,9 +1767,11 @@ struct AttemptEvaluation::State {
         return !ends;
       });
     }
-    next.Retain(
-        [&](const Thread& thread) { return Alive(thread.owner); },
-        [&](Thread& thread) { Drop(thread); });
+    for (ThreadSet* held : {&next, &waiting}) {
+      held->Retain(
+          [&](const Thread& thread) { return Alive(thread.owner); },
+          [&](Thread& thread) { Drop(thread); });
+    }
   }
 
   // Marks the side `owner` names live, and every side holding the frame it
@@ -1703,22 +1789,22 @@ struct AttemptEvaluation::State {
   }
 
   // Marks every sequence, and every implication's antecedent, that a partial
-  // match due at the next tick reaches the end of on letters every Boolean
+  // match held for later reaches the end of on letters every Boolean
   // holds at (Annex F.5.3.1): one standing where its sequence's end can be
   // reached, or inside a frame whose sides one reaches the end of -- each side
   // at one tick, for an `intersect`, and for an `and` each side not yet
   // matched and some side -- with an end reachable past the frame.
   void MarkWhatCanEnd() {
     ++mark;
-    for (const Thread& thread : next.Threads()) {
+    ForEachHeld([&](const Thread& thread) {
       if (property->can_end[thread.node.value]) MarkCanEnd(thread.owner);
-    }
-    std::vector<Ref>& waiting = scratch->waiting;
-    waiting.assign(open_frames.begin(), open_frames.end());
+    });
+    std::vector<Ref>& unmarked = scratch->frames_unmarked;
+    unmarked.assign(open_frames.begin(), open_frames.end());
     bool passed = true;
     while (passed) {
       passed = false;
-      base::RetainMut(waiting, [&](Ref ref) {
+      base::RetainMut(unmarked, [&](Ref ref) {
         const Frame& frame = *frames.Get(ref);
         if (!SidesMarked(frame, frame.can_end_mark, mark)) return true;
         const bool goes_on = std::ranges::any_of(
@@ -1829,13 +1915,13 @@ struct AttemptEvaluation::State {
         frame.owner = copied_side(std::get<SideOwner>(frame.owner));
       }
     }
-    for (const Thread& thread : next.Threads()) {
-      if (!Within(thread.owner, top)) continue;
+    ForEachHeld([&](const Thread& thread) {
+      if (!Within(thread.owner, top)) return;
       Thread copy = thread;
       copy.context = run.contexts.Start(run.host);
       copy.owner = copied_side(std::get<SideOwner>(thread.owner));
       run.next.Add(std::move(copy));
-    }
+    });
     std::set<Description> passed;
     passed.insert(std::move(described));
     return run.JoinsOnEveryBooleanHolding(copy_of(top), std::move(passed));
@@ -1895,13 +1981,13 @@ struct AttemptEvaluation::State {
       words.push_back(frame.held.at(side).empty() ? 0U : 1U);
       const Owner owner =
           SideOwner{.frame = ref, .side = static_cast<std::uint8_t>(side)};
-      for (const Thread& thread : next.Threads()) {
-        if (thread.owner != owner) continue;
+      ForEachHeld([&](const Thread& thread) {
+        if (thread.owner != owner) return;
         Description part = scratch->spare_descriptions.Take();
         part.insert(part.end(), {0U, thread.node.value, thread.lo, thread.hi});
         part.insert(part.end(), thread.counts.begin(), thread.counts.end());
         parts.push_back(std::move(part));
-      }
+      });
       for (const Ref inner : open_frames) {
         const Frame* entered = frames.Get(inner);
         if (entered == nullptr || entered->owner != owner) continue;
@@ -1942,7 +2028,7 @@ struct AttemptEvaluation::State {
     scratch->spare_counts.Give(std::move(frame->counts));
   }
 
-  // What each open frame matched at this tick and holds for no later one is
+  // What each open frame matched at this step and holds for no later one is
   // spent.
   void ClearFrameMatches() {
     for (const Ref ref : open_frames) {
@@ -1955,7 +2041,7 @@ struct AttemptEvaluation::State {
     }
   }
 
-  // What the property `operand` has come to this tick, settling it, and
+  // What the property `operand` has come to this step, settling it, and
   // reading through every property whose answer is now one operand's for good
   // -- so a recursive property holds only what is still unsettled.
   //
@@ -2234,14 +2320,13 @@ struct AttemptEvaluation::State {
     return resolved;
   }
 
-  void Tick() {
-    tick = started ? tick + 1 : 0;
-    next.MoveTo(scratch->work);
-    ReadAbortConditions(true);
-    if (!started) {
-      started = true;
-      root = Start(program->root, contexts.Start(host));
-    }
+  void Step() {
+    const bool first = step == 0;
+    if (clocks->StepNow() != step) next.MoveTo(scratch->work);
+    waiting.MoveTo(scratch->work);
+    step = clocks->StepNow();
+    ReadAbortConditions();
+    if (first) root = Start(program->root, contexts.Start(host));
     StartDue();
     Drain();
     CloseEndedFrames();
@@ -2255,20 +2340,20 @@ struct AttemptEvaluation::State {
     scratch->visited.Clear([&](Thread& thread) { Drop(thread); });
   }
 
-  // Where an evaluation stands before its first tick, with every list keeping
+  // Where an evaluation stands before its first step, with every list keeping
   // the storage it grew. What it held still -- the instances, frames and
   // threads of an attempt disabled before it settled -- ends here, between
-  // ticks, when nothing is held in the worker's lists.
+  // steps, when nothing is held in the worker's lists.
   void Restart() {
     Kill(root);
     for (const Ref ref : open_frames) CloseFrame(ref);
     next.Clear([&](Thread& thread) { Drop(thread); });
+    waiting.Clear([&](Thread& thread) { Drop(thread); });
     instances.Clear();
     frames.Clear();
     open_frames.clear();
     root = MaybeDone{};
-    started = false;
-    tick = 0;
+    step = 0;
     mark = 0;
     outcome = Vacuous(PropertyAnswer::kPending);
     starting.clear();
@@ -2276,8 +2361,8 @@ struct AttemptEvaluation::State {
   }
 
   void TestAborts() {
-    if (!started) return;
-    ReadAbortConditions(false);
+    if (step == 0) return;
+    ReadAbortConditions();
     outcome = Resolve(root);
   }
 
@@ -2369,23 +2454,29 @@ auto AttemptEvaluation::operator=(AttemptEvaluation&&) noexcept
 AttemptEvaluation::~AttemptEvaluation() = default;
 
 void AttemptEvaluation::Restart(ContextNumbering contexts) {
-  const State::Stepping stepping(*state_, nullptr, contexts);
+  const State::Stepping stepping(*state_, nullptr, nullptr, contexts);
   state_->Restart();
 }
 
-void AttemptEvaluation::Tick(PropertyHost& host, ContextNumbering contexts) {
-  const State::Stepping stepping(*state_, &host, contexts);
-  state_->Tick();
+void AttemptEvaluation::Step(
+    PropertyHost& host, ContextNumbering contexts,
+    const PropertyClocks& clocks) {
+  const State::Stepping stepping(*state_, &host, &clocks, contexts);
+  state_->Step();
 }
 
 void AttemptEvaluation::TestAborts(
     PropertyHost& host, ContextNumbering contexts) {
-  const State::Stepping stepping(*state_, &host, contexts);
+  const State::Stepping stepping(*state_, &host, nullptr, contexts);
   state_->TestAborts();
 }
 
 auto AttemptEvaluation::Outcome() const -> PropertyOutcome {
   return state_->outcome;
+}
+
+auto AttemptEvaluation::DueAtNextStep() const -> bool {
+  return !state_->next.Threads().empty();
 }
 
 }  // namespace lyra::runtime

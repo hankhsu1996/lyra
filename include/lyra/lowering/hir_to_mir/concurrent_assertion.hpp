@@ -20,9 +20,10 @@ namespace lyra::lowering::hir_to_mir {
 // What the design's activation has to do with the callables one concurrent
 // assertion lowered to.
 struct InstalledConcurrentAssertion {
-  // The process that evaluates the assertion at each tick of its clock, which
-  // the tick wakes in the Observed region (LRM 4.4.2.5, 16.5).
-  mir::CallableId evaluator;
+  // The processes that evaluate the assertion, one for each clock its property
+  // reads, the leading one first, which a tick of the clock wakes in the
+  // Observed region (LRM 4.4.2.5, 16.5).
+  std::vector<mir::CallableId> evaluators;
   // Where the source wrote a `disable iff` or an asynchronous abort, the
   // process watching those conditions between ticks (LRM 16.12, 16.12.14).
   std::optional<mir::CallableId> between_ticks;
@@ -44,11 +45,11 @@ struct InstalledConcurrentAssertion {
 };
 
 // Lowers one concurrent assertion the scope declares into its program and the
-// callables it takes -- the process of its clock, at each tick of which the
-// statement the assertion stands for is reached and its attempt matures (LRM
-// 16.14.5, 16.14.6); and where it writes a `disable iff` or an asynchronous
-// abort, the process watching those conditions -- each declared by the class
-// `ctor_frame` constructs.
+// callables it takes -- a process for each clock its property reads, at each
+// tick of the leading one of which the statement the assertion stands for is
+// reached and its attempt matures (LRM 16.14.5, 16.14.6); and where it writes a
+// `disable iff` or an asynchronous abort, the process watching those
+// conditions -- each declared by the class `ctor_frame` constructs.
 // `statics` are the cells its action block keeps past an activation, which
 // `bring_up` brings up.
 [[nodiscard]] auto LowerConcurrentAssertion(
@@ -88,9 +89,9 @@ auto LowerProceduralConcurrentAssertionStmt(
     -> diag::Result<mir::Stmt>;
 
 // LRM 16.17: the process waits for one evaluation of the property, which its
-// wait advances in the Observed region at each tick of the clock from the next
-// one on, and goes on after that region once the evaluation succeeds or fails,
-// running the arm the answer selects.
+// wait advances in the Observed region at each tick of the property's clocks
+// from the leading one's next on, and goes on after that region once the
+// evaluation succeeds or fails, running the arm the answer selects.
 auto LowerExpectStmt(
     ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
     const hir::ExpectStmt& expect, source::SpanId span)

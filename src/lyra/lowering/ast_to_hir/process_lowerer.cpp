@@ -5,6 +5,7 @@
 #include <span>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <slang/ast/Scope.h>
 #include <slang/ast/Symbol.h>
@@ -21,6 +22,7 @@
 #include "lyra/hir/procedural_var.hpp"
 #include "lyra/hir/process.hpp"
 #include "lyra/lowering/ast_to_hir/accesses.hpp"
+#include "lyra/lowering/ast_to_hir/inferred_clocking.hpp"
 #include "lyra/lowering/ast_to_hir/lifetime_extension.hpp"
 #include "lyra/lowering/ast_to_hir/name_in_a_path.hpp"
 #include "lyra/lowering/ast_to_hir/statement/assertions.hpp"
@@ -242,13 +244,9 @@ auto ProcessLowerer::AddEvaluatorParameter(
 auto ProcessLowerer::AddAssertionLocal(
     hir::ProceduralBody& body, const slang::ast::LocalAssertionVarSymbol& var,
     hir::TypeId type) -> hir::ProceduralVarId {
+  if (const auto declared = LookupProceduralVar(var)) return *declared;
   const hir::ProceduralVarId id = body.procedural_vars.Declare();
-  const auto [_, inserted] = procedural_var_bindings_.emplace(&var, id);
-  if (!inserted) {
-    throw InternalError(
-        "ProcessLowerer::AddAssertionLocal: the front end makes an instance's "
-        "local variables afresh for each instance it expands");
-  }
+  procedural_var_bindings_.emplace(&var, id);
   body.procedural_vars.Define(
       id, hir::ProceduralVarDecl{
               .name = std::string{var.name},
@@ -268,25 +266,28 @@ auto ProcessLowerer::LookupProceduralVar(const slang::ast::ValueSymbol& var)
 }
 
 auto ProcessLowerer::DeclarePropertyInstantiation(
-    hir::ProceduralBody& body,
-    const slang::ast::AssertionInstanceExpression& expansion)
+    hir::ProceduralBody& body, std::span<const ExpansionInstance> expansion)
     -> hir::PropertyInstantiationId {
   const hir::PropertyInstantiationId declared =
       body.property_instantiations.Declare();
-  property_instantiations_.emplace(&expansion, declared);
+  property_instantiations_[expansion.back().instance].push_back(
+      InstantiatedProperty{
+          .expansion = std::vector(expansion.begin(), expansion.end()),
+          .instantiation = declared});
   return declared;
 }
 
 auto ProcessLowerer::PropertyInstantiationOf(
-    const slang::ast::AssertionInstanceExpression& expansion) const
-    -> hir::PropertyInstantiationId {
-  const auto it = property_instantiations_.find(&expansion);
-  if (it == property_instantiations_.end()) {
-    throw InternalError(
-        "PropertyInstantiationOf: a property instance whose expansion was not "
-        "entered");
+    std::span<const ExpansionInstance> expansion) const
+    -> std::optional<hir::PropertyInstantiationId> {
+  const auto entered = property_instantiations_.find(expansion.back().instance);
+  if (entered == property_instantiations_.end()) return std::nullopt;
+  for (const InstantiatedProperty& instantiated : entered->second) {
+    if (IsSameExpansion(instantiated.expansion, expansion)) {
+      return instantiated.instantiation;
+    }
   }
-  return it->second;
+  return std::nullopt;
 }
 
 }  // namespace lyra::lowering::ast_to_hir

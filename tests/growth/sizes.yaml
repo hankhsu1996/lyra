@@ -25,6 +25,7 @@ call_arguments: 256
 case_items: 256
 chain_over_wide_values: 128
 class_members_each_asked_once: 32
+clocks_of_one_assertion: 64
 concatenation_operands: 256
 condition_series: 256
 coverage_items_each_asked_once: 32

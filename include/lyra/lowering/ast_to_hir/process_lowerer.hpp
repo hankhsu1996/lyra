@@ -4,6 +4,7 @@
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #include <slang/ast/Expression.h>
 #include <slang/ast/Scope.h>
@@ -15,6 +16,7 @@
 #include <slang/ast/symbols/VariableSymbols.h>
 
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/hir/assertion.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
@@ -129,7 +131,8 @@ class ProcessLowerer {
   // A local variable a sequence or property instance declares (LRM 16.10): a
   // variable of the body, which the instantiation declaring it states rather
   // than a block's, since each thread evaluating the instance holds its own
-  // copy.
+  // copy. An instance entered under another clock too (LRM 16.12.17) declares
+  // the same variables there.
   auto AddAssertionLocal(
       hir::ProceduralBody& body, const slang::ast::LocalAssertionVarSymbol& var,
       hir::TypeId type) -> hir::ProceduralVarId;
@@ -137,17 +140,18 @@ class ProcessLowerer {
   [[nodiscard]] auto LookupProceduralVar(const slang::ast::ValueSymbol& var)
       const -> std::optional<hir::ProceduralVarId>;
 
-  // The identity of what a property instance being expanded enters, minted
-  // before its body is lowered, as a variable's identity is minted before its
-  // initializer, since a recursive instance in the body names it (LRM
-  // 16.12.17).
+  // The identity of what the innermost property instance of `expansion` enters,
+  // minted before its body is lowered, as a variable's identity is minted
+  // before its initializer, since a recursive instance in the body names it
+  // (LRM 16.12.17). The instances enclosing it and the clock each stands under
+  // are part of what it is, since they decide what its body means.
   auto DeclarePropertyInstantiation(
-      hir::ProceduralBody& body,
-      const slang::ast::AssertionInstanceExpression& expansion)
+      hir::ProceduralBody& body, std::span<const ExpansionInstance> expansion)
       -> hir::PropertyInstantiationId;
+  // That identity, or nothing where it has none yet.
   [[nodiscard]] auto PropertyInstantiationOf(
-      const slang::ast::AssertionInstanceExpression& expansion) const
-      -> hir::PropertyInstantiationId;
+      std::span<const ExpansionInstance> expansion) const
+      -> std::optional<hir::PropertyInstantiationId>;
 
   [[nodiscard]] auto Owner() -> UnitLowerer& {
     return *owner_;
@@ -197,9 +201,16 @@ class ProcessLowerer {
   std::unordered_map<const slang::ast::ValueSymbol*, hir::ProceduralVarId>
       procedural_var_bindings_;
   std::unordered_set<const slang::ast::VariableSymbol*> lifetime_extended_;
+
+  struct InstantiatedProperty {
+    std::vector<ExpansionInstance> expansion;
+    hir::PropertyInstantiationId instantiation;
+  };
+  // By the innermost instance, which is expanded once however often it is
+  // entered.
   std::unordered_map<
       const slang::ast::AssertionInstanceExpression*,
-      hir::PropertyInstantiationId>
+      std::vector<InstantiatedProperty>>
       property_instantiations_;
 };
 

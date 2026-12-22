@@ -1,11 +1,5 @@
 # Compiling A Design
 
-The compiler realizes this scheme in every respect but one. Units do not read the front end at once.
-Declaring a unit and lowering its bodies to HIR take turns, one unit at a time in the order the
-design lists its units, because the front end's lazy computation is unsynchronized; everything from
-a unit's HIR onward runs beside the other units. The decision on reading the front end, invariant 6
-and the forbidden shape against taking turns bind regardless.
-
 ## Purpose
 
 A design is compiled to as few artifacts as the source and its values require, what referrers
@@ -133,38 +127,43 @@ made by the entry its construction table holds for it.
 **The content of an artifact decides only whether its dependents rebuild.** A rebuilt body whose
 output is unchanged stops the rebuild there.
 
-**A unit's lowering reads the front end as though it were the only reader.** What the front end
-answers a unit does not depend on which other units read it first or at once. The front end
-elaborates lazily, computing a part where a reader first touches it, and a unit reads past its own
-body wherever a name lands, so what the units read cannot be listed and elaborated before they
-start: the front end's lazy computation synchronizes itself, as rustc's query system does -- a read
-that finds its answer shares it, one that must compute it marks it in progress, and a second reader
-of the same part waits. A unit's HIR exists only while that unit is in flight, so what is resident
-across the wide stage is the elaborated design until the last lowering's turn ends, every unit's
-signature, which lowering each one still to be lowered is, what constructing the objects of each one
-already lowered is handed, and the units being lowered. A lowering declares again in its own turn
-rather than keeping what it declared for its signature; what a scope declares exists only while that
-scope is lowered, as rustc's resolver holds a scope's names only while it walks the scope, and what
-is found of the text a lowering reads goes with the lowering, as rustc keeps the results of type
-checking per body. Each lowering still to be lowered holds a share of the front end, which goes with
-the last of them, as rustc drops what AST lowering reads of its resolver once every owner is taken.
-So beyond the front end's own, a build holds for each instance and each block a record of constant
-size.
+**One lowering reads the front end at a time, in the order the design lists them.** The front end
+elaborates lazily: it computes a part where a reader first touches it and writes the answer into the
+tree every reader shares, and nothing synchronizes those writes. Two lowerings reading it at once
+are therefore not independent work. One could read an answer the other is halfway through writing,
+and the program built from it would be wrong with nothing to say so. Elaborating what they read
+beforehand does not remove this. A unit reads past its own body wherever a name lands, and which
+reads compute is the front end's own affair, so a list of them is checked by nothing and goes stale
+with the front end. rustc, whose later stages can run on several threads, lowers its AST to HIR on
+one as well. Everything from a unit's HIR onward reads nothing of the front end and runs beside the
+other units, and lowering to HIR is cheap beside it. Only the front end can make reading it at once
+safe, by synchronizing what it computes as rustc's query system does: a read that finds its answer
+shares it, one that must compute it marks it in progress, and a second reader of the same part
+waits. A unit's HIR exists only while that unit is in flight, so what is resident across the wide
+stage is the elaborated design until the last lowering's turn ends, every unit's signature, which
+lowering each one still to be lowered is, what constructing the objects of each one already lowered
+is handed, and the units being lowered. A lowering declares again in its own turn rather than
+keeping what it declared for its signature; what a scope declares exists only while that scope is
+lowered, as rustc's resolver holds a scope's names only while it walks the scope, and what is found
+of the text a lowering reads goes with the lowering, as rustc keeps the results of type checking per
+body. Each lowering still to be lowered holds a share of the front end, which goes with the last of
+them, as rustc drops what AST lowering reads of its resolver once every owner is taken. So beyond
+the front end's own, a build holds for each instance and each block a record of constant size.
 
 **How many units a build compiles at once is stated by whoever invoked it, and never chosen by the
 build.** A compiler sees one design and cannot see what else holds the machine, and a build is often
 nested inside another -- a test suite running many designs at once -- as recursive `make` is. So a
 build told nothing runs one compile at a time, zero says the machine is the invoker's to use whole,
-and the width reaches every stage that takes one unit at a time: lowering, compiling a unit's
-module, the host compile, and a link optimizing the program whole, which on either backend optimizes
-as many parts at once and on its own would take every processor. What each produces is collected in
-the order the design lists its units, so the program is the same however many ran; a warning a
-lowering finds is part of what it produces, whether or not the lowering then fails, and is told in
-that order. The width decides nothing about what is produced, so an emitted project does not record
-it; its recipe takes a width of its own, as it takes whether to use a precompiled header, while it
-records the compiler and the optimization level, which do decide what is produced. Every compile is
-attempted even where one has failed, and every failure is reported, since emitted text that does not
-compile is Lyra's defect and one run naming every unit saves a run per unit.
+and the width reaches every stage whose units are independent: lowering below HIR, compiling a
+unit's module, the host compile, and a link optimizing the program whole, which on either backend
+optimizes as many parts at once and on its own would take every processor. What each produces is
+collected in the order the design lists its units, so the program is the same however many ran; a
+warning a lowering finds is part of what it produces, whether or not the lowering then fails, and is
+told in that order. The width decides nothing about what is produced, so an emitted project does not
+record it; its recipe takes a width of its own, as it takes whether to use a precompiled header,
+while it records the compiler and the optimization level, which do decide what is produced. Every
+compile is attempted even where one has failed, and every failure is reported, since emitted text
+that does not compile is Lyra's defect and one run naming every unit saves a run per unit.
 
 **Running a design is building it and executing the program.** `run` builds the program as `build`
 does, from the same kept results ([`incremental_build.md`](incremental_build.md)), and executes a
@@ -217,20 +216,20 @@ thing a person types and a Lyra build commonly runs nested.
 
 ## Other models, and what each fails
 
-| Model                                                                | For                                          | Against                                                                                                                           |
-| -------------------------------------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| An artifact per instance                                             | trivially correct                            | artifacts follow instances; every instance compiled                                                                               |
-| A name holding every parameter's whole value                         | the field's answer; nothing to classify      | a value following instances splits per instance                                                                                   |
-| A unit's name from comparing what was lowered                        | correct without classifying anything         | what referrers compile against waits on the bodies                                                                                |
-| A unit named by the parameters its declarations are predicted to use | the name before anything is declared         | needs a record of every constant evaluation's reads in the front end, and misses what a signature holds that the record did not   |
-| A unit named by a hash of a lowered body                             | nothing predicted; a miss costs only sharing | the name is known only after building, and every edit of a body renames it; hashes merge unequal code                             |
-| A body named by the parameters its code reads                        | the body before it is lowered                | a prediction: two values settling one constant are two bodies, and how an object builds has no owner                              |
-| A body holding every block its instances built                       | one body whatever its instances built        | the body follows instances it is not named for; every instance handed new values is merged                                        |
-| A key of everything the design fixed, worked out before lowering     | reads nothing of the front end's sharing     | a third authority on which elaborations are alike, kept right one field at a time; each miss ran another instance's code silently |
-| Units reading the front end one at a time                            | no synchronization in the front end          | serializes independent work, which `north_star.md` forbids                                                                        |
-| Every instance elaborated before any unit reads                      | units read a finished tree at once           | the front end's cost multiplies with the instances it would have shared                                                           |
-| A width defaulting to the machine                                    | the win without asking                       | a nested build multiplies its width by every build around it                                                                      |
-| Running a design inside the compiler, writing nothing                | no link step                                 | a second way to run one design, whose runtime is not the one a program links                                                      |
+| Model                                                                 | For                                          | Against                                                                                                                           |
+| --------------------------------------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| An artifact per instance                                              | trivially correct                            | artifacts follow instances; every instance compiled                                                                               |
+| A name holding every parameter's whole value                          | the field's answer; nothing to classify      | a value following instances splits per instance                                                                                   |
+| A unit's name from comparing what was lowered                         | correct without classifying anything         | what referrers compile against waits on the bodies                                                                                |
+| A unit named by the parameters its declarations are predicted to use  | the name before anything is declared         | needs a record of every constant evaluation's reads in the front end, and misses what a signature holds that the record did not   |
+| A unit named by a hash of a lowered body                              | nothing predicted; a miss costs only sharing | the name is known only after building, and every edit of a body renames it; hashes merge unequal code                             |
+| A body named by the parameters its code reads                         | the body before it is lowered                | a prediction: two values settling one constant are two bodies, and how an object builds has no owner                              |
+| A body holding every block its instances built                        | one body whatever its instances built        | the body follows instances it is not named for; every instance handed new values is merged                                        |
+| A key of everything the design fixed, worked out before lowering      | reads nothing of the front end's sharing     | a third authority on which elaborations are alike, kept right one field at a time; each miss ran another instance's code silently |
+| Units reading the front end at once, after a pass over what they read | lowering to HIR takes the build's width      | a part the pass missed is read while it is written, and nothing reports it                                                        |
+| Every instance elaborated before any unit reads                       | units read a finished tree at once           | the front end's cost multiplies with the instances it would have shared                                                           |
+| A width defaulting to the machine                                     | the win without asking                       | a nested build multiplies its width by every build around it                                                                      |
+| Running a design inside the compiler, writing nothing                 | no link step                                 | a second way to run one design, whose runtime is not the one a program links                                                      |
 
 ## Core Invariants
 
@@ -246,8 +245,8 @@ thing a person types and a Lyra build commonly runs nested.
 5. Which body a lowering is, is found by comparing its HIR whole, the digest it is named by only
    narrowing the comparison, and nothing but the design's construction data reads the answer.
 6. What the front end answers a unit's lowering does not depend on which other units read it, or
-   when, and units read it at once. _Requirement: units compile in parallel
-   ([`north_star.md`](north_star.md) invariant 4), and the front end is read by every unit._
+   when. _Requirement: the program is the same however many units compile at once (invariant 7), and
+   every unit reads the front end, which writes as it is read._
 7. How many compiles a build runs at once is stated by its invoker, is one where nothing states it,
    and changes nothing the build produces.
 8. What compiling produces is complete without the process that compiled it: a program runs, and is
@@ -270,9 +269,10 @@ thing a person types and a Lyra build commonly runs nested.
 - A second answer to which elaborations are alike beside the front end's: a key worked out before
   lowering, or a lowering of an instance the front end found alike an earlier one through its own
   body to check the front end (invariant 2).
-- Units taking turns to read the front end, or a lock around it. It fails invariant 6 and
-  [`north_star.md`](north_star.md)'s ban on choices that force global serialization of independent
-  compilation work.
+- Units reading at once a front end that does not synchronize what it computes on a first read. It
+  fails invariant 6: a unit can be answered with what another's read has half written.
+- A unit holding its turn at the front end past its HIR. Nothing after HIR reads the front end, so
+  this serializes independent work, which [`north_star.md`](north_star.md) forbids.
 - A width the build chooses for itself, a width written into a design's manifest, or a width baked
   into an emitted project. It fails invariant 7: each states a fact about one machine in something
   read on every machine.

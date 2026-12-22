@@ -64,6 +64,16 @@ struct CountSlotIdTag {
 };
 using CountSlotId = base::Id<CountSlotIdTag>;
 
+// A clocking event whose ticks the property reads or counts at, by its place
+// among them.
+struct ClockIdTag {
+  static constexpr bool kStableWithinBody = true;
+};
+using ClockId = base::Id<ClockIdTag>;
+
+// The clock an attempt of the property begins at a tick of (LRM 16.16.1).
+inline constexpr ClockId kLeadingClock{0};
+
 // A set of local variables two contexts are compared on, by the number the
 // attempt's closure compares them under.
 struct LiveLocalsIdTag {
@@ -71,17 +81,24 @@ struct LiveLocalsIdTag {
 };
 using LiveLocalsId = base::Id<LiveLocalsIdTag>;
 
-// Where a thread goes once a node has passed it on: to `to`, at the tick the
-// node passed it at, or at the next (`##1`). A thread arriving at a node that
-// reads a condition reads it at the tick it arrives; one arriving at a match
-// has matched at that tick.
+// A program runs over the time steps of the simulation. A node that reads or
+// counts names the clock it does so at: a thread arriving at a step where that
+// clock does not tick waits there for the first at which it does (Annex F.5.1),
+// and what the node says of ticks is said of that clock's from there on. With
+// one clock only its ticks are steps, so the step after a tick is the next tick
+// (LRM 16.13.1).
+//
+// Where a thread goes once a node has passed it on: to `to`, at the step the
+// node passed it at, or at the next (`##1`). A thread arriving at a match has
+// matched at that step.
 struct SequenceEdge {
   SequenceNodeId to;
-  bool next_tick = false;
+  bool next_step = false;
 };
 
 // A Boolean, read at the tick a thread arrives (LRM 16.7).
 struct TestNode {
+  ClockId clock;
   ConditionId condition;
   std::vector<SequenceEdge> then;
 };
@@ -91,6 +108,7 @@ struct TestNode {
 // thread here holds the range of tick counts every way it reached the node
 // has, which is what keeps a wide window one thread.
 struct DelayNode {
+  ClockId clock;
   std::uint32_t min = 0;
   std::uint32_t max = 0;
   std::vector<SequenceEdge> then;
@@ -112,6 +130,7 @@ enum class CountKind : std::uint8_t {
 // nonconsecutive repetition. A thread here holds the range of counts every way
 // it reached the node has, as a delay does.
 struct CountNode {
+  ClockId clock;
   CountKind kind = CountKind::kConsecutive;
   ConditionId condition;
   std::uint32_t min = 0;
@@ -224,14 +243,17 @@ struct ConnectiveProperty {
 
 // `|->` (LRM 16.12.7): an instance of the consequent starts at each match of
 // the antecedent, on that match's context. `|=>` is `|->` with the antecedent
-// followed by one more tick.
+// followed by one more tick, or where a clocking event stands in either
+// operand, by one more step (Annex F.3.4.3.3).
 struct ImplicationProperty {
   SequenceNodeId antecedent;
   PropertyNodeId consequent;
 };
 
-// `nexttime[count]` and `s_nexttime[count]` (LRM 16.12.10).
+// `nexttime[count]` and `s_nexttime[count]` (LRM 16.12.10). An instance of it,
+// as of a range and an `until`, starts at a tick of its clock.
 struct NextTimeProperty {
+  ClockId clock;
   PropertyNodeId operand;
   std::uint32_t count = 0;
   bool strong = false;
@@ -250,6 +272,7 @@ enum class Quantifier : std::uint8_t {
 // which have to hold as `quantifier` says. Each is the other's dual (Annex
 // F.3.4.3.9).
 struct RangeProperty {
+  ClockId clock;
   Quantifier quantifier = Quantifier::kEvery;
   PropertyNodeId operand;
   std::uint32_t min = 0;
@@ -262,6 +285,7 @@ struct RangeProperty {
 // with the right operand already the conjunction of both, and are nonvacuous
 // by the left operand alone (LRM 16.14.8 x, y).
 struct UntilProperty {
+  ClockId clock;
   PropertyNodeId lhs;
   PropertyNodeId rhs;
   bool strong = false;
@@ -270,18 +294,20 @@ struct UntilProperty {
 
 // `accept_on`, `reject_on` and their synchronous forms (LRM 16.12.14): where
 // the condition holds while the operand is evaluated, the property holds, or
-// fails, at once. A synchronous one reads the condition at each tick; an
-// asynchronous one also between them.
+// fails, at once. A synchronous one names a clock and reads the condition at
+// each tick of it; an asynchronous one names none and reads it at every step
+// and between them.
 struct AbortProperty {
+  std::optional<ClockId> clock;
   ConditionId condition;
   PropertyNodeId operand;
   bool accept = false;
-  bool sync = false;
 };
 
-// `if`-`else` (LRM 16.12.6): the condition, read at the tick the property
-// starts, selects an operand. Without `else`, a false condition holds
-// vacuously. `case` reaches here as a chain of these (LRM 16.12.16).
+// `if`-`else` (LRM 16.12.6): the condition, read at the step the property
+// starts, selects an operand. It starts at a tick of the clock it is written
+// under. Without `else`, a false condition holds vacuously. `case` reaches here
+// as a chain of these (LRM 16.12.16).
 struct IfProperty {
   ConditionId condition;
   PropertyNodeId then;
@@ -313,6 +339,9 @@ struct PropertyProgram {
 
   std::vector<SequenceNode> sequences;
   std::vector<PropertyNode> properties;
+  // How many clocks the property reads or counts at. The first is its leading
+  // clock, at whose ticks attempts begin (LRM 16.16.1).
+  std::uint32_t clock_count = 1;
   // For each condition, whether it reads only what every attempt of the
   // assertion reads alike -- no local variable and no value a procedural
   // assertion saved (LRM 16.14.6.1) -- so one answer at a tick serves them all.
@@ -337,11 +366,11 @@ struct PropertyProgram {
 };
 
 // Whether `program` is a one-tick property: every attempt has its answer at
-// the tick it starts, since no operator of the property reaches past that tick
-// and no local variable carries a value from one of its parts to another. Such
-// a property is a test of one tick's sampled values, as an immediate
-// assertion's expression is a test of the values it reads (LRM 16.3), so the
-// attempt's closure answers it as generated code
+// the tick it starts, since the property reads at one clock, no operator of it
+// reaches past that tick and no local variable carries a value from one of its
+// parts to another. Such a property is a test of one tick's sampled values, as
+// an immediate assertion's expression is a test of the values it reads (LRM
+// 16.3), so the attempt's closure answers it as generated code
 // (`AttemptEvent::kOneTickOutcome`), and the compiler that writes that code and
 // the library that calls it both ask this.
 [[nodiscard]] auto IsOneTickProperty(const PropertyProgram& program) -> bool;
@@ -369,8 +398,8 @@ struct Obligation {
 };
 
 // The obligation every attempt of `program` is, where it is one whose
-// Booleans every attempt reads alike, and whose window reaches past the tick
-// the attempt begins (one that does not is a one-tick property,
+// Booleans every attempt reads alike at one clock, and whose window reaches
+// past the tick the attempt begins (one that does not is a one-tick property,
 // `IsOneTickProperty`). The attempts of such a property differ only by the
 // tick each began at and what its control allowed then, so the library keeps
 // them as that and nothing more.
