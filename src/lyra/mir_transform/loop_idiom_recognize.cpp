@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "lyra/base/arena.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -25,6 +26,7 @@
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/mir/visit.hpp"
 #include "lyra/mir_transform/block_rebuild.hpp"
 #include "lyra/mir_transform/loop_analysis.hpp"
 #include "lyra/mir_transform/node_ref.hpp"
@@ -136,6 +138,7 @@ class LoopReading {
     if (before == nullptr) {
       return std::nullopt;
     }
+    const diag::FailureContext at(before->span);
     const bool a_local = !induction.in_cell &&
                          !induction.object.through_pointer &&
                          induction.object.members.empty();
@@ -285,6 +288,7 @@ class LoopReading {
   auto WalkBody(const mir::Block& block) -> bool {
     for (const mir::StmtId id : block.root_stmts) {
       const mir::Stmt& stmt = block.stmts.Get(id);
+      const diag::FailureContext at(stmt.span);
       if (const auto* decl = std::get_if<mir::LocalDeclStmt>(&stmt.data)) {
         if (!decl->init.has_value()) {
           return false;
@@ -412,7 +416,7 @@ class LoopReading {
   // changes nothing, but the step's write and the move, and whether what it
   // reads is never what the move writes, but the bits the move reads.
   auto Scan(const mir::Block& block) -> bool {
-    const auto admitted_stmt = [&](const mir::Stmt& stmt) {
+    const auto admits_stmt = [&](const mir::Stmt& stmt) {
       if (const auto* decl = std::get_if<mir::LocalDeclStmt>(&stmt.data)) {
         if (!decl->init.has_value()) {
           return false;
@@ -425,13 +429,17 @@ class LoopReading {
       return (nested != nullptr && !nested->break_label.has_value()) ||
              &stmt == move_stmt_;
     };
-    const auto admitted_expr = [&](mir::ExprId id) {
-      return Admits(NodeRef{.block = &block, .id = id});
-    };
-    const auto scanned = [&](const mir::Block& nested) { return Scan(nested); };
-    return std::ranges::all_of(block.stmts, admitted_stmt) &&
-           std::ranges::all_of(block.exprs.Ids(), admitted_expr) &&
-           std::ranges::all_of(block.child_scopes, scanned);
+    bool admitted = true;
+    mir::VisitStmts(block, [&](mir::StmtId, const mir::Stmt& stmt) {
+      admitted = admitted && admits_stmt(stmt);
+    });
+    mir::VisitExprs(block, [&](mir::ExprId id, const mir::Expr&) {
+      admitted = admitted && Admits(NodeRef{.block = &block, .id = id});
+    });
+    return admitted && std::ranges::all_of(
+                           block.child_scopes, [&](const mir::Block& nested) {
+                             return Scan(nested);
+                           });
   }
 
   auto Admits(NodeRef node) -> bool {
@@ -877,17 +885,17 @@ auto LoopIdiomRecognizeOnBody(
   std::map<const mir::Stmt*, BitStoreOfLoad> loops;
   base::Arena<mir::LocalDecl, mir::LocalId> locals = code.locals;
   ForEachBlock(*code.body, [&](const mir::Block& block) {
-    for (const mir::Stmt& stmt : block.stmts) {
+    mir::VisitStmts(block, [&](mir::StmtId, const mir::Stmt& stmt) {
       const auto* loop = std::get_if<mir::ForStmt>(&stmt.data);
       if (loop == nullptr) {
-        continue;
+        return;
       }
       LoopReading reading(unit, code.receiver);
       std::optional<BitStoreOfLoad> found = reading.Read(block, *loop);
       if (found.has_value()) {
         loops.emplace(&stmt, *std::move(found));
       }
-    }
+    });
   });
   if (loops.empty()) {
     return std::nullopt;

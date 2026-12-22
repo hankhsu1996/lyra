@@ -15,6 +15,7 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/time.hpp"
 #include "lyra/diag/diag_code.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/continuous_assign.hpp"
 #include "lyra/hir/expr.hpp"
@@ -1266,6 +1267,7 @@ auto LowerContinuousAssign(
     const WalkFrame& resolve_frame, const WalkFrame& init_frame,
     const hir::ContinuousAssign& src, support::ScopeExecution evaluated_in)
     -> diag::Result<LoweredDrive> {
+  const diag::FailureContext at(src.span);
   const hir::StructuralScope& hir_scope = lowerer.HirScope();
   const hir::Expr& hir_lhs = hir_scope.exprs.Get(src.lhs);
   // LRM 10.3.3 and 28.16 say which of several delays a change takes only of a

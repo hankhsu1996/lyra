@@ -11,6 +11,7 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/local.hpp"
@@ -18,6 +19,7 @@
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/storage_part.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/mir/visit.hpp"
 
 namespace lyra::mir {
 
@@ -45,7 +47,7 @@ void AddBorrowedLocals(
       borrowed.insert(*local);
     }
   };
-  for (const Expr& expr : block.exprs) {
+  VisitExprs(block, [&](ExprId, const Expr& expr) {
     if (const auto* borrow = std::get_if<BorrowExpr>(&expr.data)) {
       taken(borrow->operand);
     } else if (const auto* address = std::get_if<AddressOfExpr>(&expr.data)) {
@@ -61,7 +63,7 @@ void AddBorrowedLocals(
         taken(*receiver);
       }
     }
-  }
+  });
   for (const Block& child : block.child_scopes) {
     AddBorrowedLocals(types, child, borrowed);
   }
@@ -109,6 +111,7 @@ auto EvaluationOrder::EffectsOf(const Block& block, ExprId id)
   if (const auto known = effects_.find(key); known != effects_.end()) {
     return known->second;
   }
+  const diag::FailureContext at(block.exprs.Get(id).span);
   OperandEffects effects;
   // A read of the place `place` of `in`: of a local whose address nothing
   // takes, which only an evaluation naming it changes, or of other storage.
@@ -200,9 +203,7 @@ auto EvaluationOrder::EffectsOf(const Block& block, ExprId id)
   };
   // What every node of `steps`, and of the blocks nested in it, does itself.
   const auto all_own = [&](const auto& self, const Block& steps) -> void {
-    for (const ExprId node : steps.exprs.Ids()) {
-      own(steps, node);
-    }
+    VisitExprs(steps, [&](ExprId node, const Expr&) { own(steps, node); });
     for (const Block& child : steps.child_scopes) {
       self(self, child);
     }

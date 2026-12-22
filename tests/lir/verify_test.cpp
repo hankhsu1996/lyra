@@ -475,6 +475,21 @@ TEST(LirVerifyTest, OnlyAReceiverMeetsAnAddressOfAnotherClass) {
       "of another type than its parameter");
 }
 
+// Where the instructions and the terminator of the block `id` of an unwinding
+// body are written, and where the body is declared.
+constexpr source::SpanId kDeclared{
+    .owner = {.value = 0}, .local_id = {.value = 0}};
+
+constexpr auto InstructionsOf(BlockId id) -> source::SpanId {
+  return source::SpanId{
+      .owner = {.value = 0}, .local_id = {.value = (2 * id.value) + 1}};
+}
+
+constexpr auto TerminatorOf(BlockId id) -> source::SpanId {
+  return source::SpanId{
+      .owner = {.value = 0}, .local_id = {.value = (2 * id.value) + 2}};
+}
+
 // A unit holding a body of `blocks`, declared as `caller` says, and a callee
 // with no body of its own declared as `callee_attributes` says, whose function
 // the body's calls name.
@@ -527,7 +542,15 @@ struct UnwindingBody {
 
   void Verify(FunctionAttributes caller, std::vector<BasicBlock> blocks) {
     body.name = "f";
+    body.span = kDeclared;
     body.result_type = void_type;
+    for (std::uint32_t at = 0; at < blocks.size(); ++at) {
+      BasicBlock& block = blocks[at];
+      for (Instr& instr : block.instrs) {
+        instr.span = InstructionsOf(BlockId{at});
+      }
+      block.terminator.span = TerminatorOf(BlockId{at});
+    }
     body.blocks = std::move(blocks);
     unit.functions.Add(caller, std::move(body));
     lir::Verify(unit);
@@ -536,7 +559,8 @@ struct UnwindingBody {
 
 void ExpectRefusedUnwinding(
     UnwindingBody& unwinding, FunctionAttributes caller,
-    std::vector<BasicBlock> blocks, std::string_view because) {
+    std::vector<BasicBlock> blocks, std::string_view because,
+    source::SpanId where) {
   try {
     unwinding.Verify(caller, std::move(blocks));
     FAIL() << "the verifier accepted it";
@@ -544,6 +568,7 @@ void ExpectRefusedUnwinding(
     EXPECT_NE(
         std::string_view{error.what()}.find(because), std::string_view::npos)
         << error.what();
+    EXPECT_EQ(diag::InternalFailure(error).span, where) << error.what();
   }
 }
 
@@ -577,7 +602,7 @@ TEST(LirVerifyTest, AFunctionDeclaredNotToUnwindLetsNoUnwindingOut) {
     std::vector<BasicBlock> blocks{Returning({unwinding.CallInstruction()})};
     ExpectRefusedUnwinding(
         unwinding, FunctionAttributes{.can_unwind = false}, std::move(blocks),
-        "declared not to unwind");
+        "declared not to unwind", InstructionsOf(BlockId{0}));
   }
   {
     UnwindingBody unwinding(FunctionAttributes{.can_unwind = true});
@@ -585,7 +610,7 @@ TEST(LirVerifyTest, AFunctionDeclaredNotToUnwindLetsNoUnwindingOut) {
         unwinding.Invoking(BlockId{1}, BlockId{2}), Returning({}), Resuming()};
     ExpectRefusedUnwinding(
         unwinding, FunctionAttributes{.can_unwind = false}, std::move(blocks),
-        "declared not to unwind");
+        "declared not to unwind", TerminatorOf(BlockId{2}));
   }
 }
 
@@ -603,7 +628,7 @@ TEST(LirVerifyTest, ACleanupLeavesOnlyByRunningToItsEnd) {
         .is_cleanup = true}};
     ExpectRefusedUnwinding(
         unwinding, FunctionAttributes{.can_unwind = true}, std::move(blocks),
-        "reached only by unwinding calls");
+        "reached only by unwinding calls", InstructionsOf(BlockId{0}));
   }
   {
     UnwindingBody unwinding(FunctionAttributes{.can_unwind = true});
@@ -615,7 +640,7 @@ TEST(LirVerifyTest, ACleanupLeavesOnlyByRunningToItsEnd) {
         Resuming()};
     ExpectRefusedUnwinding(
         unwinding, FunctionAttributes{.can_unwind = true}, std::move(blocks),
-        "control passes between");
+        "control passes between", TerminatorOf(BlockId{0}));
   }
   {
     UnwindingBody unwinding(FunctionAttributes{.can_unwind = false});
@@ -623,7 +648,7 @@ TEST(LirVerifyTest, ACleanupLeavesOnlyByRunningToItsEnd) {
         unwinding.Invoking(BlockId{1}, BlockId{2}), Returning({}), Resuming()};
     ExpectRefusedUnwinding(
         unwinding, FunctionAttributes{.can_unwind = true}, std::move(blocks),
-        "its callee cannot");
+        "its callee cannot", TerminatorOf(BlockId{0}));
   }
 }
 
@@ -657,7 +682,9 @@ TEST(LirVerifyTest, UnwindingIsTakenOnlyOnAWayOutByUnwinding) {
     if (because.empty()) {
       EXPECT_NO_THROW(unwinding.Verify(may_unwind, std::move(blocks)));
     } else {
-      ExpectRefusedUnwinding(unwinding, may_unwind, std::move(blocks), because);
+      ExpectRefusedUnwinding(
+          unwinding, may_unwind, std::move(blocks), because,
+          TerminatorOf(BlockId{2}));
     }
   };
   verifying(true, BlockId{2}, BlockId{1}, BlockId{3}, "");

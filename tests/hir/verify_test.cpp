@@ -5,6 +5,7 @@
 #include <format>
 #include <functional>
 #include <gtest/gtest.h>
+#include <initializer_list>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -13,6 +14,8 @@
 
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/binary_op.hpp"
 #include "lyra/hir/callee_interface.hpp"
 #include "lyra/hir/class_declaration.hpp"
@@ -48,6 +51,7 @@
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/hir/value_ref.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/part_step.hpp"
 #include "lyra/support/strength_level.hpp"
@@ -55,12 +59,54 @@
 namespace lyra::hir {
 namespace {
 
+constexpr auto WrittenAt(std::uint32_t piece) -> source::SpanId {
+  return source::SpanId{.owner = {.value = 0}, .local_id = {.value = piece}};
+}
+
+// Where each piece of source these units are lowered from is written, and where
+// what no piece of source states is.
+constexpr source::SpanId kNowhere{};
+constexpr source::SpanId kUnit = WrittenAt(0);
+constexpr source::SpanId kLeaf = WrittenAt(1);
+constexpr source::SpanId kSum = WrittenAt(2);
+constexpr source::SpanId kAssignment = WrittenAt(3);
+constexpr source::SpanId kProcess = WrittenAt(4);
+constexpr source::SpanId kStatement = WrittenAt(5);
+constexpr source::SpanId kReading = WrittenAt(6);
+constexpr source::SpanId kCall = WrittenAt(7);
+constexpr source::SpanId kCovergroup = WrittenAt(8);
+constexpr source::SpanId kBlock = WrittenAt(9);
+
+auto DeclaredUnit() -> CompilationUnit {
+  CompilationUnit unit("U", "U");
+  unit.root_scope.span = kUnit;
+  return unit;
+}
+
+// The verifier refuses `unit`, building what `construction` says, and its
+// refusal says each of `says` and stands at `where`.
+void ExpectRefused(
+    const CompilationUnit& unit, const ScopeConstruction& construction,
+    source::SpanId where, std::initializer_list<std::string_view> says) {
+  try {
+    Verify(unit, construction);
+    ADD_FAILURE() << "accepted a unit whose refusal says \"" << *says.begin()
+                  << "\"";
+  } catch (const InternalError& error) {
+    const std::string message = error.what();
+    for (const std::string_view said : says) {
+      EXPECT_NE(message.find(said), std::string::npos) << message;
+    }
+    EXPECT_EQ(diag::InternalFailure(error).span, where) << message;
+  }
+}
+
 auto AddLeaf(CompilationUnit& unit) -> ExprId {
   return unit.root_scope.exprs.Add(
       Expr{
           .type = unit.builtins.int_type,
           .data = PrimaryExpr{.data = NullLiteral{}},
-          .span = {}});
+          .span = kLeaf});
 }
 
 auto AddSum(CompilationUnit& unit, ExprId lhs, ExprId rhs) -> ExprId {
@@ -68,7 +114,7 @@ auto AddSum(CompilationUnit& unit, ExprId lhs, ExprId rhs) -> ExprId {
       Expr{
           .type = unit.builtins.int_type,
           .data = BinaryExpr{.op = BinaryOp::kAdd, .lhs = lhs, .rhs = rhs},
-          .span = {}});
+          .span = kSum});
 }
 
 // A continuous assignment is the one holder a scope needs for its expressions
@@ -94,7 +140,7 @@ void Assign(
   }
   unit.root_scope.continuous_assigns.Add(
       ContinuousAssign{
-          .span = {},
+          .span = kAssignment,
           .lhs = lhs,
           .rhs = rhs,
           .strength = support::kStrongDrive,
@@ -112,15 +158,17 @@ auto AddLeaf(const CompilationUnit& unit, ProceduralBody& body) -> ExprId {
       Expr{
           .type = unit.builtins.int_type,
           .data = PrimaryExpr{.data = NullLiteral{}},
-          .span = {}});
+          .span = kLeaf});
 }
 
-// A unit whose one process runs a block of one expression statement per entry
-// of what `fill` answers with, each holding that entry.
+// A unit whose one process runs a block of one expression statement, written at
+// `statement`, per entry of what `fill` answers with, each holding that entry.
 template <typename Fill>
-auto UnitWithProcess(const Fill& fill) -> CompilationUnit {
-  CompilationUnit unit("U", "U");
+auto UnitWithProcess(const Fill& fill, source::SpanId statement = kStatement)
+    -> CompilationUnit {
+  CompilationUnit unit = DeclaredUnit();
   Process process;
+  process.span = kProcess;
   ProceduralBody& body = process.body;
   std::vector<StmtId> statements;
   for (const ExprId expr : fill(unit, body)) {
@@ -128,13 +176,13 @@ auto UnitWithProcess(const Fill& fill) -> CompilationUnit {
         Stmt{
             .label = std::nullopt,
             .data = ExprStmt{.expr = expr},
-            .span = {}}));
+            .span = statement}));
   }
   process.root_stmt = body.stmts.Add(
       Stmt{
           .label = std::nullopt,
           .data = BlockStmt{.statements = std::move(statements), .scope = {}},
-          .span = {}});
+          .span = kBlock});
   unit.root_scope.processes.Add(std::move(process));
   return unit;
 }
@@ -143,31 +191,19 @@ auto UnitWithProcess(const Fill& fill) -> CompilationUnit {
 // operands of one operation is refused, and the refusal names the expression,
 // where it is, and what reaches it.
 TEST(HirVerifyTest, AnExpressionReachedTwiceIsRefused) {
-  CompilationUnit unit("U", "U");
+  CompilationUnit unit = DeclaredUnit();
   const ExprId target = AddLeaf(unit);
   const ExprId shared = AddLeaf(unit);
   Assign(unit, target, AddSum(unit, shared, shared));
-  try {
-    Verify(unit, {});
-    FAIL() << "an expression reached as both operands was accepted";
-  } catch (const InternalError& error) {
-    const std::string message = error.what();
-    EXPECT_NE(
-        message.find(
-            std::format("a null literal (expression {})", shared.value)),
-        std::string::npos)
-        << message;
-    EXPECT_NE(message.find("the root scope of unit 'U'"), std::string::npos)
-        << message;
-    EXPECT_NE(
-        message.find("reached 2 times: a binary operation, a binary operation"),
-        std::string::npos)
-        << message;
-  }
+  ExpectRefused(
+      unit, {}, kLeaf,
+      {std::format("a null literal (expression {})", shared.value),
+       "the root scope of unit 'U'",
+       "reached 2 times: a binary operation, a binary operation"});
 }
 
 TEST(HirVerifyTest, DistinctOperandsAreAccepted) {
-  CompilationUnit unit("U", "U");
+  CompilationUnit unit = DeclaredUnit();
   const ExprId target = AddLeaf(unit);
   const ExprId lhs = AddLeaf(unit);
   const ExprId rhs = AddLeaf(unit);
@@ -179,7 +215,7 @@ TEST(HirVerifyTest, DistinctOperandsAreAccepted) {
 // reached through it: one of them standing under a held expression as well is
 // reached once.
 TEST(HirVerifyTest, AnExpressionNothingHoldsReachesNothing) {
-  CompilationUnit unit("U", "U");
+  CompilationUnit unit = DeclaredUnit();
   const ExprId target = AddLeaf(unit);
   const ExprId lhs = AddLeaf(unit);
   const ExprId rhs = AddLeaf(unit);
@@ -191,7 +227,7 @@ TEST(HirVerifyTest, AnExpressionNothingHoldsReachesNothing) {
 // A sensitivity describes what its holder waits on in terms of expressions the
 // holder already reaches, so naming one there is no second reach of it.
 TEST(HirVerifyTest, ADescriptionIsNoReach) {
-  CompilationUnit unit("U", "U");
+  CompilationUnit unit = DeclaredUnit();
   const ExprId target = AddLeaf(unit);
   const ExprId lhs = AddLeaf(unit);
   const ExprId rhs = AddLeaf(unit);
@@ -202,25 +238,14 @@ TEST(HirVerifyTest, ADescriptionIsNoReach) {
 // A description is still held to naming an expression its arena has, and the
 // refusal says it was a description that named it.
 TEST(HirVerifyTest, ADescriptionOutsideTheArenaIsRefused) {
-  CompilationUnit unit("U", "U");
+  CompilationUnit unit = DeclaredUnit();
   const ExprId target = AddLeaf(unit);
   const ExprId source = AddLeaf(unit);
   Assign(unit, target, source, {ExprId{source.value + 7}});
-  try {
-    Verify(unit, {});
-    FAIL() << "a sensitivity naming an expression outside its arena was "
-              "accepted";
-  } catch (const InternalError& error) {
-    const std::string message = error.what();
-    EXPECT_NE(
-        message.find("the sensitivity of a continuous assignment"),
-        std::string::npos)
-        << message;
-    EXPECT_NE(
-        message.find("which the arena it indexes does not hold"),
-        std::string::npos)
-        << message;
-  }
+  ExpectRefused(
+      unit, {}, kAssignment,
+      {"the sensitivity of a continuous assignment",
+       "which the arena it indexes does not hold"});
 }
 
 // A body has an arena of its own, reached from the statements execution enters
@@ -237,22 +262,10 @@ TEST(HirVerifyTest, ABodyIsHeldToATreeThroughItsStatements) {
         const ExprId shared = AddLeaf(u, b);
         return std::vector<ExprId>{shared, shared};
       });
-  try {
-    Verify(sharing, {});
-    FAIL() << "an expression two statements hold was accepted";
-  } catch (const InternalError& error) {
-    const std::string message = error.what();
-    EXPECT_NE(
-        message.find("process 0 of the root scope of unit 'U'"),
-        std::string::npos)
-        << message;
-    EXPECT_NE(
-        message.find(
-            "reached 2 times: an expression statement, an expression "
-            "statement"),
-        std::string::npos)
-        << message;
-  }
+  ExpectRefused(
+      sharing, {}, kLeaf,
+      {"process 0 of the root scope of unit 'U'",
+       "reached 2 times: an expression statement, an expression statement"});
 }
 
 // A variable's declaration holds its declaration assignment, so one a
@@ -271,14 +284,7 @@ TEST(HirVerifyTest, ADeclarationAssignmentIsHeldByItsVariable) {
     });
   };
   EXPECT_NO_THROW(Verify(declaring(false), {}));
-  try {
-    Verify(declaring(true), {});
-    FAIL() << "a declaration assignment a statement also holds was accepted";
-  } catch (const InternalError& error) {
-    const std::string message = error.what();
-    EXPECT_NE(message.find("a variable's declaration"), std::string::npos)
-        << message;
-  }
+  ExpectRefused(declaring(true), {}, kLeaf, {"a variable's declaration"});
 }
 
 // A pattern holds the constant it matches against (LRM 12.6), so one that is
@@ -308,13 +314,7 @@ TEST(HirVerifyTest, AConstantIsHeldByItsPattern) {
     });
   };
   EXPECT_NO_THROW(Verify(matching(false), {}));
-  try {
-    Verify(matching(true), {});
-    FAIL() << "a pattern's constant standing as an arm as well was accepted";
-  } catch (const InternalError& error) {
-    const std::string message = error.what();
-    EXPECT_NE(message.find("a constant pattern"), std::string::npos) << message;
-  }
+  ExpectRefused(matching(true), {}, kLeaf, {"a constant pattern"});
 }
 
 // A unit holding one block body, whose root holds one generate counted as
@@ -360,7 +360,7 @@ auto UnitBuilding(
     const std::function<Generate(CompilationUnit&)>& counting,
     std::vector<std::optional<std::uint32_t>> places,
     std::optional<bool> handed_an_index = std::nullopt) -> Built {
-  Built built{.unit = CompilationUnit("U", "U"), .construction = {}};
+  Built built{.unit = DeclaredUnit(), .construction = {}};
   Generate generate = counting(built.unit);
   return Building(
       std::move(built), std::move(generate), std::move(places),
@@ -372,7 +372,7 @@ auto UnitBuilding(
     SingleBlock single, std::vector<std::optional<std::uint32_t>> places,
     std::optional<bool> handed_an_index = std::nullopt) -> Built {
   return Building(
-      Built{.unit = CompilationUnit("U", "U"), .construction = {}},
+      Built{.unit = DeclaredUnit(), .construction = {}},
       Generate{.counting = single}, std::move(places), handed_an_index);
 }
 
@@ -415,13 +415,7 @@ TEST(HirVerifyTest, AConstructionBuildsWhatEachGenerateCountsOut) {
   EXPECT_NO_THROW(verify(UnitBuilding(Choice, {std::nullopt, std::nullopt})));
 
   const auto refused = [&](const Built& built, std::string_view says) {
-    try {
-      verify(built);
-      ADD_FAILURE() << "a construction that " << says << " was accepted";
-    } catch (const InternalError& error) {
-      const std::string message = error.what();
-      EXPECT_NE(message.find(says), std::string::npos) << message;
-    }
+    ExpectRefused(built.unit, built.construction, kUnit, {says});
   };
   refused(UnitBuilding(SingleBlock{}, {}), "builds other than its one block");
   refused(
@@ -452,7 +446,7 @@ TEST(HirVerifyTest, AConstructionBuildsWhatEachGenerateCountsOut) {
 // identity from there is refused.
 TEST(HirVerifyTest, ARouteNamesAnotherScopesDeclarationByItsPublication) {
   const auto with_route = [](std::uint32_t hops) {
-    CompilationUnit unit("U", "U");
+    CompilationUnit unit = DeclaredUnit();
     unit.root_scope.routes.values.Intern(
         ValueRoute{
             .base = InUnitBase{.hops = StructuralHops{hops}},
@@ -464,17 +458,9 @@ TEST(HirVerifyTest, ARouteNamesAnotherScopesDeclarationByItsPublication) {
     return unit;
   };
   EXPECT_NO_THROW(Verify(with_route(0), {}));
-  try {
-    Verify(with_route(1), {});
-    FAIL() << "a route naming an enclosing scope's declaration by its own "
-              "identity was accepted";
-  } catch (const InternalError& error) {
-    const std::string message = error.what();
-    EXPECT_NE(
-        message.find("names a declaration by its own scope's identity"),
-        std::string::npos)
-        << message;
-  }
+  ExpectRefused(
+      with_route(1), {}, kUnit,
+      {"names a declaration by its own scope's identity"});
 }
 
 auto ClassPath(std::string name) -> support::DefPath {
@@ -535,7 +521,10 @@ TEST(HirVerifyTest, EveryReadOfAClassNeedsItsDeclaration) {
   const auto expr = [](const CompilationUnit& u, ProceduralBody& b,
                        ExprData data) {
     return b.exprs.Add(
-        Expr{.type = u.builtins.int_type, .data = std::move(data), .span = {}});
+        Expr{
+            .type = u.builtins.int_type,
+            .data = std::move(data),
+            .span = kReading});
   };
   const auto call = [&](const CompilationUnit& u, ProceduralBody& b,
                         SubroutineRef callee) {
@@ -610,7 +599,7 @@ TEST(HirVerifyTest, EveryReadOfAClassNeedsItsDeclaration) {
              Expr{
                  .type = u.types.Intern(Type{ClassHandleType{.class_id = cls}}),
                  .data = PrimaryExpr{.data = NullLiteral{}},
-                 .span = {}});
+                 .span = kLeaf});
          return std::vector<ExprId>{expr(
              u, b,
              DynamicCastExpr{
@@ -622,6 +611,9 @@ TEST(HirVerifyTest, EveryReadOfAClassNeedsItsDeclaration) {
                  .destination_run_time_class =
                      ScopeRunTimeClass{.slot = RunTimeClassSlotId{0}}})};
        }},
+  };
+  // What another unit published is read of no piece of this unit's source.
+  const std::vector<std::pair<std::string_view, Reading>> published_readings{
       {"the declaration of class 'D'",
        [](CompilationUnit& u, ProceduralBody&, ClassId cls) {
          const ClassId implementing = u.classes.Import(
@@ -675,35 +667,26 @@ TEST(HirVerifyTest, EveryReadOfAClassNeedsItsDeclaration) {
       return reads(u, b, cls);
     });
   };
-  // A refusal names what reads the class first, then the class it reads.
-  const auto refused = [](const CompilationUnit& unit, std::string_view reader,
-                          std::string_view cls) {
-    try {
-      Verify(unit, {});
-      ADD_FAILURE() << "a unit missing a declaration " << reader
-                    << " reads was accepted";
-    } catch (const InternalError& error) {
-      const std::string message = error.what();
-      const std::size_t named =
-          message.find(std::format("hir verify: {}", reader));
-      EXPECT_NE(named, std::string::npos) << message;
-      EXPECT_NE(
-          message.find(
-              std::format(
-                  "reads class '{}' of unit 'P', of which unit 'U' holds no "
-                  "declaration",
-                  cls),
-              named),
-          std::string::npos)
-          << message;
-    }
+  const auto refused = [](const CompilationUnit& unit, source::SpanId where,
+                          std::string_view reader, std::string_view cls) {
+    ExpectRefused(
+        unit, {}, where,
+        {std::format("hir verify: {}", reader),
+         std::format(
+             "reads class '{}' of unit 'P', of which unit 'U' holds no "
+             "declaration",
+             cls)});
   };
   for (const auto& [reader, reads] : readings) {
     EXPECT_NO_THROW(Verify(reading(reads, true, true), {})) << reader;
-    refused(reading(reads, false, true), reader, "C");
+    refused(reading(reads, false, true), kReading, reader, "C");
+  }
+  for (const auto& [reader, reads] : published_readings) {
+    EXPECT_NO_THROW(Verify(reading(reads, true, true), {})) << reader;
+    refused(reading(reads, false, true), kUnit, reader, "C");
   }
   refused(
-      reading(readings.front().second, true, false),
+      reading(readings.front().second, true, false), kUnit,
       "the declaration of class 'C'", "Base");
 }
 
@@ -756,22 +739,13 @@ TEST(HirVerifyTest, ADeclarationsPositionsNameWhatItsClassDeclares) {
       return std::vector<ExprId>{};
     });
   };
-  const auto refused = [](const CompilationUnit& unit, std::string_view says) {
-    try {
-      Verify(unit, {});
-      ADD_FAILURE() << "a unit whose declaration " << says << " was accepted";
-    } catch (const InternalError& error) {
-      const std::string message = error.what();
-      EXPECT_NE(message.find(says), std::string::npos) << message;
-    }
-  };
   EXPECT_NO_THROW(Verify(declaring(true, 1), {}));
-  refused(
-      declaring(false, 1),
-      "names method 0 of class 'C' as a behavior, which introduces none");
-  refused(
-      declaring(true, 2),
-      "method 'over' of class 'C' states 2 defaults for 1 formals");
+  ExpectRefused(
+      declaring(false, 1), {}, kUnit,
+      {"names method 0 of class 'C' as a behavior, which introduces none"});
+  ExpectRefused(
+      declaring(true, 2), {}, kUnit,
+      {"method 'over' of class 'C' states 2 defaults for 1 formals"});
 }
 
 // A member of a namespace is named by the unit's entry for the namespace and
@@ -812,7 +786,7 @@ TEST(HirVerifyTest, ANamespaceMemberIsNamedThroughAnEntryTheUnitHolds) {
                               NamespaceValueRef{
                                   .owner = owner,
                                   .variable = NamespaceVariableId{variable}}},
-                  .span = {}}),
+                  .span = kReading}),
           b.exprs.Add(
               Expr{
                   .type = u.builtins.void_type,
@@ -824,25 +798,19 @@ TEST(HirVerifyTest, ANamespaceMemberIsNamedThroughAnEntryTheUnitHolds) {
                                   .subroutine =
                                       NamespaceSubroutineId{subroutine}},
                           .arguments = {}},
-                  .span = {}})};
+                  .span = kCall})};
     });
   };
-  const auto refused = [](const CompilationUnit& unit, std::string_view names) {
-    try {
-      Verify(unit, {});
-      ADD_FAILURE() << "a unit naming " << names << " was accepted";
-    } catch (const InternalError& error) {
-      const std::string message = error.what();
-      EXPECT_NE(message.find(std::format("names {}", names)), std::string::npos)
-          << message;
-    }
-  };
   EXPECT_NO_THROW(Verify(naming(true, 0, 0), {}));
-  refused(
-      naming(false, 0, 0), "namespace 0, which unit 'U' holds no declaration");
-  refused(naming(true, 1, 0), "variable 1 of namespace 'P', which declares 1");
-  refused(
-      naming(true, 0, 1), "subroutine 1 of namespace 'P', which declares 1");
+  ExpectRefused(
+      naming(false, 0, 0), {}, kReading,
+      {"names namespace 0, which unit 'U' holds no declaration"});
+  ExpectRefused(
+      naming(true, 1, 0), {}, kReading,
+      {"names variable 1 of namespace 'P', which declares 1"});
+  ExpectRefused(
+      naming(true, 0, 1), {}, kCall,
+      {"names subroutine 1 of namespace 'P', which declares 1"});
 }
 
 // A coverpoint or a cross is named by the covergroup declaring it and its
@@ -901,17 +869,11 @@ TEST(HirVerifyTest, ACoverageItemIsNamedThroughACovergroupTheUnitHolds) {
                               .coverpoint = CoverpointId{place}},
                       .method = CovergroupMethod::kGetCoverage,
                       .arguments = {}},
-              .span = {}})};
+              .span = kCall})};
     });
   };
   const auto refused = [](const CompilationUnit& unit, std::string_view says) {
-    try {
-      Verify(unit, {});
-      ADD_FAILURE() << "a unit whose use " << says << " was accepted";
-    } catch (const InternalError& error) {
-      const std::string message = error.what();
-      EXPECT_NE(message.find(says), std::string::npos) << message;
-    }
+    ExpectRefused(unit, {}, kCall, {says});
   };
   EXPECT_NO_THROW(Verify(naming(true, 0, true), {}));
   refused(
@@ -936,7 +898,7 @@ TEST(HirVerifyTest, AnItemReplacesOneOfACovergroupItExtends) {
   // and whose one coverpoint replaces the coverpoint of `h`, or of `g` itself
   // where `own`.
   const auto replacing = [](bool extends, bool own) {
-    CompilationUnit u("U", "U");
+    CompilationUnit u = DeclaredUnit();
     const ClassId counting = u.classes.Import(
         ClassKey{.unit_name = "P", .class_path = ClassPath("counting")});
     u.classes.SetDeclaration(counting, DeclarationOf("counting", std::nullopt));
@@ -959,11 +921,8 @@ TEST(HirVerifyTest, AnItemReplacesOneOfACovergroupItExtends) {
     u.covergroups.Publish(
         g, published(extends ? std::optional{h} : std::nullopt));
     CovergroupDecl decl;
-    const ExprId sampled = decl.body.exprs.Add(
-        Expr{
-            .type = u.builtins.int_type,
-            .data = PrimaryExpr{.data = NullLiteral{}},
-            .span = {}});
+    decl.span = kCovergroup;
+    const ExprId sampled = AddLeaf(u, decl.body);
     decl.coverpoints.Add(
         Coverpoint{
             .name = "p",
@@ -979,13 +938,7 @@ TEST(HirVerifyTest, AnItemReplacesOneOfACovergroupItExtends) {
     return u;
   };
   const auto refused = [](const CompilationUnit& unit, std::string_view says) {
-    try {
-      Verify(unit, {});
-      ADD_FAILURE() << "a covergroup whose item " << says << " was accepted";
-    } catch (const InternalError& error) {
-      const std::string message = error.what();
-      EXPECT_NE(message.find(says), std::string::npos) << message;
-    }
+    ExpectRefused(unit, {}, kCovergroup, {says});
   };
   EXPECT_NO_THROW(Verify(replacing(true, false), {}));
   refused(
@@ -996,21 +949,36 @@ TEST(HirVerifyTest, AnItemReplacesOneOfACovergroupItExtends) {
 }
 
 // An id is a position in the arena of the scope that minted it, so a holder
-// naming one the arena does not have is refused.
+// naming one the arena does not have is refused where the holder is written: a
+// declaration of the scope, an expression, a statement, or, for a statement
+// written nowhere, what it is part of.
 TEST(HirVerifyTest, AnExpressionOutsideTheArenaIsRefused) {
-  CompilationUnit unit("U", "U");
-  const ExprId target = AddLeaf(unit);
-  Assign(unit, target, ExprId{target.value + 7});
-  try {
-    Verify(unit, {});
-    FAIL() << "a holder naming an expression outside its arena was accepted";
-  } catch (const InternalError& error) {
-    const std::string message = error.what();
-    EXPECT_NE(
-        message.find("which the arena it indexes does not hold"),
-        std::string::npos)
-        << message;
-  }
+  constexpr std::string_view kSays = "which the arena it indexes does not hold";
+  constexpr ExprId kOutside{999};
+
+  CompilationUnit assigning = DeclaredUnit();
+  Assign(assigning, AddLeaf(assigning), kOutside);
+  ExpectRefused(assigning, {}, kAssignment, {kSays});
+
+  CompilationUnit adding = DeclaredUnit();
+  Assign(adding, AddLeaf(adding), AddSum(adding, AddLeaf(adding), kOutside));
+  ExpectRefused(adding, {}, kSum, {kSays});
+
+  const auto stating = [&](CompilationUnit&, ProceduralBody&) {
+    return std::vector<ExprId>{kOutside};
+  };
+  ExpectRefused(UnitWithProcess(stating), {}, kStatement, {kSays});
+  ExpectRefused(UnitWithProcess(stating, kNowhere), {}, kBlock, {kSays});
+
+  const auto declaring = [&](CompilationUnit& u, ProceduralBody& b) {
+    b.procedural_vars.Add(
+        ProceduralVarDecl{
+            .name = std::nullopt,
+            .type = u.builtins.int_type,
+            .init = kOutside});
+    return std::vector<ExprId>{};
+  };
+  ExpectRefused(UnitWithProcess(declaring), {}, kProcess, {kSays});
 }
 
 }  // namespace

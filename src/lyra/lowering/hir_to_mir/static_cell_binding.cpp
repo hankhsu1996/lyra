@@ -6,6 +6,7 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/mir/expr_builders.hpp"
@@ -129,11 +130,13 @@ auto BindBodyCells(
     enclosing.push_back(scope_id);
     for (const hir::ControlledAssertionId assertion :
          scope.controlled_assertions) {
+      const hir::ControlledAssertionDecl& decl =
+          body.controlled_assertions.Get(assertion);
+      const diag::FailureContext at(decl.span);
       bind_kept(
           AssertionControlCell{.assertion = assertion, .within = enclosing},
           scope_id, support::LibraryDecl::kAssertionControl);
-      switch (support::InfoOf(body.controlled_assertions.Get(assertion).type)
-                  .evaluation_storage) {
+      switch (support::InfoOf(decl.type).evaluation_storage) {
         case support::EvaluationStorage::kNone:
           break;
         case support::EvaluationStorage::kAttemptsInFlight:
@@ -156,6 +159,7 @@ auto BindBodyCells(
   bind(bind, body.root_scope);
   BindPropertyLocalCells(unit_lowerer, owner, body, bindings);
   for (const hir::ExprId call : SampledValueCalls(body.exprs)) {
+    const diag::FailureContext at(body.exprs.Get(call).span);
     for (KeptPiece& kept : KeptPieces(body, call)) {
       // What keeps a piece is filled at every tick of its clock by a process
       // started where its home is brought up (LRM 16.9.3): an instance's, or

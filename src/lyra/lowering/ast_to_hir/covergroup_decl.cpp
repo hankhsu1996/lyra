@@ -31,6 +31,7 @@
 #include "lyra/base/id_range.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diag_code.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/covergroup.hpp"
 #include "lyra/hir/procedural_scope.hpp"
@@ -177,6 +178,7 @@ class DeclBuilder {
   ~DeclBuilder() = default;
 
   auto Build() -> diag::Result<hir::CovergroupDecl> {
+    const diag::FailureContext at(decl_.span);
     const std::vector<const slang::ast::CovergroupType*> lineage =
         LineageOf(*covergroup_);
     const slang::ast::CovergroupType& first = *lineage.front();

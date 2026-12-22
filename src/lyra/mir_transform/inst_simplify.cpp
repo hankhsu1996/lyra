@@ -16,6 +16,7 @@
 #include "lyra/mir/operand_use.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
+#include "lyra/mir/visit.hpp"
 #include "lyra/mir_transform/block_rebuild.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
@@ -128,14 +129,14 @@ auto WrapperWrittenWhole(const mir::Block& block, mir::ExprId designation)
 auto TakenAsStorage(const mir::CompilationUnit& unit, const mir::Block& block)
     -> std::vector<bool> {
   std::vector<bool> taken(block.exprs.size());
-  for (const mir::Expr& expr : block.exprs) {
+  mir::VisitExprs(block, [&](mir::ExprId, const mir::Expr& expr) {
     mir::ForEachOperandAsTaken(
         unit.types, expr, [&](mir::ExprId operand, mir::OperandUse use) {
           if (use == mir::OperandUse::kStorage) {
             taken.at(operand.value) = true;
           }
         });
-  }
+  });
   return taken;
 }
 
@@ -173,12 +174,10 @@ class Simplifier {
 
   // Whether anything in `block`, or in a block nested in it, is rewritten.
   [[nodiscard]] auto FiresIn(const mir::Block& block) const -> bool {
-    return std::ranges::any_of(
-               block.exprs,
-               [&](const mir::Expr& expr) { return Fires(block, expr); }) ||
-           std::ranges::any_of(
-               block.child_scopes,
-               [&](const mir::Block& child) { return FiresIn(child); });
+    return mir::AnyExpr(
+        block, [&](const mir::Block& in, mir::ExprId, const mir::Expr& expr) {
+          return Fires(in, expr);
+        });
   }
 
   // The node of `block` that the node `id` is, where it is a read of the whole

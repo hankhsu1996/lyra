@@ -83,6 +83,23 @@ TEST(FailureContext, AFailureOutsideAnySpanStandsNowhere) {
   }
 }
 
+TEST(FailureContext, AFailureStandsAtThePieceTheWorkMovedTo) {
+  const auto moved_from_one_to = [](SpanId span) {
+    try {
+      const auto function = FailureContext::InFunction("f", kBody);
+      FailureContext operand(Piece(1));
+      operand.MoveTo(span);
+      Break();
+    } catch (const std::exception& failure) {
+      return lyra::diag::InternalFailure(failure).span;
+    }
+    return SpanId{};
+  };
+  EXPECT_EQ(moved_from_one_to(Piece(2)), Piece(2));
+  // The piece left behind is not where work on no source stands.
+  EXPECT_EQ(moved_from_one_to(SpanId{}), kBody);
+}
+
 TEST(FailureContext, AFailureWithNothingSaidIsTheMessageAlone) {
   try {
     Break();

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "lyra/base/overloaded.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/statement/blocks.hpp"
@@ -129,6 +130,8 @@ void BringUpStaticCell(
   std::visit(
       Overloaded{
           [&](const AssertionControlCell& control) {
+            const diag::FailureContext at(
+                body.controlled_assertions.Get(control.assertion).span);
             DescribeAssertionControl(
                 process, body, bring_up.construct, binding, control);
             RegisterAssertionControl(

@@ -21,6 +21,7 @@
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/type_interface.hpp"
+#include "lyra/mir/visit.hpp"
 #include "lyra/support/value_operation.hpp"
 
 namespace lyra::backend::cpp {
@@ -159,20 +160,20 @@ class Collector {
   }
 
   void ReadBlock(const mir::Block& block, FileFunctions& file) {
-    for (const mir::ExprId id : block.exprs.Ids()) {
-      const auto* call = std::get_if<mir::CallExpr>(&block.exprs.Get(id).data);
+    mir::VisitExprs(block, [&](mir::ExprId, const mir::Expr& expr) {
+      const auto* call = std::get_if<mir::CallExpr>(&expr.data);
       if (call == nullptr) {
-        continue;
+        return;
       }
       const auto* direct = std::get_if<mir::Direct>(&call->callee);
       if (direct == nullptr) {
-        continue;
+        return;
       }
       if (const auto* target =
               std::get_if<mir::TypeOperationTarget>(&direct->target)) {
         Need(*target, file);
       }
-    }
+    });
     for (const mir::BlockId child : block.child_scopes.Ids()) {
       ReadBlock(block.child_scopes.Get(child), file);
     }

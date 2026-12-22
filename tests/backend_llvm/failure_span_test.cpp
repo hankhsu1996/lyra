@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "lyra/backend/llvm/emit.hpp"
+#include "lyra/backend/llvm/type_operation_collector.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/diag/sink.hpp"
@@ -18,11 +19,15 @@ namespace {
 
 constexpr source::SpanId kDeclared{
     .owner = {.value = 0}, .local_id = {.value = 0}};
+constexpr source::SpanId kWritten{
+    .owner = {.value = 0}, .local_id = {.value = 1}};
 
-// A unit holding one function `f`, declared at `kDeclared`, that reads a value
-// it does not hold, in an instruction lowered from no piece of source of its
-// own.
-auto UnitReadingAValueItLacks() -> lir::CompilationUnit {
+constexpr lir::Use kMissing{.value = lir::ValueId{999}};
+
+// A unit holding one function `f`, declared at `kDeclared`, that computes
+// `computed` of a value it does not hold, in an instruction written at `span`.
+auto UnitComputing(lir::Rvalue computed, source::SpanId span)
+    -> lir::CompilationUnit {
   lir::CompilationUnit unit;
   unit.body_name = "U";
   const lir::TypeId integer = unit.types.Intern(
@@ -41,10 +46,8 @@ auto UnitReadingAValueItLacks() -> lir::CompilationUnit {
               .data =
                   lir::AssignInstr{
                       .destination = lir::Transient{.value = read},
-                      .value =
-                          lir::UseInstr{
-                              .operand =
-                                  lir::Use{.value = lir::ValueId{999}}}}}},
+                      .value = std::move(computed)},
+              .span = span}},
           .terminator = lir::Terminator{.data = lir::ReturnTerm{}}});
   unit.functions.Add(lir::FunctionAttributes{}, std::move(fn));
   return unit;
@@ -54,7 +57,8 @@ auto UnitReadingAValueItLacks() -> lir::CompilationUnit {
 // source of its own, is reported where the function's body was declared,
 // naming the function.
 TEST(LlvmFailureSpan, AFailureInAFunctionStandsWhereItsBodyWasDeclared) {
-  const lir::CompilationUnit unit = UnitReadingAValueItLacks();
+  const lir::CompilationUnit unit =
+      UnitComputing(lir::UseInstr{.operand = kMissing}, source::SpanId{});
   diag::DiagnosticSink sink;
   try {
     std::ignore = EmitModule(unit, std::nullopt, sink);
@@ -65,6 +69,29 @@ TEST(LlvmFailureSpan, AFailureInAFunctionStandsWhereItsBodyWasDeclared) {
     EXPECT_NE(report.message.find("(in function 'f')"), std::string::npos)
         << report.message;
   }
+}
+
+// A failure finding which operations of a type a function uses, before any of
+// it is generated, is reported at the instruction, or at the function's
+// declaration where the instruction was lowered from no piece of source.
+TEST(LlvmFailureSpan, AFailureFindingWhatAFunctionUsesStandsAtTheInstruction) {
+  const auto stands_at = [](source::SpanId span, source::SpanId expected) {
+    const lir::CompilationUnit unit = UnitComputing(
+        lir::BinaryInstr{
+            .op = lir::BinaryOp::kAdd, .lhs = kMissing, .rhs = kMissing},
+        span);
+    try {
+      std::ignore = TypeOperationCollectionOf(unit)();
+      FAIL() << "an operand the function lacks was passed over";
+    } catch (const std::exception& failure) {
+      const diag::Diagnostic report = diag::InternalFailure(failure);
+      EXPECT_EQ(report.span, expected) << report.message;
+      EXPECT_NE(report.message.find("(in function 'f')"), std::string::npos)
+          << report.message;
+    }
+  };
+  stands_at(kWritten, kWritten);
+  stands_at(source::SpanId{}, kDeclared);
 }
 
 }  // namespace

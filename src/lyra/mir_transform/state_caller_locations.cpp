@@ -1,6 +1,5 @@
 #include "lyra/mir_transform/state_caller_locations.hpp"
 
-#include <algorithm>
 #include <format>
 #include <optional>
 #include <string>
@@ -15,6 +14,7 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/type_builders.hpp"
+#include "lyra/mir/visit.hpp"
 #include "lyra/mir_transform/block_rebuild.hpp"
 #include "lyra/mir_transform/pass.hpp"
 #include "lyra/source/span_id.hpp"
@@ -28,16 +28,12 @@ namespace {
 // was written.
 auto HandsALocation(const mir::CompilationUnit& unit, const mir::Block& block)
     -> bool {
-  return std::ranges::any_of(
-             block.exprs,
-             [&](const mir::Expr& expr) {
-               const auto* call = std::get_if<mir::CallExpr>(&expr.data);
-               return call != nullptr &&
-                      mir::TakesCallerLocation(unit, *call, expr.type);
-             }) ||
-         std::ranges::any_of(block.child_scopes, [&](const mir::Block& child) {
-           return HandsALocation(unit, child);
-         });
+  return mir::AnyExpr(
+      block, [&](const mir::Block&, mir::ExprId, const mir::Expr& expr) {
+        const auto* call = std::get_if<mir::CallExpr>(&expr.data);
+        return call != nullptr &&
+               mir::TakesCallerLocation(unit, *call, expr.type);
+      });
 }
 
 auto WithLocationsStated(

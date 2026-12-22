@@ -9,6 +9,7 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/unit_definition.hpp"
@@ -243,6 +244,7 @@ auto LowerGateInstance(
     const StructuralScopeLowerer& lowerer, const WalkFrame& ctor_frame,
     const WalkFrame& resolve_frame, const WalkFrame& init_frame,
     const hir::GateInstance& gate) -> diag::Result<std::vector<LoweredDrive>> {
+  const diag::FailureContext at(gate.span);
   std::vector<LoweredDrive> drives;
   for (const DrivenOutput& driven : DrivenOutputsOf(lowerer, gate)) {
     const hir::Expr& target =

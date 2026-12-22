@@ -34,6 +34,7 @@
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/mir/visit.hpp"
 #include "lyra/mir_transform/block_rebuild.hpp"
 #include "lyra/mir_transform/node_ref.hpp"
 #include "lyra/support/builtin_fn.hpp"
@@ -111,14 +112,10 @@ auto Stops(const mir::ExprData& data) -> bool {
 // other than `allowed`, one of `block`'s own expressions.
 auto StopsWithin(const mir::Block& block, std::optional<mir::ExprId> allowed)
     -> bool {
-  for (const mir::ExprId id : block.exprs.Ids()) {
-    if (allowed != id && Stops(block.exprs.Get(id).data)) {
-      return true;
-    }
-  }
-  return std::ranges::any_of(block.child_scopes, [](const mir::Block& child) {
-    return StopsWithin(child, std::nullopt);
-  });
+  return mir::AnyExpr(
+      block, [&](const mir::Block& in, mir::ExprId id, const mir::Expr& expr) {
+        return Stops(expr.data) && (&in != &block || allowed != id);
+      });
 }
 
 // Whether one of `stmts`, statements of `block`, leaves the stretch they make
@@ -139,6 +136,8 @@ auto LeavesEarly(
     return LeavesEarly(scope, scope.root_stmts, within, inner);
   };
   return std::ranges::any_of(stmts, [&](mir::StmtId id) {
+    const mir::Stmt& stmt = block.stmts.Get(id);
+    const diag::FailureContext at(stmt.span);
     return std::visit(
         Overloaded{
             [](const mir::EmptyStmt&) { return false; },
@@ -185,20 +184,20 @@ auto LeavesEarly(
             },
             [&](const mir::ContinueStmt&) { return !in_inner_loop; },
             [](const mir::ReturnStmt&) { return true; }},
-        block.stmts.Get(id).data);
+        stmt.data);
   });
 }
 
 void CollectLocals(
     const mir::Block& block, std::vector<mir::LocalId>& named,
     std::vector<mir::LocalId>& declared) {
-  for (const mir::Expr& expr : block.exprs) {
+  mir::VisitExprs(block, [&](mir::ExprId, const mir::Expr& expr) {
     if (const std::optional<mir::LocalId> local =
             mir::ReferencedLocal(expr.data)) {
       named.push_back(*local);
     }
-  }
-  for (const mir::Stmt& stmt : block.stmts) {
+  });
+  mir::VisitStmts(block, [&](mir::StmtId, const mir::Stmt& stmt) {
     if (const auto* decl = std::get_if<mir::LocalDeclStmt>(&stmt.data)) {
       declared.push_back(decl->target);
     } else if (const auto* attempt = std::get_if<mir::TryStmt>(&stmt.data)) {
@@ -210,7 +209,7 @@ void CollectLocals(
         }
       }
     }
-  }
+  });
   for (const mir::Block& child : block.child_scopes) {
     CollectLocals(child, named, declared);
   }
@@ -319,12 +318,14 @@ auto MatchReaction(
   }
   // The wait `id` stops at, where it is a statement stopping and nothing else.
   const auto stopping = [&](mir::StmtId id) -> std::optional<mir::ExprId> {
-    const auto* stmt = std::get_if<mir::ExprStmt>(&pass.stmts.Get(id).data);
-    if (stmt == nullptr || !std::holds_alternative<mir::WaitExpr>(
-                               pass.exprs.Get(stmt->expr).data)) {
+    const mir::Stmt& stmt = pass.stmts.Get(id);
+    const diag::FailureContext at(stmt.span);
+    const auto* evaluates = std::get_if<mir::ExprStmt>(&stmt.data);
+    if (evaluates == nullptr || !std::holds_alternative<mir::WaitExpr>(
+                                    pass.exprs.Get(evaluates->expr).data)) {
       return std::nullopt;
     }
-    return stmt->expr;
+    return evaluates->expr;
   };
   LoopOrder order = LoopOrder::kRunThenStop;
   mir::StmtId stop = pass.root_stmts.back();
@@ -369,8 +370,9 @@ auto MatchReaction(
   };
   std::optional<mir::LocalId> wait_local;
   for (const mir::StmtId id : before_loop) {
-    const auto* decl =
-        std::get_if<mir::LocalDeclStmt>(&body.stmts.Get(id).data);
+    const mir::Stmt& stmt = body.stmts.Get(id);
+    const diag::FailureContext at(stmt.span);
+    const auto* decl = std::get_if<mir::LocalDeclStmt>(&stmt.data);
     if (decl == nullptr || !is_a_wait(decl->target)) {
       continue;
     }
@@ -711,15 +713,10 @@ auto RewrittenRegistrationOf(
 // Whether `block`, at any depth, registers a process that was rewritten.
 auto RegistersRewrittenProcess(
     const mir::Block& block, const RewrittenProcesses& rewritten) -> bool {
-  return std::ranges::any_of(
-             block.exprs,
-             [&](const mir::Expr& expr) {
-               return RewrittenRegistrationOf(block, expr.data, rewritten)
-                   .has_value();
-             }) ||
-         std::ranges::any_of(block.child_scopes, [&](const mir::Block& child) {
-           return RegistersRewrittenProcess(child, rewritten);
-         });
+  return mir::AnyExpr(
+      block, [&](const mir::Block& in, mir::ExprId, const mir::Expr& expr) {
+        return RewrittenRegistrationOf(in, expr.data, rewritten).has_value();
+      });
 }
 
 // The constant `operand` is the address of, which an entry handing the run a

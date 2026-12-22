@@ -589,6 +589,7 @@ void VerifyUnwinding(
   };
   for (const BasicBlock& block : fn.blocks) {
     for (const Instr& instr : block.instrs) {
+      const diag::FailureContext at(instr.span);
       if (!CallsWhatCanUnwind(unit, fn, instr)) {
         continue;
       }
@@ -603,6 +604,7 @@ void VerifyUnwinding(
             "unwound out of with nothing in it to take what unwinds");
       }
     }
+    const diag::FailureContext ended_at(block.terminator.span);
     const auto goes_on_alike = [&](BlockId target) {
       if (is_cleanup(target) != block.is_cleanup) {
         refuse(

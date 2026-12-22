@@ -11,6 +11,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/registry.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/assertion.hpp"
 #include "lyra/hir/constraint.hpp"
 #include "lyra/hir/conversion.hpp"
@@ -663,6 +664,8 @@ void ForEachChildStmt(const StmtData& data, const auto& enter) {
 void ForEachPatternOperand(
     const base::Arena<Pattern, PatternId>& patterns, PatternId id,
     const auto& operand) {
+  const Pattern& node = patterns.Get(id);
+  const diag::FailureContext at(node.span);
   std::visit(
       Overloaded{
           [](const WildcardPattern&) {},
@@ -678,7 +681,7 @@ void ForEachPatternOperand(
               ForEachPatternOperand(patterns, field.second, operand);
             }
           }},
-      patterns.Get(id).data);
+      node.data);
 }
 
 // The trees an assertion's property is written in: its own nodes, the
@@ -698,6 +701,8 @@ struct PropertyTrees {
 // instance (LRM 16.8.2, 16.10).
 void ForEachSequenceOperand(
     const PropertyTrees& trees, SequenceExprId id, const auto& operand) {
+  const SequenceExpr& node = trees.sequences->Get(id);
+  const diag::FailureContext at(node.span);
   const auto sequence = [&](SequenceExprId inner) {
     ForEachSequenceOperand(trees, inner, operand);
   };
@@ -734,7 +739,7 @@ void ForEachSequenceOperand(
             sequence(entered.body);
             for (const ExprId output : s.outputs) operand(output);
           }},
-      trees.sequences->Get(id).data);
+      node.data);
 }
 
 // The expressions a property holds are its sequences', what an if-else or a
@@ -747,6 +752,8 @@ void ForEachSequenceOperand(
 void ForEachPropertyOperand(
     const PropertyTrees& trees, PropertyExprId id, const auto& operand,
     std::vector<PropertyInstantiationId>& entering) {
+  const PropertyExpr& node = trees.properties->Get(id);
+  const diag::FailureContext at(node.span);
   const auto property = [&](PropertyExprId inner) {
     ForEachPropertyOperand(trees, inner, operand, entering);
   };
@@ -805,7 +812,7 @@ void ForEachPropertyOperand(
             property(entered.body);
             entering.pop_back();
           }},
-      trees.properties->Get(id).data);
+      node.data);
 }
 
 void ForEachPropertyOperand(
@@ -818,6 +825,8 @@ void ForEachPropertyOperand(
 void ForEachConstraintOperand(
     const base::Arena<Constraint, ConstraintId>& constraints, ConstraintId id,
     const auto& operand) {
+  const Constraint& node = constraints.Get(id);
+  const diag::FailureContext at(node.span);
   const auto inner = [&](ConstraintId c) {
     ForEachConstraintOperand(constraints, c, operand);
   };
@@ -856,7 +865,7 @@ void ForEachConstraintOperand(
             for (const ExprId e : c.after) operand(e);
           },
           [&](const DisableSoftConstraint& c) { operand(c.target); }},
-      constraints.Get(id).data);
+      node.data);
 }
 
 // The arenas holding the trees one body's expressions name, each absent where

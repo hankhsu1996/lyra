@@ -367,7 +367,8 @@ auto BuildSearchSteps(
 // Assigns `held` the answer the conditions settle, one step per condition, each
 // step run only while `held` still reads as the answer no condition has settled
 // yet: false where a condition that holds settles it, true where one that fails
-// does.
+// does. Taking a condition's answer is that condition's work, so it stands
+// where the condition is written.
 auto AssignInOrder(
     const mir::CompilationUnit& unit, const WalkFrame& frame, mir::LocalId held,
     std::span<const Evaluation> conditions, bool holding_settles)
@@ -378,7 +379,8 @@ auto AssignInOrder(
     mir::Block tried;
     auto tested = condition(frame.WithBlock(&tried));
     if (!tested) return std::unexpected(std::move(tested.error()));
-    mir::Builder tried_builder = block.Into(tried);
+    mir::Builder tried_builder =
+        block.Into(tried).At(tried.exprs.Get(*tested).span);
     AssignLocal(
         unit, tried_builder, held,
         ReduceToCondition(unit, tried_builder, *tested));

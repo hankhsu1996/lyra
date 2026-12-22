@@ -56,6 +56,7 @@
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/type_interface.hpp"
 #include "lyra/mir/value_parts.hpp"
+#include "lyra/mir/visit.hpp"
 #include "lyra/mir/wide_integral_operator.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/callable_bounds.hpp"
@@ -71,39 +72,33 @@ namespace lyra::mir {
 
 namespace {
 
-// Whether anything in `block` suspends, checking on the way that each
-// suspension waits on what its kind waits on: an await on an execution, a wait
-// on a wait some construct built. The two differ in what ends them, so a
-// suspension whose operand is the other kind's is a program neither backend
-// could translate as written.
+// Whether `expr` of `block` suspends, checking that a suspension waits on what
+// its kind waits on: an await on an execution, a wait on a wait some construct
+// built. The two differ in what ends them, so a suspension whose operand is
+// the other kind's is a program neither backend could translate as written.
 auto Suspends(
-    const CompilationUnit& unit, const Block& block, const auto& describe)
-    -> bool {
-  bool suspends = false;
-  for (const Expr& expr : block.exprs) {
-    if (const auto* await = std::get_if<AwaitExpr>(&expr.data)) {
-      suspends = true;
-      if (!unit.types.Get(block.exprs.Get(await->execution).type)
-               .Is<CoroutineType>()) {
-        throw InternalError(
-            std::format(
-                "mir verify: {} awaits something that is not an execution",
-                describe()));
-      }
-    } else if (const auto* wait = std::get_if<WaitExpr>(&expr.data)) {
-      suspends = true;
-      if (!unit.types.Get(block.exprs.Get(wait->wait).type).IsAWait()) {
-        throw InternalError(
-            std::format(
-                "mir verify: {} stops at something that is not a wait",
-                describe()));
-      }
+    const CompilationUnit& unit, const Block& block, const Expr& expr,
+    const auto& describe) -> bool {
+  if (const auto* await = std::get_if<AwaitExpr>(&expr.data)) {
+    if (!unit.types.Get(block.exprs.Get(await->execution).type)
+             .Is<CoroutineType>()) {
+      throw InternalError(
+          std::format(
+              "mir verify: {} awaits something that is not an execution",
+              describe()));
     }
+    return true;
   }
-  for (const Block& child : block.child_scopes) {
-    suspends = Suspends(unit, child, describe) || suspends;
+  if (const auto* wait = std::get_if<WaitExpr>(&expr.data)) {
+    if (!unit.types.Get(block.exprs.Get(wait->wait).type).IsAWait()) {
+      throw InternalError(
+          std::format(
+              "mir verify: {} stops at something that is not a wait",
+              describe()));
+    }
+    return true;
   }
-  return suspends;
+  return false;
 }
 
 // Calls `reach` with each expression `data` evaluates itself, as opposed to
@@ -350,7 +345,9 @@ struct PlacesReached {
 void Reach(
     const CompilationUnit& unit, const Block& block, PlacesReached& reached,
     ExprId id, std::optional<ExprId> from, std::vector<SelectedArm>& under) {
-  const ExprData& data = block.exprs.Get(id).data;
+  const Expr& expr = block.exprs.Get(id);
+  const diag::FailureContext at(expr.span);
+  const ExprData& data = expr.data;
   if (!ComputesNothingItself(unit, block, id)) {
     std::vector<Place>& places = reached.at.at(id.value);
     places.push_back(Place{.from = from, .under = under});
@@ -412,13 +409,12 @@ void VerifyNoRunEvaluatesTwice(
   const auto reach = [&](ExprId id) {
     Reach(unit, block, reached, id, std::nullopt, under);
   };
-  for (const StmtId id : block.root_stmts) {
-    ForEachExpr(block.stmts.Get(id).data, reach);
-  }
+  VisitStmts(
+      block, [&](StmtId, const Stmt& stmt) { ForEachExpr(stmt.data, reach); });
   for (const ExprId id : entered_at) {
     reach(id);
   }
-  for (const ExprId id : block.exprs.Ids()) {
+  VisitExprs(block, [&](ExprId id, const Expr& expr) {
     const std::vector<Place>& places = reached.at.at(id.value);
     if (const auto together = EvaluatedTogether(places)) {
       throw InternalError(
@@ -426,15 +422,30 @@ void VerifyNoRunEvaluatesTwice(
               "mir verify: {} reaches {} (expression {} of its block) at {} "
               "places, and one run evaluates it at two of them: under {} and "
               "under {}",
-              describe(), Describe(block.exprs.Get(id).data), id.value,
-              places.size(), DescribePlace(block, *together->first),
+              describe(), Describe(expr.data), id.value, places.size(),
+              DescribePlace(block, *together->first),
               DescribePlace(block, *together->second)));
     }
-  }
+  });
   for (const BlockId id : block.child_scopes.Ids()) {
     VerifyNoRunEvaluatesTwice(
         unit, block.child_scopes.Get(id), reached.entries.at(id.value),
         describe);
+  }
+}
+
+// `id` of `block`, which `taker` takes as a value, is no place left unread.
+// `taker` is asked for its name only once there is something to report, since
+// the check runs over every operand of every body.
+void VerifyTakenAsAValue(
+    const CompilationUnit& unit, const Block& block, ExprId id,
+    const auto& taker, const auto& describe) {
+  if (IsReadablePlace(unit.types, block.exprs.Get(id))) {
+    throw InternalError(
+        std::format(
+            "mir verify: in {}, {} takes {} (expression {} of its block) as "
+            "a value, and a place stands as one only under a read",
+            describe(), taker(), Describe(block.exprs.Get(id).data), id.value));
   }
 }
 
@@ -443,25 +454,23 @@ void VerifyNoRunEvaluatesTwice(
 // handed on, and what takes the storage itself is never handed a read of
 // storage, which would make it act on a copy. A read of bits is taken as the
 // value it makes, since bits lie at no address of their own.
-//
-// `entered_at` is what the enclosing block's block expressions name as their
-// value among this block's nodes.
 void VerifyPlacesAreRead(
-    const CompilationUnit& unit, const Block& block,
-    std::span<const ExprId> entered_at, const auto& describe) {
-  // `taker` says what takes the operand, and is asked only once there is
-  // something to report, since the check runs over every node of every body.
-  const auto as_value = [&](ExprId id, const auto& taker) {
-    if (IsReadablePlace(unit.types, block.exprs.Get(id))) {
-      throw InternalError(
-          std::format(
-              "mir verify: in {}, {} takes {} (expression {} of its block) as "
-              "a value, and a place stands as one only under a read",
-              describe(), taker(), Describe(block.exprs.Get(id).data),
-              id.value));
-    }
+    const CompilationUnit& unit, const Block& block, const Stmt& stmt,
+    const auto& describe) {
+  ForEachExpr(stmt.data, [&](ExprId operand) {
+    VerifyTakenAsAValue(
+        unit, block, operand, [] { return "a statement"; }, describe);
+  });
+}
+
+void VerifyPlacesAreRead(
+    const CompilationUnit& unit, const Block& block, const Expr& expr,
+    const auto& describe) {
+  const auto taker = [&expr] { return Describe(expr.data); };
+  const auto as_value = [&](ExprId id) {
+    VerifyTakenAsAValue(unit, block, id, taker, describe);
   };
-  const auto as_storage = [&](ExprId id, const auto& taker) {
+  const auto as_storage = [&](ExprId id) {
     if (std::holds_alternative<CopyExpr>(block.exprs.Get(id).data) &&
         ValueLiesInStorage(block, id)) {
       throw InternalError(
@@ -472,61 +481,43 @@ void VerifyPlacesAreRead(
               describe(), taker(), id.value));
     }
   };
-  const auto named = [](std::string_view taker) {
-    return [taker] { return std::string(taker); };
-  };
-  for (const StmtId id : block.root_stmts) {
-    ForEachExpr(block.stmts.Get(id).data, [&](ExprId operand) {
-      as_value(operand, named("a statement"));
-    });
-  }
-  for (const ExprId id : entered_at) {
-    as_value(id, named("a block expression"));
-  }
-  std::vector<std::vector<ExprId>> entries(block.child_scopes.size());
-  for (const ExprId id : block.exprs.Ids()) {
-    const ExprData& data = block.exprs.Get(id).data;
-    const auto taker = [&data] { return Describe(data); };
-    ForEachOperandAsTaken(
-        unit.types, block.exprs.Get(id), [&](ExprId operand, OperandUse use) {
-          switch (use) {
-            case OperandUse::kValue:
-              as_value(operand, taker);
-              return;
-            case OperandUse::kStorage:
-              as_storage(operand, taker);
-              return;
-            case OperandUse::kObject:
-              return;
-            case OperandUse::kRead:
-              if (!IsReadablePlace(unit.types, block.exprs.Get(operand))) {
-                throw InternalError(
-                    std::format(
-                        "mir verify: in {}, {} takes {} (expression {} of its "
-                        "block), which names no place or names storage with no "
-                        "value to read",
-                        describe(), taker(),
-                        Describe(block.exprs.Get(operand).data),
-                        operand.value));
-              }
-              return;
-            case OperandUse::kPointer:
-              if (DereferenceTakesStorage(
-                      unit.types.Get(block.exprs.Get(operand).type))) {
-                as_storage(operand, taker);
-              } else {
-                as_value(operand, taker);
-              }
-              return;
-          }
-        });
-    if (const auto* scope = std::get_if<BlockExpr>(&data)) {
-      entries.at(scope->scope.value).push_back(scope->value);
+  ForEachOperandAsTaken(unit.types, expr, [&](ExprId operand, OperandUse use) {
+    switch (use) {
+      case OperandUse::kValue:
+        as_value(operand);
+        return;
+      case OperandUse::kStorage:
+        as_storage(operand);
+        return;
+      case OperandUse::kObject:
+        return;
+      case OperandUse::kRead:
+        if (!IsReadablePlace(unit.types, block.exprs.Get(operand))) {
+          throw InternalError(
+              std::format(
+                  "mir verify: in {}, {} takes {} (expression {} of its "
+                  "block), which names no place or names storage with no "
+                  "value to read",
+                  describe(), taker(), Describe(block.exprs.Get(operand).data),
+                  operand.value));
+        }
+        return;
+      case OperandUse::kPointer:
+        if (DereferenceTakesStorage(
+                unit.types.Get(block.exprs.Get(operand).type))) {
+          as_storage(operand);
+        } else {
+          as_value(operand);
+        }
+        return;
     }
-  }
-  for (const BlockId id : block.child_scopes.Ids()) {
-    VerifyPlacesAreRead(
-        unit, block.child_scopes.Get(id), entries.at(id.value), describe);
+  });
+  // The value a block expression ends with is a node of the block of its
+  // steps.
+  if (const auto* steps = std::get_if<BlockExpr>(&expr.data)) {
+    VerifyTakenAsAValue(
+        unit, block.child_scopes.Get(steps->scope), steps->value, taker,
+        describe);
   }
 }
 
@@ -561,37 +552,32 @@ auto TakesItsReceiverOver(
 }
 
 void VerifyMemberReceivers(
-    const CompilationUnit& unit, const Block& block, const auto& describe) {
-  const auto refuse = [&](ExprId id) {
+    const CompilationUnit& unit, const Block& block, ExprId id,
+    const Expr& expr, const auto& describe) {
+  const auto refuse = [&] {
     throw InternalError(
         std::format(
             "mir verify: {} reaches a member through {} (expression {} of its "
             "block) on what reaches an object rather than on the object, so "
             "the dereference it implies is stated nowhere",
-            describe(), Describe(block.exprs.Get(id).data), id.value));
+            describe(), Describe(expr.data), id.value));
   };
-  for (const ExprId id : block.exprs.Ids()) {
-    const ExprData& data = block.exprs.Get(id).data;
-    if (const auto* access = std::get_if<FieldAccessExpr>(&data)) {
-      const Type& receiver =
-          unit.types.Get(block.exprs.Get(access->receiver).type);
-      if (receiver.Is<PointerType>() || receiver.Is<ManagedRefType>() ||
-          receiver.Is<UnmanagedRefType>() ||
-          receiver.DereferenceReaches().has_value() || receiver.Borrows()) {
-        refuse(id);
-      }
-    }
-    if (const auto* call = std::get_if<CallExpr>(&data)) {
-      const std::optional<ExprId> receiver = CalleeReceiver(call->callee);
-      if (receiver.has_value() &&
-          unit.types.Get(block.exprs.Get(*receiver).type).Is<PointerType>() &&
-          !TakesItsReceiverOver(unit, *call, block.exprs.Get(*receiver).type)) {
-        refuse(id);
-      }
+  if (const auto* access = std::get_if<FieldAccessExpr>(&expr.data)) {
+    const Type& receiver =
+        unit.types.Get(block.exprs.Get(access->receiver).type);
+    if (receiver.Is<PointerType>() || receiver.Is<ManagedRefType>() ||
+        receiver.Is<UnmanagedRefType>() ||
+        receiver.DereferenceReaches().has_value() || receiver.Borrows()) {
+      refuse();
     }
   }
-  for (const BlockId id : block.child_scopes.Ids()) {
-    VerifyMemberReceivers(unit, block.child_scopes.Get(id), describe);
+  if (const auto* call = std::get_if<CallExpr>(&expr.data)) {
+    const std::optional<ExprId> receiver = CalleeReceiver(call->callee);
+    if (receiver.has_value() &&
+        unit.types.Get(block.exprs.Get(*receiver).type).Is<PointerType>() &&
+        !TakesItsReceiverOver(unit, *call, block.exprs.Get(*receiver).type)) {
+      refuse();
+    }
   }
 }
 
@@ -614,52 +600,43 @@ auto FirstOperand(const CallExpr& call) -> std::optional<ExprId> {
 // referring to storage it does not own is bound by its declaration alone, so
 // what it refers to is what its initializer reached; the one exception is a
 // loop's cursor, which a `for`'s step advances, as an iterator is advanced
-// over what it walks.
+// over what it walks. `advances` are the steps of the loops `block` runs.
 void VerifyReferenceBindings(
-    const CompilationUnit& unit, const Block& block, const auto& describe) {
-  const auto refuse = [&](ExprId id, std::string_view what) {
+    const CompilationUnit& unit, const Block& block,
+    std::span<const ExprId> advances, ExprId id, const Expr& expr,
+    const auto& describe) {
+  const auto refuse = [&](std::string_view what) {
     throw InternalError(
         std::format(
             "mir verify: {} {} (expression {} of its block) -- please report "
             "this as a bug",
             describe(), what, id.value));
   };
-  std::vector<ExprId> advances;
-  for (const Stmt& stmt : block.stmts) {
-    const auto* loop = std::get_if<ForStmt>(&stmt.data);
-    if (loop == nullptr) continue;
-    advances.insert(advances.end(), loop->step.begin(), loop->step.end());
-  }
-  for (const ExprId id : block.exprs.Ids()) {
-    const ExprData& data = block.exprs.Get(id).data;
-    if (const auto* assign = std::get_if<AssignExpr>(&data)) {
-      const TypeId target = block.exprs.Get(assign->target).type;
-      if (unit.types.Get(target).Borrows()) {
-        refuse(id, "stores into a reference, which only a binding names");
-      }
-      if (ReferencedLocal(block.exprs.Get(assign->target).data).has_value() &&
-          unit.types.Get(target).IsReferenceOrPointerLike() &&
-          std::ranges::find(advances, id) == advances.end()) {
-        refuse(
-            id,
-            "re-seats a local referring to storage it does not own, which "
-            "only its declaration binds");
-      }
+  if (const auto* assign = std::get_if<AssignExpr>(&expr.data)) {
+    const TypeId target = block.exprs.Get(assign->target).type;
+    if (unit.types.Get(target).Borrows()) {
+      refuse("stores into a reference, which only a binding names");
     }
-    const auto* call = std::get_if<CallExpr>(&data);
-    if (call == nullptr) continue;
-    const std::optional<support::BuiltinFn> entry = DirectBuiltinFn(*call);
-    if (!entry.has_value() || !support::IsRebinding(*entry)) {
-      continue;
-    }
-    const std::optional<ExprId> bound = FirstOperand(*call);
-    if (!bound.has_value() ||
-        !unit.types.Get(block.exprs.Get(*bound).type).Defines(*entry)) {
-      refuse(id, "binds something other than a reference held as a member");
+    if (ReferencedLocal(block.exprs.Get(assign->target).data).has_value() &&
+        unit.types.Get(target).IsReferenceOrPointerLike() &&
+        !std::ranges::contains(advances, id)) {
+      refuse(
+          "re-seats a local referring to storage it does not own, which "
+          "only its declaration binds");
     }
   }
-  for (const BlockId id : block.child_scopes.Ids()) {
-    VerifyReferenceBindings(unit, block.child_scopes.Get(id), describe);
+  const auto* call = std::get_if<CallExpr>(&expr.data);
+  if (call == nullptr) {
+    return;
+  }
+  const std::optional<support::BuiltinFn> entry = DirectBuiltinFn(*call);
+  if (!entry.has_value() || !support::IsRebinding(*entry)) {
+    return;
+  }
+  const std::optional<ExprId> bound = FirstOperand(*call);
+  if (!bound.has_value() ||
+      !unit.types.Get(block.exprs.Get(*bound).type).Defines(*entry)) {
+    refuse("binds something other than a reference held as a member");
   }
 }
 
@@ -687,9 +664,11 @@ auto DeclarationWithin(const Block& scope, LocalId local)
 // lifetime, since MIR's references carry none.
 void VerifyYieldsOutliveTheirBlocks(
     const CompilationUnit& unit, const Block& block, const auto& describe) {
-  for (const ExprId id : block.exprs.Ids()) {
-    const auto* steps = std::get_if<BlockExpr>(&block.exprs.Get(id).data);
-    if (steps == nullptr) continue;
+  VisitExprs(block, [&](ExprId id, const Expr& expr) {
+    const auto* steps = std::get_if<BlockExpr>(&expr.data);
+    if (steps == nullptr) {
+      return;
+    }
     const Block& scope = block.child_scopes.Get(steps->scope);
     const auto declared_in_scope = [&](LocalId local) {
       return DeclarationWithin(scope, local);
@@ -719,7 +698,7 @@ void VerifyYieldsOutliveTheirBlocks(
               Describe(scope.exprs.Get(steps->value).data),
               DumpType(unit, scope.exprs.Get(steps->value).type)));
     }
-  }
+  });
   for (const BlockId id : block.child_scopes.Ids()) {
     VerifyYieldsOutliveTheirBlocks(unit, block.child_scopes.Get(id), describe);
   }
@@ -749,11 +728,11 @@ void VerifyStoresReferToNothingTheyMake(
   const auto refers_to_what_it_makes = [&](ExprId value) {
     return std::ranges::any_of(RetainedBy(unit, block, value), made_here);
   };
-  for (const Stmt& stmt : block.stmts) {
+  VisitStmts(block, [&](StmtId, const Stmt& stmt) {
     const auto* declared = std::get_if<LocalDeclStmt>(&stmt.data);
     if (declared == nullptr || !declared->init.has_value() ||
         !refers_to_what_it_makes(*declared->init)) {
-      continue;
+      return;
     }
     throw InternalError(
         std::format(
@@ -763,11 +742,11 @@ void VerifyStoresReferToNothingTheyMake(
             describe(), declared->target.value,
             Describe(block.exprs.Get(*declared->init).data),
             DumpType(unit, block.exprs.Get(*declared->init).type)));
-  }
-  for (const ExprId id : block.exprs.Ids()) {
-    const auto* assign = std::get_if<AssignExpr>(&block.exprs.Get(id).data);
+  });
+  VisitExprs(block, [&](ExprId id, const Expr& expr) {
+    const auto* assign = std::get_if<AssignExpr>(&expr.data);
     if (assign == nullptr || !refers_to_what_it_makes(assign->value)) {
-      continue;
+      return;
     }
     throw InternalError(
         std::format(
@@ -776,7 +755,7 @@ void VerifyStoresReferToNothingTheyMake(
             "report this as a bug",
             describe(), Describe(block.exprs.Get(assign->value).data),
             DumpType(unit, block.exprs.Get(assign->value).type), id.value));
-  }
+  });
   for (const BlockId id : block.child_scopes.Ids()) {
     VerifyStoresReferToNothingTheyMake(
         unit, block.child_scopes.Get(id), describe);
@@ -789,61 +768,52 @@ void VerifyStoresReferToNothingTheyMake(
 // not take is a type argument the library never declared.
 // A factory is reached on the type it builds, so the type it is called at is
 // the type the call answers with.
-void VerifyTypeArguments(
-    const CompilationUnit& unit, const Block& block, const auto& describe) {
-  const auto refuse = [&](ExprId id, std::string_view what) {
+void VerifyTypeArguments(ExprId id, const Expr& expr, const auto& describe) {
+  const auto refuse = [&](std::string_view what) {
     throw InternalError(
         std::format(
             "mir verify: {} holds {} (expression {} of its block), which {} -- "
             "please report this as a bug",
-            describe(), Describe(block.exprs.Get(id).data), id.value, what));
+            describe(), Describe(expr.data), id.value, what));
   };
-  for (const ExprId id : block.exprs.Ids()) {
-    const Expr& expr = block.exprs.Get(id);
-    const auto* call = std::get_if<CallExpr>(&expr.data);
-    if (call == nullptr) {
-      continue;
-    }
-    const auto* direct = std::get_if<Direct>(&call->callee);
-    if (direct == nullptr) {
-      continue;
-    }
-    const auto* entry = std::get_if<support::BuiltinFn>(&direct->target);
-    if (entry == nullptr) {
-      if (!direct->type_arguments.empty()) {
-        refuse(id, "states a type argument to a callee generic over none");
-      }
-      continue;
-    }
-    const support::RuntimeEntry declared = support::RuntimeEntryOf(*entry);
-    switch (declared.type_parameters) {
-      case support::TypeParameters::kNone:
-        if (!direct->type_arguments.empty()) {
-          refuse(id, "states a type argument to an entry generic over none");
-        }
-        break;
-      case support::TypeParameters::kOne:
-        if (direct->type_arguments.size() != 1) {
-          refuse(
-              id,
-              "calls an entry generic over one type and states other than "
-              "one");
-        }
-        break;
-      case support::TypeParameters::kPack:
-        break;
-    }
-    if (!direct->type_arguments.empty() &&
-        std::holds_alternative<support::StaticFactory>(declared.declaration) &&
-        direct->type_arguments.front() != expr.type) {
-      refuse(
-          id,
-          "calls a factory at one type and answers with a value of "
-          "another");
-    }
+  const auto* call = std::get_if<CallExpr>(&expr.data);
+  if (call == nullptr) {
+    return;
   }
-  for (const BlockId id : block.child_scopes.Ids()) {
-    VerifyTypeArguments(unit, block.child_scopes.Get(id), describe);
+  const auto* direct = std::get_if<Direct>(&call->callee);
+  if (direct == nullptr) {
+    return;
+  }
+  const auto* entry = std::get_if<support::BuiltinFn>(&direct->target);
+  if (entry == nullptr) {
+    if (!direct->type_arguments.empty()) {
+      refuse("states a type argument to a callee generic over none");
+    }
+    return;
+  }
+  const support::RuntimeEntry declared = support::RuntimeEntryOf(*entry);
+  switch (declared.type_parameters) {
+    case support::TypeParameters::kNone:
+      if (!direct->type_arguments.empty()) {
+        refuse("states a type argument to an entry generic over none");
+      }
+      break;
+    case support::TypeParameters::kOne:
+      if (direct->type_arguments.size() != 1) {
+        refuse(
+            "calls an entry generic over one type and states other than "
+            "one");
+      }
+      break;
+    case support::TypeParameters::kPack:
+      break;
+  }
+  if (!direct->type_arguments.empty() &&
+      std::holds_alternative<support::StaticFactory>(declared.declaration) &&
+      direct->type_arguments.front() != expr.type) {
+    refuse(
+        "calls a factory at one type and answers with a value of "
+        "another");
   }
 }
 
@@ -926,89 +896,80 @@ void VerifyCallOfDeclaredOperation(
 // over a container, so the call would reach nothing on a target that resolves
 // it where it is written.
 void VerifyTypeOperationCalls(
-    const CompilationUnit& unit, const Block& block, const auto& describe) {
-  for (const ExprId id : block.exprs.Ids()) {
-    const auto* call = std::get_if<CallExpr>(&block.exprs.Get(id).data);
-    if (call == nullptr) {
-      continue;
-    }
-    const auto* direct = std::get_if<Direct>(&call->callee);
-    if (direct == nullptr) {
-      continue;
-    }
-    if (const auto* fn = std::get_if<support::BuiltinFn>(&direct->target);
-        fn != nullptr && direct->receiver.has_value()) {
-      const TypeId asked = block.exprs.Get(*direct->receiver).type;
-      if (IsLaidOutContainer(unit.types, asked) &&
-          OperationNamedByEntry(unit, asked, *fn).has_value()) {
-        throw InternalError(
-            std::format(
-                "mir verify: {} asks the library's \"{}\" of a value of type "
-                "{} (expression {} of its block), an operation that type "
-                "states as its own -- please report this as a bug",
-                describe(), support::ValueOperationName(*fn), asked.value,
-                id.value));
-      }
-    }
-    const auto* target = std::get_if<TypeOperationTarget>(&direct->target);
-    if (target != nullptr &&
-        !TypeOperationKindOf(unit, target->type, target->answers).has_value()) {
+    const CompilationUnit& unit, const Block& block, ExprId id,
+    const Expr& expr, const auto& describe) {
+  const auto* call = std::get_if<CallExpr>(&expr.data);
+  if (call == nullptr) {
+    return;
+  }
+  const auto* direct = std::get_if<Direct>(&call->callee);
+  if (direct == nullptr) {
+    return;
+  }
+  if (const auto* fn = std::get_if<support::BuiltinFn>(&direct->target);
+      fn != nullptr && direct->receiver.has_value()) {
+    const TypeId asked = block.exprs.Get(*direct->receiver).type;
+    if (IsLaidOutContainer(unit.types, asked) &&
+        OperationNamedByEntry(unit, asked, *fn).has_value()) {
       throw InternalError(
           std::format(
-              "mir verify: {} calls the operation \"{}\" of type {} "
-              "(expression {} of its block), which that type cannot have -- "
-              "please report this as a bug",
-              describe(), support::ValueOperationName(target->answers),
-              target->type.value, id.value));
+              "mir verify: {} asks the library's \"{}\" of a value of type "
+              "{} (expression {} of its block), an operation that type "
+              "states as its own -- please report this as a bug",
+              describe(), support::ValueOperationName(*fn), asked.value,
+              id.value));
     }
-    if (target != nullptr) {
-      VerifyCallOfDeclaredOperation(unit, block, *call, *target, [&] {
-        return std::format(
-            "{} calls the operation \"{}\" of type {} (expression {} of "
-            "its block)",
+  }
+  const auto* target = std::get_if<TypeOperationTarget>(&direct->target);
+  if (target == nullptr) {
+    return;
+  }
+  if (!TypeOperationKindOf(unit, target->type, target->answers).has_value()) {
+    throw InternalError(
+        std::format(
+            "mir verify: {} calls the operation \"{}\" of type {} "
+            "(expression {} of its block), which that type cannot have -- "
+            "please report this as a bug",
             describe(), support::ValueOperationName(target->answers),
-            target->type.value, id.value);
-      });
-    }
+            target->type.value, id.value));
   }
-  for (const BlockId id : block.child_scopes.Ids()) {
-    VerifyTypeOperationCalls(unit, block.child_scopes.Get(id), describe);
-  }
+  VerifyCallOfDeclaredOperation(unit, block, *call, *target, [&] {
+    return std::format(
+        "{} calls the operation \"{}\" of type {} (expression {} of "
+        "its block)",
+        describe(), support::ValueOperationName(target->answers),
+        target->type.value, id.value);
+  });
 }
 
 // A tag is read of a tagged union, and a union value holds one of the members
 // its type declares (LRM 7.3, 7.3.2).
 void VerifyUnionValues(
-    const CompilationUnit& unit, const Block& block, const auto& describe) {
-  for (const ExprId id : block.exprs.Ids()) {
-    const Expr& expr = block.exprs.Get(id);
-    if (const auto* read = std::get_if<DiscriminantExpr>(&expr.data);
-        read != nullptr &&
-        !IsTaggedUnion(unit, block.exprs.Get(read->tagged).type)) {
+    const CompilationUnit& unit, const Block& block, ExprId id,
+    const Expr& expr, const auto& describe) {
+  if (const auto* read = std::get_if<DiscriminantExpr>(&expr.data);
+      read != nullptr &&
+      !IsTaggedUnion(unit, block.exprs.Get(read->tagged).type)) {
+    throw InternalError(
+        std::format(
+            "mir verify: {} reads a tag of something that is no tagged union "
+            "(expression {} of its block) -- please report this as a bug",
+            describe(), id.value));
+  }
+  // A tagged union is built holding a member it has; an untagged union is
+  // built as its one storage (LRM 7.3, 7.3.2).
+  if (const auto* built = std::get_if<TaggedUnionExpr>(&expr.data)) {
+    const std::optional<std::span<const TypeId>> members =
+        OverlaidMembers(unit, expr.type);
+    if (!IsTaggedUnion(unit, expr.type) ||
+        built->member.value >= members->size()) {
       throw InternalError(
           std::format(
-              "mir verify: {} reads a tag of something that is no tagged union "
-              "(expression {} of its block) -- please report this as a bug",
+              "mir verify: {} builds a union holding a member, of a type "
+              "that is no tagged union or has no such member (expression {} "
+              "of its block) -- please report this as a bug",
               describe(), id.value));
     }
-    // A tagged union is built holding a member it has; an untagged union is
-    // built as its one storage (LRM 7.3, 7.3.2).
-    if (const auto* built = std::get_if<TaggedUnionExpr>(&expr.data)) {
-      const std::optional<std::span<const TypeId>> members =
-          OverlaidMembers(unit, expr.type);
-      if (!IsTaggedUnion(unit, expr.type) ||
-          built->member.value >= members->size()) {
-        throw InternalError(
-            std::format(
-                "mir verify: {} builds a union holding a member, of a type "
-                "that is no tagged union or has no such member (expression {} "
-                "of its block) -- please report this as a bug",
-                describe(), id.value));
-      }
-    }
-  }
-  for (const BlockId id : block.child_scopes.Ids()) {
-    VerifyUnionValues(unit, block.child_scopes.Get(id), describe);
   }
 }
 
@@ -1050,68 +1011,60 @@ auto StartsAtAnOrdinal(std::optional<support::PartSelection> selects) -> bool {
 // position (LRM 7.4.5, 11.5.1). One left in its own type would have every
 // consumer convert it, each by a rule of its own.
 void VerifyOrdinals(
-    const CompilationUnit& unit, const Block& block, const auto& describe) {
-  for (const ExprId id : block.exprs.Ids()) {
-    const Expr& expr = block.exprs.Get(id);
-    // A subscript is a machine integer into a machine array, and names an
-    // element at the array's element type.
-    if (const auto* element = std::get_if<IndexExpr>(&expr.data)) {
-      const auto* array =
-          unit.types.Get(block.exprs.Get(element->receiver).type)
-              .As<MachineArrayType>();
-      if (array == nullptr ||
-          !unit.types.Get(block.exprs.Get(element->index).type)
-               .Is<MachineIntType>() ||
-          array->element != expr.type) {
-        throw InternalError(
-            std::format(
-                "mir verify: {} holds {} (expression {} of its block), which "
-                "is no element of a machine array at a machine integer -- "
-                "please report this as a bug",
-                describe(), Describe(expr.data), id.value));
-      }
-      continue;
+    const CompilationUnit& unit, const Block& block, ExprId id,
+    const Expr& expr, const auto& describe) {
+  // A subscript is a machine integer into a machine array, and names an
+  // element at the array's element type.
+  if (const auto* element = std::get_if<IndexExpr>(&expr.data)) {
+    const auto* array = unit.types.Get(block.exprs.Get(element->receiver).type)
+                            .As<MachineArrayType>();
+    if (array == nullptr ||
+        !unit.types.Get(block.exprs.Get(element->index).type)
+             .Is<MachineIntType>() ||
+        array->element != expr.type) {
+      throw InternalError(
+          std::format(
+              "mir verify: {} holds {} (expression {} of its block), which "
+              "is no element of a machine array at a machine integer -- "
+              "please report this as a bug",
+              describe(), Describe(expr.data), id.value));
     }
-    // Where bits start is a position, as every ordinal is (LRM 11.5.1).
-    if (const auto* slice = std::get_if<SliceExpr>(&expr.data)) {
-      if (!IsPositionType(unit.types, block.exprs.Get(slice->start).type)) {
-        throw InternalError(
-            std::format(
-                "mir verify: {} holds {} (expression {} of its block), whose "
-                "start is an ordinal stated in a type other than the position "
-                "type -- please report this as a bug",
-                describe(), Describe(expr.data), id.value));
-      }
-      continue;
-    }
-    const auto* call = std::get_if<CallExpr>(&expr.data);
-    if (call == nullptr) {
-      continue;
-    }
-    const std::optional<support::BuiltinFn> entry = DirectBuiltinFn(*call);
-    if (!entry.has_value()) {
-      continue;
-    }
-    const support::RuntimeEntry declared = support::RuntimeEntryOf(*entry);
-    const std::size_t leading =
-        CalleeReceiver(call->callee).has_value() ? 1 : 0;
-    for (std::size_t i = 0; i < call->arguments.size(); ++i) {
-      const bool ordinal = ReadsAnOrdinal(declared.operands.At(leading + i)) ||
-                           (i == 0 && StartsAtAnOrdinal(declared.selects));
-      if (ordinal &&
-          !IsPositionType(
-              unit.types, block.exprs.Get(call->arguments[i]).type)) {
-        throw InternalError(
-            std::format(
-                "mir verify: {} holds {} (expression {} of its block), whose "
-                "operand {} is an ordinal stated in a type other than the "
-                "position type -- please report this as a bug",
-                describe(), Describe(expr.data), id.value, i));
-      }
-    }
+    return;
   }
-  for (const BlockId id : block.child_scopes.Ids()) {
-    VerifyOrdinals(unit, block.child_scopes.Get(id), describe);
+  // Where bits start is a position, as every ordinal is (LRM 11.5.1).
+  if (const auto* slice = std::get_if<SliceExpr>(&expr.data)) {
+    if (!IsPositionType(unit.types, block.exprs.Get(slice->start).type)) {
+      throw InternalError(
+          std::format(
+              "mir verify: {} holds {} (expression {} of its block), whose "
+              "start is an ordinal stated in a type other than the position "
+              "type -- please report this as a bug",
+              describe(), Describe(expr.data), id.value));
+    }
+    return;
+  }
+  const auto* call = std::get_if<CallExpr>(&expr.data);
+  if (call == nullptr) {
+    return;
+  }
+  const std::optional<support::BuiltinFn> entry = DirectBuiltinFn(*call);
+  if (!entry.has_value()) {
+    return;
+  }
+  const support::RuntimeEntry declared = support::RuntimeEntryOf(*entry);
+  const std::size_t leading = CalleeReceiver(call->callee).has_value() ? 1 : 0;
+  for (std::size_t i = 0; i < call->arguments.size(); ++i) {
+    const bool ordinal = ReadsAnOrdinal(declared.operands.At(leading + i)) ||
+                         (i == 0 && StartsAtAnOrdinal(declared.selects));
+    if (ordinal &&
+        !IsPositionType(unit.types, block.exprs.Get(call->arguments[i]).type)) {
+      throw InternalError(
+          std::format(
+              "mir verify: {} holds {} (expression {} of its block), whose "
+              "operand {} is an ordinal stated in a type other than the "
+              "position type -- please report this as a bug",
+              describe(), Describe(expr.data), id.value, i));
+    }
   }
 }
 
@@ -1189,138 +1142,129 @@ auto ReachesReadOnly(const Type& pointer) -> bool {
 // allocation function or the reserved placement form, which only a
 // new-expression reaches, or a constructor, which only a construction reaches.
 void VerifyEntryDeclarations(
-    const CompilationUnit& unit, const Block& block, const auto& describe) {
-  const auto refuse = [&](ExprId id, std::string_view what) {
+    const CompilationUnit& unit, const Block& block, ExprId id,
+    const Expr& expr, const auto& describe) {
+  const auto refuse = [&](std::string_view what) {
     throw InternalError(
         std::format(
             "mir verify: {} holds {} (expression {} of its block), which {} -- "
             "please report this as a bug",
-            describe(), Describe(block.exprs.Get(id).data), id.value, what));
+            describe(), Describe(expr.data), id.value, what));
   };
-  const auto type_of = [&](ExprId id) -> const Type& {
-    return unit.types.Get(block.exprs.Get(id).type);
+  const auto* call = std::get_if<CallExpr>(&expr.data);
+  if (call == nullptr) {
+    return;
+  }
+  const std::optional<support::BuiltinFn> entry = DirectBuiltinFn(*call);
+  if (!entry.has_value()) {
+    return;
+  }
+  const support::RuntimeEntry declared = support::RuntimeEntryOf(*entry);
+  const std::optional<std::string_view> refusal = std::visit(
+      Overloaded{
+          [](const support::FreeFunction&) -> std::optional<std::string_view> {
+            return std::nullopt;
+          },
+          [](const support::Method&) -> std::optional<std::string_view> {
+            return std::nullopt;
+          },
+          [](const support::StaticFactory&) -> std::optional<std::string_view> {
+            return std::nullopt;
+          },
+          [](const support::AllocationFunction&)
+              -> std::optional<std::string_view> {
+            return "calls an allocation function, which only a "
+                   "new-expression reaches";
+          },
+          [](const support::ReservedPlacementForm&)
+              -> std::optional<std::string_view> {
+            return "calls the reserved placement form, which only a "
+                   "new-expression reaches";
+          },
+          [](const support::Constructor&) -> std::optional<std::string_view> {
+            return "calls a constructor, which only a construction reaches";
+          }},
+      declared.declaration);
+  if (refusal.has_value()) {
+    refuse(*refusal);
+  }
+  const std::optional<ExprId> receiver = CalleeReceiver(call->callee);
+  const std::optional<ExprId> first = FirstOperand(*call);
+  if (first.has_value() &&
+      EntryOver(unit, *entry, block.exprs.Get(*first).type) != *entry) {
+    refuse(
+        "names an entry over values of several kinds where another is "
+        "stated for its first operand");
+  }
+  // An entry answering a reference -- into its receiver, or to what the
+  // wrapper it is taken on holds -- is typed as that reference, at the
+  // mutability the entry answers it with, so its dereference is the part or
+  // the contents and the access made there is the entry's.
+  const Type& answered = unit.types.Get(expr.type);
+  const auto typed_as_reference = [&](bool read_only) {
+    if (!answered.Is<ReferenceType>() ||
+        ReachesReadOnly(answered) != read_only) {
+      refuse("answers a reference and is typed as something else");
+    }
   };
-  for (const ExprId id : block.exprs.Ids()) {
-    const auto* call = std::get_if<CallExpr>(&block.exprs.Get(id).data);
-    if (call == nullptr) {
-      continue;
-    }
-    const std::optional<support::BuiltinFn> entry = DirectBuiltinFn(*call);
-    if (!entry.has_value()) {
-      continue;
-    }
-    const support::RuntimeEntry declared = support::RuntimeEntryOf(*entry);
-    const std::optional<std::string_view> refusal = std::visit(
-        Overloaded{
-            [](const support::FreeFunction&)
-                -> std::optional<std::string_view> { return std::nullopt; },
-            [](const support::Method&) -> std::optional<std::string_view> {
-              return std::nullopt;
-            },
-            [](const support::StaticFactory&)
-                -> std::optional<std::string_view> { return std::nullopt; },
-            [](const support::AllocationFunction&)
-                -> std::optional<std::string_view> {
-              return "calls an allocation function, which only a "
-                     "new-expression reaches";
-            },
-            [](const support::ReservedPlacementForm&)
-                -> std::optional<std::string_view> {
-              return "calls the reserved placement form, which only a "
-                     "new-expression reaches";
-            },
-            [](const support::Constructor&) -> std::optional<std::string_view> {
-              return "calls a constructor, which only a construction reaches";
-            }},
-        declared.declaration);
-    if (refusal.has_value()) {
-      refuse(id, *refusal);
-    }
-    const std::optional<ExprId> receiver = CalleeReceiver(call->callee);
-    const std::optional<ExprId> first = FirstOperand(*call);
-    if (first.has_value() &&
-        EntryOver(unit, *entry, block.exprs.Get(*first).type) != *entry) {
-      refuse(
-          id,
-          "names an entry over values of several kinds where another is "
-          "stated for its first operand");
-    }
-    // An entry answering a reference -- into its receiver, or to what the
-    // wrapper it is taken on holds -- is typed as that reference, at the
-    // mutability the entry answers it with, so its dereference is the part or
-    // the contents and the access made there is the entry's.
-    const Type& answered = unit.types.Get(block.exprs.Get(id).type);
-    const auto typed_as_reference = [&](bool read_only) {
-      if (!answered.Is<ReferenceType>() ||
-          ReachesReadOnly(answered) != read_only) {
-        refuse(id, "answers a reference and is typed as something else");
-      }
-    };
-    switch (declared.answer) {
-      case support::EntryAnswer::kReadOnlyReferenceIntoTheReceiver:
-      case support::EntryAnswer::kReferenceToContents:
-      case support::EntryAnswer::kReferenceToSampledContents:
-        typed_as_reference(true);
-        break;
-      case support::EntryAnswer::kMutableReferenceIntoTheReceiver:
-        typed_as_reference(false);
-        break;
-      case support::EntryAnswer::kNewValue:
-        break;
-    }
-    // An operation over integral values states what it takes in its own
-    // declaration, which the folder and each target read.
-    if (declared.integral.has_value()) {
-      continue;
-    }
-    const std::size_t leading = receiver.has_value() ? 1 : 0;
-    for (std::size_t i = 0; i < call->arguments.size(); ++i) {
-      switch (declared.operands.At(leading + i)) {
-        case support::OperandReading::kMachine:
-          if (type_of(call->arguments[i]).IsIntegral()) {
-            refuse(
-                id,
-                "hands an integral value to an entry that reads that operand "
-                "as a machine value");
-          }
-          break;
-        case support::OperandReading::kHeld:
-        case support::OperandReading::kBits:
-        case support::OperandReading::kNumber:
-        case support::OperandReading::kPosition:
-        case support::OperandReading::kTyped:
-        case support::OperandReading::kKey:
-          break;
-      }
-    }
-    if (!receiver.has_value()) {
-      continue;
-    }
-    const bool keyed = ValueNamedBy(unit.types, block.exprs.Get(*receiver).type)
-                           .IndexType()
-                           .has_value();
-    switch (ReceiverReachOf(declared.operands.At(1))) {
-      case ReceiverReach::kAny:
-        break;
-      case ReceiverReach::kNumbered:
-        if (keyed) {
+  switch (declared.answer) {
+    case support::EntryAnswer::kReadOnlyReferenceIntoTheReceiver:
+    case support::EntryAnswer::kReferenceToContents:
+    case support::EntryAnswer::kReferenceToSampledContents:
+      typed_as_reference(true);
+      break;
+    case support::EntryAnswer::kMutableReferenceIntoTheReceiver:
+      typed_as_reference(false);
+      break;
+    case support::EntryAnswer::kNewValue:
+      break;
+  }
+  // An operation over integral values states what it takes in its own
+  // declaration, which the folder and each target read.
+  if (declared.integral.has_value()) {
+    return;
+  }
+  const std::size_t leading = receiver.has_value() ? 1 : 0;
+  for (std::size_t i = 0; i < call->arguments.size(); ++i) {
+    switch (declared.operands.At(leading + i)) {
+      case support::OperandReading::kMachine:
+        if (unit.types.Get(block.exprs.Get(call->arguments[i]).type)
+                .IsIntegral()) {
           refuse(
-              id,
-              "reaches by a position into an associative array, which is "
-              "reached by a key");
+              "hands an integral value to an entry that reads that operand "
+              "as a machine value");
         }
         break;
-      case ReceiverReach::kKeyed:
-        if (!keyed) {
-          refuse(
-              id,
-              "reaches by a key into something that is no associative array");
-        }
+      case support::OperandReading::kHeld:
+      case support::OperandReading::kBits:
+      case support::OperandReading::kNumber:
+      case support::OperandReading::kPosition:
+      case support::OperandReading::kTyped:
+      case support::OperandReading::kKey:
         break;
     }
   }
-  for (const BlockId id : block.child_scopes.Ids()) {
-    VerifyEntryDeclarations(unit, block.child_scopes.Get(id), describe);
+  if (!receiver.has_value()) {
+    return;
+  }
+  const bool keyed = ValueNamedBy(unit.types, block.exprs.Get(*receiver).type)
+                         .IndexType()
+                         .has_value();
+  switch (ReceiverReachOf(declared.operands.At(1))) {
+    case ReceiverReach::kAny:
+      break;
+    case ReceiverReach::kNumbered:
+      if (keyed) {
+        refuse(
+            "reaches by a position into an associative array, which is "
+            "reached by a key");
+      }
+      break;
+    case ReceiverReach::kKeyed:
+      if (!keyed) {
+        refuse("reaches by a key into something that is no associative array");
+      }
+      break;
   }
 }
 
@@ -1397,75 +1341,68 @@ auto PlaceAnAccessWrites(
 // and whose referent may be the element default every read of its type shares
 // (LRM 7.4.5), and which a `const ref` formal is (LRM 13.5.2).
 void VerifyWritesLandInWritableStorage(
-    const CompilationUnit& unit, const Block& block, const auto& describe) {
-  for (const ExprId id : block.exprs.Ids()) {
-    const Expr& expr = block.exprs.Get(id);
-    std::optional<ExprId> reached;
-    if (const auto* write = std::get_if<AssignExpr>(&expr.data)) {
-      if (!IsPlace(block.exprs.Get(write->target).data)) {
-        throw InternalError(
-            std::format(
-                "mir verify: {} assigns to {} (expression {} of its block), "
-                "which names no place -- please report this as a bug",
-                describe(), Describe(block.exprs.Get(write->target).data),
-                write->target.value));
-      }
-      reached = write->target;
-    } else if (const auto* call = std::get_if<CallExpr>(&expr.data)) {
-      const std::optional<support::BuiltinFn> entry = DirectBuiltinFn(*call);
-      if (entry.has_value() &&
-          support::RuntimeEntryOf(*entry).mutates_receiver) {
-        reached = CalleeReceiver(call->callee);
-      } else if (entry.has_value()) {
-        reached = PlaceAnAccessWrites(unit, block, id, *call, *entry, describe);
-      }
+    const CompilationUnit& unit, const Block& block, ExprId id,
+    const Expr& expr, const auto& describe) {
+  std::optional<ExprId> reached;
+  if (const auto* write = std::get_if<AssignExpr>(&expr.data)) {
+    if (!IsPlace(block.exprs.Get(write->target).data)) {
+      throw InternalError(
+          std::format(
+              "mir verify: {} assigns to {} (expression {} of its block), "
+              "which names no place -- please report this as a bug",
+              describe(), Describe(block.exprs.Get(write->target).data),
+              write->target.value));
     }
-    // A field is written through the object it is reached on, a selected part
-    // through the whole it is selected from, and what a reference is
-    // dereferenced to through that reference; a write lands through each.
-    while (reached.has_value()) {
-      const ExprData& data = block.exprs.Get(*reached).data;
-      if (const auto* field = std::get_if<FieldAccessExpr>(&data)) {
-        reached = field->receiver;
-      } else if (const auto* slice = std::get_if<SliceExpr>(&data)) {
-        reached = slice->receiver;
-      } else if (const auto* element = std::get_if<IndexExpr>(&data)) {
-        reached = element->receiver;
-      } else if (const auto* opened = std::get_if<DerefExpr>(&data)) {
-        const Type& through =
-            unit.types.Get(block.exprs.Get(opened->pointer).type);
-        if (ReachesReadOnly(through)) {
-          throw InternalError(
-              std::format(
-                  "mir verify: {} writes through a read-only reference "
-                  "(expression {} of its block) -- please report this as a bug",
-                  describe(), id.value));
-        }
-        // Storage a capability wrapper stands for is written through a write
-        // opened on the wrapper, which is what tells whoever waits on it and
-        // keeps what an interval needs of it (LRM 4.3, 9.2.2.2); a
-        // write landing in it any other way would do neither.
-        if (through.DereferenceReaches() ==
-            support::DereferenceReaches::kStorage) {
-          throw InternalError(
-              std::format(
-                  "mir verify: {} writes into what a capability wrapper holds "
-                  "without opening a write on it (expression {} of its block) "
-                  "-- please report this as a bug",
-                  describe(), id.value));
-        }
-        reached = opened->pointer;
-      } else if (
-          const std::optional<ExprId> whole = SelectedFrom(block, *reached)) {
-        reached = whole;
-      } else {
-        break;
-      }
+    reached = write->target;
+  } else if (const auto* call = std::get_if<CallExpr>(&expr.data)) {
+    const std::optional<support::BuiltinFn> entry = DirectBuiltinFn(*call);
+    if (entry.has_value() && support::RuntimeEntryOf(*entry).mutates_receiver) {
+      reached = CalleeReceiver(call->callee);
+    } else if (entry.has_value()) {
+      reached = PlaceAnAccessWrites(unit, block, id, *call, *entry, describe);
     }
   }
-  for (const BlockId id : block.child_scopes.Ids()) {
-    VerifyWritesLandInWritableStorage(
-        unit, block.child_scopes.Get(id), describe);
+  // A field is written through the object it is reached on, a selected part
+  // through the whole it is selected from, and what a reference is
+  // dereferenced to through that reference; a write lands through each.
+  while (reached.has_value()) {
+    const ExprData& data = block.exprs.Get(*reached).data;
+    if (const auto* field = std::get_if<FieldAccessExpr>(&data)) {
+      reached = field->receiver;
+    } else if (const auto* slice = std::get_if<SliceExpr>(&data)) {
+      reached = slice->receiver;
+    } else if (const auto* element = std::get_if<IndexExpr>(&data)) {
+      reached = element->receiver;
+    } else if (const auto* opened = std::get_if<DerefExpr>(&data)) {
+      const Type& through =
+          unit.types.Get(block.exprs.Get(opened->pointer).type);
+      if (ReachesReadOnly(through)) {
+        throw InternalError(
+            std::format(
+                "mir verify: {} writes through a read-only reference "
+                "(expression {} of its block) -- please report this as a bug",
+                describe(), id.value));
+      }
+      // Storage a capability wrapper stands for is written through a write
+      // opened on the wrapper, which is what tells whoever waits on it and
+      // keeps what an interval needs of it (LRM 4.3, 9.2.2.2); a
+      // write landing in it any other way would do neither.
+      if (through.DereferenceReaches() ==
+          support::DereferenceReaches::kStorage) {
+        throw InternalError(
+            std::format(
+                "mir verify: {} writes into what a capability wrapper holds "
+                "without opening a write on it (expression {} of its block) "
+                "-- please report this as a bug",
+                describe(), id.value));
+      }
+      reached = opened->pointer;
+    } else if (
+        const std::optional<ExprId> whole = SelectedFrom(block, *reached)) {
+      reached = whole;
+    } else {
+      return;
+    }
   }
 }
 
@@ -1795,279 +1732,6 @@ auto PositionsOf(const CompilationUnit& unit, TypeId type)
           describe(), what, DumpType(unit, handed), DumpType(unit, expected)));
 }
 
-// Every value an expression of `block` hands to something of a type it states
-// is a value of that type: what an assignment writes and its target, what a
-// whole write through a wrapper writes and what the wrapper holds, an arm of a
-// choice, the value a block ends
-// with, code named as a value, a constant named at its own type, what a
-// capture is built from, a part of a
-// composite, a view and the array it is built from, an argument of a
-// callable this unit holds, and the call of one, which answers what the
-// callable returns. Each block is asked on its own.
-void VerifyExprsMeetTheirTypes(
-    const CompilationUnit& unit, Phase phase, const Block& block,
-    const auto& describe) {
-  const auto refuse = [&](std::string_view what, TypeId expected,
-                          TypeId handed) {
-    RefuseValueOfType(unit, what, expected, handed, describe);
-  };
-  for (const ExprId id : block.exprs.Ids()) {
-    const Expr& expr = block.exprs.Get(id);
-    const auto* call = std::get_if<CallExpr>(&expr.data);
-    if (const auto* write = std::get_if<AssignExpr>(&expr.data);
-        write != nullptr &&
-        TypeOf(block, write->target) != TypeOf(block, write->value)) {
-      refuse(
-          "an assignment's target", TypeOf(block, write->target),
-          TypeOf(block, write->value));
-    }
-    // A whole write hands its storage values of the type it holds: the value,
-    // and for a three-state driver the enable beside it.
-    if (const std::optional<support::BuiltinFn> fn =
-            call != nullptr ? DirectBuiltinFn(*call) : std::nullopt;
-        fn == support::BuiltinFn::kSet ||
-        fn == support::BuiltinFn::kSetWithEnable) {
-      const TypeId held =
-          unit.types.Get(TypeOf(block, *CalleeReceiver(call->callee)))
-              .ValueType();
-      for (const ExprId argument : call->arguments) {
-        if (TypeOf(block, argument) != held) {
-          refuse("a whole write's storage", held, TypeOf(block, argument));
-        }
-      }
-    }
-    if (const auto* reference = std::get_if<ReferenceExpr>(&expr.data)) {
-      if (const auto* named = std::get_if<ConstantRef>(&reference->target)) {
-        const TypeId held = unit.constants.Get(named->constant).type;
-        if (held != expr.type) {
-          refuse("a constant it names", held, expr.type);
-        }
-      }
-      if (const auto* named = std::get_if<StaticDataRef>(&reference->target)) {
-        const TypeId held =
-            StaticDataTypeOf(unit, unit.static_data.Get(named->data));
-        if (held != expr.type) {
-          refuse("a static datum it names", held, expr.type);
-        }
-      }
-    }
-    if (const auto* cast = std::get_if<CastExpr>(&expr.data);
-        cast != nullptr &&
-        !CastReadsAsAnother(
-            unit.types, TypeOf(block, cast->operand), expr.type)) {
-      throw InternalError(
-          std::format(
-              "mir verify: {} casts a value of type {} to type {}, which a "
-              "cast does not join -- please report this as a bug",
-              describe(), DumpType(unit, TypeOf(block, cast->operand)),
-              DumpType(unit, expr.type)));
-    }
-    // An address moved by a count stays an address of what it pointed at, and
-    // the count is a machine integer ([expr.add]).
-    if (const auto* moved = std::get_if<BinaryExpr>(&expr.data);
-        moved != nullptr &&
-        unit.types.Get(TypeOf(block, moved->lhs)).Is<PointerType>() &&
-        MovesAnAddress(moved->op)) {
-      if (!unit.types.Get(TypeOf(block, moved->rhs)).Is<MachineIntType>()) {
-        throw InternalError(
-            std::format(
-                "mir verify: {} moves an address by a value of type {}, which "
-                "is no machine integer -- please report this as a bug",
-                describe(), DumpType(unit, TypeOf(block, moved->rhs))));
-      }
-      if (expr.type != TypeOf(block, moved->lhs)) {
-        refuse("a moved address", TypeOf(block, moved->lhs), expr.type);
-      }
-    }
-    // A value taken out of storage is of the type the storage held.
-    if (call != nullptr &&
-        DirectBuiltinFn(*call) == support::BuiltinFn::kPtrRead) {
-      const auto* storage =
-          call->arguments.size() == 1
-              ? unit.types.Get(TypeOf(block, call->arguments.front()))
-                    .As<PointerType>()
-              : nullptr;
-      if (storage == nullptr ||
-          storage->ownership != PointerOwnership::kBorrowed) {
-        throw InternalError(
-            std::format(
-                "mir verify: {} takes a value out of other than one address "
-                "owning nothing -- please report this as a bug",
-                describe()));
-      }
-      if (storage->pointee != expr.type) {
-        refuse("a value taken out of storage", storage->pointee, expr.type);
-      }
-    }
-    if (const auto* choice = std::get_if<ConditionalExpr>(&expr.data)) {
-      for (const ExprId arm : {choice->then_value, choice->else_value}) {
-        if (TypeOf(block, arm) != expr.type) {
-          refuse("an arm of a choice", expr.type, TypeOf(block, arm));
-        }
-      }
-    }
-    if (const auto* steps = std::get_if<BlockExpr>(&expr.data)) {
-      const Block& inner = block.child_scopes.Get(steps->scope);
-      if (TypeOf(inner, steps->value) != expr.type) {
-        refuse(
-            "the value a block ends with", expr.type,
-            TypeOf(inner, steps->value));
-      }
-    }
-    if (const auto* composite = std::get_if<CompositeExpr>(&expr.data)) {
-      const std::optional<std::vector<TypeId>> held =
-          PositionsOf(unit, expr.type);
-      if (!held.has_value()) {
-        throw InternalError(
-            std::format(
-                "mir verify: {} builds a composite of a type with no "
-                "positions, {} -- please report this as a bug",
-                describe(), DumpType(unit, expr.type)));
-      }
-      const std::vector<TypeId>& positions = *held;
-      if (positions.size() != composite->parts.size()) {
-        throw InternalError(
-            std::format(
-                "mir verify: {} builds a composite of type {} from {} parts "
-                "for {} positions -- please report this as a bug",
-                describe(), DumpType(unit, expr.type), composite->parts.size(),
-                positions.size()));
-      }
-      for (std::size_t i = 0; i < positions.size(); ++i) {
-        if (TypeOf(block, composite->parts[i]) != positions[i]) {
-          refuse(
-              "a part of a composite", positions[i],
-              TypeOf(block, composite->parts[i]));
-        }
-      }
-    }
-    // Code named as a value is of the type the code has, as a C function's
-    // name is; reading it at another prototype is a cast.
-    if (const auto* named = std::get_if<ReferenceExpr>(&expr.data)) {
-      if (const CallableCode* code = CodeNamed(unit, named->target, describe);
-          code != nullptr && expr.type != FunctionTypeOf(unit.types, *code)) {
-        throw InternalError(
-            std::format(
-                "mir verify: {} names code of type {} at type {} -- please "
-                "report this as a bug",
-                describe(), DumpType(unit, FunctionTypeOf(unit.types, *code)),
-                DumpType(unit, expr.type)));
-      }
-    }
-    if (const auto* closure = std::get_if<ClosureExpr>(&expr.data)) {
-      const ClosureDecl& decl = unit.GetClosure(closure->closure);
-      for (const FieldInit& init : closure->field_inits) {
-        const TypeId field = decl.fields.Get(init.target).type;
-        if (TypeOf(block, init.value) != field) {
-          refuse("a capture", field, TypeOf(block, init.value));
-        }
-      }
-    }
-    if (call == nullptr) {
-      continue;
-    }
-    // A view is built from a borrowed, read-only address of the array it
-    // views, whose entries are of the type the view's are.
-    if (const auto* span = unit.types.Get(expr.type).As<MachineSpanType>();
-        span != nullptr && std::holds_alternative<Construct>(call->callee)) {
-      const auto* pointer =
-          call->arguments.size() == 1
-              ? unit.types.Get(TypeOf(block, call->arguments.front()))
-                    .As<PointerType>()
-              : nullptr;
-      const auto* viewed =
-          pointer != nullptr &&
-                  pointer->ownership == PointerOwnership::kBorrowed &&
-                  pointer->mutability == support::Mutability::kReadOnly
-              ? unit.types.Get(pointer->pointee).As<MachineArrayType>()
-              : nullptr;
-      if (viewed == nullptr || viewed->element != span->element) {
-        throw InternalError(
-            std::format(
-                "mir verify: {} builds a view of type {} from other than the "
-                "read-only address of an array of its entries -- please report "
-                "this as a bug",
-                describe(), DumpType(unit, expr.type)));
-      }
-      continue;
-    }
-    const CallableCode* callee = nullptr;
-    // A direct call answers what the code it enters returns; a construction
-    // enters its object's constructor and answers the object.
-    if (const auto* direct = std::get_if<Direct>(&call->callee)) {
-      // A behavior its class leaves to what extends it has no body anywhere
-      // (LRM 8.21), so only a dispatching call reaches it.
-      if (const auto* target = std::get_if<CallableTarget>(&direct->target);
-          target != nullptr && std::holds_alternative<LeftAbstract>(FormOf(
-                                   unit.callables.Get(target->callable)))) {
-        throw InternalError(
-            std::format(
-                "mir verify: {} calls directly a method its class leaves to "
-                "what extends it -- please report this as a bug",
-                describe()));
-      }
-      callee = CodeEntered(unit, *direct);
-      if (callee != nullptr && expr.type != callee->result_type) {
-        throw InternalError(
-            std::format(
-                "mir verify: {} calls a callable that answers type {} as "
-                "though it answered type {} -- please report this as a bug",
-                describe(), DumpType(unit, callee->result_type),
-                DumpType(unit, expr.type)));
-      }
-    } else if (
-        std::holds_alternative<Construct>(call->callee) &&
-        unit.types.Get(expr.type).Is<ObjectType>()) {
-      const std::optional<CallableId>& constructor =
-          unit.CallablesOf(unit.types.Get(expr.type).Get<ObjectType>().of)
-              .constructor;
-      if (constructor.has_value()) {
-        callee = CodeHeld(unit, *constructor);
-      }
-    }
-    // What the call's arguments meet: the parameters of the code the unit
-    // states the callee with, or, for code reached through an address, what
-    // its type states.
-    // Where the callee reports at its caller, the location it is handed is
-    // stated by the conversion into the legalized phase, so a unit as built
-    // hands every argument but that one.
-    std::vector<TypeId> parameters;
-    if (callee != nullptr) {
-      for (const LocalId param : callee->params) {
-        const bool stated_later =
-            phase == Phase::kBuilt && param == callee->caller_location;
-        if (param != callee->receiver && !stated_later) {
-          parameters.push_back(callee->locals.Get(param).type);
-        }
-      }
-    } else if (const auto* indirect = std::get_if<Indirect>(&call->callee)) {
-      const Type& code_type = unit.types.Get(TypeOf(block, indirect->code));
-      if (!code_type.Is<MachineFunctionType>()) {
-        continue;
-      }
-      parameters = code_type.Get<MachineFunctionType>().params;
-    } else {
-      continue;
-    }
-    if (parameters.size() != call->arguments.size()) {
-      throw InternalError(
-          std::format(
-              "mir verify: {} calls a callable with {} arguments where it "
-              "takes {} ({}, expression {} of its block) -- please report "
-              "this as a bug",
-              describe(), call->arguments.size(), parameters.size(),
-              Describe(expr.data), id.value));
-    }
-    for (std::size_t i = 0; i < parameters.size(); ++i) {
-      if (TypeOf(block, call->arguments[i]) != parameters[i]) {
-        refuse(
-            "an argument of a callable", parameters[i],
-            TypeOf(block, call->arguments[i]));
-      }
-    }
-  }
-}
-
 // Every value handed to something of a type it states is a value of that
 // type, as an assignment-like context converts its value to its target's type
 // (LRM 10.8): what each expression hands over, a local's initializer, and what
@@ -2077,66 +1741,320 @@ void VerifyExprsMeetTheirTypes(
 // whose storage may hold none, and not of an address, which only its
 // declaration binds and so would never come to hold one.
 void VerifyValuesMeetTheirTypes(
-    const CompilationUnit& unit, Phase phase, const CallableCode& code,
-    const Block& block, const auto& describe) {
-  const Type& result = unit.types.Get(code.result_type);
-  const auto* coroutine = result.As<CoroutineType>();
-  const TypeId answered =
-      coroutine != nullptr ? coroutine->payload : code.result_type;
-  for (const Stmt& stmt : block.stmts) {
-    if (const auto* decl = std::get_if<LocalDeclStmt>(&stmt.data)) {
-      const TypeId declared = code.locals.Get(decl->target).type;
-      if (!decl->init.has_value()) {
-        if (!IsMachineData(unit, declared) ||
-            unit.types.Get(declared).IsReferenceOrPointerLike()) {
-          throw InternalError(
-              std::format(
-                  "mir verify: {} declares a local of type {} with no value, "
-                  "which only machine data written after its declaration may "
-                  "be -- please report this as a bug",
-                  describe(), DumpType(unit, declared)));
-        }
-      } else if (TypeOf(block, *decl->init) != declared) {
-        RefuseValueOfType(
-            unit, "a local's initializer", declared, TypeOf(block, *decl->init),
-            describe);
-      }
-    }
-    if (const auto* returned = std::get_if<ReturnStmt>(&stmt.data)) {
-      // A body stating a result answers one on every way out of it, so a
-      // return handing back nothing belongs only to a body stating none.
-      if (!returned->value.has_value() && answered != unit.builtins.void_type) {
+    const CompilationUnit& unit, const CallableCode& code, const Block& block,
+    const Stmt& stmt, const auto& describe) {
+  if (const auto* decl = std::get_if<LocalDeclStmt>(&stmt.data)) {
+    const TypeId declared = code.locals.Get(decl->target).type;
+    if (!decl->init.has_value()) {
+      if (!IsMachineData(unit, declared) ||
+          unit.types.Get(declared).IsReferenceOrPointerLike()) {
         throw InternalError(
             std::format(
-                "mir verify: {} returns nothing where it states type {} -- "
-                "please report this as a bug",
-                describe(), DumpType(unit, answered)));
+                "mir verify: {} declares a local of type {} with no value, "
+                "which only machine data written after its declaration may "
+                "be -- please report this as a bug",
+                describe(), DumpType(unit, declared)));
       }
-      if (returned->value.has_value() &&
-          TypeOf(block, *returned->value) != answered) {
-        RefuseValueOfType(
-            unit, "what it answers", answered, TypeOf(block, *returned->value),
-            describe);
-      }
-    }
-  }
-  // A local is named at the type it is declared, as a C name is; viewing it
-  // otherwise is a conversion of what is read from it.
-  for (const ExprId id : block.exprs.Ids()) {
-    const Expr& expr = block.exprs.Get(id);
-    const auto* named = std::get_if<ReferenceExpr>(&expr.data);
-    const auto* local =
-        named == nullptr ? nullptr : std::get_if<LocalRef>(&named->target);
-    if (local != nullptr && code.locals.Get(local->var).type != expr.type) {
+    } else if (TypeOf(block, *decl->init) != declared) {
       RefuseValueOfType(
-          unit, "a local it names", code.locals.Get(local->var).type, expr.type,
+          unit, "a local's initializer", declared, TypeOf(block, *decl->init),
           describe);
     }
   }
-  VerifyExprsMeetTheirTypes(unit, phase, block, describe);
-  for (const BlockId id : block.child_scopes.Ids()) {
-    VerifyValuesMeetTheirTypes(
-        unit, phase, code, block.child_scopes.Get(id), describe);
+  if (const auto* returned = std::get_if<ReturnStmt>(&stmt.data)) {
+    const auto* coroutine =
+        unit.types.Get(code.result_type).As<CoroutineType>();
+    const TypeId answered =
+        coroutine != nullptr ? coroutine->payload : code.result_type;
+    // A body stating a result answers one on every way out of it, so a
+    // return handing back nothing belongs only to a body stating none.
+    if (!returned->value.has_value() && answered != unit.builtins.void_type) {
+      throw InternalError(
+          std::format(
+              "mir verify: {} returns nothing where it states type {} -- "
+              "please report this as a bug",
+              describe(), DumpType(unit, answered)));
+    }
+    if (returned->value.has_value() &&
+        TypeOf(block, *returned->value) != answered) {
+      RefuseValueOfType(
+          unit, "what it answers", answered, TypeOf(block, *returned->value),
+          describe);
+    }
+  }
+}
+
+// What an expression hands over: what an assignment writes and its target,
+// what a whole write through a wrapper writes and what the wrapper holds, an
+// arm of a choice, the value a block ends with, a local, code or a constant
+// named at its own type, what a capture is built from, a part of a composite,
+// a view and the array it is built from, an argument of a callable this unit
+// holds, and the call of one, which answers what the callable returns.
+void VerifyValuesMeetTheirTypes(
+    const CompilationUnit& unit, Phase phase, const CallableCode& code,
+    const Block& block, ExprId id, const Expr& expr, const auto& describe) {
+  const auto refuse = [&](std::string_view what, TypeId expected,
+                          TypeId handed) {
+    RefuseValueOfType(unit, what, expected, handed, describe);
+  };
+  const auto* call = std::get_if<CallExpr>(&expr.data);
+  if (const auto* write = std::get_if<AssignExpr>(&expr.data);
+      write != nullptr &&
+      TypeOf(block, write->target) != TypeOf(block, write->value)) {
+    refuse(
+        "an assignment's target", TypeOf(block, write->target),
+        TypeOf(block, write->value));
+  }
+  // A whole write hands its storage values of the type it holds: the value,
+  // and for a three-state driver the enable beside it.
+  if (const std::optional<support::BuiltinFn> fn =
+          call != nullptr ? DirectBuiltinFn(*call) : std::nullopt;
+      fn == support::BuiltinFn::kSet ||
+      fn == support::BuiltinFn::kSetWithEnable) {
+    const TypeId held =
+        unit.types.Get(TypeOf(block, *CalleeReceiver(call->callee)))
+            .ValueType();
+    for (const ExprId argument : call->arguments) {
+      if (TypeOf(block, argument) != held) {
+        refuse("a whole write's storage", held, TypeOf(block, argument));
+      }
+    }
+  }
+  if (const auto* reference = std::get_if<ReferenceExpr>(&expr.data)) {
+    // A local is named at the type it is declared, as a C name is; viewing
+    // it otherwise is a conversion of what is read from it.
+    if (const auto* named = std::get_if<LocalRef>(&reference->target)) {
+      const TypeId declared = code.locals.Get(named->var).type;
+      if (declared != expr.type) {
+        refuse("a local it names", declared, expr.type);
+      }
+    }
+    if (const auto* named = std::get_if<ConstantRef>(&reference->target)) {
+      const TypeId held = unit.constants.Get(named->constant).type;
+      if (held != expr.type) {
+        refuse("a constant it names", held, expr.type);
+      }
+    }
+    if (const auto* named = std::get_if<StaticDataRef>(&reference->target)) {
+      const TypeId held =
+          StaticDataTypeOf(unit, unit.static_data.Get(named->data));
+      if (held != expr.type) {
+        refuse("a static datum it names", held, expr.type);
+      }
+    }
+    // Code named as a value is of the type the code has, as a C function's
+    // name is; reading it at another prototype is a cast.
+    if (const CallableCode* named =
+            CodeNamed(unit, reference->target, describe);
+        named != nullptr && expr.type != FunctionTypeOf(unit.types, *named)) {
+      throw InternalError(
+          std::format(
+              "mir verify: {} names code of type {} at type {} -- please "
+              "report this as a bug",
+              describe(), DumpType(unit, FunctionTypeOf(unit.types, *named)),
+              DumpType(unit, expr.type)));
+    }
+  }
+  if (const auto* cast = std::get_if<CastExpr>(&expr.data);
+      cast != nullptr &&
+      !CastReadsAsAnother(
+          unit.types, TypeOf(block, cast->operand), expr.type)) {
+    throw InternalError(
+        std::format(
+            "mir verify: {} casts a value of type {} to type {}, which a "
+            "cast does not join -- please report this as a bug",
+            describe(), DumpType(unit, TypeOf(block, cast->operand)),
+            DumpType(unit, expr.type)));
+  }
+  // An address moved by a count stays an address of what it pointed at, and
+  // the count is a machine integer ([expr.add]).
+  if (const auto* moved = std::get_if<BinaryExpr>(&expr.data);
+      moved != nullptr &&
+      unit.types.Get(TypeOf(block, moved->lhs)).Is<PointerType>() &&
+      MovesAnAddress(moved->op)) {
+    if (!unit.types.Get(TypeOf(block, moved->rhs)).Is<MachineIntType>()) {
+      throw InternalError(
+          std::format(
+              "mir verify: {} moves an address by a value of type {}, which "
+              "is no machine integer -- please report this as a bug",
+              describe(), DumpType(unit, TypeOf(block, moved->rhs))));
+    }
+    if (expr.type != TypeOf(block, moved->lhs)) {
+      refuse("a moved address", TypeOf(block, moved->lhs), expr.type);
+    }
+  }
+  // A value taken out of storage is of the type the storage held.
+  if (call != nullptr &&
+      DirectBuiltinFn(*call) == support::BuiltinFn::kPtrRead) {
+    const auto* storage =
+        call->arguments.size() == 1
+            ? unit.types.Get(TypeOf(block, call->arguments.front()))
+                  .As<PointerType>()
+            : nullptr;
+    if (storage == nullptr ||
+        storage->ownership != PointerOwnership::kBorrowed) {
+      throw InternalError(
+          std::format(
+              "mir verify: {} takes a value out of other than one address "
+              "owning nothing -- please report this as a bug",
+              describe()));
+    }
+    if (storage->pointee != expr.type) {
+      refuse("a value taken out of storage", storage->pointee, expr.type);
+    }
+  }
+  if (const auto* choice = std::get_if<ConditionalExpr>(&expr.data)) {
+    for (const ExprId arm : {choice->then_value, choice->else_value}) {
+      if (TypeOf(block, arm) != expr.type) {
+        refuse("an arm of a choice", expr.type, TypeOf(block, arm));
+      }
+    }
+  }
+  if (const auto* steps = std::get_if<BlockExpr>(&expr.data)) {
+    const Block& inner = block.child_scopes.Get(steps->scope);
+    if (TypeOf(inner, steps->value) != expr.type) {
+      refuse(
+          "the value a block ends with", expr.type,
+          TypeOf(inner, steps->value));
+    }
+  }
+  if (const auto* composite = std::get_if<CompositeExpr>(&expr.data)) {
+    const std::optional<std::vector<TypeId>> held =
+        PositionsOf(unit, expr.type);
+    if (!held.has_value()) {
+      throw InternalError(
+          std::format(
+              "mir verify: {} builds a composite of a type with no "
+              "positions, {} -- please report this as a bug",
+              describe(), DumpType(unit, expr.type)));
+    }
+    const std::vector<TypeId>& positions = *held;
+    if (positions.size() != composite->parts.size()) {
+      throw InternalError(
+          std::format(
+              "mir verify: {} builds a composite of type {} from {} parts "
+              "for {} positions -- please report this as a bug",
+              describe(), DumpType(unit, expr.type), composite->parts.size(),
+              positions.size()));
+    }
+    for (std::size_t i = 0; i < positions.size(); ++i) {
+      if (TypeOf(block, composite->parts[i]) != positions[i]) {
+        refuse(
+            "a part of a composite", positions[i],
+            TypeOf(block, composite->parts[i]));
+      }
+    }
+  }
+  if (const auto* closure = std::get_if<ClosureExpr>(&expr.data)) {
+    const ClosureDecl& decl = unit.GetClosure(closure->closure);
+    for (const FieldInit& init : closure->field_inits) {
+      const TypeId field = decl.fields.Get(init.target).type;
+      if (TypeOf(block, init.value) != field) {
+        refuse("a capture", field, TypeOf(block, init.value));
+      }
+    }
+  }
+  if (call == nullptr) {
+    return;
+  }
+  // A view is built from a borrowed, read-only address of the array it
+  // views, whose entries are of the type the view's are.
+  if (const auto* span = unit.types.Get(expr.type).As<MachineSpanType>();
+      span != nullptr && std::holds_alternative<Construct>(call->callee)) {
+    const auto* pointer =
+        call->arguments.size() == 1
+            ? unit.types.Get(TypeOf(block, call->arguments.front()))
+                  .As<PointerType>()
+            : nullptr;
+    const auto* viewed =
+        pointer != nullptr &&
+                pointer->ownership == PointerOwnership::kBorrowed &&
+                pointer->mutability == support::Mutability::kReadOnly
+            ? unit.types.Get(pointer->pointee).As<MachineArrayType>()
+            : nullptr;
+    if (viewed == nullptr || viewed->element != span->element) {
+      throw InternalError(
+          std::format(
+              "mir verify: {} builds a view of type {} from other than the "
+              "read-only address of an array of its entries -- please report "
+              "this as a bug",
+              describe(), DumpType(unit, expr.type)));
+    }
+    return;
+  }
+  const CallableCode* callee = nullptr;
+  // A direct call answers what the code it enters returns; a construction
+  // enters its object's constructor and answers the object.
+  if (const auto* direct = std::get_if<Direct>(&call->callee)) {
+    // A behavior its class leaves to what extends it has no body anywhere
+    // (LRM 8.21), so only a dispatching call reaches it.
+    if (const auto* target = std::get_if<CallableTarget>(&direct->target);
+        target != nullptr && std::holds_alternative<LeftAbstract>(FormOf(
+                                 unit.callables.Get(target->callable)))) {
+      throw InternalError(
+          std::format(
+              "mir verify: {} calls directly a method its class leaves to "
+              "what extends it -- please report this as a bug",
+              describe()));
+    }
+    callee = CodeEntered(unit, *direct);
+    if (callee != nullptr && expr.type != callee->result_type) {
+      throw InternalError(
+          std::format(
+              "mir verify: {} calls a callable that answers type {} as "
+              "though it answered type {} -- please report this as a bug",
+              describe(), DumpType(unit, callee->result_type),
+              DumpType(unit, expr.type)));
+    }
+  } else if (
+      std::holds_alternative<Construct>(call->callee) &&
+      unit.types.Get(expr.type).Is<ObjectType>()) {
+    const std::optional<CallableId>& constructor =
+        unit.CallablesOf(unit.types.Get(expr.type).Get<ObjectType>().of)
+            .constructor;
+    if (constructor.has_value()) {
+      callee = CodeHeld(unit, *constructor);
+    }
+  }
+  // What the call's arguments meet: the parameters of the code the unit
+  // states the callee with, or, for code reached through an address, what
+  // its type states.
+  // Where the callee reports at its caller, the location it is handed is
+  // stated by the conversion into the legalized phase, so a unit as built
+  // hands every argument but that one.
+  std::vector<TypeId> parameters;
+  if (callee != nullptr) {
+    for (const LocalId param : callee->params) {
+      const bool stated_later =
+          phase == Phase::kBuilt && param == callee->caller_location;
+      if (param != callee->receiver && !stated_later) {
+        parameters.push_back(callee->locals.Get(param).type);
+      }
+    }
+  } else if (const auto* indirect = std::get_if<Indirect>(&call->callee)) {
+    const Type& code_type = unit.types.Get(TypeOf(block, indirect->code));
+    if (!code_type.Is<MachineFunctionType>()) {
+      return;
+    }
+    parameters = code_type.Get<MachineFunctionType>().params;
+  } else {
+    return;
+  }
+  if (parameters.size() != call->arguments.size()) {
+    throw InternalError(
+        std::format(
+            "mir verify: {} calls a callable with {} arguments where it "
+            "takes {} ({}, expression {} of its block) -- please report "
+            "this as a bug",
+            describe(), call->arguments.size(), parameters.size(),
+            Describe(expr.data), id.value));
+  }
+  for (std::size_t i = 0; i < parameters.size(); ++i) {
+    if (TypeOf(block, call->arguments[i]) != parameters[i]) {
+      refuse(
+          "an argument of a callable", parameters[i],
+          TypeOf(block, call->arguments[i]));
+    }
   }
 }
 
@@ -2283,31 +2201,27 @@ void VerifyConstantsMeetTheirTypes(
 // 13.5.2), so nothing takes its address; and bits, which lie at no address of
 // their own, are bound by what a read of them makes, never where they lie.
 void VerifyStorageWithoutAnAddress(
-    const CompilationUnit& unit, const Block& block, const auto& describe) {
-  for (const ExprId id : block.exprs.Ids()) {
-    if (const auto* bound = std::get_if<BorrowExpr>(&block.exprs.Get(id).data);
-        bound != nullptr && std::holds_alternative<SliceExpr>(
-                                block.exprs.Get(bound->operand).data)) {
-      throw InternalError(
-          std::format(
-              "mir verify: {} binds a reference where bits lie (expression {} "
-              "of its block), and bits lie at no address of their own -- "
-              "please report this as a bug",
-              describe(), id.value));
-    }
-    const auto* address = std::get_if<AddressOfExpr>(&block.exprs.Get(id).data);
-    if (address != nullptr && IsPlace(block.exprs.Get(address->operand).data) &&
-        !HasAnAddressOfItsOwn(unit, block, address->operand)) {
-      throw InternalError(
-          std::format(
-              "mir verify: {} takes the address of storage with none of its "
-              "own (expression {} of its block) -- please report this as a "
-              "bug",
-              describe(), id.value));
-    }
+    const CompilationUnit& unit, const Block& block, ExprId id,
+    const Expr& expr, const auto& describe) {
+  if (const auto* bound = std::get_if<BorrowExpr>(&expr.data);
+      bound != nullptr &&
+      std::holds_alternative<SliceExpr>(block.exprs.Get(bound->operand).data)) {
+    throw InternalError(
+        std::format(
+            "mir verify: {} binds a reference where bits lie (expression {} "
+            "of its block), and bits lie at no address of their own -- "
+            "please report this as a bug",
+            describe(), id.value));
   }
-  for (const BlockId id : block.child_scopes.Ids()) {
-    VerifyStorageWithoutAnAddress(unit, block.child_scopes.Get(id), describe);
+  const auto* address = std::get_if<AddressOfExpr>(&expr.data);
+  if (address != nullptr && IsPlace(block.exprs.Get(address->operand).data) &&
+      !HasAnAddressOfItsOwn(unit, block, address->operand)) {
+    throw InternalError(
+        std::format(
+            "mir verify: {} takes the address of storage with none of its "
+            "own (expression {} of its block) -- please report this as a "
+            "bug",
+            describe(), id.value));
   }
 }
 
@@ -2318,81 +2232,76 @@ void VerifyStorageWithoutAnAddress(
 // its own. The operation is asked what it evaluates to, by the same question
 // its builder asks, so what counts as fixed is decided in one place.
 void VerifyConstantsAreFolded(
-    const CompilationUnit& unit, const Block& block, const auto& describe) {
-  const auto is_integral = [&](ExprId id) {
-    return unit.types.Get(block.exprs.Get(id).type).IsIntegral();
+    const CompilationUnit& unit, const Block& block, ExprId id,
+    const Expr& expr, const auto& describe) {
+  const auto is_integral = [&](TypeId type) {
+    return unit.types.Get(type).IsIntegral();
   };
-  for (const ExprId id : block.exprs.Ids()) {
-    const Expr& expr = block.exprs.Get(id);
-    const auto hold_folded = [&](support::IntegralOp op,
-                                 std::span<const ExprId> operands) {
-      if (FoldIntegral(unit, block, op, operands, expr.type).has_value()) {
-        throw InternalError(
-            std::format(
-                "mir verify: {} holds {} (expression {} of its block), an "
-                "operation over constants that is stated as an operation and "
-                "not as the constant it evaluates to -- please report this as "
-                "a bug",
-                describe(), Describe(expr.data), id.value));
-      }
-    };
-    std::visit(
-        Overloaded{
-            [&](const UnaryExpr& e) {
-              if (is_integral(e.operand)) {
-                hold_folded(IntegralOpOf(e.op), std::array{e.operand});
-              }
-            },
-            [&](const BinaryExpr& e) {
-              if (is_integral(e.lhs)) {
-                hold_folded(IntegralOpOf(e.op), std::array{e.lhs, e.rhs});
-              }
-            },
-            // Between two integral types a cast holds the same bits to another
-            // type (LRM 6.19.3, 6.24.1), which is a conversion that moves none.
-            [&](const CastExpr& e) {
-              if (is_integral(e.operand) && is_integral(id)) {
-                hold_folded(
-                    support::IntegralOp::kConvert, std::array{e.operand});
-              }
-            },
-            [&](const CallExpr& call) {
-              const std::optional<support::BuiltinFn> entry =
-                  DirectBuiltinFn(call);
-              if (!entry.has_value()) {
-                return;
-              }
-              const std::optional<support::IntegralOp> op =
-                  support::RuntimeEntryOf(*entry).integral;
-              if (!op.has_value()) {
-                return;
-              }
-              std::vector<ExprId> operands;
-              if (const std::optional<ExprId> receiver =
-                      CalleeReceiver(call.callee)) {
-                operands.push_back(*receiver);
-              }
-              operands.insert(
-                  operands.end(), call.arguments.begin(), call.arguments.end());
-              hold_folded(*op, operands);
-            },
-            [](const StringLiteral&) {}, [](const NullLiteral&) {},
-            [](const MachineBoolLiteral&) {}, [](const MachineIntLiteral&) {},
-            [](const FloatingLiteral&) {}, [](const ReferenceExpr&) {},
-            [](const ConditionalExpr&) {}, [](const BlockExpr&) {},
-            [](const AssignExpr&) {}, [](const NewExpr&) {},
-            [](const DerefExpr&) {}, [](const AddressOfExpr&) {},
-            [](const BorrowExpr&) {}, [](const MoveExpr&) {},
-            [](const CopyExpr&) {}, [](const DiscriminantExpr&) {},
-            [](const FieldAccessExpr&) {}, [](const SliceExpr&) {},
-            [](const IndexExpr&) {}, [](const ClosureExpr&) {},
-            [](const CompositeExpr&) {}, [](const TaggedUnionExpr&) {},
-            [](const AwaitExpr&) {}, [](const WaitExpr&) {}},
-        expr.data);
-  }
-  for (const BlockId id : block.child_scopes.Ids()) {
-    VerifyConstantsAreFolded(unit, block.child_scopes.Get(id), describe);
-  }
+  const auto hold_folded = [&](support::IntegralOp op,
+                               std::span<const ExprId> operands) {
+    if (FoldIntegral(unit, block, op, operands, expr.type).has_value()) {
+      throw InternalError(
+          std::format(
+              "mir verify: {} holds {} (expression {} of its block), an "
+              "operation over constants that is stated as an operation and "
+              "not as the constant it evaluates to -- please report this as "
+              "a bug",
+              describe(), Describe(expr.data), id.value));
+    }
+  };
+  std::visit(
+      Overloaded{
+          [&](const UnaryExpr& e) {
+            if (is_integral(TypeOf(block, e.operand))) {
+              hold_folded(IntegralOpOf(e.op), std::array{e.operand});
+            }
+          },
+          [&](const BinaryExpr& e) {
+            if (is_integral(TypeOf(block, e.lhs))) {
+              hold_folded(IntegralOpOf(e.op), std::array{e.lhs, e.rhs});
+            }
+          },
+          // Between two integral types a cast holds the same bits to another
+          // type (LRM 6.19.3, 6.24.1), which is a conversion that moves none.
+          [&](const CastExpr& e) {
+            if (is_integral(TypeOf(block, e.operand)) &&
+                is_integral(expr.type)) {
+              hold_folded(support::IntegralOp::kConvert, std::array{e.operand});
+            }
+          },
+          [&](const CallExpr& call) {
+            const std::optional<support::BuiltinFn> entry =
+                DirectBuiltinFn(call);
+            if (!entry.has_value()) {
+              return;
+            }
+            const std::optional<support::IntegralOp> op =
+                support::RuntimeEntryOf(*entry).integral;
+            if (!op.has_value()) {
+              return;
+            }
+            std::vector<ExprId> operands;
+            if (const std::optional<ExprId> receiver =
+                    CalleeReceiver(call.callee)) {
+              operands.push_back(*receiver);
+            }
+            operands.insert(
+                operands.end(), call.arguments.begin(), call.arguments.end());
+            hold_folded(*op, operands);
+          },
+          [](const StringLiteral&) {}, [](const NullLiteral&) {},
+          [](const MachineBoolLiteral&) {}, [](const MachineIntLiteral&) {},
+          [](const FloatingLiteral&) {}, [](const ReferenceExpr&) {},
+          [](const ConditionalExpr&) {}, [](const BlockExpr&) {},
+          [](const AssignExpr&) {}, [](const NewExpr&) {},
+          [](const DerefExpr&) {}, [](const AddressOfExpr&) {},
+          [](const BorrowExpr&) {}, [](const MoveExpr&) {},
+          [](const CopyExpr&) {}, [](const DiscriminantExpr&) {},
+          [](const FieldAccessExpr&) {}, [](const SliceExpr&) {},
+          [](const IndexExpr&) {}, [](const ClosureExpr&) {},
+          [](const CompositeExpr&) {}, [](const TaggedUnionExpr&) {},
+          [](const AwaitExpr&) {}, [](const WaitExpr&) {}},
+      expr.data);
 }
 
 // Storage a uniquely owning pointer or a class handle owns comes into existence
@@ -2403,123 +2312,106 @@ void VerifyConstantsAreFolded(
 // writes before it reads. A placement new-expression's storage is
 // its allocation function's instead, found by the types of its arguments.
 void VerifyAllocations(
-    const CompilationUnit& unit, const Block& block, const auto& describe) {
-  const auto refuse = [&](ExprId id, std::string_view what) {
+    const CompilationUnit& unit, const Block& block, ExprId id,
+    const Expr& expr, const auto& describe) {
+  const auto refuse = [&](std::string_view what) {
     throw InternalError(
         std::format(
             "mir verify: {} holds {} (expression {} of its block), which {} -- "
             "please report this as a bug",
-            describe(), Describe(block.exprs.Get(id).data), id.value, what));
+            describe(), Describe(expr.data), id.value, what));
   };
-  for (const ExprId id : block.exprs.Ids()) {
-    const Expr& expr = block.exprs.Get(id);
-    const std::optional<TypeId> allocated =
-        AllocatedType(unit.types, expr.type);
-    if (const auto* call = std::get_if<CallExpr>(&expr.data);
-        call != nullptr && std::holds_alternative<Construct>(call->callee) &&
-        allocated.has_value()) {
-      refuse(id, "constructs what only a new-expression allocates");
-    }
-    const auto* allocation = std::get_if<NewExpr>(&expr.data);
-    if (allocation == nullptr) {
-      continue;
-    }
-    // Storage a placement's allocation function hands out is that function's,
-    // so the expression answers a pointer owning nothing, to a value of the
-    // initializer's type.
-    if (allocation->placement.has_value()) {
-      if (!allocation->initializer.has_value()) {
-        refuse(id, "places nothing in what its allocation function hands out");
-        continue;
-      }
-      const auto* place = unit.types.Get(expr.type).As<PointerType>();
-      if (place == nullptr || place->ownership != PointerOwnership::kBorrowed ||
-          block.exprs.Get(*allocation->initializer).type != place->pointee) {
-        refuse(
-            id,
-            "places a value but answers other than a pointer owning nothing "
-            "to it");
-      }
-      // An allocation function is found by the types of the placement
-      // arguments, as C++ finds `operator new` by them ([expr.new]), so the one
-      // named is the one they find: the allocation of the keeper the one
-      // argument points to, the storage for an element of the container the
-      // first argument refers to, which that container's type names, or the
-      // storage the one argument points at itself.
-      const std::vector<ExprId>& arguments = allocation->placement->arguments;
-      const auto argument_type = [&](std::size_t i) -> const Type& {
-        return unit.types.Get(block.exprs.Get(arguments[i]).type);
-      };
-      const auto* keeper = arguments.size() != 1
-                               ? nullptr
-                               : argument_type(0).template As<PointerType>();
-      const std::optional<support::KeeperEntries> entries =
-          keeper == nullptr ? std::nullopt
-                            : KeeperEntriesOf(unit.types, keeper->pointee);
-      const auto* container =
-          arguments.empty() ? nullptr
-                            : argument_type(0).template As<ReferenceType>();
-      const std::optional<ElementAllocation> element =
-          container == nullptr ? std::nullopt
-                               : ElementAllocationOf(unit, container->referent);
-      const bool builds_an_element =
-          element.has_value() &&
-          element->allocate == allocation->placement->allocate &&
-          element->arguments == arguments.size();
-      // The reserved placement form answers the storage its one argument
-      // points at, which is of the type placed there.
-      const bool places_where_it_points =
-          support::PlacesAtItsArgument(
-              support::RuntimeEntryOf(allocation->placement->allocate)
-                  .declaration) &&
-          keeper != nullptr && keeper->pointee == place->pointee;
-      if (places_where_it_points) {
-        continue;
-      }
-      if (!builds_an_element &&
-          (!entries.has_value() ||
-           entries->allocate != allocation->placement->allocate)) {
-        refuse(
-            id,
-            "names an allocation function other than the one its argument "
-            "allocates by");
-      }
-      continue;
-    }
-    if (!allocated.has_value()) {
-      refuse(id, "yields a type that owns no storage it allocates");
-    }
+  const std::optional<TypeId> allocated = AllocatedType(unit.types, expr.type);
+  if (const auto* call = std::get_if<CallExpr>(&expr.data);
+      call != nullptr && std::holds_alternative<Construct>(call->callee) &&
+      allocated.has_value()) {
+    refuse("constructs what only a new-expression allocates");
+  }
+  const auto* allocation = std::get_if<NewExpr>(&expr.data);
+  if (allocation == nullptr) {
+    return;
+  }
+  // Storage a placement's allocation function hands out is that function's,
+  // so the expression answers a pointer owning nothing, to a value of the
+  // initializer's type.
+  if (allocation->placement.has_value()) {
     if (!allocation->initializer.has_value()) {
-      if (!unit.types.Get(*allocated).Is<ObjectType>() &&
-          !IsMachineData(unit, *allocated)) {
-        refuse(id, "leaves a value of the design it allocates without a value");
-      }
-      continue;
+      refuse("places nothing in what its allocation function hands out");
+      return;
     }
-    if (block.exprs.Get(*allocation->initializer).type != *allocated) {
-      refuse(id, "initializes its storage from a value of another type");
+    const auto* place = unit.types.Get(expr.type).As<PointerType>();
+    if (place == nullptr || place->ownership != PointerOwnership::kBorrowed ||
+        block.exprs.Get(*allocation->initializer).type != place->pointee) {
+      refuse(
+          "places a value but answers other than a pointer owning nothing "
+          "to it");
     }
-    if (unit.types.Get(*allocated).Is<ObjectType>()) {
-      const auto* construction = std::get_if<CallExpr>(
-          &block.exprs.Get(*allocation->initializer).data);
-      if (construction == nullptr ||
-          !std::holds_alternative<Construct>(construction->callee)) {
-        refuse(id, "creates an object it does not construct");
-      }
+    // An allocation function is found by the types of the placement
+    // arguments, as C++ finds `operator new` by them ([expr.new]), so the one
+    // named is the one they find: the allocation of the keeper the one
+    // argument points to, the storage for an element of the container the
+    // first argument refers to, which that container's type names, or the
+    // storage the one argument points at itself.
+    const std::vector<ExprId>& arguments = allocation->placement->arguments;
+    const auto argument_type = [&](std::size_t i) -> const Type& {
+      return unit.types.Get(block.exprs.Get(arguments[i]).type);
+    };
+    const auto* keeper = arguments.size() != 1
+                             ? nullptr
+                             : argument_type(0).template As<PointerType>();
+    const std::optional<support::KeeperEntries> entries =
+        keeper == nullptr ? std::nullopt
+                          : KeeperEntriesOf(unit.types, keeper->pointee);
+    const auto* container = arguments.empty()
+                                ? nullptr
+                                : argument_type(0).template As<ReferenceType>();
+    const std::optional<ElementAllocation> element =
+        container == nullptr ? std::nullopt
+                             : ElementAllocationOf(unit, container->referent);
+    const bool builds_an_element =
+        element.has_value() &&
+        element->allocate == allocation->placement->allocate &&
+        element->arguments == arguments.size();
+    // The reserved placement form answers the storage its one argument
+    // points at, which is of the type placed there.
+    const bool places_where_it_points =
+        support::PlacesAtItsArgument(
+            support::RuntimeEntryOf(allocation->placement->allocate)
+                .declaration) &&
+        keeper != nullptr && keeper->pointee == place->pointee;
+    if (places_where_it_points) {
+      return;
+    }
+    if (!builds_an_element &&
+        (!entries.has_value() ||
+         entries->allocate != allocation->placement->allocate)) {
+      refuse(
+          "names an allocation function other than the one its argument "
+          "allocates by");
+    }
+    return;
+  }
+  if (!allocated.has_value()) {
+    refuse("yields a type that owns no storage it allocates");
+  }
+  if (!allocation->initializer.has_value()) {
+    if (!unit.types.Get(*allocated).Is<ObjectType>() &&
+        !IsMachineData(unit, *allocated)) {
+      refuse("leaves a value of the design it allocates without a value");
+    }
+    return;
+  }
+  if (block.exprs.Get(*allocation->initializer).type != *allocated) {
+    refuse("initializes its storage from a value of another type");
+  }
+  if (unit.types.Get(*allocated).Is<ObjectType>()) {
+    const auto* construction =
+        std::get_if<CallExpr>(&block.exprs.Get(*allocation->initializer).data);
+    if (construction == nullptr ||
+        !std::holds_alternative<Construct>(construction->callee)) {
+      refuse("creates an object it does not construct");
     }
   }
-  for (const BlockId id : block.child_scopes.Ids()) {
-    VerifyAllocations(unit, block.child_scopes.Get(id), describe);
-  }
-}
-
-[[noreturn]] void RefuseErasure(
-    ExprId id, std::string_view what, const auto& describe) {
-  throw InternalError(
-      std::format(
-          "mir verify: {} makes a closure one of no known type {} (expression "
-          "{} of its block) -- please report this as a bug",
-          describe(), what, id.value));
 }
 
 // A closure is made one of no known type only from the box it was made in or a
@@ -2527,38 +2419,37 @@ void VerifyAllocations(
 // at, and only at the kind and the signature its body has, since whoever calls
 // it through the erased box or borrow calls it so and nothing checks it there.
 void VerifyErasures(
-    const CompilationUnit& unit, const Block& block, const auto& describe) {
-  for (const ExprId id : block.exprs.Ids()) {
-    const Expr& expr = block.exprs.Get(id);
-    const auto* call = std::get_if<CallExpr>(&expr.data);
-    if (call == nullptr ||
-        DirectBuiltinFn(*call) != support::BuiltinFn::kUnsize) {
-      continue;
-    }
-    if (call->arguments.size() != 1) {
-      RefuseErasure(id, "from other than one box or borrow", describe);
-    }
-    const std::optional<ClosureErasure> erasure = ClosureErasureOf(
-        unit.types, block.exprs.Get(call->arguments.front()).type, expr.type);
-    if (!erasure.has_value()) {
-      RefuseErasure(
-          id, "from anything but its own box or a borrow of it", describe);
-    }
-    if (std::get<Direct>(call->callee).type_arguments !=
-        std::vector<TypeId>{erasure->erased}) {
-      RefuseErasure(
-          id, "at a type other than the one its answer holds", describe);
-    }
-    if (erasure->erased !=
-        ErasedTypeOf(
-            unit.types,
-            unit.callables.Get(unit.BodyOf(erasure->closure)).code)) {
-      RefuseErasure(
-          id, "at a kind or a signature its body does not have", describe);
-    }
+    const CompilationUnit& unit, const Block& block, ExprId id,
+    const Expr& expr, const auto& describe) {
+  const auto* call = std::get_if<CallExpr>(&expr.data);
+  if (call == nullptr ||
+      DirectBuiltinFn(*call) != support::BuiltinFn::kUnsize) {
+    return;
   }
-  for (const BlockId id : block.child_scopes.Ids()) {
-    VerifyErasures(unit, block.child_scopes.Get(id), describe);
+  const auto refuse = [&](std::string_view what) {
+    throw InternalError(
+        std::format(
+            "mir verify: {} makes a closure one of no known type {} "
+            "(expression {} of its block) -- please report this as a bug",
+            describe(), what, id.value));
+  };
+  if (call->arguments.size() != 1) {
+    refuse("from other than one box or borrow");
+  }
+  const std::optional<ClosureErasure> erasure = ClosureErasureOf(
+      unit.types, block.exprs.Get(call->arguments.front()).type, expr.type);
+  if (!erasure.has_value()) {
+    refuse("from anything but its own box or a borrow of it");
+    return;
+  }
+  if (std::get<Direct>(call->callee).type_arguments !=
+      std::vector<TypeId>{erasure->erased}) {
+    refuse("at a type other than the one its answer holds");
+  }
+  if (erasure->erased !=
+      ErasedTypeOf(
+          unit.types, unit.callables.Get(unit.BodyOf(erasure->closure)).code)) {
+    refuse("at a kind or a signature its body does not have");
   }
 }
 
@@ -2594,16 +2485,14 @@ void VerifyLargeValuesLieInStorage(
       }
     });
   };
-  for (const Expr& expr : block.exprs) {
-    made_by(expr, false);
-  }
+  VisitExprs(block, [&](ExprId, const Expr& expr) { made_by(expr, false); });
   if (answers_caller) {
-    for (const Stmt& stmt : block.stmts) {
+    VisitStmts(block, [&](StmtId, const Stmt& stmt) {
       if (const auto* returned = std::get_if<ReturnStmt>(&stmt.data);
           returned != nullptr && returned->value.has_value()) {
         made.push_back(*returned->value);
       }
-    }
+    });
   }
   std::vector<bool> made_in_storage(block.exprs.size(), false);
   std::vector<std::vector<ExprId>> made_in_child(block.child_scopes.size());
@@ -2615,30 +2504,30 @@ void VerifyLargeValuesLieInStorage(
     }
     made_in_storage.at(id.value) = true;
     const Expr& node = block.exprs.Get(id);
+    const diag::FailureContext at(node.span);
     made_by(node, true);
     if (const auto* yielded = std::get_if<BlockExpr>(&node.data)) {
       made_in_child.at(yielded->scope.value).push_back(yielded->value);
     }
   }
-  for (const ExprId id : block.exprs.Ids()) {
-    if (TakesAValueTooLargeForAFrame(unit, block.exprs.Get(id).type)) {
+  VisitExprs(block, [&](ExprId id, const Expr& expr) {
+    if (TakesAValueTooLargeForAFrame(unit, expr.type)) {
       throw InternalError(
           std::format(
               "mir verify: {} states {} as code taking a value too large for a "
               "frame other than in a box -- please report this as a bug",
-              describe(), Describe(block.exprs.Get(id).data)));
+              describe(), Describe(expr.data)));
     }
-    if (made_in_storage.at(id.value) ||
-        !IsTooLargeForAFrame(unit, block.exprs.Get(id).type) ||
+    if (made_in_storage.at(id.value) || !IsTooLargeForAFrame(unit, expr.type) ||
         ValueLiesInStorage(block, id)) {
-      continue;
+      return;
     }
     throw InternalError(
         std::format(
             "mir verify: {} makes {} too large for a frame outside the storage "
             "a new-expression allocates -- please report this as a bug",
-            describe(), Describe(block.exprs.Get(id).data)));
-  }
+            describe(), Describe(expr.data)));
+  });
   for (const BlockId id : block.child_scopes.Ids()) {
     VerifyLargeValuesLieInStorage(
         unit, block.child_scopes.Get(id), answers_caller,
@@ -2652,7 +2541,9 @@ auto MadeValueFrameBytes(const CompilationUnit& unit, const Block& block)
     -> std::size_t {
   std::size_t kept = 0;
   for (const ExprId id : ValuesAFrameKeeps(unit, block)) {
-    kept += FrameBytesOf(unit, block.exprs.Get(id).type);
+    const Expr& expr = block.exprs.Get(id);
+    const diag::FailureContext at(expr.span);
+    kept += FrameBytesOf(unit, expr.type);
   }
   for (const Block& child : block.child_scopes) {
     kept += MadeValueFrameBytes(unit, child);
@@ -2689,17 +2580,17 @@ auto DescribeWithOperands(const Block& block, ExprId id, int depth)
 // language leaves unordered.
 void VerifyOrderIsExplicit(
     const Block& block, EvaluationOrder& order, const auto& describe) {
-  for (const ExprId id : block.exprs.Ids()) {
-    const ExprData& data = block.exprs.Get(id).data;
+  VisitExprs(block, [&](ExprId id, const Expr& expr) {
     std::vector<ExprId> operands;
-    ForEachOperand(
-        data, [&](ExprId operand, OperandUse) { operands.push_back(operand); });
-    const std::vector<OperandOrder> orders = order.OperandsNeedingTemporaries(
-        block, block.exprs.Get(id), operands, {});
+    ForEachOperand(expr.data, [&](ExprId operand, OperandUse) {
+      operands.push_back(operand);
+    });
+    const std::vector<OperandOrder> orders =
+        order.OperandsNeedingTemporaries(block, expr, operands, {});
     const auto unordered =
         std::ranges::find_if(orders, &OperandOrder::needs_temporary);
     if (unordered == orders.end()) {
-      continue;
+      return;
     }
     const ExprId operand = operands[static_cast<std::size_t>(
         std::distance(orders.begin(), unordered))];
@@ -2708,9 +2599,9 @@ void VerifyOrderIsExplicit(
             "mir verify: {} leaves {} (expression {}) an operand a target "
             "could run in the other order to another answer, {} -- please "
             "report this as a bug",
-            describe(), Describe(data), id.value,
+            describe(), Describe(expr.data), id.value,
             DescribeWithOperands(block, operand, 3)));
-  }
+  });
   for (const Block& child : block.child_scopes) {
     VerifyOrderIsExplicit(child, order, describe);
   }
@@ -2789,14 +2680,14 @@ void VerifyBreaksAndSwitches(
       around.pop_back();
     }
   };
-  for (const Expr& expr : block.exprs) {
+  VisitExprs(block, [&](ExprId, const Expr& expr) {
     if (const auto* steps = std::get_if<BlockExpr>(&expr.data)) {
       std::vector<LabelId> none;
       VerifyBreaksAndSwitches(
           block.child_scopes.Get(steps->scope), none, carried, describe);
     }
-  }
-  for (const StmtId id : block.root_stmts) {
+  });
+  VisitStmts(block, [&](StmtId, const Stmt& stmt) {
     std::visit(
         Overloaded{
             [](const EmptyStmt&) {}, [](const LocalDeclStmt&) {},
@@ -2848,8 +2739,8 @@ void VerifyBreaksAndSwitches(
                         describe(), s.target.value));
               }
             }},
-        block.stmts.Get(id).data);
-  }
+        stmt.data);
+  });
 }
 
 // Whether `expr` is a node MIR can state cannot leave the code it stands in:
@@ -2911,7 +2802,7 @@ auto StatedNotToLeave(const Expr& expr) -> bool {
 void VerifyLeavesOnlyAtItsEnd(
     const Block& block, std::vector<LabelId>& labelled, int loops,
     const auto& refuse) {
-  for (const Expr& expr : block.exprs) {
+  VisitExprs(block, [&](ExprId, const Expr& expr) {
     if (!StatedNotToLeave(expr)) {
       refuse(
           std::format(
@@ -2922,7 +2813,7 @@ void VerifyLeavesOnlyAtItsEnd(
       VerifyLeavesOnlyAtItsEnd(
           block.child_scopes.Get(steps->scope), labelled, loops, refuse);
     }
-  }
+  });
   const auto inside = [&](BlockId id, std::optional<LabelId> label,
                           int loops_around) {
     if (label.has_value()) {
@@ -2934,7 +2825,7 @@ void VerifyLeavesOnlyAtItsEnd(
       labelled.pop_back();
     }
   };
-  for (const StmtId id : block.root_stmts) {
+  VisitStmts(block, [&](StmtId, const Stmt& stmt) {
     std::visit(
         Overloaded{
             [](const EmptyStmt&) {}, [](const LocalDeclStmt&) {},
@@ -2984,8 +2875,8 @@ void VerifyLeavesOnlyAtItsEnd(
             [&](const DoWhileStmt& s) {
               inside(s.scope, s.break_label, loops + 1);
             }},
-        block.stmts.Get(id).data);
-  }
+        stmt.data);
+  });
 }
 
 // A cleanup runs on every way out of its body, a departure on its way out
@@ -2993,26 +2884,21 @@ void VerifyLeavesOnlyAtItsEnd(
 // out starting inside it would have nowhere to go, and one leaving it partway
 // would leave undone what the body's ways out owe.
 void VerifyCleanupsLeaveOnlyAtTheirEnd(
-    const Block& block, const auto& describe) {
-  for (const Stmt& stmt : block.stmts) {
-    const auto* paired = std::get_if<FinallyStmt>(&stmt.data);
-    if (paired == nullptr) {
-      continue;
-    }
-    std::vector<LabelId> labelled;
-    VerifyLeavesOnlyAtItsEnd(
-        block.child_scopes.Get(paired->cleanup), labelled, 0,
-        [&](std::string_view what) {
-          throw InternalError(
-              std::format(
-                  "mir verify: in {}, a cleanup {}, though a cleanup leaves "
-                  "only by running to its end -- please report this as a bug",
-                  describe(), what));
-        });
+    const Block& block, const Stmt& stmt, const auto& describe) {
+  const auto* paired = std::get_if<FinallyStmt>(&stmt.data);
+  if (paired == nullptr) {
+    return;
   }
-  for (const Block& child : block.child_scopes) {
-    VerifyCleanupsLeaveOnlyAtTheirEnd(child, describe);
-  }
+  std::vector<LabelId> labelled;
+  VerifyLeavesOnlyAtItsEnd(
+      block.child_scopes.Get(paired->cleanup), labelled, 0,
+      [&](std::string_view what) {
+        throw InternalError(
+            std::format(
+                "mir verify: in {}, a cleanup {}, though a cleanup leaves "
+                "only by running to its end -- please report this as a bug",
+                describe(), what));
+      });
 }
 
 // Whether a value of `type` can hold an address: a reference, a pointer, or a
@@ -3114,10 +3000,10 @@ class UseCollector {
         .stamp = &stamp,
         .walk = 0};
     BlockUses uses;
-    for (const StmtId id : block.root_stmts) {
+    VisitStmts(block, [&](StmtId, const Stmt& stmt) {
       ++at.walk;
-      Statement(at, block.stmts.Get(id), uses.emplace_back());
-    }
+      Statement(at, stmt, uses.emplace_back());
+    });
     if (yields.has_value()) {
       ++at.walk;
       Node(at, *yields, uses.emplace_back());
@@ -3128,11 +3014,11 @@ class UseCollector {
   // The value each block expression of `block` yields, by the block it runs.
   static auto YieldsOf(const Block& block) -> std::map<BlockId, ExprId> {
     std::map<BlockId, ExprId> yielded;
-    for (const Expr& expr : block.exprs) {
+    VisitExprs(block, [&](ExprId, const Expr& expr) {
       if (const auto* steps = std::get_if<BlockExpr>(&expr.data)) {
         yielded.emplace(steps->scope, steps->value);
       }
-    }
+    });
     return yielded;
   }
 
@@ -3153,19 +3039,18 @@ class UseCollector {
   // A loop's induction variable lives as long as the loop's body, which is
   // one block deeper than the loop.
   void RecordDepths(const Block& block, int depth) {
-    for (const StmtId id : block.root_stmts) {
-      const StmtData& data = block.stmts.Get(id).data;
-      if (const auto* decl = std::get_if<LocalDeclStmt>(&data)) {
+    VisitStmts(block, [&](StmtId, const Stmt& stmt) {
+      if (const auto* decl = std::get_if<LocalDeclStmt>(&stmt.data)) {
         depth_of_.emplace(decl->target, depth);
       }
-      if (const auto* loop = std::get_if<ForStmt>(&data)) {
+      if (const auto* loop = std::get_if<ForStmt>(&stmt.data)) {
         for (const ForInit& init : loop->init) {
           if (const auto* induction = std::get_if<ForInitDecl>(&init)) {
             depth_of_.emplace(induction->induction_var, depth + 1);
           }
         }
       }
-    }
+    });
     for (const Block& child : block.child_scopes) {
       RecordDepths(child, depth + 1);
     }
@@ -3200,7 +3085,9 @@ class UseCollector {
     }
     stamp.at(id.value) = at.walk;
     const Block& block = *at.block;
-    const ExprData& data = block.exprs.Get(id).data;
+    const Expr& expr = block.exprs.Get(id);
+    const diag::FailureContext standing_at(expr.span);
+    const ExprData& data = expr.data;
     if (const auto* move = std::get_if<MoveExpr>(&data)) {
       if (const std::optional<WholeValue> moved =
               WholeValueAt(*types_, block, move->operand)) {
@@ -3347,10 +3234,12 @@ void VerifyNothingFollowsAMove(
   const BlockUses& by_statement = collect.UsesOf(block, depth, yields);
   // For each local this block's statements reach, where this block or one
   // around it declares it: the first statement moving it, and the first
-  // address of it kept in a holder living as long as this block.
+  // address of it kept in a holder living as long as this block, with the
+  // statement keeping it.
   struct Moved {
     std::optional<std::size_t> at;
     std::optional<std::string> stored;
+    std::size_t stored_at = 0;
   };
   std::map<LocalId, Moved> moved;
   for (std::size_t at = 0; at < by_statement.size(); ++at) {
@@ -3362,13 +3251,21 @@ void VerifyNothingFollowsAMove(
       if (!state.stored.has_value() && use.stored.has_value() &&
           use.stored->holder_depth <= depth) {
         state.stored = use.stored->what;
+        state.stored_at = at;
       }
       if (!state.at.has_value() && use.moves > 0) {
         state.at = at;
       }
     }
   }
-  const auto refuse = [&](LocalId local, std::string_view what) {
+  // Two statements disagree, and the later one, `at`, is where the body stops
+  // being right. What the block yields comes after its last statement.
+  const auto refuse = [&](LocalId local, std::size_t at,
+                          std::string_view what) {
+    const diag::FailureContext later(
+        at < block.root_stmts.size()
+            ? block.stmts.Get(block.root_stmts[at]).span
+            : block.exprs.Get(yields.value()).span);
     throw InternalError(
         std::format(
             "mir verify: {} moves local {} and {}; a move is the last use of "
@@ -3378,9 +3275,10 @@ void VerifyNothingFollowsAMove(
   for (const auto& [local, state] : moved) {
     if (state.at.has_value() && state.stored.has_value()) {
       refuse(
-          local, std::format(
-                     "stores an address of its storage in a value, {}",
-                     *state.stored));
+          local, std::max(*state.at, state.stored_at),
+          std::format(
+              "stores an address of its storage in a value, {}",
+              *state.stored));
     }
   }
   for (std::size_t at = 0; at < by_statement.size(); ++at) {
@@ -3391,10 +3289,10 @@ void VerifyNothingFollowsAMove(
         continue;
       }
       if (at == *found->second.at && (use.names > 0 || use.moves > 1)) {
-        refuse(local, "names it again in the statement that moves it");
+        refuse(local, at, "names it again in the statement that moves it");
       }
       if (at > *found->second.at && (use.names > 0 || use.moves > 0)) {
-        refuse(local, "names it again after the move");
+        refuse(local, at, "names it again after the move");
       }
     }
   }
@@ -3440,54 +3338,52 @@ auto CallCanUnwind(
   return true;
 }
 
+[[noreturn]] void RefuseUnwinding(std::string_view what, const auto& describe) {
+  throw InternalError(
+      std::format(
+          "mir verify: {} is declared not to unwind and {} -- please report "
+          "this as a bug",
+          describe(), what));
+}
+
 // A body declared not to unwind lets no unwind leave it: it raises nothing,
 // waits on nothing, which a release of its stack would unwind, and calls, and
 // takes storage from, only what cannot unwind itself.
+void VerifyCannotUnwind(const Stmt& stmt, const auto& describe) {
+  if (std::holds_alternative<RaiseStmt>(stmt.data)) {
+    RefuseUnwinding("raises", describe);
+  }
+}
+
 void VerifyCannotUnwind(
-    const CompilationUnit& unit, const Block& block, const auto& describe) {
-  const auto refuse = [&](std::string_view what) {
-    throw InternalError(
+    const CompilationUnit& unit, const Expr& expr, const auto& describe) {
+  if (std::holds_alternative<AwaitExpr>(expr.data) ||
+      std::holds_alternative<WaitExpr>(expr.data)) {
+    RefuseUnwinding("waits", describe);
+  }
+  if (const auto* made = std::get_if<NewExpr>(&expr.data);
+      made != nullptr && made->placement.has_value() &&
+      support::RuntimeEntryOf(made->placement->allocate).can_unwind) {
+    RefuseUnwinding(
         std::format(
-            "mir verify: {} is declared not to unwind and {} -- please report "
-            "this as a bug",
-            describe(), what));
-  };
-  for (const Stmt& stmt : block.stmts) {
-    if (std::holds_alternative<RaiseStmt>(stmt.data)) {
-      refuse("raises");
-    }
+            "places a value in storage '{}' hands out, which may unwind",
+            support::RuntimeEntryOf(made->placement->allocate).name),
+        describe);
   }
-  for (const ExprId id : block.exprs.Ids()) {
-    const Expr& expr = block.exprs.Get(id);
-    if (std::holds_alternative<AwaitExpr>(expr.data) ||
-        std::holds_alternative<WaitExpr>(expr.data)) {
-      refuse("waits");
-    }
-    if (const auto* made = std::get_if<NewExpr>(&expr.data);
-        made != nullptr && made->placement.has_value() &&
-        support::RuntimeEntryOf(made->placement->allocate).can_unwind) {
-      refuse(
-          std::format(
-              "places a value in storage '{}' hands out, which may unwind",
-              support::RuntimeEntryOf(made->placement->allocate).name));
-    }
-    if (const auto* call = std::get_if<CallExpr>(&expr.data);
-        call != nullptr && CallCanUnwind(unit, *call, expr.type)) {
-      const auto* direct = std::get_if<Direct>(&call->callee);
-      const auto* operation =
-          direct == nullptr ? nullptr
-                            : std::get_if<TypeOperationTarget>(&direct->target);
-      refuse(
-          operation == nullptr
-              ? std::format("makes {}, which may unwind", Describe(expr.data))
-              : std::format(
-                    "calls the operation \"{}\" of type {}, which may unwind",
-                    support::ValueOperationName(operation->answers),
-                    operation->type.value));
-    }
-  }
-  for (const Block& inner : block.child_scopes) {
-    VerifyCannotUnwind(unit, inner, describe);
+  if (const auto* call = std::get_if<CallExpr>(&expr.data);
+      call != nullptr && CallCanUnwind(unit, *call, expr.type)) {
+    const auto* direct = std::get_if<Direct>(&call->callee);
+    const auto* operation =
+        direct == nullptr ? nullptr
+                          : std::get_if<TypeOperationTarget>(&direct->target);
+    RefuseUnwinding(
+        operation == nullptr
+            ? std::format("makes {}, which may unwind", Describe(expr.data))
+            : std::format(
+                  "calls the operation \"{}\" of type {}, which may unwind",
+                  support::ValueOperationName(operation->answers),
+                  operation->type.value),
+        describe);
   }
 }
 
@@ -3517,14 +3413,15 @@ void VerifyMovesRunOnce(
     const TypePool& types, const Block& block, std::set<LocalId> entered_with,
     const auto& describe) {
   std::vector<bool> not_once(block.exprs.size());
-  for (const ExprId id : block.exprs.Ids()) {
-    if (const auto* choice =
-            std::get_if<ConditionalExpr>(&block.exprs.Get(id).data)) {
+  VisitExprs(block, [&](ExprId, const Expr& expr) {
+    if (const auto* choice = std::get_if<ConditionalExpr>(&expr.data)) {
       MarkReached(block, choice->then_value, not_once);
       MarkReached(block, choice->else_value, not_once);
     }
-  }
-  for (const Stmt& stmt : block.stmts) {
+  });
+  std::set<LocalId> movable = std::move(entered_with);
+  std::set<BlockId> entered_whole;
+  VisitStmts(block, [&](StmtId, const Stmt& stmt) {
     std::visit(
         Overloaded{
             [&](const WhileStmt& s) {
@@ -3541,54 +3438,37 @@ void VerifyMovesRunOnce(
                 MarkReached(block, step, not_once);
               }
             },
-            [](const EmptyStmt&) {}, [](const LocalDeclStmt&) {},
-            [](const ExprStmt&) {}, [](const BlockStmt&) {},
+            [&](const LocalDeclStmt& s) { movable.insert(s.target); },
+            [&](const BlockStmt& s) { entered_whole.insert(s.scope); },
+            [](const EmptyStmt&) {}, [](const ExprStmt&) {},
             [](const TryStmt&) {}, [](const RaiseStmt&) {},
             [](const FinallyStmt&) {}, [](const IfStmt&) {},
             [](const SwitchStmt&) {}, [](const BreakStmt&) {},
             [](const ContinueStmt&) {}, [](const ReturnStmt&) {}},
         stmt.data);
-  }
-  std::set<LocalId> movable = std::move(entered_with);
-  for (const Stmt& stmt : block.stmts) {
-    if (const auto* decl = std::get_if<LocalDeclStmt>(&stmt.data)) {
-      movable.insert(decl->target);
-    }
-  }
-  const auto refuse = [&](std::string_view what, ExprId id) {
-    throw InternalError(
-        std::format(
-            "mir verify: {} holds {} (expression {} of its block); a move is "
-            "the last use of a whole local on every way that reaches its end",
-            describe(), what, id.value));
-  };
-  for (const ExprId id : block.exprs.Ids()) {
-    const auto* move = std::get_if<MoveExpr>(&block.exprs.Get(id).data);
-    // A move of what names no place is refused where a place is asked for.
-    if (move == nullptr || !IsPlace(block.exprs.Get(move->operand).data)) {
-      continue;
-    }
-    const std::optional<WholeValue> moved =
-        WholeValueAt(types, block, move->operand);
-    if (!moved.has_value()) {
-      continue;
-    }
-    if (not_once.at(id.value) || !movable.contains(moved->local)) {
-      refuse("a move not run exactly once through its local's block", id);
-    }
-  }
-  std::set<BlockId> entered_whole;
-  for (const Stmt& stmt : block.stmts) {
-    if (const auto* inner = std::get_if<BlockStmt>(&stmt.data)) {
-      entered_whole.insert(inner->scope);
-    }
-  }
-  for (const ExprId id : block.exprs.Ids()) {
-    if (const auto* steps = std::get_if<BlockExpr>(&block.exprs.Get(id).data);
+  });
+  VisitExprs(block, [&](ExprId id, const Expr& expr) {
+    if (const auto* steps = std::get_if<BlockExpr>(&expr.data);
         steps != nullptr && !not_once.at(id.value)) {
       entered_whole.insert(steps->scope);
     }
-  }
+    const auto* move = std::get_if<MoveExpr>(&expr.data);
+    // A move of what names no place is refused where a place is asked for.
+    if (move == nullptr || !IsPlace(block.exprs.Get(move->operand).data)) {
+      return;
+    }
+    const std::optional<WholeValue> moved =
+        WholeValueAt(types, block, move->operand);
+    if (moved.has_value() &&
+        (not_once.at(id.value) || !movable.contains(moved->local))) {
+      throw InternalError(
+          std::format(
+              "mir verify: {} holds a move not run exactly once through its "
+              "local's block (expression {} of its block); a move is the last "
+              "use of a whole local on every way that reaches its end",
+              describe(), id.value));
+    }
+  });
   for (const BlockId id : block.child_scopes.Ids()) {
     VerifyMovesRunOnce(
         types, block.child_scopes.Get(id),
@@ -3600,24 +3480,20 @@ void VerifyMovesRunOnce(
 // moves is the whole value a local holds: a part of one has no end of its own
 // to hand on.
 void VerifyMovesTakeWholeLocals(
-    const TypePool& types, const Block& block, const auto& describe) {
-  for (const ExprId id : block.exprs.Ids()) {
-    const auto* move = std::get_if<MoveExpr>(&block.exprs.Get(id).data);
-    // A move of what names no place is refused where a place is asked for.
-    if (move == nullptr || !IsPlace(block.exprs.Get(move->operand).data) ||
-        WholeValueAt(types, block, move->operand).has_value()) {
-      continue;
-    }
-    throw InternalError(
-        std::format(
-            "mir verify: {} holds a move of part of a value (expression {} of "
-            "its block); a move is the last use of a whole local on every way "
-            "that reaches its end",
-            describe(), id.value));
+    const TypePool& types, const Block& block, ExprId id, const Expr& expr,
+    const auto& describe) {
+  const auto* move = std::get_if<MoveExpr>(&expr.data);
+  // A move of what names no place is refused where a place is asked for.
+  if (move == nullptr || !IsPlace(block.exprs.Get(move->operand).data) ||
+      WholeValueAt(types, block, move->operand).has_value()) {
+    return;
   }
-  for (const Block& child : block.child_scopes) {
-    VerifyMovesTakeWholeLocals(types, child, describe);
-  }
+  throw InternalError(
+      std::format(
+          "mir verify: {} holds a move of part of a value (expression {} of "
+          "its block); a move is the last use of a whole local on every way "
+          "that reaches its end",
+          describe(), id.value));
 }
 
 // A class handle is opened by the library's call, which answers a pointer, so
@@ -3625,18 +3501,14 @@ void VerifyMovesTakeWholeLocals(
 // -- neither a dereference nor an entry acting on the object: opening one can
 // fail the design, and only a call is handed where it was written.
 void VerifyHandlesOpenedByTheLibrary(
-    const CompilationUnit& unit, const Block& block, const auto& describe) {
-  for (const ExprId id : block.exprs.Ids()) {
-    if (HandleReached(unit.types, block, block.exprs.Get(id)).has_value()) {
-      throw InternalError(
-          std::format(
-              "mir verify: {} reaches an object through a class handle itself "
-              "(expression {} of its block) -- please report this as a bug",
-              describe(), id.value));
-    }
-  }
-  for (const Block& child : block.child_scopes) {
-    VerifyHandlesOpenedByTheLibrary(unit, child, describe);
+    const CompilationUnit& unit, const Block& block, ExprId id,
+    const Expr& expr, const auto& describe) {
+  if (HandleReached(unit.types, block, expr).has_value()) {
+    throw InternalError(
+        std::format(
+            "mir verify: {} reaches an object through a class handle itself "
+            "(expression {} of its block) -- please report this as a bug",
+            describe(), id.value));
   }
 }
 
@@ -3645,54 +3517,42 @@ void VerifyHandlesOpenedByTheLibrary(
 // its own, so what it hands on is what it was handed.
 void VerifyCallerLocationsStated(
     const CompilationUnit& unit, const CallableCode& code, const Block& block,
-    const auto& describe) {
-  const auto refuse = [&](std::string_view what, ExprId id) {
+    ExprId id, const Expr& expr, const auto& describe) {
+  const auto refuse = [&](std::string_view what) {
     throw InternalError(
         std::format(
             "mir verify: {} {} (expression {} of its block) -- please report "
             "this as a bug",
             describe(), what, id.value));
   };
-  const auto names_a_location = [&](const Expr& expr) {
-    const auto* named = std::get_if<ReferenceExpr>(&expr.data);
-    const auto* datum =
-        named == nullptr ? nullptr : std::get_if<StaticDataRef>(&named->target);
-    return datum != nullptr &&
-           std::visit(
-               Overloaded{
-                   [](const SourceLocation&) { return true; },
-                   [](const CallableAccesses&) { return false; },
-                   [](const ClassDefinition&) { return false; },
-                   [](const TypedefTypespec&) { return false; }},
-               unit.static_data.Get(datum->data));
-  };
-  for (const ExprId id : block.exprs.Ids()) {
-    const Expr& expr = block.exprs.Get(id);
-    if (names_a_location(expr) && code.caller_location.has_value()) {
-      refuse(
-          "states a location of its own, though it reports where it was "
-          "called",
-          id);
-    }
-    const auto* call = std::get_if<CallExpr>(&expr.data);
-    if (call == nullptr || !TakesCallerLocation(unit, *call, expr.type)) {
-      continue;
-    }
-    const bool states_a_location =
-        !call->arguments.empty() &&
-        block.exprs.Get(call->arguments.back()).type ==
-            unit.builtins.source_location;
-    if (!states_a_location) {
-      refuse(
-          std::format(
-              "holds {}, which reports where it was called and is not handed "
-              "where that is",
-              Describe(expr.data)),
-          id);
-    }
+  const auto* named = std::get_if<ReferenceExpr>(&expr.data);
+  const auto* datum =
+      named == nullptr ? nullptr : std::get_if<StaticDataRef>(&named->target);
+  const bool names_a_location =
+      datum != nullptr && std::visit(
+                              Overloaded{
+                                  [](const SourceLocation&) { return true; },
+                                  [](const CallableAccesses&) { return false; },
+                                  [](const ClassDefinition&) { return false; },
+                                  [](const TypedefTypespec&) { return false; }},
+                              unit.static_data.Get(datum->data));
+  if (names_a_location && code.caller_location.has_value()) {
+    refuse(
+        "states a location of its own, though it reports where it was called");
   }
-  for (const Block& child : block.child_scopes) {
-    VerifyCallerLocationsStated(unit, code, child, describe);
+  const auto* call = std::get_if<CallExpr>(&expr.data);
+  if (call == nullptr || !TakesCallerLocation(unit, *call, expr.type)) {
+    return;
+  }
+  const bool states_a_location = !call->arguments.empty() &&
+                                 block.exprs.Get(call->arguments.back()).type ==
+                                     unit.builtins.source_location;
+  if (!states_a_location) {
+    refuse(
+        std::format(
+            "holds {}, which reports where it was called and is not handed "
+            "where that is",
+            Describe(expr.data)));
   }
 }
 
@@ -3733,59 +3593,105 @@ void VerifyAcrossTheBody(
 // is stated, once the unit is legalized, by what it expands to, so no node of
 // a legalized body states one the expansion would rewrite.
 void VerifyWideOperatorsExpanded(
-    const CompilationUnit& unit, const Block& block, const auto& describe) {
-  for (const ExprId id : block.exprs.Ids()) {
-    const Expr& expr = block.exprs.Get(id);
-    const std::optional<IntegralOperator> applied =
-        IntegralOperatorOf(unit, block, expr);
-    if (applied.has_value() &&
-        WideOperatorExpansionOf(unit, block, expr, *applied).has_value()) {
-      throw InternalError(
-          std::format(
-              "mir verify: {} holds {} (expression {} of its block) over a "
-              "value wider than a machine operates on at once, which a "
-              "legalized unit states by what it expands to -- please report "
-              "this as a bug",
-              describe(), Describe(expr.data), id.value));
-    }
-  }
-  for (const Block& child : block.child_scopes) {
-    VerifyWideOperatorsExpanded(unit, child, describe);
+    const CompilationUnit& unit, const Block& block, ExprId id,
+    const Expr& expr, const auto& describe) {
+  const std::optional<IntegralOperator> applied =
+      IntegralOperatorOf(unit, block, expr);
+  if (applied.has_value() &&
+      WideOperatorExpansionOf(unit, block, expr, *applied).has_value()) {
+    throw InternalError(
+        std::format(
+            "mir verify: {} holds {} (expression {} of its block) over a "
+            "value wider than a machine operates on at once, which a "
+            "legalized unit states by what it expands to -- please report "
+            "this as a bug",
+            describe(), Describe(expr.data), id.value));
   }
 }
 
 // A member of a tagged union the source selects is checked against the tag
 // where the evaluation order is made explicit, which leaves the plain step, so
 // no node of a legalized body still owes the check (LRM 11.9).
-void VerifyTagChecksStated(const Block& block, const auto& describe) {
-  for (const ExprId id : block.exprs.Ids()) {
-    const ExprData& data = block.exprs.Get(id).data;
-    const auto* access = std::get_if<FieldAccessExpr>(&data);
-    const auto* bits = std::get_if<SliceExpr>(&data);
-    const auto* call = std::get_if<CallExpr>(&data);
-    const auto* direct =
-        call != nullptr ? std::get_if<Direct>(&call->callee) : nullptr;
-    if ((access != nullptr &&
-         std::holds_alternative<TagCheckedMemberTarget>(access->field)) ||
-        (bits != nullptr && bits->required_tag.has_value()) ||
-        (direct != nullptr && direct->part.has_value() &&
-         std::holds_alternative<TagCheckedMemberTarget>(*direct->part))) {
-      throw InternalError(
-          std::format(
-              "mir verify: {} reaches a member of a tagged union whose access "
-              "still owes its check of the tag (expression {} of its block) -- "
-              "please report this as a bug",
-              describe(), id.value));
-    }
-  }
-  for (const Block& child : block.child_scopes) {
-    VerifyTagChecksStated(child, describe);
+void VerifyTagChecksStated(ExprId id, const Expr& expr, const auto& describe) {
+  const auto* access = std::get_if<FieldAccessExpr>(&expr.data);
+  const auto* bits = std::get_if<SliceExpr>(&expr.data);
+  const auto* call = std::get_if<CallExpr>(&expr.data);
+  const auto* direct =
+      call != nullptr ? std::get_if<Direct>(&call->callee) : nullptr;
+  if ((access != nullptr &&
+       std::holds_alternative<TagCheckedMemberTarget>(access->field)) ||
+      (bits != nullptr && bits->required_tag.has_value()) ||
+      (direct != nullptr && direct->part.has_value() &&
+       std::holds_alternative<TagCheckedMemberTarget>(*direct->part))) {
+    throw InternalError(
+        std::format(
+            "mir verify: {} reaches a member of a tagged union whose access "
+            "still owes its check of the tag (expression {} of its block) -- "
+            "please report this as a bug",
+            describe(), id.value));
   }
 }
 
-// What one node or one statement of a body states, which every build checks,
-// at a cost that follows the body's size.
-void VerifyEachNode(
+// Each statement and each expression of `block` of `code`, and of the blocks
+// nested in it, holds what one node states by itself. Answers whether any of
+// them suspends, which is the body's to answer for.
+auto VerifyNodes(
+    const CompilationUnit& unit, Phase phase, const CallableCode& code,
+    const Block& block, const auto& describe) -> bool {
+  std::vector<ExprId> advances;
+  VisitStmts(block, [&](StmtId, const Stmt& stmt) {
+    if (const auto* loop = std::get_if<ForStmt>(&stmt.data)) {
+      advances.insert(advances.end(), loop->step.begin(), loop->step.end());
+    }
+    VerifyCleanupsLeaveOnlyAtTheirEnd(block, stmt, describe);
+    VerifyPlacesAreRead(unit, block, stmt, describe);
+    if (!code.can_unwind) {
+      VerifyCannotUnwind(stmt, describe);
+    }
+    VerifyValuesMeetTheirTypes(unit, code, block, stmt, describe);
+  });
+  bool suspends = false;
+  VisitExprs(block, [&](ExprId id, const Expr& expr) {
+    switch (phase) {
+      case Phase::kBuilt:
+        break;
+      case Phase::kLegalized:
+        VerifyHandlesOpenedByTheLibrary(unit, block, id, expr, describe);
+        VerifyWideOperatorsExpanded(unit, block, id, expr, describe);
+        VerifyTagChecksStated(id, expr, describe);
+        VerifyCallerLocationsStated(unit, code, block, id, expr, describe);
+        break;
+    }
+    VerifyPlacesAreRead(unit, block, expr, describe);
+    VerifyMovesTakeWholeLocals(unit.types, block, id, expr, describe);
+    if (!code.can_unwind) {
+      VerifyCannotUnwind(unit, expr, describe);
+    }
+    VerifyWritesLandInWritableStorage(unit, block, id, expr, describe);
+    VerifyValuesMeetTheirTypes(unit, phase, code, block, id, expr, describe);
+    VerifyStorageWithoutAnAddress(unit, block, id, expr, describe);
+    VerifyMemberReceivers(unit, block, id, expr, describe);
+    VerifyReferenceBindings(unit, block, advances, id, expr, describe);
+    VerifyTypeArguments(id, expr, describe);
+    VerifyTypeOperationCalls(unit, block, id, expr, describe);
+    VerifyUnionValues(unit, block, id, expr, describe);
+    VerifyOrdinals(unit, block, id, expr, describe);
+    VerifyEntryDeclarations(unit, block, id, expr, describe);
+    VerifyConstantsAreFolded(unit, block, id, expr, describe);
+    VerifyAllocations(unit, block, id, expr, describe);
+    VerifyErasures(unit, block, id, expr, describe);
+    suspends = Suspends(unit, block, expr, describe) || suspends;
+  });
+  for (const Block& child : block.child_scopes) {
+    suspends = VerifyNodes(unit, phase, code, child, describe) || suspends;
+  }
+  return suspends;
+}
+
+// What every build checks of a body, at a cost that follows the body's size:
+// what each node states by itself, where each break and switch leads, and that
+// a body that suspends answers with a coroutine.
+void VerifyInEveryBuild(
     const CompilationUnit& unit, Phase phase, const CallableCode& code,
     const auto& describe) {
   switch (phase) {
@@ -3793,41 +3699,16 @@ void VerifyEachNode(
       break;
     case Phase::kLegalized:
       VerifyFramesHoldNoLargeValue(unit, code, describe);
-      if (code.body.has_value()) {
-        VerifyHandlesOpenedByTheLibrary(unit, *code.body, describe);
-        VerifyWideOperatorsExpanded(unit, *code.body, describe);
-        VerifyTagChecksStated(*code.body, describe);
-        VerifyCallerLocationsStated(unit, code, *code.body, describe);
-      }
       break;
   }
   if (!code.body.has_value()) {
     return;
   }
-  VerifyCleanupsLeaveOnlyAtTheirEnd(*code.body, describe);
-  VerifyPlacesAreRead(unit, *code.body, {}, describe);
-  VerifyMovesTakeWholeLocals(unit.types, *code.body, describe);
-  if (!code.can_unwind) {
-    VerifyCannotUnwind(unit, *code.body, describe);
-  }
-  VerifyWritesLandInWritableStorage(unit, *code.body, describe);
-  VerifyValuesMeetTheirTypes(unit, phase, code, *code.body, describe);
-  VerifyStorageWithoutAnAddress(unit, *code.body, describe);
-  VerifyMemberReceivers(unit, *code.body, describe);
-  VerifyReferenceBindings(unit, *code.body, describe);
-  VerifyTypeArguments(unit, *code.body, describe);
-  VerifyTypeOperationCalls(unit, *code.body, describe);
-  VerifyUnionValues(unit, *code.body, describe);
-  VerifyOrdinals(unit, *code.body, describe);
-  VerifyEntryDeclarations(unit, *code.body, describe);
-  VerifyConstantsAreFolded(unit, *code.body, describe);
-  VerifyAllocations(unit, *code.body, describe);
-  VerifyErasures(unit, *code.body, describe);
+  const bool suspends = VerifyNodes(unit, phase, code, *code.body, describe);
   std::vector<LabelId> around;
   std::set<LabelId> carried;
   VerifyBreaksAndSwitches(*code.body, around, carried, describe);
-  if (!Suspends(unit, *code.body, describe) ||
-      unit.types.Get(code.result_type).Is<CoroutineType>()) {
+  if (!suspends || unit.types.Get(code.result_type).Is<CoroutineType>()) {
     return;
   }
   throw InternalError(
@@ -3844,7 +3725,7 @@ void VerifyEachNode(
 void VerifyCode(
     const CompilationUnit& unit, Phase phase, const CallableCode& code,
     Checks checks, const auto& describe) {
-  VerifyEachNode(unit, phase, code, describe);
+  VerifyInEveryBuild(unit, phase, code, describe);
   switch (checks) {
     case Checks::kEveryBuild:
       break;
@@ -3984,7 +3865,7 @@ class HandedClosures {
   };
 
   void IndexSites(const CallableCode& code, const Block& block) {
-    for (const Expr& expr : block.exprs) {
+    VisitExprs(block, [&](ExprId, const Expr& expr) {
       const auto* made = std::get_if<ClosureExpr>(&expr.data);
       if (made != nullptr &&
           !sites_
@@ -3998,15 +3879,15 @@ class HandedClosures {
                 "please report this as a bug",
                 made->closure.value, unit_->name));
       }
-    }
-    for (const Stmt& stmt : block.stmts) {
+    });
+    VisitStmts(block, [&](StmtId, const Stmt& stmt) {
       if (const auto* declared = std::get_if<LocalDeclStmt>(&stmt.data);
           declared != nullptr && declared->init.has_value()) {
         inits_.insert_or_assign(
             std::pair{&code, declared->target},
             std::pair{&block, *declared->init});
       }
-    }
+    });
     for (const BlockId id : block.child_scopes.Ids()) {
       IndexSites(code, block.child_scopes.Get(id));
     }
@@ -4014,10 +3895,10 @@ class HandedClosures {
 
   void CheckHandOns(
       const CallableCode& code, const Block& block, const auto& describe) {
-    for (const Expr& expr : block.exprs) {
+    VisitExprs(block, [&](ExprId, const Expr& expr) {
       const auto* call = std::get_if<CallExpr>(&expr.data);
       if (call == nullptr) {
-        continue;
+        return;
       }
       for (const CallableArgument& handed :
            CallableArgumentsOf(unit_->types, block, *call)) {
@@ -4043,7 +3924,7 @@ class HandedClosures {
             break;
         }
       }
-    }
+    });
     for (const BlockId id : block.child_scopes.Ids()) {
       CheckHandOns(code, block.child_scopes.Get(id), describe);
     }
@@ -4766,7 +4647,7 @@ void VerifyValueNamesNothingInternal(
 
 void VerifyNamesNothingInternal(
     const CompilationUnit& unit, const Block& block, const auto& describe) {
-  for (const Expr& expr : block.exprs) {
+  VisitExprs(block, [&](ExprId, const Expr& expr) {
     if (const Named named = InternalNamedBy(unit, expr.data)) {
       RefuseNamingInternal(*named, describe);
     }
@@ -4778,7 +4659,7 @@ void VerifyNamesNothingInternal(
       VerifyValueNamesNothingInternal(
           unit, unit.constants.Get(constant->constant).value, describe);
     }
-  }
+  });
   for (const BlockId id : block.child_scopes.Ids()) {
     VerifyNamesNothingInternal(unit, block.child_scopes.Get(id), describe);
   }
@@ -4836,8 +4717,8 @@ void RequireLegalized(const CompilationUnit& unit, std::string_view reader) {
 void VerifyBody(
     const CompilationUnit& unit, Phase phase, const CodeSource& at,
     const CallableCode& code, std::string_view when, Checks checks) {
-  // A broken body is reported where it was declared, as the walk over every
-  // body reports it; the message names the node it breaks at.
+  // What concerns no one node, such as the bytes the frame keeps, is reported
+  // where the body was declared.
   const diag::FailureContext declared_at(code.span);
   VerifyCode(unit, phase, code, checks, [&unit, &at, when] {
     return std::format("{}, {}", Describe(unit, at), when);

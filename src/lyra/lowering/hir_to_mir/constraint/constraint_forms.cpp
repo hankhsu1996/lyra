@@ -11,6 +11,7 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/binary_op.hpp"
 #include "lyra/hir/constraint.hpp"
 #include "lyra/hir/constraint_id.hpp"
@@ -820,6 +821,7 @@ auto LowerConstraintInto(
     const ConstraintWriter& w, hir::ConstraintId id,
     std::optional<mir::LocalId> guard) -> diag::Result<void> {
   const hir::Constraint& constraint = w.Lowerer().HirBody().constraints.Get(id);
+  const diag::FailureContext at(constraint.span);
   return LowerConstraintInto(
       w.At(w.Frame().WithSpan(constraint.span)), constraint, guard);
 }

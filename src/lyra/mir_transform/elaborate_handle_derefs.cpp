@@ -1,6 +1,5 @@
 #include "lyra/mir_transform/elaborate_handle_derefs.hpp"
 
-#include <algorithm>
 #include <optional>
 #include <variant>
 
@@ -12,6 +11,7 @@
 #include "lyra/mir/object_operand.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
+#include "lyra/mir/visit.hpp"
 #include "lyra/mir_transform/block_rebuild.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_decl.hpp"
@@ -22,14 +22,10 @@ namespace {
 
 auto OpensAHandle(const mir::CompilationUnit& unit, const mir::Block& block)
     -> bool {
-  return std::ranges::any_of(
-             block.exprs,
-             [&](const mir::Expr& expr) {
-               return mir::HandleReached(unit.types, block, expr).has_value();
-             }) ||
-         std::ranges::any_of(block.child_scopes, [&](const mir::Block& child) {
-           return OpensAHandle(unit, child);
-         });
+  return mir::AnyExpr(
+      block, [&](const mir::Block& in, mir::ExprId, const mir::Expr& expr) {
+        return mir::HandleReached(unit.types, in, expr).has_value();
+      });
 }
 
 auto WithHandlesOpened(

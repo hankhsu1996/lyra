@@ -3586,14 +3586,14 @@ TEST(LyraRun, AReportFollowsItsStatementWhenTextAboveItMoves) {
 // that line's code is, so a debugger stops at `file:line`, and a profile or a
 // sanitizer's report names the line of an address. Every kind of body has its
 // lines -- a procedure, each block of a generate loop, a function, a task, a
-// class method, a package's function -- and a line is the one the text says it
-// is: of the file an `include read, where a macro was called, and the number a
-// `line gave. Each level states them, the optimized at the link too, where a
-// call whose callee was copied into it keeps its line as that copy's call, and
-// text moved above a statement moves its line in the next build. Code no
-// statement was written for names no line the text does not have, and the
-// program carries nothing a debugger discards. A program built without `-g`
-// states none.
+// class method, a package's function -- and so has a pattern, apart from the
+// statement that matches it; and a line is the one the text says it is: of the
+// file an `include read, where a macro was called, and the number a `line gave.
+// Each level states them, the optimized at the link too, where a call whose
+// callee was copied into it keeps its line as that copy's call, and text moved
+// above a statement moves its line in the next build. Code no statement was
+// written for names no line the text does not have, and the program carries
+// nothing a debugger discards. A program built without `-g` states none.
 TEST(LyraBuild, AProgramBuiltForADebuggerNamesTheLineOfItsCode) {
   const std::string& backend = ThePathName();
   const auto lyra = ResolveLyra();
@@ -3643,12 +3643,21 @@ TEST(LyraBuild, AProgramBuiltForADebuggerNamesTheLineOfItsCode) {
       "`line 70 \"elsewhere.sv\" 0\n"
       "    $display(\"elsewhere\");\n"
       "  end\n"
+      "  typedef union tagged { int A; int B; } T;\n"
+      "  T t = tagged B 5;\n"
+      "  initial case (t) matches\n"
+      "    tagged A 7:\n"
+      "      $display(\"seven\");\n"
+      "    tagged B .n:\n"
+      "      $display(\"%0d\", n);\n"
+      "  endcase\n"
       "endmodule\n";
-  // The lines above that hold a statement, shifted by `moved_by` where the
-  // text moves with what is put above it.
+  // The lines above that hold a statement or a pattern one matches, shifted by
+  // `moved_by` where the text moves with what is put above it.
   const auto expected_lines = [](std::uint32_t moved_by) {
     std::set<std::pair<std::string, std::uint32_t>> lines = {
-        {"helpers.svh", 2}, {"elsewhere.sv", 70}};
+        {"helpers.svh", 2},   {"elsewhere.sv", 70}, {"elsewhere.sv", 75},
+        {"elsewhere.sv", 76}, {"elsewhere.sv", 77}, {"elsewhere.sv", 78}};
     for (const std::uint32_t line :
          {4U, 10U, 14U, 17U, 21U, 24U, 28U, 29U, 30U, 31U, 32U, 33U, 34U}) {
       lines.emplace("main.sv", line + moved_by);
@@ -3665,7 +3674,7 @@ TEST(LyraBuild, AProgramBuiltForADebuggerNamesTheLineOfItsCode) {
         const std::map<std::string, std::uint32_t> last_line = {
             {"main.sv", 35 + moved_by},
             {"helpers.svh", 3},
-            {"elsewhere.sv", 72}};
+            {"elsewhere.sv", 80}};
         for (const auto& [file, line] : lines) {
           const auto last = last_line.find(file);
           EXPECT_TRUE(last != last_line.end() && line <= last->second)

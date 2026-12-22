@@ -17,6 +17,7 @@
 #include "lyra/base/translation.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/class_decl.hpp"
 #include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/param_direction.hpp"
@@ -399,6 +400,7 @@ auto ClassDeclLowerer::DeclareShape(ClassShape* declaring_shape)
     -> diag::Result<void> {
   UnitLowerer& unit_lowerer = *owner_;
   const hir::ClassDecl& hir_class = *hir_class_;
+  const diag::FailureContext at_class(hir_class.span);
   const hir::ClassDeclaration& declared = Declared();
 
   const mir::TypeId self_pointer_type = unit_lowerer.Unit().types.Intern(
@@ -560,6 +562,7 @@ auto ClassDeclLowerer::DeclareShape(ClassShape* declaring_shape)
   }
 
   const auto bind_statics = [&](const hir::SubroutineDecl& decl) {
+    const diag::FailureContext at(decl.span);
     return BindBodyCells(
         unit_lowerer, hir_class.procedural_scopes, class_storage, decl.body);
   };
@@ -1217,6 +1220,7 @@ auto ClassDeclLowerer::DefineRunTimeClassBodies(
 
 void ClassDeclLowerer::PopulateBodies(
     WalkFrame declaring_frame, StorageBringUp owner_bring_up) {
+  const diag::FailureContext at_class(hir_class_->span);
   // Every body below states the properties it reads the sampled value of, so
   // what the class's objects keep is known once the last of them is lowered.
   SampledProperties sampled_properties;
@@ -1279,7 +1283,7 @@ void ClassDeclLowerer::PopulateBodies(
   DeclareCallerLocation(
       unit_lowerer.Unit(), ctor.track_caller, ctor_bindings, ctor_code,
       ctor_params);
-  lowered(ctor_lowerer.BuildConstructionReport(frame, ctor.summary, report));
+  lowered(ctor_lowerer.BuildConstructionReport(ctor, frame, report));
   const WalkFrame reporting =
       frame.WithEvaluationContext(ReportingEvaluation{.report = report});
 
@@ -1289,6 +1293,7 @@ void ClassDeclLowerer::PopulateBodies(
   // the class it was created as (LRM 8.17 NOTE 2), so the base's constructor
   // runs on it as it is.
   const auto construct_base = [&](hir::ClassId base) -> diag::Result<void> {
+    const diag::FailureContext at(hir_class.base_call.span);
     auto actuals = EmitConstructionActuals(
         ctor_lowerer, reporting, base, hir_class.base_call.arguments,
         [&] { return ctor_block.Add(MakeSelfRefExpr(frame)); });
@@ -1391,6 +1396,7 @@ void ClassDeclLowerer::PopulateBodies(
       [&](const hir::SubroutineDecl& method, CallableForm form,
           hir::MethodId method_id,
           const StaticCellBindings& statics) -> diag::Result<void> {
+    const diag::FailureContext at(method.span);
     const mir::CallableId callable =
         unit_lowerer.ClassMethodCallable(class_id_, method_id);
     mir_class.named_callables.push_back(
@@ -1502,7 +1508,7 @@ void ClassDeclLowerer::PopulateBodies(
   // ctor block. They are the body of `new`, a function the source named (LRM
   // 8.7), so a name reported inside them is that function's.
   lowered(ctor_lowerer.LowerConstructorBodyInto(
-      ctor_lowerer.InRootScope(reporting)));
+      ctor, ctor_lowerer.InRootScope(reporting)));
   // What follows keeps and commits every body above as lowered.
   if (refused) return;
 

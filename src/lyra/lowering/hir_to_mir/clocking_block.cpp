@@ -12,6 +12,7 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/callee_interface.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
@@ -354,6 +355,7 @@ auto LowerClockingSampler(
 
         for (const hir::ClockvarId at : block.clockvars.Ids()) {
           const hir::Clockvar& clockvar = block.clockvars.Get(at);
+          const diag::FailureContext at_clockvar(clockvar.span);
           if (!clockvar.input.has_value()) continue;
           const ClockingInputRef input{.block = id, .clockvar = at};
           auto stored = std::visit(

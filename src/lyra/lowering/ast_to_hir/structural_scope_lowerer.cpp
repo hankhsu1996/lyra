@@ -514,6 +514,7 @@ auto StructuralScopeLowerer::Run(WalkFrame parent_frame)
   const auto [scope_owner, declared_at] =
       owner_->EnterOwner(slang_scope_->asSymbol());
   scope.span = declared_at;
+  const diag::FailureContext at(declared_at);
   owner_->BeginScope(frame_, *this, scope);
   // Filling a declaration is defining the identity a peer may already hold,
   // which is why this scope takes the pools rather than growing its own.
@@ -1396,6 +1397,8 @@ auto StructuralScopeLowerer::PopulateClockingMember(
   for (const auto& clockvar :
        MembersOfType<slang::ast::ClockVarSymbol>(block)) {
     const auto written = frontend::PointSpanOf(clockvar.location);
+    const source::SpanId written_at = frame.InternSpan(written);
+    const diag::FailureContext at(written_at);
     const DeclaredClockvar& parts = declared.clockvars.at(&clockvar);
     auto type = owner_->InternType(clockvar.getType(), written);
     if (!type) return std::unexpected(std::move(type.error()));
@@ -1429,7 +1432,7 @@ auto StructuralScopeLowerer::PopulateClockingMember(
     clockvars.push_back(
         hir::Clockvar{
             .name = std::string{clockvar.name},
-            .span = frame.InternSpan(written),
+            .span = written_at,
             .signal = signal_expr,
             .signal_reads = *std::move(signal_reads),
             .input = std::move(input),

@@ -1025,6 +1025,7 @@ auto SubroutineStatics::Of(
 void ProcessLowerer::RegisterConstructorFormals(
     const hir::SubroutineDecl& ctor, const WalkFrame& frame,
     std::vector<mir::LocalId>& params) {
+  const diag::FailureContext at(ctor.span);
   OpenActivationScope(*this, frame, DeclaredAhead(ctor));
   for (const auto& param : ctor.params) {
     // A constructor is a class method, automatic (LRM 8.6), so each formal is
@@ -1062,16 +1063,19 @@ void ProcessLowerer::RegisterConstructorFormals(
   }
 }
 
-auto ProcessLowerer::LowerConstructorBodyInto(const WalkFrame& frame)
+auto ProcessLowerer::LowerConstructorBodyInto(
+    const hir::SubroutineDecl& ctor, const WalkFrame& frame)
     -> diag::Result<void> {
+  const diag::FailureContext at(ctor.span);
   return LowerStraightLineBodyInto(*this, frame);
 }
 
 auto ProcessLowerer::BuildConstructionReport(
-    const WalkFrame& frame, const hir::AccessSummary& summary,
+    const hir::SubroutineDecl& ctor, const WalkFrame& frame,
     mir::LocalId report) -> diag::Result<void> {
+  const diag::FailureContext at(ctor.span);
   const mir::CompilationUnit& unit = owner_->Unit();
-  auto record = SummaryOf(summary, CallableForm::kInstanceMember);
+  auto record = SummaryOf(ctor.summary, CallableForm::kInstanceMember);
   if (!record) return std::unexpected(std::move(record.error()));
   const mir::ConstantId interned = InternSummary(unit, *std::move(record));
   mir::Builder block = frame.Builder();

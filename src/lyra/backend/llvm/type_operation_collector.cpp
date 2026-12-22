@@ -13,6 +13,7 @@
 #include "lyra/backend/llvm/target_lowering.hpp"
 #include "lyra/backend/llvm/witness_tables.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/function.hpp"
 #include "lyra/lir/place_query.hpp"
@@ -365,6 +366,7 @@ void TypeOperationCollector::VisitBeginStorage(
 }
 
 void TypeOperationCollector::VisitFunction(const lir::Function& fn) {
+  const auto in_function = diag::FailureContext::InFunction(fn.name, fn.span);
   const TargetLowering lowering(*unit_, fn);
   const auto visit_destination = [&](const lir::Destination& destination) {
     if (const auto* place = std::get_if<lir::Place>(&destination)) {
@@ -373,6 +375,7 @@ void TypeOperationCollector::VisitFunction(const lir::Function& fn) {
   };
   for (const lir::BasicBlock& block : fn.blocks) {
     for (const lir::Instr& instr : block.instrs) {
+      const diag::FailureContext at(instr.span);
       std::visit(
           Overloaded{
               [&](const lir::AssignInstr& assign) {
@@ -407,6 +410,7 @@ void TypeOperationCollector::VisitFunction(const lir::Function& fn) {
               [](const lir::SetObjectClassInstr&) {}},
           instr.data);
     }
+    const diag::FailureContext ended_at(block.terminator.span);
     std::visit(
         Overloaded{
             [&](const lir::InvokeTerm& invoke) {

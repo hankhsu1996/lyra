@@ -1,6 +1,5 @@
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
 
-#include <algorithm>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -26,6 +25,7 @@
 #include "lyra/mir/storage_part.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
+#include "lyra/mir/visit.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/callable_bounds.hpp"
 #include "lyra/support/library_decl.hpp"
@@ -73,17 +73,13 @@ auto Unsized(
 auto ReportsInSuppliedText(
     const mir::CompilationUnit& unit, const mir::Block& block,
     const mir::SuppliedPositions& supplied) -> bool {
-  return std::ranges::any_of(
-             block.exprs,
-             [&](const mir::Expr& expr) {
-               const auto* call = std::get_if<mir::CallExpr>(&expr.data);
-               return call != nullptr &&
-                      mir::TakesCallerLocation(unit, *call, expr.type) &&
-                      supplied.IndexOf(expr.span).has_value();
-             }) ||
-         std::ranges::any_of(block.child_scopes, [&](const mir::Block& child) {
-           return ReportsInSuppliedText(unit, child, supplied);
-         });
+  return mir::AnyExpr(
+      block, [&](const mir::Block&, mir::ExprId, const mir::Expr& expr) {
+        const auto* call = std::get_if<mir::CallExpr>(&expr.data);
+        return call != nullptr &&
+               mir::TakesCallerLocation(unit, *call, expr.type) &&
+               supplied.IndexOf(expr.span).has_value();
+      });
 }
 
 }  // namespace

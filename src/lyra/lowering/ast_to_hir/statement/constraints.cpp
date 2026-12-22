@@ -13,12 +13,14 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/constraint.hpp"
 #include "lyra/hir/constraint_id.hpp"
 #include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
+#include "lyra/source/span_id.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -30,7 +32,9 @@ auto ProcessLowerer::LowerConstraint(
     const slang::ast::Constraint& constraint, WalkFrame frame)
     -> diag::Result<hir::Constraint> {
   auto& body = *frame.current_procedural_body;
-  const auto span = frontend::SpanOf(constraint.sourceRange);
+  const source::SpanId span =
+      frame.InternSpan(frontend::SpanOf(constraint.sourceRange));
+  const diag::FailureContext at(span);
   const auto expr =
       [&](const slang::ast::Expression& e) -> diag::Result<hir::ExprId> {
     auto lowered = LowerExpr(e, frame);
@@ -49,8 +53,7 @@ auto ProcessLowerer::LowerConstraint(
     return out;
   };
   const auto make = [&](hir::ConstraintData data) {
-    return hir::Constraint{
-        .data = std::move(data), .span = frame.InternSpan(span)};
+    return hir::Constraint{.data = std::move(data), .span = span};
   };
   // A constraint nested in this one is lowered and stored in the body's
   // arena, where this one names it.
@@ -210,7 +213,8 @@ auto ProcessLowerer::LowerConstraint(
           loop_vars.emplace_back(std::nullopt);
           continue;
         }
-        auto type = Owner().InternType(dim.loopVar->getType(), span);
+        auto type = Owner().InternType(
+            dim.loopVar->getType(), frontend::SpanOf(constraint.sourceRange));
         if (!type) return std::unexpected(std::move(type.error()));
         loop_vars.emplace_back(
             AddProceduralVar(frame, body, *dim.loopVar, *type));

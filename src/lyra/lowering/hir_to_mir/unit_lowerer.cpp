@@ -22,6 +22,7 @@
 #include "lyra/base/translation.hpp"
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/class_declaration.hpp"
 #include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/compilation_unit.hpp"
@@ -68,6 +69,7 @@
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
+#include "lyra/mir/visit.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/library_callback.hpp"
@@ -110,11 +112,10 @@ auto BorrowedObjectHandles(const mir::TypePool& types, mir::TypeId value_type)
 void GatherUnitsReadBy(
     const mir::CompilationUnit& unit, const mir::Block& body,
     std::unordered_set<std::string>& units) {
-  for (const mir::ExprId id : body.exprs.Ids()) {
-    const auto* reference =
-        std::get_if<mir::ReferenceExpr>(&body.exprs.Get(id).data);
+  mir::VisitExprs(body, [&](mir::ExprId, const mir::Expr& expr) {
+    const auto* reference = std::get_if<mir::ReferenceExpr>(&expr.data);
     if (reference == nullptr) {
-      continue;
+      return;
     }
     if (const auto* ref =
             std::get_if<mir::StaticVariableRef>(&reference->target)) {
@@ -130,7 +131,7 @@ void GatherUnitsReadBy(
         units.emplace(*defining);
       }
     }
-  }
+  });
   for (const mir::BlockId id : body.child_scopes.Ids()) {
     GatherUnitsReadBy(unit, body.child_scopes.Get(id), units);
   }
@@ -264,6 +265,7 @@ auto PopulateNamespaceOwnStorage(
   for (const hir::StructuralSubroutineId id :
        scope.structural_subroutines.Ids()) {
     const hir::SubroutineDecl& src = scope.structural_subroutines.Get(id);
+    const diag::FailureContext at(src.span);
     const StaticCellBindings& statics = subroutine_statics.Get(id);
     ProcessLowerer body_lowerer(
         unit_lowerer, nullptr, src.body, std::nullopt,
@@ -1050,6 +1052,7 @@ auto UnitLowerer::RunObjectRoot() -> std::optional<mir::CompilationUnit> {
 }
 
 auto UnitLowerer::RunUninstantiated() -> std::optional<mir::CompilationUnit> {
+  const diag::FailureContext at_unit(hir_->root_scope.span);
   if (auto declared = PublishUnitDeclarations(); !declared) {
     Report(std::move(declared.error()));
     return std::nullopt;
@@ -1079,6 +1082,7 @@ auto UnitLowerer::RunDesignRoot(DesignRootInputs design_root)
 
 void UnitLowerer::PopulateModuleRoot(
     std::optional<DesignRootInputs> design_root) {
+  const diag::FailureContext at_unit(hir_->root_scope.span);
   // The scope lowerers are built first, each naming the class it is published
   // as. What the design root brings up and states ride on the root scope's
   // lowering, and a source module has neither.
@@ -1127,6 +1131,7 @@ void UnitLowerer::PopulateModuleRoot(
 }
 
 auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
+  const diag::FailureContext at_unit(hir_->root_scope.span);
   if (auto prologue = PublishUnitDeclarations(); !prologue) {
     Report(std::move(prologue.error()));
     return std::nullopt;
@@ -1172,6 +1177,7 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
   base::Translation<hir::StructuralSubroutineId, StaticCellBindings>
       subroutine_statics{scope.structural_subroutines.size()};
   for (const hir::SubroutineDecl& src : scope.structural_subroutines) {
+    const diag::FailureContext at(src.span);
     subroutine_statics.Append(BindBodyCells(
         *this, scope.procedural_scopes,
         UnitStorage{.variables = &unit_.static_variables}, src.body));
@@ -1305,6 +1311,7 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
   for (const hir::StructuralSubroutineId id :
        scope.structural_subroutines.Ids()) {
     const hir::SubroutineDecl& src = scope.structural_subroutines.Get(id);
+    const diag::FailureContext at(src.span);
     ProcessLowerer subroutine_lowerer(
         *this, nullptr, src.body, src.root_stmt, namespace_frame,
         package_scopes, subroutine_statics.Get(id));

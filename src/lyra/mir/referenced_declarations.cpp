@@ -25,6 +25,7 @@
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/mir/visit.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_decl.hpp"
 
@@ -109,10 +110,10 @@ class Names {
   }
 
   void NameBlock(const mir::Block& block) {
-    for (const Expr& expr : block.exprs) {
+    VisitExprs(block, [&](ExprId, const Expr& expr) {
       NameHeld(expr.type);
       NameExpression(expr);
-    }
+    });
     for (const mir::Block& child : block.child_scopes) {
       NameBlock(child);
     }

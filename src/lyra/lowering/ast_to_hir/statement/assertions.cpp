@@ -29,6 +29,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
+#include "lyra/diag/failure_context.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/expr_builders.hpp"
 #include "lyra/lowering/ast_to_hir/accesses.hpp"
@@ -694,6 +695,7 @@ auto LowerSequenceExpr(
     const slang::ast::AssertionExpr& expr, source::Span enclosing)
     -> diag::Result<hir::SequenceExpr> {
   const source::Span span = NodeSpan(expr, enclosing);
+  const diag::FailureContext at(frame.InternSpan(span));
   switch (expr.kind) {
     case slang::ast::AssertionExprKind::Simple: {
       const auto& simple = expr.as<slang::ast::SimpleAssertionExpr>();
@@ -1282,6 +1284,7 @@ auto LowerPropertyExpr(
     const slang::ast::AssertionExpr& expr, hir::Strength strength,
     source::Span enclosing) -> diag::Result<hir::PropertyExpr> {
   const source::Span span = NodeSpan(expr, enclosing);
+  const diag::FailureContext at(frame.InternSpan(span));
   if (const slang::ast::AssertionInstanceExpression* instance =
           InstanceOf(expr)) {
     if (instance->isRecursiveProperty) {
