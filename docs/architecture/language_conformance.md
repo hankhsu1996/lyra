@@ -1203,6 +1203,34 @@ reading, in the front end it pins, which binds this argument as an expression of
 wherever the call stands and already holds it to 16.6's rule on output and `ref` arguments; the
 write is refused beside that rule. Make the write a statement of its own.
 
+#### A past value of a non-static class member
+
+```systemverilog
+class C;
+  bit x;
+  function bit m(); return x; endfunction
+  task t(output bit r);
+    r = $changed(x, @(posedge clk));     // the history of this object's x?
+    r = $past(m(), 1, , @(posedge clk));
+  endtask
+endclass
+```
+
+16.9.3 says `$past`'s "expression1 and expression2 may be any expression allowed in assertions", and
+16.6 says "Expressions that appear in concurrent assertions" "shall not reference non-static class
+properties or methods". The first is worded as a permission and the second is stated for concurrent
+assertions, so whether a call of `$past` in a method takes the restriction is read, not written. The
+value change functions compare with a sampled value at the prior tick and point at `$past`'s
+description "for how past values are evaluated", and may be called in procedural code, so they
+inherit the same question. Read as allowed, each object would keep a history of its property from
+the moment it is made, on a clock its class does not name. Not settled.
+
+Lyra takes the stricter reading, in the front end it pins: `$past` and every value change function,
+the global clocking ones included, refuse a non-static property or method of an object however it is
+named, bare, through `this`, or through a handle. `$sampled` reads the current tick, which 16.9.3
+restricts only by local variables and `matched`, so `$sampled(x)` in a method stays. Copy the
+property into a static variable or a variable of the scope, and take the past value of that.
+
 #### A pure virtual method called through `super` or a class scope
 
 ```systemverilog
