@@ -77,6 +77,30 @@ struct ConnectedChild {
   source::Span span;
 };
 
+// Whether the instantiation left the input `port` to its declared default
+// (LRM 23.2.2.4). The front end keeps that fact to itself and answers
+// `conn`'s expression with the port's own initializer, the very object, so the
+// two being one object is the answer.
+auto TakesTheDefault(
+    const slang::ast::PortConnection& conn, const slang::ast::PortSymbol& port)
+    -> bool {
+  return port.hasInitializer() && conn.getExpression() == port.getInitializer();
+}
+
+// Where the source writes `conn`, a connection of a port of `child`: where the
+// expression it connects is, and where the instance is when it writes none --
+// the port left unconnected, or to its default.
+auto ConnectionPlace(
+    const ConnectedChild& child, const slang::ast::PortConnection& conn)
+    -> source::Span {
+  const slang::ast::Expression* expr = conn.getExpression();
+  const auto* port = conn.port.as_if<slang::ast::PortSymbol>();
+  if (expr == nullptr || (port != nullptr && TakesTheDefault(conn, *port))) {
+    return child.span;
+  }
+  return frontend::PointSpanOf(expr->sourceRange.start());
+}
+
 // The route from this scope to a member the child published: one typed step
 // onto the instance, then the position that member sits at in the class its
 // signature describes (LRM 23.3.3). Every connection reaches the child's side
@@ -298,7 +322,7 @@ auto InterfaceActualRoutes(
     UnitLowerer& unit_lowerer, const ConnectedChild& child,
     const slang::ast::PortConnection& conn, const hir::UnitObjectsType& behind,
     WalkFrame frame) -> diag::Result<std::vector<hir::ObjectRoute>> {
-  const source::SpanId span = frame.InternSpan(child.span);
+  const source::SpanId span = frame.InternSpan(ConnectionPlace(child, conn));
   const slang::ast::Expression* actual = conn.getExpression();
   const auto* named =
       actual == nullptr
@@ -402,7 +426,7 @@ auto ConnectInterfacePort(
   if (!peers) return std::unexpected(std::move(peers.error()));
   frame.current_structural_scope->port_connections.Add(
       hir::PortConnection{
-          .span = frame.InternSpan(child.span),
+          .span = frame.InternSpan(ConnectionPlace(child, conn)),
           .instance = child.step,
           .kind = hir::InterfacePortConnection{
               .endpoint = PublishedMemberRoute(child, std::move(member)),
@@ -479,16 +503,6 @@ auto PortMerges(
   return false;
 }
 
-// Whether the instantiation left the input `port` to its declared default
-// (LRM 23.2.2.4). The front end keeps that fact to itself and answers
-// `conn`'s expression with the port's own initializer, the very object, so the
-// two being one object is the answer.
-auto TakesTheDefault(
-    const slang::ast::PortConnection& conn, const slang::ast::PortSymbol& port)
-    -> bool {
-  return port.hasInitializer() && conn.getExpression() == port.getInitializer();
-}
-
 // Connects one data-carrying part of a port (LRM 23.3.3). The child's port is
 // held as one cross-unit reference and the connection verbatim with its
 // direction; HIR-to-MIR realizes it. `declared` is the port the part belongs
@@ -498,8 +512,9 @@ auto ConnectDataPort(
     const ConnectedChild& child, const hir::PortDecl& declared,
     const hir::DataPortPart& data, const slang::ast::PortConnection& conn,
     WalkFrame frame) -> diag::Result<void> {
-  const source::SpanId span = frame.InternSpan(child.span);
+  const source::SpanId span = frame.InternSpan(ConnectionPlace(child, conn));
   const auto* port = conn.port.as_if<slang::ast::PortSymbol>();
+  const auto* expr = conn.getExpression();
   if (port == nullptr) {
     return PortConnectionUnsupported(
         span, "connecting a port of this kind is not yet supported");
@@ -521,7 +536,6 @@ auto ConnectDataPort(
   // An input left unconnected where its definition pulls such inputs holds
   // what the pull places on each bit (LRM 22.9), which leaves a part that is no
   // bit with nothing, whatever else Lyra does with a port of its type.
-  const auto* expr = conn.getExpression();
   const support::UnconnectedDrive pull =
       hir::DesignElementOf(*child.signature).unconnected_drive;
   if (expr == nullptr && data.direction == support::PortDirection::kInput) {
@@ -578,7 +592,8 @@ auto ConnectDataPort(
   const auto join =
       [&](const slang::ast::Expression& nets) -> diag::Result<void> {
     auto joined = MergedPortJoin(
-        scope, *child.instance, nets, port_part(), child.span, frame);
+        scope, *child.instance, nets, port_part(), ConnectionPlace(child, conn),
+        frame);
     if (!joined) return std::unexpected(std::move(joined.error()));
     frame.current_structural_scope->net_joins.push_back(*std::move(joined));
     return {};

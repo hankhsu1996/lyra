@@ -104,59 +104,6 @@ auto StrengthLevelLabel(support::StrengthLevel level) -> std::string_view {
   throw InternalError("StrengthLevelLabel: unknown strength level");
 }
 
-// Each gate type by the keyword that instantiates it (LRM A.3.4).
-auto NInputGateTypeName(NInputGateType type) -> std::string_view {
-  switch (type) {
-    case NInputGateType::kAnd:
-      return "and";
-    case NInputGateType::kNand:
-      return "nand";
-    case NInputGateType::kOr:
-      return "or";
-    case NInputGateType::kNor:
-      return "nor";
-    case NInputGateType::kXor:
-      return "xor";
-    case NInputGateType::kXnor:
-      return "xnor";
-  }
-  throw InternalError("NInputGateTypeName: unknown hir::NInputGateType");
-}
-
-auto NOutputGateTypeName(NOutputGateType type) -> std::string_view {
-  switch (type) {
-    case NOutputGateType::kBuf:
-      return "buf";
-    case NOutputGateType::kNot:
-      return "not";
-  }
-  throw InternalError("NOutputGateTypeName: unknown hir::NOutputGateType");
-}
-
-auto EnableGateTypeName(EnableGateType type) -> std::string_view {
-  switch (type) {
-    case EnableGateType::kBufif0:
-      return "bufif0";
-    case EnableGateType::kBufif1:
-      return "bufif1";
-    case EnableGateType::kNotif0:
-      return "notif0";
-    case EnableGateType::kNotif1:
-      return "notif1";
-  }
-  throw InternalError("EnableGateTypeName: unknown hir::EnableGateType");
-}
-
-auto PullGateTypeName(PullGateType type) -> std::string_view {
-  switch (type) {
-    case PullGateType::kPullup:
-      return "pullup";
-    case PullGateType::kPulldown:
-      return "pulldown";
-  }
-  throw InternalError("PullGateTypeName: unknown hir::PullGateType");
-}
-
 auto ForkJoinModeLabel(JoinMode mode) -> std::string_view {
   switch (mode) {
     case JoinMode::kAll:
@@ -3348,8 +3295,9 @@ class HirDumper {
       const ControlledAssertionDecl& decl = body.controlled_assertions.Get(id);
       Line(
           std::format(
-              "ControlledAssertion[{}] {}{}", id.value,
-              AssertionTypeLabel(decl.type), DirectiveLabel(decl.directive)));
+              "ControlledAssertion[{}] {}{} '{}'", id.value,
+              AssertionTypeLabel(decl.type), DirectiveLabel(decl.directive),
+              decl.name));
     }
   }
 
@@ -3511,8 +3459,8 @@ class HirDumper {
             [&](const NInputGate& g) {
               outputs.push_back(&g.output);
               return std::format(
-                  "{} output=Expr[{}] inputs=({})", NInputGateTypeName(g.type),
-                  g.output.target.value, FormatExprIds(g.inputs));
+                  "output=Expr[{}] inputs=({})", g.output.target.value,
+                  FormatExprIds(g.inputs));
             },
             [&](const NOutputGate& g) {
               std::vector<ExprId> targets;
@@ -3521,27 +3469,25 @@ class HirDumper {
                 targets.push_back(output.target);
               }
               return std::format(
-                  "{} outputs=({}) input=Expr[{}]", NOutputGateTypeName(g.type),
-                  FormatExprIds(targets), g.input.value);
+                  "outputs=({}) input=Expr[{}]", FormatExprIds(targets),
+                  g.input.value);
             },
             [&](const EnableGate& g) {
               outputs.push_back(&g.output);
               return std::format(
-                  "{} output=Expr[{}] data=Expr[{}] control=Expr[{}]",
-                  EnableGateTypeName(g.type), g.output.target.value,
-                  g.data.value, g.control.value);
+                  "output=Expr[{}] data=Expr[{}] control=Expr[{}]",
+                  g.output.target.value, g.data.value, g.control.value);
             },
             [&](const PullGate& g) {
               outputs.push_back(&g.output);
-              return std::format(
-                  "{} output=Expr[{}]", PullGateTypeName(g.type),
-                  g.output.target.value);
+              return std::format("output=Expr[{}]", g.output.target.value);
             }},
         gate.kind);
     Line(
         std::format(
-            "GateInstance {} {}{}", terminals,
-            FormatDriveStrength(gate.strength), FormatDelay3(gate.delay)));
+            "GateInstance {} '{}' {} {}{}", KeywordOf(gate.kind), gate.name,
+            terminals, FormatDriveStrength(gate.strength),
+            FormatDelay3(gate.delay)));
     DumpStaticPrefixes("SensitivityList", gate.sensitivity_list);
     for (const GateOutput* output : outputs) {
       DumpStaticPrefixes(

@@ -926,11 +926,15 @@ auto Runtime::RunningProcedure() const noexcept -> ProcedureRef {
              : running->Procedure();
 }
 
-auto Runtime::MakeProcedure(Scope* scope, base::SourceLocation written_at)
-    -> ProcedureRef {
+auto Runtime::MakeProcedure(
+    Scope* scope, base::SourceLocation written_at,
+    const abi::ProcedureDescription* description) -> ProcedureRef {
   return ProcedureRef(procedures_.emplace_back(
       ProcedureContext{
-          .id = NextProcedureId(), .scope = scope, .written_at = written_at}));
+          .id = NextProcedureId(),
+          .scope = scope,
+          .written_at = written_at,
+          .description = description}));
 }
 
 void Runtime::LeaveNoThread() {
@@ -1463,7 +1467,7 @@ auto StaticContextOf(
     Scope* runs_as) -> ExecutionContext {
   const support::StartKind kind = definition.Kind();
   return StaticProcessContext(
-      kind, rt.MakeProcedure(owning_scope, written_at),
+      kind, rt.MakeProcedure(owning_scope, written_at, definition.description),
       runs_as->Definition().Execution(),
       ProgramRootedIn(rt, kind, *unit_instance));
 }
@@ -1558,13 +1562,14 @@ void Exit(RuntimeEffects& runtime, base::SourceLocation at) {
 void RegisterFinalProcedure(
     Scope* owning_scope, Scope* unit_instance,
     OwnedClosure<support::EffectSignature> call,
-    base::SourceLocation written_at) {
+    base::SourceLocation written_at,
+    const abi::ProcedureDescription* description) {
   Runtime& rt = AsRuntime(current_runtime());
   rt.RegisterFinal(
       RegisteredFinal{
           .context = ContextIn(
-              rt.MakeProcedure(owning_scope, written_at), unit_instance,
-              ThreadCreator::kAnotherConstruct),
+              rt.MakeProcedure(owning_scope, written_at, description),
+              unit_instance, ThreadCreator::kAnotherConstruct),
           .call = std::move(call)});
 }
 
@@ -1588,13 +1593,14 @@ struct ActionStart {
 // assertions registered (LRM 18.14.1).
 auto ActionStartIn(
     Runtime& rt, Scope* owning_scope, Scope* unit_instance,
-    base::SourceLocation written_at) -> ActionStart {
+    base::SourceLocation written_at,
+    const abi::ProcedureDescription* description) -> ActionStart {
   Runner* const handed = rt.RunningExecution();
   if (handed == nullptr) {
     return ActionStart{
         .context = ContextIn(
-            rt.MakeProcedure(owning_scope, written_at), unit_instance,
-            ThreadCreator::kAnotherConstruct),
+            rt.MakeProcedure(owning_scope, written_at, description),
+            unit_instance, ThreadCreator::kAnotherConstruct),
         .generator = unit_instance->InitializationSeeds().Split()};
   }
   switch (handed->Kind()) {
@@ -1616,20 +1622,22 @@ auto ActionStartIn(
 
 void StartAssertionAction(
     Scope* owning_scope, Scope* unit_instance, Coroutine<void> coroutine,
-    base::SourceLocation written_at) {
+    base::SourceLocation written_at,
+    const abi::ProcedureDescription* description) {
   Runtime& rt = AsRuntime(current_runtime());
   const ActionStart start =
-      ActionStartIn(rt, owning_scope, unit_instance, written_at);
+      ActionStartIn(rt, owning_scope, unit_instance, written_at, description);
   rt.StartAction(start.context, std::move(coroutine), start.generator);
 }
 
 void CallAssertionAction(
     Scope* owning_scope, Scope* unit_instance,
     base::FunctionRef<support::EffectSignature> body,
-    base::SourceLocation written_at) {
+    base::SourceLocation written_at,
+    const abi::ProcedureDescription* description) {
   Runtime& rt = AsRuntime(current_runtime());
   const ActionStart start =
-      ActionStartIn(rt, owning_scope, unit_instance, written_at);
+      ActionStartIn(rt, owning_scope, unit_instance, written_at, description);
   rt.CallAction(start.context, body, start.generator);
 }
 

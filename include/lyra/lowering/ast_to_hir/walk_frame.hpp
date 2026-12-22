@@ -37,6 +37,7 @@ class ClockingBlockSymbol;
 class HierarchicalReference;
 class Symbol;
 class Scope;
+class Statement;
 class TimingControl;
 class VariableSymbol;
 }  // namespace slang::ast
@@ -95,14 +96,22 @@ struct CovergroupEmbedding {
 struct OpenProceduralScope {
   OpenProceduralScope(
       hir::ProceduralScopeId id, hir::ProceduralScopeKind kind,
-      std::optional<std::string> source_name)
-      : id(id), kind(kind), source_name(std::move(source_name)) {
+      std::optional<std::string> source_name,
+      const slang::ast::Statement* labelled = nullptr)
+      : id(id),
+        kind(kind),
+        source_name(std::move(source_name)),
+        labelled(labelled) {
   }
 
   hir::ProceduralScopeId id;
   hir::ProceduralScopeKind kind;
   // Absent when the source named nothing; the stand-in is settled at sealing.
   std::optional<std::string> source_name;
+  // The one statement a named `begin` / `end` holds, which LRM 9.3.5 makes the
+  // statement written under the block's name as its label; null where the
+  // scope is no such block.
+  const slang::ast::Statement* labelled;
   // Never supplied by whoever opens the scope: each fills in as the walk
   // descends.
   std::vector<hir::ProceduralVarId> declarations;

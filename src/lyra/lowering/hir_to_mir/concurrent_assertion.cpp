@@ -628,17 +628,19 @@ auto ActionClosureKind(bool can_stop) -> support::ClosureKind {
 
 // Runs `body`, an action's closure built as its kind says, as an execution of
 // its own from where `frame` stands: started where it can stop, called to its
-// end where it cannot.
+// end where it cannot. It is the assertion's, written at `written_at` as
+// `described` says.
 void AppendActionRun(
     ProcessLowerer& action, const WalkFrame& frame, ClosureBuilder& body,
-    bool can_stop, source::SpanId written_at) {
+    bool can_stop, source::SpanId written_at,
+    const ProcedureDescription& described) {
   mir::Builder block = frame.Builder();
   if (can_stop) {
     const mir::ExprId started = block.Add(body.BuildCallOnce());
     block.AppendStmt(
         mir::ExprStmt{
             .expr = BuildAssertionActionStart(
-                action.Owner(), frame, started, written_at)});
+                action.Owner(), frame, started, written_at, described)});
     return;
   }
   const mir::ExprId lent = BuildBorrowedClosure(
@@ -647,7 +649,7 @@ void AppendActionRun(
   block.AppendStmt(
       mir::ExprStmt{
           .expr = BuildAssertionActionCall(
-              action.Owner(), frame, lent, written_at)});
+              action.Owner(), frame, lent, written_at, described)});
 }
 
 // Runs the statement `arm` an attempt's answer selects, as an execution of its
@@ -656,7 +658,8 @@ void AppendActionRun(
 // does (LRM 16.14.6.1).
 auto LowerActionInto(
     ProcessLowerer& action, const WalkFrame& frame, const ActionArm& arm,
-    source::SpanId written_at) -> diag::Result<void> {
+    source::SpanId written_at, const ProcedureDescription& described)
+    -> diag::Result<void> {
   if (!Acts(arm)) return {};
   const bool can_stop = CanStop(arm);
   ClosureBuilder body(
@@ -678,20 +681,22 @@ auto LowerActionInto(
           [](const RunsNothing&) -> diag::Result<void> { return {}; }},
       arm);
   if (!appended) return std::unexpected(std::move(appended.error()));
-  AppendActionRun(action, frame, body, can_stop, written_at);
+  AppendActionRun(action, frame, body, can_stop, written_at, described);
   return {};
 }
 
 // What one attempt's closure answers where its assertion is evaluated against
 // it (LRM 16.14.6): the property's compiled conditions, and the statements
 // each outcome selects where the storage starts them -- an expect statement's
-// process runs its own.
+// process runs its own -- with where and as what the source writes the
+// assertion, which each of those executions is.
 struct AttemptCode {
   const hir::PropertySpec* spec = nullptr;
   const CompiledProperty* compiled = nullptr;
   ActionArm pass;
   ActionArm fail;
   source::SpanId written_at;
+  ProcedureDescription described;
 };
 
 // One item attached to a sequence's match, run where `frame` stands as the
@@ -701,7 +706,8 @@ struct AttemptCode {
 // an execution of its own, as an action block's statement is.
 auto LowerMatchItemInto(
     ProcessLowerer& action, const WalkFrame& frame, const hir::MatchItem& item,
-    source::SpanId written_at) -> diag::Result<void> {
+    source::SpanId written_at, const ProcedureDescription& described)
+    -> diag::Result<void> {
   mir::CompilationUnit& unit = action.Owner().Unit();
   const hir::ProceduralBody& body = action.HirBody();
   const auto* call = std::get_if<hir::CallExpr>(
@@ -733,7 +739,8 @@ auto LowerMatchItemInto(
   if (!made) return std::unexpected(std::move(made.error()));
   execution.Body().AppendStmt(*std::move(made));
   AppendActionRun(
-      action, reactive.Frame(), execution, item.can_stop, written_at);
+      action, reactive.Frame(), execution, item.can_stop, written_at,
+      described);
   mir::Builder block = frame.Builder();
   mir::Expr keeper = BuildRegionEffectsCallExpr(
       action.Owner(), block, support::BuiltinFn::kReactiveEffects);
@@ -983,8 +990,8 @@ auto BuildAttemptClosure(
   const auto outcome = [&](const ActionArm& arm) -> ArmBody {
     return [&](const WalkFrame& in) -> diag::Result<mir::Block> {
       mir::Block block;
-      auto ran =
-          LowerActionInto(action, in.WithBlock(&block), arm, code.written_at);
+      auto ran = LowerActionInto(
+          action, in.WithBlock(&block), arm, code.written_at, code.described);
       if (!ran) return std::unexpected(std::move(ran.error()));
       return block;
     };
@@ -1049,7 +1056,8 @@ auto BuildAttemptClosure(
                           take_context(sampled, context_param, asked_run.reads);
                           for (const hir::MatchItem& item : items.items) {
                             auto item_ran = LowerMatchItemInto(
-                                action, sampled, item, code.written_at);
+                                action, sampled, item, code.written_at,
+                                code.described);
                             if (!item_ran) return item_ran;
                           }
                           keep_context(sampled, context_param, used);
@@ -1522,7 +1530,9 @@ auto InstalledAttemptCode(
       .compiled = &analyzed.compiled,
       .pass = PassArmOf(body, analyzed.dispositions),
       .fail = FailArmOf(body, analyzed.dispositions),
-      .written_at = written_at};
+      .written_at = written_at,
+      .described = DescriptionOf(
+          body.controlled_assertions.Get(analyzed.dispositions.control))};
 }
 
 // The machinery of one assertion, from the body its expressions are written
@@ -1719,7 +1729,9 @@ auto LowerExpectStmt(
           .compiled = &compiled,
           .pass = RunsNothing{},
           .fail = RunsNothing{},
-          .written_at = span},
+          .written_at = span,
+          .described = DescriptionOf(
+              process.HirBody().controlled_assertions.Get(expect.control))},
       {});
   if (!made) return std::unexpected(std::move(made.error()));
   scope_builder.AppendStmt(

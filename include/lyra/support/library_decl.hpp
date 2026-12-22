@@ -217,6 +217,7 @@ enum class LibraryDecl : std::uint8_t {
   kTrampoline,
   kRefusal,
   kAccessSummary,
+  kProcedureDescription,
   kProcessDefinition,
   kReactionDefinition,
   kClassObjectInfo,
@@ -1780,6 +1781,12 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           "access summary", "lyra::abi::AccessSummary",
           LifetimeCategory::kNotAPointer);
       return &kAccessSummary;
+    }
+    case LibraryDecl::kProcedureDescription: {
+      static constexpr LibraryDeclData kProcedureDescription = kNamedByAddress(
+          "procedure description", "lyra::abi::ProcedureDescription",
+          LifetimeCategory::kNotAPointer);
+      return &kProcedureDescription;
     }
     case LibraryDecl::kProcessDefinition: {
       static constexpr LibraryDeclData kProcessDefinition = kNamedByAddress(

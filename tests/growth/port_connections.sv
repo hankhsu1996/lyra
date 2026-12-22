@@ -3,11 +3,11 @@
 // record of how its body is called and a record of what it accesses. Each
 // connection gives the whole of its port, unchanged, to a variable of the
 // port's type, so nothing is compiled for it: the variable holds a value of its
-// own beside the member it is read through, and the parent reaches the port by
-// a route it keeps.
+// own beside the member it is read through, the parent reaches the port by a
+// route it keeps, and where the connection is written is a static datum too.
 // @each-adds: bytes,
 // @each-adds: mir.callables 2, lir.functions 2, mir.fields 4, lir.members 4,
-// @each-adds: mir.constants 9, lir.constants 9, mir.static data 1
+// @each-adds: mir.constants 9, lir.constants 9, mir.static data 2
 // @each-adds: mir.statements 15
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked

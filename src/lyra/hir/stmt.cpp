@@ -7,6 +7,14 @@
 
 namespace lyra::hir {
 
+auto ControlOf(const ConcurrentAssertion& assertion) -> ControlledAssertionId {
+  return std::visit(
+      Overloaded{
+          [](const ConcurrentAssertStmt& s) { return s.control; },
+          [](const ConcurrentCoverStmt& s) { return s.control; }},
+      assertion);
+}
+
 auto ConcurrentAssertionOf(const StmtData& data)
     -> std::optional<ConcurrentAssertion> {
   return std::visit(

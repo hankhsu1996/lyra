@@ -1126,9 +1126,20 @@ one more of something is read as the difference between two runs.
 
 Run with `+lyra+stats=<file>`, it writes all of it as it ends, as a JSON object whose `work` maps
 each kind to its count, the shape of the compiler's own `--stats-file`; `held` holds the bytes held;
-`run`, `procedures` and `scopes` hold what each owner used, a procedure named by its scope and the
-place its source is written. `tools/trace/report.py` reads and compares either file. A file it
-cannot write fails the run as the tool's failure.
+`run`, `procedures` and `scopes` hold what each owner used. A procedure is named by its scope, by
+what the source writes it as, and by the place that is written. One construct of one instance may
+run as several procedures, as an assertion is evaluated by one and acted on by another when the run
+ends; each has a row, and those rows name the same text, since it is the text a reader looks for.
+What it is written as is the construct, in the standard's words -- an `always_ff` procedure, a
+continuous assignment, an `and` gate, a clocking block, an `assert property` -- and the name the
+source gives it, a gate's or a clocking block's or the label of an assertion (LRM 16.14, 39.3.2),
+empty where it gives none. A procedure the tool keeps for text that writes none is named by that
+text: the drive across a port connection, placed at the expression it connects or at the port's name
+or `.*` standing for one (LRM 23.3.2), what `unconnected_drive` pulls an unconnected input to (LRM
+22.9), and a sampled value function's history (LRM 16.9.3). Each description is a constant of the
+unit, shared by every instance and by every procedure written the same, and a procedure holds only
+its address. `tools/trace/report.py` reads and compares either file. A file it cannot write fails
+the run as the tool's failure.
 
 Only a program built to count carries any counting, because a count is work on every event
 ([building_a_program.md](building_a_program.md)), and nothing the engine decides reads any of it.

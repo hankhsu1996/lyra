@@ -27,11 +27,14 @@ using ControlledAssertionId = base::Id<ControlledAssertionIdTag>;
 // is the statement's and not an execution's, so a task's or a loop's many runs
 // of one statement are one of these. Where it is written is part of what it
 // is, as LRM 39.3.2 lists an assertion's source information among its static
-// information.
+// information. So is its name, the label the source gives the statement (LRM
+// 9.3.5, 16.14) as a hierarchical name writes it, which is empty where it
+// gives none.
 struct ControlledAssertionDecl {
   support::AssertionType type = support::AssertionType::kConcurrent;
   std::optional<support::AssertionDirectiveType> directive;
   source::SpanId span;
+  std::string name;
 
   auto operator==(const ControlledAssertionDecl&) const -> bool = default;
 };

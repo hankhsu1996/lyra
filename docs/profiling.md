@@ -32,6 +32,23 @@ python3 tools/trace/report.py compare base.stats.json stats.json
 `summary` prints one run; `compare` prints what grew against a base run and exits with how many
 things did, so a check can be built on it.
 
+## Where a run's cost went
+
+A program built with `--runtime-statistics` counts its own work and charges its time and memory to
+each procedure, scope and itself; run with `+lyra+stats=<file>`, it writes them as it ends
+([scheduling.md](architecture/scheduling.md) says what each count is).
+
+```bash
+./bazel-bin/lyra build --top Top --runtime-statistics -o out/program design.sv
+out/program +lyra+stats=run.json
+python3 tools/trace/report.py summary --stats run.json
+```
+
+`summary` lists the procedures that took the most time, each by its instance, what the source writes
+it as and where; the same summed over every instance of one piece of text; and the same summed over
+every procedure of one construct, which answers how much of a run its assertions, its gates or its
+clocking blocks took.
+
 ## Ask what you are measuring before you measure
 
 A program Lyra produces has two halves compiled separately: the design's own code, and the runtime

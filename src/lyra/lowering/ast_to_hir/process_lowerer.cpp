@@ -145,7 +145,7 @@ auto ProcessLowerer::RunConcurrentAssertion(
   if (named_block != nullptr) {
     labelled.emplace(
         owner_->LookupProceduralScope(*named_block),
-        hir::ProceduralScopeKind::kBegin, NameInAPath(*named_block));
+        hir::ProceduralScopeKind::kBegin, NameInAPath(*named_block), &as);
   }
   const WalkFrame frame =
       labelled.has_value() ? root_frame.WithOpenScope(&*labelled) : root_frame;

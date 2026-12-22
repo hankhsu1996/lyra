@@ -35,6 +35,25 @@ auto SourceBlockName(const slang::ast::StatementBlockSymbol* symbol)
   return NameInAPath(*symbol);
 }
 
+// The one statement `block` holds where it is a named `begin` / `end`, which
+// LRM 9.3.5 makes that statement written under the block's name as its label,
+// and null for any other block.
+auto LabelledStatementOf(const slang::ast::BlockStatement& block)
+    -> const slang::ast::Statement* {
+  switch (block.blockKind) {
+    case slang::ast::StatementBlockKind::Sequential:
+      break;
+    case slang::ast::StatementBlockKind::JoinAll:
+    case slang::ast::StatementBlockKind::JoinAny:
+    case slang::ast::StatementBlockKind::JoinNone:
+      return nullptr;
+  }
+  if (!SourceBlockName(block.blockSymbol).has_value()) return nullptr;
+  const auto* list = block.body.as_if<slang::ast::StatementList>();
+  if (list == nullptr) return &block.body;
+  return list->list.size() == 1 ? list->list.front() : nullptr;
+}
+
 // The lexical declaration scope a `begin` / `fork` opens (LRM 9.3.4 / 9.3.2).
 // Every one of them opens exactly one: of the construct's kind where the front
 // end made the block a scope, which it does where the source named it or it
@@ -50,12 +69,12 @@ class ProceduralScope {
  public:
   ProceduralScope(
       ProcessLowerer& proc, const WalkFrame& enclosing,
-      const slang::ast::StatementBlockSymbol* symbol,
-      hir::ProceduralScopeKind kind)
+      const slang::ast::BlockStatement& block, hir::ProceduralScopeKind kind)
       : ProceduralScope(
-            proc, enclosing, symbol,
-            symbol == nullptr ? hir::ProceduralScopeKind::kImplicit : kind,
-            SourceBlockName(symbol)) {
+            proc, enclosing, block.blockSymbol,
+            block.blockSymbol == nullptr ? hir::ProceduralScopeKind::kImplicit
+                                         : kind,
+            SourceBlockName(block.blockSymbol), LabelledStatementOf(block)) {
   }
 
   ProceduralScope(const ProceduralScope&) = delete;
@@ -79,10 +98,12 @@ class ProceduralScope {
   ProceduralScope(
       ProcessLowerer& proc, const WalkFrame& enclosing,
       const slang::ast::StatementBlockSymbol* symbol,
-      hir::ProceduralScopeKind kind, std::optional<std::string> source_name)
+      hir::ProceduralScopeKind kind, std::optional<std::string> source_name,
+      const slang::ast::Statement* labelled)
       : enclosing_(enclosing),
         open_(
-            IdentityOf(proc, enclosing, symbol), kind, std::move(source_name)),
+            IdentityOf(proc, enclosing, symbol), kind, std::move(source_name),
+            labelled),
         frame_(enclosing.WithOpenScope(&open_)) {
   }
 
@@ -175,8 +196,7 @@ class ScopeDefiner : public slang::ast::ASTVisitor<
   }
 
   void handle(const slang::ast::BlockStatement& block) {
-    ProceduralScope scope(
-        *proc_, frame_, block.blockSymbol, ScopeKindOf(block));
+    ProceduralScope scope(*proc_, frame_, block, ScopeKindOf(block));
     ScopeDefiner inner(*proc_, scope.Frame());
     block.body.visit(inner);
     scope.Seal();
@@ -200,7 +220,7 @@ auto LowerForkStmt(
   // scope, initialized in the parent at block entry before any branch spawns.
   // They lower in the parent execution context but attach to the fork scope,
   // so only a branch is ever lowered as one its fork may not wait for.
-  ProceduralScope scope(proc, frame, block.blockSymbol, ScopeKindOf(block));
+  ProceduralScope scope(proc, frame, block, ScopeKindOf(block));
   const WalkFrame& fork_scope_frame = scope.Frame();
 
   const ForkBody body = SplitForkBody(block);
@@ -276,7 +296,7 @@ auto LowerBlockStmt(
   if (block.blockKind != slang::ast::StatementBlockKind::Sequential) {
     return LowerForkStmt(proc, frame, block, span);
   }
-  ProceduralScope scope(proc, frame, block.blockSymbol, ScopeKindOf(block));
+  ProceduralScope scope(proc, frame, block, ScopeKindOf(block));
   const WalkFrame& body_frame = scope.Frame();
 
   std::vector<hir::StmtId> kids;

@@ -275,12 +275,17 @@ void lyra_rt_register_reaction(
 // A continuous driver the run carries, which starts no process and is seeded
 // as one is.
 void lyra_rt_seed_carried_driver(void* unit_instance);
+// A final procedure, and a concurrent assertion's action, each with where the
+// source writes it and the unit's constant record of what it writes it as.
 void lyra_rt_register_final(
-    void* self, void* unit_instance, void* closure, const void* written_at);
+    void* self, void* unit_instance, void* closure, const void* written_at,
+    const void* description);
 void lyra_rt_start_assertion_action(
-    void* self, void* unit_instance, void* coroutine, const void* written_at);
+    void* self, void* unit_instance, void* coroutine, const void* written_at,
+    const void* description);
 void lyra_rt_call_assertion_action(
-    void* self, void* unit_instance, void* body, const void* written_at);
+    void* self, void* unit_instance, void* body, const void* written_at,
+    const void* description);
 
 void lyra_rt_enter_scope_static_init(void* runtime, void* unit_instance);
 void lyra_rt_enter_namespace_static_init(void* runtime, const char* name);
