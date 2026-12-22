@@ -71,12 +71,14 @@ class ProcessLowerer {
   // something the body runs. `named_block` is the block a statement label put
   // around the assertion, null where the source wrote no label; it is a scope
   // of the body like any other, and the name it carries is what the assertion
-  // is reported under.
+  // is reported under. An assertion the build turns off yields no declaration,
+  // and the scopes it opens stand all the same.
   auto RunConcurrentAssertion(
       const slang::ast::ProceduralBlockSymbol& proc,
       const slang::ast::ConcurrentAssertionStatement& as,
       const slang::ast::StatementBlockSymbol* named_block,
-      WalkFrame parent_frame) -> diag::Result<hir::ConcurrentAssertionDecl>;
+      WalkFrame parent_frame)
+      -> diag::Result<std::optional<hir::ConcurrentAssertionDecl>>;
 
   // Computes which automatic locals a detached fork branch borrows and can
   // outlive (LRM 6.21), as a set of slang symbols. Run once over the body

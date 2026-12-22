@@ -57,10 +57,6 @@ enum class DiagCode : std::uint32_t {
   // variable's or that of an automatic, the value it has now (LRM 13.5.2,
   // 16.5.1).
   kErrorSampledValueOfARefStaticArgument,
-  // A name reaches what an assertion declares that the build leaves out of the
-  // design, so the design reads something that exists only while it is
-  // checked, which leaving assertions out promised it does not.
-  kErrorNamesWhatAnAssertionLeftOutDeclares,
   // Said in place of the first error past the reader's limit, after which the
   // run shows no more of them.
   kErrorTooManyErrors,

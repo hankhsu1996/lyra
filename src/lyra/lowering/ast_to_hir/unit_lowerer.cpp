@@ -1104,11 +1104,9 @@ auto UnitLowerer::FindDeclaredClocking(
 // 16.14.5): what starts its attempts is the clock, so it takes no process
 // identity. In either, a block's variables are static unless declared
 // otherwise, as the scope's are (LRM 6.21), so what they declare is declared
-// alike. One the build leaves out declares
-// nothing, and nor does a block an assertion it leaves out opens inside one.
+// alike, whether or not the build turns the assertion off.
 void UnitLowerer::DeclareProceduralBlock(
     const slang::ast::ProceduralBlockSymbol& proc, DeclaredScope& into) {
-  if (!Contains(proc)) return;
   if (StaticConcurrentAssertionOf(proc).assertion == nullptr) {
     RecordOnce(
         into.process_bindings, &proc, into.declarations.processes.Declare(),
@@ -1128,7 +1126,6 @@ void UnitLowerer::DeclareProceduralBlock(
 void UnitLowerer::DeclareBlockStatics(
     const slang::ast::StatementBlockSymbol& block, DeclaredScope& into,
     const support::DefPath& around) {
-  if (InBlockLeftOut(block)) return;
   support::DefPath path = support::Extended(around, ProceduralStepOf(block));
   if (ReachedByName(path)) {
     into.publication.disable_targets.push_back(
@@ -1182,72 +1179,6 @@ auto UnitLowerer::ValueSourceOf(const slang::ast::ParameterSymbol& param) const
   // settled to whatever its own objects are handed.
   if (!Owns(param)) return ParameterValueSource::kSettledAtElaboration;
   return environment_.Parameters().ValueSourceOf(param);
-}
-
-auto UnitLowerer::StaticsInTheDesign(
-    const slang::ast::SubroutineSymbol& subroutine) const
-    -> std::vector<QualifiedStatic> {
-  std::vector<QualifiedStatic> statics = QualifiedStaticsOf(subroutine);
-  std::erase_if(statics, [&](const QualifiedStatic& local) {
-    return InBlockLeftOut(*local.var);
-  });
-  return statics;
-}
-
-auto UnitLowerer::InBlockLeftOut(const slang::ast::Symbol& symbol) const
-    -> bool {
-  // The blocks between the symbol and the body around them, outermost last.
-  std::vector<const slang::ast::StatementBlockSymbol*> around;
-  if (const auto* block = symbol.as_if<slang::ast::StatementBlockSymbol>()) {
-    around.push_back(block);
-  }
-  const slang::ast::Scope* holder = symbol.getParentScope();
-  while (holder != nullptr) {
-    const auto* block =
-        holder->asSymbol().as_if<slang::ast::StatementBlockSymbol>();
-    if (block == nullptr) break;
-    around.push_back(block);
-    holder = block->getParentScope();
-  }
-  if (around.empty() || holder == nullptr) return false;
-  // The body is a subroutine's, or the procedure's that lists the outermost
-  // block as one of its own, whichever unit declares it.
-  const slang::ast::Statement* body = nullptr;
-  if (const auto* subroutine =
-          holder->asSymbol().as_if<slang::ast::SubroutineSymbol>()) {
-    body = &subroutine->getBody();
-  } else if (
-      const slang::ast::ProceduralBlockSymbol* proc =
-          ProcedureListing(*holder, *around.back())) {
-    // An assertion that is the procedure itself is left out whole.
-    if (!Contains(*proc)) return true;
-    body = &proc->getBody();
-  }
-  if (body == nullptr) return false;
-  const auto [known, inserted] = blocks_left_out_.try_emplace(body);
-  if (inserted) known->second = BlocksLeftOut(*body, AssertionPolicy());
-  const auto& left_out = known->second;
-  return std::ranges::any_of(
-      around, [&](const auto* block) { return left_out.contains(block); });
-}
-
-auto UnitLowerer::ProcedureListing(
-    const slang::ast::Scope& holder,
-    const slang::ast::StatementBlockSymbol& block) const
-    -> const slang::ast::ProceduralBlockSymbol* {
-  const auto [found, inserted] = procedures_listing_.try_emplace(&holder);
-  auto& listing = found->second;
-  if (inserted) {
-    for (const auto& member : MembersOf(holder)) {
-      const auto* proc = member.as_if<slang::ast::ProceduralBlockSymbol>();
-      if (proc == nullptr) continue;
-      for (const slang::ast::StatementBlockSymbol* listed : proc->getBlocks()) {
-        listing.emplace(listed, proc);
-      }
-    }
-  }
-  const auto listed = listing.find(&block);
-  return listed == listing.end() ? nullptr : listed->second;
 }
 
 auto UnitLowerer::DeclaresMembersOfTheScope(
@@ -1715,15 +1646,6 @@ auto UnitLowerer::InferredProcedureClock(const slang::ast::Symbol& containing)
   return Sensitivity().AnalyzeProcedureClock(*proc);
 }
 
-auto UnitLowerer::Contains(const slang::ast::ProceduralBlockSymbol& proc) const
-    -> bool {
-  const StaticConcurrentAssertion found = StaticConcurrentAssertionOf(proc);
-  if (found.assertion == nullptr) {
-    return true;
-  }
-  return EvaluatedInSimulation(*found.assertion, AssertionPolicy());
-}
-
 auto UnitLowerer::LookupProcessBinding(
     const slang::ast::ProceduralBlockSymbol& proc) const
     -> std::optional<hir::ProcessId> {
@@ -1827,17 +1749,11 @@ auto ContributionOf(const slang::ast::Symbol& member, const UnitLowerer& owner)
     const auto& proc = member.as<slang::ast::ProceduralBlockSymbol>();
     // A statement label creates a named block around the statement it labels
     // (LRM 16.3), and the front end lists that block beside the process rather
-    // than inside it. Whether the design has one is the process's answer, so
-    // the process contributes its blocks and a process the design does not
-    // contain carries them out of reach with it.
-    if (!owner.Contains(proc)) {
-      return {};
-    }
+    // than inside it, so the process contributes its blocks.
     return {.minted = &member, .blocks = proc.getBlocks()};
   }
   if (member.kind == slang::ast::SymbolKind::StatementBlock) {
     const auto& block = member.as<slang::ast::StatementBlockSymbol>();
-    if (owner.InBlockLeftOut(block)) return {};
     // A block needs an identity before the bodies lower where something other
     // than its own body names it: a name from elsewhere, which reaches only a
     // block the source named, or a static variable or a constant written in
@@ -1865,8 +1781,8 @@ void DeclareProceduralScopes(
     base::Registry<hir::ProceduralScopeDecl, hir::ProceduralScopeId>& scopes) {
   // A process's own blocks are listed beside it here as well, so the pass
   // gathers them first and then leaves them to the process that answers for
-  // them; reaching one from this loop would mint an identity for a block whose
-  // process the design may not contain, and nothing would go on to fill it.
+  // them; reaching one from this loop as well would mint it a second identity,
+  // and nothing would go on to fill that one.
   std::unordered_set<const slang::ast::Symbol*> process_blocks;
   for (const auto& member : owner.OwnMembersOf(walked)) {
     if (member.kind != slang::ast::SymbolKind::ProceduralBlock) {

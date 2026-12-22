@@ -656,7 +656,8 @@ void Register(LyraOption option, slang::CommandLine& cmd, CliOptions& opts) {
     case LyraOption::kAssertions:
       cmd.add(
           "--assertions", opts.assertions,
-          "hold the design to its assertions, or leave them out of the build",
+          "check the design's assertions, or run it with them turned off "
+          "throughout, their conditions unevaluated",
           "check|skip");
       return;
     case LyraOption::kCoalesceCombUpdates:

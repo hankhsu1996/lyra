@@ -3991,6 +3991,239 @@ TEST(LyraRun, AnObservedDeferredAssertionReachedTooLateNamesItself) {
       << backend << ": " << run.stderr_text;
 }
 
+// A build asked to check no assertions runs the design as it runs with every
+// assertion `$assertoff` selects turned off before time zero and never turned
+// on again (LRM 20.11): the same program built to check, with a static
+// initializer turning them off and locking them before any procedure starts,
+// prints what the unchecked build prints and declares what it declares, and
+// neither an Unlock nor an On reaches the unchecked build. So an assertion's
+// condition is never evaluated, while everything its action declares exists
+// and is initialized, wherever the assertion is written, and a name in the
+// unit or from another reads it; an `always_comb` still wakes on what its
+// assertion reads (LRM 9.2.2.2.1); an expect and a `unique` violation, which
+// `$assertoff` does not select, still run. A concurrent assertion that never
+// checks costs the run nothing: it counts the work of the same design without
+// one.
+TEST(LyraRun, ABuildCheckingNoAssertionsRunsAsTheyRunTurnedOff) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const auto& dir = *tmp_or;
+
+  WriteFile(
+      dir / "off.sv",
+      "package P;\n"
+      "  int effects = 0;\n"
+      "  int z = 0;\n"
+      "  function automatic bit Bump();\n"
+      "    effects = effects + 1;\n"
+      "    return 0;\n"
+      "  endfunction\n"
+      "  function automatic int Seed();\n"
+      "    effects = effects + 100;\n"
+      "    return 5;\n"
+      "  endfunction\n"
+      "  function automatic bit ReadsZ();\n"
+      "    return z == 0;\n"
+      "  endfunction\n"
+      "  function automatic int f();\n"
+      "    a_in_package: assert (Bump()) else begin : fact\n"
+      "      static int in_package = Seed();\n"
+      "      in_package = in_package + 1;\n"
+      "    end\n"
+      "    return 0;\n"
+      "  endfunction\n"
+      "endpackage\n"
+      "class C;\n"
+      "  task t();\n"
+      "    a_in_method: assert (P::Bump()) else begin\n"
+      "      static int in_method;\n"
+      "      in_method = in_method + 1;\n"
+      "    end\n"
+      "  endtask\n"
+      "endclass\n"
+      "module Leaf;\n"
+      "  logic clk = 0;\n"
+      "  a: assert property (@(posedge clk) clk) else begin : act\n"
+      "    int failures;\n"
+      "    failures = failures + 1;\n"
+      "  end\n"
+      "endmodule\n"
+      "module Test;\n"
+      "  function automatic int TurnOff();\n"
+      "    if ($test$plusargs(\"off\")) begin\n"
+      "      $assertoff;\n"
+      "      $assertcontrol(1, 15, 7);\n"
+      "    end\n"
+      "    return 0;\n"
+      "  endfunction\n"
+      "  int turned_off = TurnOff();\n"
+      "  logic clk = 0;\n"
+      "  int ticks = 0;\n"
+      "  logic x = 0;\n"
+      "  int comb_direct = 0;\n"
+      "  int comb_through = 0;\n"
+      "  int expected = 0;\n"
+      "  int covered = 0;\n"
+      "  Leaf u ();\n"
+      "  task check_in_task();\n"
+      "    a_in_task: assert (P::Bump()) else begin : tact\n"
+      "      static int in_task;\n"
+      "      in_task = in_task + 1;\n"
+      "    end\n"
+      "  endtask\n"
+      "  always_comb begin\n"
+      "    comb_direct = comb_direct + 1;\n"
+      "    assert (x);\n"
+      "  end\n"
+      "  always_comb begin\n"
+      "    comb_through = comb_through + 1;\n"
+      "    assert (P::ReadsZ());\n"
+      "  end\n"
+      "  initial begin : run\n"
+      "    static C c = new;\n"
+      "    $dumpfile(\"off.vcd\");\n"
+      "    $dumpvars;\n"
+      "    c.t();\n"
+      "    check_in_task();\n"
+      "    void'(P::f());\n"
+      "    a_immediate: assert (P::Bump()) else begin : iact\n"
+      "      static int in_immediate;\n"
+      "      in_immediate = in_immediate + 1;\n"
+      "    end\n"
+      "    assert #0 (P::Bump());\n"
+      "    assert final (P::Bump());\n"
+      "    cover (P::Bump()) covered = covered + 1;\n"
+      "  end\n"
+      "  initial repeat (4) #5 clk = ~clk;\n"
+      "  always_ff @(posedge clk) ticks <= ticks + 1;\n"
+      "  a_counting: assert property (@(posedge clk) ticks < 0)\n"
+      "    else begin : act\n"
+      "      int failures;\n"
+      "      failures = failures + 1;\n"
+      "      $fatal(1, \"an assertion with a block was checked\");\n"
+      "    end\n"
+      "  cover property (@(posedge clk) 1) covered = covered + 1;\n"
+      "  initial begin : p\n"
+      "    a_procedural: assert property (@(posedge clk) ticks < 0)\n"
+      "      else begin : pact\n"
+      "        static int seen;\n"
+      "        seen = seen + 1;\n"
+      "      end\n"
+      "  end\n"
+      "  initial expect (@(posedge clk) 1) expected = expected + 1;\n"
+      "  initial begin\n"
+      "    #1;\n"
+      "    unique case (x)\n"
+      "      1'b1: ;\n"
+      "    endcase\n"
+      "    $assertoff(0, a_counting);\n"
+      "    $asserton(0, Test.a_counting.act);\n"
+      "    $asserton;\n"
+      "    disable a_counting.act;\n"
+      "    disable p.a_procedural.pact;\n"
+      "    if ($test$plusargs(\"unlock\")) begin\n"
+      "      $assertcontrol(2, 15, 7);\n"
+      "      $asserton;\n"
+      "    end\n"
+      "    #2 x = 1;\n"
+      "    #1 P::z = 1;\n"
+      "  end\n"
+      "  final $display(\"result: effects=%0d failures=%0d leaf=%0d seen=%0d "
+      "immediate=%0d task=%0d comb=%0d,%0d expected=%0d covered=%0d "
+      "ticks=%0d\",\n"
+      "                 P::effects, a_counting.act.failures, "
+      "u.a.act.failures,\n"
+      "                 p.a_procedural.pact.seen,\n"
+      "                 run.a_immediate.iact.in_immediate,\n"
+      "                 check_in_task.a_in_task.tact.in_task, comb_direct,\n"
+      "                 comb_through, expected, covered, ticks);\n"
+      "endmodule\n");
+
+  // What the design printed, and the scopes and variables its dump declares.
+  const auto result_of = [](const ProcessOutcome& run) {
+    const auto at = run.stdout_text.find("result: ");
+    if (at == std::string::npos) return std::string{};
+    return run.stdout_text.substr(at, run.stdout_text.find('\n', at) - at);
+  };
+  const auto declared_in = [](const std::filesystem::path& vcd) {
+    std::ifstream dumped(vcd);
+    std::string declared;
+    for (std::string line; std::getline(dumped, line);) {
+      if (line.starts_with("$scope") || line.starts_with("$var")) {
+        declared += line + "\n";
+      }
+    }
+    return declared;
+  };
+
+  const auto turned_off = RunLyraFrom(
+      lyra, dir,
+      std::format("run --backend {} --top Test off.sv -- +off", backend));
+  ASSERT_THAT(turned_off, ExitedWithCode(0))
+      << backend << ": " << turned_off.stdout_text << turned_off.stderr_text;
+  EXPECT_EQ(
+      result_of(turned_off),
+      "result: effects=100 failures=0 leaf=0 seen=0 immediate=0 task=0 "
+      "comb=2,2 expected=1 covered=0 ticks=2")
+      << backend << ": " << turned_off.stdout_text;
+  const std::string turned_off_declares = declared_in(dir / "off.vcd");
+
+  const auto unchecked = RunLyraFrom(
+      lyra, dir,
+      std::format(
+          "run --backend {} --assertions skip --top Test off.sv -- +unlock",
+          backend));
+  ASSERT_THAT(unchecked, ExitedWithCode(0))
+      << backend << ": " << unchecked.stdout_text << unchecked.stderr_text;
+  EXPECT_EQ(result_of(unchecked), result_of(turned_off))
+      << backend << ": " << unchecked.stdout_text;
+  EXPECT_TRUE(unchecked.stderr_text.contains(
+      "off.sv:103:5: warning: 'unique' violation; no case item matched"))
+      << backend << ": " << unchecked.stderr_text;
+  const std::string unchecked_declares = declared_in(dir / "off.vcd");
+  EXPECT_TRUE(unchecked_declares.contains("in_package")) << unchecked_declares;
+  EXPECT_EQ(unchecked_declares, turned_off_declares);
+
+  WriteFile(
+      dir / "bare.sv",
+      "module Test;\n"
+      "  logic clk = 0;\n"
+      "  int ticks = 0;\n"
+      "  initial repeat (8) #1 clk = ~clk;\n"
+      "  always_ff @(posedge clk) ticks <= ticks + 1;\n"
+      "endmodule\n");
+  WriteFile(
+      dir / "asserted.sv",
+      "module Test;\n"
+      "  logic clk = 0;\n"
+      "  int ticks = 0;\n"
+      "  initial repeat (8) #1 clk = ~clk;\n"
+      "  always_ff @(posedge clk) ticks <= ticks + 1;\n"
+      "  assert property (@(posedge clk) ticks >= 0);\n"
+      "  assert property (@(posedge clk) ticks < 100);\n"
+      "  cover property (@(posedge clk) ticks > 1);\n"
+      "endmodule\n");
+  const auto work_of = [&](std::string_view source, std::string_view policy) {
+    const std::filesystem::path stats =
+        dir / std::format("{}.{}.json", source, policy);
+    const auto ran = RunLyraFrom(
+        lyra, dir,
+        std::format(
+            "run --backend {} --runtime-statistics --assertions {} --top Test "
+            "{} -- +lyra+stats={}",
+            backend, policy, source, stats.string()));
+    EXPECT_THAT(ran, ExitedWithCode(0))
+        << backend << ": " << ran.stdout_text << ran.stderr_text;
+    return ReadJson(stats)["work"];
+  };
+  const nlohmann::json bare = work_of("bare.sv", "check");
+  EXPECT_EQ(work_of("asserted.sv", "skip"), bare) << bare.dump(2);
+  EXPECT_NE(work_of("asserted.sv", "check"), bare) << bare.dump(2);
+}
+
 // A task an interface leaves to a connected module has no body of its own, so
 // a failure of what the tool writes for it -- no module defining an `extern
 // forkjoin` task that is called (LRM 25.7.4) -- names the call, from another

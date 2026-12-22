@@ -696,7 +696,7 @@ struct DeclaredScope {
 };
 
 // What every unit's lowering reads and none of them changes: whether
-// assertions are elided rather than rejected and what a force takes over, what
+// assertions are turned off for the run and what a force takes over, what
 // decides the name of every unit, which every party naming one reads, and the
 // class defining each class of `std` a design names and the coverage library's
 // classes where the design asks for coverage, which only the design as a whole
@@ -1405,32 +1405,6 @@ class UnitLowerer {
   // it: a static local or a constant written there.
   [[nodiscard]] auto DeclaresMembersOfTheScope(
       const slang::ast::Scope& block) const -> bool;
-  // Whether `symbol` -- a block, or a declaration in one -- lies in a block
-  // the build leaves out of the design with the statement opening it (LRM 16),
-  // so that nothing there is declared, asked of the body around it: a
-  // procedure's, a subroutine's or a class method's, of any unit.
-  [[nodiscard]] auto InBlockLeftOut(const slang::ast::Symbol& symbol) const
-      -> bool;
-  // The procedure among `holder`'s members that lists `block` as one of its
-  // outermost blocks, or null where none does.
-  [[nodiscard]] auto ProcedureListing(
-      const slang::ast::Scope& holder,
-      const slang::ast::StatementBlockSymbol& block) const
-      -> const slang::ast::ProceduralBlockSymbol*;
-  // The statics of a class's or a namespace's subroutine that the design
-  // holds: every one but those a statement the build leaves out declares.
-  [[nodiscard]] auto StaticsInTheDesign(
-      const slang::ast::SubroutineSymbol& subroutine) const
-      -> std::vector<QualifiedStatic>;
-
-  // Whether the design being built contains this procedural block. A concurrent
-  // assertion is a process whose whole body is the assertion, so disabling
-  // assertions removes it rather than emptying it -- an always block with no
-  // body and no timing control would be a zero-delay infinite loop. What a
-  // design contains is one answer, so every pass that enumerates processes
-  // reads it here rather than restating the condition.
-  [[nodiscard]] auto Contains(
-      const slang::ast::ProceduralBlockSymbol& proc) const -> bool;
 
   [[nodiscard]] auto AssertionPolicy() const -> support::AssertionPolicy {
     return facts_.AssertionPolicy();
@@ -1847,8 +1821,7 @@ class UnitLowerer {
   // out the scope that declares `target`, to that scope, carrying its identity
   // for the block; otherwise to the scope of another unit declaring it, naming
   // the position that scope published it at. Nothing where nothing of the
-  // design is named: a task a connected module leaves undefined, or a block a
-  // statement the build leaves out opens.
+  // design is named: a task a connected module leaves undefined.
   [[nodiscard]] auto DisableTargetOf(
       const WalkFrame& frame, const slang::ast::Symbol& target,
       const slang::ast::HierarchicalReference& reference, source::Span span)
@@ -2444,20 +2417,6 @@ class UnitLowerer {
   std::unordered_map<const slang::ast::Scope*, std::vector<PendingClassBody>>
       pending_class_bodies_;
   ForeignImportBindings foreign_import_bindings_;
-  // The outermost blocks the build leaves out of each body asked about, by its
-  // statement: the answer a body always has, kept once it is first asked.
-  mutable std::unordered_map<
-      const slang::ast::Statement*,
-      std::unordered_set<const slang::ast::StatementBlockSymbol*>>
-      blocks_left_out_;
-  // The procedure listing each outermost block of each scope asked about, by
-  // the block: read off the scope's members once, the first time a block of
-  // it is asked about.
-  mutable std::unordered_map<
-      const slang::ast::Scope*, std::unordered_map<
-                                    const slang::ast::StatementBlockSymbol*,
-                                    const slang::ast::ProceduralBlockSymbol*>>
-      procedures_listing_;
   std::unordered_map<const slang::ast::PatternVarSymbol*, hir::PatternId>
       pattern_var_bindings_;
   // The classes some lowered scope holds the code of.

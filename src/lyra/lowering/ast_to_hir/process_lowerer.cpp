@@ -8,6 +8,7 @@
 
 #include <slang/ast/Scope.h>
 #include <slang/ast/Symbol.h>
+#include <slang/ast/statements/MiscStatements.h>
 #include <slang/ast/symbols/BlockSymbols.h>
 #include <slang/ast/symbols/ParameterSymbols.h>
 #include <slang/ast/symbols/ValueSymbol.h>
@@ -23,6 +24,7 @@
 #include "lyra/lowering/ast_to_hir/lifetime_extension.hpp"
 #include "lyra/lowering/ast_to_hir/name_in_a_path.hpp"
 #include "lyra/lowering/ast_to_hir/statement/assertions.hpp"
+#include "lyra/lowering/ast_to_hir/statement/blocks.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/walk_frame.hpp"
@@ -126,7 +128,7 @@ auto ProcessLowerer::RunConcurrentAssertion(
     const slang::ast::ProceduralBlockSymbol& proc,
     const slang::ast::ConcurrentAssertionStatement& as,
     const slang::ast::StatementBlockSymbol* named_block, WalkFrame parent_frame)
-    -> diag::Result<hir::ConcurrentAssertionDecl> {
+    -> diag::Result<std::optional<hir::ConcurrentAssertionDecl>> {
   hir::ProceduralBody body;
 
   OpenProceduralScope root{
@@ -148,20 +150,29 @@ auto ProcessLowerer::RunConcurrentAssertion(
   const WalkFrame frame =
       labelled.has_value() ? root_frame.WithOpenScope(&*labelled) : root_frame;
 
-  AnalyzeLifetimeExtended({}, proc.getBody());
-  const auto span = frontend::PointSpanOf(proc.location);
-  auto assertion_or = LowerConcurrentAssertion(*this, frame, as, span);
-  if (!assertion_or) return std::unexpected(std::move(assertion_or.error()));
+  std::optional<hir::ConcurrentAssertion> assertion;
+  if (EvaluatedInSimulation(as, owner_->AssertionPolicy())) {
+    AnalyzeLifetimeExtended({}, proc.getBody());
+    const auto span = frontend::PointSpanOf(proc.location);
+    auto assertion_or = LowerConcurrentAssertion(*this, frame, as, span);
+    if (!assertion_or) {
+      return RefusalTheUncheckedBuildGetsPast(std::move(assertion_or.error()));
+    }
+    assertion = *std::move(assertion_or);
+  } else {
+    DefineScopesOf(*this, frame, as);
+  }
 
   std::optional<hir::ProceduralScopeId> labelled_id;
   if (labelled.has_value()) {
     labelled_id = root_frame.SealScope(*std::move(labelled));
   }
   body.root_scope = parent_frame.SealScope(std::move(root));
+  if (!assertion.has_value()) return std::nullopt;
 
   return hir::ConcurrentAssertionDecl{
       .span = declared_at,
-      .assertion = *std::move(assertion_or),
+      .assertion = *std::move(assertion),
       .action = std::move(body),
       .standing_scope = labelled_id.value_or(body.root_scope)};
 }

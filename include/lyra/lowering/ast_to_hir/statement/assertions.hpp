@@ -5,7 +5,8 @@
 //   - Concurrent assert / assume / cover (LRM 16.14)
 //   - expect (LRM 16.17)
 
-#include <unordered_set>
+#include <expected>
+#include <optional>
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/stmt.hpp"
@@ -19,7 +20,6 @@ namespace slang::ast {
 class ConcurrentAssertionStatement;
 class ImmediateAssertionStatement;
 class ProceduralBlockSymbol;
-class Statement;
 class StatementBlockSymbol;
 }  // namespace slang::ast
 
@@ -49,28 +49,24 @@ struct StaticConcurrentAssertion {
 [[nodiscard]] auto StaticConcurrentAssertionOf(
     const slang::ast::ProceduralBlockSymbol& proc) -> StaticConcurrentAssertion;
 
-// Whether a concurrent assertion is evaluated at all. Two things answer it and
-// neither is a property of where the assertion is written, which is why both
-// placements ask this rather than deciding for themselves: simulation checks
-// the directive -- LRM 16.14.4 exempts `restrict`, which states a constraint
-// for a formal tool to converge a proof on and carries no action block -- and
-// the policy in force does not elide the family. One that is not evaluated runs
-// nothing, so a run carrying it and a run with it deleted are the same run. An
-// expect is no such statement: its process waits there for the answer (LRM
-// 16.17), so deleting it changes when everything after it runs, and it is
-// always evaluated.
+// Whether a concurrent assertion is ever evaluated in the run being built. Two
+// things answer it and neither is a property of where the assertion is
+// written, which is why both placements ask this rather than deciding for
+// themselves: simulation checks the directive -- LRM 16.14.4 exempts
+// `restrict`, which states a constraint for a formal tool to converge a proof
+// on and carries no action block -- and the policy in force does not turn
+// assertions off. An expect is a statement no assertion control reaches (LRM
+// 20.11), and its process waits there for the answer (LRM 16.17), so it is
+// always evaluated. One never evaluated starts no attempt, and what it declares
+// is the design's all the same.
 [[nodiscard]] auto EvaluatedInSimulation(
     const slang::ast::ConcurrentAssertionStatement& assertion,
     support::AssertionPolicy policy) -> bool;
 
-// The outermost blocks the statements of `body` that `policy` leaves out open.
-// Such a statement takes what it declares out of the design with it, so no
-// scope declares what these blocks write and no name reaches into them. A
-// block around one -- the one a label opens (LRM 9.3.5) among them -- stays,
-// since the body around it still runs it.
-[[nodiscard]] auto BlocksLeftOut(
-    const slang::ast::Statement& body, support::AssertionPolicy policy)
-    -> std::unordered_set<const slang::ast::StatementBlockSymbol*>;
+// A refusal met lowering an assertion that a build turning assertions off
+// never lowers, naming that build as the way past it.
+[[nodiscard]] auto RefusalTheUncheckedBuildGetsPast(diag::Diagnostic refusal)
+    -> std::unexpected<diag::Diagnostic>;
 
 // Declares the statement being lowered, written at `span`, as one the
 // assertion control tasks select (LRM 20.11), in the scope it stands in.

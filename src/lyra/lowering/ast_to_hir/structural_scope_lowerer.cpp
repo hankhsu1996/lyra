@@ -795,28 +795,23 @@ auto StructuralScopeLowerer::PopulateMember(
     // (LRM 16.8, 16.12). So the declaration itself needs nothing here, and its
     // ports and local variables are members of its own scope rather than of
     // this one.
+    // A checker declaration is the same: what it holds exists in each instance
+    // of it (LRM 17.3).
     case SymbolKind::Sequence:
     case SymbolKind::Property:
+    case SymbolKind::Checker:
       return {};
 
-    // LRM 17 checkers observe the design and never drive it, so a design with
-    // them removed behaves identically and the policy may drop them whole.
-    // Without it they are reported, so no design is quietly reduced to one that
-    // checks nothing.
-    case SymbolKind::AssertionPort:
-    case SymbolKind::LocalAssertionVar:
-    case SymbolKind::Checker:
+    // A checker instance, and its body with the formals and the assertions'
+    // local variables it holds, which exist only with an instance (LRM 17.3).
     case SymbolKind::CheckerInstance:
     case SymbolKind::CheckerInstanceBody:
-      if (support::ElidesAssertions(owner_->AssertionPolicy())) {
-        return {};
-      }
-      return std::unexpected(
-          diag::Make(
-              frame.InternSpan(frontend::PointSpanOf(member.location)),
-              diag::DiagCode::kUnsupportedStructuralMember,
-              "an assertion or checker declaration is not yet supported")
-              .WithNote("pass '--assertions skip' to leave it out"));
+    case SymbolKind::AssertionPort:
+    case SymbolKind::LocalAssertionVar:
+      return diag::Fail(
+          frame.InternSpan(frontend::PointSpanOf(member.location)),
+          diag::DiagCode::kUnsupportedStructuralMember,
+          "a checker instantiation is not yet supported");
 
     // Behavior the design depends on: skipping one would hand the backend a
     // different design than the source describes.
@@ -1598,16 +1593,16 @@ auto StructuralScopeLowerer::PopulateForeignImportMember(
 auto StructuralScopeLowerer::PopulateProceduralBlockMember(
     const slang::ast::ProceduralBlockSymbol& proc, WalkFrame frame)
     -> diag::Result<void> {
-  if (!owner_->Contains(proc)) {
-    return {};
-  }
   if (const StaticConcurrentAssertion found = StaticConcurrentAssertionOf(proc);
       found.assertion != nullptr) {
     ProcessLowerer assertion_lowerer(*owner_, proc);
     auto decl = assertion_lowerer.RunConcurrentAssertion(
         proc, *found.assertion, found.named_block, frame);
     if (!decl) return std::unexpected(std::move(decl.error()));
-    frame.current_structural_scope->concurrent_assertions.Add(*std::move(decl));
+    if (decl->has_value()) {
+      frame.current_structural_scope->concurrent_assertions.Add(
+          **std::move(decl));
+    }
     return {};
   }
   ProcessLowerer proc_lowerer(*owner_, proc);

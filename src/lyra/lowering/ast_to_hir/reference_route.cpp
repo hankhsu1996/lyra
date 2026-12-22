@@ -493,10 +493,6 @@ auto UnitLowerer::DisableTargetOf(
     const WalkFrame& frame, const slang::ast::Symbol& target,
     const slang::ast::HierarchicalReference& reference, source::Span span)
     -> diag::Result<std::optional<hir::DisableTarget>> {
-  // A block a statement the build leaves out opens, or one nested in it, is
-  // out of the design with that statement: nothing of it runs to be ended and
-  // no assertion stands in it to be controlled, so the name selects nothing.
-  if (InBlockLeftOut(target)) return std::nullopt;
   // The name starts where it was written to, whatever it turns out to end at.
   RouteOrigin origin = StartOf(frame, target, reference);
   const slang::ast::InterfacePortSymbol* port =
@@ -1436,18 +1432,6 @@ auto UnitLowerer::ResolveValueTarget(
     return in_namespace(
         *unit, support::UnqualifiedName(std::string{value.name}));
   }
-  // An assertion the build leaves out takes what it declares out of the
-  // design, on the promise that leaving it out changes nothing the design
-  // computes; a name reaching into it is where the promise fails.
-  if (InBlockLeftOut(value)) {
-    return diag::Fail(
-        frame.InternSpan(span),
-        diag::DiagCode::kErrorNamesWhatAnAssertionLeftOutDeclares,
-        "'{}' is declared in an assertion that '--assertions skip' leaves out "
-        "of the design",
-        value.name);
-  }
-
   const auto routed = [&]() -> diag::Result<hir::ValueTarget> {
     auto route = TranslateReferenceRoute(frame, value, std::move(origin));
     if (!route) return std::unexpected(std::move(route.error()));
