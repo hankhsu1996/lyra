@@ -75,11 +75,22 @@ module Top;
     if ($time == 15) force held = 0;
     else if ($time == 25) release held;
 
+  // A variable's initializer runs at time zero too, before any procedure starts
+  // (LRM 10.5), so what it reads of a net's sampled value is the default.
+  function automatic logic [99:0] sampled_wide();
+    return $sampled(wide);
+  endfunction
+  logic [99:0] in_initializer = sampled_wide();
+
   logic at_zero_shown;
   logic at_zero_inverted;
   logic [99:0] at_zero_wide;
 
+  // Read after a delay of zero, once every driver has had its turn at time zero
+  // whichever order the slot runs in, and still in the slot the default
+  // answers for.
   initial begin
+    #0;
     at_zero_shown = $sampled(shown);
     at_zero_inverted = $sampled(inverted);
     at_zero_wide = $sampled(wide);
@@ -132,6 +143,8 @@ module Top;
              at_zero_inverted);
     if (at_zero_wide !== {100{1'bx}})
       $fatal(1, "a wide net's sampled value at time zero was not all x");
+    if (in_initializer !== {100{1'bx}})
+      $fatal(1, "a net's sampled value read by an initializer was not all x");
     for (int e = 0; e < 4; e++) begin
       if (seen_shown[e] !== expect_d[e])
         $fatal(1, "edge %0d: a net showing a variable sampled %b, expected %b",

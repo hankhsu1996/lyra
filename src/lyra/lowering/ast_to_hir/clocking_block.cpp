@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <variant>
 
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
@@ -191,6 +192,26 @@ auto IsClockingInput(const slang::ast::ClockVarSymbol& clockvar) -> bool {
 
 auto IsClockingOutput(const slang::ast::ClockVarSymbol& clockvar) -> bool {
   return clockvar.direction != slang::ast::ArgumentDirection::In;
+}
+
+auto OneStepSignalOf(const slang::ast::ClockVarSymbol& clockvar)
+    -> const slang::ast::ValueSymbol* {
+  if (!std::holds_alternative<OneStepSkewed>(InputSkewOf(clockvar))) {
+    return nullptr;
+  }
+  const slang::ast::Expression* signal = clockvar.getInitializer();
+  const auto* named = signal == nullptr
+                          ? nullptr
+                          : signal->as_if<slang::ast::NamedValueExpression>();
+  if (named == nullptr) return nullptr;
+  const slang::ast::ValueSymbol& value = named->symbol;
+  const bool storage = value.kind == slang::ast::SymbolKind::Variable ||
+                       value.kind == slang::ast::SymbolKind::Net;
+  if (!storage ||
+      value.getParentScope() != BlockOf(clockvar).getParentScope()) {
+    return nullptr;
+  }
+  return &value;
 }
 
 }  // namespace lyra::lowering::ast_to_hir

@@ -28,6 +28,7 @@
 #include "lyra/runtime/process_control.hpp"
 #include "lyra/runtime/property_wait.hpp"
 #include "lyra/runtime/running_state.hpp"
+#include "lyra/runtime/sampled_histories.hpp"
 #include "lyra/runtime/shared_pointer.hpp"
 #include "lyra/runtime/timer.hpp"
 #include "lyra/runtime/trigger.hpp"
@@ -153,6 +154,7 @@ constexpr void ForEachDeclaredObjectClass(const Visit& visit) {
   visit(LibraryDecl::kMemoryWords, BuiltIn<MemoryWords>{});
   visit(LibraryDecl::kCancellationTarget, BuiltIn<CancellationTarget>{});
   visit(LibraryDecl::kTimer, BuiltIn<Timer>{});
+  visit(LibraryDecl::kSampledHistories, BuiltIn<SampledHistories>{});
   visit(LibraryDecl::kEvaluationAttempts, BuiltIn<EvaluationAttempts>{});
   visit(LibraryDecl::kLocalContexts, BuiltIn<LocalContexts>{});
   visit(

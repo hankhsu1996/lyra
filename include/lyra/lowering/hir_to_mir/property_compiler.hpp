@@ -8,7 +8,7 @@
 #include "lyra/hir/assertion.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/procedural_body.hpp"
-#include "lyra/hir/procedural_var.hpp"
+#include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/support/property_program.hpp"
 

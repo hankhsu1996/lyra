@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "lyra/base/source_location.hpp"
+#include "lyra/base/time.hpp"
 #include "lyra/runtime/carried_drives.hpp"
 #include "lyra/runtime/observable.hpp"
 #include "lyra/runtime/owned_call.hpp"
@@ -58,6 +59,14 @@ using TakeWhole = void (*)(const ErasedReference& own, const void* bytes);
 // showing it through a connection of its own stops, and
 // follows what it showed from then on: the connection then gives it the
 // override as an update of its own, as it would have, rather than at once.
+//
+// A sampled read through a member answers what the storage the member named
+// when the time slot began held in the Preponed region (LRM 16.5.1), however
+// often the member has moved since; every other read sees each move at once
+// (LRM 10.6.2). So the first move in a time slot of a member a sampled read
+// reads keeps what the member named, which a sampled read in that slot reads
+// through, and each storage such a member moves to is armed as it does, so
+// whatever it named when a later slot began kept its Preponed value from then.
 //
 // A reference bound to such a variable for longer than the statement binding
 // it -- a `ref` argument of a call, which may outlast any number of forces
@@ -166,8 +175,26 @@ class BoundMembers {
   // again.
   void Release(ErasedReference& member);
 
+  // Arms what `name` names to answer for its sampled value (LRM 16.5.1). Where
+  // `name` is a member, or a copy of one, a sampled read reads through the
+  // member from here on, so each move of it keeps what it named when the time
+  // slot began, and whatever storage it comes to name answers too.
+  void ArmSampling(const ErasedReference& name);
+
+  // What `reference` named in the Preponed region of the current time slot,
+  // which its sampled value is read through (LRM 16.5.1): what its member named
+  // then, where the member moved in this slot, and otherwise `reference`.
+  [[nodiscard]] auto NamedInPreponed(const ErasedReference* reference) const
+      -> const ErasedReference*;
+
  private:
   class CarriedDrivePart;
+
+  // What a member named when the time slot `slot` began.
+  struct NamedWhenSlotBegan {
+    SimTime slot = 0;
+    ErasedReference named;
+  };
 
   struct Member {
     // The members and the `ref` ports bound from this one.
@@ -187,6 +214,11 @@ class BoundMembers {
     // What keeps the own value showing the driver wherever the force holds no
     // position, while the force is in effect.
     std::unique_ptr<SourceFollower> follower;
+    // Whether a sampled read reads the member (LRM 16.5.1).
+    bool sampled = false;
+    // What the member named when the last time slot it moved in began, where a
+    // sampled read read it then.
+    std::optional<NamedWhenSlotBegan> named_in_preponed;
   };
 
   // The connection's turn has come at time zero: answers whether `member`
@@ -230,12 +262,17 @@ class BoundMembers {
   static void NameAliases(const Followers& followers, ErasedReference& member);
 
   // Makes each follower name what `names` does, and enrols there every wait
-  // enrolled on `from` through a member that now names it.
-  static void Move(
+  // enrolled on `from` through a member that now names it. Where a sampled
+  // read reads a follower, what it named is kept first, where this is its
+  // first move of the time slot, and what `names` names comes to answer it.
+  void Move(
       const Followers& followers, Observable* from,
       const ErasedReference& names);
 
   std::unordered_map<const ErasedReference*, Member> members_;
+  // The last time slot a member a sampled read reads moved in, so a sampled
+  // read in any other slot reads through its reference as it stands.
+  std::optional<SimTime> moved_in_;
 };
 
 // What generated code calls to bind a `ref` port, on the engine it runs under.

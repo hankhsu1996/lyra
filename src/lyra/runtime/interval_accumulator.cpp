@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <utility>
@@ -15,9 +16,14 @@
 
 namespace lyra::runtime {
 
-IntervalOriginal::IntervalOriginal() = default;
+PartOriginal::PartOriginal() = default;
 
-IntervalOriginal::~IntervalOriginal() = default;
+PartOriginal::~PartOriginal() = default;
+
+void ReleaseToEffectStorage::operator()(PartOriginal* original) const noexcept {
+  std::destroy_at(original);
+  storage->Release(original, bytes, alignment);
+}
 
 void BitsOriginal::Words::Insert(
     std::span<const std::uint64_t> words, bool before) {

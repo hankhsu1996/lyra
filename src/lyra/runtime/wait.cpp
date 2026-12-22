@@ -54,7 +54,6 @@ auto RunsAtTheOccurrence(RuntimeEffects& effects, Observer observer) -> bool {
           },
           [](const Reaction* reaction) { return !reaction->WokenIntoAQueue(); },
           [](const CallbackWatch*) { return true; },
-          [](const SampledValue*) { return false; },
           [](const SourceFollower*) { return false; },
           [](const ProgramThreads*) { return false; },
           [](const PropertyEvaluation*) { return false; },
@@ -90,7 +89,6 @@ void EnrolOnPlace(
                 return follower->WokenIntoAQueue();
               },
               [](const WatchingAwaiter*) { return false; },
-              [](const SampledValue*) { return false; },
               [](const ProgramThreads*) { return false; },
               [](const PropertyEvaluation*) { return false; },
               [](const DumpWatch*) { return false; },

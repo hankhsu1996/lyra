@@ -64,11 +64,12 @@ auto UnitWithNullOf(
   mir::CallableCode empty = mir::CallableCode::Defined(source::SpanId{});
   empty.result_type = unit.builtins.void_type;
   const mir::CallableId install = unit.AddNamespaceCallable(empty);
-  const mir::CallableId initialize =
-      unit.AddNamespaceCallable(std::move(empty));
+  const mir::CallableId initialize = unit.AddNamespaceCallable(empty);
+  const mir::CallableId activate = unit.AddNamespaceCallable(std::move(empty));
   unit.content = mir::BroughtUpNamespace{
       .install_storage = install,
       .initialize_storage = initialize,
+      .activate = activate,
       .scope_declarations = std::nullopt};
 
   const mir::TypeId type = type_of(unit);

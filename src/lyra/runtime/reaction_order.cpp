@@ -116,9 +116,8 @@ void ForEachStepOut(
                         }
                         ReachWhole(follower->Gives(), reach);
                       },
-                      [](SampledValue*) {}, [](ProgramThreads*) {},
-                      [](PropertyEvaluation*) {}, [](DumpWatch*) {},
-                      [](CallbackWatch*) {}},
+                      [](ProgramThreads*) {}, [](PropertyEvaluation*) {},
+                      [](DumpWatch*) {}, [](CallbackWatch*) {}},
                   membership.observer.Get());
             });
           },

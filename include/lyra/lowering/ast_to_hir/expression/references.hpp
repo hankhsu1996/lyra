@@ -74,14 +74,18 @@ struct NamedReferent {
   Referent kind;
 };
 
-// What a name denotes, for every consumer of a name: a read a process is
-// sensitive to builds no Expr and asks exactly this question.
+// What a name denotes where `frame` reads it, for every consumer of a name: a
+// read a process is sensitive to builds no Expr and asks exactly this question.
+// Where it is read for its sampled value, a clocking block input denotes what
+// its block samples rather than the variable holding the last sample (LRM
+// 16.5.1).
 //
 // A reach this compiler cannot express is not one of these. That is a property
 // of the compiler rather than of the name, so it is a refusal raised where the
 // reach is attempted.
-auto ResolveReferent(const slang::ast::ValueSymbol& value, source::SpanId span)
-    -> diag::Result<NamedReferent>;
+auto ResolveReferent(
+    const slang::ast::ValueSymbol& value, const WalkFrame& frame,
+    source::SpanId span) -> diag::Result<NamedReferent>;
 
 // The refusal for a declaration a value reference may denote and that nothing
 // here lowers. Every kind sent here is a construct, so every one names itself

@@ -6,7 +6,7 @@
 
 #include "lyra/hir/constraint_id.hpp"
 #include "lyra/hir/expr_id.hpp"
-#include "lyra/hir/procedural_var.hpp"
+#include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/source/span_id.hpp"
 
 namespace lyra::hir {

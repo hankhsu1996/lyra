@@ -2059,13 +2059,6 @@ class UnitLowerer {
       hir::ExprId signal, support::EventEdge edge)
       -> diag::Result<std::vector<hir::StaticPrefix>>;
 
-  // The cells a set of reads names, whatever part of each it reads: what a
-  // sampled value arms is the whole cell (LRM 16.5.1). A read naming no cell
-  // this scope can reach contributes none, which the caller counts.
-  [[nodiscard]] auto CellsRead(
-      const std::vector<AccessedPart>& reads, const WalkFrame& frame)
-      -> diag::Result<std::vector<hir::ValueTarget>>;
-
   // The descent from the scope class `from` records, which stands for the scope
   // `from_scope` of another unit, down to `to`, which stands in it: every hop
   // resolved against what the scope above it published. Empty where `to` does

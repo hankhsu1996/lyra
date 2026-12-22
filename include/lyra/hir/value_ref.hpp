@@ -12,7 +12,7 @@
 #include "lyra/hir/namespace.hpp"
 #include "lyra/hir/pattern_id.hpp"
 #include "lyra/hir/procedural_scope.hpp"
-#include "lyra/hir/procedural_var.hpp"
+#include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/hir/published_scope.hpp"
 #include "lyra/hir/scope_class_id.hpp"
 #include "lyra/hir/structural_hops.hpp"

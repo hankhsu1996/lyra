@@ -589,14 +589,12 @@ auto CovergroupPropertyType(
             const mir::TypeId value = unit_lowerer.TranslateType(declared.type);
             // What a `ref` argument names is held as a reference that only
             // reads it (LRM 19.3).
-            const bool reference =
-                declared.direction == hir::ParamDirection::kRef ||
-                declared.direction == hir::ParamDirection::kConstRef;
-            return reference ? mir::VariableReferenceTo(
-                                   unit_lowerer.Unit().types,
-                                   support::LibraryDecl::kReferenceWrapper,
-                                   value, support::Mutability::kReadOnly)
-                             : value;
+            return hir::BindsByReference(declared.direction)
+                       ? mir::VariableReferenceTo(
+                             unit_lowerer.Unit().types,
+                             support::LibraryDecl::kReferenceWrapper, value,
+                             support::Mutability::kReadOnly)
+                       : value;
           },
           [&](const RecordProperty&) {
             return HandleTo(unit_lowerer, library.group_instance.cls);
@@ -734,13 +732,14 @@ class ClassWriter {
       UnitLowerer& unit_lowerer, hir::CovergroupId covergroup,
       const hir::CovergroupDecl& decl,
       const StructuralScopeLowerer* declaring_scope,
-      const DeclaredScopes& scopes, mir::Class& cls,
-      CompiledClassCode& compiled, mir::ClassId class_id, WalkFrame owner,
-      const std::optional<StaticStorageHome>& type_event)
+      const DeclaredScopes& scopes, const StaticCellBindings& statics,
+      mir::Class& cls, CompiledClassCode& compiled, mir::ClassId class_id,
+      WalkFrame owner, const std::optional<StaticStorageHome>& type_event)
       : u_(&unit_lowerer),
         decl_(&decl),
         declaring_scope_(declaring_scope),
         scopes_(&scopes),
+        statics_(&statics),
         cls_(&cls),
         compiled_(&compiled),
         class_id_(class_id),
@@ -809,7 +808,7 @@ class ClassWriter {
 
   [[nodiscard]] auto Lowerer() const -> ProcessLowerer {
     return {*u_,    declaring_scope_, decl_->body, std::nullopt,
-            owner_, *scopes_,         {}};
+            owner_, *scopes_,         *statics_};
   }
 
   // The name the run's registry knows the covergroup's type by (LRM 19.11.3).
@@ -907,8 +906,7 @@ class ClassWriter {
       const std::uint32_t index = first_.layout.formals.at(i);
       const mir::TypeId value =
           u_->TranslateType(decl_->body.procedural_vars.Get(formal.var).type);
-      if (formal.direction == hir::ParamDirection::kRef ||
-          formal.direction == hir::ParamDirection::kConstRef) {
+      if (hir::BindsByReference(formal.direction)) {
         const mir::TypeId type = *ParamTypeOf(unit, value, formal.direction);
         const mir::ExprId self = block.Add(MakeSelfRefExpr(e.Frame()));
         const mir::ClassFieldTarget property =
@@ -1447,8 +1445,7 @@ class ClassWriter {
       const hir::ProceduralVarDecl& var =
           decl_->body.procedural_vars.Get(formal.var);
       const mir::TypeId value = u_->TranslateType(var.type);
-      if (formal.direction == hir::ParamDirection::kRef ||
-          formal.direction == hir::ParamDirection::kConstRef) {
+      if (hir::BindsByReference(formal.direction)) {
         params.push_back(lowerer.DeclareReferenceFormal(
             bindings, formal.var, var,
             *ParamTypeOf(unit, value, formal.direction)));
@@ -2115,6 +2112,7 @@ class ClassWriter {
   const hir::CovergroupDecl* decl_;
   const StructuralScopeLowerer* declaring_scope_;
   const DeclaredScopes* scopes_;
+  const StaticCellBindings* statics_;
   mir::Class* cls_;
   CompiledClassCode* compiled_;
   mir::ClassId class_id_;
@@ -2205,6 +2203,8 @@ void CovergroupLowerer::DeclareShape(
       decl_->procedural_scopes, decl_->declared_in, class_storage,
       mir::LibraryTypeOf(
           unit.types, support::LibraryDecl::kCancellationTarget));
+  statics_ = BindBodyCells(
+      unit_lowerer, decl_->procedural_scopes, class_storage, decl_->body);
   if (!unit_lowerer.HasClassShape(class_id_)) {
     unit_lowerer.DefineClassShape(class_id_, std::move(shape));
   }
@@ -2254,8 +2254,8 @@ void CovergroupLowerer::PopulateBodies(
   }
 
   ClassWriter writer(
-      unit_lowerer, covergroup_, *decl_, declaring_scope_, scopes_, cls,
-      compiled, class_id_, owner, type_event_);
+      unit_lowerer, covergroup_, *decl_, declaring_scope_, scopes_, statics_,
+      cls, compiled, class_id_, owner, type_event_);
   if (!writer.Write()) return;
   // A covergroup a design element's unit declares keeps its code in the body
   // realizing the scope its object's instance is, and its class is stated
@@ -2273,6 +2273,15 @@ void CovergroupLowerer::PopulateBodies(
   }
   DefineCompiledClass(
       unit_lowerer, class_id_, std::move(cls), std::move(compiled));
+}
+
+auto CovergroupLowerer::KeepSampledHistories(
+    const WalkFrame& ctor_frame, const WalkFrame& activate_frame) const
+    -> std::vector<diag::Result<HistorySampler>> {
+  ProcessLowerer reader(
+      *unit_lowerer_, declaring_scope_, decl_->body, std::nullopt, ctor_frame,
+      scopes_, statics_);
+  return hir_to_mir::KeepSampledHistories(reader, ctor_frame, activate_frame);
 }
 
 auto CovergroupOperations() -> std::array<CovergroupOperation, 4> {

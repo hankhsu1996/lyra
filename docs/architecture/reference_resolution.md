@@ -120,18 +120,20 @@ both accessing the target's value and observing its changes.
    value the object's value, and every other such connection of the same object names that own
    value, which its update alone writes ([`scheduling.md`](scheduling.md)). A force, or a write from
    foreign code, puts the member back on its own value, and leaves the object alone (LRM 10.6.2,
-   38.34). A reference bound to such a variable for longer than the statement binding it -- a `ref`
-   argument of a call, which may run for any length of time, or one a covergroup keeps (LRM 13.5.2,
-   19.3) -- is a copy that nothing moves, so binding one pins the member: it names its own value for
-   the rest of the run, and its connection follows the object as a computing one does. Pinning costs
-   one call where the reference is bound, and leaves every read of the variable as it was. Every
-   other connection -- one that computes, or one a program instance evaluates -- writes the own
-   value through the member as any continuous assignment writes a variable, and where nothing is
-   connected the own value holds the data type's default or, under a pull, the value the pull places
-   on each bit (LRM 22.9). Each connection draws its seed where it is registered, whichever way it
-   is carried (LRM 18.14.1). Every variable's storage exists from the moment its scope is built, so
-   binding is free of order. Nets are no exception to linkage: joining two of them into one
-   resolution leaves both nets' storage and addressing exactly as they were.
+   38.34); each such move is seen at once by every read but a sampled one, which reads what the
+   member named when the time slot began ([`assertions.md`](assertions.md)). A reference bound to
+   such a variable for longer than the statement binding it -- a `ref` argument of a call, which may
+   run for any length of time, or one a covergroup keeps (LRM 13.5.2, 19.3) -- is a copy that
+   nothing moves, so binding one pins the member: it names its own value for the rest of the run,
+   and its connection follows the object as a computing one does. Pinning costs one call where the
+   reference is bound, and leaves every read of the variable as it was. Every other connection --
+   one that computes, or one a program instance evaluates -- writes the own value through the member
+   as any continuous assignment writes a variable, and where nothing is connected the own value
+   holds the data type's default or, under a pull, the value the pull places on each bit (LRM 22.9).
+   Each connection draws its seed where it is registered, whichever way it is carried (LRM 18.14.1).
+   Every variable's storage exists from the moment its scope is built, so binding is free of order.
+   Nets are no exception to linkage: joining two of them into one resolution leaves both nets'
+   storage and addressing exactly as they were.
 7. The endpoint inherits the access protocol of the target it reaches. A reference to an observable
    storage cell reads and writes through the cell's protocol; a reference to an event participates
    in the event's protocol. The endpoint is not a new access category; it is the target's access

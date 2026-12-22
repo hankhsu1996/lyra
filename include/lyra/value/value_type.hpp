@@ -4,6 +4,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <type_traits>
 
 #include "lyra/base/internal_error.hpp"
@@ -57,6 +58,17 @@ struct StatedAt {
 }
 [[nodiscard]] inline auto Offset(void* from, std::size_t bytes) -> void* {
   return std::bit_cast<void*>(std::bit_cast<std::uintptr_t>(from) + bytes);
+}
+
+// How far past `from` the storage at `at` lies, where it lies among the `size`
+// bytes from `from`, and nothing where it lies outside them.
+[[nodiscard]] inline auto OffsetWithin(
+    const void* from, std::size_t size, const void* at)
+    -> std::optional<std::size_t> {
+  const auto first = std::bit_cast<std::uintptr_t>(from);
+  const auto part = std::bit_cast<std::uintptr_t>(at);
+  if (part < first || part - first >= size) return std::nullopt;
+  return part - first;
 }
 
 struct ValueOperations;

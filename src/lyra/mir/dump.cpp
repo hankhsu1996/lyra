@@ -619,6 +619,8 @@ class MirDumper {
         return "install_storage";
       case BringUpEntry::kInitializeStorage:
         return "initialize_storage";
+      case BringUpEntry::kActivate:
+        return "activate";
     }
     throw InternalError("mir dump: unknown bring-up entry");
   }

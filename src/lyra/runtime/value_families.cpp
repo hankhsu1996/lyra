@@ -52,6 +52,7 @@ template class ValueCell<value::ObjectRef>;
 template class SampledHistory<value::String>;
 template class SampledHistory<value::Real>;
 template class SampledHistory<value::ShortReal>;
+template class SampledHistory<value::UnmanagedRef>;
 template class SampledHistory<value::ObjectRef>;
 
 template class CompletionSlot<value::String>;

@@ -23,7 +23,7 @@
 #include "lyra/hir/operands.hpp"
 #include "lyra/hir/place.hpp"
 #include "lyra/hir/procedural_body.hpp"
-#include "lyra/hir/procedural_var.hpp"
+#include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/lowering/hir_to_mir/kept_piece.hpp"
 #include "lyra/lowering/hir_to_mir/operand_walk.hpp"
 #include "lyra/support/property_program.hpp"

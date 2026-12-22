@@ -56,6 +56,7 @@
 #include "lyra/value/format.hpp"
 
 namespace lyra::abi {
+struct ObjectDefinition;
 struct ProcessDefinition;
 struct ReactionDefinition;
 struct ScopeDeclarations;
@@ -657,6 +658,9 @@ class Runtime final : public RuntimeEffects {
   // Every assertion control the design registered (LRM 20.11).
   AssertionControls assertion_controls_;
   BoundMembers bound_members_;
+  // The scopes of each class some code asked for, in the tree's order, found
+  // the first time it asks.
+  std::map<const abi::ObjectDefinition*, std::vector<Scope*>> scopes_of_class_;
   CarriedDrives carried_drives_;
   // Whether the scope resolving now is a program's.
   bool resolving_program_scope_ = false;
@@ -875,6 +879,11 @@ auto ClaimNamespaceInitialization(RuntimeEffects& runtime, const char* name)
 // it up, so it is one of the run's from here.
 void RegisterNamespace(
     RuntimeEffects& runtime, const abi::ScopeDeclarations* scope_declarations);
+
+// The scope at the root of the design, which runs a process the design needs
+// and no instance declares: one keeping a history that code of a namespace
+// reads (LRM 16.9.3), since a namespace has no instance (LRM 26.2).
+auto DesignRoot(RuntimeEffects& runtime) -> Scope*;
 
 // `runner` is what runs, for the extent of a scope, in place of whatever ran
 // before, which it puts back; so an execution started inside another, or a

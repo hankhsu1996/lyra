@@ -20,6 +20,9 @@ auto EventSourceOf(GcObject* object) -> Observable* {
 }
 
 ErasedObjectWrite::ErasedObjectWrite(GcObject* object) : object_(object) {
+  if (!object_->Quiet()) {
+    object_->BeforeWrite();
+  }
 }
 
 ErasedObjectWrite::~ErasedObjectWrite() {

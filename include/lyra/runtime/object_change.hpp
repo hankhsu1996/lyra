@@ -19,10 +19,12 @@ class Observable;
 [[nodiscard]] auto EventSourceOf(GcObject* object) -> Observable*;
 
 // A write in progress into a property of an object (LRM 8.4), held by whoever
-// writes for as long as the write lasts. Ending it tells the object that one of
-// its properties was written, which reevaluates every expression waiting on it
-// (LRM 9.4.2); the expression decides whether that was an event, so the write
-// keeps nothing from before it.
+// writes for as long as the write lasts. Opening it tells the object a write is
+// about to land, which the first of a time slot has the object keep what its
+// sampled properties held for (LRM 16.5.1). Ending it tells the object that
+// one of its properties was written, which reevaluates every expression waiting
+// on it (LRM 9.4.2); the expression decides whether that was an event, so the
+// write keeps nothing from before it for a wait.
 //
 // It is opened on the object alone, and the writer reaches the property through
 // it, so the write lasts as long as the full-expression that writes there does

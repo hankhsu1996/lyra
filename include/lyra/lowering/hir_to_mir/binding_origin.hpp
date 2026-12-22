@@ -5,7 +5,7 @@
 
 #include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/pattern_id.hpp"
-#include "lyra/hir/procedural_var.hpp"
+#include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/hir/structural_data_object.hpp"
 #include "lyra/hir/value_ref.hpp"
 #include "lyra/hir/with_clause_depth.hpp"

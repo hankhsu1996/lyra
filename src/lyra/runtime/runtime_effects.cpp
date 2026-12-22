@@ -1,9 +1,11 @@
 #include "lyra/runtime/runtime_effects.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <exception>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -17,6 +19,7 @@
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/assertion_control.hpp"
+#include "lyra/runtime/class_definition.hpp"
 #include "lyra/runtime/closure.hpp"
 #include "lyra/runtime/coroutine.hpp"
 #include "lyra/runtime/delay.hpp"
@@ -32,8 +35,8 @@
 #include "lyra/runtime/run_work.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_process.hpp"
-#include "lyra/runtime/sampled_value.hpp"
 #include "lyra/runtime/schedulable.hpp"
+#include "lyra/runtime/scope.hpp"
 #include "lyra/runtime/source_follower.hpp"
 #include "lyra/runtime/timer.hpp"
 #include "lyra/runtime/value_dump.hpp"
@@ -622,7 +625,6 @@ void Reach(RuntimeEffects& effects, WaitMembership& membership) {
             }
           },
           [&](Reaction* reaction) { reaction->Reached(effects, membership); },
-          [](SampledValue* sampled) { sampled->Reached(); },
           [&](SourceFollower* follower) { follower->Reached(effects); },
           [&](ProgramThreads* program) { program->RootEnded(effects); },
           [&](PropertyEvaluation* evaluation) {
@@ -832,12 +834,47 @@ auto RuntimeEffects::Bound() -> BoundMembers& {
   return AsRuntime(*this).bound_members_;
 }
 
+auto RuntimeEffects::ScopesOfClass(const abi::ObjectDefinition* cls)
+    -> std::span<Scope* const> {
+  Runtime& runtime = AsRuntime(*this);
+  const auto known = runtime.scopes_of_class_.find(cls);
+  if (known != runtime.scopes_of_class_.end()) return known->second;
+  std::vector<Scope*> found;
+  const auto walk = [&](const auto& self, Scope& scope) -> void {
+    if (IsOfClass(scope.definition, cls)) found.push_back(&scope);
+    scope.ForEachChild([&](Scope& child) { self(self, child); });
+  };
+  walk(walk, runtime.DesignRoot());
+  return runtime.scopes_of_class_.emplace(cls, std::move(found)).first->second;
+}
+
+auto ScopesOfClassCount(
+    RuntimeEffects& runtime, const abi::ObjectDefinition* cls) -> std::int64_t {
+  return static_cast<std::int64_t>(runtime.ScopesOfClass(cls).size());
+}
+
+auto ScopeOfClassAt(
+    RuntimeEffects& runtime, const abi::ObjectDefinition* cls,
+    std::int64_t position) -> Scope* {
+  const std::span<Scope* const> scopes = runtime.ScopesOfClass(cls);
+  if (position < 0 || std::cmp_greater_equal(position, scopes.size())) {
+    throw InternalError(
+        "ScopeOfClassAt: a position past the scopes of a class was asked for "
+        "-- please report this as a bug");
+  }
+  return scopes[static_cast<std::size_t>(position)];
+}
+
 auto RuntimeEffects::Carried() -> CarriedDrives& {
   return AsRuntime(*this).carried_drives_;
 }
 
 auto RuntimeEffects::ResolvingProgramScope() const -> bool {
   return AsRuntime(*this).resolving_program_scope_;
+}
+
+auto RuntimeEffects::RegionsHaveBegun() const -> bool {
+  return AsRuntime(*this).CurrentPhase() != Runtime::Phase::kBringingUp;
 }
 
 void RuntimeEffects::DriveContinuously(const VariableCell& variable) {

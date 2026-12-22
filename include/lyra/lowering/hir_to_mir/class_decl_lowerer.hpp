@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <vector>
 
 #include "lyra/base/translation.hpp"
 #include "lyra/diag/diagnostic.hpp"
@@ -8,6 +9,8 @@
 #include "lyra/hir/class_declaration.hpp"
 #include "lyra/hir/method_id.hpp"
 #include "lyra/lowering/hir_to_mir/declared_scope.hpp"
+#include "lyra/lowering/hir_to_mir/sampled_history.hpp"
+#include "lyra/lowering/hir_to_mir/sampled_places.hpp"
 #include "lyra/lowering/hir_to_mir/static_cell_binding.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -84,6 +87,15 @@ class ClassDeclLowerer {
   // the class is not committed.
   void PopulateBodies(WalkFrame declaring_frame, StorageBringUp owner_bring_up);
 
+  // Keeps what every sampled value function in the class's methods and
+  // constructor keeps (LRM 16.9.3), as `KeepSampledHistories` keeps a body's,
+  // for whatever replicates the class's declaration to run: the instance of
+  // the scope declaring it, whose names the class's bodies resolve in, or the
+  // namespace declaring it.
+  [[nodiscard]] auto KeepSampledHistories(
+      const WalkFrame& ctor_frame, const WalkFrame& activate_frame) const
+      -> std::vector<diag::Result<HistorySampler>>;
+
  private:
   // What the class declares, which states what its bodies here compile against.
   [[nodiscard]] auto Declared() const -> const hir::ClassDeclaration&;
@@ -115,6 +127,13 @@ class ClassDeclLowerer {
   void DefineCopy(
       const WalkFrame& declaring_frame, mir::Class& mir_class,
       const ClassObjectHooks& hooks, CompiledClassCode& compiled) const;
+
+  // The body keeping, before a time slot first writes an object of the class,
+  // what each property in `sampled` holds: those the class's own bodies read
+  // the sampled value of (LRM 16.5.1).
+  [[nodiscard]] auto SampledKeeping(
+      const WalkFrame& declaring_frame, mir::Class& mir_class,
+      const SampledProperties& sampled) const -> mir::CallableCode;
 
   // Compiles into `compiled` what the run does to each run-time class of a
   // class of instances (LRM 6.22, 8.25), each for the callable the class took

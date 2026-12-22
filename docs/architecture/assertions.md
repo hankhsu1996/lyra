@@ -2,7 +2,10 @@
 
 The compiler does not yet carry out the whole of the concurrent assertion model below. Lowering
 refuses by name a property with more than one clocking event, which it does not rewrite as F.5.1
-defines, and `cover sequence`. The rules below bind each of them regardless.
+defines, `cover sequence`, and a value change function of a property of an object. A run stops at a
+sampled read, through a reference, of an element of an array the same time slot wrote whole, since
+the copy kept of the whole holds no element by where it lies. The rules below bind each of them
+regardless.
 
 Every construct the compiler carries answers where it stands, except the ones this doc is about. A
 deferred assertion acts later in the time step it was reached in, and may be withdrawn before it
@@ -35,20 +38,50 @@ their current value instead -- an automatic variable, an assertion local variabl
 cast -- and the exceptions are stated on the variable or the cast, so an expression mixing them is
 composed over each part's own answer: `$past(b[i])` is the past `b` at the current `i`.
 
-**It is taken in the Postponed region of the slot the place changed in.** Sampling in Preponed is
-equivalent to sampling in the previous Postponed region (LRM 4.4.2.1), and nothing changes once
-Postponed is reached (LRM 4.4.2.9), so the value taken there answers every Preponed read until the
-place changes again. An armed variable or net is enrolled on its place as a wait is -- a net's
-through the member naming where its value lies, so it follows the net onto the object one driver
-carries and back -- and told of the slot's first change, it submits the taking into that slot's
-Postponed region. It wakes nothing. Arming installs the default sampled value -- what a variable
-holds when armed, the type's default for a net -- and happens in Activate, after Initialize has run
-the declaration assignments the default is defined by (`elaboration_lifecycle.md`). A place nothing
-samples, and a slot a sampled place does not change in, cost nothing. A pass over Preponed that
-snapshots every armed place fails the bound the engine is built on, that work follows the changes
-made rather than the slots that pass. A hook before every write fails the net: what it shows changes
-through resolution, forces and the object its driver carries, none of which writes the net, and the
-wait enrolment already follows all of them.
+**It is kept at the first change of each part in the slot.** Armed storage keeps, before the first
+write that reaches a part of it in a time slot, the value that part held, and drops it when the slot
+ends. A sampled read of a part answers what was kept for it or for a part containing it, and the
+part's current value where nothing was, since nothing changed it since the slot began. A part is
+named by the steps that reach it, whether a select written at the read or the path a reference was
+formed by, so `$sampled(mem[i])` and a port connected to `mem[2]` each answer their own element. A
+net keeps the same way wherever what it shows changes: a driver's value shown, positions resolution
+lays, an override. A name that comes to name other storage within a slot -- a member under a force
+or a release, one a connection has show its object, one written from foreign code -- is read through
+what it named when the slot began, while every other read sees the move at once (LRM 10.6.2): its
+first move of a slot keeps that, and each storage it moves to is armed as it moves, so what it names
+when any later slot begins has kept its Preponed value from then. At time zero the storage a
+connection moves a member to has the member's own default, since it is of the member's type and one
+continuous driver alone writes it.
+
+Arming goes through the name the reading scope reads, in Activate, after Initialize has run the
+declaration assignments the default is defined by (`elaboration_lifecycle.md`). A variable reached
+through a member therefore arms whatever storage the member names, then and later. A sampled read of
+a `ref static` formal is refused, since the standard does not settle whether it reads the variable a
+call passes or an automatic (`language_conformance.md`). At time zero the whole slot answers the
+default sampled value, which is the value the declaration assigns for a static variable and the
+type's default for a net. A place nothing samples, and a slot a sampled place does not change in,
+cost nothing, and a change costs one copy of the part it reaches, the first time in its slot. A move
+of a name a sampled read reads costs one kept reference, the first time in its slot, and a sampled
+read through a name compares one time unless such a name moved in the slot. A read through a
+reference costs the part it names; a select written at the read is not yet read that way, and takes
+its part from the whole variable's Preponed value, copied once in a slot that changed anything
+inside it. A pass over Preponed that snapshots every armed place fails the bound the engine is built
+on, since that work follows the slots that pass rather than the changes made.
+
+**A property of an object is kept by the object, as its classes require.** No scope holds a
+property, so no scope arms one. Each class keeps the properties its own bodies take `$sampled` of in
+the object they run on, declared or inherited, and an object asks every class of its lineage to keep
+its own, so it keeps, from the moment it is made, the value of each such property before the first
+write to the object in each time slot. Which properties a class keeps is a fact of its bodies and
+not of its declaration, as a static variable of a function is: a unit naming or extending the class
+depends on what it declares, and a body that starts or stops sampling a property changes nothing
+that unit compiles. An object did not exist in the Preponed region of the slot that made it, so
+there it answers with what each property held before its constructor ran, the type's default; that
+is also a property's default sampled value, since a property is no static variable (LRM 16.5.1). A
+value at a past tick of a property is kept by nothing: `$past` takes only an expression an assertion
+allows (LRM 16.9.3), which names no property of an object (LRM 16.6), and a value change function of
+one is not yet carried out. An object of a class that samples nothing pays nothing, and one that
+does pays a copy of each sampled property in a slot that writes it.
 
 **A clocking event is an event control.** What a sampled value function or an assertion samples
 against is the trigger set any value-change wait builds, translated as an `@(...)` is. Where the
@@ -90,12 +123,16 @@ tick exists, so it has no empty case and no counter. A read names the entry wher
 it, so `$past(mem[i])` reaches one element of the kept `mem`. A clocking block input is read, by
 every sampled read, as the value its block samples at the event (LRM 16.5.1, 14.13), computed as the
 block computes it rather than read from the input's variable, which the block writes later in the
-same step. Where the value is a handle the history keeps references, so sampling extends an object's
-life by at most the declared depth per history: `$past` has to answer with a handle a member can be
-reached through (LRM 8.4).
+same step. Which input a name denotes there is decided where the name is resolved, since a read for
+the sampled value denotes the block's sample and any other read the variable. An input sampling by
+`#1step` samples its signal's sampled value, so a sampled read from any other scope, by a
+hierarchical name or through a virtual interface, resolves to that signal and is kept as any
+variable is; one whose signal is an expression rather than a variable or net of the block's scope is
+not yet carried out from another scope. Where the value is a handle the history keeps references, so
+sampling extends an object's life by at most the declared depth per history: `$past` has to answer
+with a handle a member can be reached through (LRM 8.4).
 
-A design that samples nothing pays nothing: no place keeps a sampled value, no sampler exists, and
-no write path grows a test.
+A design that samples nothing pays nothing. No place keeps a sampled value, and no sampler exists.
 
 ## Concurrent assertions
 

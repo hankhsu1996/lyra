@@ -281,5 +281,65 @@ endmodule
       (SignatureReads{UnitSignatureRead{.unit_name = *top}}));
 }
 
+// What the unit named `unit` publishes in the design `source`.
+auto PublishedSignature(std::string_view source, const std::string& unit)
+    -> std::optional<UnitSignature> {
+  test::ElaboratedText text = test::ElaborateText(source);
+  if (!text.front.elaborated.has_value()) return std::nullopt;
+  diag::DiagnosticSink sink;
+  auto design = compiler::DeclareUnits(
+      std::move(text.front.elaborated->compilation), support::LoweringPolicy{},
+      sink, text.front.elaborated->sources);
+  if (!design.has_value()) return std::nullopt;
+  const UnitSignature* published =
+      SignatureReader::Untracked(design->units.Signatures(), "").Find(unit);
+  if (published == nullptr) return std::nullopt;
+  return *published;
+}
+
+// Whether a body reads a sampled value (LRM 16.5.1) is a fact of the body. A
+// unit naming the class or the task depends on what they declare, so a body
+// that starts reading one leaves what its unit publishes as it was.
+TEST(SignatureReadsTest, ABodyReadingASampledValuePublishesNothingMore) {
+  constexpr std::string_view kTemplate = R"(
+package p;
+  int v;
+  class C;
+    int prop;
+    function int m();
+      return BODY_A;
+    endfunction
+  endclass
+  task automatic t(output int r);
+    r = BODY_B;
+  endtask
+endpackage
+
+module Top;
+  int r;
+  initial begin
+    p::C c = new;
+    r = c.m();
+    p::t(r);
+  end
+endmodule
+)";
+  const auto design = [&](std::string_view a, std::string_view b) {
+    std::string source(kTemplate);
+    source.replace(source.find("BODY_A"), 6, a);
+    source.replace(source.find("BODY_B"), 6, b);
+    return source;
+  };
+  // Each plain body is written as long as its sampling one, so the two
+  // designs differ in what the bodies read and nowhere a position shows.
+  const std::optional<UnitSignature> plain =
+      PublishedSignature(design("(((((prop)))))", "(((((v)))))"), "p");
+  const std::optional<UnitSignature> sampling =
+      PublishedSignature(design("$sampled(prop)", "$sampled(v)"), "p");
+  ASSERT_TRUE(plain.has_value());
+  ASSERT_TRUE(sampling.has_value());
+  EXPECT_EQ(*plain, *sampling);
+}
+
 }  // namespace
 }  // namespace lyra::hir

@@ -22,7 +22,6 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/saturating_add.hpp"
-#include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/access_report.hpp"
 #include "lyra/runtime/ambient_run_context.hpp"
@@ -63,6 +62,7 @@
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/runtime_process.hpp"
+#include "lyra/runtime/sampled_histories.hpp"
 #include "lyra/runtime/sampled_history.hpp"
 #include "lyra/runtime/scope.hpp"
 #include "lyra/runtime/sequence.hpp"
@@ -221,6 +221,13 @@ auto ReferToCell(void* cell, void* out) -> void* {
   return BuildReference(out, WholeReference(VariableAt<T>(cell)));
 }
 
+// A reference to what a net of class `N` shows: the member it shows it through,
+// which follows whatever the net's driver binds it to (LRM 23.3.3).
+template <class N>
+auto ReferToNet(void* net, void* out) -> void* {
+  return BuildReference(out, static_cast<N*>(net)->Member());
+}
+
 // Reading and writing storage a caller lent, which answers through the variable
 // it belongs to where it belongs to one.
 template <value::LyraValue T>
@@ -311,45 +318,17 @@ void RefEndTakeover(
   LentAt<T>(reference).EndTakeover(level, first, count, at);
 }
 
-// Only a reference to the whole of a variable has a variable of its own type
-// to arm, which is what keeps a sampled value (LRM 16.5.1). `C` is the class
-// of cell such a variable is.
-template <class C>
-void ArmWholeVariable(void* reference) {
-  const ErasedReference& lent = ErasedAt(reference);
-  if (lent.whole) {
-    WholeVariable<C>(lent).ArmSampling();
-  }
-}
-
-// Where the sampled value of a `T` a reference names lies (LRM 16.5.1), for a
-// value lying after what holds it: the variable keeps it apart once armed, and
-// storage nothing watches changes only where the reference is, so its sampled
-// value is its current one.
-template <class T>
-auto TailRefSampledGet(void* reference, base::SourceLocation at) -> const
-    void* {
+// Where what a reference names held in the Preponed region lies (LRM
+// 16.5.1), for a value `type` lays out, copied as it stood where something
+// modified it in the time slot.
+auto LaidOutRefSampledGet(
+    void* reference, const value::ValueType& type, base::SourceLocation at)
+    -> const void* {
   const base::SourceLocationScope bound(at);
-  const ErasedReference& lent = ErasedAt(reference);
-  return std::visit(
-      Overloaded{
-          [&](std::monostate) -> const void* { return lent.storage; },
-          [&](VariableCell*) -> const void* {
-            if (!lent.whole) {
-              throw SimulationError::LimitOfTheTool(
-                  "a sampled value of part of a variable lent by reference "
-                  "is not yet supported");
-            }
-            return WholeVariable<typename VariableOf<T>::Type>(lent)
-                .SampledBytes(at);
-          },
-          [&](GcObject*) -> const void* {
-            throw SimulationError::LimitOfTheTool(
-                "a sampled value of a class property lent by reference is not "
-                "yet supported");
-          },
-          [&](HeldByNet) -> const void* { return lent.storage; }},
-      lent.holder);
+  return ErasedAt(reference).Preponed(
+      [&](EffectStorage& into, void* live) -> OwnedOriginal {
+        return NewOriginal<LaidOutOriginal>(into, type, live);
+      });
 }
 
 // The integral type an entry is told where it builds or reads values of one
@@ -540,11 +519,25 @@ auto LaidOutRefDriveTakeover(
       });
 }
 
-// The value of `T` a reference names, where it lies, `width` bits wide.
+// The value of `T`, `width` bits wide, lying at `bytes`.
 template <value::HeldAsWords T>
-auto WideLentAt(const ErasedReference& lent, std::int64_t width)
-    -> value::WideAt<T::kDomain> {
-  return {.bytes = lent.storage, .width = static_cast<std::uint64_t>(width)};
+auto WideHeldAt(void* bytes, std::int64_t width) -> value::WideAt<T::kDomain> {
+  return {.bytes = bytes, .width = static_cast<std::uint64_t>(width)};
+}
+
+// Where what a reference names held in the Preponed region lies (LRM
+// 16.5.1), for words `width` bits wide, copied as it stood where something
+// modified it in the time slot.
+template <value::HeldAsWords T>
+auto WideRefSampledGet(
+    void* reference, std::int64_t width, base::SourceLocation at) -> const
+    void* {
+  const base::SourceLocationScope bound(at);
+  return ErasedAt(reference).Preponed(
+      [&](EffectStorage& into, void* live) -> OwnedOriginal {
+        return NewOriginal<WordsOriginal<value::WideAt<T::kDomain>>>(
+            into, WideHeldAt<T>(live, width));
+      });
 }
 
 // A write a variable's takeover overrides (LRM 10.6), handed to the variable
@@ -566,7 +559,7 @@ void ApplyOverriddenWriteThrough(
 template <value::HeldAsWords T>
 void WideRefSet(void* reference, std::int64_t width, const void* value) {
   const ErasedReference& lent = ErasedAt(reference);
-  const value::WideAt<T::kDomain> held = WideLentAt<T>(lent, width);
+  const value::WideAt<T::kDomain> held = WideHeldAt<T>(lent.storage, width);
   const auto assign = [&] { std::memmove(held.bytes, value, held.ByteSize()); };
   SetThrough(
       lent, [&] { ApplyOverriddenWriteThrough<T>(lent, value, assign); },
@@ -1940,7 +1933,7 @@ using lyra::runtime::Activation;
 using lyra::runtime::AdoptClosure;
 using lyra::runtime::AdoptObject;
 using lyra::runtime::AnyReference;
-using lyra::runtime::ArmWholeVariable;
+using lyra::runtime::ArmSamplingThrough;
 using lyra::runtime::ArrayAt;
 using lyra::runtime::ArrayTypeAt;
 using lyra::runtime::AssertionControl;
@@ -2031,6 +2024,7 @@ using lyra::runtime::InstantiationTable;
 using lyra::runtime::IntegralTypeAt;
 using lyra::runtime::IntOf;
 using lyra::runtime::JoinAwaiter;
+using lyra::runtime::LaidOutRefSampledGet;
 using lyra::runtime::LaidOutRefSet;
 using lyra::runtime::LandDesignation;
 using lyra::runtime::LandLaidOutDesignation;
@@ -2096,6 +2090,7 @@ using lyra::runtime::ReferFixedArrayElement;
 using lyra::runtime::ReferQueueElement;
 using lyra::runtime::ReferQueueElementLeased;
 using lyra::runtime::ReferToCell;
+using lyra::runtime::ReferToNet;
 using lyra::runtime::ReferToProperty;
 using lyra::runtime::ReferToStorage;
 using lyra::runtime::RefGet;
@@ -2111,6 +2106,7 @@ using lyra::runtime::RunDesignRoot;
 using lyra::runtime::RunHostCommand;
 using lyra::runtime::RunNullHostCommand;
 using lyra::runtime::RuntimeEffects;
+using lyra::runtime::SampledHistories;
 using lyra::runtime::SampledHistory;
 using lyra::runtime::ScalarPropagationDelay;
 using lyra::runtime::Scope;
@@ -2125,7 +2121,6 @@ using lyra::runtime::StandingAwaiter;
 using lyra::runtime::STimeInUnit;
 using lyra::runtime::StoreObservation;
 using lyra::runtime::SuppliedPositions;
-using lyra::runtime::TailRefSampledGet;
 using lyra::runtime::TakeBranches;
 using lyra::runtime::TakeWholeBytes;
 using lyra::runtime::TakeWholeValue;
@@ -2154,6 +2149,7 @@ using lyra::runtime::WaitRecollecting;
 using lyra::runtime::WaitUntil;
 using lyra::runtime::WatchedPlace;
 using lyra::runtime::WeakObjectRef;
+using lyra::runtime::WideRefSampledGet;
 using lyra::value::BitVec;
 using lyra::value::ByteString;
 using lyra::value::DpiOpenArray;
@@ -3463,6 +3459,43 @@ void lyra_rt_timer_arm(
       *static_cast<RuntimeEffects*>(runtime), ticks, precision_power);
 }
 
+void lyra_rt_sampled_histories_install(void* histories, std::int64_t entries) {
+  static_cast<SampledHistories*>(histories)->Install(entries);
+}
+
+void lyra_rt_sampled_histories_install_through(
+    void* histories, std::int64_t entries, const void* inner,
+    std::int64_t inner_back) {
+  static_cast<SampledHistories*>(histories)->InstallThrough(
+      entries, *static_cast<const SampledHistories*>(inner), inner_back);
+}
+
+void lyra_rt_sampled_histories_keep(
+    void* histories, const void* reference, const void* value_type) {
+  static_cast<SampledHistories*>(histories)->Keep(
+      ErasedAt(reference), lyra::runtime::TypeAt(value_type));
+}
+
+void lyra_rt_sampled_histories_take(void* histories) {
+  static_cast<SampledHistories*>(histories)->Take();
+}
+
+void lyra_rt_sampled_histories_commit(void* histories) {
+  static_cast<SampledHistories*>(histories)->Commit();
+}
+
+auto lyra_rt_sampled_histories_at(
+    const void* histories, const void* reference, std::int64_t back) -> const
+    void* {
+  return static_cast<const SampledHistories*>(histories)->At(
+      ErasedAt(reference), back);
+}
+
+void lyra_rt_keep_sampled_property(
+    const void* reference, const void* value_type) {
+  KeepSampledProperty(ErasedAt(reference), lyra::runtime::TypeAt(value_type));
+}
+
 // What crosses is the place's one word, which the wrapper the place is reached
 // through answered.
 auto lyra_rt_trigger_make(
@@ -4276,6 +4309,10 @@ void lyra_rt_register_namespace(void* runtime, const void* scope_declarations) {
       static_cast<const ScopeDeclarations*>(scope_declarations));
 }
 
+auto lyra_rt_design_root(void* runtime) -> void* {
+  return DesignRoot(*static_cast<RuntimeEffects*>(runtime));
+}
+
 auto lyra_rt_current_export_scope() -> void* {
   return CurrentExportScope();
 }
@@ -4353,6 +4390,20 @@ auto lyra_rt_enclosing_scope(
     void* self, const void* definition, std::int64_t passed) -> void* {
   return static_cast<Scope*>(self)->EnclosingScope(
       static_cast<const ObjectDefinition*>(definition), passed);
+}
+
+auto lyra_rt_scopes_of_class_count(void* runtime, const void* definition)
+    -> std::int64_t {
+  return lyra::runtime::ScopesOfClassCount(
+      *static_cast<RuntimeEffects*>(runtime),
+      static_cast<const ObjectDefinition*>(definition));
+}
+
+auto lyra_rt_scope_of_class_at(
+    void* runtime, const void* definition, std::int64_t position) -> void* {
+  return lyra::runtime::ScopeOfClassAt(
+      *static_cast<RuntimeEffects*>(runtime),
+      static_cast<const ObjectDefinition*>(definition), position);
 }
 
 void lyra_rt_loop_blocks_add(void* blocks, std::int64_t index, void* block) {
@@ -4799,12 +4850,15 @@ void lyra_rt_laidout_ref_set(
 }
 
 void lyra_rt_laidout_ref_arm_sampling(void* reference) {
-  ArmWholeVariable<VariableOf<LaidOutValue>::Type>(reference);
+  ArmSamplingThrough(ErasedAt(reference));
 }
 
-auto lyra_rt_laidout_ref_sampled_get(void* reference, const void* location)
-    -> const void* {
-  return TailRefSampledGet<LaidOutValue>(reference, SourceLocationAt(location));
+auto lyra_rt_laidout_ref_sampled_get(
+    void* reference, const void* location, const void* answer_type) -> const
+    void* {
+  return LaidOutRefSampledGet(
+      reference, lyra::runtime::TypeAt(answer_type),
+      SourceLocationAt(location));
 }
 
 auto lyra_rt_string_cell_get(void* cell) -> const void* {
@@ -5097,6 +5151,25 @@ auto lyra_rt_managedref_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void* {
   return HandleTo(
       static_cast<const SampledHistory<ObjectRef>*>(history)->At(ticks_back));
+}
+
+void lyra_rt_unmanagedref_sampled_history_install(
+    void* history, const void* default_value, std::int64_t depth) {
+  static_cast<SampledHistory<UnmanagedRef>*>(history)->Install(
+      Read<UnmanagedRef>(default_value), depth);
+}
+
+void lyra_rt_unmanagedref_sampled_history_push(
+    void* history, const void* value) {
+  static_cast<SampledHistory<UnmanagedRef>*>(history)->Push(
+      Read<UnmanagedRef>(value));
+}
+
+auto lyra_rt_unmanagedref_sampled_history_at(
+    const void* history, std::int64_t ticks_back) -> const void* {
+  return HandleTo(
+      static_cast<const SampledHistory<UnmanagedRef>*>(history)->At(
+          ticks_back));
 }
 
 void lyra_rt_evaluation_attempts_install(
@@ -6377,8 +6450,7 @@ void lyra_rt_laidout_resolved_net_arm_sampling(void* net) {
 
 auto lyra_rt_laidout_resolved_net_sampled_get(void* net, const void* location)
     -> const void* {
-  return HandleTo(
-      NetOf<LaidOutValue>(net).SampledGet(SourceLocationAt(location)));
+  return NetOf<LaidOutValue>(net).SampledBytes(SourceLocationAt(location));
 }
 
 auto lyra_rt_laidout_unresolved_net_begin_takeover(
@@ -6409,9 +6481,8 @@ void lyra_rt_laidout_unresolved_net_arm_sampling(void* net) {
 
 auto lyra_rt_laidout_unresolved_net_sampled_get(void* net, const void* location)
     -> const void* {
-  return HandleTo(
-      UnresolvedNetOf<LaidOutValue>(net).SampledGet(
-          SourceLocationAt(location)));
+  return UnresolvedNetOf<LaidOutValue>(net).SampledBytes(
+      SourceLocationAt(location));
 }
 
 // Some positions of one net and of another stated to be one physical net. The
@@ -7765,6 +7836,54 @@ auto lyra_rt_laidout_resolved_net_reports_to(void* net) -> void* {
 auto lyra_rt_laidout_unresolved_net_reports_to(void* net) -> void* {
   return NetReportsTo<UnresolvedNet<LaidOutValue>>(net);
 }
+auto lyra_rt_bit8_resolved_net_refer(void* net, void* out) -> void* {
+  return ReferToNet<ResolvedNet<Bit8>>(net, out);
+}
+auto lyra_rt_bit16_resolved_net_refer(void* net, void* out) -> void* {
+  return ReferToNet<ResolvedNet<Bit16>>(net, out);
+}
+auto lyra_rt_bit32_resolved_net_refer(void* net, void* out) -> void* {
+  return ReferToNet<ResolvedNet<Bit32>>(net, out);
+}
+auto lyra_rt_bit64_resolved_net_refer(void* net, void* out) -> void* {
+  return ReferToNet<ResolvedNet<Bit64>>(net, out);
+}
+auto lyra_rt_bit_wide_resolved_net_refer(void* net, void* out) -> void* {
+  return ReferToNet<ResolvedNet<BitWide>>(net, out);
+}
+auto lyra_rt_logic8_resolved_net_refer(void* net, void* out) -> void* {
+  return ReferToNet<ResolvedNet<Logic8>>(net, out);
+}
+auto lyra_rt_logic16_resolved_net_refer(void* net, void* out) -> void* {
+  return ReferToNet<ResolvedNet<Logic16>>(net, out);
+}
+auto lyra_rt_logic32_resolved_net_refer(void* net, void* out) -> void* {
+  return ReferToNet<ResolvedNet<Logic32>>(net, out);
+}
+auto lyra_rt_logic64_resolved_net_refer(void* net, void* out) -> void* {
+  return ReferToNet<ResolvedNet<Logic64>>(net, out);
+}
+auto lyra_rt_logic_wide_resolved_net_refer(void* net, void* out) -> void* {
+  return ReferToNet<ResolvedNet<LogicWide>>(net, out);
+}
+auto lyra_rt_laidout_resolved_net_refer(void* net, void* out) -> void* {
+  return ReferToNet<ResolvedNet<LaidOutValue>>(net, out);
+}
+auto lyra_rt_string_unresolved_net_refer(void* net, void* out) -> void* {
+  return ReferToNet<UnresolvedNet<String>>(net, out);
+}
+auto lyra_rt_real_unresolved_net_refer(void* net, void* out) -> void* {
+  return ReferToNet<UnresolvedNet<Real>>(net, out);
+}
+auto lyra_rt_shortreal_unresolved_net_refer(void* net, void* out) -> void* {
+  return ReferToNet<UnresolvedNet<ShortReal>>(net, out);
+}
+auto lyra_rt_managedref_unresolved_net_refer(void* net, void* out) -> void* {
+  return ReferToNet<UnresolvedNet<ObjectRef>>(net, out);
+}
+auto lyra_rt_laidout_unresolved_net_refer(void* net, void* out) -> void* {
+  return ReferToNet<UnresolvedNet<LaidOutValue>>(net, out);
+}
 
 auto lyra_rt_designate_whole(void* write, void* out) -> void* {
   return std::construct_at(
@@ -8232,6 +8351,9 @@ void lyra_rt_real_sampled_history_construct(void* storage) {
 void lyra_rt_shortreal_sampled_history_construct(void* storage) {
   BuildAt<SampledHistory<ShortReal>>(storage);
 }
+void lyra_rt_unmanagedref_sampled_history_construct(void* storage) {
+  BuildAt<SampledHistory<UnmanagedRef>>(storage);
+}
 void lyra_rt_laidout_sampled_history_construct(void* storage) {
   BuildAt<SampledHistory<LaidOutValue>>(storage);
 }
@@ -8256,6 +8378,9 @@ void lyra_rt_assertion_control_construct(void* storage) {
 }
 void lyra_rt_timer_construct(void* storage) {
   BuildAt<Timer>(storage);
+}
+void lyra_rt_sampled_histories_construct(void* storage) {
+  BuildAt<SampledHistories>(storage);
 }
 void lyra_rt_loop_blocks_construct(void* storage) {
   BuildAt<LoopBlocks>(storage);
@@ -8333,6 +8458,9 @@ void lyra_rt_real_sampled_history_destroy(void* storage) {
 void lyra_rt_shortreal_sampled_history_destroy(void* storage) {
   std::destroy_at(static_cast<SampledHistory<ShortReal>*>(storage));
 }
+void lyra_rt_unmanagedref_sampled_history_destroy(void* storage) {
+  std::destroy_at(static_cast<SampledHistory<UnmanagedRef>*>(storage));
+}
 void lyra_rt_laidout_sampled_history_destroy(void* storage) {
   std::destroy_at(static_cast<SampledHistory<LaidOutValue>*>(storage));
 }
@@ -8357,6 +8485,9 @@ void lyra_rt_assertion_control_destroy(void* storage) {
 }
 void lyra_rt_timer_destroy(void* storage) {
   std::destroy_at(static_cast<Timer*>(storage));
+}
+void lyra_rt_sampled_histories_destroy(void* storage) {
+  std::destroy_at(static_cast<SampledHistories*>(storage));
 }
 void lyra_rt_loop_blocks_destroy(void* storage) {
   std::destroy_at(static_cast<LoopBlocks*>(storage));
@@ -9774,11 +9905,12 @@ void lyra_rt_bit_wide_ref_set(
   lyra::runtime::WideRefSet<BitWide>(reference, width, value);
 }
 void lyra_rt_bit_wide_ref_arm_sampling(void* reference) {
-  ArmWholeVariable<lyra::runtime::VariableOf<BitWide>::Type>(reference);
+  ArmSamplingThrough(ErasedAt(reference));
 }
-auto lyra_rt_bit_wide_ref_sampled_get(void* reference, const void* location)
-    -> const void* {
-  return TailRefSampledGet<BitWide>(reference, SourceLocationAt(location));
+auto lyra_rt_bit_wide_ref_sampled_get(
+    void* reference, std::int64_t width, const void* location) -> const void* {
+  return WideRefSampledGet<BitWide>(
+      reference, width, SourceLocationAt(location));
 }
 auto lyra_rt_bit_wide_ref_open_for_write(
     void* reference, std::int64_t width, void* out) -> void* {
@@ -9870,7 +10002,7 @@ void lyra_rt_bit_wide_resolved_net_arm_sampling(void* net) {
 }
 auto lyra_rt_bit_wide_resolved_net_sampled_get(void* net, const void* location)
     -> const void* {
-  return HandleTo(NetOf<BitWide>(net).SampledGet(SourceLocationAt(location)));
+  return NetOf<BitWide>(net).SampledBytes(SourceLocationAt(location));
 }
 void lyra_rt_bit_wide_resolved_net_driver_set(
     void* driver, std::int64_t width, const void* value) {
@@ -9955,11 +10087,12 @@ void lyra_rt_logic_wide_ref_set(
   lyra::runtime::WideRefSet<LogicWide>(reference, width, value);
 }
 void lyra_rt_logic_wide_ref_arm_sampling(void* reference) {
-  ArmWholeVariable<lyra::runtime::VariableOf<LogicWide>::Type>(reference);
+  ArmSamplingThrough(ErasedAt(reference));
 }
-auto lyra_rt_logic_wide_ref_sampled_get(void* reference, const void* location)
-    -> const void* {
-  return TailRefSampledGet<LogicWide>(reference, SourceLocationAt(location));
+auto lyra_rt_logic_wide_ref_sampled_get(
+    void* reference, std::int64_t width, const void* location) -> const void* {
+  return WideRefSampledGet<LogicWide>(
+      reference, width, SourceLocationAt(location));
 }
 auto lyra_rt_logic_wide_ref_open_for_write(
     void* reference, std::int64_t width, void* out) -> void* {
@@ -10052,7 +10185,7 @@ void lyra_rt_logic_wide_resolved_net_arm_sampling(void* net) {
 }
 auto lyra_rt_logic_wide_resolved_net_sampled_get(
     void* net, const void* location) -> const void* {
-  return HandleTo(NetOf<LogicWide>(net).SampledGet(SourceLocationAt(location)));
+  return NetOf<LogicWide>(net).SampledBytes(SourceLocationAt(location));
 }
 void lyra_rt_logic_wide_resolved_net_driver_set(
     void* driver, std::int64_t width, const void* value) {

@@ -323,6 +323,11 @@ class Type {
   // outlive that storage.
   [[nodiscard]] auto Borrows() const -> bool;
 
+  // Whether a reference built over storage of this type names the value the
+  // storage holds rather than the storage itself, as its declaration states: a
+  // variable's cell, or a net.
+  [[nodiscard]] auto LentAsItsValue() const -> bool;
+
   // What a dereference through a value of this type reaches, as the
   // declaration of a type the library declares states, and nothing for a type
   // no declaration states one of.

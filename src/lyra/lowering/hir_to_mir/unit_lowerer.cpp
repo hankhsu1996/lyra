@@ -45,9 +45,9 @@
 #include "lyra/lowering/hir_to_mir/equivalence_identity.hpp"
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 #include "lyra/lowering/hir_to_mir/expression/dpi_call.hpp"
-#include "lyra/lowering/hir_to_mir/kept_piece.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
+#include "lyra/lowering/hir_to_mir/sampled_history.hpp"
 #include "lyra/lowering/hir_to_mir/scope_table.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/static_cell_binding.hpp"
@@ -350,13 +350,13 @@ void GuardNamespaceInitialization(
   code.Body() = std::move(outer);
 }
 
-// Publishes the two bodies the design root calls. Every namespace unit
-// publishes both entries. One that owns no cell publishes a body that installs
-// none and a body that initializes none -- zero declarations is a count, not
-// another kind of unit -- so the design root calls both without first finding
-// out what this one supplied. What the value body reads of other units is read
-// off the initializers before the extent is wrapped around them, and becomes
-// calls that body makes.
+// Publishes the three bodies the design root calls. Every namespace unit
+// publishes all three entries. One that owns no cell publishes a body that
+// installs none, one that initializes none and one that activates none -- zero
+// declarations is a count, not another kind of unit -- so the design root calls
+// each without first finding out what this one supplied. What the value body
+// reads of other units is read off the initializers before the extent is
+// wrapped around them, and becomes calls that body makes.
 //
 // Where the unit is an object of the run (`described`), installing its
 // storage is where the design brings it up, so the install body ends handing
@@ -365,6 +365,7 @@ void GuardNamespaceInitialization(
 void PublishNamespaceStorageBringUp(
     UnitLowerer& unit_lowerer, mir::CompilationUnit& unit,
     mir::CallableCode install_code, mir::CallableCode value_code,
+    mir::CallableCode activate_code,
     std::optional<mir::ScopeDeclarations> described, source::SpanId span) {
   const std::vector<std::string> reads = UnitsReadBy(unit, value_code.Body());
   WrapInNamespaceStaticInitExtent(unit_lowerer, value_code.Body());
@@ -372,10 +373,12 @@ void PublishNamespaceStorageBringUp(
 
   const mir::CallableId install_storage = unit.TakeNamespaceCallable();
   const mir::CallableId initialize_storage = unit.TakeNamespaceCallable();
+  const mir::CallableId activate = unit.TakeNamespaceCallable();
   const bool registers = described.has_value();
   unit.content = mir::BroughtUpNamespace{
       .install_storage = install_storage,
       .initialize_storage = initialize_storage,
+      .activate = activate,
       .scope_declarations = std::move(described)};
   if (registers) {
     mir::Builder install(install_code.Body(), span);
@@ -388,6 +391,7 @@ void PublishNamespaceStorageBringUp(
   }
   unit.StateCallable(install_storage, std::move(install_code));
   unit.StateCallable(initialize_storage, std::move(value_code));
+  unit.StateCallable(activate, std::move(activate_code));
 }
 
 // Publishes the one body that makes an object of this unit. A unit that
@@ -1136,9 +1140,13 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
   // those variables, and a cell the compiler keeps for a body takes the same
   // unit-level storage. The frame has no owner class, so the produced body
   // carries no `self`. Every body the namespace owns starts from one frame,
-  // which says what a name reported in it begins with.
+  // which says what a name reported in it begins with, and gathers what its
+  // code reads sampled values of.
   const hir::StructuralScope& scope = hir_->root_scope;
-  const WalkFrame namespace_frame = WalkFrame{}.WithScopeName(hir_->fixed_name);
+  SampledPlaces sampled_places;
+  const WalkFrame namespace_frame = WalkFrame{}
+                                        .WithScopeName(hir_->fixed_name)
+                                        .WithSampledPlaces(sampled_places);
 
   // The covergroups the namespace declares, each the class it is written as
   // (LRM 19.3). Nothing replicates one, so one sampled where a block of the
@@ -1160,27 +1168,6 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
       mir::LibraryTypeOf(
           unit_.types, support::LibraryDecl::kCancellationTarget),
       block_events);
-
-  // What a sampled value function keeps of its operand is filled at every tick
-  // of its clock by a process of an instance, which a namespace unit has none
-  // of (LRM 16.9.3, 26.2). One reading no static variable outside a constant
-  // cast keeps nothing and needs none. What a subroutine keeps is among the
-  // cells bound for it below, so a refused one stops the unit before them.
-  for (const hir::SubroutineDecl& src : scope.structural_subroutines) {
-    for (const hir::ExprId call : SampledValueCalls(src.body.exprs)) {
-      if (!KeptPieces(src.body, call).empty()) {
-        Report(
-            diag::Make(
-                src.body.exprs.Get(call).span,
-                diag::DiagCode::kUnsupportedExpressionForm,
-                "a sampled value function reading a static variable as of an "
-                "earlier tick, in a subroutine of a package or of the "
-                "compilation-unit scope, is not yet supported"));
-        break;
-      }
-    }
-  }
-  if (Reported()) return std::nullopt;
 
   base::Translation<hir::StructuralSubroutineId, StaticCellBindings>
       subroutine_statics{scope.structural_subroutines.size()};
@@ -1224,10 +1211,11 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
         subroutine_callables.Get(defined.subroutines.Get(id)));
   }
 
-  // The two bodies the design root calls at time zero. They exist before
+  // The three bodies the design root calls at time zero. They exist before
   // anything that fills them, because everything the namespace owns comes up in
   // them -- its own variables and the type-associated cells of the classes it
-  // declares -- and the class lowering writes into them as it goes.
+  // declares, and what keeps each history its code reads -- and the class
+  // lowering writes into them as it goes.
   mir::CallableCode install_code =
       mir::CallableCode::Defined(hir_->root_scope.span);
   install_code.result_type = unit_.builtins.void_type;
@@ -1242,6 +1230,14 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
   CallableBindings value_bindings(unit_, value_code);
   const WalkFrame value_frame = namespace_frame.WithBlock(&value_code.Body())
                                     .WithBindings(&value_bindings);
+
+  mir::CallableCode activate_code =
+      mir::CallableCode::Defined(hir_->root_scope.span);
+  activate_code.result_type = unit_.builtins.void_type;
+  CallableBindings activate_bindings(unit_, activate_code);
+  const WalkFrame activate_frame =
+      namespace_frame.WithBlock(&activate_code.Body())
+          .WithBindings(&activate_bindings);
 
   if (auto own = PopulateNamespaceOwnStorage(
           *this, scope, subroutine_statics, package_scopes, install_frame,
@@ -1345,6 +1341,49 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
   }
   if (Reported()) return std::nullopt;
 
+  // What a sampled value function of the namespace's code keeps (LRM 16.9.3)
+  // is kept by a process with nothing to run on, since the namespace has no
+  // instance, which the design root starts. Its history is filled once what
+  // the namespace's code samples is armed, as an instance arms its own.
+  std::vector<mir::Stmt> fills;
+  const auto start_samplers =
+      [&](std::vector<diag::Result<HistorySampler>> samplers) {
+        for (diag::Result<HistorySampler>& sampler : samplers) {
+          if (!sampler) {
+            Report(std::move(sampler.error()));
+            continue;
+          }
+          const mir::CallableId body = unit_.TakeNamespaceCallable();
+          unit_.StateCallable(body, std::move(sampler->code));
+          AppendDesignRootProcessRegistration(
+              *this, activate_frame, body, sampler->written_at);
+          fills.push_back(std::move(sampler->fill));
+        }
+      };
+  for (const hir::StructuralSubroutineId id :
+       scope.structural_subroutines.Ids()) {
+    const hir::SubroutineDecl& src = scope.structural_subroutines.Get(id);
+    ProcessLowerer reader(
+        *this, nullptr, src.body, src.root_stmt, namespace_frame,
+        package_scopes, subroutine_statics.Get(id));
+    start_samplers(
+        KeepSampledHistories(reader, namespace_frame, activate_frame));
+  }
+  for (const ClassDeclLowerer& class_lowerer : class_lowerers) {
+    start_samplers(
+        class_lowerer.KeepSampledHistories(namespace_frame, activate_frame));
+  }
+  for (const CovergroupLowerer& covergroup_lowerer : covergroup_lowerers) {
+    start_samplers(covergroup_lowerer.KeepSampledHistories(
+        namespace_frame, activate_frame));
+  }
+  const StructuralScopeLowerer scope_lowerer(*this, scope);
+  ArmSampledPlaces(scope_lowerer, activate_frame, sampled_places);
+  for (mir::Stmt& fill : fills) {
+    activate_frame.Builder().AppendStmt(std::move(fill));
+  }
+  if (Reported()) return std::nullopt;
+
   // Each exported package subroutine (LRM 26.3, 35.7) is receiver-less: its
   // C entry point has no calling instance to recover, and enters the body this
   // unit's namespace already holds.
@@ -1366,7 +1405,7 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
 
   PublishNamespaceStorageBringUp(
       *this, unit_, std::move(install_code), std::move(value_code),
-      std::move(described), namespace_frame.span);
+      std::move(activate_code), std::move(described), namespace_frame.span);
   StateDeclaredData();
 
   return std::move(unit_);

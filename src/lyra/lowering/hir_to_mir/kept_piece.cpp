@@ -12,9 +12,8 @@
 #include "lyra/hir/conversion.hpp"
 #include "lyra/hir/operands.hpp"
 #include "lyra/hir/primary.hpp"
-#include "lyra/hir/procedural_var.hpp"
+#include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
-#include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -46,7 +45,7 @@ auto IsKept(PastAnswer answer) -> bool {
 // The arenas the expressions of one operand are in: a body's, or a scope's
 // own.
 struct OperandArenas {
-  const base::Arena<hir::Expr, hir::ExprId>* exprs;
+  const base::Arena<hir::Expr, hir::ExprId>* exprs = nullptr;
   hir::TreeArenas trees;
 };
 
@@ -108,7 +107,7 @@ struct PieceWalk {
   // which its parent evaluates it from.
   void KeepPart(hir::ExprId part) const {
     if (StandsAlone(part)) {
-      Keep(KeptPiece{.piece = part, .through = {}});
+      Keep(KeptPiece{.piece = part, .through = {}, .kept_as = KeptAsValue{}});
       return;
     }
     for (const hir::ExprId inner : Parts(arenas->exprs->Get(part))) {
@@ -185,17 +184,7 @@ struct PieceWalk {
             // answers may follow the state of the run, an object's state or
             // what no argument names, so only its arguments' past values are
             // what a history keeps.
-            [&](const hir::BuiltinMethodRef& method) {
-              // A triggered state is sampled in the Postponed region of the
-              // past tick (LRM 16.5.1), which no history here takes, so a
-              // sampled value function reading one is refused before HIR.
-              if (method.method == support::BuiltinFn::kTriggered) {
-                throw InternalError(
-                    "KeptPieces: a past value of a triggered state reached "
-                    "lowering -- please report this as a bug");
-              }
-              return AnswerAtTheRead(expr);
-            },
+            [&](const hir::BuiltinMethodRef&) { return AnswerAtTheRead(expr); },
             [&](const hir::EnumMethodRef&) { return AnswerAtTheRead(expr); },
             [&](const hir::ArrayIteratorMethodRef&) {
               return AnswerAtTheRead(expr);
@@ -220,6 +209,26 @@ struct PieceWalk {
         call.callee);
   }
 
+  // A member reached through a virtual interface lies in the instance the
+  // handle names where the operand is read, as the handle was at the earlier
+  // tick (LRM 25.9): the history keeps that member of every instance the handle
+  // can name, and the read finds it in the one the handle names, which is
+  // evaluated there with its own kept parts. A name a modport of the instance
+  // gives an expression (LRM 25.5.4) is answered by what the access is made of.
+  [[nodiscard]] auto AnswerOfInterfaceMember(
+      hir::ExprId id, const hir::Expr& expr,
+      const hir::InterfaceMemberAccessExpr& access) const -> PastAnswer {
+    const auto* member = std::get_if<hir::PublishedMemberId>(&access.component);
+    if (member == nullptr) return AnswerOfParts(expr);
+    Keep(
+        KeptPiece{
+            .piece = id,
+            .through = {},
+            .kept_as = MemberOfEveryScope{
+                .scope_class = access.scope_class, .member = *member}});
+    return AnswerAtTheRead(expr);
+  }
+
   [[nodiscard]] static auto AnswerOfPrimary(const hir::Primary& p)
       -> PastAnswer {
     return std::visit(
@@ -242,7 +251,10 @@ struct PieceWalk {
             [](const hir::PatternVarRef&) { return PastAnswer::kNow; },
             [](const hir::ThisHandle&) { return PastAnswer::kNow; },
             [](const hir::RandomizedObject&) { return PastAnswer::kNow; },
-            [](const hir::ClassPropertyRef&) { return PastAnswer::kKept; },
+            // A property of the object a body runs on lies in that object,
+            // which no history the scope keeps reaches, so it is read where
+            // the operand is, as one reached through `this` is.
+            [](const hir::ClassPropertyRef&) { return PastAnswer::kNow; },
             [](const hir::StaticPropertyRef&) { return PastAnswer::kKept; },
             [](const hir::RoutedValueRef&) { return PastAnswer::kKept; },
             [](const hir::RoutedViewPlaceRef&) { return PastAnswer::kKept; },
@@ -283,8 +295,8 @@ struct PieceWalk {
             [&](const hir::StaticMemberAccessExpr&) {
               return AnswerOfParts(expr);
             },
-            [&](const hir::InterfaceMemberAccessExpr&) {
-              return AnswerOfParts(expr);
+            [&](const hir::InterfaceMemberAccessExpr& access) {
+              return AnswerOfInterfaceMember(id, expr, access);
             },
             [&](const hir::InterfaceInstanceAccessExpr&) {
               return AnswerOfParts(expr);
@@ -348,7 +360,8 @@ auto PiecesOf(const OperandArenas& arenas, hir::ExprId call)
   const PieceWalk walk{.arenas = &arenas, .kept = &kept};
   const hir::ExprId subject = SampledOperandOf(arenas.exprs->Get(call));
   if (IsKept(walk.Answer(subject))) {
-    walk.Keep(KeptPiece{.piece = subject, .through = {}});
+    walk.Keep(
+        KeptPiece{.piece = subject, .through = {}, .kept_as = KeptAsValue{}});
   }
   return kept;
 }

@@ -198,8 +198,12 @@ auto LowerVirtualInterfaceMember(
         instance, frame.Exprs().Add(*std::move(constant)), type,
         frame.InternSpan(span));
   };
+  // What is reached is what the name resolves to where it is read, which for
+  // an input of a clocking block read for its sampled value is the signal it
+  // samples.
+  const slang::ast::Symbol* named = &member;
   if (const auto* value = member.as_if<slang::ast::ValueSymbol>()) {
-    auto resolved = ResolveReferent(*value, frame.InternSpan(span));
+    auto resolved = ResolveReferent(*value, frame, frame.InternSpan(span));
     if (!resolved) return std::unexpected(std::move(resolved.error()));
     switch (resolved->kind) {
       case Referent::kParameterConstant: {
@@ -226,9 +230,10 @@ auto LowerVirtualInterfaceMember(
       case Referent::kNotAValue:
         break;
     }
+    named = resolved->symbol;
   }
   auto reached = ReachThroughHandle(
-      unit_lowerer, frame, handle, handle_type, member, span);
+      unit_lowerer, frame, handle, handle_type, *named, span);
   if (!reached) return std::unexpected(std::move(reached.error()));
   return std::visit(
       Overloaded{

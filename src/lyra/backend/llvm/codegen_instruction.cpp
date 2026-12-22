@@ -866,7 +866,9 @@ auto CodeGenFunction::AccessGranted(lir::TypeId address_type) const
 // storage that may belong to a subscribable variable or not, and the body
 // holding one is lowered once for every caller, so it cannot ask which it was
 // lent (LRM 13.5.2) -- which is why the variable is recorded here, where the
-// place it came from still answers. Every other address is the address itself.
+// place it came from still answers. A reference to what a net shows is the
+// member the net shows it through, so it follows the member as the net's
+// driver binds it (LRM 23.3.3). Every other address is the address itself.
 // Either way what is addressed is the value where it lies, which a value cell
 // hands out through its own access. An address granting only reading reaches
 // the storage the way a read does, which for a wrapper is where it keeps its
@@ -890,15 +892,21 @@ auto CodeGenFunction::LowerAddrOf(
            .IsDeclaredBy(support::LibraryDecl::kVariableReference)) {
     return storage;
   }
-  if (const lir::Type& reached = types.Get(reached_type);
-      reached.IsDeclaredBy(support::LibraryDecl::kCell)) {
+  const lir::Type& reached = types.Get(reached_type);
+  for (const auto& [holder, refer] :
+       {std::pair{support::LibraryDecl::kCell, RuntimeOp::kCellRefer},
+        std::pair{
+            support::LibraryDecl::kResolvedNet, RuntimeOp::kResolvedNetRefer},
+        std::pair{
+            support::LibraryDecl::kUnresolvedNet,
+            RuntimeOp::kUnresolvedNetRefer}}) {
+    if (!reached.IsDeclaredBy(holder)) continue;
     auto domain = DomainOf(*reached.FindValueType());
     if (!domain) {
       return std::unexpected(std::move(domain.error()));
     }
     return BuildInto(
-        RuntimeSymbol(*domain, RuntimeOp::kCellRefer), Addresses(1), {storage},
-        out);
+        RuntimeSymbol(*domain, refer), Addresses(1), {storage}, out);
   }
   return BuildInto(
       RuntimeSymbol(RuntimeOp::kReferStorage), Addresses(1), {storage}, out);

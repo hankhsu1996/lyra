@@ -206,10 +206,13 @@ auto BindBodyCells(
     const StaticStorageOwner& owner, const hir::ProceduralBody& body)
     -> StaticCellBindings;
 
-// The type of what keeps the past values of a piece of type `value`, one per
-// tick of a clock, as deep as its reads reach (LRM 16.9.3).
+// The type of what keeps the past values of a piece of type `value`, per tick
+// of a clock, as deep as its reads reach (LRM 16.9.3), keeping what `kept_as`
+// says: one value of the piece's type, or the member a virtual interface
+// reaches in every scope of its class.
 [[nodiscard]] auto SampledHistoryTypeOf(
-    const UnitLowerer& unit_lowerer, hir::TypeId value) -> mir::TypeId;
+    const UnitLowerer& unit_lowerer, hir::TypeId value, const KeptAs& kept_as)
+    -> mir::TypeId;
 
 // The expression a body reaches one of these cells through. Each home is one
 // access from where the body stands: a field off the instance `hops` out from

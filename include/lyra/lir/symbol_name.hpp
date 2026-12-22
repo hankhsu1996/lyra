@@ -35,6 +35,7 @@ enum class SymbolCategory : std::uint8_t {
   kNamespaceCallable,
   kNamespaceStorageInstall,
   kNamespaceStorageInitialize,
+  kNamespaceActivate,
   kObjectEntry,
   kNamespaceVariable,
   kStaticProperty,
@@ -151,7 +152,7 @@ auto NamespaceCallableSymbol(std::string_view unit_name, SymbolPart callable)
     -> std::string;
 
 // The symbols of the bodies a unit publishes that the source declares none of:
-// the two its namespace is brought up through, and for each body it is
+// the three its namespace is brought up through, and for each body it is
 // compiled to the one that makes an object of that body. None is composed from
 // a name, because none has one; a category over the unit, and the body where
 // there is one per body, is what lets the unit that defines one and whoever
@@ -159,6 +160,7 @@ auto NamespaceCallableSymbol(std::string_view unit_name, SymbolPart callable)
 auto NamespaceStorageInstallSymbol(std::string_view unit_name) -> std::string;
 auto NamespaceStorageInitializeSymbol(std::string_view unit_name)
     -> std::string;
+auto NamespaceActivateSymbol(std::string_view unit_name) -> std::string;
 // The entry making an object of a body, or a block of the block body standing
 // at `block` among the body's.
 auto ObjectEntrySymbol(

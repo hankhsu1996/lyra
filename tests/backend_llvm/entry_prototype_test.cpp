@@ -433,11 +433,14 @@ auto Disagreement(
             told_names());
       }
       return std::nullopt;
+    // An entry that answers nothing has no storage to follow the type.
     case support::AnswerTold::kTypeCalledAt:
-      if (!is_told_of_its_answer_as("value_type")) {
+      if (!is_told_of_its_answer_as("value_type") &&
+          (!is_told_alone_as("value_type", 1) ||
+           parameters.back().name == "out")) {
         return std::format(
             "is declared told the type it is called at, as `value_type` "
-            "ahead of `out`, and takes{}",
+            "ahead of `out`, or last where it answers nothing, and takes{}",
             told_names());
       }
       return std::nullopt;

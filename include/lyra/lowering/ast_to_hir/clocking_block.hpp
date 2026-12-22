@@ -10,6 +10,7 @@
 namespace slang::ast {
 class ClockVarSymbol;
 class TimingControl;
+class ValueSymbol;
 class VariableSymbol;
 }  // namespace slang::ast
 
@@ -78,6 +79,12 @@ struct DrivingVariableNaming {
 // Whether a clockvar has an input half (LRM 14.3: input and inout).
 [[nodiscard]] auto IsClockingInput(const slang::ast::ClockVarSymbol& clockvar)
     -> bool;
+
+// The variable or net an input skewed by `#1step` samples, where it names one
+// the scope declaring its block declares, whole: the input's sampled value is
+// that signal's (LRM 14.13, 16.5.1). Nothing for any other input.
+[[nodiscard]] auto OneStepSignalOf(const slang::ast::ClockVarSymbol& clockvar)
+    -> const slang::ast::ValueSymbol*;
 
 // Whether a clockvar has an output half (LRM 14.3: output and inout).
 [[nodiscard]] auto IsClockingOutput(const slang::ast::ClockVarSymbol& clockvar)

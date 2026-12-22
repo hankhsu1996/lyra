@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <variant>
 #include <vector>
 
 #include "lyra/base/arena.hpp"
@@ -8,24 +9,36 @@
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/procedural_body.hpp"
-#include "lyra/hir/procedural_var.hpp"
+#include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/timing.hpp"
+#include "lyra/lowering/hir_to_mir/sampled_places.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
+// What a history keeps of a piece at each tick: the piece's value, or, for a
+// member reached through a virtual interface (LRM 25.9), which lies in
+// whichever instance the handle names, that member of every scope of the class
+// the access lands in, whole, of which a read takes the one the handle names
+// then.
+struct KeptAsValue {
+  auto operator==(const KeptAsValue&) const -> bool = default;
+};
+using KeptAs = std::variant<KeptAsValue, MemberOfEveryScope>;
+
 // One piece of a sampled value function's operand whose past values a history
-// keeps, a value per tick of its clock (LRM 16.9.3). A read of the operand as
-// of an earlier tick evaluates the operand where the call stands, and answers
-// each such piece with what the history kept.
+// keeps, per tick of its clock (LRM 16.9.3). A read of the operand as of an
+// earlier tick evaluates the operand where the call stands, and answers each
+// such piece with what the history kept.
 //
 // `through` is what the piece is read through when it stands inside further
 // sampled value functions of the operand, outermost first, each named by its
-// call: what is kept at each tick is then the piece's value as of the inner
-// function's own earlier tick, which that function's history holds.
+// call: what is kept at each tick is then the piece as of the inner function's
+// own earlier tick, which that function's history holds.
 struct KeptPiece {
   hir::ExprId piece;
   std::vector<hir::ExprId> through;
+  KeptAs kept_as;
 
   auto operator==(const KeptPiece&) const -> bool = default;
 };
@@ -42,12 +55,15 @@ struct KeptPiece {
 // What the history of the sampled value function `call` keeps. A piece is a
 // largest part of the operand that reads a variable the standard samples, and
 // nothing read as it is now -- an automatic variable, a constant cast, a value
-// an iteration or a pattern binds
-// -- and makes no call. Operators and selects compute the same over the values
-// of an earlier tick whenever they run, so their result is what is kept; a
-// call is made where the operand is read, over its arguments' past values
-// (LRM 16.5.1), since what it answers may follow what its arguments do not
-// name.
+// an iteration or a pattern binds -- and makes no call. Operators and selects
+// compute the same over the values of an earlier tick whenever they run, so
+// their result is what is kept; a call is made where the operand is read, over
+// its arguments' past values (LRM 16.5.1), since what it answers may follow
+// what its arguments do not name. A read of a member through a virtual
+// interface is a piece of its own whatever selects it, since which instance it
+// reads is known only where the operand is read; what selects it is evaluated
+// there, over what that member held at the earlier tick, and the handle naming
+// the instance is read as of that tick.
 [[nodiscard]] auto KeptPieces(const hir::ProceduralBody& body, hir::ExprId call)
     -> std::vector<KeptPiece>;
 // The same, for a function written among a scope's own expressions.

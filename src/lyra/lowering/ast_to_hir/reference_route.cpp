@@ -2061,7 +2061,8 @@ auto UnitLowerer::StaticPrefixesWith(
     }
 
     const auto span = frontend::PointSpanOf(access.symbol->location);
-    auto resolved = ResolveReferent(*access.symbol, frame.InternSpan(span));
+    auto resolved =
+        ResolveReferent(*access.symbol, frame, frame.InternSpan(span));
     if (!resolved) return std::unexpected(std::move(resolved.error()));
     const slang::ast::ValueSymbol& target = *resolved->symbol;
     const auto observe_cell =
@@ -2332,53 +2333,6 @@ auto UnitLowerer::CellsReachedBy(
     auto cell = ResolveValueTarget(frame, target, std::move(origin), span);
     if (!cell) return std::unexpected(std::move(cell.error()));
     if (listed.insert(*cell).second) cells.push_back(*cell);
-  }
-  return cells;
-}
-
-auto UnitLowerer::CellsRead(
-    const std::vector<AccessedPart>& reads, const WalkFrame& frame)
-    -> diag::Result<std::vector<hir::ValueTarget>> {
-  // A wait watches no constant, since nothing changes one, so the cell a
-  // constant is read from is resolved here rather than by the watch below; for
-  // a sampled value that cell answers as a variable's does.
-  std::vector<hir::ValueTarget> cells;
-  std::vector<AccessedPart> watched;
-  for (const AccessedPart& read : reads) {
-    const auto* param = read.symbol->as_if<slang::ast::ParameterSymbol>();
-    if (param == nullptr || !ReadsParameterFromCell(*param)) {
-      watched.push_back(read);
-      continue;
-    }
-    auto held = CellsReachedBy(
-        frame, *param, read.reached_by,
-        frontend::PointSpanOf(read.symbol->location));
-    if (!held) return std::unexpected(std::move(held.error()));
-    std::ranges::move(*held, std::back_inserter(cells));
-  }
-  // A variable of a body answers for a sampled value with what it holds (LRM
-  // 16.5.1) and is never armed, so every read here is resolved as a cell.
-  auto static_prefixes = StaticPrefixesWith(
-      watched, frame,
-      [](const AccessedPart&) -> diag::Result<std::vector<NamedPart>> {
-        return std::vector<NamedPart>{hir::WholeCell{}};
-      },
-      [](const slang::ast::ValueSymbol&)
-          -> std::optional<hir::ProceduralVarId> { return std::nullopt; });
-  if (!static_prefixes)
-    return std::unexpected(std::move(static_prefixes.error()));
-  cells.reserve(cells.size() + static_prefixes->size());
-  for (hir::StaticPrefix& static_prefix : *static_prefixes) {
-    cells.push_back(
-        std::visit(
-            Overloaded{
-                [](hir::ValueTarget& cell) { return std::move(cell); },
-                [](const hir::ProceduralVarRef&) -> hir::ValueTarget {
-                  throw InternalError(
-                      "CellsRead: a read resolved as a cell named a variable "
-                      "of a body");
-                }},
-            static_prefix.cell));
   }
   return cells;
 }

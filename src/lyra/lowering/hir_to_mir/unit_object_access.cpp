@@ -1,22 +1,29 @@
 #include "lyra/lowering/hir_to_mir/unit_object_access.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/hir/published_member.hpp"
 #include "lyra/hir/published_scope_ref.hpp"
 #include "lyra/hir/structural_scope.hpp"
+#include "lyra/lowering/hir_to_mir/class_definition.hpp"
+#include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
+#include "lyra/lowering/hir_to_mir/statement/loops.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
+#include "lyra/mir/local.hpp"
+#include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
@@ -179,6 +186,40 @@ auto StepThroughPublished(
                 ObjectPointerOf(unit_lowerer, chosen.result_class));
           }},
       names);
+}
+
+void ForEachScopeOfClass(
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    hir::ScopeClassId scope_class,
+    const std::function<void(const WalkFrame&, mir::ExprId)>& visit) {
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  mir::Builder block = frame.Builder();
+  const mir::TypeId machine = unit.builtins.machine_int64;
+  const auto asked = [&](mir::Builder at, support::BuiltinFn entry,
+                         std::vector<mir::ExprId> rest, mir::TypeId type) {
+    std::vector<mir::ExprId> arguments{
+        at.Add(BuildCurrentRuntimeCallExpr(unit)),
+        BuildDefinitionRead(
+            unit, at, unit_lowerer.ScopeClassIdentity(scope_class))};
+    arguments.insert(arguments.end(), rest.begin(), rest.end());
+    return at.Add(
+        mir::MakeCallExpr(
+            mir::Direct{.target = entry}, std::move(arguments), type));
+  };
+  const mir::ExprId count =
+      asked(block, support::BuiltinFn::kScopesOfClassCount, {}, machine);
+  const mir::LocalId position = frame.bindings->DeclareAnonymous(machine);
+
+  mir::Block body;
+  mir::Builder body_block = block.Into(body);
+  const WalkFrame at = frame.WithBlock(&body);
+  visit(
+      at,
+      asked(
+          body_block, support::BuiltinFn::kScopeOfClassAt,
+          {body_block.ReadLocal(position, machine)}, unit.builtins.scope_ptr));
+  block.AppendStmt(BuildRepeatLoopStmt(
+      unit, frame, count, position, block.AddScope(std::move(body))));
 }
 
 auto InterfaceValueOf(

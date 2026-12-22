@@ -24,6 +24,7 @@
 #include <slang/ast/symbols/CompilationUnitSymbols.h>
 #include <slang/ast/symbols/InstanceSymbols.h>
 #include <slang/ast/symbols/SubroutineSymbols.h>
+#include <slang/ast/symbols/VariableSymbols.h>
 #include <slang/ast/types/AllTypes.h>
 #include <slang/numeric/SVInt.h>
 
@@ -59,7 +60,6 @@
 #include "lyra/lowering/ast_to_hir/expression/virtual_interface.hpp"
 #include "lyra/lowering/ast_to_hir/inferred_clocking.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
-#include "lyra/lowering/ast_to_hir/sampled_reads.hpp"
 #include "lyra/lowering/ast_to_hir/statement/timing.hpp"
 #include "lyra/lowering/ast_to_hir/std_classes.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
@@ -246,19 +246,6 @@ auto InvocationModeOf(
   return hir::InvocationMode::kSuper;
 }
 
-// Arms what a sampled value function's operand reads, so it answers for one.
-template <typename Lowerer>
-auto RecordSampledCells(
-    Lowerer& lowerer, const WalkFrame& frame,
-    const slang::ast::CallExpression& call, source::Span span)
-    -> diag::Result<void> {
-  if (call.arguments().empty()) {
-    throw InternalError(
-        "AST->HIR sampled value: no operand to take a sampled value of");
-  }
-  return ArmSampledReads(lowerer.Owner(), frame, *call.arguments()[0], span);
-}
-
 // The argument the source wrote at `position`, or nothing where it wrote none.
 // A sampled value function's optional arguments are positional, so one elided
 // in the middle arrives as an empty argument rather than shortening the list,
@@ -387,33 +374,8 @@ auto LowerSampledHistoryExpr(
     return std::optional<hir::Expr>{std::nullopt};
   }
 
-  // LRM 16.5.1: a past value of an event's or a sequence's triggered state is
-  // sampled in the Postponed region of the past tick, not at the tick where a
-  // history takes what it keeps.
-  bool reads_triggered = false;
-  call.arguments()[0]->visit(
-      slang::ast::makeVisitor([&](auto& visitor,
-                                  const slang::ast::CallExpression& inner) {
-        if (inner.isSystemCall() && inner.getSubroutineName() == "triggered") {
-          reads_triggered = true;
-        }
-        visitor.visitDefault(inner);
-      }));
-  if (reads_triggered) {
-    return diag::Fail(
-        frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
-        "'{}' of an event's or a sequence's triggered state is not yet "
-        "supported",
-        name);
-  }
-
-  // Arming is the same requirement `$sampled` has, and the same check reports
-  // an expression reading storage this scope cannot name.
-  if (auto armed = RecordSampledCells(lowerer, frame, call, span); !armed) {
-    return std::unexpected(std::move(armed.error()));
-  }
-
-  auto operand_or = lowerer.LowerExpr(*call.arguments()[0], frame);
+  auto operand_or =
+      lowerer.LowerExpr(*call.arguments()[0], frame.ReadingSampledValues());
   if (!operand_or) return std::unexpected(std::move(operand_or.error()));
   const hir::ExprId operand = frame.Exprs().Add(*std::move(operand_or));
 
@@ -994,13 +956,6 @@ auto LowerSystemCall(
         std::string{name} + "'");
   }
 
-  if (std::holds_alternative<support::SampledValueSystemSubroutineInfo>(
-          desc->semantic)) {
-    if (auto recorded = RecordSampledCells(lowerer, frame, call, span);
-        !recorded) {
-      return std::unexpected(std::move(recorded.error()));
-    }
-  }
   // The coverage database is the coverage library's (LRM 19.9).
   if (std::holds_alternative<support::CoverageDatabaseSystemSubroutineInfo>(
           desc->semantic)) {
@@ -1605,6 +1560,15 @@ auto LowerCallExpr(
   actuals.values.reserve(call.arguments().size());
   std::optional<hir::TypeId> receiver_type;
   const bool names_controlled_scopes = IsAssertionControlCall(call);
+  // `$sampled` reads its operand for its sampled value (LRM 16.9.3).
+  const support::SystemSubroutineDesc* system =
+      call.isSystemCall()
+          ? support::FindSystemSubroutine(call.getSubroutineName())
+          : nullptr;
+  const bool reads_sampled_operand =
+      system != nullptr &&
+      std::holds_alternative<support::SampledValueSystemSubroutineInfo>(
+          system->semantic);
   for (std::size_t i = 0; i < call.arguments().size(); ++i) {
     // LRM 13.5: HIR carries an `output` / `inout` actual as the lvalue it is.
     // What passes between it and the formal follows from the formal's
@@ -1650,7 +1614,9 @@ auto LowerCallExpr(
               : std::nullopt);
       continue;
     }
-    auto arg_or = lowerer.LowerExpr(*arg, frame);
+    auto arg_or = lowerer.LowerExpr(
+        *arg,
+        reads_sampled_operand && i == 0 ? frame.ReadingSampledValues() : frame);
     if (!arg_or) return std::unexpected(std::move(arg_or.error()));
     if (i == 0) {
       receiver_type = arg_or->type;
