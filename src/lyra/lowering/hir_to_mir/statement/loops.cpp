@@ -412,12 +412,11 @@ auto BuildRepeatTripCount(
 
 auto BuildRepeatLoopStmt(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
-    mir::ExprId trip_count, mir::BlockId body_scope,
+    mir::ExprId trip_count, mir::LocalId pass, mir::BlockId body_scope,
     std::optional<mir::LabelId> break_label) -> mir::Stmt {
   mir::Builder block = frame.Builder();
   const mir::TypeId machine = unit.builtins.machine_int64;
   const mir::LocalId bound = DeclareLocal(frame, trip_count);
-  const mir::LocalId pass = frame.bindings->DeclareAnonymous(machine);
   const mir::ExprId goes_on = mir::BuildMachineIntComparison(
       unit, block, mir::BinaryOp::kLessThan, block.ReadLocal(pass, machine),
       block.ReadLocal(bound, machine));
@@ -502,7 +501,9 @@ auto LowerRepeatStmt(
   const mir::ExprId trip_count =
       BuildRepeatTripCount(unit, wrapper_frame, count_id);
   wrapper_builder.AppendStmt(BuildRepeatLoopStmt(
-      unit, wrapper_frame, trip_count, body_scope_id, leaves.Label()));
+      unit, wrapper_frame, trip_count,
+      frame.bindings->DeclareAnonymous(unit.builtins.machine_int64),
+      body_scope_id, leaves.Label()));
 
   const mir::BlockId wrapper_scope_id =
       frame.Builder().AddScope(std::move(wrapper));

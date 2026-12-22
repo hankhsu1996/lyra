@@ -9,9 +9,11 @@
 #include <utility>
 #include <variant>
 
+#include "lyra/base/function_ref.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
+#include "lyra/runtime/bound_members.hpp"
 #include "lyra/runtime/object_ref.hpp"
 #include "lyra/runtime/owned_call.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
@@ -29,7 +31,7 @@ void VariableCell::WritePart(OwnedCall write) {
 }
 
 auto VariableCell::Watched() const -> bool {
-  return HasEnrolled() && !OverridesWrites();
+  return (HasEnrolled() || Sampled()) && !OverridesWrites();
 }
 
 auto VariableCell::ReportsTo() const -> WatchedPlace {
@@ -217,6 +219,59 @@ void ErasedReference::WritePart(OwnedCall write) const {
   }
 }
 
+void ErasedReference::ArmSampling() const {
+  std::visit(
+      Overloaded{
+          [](std::monostate) {},
+          [](VariableCell* variable) { variable->ArmSampling(); },
+          [](GcObject*) {},
+          [](HeldByNet net) {
+            net.holding->arm_sampling(*net.holding->reports_to);
+          }},
+      holder);
+}
+
+auto ErasedReference::PreponedCopiedBy(
+    base::FunctionRef<OwnedOriginal(EffectStorage& into, void* live)> copy)
+    const -> const void* {
+  const ErasedReference& named =
+      *current_runtime().Bound().NamedInPreponed(this);
+  const auto copy_named = [&](EffectStorage& into) {
+    return copy(into, named.storage);
+  };
+  return std::visit(
+      Overloaded{
+          [&](std::monostate) -> const void* { return named.storage; },
+          [&](VariableCell* variable) -> const void* {
+            return variable->Preponed(named.path, named.storage, copy_named);
+          },
+          [&](const GcObject* object) -> const void* {
+            return object->Preponed(named.storage);
+          },
+          [&](HeldByNet net) -> const void* {
+            // A net's default sampled value is its type's, which no
+            // initializer decides (LRM 16.5.1), so a read reaching the net
+            // before the design arms it, an initializer's, arms it here.
+            Observable& reports_to = *net.holding->reports_to;
+            if (!reports_to.Sampled()) {
+              net.holding->arm_sampling(reports_to);
+            }
+            return reports_to.Preponed(named.path, named.storage, copy_named);
+          }},
+      named.holder);
+}
+
+void KeepSampledProperty(
+    const ErasedReference& property, const value::ValueType& type) {
+  GcObject* const* object = std::get_if<GcObject*>(&property.holder);
+  if (object == nullptr) {
+    throw InternalError(
+        "KeepSampledProperty: a reference names storage no object holds -- "
+        "please report this as a bug");
+  }
+  (*object)->KeepSampled(property.storage, type);
+}
+
 void ErasedReference::AdmitStep() const {
   if (OverridesWrites()) {
     throw SimulationError::LimitOfTheTool(
@@ -246,19 +301,36 @@ void ExchangeLaidOut(const value::ValueType& type, void* live, void* kept) {
 auto WrittenPart::BeforeModifyBits(
     const PartPath& within, value::IntegralView live,
     value::BitPositions bits) const -> bool {
+  if (object != nullptr) {
+    object->BeforeWrite();
+  }
   return place != nullptr &&
          place->BeforeModifyBits(path.Join(within), live, bits);
 }
 
-// Only a variable keeps an original: a class object's properties are never
-// what an `always_comb` or `always_latch` is triggered by (LRM 9.2.2.2.1), and
-// a net's shown value moves as the net resolves.
+// A variable keeps the original of the part a write modifies. A class
+// object's properties are never what an `always_comb` or `always_latch` is
+// triggered by (LRM 9.2.2.2.1), so an object keeps only what its class's
+// sampled reads read (LRM 16.5.1), and that whole, whichever part a write
+// modifies. A net's shown value moves as the net resolves.
 auto WrittenPartThrough(const ErasedReference& lent) -> WrittenPart {
-  VariableCell* const* variable = std::get_if<VariableCell*>(&lent.holder);
-  if (variable == nullptr || !lent.NamesItsPart()) {
-    return {};
-  }
-  return {.place = *variable, .path = lent.path};
+  return std::visit(
+      Overloaded{
+          [](std::monostate) -> WrittenPart { return {}; },
+          [&](VariableCell* variable) -> WrittenPart {
+            if (!lent.NamesItsPart()) {
+              return {};
+            }
+            return {.place = variable, .path = lent.path};
+          },
+          [](GcObject* object) -> WrittenPart {
+            if (!object->Samples()) {
+              return {};
+            }
+            return {.object = object};
+          },
+          [](HeldByNet) -> WrittenPart { return {}; }},
+      lent.holder);
 }
 
 auto StepFormedAt(value::Formation formed, const PartPath& step) -> StepFormed {

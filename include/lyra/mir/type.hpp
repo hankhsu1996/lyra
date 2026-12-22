@@ -434,6 +434,11 @@ class Type {
   // its own.
   [[nodiscard]] auto Borrows() const -> bool;
 
+  // Whether a reference built over storage of this type names the value the
+  // storage holds rather than the storage itself, as its declaration states: a
+  // variable's cell, or a net.
+  [[nodiscard]] auto LentAsItsValue() const -> bool;
+
   // Whether a value of this type is a wait a stop is handed: the object of
   // its own class that the construct a body stops at builds (LRM 9.4).
   [[nodiscard]] auto IsAWait() const -> bool;

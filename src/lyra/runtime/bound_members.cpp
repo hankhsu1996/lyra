@@ -5,10 +5,13 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/time.hpp"
 #include "lyra/runtime/carried_drives.hpp"
 #include "lyra/runtime/observable.hpp"
 #include "lyra/runtime/owned_call.hpp"
@@ -185,6 +188,22 @@ void BoundMembers::Move(
       }
     }
   }
+  // A member a sampled read reads keeps, at its first move of a time slot,
+  // what it named when the slot began (LRM 16.5.1).
+  const SimTime now = current_runtime().Now();
+  bool sampled = false;
+  for (ErasedReference* each : followers.naming) {
+    const auto at = members_.find(each);
+    if (at == members_.end() || !at->second.sampled) {
+      continue;
+    }
+    sampled = true;
+    std::optional<NamedWhenSlotBegan>& kept = at->second.named_in_preponed;
+    if (!kept.has_value() || kept->slot != now) {
+      kept = NamedWhenSlotBegan{.slot = now, .named = *each};
+      moved_in_ = now;
+    }
+  }
   const auto name = [&](ErasedReference& reference) {
     reference.holder = names.holder;
     reference.storage = names.storage;
@@ -197,6 +216,33 @@ void BoundMembers::Move(
   for (ErasedReference* driver : followers.forced_below) {
     name(*driver);
   }
+  if (sampled) {
+    names.ArmSampling();
+  }
+}
+
+auto BoundMembers::NamedInPreponed(const ErasedReference* reference) const
+    -> const ErasedReference* {
+  if (reference->member == nullptr || moved_in_ != current_runtime().Now()) {
+    return reference;
+  }
+  const auto at = members_.find(reference->member);
+  if (at == members_.end()) {
+    return reference;
+  }
+  const std::optional<NamedWhenSlotBegan>& kept = at->second.named_in_preponed;
+  return kept.has_value() && kept->slot == moved_in_ ? &kept->named : reference;
+}
+
+void BoundMembers::ArmSampling(const ErasedReference& name) {
+  if (name.member != nullptr) {
+    members_[name.member].sampled = true;
+  }
+  name.ArmSampling();
+}
+
+void ArmSamplingThrough(const ErasedReference& name) {
+  current_runtime().Bound().ArmSampling(name);
 }
 
 void BoundMembers::Own(ErasedReference& member, const ErasedReference& own) {

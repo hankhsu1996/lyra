@@ -226,6 +226,13 @@ constexpr std::array kRandomizationHooks{
 constexpr std::array kClone{std::pair{
     &abi::ClassObjectInfo::clone, support::LibraryCallback::kClassClone}};
 
+// The callback keeping what the properties a class's own bodies read the
+// sampled value of hold before a time slot's first write of an object of it
+// (LRM 16.5.1), by the member of its record that holds it.
+constexpr std::array kKeepSampled{std::pair{
+    &abi::ClassObjectInfo::keep_sampled,
+    support::LibraryCallback::kClassKeepSampled}};
+
 // The body answering each callback the library makes on an object of a class,
 // where one does.
 using LibraryBodies =
@@ -1813,6 +1820,7 @@ struct EntryPrototypes {
       case support::LibraryCallback::kScopeCreateProcesses:
       case support::LibraryCallback::kClassPreRandomize:
       case support::LibraryCallback::kClassPostRandomize:
+      case support::LibraryCallback::kClassKeepSampled:
         return on_object;
     }
     throw InternalError(
@@ -1821,19 +1829,18 @@ struct EntryPrototypes {
   }
 };
 
-// Adds to `bodies` the body answering each callback `answers` names, where one
-// does, with the prototype of its entry.
-template <typename Answers>
+// Adds to `bodies` the body `answering` finds for each callback `answers`
+// names, where it finds one, with the prototype of its entry.
+template <typename Answers, typename Answering>
 void AddBodies(
-    LibraryBodies& bodies, const mir::CompilationUnit& unit, mir::ClassId id,
-    const Answers& answers, const EntryPrototypes& prototypes) {
+    LibraryBodies& bodies, const Answers& answers,
+    const EntryPrototypes& prototypes, const Answering& answering) {
   for (const auto& [_, callback] : answers) {
     bodies.emplace(
-        callback, mir::CallbackBodyOf(unit, id, callback)
-                      .transform([&](mir::CallableId body) {
-                        return LibraryBody{
-                            .body = body, .prototype = prototypes.Of(callback)};
-                      }));
+        callback, answering(callback).transform([&](mir::CallableId body) {
+          return LibraryBody{
+              .body = body, .prototype = prototypes.Of(callback)};
+        }));
   }
 }
 
@@ -1869,17 +1876,28 @@ auto FactsOf(
   facts.is_class_object =
       root.has_value() &&
       std::holds_alternative<mir::ClassObjectRootRef>(*root);
+  // The library calls most callbacks once on an object, so a class's
+  // definition holds the nearest body its lineage gives. It keeps sampled
+  // values by calling each class of the lineage, so a definition holds only
+  // the class's own body for that.
+  const auto nearest = [&](support::LibraryCallback callback) {
+    return mir::CallbackBodyOf(unit, id, callback);
+  };
+  const auto own = [&](support::LibraryCallback callback) {
+    return cls.CallbackBody(callback);
+  };
   // A class whose instances are scopes of the hierarchy runs the phases on
   // them; what a unit published of its object has no instance of its own.
   if (cls.scope_declarations.has_value()) {
-    AddBodies(facts.bodies, unit, id, kScopePhases, prototypes);
+    AddBodies(facts.bodies, kScopePhases, prototypes, nearest);
   }
   if (facts.is_class_object) {
     AddBodies(
-        facts.bodies, unit, id, kRandomizationReportingAtTheCall, prototypes);
-    AddBodies(facts.bodies, unit, id, kRandomizationConstrain, prototypes);
-    AddBodies(facts.bodies, unit, id, kRandomizationHooks, prototypes);
-    AddBodies(facts.bodies, unit, id, kClone, prototypes);
+        facts.bodies, kRandomizationReportingAtTheCall, prototypes, nearest);
+    AddBodies(facts.bodies, kRandomizationConstrain, prototypes, nearest);
+    AddBodies(facts.bodies, kRandomizationHooks, prototypes, nearest);
+    AddBodies(facts.bodies, kClone, prototypes, nearest);
+    AddBodies(facts.bodies, kKeepSampled, prototypes, own);
   }
   for (const mir::VirtualSlot& behavior : mir::DispatchTableOf(unit, id)) {
     facts.dispatch.push_back(
@@ -1949,8 +1967,8 @@ void AddEntries(
   }
 }
 
-// What `randomize()` and a shallow copy ask of an object of a class, as a
-// constant of the unit, and its address.
+// What the library asks of an object of a class, as a constant of the unit,
+// and its address.
 auto ClassObjectInfoAddress(
     const mir::CompilationUnit& unit, const LibraryBodies& bodies)
     -> mir::ConstantValue {
@@ -1960,6 +1978,7 @@ auto ClassObjectInfoAddress(
   SetEntries(info, kRandomizationConstrain, bodies);
   SetEntries(info, kRandomizationHooks, bodies);
   SetEntries(info, kClone, bodies);
+  SetEntries(info, kKeepSampled, bodies);
   return AddressOf(unit, std::move(info).Intern());
 }
 

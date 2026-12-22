@@ -87,8 +87,9 @@ actual; an unpacked array element is both. Every rule below follows from taking 
    outside the subroutine immediately") with LRM 4.3, which makes the change an update event on the
    variable, and LRM 9.4.2, which makes a property's change one on its object. Consequence: nothing
    that survives a bind carries a coordinate, because re-evaluating it later is not the same
-   question; and only what acts on the whole variable -- its sampled value -- asks whether a
-   reference names the whole._
+   question. What keeps a sampled value asks which part of its holder a reference names -- the
+   whole, or the part the steps it was formed by reach -- since a write through it keeps that part's
+   value before the write, and a sampled read through it answers that part's (LRM 16.5.1)._
 
 5. **Forming a reference or a designation is an operation on the aggregate, and it reports what
    forming did.** Binding to an absent associative entry allocates it before any read or write
@@ -240,12 +241,13 @@ actual; an unpacked array element is both. Every rule below follows from taking 
     storage, and its object is the event source every property of it shares, since LRM 9.4.2 has a
     change to a data member reevaluate whatever reached the object. A declared variable's source is
     reached by a fact the compiler states; an object's is made the first time something waits on it,
-    and an object nothing waits on carries none. _Serves LRM 9.4.2, which lets any variable be
-    waited on, and north star invariant 5 ([`north_star.md`](north_star.md)): another unit may wait
-    on a published variable, so "nothing waits on this" cannot be answered where the declaration is
-    lowered. The two kinds of source are realized apart because their populations differ -- declared
-    variables are fixed and mostly watched, objects are unbounded and almost never watched -- while
-    nothing above the realization asks which kind it holds._
+    or as the object is made where its class keeps sampled values of its properties
+    ([`assertions.md`](assertions.md)), and any other object carries none. _Serves LRM 9.4.2, which
+    lets any variable be waited on, and north star invariant 5 ([`north_star.md`](north_star.md)):
+    another unit may wait on a published variable, so "nothing waits on this" cannot be answered
+    where the declaration is lowered. The two kinds of source are realized apart because their
+    populations differ -- declared variables are fixed and mostly watched, objects are unbounded and
+    almost never watched -- while nothing above the realization asks which kind it holds._
 
 ## Boundary to Adjacent Layers
 

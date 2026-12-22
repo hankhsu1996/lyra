@@ -65,7 +65,6 @@
 #include "lyra/lowering/ast_to_hir/net_type.hpp"
 #include "lyra/lowering/ast_to_hir/port_direction.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
-#include "lyra/lowering/ast_to_hir/sampled_reads.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/statement/assertions.hpp"
 #include "lyra/lowering/ast_to_hir/statement/timing.hpp"
@@ -1236,11 +1235,7 @@ auto ClockvarInputOf(
       Overloaded{
           // `#1step`, written or taken for want of any skew (LRM 14.3), reads
           // the signal's sampled value (LRM 16.5.1).
-          [&](const OneStepSkewed&) -> diag::Result<hir::ClockingInputSkew> {
-            auto armed = ArmSampledReads(
-                lowerer.Owner(), frame, *clockvar.symbol->getInitializer(),
-                clockvar.span);
-            if (!armed) return std::unexpected(std::move(armed.error()));
+          [](const OneStepSkewed&) -> diag::Result<hir::ClockingInputSkew> {
             return hir::OneStepSkew{};
           },
           [&](const DelaySkewed& delayed)

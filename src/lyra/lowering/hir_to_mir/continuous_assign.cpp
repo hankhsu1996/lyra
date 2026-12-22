@@ -1230,7 +1230,8 @@ auto ContinuousDriveLowerer::AppendBody(const WalkFrame& entry_frame) const
 auto ContinuousDriveLowerer::BuildBody(const WalkFrame& ctor_frame) const
     -> diag::Result<mir::CallableCode> {
   return ScopeCoroutine(
-      *lowerer_, ctor_frame, ctor_frame.span, {}, Unit().builtins.void_type,
+      lowerer_->Owner(), ctor_frame, ctor_frame.span, {},
+      Unit().builtins.void_type,
       [this](const WalkFrame& entry_frame, std::span<const mir::LocalId>)
           -> diag::Result<void> { return AppendBody(entry_frame); });
 }

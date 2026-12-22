@@ -157,6 +157,8 @@ auto BuildDueSlotWaitStmt(
             loop_body_builder.AppendStmt(*std::move(wait_or));
             return BuildRepeatLoopStmt(
                 unit_lowerer.Unit(), carrier_frame, trip_count,
+                carrier_frame.bindings->DeclareAnonymous(
+                    unit_lowerer.Unit().builtins.machine_int64),
                 body.AddScope(std::move(loop_body)));
           },
           // LRM 14.16: the drive is landed by the scope declaring its block,

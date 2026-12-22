@@ -30,6 +30,8 @@ namespace lyra::lowering::hir_to_mir {
 
 class BreakTarget;
 class CallableBindings;
+class SampledPlaces;
+class SampledProperties;
 struct SettledPath;
 struct WalkFrame;
 
@@ -257,6 +259,19 @@ struct WalkFrame {
   // is entered; it points at an answer that outlives the lowering.
   const hir::FixedName* scope_name = nullptr;
 
+  // What the scope whose bodies are being lowered arms so its code's sampled
+  // reads answer (LRM 16.5.1): each read that answers with the Preponed value
+  // states here the storage it reads. Set where a declaration scope builds the
+  // frame its bodies descend from, and owned by that scope's lowering.
+  SampledPlaces* sampled_places = nullptr;
+
+  // The properties of its objects whose sampled values the class whose bodies
+  // are being lowered reads (LRM 16.5.1): each read of one that answers with
+  // the Preponed value states it here. Set where a class builds the frame its
+  // bodies descend from, and owned by that class's lowering; none outside a
+  // class's bodies, where no property is named without an object.
+  SampledProperties* sampled_properties = nullptr;
+
   // The queue the innermost enclosing select is taken from, while that select's
   // index or bounds are lowered: what `$` there reads the last index of (LRM
   // 7.10.1). The select evaluates the queue once and owns this on its stack
@@ -370,6 +385,45 @@ struct WalkFrame {
     WalkFrame next = *this;
     next.scope_name = &name;
     return next;
+  }
+
+  // Starts the walk of the bodies of a scope that arms what `places` gathers.
+  [[nodiscard]] auto WithSampledPlaces(SampledPlaces& places) const
+      -> WalkFrame {
+    WalkFrame next = *this;
+    next.sampled_places = &places;
+    return next;
+  }
+
+  // What the scope whose bodies are being lowered arms for its sampled reads.
+  [[nodiscard]] auto SampledPlacesOfScope() const -> SampledPlaces& {
+    if (sampled_places == nullptr) {
+      throw InternalError(
+          "WalkFrame::SampledPlacesOfScope: a sampled read is lowered outside "
+          "any scope that arms what it reads -- please report this as a bug");
+    }
+    return *sampled_places;
+  }
+
+  // Starts the walk of the bodies of a class whose objects keep what
+  // `properties` gathers.
+  [[nodiscard]] auto WithSampledProperties(SampledProperties& properties) const
+      -> WalkFrame {
+    WalkFrame next = *this;
+    next.sampled_properties = &properties;
+    return next;
+  }
+
+  // What the class whose bodies are being lowered has its objects keep for
+  // its sampled reads.
+  [[nodiscard]] auto SampledPropertiesOfClass() const -> SampledProperties& {
+    if (sampled_properties == nullptr) {
+      throw InternalError(
+          "WalkFrame::SampledPropertiesOfClass: a sampled read of a property "
+          "is lowered outside the bodies of any class -- please report this "
+          "as a bug");
+    }
+    return *sampled_properties;
   }
 
   // The class at `hops` -- 0 is the one being written, N climbs N steps out --

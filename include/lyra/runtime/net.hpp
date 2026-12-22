@@ -86,18 +86,22 @@ void RequireUnsettled(bool settled);
 
 // Replaces the whole of the value `net` shows, which `shown` holds, by what
 // the one driver deciding it gives, as a whole write of a variable is taken
-// (LRM 4.3): a net no wait is enrolled on has no one to tell, so nothing is
+// (LRM 4.3): what it showed is kept first where a sampled read reads it (LRM
+// 16.5.1); a net no wait is enrolled on has no one to tell, so nothing is
 // compared; a value it already shows moves nothing; and otherwise whoever
 // waits is told what moved (LRM 9.4.2). `already_shown` answers whether the
 // net shows the same bits, and `overwrite` replaces what it shows.
 template <class HeldAs, class AlreadyShown, class Overwrite>
 void ShowDriverValue(
-    RuntimeEffects& runtime, Observable& net, const HeldAs& shown,
+    RuntimeEffects& runtime, Observable& net, HeldAs& shown,
     AlreadyShown already_shown, Overwrite overwrite) {
   if (!net.Extended()) {
     net.StoreReachedAlone(already_shown, overwrite);
     return;
   }
+  net.BeforeModifyPreponed(PartPath{}, [&](EffectStorage& into) {
+    return NewOriginalOf(into, shown);
+  });
   if (!net.HasEnrolled()) {
     overwrite();
     return;
@@ -423,8 +427,9 @@ template <class HeldAs>
 class NetShowing {
  public:
   NetShowing(
-      Observable& net, WrittenStorage written_to, CarriedDriveTarget& carried)
-      : holding_{.reports_to = &net, .written_to = written_to, .carried = &carried},
+      Observable& net, WrittenStorage written_to, CarriedDriveTarget& carried,
+      void (*arm_sampling)(Observable& net))
+      : holding_{.reports_to = &net, .written_to = written_to, .carried = &carried, .arm_sampling = arm_sampling},
         own_{.holder = HeldByNet{&holding_}, .storage = nullptr, .whole = true},
         shown_(own_) {
     shown_.member = &shown_;
@@ -1474,6 +1479,28 @@ class PositionalNet : public ConnectableNet {
     return WatchedPlace::Through(Member());
   }
 
+  // A sampled read of the net reads what its member names, as a wait on it
+  // does, so it is armed through the member (LRM 16.5.1).
+  void ArmSampling() {
+    ArmSamplingThrough(Member());
+  }
+
+  // Where what the net showed in the Preponed region of the current time slot
+  // lies, laid out as its value is, until the slot ends (LRM 16.5.1).
+  [[nodiscard]] auto SampledBytes(base::SourceLocation at) const -> const
+      void* {
+    const base::SourceLocationScope bound(at);
+    return Member().Preponed([&](EffectStorage& into, void* live) {
+      return Itself().NewOriginalAt(into, live);
+    });
+  }
+  // The same, of a type held as the value itself.
+  [[nodiscard]] auto SampledGet(base::SourceLocation at) const -> const T&
+    requires(!DynamicallySized<T>)
+  {
+    return *static_cast<const T*>(SampledBytes(at));
+  }
+
   // Puts the positions `first` to `first + count` under a procedural
   // continuous assignment and takes them back out (LRM 10.6.2). A `force` on a
   // net overrides every driver rather than joining them, so what these change
@@ -1720,11 +1747,37 @@ class PositionalNet : public ConnectableNet {
 
   // Writes those of `positions` landing `within` the net's own into the value
   // it shows, the first standing at its position `start`, keeping in `untold`
-  // what moved.
+  // what moved. What its own value held is kept first where a sampled read
+  // reads it (LRM 16.5.1).
   void LayPositions(
       const value::ConstIntegralView& positions, std::int64_t start,
       value::BitPositions within, UntoldChange& untold) {
+    this->BeforeModifyPreponed(PartPath{}, [&](EffectStorage& into) {
+      return NewOriginalOf(into, Itself().held_);
+    });
     Itself().LayPositions(positions, start, within, untold);
+  }
+
+  // Arms the net, as `net`, to answer for the sampled value of its own value:
+  // at time zero its type's default in every position, whatever it shows then,
+  // and in every later time slot what it held in the Preponed region (LRM
+  // 16.5.1, 6.8 Table 6-7).
+  static void ArmOwnSampling(Observable& net) {
+    auto& self = static_cast<Self&>(static_cast<PositionalNet&>(net));
+    if (current_runtime().Now() != 0) {
+      self.Observable::ArmSampling();
+      return;
+    }
+    self.Observable::ArmSampling(PartPath{}, [&](EffectStorage& into) {
+      OwnedOriginal original = NewOriginalOf(into, self.held_);
+      UntoldChange untold;
+      self.LayPositions(
+          NetPositions(self.PositionCount(), value::FourStateBit::kUnknown)
+              .View(),
+          0, {.lsb = 0, .width = self.PositionCount()}, untold);
+      original->Exchange();
+      return original;
+    });
   }
 
   // Which of the net's own positions a write of `written` lands in, and the
@@ -1998,7 +2051,8 @@ class PositionalNet : public ConnectableNet {
 
   DrivenPart driven_{*this};
   NetShowing<HeldAs> showing_{
-      *this, static_cast<ConnectableNet*>(this), driven_};
+      *this, static_cast<ConnectableNet*>(this), driven_,
+      &PositionalNet::ArmOwnSampling};
   bool installed_ = false;
   std::optional<NetDecision> decision_;
 };
@@ -2031,27 +2085,6 @@ class ResolvedNet<T> : public PositionalNet<ResolvedNet<T>, T> {
     requires(!value::HeldAsWords<T>)
   {
     return *static_cast<const T*>(this->Showing().Shown());
-  }
-
-  // Arms the net to answer for its sampled value (LRM 16.5.1), whose default
-  // is the type's default (LRM 6.8 Table 6-7) rather than anything the net
-  // shows before time zero. Arming an armed net changes nothing.
-  void ArmSampling() {
-    if (sampled_ != nullptr) {
-      return;
-    }
-    sampled_ = std::make_unique<SampledValueOf<TakenShown>>(
-        TakenShown(*this),
-        [&] { return FilledOver<T>(count_, value::FourStateBit::kUnknown); },
-        Trigger::OfWhole(WatchedPlace::Through(this->Member())));
-  }
-  [[nodiscard]] auto SampledGet(base::SourceLocation at) const -> const T& {
-    const base::SourceLocationScope bound(at);
-    return SampledOf(sampled_.get());
-  }
-  // Assigns what the net shows to `out`, as its sampled value takes it.
-  void TakeShownInto(T& out) const {
-    out = held_.ToOwned(this->Showing().Shown());
   }
 
   auto DriveTakeover(
@@ -2108,6 +2141,17 @@ class ResolvedNet<T> : public PositionalNet<ResolvedNet<T>, T> {
     return held_.Bytes();
   }
 
+  // The original of the whole value of the net's type lying at `live`.
+  [[nodiscard]] auto NewOriginalAt(EffectStorage& into, void* live) const
+      -> OwnedOriginal {
+    if constexpr (value::HeldAsWords<T>) {
+      return NewOriginal<WordsOriginal<value::WideAt<T::kDomain>>>(
+          into, value::WideAt<T::kDomain>{.bytes = live, .width = count_});
+    } else {
+      return NewOriginal<ValueOriginal<T>>(into, *static_cast<T*>(live));
+    }
+  }
+
   // The storage of a net of `count` positions, which keeps words at its tail
   // at that width and holds any other value as itself.
   [[nodiscard]] static auto HeldFor(std::uint64_t count) -> HeldAs {
@@ -2130,10 +2174,6 @@ class ResolvedNet<T> : public PositionalNet<ResolvedNet<T>, T> {
 
   // How many positions the declared type has.
   std::uint32_t count_;
-  // What the net's sampled value takes what the net shows through.
-  using TakenShown = TakenFrom<ResolvedNet, T, &ResolvedNet::TakeShownInto>;
-  // The net's sampled value, absent until something samples it.
-  std::unique_ptr<SampledValueOf<TakenShown>> sampled_;
   // The net's own value, last, so words it lays out after itself lie where
   // the net ends.
   HeldAs held_;
@@ -2172,35 +2212,6 @@ class ResolvedNet<T> : public PositionalNet<ResolvedNet<T>, T> {
     requires(!value::LaidOutByType<T>)
   {
     return *static_cast<const T*>(this->Showing().Shown());
-  }
-
-  // Arms the net to answer for its sampled value (LRM 16.5.1), whose default
-  // is the type's default (LRM 6.8 Table 6-7) in every bit rather than anything
-  // the net shows before time zero. Arming an armed net changes nothing.
-  void ArmSampling() {
-    if (sampled_ != nullptr) {
-      return;
-    }
-    sampled_ = std::make_unique<SampledValueOf<TakenShown>>(
-        TakenShown(*this),
-        [&] {
-          T unknown = held_.AsOwned();
-          numbering_.WritePositions(
-              HandleTo(unknown),
-              NetPositions(PositionCount(), value::FourStateBit::kUnknown)
-                  .View(),
-              0, PositionCount());
-          return unknown;
-        },
-        Trigger::OfWhole(WatchedPlace::Through(this->Member())));
-  }
-  [[nodiscard]] auto SampledGet(base::SourceLocation at) const -> const T& {
-    const base::SourceLocationScope bound(at);
-    return SampledOf(sampled_.get());
-  }
-  // Assigns what the net shows to `out`, as its sampled value takes it.
-  void TakeShownInto(T& out) const {
-    out = held_.ToOwned(this->Showing().Shown());
   }
 
   // What a force names of the net is positions of its value, which its type
@@ -2274,11 +2285,17 @@ class ResolvedNet<T> : public PositionalNet<ResolvedNet<T>, T> {
     return held_.Bytes();
   }
 
+  // The original of the whole value of the net's type lying at `live`.
+  [[nodiscard]] auto NewOriginalAt(EffectStorage& into, void* live) const
+      -> OwnedOriginal {
+    if constexpr (value::LaidOutByType<T>) {
+      return NewOriginal<LaidOutOriginal>(into, held_.Type(), live);
+    } else {
+      return NewOriginal<ValueOriginal<T>>(into, *static_cast<T*>(live));
+    }
+  }
+
   [[no_unique_address]] NetPositionNumbering<T> numbering_;
-  // What the net's sampled value takes what the net shows through.
-  using TakenShown = TakenFrom<ResolvedNet, T, &ResolvedNet::TakeShownInto>;
-  // The net's sampled value, absent until something samples it.
-  std::unique_ptr<SampledValueOf<TakenShown>> sampled_;
   // The net's own value, last, so a value it lays out after itself lies where
   // the net ends.
   HeldAs held_;
@@ -2337,23 +2354,26 @@ class UnresolvedNet : public Observable {
     return WatchedPlace::Through(Member());
   }
 
-  // Arms the net to answer for its sampled value (LRM 16.5.1), whose default
-  // is the type's default (LRM 6.8 Table 6-7), which is what the net shows
-  // undriven.
+  // A sampled read of the net reads what its member names, as a wait on it
+  // does, so it is armed through the member (LRM 16.5.1).
   void ArmSampling() {
-    if (sampled_ != nullptr) {
-      return;
-    }
-    sampled_ = std::make_unique<SampledValueOf<TakenShown>>(
-        TakenShown(*this), [&] { return nondriving_; },
-        Trigger::OfWhole(WatchedPlace::Through(Member())));
+    ArmSamplingThrough(Member());
   }
-  [[nodiscard]] auto SampledGet(base::SourceLocation at) const -> const T& {
+
+  // Where what the net showed in the Preponed region of the current time slot
+  // lies, laid out as its value is, until the slot ends (LRM 16.5.1).
+  [[nodiscard]] auto SampledBytes(base::SourceLocation at) const -> const
+      void* {
     const base::SourceLocationScope bound(at);
-    return SampledOf(sampled_.get());
+    return Member().Preponed([&](EffectStorage& into, void* live) {
+      return NewOriginalAt(into, live);
+    });
   }
-  void TakeShownInto(T& out) const {
-    out = held_.ToOwned(showing_.Shown());
+  // The same, of a type held as the value itself.
+  [[nodiscard]] auto SampledGet(base::SourceLocation at) const -> const T&
+    requires(!value::LaidOutByType<T>)
+  {
+    return *static_cast<const T*>(SampledBytes(at));
   }
 
   [[nodiscard]] auto ToOwned(const void* bytes) const -> T
@@ -2533,6 +2553,16 @@ class UnresolvedNet : public Observable {
     }
   }
 
+  // The original of the whole value of the net's type lying at `live`.
+  [[nodiscard]] auto NewOriginalAt(EffectStorage& into, void* live) const
+      -> OwnedOriginal {
+    if constexpr (value::LaidOutByType<T>) {
+      return NewOriginal<LaidOutOriginal>(into, held_.Type(), live);
+    } else {
+      return NewOriginal<ValueOriginal<T>>(into, *static_cast<T*>(live));
+    }
+  }
+
   // Sets the one driver's contribution to the value lying at `bytes`, of the
   // net's own type, built where the contribution lies, since a value of it may
   // be larger than a frame keeps.
@@ -2552,6 +2582,9 @@ class UnresolvedNet : public Observable {
     if (held_.IsBitIdentical(*shown)) {
       return;
     }
+    this->BeforeModifyPreponed(PartPath{}, [&](EffectStorage& into) {
+      return NewOriginalOf(into, held_);
+    });
     ReplaceHeld(
         held_, this->WatchedInside(PartPath{}), [&] { held_.Assign(*shown); },
         [&](const Change& change) {
@@ -2611,13 +2644,15 @@ class UnresolvedNet : public Observable {
     return takeovers_ != nullptr && takeovers_->Shows();
   }
 
-  // Where a write of the net's one driver lands.
+  // Where a write of the net's one driver lands. Where a sampled read reads the
+  // net, it lands in the driver's contribution, which the net then shows as a
+  // whole, keeping what it showed (LRM 16.5.1).
   [[nodiscard]] auto Landing() -> DriverLanding<T> {
     switch (Decision()) {
       case NetDecision::kResolution:
         return Contributing<T>{.contribution = &DriverValue()};
       case NetDecision::kOneDriver:
-        if (Overridden()) {
+        if (Overridden() || this->Sampled()) {
           return Contributing<T>{.contribution = &DriverValue()};
         }
         return Showing<T>{.shown = &held_, .watched = this->HasEnrolled()};
@@ -2695,8 +2730,27 @@ class UnresolvedNet : public Observable {
     return *driven_;
   }
 
+  // Arms the net, as `net`, to answer for the sampled value of its own value:
+  // at time zero its type's default, whatever it shows then, and in every
+  // later time slot what it held in the Preponed region (LRM 16.5.1, 6.8 Table
+  // 6-7).
+  static void ArmOwnSampling(Observable& net) {
+    auto& self = static_cast<UnresolvedNet&>(net);
+    if (current_runtime().Now() != 0) {
+      self.Observable::ArmSampling();
+      return;
+    }
+    self.Observable::ArmSampling(PartPath{}, [&](EffectStorage& into) {
+      OwnedOriginal original = NewOriginalOf(into, self.held_);
+      self.held_.Assign(self.nondriving_);
+      original->Exchange();
+      return original;
+    });
+  }
+
   NetShowing<HeldAs> showing_{
-      *this, static_cast<Observable*>(this), carried_drive_part_};
+      *this, static_cast<Observable*>(this), carried_drive_part_,
+      &UnresolvedNet::ArmOwnSampling};
   // What the net shows where nothing drives it, its type's default.
   T nondriving_{};
   bool installed_ = false;
@@ -2710,8 +2764,6 @@ class UnresolvedNet : public Observable {
   std::unique_ptr<Takeovers<T>> takeovers_;
   // What the net's one driver last gave, absent until one attaches.
   std::optional<T> driven_;
-  using TakenShown = TakenFrom<UnresolvedNet, T, &UnresolvedNet::TakeShownInto>;
-  std::unique_ptr<SampledValueOf<TakenShown>> sampled_;
   // The net's own value, last, so a value it lays out after itself lies where
   // the net ends.
   HeldAs held_;

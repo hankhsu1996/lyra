@@ -97,6 +97,7 @@ extern template class ValueCell<value::ObjectRef>;
 extern template class SampledHistory<value::String>;
 extern template class SampledHistory<value::Real>;
 extern template class SampledHistory<value::ShortReal>;
+extern template class SampledHistory<value::UnmanagedRef>;
 extern template class SampledHistory<value::ObjectRef>;
 
 // A body completes with nothing or with a value, so the frame's own bookkeeping

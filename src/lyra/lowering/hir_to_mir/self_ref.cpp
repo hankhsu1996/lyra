@@ -565,9 +565,10 @@ auto BuildReferenceArg(
   if (pointee_ty.Borrows()) {
     return block.AsValue(unit.types, cell);
   }
-  // The reference aliases the value a variable's cell holds, not the cell
-  // itself, so the pointee is the value type, not the cell's.
-  if (pointee_ty.IsDeclaredBy(support::LibraryDecl::kCell)) {
+  // The reference aliases the value a variable's cell holds, or the value a
+  // net shows, not the cell or the net itself, so the pointee is the value
+  // type, not the holder's.
+  if (pointee_ty.LentAsItsValue()) {
     pointee = pointee_ty.ValueType();
   }
   const mir::TypeId ref_type = mir::VariableReferenceTo(

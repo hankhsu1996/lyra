@@ -117,6 +117,11 @@ constexpr std::array kEntries{
         DiagCodeInfo{
             .kind = DiagKind::kError, .name = "pull_of_a_value_without_bits"}},
     std::pair{
+        DiagCode::kErrorSampledValueOfARefStaticArgument,
+        DiagCodeInfo{
+            .kind = DiagKind::kError,
+            .name = "sampled_value_of_a_ref_static_argument"}},
+    std::pair{
         DiagCode::kErrorNamesWhatAnAssertionLeftOutDeclares,
         DiagCodeInfo{
             .kind = DiagKind::kError,

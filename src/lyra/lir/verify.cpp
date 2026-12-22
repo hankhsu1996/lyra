@@ -30,15 +30,12 @@ namespace lyra::lir {
 
 namespace {
 
-// What the storage at a place holds, for a place a reference is taken over.
-// LRM 13.5.2 admits a variable, a class property, a member of an unpacked
-// structure and an element of an unpacked array, and bars a net -- so such a
-// place reaches either a subscribable variable, which holds the value it
-// represents, or storage nothing wraps, which holds itself. No other wrapper
-// can stand there, which is why none is named.
+// What the storage at a place holds, for a place a reference is taken over:
+// the value a variable's cell or a net holds, which a reference over either
+// names, or, for storage nothing wraps, the storage itself.
 auto LentValues(const CompilationUnit& unit, TypeId storage) -> TypeId {
   const Type& type = unit.types.Get(storage);
-  if (type.IsDeclaredBy(support::LibraryDecl::kCell)) {
+  if (type.LentAsItsValue()) {
     return *type.FindValueType();
   }
   return storage;

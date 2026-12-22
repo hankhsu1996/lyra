@@ -158,17 +158,17 @@ auto BindBodyCells(
   for (const hir::ExprId call : SampledValueCalls(body.exprs)) {
     for (KeptPiece& kept : KeptPieces(body, call)) {
       // What keeps a piece is filled at every tick of its clock by a process
-      // of the instance, so only a body the design hierarchy replicates has
-      // one to fill it (LRM 16.9.3); a body anywhere else that keeps one was
-      // refused before its statics are bound.
-      if (!std::holds_alternative<InstanceStorage>(owner)) {
+      // started where its home is brought up (LRM 16.9.3): an instance's, or
+      // the design root's for a namespace's. A run-time class is made as the
+      // design resolves, with nothing to start one, so a class keeping its
+      // cells there was refused before its statics are bound.
+      if (std::holds_alternative<RunTimeClassStorage>(owner)) {
         throw InternalError(
             "BindBodyCells: a sampled value function keeps a piece in a "
-            "body outside the design hierarchy -- please report this as a "
-            "bug");
+            "run-time class's storage -- please report this as a bug");
       }
-      const mir::TypeId cell_type =
-          SampledHistoryTypeOf(unit_lowerer, body.exprs.Get(kept.piece).type);
+      const mir::TypeId cell_type = SampledHistoryTypeOf(
+          unit_lowerer, body.exprs.Get(kept.piece).type, kept.kept_as);
       bindings.push_back(
           StaticCellBinding{
               .of = SampledHistoryCell{.call = call, .kept = std::move(kept)},
@@ -180,11 +180,23 @@ auto BindBodyCells(
   return bindings;
 }
 
-auto SampledHistoryTypeOf(const UnitLowerer& unit_lowerer, hir::TypeId value)
+auto SampledHistoryTypeOf(
+    const UnitLowerer& unit_lowerer, hir::TypeId value, const KeptAs& kept_as)
     -> mir::TypeId {
-  return mir::LibraryTypeOf(
-      unit_lowerer.Unit().types, support::LibraryDecl::kSampledHistory,
-      unit_lowerer.TranslateType(value));
+  return std::visit(
+      Overloaded{
+          [&](const KeptAsValue&) {
+            return mir::LibraryTypeOf(
+                unit_lowerer.Unit().types,
+                support::LibraryDecl::kSampledHistory,
+                unit_lowerer.TranslateType(value));
+          },
+          [&](const MemberOfEveryScope&) {
+            return mir::LibraryTypeOf(
+                unit_lowerer.Unit().types,
+                support::LibraryDecl::kSampledHistories);
+          }},
+      kept_as);
 }
 
 auto InstanceFieldOf(const StaticCellBinding& binding)

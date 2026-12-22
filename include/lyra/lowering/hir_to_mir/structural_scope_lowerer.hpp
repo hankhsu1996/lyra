@@ -30,6 +30,7 @@
 #include "lyra/lowering/hir_to_mir/design_root_inputs.hpp"
 #include "lyra/lowering/hir_to_mir/expression/evaluation_domain.hpp"
 #include "lyra/lowering/hir_to_mir/object_change.hpp"
+#include "lyra/lowering/hir_to_mir/sampled_places.hpp"
 #include "lyra/lowering/hir_to_mir/scope_table.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
@@ -581,14 +582,36 @@ auto PropertyNameOf(Lowerer& lowerer, const hir::ClassPropertyTarget& target)
 }
 
 // The storage one class property access reaches, over `receiver` (LRM 8.4).
+// Where the walk reads sampled values, it is what the property held in the
+// Preponed region (LRM 16.5.1), which the object keeps apart from the property
+// once the time slot writes it, so the read goes through a reference to it and
+// states the property to the class whose body reads it, whose objects keep it.
+// Such a read names a property of the object the body runs on, since the front
+// end refuses one through any other handle (LRM 16.6). What a property held at
+// an earlier tick is kept by no history, which the scope keeps rather than the
+// object.
 template <typename Lowerer>
 auto BuildClassPropertyAccess(
     Lowerer& lowerer, const WalkFrame& frame, mir::ExprId receiver,
-    const hir::ClassPropertyTarget& target, mir::TypeId reached) -> mir::Expr {
+    const hir::ClassPropertyTarget& target, mir::TypeId reached)
+    -> diag::Result<mir::Expr> {
+  if (!frame.prior_ticks.empty()) {
+    return diag::Fail(
+        frame.span, diag::DiagCode::kUnsupportedExpressionForm,
+        "a value at an earlier tick of a property of an object is not yet "
+        "supported");
+  }
   mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  return PropertyStorage(
-      unit, frame.Builder(), ReportedObject(unit, frame, receiver),
-      PropertyNameOf(lowerer, target), reached);
+  mir::Builder block = frame.Builder();
+  const mir::ExprId object = ReportedObject(unit, frame, receiver);
+  const mir::ClassFieldTarget property = PropertyNameOf(lowerer, target);
+  if (frame.reads_as_of == ReadsAsOf::kPreponed) {
+    frame.SampledPropertiesOfClass().Require(target);
+    return block.SampledWrapperContents(
+        unit.types, PropertyReference(unit, block, object, property, reached),
+        reached);
+  }
+  return PropertyStorage(unit, block, object, property, reached);
 }
 
 // The type `field` was declared with: read off its class's shape, which is
@@ -657,6 +680,15 @@ void DescribeScope(
 [[nodiscard]] auto BuildAssertionActionCall(
     UnitLowerer& unit_lowerer, const WalkFrame& frame, mir::ExprId lent,
     source::SpanId written_at) -> mir::ExprId;
+
+// Hands `body`, a body of the unit's namespace keeping a history that code of
+// the namespace reads (LRM 16.9.3), to the run in `activate_frame`'s block, as
+// a static process of the design root, which creates it and whose code it
+// evaluates: a namespace has no instance to run it (LRM 26.2). `written_at` is
+// the call it keeps the history for.
+void AppendDesignRootProcessRegistration(
+    UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
+    mir::CallableId body, source::SpanId written_at);
 
 // The time unit and precision of the time scope a declaration in `declaring`
 // lies in (LRM 3.14.2.2), or in the unit's own scope where `declaring` is

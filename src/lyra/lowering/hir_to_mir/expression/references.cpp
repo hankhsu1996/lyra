@@ -372,7 +372,7 @@ auto LowerHirPrimaryExprProc(
           [&](const hir::PatternVarRef& r) -> mir::Expr {
             return LowerPatternVarRefExpr(frame, r);
           },
-          [&](const hir::ClassPropertyRef& r) -> mir::Expr {
+          [&](const hir::ClassPropertyRef& r) -> diag::Result<mir::Expr> {
             const mir::ExprId self_ref =
                 frame.Builder().Add(MakeSelfRefExpr(frame));
             return BuildClassPropertyAccess(

@@ -128,6 +128,18 @@ it could be settled.
    ([scheduling.md](scheduling.md)). A design that does not settle under the default is told of it
    by a note.
 
+### A form left a gap on purpose
+
+Two features the standard defines apart can combine into a form whose cost is out of proportion to
+either. Lyra carries such a form out when its meaning is clear, when it follows from what Lyra
+already builds for each feature, and when what it costs falls only on designs that write it.
+
+It stays a gap, refused as not yet supported, when carrying it out needs an analysis across units
+that nothing else needs, makes designs that do not write it pay, or needs a record with no bound.
+The refusal is made at the narrowest combination, and the meaning Lyra would give the form is ruled
+on below all the same, so the gap is one of building and not of reading. That a form is rare is not
+on its own a reason to leave it a gap. That it is rare and needs a large mechanism is one.
+
 ## Ruling on a disputed text
 
 A design stops, or a text is refused that its author expected to work, and somebody has to say whose
@@ -145,7 +157,10 @@ defect it is. The steps are in this order because each one has overturned a ruli
 The ruling is argued from the standard's text and from nothing else. What an open-source tool does
 with the reduction may be noted beside it, as a reason the text went unnoticed or as a second reader
 of the clause, and its source can be read for the clause it relies on. It is never the reason for a
-ruling: a tool that accepts says only that it accepts.
+ruling, since a tool that accepts says only that it accepts. Where the text admits two readings,
+what the clauses say decides first, then which reading agrees with the definitions they rest on,
+then what the committee has said of it. A reading that is easier for Lyra to build is no evidence
+for it.
 
 A design that is wrong is its author's to correct, and whoever builds it without being able to edit
 it asks for the reading it relies on by name (consequence 6). A front end that is wrong is fixed in
@@ -1091,6 +1106,29 @@ runs, where nothing checked it.
 
 Lyra ends the run with an error where the call is written, as it does for any aggregate a computed
 directive asks another reading of. Print a structure under `%p`, `%u` or `%z`, or print its members.
+
+#### A sampled value of a `ref static` argument
+
+```systemverilog
+function automatic logic [3:0] past_of(ref static logic [3:0] v);
+  return $past(v);   // the history of the variable a call passes, or v as it is now?
+endfunction
+```
+
+13.5.2 says "a ref argument shall not be used in any context forbidden for automatic variables,
+unless it is ref static. A ref static argument shall only be passed variables, properties, members
+or elements with static lifetime, or another ref static argument." 16.5.1 says the sampled value of
+a static variable is its value in the Preponed region, and that "When a past or a future value of an
+automatic variable is referenced by a sampled value function, the current value of the automatic
+variable is taken instead". The formal is declared in an automatic subroutine and names a static
+variable, and neither clause says which of the two decides. Read as the variable, `$past(v)` is the
+history of whichever variable a call passes, kept from before any call is made. Read as an
+automatic, it is `v` as it is now. 13.5.2 lifts the bans on automatic variables, and 16.5.1 states
+no ban but a value, so neither clause reaches the other. Not settled.
+
+The front end accepts it with no diagnostic. Lyra refuses it where it reads the front end's
+representation, for every sampled value function. Read the sampled value of the variable where the
+call passes it.
 
 ### Not settled by the standard, so refused
 

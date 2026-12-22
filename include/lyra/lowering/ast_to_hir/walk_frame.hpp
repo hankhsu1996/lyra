@@ -17,7 +17,7 @@
 #include "lyra/hir/pattern_id.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_scope.hpp"
-#include "lyra/hir/procedural_var.hpp"
+#include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/hir/structural_hops.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/with_clause_depth.hpp"
@@ -212,6 +212,11 @@ struct WalkFrame {
   // taken from a queue, which is the one place `$` has a value (LRM 7.10.1:
   // the queue's last index).
   bool within_queue_select = false;
+
+  // Whether the expression being lowered is read for its sampled value (LRM
+  // 16.5.1): the operand of a sampled value function, or an expression of a
+  // property or a sequence.
+  bool reads_sampled_values = false;
 
   // The clocking event of the concurrent assertion whose property or action
   // block is being lowered, which is the clock a sampled value function there
@@ -460,6 +465,13 @@ struct WalkFrame {
   [[nodiscard]] auto OutsideQueueSelect() const -> WalkFrame {
     WalkFrame next = *this;
     next.within_queue_select = false;
+    return next;
+  }
+
+  // Enters an expression read for its sampled value.
+  [[nodiscard]] auto ReadingSampledValues() const -> WalkFrame {
+    WalkFrame next = *this;
+    next.reads_sampled_values = true;
     return next;
   }
 

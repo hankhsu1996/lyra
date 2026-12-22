@@ -18,6 +18,7 @@
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/sampled_places.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
@@ -43,15 +44,22 @@ auto PlaceOf(const UnitLowerer& unit_lowerer, const ViewNameUse& use)
 }
 
 // Hands `visit` each part of `place` with the place of the member it descends
-// from, in the instance `use` reaches, the first part first.
+// from, in the instance `use` reaches, the first part first. Where the walk
+// reads sampled values, each member is one the scope whose bodies are lowered
+// arms (LRM 16.5.1): the one its route names, or, through a virtual interface,
+// the one every instance of the interface holds.
 template <ExprLowerer L, typename Visit>
 auto ForEachPartMember(
     L& lowerer, const WalkFrame& frame, const ViewNameUse& use,
     const hir::ViewDefinedPlace& place, Visit visit) -> diag::Result<void> {
+  const bool sampled = frame.reads_as_of == ReadsAsOf::kPreponed;
   return std::visit(
       Overloaded{
           [&](const hir::ViewPlaceRoute* route) -> diag::Result<void> {
             for (std::size_t i = 0; i < place.parts.size(); ++i) {
+              if (sampled) {
+                frame.SampledPlacesOfScope().Require(route->parts[i]);
+              }
               visit(
                   LowerRoutedValueRefExpr(
                       lowerer.EnclosingScopeLowerer(), frame, route->parts[i]),
@@ -69,6 +77,11 @@ auto ForEachPartMember(
             if (!object) return std::unexpected(std::move(object.error()));
             const mir::ExprId reached = EvaluatedOnce(frame, *object);
             for (const hir::MemberProjection& part : place.parts) {
+              if (sampled) {
+                frame.SampledPlacesOfScope().Require(
+                    MemberOfEveryScope{
+                        .scope_class = use.scope_class, .member = part.member});
+              }
               visit(
                   HeldMemberPlace(
                       lowerer.Owner(), frame, reached, use.scope_class,

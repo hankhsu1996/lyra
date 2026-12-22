@@ -485,6 +485,13 @@ struct InterfaceRow {
 // handed; none for a class whose objects no source text can copy. It too is
 // handed where the copy was written, as the place each handle it opens is
 // opened at, which every opening of one names (LRM 8.4).
+//
+// A write of the object in a time slot nothing has written it in yet asks each
+// class of its lineage to keep what each property its own bodies read the
+// sampled value of holds then, which such a read answers for the rest of the
+// slot (LRM 16.5.1); none for a class whose bodies read none. A class keeps
+// only what its own bodies read, so what it states depends on what the classes
+// it extends declare and never on their bodies.
 struct ClassObjectInfo {
   void (*rand_variables)(
       runtime::GcObject*, const value::ObjectRef&,
@@ -497,6 +504,7 @@ struct ClassObjectInfo {
   void (*post_randomize)(runtime::GcObject*) = nullptr;
   void (*clone)(runtime::GcObject*, value::ObjectRef*, base::SourceLocation) =
       nullptr;
+  void (*keep_sampled)(runtime::GcObject*) = nullptr;
 };
 
 // The definition of one class: what it extends, what a class whose values
@@ -1084,7 +1092,7 @@ constexpr void ForEachField(const InterfaceRow& record, const Visit& visit) {
 
 template <typename Visit>
 constexpr void ForEachField(const ClassObjectInfo& record, const Visit& visit) {
-  const auto& [rand_variables, constrain, rand_objects, pre_randomize, post_randomize, clone] =
+  const auto& [rand_variables, constrain, rand_objects, pre_randomize, post_randomize, clone, keep_sampled] =
       record;
   visit(rand_variables);
   visit(constrain);
@@ -1092,6 +1100,7 @@ constexpr void ForEachField(const ClassObjectInfo& record, const Visit& visit) {
   visit(pre_randomize);
   visit(post_randomize);
   visit(clone);
+  visit(keep_sampled);
 }
 
 template <typename Visit>

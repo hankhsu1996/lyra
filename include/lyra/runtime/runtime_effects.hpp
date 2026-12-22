@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <exception>
 #include <memory>
+#include <span>
 #include <string_view>
 #include <utility>
 
@@ -23,6 +24,10 @@
 #include "lyra/value/integral.hpp"
 #include "lyra/value/real.hpp"
 #include "lyra/value/string.hpp"
+
+namespace lyra::abi {
+struct ObjectDefinition;
+}  // namespace lyra::abi
 
 namespace lyra::runtime {
 
@@ -209,6 +214,14 @@ class RuntimeEffects {
   // one acts through (LRM 10.6.2).
   [[nodiscard]] auto Bound() -> BoundMembers&;
 
+  // Every scope of the design hierarchy whose class is `cls` or extends it, in
+  // the tree's order: what a name reaching a member through a virtual
+  // interface of that class can name (LRM 25.9). The hierarchy is complete
+  // once the design is built, so this is asked while the design activates or
+  // after, and answers the same every time.
+  [[nodiscard]] auto ScopesOfClass(const abi::ObjectDefinition* cls)
+      -> std::span<Scope* const>;
+
   // The continuous drives that give a net the whole of an object of its own
   // type, which the run carries itself (LRM 23.3.3, 10.3).
   [[nodiscard]] auto Carried() -> CarriedDrives&;
@@ -217,6 +230,11 @@ class RuntimeEffects {
   // assignments update their targets in the reactive region set (LRM 24.3.1),
   // so that a driver attached as it resolves runs there.
   [[nodiscard]] auto ResolvingProgramScope() const -> bool;
+
+  // Whether the first time slot's regions have begun, which they have not
+  // while the design is brought up: constructed, its storage initialized and
+  // its processes made (LRM 4.4, 10.5).
+  [[nodiscard]] auto RegionsHaveBegun() const -> bool;
 
   // States that a continuous assignment drives `variable` (LRM 10.3). A
   // variable does not say so itself: the fact is asked only as a procedural
@@ -527,6 +545,14 @@ void RequireCallerMayScheduleAfterReturn(
 // from it as an execution of no lineage (LRM 16.4).
 [[nodiscard]] auto TakeNoThreadContext(RuntimeEffects& effects)
     -> NoThreadContext;
+
+// How many scopes of the design hierarchy are of the class `cls` or extend it,
+// and the one at `position` among them, in the tree's order (LRM 25.9).
+[[nodiscard]] auto ScopesOfClassCount(
+    RuntimeEffects& runtime, const abi::ObjectDefinition* cls) -> std::int64_t;
+[[nodiscard]] auto ScopeOfClassAt(
+    RuntimeEffects& runtime, const abi::ObjectDefinition* cls,
+    std::int64_t position) -> Scope*;
 
 // The `RuntimeEffects` view of the Runtime attached to this thread. Reached
 // without a receiver, so every body kind -- module process, class method,

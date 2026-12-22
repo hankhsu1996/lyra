@@ -21,7 +21,7 @@
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/place.hpp"
-#include "lyra/hir/procedural_var.hpp"
+#include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/hir/with_clause_depth.hpp"

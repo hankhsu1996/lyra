@@ -89,8 +89,9 @@ auto IsValidOnlyForItsCall(const slang::ast::VariableSymbol& var) -> bool {
 // classification of each (a plausible referent like a specparam is a conscious
 // entry, not a silent omission), and a kind added by a future slang release
 // fails to compile until it is classified here.
-auto ResolveReferent(const slang::ast::ValueSymbol& value, source::SpanId span)
-    -> diag::Result<NamedReferent> {
+auto ResolveReferent(
+    const slang::ast::ValueSymbol& value, const WalkFrame& frame,
+    source::SpanId span) -> diag::Result<NamedReferent> {
   using slang::ast::SymbolKind;
   const auto declared = [&](Referent kind) -> diag::Result<NamedReferent> {
     return NamedReferent{.symbol = &value, .kind = kind};
@@ -115,7 +116,7 @@ auto ResolveReferent(const slang::ast::ValueSymbol& value, source::SpanId span)
             "a modport port connected to nothing inside its interface is not "
             "yet supported");
       }
-      return ResolveReferent(*item, span);
+      return ResolveReferent(*item, frame, span);
     }
 
     case SymbolKind::Parameter:
@@ -132,7 +133,26 @@ auto ResolveReferent(const slang::ast::ValueSymbol& value, source::SpanId span)
       return declared(
           IsCurrentInstanceHandle(value) ? Referent::kThisHandle
                                          : Referent::kVariableStorage);
+    // A `ref static` formal names a static variable and is declared in an
+    // automatic subroutine, and the standard does not say whether a sampled
+    // value function reads it as that variable or as an automatic, whose past
+    // value is its current one (LRM 13.5.2, 16.5.1).
     case SymbolKind::FormalArgument:
+      if (frame.reads_sampled_values &&
+          value.as<slang::ast::FormalArgumentSymbol>().flags.has(
+              slang::ast::VariableFlags::RefStatic)) {
+        return std::unexpected(
+            diag::Make(
+                span, diag::DiagCode::kErrorSampledValueOfARefStaticArgument,
+                base::DiagMessage(
+                    "the sampled value of the 'ref static' argument '{}' is "
+                    "not defined",
+                    value.name))
+                .WithNote(
+                    "read the sampled value of the variable the call passes, "
+                    "where the call is written"));
+      }
+      return declared(Referent::kVariableStorage);
     case SymbolKind::Iterator:
       return declared(Referent::kVariableStorage);
     case SymbolKind::PatternVar:
@@ -160,6 +180,24 @@ auto ResolveReferent(const slang::ast::ValueSymbol& value, source::SpanId span)
       if (const auto refused = InputRefusal(clockvar)) {
         return diag::Fail(
             span, diag::DiagCode::kUnsupportedExpressionForm, *refused);
+      }
+      // Read for its sampled value, an input is what its block samples at its
+      // event (LRM 16.5.1), which the scope declaring the block computes. One
+      // sampling a signal by `#1step` samples that signal's sampled value
+      // (LRM 14.13), so a name reaching the input from any other scope
+      // denotes the signal, reached as the name reached the block.
+      if (frame.reads_sampled_values &&
+          clockvar.getParentScope()->asSymbol().getParentScope() !=
+              frame.reader_scope) {
+        const slang::ast::ValueSymbol* signal = OneStepSignalOf(clockvar);
+        if (signal == nullptr) {
+          return diag::Fail(
+              span, diag::DiagCode::kUnsupportedExpressionForm,
+              "a sampled value of an input of a clocking block another scope "
+              "declares is not yet supported unless the input samples by "
+              "#1step a variable or net that scope declares");
+        }
+        return ResolveReferent(*signal, frame, span);
       }
       return declared(Referent::kVariableStorage);
     }
@@ -607,7 +645,7 @@ auto LowerNamedValueProc(
     return LowerValueRef(unit_lowerer, frame, *filled, *named.type, span);
   }
 
-  auto resolved = ResolveReferent(sym, frame.InternSpan(span));
+  auto resolved = ResolveReferent(sym, frame, frame.InternSpan(span));
   if (!resolved) return std::unexpected(std::move(resolved.error()));
   const slang::ast::ValueSymbol& target = *resolved->symbol;
   const Referent referent = resolved->kind;
@@ -710,7 +748,7 @@ auto LowerHierarchicalValue(
     -> diag::Result<hir::Expr> {
   const auto span = frontend::SpanOf(hve.sourceRange);
 
-  auto resolved = ResolveReferent(hve.symbol, frame.InternSpan(span));
+  auto resolved = ResolveReferent(hve.symbol, frame, frame.InternSpan(span));
   if (!resolved) return std::unexpected(std::move(resolved.error()));
   const slang::ast::ValueSymbol& target = *resolved->symbol;
   const Referent referent = resolved->kind;
@@ -794,7 +832,7 @@ auto LowerNamedValueStructural(
   if (const auto* filled = unit_lowerer.NameFilledDuringElaboration(sym)) {
     return LowerValueRef(unit_lowerer, frame, *filled, *named.type, span);
   }
-  auto resolved = ResolveReferent(sym, frame.InternSpan(span));
+  auto resolved = ResolveReferent(sym, frame, frame.InternSpan(span));
   if (!resolved) return std::unexpected(std::move(resolved.error()));
   const slang::ast::ValueSymbol& target = *resolved->symbol;
   const Referent referent = resolved->kind;
@@ -865,7 +903,7 @@ auto LowerArbitrarySymbol(
         "an instance is not yet supported here");
   };
   if (const auto* value = named.symbol->as_if<slang::ast::ValueSymbol>()) {
-    auto resolved = ResolveReferent(*value, frame.InternSpan(span));
+    auto resolved = ResolveReferent(*value, frame, frame.InternSpan(span));
     if (!resolved) return std::unexpected(std::move(resolved.error()));
     switch (resolved->kind) {
       case Referent::kVariableStorage:

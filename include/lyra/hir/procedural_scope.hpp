@@ -7,7 +7,7 @@
 
 #include "lyra/base/id.hpp"
 #include "lyra/base/registry.hpp"
-#include "lyra/hir/procedural_var.hpp"
+#include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/assertion_control.hpp"
 

@@ -226,6 +226,12 @@ auto Type::Borrows() const -> bool {
   return library != nullptr && support::DeclarationOf(library->decl).borrows;
 }
 
+auto Type::LentAsItsValue() const -> bool {
+  const auto* library = As<LibraryType>();
+  return library != nullptr &&
+         support::DeclarationOf(library->decl).lent_as_its_value;
+}
+
 auto Type::IsAWait() const -> bool {
   const auto* library = As<LibraryType>();
   return library != nullptr && support::DeclarationOf(library->decl).is_a_wait;

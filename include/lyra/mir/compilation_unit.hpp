@@ -174,17 +174,21 @@ struct RootedTree {
 // the compilation-unit scope (LRM 3.12.1). Such a namespace owns every cell of
 // the program no instance holds: its own variables (LRM 26.2), the static
 // variables of its subroutines (LRM 6.21), and the type-associated cells of
-// the classes it declares (LRM 8.9). These are the two bodies the design root
-// calls at time zero to bring all of them up.
+// the classes it declares (LRM 8.9). These are the three bodies the design
+// root calls at time zero to bring all of them up.
 //
 // `install_storage` gives every cell its declared representation and language
 // default and fires nothing; `initialize_storage` then runs each value
 // initializer through its cell (LRM 10.5). The design root runs the first for
 // every unit of the design before the second for any, so an initializer that
 // reads another unit's cell always reaches installed storage -- at worst a
-// default. Every such unit publishes both -- one that owns no cell runs a body
-// that brings up none -- so the design root calls both without first asking
-// what this one supplied.
+// default. `activate` runs once every initializer of the design has: it arms
+// each cell the namespace's code reads a sampled value of and starts what
+// keeps each history that code reads (LRM 16.5.1, 16.9.3), on the design
+// root, since a namespace has no instance (LRM 26.2). Every such unit
+// publishes all three -- one that owns no cell runs a body that brings up none
+// -- so the design root calls each without first asking what this one
+// supplied.
 //
 // Neither answers to a name, which is why the unit holds each as the body it is
 // rather than among the bodies an identifier reaches.
@@ -199,6 +203,7 @@ struct RootedTree {
 struct BroughtUpNamespace {
   CallableId install_storage;
   CallableId initialize_storage;
+  CallableId activate;
   std::optional<ScopeDeclarations> scope_declarations;
 };
 
@@ -1125,6 +1130,9 @@ using NamespaceReach = std::variant<
     }
     if (id == ns->initialize_storage) {
       return ReachedByBringUpEntry{BringUpEntry::kInitializeStorage};
+    }
+    if (id == ns->activate) {
+      return ReachedByBringUpEntry{BringUpEntry::kActivate};
     }
   }
   if (const RootedTree* tree = RootedTreeOf(unit)) {

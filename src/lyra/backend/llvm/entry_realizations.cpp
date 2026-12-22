@@ -151,6 +151,12 @@ constexpr std::array kForMembersSteppedInto{
 // lies, so it is told nothing of its type.
 constexpr std::array kForVariables{
     RealizedFor{.domains = kVariableValues, .told = ToldNothing{}}};
+// So does a net a reference is built over, which hands out the member it shows
+// its value through.
+constexpr std::array kForResolvedNetsReferred{
+    RealizedFor{.domains = kResolvedNetValues, .told = ToldNothing{}}};
+constexpr std::array kForUnresolvedNetsReferred{
+    RealizedFor{.domains = kUnresolvedNetValues, .told = ToldNothing{}}};
 // What the library states a value type of, which a container it holds reads:
 // every value it holds as an object of its own, a real and an address.
 constexpr std::array kForStatedValueTypes{
@@ -161,10 +167,12 @@ constexpr std::array kForStatedValueTypes{
 constexpr std::array kForWhatAnEntryCopies{
     RealizedFor{.domains = kLibraryObjects}};
 
-// A history is filled with a default, which fixes how wide its values are.
+// A history is filled with a default, which fixes how wide its values are. A
+// virtual interface's is among them, kept by a past value read through it
+// (LRM 16.9.3, 25.9).
 constexpr std::array kForHistoriesInstalled{
     RealizedFor{
-        .domains = kOneWordIntegral | kLaidOutByType | kReals |
+        .domains = kOneWordIntegral | kLaidOutByType | kScalarsBesideIntegral |
                    DomainSet{Domain::kString, Domain::kManagedRef}},
     RealizedFor{
         .domains = kWideIntegral, .told = ToldWidthMetadata{.after = 1}}};
@@ -172,7 +180,7 @@ constexpr std::array kForHistoriesInstalled{
 // pushed into it and read back out is told nothing more.
 constexpr std::array kForHistories{
     RealizedFor{
-        .domains = kIntegral | kReals |
+        .domains = kIntegral | kScalarsBesideIntegral |
                    DomainSet{Domain::kString, Domain::kManagedRef}},
     RealizedFor{.domains = kLaidOutByType, .told = ToldNothing{}}};
 // A net was told its type where it was built -- an integral one its width, one
@@ -268,25 +276,12 @@ constexpr std::array kDrivesFromAnObject{
         .wrapper = support::LibraryDecl::kVariableReference,
         .realized = {
             .domains = kVariableValuesTakenOver, .told = ToldNothing{}}}};
-// Where a wait on what a wrapper stands for enrols: a variable is where its
-// writes are told, a net keeps the member it shows its value through where its
-// value's type puts it, and a reference names the member it was bound into.
-constexpr std::array kWaitedOn{
-    ThroughWrapper{
-        .wrapper = support::LibraryDecl::kCell,
-        .realized = {.domains = kVariableValues}},
-    ThroughWrapper{
-        .wrapper = support::LibraryDecl::kResolvedNet,
-        .realized = {.domains = kResolvedNetValues}},
-    ThroughWrapper{
-        .wrapper = support::LibraryDecl::kUnresolvedNet,
-        .realized = {.domains = kUnresolvedNetValues}},
-    ThroughWrapper{
-        .wrapper = support::LibraryDecl::kVariableReference,
-        .realized = {.domains = kVariableValues, .told = ToldNothing{}}}};
-// What keeps a sample of what it holds (LRM 16.5.1): armed to take one, and
-// read for the one it took.
-constexpr std::array kSampled{
+// The storage a wrapper stands for, where a wait on it enrols and where
+// arming it keeps what it holds in the Preponed region (LRM 16.5.1): a
+// variable is where its writes are told, a net keeps the member it shows its
+// value through where its value's type puts it, and a reference names the
+// member it was bound into.
+constexpr std::array kStorageStoodFor{
     ThroughWrapper{
         .wrapper = support::LibraryDecl::kCell,
         .realized = {.domains = kVariableValues}},
@@ -335,6 +330,23 @@ constexpr std::array kStores{
             {.domains = kWideIntegral, .told = ToldWidthMetadata{.after = 0}}},
     ThroughWrapper{
         .wrapper = support::LibraryDecl::kUnresolvedNetDriver,
+        .realized = {.domains = kUnresolvedNetValues}},
+    kThroughAReferenceToBytesOrAnObject,
+    kThroughAReferenceToWords,
+    kThroughAReferenceToALaidOutValue};
+// What a variable, a net or a reference held in the Preponed region (LRM
+// 16.5.1). A cell and a net hold a value of their own type, so they are told
+// nothing of it; a reference names a part of what holds it, and the part, as
+// it stood, is copied as a store through the reference takes it.
+constexpr std::array kSampledReads{
+    ThroughWrapper{
+        .wrapper = support::LibraryDecl::kCell,
+        .realized = {.domains = kVariableValues}},
+    ThroughWrapper{
+        .wrapper = support::LibraryDecl::kResolvedNet,
+        .realized = {.domains = kResolvedNetValues}},
+    ThroughWrapper{
+        .wrapper = support::LibraryDecl::kUnresolvedNet,
         .realized = {.domains = kUnresolvedNetValues}},
     kThroughAReferenceToBytesOrAnObject,
     kThroughAReferenceToWords,
@@ -633,6 +645,10 @@ auto RealizationsOf(RuntimeOp op) -> std::span<const RealizedFor> {
   switch (op) {
     case RuntimeOp::kCellRefer:
       return kForVariables;
+    case RuntimeOp::kResolvedNetRefer:
+      return kForResolvedNetsReferred;
+    case RuntimeOp::kUnresolvedNetRefer:
+      return kForUnresolvedNetsReferred;
     case RuntimeOp::kSharedCellMake:
       return kForCellsMade;
     case RuntimeOp::kDefault:
@@ -965,19 +981,18 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
 
     // The accesses a capability wrapper defines. Which wrapper the call acts
     // on decides both which family answers and which representation it answers
-    // in, so neither half is the call's own. Arming a cell and reading what it
-    // retained (LRM 16.5.1) are two more of them: what a sampled read yields is
-    // the wrapper's own decision about which of the two values it holds to
-    // answer with, which is the same operation on the same storage as an
-    // ordinary read.
+    // in, so neither half is the call's own. Arming what holds the storage and
+    // reading what it held in the Preponed region (LRM 16.5.1) are two more of
+    // them: a sampled read reads the storage an ordinary read reads, as it
+    // stood at another moment.
     case support::BuiltinFn::kInitialize:
       return NamedByWrapper{.realized = kInstalls};
     case support::BuiltinFn::kGet:
       return NamedByWrapper{.realized = kLoads};
     case support::BuiltinFn::kSampledGet:
-      return NamedByWrapper{.realized = kSampled};
+      return NamedByWrapper{.realized = kSampledReads};
     case support::BuiltinFn::kArmSampling:
-      return NamedByWrapper{.realized = kSampled};
+      return NamedByWrapper{.realized = kStorageStoodFor};
     // A takeover acts on the cell it covers and carries that cell's value, so
     // the wrapper it is reached through is what names the entry (LRM 10.6).
     case support::BuiltinFn::kBeginTakeover:
@@ -1003,7 +1018,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     // Each wrapper answers where a wait on it enrols, so the wrapper names the
     // entry.
     case support::BuiltinFn::kReportsTo:
-      return NamedByWrapper{.realized = kWaitedOn};
+      return NamedByWrapper{.realized = kStorageStoodFor};
 
     // A driver of a net resolving positions is attached over positions, and a
     // join relates positions of two nets, which carry no type, so one
@@ -1310,6 +1325,8 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kStop:
     case support::BuiltinFn::kExit:
     case support::BuiltinFn::kEnclosingScope:
+    case support::BuiltinFn::kScopesOfClassCount:
+    case support::BuiltinFn::kScopeOfClassAt:
     case support::BuiltinFn::kLoopBlocksAdd:
     case support::BuiltinFn::kLoopBlocksAt:
     case support::BuiltinFn::kSetScopePlace:
@@ -1403,6 +1420,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kHandStringToForeignCaller:
     case support::BuiltinFn::kClaimNamespaceInitialize:
     case support::BuiltinFn::kRegisterNamespace:
+    case support::BuiltinFn::kDesignRoot:
     case support::BuiltinFn::kCurrentExportScope:
     case support::BuiltinFn::kFindExportEntry:
     case support::BuiltinFn::kForeignTaskCall:
@@ -1554,6 +1572,18 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     // queue, and no value of the design (LRM 10.3.3).
     case support::BuiltinFn::kTimerBind:
     case support::BuiltinFn::kTimerArm:
+    // What a history of a read choosing its variable keeps is each variable it
+    // can choose whole, whatever its type, told where the variable is kept, so
+    // each of its operations is one function (LRM 16.9.3).
+    case support::BuiltinFn::kSampledHistoriesInstall:
+    case support::BuiltinFn::kSampledHistoriesInstallThrough:
+    case support::BuiltinFn::kSampledHistoriesKeep:
+    case support::BuiltinFn::kSampledHistoriesTake:
+    case support::BuiltinFn::kSampledHistoriesCommit:
+    case support::BuiltinFn::kSampledHistoriesAt:
+    // What an object keeps of a property is the whole of it, whatever its
+    // type, told where it is kept (LRM 16.5.1).
+    case support::BuiltinFn::kKeepSampledProperty:
     // Reading the C string a string carries. Only a string carries one, so the
     // operation's own name is the whole of what a symbol needs.
     case support::BuiltinFn::kStringCStr:

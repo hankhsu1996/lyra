@@ -665,6 +665,45 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "sampled_history_at",
           .declaration = Method{"At"},
           .takes_the_location = false};
+    case BuiltinFn::kSampledHistoriesInstall:
+      return {
+          .name = "sampled_histories_install",
+          .declaration = Method{"Install"},
+          .takes_the_location = false};
+    case BuiltinFn::kSampledHistoriesInstallThrough:
+      return {
+          .name = "sampled_histories_install_through",
+          .declaration = Method{"InstallThrough"},
+          .takes_the_location = false};
+    case BuiltinFn::kSampledHistoriesKeep:
+      return {
+          .name = "sampled_histories_keep",
+          .declaration = Method{"Keep"},
+          .type_parameters = TypeParameters::kOne,
+          .takes_the_location = false,
+          .answer_told = AnswerTold::kTypeCalledAt};
+    case BuiltinFn::kSampledHistoriesTake:
+      return {
+          .name = "sampled_histories_take",
+          .declaration = Method{"Take"},
+          .takes_the_location = false};
+    case BuiltinFn::kSampledHistoriesCommit:
+      return {
+          .name = "sampled_histories_commit",
+          .declaration = Method{"Commit"},
+          .takes_the_location = false};
+    case BuiltinFn::kSampledHistoriesAt:
+      return {
+          .name = "sampled_histories_at",
+          .declaration = Method{"At"},
+          .takes_the_location = false};
+    case BuiltinFn::kKeepSampledProperty:
+      return {
+          .name = "keep_sampled_property",
+          .declaration = RuntimeFunction("KeepSampledProperty"),
+          .type_parameters = TypeParameters::kOne,
+          .takes_the_location = false,
+          .answer_told = AnswerTold::kTypeCalledAt};
     case BuiltinFn::kEvaluationAttemptsInstall:
       return {
           .name = "evaluation_attempts_install",
@@ -2231,6 +2270,18 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "enclosing_scope",
           .declaration = Method{"EnclosingScope"},
           .takes_the_location = false};
+    case BuiltinFn::kScopesOfClassCount:
+      return {
+          .name = "scopes_of_class_count",
+          .declaration = RuntimeFunction("ScopesOfClassCount"),
+          .takes_the_runtime_handle = true,
+          .takes_the_location = false};
+    case BuiltinFn::kScopeOfClassAt:
+      return {
+          .name = "scope_of_class_at",
+          .declaration = RuntimeFunction("ScopeOfClassAt"),
+          .takes_the_runtime_handle = true,
+          .takes_the_location = false};
     case BuiltinFn::kLoopBlocksAdd:
       return {
           .name = "loop_blocks_add",
@@ -3277,6 +3328,12 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "register_namespace",
           .declaration = RuntimeFunction("RegisterNamespace"),
+          .takes_the_runtime_handle = true,
+          .takes_the_location = false};
+    case BuiltinFn::kDesignRoot:
+      return {
+          .name = "design_root",
+          .declaration = RuntimeFunction("DesignRoot"),
           .takes_the_runtime_handle = true,
           .takes_the_location = false};
     case BuiltinFn::kToInt64:

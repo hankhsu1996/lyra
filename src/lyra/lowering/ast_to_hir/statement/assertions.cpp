@@ -34,7 +34,6 @@
 #include "lyra/hir/expr_builders.hpp"
 #include "lyra/lowering/ast_to_hir/accesses.hpp"
 #include "lyra/lowering/ast_to_hir/inferred_clocking.hpp"
-#include "lyra/lowering/ast_to_hir/sampled_reads.hpp"
 #include "lyra/lowering/ast_to_hir/statement/timing.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/source/span_id.hpp"
@@ -381,18 +380,6 @@ auto LowerSequenceExpr(
     const slang::ast::AssertionExpr& expr, source::Span enclosing)
     -> diag::Result<hir::SequenceExpr>;
 
-// LRM 16.5.1: an expression an assertion reads is evaluated over the sampled
-// value of each variable it names, so what it reads is armed where the
-// assertion is read, as a sampled value function arms what its operand reads.
-auto LowerSampledExpr(
-    ProcessLowerer& proc, const WalkFrame& frame,
-    const slang::ast::Expression& expr, source::Span span)
-    -> diag::Result<hir::Expr> {
-  auto armed = ArmSampledReads(proc.Owner(), frame, expr, span);
-  if (!armed) return std::unexpected(std::move(armed.error()));
-  return proc.LowerExpr(expr, frame);
-}
-
 // The local variables an instance declares (LRM 16.10), declared for the body
 // it is entered into: what sets them where a thread enters the instance, and
 // what each `inout` or `output` formal hands back to the actual written for it
@@ -457,7 +444,7 @@ auto LowerLocalArguments(
           "formal that is a local variable (LRM 16.8.2)");
     }
     const hir::ProceduralVarId local = local_of(*formal);
-    auto value = LowerSampledExpr(proc, caller, **actual, span);
+    auto value = proc.LowerExpr(**actual, caller.ReadingSampledValues());
     if (!value) return std::unexpected(std::move(value.error()));
     arguments.push_back(
         hir::LocalArgument{
@@ -492,7 +479,7 @@ auto DeclareInstanceLocals(
     if (var->formalPort == nullptr) {
       const slang::ast::Expression* init = var->getInitializer();
       if (init == nullptr) continue;
-      auto value = LowerSampledExpr(proc, entered, *init, span);
+      auto value = proc.LowerExpr(*init, entered.ReadingSampledValues());
       if (!value) return std::unexpected(std::move(value.error()));
       declared.initializers.push_back(AddAssignment(
           entered, reference, entered.Exprs().Add(*std::move(value)), at));
@@ -562,12 +549,12 @@ auto InstantiateSequence(
 // of the match.
 auto LowerMatchItems(
     ProcessLowerer& proc, const WalkFrame& frame,
-    std::span<const slang::ast::Expression* const> written, source::Span span)
+    std::span<const slang::ast::Expression* const> written)
     -> diag::Result<std::vector<hir::MatchItem>> {
   std::vector<hir::MatchItem> items;
   items.reserve(written.size());
   for (const slang::ast::Expression* item : written) {
-    auto lowered = LowerSampledExpr(proc, frame, *item, span);
+    auto lowered = proc.LowerExpr(*item, frame.ReadingSampledValues());
     if (!lowered) return std::unexpected(std::move(lowered.error()));
     StopsBeforeItsEnd stops;
     item->visit(stops);
@@ -662,9 +649,9 @@ auto LowerThroughout(
         "LowerThroughout: the left operand of 'throughout' is an expression "
         "(LRM 16.9.9)");
   }
-  auto condition_or = LowerSampledExpr(
-      proc, frame, binary.left.as<slang::ast::SimpleAssertionExpr>().expr,
-      span);
+  auto condition_or = proc.LowerExpr(
+      binary.left.as<slang::ast::SimpleAssertionExpr>().expr,
+      frame.ReadingSampledValues());
   if (!condition_or) return std::unexpected(std::move(condition_or.error()));
   auto sequence_or = LowerSequenceExpr(proc, frame, binary.right, span);
   if (!sequence_or) return std::unexpected(std::move(sequence_or.error()));
@@ -682,7 +669,7 @@ auto LowerBooleanSequence(
     ProcessLowerer& proc, const WalkFrame& frame,
     const slang::ast::SimpleAssertionExpr& simple, source::Span span)
     -> diag::Result<hir::SequenceExpr> {
-  auto condition_or = LowerSampledExpr(proc, frame, simple.expr, span);
+  auto condition_or = proc.LowerExpr(simple.expr, frame.ReadingSampledValues());
   if (!condition_or) return std::unexpected(std::move(condition_or.error()));
   const hir::ExprId condition = frame.Exprs().Add(*std::move(condition_or));
   if (simple.repetition.has_value()) {
@@ -741,7 +728,7 @@ auto LowerSequenceExpr(
       const auto& with = expr.as<slang::ast::SequenceWithMatchExpr>();
       auto inner_or = LowerSequenceExpr(proc, frame, with.expr, span);
       if (!inner_or) return std::unexpected(std::move(inner_or.error()));
-      auto items_or = LowerMatchItems(proc, frame, with.matchItems, span);
+      auto items_or = LowerMatchItems(proc, frame, with.matchItems);
       if (!items_or) return std::unexpected(std::move(items_or.error()));
       return ApplyRepetition(
           frame,
@@ -788,7 +775,7 @@ auto LowerSequenceExpr(
       auto operand_or = LowerSequenceExpr(proc, frame, first.seq, span);
       if (!operand_or) return std::unexpected(std::move(operand_or.error()));
       // The items run at the matches `first_match` keeps (LRM 16.9.8).
-      auto items_or = LowerMatchItems(proc, frame, first.matchItems, span);
+      auto items_or = LowerMatchItems(proc, frame, first.matchItems);
       if (!items_or) return std::unexpected(std::move(items_or.error()));
       return WithMatchItems(
           frame,
@@ -978,7 +965,7 @@ auto LowerConditionalProperty(
     hir::Strength strength, source::Span span)
     -> diag::Result<hir::PropertyExpr> {
   auto condition_or =
-      LowerSampledExpr(proc, frame, conditional.condition, span);
+      proc.LowerExpr(conditional.condition, frame.ReadingSampledValues());
   if (!condition_or) return std::unexpected(std::move(condition_or.error()));
   auto then_or =
       AddPropertyOperand(proc, frame, conditional.ifExpr, strength, span);
@@ -999,7 +986,8 @@ auto LowerCaseProperty(
     ProcessLowerer& proc, const WalkFrame& frame,
     const slang::ast::CaseAssertionExpr& case_property, hir::Strength strength,
     source::Span span) -> diag::Result<hir::PropertyExpr> {
-  auto subject_or = LowerSampledExpr(proc, frame, case_property.expr, span);
+  auto subject_or =
+      proc.LowerExpr(case_property.expr, frame.ReadingSampledValues());
   if (!subject_or) return std::unexpected(std::move(subject_or.error()));
   std::vector<hir::PropertyCaseItem> items;
   items.reserve(case_property.items.size());
@@ -1007,7 +995,7 @@ auto LowerCaseProperty(
     hir::PropertyCaseItem item{.labels = {}, .property = {}};
     item.labels.reserve(group.expressions.size());
     for (const slang::ast::Expression* label : group.expressions) {
-      auto label_or = LowerSampledExpr(proc, frame, *label, span);
+      auto label_or = proc.LowerExpr(*label, frame.ReadingSampledValues());
       if (!label_or) return std::unexpected(std::move(label_or.error()));
       item.labels.push_back(frame.Exprs().Add(*std::move(label_or)));
     }
@@ -1129,7 +1117,8 @@ auto LowerAbort(
     ProcessLowerer& proc, const WalkFrame& frame,
     const slang::ast::AbortAssertionExpr& abort, hir::Strength strength,
     source::Span span) -> diag::Result<hir::PropertyExpr> {
-  auto condition_or = LowerSampledExpr(proc, frame, abort.condition, span);
+  auto condition_or =
+      proc.LowerExpr(abort.condition, frame.ReadingSampledValues());
   if (!condition_or) return std::unexpected(std::move(condition_or.error()));
   const hir::ExprId condition = frame.Exprs().Add(*std::move(condition_or));
   std::vector<hir::StaticPrefix> sensitivity;

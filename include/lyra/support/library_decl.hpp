@@ -164,6 +164,11 @@ enum class LibraryDecl : std::uint8_t {
   // expression. Its argument is the type of the values it keeps; how far back
   // it reaches is fixed by filling it, so it is no argument.
   kSampledHistory,
+  // LRM 16.9.3 what the ticks of one clocking event settled for a read whose
+  // variable is chosen where the read is made: each variable it can choose,
+  // whole -- a member of each instance a virtual interface can name (LRM
+  // 25.9) -- which no single type states.
+  kSampledHistories,
   // LRM 16.14.1 what one concurrent assertion has in flight: an attempt per
   // tick its clock reached and has not answered, and those matured and not
   // yet begun. An attempt's closure is made in the storage it hands out and
@@ -555,6 +560,10 @@ struct LibraryDeclData {
   std::span<const LibraryAccess> accesses;
   std::optional<DereferenceReaches> dereference;
   bool borrows;
+  // Whether a reference built over one names the value it holds rather than
+  // one itself, as a reference to a variable names its value (LRM 13.5.2) and
+  // one to a net the value the net shows (LRM 23.3.3).
+  bool lent_as_its_value;
   std::optional<NetDriving> driving;
   // Whether one is a pointer, a value of which refers into what it is built
   // from.
@@ -880,6 +889,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .accesses = {},
         .dereference = std::nullopt,
         .borrows = false,
+        .lent_as_its_value = false,
         .driving = std::nullopt,
         .category = category,
         .holding = OwnObject{.entries = entries, .by_value = storage},
@@ -911,6 +921,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .accesses = {},
         .dereference = std::nullopt,
         .borrows = false,
+        .lent_as_its_value = false,
         .driving = std::nullopt,
         .category = category,
         .holding = StorageElsewhere{},
@@ -954,6 +965,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .accesses = {},
         .dereference = std::nullopt,
         .borrows = false,
+        .lent_as_its_value = false,
         .driving = std::nullopt,
         .category = LifetimeCategory::kNotAPointer,
         .holding = OwnObject{.entries = entries, .by_value = std::nullopt},
@@ -1059,6 +1071,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .accesses = {},
         .dereference = std::nullopt,
         .borrows = false,
+        .lent_as_its_value = false,
         .driving = std::nullopt,
         .category = LifetimeCategory::kNotAPointer,
         .holding = LaidOutByType{.storage = storage, .implements = traits},
@@ -1090,6 +1103,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .accesses = {},
         .dereference = std::nullopt,
         .borrows = false,
+        .lent_as_its_value = false,
         .driving = std::nullopt,
         .category = LifetimeCategory::kNotAPointer,
         .holding = DomainObject{.domain = domain, .storage = storage},
@@ -1115,6 +1129,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     declaration.params = kOneValue;
     declaration.accesses = accesses;
     declaration.dereference = DereferenceReaches::kStorage;
+    declaration.lent_as_its_value = true;
     declaration.cpp_spelling_takes_args = true;
     declaration.value_type_told_where_built = true;
     return declaration;
@@ -1164,6 +1179,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         .accesses = {},
         .dereference = std::nullopt,
         .borrows = false,
+        .lent_as_its_value = false,
         .driving = std::nullopt,
         .category = LifetimeCategory::kNotAPointer,
         .holding =
@@ -1277,6 +1293,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           .accesses = {},
           .dereference = std::nullopt,
           .borrows = false,
+          .lent_as_its_value = false,
           .driving = std::nullopt,
           .category = LifetimeCategory::kNotAPointer,
           .holding =
@@ -1601,6 +1618,12 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         return declaration;
       }();
       return &kSampledHistory;
+    }
+    case LibraryDecl::kSampledHistories: {
+      static constexpr LibraryDeclData kSampledHistories = kKeptObject(
+          "sampled value histories of the variables a read can choose",
+          "sampled_histories", "lyra::runtime::SampledHistories");
+      return &kSampledHistories;
     }
     case LibraryDecl::kEvaluationAttempts: {
       static constexpr LibraryDeclData kEvaluationAttempts = [] {

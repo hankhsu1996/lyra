@@ -1658,6 +1658,10 @@ void RegisterNamespace(
   AsRuntime(runtime).RegisterNamespace(*scope_declarations);
 }
 
+auto DesignRoot(RuntimeEffects& runtime) -> Scope* {
+  return &AsRuntime(runtime).DesignRoot();
+}
+
 void LeaveStaticInit(RuntimeEffects& runtime) {
   AsRuntime(runtime).LeaveNoThread();
 }

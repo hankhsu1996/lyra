@@ -415,6 +415,15 @@ auto LowerBuiltinMethodCall(
     Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
     const hir::BuiltinMethodRef& b, mir::TypeId result_type)
     -> diag::Result<mir::Expr> {
+  // What a triggered state was at an earlier tick is sampled in the Postponed
+  // region of that tick (LRM 16.5.1), which no history takes.
+  if (b.method == support::BuiltinFn::kTriggered &&
+      !frame.prior_ticks.empty()) {
+    return diag::Fail(
+        frame.span, diag::DiagCode::kUnsupportedExpressionForm,
+        "a value at an earlier tick of an event's or a sequence's triggered "
+        "state is not yet supported");
+  }
   const support::RuntimeEntry entry = support::RuntimeEntryOf(b.method);
   // LRM 7.9.4 -- 7.9.7 traversal answers with two values and has to place one
   // of them, so it is not the plain member call the generic path below builds

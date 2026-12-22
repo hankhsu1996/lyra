@@ -458,6 +458,8 @@ auto BringUpEntrySymbol(std::string_view unit_name, mir::BringUpEntry entry)
       return lir::NamespaceStorageInstallSymbol(unit_name);
     case mir::BringUpEntry::kInitializeStorage:
       return lir::NamespaceStorageInitializeSymbol(unit_name);
+    case mir::BringUpEntry::kActivate:
+      return lir::NamespaceActivateSymbol(unit_name);
   }
   throw InternalError("mir_to_lir: unknown bring-up entry");
 }

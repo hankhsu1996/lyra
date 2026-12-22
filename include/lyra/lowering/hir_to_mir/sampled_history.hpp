@@ -7,8 +7,9 @@
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/sampled_places.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
-#include "lyra/mir/callable_id.hpp"
+#include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/source/span_id.hpp"
@@ -17,27 +18,42 @@ namespace lyra::lowering::hir_to_mir {
 
 class StructuralScopeLowerer;
 
-// A process keeping one history, for the scope to start with the others it
-// runs, and where the call it keeps the history for is written.
+// Arms, in `activate_frame`'s block, each place the code of the scope `scope`
+// lowers reads the sampled value of (LRM 16.5.1, 16.9.3). A cell answers for a
+// sampled value only once armed, and what arming installs is its default
+// sampled value -- for a static variable, the value its declaration assigns.
+// That value is in the cell once every initializer in the design has run,
+// which is what puts this at activation rather than beside the initializer
+// itself: a cell reached across an instance boundary is one the scope cannot
+// order itself against. Every read of the scope's code is lowered before this
+// runs, since each states the places it reads as it is lowered, and what reads
+// a sampled value at activation comes after it.
+void ArmSampledPlaces(
+    const StructuralScopeLowerer& scope, const WalkFrame& activate_frame,
+    const SampledPlaces& places);
+
+// The code of a process keeping one history, for whatever runs the code
+// reading the history to take as its own and start with the others it runs,
+// and where the call it keeps the history for is written.
 struct HistorySampler {
-  mir::CallableId body;
+  mir::CallableCode code;
   source::SpanId written_at;
 };
 
 // Keeps what every sampled value function `reader` lowers declares it keeps
-// (LRM 16.9.3): a process of the instance per function, which at each tick of
-// its clock takes each kept piece's sampled value and records it in the
-// Postponed region of that step, so a reader in the step never sees that tick;
-// and, where the design activates, each history filled with what the piece is
-// before any tick, which is its default sampled value (LRM 16.5.1). The
-// sampling those pieces read is armed before this runs. Each process is
-// declared by the class `ctor_frame` constructs, which is `scope`'s. A history
-// holding what is not yet supported is reported into `scope`, and the others
-// are still kept.
+// (LRM 16.9.3): a process per function, which at each tick of its clock takes
+// each kept piece's sampled value and records it in the Postponed region of
+// that step, so a reader in the step never sees that tick; and, in
+// `activate_frame`'s block, each history filled with what the piece is before
+// any tick, which is its default sampled value (LRM 16.5.1). The sampling
+// those pieces read is armed before this runs. Each process runs on the object
+// `ctor_frame` stands on, or on none where it stands in a namespace. Each
+// history answers on its own: its process, or why it is not yet supported.
 template <ExprLowerer Lowerer>
 [[nodiscard]] auto KeepSampledHistories(
-    StructuralScopeLowerer& scope, Lowerer& reader, const WalkFrame& ctor_frame,
-    const WalkFrame& activate_frame) -> std::vector<HistorySampler>;
+    Lowerer& reader, const WalkFrame& ctor_frame,
+    const WalkFrame& activate_frame)
+    -> std::vector<diag::Result<HistorySampler>>;
 
 // Where `expr` is a piece the outermost of `frame`'s prior ticks keeps, read
 // through the rest, what that history holds of it; nothing elsewhere.

@@ -133,7 +133,6 @@ class DumpWatch;
 class ProgramThreads;
 class PropertyEvaluation;
 class Reaction;
-class SampledValue;
 class SourceFollower;
 class WatchingAwaiter;
 
@@ -159,8 +158,8 @@ class WatchingAwaiter;
 class Observer {
  public:
   using Kind = std::variant<
-      WatchingAwaiter*, Reaction*, SampledValue*, SourceFollower*,
-      ProgramThreads*, PropertyEvaluation*, DumpWatch*, CallbackWatch*>;
+      WatchingAwaiter*, Reaction*, SourceFollower*, ProgramThreads*,
+      PropertyEvaluation*, DumpWatch*, CallbackWatch*>;
 
   Observer() = default;
 
@@ -369,7 +368,6 @@ struct WaitMembership : IntrusiveListNode<WaitMembership> {
               return QueuedByReaching(*follower);
             },
             [](WatchingAwaiter*) -> Queued { return std::nullopt; },
-            [](SampledValue*) -> Queued { return std::nullopt; },
             [](ProgramThreads*) -> Queued { return std::nullopt; },
             [](PropertyEvaluation*) -> Queued { return std::nullopt; },
             [](DumpWatch*) -> Queued { return std::nullopt; },

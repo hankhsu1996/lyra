@@ -254,15 +254,6 @@ struct AdmitsLocal
     : std::bool_constant<
           AdmitsVariable<T>::value || std::is_same_v<T, value::BitVec>> {};
 
-// A history is kept over every variable type but a reference owning nothing,
-// whose value is the address it carries (LRM 6.14), which no sampled read can
-// answer across.
-template <typename T>
-struct AdmitsHistory
-    : std::bool_constant<
-          AdmitsVariable<T>::value && !std::is_same_v<T, value::UnmanagedRef>> {
-};
-
 // A net is a declared net or an input port of no port kind (LRM 23.2.2.3), so
 // it holds what such a port may be declared as: a value a net holds, but not a
 // value of any type, which no declaration names, nor a reference owning
@@ -402,8 +393,12 @@ auto LayoutOf(
                 return NotRealized<ObjectLayout>();
               }
             });
+            // A history is kept over every variable type, a reference owning
+            // nothing included: a chandle is one, which an assertion may not
+            // read (LRM 16.6), and so is a virtual interface, whose past value
+            // a read reaches a member through (LRM 16.9.3, 25.9).
             if (m.decl == support::LibraryDecl::kSampledHistory) {
-              found = StorageOver<SampledHistory, AdmitsHistory>(m.domain);
+              found = StorageOver<SampledHistory, AdmitsVariable>(m.domain);
             }
             if (!found.has_value()) {
               throw InternalError(

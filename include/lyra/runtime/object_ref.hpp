@@ -7,6 +7,10 @@
 #include "lyra/runtime/class_definition.hpp"
 #include "lyra/value/object_ref.hpp"
 
+namespace lyra::value {
+class ValueType;
+}  // namespace lyra::value
+
 namespace lyra::runtime {
 
 class RandomizationModes;
@@ -61,17 +65,45 @@ class GcObject : public ObjectHeader,
   // told once it has expired, never while it is being destroyed.
   [[nodiscard]] auto Expiry() -> IntrusiveHList<WaitMembership>&;
 
-  // Whether a write to one of this object's properties has anyone to tell.
+  // Whether a write to one of this object's properties has anyone to tell, or
+  // anything to keep before it lands.
   [[nodiscard]] auto Watched() const -> bool;
 
   // Whether a write to one of this object's properties has nothing to do but
-  // store, because no wait has ever reached the object. Written here, and
-  // forced inline, because every such write asks it first; an object a wait
-  // once reached answers no, and the write then asks whether one is enrolled
-  // still.
+  // store, because no wait has ever reached the object and nothing samples
+  // its properties. Written here, and forced inline, because every such write
+  // asks it first; an object a wait once reached answers no, and the write
+  // then asks whether one is enrolled still.
   [[nodiscard, gnu::always_inline]] auto Quiet() const -> bool {
     return watchers_ == nullptr;
   }
+
+  // Has the object keep, from now on, what each property the bodies of a class
+  // of its lineage read the sampled value of held before each time slot first
+  // writes the object (LRM 16.5.1), where one of them reads one; asked as the
+  // object is made, before its constructor runs. The object did not exist in
+  // the Preponed region of the slot it is made in, and what it holds before
+  // its constructor writes anything, its type's default in each property,
+  // stands for what it held there.
+  void StartSampling();
+
+  // Whether the object keeps what its sampled properties held.
+  [[nodiscard]] auto Samples() const -> bool;
+
+  // A write to one of this object's properties is about to land. The first
+  // of a time slot has the object keep what its sampled properties hold, which
+  // is what they held in the slot's Preponed region.
+  void BeforeWrite();
+
+  // Keeps what the property lying at `property`, a value of `type`, holds now,
+  // unless the current slot kept it already. Asked only while the object
+  // keeps its sampled properties.
+  void KeepSampled(const void* property, const value::ValueType& type);
+
+  // Where what the part of a property lying at `storage` held in the Preponed
+  // region of the current time slot lies: what the object kept, where a write
+  // in the slot kept it, and `storage` itself otherwise.
+  [[nodiscard]] auto Preponed(const void* storage) const -> const void*;
 
   // Which of this object's random variables and constraint blocks are on (LRM
   // 18.8, 18.9) and where each `randc` variable is in its cycle (LRM 18.4.2),
@@ -97,8 +129,9 @@ class GcObject : public ObjectHeader,
   [[nodiscard]] auto TakeCreatorsShare() -> std::shared_ptr<GcObject>;
 
  private:
-  // What waits on this object, made when a wait first reaches it, since most
-  // objects are never waited on.
+  // What waits on this object, and what it keeps for the sampled reads of its
+  // class, made when a wait first reaches it or as it is made, since most
+  // objects are never waited on and most classes sample nothing.
   struct Watchers;
 
   [[nodiscard]] auto WatchersOf() -> Watchers&;

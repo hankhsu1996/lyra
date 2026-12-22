@@ -1,7 +1,9 @@
 #include "lyra/lowering/hir_to_mir/class_decl_lowerer.hpp"
 
+#include <algorithm>
 #include <expected>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <span>
@@ -13,6 +15,8 @@
 
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/translation.hpp"
+#include "lyra/diag/diag_code.hpp"
+#include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/class_decl.hpp"
 #include "lyra/hir/class_ref.hpp"
 #include "lyra/hir/param_direction.hpp"
@@ -31,8 +35,12 @@
 #include "lyra/lowering/hir_to_mir/covergroup_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/declared_initial_value.hpp"
 #include "lyra/lowering/hir_to_mir/declared_scope.hpp"
+#include "lyra/lowering/hir_to_mir/kept_piece.hpp"
+#include "lyra/lowering/hir_to_mir/object_change.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
+#include "lyra/lowering/hir_to_mir/sampled_history.hpp"
+#include "lyra/lowering/hir_to_mir/sampled_places.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
@@ -476,6 +484,30 @@ auto ClassDeclLowerer::DeclareShape(ClassShape* declaring_shape)
     }
     return ClassStorage{.owner = class_id_, .shape = &shape};
   }();
+  // What a sampled value function keeps is filled by a process started where
+  // its home is brought up, which a run-time class has no step for.
+  if (std::holds_alternative<RunTimeClassStorage>(class_storage)) {
+    const auto keeps = [&](const hir::SubroutineDecl& body) {
+      return std::ranges::any_of(
+          SampledValueCalls(body.body.exprs), [&](hir::ExprId call) {
+            return !KeptPieces(body.body, call).empty();
+          });
+    };
+    const hir::SubroutineDecl* keeping =
+        keeps(hir_class.constructor) ? &hir_class.constructor : nullptr;
+    for (const hir::MethodId id : hir_class.methods.Ids()) {
+      if (keeps(hir_class.methods.Get(id))) {
+        keeping = &hir_class.methods.Get(id);
+      }
+    }
+    if (keeping != nullptr) {
+      return diag::Fail(
+          keeping->span, diag::DiagCode::kUnsupportedExpressionForm,
+          "a sampled value function reading as of an earlier tick, in a "
+          "method of a package's class specialized by a type an instance "
+          "declares, is not yet supported");
+    }
+  }
 
   // What the class keeps (LRM 8.9, 6.21) takes its cells in the order its list
   // places it, recorded as the loop goes. That pool also takes what the
@@ -974,6 +1006,38 @@ void ClassDeclLowerer::DefineCopy(
   }
 }
 
+// Each property the class's own bodies read the sampled value of, kept as it
+// stands; the library calls this body for each class of an object's lineage,
+// and the object keeps a property two of them read once.
+auto ClassDeclLowerer::SampledKeeping(
+    const WalkFrame& declaring_frame, mir::Class& mir_class,
+    const SampledProperties& sampled) const -> mir::CallableCode {
+  UnitLowerer& unit_lowerer = *owner_;
+  const hir::ClassRegistry& classes = unit_lowerer.Hir().classes;
+  const ClassShape& shape = unit_lowerer.GetClassShape(class_id_);
+  const auto make_frame = [&](ScopeChainNode& link) {
+    return BodyFrame(declaring_frame, mir_class, link);
+  };
+  HookBody body(
+      unit_lowerer, hir_class_->span, shape, make_frame, std::nullopt, false);
+  mir::CompilationUnit& unit = body.Unit();
+  mir::Builder block = body.Block();
+  for (const hir::ClassPropertyTarget& property : sampled.Properties()) {
+    const mir::TypeId type =
+        unit_lowerer.TranslateType(classes.Declaration(property.owner)
+                                       .properties.Get(property.field)
+                                       .type);
+    body.Run(
+        mir::Direct{
+            .target = support::BuiltinFn::kKeepSampledProperty,
+            .type_arguments = {type}},
+        {PropertyReference(
+            unit, block, body.Self(),
+            unit_lowerer.TranslateClassPropertyTarget(property), type)});
+  }
+  return body.Finish();
+}
+
 auto ClassDeclLowerer::DefineRunTimeClassBodies(
     const WalkFrame& declaring_frame, mir::Class& mir_class,
     CompiledClassCode& compiled) const -> diag::Result<void> {
@@ -1153,6 +1217,10 @@ auto ClassDeclLowerer::DefineRunTimeClassBodies(
 
 void ClassDeclLowerer::PopulateBodies(
     WalkFrame declaring_frame, StorageBringUp owner_bring_up) {
+  // Every body below states the properties it reads the sampled value of, so
+  // what the class's objects keep is known once the last of them is lowered.
+  SampledProperties sampled_properties;
+  declaring_frame = declaring_frame.WithSampledProperties(sampled_properties);
   UnitLowerer& unit_lowerer = *owner_;
   const hir::ClassDecl& hir_class = *hir_class_;
   const hir::ClassDeclaration& declared = Declared();
@@ -1465,6 +1533,20 @@ void ClassDeclLowerer::PopulateBodies(
     }
   }
 
+  // Every body is lowered, so the properties they read the sampled value of
+  // are all known: the class answers keeping them with a body of its own,
+  // which no other unit takes a place for, since what a class's bodies read
+  // is no part of what it declares. It needs nothing of the scope declaring
+  // the class, so a class whose code a scope's body holds keeps it with the
+  // class all the same.
+  const auto keep_sampled = [&](mir::Class& into) {
+    if (sampled_properties.Properties().empty()) return;
+    const mir::CallableId keeping = unit_lowerer.Unit().AddClassCallable(
+        class_id_, std::nullopt,
+        SampledKeeping(declaring_frame, mir_class, sampled_properties));
+    into.library_callbacks.emplace(
+        support::LibraryCallback::kClassKeepSampled, keeping);
+  };
   // A class a design element's unit declares keeps its code in the body
   // realizing the scope declaring it, and is itself stated alike by every
   // body stating it.
@@ -1473,13 +1555,37 @@ void ClassDeclLowerer::PopulateBodies(
         unit_lowerer, class_id_, std::move(compiled), declaring_frame,
         declaring_scope_->PublishedClassId());
     if (!unit_lowerer.Unit().classes.IsDefined(class_id_)) {
-      unit_lowerer.Unit().DefineClass(
-          class_id_, StateClassFromDeclaration(unit_lowerer, hir_class_id_));
+      mir::Class stated =
+          StateClassFromDeclaration(unit_lowerer, hir_class_id_);
+      keep_sampled(stated);
+      unit_lowerer.Unit().DefineClass(class_id_, std::move(stated));
     }
     return;
   }
+  if (unit_lowerer.Unit().classes.IsDefined(class_id_)) return;
+  keep_sampled(mir_class);
   DefineCompiledClass(
       unit_lowerer, class_id_, std::move(mir_class), std::move(compiled));
+}
+
+auto ClassDeclLowerer::KeepSampledHistories(
+    const WalkFrame& ctor_frame, const WalkFrame& activate_frame) const
+    -> std::vector<diag::Result<HistorySampler>> {
+  std::vector<diag::Result<HistorySampler>> samplers;
+  const auto keep = [&](const hir::SubroutineDecl& body,
+                        const StaticCellBindings& statics) {
+    ProcessLowerer reader(
+        *owner_, declaring_scope_, body.body, body.root_stmt, ctor_frame,
+        scopes_, statics);
+    std::ranges::move(
+        hir_to_mir::KeepSampledHistories(reader, ctor_frame, activate_frame),
+        std::back_inserter(samplers));
+  };
+  for (const hir::MethodId id : hir_class_->methods.Ids()) {
+    keep(hir_class_->methods.Get(id), method_statics_.Get(id));
+  }
+  keep(hir_class_->constructor, ctor_static_bindings_);
+  return samplers;
 }
 
 }  // namespace lyra::lowering::hir_to_mir

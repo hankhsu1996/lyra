@@ -302,6 +302,24 @@ enum class BuiltinFn : std::uint16_t {
   kSampledHistoryInstall,
   kSampledHistoryPush,
   kSampledHistoryAt,
+  // LRM 16.9.3 the history of a read whose variable is chosen where it is
+  // made, which keeps each variable it can choose, whole. `Install` fixes how
+  // far back it reaches, directly or, for `InstallThrough`, through another
+  // such history; `Keep` keeps one variable, whose default sampled value is
+  // what it holds once armed; `Take` takes each kept variable at a tick and
+  // `Commit` records it in the Postponed region; `At` answers with what the
+  // part a reference names held at the tick a read names.
+  kSampledHistoriesInstall,
+  kSampledHistoriesInstallThrough,
+  kSampledHistoriesKeep,
+  kSampledHistoriesTake,
+  kSampledHistoriesCommit,
+  kSampledHistoriesAt,
+  // LRM 16.5.1 what a property of an object, named by a reference to it, held
+  // before the first write of the current time slot, kept by the object for
+  // the sampled reads of its class's bodies to answer for the rest of the
+  // slot.
+  kKeepSampledProperty,
   // LRM 16.14.1 concurrent assertion evaluation, reached through the storage
   // that holds one property's attempts. `Install` fixes the property's program
   // and the assertion's control (LRM 20.11). `Bind` gives a static assertion
@@ -1186,6 +1204,13 @@ enum class BuiltinFn : std::uint16_t {
   // or past the topmost a top-level instance of it. Called once per reference
   // in the resolve phase.
   kEnclosingScope,
+  // The scopes of the design hierarchy whose class is the one handed in or
+  // extends it, in the tree's order: how many there are, and the one at a
+  // position among them. What a name reaching a member through a virtual
+  // interface of that class can name (LRM 25.9), asked where the design
+  // activates.
+  kScopesOfClassCount,
+  kScopeOfClassAt,
   // The blocks one loop generate built, the receiver (LRM 27.4): filing the
   // block built where the index stood at the value handed in, as the object
   // holding the loop builds it, and the block a hierarchical name reaching
@@ -1715,6 +1740,9 @@ enum class BuiltinFn : std::uint16_t {
   // A namespace's storage is being installed, so the run holds it among the
   // objects the design brought up (LRM 37.10), with what it states of itself.
   kRegisterNamespace,
+  // The scope at the root of the design, which runs a process code of a
+  // namespace needs, a namespace having no instance to run one (LRM 26.2).
+  kDesignRoot,
   // An integral value read out as a machine integer, which a position, a
   // count or a C argument is computed in.
   kToInt64,
@@ -2161,9 +2189,10 @@ enum class AnswerTold : std::uint8_t {
   // or z, where its operands fix neither: a stream of bits as wide as what the
   // value it is asked of holds (LRM 6.24.3).
   kIntegralExtent,
-  // The type the call is made at, which a value it answers keeps and nothing
-  // it is handed states: the type of the variable a reference names, which a
-  // value of any type sees it as (LRM 15.4.9).
+  // The type the call is made at, which nothing it is handed states and which
+  // a value it answers or keeps is of: the type of the variable a reference
+  // names, which a value of any type sees it as (LRM 15.4.9), or whose past
+  // values a history keeps (LRM 16.9.3).
   kTypeCalledAt,
 };
 

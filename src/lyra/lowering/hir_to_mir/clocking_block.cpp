@@ -343,7 +343,7 @@ auto LowerClockingSampler(
   const hir::ClockingBlockDecl& block = hir_scope.clocking_blocks.Get(id);
   const ClockingFields& fields = lowerer.ClockingFieldsOf(id);
   return ScopeExecution(
-      lowerer, ctor_frame, block.span,
+      lowerer.Owner(), ctor_frame, block.span,
       [&](const WalkFrame& each) -> diag::Result<void> {
         mir::Builder each_block = each.Builder();
         auto waited =
@@ -403,7 +403,7 @@ auto LowerClockingFollower(
   const mir::ClassFieldTarget copy =
       *lowerer.ClockingFieldsOf(id).clockvars.Get(clockvar).copy;
   return ScopeExecution(
-      lowerer, ctor_frame, followed.span,
+      lowerer.Owner(), ctor_frame, followed.span,
       [&](const WalkFrame& each) -> diag::Result<void> {
         mir::Builder each_block = each.Builder();
         auto value =
@@ -463,7 +463,7 @@ auto LowerClockingLanding(
     return body.Add(*std::move(amount));
   };
   return ScopeCoroutine(
-      lowerer, ctor_frame, output.span, params, completion,
+      unit_lowerer, ctor_frame, output.span, params, completion,
       [&](const WalkFrame& frame,
           std::span<const mir::LocalId> taken) -> diag::Result<void> {
         mir::Builder body = frame.Builder();

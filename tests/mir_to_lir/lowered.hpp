@@ -46,6 +46,7 @@ inline auto NamespaceUnit() -> mir::CompilationUnit {
   unit.content = mir::BroughtUpNamespace{
       .install_storage = AddEmptyBody(unit),
       .initialize_storage = AddEmptyBody(unit),
+      .activate = AddEmptyBody(unit),
       .scope_declarations = std::nullopt};
   return unit;
 }

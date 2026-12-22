@@ -210,6 +210,7 @@ auto ClassHookPrototype(
     }
     case support::LibraryCallback::kClassPreRandomize:
     case support::LibraryCallback::kClassPostRandomize:
+    case support::LibraryCallback::kClassKeepSampled:
       return ClassOperation(std::array{object}, unit.builtins.void_type, true);
     // A copy is handed where the handle to the object it makes goes, a handle
     // of whatever class as the library holds one, and where the copy was
@@ -232,8 +233,8 @@ auto ClassHookPrototype(
       break;
   }
   throw InternalError(
-      "ClassHookPrototype: a class answers only what randomize() and a copy "
-      "ask of it -- please report this as a bug");
+      "ClassHookPrototype: a class answers only what the library asks of an "
+      "object of it -- please report this as a bug");
 }
 
 auto RunTimeClassOperationPrototype(const mir::CompilationUnit& unit)

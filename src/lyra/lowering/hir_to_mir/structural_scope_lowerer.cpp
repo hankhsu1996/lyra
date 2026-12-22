@@ -2789,6 +2789,46 @@ auto DescribedCellOf(
 
 }  // namespace
 
+void AppendDesignRootProcessRegistration(
+    UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
+    mir::CallableId body, source::SpanId written_at) {
+  mir::CompilationUnit& unit = unit_lowerer.Unit();
+  mir::Builder block = activate_frame.Builder();
+  const mir::LocalId root =
+      activate_frame.bindings->DeclareAnonymous(unit.builtins.scope_ptr);
+  block.AppendStmt(
+      mir::LocalDeclStmt{
+          .target = root,
+          .init = block.Add(
+              mir::MakeCallExpr(
+                  mir::Direct{.target = support::BuiltinFn::kDesignRoot},
+                  {block.Add(BuildCurrentRuntimeCallExpr(unit))},
+                  unit.builtins.scope_ptr))});
+  const auto read_root = [&] {
+    return block.ReadLocal(root, unit.builtins.scope_ptr);
+  };
+  block.AppendStmt(
+      mir::ExprStmt{
+          .expr = block.Add(
+              mir::MakeCallExpr(
+                  mir::Direct{.target = support::BuiltinFn::kRegisterCoroutine},
+                  {read_root(), read_root(), read_root(),
+                   mir::BuildConstantAddress(
+                       unit,
+                       InternProcessDefinition(
+                           unit_lowerer,
+                           support::StartKind::kAlwaysWaitingFirst,
+                           std::nullopt, written_at),
+                       block),
+                   BuildSourceLocationIn(unit, activate_frame, written_at),
+                   block.Add(
+                       mir::MakeCallExpr(
+                           mir::Direct{
+                               .target = mir::CallableTarget{.callable = body}},
+                           {}, unit.builtins.coroutine_void))},
+                  unit.builtins.void_type))});
+}
+
 void LocateDisableTargets(
     const ScopeTable& scopes, mir::ScopeDeclarations& declarations,
     const DeclaredScopes& declared) {
@@ -3238,11 +3278,11 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
   // What the scope's own sampled value functions keep is storage nothing
   // outside this scope names, so the unit publishes nothing about it: what
   // reaches it is the scope's own activation, its sampler, and the reads that
-  // asked for it (LRM 16.9.3). Each piece's value type is the piece's own.
+  // asked for it (LRM 16.9.3).
   for (const hir::ExprId call : SampledValueCalls(hir_scope.exprs)) {
     for (KeptPiece& kept : KeptPieces(hir_scope, call)) {
       const mir::TypeId cell_type = SampledHistoryTypeOf(
-          unit_lowerer, hir_scope.exprs.Get(kept.piece).type);
+          unit_lowerer, hir_scope.exprs.Get(kept.piece).type, kept.kept_as);
       const mir::FieldId field = shape.AddField(cell_type);
       kept_histories_.Add(
           call, std::move(kept),
@@ -3706,7 +3746,9 @@ void StructuralScopeLowerer::PopulateBodies() {
     const auto& p = shape.ctor_prefix_params.Get(param);
     ctor_prefix_local_ids.push_back(ctor_bindings.DeclareAnonymous(p.type));
   }
-  // Every body of the scope is the instance its outward references count from.
+  // Every body of the scope is the instance its outward references count from,
+  // and states to it what it reads sampled values of.
+  SampledPlaces sampled_places;
   const WalkFrame scope_frame =
       WalkFrame{}
           .WithinScopes(
@@ -3717,7 +3759,8 @@ void StructuralScopeLowerer::PopulateBodies() {
                    BorrowedPointerTo(unit_lowerer.Unit(), published_class_id_)},
               outer)
           .WithStructuralBase(ScopeIsSelf{})
-          .WithScopeName(unit_lowerer.Hir().fixed_name);
+          .WithScopeName(unit_lowerer.Hir().fixed_name)
+          .WithSampledPlaces(sampled_places);
   mir::Builder ctor_block(ctor_code.Body(), scope_frame.span);
   const WalkFrame ctor_frame =
       scope_frame.WithBlock(&ctor_block.Body()).WithBindings(&ctor_bindings);
@@ -4102,7 +4145,7 @@ void StructuralScopeLowerer::PopulateBodies() {
 
   // The design root brings up what every namespace unit owns (LRM 26.2 / 8.9 /
   // 10.5). Such a unit owns no runtime tree node, so the root calls its
-  // receiver-less callables, in two passes design-wide. Its constructor
+  // receiver-less callables, in three passes design-wide. Its constructor
   // installs every unit's cells (their declared type and default), as an
   // instance's constructor installs its declared variables, which is also
   // where a package or the compilation unit's scope hands the run what it
@@ -4147,6 +4190,12 @@ void StructuralScopeLowerer::PopulateBodies() {
     AppendRuntimeEffectStmt(
         unit_lowerer, initialize_block_builder,
         support::BuiltinFn::kInitializeRunTimeClasses, {});
+    // Activation, which runs once every initializer of the design has, arms
+    // what each namespace's code samples and starts what keeps each history
+    // it reads (LRM 16.5.1, 16.9.3).
+    for (const std::string& unit : design_root_->namespaces.units) {
+      call_namespace_unit(activate_block, unit, mir::BringUpEntry::kActivate);
+    }
   }
 
   // The callable each subroutine lowered to, recorded where it is created so an
@@ -4465,38 +4514,37 @@ void StructuralScopeLowerer::PopulateBodies() {
       *this, ctor_frame, resolve_frame, init_frame, activate_frame);
   InstallNetJoins(*this, resolve_frame);
 
-  // A cell answers for a sampled value only once armed, and what arming
-  // installs is its default sampled value -- for a static variable, the value
-  // its declaration assigns (LRM 16.5.1). That value is in the cell once every
-  // initializer in the design has run, which is what puts this here rather
-  // than beside the initializer itself: a cell reached across an instance
-  // boundary is one this scope cannot order itself against.
-  for (const hir::ValueTarget& sampled : hir_scope.sampled_cells) {
-    const mir::ExprId cell = BuildObservableCellExpr(
-        activate_block, activate_frame, unit_lowerer.Unit(),
-        std::as_const(*this), sampled);
-    activate_block.AppendStmt(
-        mir::ExprStmt{
-            .expr = activate_block.Add(
-                mir::MakeCellArmSamplingCallExpr(cell, void_type))});
-  }
-
   // What every sampled value function of the scope and of its bodies keeps is
-  // kept from here, once the cells its pieces read are armed above (LRM
-  // 16.9.3). One process per function, not one per clocking event: two under
-  // one event could share the wait, but deciding that two clocks are the same
-  // event means comparing lowered expressions for equality -- and a wrong
-  // answer there records one function's ticks against another's clock, which
-  // no test would obviously catch. What sharing would save is a wait.
+  // kept from here (LRM 16.9.3). Filling a history reads sampled values at
+  // activation, so it runs after the arming below; which places that arms is
+  // known only once every read of the scope's code is lowered, the histories'
+  // own included, so the fills are built apart and placed after it. One
+  // process per function, not one per clocking event: two under one event
+  // could share the wait, but deciding that two clocks are the same event
+  // means comparing lowered expressions for equality -- and a wrong answer
+  // there records one function's ticks against another's clock, which no test
+  // would obviously catch. What sharing would save is a wait.
+  BlockBuilder after_arming(activate_frame);
+  const auto start_samplers =
+      [&](std::vector<diag::Result<HistorySampler>> samplers) {
+        // A sampler is the tool's own, kept for the call that reads its
+        // history, and it stands where that call is written.
+        for (diag::Result<HistorySampler>& sampler : samplers) {
+          if (!sampler) {
+            Refuse(std::move(sampler.error()));
+            continue;
+          }
+          AppendProcessRegistration(
+              unit_lowerer, activate_frame,
+              unit_lowerer.Unit().AddClassCallable(
+                  ctor_frame.current_class.id, std::nullopt,
+                  std::move(sampler->code)),
+              support::StartKind::kAlwaysWaitingFirst, sampler->written_at);
+        }
+      };
   const auto keep_histories = [&](auto& reader) {
-    // A sampler is the tool's own, kept for the call that reads its history,
-    // and it stands where that call is written.
-    for (const HistorySampler& sampler :
-         KeepSampledHistories(*this, reader, ctor_frame, activate_frame)) {
-      AppendProcessRegistration(
-          unit_lowerer, activate_frame, sampler.body,
-          support::StartKind::kAlwaysWaitingFirst, sampler.written_at);
-    }
+    start_samplers(
+        KeepSampledHistories(reader, ctor_frame, after_arming.Frame()));
   };
   keep_histories(std::as_const(*this));
   for (const hir::ProcessId id : hir_scope.processes.Ids()) {
@@ -4524,6 +4572,16 @@ void StructuralScopeLowerer::PopulateBodies() {
         assertion_static_bindings_.Get(id));
     keep_histories(reader);
   }
+  for (const ClassDeclLowerer& class_lowerer : class_lowerers_) {
+    start_samplers(
+        class_lowerer.KeepSampledHistories(ctor_frame, after_arming.Frame()));
+  }
+  for (const CovergroupLowerer& covergroup_lowerer : covergroup_lowerers_) {
+    start_samplers(covergroup_lowerer.KeepSampledHistories(
+        ctor_frame, after_arming.Frame()));
+  }
+  ArmSampledPlaces(std::as_const(*this), activate_frame, sampled_places);
+  activate_frame.Builder().AppendStmt(after_arming.BuildStatement());
   // What follows makes up the class from every body above, which one refused
   // leaves short.
   if (refused_) return;

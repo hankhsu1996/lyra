@@ -82,11 +82,12 @@ auto BuildRangeLoopStmt(
     -> mir::ExprId;
 
 // A loop running `body_scope` `trip_count` times, a machine integer read once
-// before the first pass, for a body that never asks which pass this is.
-// `break_label` is as a counting loop's is.
+// before the first pass. `pass` is the caller's machine-integer local, counting
+// the passes from 0, so a body that names which pass this is reads it and one
+// that does not leaves it alone. `break_label` is as a counting loop's is.
 auto BuildRepeatLoopStmt(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
-    mir::ExprId trip_count, mir::BlockId body_scope,
+    mir::ExprId trip_count, mir::LocalId pass, mir::BlockId body_scope,
     std::optional<mir::LabelId> break_label = std::nullopt) -> mir::Stmt;
 
 auto LowerForStmt(

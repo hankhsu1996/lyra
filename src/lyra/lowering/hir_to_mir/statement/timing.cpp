@@ -1053,7 +1053,9 @@ auto BuildOccurrencesWaitStmt(
   if (!wait) return std::unexpected(std::move(wait.error()));
   each_block.AppendStmt(*std::move(wait));
   return BuildRepeatLoopStmt(
-      unit, frame, waits, block.AddScope(std::move(each)));
+      unit, frame, waits,
+      frame.bindings->DeclareAnonymous(unit.builtins.machine_int64),
+      block.AddScope(std::move(each)));
 }
 
 template auto BuildOccurrencesWaitStmt(

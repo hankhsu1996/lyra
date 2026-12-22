@@ -874,14 +874,6 @@ struct StructuralScope {
   // reaches a join, and what it states is already complete when it is recorded.
   std::vector<NetJoin> net_joins;
   ScopeRoutes routes;
-  // The cells something in this scope reads a sampled value of (LRM 16.5.1),
-  // each named the way an event control names the cell it watches -- so one
-  // reached across an instance boundary is carried by its route like any other.
-  // A cell answers for a sampled value only once armed, and arming installs its
-  // default sampled value, so it happens once every variable initializer in the
-  // design has run. What is armed is the whole cell, whatever part of it a read
-  // selects.
-  std::vector<ValueTarget> sampled_cells;
   // The clocking blocks this scope declares (LRM 14.3). What samples their
   // inputs and carries their drives is no statement the source wrote, so it is
   // built a layer down from these.

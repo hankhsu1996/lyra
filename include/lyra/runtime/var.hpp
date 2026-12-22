@@ -16,7 +16,6 @@
 #include "lyra/base/function_ref.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/interval_accumulator.hpp"
 #include "lyra/runtime/laid_out_storage.hpp"
@@ -25,7 +24,6 @@
 #include "lyra/runtime/observable.hpp"
 #include "lyra/runtime/owned_call.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
-#include "lyra/runtime/sampled_value.hpp"
 #include "lyra/runtime/storage_for.hpp"
 #include "lyra/runtime/tail.hpp"
 #include "lyra/runtime/takeover.hpp"
@@ -330,10 +328,11 @@ class VariableCell : public Observable {
   }
   // A write of part of the variable, asked only where one overrides it.
   void WritePart(OwnedCall write);
-  // Whether a write into the variable has anyone to tell what it did: a wait
-  // enrolled here (LRM 4.3). A write a procedural continuous assignment
-  // overrides lands aside, and the variable tells what changed once it is
-  // handed what the write left (LRM 10.6), so the write has nothing to tell.
+  // Whether a write into the variable has anyone to tell what it did, a wait
+  // enrolled here (LRM 4.3), or a sampled value to keep (LRM 16.5.1). A write
+  // a procedural continuous assignment overrides lands aside, and the variable
+  // tells what changed once it is handed what the write left (LRM 10.6), so
+  // the write has nothing to tell.
   [[nodiscard]] auto Watched() const -> bool;
   // Where a wait on the variable enrols: here, where every write to it is
   // told (LRM 9.4.2).
@@ -344,22 +343,13 @@ class VariableCell : public Observable {
   ~VariableCell();
 };
 
-// What a sampled or taken-over variable keeps, over how the variable holds its
-// value: its sampled value (LRM 16.5.1), and the procedural continuous
-// assignments it has been put under (LRM 10.6). Each part is empty until its
-// feature is used.
+// What a taken-over variable keeps, over how the variable holds its value: the
+// procedural continuous assignments it has been put under (LRM 10.6), made
+// the first time one is.
 template <class HeldAs>
 class CellRareState final : public RareWriteState {
  public:
   using Owned = typename HeldAs::Owned;
-
-  // Assigns what the variable holds to `out`, a value of the owned type, as its
-  // sampled value takes it.
-  void TakeHeldInto(Owned& out) const {
-    out = cell_->Held().AsOwned();
-  }
-  using TakenHeld =
-      TakenFrom<CellRareState, Owned, &CellRareState::TakeHeldInto>;
 
   explicit CellRareState(Cell<HeldAs>& cell) : cell_(&cell) {
   }
@@ -375,20 +365,6 @@ class CellRareState final : public RareWriteState {
 
   void WritePart(OwnedCall write) override;
 
-  // Keeps the cell's sampled value from now on, its default sampled value
-  // being what it holds now. Keeping one already kept changes nothing.
-  void ArmSampling() {
-    if (sampled_ != nullptr) {
-      return;
-    }
-    sampled_ = std::make_unique<SampledValueOf<TakenHeld>>(
-        TakenHeld(*this), [&] -> Owned { return cell_->Held().AsOwned(); },
-        Trigger::OfWhole(cell_->ReportsTo()));
-  }
-  [[nodiscard]] auto Sampled() const -> const SampledValueOf<TakenHeld>* {
-    return sampled_.get();
-  }
-
   [[nodiscard]] auto Takeovers(TakePositionsOf<Owned> take_positions)
       -> runtime::Takeovers<Owned>& {
     if (takeovers_ == nullptr) {
@@ -402,7 +378,6 @@ class CellRareState final : public RareWriteState {
 
  private:
   Cell<HeldAs>* cell_;
-  std::unique_ptr<SampledValueOf<TakenHeld>> sampled_;
   std::unique_ptr<runtime::Takeovers<Owned>> takeovers_;
 };
 
@@ -593,23 +568,17 @@ class Cell : public VariableCell {
     return takeovers == nullptr ? nullptr : takeovers->Beneath();
   }
 
-  // Arms the cell to answer for its sampled value (LRM 16.5.1). A static
-  // variable's default sampled value is the value its declaration assigns,
-  // which is in the cell once time-zero initialization has run (LRM 10.5), so
-  // arming takes what it finds there.
-  //
-  // More than one read may name one cell, and they all want the same answer, so
-  // arming an armed cell is not an error and changes nothing.
-  void ArmSampling() {
-    RareState().ArmSampling();
-  }
-
-  // What the cell held in the Preponed region of the current time slot -- its
-  // value before anything in that slot ran (LRM 4.4.2.1, 16.5.1).
-  [[nodiscard]] auto SampledGet(base::SourceLocation at) const -> const Owned& {
+  // Where what the cell held in the Preponed region of the current time slot
+  // lies -- its value before anything in that slot ran (LRM 4.4.2.1, 16.5.1)
+  // -- laid out as the cell holds its value. A static variable's default
+  // sampled value is the value its declaration assigns, which the declaration
+  // writes without a modification keeping anything, so a cell armed before or
+  // after it answers that value at time zero. Asked only of an armed cell.
+  [[nodiscard]] auto SampledAt(base::SourceLocation at) -> const void* {
     const base::SourceLocationScope bound(at);
-    const CellRareState<HeldAs>* rare = ExistingRareState();
-    return SampledOf(rare == nullptr ? nullptr : rare->Sampled());
+    return this->Preponed(
+        PartPath{}, WhereHeld(storage_),
+        [&](EffectStorage& into) { return NewOriginalOf(into, storage_); });
   }
 
   // Tells whoever waits on the part of the cell at `reached`, on what that part
@@ -638,8 +607,8 @@ class Cell : public VariableCell {
   }
 
  private:
-  // What the cell keeps only once it is sampled or taken over reads and
-  // writes the storage it keeps that for.
+  // What the cell keeps only once it is taken over reads and writes the
+  // storage it keeps that for.
   friend class CellRareState<HeldAs>;
 
   // What the takeovers over the cell show, which reaches its storage whatever
@@ -678,17 +647,18 @@ class Cell : public VariableCell {
   }
 
   // The store of a write that consults more than the reactions it wakes with
-  // nothing asked: waits told what it did, what a per-interval observer keeps,
-  // or what the cell keeps once it is sampled or taken over. The value arriving
-  // is compared with the one it would replace before anything is written, so
-  // telling whoever waits keeps no copy of the old value, except the old words
-  // a packed value's moved bits are found from and the old value where a wait
-  // watches a part inside it. Never folded into the stores that consult
-  // nothing, which stay the size of the write and its compare.
+  // nothing asked: waits told what it did, the originals a per-interval
+  // observer or a sampled value keeps, or the takeovers over the cell. The
+  // value arriving is compared with the one it would replace before anything
+  // is written, so telling whoever waits keeps no copy of the old value,
+  // except the old words a packed value's moved bits are found from and the
+  // old value where a wait watches a part inside it. Never folded into the
+  // stores that consult nothing, which stay the size of the write and its
+  // compare.
   template <class AlreadyHeld, class Overwrite>
   [[gnu::noinline]] void StoreExtended(
       AlreadyHeld already_held, Overwrite overwrite) {
-    if (!this->HasEnrolled()) {
+    if (!this->HasEnrolled() && !this->Sampled()) {
       overwrite();
       return;
     }
@@ -704,10 +674,10 @@ class Cell : public VariableCell {
     StoreToldWhatChanged(overwrite);
   }
 
-  // The same where a wait is told what changed: one reads only some of the
-  // value, or watches a part inside it, or is told per interval. Kept apart
-  // from the store every other wait hears, which then holds nothing of what
-  // working out a change needs.
+  // The same where a wait is told what changed -- one reads only some of the
+  // value, or watches a part inside it, or is told per interval -- or the
+  // value the store replaces is kept. Kept apart from the store every other
+  // wait hears, which then holds nothing of what working out a change needs.
   template <class Overwrite>
   [[gnu::noinline]] void StoreToldWhatChanged(Overwrite overwrite) {
     const bool accumulated = this->BeforeModify(
@@ -729,9 +699,9 @@ class Cell : public VariableCell {
       std::int64_t level, std::int64_t generation, const Owned& evaluated)
       -> bool;
 
-  // What only a sampled or taken-over cell keeps, made the first time either
-  // is asked for. This cell is the only thing that makes it, so it is always
-  // over the cell's own storage.
+  // What only a taken-over cell keeps, made the first time it is asked for.
+  // This cell is the only thing that makes it, so it is always over the
+  // cell's own storage.
   [[nodiscard]] auto RareState() -> CellRareState<HeldAs>& {
     if (Rare() == nullptr) {
       InstallRare(std::make_unique<CellRareState<HeldAs>>(*this));
@@ -773,6 +743,11 @@ class Var final : public Cell<ValueStorageCore<T>> {
   }
   [[nodiscard]] auto Storage() noexcept -> T& {
     return this->Held().Storage();
+  }
+  // The value the variable held in the Preponed region of the current time
+  // slot (LRM 4.4.2.1, 16.5.1).
+  [[nodiscard]] auto SampledGet(base::SourceLocation at) -> const T& {
+    return *static_cast<const T*>(this->SampledAt(at));
   }
   // The write a declaration makes, which may run more than once: a declaration
   // reached again begins a fresh variable in the one storage, over the value
@@ -825,9 +800,8 @@ class TailCell final : public Cell<HeldAs> {
 
   // What the cell held in the Preponed region of the current time slot (LRM
   // 4.4.2.1, 16.5.1), where it lies.
-  [[nodiscard]] auto SampledBytes(base::SourceLocation at) const -> const
-      void* {
-    return this->SampledGet(at).Bytes();
+  [[nodiscard]] auto SampledBytes(base::SourceLocation at) -> const void* {
+    return this->SampledAt(at);
   }
 };
 
@@ -932,13 +906,13 @@ class WriteOriginal<Part> {
 // `live` held instead.
 void ExchangeLaidOut(const value::ValueType& type, void* live, void* kept);
 
-// A part's original, kept as the value it is: a copy, compared when the
-// interval ends with the part it was copied from. The part is one a variable
-// reaches by steps that fix where it lies -- the variable itself, a member, an
-// element of a fixed-size array, an array whose size changes taken whole -- so
-// it lies where it is for as long as the place does.
+// A part's original, kept as the value it is: a copy, compared with the part it
+// was copied from or exchanged with it. The part is one a variable reaches by
+// steps that fix where it lies -- the variable itself, a member, an element of
+// a fixed-size array, an array whose size changes taken whole -- so it lies
+// where it is for as long as the place does.
 template <value::LyraValue Part>
-class ValueOriginal final : public IntervalOriginal {
+class ValueOriginal final : public PartOriginal {
  public:
   explicit ValueOriginal(Part& live) : live_(&live), before_(live) {
   }
@@ -951,6 +925,16 @@ class ValueOriginal final : public IntervalOriginal {
     std::swap(*live_, *before_);
   }
 
+  [[nodiscard]] auto Kept() const -> const void* override {
+    return &*before_;
+  }
+  [[nodiscard]] auto Live() const -> const void* override {
+    return live_;
+  }
+  [[nodiscard]] auto Size() const -> std::size_t override {
+    return sizeof(Part);
+  }
+
  private:
   Part* live_;
   value::SmallBox<Part> before_;
@@ -960,7 +944,7 @@ class ValueOriginal final : public IntervalOriginal {
 // view of its words: what is kept is a copy of the words, since a copy of the
 // view would name the part itself.
 template <value::HeldAsWords Wide>
-class WordsOriginal final : public IntervalOriginal {
+class WordsOriginal final : public PartOriginal {
  public:
   explicit WordsOriginal(Wide live) : live_(live), before_(live.ByteSize()) {
     std::memcpy(before_.data(), live_.bytes, before_.size());
@@ -976,6 +960,16 @@ class WordsOriginal final : public IntervalOriginal {
         before_.begin(), before_.end(), static_cast<std::byte*>(live_.bytes));
   }
 
+  [[nodiscard]] auto Kept() const -> const void* override {
+    return before_.data();
+  }
+  [[nodiscard]] auto Live() const -> const void* override {
+    return live_.bytes;
+  }
+  [[nodiscard]] auto Size() const -> std::size_t override {
+    return before_.size();
+  }
+
  private:
   Wide live_;
   std::vector<std::byte> before_;
@@ -983,7 +977,7 @@ class WordsOriginal final : public IntervalOriginal {
 
 // The same of a value laid out by a type the library is handed, which is its
 // bytes where it lies.
-class LaidOutOriginal final : public IntervalOriginal {
+class LaidOutOriginal final : public PartOriginal {
  public:
   LaidOutOriginal(const value::ValueType& type, void* live)
       : type_(&type), live_(live), before_(type, live) {
@@ -995,6 +989,16 @@ class LaidOutOriginal final : public IntervalOriginal {
 
   void Exchange() override {
     ExchangeLaidOut(*type_, live_, before_.Bytes());
+  }
+
+  [[nodiscard]] auto Kept() const -> const void* override {
+    return before_.Bytes();
+  }
+  [[nodiscard]] auto Live() const -> const void* override {
+    return live_;
+  }
+  [[nodiscard]] auto Size() const -> std::size_t override {
+    return type_->Size();
   }
 
  private:
@@ -1019,6 +1023,20 @@ auto NewOriginalOf(EffectStorage& into, WordsStorage<kDomain>& storage)
 inline auto NewOriginalOf(EffectStorage& into, LaidOutStorage& storage)
     -> OwnedOriginal {
   return NewOriginal<LaidOutOriginal>(into, storage.Type(), storage.Bytes());
+}
+
+// Where each kind of storage holds the whole value, which is where the
+// original it keeps says the value lies.
+template <value::LyraValue T>
+auto WhereHeld(const ValueStorageCore<T>& storage) -> const void* {
+  return &storage.Get();
+}
+template <value::StateDomain kDomain>
+auto WhereHeld(const WordsStorage<kDomain>& storage) -> const void* {
+  return storage.Get().bytes;
+}
+inline auto WhereHeld(const LaidOutStorage& storage) -> const void* {
+  return storage.Get();
 }
 
 // Writes `value` into the bits `bits` names (LRM 11.5.1) and answers what the
@@ -1066,6 +1084,10 @@ struct NetHolding {
   Observable* reports_to;
   WrittenStorage written_to;
   CarriedDriveTarget* carried;
+  // Arms the net, which `reports_to` is, to answer for the sampled value of
+  // its own value, whose default is the type's (LRM 16.5.1, 6.8 Table 6-7)
+  // whatever the net showed before time zero.
+  void (*arm_sampling)(Observable& net);
 };
 
 // The value a net shows of its own, held by that net (LRM 6.5). Only the net
@@ -1198,6 +1220,32 @@ struct ErasedReference {
   // again. Only a variable is ever overridden.
   void WritePart(OwnedCall write) const;
 
+  // Arms what holds the storage to answer for the sampled value of what it
+  // holds (LRM 16.5.1): a variable, or a net, which arms its own value. Storage
+  // nothing holds answers its current value, and an object answers for each
+  // property its class's bodies read the sampled value of from the moment it
+  // is made.
+  void ArmSampling() const;
+
+  // Where what the reference named held in the Preponed region of the current
+  // time slot lies (LRM 4.4.2.1, 16.5.1), laid out as that storage is, until
+  // the slot ends. What the reference named then is what it names now, unless
+  // its member moved in the slot. What holds that storage answers, `copy`
+  // copying the part lying at the address it is handed as it stands, and
+  // storage nothing holds answers where it lies. Asked only of a reference
+  // whose holder something armed.
+  template <class Copy>
+  [[nodiscard]] auto Preponed(Copy copy) const -> const void* {
+    return PreponedCopiedBy(
+        {&copy,
+         [](void* copier, EffectStorage& into, void* live) -> OwnedOriginal {
+           return (*static_cast<Copy*>(copier))(into, live);
+         }});
+  }
+  [[nodiscard]] auto PreponedCopiedBy(
+      base::FunctionRef<OwnedOriginal(EffectStorage& into, void* live)> copy)
+      const -> const void*;
+
   // The reference to a part of what this one names, at `storage`, reached by
   // the further steps `within` and which forming did `formed` to. The part has
   // the same holder, which is told at once where forming it made it -- an
@@ -1210,26 +1258,30 @@ struct ErasedReference {
 };
 
 // Where a write announces each modification it makes, immediately before it
-// (LRM 9.2.2.2): the place that is told of the write, and the path of what the
-// write names within that place. No place where the write modifies nothing an
-// interval keeps an original of.
+// (LRM 9.2.2.2, 16.5.1): the place that is told of the write, and the path of
+// what the write names within that place, or the object whose property the
+// write names, which keeps what it keeps of its properties as a whole. Neither
+// where the write modifies nothing anyone keeps an original of.
 struct WrittenPart {
   Observable* place = nullptr;
   PartPath path{};
+  GcObject* object = nullptr;
 
-  // Whether a per-interval observer watches the place, the one place a
-  // modification may keep an original of. Asked by every watched write as it
-  // opens.
-  [[nodiscard]] auto WatchedPerInterval() const -> bool {
-    return place != nullptr && place->WatchedPerInterval();
+  // Whether a modification keeps an original of what it modifies. Asked by
+  // every watched write as it opens.
+  [[nodiscard]] auto KeepsOriginals() const -> bool {
+    return (place != nullptr && place->KeepsOriginals()) || object != nullptr;
   }
 
   // Announces that the part `within` of what the write names, which `copy`
   // copies, is about to be modified, and answers whether the open interval
-  // accumulated the modification.
+  // accumulated the modification, which only a variable's can.
   template <class Copy>
   [[nodiscard]] auto BeforeModify(const PartPath& within, Copy copy) const
       -> bool {
+    if (object != nullptr) {
+      object->BeforeWrite();
+    }
     return place != nullptr && place->BeforeModify(path.Join(within), copy);
   }
 
@@ -1374,6 +1426,20 @@ auto WholeReference(TailCell<HeldAs>& variable) -> ErasedReference {
       .whole = true};
 }
 
+// Arms what `name` names to answer for its sampled value (LRM 16.5.1), as a
+// sampled read through `name` reads it for the rest of the run: a member a
+// connection drives that a sampled read reads names storage of its own from
+// then on, and whatever storage it names comes to answer.
+void ArmSamplingThrough(const ErasedReference& name);
+
+// Storage that shows its value through a member it keeps, as a net does (LRM
+// 23.3.3): a reference to that value is a copy of the member, which says it is
+// one, so it follows whatever the member is bound to.
+template <class Holder>
+concept ShowsThroughAMember = requires(const Holder& holder) {
+  { holder.Member() } -> std::same_as<const ErasedReference&>;
+};
+
 // A reference, typed by the value it names. A reference to the whole of a
 // variable and one to a part of it are the same thing, so a write through
 // either is the variable's write, told to whoever waits on the variable at the
@@ -1396,6 +1462,9 @@ class VariableRef {
   }
   explicit VariableRef(T& storage)
       : erased_{.holder = {}, .storage = &storage} {
+  }
+  template <ShowsThroughAMember Holder>
+  explicit VariableRef(const Holder& holder) : erased_(holder.Member()) {
   }
   explicit VariableRef(const ErasedReference& erased) : erased_(erased) {
   }
@@ -1542,41 +1611,18 @@ class VariableRef {
     return erased_.Watched();
   }
 
-  // A reference denotes the storage it binds (LRM 23.3.3.2), so the operations
-  // on a cell answer through it. Storage nothing holds changes only where the
-  // reference is, so its sampled value is its current one. A variable keeps
-  // its sampled value whole, so a reference to a part of one has none to
-  // answer with; nothing keeps a class property's Preponed value; and a net
-  // keeps its own, which a reference naming no net type cannot ask for.
+  // A reference denotes the storage it binds (LRM 23.3.3.2), so its sampled
+  // value is what that storage held in the Preponed region, whichever part of
+  // whatever holds it the storage is (LRM 16.5.1).
   void ArmSampling() const {
-    if (Whole() && std::holds_alternative<VariableCell*>(erased_.holder)) {
-      Cell().ArmSampling();
-    }
+    ArmSamplingThrough(erased_);
   }
   [[nodiscard]] auto SampledGet(base::SourceLocation at) const -> const T& {
     const base::SourceLocationScope bound(at);
-    return std::visit(
-        Overloaded{
-            [&](std::monostate) -> const T& { return Storage(); },
-            [&](VariableCell*) -> const T& {
-              if (!Whole()) {
-                throw SimulationError::LimitOfTheTool(
-                    "a sampled value of part of a variable lent by reference "
-                    "is not yet supported");
-              }
-              return Cell().SampledGet(at);
-            },
-            [&](GcObject*) -> const T& {
-              throw SimulationError::LimitOfTheTool(
-                  "a sampled value of a class property lent by reference is "
-                  "not yet supported");
-            },
-            [&](HeldByNet) -> const T& {
-              throw SimulationError::LimitOfTheTool(
-                  "a sampled value of a net lent by reference is not yet "
-                  "supported");
-            }},
-        erased_.holder);
+    return *static_cast<const T*>(
+        erased_.Preponed([](EffectStorage& into, void* live) {
+          return NewOriginal<ValueOriginal<T>>(into, *static_cast<T*>(live));
+        }));
   }
 
   // A write through the reference changed the part at `within` of what it
@@ -1640,6 +1686,17 @@ auto ReferProperty(typename MemberOf<decltype(Property)>::Class* object)
       ErasedReference{
           .holder = static_cast<GcObject*>(object),
           .storage = &(object->*Property)}};
+}
+
+// Keeps, on the object it lies in, what the property of type `type` that
+// `property` names holds now, which is what it held before the current time
+// slot first wrote the object, so a sampled read of it answers that for the
+// rest of the slot (LRM 16.5.1).
+void KeepSampledProperty(
+    const ErasedReference& property, const value::ValueType& type);
+template <value::LyraValue T>
+void KeepSampledProperty(const VariableRef<T>& property) {
+  KeepSampledProperty(property.Erased(), value::TypeOfPart<T>());
 }
 
 // `reference`, which names storage an object holds, bound by a call with a
@@ -1956,10 +2013,10 @@ class WriteBracket {
   }
 
   // Whether a modification this write is still to make has to be announced:
-  // a per-interval observer watches the place, which is settled where the write
-  // opens, and no step has settled the write.
+  // the place keeps originals of what is modified, which is settled where the
+  // write opens, and no step has settled the write.
   [[nodiscard, gnu::always_inline]] auto Announces() const -> bool {
-    return Open() && consulting_->watched_per_interval;
+    return Open() && consulting_->keeps_originals;
   }
 
   // A step formed the part it reaches as `formed` says. Where forming made the
@@ -2050,12 +2107,12 @@ class WriteBracket {
     Sink sink;
     bool watched = false;
     bool overridden = false;
-    // What the write knows of the open interval, read on every write and
-    // held in the room of one flag: whether a per-interval observer watches
-    // the place, settled where the write opens; whether the write has
-    // announced a modification; and whether the interval accumulated what it
+    // What the write knows of the originals its modifications keep, read on
+    // every write and held in the room of one flag: whether the place keeps
+    // any, settled where the write opens; whether the write has announced a
+    // modification; and whether the open interval accumulated what it
     // announced.
-    bool watched_per_interval : 1 = false;
+    bool keeps_originals : 1 = false;
     bool announced : 1 = false;
     bool accumulated : 1 = false;
     Outcome outcome = Outcome::kUndecided;
@@ -2108,8 +2165,8 @@ class WriteBracket {
   // on: it lands where the sink keeps such a write, or in a copy of the
   // sink's storage that this write keeps, and the sink is handed what it left
   // when it is over. Any other lands in the sink's storage, and learns whether
-  // anything reads what it did and whether a per-interval observer watches the
-  // place.
+  // anything reads what it did and whether the place keeps originals of what
+  // it modifies.
   [[gnu::noinline]] void OpenConsulting(Sink sink) {
     Consulting& consulting = consulting_.emplace(std::move(sink));
     if constexpr (OverridableSink<Sink>) {
@@ -2126,9 +2183,8 @@ class WriteBracket {
     }
     storage_ = &consulting.sink.MutationStorage();
     consulting.watched = consulting.sink.Watched();
-    consulting.watched_per_interval =
-        consulting.watched &&
-        consulting.sink.WrittenPart().WatchedPerInterval();
+    consulting.keeps_originals =
+        consulting.watched && consulting.sink.WrittenPart().KeepsOriginals();
   }
 
   // Notes whether the open interval accumulated a modification this

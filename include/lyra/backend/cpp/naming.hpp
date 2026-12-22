@@ -1133,6 +1133,8 @@ inline void WriteOne(TargetText& out, const ClassDetailPath& path) {
       return MintedWord{.word = "install_namespace_storage"};
     case mir::BringUpEntry::kInitializeStorage:
       return MintedWord{.word = "initialize_namespace_storage"};
+    case mir::BringUpEntry::kActivate:
+      return MintedWord{.word = "activate_namespace"};
   }
   throw InternalError("backend::cpp: unknown bring-up entry");
 }

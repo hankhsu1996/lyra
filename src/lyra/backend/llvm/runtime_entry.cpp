@@ -39,6 +39,10 @@ auto RuntimeOpName(RuntimeOp op) -> std::string_view {
   switch (op) {
     case RuntimeOp::kCellRefer:
       return "cell_refer";
+    case RuntimeOp::kResolvedNetRefer:
+      return "resolved_net_refer";
+    case RuntimeOp::kUnresolvedNetRefer:
+      return "unresolved_net_refer";
     case RuntimeOp::kReferStorage:
       return "refer_storage";
     case RuntimeOp::kRunProgram:
@@ -289,6 +293,8 @@ auto OperandReadingsOf(RuntimeOp op) -> support::OperandReadings {
       return {kMachine, kHeld};
     case RuntimeOp::kValueCellLoad:
     case RuntimeOp::kCellRefer:
+    case RuntimeOp::kResolvedNetRefer:
+    case RuntimeOp::kUnresolvedNetRefer:
     case RuntimeOp::kReferStorage:
     case RuntimeOp::kRunProgram:
     case RuntimeOp::kClosureBoxEnd:
@@ -330,6 +336,8 @@ auto AnswerToldOf(RuntimeOp op) -> support::AnswerTold {
     case RuntimeOp::kDiscardedWrite:
       return support::AnswerTold::kElementType;
     case RuntimeOp::kCellRefer:
+    case RuntimeOp::kResolvedNetRefer:
+    case RuntimeOp::kUnresolvedNetRefer:
     case RuntimeOp::kReferStorage:
     case RuntimeOp::kRunProgram:
     case RuntimeOp::kClosureBoxEnd:

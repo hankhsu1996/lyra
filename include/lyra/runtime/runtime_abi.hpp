@@ -319,6 +319,9 @@ auto lyra_rt_claim_namespace_initialize(void* runtime, const char* name)
 // 37.10); installing its storage is where it hands the run what it states of
 // itself.
 void lyra_rt_register_namespace(void* runtime, const void* scope_declarations);
+// The scope at the root of the design, which runs what code of a namespace
+// needs run, a namespace having no instance to run it (LRM 26.2).
+auto lyra_rt_design_root(void* runtime) -> void*;
 
 // What one program-global export symbol resolves against (LRM 35.4, 35.5.3):
 // the scope the foreign call chain currently holds, and the entry that scope
@@ -928,6 +931,30 @@ void lyra_rt_timer_arm(
     void* timer, void* runtime, std::uint64_t ticks,
     std::int64_t precision_power);
 
+// What a sampled value function keeps of a read in its operand whose variable
+// is chosen where the read is made (LRM 16.9.3, 25.9): installed with how many
+// ticks it keeps, directly or through the history `inner` reads `inner_back`
+// ticks before; keeping the variable of type `value_type` that `reference`
+// names; each kept variable taken at a tick and recorded in the Postponed
+// region; and the part `reference` names, as it was `back` ticks before.
+void lyra_rt_sampled_histories_install(void* histories, std::int64_t entries);
+void lyra_rt_sampled_histories_install_through(
+    void* histories, std::int64_t entries, const void* inner,
+    std::int64_t inner_back);
+void lyra_rt_sampled_histories_keep(
+    void* histories, const void* reference, const void* value_type);
+void lyra_rt_sampled_histories_take(void* histories);
+void lyra_rt_sampled_histories_commit(void* histories);
+auto lyra_rt_sampled_histories_at(
+    const void* histories, const void* reference, std::int64_t back) -> const
+    void*;
+
+// Keeps, on the object it lies in, what the property of type `value_type` that
+// `reference` names held before the current time slot first wrote the object
+// (LRM 16.5.1).
+void lyra_rt_keep_sampled_property(
+    const void* reference, const void* value_type);
+
 // Builds one leaf of a wait: the place it watches, what decides whether what
 // happens there is an event -- which the leaves watching for one event share --
 // which part of the place it watches, as the steps that reach the part (an
@@ -1327,6 +1354,14 @@ auto lyra_rt_attach_scope(void* child) -> void*;
 auto lyra_rt_enclosing_scope(
     void* self, const void* definition, std::int64_t passed) -> void*;
 
+// The scopes of the design hierarchy of the class `definition` describes or
+// one extending it, in the tree's order: how many, and the one at `position`
+// (LRM 25.9).
+auto lyra_rt_scopes_of_class_count(void* runtime, const void* definition)
+    -> std::int64_t;
+auto lyra_rt_scope_of_class_at(
+    void* runtime, const void* definition, std::int64_t position) -> void*;
+
 // The blocks one loop generate built (LRM 27.4): filing the block built where
 // the index stood at `index`, and the block a name reaching that value asks for
 // (LRM 23.6).
@@ -1536,8 +1571,9 @@ auto lyra_rt_laidout_ref_get(void* reference) -> const void*;
 void lyra_rt_laidout_ref_set(
     void* reference, const void* value, const void* value_type);
 void lyra_rt_laidout_ref_arm_sampling(void* reference);
-auto lyra_rt_laidout_ref_sampled_get(void* reference, const void* location)
-    -> const void*;
+auto lyra_rt_laidout_ref_sampled_get(
+    void* reference, const void* location, const void* answer_type) -> const
+    void*;
 auto lyra_rt_string_cell_get(void* cell) -> const void*;
 void lyra_rt_string_cell_initialize(void* cell, const void* prototype) noexcept;
 void lyra_rt_string_cell_set(void* cell, const void* value);
@@ -1649,6 +1685,12 @@ void lyra_rt_managedref_sampled_history_install(
     void* history, const void* default_value, std::int64_t depth);
 void lyra_rt_managedref_sampled_history_push(void* history, const void* value);
 auto lyra_rt_managedref_sampled_history_at(
+    const void* history, std::int64_t ticks_back) -> const void*;
+void lyra_rt_unmanagedref_sampled_history_install(
+    void* history, const void* default_value, std::int64_t depth);
+void lyra_rt_unmanagedref_sampled_history_push(
+    void* history, const void* value);
+auto lyra_rt_unmanagedref_sampled_history_at(
     const void* history, std::int64_t ticks_back) -> const void*;
 
 // What one concurrent assertion has in flight (LRM 16.14.1), reached only
@@ -2882,6 +2924,24 @@ auto lyra_rt_shortreal_unresolved_net_reports_to(void* net) -> void*;
 auto lyra_rt_managedref_unresolved_net_reports_to(void* net) -> void*;
 auto lyra_rt_laidout_resolved_net_reports_to(void* net) -> void*;
 auto lyra_rt_laidout_unresolved_net_reports_to(void* net) -> void*;
+// A reference to what a net shows, built in `out`: the member it shows it
+// through.
+auto lyra_rt_bit8_resolved_net_refer(void* net, void* out) -> void*;
+auto lyra_rt_bit16_resolved_net_refer(void* net, void* out) -> void*;
+auto lyra_rt_bit32_resolved_net_refer(void* net, void* out) -> void*;
+auto lyra_rt_bit64_resolved_net_refer(void* net, void* out) -> void*;
+auto lyra_rt_bit_wide_resolved_net_refer(void* net, void* out) -> void*;
+auto lyra_rt_logic8_resolved_net_refer(void* net, void* out) -> void*;
+auto lyra_rt_logic16_resolved_net_refer(void* net, void* out) -> void*;
+auto lyra_rt_logic32_resolved_net_refer(void* net, void* out) -> void*;
+auto lyra_rt_logic64_resolved_net_refer(void* net, void* out) -> void*;
+auto lyra_rt_logic_wide_resolved_net_refer(void* net, void* out) -> void*;
+auto lyra_rt_laidout_resolved_net_refer(void* net, void* out) -> void*;
+auto lyra_rt_string_unresolved_net_refer(void* net, void* out) -> void*;
+auto lyra_rt_real_unresolved_net_refer(void* net, void* out) -> void*;
+auto lyra_rt_shortreal_unresolved_net_refer(void* net, void* out) -> void*;
+auto lyra_rt_managedref_unresolved_net_refer(void* net, void* out) -> void*;
+auto lyra_rt_laidout_unresolved_net_refer(void* net, void* out) -> void*;
 // The whole of what a write in progress was opened on, designated within it and
 // built in `out`.
 auto lyra_rt_designate_whole(void* write, void* out) -> void*;
@@ -3071,6 +3131,7 @@ void lyra_rt_managedref_unresolved_net_construct(void* storage);
 void lyra_rt_string_sampled_history_construct(void* storage);
 void lyra_rt_real_sampled_history_construct(void* storage);
 void lyra_rt_shortreal_sampled_history_construct(void* storage);
+void lyra_rt_unmanagedref_sampled_history_construct(void* storage);
 void lyra_rt_laidout_sampled_history_construct(void* storage);
 void lyra_rt_managedref_sampled_history_construct(void* storage);
 void lyra_rt_cancellation_target_construct(void* storage);
@@ -3079,6 +3140,7 @@ void lyra_rt_local_contexts_construct(void* storage);
 void lyra_rt_property_evaluation_pool_construct(void* storage);
 void lyra_rt_assertion_control_construct(void* storage);
 void lyra_rt_timer_construct(void* storage);
+void lyra_rt_sampled_histories_construct(void* storage);
 void lyra_rt_loop_blocks_construct(void* storage);
 void lyra_rt_channel_cancellation_construct(void* storage);
 void lyra_rt_no_thread_context_construct(void* storage);
@@ -3103,6 +3165,7 @@ void lyra_rt_managedref_unresolved_net_destroy(void* storage);
 void lyra_rt_string_sampled_history_destroy(void* storage);
 void lyra_rt_real_sampled_history_destroy(void* storage);
 void lyra_rt_shortreal_sampled_history_destroy(void* storage);
+void lyra_rt_unmanagedref_sampled_history_destroy(void* storage);
 void lyra_rt_laidout_sampled_history_destroy(void* storage);
 void lyra_rt_managedref_sampled_history_destroy(void* storage);
 void lyra_rt_cancellation_target_destroy(void* storage);
@@ -3111,6 +3174,7 @@ void lyra_rt_local_contexts_destroy(void* storage);
 void lyra_rt_property_evaluation_pool_destroy(void* storage);
 void lyra_rt_assertion_control_destroy(void* storage);
 void lyra_rt_timer_destroy(void* storage);
+void lyra_rt_sampled_histories_destroy(void* storage);
 void lyra_rt_loop_blocks_destroy(void* storage);
 
 // The holders over each layout an integral value no wider than a word has: the
@@ -3777,8 +3841,8 @@ auto lyra_rt_bit_wide_ref_get(void* reference) -> const void*;
 void lyra_rt_bit_wide_ref_set(
     void* reference, std::int64_t width, const void* value);
 void lyra_rt_bit_wide_ref_arm_sampling(void* reference);
-auto lyra_rt_bit_wide_ref_sampled_get(void* reference, const void* location)
-    -> const void*;
+auto lyra_rt_bit_wide_ref_sampled_get(
+    void* reference, std::int64_t width, const void* location) -> const void*;
 auto lyra_rt_bit_wide_ref_open_for_write(
     void* reference, std::int64_t width, void* out) -> void*;
 void lyra_rt_bit_wide_value_cell_construct(std::int64_t width, void* storage);
@@ -3856,8 +3920,8 @@ auto lyra_rt_logic_wide_ref_get(void* reference) -> const void*;
 void lyra_rt_logic_wide_ref_set(
     void* reference, std::int64_t width, const void* value);
 void lyra_rt_logic_wide_ref_arm_sampling(void* reference);
-auto lyra_rt_logic_wide_ref_sampled_get(void* reference, const void* location)
-    -> const void*;
+auto lyra_rt_logic_wide_ref_sampled_get(
+    void* reference, std::int64_t width, const void* location) -> const void*;
 auto lyra_rt_logic_wide_ref_open_for_write(
     void* reference, std::int64_t width, void* out) -> void*;
 void lyra_rt_logic_wide_value_cell_construct(std::int64_t width, void* storage);

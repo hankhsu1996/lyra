@@ -16,7 +16,7 @@
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/constraint.hpp"
 #include "lyra/hir/constraint_id.hpp"
-#include "lyra/hir/procedural_var.hpp"
+#include "lyra/hir/procedural_var_id.hpp"
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 

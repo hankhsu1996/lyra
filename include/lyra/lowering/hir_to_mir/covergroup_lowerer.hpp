@@ -5,6 +5,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <vector>
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/class_id.hpp"
@@ -17,6 +18,7 @@
 #include "lyra/lowering/hir_to_mir/coverage_library.hpp"
 #include "lyra/lowering/hir_to_mir/declared_scope.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/sampled_history.hpp"
 #include "lyra/lowering/hir_to_mir/static_cell_binding.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/callable_code.hpp"
@@ -97,6 +99,14 @@ class CovergroupLowerer {
   void PopulateBodies(
       const WalkFrame& declaring_frame, const StorageBringUp& bring_up);
 
+  // Keeps what every sampled value function in the covergroup's expressions
+  // keeps (LRM 16.9.3), as `KeepSampledHistories` keeps a body's, for whatever
+  // replicates the covergroup's declaration to run: the instance of the scope
+  // declaring it, or the namespace declaring it.
+  [[nodiscard]] auto KeepSampledHistories(
+      const WalkFrame& ctor_frame, const WalkFrame& activate_frame) const
+      -> std::vector<diag::Result<HistorySampler>>;
+
  private:
   UnitLowerer* unit_lowerer_;
   hir::CovergroupId covergroup_;
@@ -105,6 +115,9 @@ class CovergroupLowerer {
   mir::ClassId class_id_;
   std::optional<StaticStorageHome> type_event_;
   DeclaredScopes scopes_;
+  // The cells the covergroup's expressions keep past an evaluation: what each
+  // sampled value function in them keeps of its operand.
+  StaticCellBindings statics_;
 };
 
 // An operation of the class a covergroup is written as, besides its

@@ -51,6 +51,12 @@ enum class DiagCode : std::uint32_t {
   // value on each bit and the standard gives the rest no value (LRM 22.9,
   // 28.10).
   kErrorPullOfAValueWithoutBits,
+  // The front end accepted a sampled value function reading a `ref static`
+  // formal, which names a static variable and is declared in an automatic
+  // subroutine, and the standard does not say whether its sampled value is the
+  // variable's or that of an automatic, the value it has now (LRM 13.5.2,
+  // 16.5.1).
+  kErrorSampledValueOfARefStaticArgument,
   // A name reaches what an assertion declares that the build leaves out of the
   // design, so the design reads something that exists only while it is
   // checked, which leaving assertions out promised it does not.

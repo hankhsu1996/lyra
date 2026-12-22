@@ -3,6 +3,7 @@
 #include <concepts>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <span>
 #include <utility>
 
@@ -104,6 +105,17 @@ auto HeldInterfaceObject(
   }
   return reached;
 }
+
+// Runs `visit` for every scope of the design hierarchy whose class is the one
+// `scope_class` records or extends it -- each instance a virtual interface of
+// that class can name (LRM 25.9) -- handed the frame of a loop appended to
+// `frame`'s block and the scope, which a published member is reached on as on
+// any object of its class. The hierarchy is complete once the design is built,
+// so this runs where the design activates or later.
+void ForEachScopeOfClass(
+    UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    hir::ScopeClassId scope_class,
+    const std::function<void(const WalkFrame&, mir::ExprId)>& visit);
 
 // An interface instance named as a value (LRM 25.9), given a pointer to its
 // object: the reference a virtual interface of `type` holds, converted from

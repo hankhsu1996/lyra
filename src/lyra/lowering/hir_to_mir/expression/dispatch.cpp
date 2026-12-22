@@ -34,6 +34,7 @@
 #include "lyra/lowering/hir_to_mir/kept_piece.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/sampled_history.hpp"
+#include "lyra/lowering/hir_to_mir/sampled_places.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
@@ -214,11 +215,91 @@ auto LowerHirStaticMemberAccessExprPath(
       .descent = {}};
 }
 
-// Whether `expr`, read as of the Preponed region, answers with a value its cell
-// kept. A variable a body declares is automatic -- a `ref` formal among them --
-// and keeps none, its sampled value being its current one (LRM 16.5.1).
+// Whether `expr`, read as of the Preponed region, answers with a value its
+// storage kept. A variable a body declares is automatic -- a `ref` formal among
+// them -- and keeps none, its sampled value being its current one (LRM
+// 16.5.1).
 auto KeepsSampledValue(const hir::Expr& expr) -> bool {
   return !ProceduralVarRead(expr).has_value();
+}
+
+// A read of storage whose sampled value Lyra does not yet keep.
+auto SampledReadNotKept(source::SpanId span) -> diag::Result<void> {
+  return diag::Fail(
+      span, diag::DiagCode::kUnsupportedExpressionForm,
+      "a sampled value of storage reached this way is not yet supported");
+}
+
+// States, to the scope whose bodies are lowered, the storage `primary` names,
+// read as its sampled value: that scope arms it, so the read answers with what
+// the storage held in the Preponed region (LRM 16.5.1). A property lies in an
+// object, whose class its access states it to; nothing else a primary names
+// here is storage the scope arms.
+auto RequireSampledPrimary(
+    const WalkFrame& frame, const hir::Primary& primary, source::SpanId span)
+    -> diag::Result<void> {
+  const auto require = [&](hir::ValueTarget cell) -> diag::Result<void> {
+    frame.SampledPlacesOfScope().Require(std::move(cell));
+    return {};
+  };
+  const auto scope_arms_nothing = []() -> diag::Result<void> { return {}; };
+  return std::visit(
+      Overloaded{
+          [&](const hir::RoutedValueRef& r) { return require(r); },
+          [&](const hir::NamespaceValueRef& r) { return require(r); },
+          [&](const hir::StaticPropertyRef& r) { return require(r); },
+          [&](const hir::ProceduralVarRef&) { return scope_arms_nothing(); },
+          [&](const hir::RoutedViewPlaceRef&) {
+            return SampledReadNotKept(span);
+          },
+          [&](const hir::RoutedViewValueRef&) {
+            return SampledReadNotKept(span);
+          },
+          [&](const hir::RoutedObjectRef&) { return SampledReadNotKept(span); },
+          [&](const hir::ClassPropertyRef&) { return scope_arms_nothing(); },
+          [&](const hir::ScopeArgumentRef&) {
+            return SampledReadNotKept(span);
+          },
+          [&](const hir::IntegerLiteral&) { return scope_arms_nothing(); },
+          [&](const hir::StringLiteral&) { return scope_arms_nothing(); },
+          [&](const hir::RealLiteral&) { return scope_arms_nothing(); },
+          [&](const hir::NullLiteral&) { return scope_arms_nothing(); },
+          [&](const hir::ThisHandle&) { return scope_arms_nothing(); },
+          [&](const hir::RandomizedObject&) { return scope_arms_nothing(); },
+          [&](const hir::QueueLastIndex&) { return scope_arms_nothing(); },
+          [&](const hir::IterationBindingRef&) { return scope_arms_nothing(); },
+          [&](const hir::PatternVarRef&) { return scope_arms_nothing(); }},
+      primary);
+}
+
+// States, to the scope whose bodies are lowered, the storage `expr` names where
+// it is read as its sampled value, which `expr` reaches as a whole cell: a
+// name, a static property named through a class or an object, or a member
+// reached through a virtual interface, which lies in whichever instance of
+// the interface the handle names, so every one arms it.
+template <ExprLowerer L>
+auto RequireSampledRead(
+    const L& lowerer, const WalkFrame& frame, const hir::Expr& expr)
+    -> diag::Result<void> {
+  if (const auto* primary = std::get_if<hir::PrimaryExpr>(&expr.data)) {
+    return RequireSampledPrimary(frame, primary->data, expr.span);
+  }
+  if (const auto* access =
+          std::get_if<hir::StaticMemberAccessExpr>(&expr.data)) {
+    return RequireSampledRead(
+        lowerer, frame, lowerer.HirExprs().Get(access->member));
+  }
+  if (const auto* access =
+          std::get_if<hir::InterfaceMemberAccessExpr>(&expr.data)) {
+    if (const auto* member =
+            std::get_if<hir::PublishedMemberId>(&access->component)) {
+      frame.SampledPlacesOfScope().Require(
+          MemberOfEveryScope{
+              .scope_class = access->scope_class, .member = *member});
+      return {};
+    }
+  }
+  return SampledReadNotKept(expr.span);
 }
 
 // A call of randomization reached from a structural expression.
@@ -433,9 +514,18 @@ auto LowerAsPlaceAt(L& lowerer, const hir::Expr& expr, WalkFrame frame)
       },
       expr.data);
   if (!raw_or) return raw_or;
+  const bool keeps_sampled_value = KeepsSampledValue(expr);
+  // A read answering with the Preponed value is what makes its storage one the
+  // scope samples, so the two are decided here together.
+  if (frame.reads_as_of == ReadsAsOf::kPreponed && keeps_sampled_value &&
+      lowerer.Owner().Unit().types.Get(raw_or->type).DereferenceReaches() ==
+          support::DereferenceReaches::kStorage) {
+    if (auto required = RequireSampledRead(lowerer, frame, expr); !required) {
+      return std::unexpected(std::move(required.error()));
+    }
+  }
   return PlaceContents(
-      lowerer.Owner().Unit(), frame, *std::move(raw_or),
-      KeepsSampledValue(expr));
+      lowerer.Owner().Unit(), frame, *std::move(raw_or), keeps_sampled_value);
 }
 
 // The sampled value of a clocking block input `expr` reads, where the walk

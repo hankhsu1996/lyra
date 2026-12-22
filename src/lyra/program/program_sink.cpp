@@ -130,6 +130,7 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_claim_namespace_initialize",
       &lyra_rt_claim_namespace_initialize);
   add("lyra_rt_register_namespace", &lyra_rt_register_namespace);
+  add("lyra_rt_design_root", &lyra_rt_design_root);
   add("lyra_rt_current_export_scope", &lyra_rt_current_export_scope);
   add("lyra_rt_find_export_entry", &lyra_rt_find_export_entry);
   add("lyra_rt_foreign_task_call", &lyra_rt_foreign_task_call);
@@ -231,6 +232,14 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_vector_propagation_delay", &lyra_rt_vector_propagation_delay);
   add("lyra_rt_timer_bind", &lyra_rt_timer_bind);
   add("lyra_rt_timer_arm", &lyra_rt_timer_arm);
+  add("lyra_rt_sampled_histories_install", &lyra_rt_sampled_histories_install);
+  add("lyra_rt_sampled_histories_install_through",
+      &lyra_rt_sampled_histories_install_through);
+  add("lyra_rt_sampled_histories_keep", &lyra_rt_sampled_histories_keep);
+  add("lyra_rt_sampled_histories_take", &lyra_rt_sampled_histories_take);
+  add("lyra_rt_sampled_histories_commit", &lyra_rt_sampled_histories_commit);
+  add("lyra_rt_sampled_histories_at", &lyra_rt_sampled_histories_at);
+  add("lyra_rt_keep_sampled_property", &lyra_rt_keep_sampled_property);
   add("lyra_rt_trigger_make", &lyra_rt_trigger_make);
   add("lyra_rt_observation_on_reaching", &lyra_rt_observation_on_reaching);
   add("lyra_rt_observation_of_watch", &lyra_rt_observation_of_watch);
@@ -372,6 +381,8 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_sequence_push", &lyra_rt_sequence_push);
   add("lyra_rt_sequence_at", &lyra_rt_sequence_at);
   add("lyra_rt_enclosing_scope", &lyra_rt_enclosing_scope);
+  add("lyra_rt_scopes_of_class_count", &lyra_rt_scopes_of_class_count);
+  add("lyra_rt_scope_of_class_at", &lyra_rt_scope_of_class_at);
   add("lyra_rt_loop_blocks_add", &lyra_rt_loop_blocks_add);
   add("lyra_rt_loop_blocks_at", &lyra_rt_loop_blocks_at);
   add("lyra_rt_extract_bits", &lyra_rt_extract_bits);
@@ -664,6 +675,32 @@ void BindWriteEntries(const auto& add) {
       &lyra_rt_laidout_resolved_net_reports_to);
   add("lyra_rt_laidout_unresolved_net_reports_to",
       &lyra_rt_laidout_unresolved_net_reports_to);
+  add("lyra_rt_bit8_resolved_net_refer", &lyra_rt_bit8_resolved_net_refer);
+  add("lyra_rt_bit16_resolved_net_refer", &lyra_rt_bit16_resolved_net_refer);
+  add("lyra_rt_bit32_resolved_net_refer", &lyra_rt_bit32_resolved_net_refer);
+  add("lyra_rt_bit64_resolved_net_refer", &lyra_rt_bit64_resolved_net_refer);
+  add("lyra_rt_bit_wide_resolved_net_refer",
+      &lyra_rt_bit_wide_resolved_net_refer);
+  add("lyra_rt_logic8_resolved_net_refer", &lyra_rt_logic8_resolved_net_refer);
+  add("lyra_rt_logic16_resolved_net_refer",
+      &lyra_rt_logic16_resolved_net_refer);
+  add("lyra_rt_logic32_resolved_net_refer",
+      &lyra_rt_logic32_resolved_net_refer);
+  add("lyra_rt_logic64_resolved_net_refer",
+      &lyra_rt_logic64_resolved_net_refer);
+  add("lyra_rt_logic_wide_resolved_net_refer",
+      &lyra_rt_logic_wide_resolved_net_refer);
+  add("lyra_rt_laidout_resolved_net_refer",
+      &lyra_rt_laidout_resolved_net_refer);
+  add("lyra_rt_string_unresolved_net_refer",
+      &lyra_rt_string_unresolved_net_refer);
+  add("lyra_rt_real_unresolved_net_refer", &lyra_rt_real_unresolved_net_refer);
+  add("lyra_rt_shortreal_unresolved_net_refer",
+      &lyra_rt_shortreal_unresolved_net_refer);
+  add("lyra_rt_managedref_unresolved_net_refer",
+      &lyra_rt_managedref_unresolved_net_refer);
+  add("lyra_rt_laidout_unresolved_net_refer",
+      &lyra_rt_laidout_unresolved_net_refer);
   add("lyra_rt_designate_whole", &lyra_rt_designate_whole);
   add("lyra_rt_laidout_designate_element", &lyra_rt_laidout_designate_element);
   add("lyra_rt_laidout_dynamic_array_designate_element",
@@ -828,6 +865,12 @@ void BindValueEntries(const auto& add) {
       &lyra_rt_managedref_sampled_history_push);
   add("lyra_rt_managedref_sampled_history_at",
       &lyra_rt_managedref_sampled_history_at);
+  add("lyra_rt_unmanagedref_sampled_history_install",
+      &lyra_rt_unmanagedref_sampled_history_install);
+  add("lyra_rt_unmanagedref_sampled_history_push",
+      &lyra_rt_unmanagedref_sampled_history_push);
+  add("lyra_rt_unmanagedref_sampled_history_at",
+      &lyra_rt_unmanagedref_sampled_history_at);
   add("lyra_rt_evaluation_attempts_install",
       &lyra_rt_evaluation_attempts_install);
   add("lyra_rt_evaluation_attempts_bind", &lyra_rt_evaluation_attempts_bind);
@@ -1529,6 +1572,8 @@ void BindStorageEntries(const auto& add) {
       &lyra_rt_real_sampled_history_construct);
   add("lyra_rt_shortreal_sampled_history_construct",
       &lyra_rt_shortreal_sampled_history_construct);
+  add("lyra_rt_unmanagedref_sampled_history_construct",
+      &lyra_rt_unmanagedref_sampled_history_construct);
   add("lyra_rt_laidout_sampled_history_construct",
       &lyra_rt_laidout_sampled_history_construct);
   add("lyra_rt_managedref_sampled_history_construct",
@@ -1536,6 +1581,8 @@ void BindStorageEntries(const auto& add) {
   add("lyra_rt_cancellation_target_construct",
       &lyra_rt_cancellation_target_construct);
   add("lyra_rt_timer_construct", &lyra_rt_timer_construct);
+  add("lyra_rt_sampled_histories_construct",
+      &lyra_rt_sampled_histories_construct);
   add("lyra_rt_evaluation_attempts_construct",
       &lyra_rt_evaluation_attempts_construct);
   add("lyra_rt_local_contexts_construct", &lyra_rt_local_contexts_construct);
@@ -1580,6 +1627,8 @@ void BindStorageEntries(const auto& add) {
       &lyra_rt_real_sampled_history_destroy);
   add("lyra_rt_shortreal_sampled_history_destroy",
       &lyra_rt_shortreal_sampled_history_destroy);
+  add("lyra_rt_unmanagedref_sampled_history_destroy",
+      &lyra_rt_unmanagedref_sampled_history_destroy);
   add("lyra_rt_laidout_sampled_history_destroy",
       &lyra_rt_laidout_sampled_history_destroy);
   add("lyra_rt_managedref_sampled_history_destroy",
@@ -1587,6 +1636,7 @@ void BindStorageEntries(const auto& add) {
   add("lyra_rt_cancellation_target_destroy",
       &lyra_rt_cancellation_target_destroy);
   add("lyra_rt_timer_destroy", &lyra_rt_timer_destroy);
+  add("lyra_rt_sampled_histories_destroy", &lyra_rt_sampled_histories_destroy);
   add("lyra_rt_evaluation_attempts_destroy",
       &lyra_rt_evaluation_attempts_destroy);
   add("lyra_rt_local_contexts_destroy", &lyra_rt_local_contexts_destroy);

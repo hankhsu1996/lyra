@@ -49,9 +49,13 @@ auto PositionedElementEntries(support::ValueDomain domain) -> ElementEntries;
 enum class RuntimeOp : std::uint8_t {
   // A reference built over an address: over a subscribable variable's cell,
   // named by the domain the cell holds since where its value lies inside it is
-  // the cell's type's to say, or over storage nothing is told about, which is
-  // the value's own address and so names nothing.
+  // the cell's type's to say; over a net, the member it shows its value
+  // through, named by the domain the net holds since where that member lies in
+  // it is the net's type's to say; or over storage nothing is told about, which
+  // is the value's own address and so names nothing.
   kCellRefer,
+  kResolvedNetRefer,
+  kUnresolvedNetRefer,
   kReferStorage,
   kRunProgram,
   kClosureBoxEnd,
