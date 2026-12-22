@@ -1,8 +1,10 @@
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <utility>
 #include <variant>
@@ -35,10 +37,13 @@
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/value_parts.hpp"
+#include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
 namespace {
+
+using support::BuiltinFn;
 
 // The handle `id` reads a property through or calls a method on, where the
 // object it names may be none: `this` names the object the constraint is
@@ -135,20 +140,41 @@ auto ReachingReadOf(const ConstraintWriter& w, hir::ExprId id)
   return read;
 }
 
-// Whether reaching the part `name` carries out a read, or evaluates a position
-// it is selected at or the value a static member is named through, that may
-// meet an error of its own.
-auto ReachMayMeetError(const ConstraintWriter& w, hir::ExprId name) -> bool {
-  const Reach reach = ReachOf(w, name);
-  if (reach.ignored.has_value() && MayMeetError(w, *reach.ignored)) {
+// Whether the value `id` gives may not be there to read: random variables it is
+// computed from are yet to be chosen (LRM 18.5.11), or evaluating it meets an
+// error (LRM 18.5.12).
+auto MayBeUnreadable(const ConstraintWriter& w, hir::ExprId id) -> bool {
+  return MentionsVariable(w, id) || MayMeetError(w, id);
+}
+
+// The selects of `reach` as far as the first one at a position the call may
+// choose, the nearest where the way begins first.
+auto SelectsBeforeChoice(const ConstraintWriter& w, const Reach& reach)
+    -> std::vector<hir::Projection> {
+  std::vector<hir::Projection> out;
+  for (const hir::Projection& step : std::views::reverse(reach.projections)) {
+    if (std::ranges::any_of(PositionsOf(w, step), &Position::chosen)) {
+      break;
+    }
+    out.push_back(step);
+  }
+  return out;
+}
+
+// Whether the way `reach` takes, as far as the first position the call may
+// choose, carries out a read that may meet an error of its own, or is taken by
+// a value -- a position, the one a static member is named through -- that may
+// not be there to read.
+auto WayMayFail(const ConstraintWriter& w, const Reach& reach) -> bool {
+  if (reach.ignored.has_value() && MayBeUnreadable(w, *reach.ignored)) {
     return true;
   }
   return std::ranges::any_of(
-      reach.projections, [&](const hir::Projection& step) {
+      SelectsBeforeChoice(w, reach), [&](const hir::Projection& step) {
         return ReachingReadOf(w, step.select).has_value() ||
                std::ranges::any_of(
                    PositionsOf(w, step), [&](const Position& position) {
-                     return MayMeetError(w, position.expr);
+                     return MayBeUnreadable(w, position.expr);
                    });
       });
 }
@@ -157,7 +183,7 @@ auto ReachMayMeetError(const ConstraintWriter& w, hir::ExprId name) -> bool {
 // cannot.
 auto WhereEachEvaluable(
     const ConstraintWriter& w, std::span<const hir::ExprId> ids,
-    const PartStatement& then, const ErrorStatement& cannot)
+    const PartStatement& then, const TermStatement& cannot)
     -> diag::Result<void> {
   if (ids.empty()) {
     return then(w);
@@ -217,7 +243,7 @@ auto WhereObjectIsNamed(
 auto WhereReadSucceeds(
     const ConstraintWriter& w, hir::ExprId id,
     const std::optional<FallibleRead>& read, const PartStatement& then,
-    const ErrorStatement& absent) -> diag::Result<void> {
+    const TermStatement& absent) -> diag::Result<void> {
   if (!read.has_value()) {
     return then(w);
   }
@@ -284,7 +310,7 @@ void RecordFailure(
 // 11.4.7, 11.4.11, 18.5.12).
 auto WhereGuardedEvaluable(
     const ConstraintWriter& w, hir::ExprId id, const PartStatement& then,
-    const ErrorStatement& cannot) -> diag::Result<void> {
+    const TermStatement& cannot) -> diag::Result<void> {
   mir::CompilationUnit& unit = w.Unit();
   const EvaluationFailure failure{
       .failed = w.Bind(unit.builtins.machine_bool, w.Bool(false)),
@@ -304,44 +330,74 @@ auto WhereGuardedEvaluable(
       });
 }
 
-// `then` written where each read the name `name` is reached through can be
-// carried out, `missing` where one finds nothing to read -- a handle naming no
-// object (LRM 8.4), a tag naming another member (LRM 11.9) -- handed the error
-// that read is, and `cannot` where a position it is selected at, or the value
-// a static member is named through, cannot be evaluated (LRM 18.5.12). The
-// way is taken from where it begins outward, each handle on it, and each union
-// whose tag a read on it tests, evaluated once and bound for what follows, and
-// a part the frame binds is reached already.
-auto WhereReadsOnTheWaySucceed(
-    const ConstraintWriter& w, hir::ExprId name, const PartStatement& then,
-    const ErrorStatement& missing, const ErrorStatement& cannot)
+// `then` written with `id` bound to its value, evaluated once, where each
+// random variable it is computed from is chosen and evaluating it meets no
+// error, and `cannot` handed what stands otherwise, `width` bits wide, for a
+// part a name reaches by that value (LRM 18.5.11, 18.5.12).
+auto WhereHeld(
+    const ConstraintWriter& w, hir::ExprId id, std::int64_t width,
+    const PartStatement& then, const TermStatement& cannot)
     -> diag::Result<void> {
-  if (!ReachMayMeetError(w, name)) {
+  const TermStatement unnamed = [&](const ConstraintWriter& at,
+                                    mir::ExprId why) {
+    return cannot(at, UnnamedPart(at, why, width));
+  };
+  return WhereComputed(
+      w, id, 1,
+      [&](const ConstraintWriter& computed) {
+        return WhereEvaluable(
+            computed, id,
+            [&](const ConstraintWriter& at) { return WithHeld(at, id, then); },
+            unnamed);
+      },
+      unnamed);
+}
+
+// The same with `id` bound only where random variables it is computed from make
+// its value one the program computes, which the call then computes once.
+auto WhereReadable(
+    const ConstraintWriter& w, hir::ExprId id, std::int64_t width,
+    const PartStatement& then, const TermStatement& cannot)
+    -> diag::Result<void> {
+  return MentionsVariable(w, id) ? WhereHeld(w, id, width, then, cannot)
+                                 : WhereEvaluable(w, id, then, cannot);
+}
+
+// `then` written where each read the way to `name` carries out finds something
+// to read, `missing` where one does not, and `cannot` where a value the way is
+// taken by cannot be read, as reaching a name hands them. The way is taken from
+// where it begins outward, each handle on it, and each union whose tag a read
+// on it tests, evaluated once and bound for what follows, and a part the frame
+// binds is reached already.
+auto WhereReadsOnTheWaySucceed(
+    const ConstraintWriter& w, hir::ExprId name, std::int64_t width,
+    const PartStatement& then, const TermStatement& missing,
+    const TermStatement& cannot) -> diag::Result<void> {
+  const Reach reach = ReachOf(w, name);
+  if (!WayMayFail(w, reach)) {
     return then(w);
   }
-  const Reach reach = ReachOf(w, name);
-  const std::span<const hir::Projection> steps = reach.projections;
-  // `then` written past the `taken` selects nearest where the way begins.
+  const std::vector<hir::Projection> steps = SelectsBeforeChoice(w, reach);
+  // `then` written past the first `taken` selects.
   std::function<diag::Result<void>(const ConstraintWriter&, std::size_t)> past =
       [&](const ConstraintWriter& at, std::size_t taken) -> diag::Result<void> {
     if (taken == steps.size()) {
       return then(at);
     }
-    const hir::Projection& step = steps[steps.size() - 1 - taken];
-    std::vector<hir::ExprId> positions;
-    for (const Position& position : PositionsOf(w, step)) {
-      positions.push_back(position.expr);
-    }
-    const PartStatement next = [&, taken](const ConstraintWriter& in) {
-      return past(in, taken + 1);
+    const hir::Projection& step = steps[taken];
+    PartStatement read = [&](const ConstraintWriter& in) {
+      return WhereReadSucceeds(
+          in, step.select, ReachingReadOf(in, step.select),
+          [&](const ConstraintWriter& after) { return past(after, taken + 1); },
+          missing);
     };
-    return WhereEachEvaluable(
-        at, positions,
-        [&](const ConstraintWriter& in) {
-          return WhereReadSucceeds(
-              in, step.select, ReachingReadOf(in, step.select), next, missing);
-        },
-        cannot);
+    const std::vector<Position> positions = PositionsOf(w, step);
+    for (const Position& position : std::views::reverse(positions)) {
+      read = [&, after = std::move(read)](const ConstraintWriter& in) {
+        return WhereReadable(in, position.expr, width, after, cannot);
+      };
+    }
+    return read(at);
   };
   const PartStatement walk = [&](const ConstraintWriter& at) {
     return past(at, 0);
@@ -349,7 +405,7 @@ auto WhereReadsOnTheWaySucceed(
   if (!reach.ignored.has_value()) {
     return walk(w);
   }
-  return WhereEvaluable(w, *reach.ignored, walk, cannot);
+  return WhereReadable(w, *reach.ignored, width, walk, cannot);
 }
 
 // What evaluating `evaluation`, of type `type`, gives where the evaluation
@@ -377,6 +433,82 @@ auto UnlessFailed(
   };
 }
 
+// The values the program computes on the way to a variable of the problem that
+// evaluating `id` reads, each added to `out` once, where computing it ahead
+// changes nothing else: `always` says whether `id` is always evaluated, and
+// where it may not be, an error the value meets may be none the constraint
+// meets, so only a value that meets none is added (LRM 11.3.5, 18.5.12).
+void AddTemporaries(
+    const ConstraintWriter& w, hir::ExprId id, bool always,
+    std::vector<hir::ExprId>& out) {
+  always = always && !MayLeaveAnOperandUnevaluated(HirExpr(w, id));
+  for (const hir::ExprId operand : OperandsEvaluated(w, id)) {
+    if (std::ranges::contains(out, operand)) {
+      continue;
+    }
+    const std::optional<hir::ExprId> sized = SizedArray(w, operand);
+    if (sized.has_value() || NamesVariable(w, operand)) {
+      const std::optional<hir::ExprId> value =
+          TemporaryOf(w, sized.value_or(operand));
+      if (value.has_value() && !std::ranges::contains(out, *value) &&
+          (always || !MayMeetError(w, *value))) {
+        out.push_back(*value);
+      }
+    }
+    AddTemporaries(w, operand, always, out);
+  }
+}
+
+// `then` written with each of `values` bound to its value, computed once. One
+// that is not known yet is read by the computation `computation` as such, and
+// one that cannot be evaluated is recorded in `failure`; either is bound to its
+// type's default, through which no variable is reached.
+auto WithEachComputed(
+    const ConstraintWriter& w, std::span<const hir::ExprId> values,
+    mir::LocalId computation, const std::optional<EvaluationFailure>& failure,
+    const PartStatement& then) -> diag::Result<void> {
+  if (values.empty()) {
+    return then(w);
+  }
+  const hir::ExprId value = values.front();
+  const mir::TypeId type = MirTypeOf(w, value);
+  mir::Builder block = w.Block();
+  const mir::LocalId held =
+      w.Bind(type, block.Add(BuildDefaultValueExpr(w.Unit(), block, type)));
+  // An error reads no variable, and a value not known leaves `computation` not
+  // ready, where no failure is asked for, so either is recorded as both.
+  const TermStatement record = [&](const ConstraintWriter& at,
+                                   mir::ExprId why) -> diag::Result<void> {
+    const mir::LocalId unread = at.Bind(at.Unit().builtins.machine_int64, why);
+    AddRead(at, computation, at.ReadTerm(unread));
+    if (failure.has_value()) {
+      RecordFailure(at, *failure, at.ReadTerm(unread));
+    }
+    return {};
+  };
+  auto computed = WhereComputed(
+      w, value, 1,
+      [&](const ConstraintWriter& ready) {
+        return WhereEvaluable(
+            ready, value,
+            [&](const ConstraintWriter& at) -> diag::Result<void> {
+              auto given = Evaluated(at, value);
+              if (!given) return std::unexpected(std::move(given.error()));
+              at.Assign(held, type, *given);
+              return {};
+            },
+            record);
+      },
+      record);
+  if (!computed) return computed;
+  return WithBound(
+      w, value, w.Block().ReadLocal(held, type),
+      [&](const ConstraintWriter& at) {
+        return WithEachComputed(
+            at, values.subspan(1), computation, failure, then);
+      });
+}
+
 }  // namespace
 
 auto MayMeetError(const ConstraintWriter& w, hir::ExprId id) -> bool {
@@ -392,12 +524,12 @@ auto MayMeetError(const ConstraintWriter& w, hir::ExprId id) -> bool {
 }
 
 auto ReachingEvaluates(const ConstraintWriter& w, hir::ExprId name) -> bool {
-  return ReachMayMeetError(w, name) || TemporaryOf(w, name).has_value();
+  return WayMayFail(w, ReachOf(w, name)) || TemporaryOf(w, name).has_value();
 }
 
 auto WhereEvaluable(
     const ConstraintWriter& w, hir::ExprId id, const PartStatement& then,
-    const ErrorStatement& cannot) -> diag::Result<void> {
+    const TermStatement& cannot) -> diag::Result<void> {
   if (!MayMeetError(w, id)) {
     return then(w);
   }
@@ -413,36 +545,34 @@ auto WhereEvaluable(
 }
 
 auto WhereNamed(
-    const ConstraintWriter& w, hir::ExprId name, const PartStatement& then,
-    const ErrorStatement& missing, const ErrorStatement& cannot)
-    -> diag::Result<void> {
-  const std::optional<hir::ExprId> computed = TemporaryOf(w, name);
-  if (!computed.has_value()) {
-    return WhereReadsOnTheWaySucceed(w, name, then, missing, cannot);
+    const ConstraintWriter& w, hir::ExprId name, std::int64_t width,
+    const PartStatement& then, const TermStatement& missing,
+    const TermStatement& cannot) -> diag::Result<void> {
+  const PartStatement walk = [&](const ConstraintWriter& at) {
+    return WhereReadsOnTheWaySucceed(at, name, width, then, missing, cannot);
+  };
+  const std::optional<hir::ExprId> temporary = TemporaryOf(w, name);
+  if (!temporary.has_value()) {
+    return walk(w);
   }
-  return WhereEvaluable(
-      w, *computed,
-      [&](const ConstraintWriter& at) -> diag::Result<void> {
-        if (auto r = WantVariables(at, *computed); !r) return r;
-        return WithHeld(at, *computed, [&](const ConstraintWriter& held) {
-          return WhereReadsOnTheWaySucceed(held, name, then, missing, cannot);
-        });
-      },
-      cannot);
+  return WhereHeld(w, *temporary, width, walk, cannot);
 }
 
 auto WhereReachable(
-    const ConstraintWriter& w, hir::ExprId name, const PartStatement& then,
-    const ErrorStatement& missing, const ErrorStatement& cannot)
-    -> diag::Result<void> {
+    const ConstraintWriter& w, hir::ExprId name, std::int64_t width,
+    const PartStatement& then, const TermStatement& missing,
+    const TermStatement& cannot) -> diag::Result<void> {
   const std::optional<PositionedElement> element = PositionedElementOf(w, name);
   if (!element.has_value()) {
-    return WhereNamed(w, name, then, missing, cannot);
+    return WhereNamed(w, name, width, then, missing, cannot);
   }
   return WhereNamed(
-      w, element->from,
+      w, element->from, width,
       [&](const ConstraintWriter& at) {
-        return WhereEvaluable(at, element->index.expr, then, cannot);
+        return element->index.chosen
+                   ? then(at)
+                   : WhereReadable(
+                         at, element->index.expr, width, then, cannot);
       },
       missing, cannot);
 }
@@ -455,21 +585,71 @@ auto EvaluatedTerm(
   }
   return TermStated(w, [&](mir::LocalId result) {
     return WhereEvaluable(
-        w, id, Assigning(result, form), AssigningError(result));
+        w, id, Assigning(result, form), AssigningTerm(result));
   });
 }
 
 auto ReachedTerm(
-    const ConstraintWriter& w, hir::ExprId name, const PartForm& form)
-    -> diag::Result<mir::ExprId> {
+    const ConstraintWriter& w, hir::ExprId name, std::int64_t width,
+    const PartForm& form) -> diag::Result<mir::ExprId> {
   if (!ReachingEvaluates(w, name)) {
     return form(w);
   }
   return TermStated(w, [&](mir::LocalId result) {
     return WhereReachable(
-        w, name, Assigning(result, form), AssigningError(result),
-        AssigningError(result));
+        w, name, width, Assigning(result, form), AssigningTerm(result),
+        AssigningTerm(result));
   });
+}
+
+auto WhereComputed(
+    const ConstraintWriter& w, hir::ExprId id, std::int64_t width,
+    const PartStatement& then, const TermStatement& cannot)
+    -> diag::Result<void> {
+  if (!MentionsVariable(w, id)) {
+    return then(w);
+  }
+  const mir::CompilationUnit& unit = w.Unit();
+  const mir::LocalId computation = w.Bind(
+      unit.builtins.machine_int64,
+      w.Term(BuiltinFn::kConstraintComputation, {}));
+  std::vector<hir::ExprId> values;
+  AddTemporaries(w, id, true, values);
+  std::optional<EvaluationFailure> failure;
+  if (std::ranges::any_of(
+          values, [&](hir::ExprId value) { return MayMeetError(w, value); })) {
+    failure = EvaluationFailure{
+        .failed = w.Bind(unit.builtins.machine_bool, w.Bool(false)),
+        .error = w.Bind(unit.builtins.machine_int64, w.Machine(0))};
+  }
+  return WithEachComputed(
+      w, values, computation, failure,
+      [&](const ConstraintWriter& named) -> diag::Result<void> {
+        if (auto r = AddReadsOfOperands(named, computation, id); !r) return r;
+        return WhereHolds(
+            named,
+            named.Call(
+                BuiltinFn::kConstraintComputationReady,
+                {named.Problem(), named.ReadTerm(computation)},
+                unit.builtins.machine_bool),
+            [&](const ConstraintWriter& ready) -> diag::Result<void> {
+              if (!failure.has_value()) {
+                return then(ready);
+              }
+              return WhereHolds(
+                  ready, HasFailed(ready, *failure),
+                  [&](const ConstraintWriter& at) {
+                    return cannot(at, at.ReadTerm(failure->error));
+                  },
+                  then);
+            },
+            [&](const ConstraintWriter& at) {
+              return cannot(
+                  at, at.Term(
+                          BuiltinFn::kConstraintComputationUnknown,
+                          {at.ReadTerm(computation), at.Machine(width)}));
+            });
+      });
 }
 
 // An operand that met an error is read as the operator's identity, which

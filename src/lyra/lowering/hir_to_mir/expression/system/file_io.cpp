@@ -7,7 +7,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -259,27 +258,22 @@ auto LowerFileReadMemory(
   // The start the source left out is the lowest index, and the count it left
   // out is the whole memory -- which the read then clamps to what stands
   // between the start and the end, so one request serves every form.
-  const auto [ranges, lowest, whole] =
-      [&]() -> std::tuple<mir::ExprId, mir::ExprId, mir::ExprId> {
-    if (memory.declared.has_value()) {
-      const MemoryIndices indices = MemoryIndicesOf(
-          unit, step_frame,
-          std::span<const hir::UnpackedRange>{&*memory.declared, 1},
-          named->slice);
-      return {
-          indices.ranges, indices.lowest,
-          mir::BuildMachineCount(unit, body, memory.declared->ElementCount())};
-    }
-    const MemoryIndices from_zero = MemoryIndicesFromZero(unit, body);
-    return {
-        from_zero.ranges, from_zero.lowest,
-        BuildToInt64Call(
-            unit, body,
-            body.Add(BuildBuiltinMethodCall(
-                unit, body, support::BuiltinFn::kSize,
-                body.LocalPlace(loaded, dest_type), {},
-                unit.builtins.int_type)))};
-  }();
+  const MemoryIndices indices =
+      memory.declared.has_value()
+          ? MemoryIndicesOf(
+                unit, step_frame,
+                std::span<const hir::UnpackedRange>{&*memory.declared, 1},
+                named->slice)
+          : MemoryIndicesFromZero(unit, body);
+  const mir::ExprId whole =
+      memory.declared.has_value()
+          ? mir::BuildMachineCount(unit, body, memory.declared->ElementCount())
+          : BuildToInt64Call(
+                unit, body,
+                body.Add(BuildBuiltinMethodCall(
+                    unit, body, support::BuiltinFn::kSize,
+                    body.LocalPlace(loaded, dest_type), {},
+                    unit.builtins.int_type)));
   const mir::TypeId word_type = unit_lowerer.TranslateType(memory.element);
   const mir::TypeId words_type =
       mir::LibraryTypeOf(unit.types, support::LibraryDecl::kMemoryWords);
@@ -287,7 +281,8 @@ auto LowerFileReadMemory(
       step_frame,
       body.Add(BuildFileIoCall(
           process, step_frame, support::BuiltinFn::kFileReadWords,
-          {*fd, ranges, start.value_or(lowest), count.value_or(whole),
+          {*fd, indices.ranges, start.value_or(indices.lowest),
+           count.value_or(whole),
            mir::BuildMachineIntLiteral(
                unit, body,
                static_cast<std::int64_t>(

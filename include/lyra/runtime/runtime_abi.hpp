@@ -566,8 +566,10 @@ auto lyra_rt_constraint_primary_elements(
 auto lyra_rt_constraint_primary_every_part(
     const void* problem, const void* declared) -> std::int64_t;
 auto lyra_rt_constraint_primary_no_part(const void* problem) -> std::int64_t;
-void lyra_rt_constraint_primary_placed_by(
-    const void* problem, std::int64_t primary, std::int64_t position);
+auto lyra_rt_constraint_primary_placed_by(
+    const void* problem, std::int64_t position) -> std::int64_t;
+void lyra_rt_constraint_primary_may_be(
+    const void* problem, std::int64_t placed, std::int64_t part);
 auto lyra_rt_constraint_no_object(const void* problem, const void* location)
     -> std::int64_t;
 auto lyra_rt_constraint_no_element(const void* problem, const void* location)
@@ -587,6 +589,9 @@ void lyra_rt_constraint_iterate(const void* problem, const void* reference);
 void lyra_rt_constraint_enter_iteration(
     const void* problem, const void* reference);
 void lyra_rt_constraint_leave_iteration(const void* problem);
+void lyra_rt_constraint_enter_assumption(
+    const void* problem, std::int64_t term, std::int64_t value);
+void lyra_rt_constraint_leave_assumption(const void* problem);
 auto lyra_rt_constraint_past_end_fails(
     const void* problem, const void* reference) -> bool;
 auto lyra_rt_constraint_admits(const void* problem, std::int64_t guard) -> bool;
@@ -622,7 +627,17 @@ void lyra_rt_constraint_unique_require(
 auto lyra_rt_constraint_array_size(
     const void* problem, const void* reference, std::int64_t count)
     -> std::int64_t;
-void lyra_rt_constraint_want(const void* problem, std::int64_t variable);
+auto lyra_rt_constraint_computation(const void* problem) -> std::int64_t;
+void lyra_rt_constraint_computation_reads(
+    const void* problem, std::int64_t computation, std::int64_t term);
+auto lyra_rt_constraint_computation_ready(
+    const void* problem, std::int64_t computation) -> bool;
+auto lyra_rt_constraint_computation_unknown(
+    const void* problem, std::int64_t computation, std::int64_t bits)
+    -> std::int64_t;
+auto lyra_rt_constraint_known(const void* problem, std::int64_t term) -> bool;
+auto lyra_rt_constraint_unnamed_part(
+    const void* problem, std::int64_t why, std::int64_t bits) -> std::int64_t;
 auto lyra_rt_randomize_next_step(const void* problem) -> bool;
 
 // LRM 18.8 and 18.9. A part of a variable crosses as the problem whose mode

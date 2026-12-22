@@ -187,30 +187,18 @@ void WriteBits(
   WriteLaidOutThrough(lent, type, value.Address());
 }
 
-// The variable the source declares that a primary lies in, where it names a
-// part of one.
-auto DeclaredOf(const ConstraintPrimary& primary)
-    -> std::optional<const void*> {
+// The variables the source declares that a primary may lie in: the one it names
+// a part of, each one a part the call places may turn out to be of, or none.
+auto DeclaredOf(const ConstraintPrimary& primary) -> std::vector<const void*> {
+  using Declared = std::vector<const void*>;
   return std::visit(
       Overloaded{
-          [](const BitsOfStorage& s) -> std::optional<const void*> {
-            return s.declared;
-          },
-          [](const SizeOfArray& s) -> std::optional<const void*> {
-            return s.declared;
-          },
-          [](const ElementsOfArray& s) -> std::optional<const void*> {
-            return s.declared;
-          },
-          [](const EveryPartOfVariable& s) -> std::optional<const void*> {
-            return s.declared;
-          },
-          [](const PartPlacedByCall& s) -> std::optional<const void*> {
-            return s.declared;
-          },
-          [](const NoPart&) -> std::optional<const void*> {
-            return std::nullopt;
-          }},
+          [](const BitsOfStorage& s) { return Declared{s.declared}; },
+          [](const SizeOfArray& s) { return Declared{s.declared}; },
+          [](const ElementsOfArray& s) { return Declared{s.declared}; },
+          [](const EveryPartOfVariable& s) { return Declared{s.declared}; },
+          [](const PartPlacedByCall& s) { return s.declared; },
+          [](const NoPart&) { return Declared{}; }},
       primary);
 }
 
@@ -218,8 +206,10 @@ auto DeclaredOf(const ConstraintPrimary& primary)
 
 auto ConstraintProblem::Overlaps(
     const ConstraintPrimary& a, const ConstraintPrimary& b) const -> bool {
-  const std::optional<const void*> declared = DeclaredOf(a);
-  if (!declared.has_value() || declared != DeclaredOf(b)) {
+  const std::vector<const void*> declared = DeclaredOf(b);
+  if (std::ranges::none_of(DeclaredOf(a), [&](const void* variable) {
+        return std::ranges::contains(declared, variable);
+      })) {
     return false;
   }
   return std::visit(
@@ -591,22 +581,33 @@ auto ConstraintProblem::DeclareArray(
   return static_cast<std::int64_t>(arrays_.size() - 1);
 }
 
+namespace {
+
+// A size is an `int` (LRM 7.5.2), never negative.
+constexpr std::size_t kSizeWidth = 32;
+
+}  // namespace
+
 auto ConstraintProblem::ArraySize(
     const ErasedReference& whole, std::size_t count) -> std::int64_t {
-  // A size is an `int` (LRM 7.5.2), never negative.
-  constexpr std::size_t kSizeWidth = 32;
   const auto it = array_at_.find(whole.storage);
   if (it == array_at_.end() || !arrays_[it->second].enabled) {
     std::vector<bool> bits(kSizeWidth);
     for (std::size_t i = 0; i < kSizeWidth; ++i) {
-      bits[i] = i < 64 && ((count >> i) & 1U) != 0;
+      bits[i] = ((count >> i) & 1U) != 0;
     }
     return Make(ConstraintCircuit::Constant(bits));
   }
-  RandomArray& array = arrays_[it->second];
-  if (array.size.has_value()) {
-    return variables_[*array.size].term;
+  const RandomArray& array = arrays_[it->second];
+  if (!array.size.has_value()) {
+    MakeSizeVariable(whole, it->second);
   }
+  return variables_[*array.size].term;
+}
+
+void ConstraintProblem::MakeSizeVariable(
+    const ErasedReference& whole, std::size_t a) {
+  RandomArray& array = arrays_[a];
   // What read the array before its size was found open read it as it is now,
   // so the description is stated again with the size open from its start.
   opened_.insert(array.part);
@@ -632,10 +633,9 @@ auto ConstraintProblem::ArraySize(
           .random = true,
           .cycle = nullptr,
           .members = std::nullopt,
-          .size_of = it->second,
+          .size_of = a,
           .chosen = std::nullopt,
           .part = array.part});
-  return term;
 }
 
 auto ConstraintProblem::SizeOpen(const ErasedReference& array) -> bool {
@@ -648,7 +648,7 @@ auto ConstraintProblem::SizeOpen(const ErasedReference& array) -> bool {
     return true;
   }
   if (opened_.contains(open.part)) {
-    std::ignore = ArraySize(array, open.resize.count());
+    MakeSizeVariable(array, it->second);
     return true;
   }
   open.read_closed = true;
@@ -731,6 +731,21 @@ void ConstraintProblem::LeaveIteration() {
   iterating_.pop_back();
 }
 
+void ConstraintProblem::EnterAssumption(std::int64_t term, std::int64_t value) {
+  assumed_.push_back(Assumption{.term = term, .value = value});
+}
+
+void ConstraintProblem::LeaveAssumption() {
+  assumed_.pop_back();
+}
+
+auto ConstraintProblem::AsAssumed(std::int64_t term) const -> std::int64_t {
+  const auto it = std::ranges::find_if(assumed_, [&](const Assumption& known) {
+    return std::ranges::equal(Bits(known.term), Bits(term));
+  });
+  return it == assumed_.end() ? term : it->value;
+}
+
 auto ConstraintProblem::PastEndFails(const ErasedReference& array) -> bool {
   if (!chosen_elements_.contains(array.storage)) {
     return false;
@@ -764,9 +779,12 @@ void ConstraintProblem::Restart() {
   array_at_.clear();
   chosen_elements_.clear();
   iterating_.clear();
+  assumed_.clear();
   holds_.clear();
   kept_.clear();
-  wanted_.clear();
+  computations_.clear();
+  pending_.clear();
+  placing_.clear();
   statement_error_.reset();
   restate_ = false;
   answer_.clear();
@@ -777,11 +795,122 @@ void ConstraintProblem::Restart() {
   }
 }
 
-void ConstraintProblem::Want(std::int64_t term) {
-  const std::optional<std::size_t> v = VariableOf(term);
-  if (v.has_value() && variables_[*v].random) {
-    wanted_.insert(*v);
+auto ConstraintProblem::Computation() -> std::int64_t {
+  computations_.emplace_back();
+  return static_cast<std::int64_t>(computations_.size() - 1);
+}
+
+void ConstraintProblem::ComputationReads(
+    std::int64_t computation, std::int64_t term) {
+  std::unordered_set<std::size_t>& reads =
+      computations_.at(static_cast<std::size_t>(computation));
+  reads.merge(RandomVariablesRead(term));
+  reads.merge(AwaitedBy(term));
+  // A term of an element of an array whose size is open is settled by the size
+  // too, which it reads as the bit saying the size holds the element.
+  if (const auto* bits = std::get_if<CircuitBits>(&Stated(term))) {
+    const std::vector<std::uint32_t> support = circuit_.Support(*bits);
+    for (const auto& [array, positions] : holds_) {
+      if (std::ranges::any_of(positions, [&](const auto& held) {
+            return std::ranges::binary_search(
+                support, circuit_.InputIndex(Bits(held.second).front().Node()));
+          })) {
+        reads.insert(arrays_[array].size.value());
+      }
+    }
   }
+}
+
+auto ConstraintProblem::ComputationReady(std::int64_t computation) const
+    -> bool {
+  return computations_.at(static_cast<std::size_t>(computation)).empty();
+}
+
+auto ConstraintProblem::ComputationUnknown(
+    std::int64_t computation, std::int64_t width) -> std::int64_t {
+  return AwaitedValue(
+      computations_.at(static_cast<std::size_t>(computation)), width, false);
+}
+
+auto ConstraintProblem::Known(std::int64_t term) const -> bool {
+  return std::holds_alternative<CircuitBits>(Stated(term)) &&
+         AwaitedBy(term).empty();
+}
+
+auto ConstraintProblem::UnnamedPart(std::int64_t why, std::int64_t width)
+    -> std::int64_t {
+  if (std::holds_alternative<EvaluationError>(Stated(why))) {
+    return why;
+  }
+  std::unordered_set<std::size_t> awaits = AwaitedBy(why);
+  if (awaits.empty()) {
+    throw InternalError(
+        "ConstraintProblem: a name waits for a value that is known -- please "
+        "report this as a bug");
+  }
+  return AwaitedValue(std::move(awaits), width, true);
+}
+
+namespace {
+
+// Whether `support`, in increasing order, holds an input of `inputs`, which
+// were made together and so are consecutive.
+auto ReadsAny(
+    std::span<const std::uint32_t> support,
+    std::span<const std::uint32_t> inputs) -> bool {
+  if (inputs.empty()) {
+    return false;
+  }
+  const auto at = std::ranges::lower_bound(support, inputs.front());
+  return at != support.end() && *at <= inputs.back();
+}
+
+}  // namespace
+
+auto ConstraintProblem::RandomVariablesRead(std::int64_t term) const
+    -> std::unordered_set<std::size_t> {
+  std::unordered_set<std::size_t> read;
+  if (const auto* bits = std::get_if<CircuitBits>(&Stated(term))) {
+    const std::vector<std::uint32_t> support = circuit_.Support(*bits);
+    for (std::size_t v = 0; v < variables_.size(); ++v) {
+      if (ReadsAny(support, variables_[v].inputs)) {
+        read.insert(v);
+      }
+    }
+  }
+  return read;
+}
+
+auto ConstraintProblem::AwaitedBy(std::int64_t term) const
+    -> std::unordered_set<std::size_t> {
+  std::unordered_set<std::size_t> awaited;
+  if (const auto* bits = std::get_if<CircuitBits>(&Stated(term))) {
+    const std::vector<std::uint32_t> support = circuit_.Support(*bits);
+    for (const PendingValue& value : pending_) {
+      if (ReadsAny(support, value.inputs)) {
+        awaited.insert(value.awaits.begin(), value.awaits.end());
+      }
+    }
+  }
+  return awaited;
+}
+
+auto ConstraintProblem::AwaitedValue(
+    std::unordered_set<std::size_t> awaits, std::int64_t width, bool unnamed)
+    -> std::int64_t {
+  CircuitBits bits;
+  std::vector<std::uint32_t> inputs;
+  for (std::int64_t i = 0; i < width; ++i) {
+    const CircuitLiteral input = circuit_.Input();
+    bits.push_back(input);
+    inputs.push_back(circuit_.InputIndex(input.Node()));
+  }
+  pending_.push_back(
+      PendingValue{
+          .inputs = std::move(inputs),
+          .awaits = std::move(awaits),
+          .unnamed = unnamed});
+  return Make(std::move(bits));
 }
 
 namespace {
@@ -798,6 +927,74 @@ void Keep(std::vector<T>& items, const std::vector<bool>& taken) {
   }
   items = std::move(kept);
 }
+
+// Every value of `to` is at least `by` above the highest value of `from`.
+struct Raise {
+  std::span<const std::uint32_t> from;
+  std::span<const std::uint32_t> to;
+  std::size_t by;
+};
+
+// Raises the values `at` until every one of `raises` holds, which leaves each
+// at the longest path that leads to it; false where they cannot all hold. A
+// path takes each raise at most once, so a value still growing once every one
+// has had a round is on a circle of them.
+auto RaiseAlong(std::span<const Raise> raises, std::vector<std::size_t>& at)
+    -> bool {
+  for (std::size_t round = 0;; ++round) {
+    bool grew = false;
+    for (const Raise& raise : raises) {
+      std::optional<std::size_t> least;
+      for (const std::uint32_t input : raise.from) {
+        least = std::max(least.value_or(0), at[input] + raise.by);
+      }
+      for (const std::uint32_t input : raise.to) {
+        if (least.has_value() && at[input] < *least) {
+          at[input] = *least;
+          grew = true;
+        }
+      }
+    }
+    if (!grew) {
+      return true;
+    }
+    if (round == raises.size()) {
+      return false;
+    }
+  }
+}
+
+// The inputs of a circuit parted into classes, each named by one input of it,
+// its leader. Every input starts alone in its own.
+class InputClasses {
+ public:
+  explicit InputClasses(std::size_t inputs) : toward_(inputs) {
+    std::ranges::iota(toward_, std::uint32_t{0});
+  }
+
+  // Makes one class of those `inputs` are in.
+  void Join(std::span<const std::uint32_t> inputs) {
+    if (inputs.empty()) {
+      return;
+    }
+    const std::uint32_t leader = Leader(inputs.front());
+    for (const std::uint32_t input : inputs.subspan(1)) {
+      toward_[Leader(input)] = leader;
+    }
+  }
+
+  // The leader of the class `input` is in, found by a path halved on the way.
+  auto Leader(std::uint32_t input) -> std::uint32_t {
+    while (toward_[input] != input) {
+      toward_[input] = toward_[toward_[input]];
+      input = toward_[input];
+    }
+    return input;
+  }
+
+ private:
+  std::vector<std::uint32_t> toward_;
+};
 
 }  // namespace
 
@@ -826,38 +1023,41 @@ auto ConstraintProblem::NextStep() -> bool {
   }
   PinSizesTheAnswerDrops();
   // A handle array whose objects wait to join has its size held: chosen with
-  // the iterated sizes where a constraint reads it, and kept otherwise.
+  // the iterated sizes where a constraint reads it, and kept otherwise, once
+  // no part of the description still to be stated could read it.
   for (RandomArray& array : arrays_) {
-    if (!array.joins_later) {
-      continue;
-    }
-    if (array.size.has_value()) {
+    if (array.joins_later && array.size.has_value()) {
       array.iterated = true;
-    } else {
-      held_.insert(array.part);
     }
   }
-  const bool joining = std::ranges::any_of(
-      arrays_, [](const RandomArray& array) { return array.joins_later; });
+  if (AwaitedByTheUnstated().empty()) {
+    bool joins = false;
+    for (const RandomArray& array : arrays_) {
+      if (array.joins_later) {
+        held_.insert(array.part);
+        joins = true;
+      }
+    }
+    if (joins) {
+      return taken(true);
+    }
+  }
   if (Grow()) {
     return taken(true);
   }
-  if (!wanted_.empty() ||
-      std::ranges::any_of(arrays_, &RandomArray::iterated)) {
-    const bool chose = wanted_.empty() ? ChooseIterated() : ChooseWanted();
-    if (!chose) {
+  if (!Awaited().empty()) {
+    RestartChangedCycles();
+    if (!ChooseAwaited()) {
       failed_ = true;
       return false;
     }
-    return taken(true);
-  }
-  if (joining) {
     return taken(true);
   }
   if (error.has_value()) {
     Fail(*error);
     return false;
   }
+  RestartChangedCycles();
   if (!Solve()) {
     failed_ = true;
     return false;
@@ -865,113 +1065,181 @@ auto ConstraintProblem::NextStep() -> bool {
   return taken(GrowToAnswer());
 }
 
-auto ConstraintProblem::ChooseWanted() -> bool {
-  const std::uint32_t inputs = circuit_.InputCount();
-  // The inputs of the variables a function is handed, and those of every
-  // random variable.
-  std::vector<bool> first(inputs, false);
-  std::vector<bool> random(inputs, false);
-  for (const std::size_t v : wanted_) {
-    for (const std::uint32_t input : variables_[v].inputs) {
-      first[input] = true;
+auto ConstraintProblem::Awaited() const -> std::unordered_set<std::size_t> {
+  std::unordered_set<std::size_t> awaited;
+  for (const std::unordered_set<std::size_t>& reads : computations_) {
+    awaited.insert(reads.begin(), reads.end());
+  }
+  for (const RandomArray& array : arrays_) {
+    if (array.iterated && array.size.has_value()) {
+      awaited.insert(*array.size);
     }
   }
-  for (const Variable& variable : variables_) {
-    for (const std::uint32_t input : variable.inputs) {
-      random[input] = true;
-    }
-  }
+  return awaited;
+}
 
+auto ConstraintProblem::AwaitedByTheUnstated() const
+    -> std::unordered_set<std::size_t> {
+  std::unordered_set<std::size_t> awaited;
+  for (const PendingValue& value : pending_) {
+    if (value.unnamed) {
+      awaited.insert(value.awaits.begin(), value.awaits.end());
+    }
+  }
+  for (const RandomArray& array : arrays_) {
+    if (array.iterated && array.size.has_value()) {
+      awaited.insert(*array.size);
+    }
+  }
+  // A name the call places has its part once a step holds what its position
+  // reads, which it does only where something waits for that.
+  for (const std::size_t v : Awaited()) {
+    if (placing_.contains(v)) {
+      awaited.insert(v);
+    }
+  }
+  return awaited;
+}
+
+auto ConstraintProblem::InputsRead() -> ConstraintInputs {
+  ConstraintInputs read;
   const auto support_of = [&](CircuitLiteral condition) {
     const std::array roots{condition};
     return circuit_.Support(roots);
   };
-  std::vector<std::vector<std::uint32_t>> hard_support;
-  hard_support.reserve(hard_.size());
   for (const Hard& hard : hard_) {
-    hard_support.push_back(support_of(hard.condition));
+    read.hard.push_back(support_of(hard.condition));
   }
-  std::vector<std::vector<std::uint32_t>> soft_support;
-  soft_support.reserve(soft_.size());
   for (const Soft& soft : soft_) {
-    soft_support.push_back(support_of(Asked(soft)));
+    read.soft.push_back(support_of(Asked(soft)));
   }
-  std::vector<std::vector<std::uint32_t>> choice_support;
-  choice_support.reserve(distributions_.size());
   for (const WeightedChoice& choice : distributions_) {
-    CircuitLiteral all = choice.guard;
-    for (const WeightedValues& item : choice.items) {
-      all = circuit_.And(all, item.member);
+    std::vector<CircuitLiteral> roots{choice.guard};
+    const auto add = [&](const CircuitBits& bits) {
+      roots.insert(roots.end(), bits.begin(), bits.end());
+    };
+    if (choice.soft.has_value()) {
+      roots.push_back(choice.soft->dropped);
     }
-    choice_support.push_back(support_of(all));
+    for (const WeightedRange& item : choice.items) {
+      roots.push_back(item.member);
+      add(item.low);
+      add(item.high);
+      add(item.weight);
+    }
+    if (choice.default_weight.has_value()) {
+      add(*choice.default_weight);
+    }
+    read.distributions.push_back(circuit_.Support(roots));
   }
-  const auto any_of = [](std::span<const std::uint32_t> support,
-                         const std::vector<bool>& set) {
-    return std::ranges::any_of(
-        support, [&](std::uint32_t input) { return set[input]; });
-  };
-  // A constraint is solved first where every random variable it reads is one
-  // a function is handed.
-  const auto first_only = [&](std::span<const std::uint32_t> support) {
-    return any_of(support, first) &&
-           std::ranges::all_of(support, [&](std::uint32_t input) {
-             return !random[input] || first[input];
-           });
-  };
-  const auto taken = [&](const std::vector<std::vector<std::uint32_t>>& all) {
-    std::vector<bool> taken(all.size(), false);
-    for (std::size_t c = 0; c < all.size(); ++c) {
-      taken[c] = first_only(all[c]);
+  return read;
+}
+
+auto ConstraintProblem::ChooseAwaited() -> bool {
+  const ConstraintInputs read = InputsRead();
+  const std::vector<Precedence> precedences = Precedences(read);
+  const std::vector<std::size_t> depth = Depths(precedences);
+  // A constraint reading a value not yet known, or a variable chosen a step
+  // later, is split off from this step (LRM 18.5.11); every other one is
+  // solved, so what is held here leaves the rest an answer wherever one is
+  // left at all.
+  std::vector<bool> later(circuit_.InputCount(), false);
+  for (const PendingValue& value : pending_) {
+    for (const std::uint32_t input : value.inputs) {
+      later[input] = true;
     }
-    return taken;
-  };
-  Keep(hard_, taken(hard_support));
-  Keep(soft_, taken(soft_support));
-  Keep(distributions_, taken(choice_support));
+  }
+  for (std::uint32_t input = 0; input < depth.size(); ++input) {
+    if (depth[input] > 0) {
+      later[input] = true;
+    }
+  }
+  const auto now =
+      [&](const std::vector<std::vector<std::uint32_t>>& constraints) {
+        std::vector<bool> solved;
+        for (const std::vector<std::uint32_t>& inputs : constraints) {
+          solved.push_back(
+              std::ranges::none_of(
+                  inputs, [&](std::uint32_t input) { return later[input]; }));
+        }
+        return solved;
+      };
+  Keep(hard_, now(read.hard));
+  Keep(soft_, now(read.soft));
+  Keep(distributions_, now(read.distributions));
 
   // An ordering or a disable naming a part at a position chosen here names
-  // bits once the description is stated again, and none of them is chosen
-  // here.
-  unplaced_.reset();
-  if (!Solve()) {
-    return false;
-  }
-  const std::vector<std::size_t> held(wanted_.begin(), wanted_.end());
-  Hold(held);
-  return true;
-}
-auto ConstraintProblem::ChooseIterated() -> bool {
+  // bits once the description is stated again.
   unplaced_.reset();
   if (!Solve()) {
     return false;
   }
   const std::vector<std::uint32_t> group = Groups();
   const std::vector<std::size_t> height = Heights();
-  // The iterated sizes are held, and with them whatever is chosen in a set
-  // before the lowest one an iterated size of the group is chosen in (LRM
-  // 18.5.9); what shares a set with a size is chosen again once it is held,
-  // since only the size is a state variable to the iteration (LRM 18.5.7.1).
+  const std::unordered_set<std::size_t> awaited = Awaited();
+  // While a part of the description is not stated, which any variable may turn
+  // out to stand in, only what it waits for is held, and what an order puts
+  // before that.
+  const std::unordered_set<std::size_t> unstated = AwaitedByTheUnstated();
+  std::vector<bool> needed(circuit_.InputCount(), false);
+  const auto is_needed = [&](std::uint32_t input) { return needed[input]; };
+  for (const std::size_t v : unstated) {
+    for (const std::uint32_t input : variables_[v].inputs) {
+      needed[input] = true;
+    }
+  }
+  for (bool grew = true; grew;) {
+    grew = false;
+    for (const Precedence& each : precedences) {
+      if (std::ranges::any_of(each.after, is_needed) &&
+          !std::ranges::all_of(each.first, is_needed)) {
+        for (const std::uint32_t input : each.first) {
+          needed[input] = true;
+        }
+        grew = true;
+      }
+    }
+  }
+  const auto may_hold = [&](std::size_t v) {
+    const std::vector<std::uint32_t>& inputs = variables_[v].inputs;
+    return std::ranges::all_of(
+               inputs,
+               [&](std::uint32_t input) { return depth[input] == 0; }) &&
+           (unstated.empty() || std::ranges::any_of(inputs, is_needed));
+  };
+  // What the rest waits for is held where nothing it waits for comes first,
+  // and with it whatever is chosen before it: a `randc` variable (LRM 18.4.2),
+  // and one in a set before the lowest it is chosen in (LRM 18.5.9). What
+  // shares a set with it is chosen again once it is held, since only it is a
+  // state variable to what waits (LRM 18.5.7.1, 18.5.11).
   std::unordered_map<std::uint32_t, std::size_t> lowest;
   std::vector<std::size_t> held;
-  for (const RandomArray& array : arrays_) {
-    if (!array.iterated || !array.size.has_value()) {
+  for (std::size_t v = 0; v < variables_.size(); ++v) {
+    if (!awaited.contains(v) || !may_hold(v)) {
       continue;
     }
-    held.push_back(*array.size);
-    for (const std::uint32_t input : variables_[*array.size].inputs) {
+    held.push_back(v);
+    for (const std::uint32_t input : variables_[v].inputs) {
       const auto [at, fresh] = lowest.try_emplace(group[input], height[input]);
       if (!fresh) {
         at->second = std::min(at->second, height[input]);
       }
     }
   }
+  if (held.empty()) {
+    throw InternalError(
+        "ConstraintProblem: nothing the description waits for can be chosen "
+        "first -- please report this as a bug");
+  }
   for (std::size_t v = 0; v < variables_.size(); ++v) {
-    if (!variables_[v].random || std::ranges::contains(held, v)) {
+    const Variable& variable = variables_[v];
+    if (!variable.random || awaited.contains(v) || !may_hold(v)) {
       continue;
     }
-    if (std::ranges::any_of(variables_[v].inputs, [&](std::uint32_t input) {
+    if (std::ranges::any_of(variable.inputs, [&](std::uint32_t input) {
           const auto at = lowest.find(group[input]);
-          return at != lowest.end() && height[input] > at->second;
+          return at != lowest.end() &&
+                 (variable.cycle != nullptr || height[input] > at->second);
         })) {
       held.push_back(v);
     }
@@ -980,16 +1248,48 @@ auto ConstraintProblem::ChooseIterated() -> bool {
   return true;
 }
 
+auto ConstraintProblem::TiedToPending() const -> std::vector<bool> {
+  InputClasses classes(circuit_.InputCount());
+  for (const Hard& hard : hard_) {
+    classes.Join(circuit_.Support(std::array{hard.condition}));
+  }
+  for (const Variable& variable : variables_) {
+    classes.Join(variable.inputs);
+  }
+  std::unordered_set<std::uint32_t> pending;
+  for (const PendingValue& value : pending_) {
+    for (const std::uint32_t input : value.inputs) {
+      pending.insert(classes.Leader(input));
+    }
+  }
+  std::vector<bool> tied(circuit_.InputCount());
+  for (std::uint32_t input = 0; input < tied.size(); ++input) {
+    tied[input] = pending.contains(classes.Leader(input));
+  }
+  return tied;
+}
+
 auto ConstraintProblem::Grow() -> bool {
+  if (std::ranges::none_of(arrays_, &RandomArray::read_past_storage)) {
+    return false;
+  }
   ConstraintSampler sampler(circuit_, runtime_->Randomize().NodeBudget());
   CircuitLiteral hard = kTrueLiteral;
   for (const Hard& each : hard_) {
     hard = circuit_.And(hard, each.condition);
   }
+  // A size a value not known yet bears on has no largest to grow to until that
+  // value is known, and a name whose part is not known may name any size.
+  const std::vector<bool> tied = TiedToPending();
+  const bool any_may_be_named =
+      std::ranges::any_of(pending_, &PendingValue::unnamed);
   std::vector<std::pair<std::size_t, std::uint64_t>> grown;
   for (std::size_t a = 0; a < arrays_.size(); ++a) {
     const RandomArray& array = arrays_[a];
-    if (!array.read_past_storage) {
+    if (!array.read_past_storage || any_may_be_named ||
+        std::ranges::any_of(
+            variables_[*array.size].inputs,
+            [&](std::uint32_t input) { return tied[input]; })) {
       continue;
     }
     const CircuitBits& size = Bits(variables_[*array.size].term);
@@ -1402,7 +1702,9 @@ auto ConstraintProblem::Equal(std::int64_t a, std::int64_t b) -> std::int64_t {
   if (const auto pending = Unevaluated({a, b})) {
     return *pending;
   }
-  return Make(CircuitBits{circuit_.Equal(Bits(a), SameWidth(a, b))});
+  const std::int64_t left = AsAssumed(a);
+  const std::int64_t right = AsAssumed(b);
+  return Make(CircuitBits{circuit_.Equal(Bits(left), SameWidth(left, right))});
 }
 
 auto ConstraintProblem::Less(std::int64_t a, std::int64_t b, bool is_signed)
@@ -1614,44 +1916,44 @@ auto ConstraintProblem::HeldValue(std::int64_t term) const -> std::int64_t {
   return static_cast<std::int64_t>(value);
 }
 
-void ConstraintProblem::PrimaryPlacedBy(
-    std::int64_t primary, std::int64_t position) {
-  if (!Chooses(position)) {
-    return;
-  }
+auto ConstraintProblem::PrimaryPlacedBy(std::int64_t position) -> std::int64_t {
+  placing_.merge(RandomVariablesRead(position));
   // A position reading nothing but sizes is fixed once they are, which are
   // chosen before the elements they hold (LRM 18.4), so they wait to be
   // chosen and the description is stated again with them held.
-  if (const auto* bits = std::get_if<CircuitBits>(&Stated(position))) {
-    const std::vector<std::uint32_t> support = circuit_.Support(*bits);
-    std::vector<RandomArray*> sized;
-    std::size_t covered = 0;
-    for (RandomArray& array : arrays_) {
-      if (!array.size.has_value()) {
-        continue;
-      }
-      const auto read = static_cast<std::size_t>(std::ranges::count_if(
-          variables_[*array.size].inputs, [&](std::uint32_t input) {
-            return std::ranges::binary_search(support, input);
-          }));
-      if (read != 0) {
-        sized.push_back(&array);
-        covered += read;
-      }
+  const std::vector<std::uint32_t> support = circuit_.Support(Bits(position));
+  std::vector<RandomArray*> sized;
+  std::size_t covered = 0;
+  for (RandomArray& array : arrays_) {
+    if (!array.size.has_value()) {
+      continue;
     }
-    if (!sized.empty() && covered == support.size()) {
-      for (RandomArray* array : sized) {
-        array->iterated = true;
-      }
+    const auto read = static_cast<std::size_t>(std::ranges::count_if(
+        variables_[*array.size].inputs, [&](std::uint32_t input) {
+          return std::ranges::binary_search(support, input);
+        }));
+    if (read != 0) {
+      sized.push_back(&array);
+      covered += read;
     }
   }
-  // A name past a null handle lies in no variable, so no position the answer
-  // takes gives it a part (LRM 8.4).
-  if (const std::optional<const void*> declared =
-          DeclaredOf(PrimaryAt(primary));
-      declared.has_value()) {
-    primaries_[static_cast<std::size_t>(primary)] =
-        PartPlacedByCall{.declared = *declared};
+  if (!sized.empty() && covered == support.size()) {
+    for (RandomArray* array : sized) {
+      array->iterated = true;
+    }
+  }
+  primaries_.emplace_back(PartPlacedByCall{});
+  return static_cast<std::int64_t>(primaries_.size() - 1);
+}
+
+void ConstraintProblem::PrimaryMayBe(std::int64_t placed, std::int64_t part) {
+  auto& declared = std::get<PartPlacedByCall>(
+                       primaries_.at(static_cast<std::size_t>(placed)))
+                       .declared;
+  for (const void* variable : DeclaredOf(PrimaryAt(part))) {
+    if (!std::ranges::contains(declared, variable)) {
+      declared.push_back(variable);
+    }
   }
 }
 
@@ -1663,7 +1965,9 @@ auto ConstraintProblem::Unplaced(
           [](const SizeOfArray&) { return false; },
           [](const ElementsOfArray&) { return false; },
           [](const EveryPartOfVariable&) { return false; },
-          [](const PartPlacedByCall&) { return true; },
+          // One no position gives a part, past handles that are null, names
+          // none (LRM 8.4).
+          [](const PartPlacedByCall& s) { return !s.declared.empty(); },
           [](const NoPart&) { return false; }},
       PrimaryAt(primary));
   if (placed && !unplaced_.has_value()) {
@@ -1744,16 +2048,6 @@ auto ConstraintProblem::Asked(const Soft& soft) -> CircuitLiteral {
   return circuit_.Or(soft.condition, soft.standing.dropped);
 }
 
-auto ConstraintProblem::VariableOf(std::int64_t term) const
-    -> std::optional<std::size_t> {
-  for (std::size_t i = 0; i < variables_.size(); ++i) {
-    if (variables_[i].term == static_cast<std::uint32_t>(term)) {
-      return i;
-    }
-  }
-  return std::nullopt;
-}
-
 void ConstraintProblem::DisableSoft(std::int64_t target, std::int64_t guard) {
   if (Unplaced(target, "disable soft")) {
     return;
@@ -1820,8 +2114,8 @@ auto ConstraintProblem::StateDistribution(
   return static_cast<std::int64_t>(distributions_.size() - 1);
 }
 
-auto ConstraintProblem::HeldBits(std::int64_t term) const -> std::vector<bool> {
-  const CircuitBits& bits = Bits(term);
+auto ConstraintProblem::HeldBits(const CircuitBits& bits) const
+    -> std::vector<bool> {
   std::vector<bool> out;
   out.reserve(bits.size());
   for (const CircuitLiteral bit : bits) {
@@ -1854,23 +2148,34 @@ void ConstraintProblem::DistributionItem(
   const CircuitLiteral member = circuit_.And(
       circuit_.Less(choice.subject, low_bits, choice.is_signed).Negated(),
       circuit_.Less(high_bits, choice.subject, choice.is_signed).Negated());
-  Natural each = Natural::FromBits(HeldBits(weight));
-  if (per_value) {
-    // The bounds in the order the range compares them: a signed bound has its
-    // sign bit turned over, which orders two's complement values as unsigned
-    // ones.
-    const auto ordered = [&](std::int64_t bound) {
-      std::vector<bool> bits = HeldBits(bound);
-      if (choice.is_signed && !bits.empty()) {
-        bits.back() = !bits.back();
-      }
-      return Natural::FromBits(bits);
-    };
-    const Natural first = ordered(low);
-    const Natural last = ordered(high);
-    each = last < first ? Natural{} : each * (last - first + Natural{1});
+  choice.items.push_back(
+      WeightedRange{
+          .member = member,
+          .low = low_bits,
+          .high = high_bits,
+          .weight = Bits(weight),
+          .per_value = per_value});
+}
+
+auto ConstraintProblem::WeightOf(
+    const WeightedRange& item, bool is_signed) const -> Natural {
+  const Natural weight = Natural::FromBits(HeldBits(item.weight));
+  if (!item.per_value) {
+    return weight;
   }
-  choice.items.push_back(WeightedValues{.member = member, .weight = each});
+  // The bounds in the order the range compares them: a signed bound has its
+  // sign bit turned over, which orders two's complement values as unsigned
+  // ones.
+  const auto ordered = [&](const CircuitBits& bound) {
+    std::vector<bool> bits = HeldBits(bound);
+    if (is_signed && !bits.empty()) {
+      bits.back() = !bits.back();
+    }
+    return Natural::FromBits(bits);
+  };
+  const Natural first = ordered(item.low);
+  const Natural last = ordered(item.high);
+  return last < first ? Natural{} : weight * (last - first + Natural{1});
 }
 
 void ConstraintProblem::DistributionDefault(
@@ -1885,7 +2190,7 @@ void ConstraintProblem::DistributionDefault(
     choice.stated = false;
     return;
   }
-  choice.default_weight = Natural::FromBits(HeldBits(weight));
+  choice.default_weight = Bits(weight);
 }
 
 auto ConstraintProblem::UniqueSet() -> std::int64_t {
@@ -1936,18 +2241,25 @@ auto ConstraintProblem::ChooseDistributions(CircuitLiteral& condition) -> bool {
     }
     // The values each item names, of nonzero weight, and those no item names
     // where a default weighs them.
+    struct WeightedValues {
+      CircuitLiteral member;
+      Natural weight;
+    };
     std::vector<WeightedValues> candidates;
-    CircuitLiteral named = kFalseLiteral;
-    for (const WeightedValues& item : choice.items) {
-      named = circuit_.Or(named, item.member);
-      if (!item.weight.IsZero()) {
-        candidates.push_back(item);
+    const auto weigh = [&](CircuitLiteral member, const Natural& weight) {
+      if (!weight.IsZero()) {
+        candidates.push_back(
+            WeightedValues{.member = member, .weight = weight});
       }
+    };
+    CircuitLiteral named = kFalseLiteral;
+    for (const WeightedRange& item : choice.items) {
+      named = circuit_.Or(named, item.member);
+      weigh(item.member, WeightOf(item, choice.is_signed));
     }
-    if (choice.default_weight.has_value() && !choice.default_weight->IsZero()) {
-      candidates.push_back(
-          WeightedValues{
-              .member = named.Negated(), .weight = *choice.default_weight});
+    if (choice.default_weight.has_value()) {
+      weigh(
+          named.Negated(), Natural::FromBits(HeldBits(*choice.default_weight)));
     }
     std::optional<CircuitLiteral> taken;
     while (!candidates.empty() && !taken.has_value()) {
@@ -2029,22 +2341,17 @@ auto ConstraintSignature(
 
 }  // namespace
 
-auto ConstraintProblem::ChooseCycles(CircuitLiteral& condition) -> bool {
-  ConstraintSampler sampler(circuit_, runtime_->Randomize().NodeBudget());
-  // The constraints on each cyclic variable, read before any is pinned: every
-  // hard or soft constraint reading one of its bits.
-  std::vector<std::uint64_t> signatures(variables_.size(), 0);
-  for (std::size_t v = 0; v < variables_.size(); ++v) {
-    if (variables_[v].cycle == nullptr) {
+void ConstraintProblem::RestartChangedCycles() {
+  // The constraints on a cyclic variable are every hard or soft constraint
+  // reading one of its bits.
+  for (const Variable& variable : variables_) {
+    if (variable.cycle == nullptr ||
+        !compared_cycles_.insert(variable.cycle).second) {
       continue;
     }
     const auto reads_it = [&](CircuitLiteral literal) {
       const std::array roots{literal};
-      const std::vector<std::uint32_t> support = circuit_.Support(roots);
-      return std::ranges::any_of(
-          variables_[v].inputs, [&](std::uint32_t input) {
-            return std::ranges::binary_search(support, input);
-          });
+      return ReadsAny(circuit_.Support(roots), variable.inputs);
     };
     std::vector<CircuitLiteral> hard_on_it;
     for (const Hard& hard : hard_) {
@@ -2060,19 +2367,20 @@ auto ConstraintProblem::ChooseCycles(CircuitLiteral& condition) -> bool {
       }
     }
     std::size_t signature =
-        ConstraintSignature(circuit_, hard_on_it, variables_[v].inputs);
+        ConstraintSignature(circuit_, hard_on_it, variable.inputs);
     base::HashCombine(
-        signature,
-        ConstraintSignature(circuit_, soft_on_it, variables_[v].inputs));
-    signatures[v] = signature;
+        signature, ConstraintSignature(circuit_, soft_on_it, variable.inputs));
+    variable.cycle->ConstrainedBy(signature, CallGenerator());
   }
-  for (std::size_t v = 0; v < variables_.size(); ++v) {
-    const Variable& variable = variables_[v];
+}
+
+auto ConstraintProblem::ChooseCycles(CircuitLiteral& condition) -> bool {
+  ConstraintSampler sampler(circuit_, runtime_->Randomize().NodeBudget());
+  for (const Variable& variable : variables_) {
     ConstraintCycle* cycle = variable.cycle;
     if (cycle == nullptr) {
       continue;
     }
-    cycle->ConstrainedBy(signatures[v], CallGenerator());
     // The value at a position of the cycle: the member at that position for a
     // variable of an enumerated type, which runs through its members, and the
     // position itself for any other.
@@ -2374,48 +2682,33 @@ auto ConstraintProblem::Solve() -> bool {
   return true;
 }
 
-auto ConstraintProblem::Orderings() const -> std::vector<
-    std::pair<std::vector<std::uint32_t>, std::vector<std::uint32_t>>> {
-  std::vector<std::pair<std::vector<std::uint32_t>, std::vector<std::uint32_t>>>
-      orderings;
+auto ConstraintProblem::Orderings() const -> std::vector<Precedence> {
+  std::vector<Precedence> orderings;
   for (const auto& [before, after] : order_) {
-    orderings.emplace_back(InputsOf(before), InputsOf(after));
+    orderings.push_back(
+        Precedence{.first = InputsOf(before), .after = InputsOf(after)});
   }
   for (std::size_t a = 0; a < arrays_.size(); ++a) {
     if (!arrays_[a].size.has_value()) {
       continue;
     }
-    orderings.emplace_back(variables_[*arrays_[a].size].inputs, HeldInputs(a));
+    orderings.push_back(
+        Precedence{
+            .first = variables_[*arrays_[a].size].inputs,
+            .after = HeldInputs(a)});
   }
   return orderings;
 }
 
 auto ConstraintProblem::Groups() -> std::vector<std::uint32_t> {
-  std::vector<std::uint32_t> group(circuit_.InputCount());
-  std::ranges::iota(group, std::uint32_t{0});
-  const auto find = [&](std::uint32_t input) {
-    while (group[input] != input) {
-      group[input] = group[group[input]];
-      input = group[input];
-    }
-    return input;
-  };
-  const auto join = [&](std::span<const std::uint32_t> inputs) {
-    if (inputs.empty()) {
-      return;
-    }
-    const std::uint32_t first = find(inputs.front());
-    for (const std::uint32_t input : inputs.subspan(1)) {
-      group[find(input)] = first;
-    }
-  };
+  InputClasses classes(circuit_.InputCount());
   const auto join_condition = [&](CircuitLiteral condition) {
     const std::array roots{condition};
-    join(circuit_.Support(roots));
+    classes.Join(circuit_.Support(roots));
   };
   // A variable is drawn whole, its bits no constraint reads among them.
   for (const Variable& variable : variables_) {
-    join(variable.inputs);
+    classes.Join(variable.inputs);
   }
   for (const Hard& hard : hard_) {
     join_condition(hard.condition);
@@ -2424,74 +2717,48 @@ auto ConstraintProblem::Groups() -> std::vector<std::uint32_t> {
     join_condition(Asked(soft));
   }
   // An ordering's two sides are drawn together.
-  for (const auto& [before, after] : Orderings()) {
-    std::vector<std::uint32_t> both = before;
-    both.insert(both.end(), after.begin(), after.end());
-    join(both);
+  for (const Precedence& ordering : Orderings()) {
+    std::vector<std::uint32_t> both = ordering.first;
+    both.insert(both.end(), ordering.after.begin(), ordering.after.end());
+    classes.Join(both);
   }
+  std::vector<std::uint32_t> group(circuit_.InputCount());
   for (std::uint32_t input = 0; input < group.size(); ++input) {
-    group[input] = find(input);
+    group[input] = classes.Leader(input);
   }
   return group;
 }
 
-namespace {
-
-// Raises each height until every ordering holds, its first side above its
-// second; false where they cannot all hold. A height can only grow by one
-// ordering a round, so one still growing once every ordering has had a round
-// is on a circle of them.
-auto RaiseToOrderings(
-    std::span<
-        const std::pair<std::vector<std::uint32_t>, std::vector<std::uint32_t>>>
-        orderings,
-    std::vector<std::size_t>& height) -> bool {
-  for (std::size_t round = 0;; ++round) {
-    bool grew = false;
-    for (const auto& [before, after] : orderings) {
-      if (before.empty() || after.empty()) {
-        continue;
-      }
-      std::size_t above = 0;
-      for (const std::uint32_t input : after) {
-        above = std::max(above, height[input] + 1);
-      }
-      for (const std::uint32_t input : before) {
-        if (height[input] < above) {
-          height[input] = above;
-          grew = true;
-        }
-      }
-    }
-    if (!grew) {
-      return true;
-    }
-    if (round == orderings.size()) {
-      return false;
-    }
-  }
-}
-
-}  // namespace
-
 auto ConstraintProblem::Heights() const -> std::vector<std::size_t> {
-  const auto orderings = Orderings();
+  const std::vector<Precedence> orderings = Orderings();
+  std::vector<Raise> above;
+  above.reserve(orderings.size());
+  for (const Precedence& ordering : orderings) {
+    above.push_back(
+        Raise{.from = ordering.after, .to = ordering.first, .by = 1});
+  }
   std::vector<std::size_t> height(circuit_.InputCount(), 0);
+  const auto above_the_last = [&](std::size_t v) {
+    for (const std::uint32_t input : variables_[v].inputs) {
+      height[input] = 1;
+    }
+  };
   for (const RandomArray& array : arrays_) {
     if (array.size.has_value()) {
-      for (const std::uint32_t input : variables_[*array.size].inputs) {
-        height[input] = 1;
-      }
+      above_the_last(*array.size);
     }
   }
-  if (RaiseToOrderings(orderings, height)) {
+  for (const std::size_t v : Awaited()) {
+    above_the_last(v);
+  }
+  if (RaiseAlong(above, height)) {
     return height;
   }
   // A circle is an error (LRM 18.5.9, 18.5.11); where the stated orderings
   // close none alone, a size closes it, which is chosen before its elements.
   const base::SourceLocationScope bound(written_at_);
   std::vector<std::size_t> stated(height.size(), 0);
-  if (!RaiseToOrderings(std::span(orderings).first(order_.size()), stated)) {
+  if (!RaiseAlong(std::span(above).first(order_.size()), stated)) {
     throw SimulationError(
         "the 'solve ... before' orderings in force order a random variable "
         "before itself");
@@ -2499,6 +2766,71 @@ auto ConstraintProblem::Heights() const -> std::vector<std::size_t> {
   throw SimulationError(
       "the 'solve ... before' orderings in force order an element of an array "
       "before the array's size, which is chosen before the elements it holds");
+}
+
+auto ConstraintProblem::Precedences(const ConstraintInputs& read) const
+    -> std::vector<Precedence> {
+  std::vector<Precedence> precedences = Orderings();
+  std::vector<bool> random(circuit_.InputCount(), false);
+  for (const Variable& variable : variables_) {
+    for (const std::uint32_t input : variable.inputs) {
+      random[input] = true;
+    }
+  }
+  // Each other random variable of a constraint reading a value not yet known
+  // is chosen a step after the variables the value waits for, which are state
+  // variables to the constraint once held (LRM 18.5.11).
+  for (const auto* constraints :
+       {&read.hard, &read.soft, &read.distributions}) {
+    for (const std::vector<std::uint32_t>& support : *constraints) {
+      std::unordered_set<std::size_t> awaited;
+      for (const PendingValue& value : pending_) {
+        if (ReadsAny(support, value.inputs)) {
+          awaited.insert(value.awaits.begin(), value.awaits.end());
+        }
+      }
+      if (awaited.empty()) {
+        continue;
+      }
+      std::vector<std::uint32_t> first;
+      for (const std::size_t v : awaited) {
+        std::ranges::copy(variables_[v].inputs, std::back_inserter(first));
+      }
+      std::ranges::sort(first);
+      std::vector<std::uint32_t> after;
+      for (const std::uint32_t input : support) {
+        if (random[input] && !std::ranges::binary_search(first, input)) {
+          after.push_back(input);
+        }
+      }
+      precedences.push_back(
+          Precedence{
+              .first = std::move(first),
+              .after = std::move(after),
+              .steps = 1});
+    }
+  }
+  return precedences;
+}
+
+auto ConstraintProblem::Depths(std::span<const Precedence> precedences) const
+    -> std::vector<std::size_t> {
+  std::vector<Raise> behind;
+  behind.reserve(precedences.size());
+  for (const Precedence& each : precedences) {
+    behind.push_back(
+        Raise{.from = each.first, .to = each.after, .by = each.steps});
+  }
+  std::vector<std::size_t> depth(circuit_.InputCount(), 0);
+  if (RaiseAlong(behind, depth)) {
+    return depth;
+  }
+  const base::SourceLocationScope bound(written_at_);
+  throw SimulationError(
+      "the orderings in force order a random variable before itself; a "
+      "variable handed to a function, or read by any value the program "
+      "computes, is chosen before the other variables of the constraint "
+      "reading the result");
 }
 
 void ConstraintProblem::Commit() {

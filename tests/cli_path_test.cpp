@@ -3000,7 +3000,10 @@ TEST(LyraRun, AQueueSliceOfAnotherCountFailsWhereItWasWritten) {
 // which only the call knows of, since which blocks are on is decided per
 // object as the program runs (LRM 18.9); one ordering an element before its
 // array's size circles through the size, which is chosen before the elements
-// it holds (LRM 18.4, 18.5.11), and says so. An ordering or a disable naming a
+// it holds (LRM 18.4, 18.5.11), and says so, as does one circling through a
+// variable handed to a function, which is chosen before the other variables
+// of the constraint reading what the function returns (LRM 18.5.11) -- a
+// guard of that constraint among them. An ordering or a disable naming a
 // part at a position the call chooses names no variable until the answer
 // places it, a whole array a tolerant reading orders included. Each fails the
 // call that has it in force, placed at the call, after calls without it have
@@ -3045,6 +3048,43 @@ TEST(LyraRun, AnOrderingOrADisableTheCallCannotCarryOutFailsThatCall) {
       "    void'(s.randomize());\n"
       "  end\n"
       "endmodule\n");
+  const auto handed = [](std::string_view one, std::string_view two) {
+    return std::format(
+        "class Pair;\n"
+        "  rand bit [3:0] x;\n"
+        "  rand bit [3:0] y;\n"
+        "  rand bit m;\n"
+        "  function bit [3:0] same(bit [3:0] v); return v; endfunction\n"
+        "  constraint one {{ {} }}\n"
+        "  constraint two {{ {} }}\n"
+        "endclass\n"
+        "module Test;\n"
+        "  initial begin\n"
+        "    static Pair p = new;\n"
+        "    p.two.constraint_mode(0);\n"
+        "    if (p.randomize() != 1) $fatal(1, \"one block\");\n"
+        "    p.two.constraint_mode(1);\n"
+        "    void'(p.randomize());\n"
+        "  end\n"
+        "endmodule\n",
+        one, two);
+  };
+  WriteFile(
+      *tmp_or / "argument_circle.sv",
+      handed("y <= same(x);", "solve y before x;"));
+  WriteFile(
+      *tmp_or / "answers_circle.sv", handed("x == same(y);", "y == same(x);"));
+  WriteFile(
+      *tmp_or / "guard_circle.sv",
+      handed("m -> x == same(y);", "solve m before y;"));
+  const auto through_argument = [](std::string_view file) {
+    return std::format(
+        "{}:15:11: error: the orderings in force order a random variable "
+        "before itself; a variable handed to a function, or read by any value "
+        "the program computes, is chosen before the other variables of the "
+        "constraint reading the result",
+        file);
+  };
   const auto chosen = [](std::string_view item) {
     return std::format(
         "class Item;\n"
@@ -3095,6 +3135,9 @@ TEST(LyraRun, AnOrderingOrADisableTheCallCannotCarryOutFailsThatCall) {
          "element_first.sv:12:11: error: the 'solve ... before' orderings in "
          "force order an element of an array before the array's size, which "
          "is chosen before the elements it holds"},
+        {"argument_circle.sv", through_argument("argument_circle.sv")},
+        {"answers_circle.sv", through_argument("answers_circle.sv")},
+        {"guard_circle.sv", through_argument("guard_circle.sv")},
         {"ordered.sv", placed("ordered.sv", "solve ... before")},
         {"disabled.sv", placed("disabled.sv", "disable soft")},
         {"sized.sv", placed("sized.sv", "solve ... before")},

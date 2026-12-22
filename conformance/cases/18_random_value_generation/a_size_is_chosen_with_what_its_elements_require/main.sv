@@ -12,11 +12,12 @@
 // chooses, and one that is an element of such an array; and an element at a
 // position the call chooses. So every call below has an answer and returns
 // it. A row of an array of arrays that the answer's size drops is no part of
-// the answer, so the call returns one where nothing bounds that row's size. An element a function is handed is chosen
-// ahead of the constraints the function's result enters (LRM 18.5.11), and
-// with it the size that says whether the array holds it, chosen before it, so
-// the function reads what the answer's array holds there; a size handed to a
-// function is chosen ahead the same way.
+// the answer, so the call returns one where nothing bounds that row's size. An
+// element a function is handed is chosen ahead of the constraints the
+// function's result enters (LRM 18.5.11), and with it the size that says
+// whether the array holds it, chosen before it, so the function reads what the
+// answer's array holds there; a size handed to a function is chosen ahead the
+// same way.
 module Top;
   function automatic bit [3:0] same(bit [3:0] v);
     return v;

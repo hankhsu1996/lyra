@@ -3037,6 +3037,16 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "constraint_leave_iteration",
           .declaration = RuntimeFunction("ConstraintLeaveIteration"),
           .takes_the_location = false};
+    case BuiltinFn::kConstraintEnterAssumption:
+      return {
+          .name = "constraint_enter_assumption",
+          .declaration = RuntimeFunction("ConstraintEnterAssumption"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintLeaveAssumption:
+      return {
+          .name = "constraint_leave_assumption",
+          .declaration = RuntimeFunction("ConstraintLeaveAssumption"),
+          .takes_the_location = false};
     case BuiltinFn::kConstraintAdmits:
       return {
           .name = "constraint_admits",
@@ -3081,6 +3091,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "constraint_primary_placed_by",
           .declaration = RuntimeFunction("ConstraintPrimaryPlacedBy"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintPrimaryMayBe:
+      return {
+          .name = "constraint_primary_may_be",
+          .declaration = RuntimeFunction("ConstraintPrimaryMayBe"),
           .takes_the_location = false};
     case BuiltinFn::kConstraintRequire:
       return {
@@ -3147,10 +3162,35 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "randomize_next_step",
           .declaration = RuntimeFunction("RandomizeNextStep"),
           .takes_the_location = false};
-    case BuiltinFn::kConstraintWant:
+    case BuiltinFn::kConstraintComputation:
       return {
-          .name = "constraint_want",
-          .declaration = RuntimeFunction("ConstraintWant"),
+          .name = "constraint_computation",
+          .declaration = RuntimeFunction("ConstraintComputation"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintComputationReads:
+      return {
+          .name = "constraint_computation_reads",
+          .declaration = RuntimeFunction("ConstraintComputationReads"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintComputationReady:
+      return {
+          .name = "constraint_computation_ready",
+          .declaration = RuntimeFunction("ConstraintComputationReady"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintComputationUnknown:
+      return {
+          .name = "constraint_computation_unknown",
+          .declaration = RuntimeFunction("ConstraintComputationUnknown"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintKnown:
+      return {
+          .name = "constraint_known",
+          .declaration = RuntimeFunction("ConstraintKnown"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintUnnamedPart:
+      return {
+          .name = "constraint_unnamed_part",
+          .declaration = RuntimeFunction("ConstraintUnnamedPart"),
           .takes_the_location = false};
     case BuiltinFn::kRandomizeConstrain:
       return {

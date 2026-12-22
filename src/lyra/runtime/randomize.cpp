@@ -593,6 +593,15 @@ void ConstraintLeaveIteration(const value::ObjectRef& problem) {
   ProblemOf(problem).LeaveIteration();
 }
 
+void ConstraintEnterAssumption(
+    const value::ObjectRef& problem, std::int64_t term, std::int64_t value) {
+  ProblemOf(problem).EnterAssumption(term, value);
+}
+
+void ConstraintLeaveAssumption(const value::ObjectRef& problem) {
+  ProblemOf(problem).LeaveAssumption();
+}
+
 auto ConstraintPastEndFails(
     const value::ObjectRef& problem, const ErasedReference& array) -> bool {
   return ProblemOf(problem).PastEndFails(array);
@@ -617,8 +626,34 @@ auto RandomizeNextStep(const value::ObjectRef& problem) -> bool {
   return ProblemOf(problem).NextStep();
 }
 
-void ConstraintWant(const value::ObjectRef& p, std::int64_t variable) {
-  ProblemOf(p).Want(variable);
+auto ConstraintComputation(const value::ObjectRef& p) -> std::int64_t {
+  return ProblemOf(p).Computation();
+}
+
+void ConstraintComputationReads(
+    const value::ObjectRef& p, std::int64_t computation, std::int64_t term) {
+  ProblemOf(p).ComputationReads(computation, term);
+}
+
+auto ConstraintComputationReady(
+    const value::ObjectRef& p, std::int64_t computation) -> bool {
+  return ProblemOf(p).ComputationReady(computation);
+}
+
+auto ConstraintComputationUnknown(
+    const value::ObjectRef& p, std::int64_t computation, std::int64_t width)
+    -> std::int64_t {
+  return ProblemOf(p).ComputationUnknown(computation, width);
+}
+
+auto ConstraintKnown(const value::ObjectRef& p, std::int64_t term) -> bool {
+  return ProblemOf(p).Known(term);
+}
+
+auto ConstraintUnnamedPart(
+    const value::ObjectRef& p, std::int64_t why, std::int64_t width)
+    -> std::int64_t {
+  return ProblemOf(p).UnnamedPart(why, width);
 }
 
 auto ConstraintVariableErased(
@@ -783,9 +818,13 @@ auto ConstraintPrimaryEveryPartErased(
 auto ConstraintPrimaryNoPart(const value::ObjectRef& p) -> std::int64_t {
   return ProblemOf(p).PrimaryNoPart();
 }
-void ConstraintPrimaryPlacedBy(
-    const value::ObjectRef& p, std::int64_t primary, std::int64_t position) {
-  ProblemOf(p).PrimaryPlacedBy(primary, position);
+auto ConstraintPrimaryPlacedBy(const value::ObjectRef& p, std::int64_t position)
+    -> std::int64_t {
+  return ProblemOf(p).PrimaryPlacedBy(position);
+}
+void ConstraintPrimaryMayBe(
+    const value::ObjectRef& p, std::int64_t placed, std::int64_t part) {
+  ProblemOf(p).PrimaryMayBe(placed, part);
 }
 
 auto ConstraintAdmits(const value::ObjectRef& p, std::int64_t guard) -> bool {

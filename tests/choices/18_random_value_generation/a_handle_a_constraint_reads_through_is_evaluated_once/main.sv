@@ -5,12 +5,11 @@
 // one value, so a function giving an object on its first run and null on its
 // second leaves the constraint reading the object. A function's argument reads
 // it through the same value, as does an operand of an operator nested in the
-// argument. Where that operand is one an operation may leave unevaluated, Lyra
-// reaches the handle again to find the variables the argument is written with,
-// which are chosen before the call; a member it then cannot reach is not
-// wanted, and the call reads the value it evaluated first. Once those
-// variables are chosen, the constraint is stated again, and its handles are
-// evaluated and reached again with it.
+// argument, one the operator may leave unevaluated included: the variables the
+// argument is written with, which are chosen before the call, are found through
+// the value the call then reads. Once those variables are chosen, the
+// constraint is stated again, and its handles are evaluated once again with
+// it.
 module Top;
   class Item;
     int v = 6;
@@ -63,7 +62,7 @@ module Top;
     constraint c { y == 5; x == twice(object_once().v == 6 ? y : 0); }
     function Item object_once();
       runs++;
-      return runs == 2 ? null : held;
+      return runs <= 2 ? held : null;
     endfunction
     function int twice(int a);
       return 2 * a;
@@ -93,12 +92,13 @@ module Top;
     answered = n.randomize();
     if (answered !== 1) $fatal(1, "the nested operand's randomize answered %0d", answered);
     if (n.x !== 2) $fatal(1, "the nested operand's x is %0d", n.x);
-    if (n.runs !== 2) $fatal(1, "the nested operand's function ran %0d times", n.runs);
+    if (n.runs !== 1) $fatal(1, "the nested operand's function ran %0d times", n.runs);
     s = new;
     s.held = new;
     answered = s.randomize();
     if (answered !== 1) $fatal(1, "the selecting operand's randomize answered %0d", answered);
     if (s.x !== 10) $fatal(1, "the selecting operand's x is %0d", s.x);
+    if (s.runs !== 2) $fatal(1, "the selecting operand's function ran %0d times", s.runs);
     $display("All checks passed");
   end
 endmodule

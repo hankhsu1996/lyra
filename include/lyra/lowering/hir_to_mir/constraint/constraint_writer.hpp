@@ -284,13 +284,14 @@ auto SelectsPart(const ConstraintWriter& w, const hir::Projection& projection)
 
 // Where the selects of a name begin, as rustc's `PlaceBase` is where a place
 // does, each kind told apart here once: storage a variable of the problem may
-// be; a value held already -- a literal, a loop variable, a `with` clause's
-// index, a value the frame binds -- which the constraint reads as the call
-// states it (LRM 18.3, 18.5.7); a value computed there -- a parameter's, what
-// a function returns -- which is evaluated and held before a part of it is
-// read, as clang materializes a temporary before a member of it is; and the
-// element a `with` clause names, which is the array's own element at the
-// index the clause binds (LRM 7.12.4), so a part of it is a part of the array.
+// be, named by the text or by a reference the frame binds; a value held already
+// -- a literal, a loop variable, a `with` clause's index, a value the frame
+// binds -- which the constraint reads as the call states it (LRM 18.3, 18.5.7);
+// a value computed there -- a parameter's, what a function returns -- which is
+// evaluated and held before a part of it is read, as clang materializes a
+// temporary before a member of it is; and the element a `with` clause names,
+// which is the array's own element at the index the clause binds (LRM 7.12.4),
+// so a part of it is a part of the array.
 struct StorageRoot {};
 struct HeldValueRoot {};
 struct TemporaryRoot {
@@ -304,10 +305,10 @@ using Root = std::variant<
 
 // The way to the part `name` reaches where `w` is: the place the name names,
 // with its base told apart as a root, and cut short where the frame binds an
-// expression on the way, since that expression stands for a value already
-// evaluated and nothing under it is evaluated again. The value a static member
-// is named through is evaluated before the way begins, for the error
-// evaluating it may meet (LRM 18.5.12).
+// expression on the way, since that expression stands for a value or a
+// reference already evaluated and nothing under it is evaluated again. The
+// value a static member is named through is evaluated before the way begins,
+// for the error evaluating it may meet (LRM 18.5.12).
 struct Reach {
   Root root;
   std::vector<hir::Projection> projections;
@@ -356,9 +357,10 @@ auto OperandsEvaluated(const ConstraintWriter& w, hir::ExprId id)
 // The expressions directly under `id` a variable of the problem may stand in:
 // what it evaluates where it stands, but that a call reads of the value its
 // method acts on only how that value is reached, and reads whatever an array
-// method's `with` clause names beside the element and the index it binds; and
-// that a property, a static member and a member of an interface name the
-// storage they reach rather than reading what they are reached through.
+// method's `with` clause names beside the element and the index it binds; that
+// a property reads only how it is reached too, the positions on the way and the
+// value the way begins from where that is computed; and that a member of an
+// interface names the storage it reaches.
 auto Operands(const ConstraintWriter& w, hir::ExprId id)
     -> std::vector<hir::ExprId>;
 
@@ -419,8 +421,8 @@ auto VariablesNamed(
 // reach: an element, a member, or bits.
 auto NamesPartOfVariable(const ConstraintWriter& w, hir::ExprId id) -> bool;
 
-// A select of an element of an unpacked value: the select, the value it
-// selects from, and the position it is taken at.
+// A select at a position: the select, the value it selects from, and the
+// position it is taken at, one of the two a slice has.
 struct PositionedElement {
   hir::ExprId select;
   hir::ExprId from;
@@ -433,6 +435,18 @@ struct PositionedElement {
 // settled by that index, which the call may choose (LRM 18.4) and the value
 // may not hold (LRM 6.16, 7.4.5, 7.8.6).
 auto PositionedElementOf(const ConstraintWriter& w, hir::ExprId id)
+    -> std::optional<PositionedElement>;
+
+// The select of an associative array's element on the way to `name`, the one
+// nearest where that way begins. The array may hold no entry at its key, and
+// naming the element there shall add none (LRM 7.8.7).
+auto EntrySelectOf(const ConstraintWriter& w, hir::ExprId name)
+    -> std::optional<PositionedElement>;
+
+// The select under the name `name`, of an element or of bits, at a position the
+// call may choose, the one nearest where the way to it begins. What lies past
+// it depends on what the call chooses.
+auto ChosenSelectOf(const ConstraintWriter& w, hir::ExprId name)
     -> std::optional<PositionedElement>;
 
 // `then`, written where `w` is, with the expression `expr` standing for
@@ -461,6 +475,12 @@ auto PositionReadNow(
 // The position the frame binds the index of `element` to, as a machine count.
 auto BoundPosition(const ConstraintWriter& w, const PositionedElement& element)
     -> diag::Result<mir::ExprId>;
+
+// Whether `array` holds the position the frame binds the index of `element` to
+// (LRM 7.4.5, 7.8.6), as a condition of the body.
+auto HoldsBoundPosition(
+    const ConstraintWriter& w, const PositionedElement& element,
+    const Place& array) -> diag::Result<mir::ExprId>;
 
 // What a term of a part is made by, written where the writer it is handed is.
 using PartForm =
@@ -525,13 +545,34 @@ auto IndexTerm(
     const ConstraintWriter& w, const PositionedElement& element,
     const Place& array) -> diag::Result<mir::LocalId>;
 
-// `chosen` written where the call chooses some bit of the index `element` is
-// selected at, whose term `index_term` holds, and `held` where it chooses none,
-// handed the one position the index then holds (LRM 18.4).
+// What a construct states of a term it is handed, written where the writer it
+// is handed is. A construct is handed one for a value it cannot read: the error
+// reading it meets (LRM 18.5.12), or an unknown value standing for it until
+// what it follows from is chosen (LRM 18.5.11).
+using TermStatement =
+    std::function<diag::Result<void>(const ConstraintWriter&, mir::ExprId)>;
+
+// The term standing, `width` bits wide, for a part no name can reach yet, since
+// which part it is follows from the value whose term is `why`: the error `why`
+// is, or a value not known until that value is.
+auto UnnamedPart(const ConstraintWriter& w, mir::ExprId why, std::int64_t width)
+    -> mir::ExprId;
+
+// `then` written where the term the local `term` holds reads no value not known
+// yet (LRM 18.5.11), and `unknown` where it reads one.
+auto WhereKnown(
+    const ConstraintWriter& w, mir::LocalId term, const PartStatement& then,
+    const PartStatement& unknown) -> diag::Result<void>;
+
+// `chosen` written where the call chooses some bit of the position `position`,
+// whose term `term` holds; `held` where it chooses none, handed the one
+// position it then is (LRM 18.4); and `cannot` where the position is not known,
+// handed what stands, `width` bits wide, for the part there.
 auto ByIndexChoice(
-    const ConstraintWriter& w, const PositionedElement& element,
-    mir::LocalId index_term, const PartStatement& chosen,
-    const PositionStatement& held) -> diag::Result<void>;
+    const ConstraintWriter& w, hir::ExprId position, mir::LocalId term,
+    std::int64_t width, const PartStatement& chosen,
+    const PositionStatement& held, const TermStatement& cannot)
+    -> diag::Result<void>;
 
 // The loop over each index the array `settled` names, of `type`, holds, as a
 // `foreach` over it visits them, each left in the local `index`, of
@@ -548,19 +589,44 @@ auto AtEachPosition(
     const ConstraintWriter& w, const PositionedElement& element,
     const Place& array, const PartStatement& each) -> diag::Result<void>;
 
-// What a construct states where an expression it reads cannot be evaluated,
-// handed the term of the error it meets (LRM 18.5.12), written where the
-// writer it is handed is.
-using ErrorStatement =
-    std::function<diag::Result<void>(const ConstraintWriter&, mir::ExprId)>;
+// `then` written with `element`, selected from the associative array `array`,
+// standing for a reference to the entry at the key the frame holds, where
+// `held`, a machine boolean, says the array holds one, and otherwise to
+// `absent`, a local holding what a read of a key it does not hold gives. Either
+// is one storage, so what is written of it is written once.
+auto WithEntryOrAbsent(
+    const ConstraintWriter& w, const PositionedElement& element,
+    const Place& array, mir::LocalId absent, mir::ExprId held,
+    const PartStatement& then) -> diag::Result<void>;
 
-// The statement writing the error it is handed over the term the local
-// `result` holds.
-auto AssigningError(mir::LocalId result) -> ErrorStatement;
+// What `element`, selected from `array`, gives at a position the array does not
+// hold: the element type's default, or an associative array's own (LRM 7.4.5,
+// 7.8.6, 7.9.11).
+auto AbsentElement(
+    const ConstraintWriter& w, const PositionedElement& element,
+    const Place& array) -> mir::ExprId;
 
-// The statement stating nothing of the error it is handed, for a construct
+// What is written of one element an answer's key may name, handed the machine
+// boolean local that says whether it is an entry the array holds.
+using EntryStatement =
+    std::function<diag::Result<void>(const ConstraintWriter&, mir::LocalId)>;
+
+// `each` written once, for each entry the associative array `array` holds, in
+// the order a `foreach` visits them, and last for a key it does not hold, with
+// `element` standing for a reference to what a read there names and, at an
+// entry, its index for the entry's key. An entry whose key the index's type
+// cannot hold is one the index never takes, and is skipped.
+auto AtEachEntryAndAbsent(
+    const ConstraintWriter& w, const PositionedElement& element,
+    const Place& array, const EntryStatement& each) -> diag::Result<void>;
+
+// The statement writing the term it is handed over the one the local `result`
+// holds.
+auto AssigningTerm(mir::LocalId result) -> TermStatement;
+
+// The statement stating nothing of the term it is handed, for a construct
 // whose error another construct reading the same expression meets.
-auto StatesNoError() -> ErrorStatement;
+auto IgnoringTerm() -> TermStatement;
 
 // The term of `condition` as a constraint under `guard`, where there is one:
 // one that holds wherever the guard is false.
@@ -568,9 +634,10 @@ auto Guarded(
     const ConstraintWriter& w, std::optional<mir::LocalId> guard,
     mir::ExprId condition) -> mir::ExprId;
 
-// The statement making the call fail with the error it is handed, where
-// `guard`, if there is one, holds (LRM 18.5.12).
-auto Failing(std::optional<mir::LocalId> guard) -> ErrorStatement;
+// The statement requiring the term it is handed where `guard`, if there is one,
+// holds: an error fails the call there (LRM 18.5.12), and a value not known yet
+// asks nothing.
+auto Failing(std::optional<mir::LocalId> guard) -> TermStatement;
 
 // Whether evaluating `id` where it stands may meet an evaluation error (LRM
 // 18.5.12): a read or a call through a handle that may name no object (LRM
@@ -578,9 +645,10 @@ auto Failing(std::optional<mir::LocalId> guard) -> ErrorStatement;
 // (LRM 11.9). A value the frame binds is evaluated already.
 auto MayMeetError(const ConstraintWriter& w, hir::ExprId id) -> bool;
 
-// Whether reaching the part `name` names evaluates something first: a read on
-// the way that may meet an error, or a value computed where its selects begin,
-// which is held before a part of it is read.
+// Whether reaching the part `name` names, as far as the first position the call
+// may choose, evaluates something that may not be there to read: a read on the
+// way that may meet an error, or a value computed from random variables or held
+// before a part of it is read.
 auto ReachingEvaluates(const ConstraintWriter& w, hir::ExprId name) -> bool;
 
 // `then` written where `id` can be evaluated as the source wrote it, and
@@ -592,7 +660,7 @@ auto ReachingEvaluates(const ConstraintWriter& w, hir::ExprId name) -> bool;
 // tested is the one read.
 auto WhereEvaluable(
     const ConstraintWriter& w, hir::ExprId id, const PartStatement& then,
-    const ErrorStatement& cannot) -> diag::Result<void>;
+    const TermStatement& cannot) -> diag::Result<void>;
 
 // The value of `id` evaluated where `w` is; a value the frame binds is read
 // from where it is held.
@@ -602,26 +670,29 @@ auto Evaluated(const ConstraintWriter& w, hir::ExprId id)
 // `then` written where the name `name` reaches storage, `missing` where a read
 // on the way names none -- through a handle that names no object (LRM 8.4), of
 // a member of a tagged union its tag does not name (LRM 11.9) -- handed the
-// error that read is, and `cannot` where a position it is selected at, or a
-// value it begins from, cannot be evaluated (LRM 18.5.12). A value the selects
-// begin from that is computed rather than named is evaluated once and held for
-// `then`, so every part of it `then` reads is a part of that one value. It is
-// no part of what the solver solves, so, as a function's answer, it has the
-// random variables it reads chosen first (LRM 18.3, 18.5.11).
+// error that read is, and `cannot` where a value the way is taken by -- the one
+// it begins from, the one a static member is named through, an index or a key
+// -- cannot be read, handed what stands, `width` bits wide, for the part: an
+// error where evaluating it meets one (LRM 18.5.12), and a value not known
+// while the random variables it is computed from are not all chosen
+// (LRM 18.5.11). A value the selects begin from that is computed rather than
+// named is evaluated once and held for `then`, so every part of it `then` reads
+// is a part of that one value. The way is taken up to the first position the
+// call may choose; what lies past one depends on the position, and is left to
+// `then`.
 auto WhereNamed(
-    const ConstraintWriter& w, hir::ExprId name, const PartStatement& then,
-    const ErrorStatement& missing, const ErrorStatement& cannot)
-    -> diag::Result<void>;
+    const ConstraintWriter& w, hir::ExprId name, std::int64_t width,
+    const PartStatement& then, const TermStatement& missing,
+    const TermStatement& cannot) -> diag::Result<void>;
 
-// `then` written where the name `name` can be reached up to the element
-// nearest its variable whose position the call may choose or the description
-// may not hold, where there is one: that element's array is reached and its
-// index can be evaluated. What lies past the element depends on the position,
-// and is left to `then`. A name with no such element is reached whole.
+// The same up to the element nearest where the way begins whose position the
+// call may choose or the description may not hold, where there is one: that
+// element's array is reached, and its index can be read where the call does not
+// choose it. A name with no such element is reached whole.
 auto WhereReachable(
-    const ConstraintWriter& w, hir::ExprId name, const PartStatement& then,
-    const ErrorStatement& missing, const ErrorStatement& cannot)
-    -> diag::Result<void>;
+    const ConstraintWriter& w, hir::ExprId name, std::int64_t width,
+    const PartStatement& then, const TermStatement& missing,
+    const TermStatement& cannot) -> diag::Result<void>;
 
 // The term `stating` writes over the local it is handed, read once the
 // statements it writes have run.
@@ -639,10 +710,13 @@ auto EvaluatedTerm(
 // The term `form` makes of the part the name `name` reaches, the error of a
 // read on the way that finds nothing to read -- a handle naming no object, a
 // tag naming another member -- and the error it meets where a position it is
-// reached at cannot be evaluated (LRM 8.4, 11.9, 18.5.12).
+// reached at cannot be evaluated (LRM 8.4, 11.9, 18.5.12). Where the way is
+// taken by a value the program computes, which part it reaches, and whether it
+// reaches one at all, follow from that value, so the term is an unknown value
+// `width` bits wide until the value is computed (LRM 18.5.11).
 auto ReachedTerm(
-    const ConstraintWriter& w, hir::ExprId name, const PartForm& form)
-    -> diag::Result<mir::ExprId>;
+    const ConstraintWriter& w, hir::ExprId name, std::int64_t width,
+    const PartForm& form) -> diag::Result<mir::ExprId>;
 
 // The term of the expression `id`. One the frame binds to a value is that
 // value, a constant, whatever it would otherwise name.
@@ -664,9 +738,31 @@ auto NoElementTerm(const ConstraintWriter& w, hir::ExprId id) -> mir::ExprId;
 // `id` is.
 auto WrongTagTerm(const ConstraintWriter& w, hir::ExprId id) -> mir::ExprId;
 
-// Each variable of the problem the operands of `id` name or read, wanted ahead
-// of the constraints `id` enters (LRM 18.5.11).
-auto WantVariables(const ConstraintWriter& w, hir::ExprId id)
+// What the term `read` reads -- random variables, and what a value it reads
+// that is not known waits for -- added to what the computation `computation`
+// reads.
+void AddRead(
+    const ConstraintWriter& w, mir::LocalId computation, mir::ExprId read);
+
+// The same of each variable of the problem the operands of `id` name or read
+// (LRM 18.5.11).
+auto AddReadsOfOperands(
+    const ConstraintWriter& w, mir::LocalId computation, hir::ExprId id)
+    -> diag::Result<void>;
+
+// `then` written where each variable of the problem the operands of `id` name
+// or read is chosen, so that the program computes `id` of the values the
+// constraint reads it at. Where one is not yet, they are named to a computation
+// of the problem, which has them chosen first and the description stated again
+// (LRM 18.5.11), and `cannot` is handed the unknown value, `width` bits wide,
+// that stands for `id` until then. A value computed on the way to a variable
+// `id` reads is computed once and bound for `then`, so the variable named is
+// the one read, and where it cannot be evaluated `cannot` is handed the error
+// (LRM 18.5.12). One that may meet an error, within an operand `id` may leave
+// unevaluated, is computed again where that operand is evaluated.
+auto WhereComputed(
+    const ConstraintWriter& w, hir::ExprId id, std::int64_t width,
+    const PartStatement& then, const TermStatement& cannot)
     -> diag::Result<void>;
 
 // A constant term of 64 bits, signed, holding `value`, for the arithmetic a
@@ -772,16 +868,16 @@ auto NameStorage(const ConstraintWriter& w, hir::ExprId id)
 // or real values, its size and each element it holds, however many the call
 // makes it hold; and otherwise every part of each declared variable it
 // reaches -- a whole array, each member of a structure -- or of the one it
-// lies in. Where a position a select reaches bits or an array by is one a
-// variable of the problem decides, the problem is told of it, since the part
-// is settled only once the call's answer is; a value that is not integral is
-// never chosen (LRM 18.4). A name reached through a read that finds nothing --
-// a handle that is null, a tag naming another member -- names no part, and
-// where a position it is reached at cannot be evaluated, `cannot` is handed
-// the error (LRM 8.4, 11.9, 18.5.12).
+// lies in. Where a position on the way is one the call chooses, `id` stands for
+// one primary the call places, which may turn out to be the part any position
+// reaches, since the part is settled only once the call's answer is. A name
+// reached through a read that finds nothing -- a handle that is null, a tag
+// naming another member -- names no part (LRM 8.4, 11.9), and where a value the
+// way is taken by cannot be read, it names none and `cannot` is handed what
+// stands for it, as reaching any name hands it.
 auto PrimariesOf(
     const ConstraintWriter& w, hir::ExprId id, std::vector<mir::LocalId>& out,
-    const ErrorStatement& cannot) -> diag::Result<void>;
+    const TermStatement& cannot) -> diag::Result<void>;
 
 // The primaries the expression `id` names directly (LRM 18.5.13.2): each
 // variable of the problem it reads or part of one it selects; an array's

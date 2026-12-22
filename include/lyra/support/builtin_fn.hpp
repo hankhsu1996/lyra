@@ -1597,19 +1597,23 @@ enum class BuiltinFn : std::uint16_t {
   kConstraintIterate,
   kConstraintEnterIteration,
   kConstraintLeaveIteration,
+  kConstraintEnterAssumption,
+  kConstraintLeaveAssumption,
   kConstraintAdmits,
   kConstraintHeldAs,
   kConstraintUnselected,
   // LRM 18.5.9 and 18.5.13.2: a primary an ordering, a `disable soft` or a
   // soft constraint's own text names -- bits of a variable's storage, an
-  // array's size, each element an array holds, every part of a variable, or no
-  // part, past a null handle -- and a position it is reached by.
+  // array's size, each element an array holds, every part of a variable, no
+  // part, past a null handle, or one a position the call chooses places -- and
+  // a part one so placed may turn out to be.
   kConstraintPrimaryBits,
   kConstraintPrimarySize,
   kConstraintPrimaryElements,
   kConstraintPrimaryEveryPart,
   kConstraintPrimaryNoPart,
   kConstraintPrimaryPlacedBy,
+  kConstraintPrimaryMayBe,
   kConstraintRequire,
   kConstraintPrefer,
   kConstraintDisableSoft,
@@ -1624,11 +1628,19 @@ enum class BuiltinFn : std::uint16_t {
   kConstraintUniqueSet,
   kConstraintUniqueMember,
   kConstraintUniqueRequire,
-  // LRM 18.4 and 18.5.11: the size of an array a constraint reads, a variable
-  // a function a constraint calls is handed, and the end of a statement,
-  // answering whether the description is stated again.
+  // LRM 18.4 and 18.5.11: the size of an array a constraint reads; a value the
+  // program computes from random variables, each variable it reads, whether all
+  // it reads is chosen, and what stands for the value until it is; whether a
+  // term reads no such value, and what a name gives whose part follows from one
+  // that does; and the end of a statement, answering whether the description is
+  // stated again.
   kConstraintArraySize,
-  kConstraintWant,
+  kConstraintComputation,
+  kConstraintComputationReads,
+  kConstraintComputationReady,
+  kConstraintComputationUnknown,
+  kConstraintKnown,
+  kConstraintUnnamedPart,
   kRandomizeNextStep,
   // LRM 18.8 and 18.9: the mode of the part of a random variable a mode walk
   // has reached, or every one of an object's at once; a constraint block's,
