@@ -4,6 +4,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -22,6 +23,7 @@
 #include "lyra/source/source_manager.hpp"
 #include "lyra/stable_hash/fingerprint.hpp"
 #include "lyra/stable_hash/stable_hasher.hpp"
+#include "lyra/statistics/statistics.hpp"
 
 namespace lyra::driver {
 
@@ -107,15 +109,16 @@ class RecordEncoder : public base::Encoder {
   }
 };
 
-// What a build does with the result an earlier build kept for an action it asks
-// for. It takes it; or it performs the action as though nothing were kept and
-// keeps what it made in its place, which repairs an entry suspected of being
-// stale; or it performs the action and stops where what it made is other than
-// what was kept, as Go's build cache does when told to verify and rustc when
-// told to verify the hashes of what it reuses. A step that reads something its
-// action does not name, or makes other bytes from the same inputs, is found
-// that way by the build that meets it rather than by a stale program later.
-enum class KeptResults : std::uint8_t { kTake, kReplace, kVerify };
+// What a build does with the result an earlier build cached for an action it
+// asks for. It uses it; or it performs the action as though nothing were
+// cached and stores what it made in its place, which repairs an entry suspected
+// of being stale; or it performs the action and stops where what it made is
+// other than what was cached, as Go's build cache does when told to verify and
+// rustc when told to verify the hashes of what it reuses. A step that reads
+// something its action does not name, or makes other bytes from the same
+// inputs, is found that way by the build that meets it rather than by a stale
+// program later.
+enum class CacheMode : std::uint8_t { kUse, kRebuild, kVerify };
 
 // The results of every action a build asks for, kept across builds in two
 // stores under one directory, as Bazel's remote execution API and LLVM's CAS
@@ -129,12 +132,13 @@ class ActionCache {
  public:
   ActionCache(
       std::filesystem::path store, std::filesystem::path scratch,
-      KeptResults kept);
+      CacheMode mode);
 
   // The result of `action`: the kept one when one is kept with its output
-  // still there and taking one is allowed, the one another thread of this
+  // still there and the build uses the cache, the one another thread of this
   // build is performing when there is one, and otherwise `step` performed now
-  // and kept. An action is performed at most once in a build, however many ask
+  // and kept where the store takes it. An action is performed at most once in
+  // a build, however many ask
   // for it, unless its step throws: the throw reaches the thread that
   // performed it, and a thread waiting on the same action performs it again.
   // A build verifying what was kept throws where the output kept for `action`
@@ -148,20 +152,21 @@ class ActionCache {
   // is taken where it reads back whole and every output of the store it names
   // is still kept; otherwise `make` makes the value now, and it is kept where
   // making it reported nothing into `sink`. A record holds no diagnostic, so a
-  // build taking one prints none of what the build making it did.
+  // build that hits one prints none of what the build making it did.
   template <typename T, typename Make>
   auto Execute(const Action& action, diag::DiagnosticSink& sink, Make make)
       -> std::optional<T>;
 
-  // The value of the record an earlier build kept for `action`, where taking
-  // one is allowed. A record that does not read back whole, or names an output
-  // the store no longer keeps, is dropped, so the step that made it is
+  // The value of the record an earlier build kept for `action`, where the
+  // build uses the cache. A record that does not read back whole, or names an
+  // output the store no longer keeps, is dropped, so the step that made it is
   // performed again and kept anew.
   template <typename T>
   auto FindRecord(const Action& action) const -> std::optional<T>;
 
   // Keeps `value` as the record of `action`, for a caller that knows only
-  // once the step has run whether what it made is worth keeping.
+  // once the step has run whether what it made is worth keeping. The result
+  // is answered whether or not the store took it.
   template <typename T>
   auto KeepRecord(const Action& action, const T& value)
       -> diag::Result<ActionResult>;
@@ -169,21 +174,27 @@ class ActionCache {
   // Keeps `observed`, the inputs a build observed, among those kept under
   // `build`, the action a build is named by before anything it reads is known,
   // as BuildXL keeps each observed path set under its weak fingerprint. Each
-  // set is kept once and never changed, so several stand under one name: one
-  // per set of inputs a build under that name has read.
-  void KeepObservedInputs(const Action& build, std::string_view observed);
+  // set is kept under the digest of its own text, so several stand under one
+  // name, one per set of inputs a build under that name has read, and one
+  // whose text no longer matches that digest is written again. Answers
+  // whether the store holds the set now.
+  auto KeepObservedInputs(const Action& build, std::string_view observed)
+      -> bool;
 
-  // The newest of the sets of observed inputs kept under `build` that `holds`,
-  // which is asked of each from the most recently used, where taking one is
-  // allowed; nothing where none holds. The one found counts as used, so a set
-  // no build has found for a while is trimmed as an unused entry is.
+  // The most recently used of the sets of observed inputs kept under `build`
+  // that `mismatch_of` finds nothing wrong with, where the build uses the
+  // cache; otherwise why none was found: that nothing is kept under `build`,
+  // what `mismatch_of` says of the most recently used set, or that the build
+  // does not use the cache. The one found counts as used, so a set no build
+  // has found for a while is trimmed as an unused entry is.
   [[nodiscard]] auto FindObservedInputs(
       const Action& build,
-      const std::function<bool(std::string_view observed)>& holds) const
-      -> std::optional<std::string>;
+      const std::function<std::optional<statistics::MissReason>(
+          std::string_view observed)>& mismatch_of) const
+      -> std::expected<std::string, statistics::MissReason>;
 
   // The result an earlier build kept for `action`, with its output still
-  // there, where taking one is allowed; nothing otherwise. For an action
+  // there, where the build uses the cache; nothing otherwise. For an action
   // whose step is worth keeping only where it succeeded, which is known only
   // once it has run: the caller looks first, performs the step itself on a
   // miss, and keeps what it made through `Execute` only where it succeeded,
@@ -196,15 +207,19 @@ class ActionCache {
   [[nodiscard]] auto Content(const stable_hash::Fingerprint& digest) const
       -> std::optional<ActionResult>;
 
-  // Drops a result this cache keeps, so that the next build asking for it
-  // performs the step again; one it does not keep is this build's alone and
-  // goes with it. For the caller that has just watched a consumer refuse those
-  // bytes, which is the only evidence there is that they had gone stale.
+  // Whether the store holds `result`, so a later build asking for its action
+  // finds it; one it does not hold is this build's alone and goes with it.
+  [[nodiscard]] auto Keeps(const ActionResult& result) const -> bool;
+
+  // Drops a result the store holds, so that the next build asking for it
+  // performs the step again. For the caller that has just watched a consumer
+  // refuse those bytes, which is the only evidence there is that they had gone
+  // stale.
   void Evict(const ActionResult& result) const;
 
   // Where a link that optimizes the whole program keeps each module it
   // compiled, in `layout`, under a key the link derives from everything that
-  // compile reads; none for a build that takes nothing kept, since the link
+  // compile reads; none for a build that does not use the cache, since the link
   // would read what its directory holds. Each layout has a directory of its
   // own, since each tool prunes only its own files. Clearing the store reaches
   // both. A trim reaches LLVM's as it reaches the store's own entries, since
@@ -216,7 +231,7 @@ class ActionCache {
  private:
   class Claim;
 
-  [[nodiscard]] auto TakesKept() const -> bool;
+  [[nodiscard]] auto UsesCache() const -> bool;
 
   // What another thread of this build settled `digest` at, waiting while it
   // is performing it; or nothing, once this thread has claimed performing it.
@@ -225,7 +240,7 @@ class ActionCache {
 
   std::filesystem::path store_;
   std::filesystem::path scratch_;
-  KeptResults kept_;
+  CacheMode mode_;
   std::mutex mutex_;
   std::condition_variable settled_;
   // Each action a thread of this build is performing or has performed, and

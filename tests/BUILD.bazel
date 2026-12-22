@@ -678,6 +678,17 @@ cc_test(
 )
 
 cc_test(
+    name = "observed_inputs_test",
+    srcs = ["observed/inputs_test.cpp"],
+    copts = LYRA_COPTS,
+    deps = [
+        "//:observed",
+        "//:statistics",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
     name = "runtime_object_ref_test",
     srcs = ["runtime/object_ref_test.cpp"],
     copts = LYRA_COPTS,

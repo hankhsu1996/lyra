@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include "lyra/base/diag_message.hpp"
@@ -33,12 +34,43 @@ void Enable();
 // stage of several units took has to be read against.
 void RecordWidth(std::size_t width);
 
-// Whether the build took what an earlier build on the same command line kept
-// in place of compiling, and where it did not, the first question among the
-// inputs an earlier build observed that now answers differently -- which is
-// what the build compiled again for. A build no earlier one matches has no
-// such question.
-void RecordKeptBuild(bool taken, std::optional<std::string> first_changed);
+// Why a build did not find the read of its design in the cache of what earlier
+// builds of the same name read of it, in the reasons Bazel's action cache
+// counts a miss by. Nothing was cached under the build's name; or something
+// was and the most recently used of it now answers a question otherwise, which
+// is what the build reads the design again for; or what was cached does not
+// read back whole; or the build was told not to use the cache.
+struct NotCached {};
+struct DigestMismatch {
+  std::string changed_input;
+};
+struct CorruptedCacheEntry {};
+struct UnconditionalExecution {};
+using MissReason = std::variant<
+    NotCached, DigestMismatch, CorruptedCacheEntry, UnconditionalExecution>;
+
+// That a build found the read of its design in the cache, or why it did not,
+// as Bazel's action cache accounts a hit and a miss. A build that missed has
+// stored nothing until it says otherwise, so one that ends before then, by
+// any way at all, counts as having failed.
+void RecordCacheHit();
+void RecordCacheMiss(MissReason reason);
+
+// Why a build that missed did not store the read of the design it made, as
+// ccache counts a result it did not store. The build failed; or an input
+// changed while the build read it, so what it read follows from no one set of
+// inputs; or the store would not take it.
+struct BuildFailed {};
+struct InputModified {
+  std::string modified_input;
+};
+struct WriteFailed {};
+using NotStoredReason = std::variant<BuildFailed, InputModified, WriteFailed>;
+
+// That a build that missed stored the read of its design for the next build,
+// or why it did not.
+void RecordCacheStored();
+void RecordCacheNotStored(NotStoredReason reason);
 
 // A stage that runs alone, held for as long as it runs. Its peak is the most
 // memory the process or a tool it ran held from the stage's start to its end:

@@ -380,13 +380,21 @@ auto CountOccurrences(std::string_view text, std::string_view needle)
   return count;
 }
 
-auto KeptActions(const std::filesystem::path& store) -> std::size_t {
+auto CachedActions(const std::filesystem::path& store) -> std::size_t {
   return CountEntries(store / "ac");
 }
 
 auto ReadJson(const std::filesystem::path& path) -> nlohmann::json {
   std::ifstream in(path);
   return nlohmann::json::parse(in, nullptr, false);
+}
+
+auto DesignCacheOf(const std::filesystem::path& path) -> nlohmann::json {
+  const nlohmann::json stats = ReadJson(path);
+  if (stats.is_discarded() || !stats.contains("design_cache")) {
+    return nlohmann::json::object();
+  }
+  return stats.at("design_cache");
 }
 
 }  // namespace lyra::test

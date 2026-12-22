@@ -24,7 +24,7 @@ namespace {
 using lyra::driver::Action;
 using lyra::driver::ActionCache;
 using lyra::driver::ActionResult;
-using lyra::driver::KeptResults;
+using lyra::driver::CacheMode;
 
 // Two threads of one build ask for the same action, and the step of the one
 // performing it throws. The throw reaches that thread, and the other, which
@@ -40,7 +40,7 @@ TEST(ActionCache, AStepThatThrowsReleasesWhoeverWaitsOnIt) {
   // Shared with the second thread, which outlives this test if it never
   // returns.
   const auto cache = std::make_shared<ActionCache>(
-      scratch / "store", scratch, KeptResults::kTake);
+      scratch / "store", scratch, CacheMode::kUse);
   const Action action("throw once");
 
   std::promise<void> claimed;
@@ -94,7 +94,7 @@ TEST(ActionCache, AKeptResultIsFoundOnlyWhileItsOutputIsKept) {
   const auto scratch =
       std::filesystem::path(::testing::TempDir()) / "action_cache_find";
   std::filesystem::remove_all(scratch);
-  ActionCache cache(scratch / "store", scratch, KeptResults::kTake);
+  ActionCache cache(scratch / "store", scratch, CacheMode::kUse);
   const Action action("keep a record");
   EXPECT_FALSE(cache.Find(action).has_value());
 
@@ -111,8 +111,8 @@ TEST(ActionCache, AKeptResultIsFoundOnlyWhileItsOutputIsKept) {
   EXPECT_EQ(found->digest, kept->digest);
   EXPECT_TRUE(cache.Content(kept->digest).has_value());
 
-  for (const KeptResults taking_nothing :
-       {KeptResults::kReplace, KeptResults::kVerify}) {
+  for (const CacheMode taking_nothing :
+       {CacheMode::kRebuild, CacheMode::kVerify}) {
     const ActionCache building_anew(scratch / "store", scratch, taking_nothing);
     EXPECT_FALSE(building_anew.Find(action).has_value());
   }
@@ -138,10 +138,10 @@ TEST(ActionCache, AVerifyingBuildStopsWhereAStepMakesOtherThanWasKept) {
     };
   };
   const Action action("read what the action does not name");
-  ActionCache taking(scratch / "store", scratch, KeptResults::kTake);
+  ActionCache taking(scratch / "store", scratch, CacheMode::kUse);
   ASSERT_TRUE(taking.Execute(action, writing("as first read")).has_value());
 
-  ActionCache verifying(scratch / "store", scratch, KeptResults::kVerify);
+  ActionCache verifying(scratch / "store", scratch, CacheMode::kVerify);
   const auto same = verifying.Execute(action, writing("as first read"));
   ASSERT_TRUE(same.has_value()) << same.error().message;
   EXPECT_TRUE(same->performed);
@@ -150,7 +150,7 @@ TEST(ActionCache, AVerifyingBuildStopsWhereAStepMakesOtherThanWasKept) {
   ASSERT_TRUE(never_kept.has_value()) << never_kept.error().message;
   EXPECT_TRUE(never_kept->performed);
 
-  ActionCache verifying_again(scratch / "store", scratch, KeptResults::kVerify);
+  ActionCache verifying_again(scratch / "store", scratch, CacheMode::kVerify);
   try {
     const auto made =
         verifying_again.Execute(action, writing("as the file reads now"));
@@ -316,6 +316,34 @@ TEST(ActionCache, AStoreItCannotWriteInIsRefused) {
   ASSERT_FALSE(opened.has_value()) << "a store that takes no writes was opened";
   EXPECT_NE(opened.error().message.find(store.string()), std::string::npos)
       << opened.error().message;
+}
+
+// An action whose result the store would not take is answered all the same,
+// from where its step wrote it, and says that the store does not hold it, so
+// nothing recorded later names a result the next build cannot find.
+TEST(ActionCache, AResultTheStoreRefusedIsAnsweredButNotStored) {
+  const auto scratch =
+      std::filesystem::path(::testing::TempDir()) / "action_cache_refused";
+  std::filesystem::remove_all(scratch);
+  const auto store = scratch / "store";
+  ActionCache cache(store, scratch, CacheMode::kUse);
+  const auto writing = [](const std::filesystem::path& output) {
+    std::ofstream(output) << "the record";
+    return lyra::diag::Result<void>{};
+  };
+  const auto stored = cache.Execute(Action("stored"), writing);
+  ASSERT_TRUE(stored.has_value()) << stored.error().message;
+  EXPECT_TRUE(cache.Keeps(*stored));
+
+  // A file where the store keeps its action entries refuses every write
+  // there, whoever runs the build, while the bytes themselves are kept.
+  std::filesystem::remove_all(store / "ac");
+  std::ofstream(store / "ac") << "not a directory";
+  const auto refused = cache.Execute(Action("refused"), writing);
+  ASSERT_TRUE(refused.has_value()) << refused.error().message;
+  EXPECT_FALSE(cache.Keeps(*refused));
+  EXPECT_TRUE(std::filesystem::is_regular_file(refused->path));
+  EXPECT_FALSE(cache.Find(Action("refused")).has_value());
 }
 
 }  // namespace

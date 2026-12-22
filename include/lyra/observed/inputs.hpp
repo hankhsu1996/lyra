@@ -18,6 +18,7 @@
 
 #include "lyra/base/diag_message.hpp"
 #include "lyra/stable_hash/fingerprint.hpp"
+#include "lyra/statistics/statistics.hpp"
 
 namespace lyra::observed {
 
@@ -116,11 +117,15 @@ class Inputs {
   // Every question asked so far and its one answer, in the order of their
   // bytes, leaving out what the invocation itself writes, which is no input: a
   // question about a path that is or lies under one of `own_outputs`, as a
-  // build tool leaves an action's declared outputs out of what it read.
-  // Nothing where another question got two answers -- a file edited while the
-  // build read it -- since the build then observed no one set of inputs.
-  [[nodiscard]] auto Settled(std::span<const std::filesystem::path> own_outputs)
-      const -> std::optional<std::vector<ObservedInput>>;
+  // build tool leaves an action's declared outputs out of what it read. Where
+  // another question got two answers -- a file edited while the build read it,
+  // as ccache counts an input file modified during compilation -- the build
+  // observed no one set of inputs, and the first such question is the answer
+  // instead, in the reason the statistics give for storing nothing, as
+  // ccache's check returns the counter it bumps.
+  [[nodiscard]] auto Settled(
+      std::span<const std::filesystem::path> own_outputs) const
+      -> std::expected<std::vector<ObservedInput>, statistics::InputModified>;
 
   // The answer this invocation got to the question `input` holds, where it
   // asked it.
@@ -166,10 +171,13 @@ class CurrentAnswers {
  public:
   explicit CurrentAnswers(const Inputs& asked);
 
-  // The question of the first of `inputs` whose answer is not the one it
-  // holds, in the words a person reads it in; nothing where every one holds.
-  auto FirstChanged(std::span<const ObservedInput> inputs)
-      -> std::optional<std::string>;
+  // Why the set of observed inputs kept as `kept` does not hold now, in the
+  // reason the statistics give for the miss: the first question in it that
+  // answers otherwise, in the words a person reads it in, or a damaged entry,
+  // where its bytes do not read back as a set or hold a question this build
+  // cannot ask again. Nothing where every question in it answers as it did.
+  auto MismatchOf(std::string_view kept)
+      -> std::optional<statistics::MissReason>;
 
  private:
   const Inputs* asked_;

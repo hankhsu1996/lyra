@@ -134,11 +134,15 @@ auto CountOccurrences(std::string_view text, std::string_view needle)
     -> std::size_t;
 
 // How many actions a store holds a result of.
-auto KeptActions(const std::filesystem::path& store) -> std::size_t;
+auto CachedActions(const std::filesystem::path& store) -> std::size_t;
 
 // A file a run wrote about itself, parsed. A file that is absent or is not
 // JSON answers with a discarded value, so the caller reports it as the run
 // having written nothing rather than crashing on it.
 auto ReadJson(const std::filesystem::path& path) -> nlohmann::json;
+
+// The `design_cache` record in the statistics a run wrote at `path`, or an
+// empty object where there is none, which holds no key a check expects.
+auto DesignCacheOf(const std::filesystem::path& path) -> nlohmann::json;
 
 }  // namespace lyra::test

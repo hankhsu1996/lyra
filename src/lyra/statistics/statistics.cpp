@@ -20,10 +20,12 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/base/work_counter.hpp"
 
 namespace lyra::statistics {
@@ -62,17 +64,16 @@ struct ChildRecord {
   ChildUsage usage;
 };
 
-struct KeptBuildRecord {
-  bool taken = false;
-  std::optional<std::string> first_changed;
-};
-
 struct State {
   std::atomic<bool> enabled = false;
   std::mutex lock;
   std::size_t width = 0;
-  // Absent for a command that builds no program, and so never looks.
-  std::optional<KeptBuildRecord> kept_build;
+  // A hit, or why the build missed; absent for a command that builds no
+  // program, and so never looks.
+  std::optional<std::expected<void, MissReason>> cache_lookup;
+  // Stored, or why not; absent for a build that hit, and so made nothing to
+  // store.
+  std::optional<std::expected<void, NotStoredReason>> cache_store;
   std::vector<StagePeak> stages;
   // By name: a body is recorded once per form and once for what it left, from
   // whichever thread reached each, and bodies finish in whatever order the
@@ -156,6 +157,53 @@ auto BodyNamed(State& state, std::string_view body) -> BodyRecord& {
                    .first->second;
 }
 
+// How the build looked its design up and what became of the read it made, in
+// the words Bazel and ccache count each by; null for a command that never
+// looked.
+auto DesignCacheJson(const State& state) -> nlohmann::ordered_json {
+  if (!state.cache_lookup.has_value()) {
+    return nullptr;
+  }
+  const std::expected<void, MissReason>& lookup = *state.cache_lookup;
+  nlohmann::ordered_json cache = {{"hit", lookup.has_value()}};
+  if (!lookup) {
+    std::visit(
+        Overloaded{
+            [&](const NotCached&) { cache["miss_reason"] = "not_cached"; },
+            [&](const DigestMismatch& mismatch) {
+              cache["miss_reason"] = "digest_mismatch";
+              cache["changed_input"] = mismatch.changed_input;
+            },
+            [&](const CorruptedCacheEntry&) {
+              cache["miss_reason"] = "corrupted_cache_entry";
+            },
+            [&](const UnconditionalExecution&) {
+              cache["miss_reason"] = "unconditional_execution";
+            }},
+        lookup.error());
+  }
+  if (state.cache_store.has_value()) {
+    const std::expected<void, NotStoredReason>& store = *state.cache_store;
+    cache["stored"] = store.has_value();
+    if (!store) {
+      std::visit(
+          Overloaded{
+              [&](const BuildFailed&) {
+                cache["not_stored_reason"] = "build_failed";
+              },
+              [&](const InputModified& modified) {
+                cache["not_stored_reason"] = "input_modified";
+                cache["modified_input"] = modified.modified_input;
+              },
+              [&](const WriteFailed&) {
+                cache["not_stored_reason"] = "write_failed";
+              }},
+          store.error());
+    }
+  }
+  return cache;
+}
+
 }  // namespace
 
 void Enable() {
@@ -176,14 +224,41 @@ void RecordWidth(std::size_t width) {
   state.width = width;
 }
 
-void RecordKeptBuild(bool taken, std::optional<std::string> first_changed) {
+void RecordCacheHit() {
   if (!Enabled()) {
     return;
   }
   State& state = TheState();
   const std::scoped_lock lock(state.lock);
-  state.kept_build = KeptBuildRecord{
-      .taken = taken, .first_changed = std::move(first_changed)};
+  state.cache_lookup.emplace();
+}
+
+void RecordCacheMiss(MissReason reason) {
+  if (!Enabled()) {
+    return;
+  }
+  State& state = TheState();
+  const std::scoped_lock lock(state.lock);
+  state.cache_lookup = std::unexpected(std::move(reason));
+  state.cache_store = std::unexpected(BuildFailed{});
+}
+
+void RecordCacheStored() {
+  if (!Enabled()) {
+    return;
+  }
+  State& state = TheState();
+  const std::scoped_lock lock(state.lock);
+  state.cache_store.emplace();
+}
+
+void RecordCacheNotStored(NotStoredReason reason) {
+  if (!Enabled()) {
+    return;
+  }
+  State& state = TheState();
+  const std::scoped_lock lock(state.lock);
+  state.cache_store = std::unexpected(std::move(reason));
 }
 
 StageMemory::StageMemory(std::string_view stage) {
@@ -353,17 +428,9 @@ auto Write(const std::filesystem::path& path)
          {"wall_us", child.usage.wall_us},
          {"cpu_us", child.usage.cpu_us}});
   }
-  nlohmann::ordered_json kept_build = nullptr;
-  if (state.kept_build.has_value()) {
-    kept_build = {
-        {"taken", state.kept_build->taken}, {"first_changed", nullptr}};
-    if (state.kept_build->first_changed.has_value()) {
-      kept_build["first_changed"] = *state.kept_build->first_changed;
-    }
-  }
   const nlohmann::ordered_json document = {
       {"width", state.width},
-      {"kept_build", std::move(kept_build)},
+      {"design_cache", DesignCacheJson(state)},
       {"stages", std::move(stages)},
       {"bodies", std::move(bodies)},
       {"design_root_start", std::move(design_root_start)},

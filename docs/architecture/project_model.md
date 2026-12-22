@@ -245,7 +245,7 @@ differs per run makes it a record of somebody's last experiment. The line is dra
 or reports on it?** Sources, include directories, defines, library search, the top, the
 compilation-unit model, every option and warning level saying how the text is read (the language
 version among them) and the assertion policy change the program. `-o`, `--backend`, `-O`, `--lto`,
-`--sanitize`, `--rebuild`, `--verify-kept`, `--no-pch`, `--format`, `--color`, `--jobs`, `--cxx`,
+`--sanitize`, `--rebuild`, `--verify-cache`, `--no-pch`, `--format`, `--color`, `--jobs`, `--cxx`,
 `--cache-dir`, `--ports`, `--locked`, `--time-trace` and `--stats-file` change only how this run
 produces it -- `--backend` cannot change the program at all (`north_star.md` invariant 3) -- and
 each is refused in the file by name, with the rule. The front end's tool limits are refused the same

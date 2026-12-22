@@ -83,7 +83,7 @@ struct ParsedArgs {
   // cache directory is known, which every command that reads the store
   // refuses.
   std::optional<std::filesystem::path> store;
-  driver::KeptResults kept_results = driver::KeptResults::kTake;
+  driver::CacheMode cache_mode = driver::CacheMode::kUse;
   // The name the declaration gives the library being built, where one was read
   // and gives one.
   std::optional<std::string> library_name;
@@ -131,7 +131,7 @@ struct CliOptions {
   std::optional<bool> locked;
   std::optional<std::string> cache_dir;
   std::optional<bool> rebuild;
-  std::optional<bool> verify_kept;
+  std::optional<bool> verify_cache;
   std::optional<std::string> cxx;
   std::optional<std::int32_t> jobs;
   std::optional<std::string> out;
