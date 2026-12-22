@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
+#include <expected>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -30,6 +31,7 @@
 #include "lyra/source/span_id.hpp"
 #include "lyra/stable_hash/fingerprint.hpp"
 #include "lyra/stable_hash/stable_hasher.hpp"
+#include "lyra/statistics/statistics.hpp"
 
 namespace lyra::driver {
 
@@ -263,7 +265,8 @@ void TrimStore(const std::filesystem::path& store) {
 // Performs the step and keeps what it produced. An output that cannot be kept
 // makes the next build slower and fails nothing, so this build then reads it
 // where the step wrote it, and the action is recorded only once its output is
-// in the store.
+// in the store. The result names the store's copy only once the store holds
+// both, so whoever records it knows a later build will find it.
 auto Perform(
     const std::filesystem::path& store, const std::filesystem::path& scratch,
     const stable_hash::Fingerprint& digest, ActionStep step)
@@ -290,10 +293,10 @@ auto Perform(
     return result;
   }
   MarkUsed(kept);
-  result.path = kept;
   if (KeepAt(
           EntryPath(store, kActionCacheDir, digest),
           stable_hash::HexOf(*output))) {
+    result.path = kept;
     TrimStore(store);
   }
   return result;
@@ -459,17 +462,16 @@ class ActionCache::Claim {
 };
 
 ActionCache::ActionCache(
-    std::filesystem::path store, std::filesystem::path scratch,
-    KeptResults kept)
-    : store_(std::move(store)), scratch_(std::move(scratch)), kept_(kept) {
+    std::filesystem::path store, std::filesystem::path scratch, CacheMode mode)
+    : store_(std::move(store)), scratch_(std::move(scratch)), mode_(mode) {
 }
 
-auto ActionCache::TakesKept() const -> bool {
-  switch (kept_) {
-    case KeptResults::kTake:
+auto ActionCache::UsesCache() const -> bool {
+  switch (mode_) {
+    case CacheMode::kUse:
       return true;
-    case KeptResults::kReplace:
-    case KeptResults::kVerify:
+    case CacheMode::kRebuild:
+    case CacheMode::kVerify:
       return false;
   }
   std::unreachable();
@@ -479,15 +481,15 @@ auto ActionCache::Execute(const Action& action, ActionStep step)
     -> diag::Result<ActionResult> {
   const stable_hash::Fingerprint digest = action.Digest();
   std::optional<ActionResult> to_verify;
-  switch (kept_) {
-    case KeptResults::kTake:
+  switch (mode_) {
+    case CacheMode::kUse:
       if (auto kept = Kept(store_, digest)) {
         return *std::move(kept);
       }
       break;
-    case KeptResults::kReplace:
+    case CacheMode::kRebuild:
       break;
-    case KeptResults::kVerify:
+    case CacheMode::kVerify:
       to_verify = Kept(store_, digest);
       break;
   }
@@ -511,35 +513,39 @@ auto ActionCache::Execute(const Action& action, ActionStep step)
 
 auto ActionCache::Find(const Action& action) const
     -> std::optional<ActionResult> {
-  if (!TakesKept()) {
+  if (!UsesCache()) {
     return std::nullopt;
   }
   return Kept(store_, action.Digest());
 }
 
-void ActionCache::KeepObservedInputs(
-    const Action& build, std::string_view observed) {
+auto ActionCache::KeepObservedInputs(
+    const Action& build, std::string_view observed) -> bool {
   const std::filesystem::path entry =
       store_ / kObservedInputsDir / stable_hash::HexOf(build.Digest()) /
       stable_hash::HexOf(stable_hash::FingerprintOfText(observed));
+  // An entry is named by the digest of its bytes, so one already there with
+  // other bytes was damaged, and is written again in its place.
   std::error_code ec;
-  if (std::filesystem::is_regular_file(entry, ec)) {
+  if (std::filesystem::is_regular_file(entry, ec) &&
+      std::string_view(ReadWholeFile(entry)->getBuffer()) == observed) {
     MarkUsed(entry);
-    return;
+    return true;
   }
-  // Inputs that cannot be kept leave the next build to compile as this one
-  // did, which fails nothing.
-  if (KeepAt(entry, observed)) {
-    TrimStore(store_);
+  if (!KeepAt(entry, observed)) {
+    return false;
   }
+  TrimStore(store_);
+  return true;
 }
 
 auto ActionCache::FindObservedInputs(
     const Action& build,
-    const std::function<bool(std::string_view observed)>& holds) const
-    -> std::optional<std::string> {
-  if (!TakesKept()) {
-    return std::nullopt;
+    const std::function<std::optional<statistics::MissReason>(
+        std::string_view observed)>& mismatch_of) const
+    -> std::expected<std::string, statistics::MissReason> {
+  if (!UsesCache()) {
+    return std::unexpected(statistics::UnconditionalExecution{});
   }
   std::vector<std::filesystem::path> kept;
   AddFilesOf(
@@ -555,14 +561,20 @@ auto ActionCache::FindObservedInputs(
     }
   }
   std::ranges::sort(by_use, std::ranges::greater{});
+  std::optional<statistics::MissReason> most_recent;
   for (const auto& [used, entry] : by_use) {
     std::string observed(ReadWholeFile(entry)->getBuffer());
-    if (holds(observed)) {
+    std::optional<statistics::MissReason> mismatch = mismatch_of(observed);
+    if (!mismatch) {
       MarkUsed(entry);
       return observed;
     }
+    if (!most_recent) {
+      most_recent = std::move(mismatch);
+    }
   }
-  return std::nullopt;
+  return std::unexpected(
+      std::move(most_recent).value_or(statistics::NotCached{}));
 }
 
 auto ActionCache::Content(const stable_hash::Fingerprint& digest) const
@@ -592,8 +604,12 @@ auto ActionCache::AwaitOrClaim(const stable_hash::Fingerprint& digest)
   }
 }
 
+auto ActionCache::Keeps(const ActionResult& result) const -> bool {
+  return result.path == EntryPath(store_, kContentDir, result.digest);
+}
+
 void ActionCache::Evict(const ActionResult& result) const {
-  if (result.path != EntryPath(store_, kContentDir, result.digest)) {
+  if (!Keeps(result)) {
     return;
   }
   std::error_code ec;
@@ -602,7 +618,7 @@ void ActionCache::Evict(const ActionResult& result) const {
 
 auto ActionCache::LinkTimeCacheDir(LinkTimeCache layout) const
     -> std::optional<std::filesystem::path> {
-  if (!TakesKept()) {
+  if (!UsesCache()) {
     return std::nullopt;
   }
   switch (layout) {

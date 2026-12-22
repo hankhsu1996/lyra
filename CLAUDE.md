@@ -61,7 +61,7 @@ lyra dump hir|mir|lir|llvm [files...] # Dump the named intermediate form
 lyra emit cpp -o <dir> [files...]     # Write a self-contained C++ project
 lyra build [-o <file>] [files...]     # Build the program; ./<library name or top> by default
 lyra run [files...]                   # Build the program and execute it; writes nothing here
-lyra cache clear                      # Empty the store of kept build results
+lyra cache clear                      # Empty the build cache
 lyra update [libraries...]            # Move the lock to each named library's latest port, or all
 ```
 
@@ -70,8 +70,9 @@ up from the working directory. A standalone `--` ends Lyra's command line, and w
 simulation's own argv, where LRM 21.6 plusargs go. `--backend cpp|llvm` picks the backend, llvm when
 not given. `lyra --help` is the authoritative option list, and `docs/architecture/` says how each
 behaves: `-g`, `--lto` and `--sanitize` in `building_a_program.md`, `-O` and `-j` in
-`compiling_a_design.md`, kept builds, `--rebuild` and `--verify-kept` in `incremental_build.md`, run
-statistics in `scheduling.md`, and the `__lyra__` define in `project_model.md`.
+`compiling_a_design.md`, the build cache, `--rebuild` and `--verify-cache` in
+`incremental_build.md`, run statistics in `scheduling.md`, and the `__lyra__` define in
+`project_model.md`.
 
 ## SystemVerilog version
 

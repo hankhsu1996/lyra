@@ -1128,12 +1128,21 @@ auto ProgramEnvironment(
       .value = runtime.address_sanitizer.symbolizer.string()}};
 }
 
+// The lock of a declared design: where it lies, which the build writes, and the
+// port of each supported library it records, which the build takes.
+struct ProjectLock {
+  std::filesystem::path path;
+  LockFile ports;
+};
+
 // The request resolved against the design's declaration: everything that is
 // known before the design is read.
 struct Request {
   ParsedArgs args;
   std::vector<driver::DpiLinkInput> dpi_inputs;
   std::filesystem::path root_dir;
+  // Absent for a design the command line names, which takes no port.
+  std::optional<ProjectLock> lock;
 };
 
 // The directory what the build makes names its sources from: the one holding
@@ -1244,10 +1253,15 @@ auto ResolveRequest(const Invocation& invocation) -> std::optional<Request> {
     return std::nullopt;
   }
   statistics::RecordWidth(parsed->compile_width);
+  std::optional<ProjectLock> lock;
+  if (declared != nullptr) {
+    lock = ProjectLock{.path = declared->lock_path, .ports = declared->lock};
+  }
   return Request{
       .args = *std::move(parsed),
       .dpi_inputs = *std::move(dpi_inputs),
-      .root_dir = root_dir};
+      .root_dir = root_dir,
+      .lock = std::move(lock)};
 }
 
 // Elaborates the design resolving the request handed the front end, printing
@@ -1344,21 +1358,31 @@ auto ScratchDir(const Reporter& report)
 
 // The action a build of the program is named by before anything it reads is
 // known, as BuildXL's weak fingerprint names a pip by its command line: this
-// compiler, where it runs, how it shows its messages, and the words of its
-// command line. The words after a standalone `--` go to the program and not to
-// its build, and the command word says only whether the program is run.
-// `--rebuild` asks that what this build keeps replace what was kept for the
-// same build, and `--verify-kept` that it be held against it, so neither is a
-// word of the name that build is kept under.
-auto BuildName(const Invocation& invocation) -> driver::Action {
+// compiler, where it runs, how it shows its messages, the words of its command
+// line, and the port of each supported library the build takes. The words
+// after a standalone `--` go to the program and not to its build, and the
+// command word says only whether the program is run. `--rebuild` asks that
+// what this build caches replace what was cached for the same build, and
+// `--verify-cache` that it be held against it, so neither is a word of the
+// name that build is cached under. The ports are those the lock records once
+// the build has resolved them, since the lock is the build's own output, as
+// Cargo's is: what a build writes there changes nothing the next build reads,
+// and a lock moved to other ports names another build.
+auto BuildName(const Invocation& invocation, const Request& request)
+    -> driver::Action {
   driver::Action name("build the program");
   name.InputExecutable("compiler", ThisCompiler(invocation.program_path));
   std::error_code ec;
   name.Input("working directory", std::filesystem::current_path(ec).string());
   name.Input("messages", UseColor(*invocation.options) ? "in color" : "plain");
   for (const std::string& word : invocation.command_line) {
-    if (word != "--rebuild" && word != "--verify-kept") {
+    if (word != "--rebuild" && word != "--verify-cache") {
       name.Input("word", word);
+    }
+  }
+  if (request.lock) {
+    for (const ports::PortMetadata& port : request.lock->ports.libraries) {
+      name.Input("port", ports::RenderPortMetadata(port));
     }
   }
   return name;
@@ -1376,52 +1400,58 @@ auto DesignReadAction(
   return action;
 }
 
-// What an earlier build named `name` kept of reading the design, where every
+// What an earlier build named `name` cached of reading the design, where every
 // question one of its sets of observed inputs asked answers now as it did;
-// `asked` holds what this build has already asked. Which question first
-// answered differently in the newest set, where none held, is what the
-// statistics say the build read the design again for.
+// `asked` holds what this build has already asked. The statistics say whether
+// one was found, and where none was, why, as Bazel's action cache counts a
+// miss: a set that holds naming a read the store no longer holds whole is a
+// corrupted entry.
 auto FindDesignRead(
     const driver::ActionCache& actions, const driver::Action& name,
     const observed::Inputs& asked) -> std::optional<DesignRead> {
   observed::CurrentAnswers now(asked);
-  std::optional<std::string> first_changed;
-  const std::optional<std::string> observed_inputs =
-      actions.FindObservedInputs(name, [&](std::string_view kept) {
-        const auto inputs = observed::DecodeObservedInputs(kept);
-        if (!inputs) {
-          return false;
-        }
-        std::optional<std::string> changed = now.FirstChanged(*inputs);
-        const bool holds = !changed.has_value();
-        if (!first_changed) {
-          first_changed = std::move(changed);
-        }
-        return holds;
-      });
+  const std::expected<std::string, statistics::MissReason> observed_inputs =
+      actions.FindObservedInputs(
+          name, [&](std::string_view kept) { return now.MismatchOf(kept); });
+  if (!observed_inputs) {
+    statistics::RecordCacheMiss(observed_inputs.error());
+    return std::nullopt;
+  }
   std::optional<DesignRead> read =
-      observed_inputs ? actions.FindRecord<DesignRead>(
-                            DesignReadAction(name, *observed_inputs))
-                      : std::nullopt;
-  statistics::RecordKeptBuild(
-      read.has_value(),
-      read.has_value() ? std::nullopt : std::move(first_changed));
+      actions.FindRecord<DesignRead>(DesignReadAction(name, *observed_inputs));
+  if (read) {
+    statistics::RecordCacheHit();
+  } else {
+    statistics::RecordCacheMiss(statistics::CorruptedCacheEntry{});
+  }
   return read;
 }
 
-// Keeps what reading the design made under the inputs reading it observed.
-// The record goes first, so observed inputs a later build finds name a record
-// that was kept.
+// Caches what reading the design made under the inputs reading it observed,
+// and records whether the store holds both now. Inputs one question got two
+// answers to follow from no one set, so nothing is cached under them. The
+// record goes first, so observed inputs a later build finds name a record that
+// was stored. What cannot be stored leaves the next build to read the design
+// as this one did, which fails nothing.
 void KeepDesignRead(
     driver::ActionCache& actions, const driver::Action& name,
-    const std::vector<observed::ObservedInput>& observed_inputs,
+    const std::expected<
+        std::vector<observed::ObservedInput>, statistics::InputModified>&
+        observed_inputs,
     const DesignRead& read) {
-  const std::string encoded = observed::EncodeObservedInputs(observed_inputs);
-  // What cannot be kept leaves the next build to read the design as this one
-  // did, which fails nothing.
-  if (actions.KeepRecord(DesignReadAction(name, encoded), read)) {
-    actions.KeepObservedInputs(name, encoded);
+  if (!observed_inputs) {
+    statistics::RecordCacheNotStored(observed_inputs.error());
+    return;
   }
+  const std::string encoded = observed::EncodeObservedInputs(*observed_inputs);
+  const diag::Result<driver::ActionResult> record =
+      actions.KeepRecord(DesignReadAction(name, encoded), read);
+  if (!record || !actions.Keeps(*record) ||
+      !actions.KeepObservedInputs(name, encoded)) {
+    statistics::RecordCacheNotStored(statistics::WriteFailed{});
+    return;
+  }
+  statistics::RecordCacheStored();
 }
 
 // Reads the design and makes its objects, with what the link reads of the
@@ -1470,14 +1500,17 @@ struct BuildPlace {
   std::filesystem::path scratch;
 };
 
-// What a build of the program writes: where it works, the store, and each file
-// its command line names for it to write.
+// What a build of the program writes: where it works, the store, the lock of
+// its project, and each file its command line names for it to write.
 auto WrittenBy(
     const Invocation& invocation, const Request& request,
     const BuildPlace& place) -> std::vector<std::filesystem::path> {
   std::vector<std::filesystem::path> written = {place.scratch, place.store};
   if (request.args.out) {
     written.push_back(*request.args.out);
+  }
+  if (request.lock) {
+    written.push_back(request.lock->path);
   }
   for (const std::optional<std::string>& file :
        {invocation.options->stats_file, invocation.options->time_trace}) {
@@ -1490,14 +1523,13 @@ auto WrittenBy(
 
 // Builds the design's program at `place` and hands it to `command` to place.
 // Where an earlier build of the same name read inputs that all answer now as
-// they did, what it kept of reading the design is taken in place of reading
+// they did, what it cached of reading the design is used in place of reading
 // it, and what that build showed then is shown again; otherwise the design is
 // read, and where the whole build succeeds, what reading the design made is
-// kept for the next under the inputs it observed. Those are settled once the
+// cached for the next under the inputs it observed. Those are settled once the
 // design is read, before the link, which is an action of its own named by what
-// it reads. One question answered two ways says an input changed while the
-// design was read, so nothing reading it made follows from one set of inputs,
-// and nothing is kept.
+// it reads. A build that missed and does not get as far as storing counts in
+// the statistics as having failed, however it ended.
 auto BuildProgram(
     const Invocation& invocation, const Request& request,
     const BuildPlace& place, ProgramCommand command) -> int {
@@ -1517,10 +1549,14 @@ auto BuildProgram(
           return 1;
         }
         driver::ActionCache actions(
-            place.store, scratch, request.args.kept_results);
-        const driver::Action name = BuildName(invocation);
+            place.store, scratch, request.args.cache_mode);
+        const driver::Action name = BuildName(invocation, request);
         std::optional<DesignRead> read = FindDesignRead(actions, name, inputs);
-        std::optional<std::vector<observed::ObservedInput>> observed_inputs;
+        // Absent where the read was found in the cache, so there is nothing
+        // to store.
+        std::optional<std::expected<
+            std::vector<observed::ObservedInput>, statistics::InputModified>>
+            observed_inputs;
         if (read) {
           status::Print(read->front_end_messages);
           for (const std::string& message : read->messages) {
@@ -1703,7 +1739,7 @@ auto RunCacheClear(const Invocation& invocation) -> int {
     return 1;
   }
   fmt::print(
-      "cleared {} kept file{} from {}\n", *cleared, *cleared == 1 ? "" : "s",
+      "cleared {} cached file{} from {}\n", *cleared, *cleared == 1 ? "" : "s",
       parsed->store->string());
   return 0;
 }

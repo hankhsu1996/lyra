@@ -29,6 +29,7 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/paths/within.hpp"
 #include "lyra/stable_hash/fingerprint.hpp"
+#include "lyra/statistics/statistics.hpp"
 
 namespace lyra::observed {
 
@@ -520,7 +521,7 @@ void Inputs::Record(const Input& input, std::string answer) {
 }
 
 auto Inputs::Settled(std::span<const std::filesystem::path> own_outputs) const
-    -> std::optional<std::vector<ObservedInput>> {
+    -> std::expected<std::vector<ObservedInput>, statistics::InputModified> {
   // A path is compared as the working directory makes it absolute, since a
   // question asks of a path as it was named.
   const auto absolute = [](const std::filesystem::path& path) {
@@ -543,7 +544,9 @@ auto Inputs::Settled(std::span<const std::filesystem::path> own_outputs) const
       continue;
     }
     if (contradicted_.contains(key)) {
-      return std::nullopt;
+      return std::unexpected(
+          statistics::InputModified{
+              .modified_input = Describe(answered.input)});
     }
     settled.push_back(ObservedInput{.input = key, .answer = answered.answer});
   }
@@ -577,14 +580,17 @@ Capture::~Capture() {
 CurrentAnswers::CurrentAnswers(const Inputs& asked) : asked_(&asked) {
 }
 
-auto CurrentAnswers::FirstChanged(std::span<const ObservedInput> inputs)
-    -> std::optional<std::string> {
-  for (const ObservedInput& observed : inputs) {
+auto CurrentAnswers::MismatchOf(std::string_view kept)
+    -> std::optional<statistics::MissReason> {
+  const std::optional<std::vector<ObservedInput>> inputs =
+      DecodeObservedInputs(kept);
+  if (!inputs.has_value()) {
+    return statistics::CorruptedCacheEntry{};
+  }
+  for (const ObservedInput& observed : *inputs) {
     const std::optional<Input> input = DecodeInput(observed.input);
-    // A question this build cannot ask again is one it cannot check, so the
-    // inputs holding it do not hold.
     if (!input.has_value()) {
-      return "a question this build cannot ask";
+      return statistics::CorruptedCacheEntry{};
     }
     auto [at, first] = answered_.try_emplace(observed.input);
     if (first) {
@@ -597,7 +603,7 @@ auto CurrentAnswers::FirstChanged(std::span<const ObservedInput> inputs)
       }
     }
     if (at->second != observed.answer) {
-      return Describe(*input);
+      return statistics::DigestMismatch{.changed_input = Describe(*input)};
     }
   }
   return std::nullopt;

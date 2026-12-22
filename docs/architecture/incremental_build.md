@@ -9,12 +9,12 @@ HIR or settings changed, as rustc reuses a codegen unit only where every query i
 before. Each step after that -- compiling a module or an emitted file to an object, linking the
 program -- is an action kept under the digest of everything it reads, so a body lowered again to the
 same text is not compiled again. The front end and the lowering to HIR run whole whenever they run,
-with no query memoized and no key finer than a body; a build whose command line is an earlier
-build's, and to which the world outside gives every answer it gave that build, takes what that build
-made of reading the design and runs neither, as BuildXL takes a pip's result where its weak
-fingerprint and every input it observed match. The rules here constrain every layer regardless,
-because they are what keeps a query-based implementation of the rest possible -- a design that
-assumes whole-design lowering forecloses it.
+with no query memoized and no key finer than a body; a build named as an earlier build was -- its
+command line and the ports its lock records -- and to which the world outside gives every answer it
+gave that build, takes what that build made of reading the design and runs neither, as BuildXL takes
+a pip's result where its weak fingerprint and every input it observed match. The rules here
+constrain every layer regardless, because they are what keeps a query-based implementation of the
+rest possible -- a design that assumes whole-design lowering forecloses it.
 
 ## Purpose
 
@@ -116,11 +116,11 @@ of the compile.
     record that does not read back whole, or names an output the store no longer keeps, is a miss.
     An identity a record holds is written as its number, which the reading build takes to mean what
     it did for the writing one only because the record's key names the executable that wrote it and
-    everything the step read. A step's kept result holds no diagnostic, so a step that reported
-    anything is not kept, and a build taking one has nothing of the step's to print. Reading the
-    design is kept with what it showed, which a build taking it shows again and counts, as Bazel and
-    rustc keep what a step printed beside its result: a design that warns would otherwise never be
-    taken. An action is performed at most once in a build however many ask for it.
+    everything the step read. A step's cached result holds no diagnostic, so a step that reported
+    anything is not cached, and a build that hits one has nothing of the step's to print. Reading
+    the design is cached with what it showed, which a build that hits it shows again and counts, as
+    Bazel and rustc keep what a step printed beside its result: a design that warns would otherwise
+    never hit. An action is performed at most once in a build however many ask for it.
 13. **An entry is named by what its step reads, never by the SystemVerilog sources.** A body's
     lowering is named by its HIR whole, which states every fact of the design the lowering reads --
     each declaration of another unit included, as the lowering to HIR read it -- the settings the
@@ -138,20 +138,25 @@ of the compile.
     it under, and no local variable by its identifier -- so an edit to another unit renames no body
     and lowers again only those whose copy of what it changed differs (invariant 4). Reading the
     design is named in two steps, because what it reads is known only once it has read it: first by
-    this compiler, the working directory, whether messages are shown in color and the words of its
-    command line -- all but `--rebuild` and `--verify-kept`, which ask that what is kept under that
-    name be replaced, or held against what this build makes -- and then by every question reading
-    the design asked of what lies outside it -- the bytes of a file, where a path resolves, what a
-    pattern matches, an environment variable, which program a name finds -- with the answer each
-    got, as BuildXL names a pip by its weak fingerprint and then by the inputs it observed, and
+    this compiler, the working directory, whether messages are shown in color, the words of its
+    command line -- all but `--rebuild` and `--verify-cache`, which ask that what is cached under
+    that name be replaced, or held against what this build makes -- and the port of each supported
+    library the project's lock records once the build has resolved them; and then by every question
+    reading the design asked of what lies outside it -- the bytes of a file, where a path resolves,
+    what a pattern matches, an environment variable, which program a name finds -- with the answer
+    each got, as BuildXL names a pip by its weak fingerprint and then by the inputs it observed, and
     ccache's direct mode by the arguments and then by every file the compile included. Each question
     is recorded where it is asked, from before the command line is read, since a command file it
     names is read there, and the set is closed once the design is read, so what the link reads names
     the link and not the reading; what the build writes is no input, so a question about it is left
-    out. The front end reports every question it asks, and Lyra asks its own through the same
-    recorder wherever what reading the design makes depends on the answer; a question asked around
-    it -- what kind of file a handed-over object is, where the runtime library lies -- is asked
-    again by every build, taken or not, and nothing kept rests on its answer.
+    out. The lock is one such output, as Cargo's is the output of resolving a workspace: a build
+    that writes it changes nothing the next build reads, a lock written differently that records the
+    same ports is the same build, and one moved to other ports names another, which Bazel's and
+    rustc's change pruning would also conclude from the resolution's result. The front end reports
+    every question it asks, and Lyra asks its own through the same recorder wherever what reading
+    the design makes depends on the answer; a question asked around it -- what kind of file a
+    handed-over object is, where the runtime library lies -- is asked again by every build, hit or
+    miss, and nothing cached rests on its answer.
 14. **An entry never changes, and the store is shared.** One store per user serves every checkout
     and every configuration of every design, so two that agree share an entry and two that differ
     get different ones, and nothing one does can change what another reads. An entry is written
@@ -326,20 +331,30 @@ the one found cannot be made or written in, as Go's build cache, ccache and rust
 directory refuse: a build that kept nothing would compile everything again on every run, with
 nothing it printed to say why. A build removes entries unused for five days, at most once a day, as
 Go's cache does. The inputs each build observed are kept under the build's first name, several sets
-to a name, and tried most recently used first, so going back to an earlier state of the sources
-takes what was kept for it; they are trimmed with the other entries, and a name with none left under
-it goes with them. `--rebuild` builds as though the store were empty and writes what it built over
-what was kept for the same build, which repairs an entry suspected of being stale;
-`lyra cache clear` empties the store. `--verify-kept` builds as though the store were empty too, and
-stops at the first step whose output is other than what was kept for it, as Go's build cache does
-under `GODEBUG=gocacheverify=1` and rustc under `-Z incremental-verify-ich`: a step that reads
-something its action does not name, or makes other bytes from the same inputs, then fails the build
-that meets it rather than handing a stale program to a later one, and the tests of what a build
-keeps run it after each build they take. A read of a file, a directory or the environment around the
-recorder is refused by `tools/policy/check_architecture.py` unless it is listed there with why
-nothing kept depends on it, as rustc lints a query that reads untracked state. The host compiler's
-own system -- its standard library and C runtime -- is stood in for by the compiler's identity, the
-file its path resolves to with its modification time and size, which is the trade ccache makes by
-default; Lyra's own build is part of the name of an object Lyra's code generator compiled. The
-environment a host tool runs in -- a variable the host compiler or linker reads, such as `CPATH` or
-`LIBRARY_PATH` -- is not yet an input of the action running it.
+to a name, and tried most recently used first, so going back to an earlier state of the sources hits
+what was cached for it; they are trimmed with the other entries, and a name with none left under it
+goes with them. A run's `--stats-file` says under `design_cache` whether the build hit, and where it
+missed, why, in the reasons Bazel's action cache counts a miss by: nothing was cached under its
+first name, a question of the most recently used set cached there answers otherwise now (which one
+is named), what was cached does not read back whole, or the build was told not to use the cache. A
+build that missed also says whether it stored what it read, and where it did not, why, as ccache
+counts a result it did not store: the build failed, an input changed while it was read (which one is
+named), or the store would not take it. A result is stored only once the store holds both its bytes
+and the entry naming them, so the inputs a build observed never name a read the next build cannot
+find, and a set of inputs is filed under the digest of its own text, so one that no longer reads
+back is written again by the next build that observes it. The bytes of a cached output are trusted
+by their name and not checked against it. `--rebuild` builds as though the store were empty and
+writes what it built over what was cached for the same build, which repairs an entry suspected of
+being stale; `lyra cache clear` empties the store. `--verify-cache` builds as though the store were
+empty too, and stops at the first step whose output is other than what was cached for it, as Go's
+build cache does under `GODEBUG=gocacheverify=1` and rustc under `-Z incremental-verify-ich`: a step
+that reads something its action does not name, or makes other bytes from the same inputs, then fails
+the build that meets it rather than handing a stale program to a later one, and the tests of what a
+build caches run it after each build that hits. A read of a file, a directory or the environment
+around the recorder is refused by `tools/policy/check_architecture.py` unless it is listed there
+with why nothing cached depends on it, as rustc lints a query that reads untracked state. The host
+compiler's own system -- its standard library and C runtime -- is stood in for by the compiler's
+identity, the file its path resolves to with its modification time and size, which is the trade
+ccache makes by default; Lyra's own build is part of the name of an object Lyra's code generator
+compiled. The environment a host tool runs in -- a variable the host compiler or linker reads, such
+as `CPATH` or `LIBRARY_PATH` -- is not yet an input of the action running it.

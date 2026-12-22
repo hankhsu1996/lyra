@@ -47,10 +47,11 @@ using conformance::framework::MakeScratchDir;
 using conformance::framework::RunChildProcess;
 using conformance::framework::RunShellScript;
 using conformance::framework::RunUnderAddressLimit;
+using lyra::test::CachedActions;
 using lyra::test::CompilesAtOnce;
 using lyra::test::CountEntries;
 using lyra::test::CountOccurrences;
-using lyra::test::KeptActions;
+using lyra::test::DesignCacheOf;
 using lyra::test::ReadJson;
 using lyra::test::ReadWholeFile;
 using lyra::test::ResolveLyra;
@@ -460,8 +461,8 @@ TEST(LyraManifest, RefusesWhatAFileCannotDeclare) {
         .body = "[compile]\nlto = true\n",
         .expected = "note: pass '--lto' on the command line instead"},
        {.name = "verify-key.toml",
-        .body = "[compile]\nverify_kept = true\n",
-        .expected = "note: pass '--verify-kept' on the command line instead"},
+        .body = "[compile]\nverify_cache = true\n",
+        .expected = "note: pass '--verify-cache' on the command line instead"},
        {.name = "debug-key.toml",
         .body = "[compile]\ndebug = true\n",
         .expected = "note: pass '-g' on the command line instead"},
@@ -1159,6 +1160,79 @@ TEST(LyraSupportedLibrary, AProjectMovesToANewerPortWhenItsUserAsks) {
   EXPECT_NE(
       undeclared.stderr_text.find("found no 'lyra.toml'"), std::string::npos)
       << undeclared.stderr_text;
+}
+
+// The lock is the build's own output, so writing it changes nothing the next
+// build reads: a build after the one that wrote or rewrote the lock hits the
+// cache, and so does one whose lock is written differently but records the same
+// ports. A lock that moves a library to another port is a change, and a lock
+// moved back hits what was cached for it.
+TEST(LyraSupportedLibrary, ALockTheBuildWritesIsNoChangeToTheNextBuild) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const auto ports = *tmp_or / "ports";
+  const auto stats = *tmp_or / "stats.json";
+  WritePort(ports, "greet", "1.0", "1", "greet port 1");
+  const auto project = *tmp_or / "project";
+  WriteGreetedProject(project, "1.0");
+  const std::string common = std::format(
+      "--ports '{}' --cache-dir '{}' --stats-file '{}'", ports.string(),
+      (*tmp_or / "cache").string(), stats.string());
+  // The design cache record of a run that printed `printed`.
+  const auto run = [&](std::string_view printed, std::string_view after) {
+    std::filesystem::remove(stats);
+    const auto ran = RunLyraFrom(
+        lyra, project, std::format("run --backend llvm {}", common));
+    EXPECT_THAT(ran, ExitedWithCode(0)) << after << ": " << ran.stderr_text;
+    EXPECT_NE(ran.stdout_text.find(printed), std::string::npos)
+        << after << ": " << ran.stdout_text;
+    return DesignCacheOf(stats);
+  };
+  const auto hit = [&](std::string_view printed, std::string_view after) {
+    const nlohmann::json cache = run(printed, after);
+    EXPECT_EQ(cache.value("hit", false), true) << after << ": " << cache.dump();
+  };
+  const auto miss = [&](std::string_view printed, std::string_view reason,
+                        std::string_view after) {
+    const nlohmann::json cache = run(printed, after);
+    EXPECT_EQ(cache.value("hit", true), false) << after << ": " << cache.dump();
+    EXPECT_EQ(cache.value("miss_reason", ""), reason)
+        << after << ": " << cache.dump();
+  };
+
+  miss("greet port 1", "not_cached", "no lock yet");
+  ASSERT_TRUE(std::filesystem::exists(project / "lyra.lock"));
+  hit("greet port 1", "the lock the build wrote");
+  const std::string port_one = ReadWholeFile(project / "lyra.lock");
+
+  WriteFile(project / "lyra.lock", "# moved by hand\n" + port_one);
+  hit("greet port 1", "the same ports written otherwise");
+
+  // A record of a library the project no longer declares, which the build
+  // drops by writing the lock again.
+  WriteFile(
+      project / "lyra.lock",
+      port_one +
+          "\n[[library]]\nname = \"gone\"\nversion = \"1.0\"\nport_version = "
+          "1\ndigest = \"0\"\n");
+  hit("greet port 1", "a stale lock");
+  EXPECT_EQ(ReadWholeFile(project / "lyra.lock"), port_one);
+  hit("greet port 1", "the lock the build rewrote");
+
+  // The first build chose its port from what the store held, so another port
+  // beside it is a change to that read; one that read the lock is not.
+  WritePort(ports, "greet", "1.0", "2", "greet port 2");
+  miss("greet port 1", "digest_mismatch", "a port added beside the locked one");
+  hit("greet port 1", "a port added, read again");
+  const auto updated = RunLyraFrom(
+      lyra, project, std::format("update --ports '{}'", ports.string()));
+  ASSERT_THAT(updated, ExitedWithCode(0)) << updated.stderr_text;
+  miss("greet port 2", "not_cached", "the lock moved to another port");
+  hit("greet port 2", "the moved lock again");
+  WriteFile(project / "lyra.lock", port_one);
+  hit("greet port 1", "the lock moved back");
 }
 
 // A port is taken only as it was prepared and as the lock recorded it, a lock
@@ -4421,9 +4495,10 @@ TEST(LyraBuild, ForeignCodeHandedOverCompiledJoinsTheProgram) {
       << rebuilt.stdout_text << rebuilt.stderr_text;
   const nlohmann::json stats = ReadJson(*tmp_or / "stats.json");
   ASSERT_FALSE(stats.is_discarded()) << "the build wrote no report of itself";
-  EXPECT_TRUE(stats.at("kept_build").value("taken", false))
+  ASSERT_TRUE(stats.contains("design_cache")) << stats.dump();
+  EXPECT_TRUE(stats.at("design_cache").value("hit", false))
       << "an archive changed had the design read again: "
-      << stats.at("kept_build").dump();
+      << stats.at("design_cache").dump();
   const auto ran = run_moved();
   EXPECT_NE(ran.stdout_text.find("foreign 21 25 23 24"), std::string::npos)
       << ran.stdout_text;
@@ -5290,24 +5365,24 @@ TEST(LyraBuild, KeepsAProgramByWhatBuiltIt) {
   EXPECT_TRUE(std::filesystem::is_regular_file(work / "Test"))
       << "an anonymous design with one top names its program after the top";
   std::size_t builds = 1;
-  EXPECT_EQ(KeptActions(store), kActionsBuildingOneModule + builds);
+  EXPECT_EQ(CachedActions(store), kActionsBuildingOneModule + builds);
 
   auto again = RunLyraFrom(lyra, work, "build " + common + " design.sv");
   ASSERT_THAT(again, ExitedWithCode(0)) << again.stderr_text;
-  EXPECT_EQ(KeptActions(store), kActionsBuildingOneModule + builds)
+  EXPECT_EQ(CachedActions(store), kActionsBuildingOneModule + builds)
       << "an unchanged design built again performed a step anew";
 
   auto rebuilt =
       RunLyraFrom(lyra, work, "build --rebuild " + common + " design.sv");
   ASSERT_THAT(rebuilt, ExitedWithCode(0)) << rebuilt.stderr_text;
-  EXPECT_EQ(KeptActions(store), kActionsBuildingOneModule + builds)
+  EXPECT_EQ(CachedActions(store), kActionsBuildingOneModule + builds)
       << "a build as though nothing were kept kept its record beside the one "
          "it was asked to replace";
 
   auto verified =
-      RunLyraFrom(lyra, work, "build --verify-kept " + common + " design.sv");
+      RunLyraFrom(lyra, work, "build --verify-cache " + common + " design.sv");
   ASSERT_THAT(verified, ExitedWithCode(0)) << verified.stderr_text;
-  EXPECT_EQ(KeptActions(store), kActionsBuildingOneModule + builds)
+  EXPECT_EQ(CachedActions(store), kActionsBuildingOneModule + builds)
       << "a build verifying what was kept kept a record beside the one it "
          "verified";
 
@@ -5317,14 +5392,14 @@ TEST(LyraBuild, KeepsAProgramByWhatBuiltIt) {
       std::format("build -j {} {} design.sv", CompilesAtOnce(), common));
   ASSERT_THAT(wider, ExitedWithCode(0)) << wider.stderr_text;
   ++builds;
-  EXPECT_EQ(KeptActions(store), kActionsBuildingOneModule + builds)
+  EXPECT_EQ(CachedActions(store), kActionsBuildingOneModule + builds)
       << "a design built wider performed a step anew";
 
   auto optimized =
       RunLyraFrom(lyra, work, "build -O2 " + common + " design.sv");
   ASSERT_THAT(optimized, ExitedWithCode(0)) << optimized.stderr_text;
   ++builds;
-  EXPECT_EQ(KeptActions(store), (2 * kActionsBuildingOneModule) + builds)
+  EXPECT_EQ(CachedActions(store), (2 * kActionsBuildingOneModule) + builds)
       << "a design compiled at another level was handed what was kept for the "
          "first";
 
@@ -5335,7 +5410,7 @@ TEST(LyraBuild, KeepsAProgramByWhatBuiltIt) {
       << "a changed design ran the program kept for the old one: "
       << changed.stdout_text;
   ++builds;
-  EXPECT_EQ(KeptActions(store), (2 * kActionsBuildingOneModule) + 5 + builds)
+  EXPECT_EQ(CachedActions(store), (2 * kActionsBuildingOneModule) + 5 + builds)
       << "a change to the module's text performed anew a step that does not "
          "read it";
 
@@ -5352,16 +5427,25 @@ TEST(LyraBuild, KeepsAProgramByWhatBuiltIt) {
   for (const std::filesystem::path& record : records) {
     WriteFile(record, one_output);
   }
-  const auto misled =
-      RunLyraFrom(lyra, work, "run --verify-kept " + common + " design.sv");
+  const auto misled = RunLyraFrom(
+      lyra, work,
+      std::format(
+          "run --verify-cache {} --stats-file '{}' design.sv", common,
+          (*tmp_or / "misled.json").string()));
   EXPECT_THAT(misled, ExitedWithCode(Ne(0)));
   EXPECT_THAT(
       misled.stderr_text, HasSubstr("other than what performing it makes now"));
+  // A build that stopped on what it was told to verify stored nothing, and
+  // says so as it says of any build that failed.
+  const nlohmann::json stopped = DesignCacheOf(*tmp_or / "misled.json");
+  EXPECT_EQ(stopped.value("stored", true), false) << stopped.dump();
+  EXPECT_EQ(stopped.value("not_stored_reason", ""), "build_failed")
+      << stopped.dump();
 
   auto cleared = RunLyraFrom(
       lyra, work, std::format("cache clear --cache-dir '{}'", store.string()));
   ASSERT_THAT(cleared, ExitedWithCode(0)) << cleared.stderr_text;
-  EXPECT_EQ(KeptActions(store), 0U);
+  EXPECT_EQ(CachedActions(store), 0U);
   EXPECT_EQ(CountEntries(store / "cas"), 0U);
   EXPECT_EQ(CountEntries(store / "observed"), 0U)
       << "clearing the store left a place for a build's observed inputs";
@@ -5382,6 +5466,100 @@ TEST(LyraBuild, KeepsAProgramByWhatBuiltIt) {
   EXPECT_NE(
       into_directory.stderr_text.find("is a directory"), std::string::npos)
       << into_directory.stderr_text;
+}
+
+// A build that found a cache entry it could not use says so -- the inputs it
+// is filed under no longer read back, or the read they name is no longer
+// whole in the store -- reads the design again, and stores it whole in its
+// place, so the next build hits. A build whose read the store would not take
+// says that too, and the next build finds nothing cached for it.
+TEST(LyraBuild, ABuildSaysWhyTheDesignCacheMissedOrWasNotStored) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const auto work = *tmp_or / "work";
+  const auto store = *tmp_or / "store";
+  const auto stats = *tmp_or / "stats.json";
+  const auto write_design = [&](int value) {
+    WriteFile(
+        work / "design.sv",
+        std::format(
+            "module Test;\n  initial $display(\"value=%0d\", {});\nendmodule\n",
+            value));
+  };
+  // The design cache record of a run that printed `value=<value>`.
+  const auto run = [&](int value, std::string_view after) {
+    std::filesystem::remove(stats);
+    const auto ran = RunLyraFrom(
+        lyra, work,
+        std::format(
+            "run --backend llvm --cache-dir '{}' --stats-file '{}' design.sv",
+            store.string(), stats.string()));
+    EXPECT_THAT(ran, ExitedWithCode(0)) << after << ": " << ran.stderr_text;
+    EXPECT_THAT(ran.stdout_text, HasSubstr(std::format("value={}", value)))
+        << after;
+    return DesignCacheOf(stats);
+  };
+  const auto expect = [](const nlohmann::json& cache, std::string_view key,
+                         std::string_view value, std::string_view after) {
+    EXPECT_EQ(cache.value(std::string(key), std::string()), value)
+        << after << ": " << cache.dump();
+  };
+  // Every entry of the directory `dir` of the store.
+  const auto entries_of = [&](std::string_view dir) {
+    std::vector<std::filesystem::path> found;
+    for (const auto& entry :
+         std::filesystem::recursive_directory_iterator(store / dir)) {
+      if (entry.is_regular_file()) {
+        found.push_back(entry.path());
+      }
+    }
+    return found;
+  };
+
+  write_design(1);
+  const nlohmann::json first = run(1, "first");
+  expect(first, "miss_reason", "not_cached", "first");
+  EXPECT_EQ(first.value("stored", false), true) << first.dump();
+  EXPECT_EQ(run(1, "again").value("hit", false), true);
+
+  for (const std::filesystem::path& inputs : entries_of("observed")) {
+    WriteFile(inputs, "not a set of inputs");
+  }
+  const nlohmann::json damaged = run(1, "inputs that do not read back");
+  expect(
+      damaged, "miss_reason", "corrupted_cache_entry",
+      "inputs that do not read back");
+  EXPECT_EQ(damaged.value("stored", false), true) << damaged.dump();
+  EXPECT_EQ(run(1, "the inputs stored again").value("hit", false), true);
+
+  for (const std::filesystem::path& content : entries_of("cas")) {
+    std::filesystem::remove(content);
+  }
+  expect(
+      run(1, "a read no longer whole"), "miss_reason", "corrupted_cache_entry",
+      "a read no longer whole");
+  EXPECT_EQ(run(1, "whole again").value("hit", false), true);
+
+  // A file where the store keeps a build's sets of inputs refuses every write
+  // there, whoever runs the build.
+  std::vector<std::filesystem::path> names;
+  for (const auto& name :
+       std::filesystem::directory_iterator(store / "observed")) {
+    names.push_back(name.path());
+  }
+  for (const std::filesystem::path& name : names) {
+    std::filesystem::remove_all(name);
+    WriteFile(name, "not a directory");
+  }
+  write_design(2);
+  const nlohmann::json refused = run(2, "a store refusing the inputs");
+  EXPECT_EQ(refused.value("stored", true), false) << refused.dump();
+  expect(
+      refused, "not_stored_reason", "write_failed",
+      "a store refusing the inputs");
+  EXPECT_EQ(run(2, "after the refusal").value("hit", true), false);
 }
 
 // An option that changes which files a build reads names another build, even
@@ -5505,7 +5683,7 @@ TEST(LyraCommandLine, LeavesBehindOnlyWhatItWasAskedFor) {
   ASSERT_THAT(ran, ExitedWithCode(0)) << ran.stderr_text;
   EXPECT_EQ(CountEntries(temporary), 0U)
       << "a run left what it built in the temporary directory";
-  EXPECT_EQ(KeptActions(store), kActionsBuildingOneModule + 1)
+  EXPECT_EQ(CachedActions(store), kActionsBuildingOneModule + 1)
       << "what the run built, each step and the whole, is kept in the user's "
          "cache directory";
 

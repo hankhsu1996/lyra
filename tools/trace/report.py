@@ -160,14 +160,29 @@ def summary(args):
     if "width" in stats:
         print(f"width {stats['width']}")
         print()
-    kept = stats.get("kept_build")
-    if kept is not None:
-        if kept.get("taken"):
-            print("took what an earlier build kept of reading the design")
-        elif kept.get("first_changed"):
-            print(f"read the design, since {kept['first_changed']} changed")
+    cache = stats.get("design_cache")
+    if cache is not None:
+        if cache.get("hit"):
+            print("design cache: hit")
         else:
-            print("read the design, which no earlier build had read")
+            reason = cache.get("miss_reason")
+            changed = cache.get("changed_input")
+            print(
+                f"design cache: miss ({reason}"
+                + (f", {changed} changed" if changed else "")
+                + ")"
+            )
+        if "stored" in cache:
+            if cache["stored"]:
+                print("design cache: stored")
+            else:
+                reason = cache.get("not_stored_reason")
+                modified = cache.get("modified_input")
+                print(
+                    f"design cache: not stored ({reason}"
+                    + (f", {modified} changed while read" if modified else "")
+                    + ")"
+                )
         print()
     if stats.get("stages"):
         print("stages that ran alone")

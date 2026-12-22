@@ -99,7 +99,7 @@ constexpr std::array<InvocationKey, 35> kInvocationKeys = {{
     {.key = "format", .option = "--format"},
     {.key = "no_pch", .option = "--no-pch"},
     {.key = "rebuild", .option = "--rebuild"},
-    {.key = "verify_kept", .option = "--verify-kept"},
+    {.key = "verify_cache", .option = "--verify-cache"},
     {.key = "cache_dir", .option = "--cache-dir"},
     {.key = "ports", .option = "--ports"},
     {.key = "locked", .option = "--locked"},

@@ -185,6 +185,7 @@ cc_library(
         ":base",
         ":paths",
         ":stable_hash",
+        ":statistics",
         "@llvm-project//llvm:Support",
         "@slang",
     ],

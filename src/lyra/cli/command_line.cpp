@@ -86,7 +86,7 @@ enum class LyraOption : std::uint8_t {
   kNoPch,
   kCacheDir,
   kRebuild,
-  kVerifyKept,
+  kVerifyCache,
   kCxx,
   kJobs,
   kOut,
@@ -173,7 +173,7 @@ constexpr OptionSet kBuildsAProgram =
                        LyraOption::kNoPch,
                        LyraOption::kCacheDir,
                        LyraOption::kRebuild,
-                       LyraOption::kVerifyKept,
+                       LyraOption::kVerifyCache,
                        LyraOption::kCxx,
                        LyraOption::kJobs,
                        LyraOption::kBackend,
@@ -735,13 +735,13 @@ void Register(LyraOption option, slang::CommandLine& cmd, CliOptions& opts) {
     case LyraOption::kRebuild:
       cmd.add(
           "--rebuild", opts.rebuild,
-          "build as though nothing were kept, and keep what is built");
+          "build as though nothing were cached, and cache what is built");
       return;
-    case LyraOption::kVerifyKept:
+    case LyraOption::kVerifyCache:
       cmd.add(
-          "--verify-kept", opts.verify_kept,
-          "build as though nothing were kept, and stop where a step makes "
-          "other than what was kept for it");
+          "--verify-cache", opts.verify_cache,
+          "build as though nothing were cached, and stop where a step makes "
+          "other than what was cached for it");
       return;
     case LyraOption::kCxx:
       cmd.add(
@@ -1523,10 +1523,10 @@ auto ResolveCliOptions(
       opts.cache_dir && !opts.cache_dir->empty()
           ? std::optional<std::filesystem::path>{*opts.cache_dir}
           : std::nullopt);
-  if (opts.verify_kept.value_or(false)) {
-    out.kept_results = driver::KeptResults::kVerify;
+  if (opts.verify_cache.value_or(false)) {
+    out.cache_mode = driver::CacheMode::kVerify;
   } else if (opts.rebuild.value_or(false)) {
-    out.kept_results = driver::KeptResults::kReplace;
+    out.cache_mode = driver::CacheMode::kRebuild;
   }
 
   // The declared foreign inputs are the base, a library's before those of what
