@@ -2505,22 +2505,45 @@ void AddCodeGeneration(driver::Action& action, const ObjectBuild& build) {
       std::format("{}", std::to_underlying(build.code_gen.sanitizer)));
 }
 
-// What a module compiles to under this build: the output of the action
-// compiling it, performed now or found kept.
-auto CompileObject(
-    backend::llvm_backend::EmittedModule module, const ObjectBuild& build,
-    driver::ActionCache& actions) -> diag::Result<driver::ActionResult> {
+// What `module` compiles to under this build, as the output of `action`,
+// performed now or found kept.
+auto CompileModuleAs(
+    const driver::Action& action, backend::llvm_backend::EmittedModule module,
+    const ObjectBuild& build, driver::ActionCache& actions)
+    -> diag::Result<driver::ActionResult> {
   const backend::llvm_backend::ModuleOutput form = OutputFor(build.link_time);
   const llvm::OptimizationLevel level =
       LlvmLevelOf(build.code_gen.optimization);
-  driver::Action action("compile LLVM module");
-  action.Input("module", module.Print());
-  AddCodeGeneration(action, build);
   return actions.Execute(
       action, [&](const std::filesystem::path& output) -> diag::Result<void> {
         return backend::llvm_backend::CompileModule(
             std::move(module), output, level, form, build.code_gen.sanitizer);
       });
+}
+
+// What a module compiles to under this build, named by the module's own text.
+auto CompileObject(
+    backend::llvm_backend::EmittedModule module, const ObjectBuild& build,
+    driver::ActionCache& actions) -> diag::Result<driver::ActionResult> {
+  driver::Action action("compile LLVM module");
+  action.Input("module", module.Print());
+  AddCodeGeneration(action, build);
+  return CompileModuleAs(action, std::move(module), build, actions);
+}
+
+// The action of compiling the record of where each of `pieces` lies, named by
+// what that record is made from, so a build finds it kept without making it.
+auto SourceLocationsAction(
+    std::string_view unit_name, std::string_view body_name,
+    std::span<const source::SpanId> pieces,
+    const source::PresumedLocs& positions, const ObjectBuild& build)
+    -> driver::Action {
+  driver::Action action("compile a body's source locations");
+  action.Input("unit", unit_name);
+  action.Input("body", body_name);
+  action.InputDigest("positions", driver::DigestOfPositions(pieces, positions));
+  AddCodeGeneration(action, build);
+  return action;
 }
 
 // What an object of `kind` is to a run that records itself, and whether this
@@ -2559,6 +2582,12 @@ auto CompileBody(
   if (pieces.empty()) {
     return compiled;
   }
+  const driver::Action action =
+      SourceLocationsAction(unit_name, body_name, pieces, positions, build);
+  if (std::optional<driver::ActionResult> kept = actions.Find(action)) {
+    compiled.data = *std::move(kept);
+    return compiled;
+  }
   auto module = backend::llvm_backend::EmitModule(
       compiler::LowerStaticData(
           mir::SourceLocationUnit(
@@ -2567,7 +2596,7 @@ auto CompileBody(
   if (!module) {
     return std::nullopt;
   }
-  auto data = CompileObject(*std::move(module), build, actions);
+  auto data = CompileModuleAs(action, *std::move(module), build, actions);
   if (!data) {
     sink.Report(std::move(data.error()));
     return std::nullopt;

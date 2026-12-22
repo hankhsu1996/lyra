@@ -312,11 +312,18 @@ parameter there settled to -- comes in its environment, and, above `-O0`, which 
 every instance of its unit holds alike is worked out from the elaboration of each before any body
 lowers. The front end works the environment out from its tree of the whole design, and what that
 consulted is no recorded read: an upward name lands where it does because of every scope its search
-passed. While that is so, no one unit's lowering to HIR can be reused across builds, and like a
-query reading state its tracking cannot see, it is computed again whenever anything the whole
-reading read has changed; where nothing has, the reading is taken whole. What it decided, and every
+passed. A record of the lookups would not close this, since each kind of consultation -- a search, a
+constant folded through another unit's function, a `bind`, a `defparam`, a configuration -- is a
+channel of its own, which Swift's dependency analysis says such a record handles case by case; only
+a front end built of queries makes every one a recorded read. So the lowering to HIR runs again
+whenever the design is read, as rustc lowers its AST to HIR again in every session, and where
+nothing the reading read has changed, the reading is taken whole. What it decided, and every
 declaration of another unit it read, is written into the HIR it makes, and the work past HIR reads
-nothing of the design but that HIR, which is why that work can be named by it and reused.
+nothing of the design but that HIR, which is why that work can be named by it and reused. The
+fingerprint of each body's HIR is therefore where reuse starts, as rustc reuses from the hash of
+each owner's HIR, and computing it is the cost every body pays on every build; what lowers that cost
+of reading the design is reading it for several units at once, which is how rustc answers the cost
+of its own front half.
 
 ### The store
 

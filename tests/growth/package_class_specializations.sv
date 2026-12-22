@@ -7,6 +7,8 @@
 // replicates it and it is a unit of its own (LRM 8.25), lowered on its own and
 // holding only what it declares; that unit, the class beside it, and the
 // members a compile reads to declare and lower the two are what each step adds.
+// The unit's code is one module, and nothing in it reports a place, so it has
+// no record of where its pieces lie.
 // @each-adds: bodies 1, files, bytes, hir.lowerings 1, hir.declarations 2,
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked,
@@ -18,7 +20,7 @@
 // @each-adds: lir.constants, lir.functions, lir.members, lir.static storage,
 // @each-adds: lir.type steps, lir.types, mir.static data 3
 // @each-adds: design root.unit signatures 1, design root.namespace values 1,
-// @each-adds: design root.construction records 1
+// @each-adds: design root.construction records 1, llvm.modules 1
 package p;
   typedef enum state_t;
 

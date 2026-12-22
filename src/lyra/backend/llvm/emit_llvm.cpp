@@ -18,16 +18,25 @@
 #include "lyra/backend/llvm/emit.hpp"
 #include "lyra/backend/llvm/runtime_entry.hpp"
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/work_counter.hpp"
 #include "lyra/diag/sink.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/symbol_name.hpp"
 
 namespace lyra::backend::llvm_backend {
 
+namespace {
+
+// How many modules a build made.
+const base::WorkCounter kModules{"modules"};
+
+}  // namespace
+
 EmittedModule::EmittedModule(
     std::unique_ptr<llvm::LLVMContext> context,
     std::unique_ptr<llvm::Module> module)
     : context_(std::move(context)), module_(std::move(module)) {
+  kModules.Add(1);
 }
 
 EmittedModule::EmittedModule(EmittedModule&&) noexcept = default;

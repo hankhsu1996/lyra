@@ -14,6 +14,7 @@
 #include <optional>
 #include <pwd.h>
 #include <random>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -402,6 +403,22 @@ auto DigestOfTree(const std::filesystem::path& root)
   return DigestOfFiles(root, observed::FilesUnder(root, ec));
 }
 
+namespace {
+
+void AddPositionOf(
+    stable_hash::StableHasher& hasher, const source::PresumedLocs& positions,
+    source::SpanId piece) {
+  const std::optional<source::PresumedLoc> at = positions.PresumedLocOf(piece);
+  hasher.AddNumber(at.has_value() ? 1 : 0);
+  if (at.has_value()) {
+    hasher.AddText(at->file);
+    hasher.AddNumber(at->line);
+    hasher.AddNumber(at->column);
+  }
+}
+
+}  // namespace
+
 auto DigestOfLineTables(const source::LineTables& lines)
     -> stable_hash::Fingerprint {
   stable_hash::StableHasher hasher;
@@ -409,14 +426,20 @@ auto DigestOfLineTables(const source::LineTables& lines)
   const std::vector<source::SpanId> pieces = lines.positions->Pieces();
   hasher.AddNumber(pieces.size());
   for (const source::SpanId piece : pieces) {
-    const std::optional<source::PresumedLoc> at =
-        lines.positions->PresumedLocOf(piece);
-    hasher.AddNumber(at.has_value() ? 1 : 0);
-    if (at.has_value()) {
-      hasher.AddText(at->file);
-      hasher.AddNumber(at->line);
-      hasher.AddNumber(at->column);
-    }
+    AddPositionOf(hasher, *lines.positions, piece);
+  }
+  return hasher.Finish();
+}
+
+auto DigestOfPositions(
+    std::span<const source::SpanId> pieces,
+    const source::PresumedLocs& positions) -> stable_hash::Fingerprint {
+  stable_hash::StableHasher hasher;
+  hasher.AddNumber(pieces.size());
+  for (const source::SpanId piece : pieces) {
+    hasher.Interpret(piece.owner);
+    hasher.Interpret(piece.local_id);
+    AddPositionOf(hasher, positions, piece);
   }
   return hasher.Finish();
 }
