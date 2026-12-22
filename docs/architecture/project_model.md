@@ -76,6 +76,15 @@ its dpi files       compiled where a source, under its dpi_defines and dpi_incdi
                     linked into the program
 ```
 
+**A library's text is the files it lists, whatever another library of the build lists.** Each
+library is compiled into a library of its own (LRM 33.5.3), so a file two libraries list is read
+into each, under each one's macros, and each holds the cells it declares; a cell a library finds by
+its own search is read into it too, though another library reads the same file. A file one library
+lists more than once, in its tables or in the command files they name, is one file of it, read where
+it is first listed, as the front end reads a command file given with `-F`. A file is the one the
+front end opens, its links followed, so two spellings of one path are one file. Only a package
+differs, as below, since the package name space is the whole design's (LRM 3.13).
+
 Two things differ by where a library stands. The one being built is also read under its `[design]`,
 and a dependency's `[design]` is not read at all, since roots, their parameters and their sources
 are for where a library is developed. A cell held only by a library the naming one did not declare
@@ -150,8 +159,9 @@ run, as `$assertoff` naming no scope does (LRM 20.11).
 A cell is named `cell` in the build's default library and `library.cell` in any other, so a
 library's cell has one name where the library is built and another where it is depended on, and the
 two builds are not expected to share a kept unit. Two libraries declaring a package of one name
-cannot be used together: the standard has one package name space and forbids a configuration to
-rebind a package (LRM 3.13, 33.4), and the front end reports the duplicate.
+cannot be used together, whether they list one file or two: the standard has one package name space
+and forbids a configuration to rebind a package (LRM 3.13, 33.4), and the front end reports the
+duplicate under `duplicate-definition`, a warning that is an error by default.
 
 ## A dependency names a path or a version
 

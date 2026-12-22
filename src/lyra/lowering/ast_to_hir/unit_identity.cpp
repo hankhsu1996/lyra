@@ -768,19 +768,24 @@ auto CompilationUnitName(
   }
   if (unit.kind == SymbolKind::CompilationUnit) {
     // The anonymous $unit scope has no source name; its distinguishing identity
-    // is the compilation-unit input it belongs to, named by the source it was
-    // read from. What that source includes is part of the same input (LRM
-    // 3.12.1). Folding the name `__FILE__` gives at that source's start, before
-    // any line directive renames it, yields a name stable across edits to the
-    // scope's body (the property a module's specialization name has), distinct
-    // per input, and the same wherever the build runs from, with no shared
-    // table. A text of Lyra's own is an input that names itself.
+    // is the compilation-unit input it belongs to, which is the source it was
+    // read from and the library it was read into, since one file several
+    // libraries list is read into each (LRM 33.5.3). What that source includes
+    // is part of the same input (LRM 3.12.1). Folding the name `__FILE__` gives
+    // at that source's start, before any line directive renames it, yields a
+    // name stable across edits to the scope's body (the property a module's
+    // specialization name has), distinct per input, and the same wherever the
+    // build runs from, with no shared table; the library qualifies it as it
+    // does a cell's name (LRM 33.2.1). A text of Lyra's own is an input that
+    // names itself.
     const auto& cu = unit.as<slang::ast::CompilationUnitSymbol>();
     if (const frontend::LibraryText* text = frontend::LibraryTextOf(cu)) {
       return std::string(text->unit);
     }
-    return std::format(
-        "$unit__{:016x}", NameDigest(frontend::SourceFileNameOf(cu)));
+    return NameInLibrary(
+        cu.sourceLibrary,
+        std::format(
+            "$unit__{:016x}", NameDigest(frontend::SourceFileNameOf(cu))));
   }
   throw InternalError(
       "CompilationUnitName: symbol is not a package, module body, compilation "

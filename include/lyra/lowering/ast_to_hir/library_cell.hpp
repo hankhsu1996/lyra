@@ -1,10 +1,10 @@
 #pragma once
 
-// A design element as a cell of a library (LRM 33.2.1). Every source file is
-// mapped to exactly one library, the default one where no library declaration
-// matches it (LRM 33.3.1), and a cell's name is unique inside its library, so
-// the library and the name together say which design element is meant where
-// the name alone does not.
+// A design element as a cell of a library (LRM 33.2.1). Every reading of a
+// source file is compiled into one library, the default one where no library
+// declaration matches it (LRM 33.3.1), and a cell's name is unique inside its
+// library, so the library and the name together say which design element is
+// meant where the name alone does not.
 
 #include <string>
 #include <string_view>
@@ -14,6 +14,10 @@ class DefinitionSymbol;
 class InstanceBodySymbol;
 class Symbol;
 }  // namespace slang::ast
+
+namespace slang {
+struct SourceLibrary;
+}  // namespace slang
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -28,6 +32,11 @@ namespace lyra::lowering::ast_to_hir {
 // always is one.
 [[nodiscard]] auto BodyDeclaring(const slang::ast::DefinitionSymbol& nested)
     -> const slang::ast::InstanceBodySymbol&;
+
+// `name` as a person writes it in `library`: `name` in the default library and
+// `library.name` in any other (LRM 33.2.1).
+[[nodiscard]] auto NameInLibrary(
+    const slang::SourceLibrary& library, std::string_view name) -> std::string;
 
 // The cell as a person writes it: `cell` in the default library and
 // `library.cell` in any other, which is how a top-level cell and a

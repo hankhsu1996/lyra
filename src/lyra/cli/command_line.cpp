@@ -13,6 +13,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -47,6 +48,7 @@
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/mir_transform/pass.hpp"
 #include "lyra/mir_transform/transform.hpp"
+#include "lyra/observed/inputs.hpp"
 #include "lyra/source/span_table.hpp"
 #include "lyra/status/status.hpp"
 #include "lyra/support/assertion_policy.hpp"
@@ -1312,9 +1314,12 @@ struct LibraryInBuild {
 // Reads one library in compilation units of its own, one for all its files or
 // one per file (LRM 3.12.1), each under the macros it is given, the include
 // directories the command line gave and then its own, and none of another
-// library's. What it offers its dependents is searched by every unit of the
-// build besides, after what each was given for itself; an include is taken
-// from the first directory holding it.
+// library's. A file it lists more than once, under any spelling of its path, is
+// one file of it, read where it is first listed, as the front end reads a
+// command file given with '-F'; another library listing the same file reads it
+// into itself as well. What it offers its dependents is searched by every unit
+// of the build besides, after what each was given for itself; an include is
+// taken from the first directory holding it.
 auto AddLibrary(
     const LibraryInBuild& library, std::span<const std::string> command_incdir,
     slang::driver::Driver& driver, source::SpanTableBuilder& numbering)
@@ -1330,6 +1335,7 @@ auto AddLibrary(
       .searchExtensions = {},
       .standalone = true};
   std::vector<std::string> files;
+  std::set<std::filesystem::path> listed;
   const std::shared_ptr<const source::SpanTable> spans = numbering.Table();
   for (const ExpandedSet* expanded : library.sets) {
     for (const SourceSet* set : expanded->InReadingOrder()) {
@@ -1337,7 +1343,11 @@ auto AddLibrary(
           !checked) {
         return checked;
       }
-      Append(files, PathsOf(set->files));
+      for (const DeclaredPath& file : set->files) {
+        if (listed.insert(observed::Canonical(file.path)).second) {
+          files.push_back(file.path);
+        }
+      }
       Append(how.includePaths, PathsOf(set->incdir));
       Append(how.searchDirectories, PathsOf(set->searchdir));
       Append(how.searchExtensions, set->searchext);

@@ -199,6 +199,11 @@ auto Exists(const std::filesystem::path& path) -> bool;
 auto Resolve(const std::filesystem::path& path, std::error_code& ec)
     -> std::filesystem::path;
 
+// The file `path` names, as the one path it resolves to with its links
+// followed, or `path` itself where it does not resolve, so two spellings of one
+// file give one answer.
+auto Canonical(const std::filesystem::path& path) -> std::filesystem::path;
+
 // The entries of the directory at `path`, sorted by name, and in `ec` why it
 // could not be read whole.
 auto Enumerate(const std::filesystem::path& path, std::error_code& ec)
