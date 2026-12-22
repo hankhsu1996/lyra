@@ -32,12 +32,6 @@ RandomizeSettings::RandomizeSettings(std::span<const std::string> plusargs) {
   }
 }
 
-auto RandomizeSettings::FirstPastBudget() -> bool {
-  const bool first = !past_budget_reported_;
-  past_budget_reported_ = true;
-  return first;
-}
-
 auto RandomVariablePath::Hash::operator()(const RandomVariablePath& path) const
     -> std::size_t {
   constexpr std::size_t kPrime = 0x100000001b3ULL;

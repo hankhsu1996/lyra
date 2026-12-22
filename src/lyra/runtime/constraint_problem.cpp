@@ -2001,19 +2001,6 @@ auto ConstraintProblem::CallGenerator() -> DrawRng& {
   return *call_generator_;
 }
 
-auto ConstraintProblem::MemberValues(const Variable& variable)
-    -> std::vector<std::vector<bool>> {
-  std::vector<std::vector<bool>> out;
-  if (variable.members.has_value()) {
-    for (const std::optional<std::vector<bool>>& member : *variable.members) {
-      if (member.has_value()) {
-        out.push_back(*member);
-      }
-    }
-  }
-  return out;
-}
-
 auto ConstraintProblem::Pin(
     const Variable& variable, const std::vector<bool>& bits) -> CircuitLiteral {
   CircuitLiteral pinned = kTrueLiteral;
@@ -2036,13 +2023,8 @@ auto ConstraintSignature(
   for (const CircuitLiteral root : roots) {
     all = circuit.And(all, root);
   }
-  const CanonicalCondition canonical = CanonicalConditionOf(circuit, all, own);
-  std::size_t seed = 0;
-  base::HashCombine(seed, canonical.others);
-  for (const std::uint32_t word : canonical.words) {
-    base::HashCombine(seed, word);
-  }
-  return seed;
+  return CanonicalCondition::Hash{}(
+      CanonicalConditionOf(circuit, all, own).condition);
 }
 
 }  // namespace
@@ -2137,12 +2119,8 @@ auto ConstraintProblem::ChooseCycles(CircuitLiteral& condition) -> bool {
           untaken = circuit_.And(untaken, Pin(variable, *bits).Negated());
         }
       }
-      const std::vector<std::vector<bool>> members = MemberValues(variable);
-      const std::array one{
-          DrawnVariable{.inputs = variable.inputs, .members = members}};
       const std::optional<std::vector<bool>> drawn =
-          sampler.Draw(untaken, one, CallGenerator());
-      drew_past_budget_ = drew_past_budget_ || sampler.DrewPastBudget();
+          sampler.Draw(untaken, variable.inputs, CallGenerator());
       if (!drawn.has_value()) {
         return std::nullopt;
       }
@@ -2369,41 +2347,19 @@ auto ConstraintProblem::Solve() -> bool {
       }
     }
     for (std::size_t set = 0; set <= highest; ++set) {
-      // The set's bits of each variable, in the order the variables were
-      // declared, which is the order the bits are decided in; a variable's
-      // members are a value of every bit of it, so they are offered where the
-      // set holds all of them.
-      std::vector<std::vector<std::uint32_t>> parts;
-      std::vector<std::vector<std::vector<bool>>> allowed;
-      parts.reserve(vars.size());
-      allowed.reserve(vars.size());
-      std::vector<DrawnVariable> drawn;
       std::vector<std::uint32_t> inputs;
       for (const std::size_t v : vars) {
-        std::vector<std::uint32_t> part;
         for (const std::uint32_t input : variables_[v].inputs) {
           if (highest - height[input] == set) {
-            part.push_back(input);
+            inputs.push_back(input);
           }
         }
-        if (part.empty()) {
-          continue;
-        }
-        allowed.push_back(
-            part.size() == variables_[v].inputs.size()
-                ? MemberValues(variables_[v])
-                : std::vector<std::vector<bool>>{});
-        inputs.insert(inputs.end(), part.begin(), part.end());
-        parts.push_back(std::move(part));
-        drawn.push_back(
-            DrawnVariable{.inputs = parts.back(), .members = allowed.back()});
       }
-      if (drawn.empty()) {
+      if (inputs.empty()) {
         continue;
       }
       const std::optional<std::vector<bool>> value =
-          sampler.Draw(condition, drawn, CallGenerator());
-      drew_past_budget_ = drew_past_budget_ || sampler.DrewPastBudget();
+          sampler.Draw(condition, inputs, CallGenerator());
       if (!value.has_value()) {
         return false;
       }
@@ -2414,19 +2370,6 @@ auto ConstraintProblem::Solve() -> bool {
             circuit_.And(condition, (*value)[i] ? input : input.Negated());
       }
     }
-  }
-  // Every answer meets the constraints, but one drawn past what the run can
-  // count is not drawn uniformly (LRM 18.5.9), which the run says once.
-  if (drew_past_budget_ && runtime_->Randomize().FirstPastBudget()) {
-    const std::array notes{base::DiagMessage(
-        "raise the limit with '+{}<count>'",
-        RandomizeSettings::kNodeBudgetOption)};
-    runtime_->Diagnostic().Report(
-        Severity::kWarning,
-        base::DiagMessage(
-            "'randomize' drew values without a uniform distribution; its "
-            "constraints have too many solutions to count"),
-        notes);
   }
   return true;
 }

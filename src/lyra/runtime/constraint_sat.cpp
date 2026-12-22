@@ -116,4 +116,47 @@ auto ConstraintSat::Satisfiable(
   return true;
 }
 
+auto ConstraintSat::Answers(
+    std::span<const std::uint32_t> inputs,
+    std::size_t limit) && -> std::optional<std::vector<std::vector<bool>>> {
+  std::vector<int> variables;
+  variables.reserve(inputs.size());
+  for (const std::uint32_t input : inputs) {
+    const int variable = variable_of_input_[input];
+    if (variable == 0) {
+      throw InternalError(
+          "ConstraintSat: the answers asked for name an input the condition "
+          "does not read -- please report this as a bug");
+    }
+    variables.push_back(variable);
+  }
+  std::vector<std::vector<bool>> answers;
+  while (true) {
+    const int answer = solver_->solve();
+    if (answer == kUnsatisfiable) {
+      break;
+    }
+    if (answer != kSatisfiable) {
+      throw InternalError(
+          "ConstraintSat: the solver stopped without an answer -- please "
+          "report this as a bug");
+    }
+    if (answers.size() == limit) {
+      return std::nullopt;
+    }
+    std::vector<bool> found;
+    found.reserve(variables.size());
+    for (const int variable : variables) {
+      found.push_back(solver_->val(variable) > 0);
+    }
+    for (std::size_t i = 0; i < variables.size(); ++i) {
+      solver_->add(found[i] ? -variables[i] : variables[i]);
+    }
+    solver_->add(0);
+    answers.push_back(std::move(found));
+  }
+  std::ranges::sort(answers);
+  return answers;
+}
+
 }  // namespace lyra::runtime

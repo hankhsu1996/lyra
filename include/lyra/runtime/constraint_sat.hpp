@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -18,8 +19,10 @@ namespace lyra::runtime {
 // Whether one condition of a constraint circuit can hold, asked again and
 // again under different values of some of its inputs, of one solver instance
 // that keeps what it learned between questions (CaDiCaL; Biere et al., SAT
-// Competition 2024). Only the answer is offered: which assignment the solver
-// found depends on what it learned before, so nothing drawn may read it.
+// Competition 2024). Which assignment the solver finds depends on what it
+// learned before, so nothing drawn may read one: a question is answered yes or
+// no, and where every value of some inputs is asked for, all of them come back
+// in an order of their own.
 class ConstraintSat {
  public:
   ConstraintSat(const ConstraintCircuit& circuit, CircuitLiteral condition);
@@ -33,6 +36,15 @@ class ConstraintSat {
   // `fixed` holding the value beside it.
   [[nodiscard]] auto Satisfiable(
       std::span<const std::pair<std::uint32_t, bool>> fixed) -> bool;
+
+  // Every value of `inputs`, each in their order, that some assignment making
+  // the condition true gives them, in increasing order; none where there are
+  // more than `limit`. Each input is one the condition reads. Each value found
+  // is ruled out before the solver is asked again, by a clause over `inputs`
+  // alone, which uses the instance up.
+  [[nodiscard]] auto Answers(
+      std::span<const std::uint32_t> inputs,
+      std::size_t limit) && -> std::optional<std::vector<std::vector<bool>>>;
 
  private:
   std::unique_ptr<CaDiCaL::Solver> solver_;

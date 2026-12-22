@@ -27,12 +27,13 @@ struct ArrayResizer {
   std::function<std::function<void()>()> snapshot;
 };
 
-// What a run's command line says of how `randomize()` draws, and whether the
-// run has already told the user a call drew past what it can count.
+// What a run's command line says of how `randomize()` draws.
 class RandomizeSettings {
  public:
   // How many live nodes counting a constraint's solutions may take before a
-  // call draws without counting them, unless the command line says otherwise.
+  // call leaves the constraints that do not fit out of the count and checks
+  // them by a satisfiability solver instead, unless the command line says
+  // otherwise.
   static constexpr std::size_t kDefaultNodeBudget = std::size_t{1} << 18U;
   // The option of a run's command line, `+lyra+randomize+nodes=<count>`, that
   // says otherwise.
@@ -49,14 +50,10 @@ class RandomizeSettings {
       -> const std::optional<std::string>& {
     return unread_node_budget_;
   }
-  // Whether this is the run's first call drawing past the budget, the one it
-  // reports.
-  [[nodiscard]] auto FirstPastBudget() -> bool;
 
  private:
   std::size_t node_budget_ = kDefaultNodeBudget;
   std::optional<std::string> unread_node_budget_;
-  bool past_budget_reported_ = false;
 };
 
 // A part of a random variable as its owner names it: the variable the source
