@@ -1224,7 +1224,7 @@ TEST(AttemptEvaluation, AnAbortIsReadAtAStepNoClockTicksAt) {
   const ContextNumbering contexts;
   PropertyClocks clocks(property.clock_count);
   std::vector<bool> due;
-  for (const Letter& letter : {"La", ""}) {
+  for (const Letter& letter : std::vector<Letter>{"La", ""}) {
     host.At(letter);
     Reach(clocks, property.clock_count, letter);
     evaluation.Step(host, contexts, clocks);
