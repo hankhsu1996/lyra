@@ -85,6 +85,12 @@ auto DigestOfTree(const std::filesystem::path& root)
 auto DigestOfLineTables(const source::LineTables& lines)
     -> stable_hash::Fingerprint;
 
+// The digest of where each of `pieces` lies, each with the number the lowering
+// gave it, in the order given: what a record of those pieces' places reads.
+auto DigestOfPositions(
+    std::span<const source::SpanId> pieces,
+    const source::PresumedLocs& positions) -> stable_hash::Fingerprint;
+
 // What performing an action produced: the digest of its output's bytes, where
 // those bytes are now, and whether this build performed it -- the difference
 // between an action that cost the build its work and one that cost it nothing.

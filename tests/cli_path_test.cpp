@@ -72,9 +72,13 @@ using lyra::test::WriteLibraryChain;
 using lyra::test::WriteNotedProject;
 using lyra::test::WriteProjectNamingItsFiles;
 using lyra::test::WriteTrivialSource;
+using testing::AllOf;
+using testing::Each;
+using testing::Eq;
 using testing::HasSubstr;
 using testing::IsEmpty;
 using testing::Ne;
+using testing::Not;
 
 // The name of the path every case here runs on, which is the backend of that
 // name. The target names it, and it is checked against the paths there are, so
@@ -8187,8 +8191,9 @@ TEST(LyraBuild, ADesignIsKeptWhereverItIsBuiltFrom) {
 // a debugger reads where every piece lies, so there every body whose text moved
 // is lowered again. A setting no code of the path follows is no reason either:
 // the text the source backend writes does not follow the optimization level,
-// which the code generator's output does. A lowering that refused leaves
-// nothing kept, so the next build refuses again.
+// which the code generator's output does. An edit to one body makes nothing
+// for any other. A lowering that refused leaves nothing kept, so the next
+// build refuses again.
 TEST(LyraBuild, ABodyIsLoweredAgainOnlyWhereWhatItsLoweringReadsChanged) {
   const std::string& backend = ThePathName();
   const auto lyra = ResolveLyra();
@@ -8209,11 +8214,15 @@ TEST(LyraBuild, ABodyIsLoweredAgainOnlyWhereWhatItsLoweringReadsChanged) {
       "  Leaf #(16) wide ();\n"
       "  initial P::note();\n"
       "endmodule\n";
-  const auto write_design = [&](int moved_by) {
+  // The design moved down by `moved_by` lines, with the leaf reporting
+  // `leaf_value`, which leaves what it reports alone but not its body.
+  const auto write_design = [&](int moved_by,
+                                std::string_view leaf_value = "W") {
+    std::string design(kDesign);
+    design.replace(design.find("W);"), 1, leaf_value);
     WriteFile(
         *tmp_or / "design.sv",
-        std::string(static_cast<std::size_t>(moved_by), '\n') +
-            std::string(kDesign));
+        std::string(static_cast<std::size_t>(moved_by), '\n') + design);
   };
   // The definitions of the bodies a run of the design lowered, one for each
   // body, after checking it ran and reported each statement where it is.
@@ -8257,6 +8266,23 @@ TEST(LyraBuild, ABodyIsLoweredAgainOnlyWhereWhatItsLoweringReadsChanged) {
   EXPECT_THAT(lowered_by("", 0), IsEmpty()) << backend << ": unchanged";
   write_design(3);
   EXPECT_THAT(lowered_by("", 3), IsEmpty()) << backend << ": text moved";
+
+  // An edit to one body makes nothing for another: of every body but the one
+  // lowered again, the record of where its pieces lie is found kept without
+  // being made, so the modules made are that body's code and record and the
+  // design root's code and entry.
+  write_design(3, "W + 0");
+  const std::multiset<std::string> edited = lowered_by("", 3);
+  EXPECT_THAT(edited, AllOf(Not(IsEmpty()), Each(Eq("Leaf"))))
+      << backend << ": one body edited";
+  if (backend == "llvm") {
+    EXPECT_EQ(
+        ReadJson(*tmp_or / "stats.json")["work"]["llvm.modules"],
+        (2 * edited.size()) + 2)
+        << backend << ": modules made after one body was edited";
+  }
+  write_design(3);
+  EXPECT_THAT(lowered_by("", 3), IsEmpty()) << backend << ": the edit undone";
 
   EXPECT_EQ(lowered_by("-g", 3), every) << backend << ": lines asked for";
   EXPECT_THAT(lowered_by("-g", 3), IsEmpty())

@@ -262,6 +262,17 @@ cc_test(
 )
 
 cc_test(
+    name = "stable_hash_stable_hasher_test",
+    srcs = ["stable_hash/stable_hasher_test.cpp"],
+    copts = LYRA_COPTS,
+    deps = [
+        "//:stable_hash",
+        "@googletest//:gtest_main",
+        "@llvm-project//llvm:Support",
+    ],
+)
+
+cc_test(
     name = "hir_structural_identity_test",
     srcs = ["hir/structural_identity_test.cpp"],
     copts = LYRA_COPTS,
