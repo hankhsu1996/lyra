@@ -11,6 +11,7 @@
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/source/span_id.hpp"
 
@@ -33,22 +34,27 @@ void ArmSampledPlaces(
     const SampledPlaces& places);
 
 // The code of a process keeping one history, for whatever runs the code
-// reading the history to take as its own and start with the others it runs,
-// and where the call it keeps the history for is written.
+// reading the history to take as its own and start with the others it runs;
+// the statement filling the history before any tick, for that same code to
+// place after the sampling the history reads is armed; and where the call it
+// keeps the history for is written.
 struct HistorySampler {
   mir::CallableCode code;
+  mir::Stmt fill;
   source::SpanId written_at;
 };
 
 // Keeps what every sampled value function `reader` lowers declares it keeps
 // (LRM 16.9.3): a process per function, which at each tick of its clock takes
 // each kept piece's sampled value and records it in the Postponed region of
-// that step, so a reader in the step never sees that tick; and, in
-// `activate_frame`'s block, each history filled with what the piece is before
-// any tick, which is its default sampled value (LRM 16.5.1). The sampling
-// those pieces read is armed before this runs. Each process runs on the object
-// `ctor_frame` stands on, or on none where it stands in a namespace. Each
-// history answers on its own: its process, or why it is not yet supported.
+// that step, so a reader in the step never sees that tick; and a statement of
+// `activate_frame`'s block filling each history with what the piece is before
+// any tick, which is its default sampled value (LRM 16.5.1). A fill reads the
+// sampling it fills from, so each is placed after that is armed, and in the
+// order returned, since a history kept through another reads that one's. Each
+// process runs on the object `ctor_frame` stands on, or on none where it
+// stands in a namespace. Each history answers on its own: its process and its
+// fill, or why it is not yet supported.
 template <ExprLowerer Lowerer>
 [[nodiscard]] auto KeepSampledHistories(
     Lowerer& reader, const WalkFrame& ctor_frame,

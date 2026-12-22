@@ -4524,7 +4524,7 @@ void StructuralScopeLowerer::PopulateBodies() {
   // means comparing lowered expressions for equality -- and a wrong answer
   // there records one function's ticks against another's clock, which no test
   // would obviously catch. What sharing would save is a wait.
-  BlockBuilder after_arming(activate_frame);
+  std::vector<mir::Stmt> fills;
   const auto start_samplers =
       [&](std::vector<diag::Result<HistorySampler>> samplers) {
         // A sampler is the tool's own, kept for the call that reads its
@@ -4540,11 +4540,11 @@ void StructuralScopeLowerer::PopulateBodies() {
                   ctor_frame.current_class.id, std::nullopt,
                   std::move(sampler->code)),
               support::StartKind::kAlwaysWaitingFirst, sampler->written_at);
+          fills.push_back(std::move(sampler->fill));
         }
       };
   const auto keep_histories = [&](auto& reader) {
-    start_samplers(
-        KeepSampledHistories(reader, ctor_frame, after_arming.Frame()));
+    start_samplers(KeepSampledHistories(reader, ctor_frame, activate_frame));
   };
   keep_histories(std::as_const(*this));
   for (const hir::ProcessId id : hir_scope.processes.Ids()) {
@@ -4574,14 +4574,16 @@ void StructuralScopeLowerer::PopulateBodies() {
   }
   for (const ClassDeclLowerer& class_lowerer : class_lowerers_) {
     start_samplers(
-        class_lowerer.KeepSampledHistories(ctor_frame, after_arming.Frame()));
+        class_lowerer.KeepSampledHistories(ctor_frame, activate_frame));
   }
   for (const CovergroupLowerer& covergroup_lowerer : covergroup_lowerers_) {
-    start_samplers(covergroup_lowerer.KeepSampledHistories(
-        ctor_frame, after_arming.Frame()));
+    start_samplers(
+        covergroup_lowerer.KeepSampledHistories(ctor_frame, activate_frame));
   }
   ArmSampledPlaces(std::as_const(*this), activate_frame, sampled_places);
-  activate_frame.Builder().AppendStmt(after_arming.BuildStatement());
+  for (mir::Stmt& fill : fills) {
+    activate_frame.Builder().AppendStmt(std::move(fill));
+  }
   // What follows makes up the class from every body above, which one refused
   // leaves short.
   if (refused_) return;

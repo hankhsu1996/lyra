@@ -1345,7 +1345,7 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
   // is kept by a process with nothing to run on, since the namespace has no
   // instance, which the design root starts. Its history is filled once what
   // the namespace's code samples is armed, as an instance arms its own.
-  BlockBuilder after_arming(activate_frame);
+  std::vector<mir::Stmt> fills;
   const auto start_samplers =
       [&](std::vector<diag::Result<HistorySampler>> samplers) {
         for (diag::Result<HistorySampler>& sampler : samplers) {
@@ -1357,6 +1357,7 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
           unit_.StateCallable(body, std::move(sampler->code));
           AppendDesignRootProcessRegistration(
               *this, activate_frame, body, sampler->written_at);
+          fills.push_back(std::move(sampler->fill));
         }
       };
   for (const hir::StructuralSubroutineId id :
@@ -1366,19 +1367,21 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
         *this, nullptr, src.body, src.root_stmt, namespace_frame,
         package_scopes, subroutine_statics.Get(id));
     start_samplers(
-        KeepSampledHistories(reader, namespace_frame, after_arming.Frame()));
+        KeepSampledHistories(reader, namespace_frame, activate_frame));
   }
   for (const ClassDeclLowerer& class_lowerer : class_lowerers) {
-    start_samplers(class_lowerer.KeepSampledHistories(
-        namespace_frame, after_arming.Frame()));
+    start_samplers(
+        class_lowerer.KeepSampledHistories(namespace_frame, activate_frame));
   }
   for (const CovergroupLowerer& covergroup_lowerer : covergroup_lowerers) {
     start_samplers(covergroup_lowerer.KeepSampledHistories(
-        namespace_frame, after_arming.Frame()));
+        namespace_frame, activate_frame));
   }
   const StructuralScopeLowerer scope_lowerer(*this, scope);
   ArmSampledPlaces(scope_lowerer, activate_frame, sampled_places);
-  activate_frame.Builder().AppendStmt(after_arming.BuildStatement());
+  for (mir::Stmt& fill : fills) {
+    activate_frame.Builder().AppendStmt(std::move(fill));
+  }
   if (Reported()) return std::nullopt;
 
   // Each exported package subroutine (LRM 26.3, 35.7) is receiver-less: its
