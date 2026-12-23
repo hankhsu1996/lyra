@@ -1764,6 +1764,8 @@ auto lyra_rt_string_from_bits(
     void* out) -> void*;
 // A string's characters as text (LRM 21.3.4.3, 5.9).
 auto lyra_rt_string_as_text(const void* value, void* out) -> void*;
+// A string's characters read where they lie, which the string must outlive.
+auto lyra_rt_string_view(const void* value, void* out) -> void*;
 // The C string a `string` crosses the DPI-C boundary as (LRM 35.5.6). It points
 // into the SV value, which outlives the call, so the foreign side may read it
 // for the call's duration.
@@ -3030,8 +3032,6 @@ auto lyra_rt_managedref_land(const void* designation) noexcept -> void*;
 void lyra_rt_string_assign(void* storage, const void* value);
 void lyra_rt_bitvec_assign(void* storage, const void* value);
 void lyra_rt_managedref_assign(void* storage, const void* value);
-void lyra_rt_ref_assign(void* storage, const void* value);
-void lyra_rt_any_reference_assign(void* storage, const void* value);
 void lyra_rt_weak_reference_assign(void* storage, const void* value);
 
 // LRM 7.4.5: what an index naming no element of an array answers, which is a
@@ -3040,13 +3040,13 @@ void lyra_rt_weak_reference_assign(void* storage, const void* value);
 auto lyra_rt_element_default(const void* element_type) noexcept -> const void*;
 auto lyra_rt_discarded_write(const void* element_type) noexcept -> void*;
 
-// Ending an object a generated body built in its own storage, where ending one
-// has anything to do; an object whose storage going away is the whole of its
-// end has no entry. And the two ways a value reaches further storage: a copy of
-// one the body only reads, and a relocation of one it owns into storage that
-// takes it over -- a slot of its own, or what its caller gave for its answer.
-// The storage a relocation leaves is owed nothing, so the body ends nothing
-// there.
+// Ending an object a generated body built in its own storage, and the two ways
+// a value reaches further storage: a copy of one the body only reads, and a
+// relocation of one it owns into storage that takes it over -- a slot of its
+// own, or what its caller gave for its answer. The storage a relocation leaves
+// is owed nothing, so the body ends nothing there. An object whose storage
+// going away is the whole of its end has none of these entries, since the body
+// copies and moves its bytes.
 void lyra_rt_string_destroy(void* object);
 void lyra_rt_bitvec_destroy(void* object);
 void lyra_rt_byte_string_destroy(void* object);
@@ -3082,35 +3082,23 @@ auto lyra_rt_byte_string_copy(const void* value, void* out) -> void*;
 auto lyra_rt_managedref_copy(const void* value, void* out) -> void*;
 auto lyra_rt_shared_pointer_copy(const void* value, void* out) -> void*;
 auto lyra_rt_leased_reference_copy(const void* value, void* out) -> void*;
-auto lyra_rt_print_item_copy(const void* value, void* out) -> void*;
-auto lyra_rt_format_spec_copy(const void* value, void* out) -> void*;
-auto lyra_rt_format_arg_copy(const void* value, void* out) -> void*;
 auto lyra_rt_hierarchy_segment_copy(const void* value, void* out) -> void*;
 auto lyra_rt_trigger_copy(const void* value, void* out) -> void*;
 auto lyra_rt_observation_copy(const void* value, void* out) -> void*;
 auto lyra_rt_dpi_open_array_copy(const void* value, void* out) -> void*;
 auto lyra_rt_channel_cancellation_copy(const void* value, void* out) -> void*;
-auto lyra_rt_no_thread_context_copy(const void* value, void* out) -> void*;
-auto lyra_rt_ref_copy(const void* value, void* out) -> void*;
-auto lyra_rt_any_reference_copy(const void* value, void* out) -> void*;
 auto lyra_rt_weak_reference_copy(const void* value, void* out) -> void*;
 auto lyra_rt_string_relocate(void* value, void* out) -> void*;
 auto lyra_rt_bitvec_relocate(void* value, void* out) -> void*;
 auto lyra_rt_byte_string_relocate(void* value, void* out) -> void*;
 auto lyra_rt_managedref_relocate(void* value, void* out) -> void*;
 auto lyra_rt_shared_pointer_relocate(void* value, void* out) -> void*;
-auto lyra_rt_print_item_relocate(void* value, void* out) -> void*;
-auto lyra_rt_format_spec_relocate(void* value, void* out) -> void*;
-auto lyra_rt_format_arg_relocate(void* value, void* out) -> void*;
 auto lyra_rt_hierarchy_segment_relocate(void* value, void* out) -> void*;
 auto lyra_rt_trigger_relocate(void* value, void* out) -> void*;
 auto lyra_rt_observation_relocate(void* value, void* out) -> void*;
 auto lyra_rt_access_report_relocate(void* value, void* out) -> void*;
 auto lyra_rt_dpi_open_array_relocate(void* value, void* out) -> void*;
 auto lyra_rt_channel_cancellation_relocate(void* value, void* out) -> void*;
-auto lyra_rt_no_thread_context_relocate(void* value, void* out) -> void*;
-auto lyra_rt_ref_relocate(void* value, void* out) -> void*;
-auto lyra_rt_any_reference_relocate(void* value, void* out) -> void*;
 auto lyra_rt_weak_reference_relocate(void* value, void* out) -> void*;
 
 // One member's storage, built in place where its owner was laid out and ended

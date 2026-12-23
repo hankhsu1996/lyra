@@ -65,6 +65,7 @@
 #include "lyra/support/integral_operation.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/linkage.hpp"
+#include "lyra/support/movability.hpp"
 #include "lyra/support/value_operation.hpp"
 #include "lyra/value/frame_bound.hpp"
 
@@ -503,8 +504,8 @@ void VerifyPlacesAreRead(
         }
         return;
       case OperandUse::kPointer:
-        if (DereferenceTakesStorage(
-                unit.types.Get(block.exprs.Get(operand).type))) {
+        if (unit.types.Get(block.exprs.Get(operand).type)
+                .DereferenceTakesStorage()) {
           as_storage(operand);
         } else {
           as_value(operand);
@@ -993,6 +994,7 @@ auto ReadsAnOrdinal(support::OperandReading reading) -> bool {
     case support::OperandReading::kNumber:
     case support::OperandReading::kTyped:
     case support::OperandReading::kKey:
+    case support::OperandReading::kElements:
     case support::OperandReading::kMachine:
       return false;
   }
@@ -1111,6 +1113,7 @@ auto ReceiverReachOf(support::OperandReading following) -> ReceiverReach {
     case support::OperandReading::kBits:
     case support::OperandReading::kNumber:
     case support::OperandReading::kTyped:
+    case support::OperandReading::kElements:
     case support::OperandReading::kMachine:
       return ReceiverReach::kAny;
   }
@@ -1250,6 +1253,7 @@ void VerifyEntryDeclarations(
       case support::OperandReading::kPosition:
       case support::OperandReading::kTyped:
       case support::OperandReading::kKey:
+      case support::OperandReading::kElements:
         break;
     }
   }
@@ -2232,6 +2236,29 @@ void VerifyStorageWithoutAnAddress(
             "bug",
             describe(), id.value));
   }
+}
+
+// A read answers a copy of what storage holds, so what it reads has one. A
+// value with a single owner, or whose identity is where it was made, leaves
+// its storage by a move or not at all.
+void VerifyReadsCopy(
+    const CompilationUnit& unit, ExprId id, const Expr& expr,
+    const auto& describe) {
+  if (!std::holds_alternative<CopyExpr>(expr.data)) {
+    return;
+  }
+  switch (ValueMovability(unit.types, expr.type)) {
+    case support::Movability::kCopyable:
+      return;
+    case support::Movability::kMovable:
+    case support::Movability::kImmovable:
+      throw InternalError(
+          std::format(
+              "mir verify: {} reads a copy of a value of a type that has none, "
+              "{} (expression {} of its block) -- please report this as a bug",
+              describe(), DumpType(unit, expr.type), id.value));
+  }
+  throw InternalError("mir verify: unknown movability");
 }
 
 // An operation over integral values whose every operand is fixed before the
@@ -3672,6 +3699,7 @@ auto VerifyNodes(
         break;
     }
     VerifyPlacesAreRead(unit, block, expr, describe);
+    VerifyReadsCopy(unit, id, expr, describe);
     VerifyMovesTakeWholeLocals(unit.types, block, id, expr, describe);
     if (!code.can_unwind) {
       VerifyCannotUnwind(unit, expr, describe);

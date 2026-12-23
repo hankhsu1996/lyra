@@ -60,18 +60,18 @@ below LIR, at LIR-to-LLVM.
   the one operation that turns the path into a value the program can retain. An element or component
   step reaches a part of storage -- an array's element, a structure's member, an untagged union's
   one storage, a tagged union's member, which lies at the union's own start. An index step reaches
-  the entry of a machine aggregate at a machine integer the program computes, as rustc's
-  `ProjectionElem::Index` does, and the aggregate's own bound holds it. A tagged union's member has
-  no identity of its own, so nothing the program keeps is the address of one; MIR states that, and
-  an address taken here for a transient access through the step is the union's own. A packed value's
-  bits are a slice step, which only another slice step follows: a load of a place ending in it reads
-  the bits where the value lies and a store writes them there, each step bounding the next, and
-  since bits lie at no address of their own, no address is taken of such a place. Bits of the value
-  a write in progress designates are stored through the designation's dereference, which names
-  nothing else, so the write hears which bits move and wakes only what waits on them. A string's
-  character is no step; the string's own operations read and write it. A window of several elements
-  is no step either, because it is several elements rather than one storage, and storage behind an
-  indirection is reached by a dereference step.
+  the element of an array at a machine integer the program computes, as rustc's
+  `ProjectionElem::Index` does, which the body taking the step keeps within the array. A tagged
+  union's member has no identity of its own, so nothing the program keeps is the address of one; MIR
+  states that, and an address taken here for a transient access through the step is the union's own.
+  A packed value's bits are a slice step, which only another slice step follows: a load of a place
+  ending in it reads the bits where the value lies and a store writes them there, each step bounding
+  the next, and since bits lie at no address of their own, no address is taken of such a place. Bits
+  of the value a write in progress designates are stored through the designation's dereference,
+  which names nothing else, so the write hears which bits move and wakes only what waits on them. A
+  string's character is no step; the string's own operations read and write it. A window of several
+  elements is no step either, because it is several elements rather than one storage, and storage
+  behind an indirection is reached by a dereference step.
 - When the bytes a frame keeps for a value are in use: from where a slot or a value is made, to a
   point stated on every way out of the extent it belongs to but unwinding out of the body, which
   ends every byte of the frame. The statement is a promise a target may act on -- the bytes may hold
@@ -107,6 +107,12 @@ below LIR, at LIR-to-LLVM.
   back if the initialization departs, and only then owned. An object is created whole and owned from
   creation on, before its constructor runs, so a construction that departs ends its owner as any
   owned value is ended.
+- Who ends a value a call takes, which its type's copy and move answer and which caller and callee
+  read alike. A value that can be moved and not copied -- an owner, or an array or a tuple holding
+  one -- is handed over, and the callee ends it. A value that can be copied is lent, and the callee
+  copies what it keeps. A value that can be neither -- a write in progress, a wait, a closure -- is
+  lent too, and whoever built it ends it where it was built, since that end does work the design
+  observes: a write in progress reaches its readers there.
 - How a value built from parts is made -- a product's components, a fixed-size array's elements, a
   closure's captures, a tagged union's member: in storage holding nothing yet, each part made where
   it lies by an assignment naming its component, member or capture, in the order the parts are
@@ -118,10 +124,11 @@ below LIR, at LIR-to-LLVM.
   value whose copy is its bytes and whose every part is a constant the unit lays out is instead one
   statement copying it in from data. A value built from parts that is wanted as an operand is made
   in a slot and moved out of it, as rustc's `as_operand` takes `Operand::Move` of a temporary. A
-  sequence of machine values collected for a span is read by the entry it is handed to, which takes
-  each element as a callee takes an argument: a value lying in storage is lent by its address and
-  the body goes on owning it, and one with no copy -- an execution a fork starts -- is handed over,
-  and the entry takes it.
+  list handed to an entry is an array like any other: it owns its elements, whatever they are and
+  however many, and the entry is told where it lies and how many it has, as a `std::span` over a
+  `std::array` is. The entry reads the elements and the body ends them with the list, unless they
+  can only be moved -- the executions a fork starts -- where the list is handed over whole and the
+  entry takes each.
 - The transient-value vocabulary: a computed value with a pure dataflow origin, not backed by a
   named memory location.
 - Where every computed value goes, stated on the step that computes it as Rust's MIR states an

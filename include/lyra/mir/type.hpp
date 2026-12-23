@@ -157,14 +157,12 @@ struct MachineFloatType {
   auto operator==(const MachineFloatType&) const -> bool = default;
 };
 
-// A fixed-size contiguous aggregate of plain machine data (the generic-language
-// `[T; N]`, C++ `std::array<T, N>`). It completes the machine family on the
-// aggregate axis: the machine scalars above are plain data rather than
-// simulation values, and this is the plain-data aggregate of them, distinct
-// from `UnpackedArrayType`, which is a simulation value reached through a value
-// wrapper. Its element is itself plain machine data -- a machine scalar, a
-// pointer, or a runtime-library record -- so the entries of a table the runtime
-// reads are stated here rather than being assembled by each backend.
+// A fixed-size contiguous aggregate (the generic-language `[T; N]`, C++
+// `std::array<T, N>`) holding each of its elements as its own: the entries of a
+// table the runtime reads, or the list of values an entry is handed. Its
+// element is of any type -- a machine scalar, a runtime-library record, a
+// string, an execution -- while the array is no value of the design, which is
+// what sets it apart from `UnpackedArrayType`.
 struct MachineArrayType {
   TypeId element;
   std::uint32_t size;
@@ -185,8 +183,8 @@ struct MachineSpanType {
 
 // A pointer to code (the generic-language `fn(A, B) -> R`, C++ `R (*)(A, B)`).
 // It completes the machine family on the callable axis: the machine scalars are
-// plain data, the machine array is the plain-data aggregate of them, the
-// machine span a view of one, and this is the plain code address. Distinct from
+// plain data, the machine array is an aggregate of values, the machine span a
+// view of one, and this is the plain code address. Distinct from
 // a callable declaration, which is a named body this unit owns and calls by
 // name; this is the type an address has when code is a value -- held in a
 // table, handed to a runtime that calls back through it.
@@ -461,6 +459,14 @@ class Type {
   [[nodiscard]] auto DereferenceReaches() const
       -> std::optional<support::DereferenceReaches>;
 
+  // Whether a dereference takes what it opens, of this type, as the storage
+  // itself rather than as a value it reads. A dereference reads its pointer, as
+  // clang reads the operand of builtin `*p`, except where the pointer owns what
+  // it reaches, which is entered as an object, as C++ `*unique_ptr` enters
+  // `operator*` on it, and where it is a write in progress or a place
+  // designated within one, whose own end reports what was written.
+  [[nodiscard]] auto DereferenceTakesStorage() const -> bool;
+
   // The type of the value the storage this type stands for holds, as its
   // declaration's value parameter names it: nothing for a type naming none,
   // and a caller's error for the second where it names none.
@@ -489,12 +495,6 @@ class Type {
   // reference owning nothing also is: its value is the address it carries, and
   // the address is in the holder's own hands.
   [[nodiscard]] auto IsAggregateOrLibraryValue() const -> bool;
-
-  // Whether a temporary can hold a value of this type and stand in its place,
-  // and whether it is then read out as a copy or moved out, as rustc's builder
-  // consumes a place by `Operand::Copy` where its type is `Copy` and by
-  // `Operand::Move` otherwise.
-  [[nodiscard]] auto ValueMovability() const -> support::Movability;
 
   // True for a value whose bits lie contiguously (LRM 7.4.1), so a write into
   // some of them lands on those bits where they lie, at the cost of those bits,
@@ -584,6 +584,13 @@ using TypePool = base::Interner<Type, TypeId, Type::Hash>;
 // one. Everything a lowering builds to carry such a value, reach it, or run
 // the program around it is not.
 [[nodiscard]] auto IsDataType(const TypePool& types, TypeId type) -> bool;
+
+// Whether a temporary can hold a value of `type` and stand in its place, and
+// whether it is then read out as a copy or moved out, as rustc's builder
+// consumes a place by `Operand::Copy` where its type is `Copy` and by
+// `Operand::Move` otherwise.
+[[nodiscard]] auto ValueMovability(const TypePool& types, TypeId type)
+    -> support::Movability;
 
 // The kinds of type whose operations are built from their parts for each unit
 // using one: a fixed-size unpacked array, which the language identifies by its

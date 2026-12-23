@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <type_traits>
 #include <variant>
 
@@ -37,6 +38,7 @@
 #include "lyra/runtime/weak_reference.hpp"
 #include "lyra/support/layout.hpp"
 #include "lyra/support/library_decl.hpp"
+#include "lyra/support/movability.hpp"
 #include "lyra/support/runtime_object.hpp"
 #include "lyra/support/value_domain.hpp"
 #include "lyra/value/any.hpp"
@@ -142,6 +144,7 @@ constexpr void ForEachDeclaredObjectClass(const Visit& visit) {
   visit(LibraryDecl::kWildcardIndex, BuiltIn<value::AnyValue>{});
   visit(LibraryDecl::kAny, BuiltIn<value::Any>{});
   visit(LibraryDecl::kBitVec, BuiltIn<value::BitVec>{});
+  visit(LibraryDecl::kStringView, BuiltIn<std::string_view>{});
   visit(LibraryDecl::kPrintItem, BuiltIn<value::PrintItem>{});
   visit(LibraryDecl::kFormatSpec, BuiltIn<value::FormatSpec>{});
   visit(LibraryDecl::kFormatArg, BuiltIn<value::FormatArg>{});
@@ -250,5 +253,59 @@ static_assert(
     EveryClassFitsItsStatedStorage(),
     "a class a backend builds is larger, more aligned or harder to end than "
     "the storage stated for it");
+
+// Whether a value of `T` leaves where it lies as its declaration says one
+// does: by a copy, by a move alone, or not at all.
+template <typename T>
+constexpr auto CopiesAsStated(support::Movability stated) -> bool {
+  switch (stated) {
+    case support::Movability::kCopyable:
+      return std::is_copy_constructible_v<T>;
+    case support::Movability::kMovable:
+      return !std::is_copy_constructible_v<T> &&
+             std::is_move_constructible_v<T>;
+    case support::Movability::kImmovable:
+      return !std::is_copy_constructible_v<T> &&
+             !std::is_move_constructible_v<T>;
+  }
+  return false;
+}
+
+consteval auto EveryClassCopiesAsStated() -> bool {
+  bool copies = true;
+  ForEachDeclaredObjectClass([&]<typename Built, typename Written>(
+                                 support::LibraryDecl decl,
+                                 BuiltIn<Built, Written>) {
+    const support::Movability stated = support::DeclarationOf(decl).movability;
+    copies = copies && CopiesAsStated<Built>(stated) &&
+             CopiesAsStated<Written>(stated);
+  });
+  return copies;
+}
+static_assert(
+    EveryClassCopiesAsStated(),
+    "a class a backend builds is copied or moved otherwise than its "
+    "declaration states");
+
+// A body copies an object stated to have nothing to end as its bytes, which
+// copies the object only where its class does no more than that. C++ lets a
+// class with nothing to end do more, so each class is asked.
+consteval auto EveryClassWithNothingToEndIsItsBytes() -> bool {
+  bool its_bytes = true;
+  ForEachDeclaredObjectClass(
+      [&]<typename Built, typename Written>(
+          support::LibraryDecl decl, BuiltIn<Built, Written>) {
+        const std::optional<support::ObjectLayout> stated =
+            support::ObjectStorageOf(decl);
+        its_bytes = its_bytes && (!stated.has_value() || stated->needs_end ||
+                                  (std::is_trivially_copyable_v<Built> &&
+                                   std::is_trivially_copyable_v<Written>));
+      });
+  return its_bytes;
+}
+static_assert(
+    EveryClassWithNothingToEndIsItsBytes(),
+    "a class stated to have nothing to end does more than copy its bytes "
+    "where it is copied");
 
 }  // namespace lyra::runtime

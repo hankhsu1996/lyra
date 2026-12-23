@@ -203,15 +203,10 @@ auto CodeGenFunction::ObjectStorage(support::RuntimeObject object)
 }
 
 auto CodeGenFunction::StorageFor(lir::TypeId type) -> llvm::Value* {
-  if (!IsBuiltInStorage(type)) {
+  if (!module_->Types().HasAggregateEvaluationKind(type)) {
     return nullptr;
   }
   return LaidOutStorage(module_->Types().LayoutOf(type));
-}
-
-auto CodeGenFunction::IsBuiltInStorage(lir::TypeId type) const -> bool {
-  return module_->Types().HasAggregateEvaluationKind(type) ||
-         module_->Types().IsReadAsView(type);
 }
 
 auto CodeGenFunction::ResolveDestination(const lir::Destination& destination)
@@ -253,7 +248,7 @@ auto CodeGenFunction::EnsureDestination(const DestinationRef& destination)
             return StorageFor(fn_->values.Get(pending.value).type);
           },
           [&](const PlaceRef& place) -> llvm::Value* {
-            if (!IsBuiltInStorage(place.type)) {
+            if (!module_->Types().HasAggregateEvaluationKind(place.type)) {
               return nullptr;
             }
             return place.address;
@@ -269,10 +264,9 @@ void CodeGenFunction::StoreInto(
           [&](const PendingOperand& pending) {
             values_.emplace(pending.value, value);
           },
-          // What lies in storage of its own, and a sequence of machine values,
-          // was built where the place is.
+          // What lies in storage of its own was built where the place is.
           [&](const PlaceRef& place) {
-            if (!IsBuiltInStorage(place.type)) {
+            if (!module_->Types().HasAggregateEvaluationKind(place.type)) {
               at.CreateStore(value, place.address);
             }
           }},

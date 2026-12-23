@@ -44,15 +44,6 @@ auto LibraryObjectName(LibraryObject object) -> std::string_view {
 
 }  // namespace
 
-auto IsTriviallyCopyable(const RuntimeObject& object) -> bool {
-  const auto* decl = std::get_if<LibraryDecl>(&object);
-  if (decl == nullptr) {
-    return false;
-  }
-  const auto* own = std::get_if<OwnObject>(&DeclarationOf(*decl).holding);
-  return own != nullptr && own->trivially_copyable;
-}
-
 auto RuntimeObjectName(const RuntimeObject& object) -> std::string_view {
   using Name = std::string_view;
   return std::visit(

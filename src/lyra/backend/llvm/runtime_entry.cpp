@@ -294,14 +294,17 @@ auto OperandReadingsOf(RuntimeOp op) -> support::OperandReadings {
     // start, and the bits: read into, or written.
     case RuntimeOp::kExtractBits:
     case RuntimeOp::kInsertBits:
-      return {kBits, kMachine, kPosition, kBits};
+      return {kBits, kElements, kPosition, kBits};
     // The designation, the parts the bits lie in, where the bits start, and
     // the bits.
     case RuntimeOp::kInsertDesignatedBits:
-      return {kMachine, kMachine, kPosition, kBits};
+      return {kMachine, kElements, kPosition, kBits};
     // The cell, then the value it is to hold.
     case RuntimeOp::kValueCellStore:
       return {kMachine, kHeld};
+    // The unit laid down until the array is full.
+    case RuntimeOp::kRepeat:
+      return {kElements};
     case RuntimeOp::kValueCellLoad:
     case RuntimeOp::kCellRefer:
     case RuntimeOp::kResolvedNetRefer:
@@ -322,7 +325,6 @@ auto OperandReadingsOf(RuntimeOp op) -> support::OperandReadings {
     case RuntimeOp::kFinalSuspend:
     case RuntimeOp::kStreamBuild:
     case RuntimeOp::kRunBuild:
-    case RuntimeOp::kRepeat:
     case RuntimeOp::kElementDefault:
     case RuntimeOp::kDiscardedWrite:
     case RuntimeOp::kConstruct:

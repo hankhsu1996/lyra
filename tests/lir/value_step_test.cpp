@@ -79,8 +79,33 @@ TEST(ValueStepTest, AValueWithNothingToEndIsTrivial) {
   EXPECT_FALSE(NeedsEnd(t.unit, plain));
 }
 
-// A value the library holds is stepped by the library's entry for what it is
-// held as.
+// The same holds of an object of the library's own: one with nothing to end is
+// its bytes, so the library has no entry stepping it.
+TEST(ValueStepTest, ALibraryObjectWithNothingToEndIsTrivial) {
+  Types t;
+  const auto library = [&](support::LibraryDecl decl,
+                           std::vector<LibraryType::Arg> args) {
+    return t.unit.types.Intern(
+        Type{LibraryType{.decl = decl, .args = std::move(args)}});
+  };
+  for (const TypeId type :
+       {library(support::LibraryDecl::kStringView, {}),
+        library(support::LibraryDecl::kFormatArg, {}),
+        library(support::LibraryDecl::kResolvedNetDriver, {t.integral}),
+        library(support::LibraryDecl::kVariableReference, {t.integral}),
+        library(
+            support::LibraryDecl::kDesignation, {t.integral, t.integral})}) {
+    EXPECT_FALSE(NeedsEnd(t.unit, type));
+    for (const support::ValueStep step :
+         {support::ValueStep::kCopy, support::ValueStep::kRelocate,
+          support::ValueStep::kAssign, support::ValueStep::kEnd}) {
+      EXPECT_TRUE(Is<TrivialStep>(t.Step(type, step)));
+    }
+  }
+}
+
+// A value the library holds that has something to end is stepped by the
+// library's entry for what it is held as.
 TEST(ValueStepTest, ALibraryValueIsSteppedByTheLibrary) {
   Types t;
   for (const support::ValueStep step :
@@ -101,8 +126,8 @@ TEST(ValueStepTest, AValueHoldingSomethingToEndIsSteppedByItsGlue) {
   Types t;
   const TypeId named = t.Record(RecordKind::kStruct, {t.integral, t.string});
   const TypeId nested = t.Tuple({t.integral, named});
-  const TypeId elements = t.unit.types.Intern(
-      Type{UnpackedArrayType{.element_type = t.string, .size = 4}});
+  const TypeId elements =
+      t.unit.types.Intern(Type{ArrayType{.element = t.string, .size = 4}});
   const TypeId tagged =
       t.Record(RecordKind::kTaggedUnion, {t.integral, t.string});
   for (const TypeId type : {named, nested, elements, tagged}) {

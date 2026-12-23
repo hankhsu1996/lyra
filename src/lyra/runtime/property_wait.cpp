@@ -48,22 +48,6 @@ void PropertyEvaluation::Begin(
   Observe();
 }
 
-void PropertyEvaluation::Begin(
-    RuntimeEffects& effects, std::span<const Trigger* const> clocks,
-    std::span<const std::int64_t> clock_of_leaf,
-    std::span<const Trigger* const> read_between_ticks, Awaiter& waiting) {
-  Arrange(
-      effects, clocks.size() + read_between_ticks.size(), clock_of_leaf,
-      waiting);
-  for (const Trigger* trigger : clocks) {
-    Watch(*trigger);
-  }
-  for (const Trigger* trigger : read_between_ticks) {
-    Watch(*trigger);
-  }
-  Observe();
-}
-
 void PropertyEvaluation::Arrange(
     RuntimeEffects& effects, std::size_t places,
     std::span<const std::int64_t> clock_of_leaf, Awaiter& waiting) {
@@ -223,6 +207,18 @@ void PropertyEvaluationPool::Give(
   free_.push_back(std::move(evaluation));
 }
 
+PropertyEvaluationAwaiter::PropertyEvaluationAwaiter(
+    RuntimeEffects& effects, std::span<const Trigger> clocks,
+    std::span<const std::int64_t> clock_of_leaf,
+    std::span<const Trigger> read_between_ticks, PropertyEvaluationPool& pool,
+    std::span<const std::int64_t> program, const AssertionControl* control,
+    LocalContexts* contexts)
+    : Awaiter(OnResuming::kKeepsPendingReports),
+      pool_(&pool),
+      evaluation_(pool.Take(program, control, contexts)) {
+  evaluation_->Begin(effects, clocks, clock_of_leaf, read_between_ticks, *this);
+}
+
 PropertyEvaluationAwaiter::~PropertyEvaluationAwaiter() {
   pool_->Give(std::move(evaluation_));
 }
@@ -254,18 +250,6 @@ auto WaitOnPropertyEvaluation(
     std::span<const Trigger> read_between_ticks, PropertyEvaluationPool* pool,
     std::span<const std::int64_t> program, const AssertionControl* control,
     LocalContexts* contexts) -> PropertyEvaluationAwaiter {
-  return PropertyEvaluationAwaiter{
-      effects, clocks,  clock_of_leaf, read_between_ticks,
-      *pool,   program, control,       contexts};
-}
-
-auto WaitOnPropertyEvaluation(
-    RuntimeEffects& effects, std::span<const Trigger* const> clocks,
-    std::span<const std::int64_t> clock_of_leaf,
-    std::span<const Trigger* const> read_between_ticks,
-    PropertyEvaluationPool* pool, std::span<const std::int64_t> program,
-    const AssertionControl* control, LocalContexts* contexts)
-    -> PropertyEvaluationAwaiter {
   return PropertyEvaluationAwaiter{
       effects, clocks,  clock_of_leaf, read_between_ticks,
       *pool,   program, control,       contexts};

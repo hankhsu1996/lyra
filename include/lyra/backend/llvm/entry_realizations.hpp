@@ -67,10 +67,10 @@ struct ToldTypeMetadataAhead {};
 // since the net is the one holder that resolves a value's positions (LRM
 // 6.6.7).
 struct ToldTypeAndNetWitnessesAhead {};
-// A tuple, a union and a fixed-size unpacked array are their bytes laid out by
-// their type and nothing more, so a realization for one is told that type,
-// after its operands, once however many values of it it takes or builds, as a
-// generic function takes its type argument once. That holds where it reaches
+// A tuple, a union and an array are their bytes laid out by their type and
+// nothing more, so a realization for one is told that type, after its
+// operands, once however many values of it it takes or builds, as a generic
+// function takes its type argument once. That holds where it reaches
 // the value through a reference or a designation too, which name bytes lying
 // in something else. A value of another type it is handed is read with its
 // own.

@@ -296,10 +296,10 @@ void SpellType(const CompilationUnit& unit, TypeId type, std::string& out) {
             number(std::to_underlying(t.signedness));
             number(std::to_underlying(t.state_kind));
           },
-          [&](const UnpackedArrayType& t) {
+          [&](const ArrayType& t) {
             kind('A');
             number(t.size);
-            of(t.element_type);
+            of(t.element);
           },
           [&](const MachineCStringType&) { kind('c'); },
           [&](const MachineBoolType&) { kind('b'); },
@@ -311,11 +311,6 @@ void SpellType(const CompilationUnit& unit, TypeId type, std::string& out) {
           [&](const MachineFloatType& t) {
             kind('f');
             number(std::to_underlying(t.width));
-          },
-          [&](const MachineArrayType& t) {
-            kind('a');
-            number(t.size);
-            of(t.element);
           },
           [&](const MachineStructType& t) {
             kind('s');

@@ -79,10 +79,11 @@ class StepBody {
     return whole;
   }
 
-  // The element at the position `position` of the array lying at `whole`.
+  // The element at the position `position`, which lies within it, of the array
+  // lying at `whole`.
   [[nodiscard]] static auto Element(
       lir::Place whole, const lir::Operand& position) -> lir::Place {
-    whole.chain.emplace_back(lir::ElementProjection{.coordinates = {position}});
+    whole.chain.emplace_back(lir::IndexProjection{.index = position});
     return whole;
   }
 
@@ -357,8 +358,8 @@ auto UnitLowerer::BuildStepFunction(lir::TypeId type, support::ValueStep step)
   }
 
   // An array steps each element in turn, in position order, counted by a
-  // machine integer, which a step into the array reads as the ordinal it is.
-  if (const auto* array = stated.As<lir::UnpackedArrayType>()) {
+  // machine integer that stops at its length.
+  if (const auto* array = stated.As<lir::ArrayType>()) {
     const lir::TypeId position = out_.types.Intern(
         lir::Type{lir::MachineIntType{
             .width = lir::MachineIntWidth::k64,
@@ -389,7 +390,7 @@ auto UnitLowerer::BuildStepFunction(lir::TypeId type, support::ValueStep step)
             .condition = within, .if_true = each, .if_false = done});
     body.SetCurrent(each);
     part(
-        array->element_type, StepBody::Element(taken, index),
+        array->element, StepBody::Element(taken, index),
         made.transform([&](lir::Place to) {
           return StepBody::Element(std::move(to), index);
         }));

@@ -200,11 +200,11 @@ auto RetainedBy(
     -> std::vector<Retained>;
 
 // Whether the value the node `id` of `block` stands for already lies in
-// storage -- a place, a read of one that takes the value as it lies, a
-// constant of the unit, or what an execution completed with in the storage its
-// awaiter handed it -- rather than being made here. Bits lie at no address of
-// their own, so a read of them makes the value it answers, as a C++ read of a
-// bit-field does.
+// storage -- a place, a read or a move of one that takes the value as it lies,
+// a constant of the unit, or what an execution completed with in the storage
+// its awaiter handed it -- rather than being made here. Bits lie at no address
+// of their own, so a read of them makes the value it answers, as a C++ read of
+// a bit-field does.
 auto ValueLiesInStorage(const Block& block, ExprId id) -> bool;
 
 // Whether the node `id` of `block` lies in storage or is part of a value that

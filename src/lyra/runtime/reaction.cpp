@@ -34,36 +34,19 @@ namespace lyra::runtime {
 
 namespace {
 
-// Enrols each of `watched` for `waiting`, told as `told` says, on the place of
-// the trigger beside it.
-void EnrolEach(
-    std::span<WaitMembership> watched, Reaction& waiting, WritesTold told,
-    std::span<const Trigger> triggers) {
-  for (auto&& [membership, trigger] : std::views::zip(watched, triggers)) {
-    EnrolOnPlace(membership, Observer(&waiting), told, trigger);
-  }
-}
-
-void EnrolEach(
-    std::span<WaitMembership> watched, Reaction& waiting, WritesTold told,
-    std::span<const Trigger* const> triggers) {
-  for (auto&& [membership, trigger] : std::views::zip(watched, triggers)) {
-    EnrolOnPlace(membership, Observer(&waiting), told, *trigger);
-  }
-}
-
 // `reaction` waits from here on at the wait of `construct` on `triggers`, told
 // of the writes of each place as `told` says. What it watches is new, so the
 // order the reactions run in is ranked again.
-template <typename Triggers>
 void WaitsAt(
     void* reaction, ReactionWait construct, WritesTold told,
-    Triggers triggers) {
+    std::span<const Trigger> triggers) {
   Runtime& runtime = AsRuntime(current_runtime());
   Reaction& waiting = *static_cast<Reaction*>(reaction);
   const std::span<WaitMembership> watched =
       runtime.ReactionMemberships(triggers.size());
-  EnrolEach(watched, waiting, told, triggers);
+  for (auto&& [membership, trigger] : std::views::zip(watched, triggers)) {
+    EnrolOnPlace(membership, Observer(&waiting), told, trigger);
+  }
   waiting.WaitAt(construct, watched);
   runtime.MarkReactionOrderStale();
 }
@@ -299,10 +282,6 @@ void ReactionWaitsOn(void* reaction, std::span<const Trigger> triggers) {
   WaitsAt(reaction, ReactionWait::kEventControl, WritesTold::kEach, triggers);
 }
 
-void ReactionWaitsOn(void* reaction, std::span<const Trigger* const> triggers) {
-  WaitsAt(reaction, ReactionWait::kEventControl, WritesTold::kEach, triggers);
-}
-
 void ReactionWaitsPerChangeOnImplicitList(
     void* reaction, const AccessReport* report) {
   WaitsAt(
@@ -319,11 +298,6 @@ void ReactionWaitsPerIntervalOnImplicitList(
 
 void ReactionWaitsContinuouslyOn(
     void* reaction, std::span<const Trigger> triggers) {
-  WaitsAt(reaction, ReactionWait::kContinuous, WritesTold::kEach, triggers);
-}
-
-void ReactionWaitsContinuouslyOn(
-    void* reaction, std::span<const Trigger* const> triggers) {
   WaitsAt(reaction, ReactionWait::kContinuous, WritesTold::kEach, triggers);
 }
 

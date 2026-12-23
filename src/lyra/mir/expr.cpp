@@ -9,6 +9,7 @@
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/support/library_decl.hpp"
+#include "lyra/support/movability.hpp"
 
 namespace lyra::mir {
 
@@ -17,6 +18,18 @@ auto MakeAssignExpr(
   return Expr{
       .data = AssignExpr{.target = target, .value = value},
       .type = builtins.void_type};
+}
+
+auto ConsumeByCopyOrMove(const TypePool& types, ExprId place, TypeId type)
+    -> Expr {
+  switch (ValueMovability(types, type)) {
+    case support::Movability::kCopyable:
+      return MakeCopyExpr(place, type);
+    case support::Movability::kMovable:
+    case support::Movability::kImmovable:
+      return Expr{.data = MoveExpr{.operand = place}, .type = type};
+  }
+  throw InternalError("mir: unknown movability");
 }
 
 auto IsPlace(const ExprData& data) -> bool {

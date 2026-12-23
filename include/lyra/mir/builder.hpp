@@ -109,12 +109,12 @@ class Builder {
     return Read(LocalPlace(local, type));
   }
 
-  // What `*pointer` opens `pointer` as: a value, read where it names storage,
-  // as clang reads the operand of builtin `*p`, and an owner as the object
-  // C++ `*unique_ptr` enters `operator*` on.
+  // What `*pointer` opens `pointer` as: the storage itself where its type is
+  // taken so, and otherwise a value, read where it names storage.
   auto DerefOperand(const TypePool& types, ExprId pointer) -> ExprId {
-    return types.Get(Get(pointer).type).OwnsPointee() ? pointer
-                                                      : AsValue(types, pointer);
+    return types.Get(Get(pointer).type).DereferenceTakesStorage()
+               ? pointer
+               : AsValue(types, pointer);
   }
 
   // The storage the capability wrapper `wrapper` represents, holding a

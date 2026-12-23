@@ -92,7 +92,6 @@
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_callback.hpp"
 #include "lyra/support/library_decl.hpp"
-#include "lyra/support/movability.hpp"
 #include "lyra/support/scope_execution.hpp"
 #include "lyra/support/scope_kind.hpp"
 #include "lyra/support/start_kind.hpp"
@@ -3770,14 +3769,8 @@ void ConstructBaseFirst(
   for (const mir::LocalId id :
        prefix_local_ids.subspan(kParentPrefix.value + 1)) {
     const mir::TypeId ty = ctor_code.locals.Get(id).type;
-    const mir::ExprId local_ref = body.LocalPlace(id, ty);
-    if (unit.types.Get(ty).ValueMovability() ==
-        support::Movability::kCopyable) {
-      base_args.push_back(body.Read(local_ref));
-    } else {
-      base_args.push_back(body.Add(
-          mir::Expr{.data = mir::MoveExpr{.operand = local_ref}, .type = ty}));
-    }
+    base_args.push_back(body.Add(
+        mir::ConsumeByCopyOrMove(unit.types, body.LocalPlace(id, ty), ty)));
   }
   const mir::ExprId object = BuildObjectDeref(
       unit, body, body.ReadLocal(self, ctor_code.locals.Get(self).type));

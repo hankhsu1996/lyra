@@ -79,6 +79,12 @@ CodeGenModule::CodeGenModule(
       types_(*this),
       value_types_(*this, types_, unit),
       functions_(unit.functions.size()) {
+  for (const lir::FunctionId id : unit.functions.Ids()) {
+    const lir::Function& fn = unit.functions.Get(id);
+    if (fn.linkage == support::Linkage::kInternal) {
+      deferred_functions_.emplace(fn.name, id);
+    }
+  }
 }
 
 CodeGenModule::~CodeGenModule() = default;
@@ -95,13 +101,6 @@ auto CodeGenModule::Run(diag::DiagnosticSink& sink)
     }
   }
   if (sink.HasErrors()) return std::nullopt;
-  // Every function is declared before any body is generated, because a body may
-  // call one whose own body is generated later, including itself.
-  for (const lir::FunctionId id : unit_->functions.Ids()) {
-    const lir::Function& fn = unit_->functions.Get(id);
-    const auto in_function = diag::FailureContext::InFunction(fn.name, fn.span);
-    functions_.Append(DeclareCallable(id));
-  }
   for (const lir::StaticStorage& storage : unit_->static_storage) {
     if (auto defined = DefineSharedStorage(storage); !defined) {
       sink.Report(std::move(defined.error()));
@@ -110,19 +109,13 @@ auto CodeGenModule::Run(diag::DiagnosticSink& sink)
   // A body reads the storage it names, so storage this backend cannot lay out
   // is refused before any body is generated, as a closure is.
   if (sink.HasErrors()) return std::nullopt;
+  // A function another artifact may call is generated whoever calls it here;
+  // one of this artifact's alone, only once something refers to it.
   for (const lir::FunctionId id : unit_->functions.Ids()) {
-    const lir::Function& fn = unit_->functions.Get(id);
-    const auto in_function = diag::FailureContext::InFunction(fn.name, fn.span);
-    const profiling::TimeTraceScope traced(
-        "emit function", [&] { return fn.name; });
-    if (auto generated =
-            diag::WithFallbackSpan(CodeGenFunction(*this, id).Run(), fn.span);
-        !generated) {
-      sink.Report(std::move(generated.error()));
+    if (unit_->functions.Get(id).linkage != support::Linkage::kInternal) {
+      EmitFunction(id, sink);
     }
   }
-  // What follows reads every function above as generated.
-  if (sink.HasErrors()) return std::nullopt;
   value_types_.EmitDeclared();
   // Every class a value is built of states its tables.
   for (const lir::ClassId id : unit_->classes.Ids()) {
@@ -143,6 +136,7 @@ auto CodeGenModule::Run(diag::DiagnosticSink& sink)
   if (auto built = EmitSharedStorageConstruction(); !built) {
     sink.Report(std::move(built.error()));
   }
+  EmitDeferred(sink);
   if (sink.HasErrors()) return std::nullopt;
   if (CodeGenDebugInfo* const debug_info = ModuleDebugInfo();
       debug_info != nullptr) {
@@ -197,11 +191,27 @@ auto CodeGenModule::ExternalFunction(
         "llvm codegen: another module's function is declared at a type that "
         "is no function's -- please report this as a bug");
   }
-  return llvm::cast<llvm::Function>(
-      module_
-          ->getOrInsertFunction(
-              symbol, FunctionTypeOf(function->params, function->result))
-          .getCallee());
+  return GetOrCreateLLVMFunction(
+      symbol, FunctionTypeOf(function->params, function->result));
+}
+
+auto CodeGenModule::GetOrCreateLLVMFunction(
+    std::string_view name, llvm::FunctionType* type) -> llvm::Function* {
+  if (const auto deferred = deferred_functions_.find(name);
+      deferred != deferred_functions_.end()) {
+    deferred_functions_to_emit_.push_back(deferred->second);
+    deferred_functions_.erase(deferred);
+  }
+  auto* const named = llvm::cast<llvm::Function>(
+      module_->getOrInsertFunction(name, type).getCallee());
+  if (named->getFunctionType() != type) {
+    throw InternalError(
+        std::format(
+            "llvm codegen: {} is declared at two types -- please report this "
+            "as a bug",
+            name));
+  }
+  return named;
 }
 
 auto CodeGenModule::DeclareCallable(lir::FunctionId id) -> llvm::Function* {
@@ -211,9 +221,9 @@ auto CodeGenModule::DeclareCallable(lir::FunctionId id) -> llvm::Function* {
   for (const lir::ValueId param : fn.params) {
     params.push_back(fn.values.Get(param).type);
   }
-  llvm::Function* declared = llvm::Function::Create(
-      FunctionTypeOf(params, fn.result_type), LinkageOf(fn.linkage), fn.name,
-      module_.get());
+  llvm::Function* const declared =
+      GetOrCreateLLVMFunction(fn.name, FunctionTypeOf(params, fn.result_type));
+  declared->setLinkage(LinkageOf(fn.linkage));
   MarkBoolsAsCpp(declared);
   // A function no call can be unwound out of is `nounwind`, as clang marks a
   // `noexcept` one.
@@ -224,7 +234,34 @@ auto CodeGenModule::DeclareCallable(lir::FunctionId id) -> llvm::Function* {
 }
 
 auto CodeGenModule::UnitFunction(lir::FunctionId function) -> llvm::Function* {
-  return functions_.Get(function);
+  llvm::Function*& declared = functions_.at(function.value);
+  if (declared == nullptr) {
+    const lir::Function& fn = unit_->functions.Get(function);
+    const auto in_function = diag::FailureContext::InFunction(fn.name, fn.span);
+    declared = DeclareCallable(function);
+  }
+  return declared;
+}
+
+void CodeGenModule::EmitFunction(
+    lir::FunctionId id, diag::DiagnosticSink& sink) {
+  const lir::Function& fn = unit_->functions.Get(id);
+  const auto in_function = diag::FailureContext::InFunction(fn.name, fn.span);
+  const profiling::TimeTraceScope traced(
+      "emit function", [&] { return fn.name; });
+  if (auto generated =
+          diag::WithFallbackSpan(CodeGenFunction(*this, id).Run(), fn.span);
+      !generated) {
+    sink.Report(std::move(generated.error()));
+  }
+}
+
+void CodeGenModule::EmitDeferred(diag::DiagnosticSink& sink) {
+  while (!deferred_functions_to_emit_.empty()) {
+    const lir::FunctionId id = deferred_functions_to_emit_.back();
+    deferred_functions_to_emit_.pop_back();
+    EmitFunction(id, sink);
+  }
 }
 
 auto CodeGenModule::EmitSharedStorageConstruction() -> diag::Result<void> {
@@ -252,16 +289,8 @@ auto CodeGenModule::EmitSharedStorageConstruction() -> diag::Result<void> {
 
 auto CodeGenModule::CreateRuntimeFunction(
     llvm::FunctionType* type, std::string_view name) -> llvm::FunctionCallee {
-  if (const llvm::Function* declared = module_->getFunction(name);
-      declared != nullptr && declared->getFunctionType() != type) {
-    throw InternalError(
-        std::format(
-            "llvm codegen: {} is declared at two types -- please report this "
-            "as a bug",
-            name));
-  }
-  llvm::FunctionCallee entry = module_->getOrInsertFunction(name, type);
-  MarkBoolsAsCpp(llvm::cast<llvm::Function>(entry.getCallee()));
+  llvm::Function* const entry = GetOrCreateLLVMFunction(name, type);
+  MarkBoolsAsCpp(entry);
   return entry;
 }
 
@@ -451,6 +480,12 @@ auto CodeGenModule::BuildCallArg(
           [&](const PassWithWidth& with) -> diag::Result<void> {
             AppendExpandedArgs(builder, value, args);
             args.push_back(WidthArg(types_.RequiredIntegralShapeOf(with.type)));
+            return {};
+          },
+          [&](const PassWithCount& with) -> diag::Result<void> {
+            AppendExpandedArgs(builder, value, args);
+            args.push_back(
+                builder.getInt64(types_.LayoutOfArray(with.type).count));
             return {};
           }},
       mode);
@@ -733,8 +768,11 @@ auto CodeGenModule::ProductData(
   return std::move(out).Build();
 }
 
-auto CodeGenModule::UnpackedArrayData(
-    lir::TypeId type, const lir::ConstantArray& array) -> llvm::Constant* {
+// As clang emits an array constant (`EmitArrayConstant`): elements of one LLVM
+// type a stride apart are that type's array, which holds plain numbers as
+// their bytes; elements whose data differs in shape are placed one by one.
+auto CodeGenModule::ArrayData(lir::TypeId type, const lir::ConstantArray& array)
+    -> llvm::Constant* {
   const ArrayLayout& layout = types_.LayoutOfArray(type);
   if (layout.count != array.elements.size()) {
     throw InternalError(
@@ -743,9 +781,24 @@ auto CodeGenModule::UnpackedArrayData(
             "{} -- please report this as a bug",
             array.elements.size(), layout.count));
   }
+  std::vector<llvm::Constant*> elements;
+  elements.reserve(array.elements.size());
+  for (const lir::Constant& element : array.elements) {
+    elements.push_back(ValueData(layout.element, element));
+  }
+  const auto lies_at_the_stride = [&](llvm::Constant* element) {
+    llvm::Type* const common = elements.front()->getType();
+    return element->getType() == common &&
+           module_->getDataLayout().getTypeAllocSize(common) == layout.stride;
+  };
+  if (!elements.empty() && std::ranges::all_of(elements, lies_at_the_stride)) {
+    return llvm::ConstantArray::get(
+        llvm::ArrayType::get(elements.front()->getType(), elements.size()),
+        elements);
+  }
   ConstantRecord out(*context_, layout.storage.layout.size);
-  for (std::size_t i = 0; i < array.elements.size(); ++i) {
-    out.Place(i * layout.stride, ValueData(layout.element, array.elements[i]));
+  for (std::size_t i = 0; i < elements.size(); ++i) {
+    out.Place(i * layout.stride, elements[i]);
   }
   return std::move(out).Build();
 }
@@ -769,7 +822,7 @@ auto CodeGenModule::SpanData(const lir::ConstantSpan& span) -> llvm::Constant* {
   using View = value::ConstantSpan<std::byte>;
   const std::uint64_t count =
       unit_->types.Get(unit_->constants.Get(span.array).type)
-          .Get<lir::MachineArrayType>()
+          .Get<lir::ArrayType>()
           .size;
   ConstantRecord out(*context_, sizeof(View));
   out.Place(
@@ -784,7 +837,8 @@ auto CodeGenModule::DefineData(const lir::GlobalConstant& constant)
     -> llvm::GlobalVariable* {
   return DefineConstant(
       constant.symbol, ValueData(constant.type, constant.initializer),
-      LinkageOf(constant.linkage), llvm::Align(DataAlign(constant.type)));
+      LinkageOf(constant.linkage),
+      llvm::Align(types_.LayoutOf(constant.type).layout.align));
 }
 
 // Each value is laid out as a value of its type is held, so the program reads
@@ -845,23 +899,7 @@ auto CodeGenModule::ValueData(lir::TypeId type, const lir::Constant& value)
             }
             return ProductData(type, c);
           },
-          [&](const lir::ConstantArray& c) -> llvm::Constant* {
-            if (unit_->types.Get(type).Is<lir::UnpackedArrayType>()) {
-              return UnpackedArrayData(type, c);
-            }
-            const lir::TypeId element_type =
-                unit_->types.Get(type).Get<lir::MachineArrayType>().element;
-            std::vector<llvm::Constant*> elements;
-            elements.reserve(c.elements.size());
-            for (const lir::Constant& element : c.elements) {
-              elements.push_back(ValueData(element_type, element));
-            }
-            llvm::Type* element_ty = elements.empty()
-                                         ? llvm::Type::getInt8Ty(*context_)
-                                         : elements.front()->getType();
-            return llvm::ConstantArray::get(
-                llvm::ArrayType::get(element_ty, elements.size()), elements);
-          },
+          [&](const lir::ConstantArray& c) { return ArrayData(type, c); },
           [&](const lir::ConstantSpan& c) { return SpanData(c); },
           [&](const lir::ConstantNull&) -> llvm::Constant* {
             return llvm::ConstantPointerNull::get(types_.Ptr());
@@ -940,19 +978,6 @@ auto CodeGenModule::AddressOf(const lir::Referent& referent)
             return NameConstant(r.text);
           }},
       referent);
-}
-
-// A structure of the library is aligned as the library declares it, and so is
-// an array of them; every other value as its type lays it out.
-auto CodeGenModule::DataAlign(lir::TypeId type) -> std::uint64_t {
-  const lir::Type& held = unit_->types.Get(type);
-  const auto* array = held.As<lir::MachineArrayType>();
-  const lir::Type& element =
-      array != nullptr ? unit_->types.Get(array->element) : held;
-  if (const auto* library = element.As<lir::LibraryType>()) {
-    return LayoutOfLibraryRecord(library->decl).layout.align;
-  }
-  return types_.LayoutOf(type).layout.align;
 }
 
 auto CodeGenModule::DeclarationOf(lir::TypeId type) const -> Declared {
@@ -1301,11 +1326,8 @@ auto CodeGenModule::ValueFunction(const std::string& symbol)
     -> llvm::Function* {
   llvm::Type* const result = types_.Void();
   llvm::Type* const object = types_.Ptr();
-  return llvm::cast<llvm::Function>(
-      module_
-          ->getOrInsertFunction(
-              symbol, llvm::FunctionType::get(result, {object}, false))
-          .getCallee());
+  return GetOrCreateLLVMFunction(
+      symbol, llvm::FunctionType::get(result, {object}, false));
 }
 
 void CodeGenModule::BeginParts(
@@ -1598,7 +1620,7 @@ auto CodeGenModule::GetAddrOfConstant(lir::ConstantId constant)
   auto* defined = new llvm::GlobalVariable(
       *module_, value->getType(), true, llvm::GlobalValue::PrivateLinkage,
       value, std::format("constant.{}", constant.value));
-  defined->setAlignment(llvm::Align(DataAlign(decl.type)));
+  defined->setAlignment(llvm::Align(types_.LayoutOf(decl.type).layout.align));
   constants_.emplace(constant, defined);
   return defined;
 }
@@ -1612,7 +1634,7 @@ auto CodeGenModule::CreateUnnamedGlobalFrom(
       *module_, data->getType(), true, llvm::GlobalValue::PrivateLinkage, data,
       "aggregate.data");
   defined->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
-  defined->setAlignment(llvm::Align(DataAlign(type)));
+  defined->setAlignment(llvm::Align(types_.LayoutOf(type).layout.align));
   return defined;
 }
 

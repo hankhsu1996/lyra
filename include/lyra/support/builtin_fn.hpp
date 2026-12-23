@@ -1769,6 +1769,9 @@ enum class BuiltinFn : std::uint16_t {
   kTruncate,
   kToBits,
   kFromBits,
+  // A `String`'s characters read where they lie, for as long as the string
+  // holds them, the string its receiver.
+  kStringView,
   // The accessor a DPI-C conversion reads a string through (LRM
   // 35.5.6): it borrows a `String` as a NUL-terminated C string valid for the
   // owning string's lifetime, and takes that string as its receiver.
@@ -2138,6 +2141,10 @@ enum class OperandReading : std::uint8_t {
   // crosses: the array's type states its index type. Only an entry acting on
   // an associative array reads an operand so (LRM 7.8).
   kKey,
+  // A run of values one after another the entry reads as a C++ function reads a
+  // `std::span`, whatever holds them: where the first lies and how many there
+  // are.
+  kElements,
   // A count, a flag, a code address, storage the entry acts on, or a value or
   // an object of one of the library's own types: what the entry reads as the
   // thing it is.

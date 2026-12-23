@@ -32,8 +32,10 @@ class Type;
 //   pointer ends, and the storage then given back, as rustc's drop
 //   elaboration writes a `Box`'s drop out where it is dropped rather than
 //   calling a function per pointee;
-// - deleted: no such step, for a value that has none: an owning pointer is
-//   never copied, and a closure is ended where it lies and never relocated.
+// - deleted: no such step, for a value that has none: an owning pointer and an
+//   object whose declaration states no copy are never copied, and a closure and
+//   an object whose declaration states no move are ended where they lie and
+//   never relocated.
 struct TrivialStep {};
 struct LibraryStep {
   support::RuntimeObject object;
@@ -51,8 +53,8 @@ using StepKind = std::variant<
 [[nodiscard]] auto IsScalar(const Type& type) -> bool;
 
 // Whether a value of `type` is the bytes its type lays out -- a tuple, a
-// structure, a union of either kind, a fixed-size unpacked array -- which
-// state nothing of it, so whatever holds one is told the type beside it.
+// structure, a union of either kind, an array -- which state nothing of it, so
+// whatever holds one is told the type beside it.
 [[nodiscard]] auto IsLaidOutByItsType(const Type& type) -> bool;
 
 // Whether ending a value of `type` does anything: it holds something the
@@ -67,6 +69,15 @@ using StepKind = std::variant<
 [[nodiscard]] auto StepOf(
     const CompilationUnit& unit, TypeId type, support::ValueStep step)
     -> StepKind;
+
+// Whether a value of `type` can be copied.
+[[nodiscard]] auto HasCopy(const CompilationUnit& unit, TypeId type) -> bool;
+
+// Whether a value of `type` can be moved and not copied, as C++ calls a type
+// move-only. Whatever takes one by value owns it from there and ends it. Any
+// other is lent: its taker copies what it keeps, and one that can be neither
+// copied nor moved is ended by whoever built it, where it was built.
+[[nodiscard]] auto IsMoveOnly(const CompilationUnit& unit, TypeId type) -> bool;
 
 // The function `unit` states for `step` of `type`, which a table describing
 // the type names. A value laid out by its type has one for each step in every

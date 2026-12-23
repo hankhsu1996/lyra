@@ -51,8 +51,7 @@ class PropertyEvaluation {
   ~PropertyEvaluation() = default;
 
   // A reach begins, whose process waits at `waiting`: watches each place of
-  // `clocks` and of `read_between_ticks` from what it holds now, the leaves
-  // laid out in one array or each where its builder left it. The leaf of
+  // `clocks` and of `read_between_ticks` from what it holds now. The leaf of
   // `clocks` at one position is of the clocking event of the property's clock
   // `clock_of_leaf` names at it. The attempt matures as its closure is
   // committed to `Attempts()`, and its first evaluation is at the next tick of
@@ -61,10 +60,6 @@ class PropertyEvaluation {
       RuntimeEffects& effects, std::span<const Trigger> clocks,
       std::span<const std::int64_t> clock_of_leaf,
       std::span<const Trigger> read_between_ticks, Awaiter& waiting);
-  void Begin(
-      RuntimeEffects& effects, std::span<const Trigger* const> clocks,
-      std::span<const std::int64_t> clock_of_leaf,
-      std::span<const Trigger* const> read_between_ticks, Awaiter& waiting);
 
   // The reach is over, answered or not: nothing it watched or queued is left,
   // and its attempt ends wherever it stands.
@@ -159,19 +154,12 @@ class PropertyEvaluationPool {
 // violation reports at, and an expect is neither.
 class PropertyEvaluationAwaiter final : public Awaiter {
  public:
-  template <class Leaf>
   PropertyEvaluationAwaiter(
-      RuntimeEffects& effects, std::span<Leaf> clocks,
+      RuntimeEffects& effects, std::span<const Trigger> clocks,
       std::span<const std::int64_t> clock_of_leaf,
-      std::span<Leaf> read_between_ticks, PropertyEvaluationPool& pool,
+      std::span<const Trigger> read_between_ticks, PropertyEvaluationPool& pool,
       std::span<const std::int64_t> program, const AssertionControl* control,
-      LocalContexts* contexts)
-      : Awaiter(OnResuming::kKeepsPendingReports),
-        pool_(&pool),
-        evaluation_(pool.Take(program, control, contexts)) {
-    evaluation_->Begin(
-        effects, clocks, clock_of_leaf, read_between_ticks, *this);
-  }
+      LocalContexts* contexts);
   PropertyEvaluationAwaiter(const PropertyEvaluationAwaiter&) = delete;
   auto operator=(const PropertyEvaluationAwaiter&)
       -> PropertyEvaluationAwaiter& = delete;
@@ -203,22 +191,14 @@ class PropertyEvaluationAwaiter final : public Awaiter {
 // The wait of an expect statement whose property is `program`, under the
 // statement's `control`, holding an evaluation of `pool`, the statement's, and
 // numbering its local variable contexts in `contexts`, the pool of the body it
-// is written in. The leaves are read here and not kept, laid out in one array
-// or each where its builder left it, those of `clocks` each of the clock
-// `clock_of_leaf` names at its position.
+// is written in. The leaves are read here and not kept, those of `clocks` each
+// of the clock `clock_of_leaf` names at its position.
 auto WaitOnPropertyEvaluation(
     RuntimeEffects& effects, std::span<const Trigger> clocks,
     std::span<const std::int64_t> clock_of_leaf,
     std::span<const Trigger> read_between_ticks, PropertyEvaluationPool* pool,
     std::span<const std::int64_t> program, const AssertionControl* control,
     LocalContexts* contexts) -> PropertyEvaluationAwaiter;
-auto WaitOnPropertyEvaluation(
-    RuntimeEffects& effects, std::span<const Trigger* const> clocks,
-    std::span<const std::int64_t> clock_of_leaf,
-    std::span<const Trigger* const> read_between_ticks,
-    PropertyEvaluationPool* pool, std::span<const std::int64_t> program,
-    const AssertionControl* control, LocalContexts* contexts)
-    -> PropertyEvaluationAwaiter;
 
 }  // namespace lyra::runtime
 

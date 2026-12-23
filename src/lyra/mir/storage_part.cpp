@@ -341,9 +341,14 @@ auto NamesAConstant(const ExprData& data) -> bool {
 
 auto ValueLiesInStorage(const Block& block, ExprId id) -> bool {
   const ExprData& data = block.exprs.Get(id).data;
+  const auto lies_at = [&](ExprId place) {
+    return !std::holds_alternative<SliceExpr>(block.exprs.Get(place).data);
+  };
   if (const auto* read = std::get_if<CopyExpr>(&data)) {
-    return !std::holds_alternative<SliceExpr>(
-        block.exprs.Get(read->place).data);
+    return lies_at(read->place);
+  }
+  if (const auto* move = std::get_if<MoveExpr>(&data)) {
+    return lies_at(move->operand);
   }
   return IsPlace(data) || NamesAConstant(data) ||
          std::holds_alternative<AwaitExpr>(data);
@@ -612,8 +617,8 @@ class RetainedWalk {
   }
 
   // A value made by the node `node` of `in`. One that lies in storage already
-  // -- a read of a place taking the value as it lies, a constant, what an
-  // execution completed with -- is that storage's.
+  // -- a read or a move of a place taking the value as it lies, a constant,
+  // what an execution completed with -- is that storage's.
   void Made(const Block& in, ExprId node, bool chosen) {
     if (!ValueLiesInStorage(in, node)) {
       found_.push_back(
@@ -623,6 +628,9 @@ class RetainedWalk {
     }
     if (const auto* read = std::get_if<CopyExpr>(&in.exprs.Get(node).data)) {
       LiesIn(in, read->place, chosen);
+    } else if (
+        const auto* move = std::get_if<MoveExpr>(&in.exprs.Get(node).data)) {
+      LiesIn(in, move->operand, chosen);
     }
   }
 

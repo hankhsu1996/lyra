@@ -401,6 +401,7 @@ auto StatedAsRead(
     case support::OperandReading::kBits:
     case support::OperandReading::kNumber:
     case support::OperandReading::kTyped:
+    case support::OperandReading::kElements:
     case support::OperandReading::kMachine:
       return operand;
   }

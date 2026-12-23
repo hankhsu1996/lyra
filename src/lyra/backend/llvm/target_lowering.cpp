@@ -129,8 +129,9 @@ auto TargetLowering::StatedOperands(const lir::CallInstr& call) const
 
 auto TargetLowering::CallFormOf(
     const lir::CallInstr& call, lir::TypeId result_type) const -> CallForm {
+  // A value held as the address of its storage is the address it is handed.
   if (std::holds_alternative<lir::ConstructTarget>(call.target) &&
-      unit_->types.Get(result_type).IsMoveOnly()) {
+      unit_->types.Get(result_type).IsOwnedStorageAddress()) {
     return ForwardedOperand{};
   }
   if (const auto* builtin = std::get_if<lir::BuiltinTarget>(&call.target)) {
@@ -337,8 +338,8 @@ auto TargetLowering::ElementStepOf(
   const auto no_element = [&](lir::TypeId element) {
     return NoElementCall(unit_->types, element, access);
   };
-  if (const auto* array = stated.As<lir::UnpackedArrayType>()) {
-    return StepWithinArray{.no_element = no_element(array->element_type)};
+  if (const auto* array = stated.As<lir::ArrayType>()) {
+    return StepWithinArray{.no_element = no_element(array->element)};
   }
   auto domain = RealizedDomainOf(*unit_, container);
   if (!domain) {
@@ -622,10 +623,10 @@ auto TargetLowering::ConstructionOf(
                 "llvm codegen: a closure is built by an instruction of its "
                 "own, never by a construction -- please report this as a bug");
           },
-          // A fixed-size unpacked array's type fixes how many elements it has,
-          // so the unit it repeats is all it is built over; one built of every
-          // element is an aggregate, never a construction.
-          [&](const lir::UnpackedArrayType&) -> Built {
+          // An array's type fixes how many elements it has, so the unit it
+          // repeats is all it is built over; one built of every element is an
+          // aggregate, never a construction.
+          [&](const lir::ArrayType&) -> Built {
             return entry_over(
                 support::ValueDomain::kLaidOut, result, RuntimeOp::kRepeat);
           },
@@ -705,7 +706,6 @@ auto TargetLowering::ConstructionOf(
 
           // Aggregates this layer lays out itself, and the code address of a
           // body.
-          [&](const lir::MachineArrayType&) -> Built { return no_construct(); },
           [&](const lir::MachineStructType&) -> Built {
             return no_construct();
           },

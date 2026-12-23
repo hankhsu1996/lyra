@@ -176,16 +176,17 @@ auto CanBeTakenWhole(
     const mir::CompilationUnit& unit, const mir::Block& block,
     mir::ExprId operand, TakenAs taken) -> bool {
   const mir::Expr& expr = block.exprs.Get(operand);
-  const mir::Type& type = unit.types.Get(expr.type);
+  const support::Movability movability =
+      mir::ValueMovability(unit.types, expr.type);
   switch (taken) {
     case TakenAs::kValue:
     case TakenAs::kHandedOver:
     case TakenAs::kInPlace:
-      return !mir::IsPlace(expr.data) && IsMovable(type.ValueMovability());
+      return !mir::IsPlace(expr.data) && IsMovable(movability);
     // A pointer a dereference opens is read out of the temporary, never moved
     // out of it, since the dereference reaches what it points to in place.
     case TakenAs::kAsItIs:
-      return !mir::IsPlace(expr.data) && IsCopyable(type.ValueMovability());
+      return !mir::IsPlace(expr.data) && IsCopyable(movability);
     case TakenAs::kSuspendedOn:
     case TakenAs::kApart:
       return false;
@@ -739,10 +740,17 @@ class BodyTemporaries {
         KeptAt(rebuild.From(), operand));
     const mir::TypeId type = rebuild.From().exprs.Get(operand).type;
     if (taken != TakenAs::kAsItIs ||
-        mir::DereferenceTakesStorage(unit_->types.Get(type))) {
+        unit_->types.Get(type).DereferenceTakesStorage()) {
       return kept;
     }
-    return rebuild.Add(mir::MakeCopyExpr(kept, type));
+    return TakenOut(rebuild, kept, type);
+  }
+
+  // The value of `type` the temporary at `kept` holds, taken out of it by the
+  // one read it is made for.
+  auto TakenOut(BlockRebuild& rebuild, mir::ExprId kept, mir::TypeId type)
+      -> mir::ExprId {
+    return rebuild.Add(mir::ConsumeByCopyOrMove(unit_->types, kept, type));
   }
 
   // `operand` carried over as a value read: one made in a temporary is read
@@ -752,8 +760,7 @@ class BodyTemporaries {
     if (!MakesAValueItHolds(rebuild.From(), operand)) {
       return held;
     }
-    return rebuild.Add(
-        mir::MakeCopyExpr(held, rebuild.From().exprs.Get(operand).type));
+    return TakenOut(rebuild, held, rebuild.From().exprs.Get(operand).type);
   }
 
   // Whether `operand`, read as a value, has to be taken into a temporary of
@@ -783,11 +790,11 @@ class BodyTemporaries {
         [[fallthrough]];
       case TakenAs::kValue:
         if (before_a_step && TakenFirst(rebuild, operand)) {
-          return rebuild.Add(
-              mir::MakeCopyExpr(
-                  Temporary(
-                      rebuild, operand, [&] { return rebuild.Expr(operand); }),
-                  type));
+          return TakenOut(
+              rebuild,
+              Temporary(
+                  rebuild, operand, [&] { return rebuild.Expr(operand); }),
+              type);
         }
         return Value(rebuild, operand);
       // What is bound where it lies is formed where it is used -- a place
@@ -808,8 +815,7 @@ class BodyTemporaries {
   }
 
   // What `read`, a node of the block `rebuild` builds from, makes, held in a
-  // temporary the evaluation in progress declares and read out of it, as a
-  // copy where a copy holds the whole of it and moved out of it otherwise. It
+  // temporary the evaluation in progress declares and read out of it once. It
   // is taken ahead of what a later operand does, so a value `read` is entered
   // on is held first in its turn, even a read of a place: what `read` answers
   // into it -- the C string of a string -- is then the value it had when taken,
@@ -840,11 +846,7 @@ class BodyTemporaries {
       return made.has_value() ? rebuild.Add(*std::move(made))
                               : rebuild.Expr(read);
     });
-    if (IsCopyable(unit_->types.Get(type).ValueMovability())) {
-      return rebuild.Add(mir::MakeCopyExpr(kept, type));
-    }
-    return rebuild.Add(
-        mir::Expr{.data = mir::MoveExpr{.operand = kept}, .type = type});
+    return TakenOut(rebuild, kept, type);
   }
 
   // `operand`, a node of the block `rebuild` builds from taken as `taken`,
@@ -1054,8 +1056,8 @@ class BodyTemporaries {
               case mir::OperandUse::kObject:
                 return true;
               case mir::OperandUse::kPointer:
-                return mir::DereferenceTakesStorage(
-                    unit_->types.Get(rebuild.From().exprs.Get(operand).type));
+                return unit_->types.Get(rebuild.From().exprs.Get(operand).type)
+                    .DereferenceTakesStorage();
               case mir::OperandUse::kValue:
               case mir::OperandUse::kRead:
                 return false;

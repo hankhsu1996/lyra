@@ -556,18 +556,14 @@ static_assert(sizeof(Reaction) == 64);
 // wait of the same name would: on `triggers`, as an event control (LRM 9.4.2);
 // on the implicit list `report` settled, told each change or the net change of
 // an interval (LRM 9.2.2.2.1); or on `triggers` as a continuous process (LRM
-// 4.9.1). The triggers are read here and not kept, laid out in one array or
-// each where its builder left it.
+// 4.9.1). The triggers are read here and not kept.
 void ReactionWaitsOn(void* reaction, std::span<const Trigger> triggers);
-void ReactionWaitsOn(void* reaction, std::span<const Trigger* const> triggers);
 void ReactionWaitsPerChangeOnImplicitList(
     void* reaction, const AccessReport* report);
 void ReactionWaitsPerIntervalOnImplicitList(
     void* reaction, const AccessReport* report);
 void ReactionWaitsContinuouslyOn(
     void* reaction, std::span<const Trigger> triggers);
-void ReactionWaitsContinuouslyOn(
-    void* reaction, std::span<const Trigger* const> triggers);
 
 // Every reaction of the run and the memberships of each one's wait, each in
 // storage that never moves, made a page at a time so that a design of millions

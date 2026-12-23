@@ -487,7 +487,7 @@ void VerifyRvalue(
           [&](const AggregateInstr& built) {
             const auto positions = [&]() -> std::optional<std::uint64_t> {
               if (const auto* array =
-                      unit.types.Get(result_type).As<UnpackedArrayType>()) {
+                      unit.types.Get(result_type).As<ArrayType>()) {
                 return array->size;
               }
               return ProductElements(unit, result_type)
@@ -530,8 +530,8 @@ void VerifyRvalue(
               }
             }
           },
-          [](const ArrayInstr&) {}, [](const BinaryInstr&) {},
-          [](const UnaryInstr&) {}, [](const VariableStorageInstr&) {},
+          [](const BinaryInstr&) {}, [](const UnaryInstr&) {},
+          [](const VariableStorageInstr&) {},
           [&](const UseInstr& use) {
             if (OperandType(fn, use.operand) != result_type) {
               throw InternalError(

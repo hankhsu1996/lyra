@@ -24,8 +24,8 @@ namespace lyra::backend::llvm_backend {
 // How one argument of a call crosses to its callee, the role rustc gives
 // `PassMode`: the value as it is; the value and what its type states to a
 // callee reading its bits, or reading it as a number; the value and the
-// constant of a type the callee keeps and acts on; or the value and how wide
-// an integral type is.
+// constant of a type the callee keeps and acts on; the value and how wide an
+// integral type is; or where an array lies and how many elements it has.
 struct PassDirect {};
 struct PassWithExtent {
   lir::TypeId type;
@@ -39,8 +39,12 @@ struct PassWithType {
 struct PassWithWidth {
   lir::TypeId type;
 };
+struct PassWithCount {
+  lir::TypeId type;
+};
 using PassMode = std::variant<
-    PassDirect, PassWithExtent, PassWithShape, PassWithType, PassWithWidth>;
+    PassDirect, PassWithExtent, PassWithShape, PassWithType, PassWithWidth,
+    PassWithCount>;
 
 // What a callee is told of a type no argument is a value of: the constant of a
 // type it keeps and acts on, how wide an integral type is and whether it
@@ -138,7 +142,8 @@ struct Realization {
 };
 
 // What `operand` is held to by being read as `reading`: an ordinal is stated as
-// a position, and an operand read as the thing it is is no integral value.
+// a position, a run of elements is an array or a view of one, and an operand
+// read as the thing it is is no integral value.
 void RequireReadAs(
     const lir::TypePool& types, support::OperandReading reading,
     lir::TypeId operand);
@@ -151,7 +156,8 @@ auto PassModeOf(support::OperandReading reading, lir::TypeId operand)
 
 // The same, told of the value the operand carries. An integral value crosses as
 // the address of its bytes, so a reference to one read as bits or as a number
-// crosses as that value does.
+// crosses as that value does; and a view is where a run lies and its count
+// already, so one crosses as it is.
 auto CrossingModeOf(
     const lir::TypePool& types, support::OperandReading reading,
     lir::TypeId operand) -> PassMode;

@@ -156,8 +156,9 @@ auto CallCanUnwind(
           [](const BuiltinTarget& builtin) {
             return support::RuntimeEntryOf(builtin.fn).can_unwind;
           },
+          // Building a value held as the address it is handed runs nothing.
           [&](const ConstructTarget&) {
-            return !unit.types.Get(answer).IsMoveOnly();
+            return !unit.types.Get(answer).IsOwnedStorageAddress();
           },
           [](const CreationTarget&) { return false; },
           // Landing, answering the part and telling what moved only move

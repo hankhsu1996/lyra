@@ -61,13 +61,6 @@ StandingAwaiter::StandingAwaiter(std::span<const Trigger> triggers)
     : StandingAwaiter(triggers, WritesTold::kEach) {
 }
 
-StandingAwaiter::StandingAwaiter(std::span<const Trigger* const> triggers)
-    : WatchingAwaiter(OnResuming::kFlushesPendingReports, triggers.size()) {
-  for (const Trigger* trigger : triggers) {
-    EnrolOnLeaf(*trigger);
-  }
-}
-
 StandingAwaiter::StandingAwaiter(
     std::span<const Trigger> triggers, WritesTold told)
     : WatchingAwaiter(OnResuming::kFlushesPendingReports, triggers.size()) {
@@ -119,15 +112,6 @@ ContinuousAwaiter::ContinuousAwaiter(
       waiting_(&waiting) {
   for (const Trigger& trigger : triggers) {
     EnrolOnLeaf(trigger);
-  }
-}
-
-ContinuousAwaiter::ContinuousAwaiter(
-    ProcessExecution& waiting, std::span<const Trigger* const> triggers)
-    : WatchingAwaiter(OnResuming::kKeepsPendingReports, triggers.size()),
-      waiting_(&waiting) {
-  for (const Trigger* trigger : triggers) {
-    EnrolOnLeaf(*trigger);
   }
 }
 
@@ -220,10 +204,6 @@ auto WaitOn(std::span<const Trigger> triggers) -> StandingAwaiter {
   return StandingAwaiter{triggers};
 }
 
-auto WaitOn(std::span<const Trigger* const> triggers) -> StandingAwaiter {
-  return StandingAwaiter{triggers};
-}
-
 // Each wait is made where the procedure begins, before it first runs, by the
 // thread the procedure runs as, which from then on runs combinational logic
 // in the dialect the wait states.
@@ -242,11 +222,6 @@ auto WaitPerIntervalOnImplicitList(const AccessReport* report)
 }
 
 auto WaitContinuouslyOn(std::span<const Trigger> triggers)
-    -> ContinuousAwaiter {
-  return ContinuousAwaiter{current_runtime().RunningThread(), triggers};
-}
-
-auto WaitContinuouslyOn(std::span<const Trigger* const> triggers)
     -> ContinuousAwaiter {
   return ContinuousAwaiter{current_runtime().RunningThread(), triggers};
 }
