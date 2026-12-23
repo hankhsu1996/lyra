@@ -7,7 +7,6 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/lowering/hir_to_mir/associative_bodies.hpp"
-#include "lyra/lowering/hir_to_mir/bound_free_conversion.hpp"
 #include "lyra/lowering/hir_to_mir/container_bodies.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/integral_bodies.hpp"
@@ -53,10 +52,6 @@ auto MakeTypeOperationBody(
     return std::nullopt;
   }
   switch (*kind) {
-    case mir::TypeOperationKind::kToBoundFree:
-      return BuildToBoundFreeBody(unit, type);
-    case mir::TypeOperationKind::kFromBoundFree:
-      return BuildFromBoundFreeBody(unit, type);
     // A fixed-size array's operations are an array's, built as every array's
     // are over its elements, and a tuple's are each component's in turn.
     case mir::TypeOperationKind::kStructural:

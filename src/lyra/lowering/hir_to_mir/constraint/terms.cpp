@@ -1300,7 +1300,7 @@ auto TermOf(const ConstraintWriter& w, hir::ExprId id)
                 lowerer, at, e, MirTypeOf(w, id)));
           },
           [&](const hir::AssignmentPatternExpr& e) {
-            return term_of(LowerHirAssignmentPatternExpr(
+            return term_of(LowerHirIntegralAssignmentPatternExpr(
                 lowerer, at, e, MirTypeOf(w, id)));
           },
           [&](const hir::AssignmentPatternReplicationExpr& e) {

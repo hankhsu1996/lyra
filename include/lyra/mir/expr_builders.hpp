@@ -243,6 +243,26 @@ template <typename Into, typename ReadPositions>
           .type = unit.builtins.source_location});
 }
 
+// No place, as the value of the library's location type, each step added to
+// `into`: what an operation that was handed none hands on, so what it fails at
+// is reported at the place already bound.
+template <typename Into>
+[[nodiscard]] auto BuildNoSourceLocation(
+    const CompilationUnit& unit, Into& into) -> ExprId {
+  const ExprId no_record = into.Add(
+      Expr{
+          .data = NullLiteral{},
+          .type = unit.types.Intern(
+              Type{PointerType{
+                  .pointee = unit.builtins.source_location_record,
+                  .ownership = PointerOwnership::kBorrowed,
+                  .mutability = support::Mutability::kReadOnly}})});
+  return into.Add(
+      Expr{
+          .data = CastExpr{.operand = no_record},
+          .type = unit.builtins.source_location});
+}
+
 // A value of `type` whose bits are `value`, added to `block`: that constant,
 // or, where the type is too large for a frame and the value is one scalar
 // above a few bits, the extension of the constant those bits are.

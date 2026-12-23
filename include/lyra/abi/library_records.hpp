@@ -61,6 +61,7 @@ constexpr void ForEachLibraryRecord(const Visit& visit) {
   visit.template operator()<value::AssociativeArrayCore>(
       Decl::kAssociativeArray);
   visit.template operator()<value::Recycler>(Decl::kRecycler);
+  visit.template operator()<value::QueueBounds>(Decl::kQueueBounds);
   visit.template operator()<value::LeaseCount>(Decl::kLeaseCount);
 }
 

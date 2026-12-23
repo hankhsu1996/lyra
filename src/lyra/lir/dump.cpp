@@ -137,7 +137,13 @@ class LirDumper {
       Line(std::format("base: {}", FormatType(*cls.base)));
     }
     for (std::size_t i = 0; i < cls.members.size(); ++i) {
-      Line(std::format("member[{}] : {}", i, FormatType(cls.members[i].type)));
+      const Member& member = cls.members[i];
+      Line(
+          std::format(
+              "member[{}] : {}{}", i, FormatType(member.type),
+              member.initializer.has_value()
+                  ? std::format(" = fn{}()", member.initializer->value)
+                  : std::string{}));
     }
     for (const DispatchedBehavior& dispatched : cls.dispatch) {
       Line(

@@ -950,6 +950,8 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_dpi_open_array_make", &lyra_rt_dpi_open_array_make);
   add("lyra_rt_dpi_open_array_data", &lyra_rt_dpi_open_array_data);
   add("lyra_rt_dpi_open_array_handle", &lyra_rt_dpi_open_array_handle);
+  add("lyra_rt_source_location_scope_make",
+      &lyra_rt_source_location_scope_make);
   add("lyra_rt_string_destroy", &lyra_rt_string_destroy);
   add("lyra_rt_bitvec_destroy", &lyra_rt_bitvec_destroy);
   add("lyra_rt_byte_string_destroy", &lyra_rt_byte_string_destroy);
@@ -978,6 +980,8 @@ void BindValueEntries(const auto& add) {
       &lyra_rt_property_evaluation_wait_destroy);
   add("lyra_rt_dpi_open_array_destroy", &lyra_rt_dpi_open_array_destroy);
   add("lyra_rt_memory_words_destroy", &lyra_rt_memory_words_destroy);
+  add("lyra_rt_source_location_scope_destroy",
+      &lyra_rt_source_location_scope_destroy);
   add("lyra_rt_channel_cancellation_destroy",
       &lyra_rt_channel_cancellation_destroy);
   add("lyra_rt_shared_pointer_destroy", &lyra_rt_shared_pointer_destroy);

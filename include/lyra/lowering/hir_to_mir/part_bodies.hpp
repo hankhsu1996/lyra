@@ -50,11 +50,11 @@ struct Handed {
   }
 };
 
-// The body `body` of `type`, made the first time it is asked for and shared by
-// every part of that type the unit describes; a body nothing asks for is never
-// made.
+// The body `body` of a part declared at `declared`, made the first time it is
+// asked for and shared by every part the unit describes whose type is that one
+// but for the bounds of its queues; a body nothing asks for is never made.
 [[nodiscard]] auto PartBodyOf(
-    UnitLowerer& owner, hir::TypeId type, PartBody body) -> mir::CallableId;
+    UnitLowerer& owner, hir::TypeId declared, PartBody body) -> mir::CallableId;
 
 // Whether a part of type `type` is itself one a write from a reader lands a
 // value on whole (LRM 38.34, Table 38-3): an integral value, a real or a

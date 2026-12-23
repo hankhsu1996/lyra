@@ -117,10 +117,6 @@ class ConcreteDomain {
   // zero leaves it as it is (LRM 11.4.14.2).
   [[nodiscard]] auto ReversedBlocks(
       Operand stream, std::uint64_t block_bits) const -> Value;
-  // The value of `type` whose members, in declaration order, are `elements`,
-  // each already at its member's type (LRM 10.9).
-  [[nodiscard]] auto Aggregate(mir::TypeId type, std::vector<Operand> elements)
-      const -> diag::Result<Value>;
 
  protected:
   // Where each operation is written, for a domain that carries out some of

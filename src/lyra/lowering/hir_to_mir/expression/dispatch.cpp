@@ -10,6 +10,7 @@
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
+#include "lyra/hir/conversion.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/reads_storage_only.hpp"
 #include "lyra/hir/value_ref.hpp"
@@ -20,6 +21,7 @@
 #include "lyra/lowering/hir_to_mir/constant_value.hpp"
 #include "lyra/lowering/hir_to_mir/constraint/randomization.hpp"
 #include "lyra/lowering/hir_to_mir/covergroup_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/expression/aggregates.hpp"
 #include "lyra/lowering/hir_to_mir/expression/assignment.hpp"
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
@@ -302,6 +304,24 @@ auto RequireSampledRead(
   return SampledReadNotKept(expr.span);
 }
 
+// Whether the source wrote the conversion as a cast to a type, whose value is
+// what a variable of that type would hold after being assigned the operand (LRM
+// 6.24.1). Any other conversion stands where something else takes its value.
+auto IsStaticCast(hir::ConversionKind kind) -> bool {
+  switch (kind) {
+    case hir::ConversionKind::kExplicit:
+    case hir::ConversionKind::kBitstreamCast:
+      return true;
+    case hir::ConversionKind::kImplicit:
+    case hir::ConversionKind::kPropagated:
+    case hir::ConversionKind::kStreamingConcat:
+    case hir::ConversionKind::kConstCast:
+    case hir::ConversionKind::kCondition:
+      return false;
+  }
+  throw InternalError("expression lowering: unknown hir::ConversionKind");
+}
+
 // A call of randomization reached from a structural expression.
 auto OutsideAProcedure(source::SpanId span) -> diag::Result<mir::Expr> {
   return diag::Fail(
@@ -350,7 +370,15 @@ auto LowerAsPlaceAt(L& lowerer, const hir::Expr& expr, WalkFrame frame)
             return LowerHirIncDecExpr(lowerer, frame, inc, result_type);
           },
           [&](const hir::ConversionExpr& cv) -> diag::Result<mir::Expr> {
-            return LowerHirConversionExpr(lowerer, frame, cv, result_type);
+            auto converted =
+                LowerHirConversionExpr(lowerer, frame, cv, result_type);
+            if (!converted || !IsStaticCast(cv.kind)) {
+              return converted;
+            }
+            mir::Builder block = frame.Builder();
+            return block.Get(BuildDeclaredValue(
+                lowerer.Owner(), block, expr.type,
+                block.Add(*std::move(converted))));
           },
           [&](const hir::ConstantExpr& c) -> diag::Result<mir::Expr> {
             return LowerHirConstantValue(
@@ -422,12 +450,12 @@ auto LowerAsPlaceAt(L& lowerer, const hir::Expr& expr, WalkFrame frame)
           },
           [&](const hir::AssignmentPatternExpr& a) -> diag::Result<mir::Expr> {
             return LowerHirAssignmentPatternExpr(
-                lowerer, frame, a, result_type);
+                lowerer, frame, a, expr.type, result_type);
           },
           [&](const hir::AssignmentPatternReplicationExpr& a)
               -> diag::Result<mir::Expr> {
             return LowerHirAssignmentPatternReplicationExpr(
-                lowerer, frame, a, result_type);
+                lowerer, frame, a, expr.type, result_type);
           },
           [&](const hir::AssignmentPatternKeyedExpr& k)
               -> diag::Result<mir::Expr> {

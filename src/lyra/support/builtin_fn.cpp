@@ -176,8 +176,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .type_parameters = TypeParameters::kOne,
           .takes_the_location = false,
           .selects = PartSelection::kSlice,
-          .operands = {kMachine, kPosition},
-          .answer_told = AnswerTold::kBuiltArray};
+          .operands = {kMachine, kPosition}};
     case BuiltinFn::kQueueAllocate:
       return {
           .name = "queue_allocate",
@@ -189,8 +188,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = Method{"Slice"},
           .takes_the_location = false,
           .selects = PartSelection::kSlice,
-          .operands = {kMachine, kPosition, kPosition},
-          .answer_told = AnswerTold::kBuiltArray};
+          .operands = {kMachine, kPosition, kPosition}};
     // A write of a run is handed where it was written, whatever array it
     // writes, so the designation's own write of one hands it on to whichever
     // the designated array has: a queue's reports a value of another count.
@@ -215,8 +213,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = Method{"ArrayRange"},
           .takes_the_location = false,
           .selects = PartSelection::kSlice,
-          .operands = {kMachine, kPosition, kMachine},
-          .answer_told = AnswerTold::kBuiltArray};
+          .operands = {kMachine, kPosition, kMachine}};
     case BuiltinFn::kAssignArrayRange:
       return {
           .name = "assign_array_range",
@@ -265,8 +262,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "from_bitvec",
           .declaration = StaticFactory{"FromBitVec"},
-          .operands = {kMachine},
-          .answer_told = AnswerTold::kBuiltArray};
+          .operands = {kMachine}};
     case BuiltinFn::kStringFromBitVec:
       return {
           .name = "string_from_bitvec",
@@ -820,15 +816,6 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "declared_default",
           .declaration = StaticFactory{"DeclaredDefault"},
           .takes_the_location = false};
-    case BuiltinFn::kToBoundFree:
-      return {
-          .name = "to_bound_free",
-          .declaration = Method{"ToBoundFree"},
-          .type_parameters = TypeParameters::kOne};
-    case BuiltinFn::kFromBoundFree:
-      return {
-          .name = "from_bound_free",
-          .declaration = StaticFactory{"FromBoundFree"}};
     case BuiltinFn::kPositionCount:
       return {
           .name = "position_count",
@@ -3545,28 +3532,26 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "dynamic_array_from_array",
           .declaration = StaticFactory{"FromArray"},
-          .takes_the_location = false,
-          .answer_told = AnswerTold::kBuiltArray};
+          .takes_the_location = false};
     case BuiltinFn::kUnpackedArrayFromArray:
       return {
           .name = "unpacked_array_from_array",
-          .declaration = StaticFactory{"FromArray"},
-          .answer_told = AnswerTold::kBuiltArray};
+          .declaration = StaticFactory{"FromArray"}};
     case BuiltinFn::kQueueFromArray:
       return {
           .name = "queue_from_array",
           .declaration = StaticFactory{"FromArray"},
-          .answer_told = AnswerTold::kBuiltArray};
-    case BuiltinFn::kDynamicArrayNew:
+          .takes_the_location = false};
+    case BuiltinFn::kCopyWithBounds:
       return {
-          .name = "dynamic_array_new",
-          .declaration = StaticFactory{"New"},
-          .answer_told = AnswerTold::kBuiltArray};
+          .name = "copy_with_bounds",
+          .declaration = StaticFactory{"CopyWithBounds"}};
+    case BuiltinFn::kDynamicArrayNew:
+      return {.name = "dynamic_array_new", .declaration = StaticFactory{"New"}};
     case BuiltinFn::kDynamicArrayNewCopy:
       return {
           .name = "dynamic_array_new_copy",
-          .declaration = StaticFactory{"NewCopy"},
-          .answer_told = AnswerTold::kBuiltArray};
+          .declaration = StaticFactory{"NewCopy"}};
     // The core of a dynamic array runs no code of the design's, and storage
     // that cannot be had ends the run, so none of its entries reports where
     // it was asked for.
@@ -3732,9 +3717,6 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
               FreeFunction{.scope = "lyra::value", .identifier = "QueueCommit"},
           .takes_the_location = false,
           .can_unwind = false};
-    case BuiltinFn::kQueueHoldToBound:
-      return {
-          .name = "queue_hold_to_bound", .declaration = Method{"HoldToBound"}};
     case BuiltinFn::kQueueGrewPastItsBound:
       return {
           .name = "queue_grew_past_its_bound",
@@ -3906,6 +3888,12 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = Constructor{},
           .takes_the_location = false,
           .operands = {kElements}};
+    case BuiltinFn::kSourceLocationScopeMake:
+      return {
+          .name = "source_location_scope_make",
+          .declaration = Constructor{},
+          .takes_the_location = true,
+          .can_unwind = false};
     case BuiltinFn::kConcatStrings:
       return {
           .name = "concat",

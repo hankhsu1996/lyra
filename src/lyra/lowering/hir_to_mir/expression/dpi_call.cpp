@@ -1102,7 +1102,8 @@ auto PopulateForeignImportBoundary(
   const std::vector<hir::ExprId> operands = RequiredOperands(c);
   std::vector<std::optional<Writeback>> writebacks(operands.size());
   std::vector<mir::ExprId> call_args(operands.size());
-  HeldActuals held(unit, operands.size(), OmitsAny(hir_exprs, operands));
+  HeldActuals held(
+      unit_lowerer, operands.size(), OmitsAny(hir_exprs, operands));
   const auto cross = [&](std::size_t i) -> diag::Result<void> {
     const hir::ExprId actual = operands[i];
     const hir::DpiParamAbi& param = import.params[i];
@@ -1113,9 +1114,8 @@ auto PopulateForeignImportBoundary(
     // brought to as an assignment to the formal would bring it (LRM 13.5),
     // except for an open array, which crosses at the actual's.
     const auto crossing_type_of = [&](hir::TypeId actual_type) {
-      return unit_lowerer.TranslateType(
-          support::CrossesAtFormalType(param.passing) ? param.sv_type
-                                                      : actual_type);
+      return support::CrossesAtFormalType(param.passing) ? param.sv_type
+                                                         : actual_type;
     };
 
     // An actual the foreign side writes back to is read to seed its
@@ -1134,14 +1134,14 @@ auto PopulateForeignImportBoundary(
             cframe, answered->answer, answered->type, actual_hir);
       }();
       if (!place_or) return std::unexpected(std::move(place_or.error()));
-      auto taken =
-          ReadThenWrite(unit_lowerer.Unit(), cframe, *std::move(place_or));
+      auto taken = ReadThenWrite(unit_lowerer, cframe, *std::move(place_or));
       if (!taken) return std::unexpected(std::move(taken.error()));
-      crossing_type = crossing_type_of(actual_hir.type);
+      const hir::TypeId crosses_at = crossing_type_of(actual_hir.type);
+      crossing_type = unit_lowerer.TranslateType(crosses_at);
       seed_sv = ConvertToType(unit, body, taken->incoming, crossing_type);
       written_place = std::move(taken->lvalue);
       if (param.direction == support::DpiDirection::kOutput) {
-        held.HoldStartValue(cframe, i, crossing_type);
+        held.HoldStartValue(cframe, i, crosses_at);
       } else {
         seed_sv = held.HoldValue(cframe, i, seed_sv);
       }

@@ -73,7 +73,9 @@ void ShowDriverValue(
     RuntimeEffects& runtime, Observable& net, HeldAs& shown,
     AlreadyShown already_shown, Overwrite overwrite) {
   if (!net.Extended()) {
-    net.StoreReachedAlone(already_shown, overwrite);
+    net.StoreReachedAlone(already_shown, overwrite, [&] {
+      return OverwriteHeld(shown, overwrite);
+    });
     return;
   }
   net.BeforeModifyPreponed(PartPath{});

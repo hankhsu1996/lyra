@@ -60,6 +60,7 @@ struct NothingAsked {
   static constexpr auto BitIdentical = [](const ValueType&, const void*,
                                           const void*) -> bool { Unused(); };
   static constexpr const StepWitnessTable* kSteps = nullptr;
+  static constexpr const AssignmentWitnessTable* kAssignment = nullptr;
 };
 
 // The functions of an array type as a unit states them: each operation on the
@@ -120,6 +121,8 @@ struct ArrayWitnesses {
 
   static constexpr const StepWitnessTable* kSteps =
       &lyra_rt_fixed_array_step_witness_table;
+  static constexpr const AssignmentWitnessTable* kAssignment =
+      &lyra_rt_fixed_array_assignment_witness_table;
 };
 
 constexpr const ValueWitnessTable& kArrayWitnesses =

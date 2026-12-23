@@ -241,8 +241,7 @@ auto StepJoin(
   mir::Builder block = frame.Builder();
   auto lvalue = LowerLvalue(lowerer, target, frame);
   if (!lvalue) return std::unexpected(std::move(lvalue.error()));
-  auto reached =
-      ReadModifyWrite(lowerer.Owner().Unit(), frame, *std::move(lvalue));
+  auto reached = ReadModifyWrite(lowerer.Owner(), frame, *std::move(lvalue));
   if (!reached) return std::unexpected(std::move(reached.error()));
   const mir::TypeId stepped_at = type.value_or(reached->lvalue.type);
   const mir::ExprId before = EvaluatedOnce(
@@ -290,8 +289,7 @@ auto AssignToJoin(
       place = Settled(unit, frame, std::move(place));
     });
     const mir::ExprId operand = EvaluatedOnce(frame, value);
-    auto reached =
-        ReadModifyWrite(unit_lowerer.Unit(), frame, std::move(lvalue));
+    auto reached = ReadModifyWrite(unit_lowerer, frame, std::move(lvalue));
     if (!reached) return std::unexpected(std::move(reached.error()));
     lvalue = std::move(reached->lvalue);
     value = EvaluatedOnce(

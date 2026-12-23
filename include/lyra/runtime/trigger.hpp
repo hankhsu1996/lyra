@@ -167,18 +167,11 @@ class Change {
   // A change of which nothing more is known than that it may have happened.
   [[nodiscard]] static auto Whole() -> Change;
 
-  // A change of a value of `type` from the one at `before` to the one at
-  // `after`, which are no longer equal. Both have to stay where they are until
-  // the change has been told.
-  [[nodiscard]] static auto Replacing(
-      const value::ValueType& type, const void* before, const void* after)
-      -> Change;
-
   // What became of a value of `type` that held what lies at `before` and now
   // holds what lies at `after`: none where the two are the same bits, and
   // otherwise its change -- of the bits, read as the type lays them out, where
   // the value is integral, and of the value, read where both lie, where it is
-  // not.
+  // not. Both have to stay where they are until the change has been told.
   [[nodiscard]] static auto Between(
       const value::ValueType& type, const void* before, const void* after)
       -> std::optional<Change>;

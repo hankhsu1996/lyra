@@ -1387,6 +1387,37 @@ names without a configuration makes the same difference, and the front end Lyra 
 assignment too, under the same option. Leave the cells and parameters inside an interface a virtual
 interface holds as the interface's definition makes them.
 
+#### Queues of different bounds where a rule asks for matching types
+
+```systemverilog
+typedef int narrow_q [$:1];
+typedef int wide_q [$:3];
+class Box #(type T = int); T value; endclass
+Box#(narrow_q) narrow;
+Box#(wide_q) wide;
+narrow_q n;
+wide_q w;
+initial begin
+  n = w;            // allowed: equivalent types
+  wide = narrow;    // two specializations, one only if their type arguments match
+end
+```
+
+6.22.1 f): "Two array types match if they are both packed or both unpacked, are the same kind of
+array ..., have matching index types (for associative arrays), and have matching element types.
+Fixed-size arrays shall also have the same left and right range bounds." It says nothing of the
+bound of a queue. 6.22.2 e) makes the two queues equivalent, since they "are the same kind of array"
+with equivalent elements, so `n = w` is an assignment like any other and `n` keeps the elements its
+own bound admits (7.10.5).
+
+Read as saying all there is, 6.22.1 makes the two match, and `Box#(narrow_q)` and `Box#(wide_q)` are
+one class (8.25) whose `value` has two bounds; a method overriding another may then state another
+bound for a formal (8.20), and which one holds the argument depends on nothing the caller can read.
+7.10.5 bounds each queue variable by its own declaration, so one type cannot stand for both. Not
+settled. Lyra takes the two as equivalent types that do not match, and the front end it pins refuses
+what asks for a match: a handle of one specialization assigned to a variable of the other, an
+override of another bound. Declare both sides with one typedef.
+
 ### Not settled by the standard, accepted by the front end
 
 Run as the front end analyzed it. A tool that refuses the text is not wrong either, so no case may
@@ -1423,6 +1454,23 @@ expression. No clause says whether a default every instance overrides has to be 
 
 The front end evaluates a default only for an instance left to it, and Lyra keeps that, so the text
 stops nothing while every instance assigns the parameter.
+
+#### A default for a formal that is an unpacked array or structure
+
+```systemverilog
+typedef int queue_t [$];
+queue_t usual = '{1, 2};
+function automatic int count(queue_t given = usual);
+  return given.size();
+endfunction
+```
+
+13.5.3: "SystemVerilog allows a subroutine declaration to specify a default value for each singular
+argument", which an unpacked array or an unpacked structure is not (6.4), and nothing says whether a
+default for another argument is an error.
+
+The front end accepts it, and Lyra takes the default as it takes an argument the call writes: the
+formal is assigned its value.
 
 #### An unpacked array or structure put into a mailbox
 

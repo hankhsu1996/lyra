@@ -120,14 +120,6 @@ auto Type::Hash::operator()(const Type& type) const -> std::size_t {
               std::visit(
                   Overloaded{
                       [&](TypeId type) { Combine(seed, type); },
-                      [&](const support::QueueBound& bound) {
-                        Combine(
-                            seed, static_cast<std::uint64_t>(bound.index()));
-                        if (const auto* most =
-                                std::get_if<support::BoundedQueue>(&bound)) {
-                          Combine(seed, most->count);
-                        }
-                      },
                       [&](support::Mutability mutability) {
                         Combine(seed, mutability);
                       }},
@@ -275,11 +267,6 @@ auto Type::ContainerElementType() const -> std::optional<TypeId> {
           [](const ObjectType&) -> Element { return std::nullopt; },
           [](const ClosureType&) -> Element { return std::nullopt; },
           [](const ErasedCallableType&) -> Element { return std::nullopt; }});
-}
-
-auto Type::IsQueue() const -> bool {
-  const auto* library = As<LibraryType>();
-  return library != nullptr && library->FindBound().has_value();
 }
 
 auto Type::IsLaidOutContainer() const -> bool {

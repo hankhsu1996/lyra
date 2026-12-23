@@ -14,15 +14,16 @@
 namespace lyra::support {
 
 // A type the runtime library declares as an IR names it: its declaration and
-// the arguments the language gives it, each a type of that IR or a queue's
-// bound, as rustc's `Adt(def, args)` names a definition of a library crate.
+// the arguments the language gives it, each a type of that IR or whether a
+// reference may be written through, as rustc's `Adt(def, args)` names a
+// definition of a library crate.
 // Every IR naming one names it the same way, so what is read of its arguments
 // is read the same way in each.
 template <typename TypeId>
 struct LibraryType {
   // One argument, of the kind its declaration's parameter at that position
   // takes.
-  using Arg = std::variant<TypeId, QueueBound, Mutability>;
+  using Arg = std::variant<TypeId, Mutability>;
 
   LibraryDecl decl;
   std::vector<Arg> args;
@@ -52,31 +53,6 @@ struct LibraryType {
       RefuseMissing();
     }
     return *type;
-  }
-
-  // How many elements a queue may hold (LRM 7.10), and nothing where the
-  // declaration takes no bound.
-  [[nodiscard]] auto FindBound() const -> std::optional<QueueBound> {
-    const Arg* arg = FindArg(LibraryParam::kBound);
-    if (arg == nullptr) {
-      return std::nullopt;
-    }
-    const auto* bound = std::get_if<QueueBound>(arg);
-    if (bound == nullptr) {
-      throw InternalError(
-          "support: a queue's bound was read from an argument that is no "
-          "bound -- please report this as a bug");
-    }
-    return *bound;
-  }
-
-  // The same where the declaration has to take one.
-  [[nodiscard]] auto Bound() const -> QueueBound {
-    const std::optional<QueueBound> bound = FindBound();
-    if (!bound.has_value()) {
-      RefuseMissing();
-    }
-    return *bound;
   }
 
   // Whether a reference may be written through, which its declaration takes

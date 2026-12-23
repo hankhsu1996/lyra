@@ -183,10 +183,11 @@ auto RandomizeFinish(const value::ObjectRef& problem) -> value::Int {
 
 auto ResizeOf(const ErasedReference& whole, const value::ValueType& type)
     -> ArrayResizer {
-  const auto resizer =
-      [&](auto resized_into,
-          std::size_t (*count_of)(const void*)) -> ArrayResizer {
+  const auto resizer = [&](auto resized_into,
+                           std::size_t (*count_of)(const void*),
+                           std::int64_t max_size) -> ArrayResizer {
     return ArrayResizer{
+        .max_size = max_size,
         .count = [whole, count_of] { return count_of(whole.storage); },
         .resize =
             [whole, &type, resized_into](std::size_t count) {
@@ -210,14 +211,14 @@ auto ResizeOf(const ErasedReference& whole, const value::ValueType& type)
               const void* array, std::size_t count, void* out) {
             dynamic->Resized(array, count, out);
           },
-          &value::DynamicArrayType::Count);
+          &value::DynamicArrayType::Count, value::DynamicArrayCore::MaxSize());
     case value::ValueTypeKind::kQueue:
       return resizer(
           [queue = type.AsQueue()](
               const void* array, std::size_t count, void* out) {
             queue->Resized(array, count, out);
           },
-          &value::QueueType::Count);
+          &value::QueueType::Count, value::QueueType::MaxSize(whole.storage));
     case value::ValueTypeKind::kAssociativeArray:
     case value::ValueTypeKind::kIntegral:
     case value::ValueTypeKind::kFixedArray:

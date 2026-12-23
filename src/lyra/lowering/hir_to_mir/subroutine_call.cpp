@@ -742,18 +742,15 @@ auto IdentityText(
           EquivalenceIdentityOf(unit_lowerer, type)));
 }
 
-// `value`, of `type`, as a value of the type `any` holding a copy of it, kept
-// at the type every type equivalent to `type` is kept at.
+// `value`, of `type`, as a value of the type `any` holding a copy of it.
 auto MadeAny(
     UnitLowerer& unit_lowerer, mir::Builder block, hir::TypeId type,
     mir::ExprId value, mir::TypeId any) -> mir::ExprId {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
-  const mir::TypeId kept =
-      WithoutQueueBounds(unit.types, unit_lowerer.TranslateType(type));
   return block.Add(
       mir::MakeCallExpr(
           mir::Direct{.target = support::BuiltinFn::kAnyMake},
-          {ConvertToType(unit, block, value, kept),
+          {ConvertToType(unit, block, value, unit_lowerer.TranslateType(type)),
            IdentityText(unit_lowerer, block, type)},
           any));
 }
@@ -761,9 +758,8 @@ auto MadeAny(
 // The variable `place` names, of `type`, as a reference of the type
 // `reference` to a value of any type (LRM 13.5.2, 15.4.9), as Rust makes a
 // `&mut dyn Any` of a `&mut T`. A value received through it is written into a
-// local of the frame, of the type every type equivalent to `type` is kept at,
-// and a closure the frame lends then assigns that local to the variable, which
-// brings it to the variable's own type as any assignment would. The frame
+// local of the frame, and a closure the frame lends then assigns that local to
+// the variable, so it lands as any assignment to the variable does. The frame
 // outlasts the call the reference is handed to, so both live as long as it.
 auto SeenAsAny(
     UnitLowerer& unit_lowerer, const WalkFrame& frame, hir::TypeId type,
@@ -771,22 +767,22 @@ auto SeenAsAny(
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder block = frame.Builder();
   const mir::TypeId seen = unit_lowerer.TranslateType(type);
-  const mir::TypeId kept = WithoutQueueBounds(unit.types, seen);
-  const auto reference_to = [&](const AccessPath& path, mir::TypeId at) {
-    return AtType(
-        unit, block, PathReference(unit, block, path),
-        *ParamTypeOf(unit, at, hir::ParamDirection::kRef));
-  };
+  const mir::TypeId seen_reference =
+      *ParamTypeOf(unit, seen, hir::ParamDirection::kRef);
   const AccessPath incoming{
       .owner = MaterializedTemporary(
-          frame, block.Add(BuildDefaultValueExpr(unit, block, kept))),
+          frame, block.Add(BuildDefaultValueExpr(unit, block, seen))),
       .descent = {}};
+  const auto incoming_reference = [&] {
+    return AtType(
+        unit, block, PathReference(unit, block, incoming), seen_reference);
+  };
 
   ClosureBuilder carry(unit, frame, support::ClosureKind::kFn);
   mir::Builder body = carry.Body();
   const AccessPath received{
       .owner = SnapshotPlaceIntoClosure(
-          unit_lowerer, frame, carry, reference_to(incoming, kept)),
+          unit_lowerer, frame, carry, incoming_reference()),
       .descent = {}};
   // The call the variable is bound for runs past the statement building the
   // closure, so what keeps the variable's storage is held by the frame.
@@ -797,16 +793,14 @@ auto SeenAsAny(
           [&](mir::ExprId leased) {
             return MaterializedTemporary(frame, leased);
           }),
-      *ParamTypeOf(unit, seen, hir::ParamDirection::kRef));
+      seen_reference);
   const AccessPath variable{
       .owner = SnapshotPlaceIntoClosure(unit_lowerer, frame, carry, bound),
       .descent = {}};
   body.AppendStmt(
       mir::ExprStmt{
           .expr = body.Add(BuildStoreExpr(
-              unit, body, variable,
-              ConvertToType(
-                  unit, body, PathValue(unit, body, received), seen)))});
+              unit, body, variable, PathValue(unit, body, received)))});
   const mir::ExprId lent = BuildBorrowedClosure(
       unit, block, MaterializedTemporary(frame, block.Add(carry.BuildVoid())));
 
@@ -814,9 +808,8 @@ auto SeenAsAny(
       mir::MakeCallExpr(
           mir::Direct{
               .target = support::BuiltinFn::kSeeAsAny,
-              .type_arguments = {kept}},
-          {reference_to(incoming, kept),
-           IdentityText(unit_lowerer, block, type), lent},
+              .type_arguments = {seen}},
+          {incoming_reference(), IdentityText(unit_lowerer, block, type), lent},
           reference));
 }
 
@@ -866,7 +859,8 @@ auto HeldActuals::HoldValue(
   mir::Builder block = frame.Builder();
   const mir::TypeId type = block.Get(value).type;
   const mir::LocalId held = DeclareLocal(frame, value);
-  earlier_[position] = ReferenceToHeld(*unit_, frame, held, type);
+  earlier_[position] =
+      ReferenceToHeld(unit_lowerer_->Unit(), frame, held, type);
   return block.ReadLocal(held, type);
 }
 
@@ -879,14 +873,15 @@ auto HeldActuals::HoldReference(
 }
 
 void HeldActuals::HoldStartValue(
-    const WalkFrame& frame, std::size_t position, mir::TypeId type) {
+    const WalkFrame& frame, std::size_t position, hir::TypeId formal) {
   if (!omits_any_) return;
   mir::Builder block = frame.Builder();
   earlier_[position] = ReferenceToHeld(
-      *unit_, frame,
+      unit_lowerer_->Unit(), frame,
       DeclareLocal(
-          frame, block.Add(BuildDefaultValueExpr(*unit_, block, type))),
-      type);
+          frame,
+          block.Add(BuildDefaultValueFromHir(*unit_lowerer_, block, formal))),
+      unit_lowerer_->TranslateType(formal));
 }
 
 namespace {
@@ -999,9 +994,10 @@ template auto EvaluateImportDefault(
 template <ExprLowerer Lowerer>
 auto EmitBoundActual(
     Lowerer& lowerer, const WalkFrame& frame, const hir::Expr& actual,
-    Passing passing, mir::TypeId type) -> diag::Result<mir::ExprId> {
+    Passing passing, hir::TypeId formal) -> diag::Result<mir::ExprId> {
   mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = frame.Builder();
+  const mir::TypeId type = lowerer.Owner().TranslateType(formal);
   switch (passing) {
     case Passing::kByReference:
     case Passing::kByReadOnlyReference: {
@@ -1026,18 +1022,20 @@ auto EmitBoundActual(
       // assignment to it would.
       return TakenAsAny(lowerer.Owner(), type, actual.type)
                  ? MadeAny(lowerer.Owner(), block, actual.type, value, type)
-                 : AtType(unit, block, value, type);
+                 : BuildDeclaredValue(
+                       lowerer.Owner(), block, formal,
+                       AtType(unit, block, value, type));
     }
   }
   throw InternalError("EmitBoundActual: unknown passing");
 }
 
 template auto EmitBoundActual(
-    ProcessLowerer&, const WalkFrame&, const hir::Expr&, Passing, mir::TypeId)
+    ProcessLowerer&, const WalkFrame&, const hir::Expr&, Passing, hir::TypeId)
     -> diag::Result<mir::ExprId>;
 template auto EmitBoundActual(
     const StructuralScopeLowerer&, const WalkFrame&, const hir::Expr&, Passing,
-    mir::TypeId) -> diag::Result<mir::ExprId>;
+    hir::TypeId) -> diag::Result<mir::ExprId>;
 
 namespace {
 
@@ -1061,7 +1059,8 @@ auto BindFormals(
   mir::CompilationUnit& unit = lowerer.Owner().Unit();
   const auto& hir_exprs = lowerer.HirExprs();
   mir::Builder block = frame.Builder();
-  HeldActuals held(unit, operands.size(), OmitsAny(hir_exprs, operands));
+  HeldActuals held(
+      lowerer.Owner(), operands.size(), OmitsAny(hir_exprs, operands));
   std::vector<std::optional<mir::ExprId>> arguments(operands.size());
   std::vector<std::optional<CompletionWriteback>> writebacks(operands.size());
 
@@ -1091,7 +1090,7 @@ auto BindFormals(
             .target = *std::move(place_or),
             .component = *formal.component,
             .type = formal.type};
-        held.HoldStartValue(frame, i, formal.type);
+        held.HoldStartValue(frame, i, formal.source_type);
         return {};
       }
 
@@ -1101,11 +1100,14 @@ auto BindFormals(
       case hir::ParamDirection::kInOut: {
         auto place_or = written_place();
         if (!place_or) return std::unexpected(std::move(place_or.error()));
-        auto actual = ReadThenWrite(unit, frame, *std::move(place_or));
+        auto actual =
+            ReadThenWrite(lowerer.Owner(), frame, *std::move(place_or));
         if (!actual) return std::unexpected(std::move(actual.error()));
         arguments[i] = held.HoldValue(
             frame, i,
-            ConvertToType(unit, block, actual->incoming, formal.type));
+            BuildDeclaredValue(
+                lowerer.Owner(), block, formal.source_type,
+                ConvertToType(unit, block, actual->incoming, formal.type)));
         writebacks[i] = CompletionWriteback{
             .target = std::move(actual->lvalue),
             .component = *formal.component,
@@ -1127,13 +1129,15 @@ auto BindFormals(
         }
         auto bound = EmitBoundActual(
             lowerer, frame, hir_arg, *ParamPassingOf(formal.direction),
-            formal.type);
+            formal.source_type);
         if (!bound) return std::unexpected(std::move(bound.error()));
         arguments[i] = held.HoldReference(frame, i, *bound);
         return {};
       }
 
-      // An omitted input is the value the callee's default evaluates to.
+      // An omitted input is the value the callee's default evaluates to, which
+      // the function evaluating it answers as the formal's declared type holds
+      // it.
       case hir::ParamDirection::kInput: {
         if (omitted) {
           auto value = answered(i, held.Before(i));
@@ -1143,7 +1147,7 @@ auto BindFormals(
           return {};
         }
         auto bound = EmitBoundActual(
-            lowerer, frame, hir_arg, Passing::kByValue, formal.type);
+            lowerer, frame, hir_arg, Passing::kByValue, formal.source_type);
         if (!bound) return std::unexpected(std::move(bound.error()));
         arguments[i] = held.HoldValue(frame, i, *bound);
         return {};
@@ -1339,8 +1343,11 @@ auto BuildMethodCall(
     const CalleeFormal& formal = facts.formals[i];
     switch (formal.direction) {
       case hir::ParamDirection::kInput:
-        bound.push_back(ConvertToType(
-            unit, block, block.AsValue(unit.types, arguments[i]), formal.type));
+        bound.push_back(BuildDeclaredValue(
+            unit_lowerer, block, formal.source_type,
+            ConvertToType(
+                unit, block, block.AsValue(unit.types, arguments[i]),
+                formal.type)));
         break;
       case hir::ParamDirection::kRef:
       case hir::ParamDirection::kConstRef:

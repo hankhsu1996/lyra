@@ -22,13 +22,13 @@
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/array_method_bodies.hpp"
 #include "lyra/lowering/hir_to_mir/bitstream.hpp"
-#include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/concatenation.hpp"
 #include "lyra/lowering/hir_to_mir/condition.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/operation_bodies.hpp"
+#include "lyra/lowering/hir_to_mir/queue_bounds.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
@@ -44,7 +44,6 @@
 #include "lyra/mir/library_record_builder.hpp"
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/record_decl.hpp"
-#include "lyra/mir/record_id.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/storage_part.hpp"
 #include "lyra/mir/type.hpp"
@@ -53,7 +52,6 @@
 #include "lyra/mir/type_interface.hpp"
 #include "lyra/mir/value_parts.hpp"
 #include "lyra/support/builtin_fn.hpp"
-#include "lyra/support/language_trait.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/random_qualifier.hpp"
 #include "lyra/support/value_operation.hpp"
@@ -129,9 +127,10 @@ auto KindOf(const mir::CompilationUnit& unit, mir::TypeId type) -> ArrayKind {
 }
 
 // The entry of the core an array of `kind` keeps that builds an array of no
-// elements, told the record of the element type, and the one giving the
-// array's storage back once its body has let go of its elements. A fixed-size
-// array keeps no core, so nothing building a body for one asks.
+// elements, told the record of the element type and the bounds it is held to,
+// and the one giving the array's storage back once its body has let go of its
+// elements. A fixed-size array keeps no core, so nothing building a body for
+// one asks.
 auto CoreConstructOf(const ArrayKind& kind) -> support::BuiltinFn {
   return std::visit(
       Overloaded{
@@ -255,13 +254,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                       [&](support::PositionsItem item) {
                         return AnswerPositions(*this, item);
                       },
-                      // A fixed-size array's default is each element's; a
-                      // run-time-sized one's is the empty array its core
-                      // answers.
                       [&](support::DefaultItem item) -> mir::CallableCode {
-                        if (IsFixedSize()) {
-                          return AnswerDeclaredDefault(*this, item);
-                        }
                         return Default(item);
                       },
                       [&](support::ElementAccessItem item)
@@ -288,9 +281,6 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                       }},
                   trait_item);
             },
-            [](support::BoundFreeItem) -> mir::CallableCode {
-              NoBoundFreeBody();
-            },
             // One of this kind's own methods or an item of a language trait it
             // implements, built as its row says.
             [&](support::BuiltinFn fn) -> mir::CallableCode {
@@ -299,34 +289,33 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         answers);
   }
 
-  // LRM 7.6: an array of this type -- a dynamic array or a queue -- taking
-  // the elements of an array of `source`, which holds elements of this
-  // type's, in order; a queue then holds them to its bound (LRM 7.10.5).
+  // LRM 7.6: an array of this type -- a dynamic array or a queue -- made from
+  // the elements of an array of `source`, of another kind and of this type's
+  // element type, in order.
   auto FromArray(support::ValueOperation answers, mir::TypeId source)
       -> mir::CallableCode {
     return Defined(
         Declaration(answers, source),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          const auto from = [&](mir::Builder at) {
+          const PlaceAt from = [&](mir::Builder at) {
             return Referent(at, p[0], source);
           };
-          const mir::LocalId shape =
-              Declared(code, block, WholeType(), Empty(block));
-          const mir::ExprId made = Built(
-              code, block, LocalArray(shape),
-              ElementCount(Unit(), block, source, from(block)),
-              [&](mir::Builder body, mir::LocalId index) {
-                return body.AsValue(
-                    Unit().types, GetUnchecked(body, from(body), index));
-              });
           block.AppendStmt(
-              mir::ReturnStmt{.value = HeldToItsBound(code, block, made)});
+              mir::ReturnStmt{
+                  .value = Built(
+                      code, block, Unbounded(),
+                      ElementCount(Unit(), block, source, from(block)),
+                      [&](mir::Builder body, mir::LocalId index) {
+                        return body.AsValue(
+                            Unit().types,
+                            GetUnchecked(body, from(body), index));
+                      })});
         });
   }
 
-  // A fixed-size array of `destination`, of this type's element type, taking
-  // the elements of an array of this type, which holds as many.
+  // A fixed-size array of `destination`, of this type's element type, made from
+  // the elements of an array of this type, which holds as many (LRM 7.6).
   auto IntoFixedArray(mir::TypeId destination) -> mir::CallableCode {
     const std::uint64_t count =
         Unit().types.Get(destination).Get<mir::UnpackedArrayType>().Size();
@@ -348,19 +337,11 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                   "a fixed-size array is assigned an array holding another "
                   "number of elements")
                   .TakeText());
-          const mir::LocalId built =
-              DeclaredAtDefault(code, block, destination);
-          ForEachIndex(
-              code, block, CountLiteral(block, count),
-              [&](mir::Builder body, mir::LocalId index) {
-                StoredUnchecked(
-                    body, body.LocalPlace(built, destination), index,
-                    body.AsValue(
-                        Unit().types,
-                        GetUnchecked(body, Read(body, p[0]), index)));
-              });
           block.AppendStmt(
-              mir::ReturnStmt{.value = block.ReadLocal(built, destination)});
+              mir::ReturnStmt{
+                  .value = BuiltFixedArray(
+                      code, block, destination, Unbounded(),
+                      ParameterArray(p[0], support::Mutability::kReadOnly))});
         });
   }
 
@@ -619,11 +600,9 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   }
 
   // LRM 7.10.1: the elements of a queue of this type between two positions,
-  // as a queue declaring no bound.
+  // as a queue of its own.
   auto QueueSlice() -> mir::CallableCode {
     const mir::TypeId position_type = mir::PositionType(Unit().types);
-    const mir::TypeId slice =
-        mir::UnboundedQueueOf(Unit().types, ElementType());
     return Defined(
         Declaration(support::BuiltinFn::kQueueSlice),
         [&](mir::CallableCode& code, mir::Builder block,
@@ -631,7 +610,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
           const QueueWindow window = WindowOf(
               code, block, p[0], support::Mutability::kReadOnly, p[1], p[2]);
           const mir::LocalId made = QueueFilled(
-              code, block, slice,
+              code, block, Unbounded(),
               BuildToInt64Call(
                   Unit(), block, block.ReadLocal(window.count, position_type)),
               [&](mir::Builder body, mir::LocalId index) {
@@ -647,7 +626,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                     Unit().types, GetUnchecked(body, Read(body, p[0]), at));
               });
           block.AppendStmt(
-              mir::ReturnStmt{.value = TakenOutOf(block, made, slice)});
+              mir::ReturnStmt{.value = TakenOutOf(block, made, WholeType())});
         });
   }
 
@@ -658,8 +637,6 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   // design's own error, and nothing is written.
   auto AssignQueueSlice() -> mir::CallableCode {
     const mir::TypeId position_type = mir::PositionType(Unit().types);
-    const mir::TypeId values =
-        mir::UnboundedQueueOf(Unit().types, ElementType());
     return Defined(
         Declaration(support::BuiltinFn::kAssignQueueSlice),
         [&](mir::CallableCode& code, mir::Builder block,
@@ -673,8 +650,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                   Unit(), block, block.ReadLocal(window.count, position_type)));
           const mir::LocalId given = Declared(
               code, block, machine,
-              ElementCount(
-                  Unit(), block, values, Referent(block, p[3], values)));
+              ElementCount(Unit(), block, WholeType(), Read(block, p[3])));
           mir::Block unequal;
           mir::Builder unequal_builder = block.Into(unequal);
           const std::array message{
@@ -724,8 +700,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                 WrittenWhereItDiffers(
                     code, body, p[0], target,
                     [&](mir::Builder in) {
-                      return GetUnchecked(
-                          in, Referent(in, p[3], values), index);
+                      return GetUnchecked(in, Read(in, p[3]), index);
                     },
                     changed);
               });
@@ -747,10 +722,8 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
           ArrayBodies range(Unit(), values, ElementType());
-          const mir::LocalId shape =
-              Declared(code, block, values, range.Empty(block));
           const mir::ExprId made = range.Built(
-              code, block, range.LocalArray(shape),
+              code, block, range.Unbounded(),
               block.AsValue(Unit().types, Referent(block, p[2], machine)),
               [&](mir::Builder body, mir::LocalId index) {
                 return body.AsValue(
@@ -773,9 +746,9 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   // taking the one at the same place of a dynamic array of as many, answering
   // the positions it changed as a run write does (LRM 4.3). A dynamic array
   // or a queue is first grown to reach them, each element it grows by the
-  // element default, which changes it from where it ended, and a queue is
-  // held to its bound before any is written (LRM 7.10.5), so an element past
-  // the bound is not written. A fixed-size array holds every position
+  // element default, which changes it from where it ended, a queue as far as
+  // its bound admits (LRM 7.10.5), so an element past the bound is not
+  // written. A fixed-size array holds every position
   // it has, so an element the range names outside it is not written, and a
   // range reaching there is the design's own error once those inside are.
   auto AssignArrayRange() -> mir::CallableCode {
@@ -835,10 +808,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
               Overloaded{
                   [](const FixedSizeKind&) {},
                   [&](const DynamicArrayKind&) { grow(); },
-                  [&](const QueueKind&) {
-                    grow();
-                    HoldToBound(code, block, ParameterQueue(p[0]));
-                  }},
+                  [&](const QueueKind&) { grow(); }},
               kind_);
           const ChangedRange changed = NoneChanged(code, block);
           const mir::LocalId held = Declared(
@@ -1229,9 +1199,8 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
       mir::CallableCode& code, mir::Builder block, mir::LocalId count,
       ComesFirst positions_compared) -> mir::LocalId {
     const mir::TypeId machine = Unit().builtins.machine_int64;
-    const mir::LocalId shape = Declared(code, block, WholeType(), Empty(block));
-    const mir::LocalId order = PositionsBelow(code, block, shape, count);
-    const mir::LocalId merged = PositionsBelow(code, block, shape, count);
+    const mir::LocalId order = PositionsBelow(code, block, count);
+    const mir::LocalId merged = PositionsBelow(code, block, count);
     const auto in = [&](mir::Builder at, mir::LocalId array) {
       return at.LocalPlace(array, WholeType());
     };
@@ -1357,8 +1326,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   auto ShuffledOrder(
       mir::CallableCode& code, mir::Builder block, mir::LocalId count)
       -> mir::LocalId {
-    const mir::LocalId shape = Declared(code, block, WholeType(), Empty(block));
-    const mir::LocalId order = PositionsBelow(code, block, shape, count);
+    const mir::LocalId order = PositionsBelow(code, block, count);
     Statement(
         block, Core(
                    block, support::BuiltinFn::kShufflePositions,
@@ -1369,15 +1337,15 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   }
 
   // The positions below `count`, a local of `code` holding a machine count, in
-  // ascending order, as an array of this type shaped as the empty array the
-  // local `shape` holds; built after what `block` holds, in a local.
+  // ascending order, as an array of this type; built after what `block` holds,
+  // in a local.
   auto PositionsBelow(
-      mir::CallableCode& code, mir::Builder block, mir::LocalId shape,
-      mir::LocalId count) -> mir::LocalId {
+      mir::CallableCode& code, mir::Builder block, mir::LocalId count)
+      -> mir::LocalId {
     return Declared(
         code, block, WholeType(),
         Built(
-            code, block, LocalArray(shape), CountNow(block, count),
+            code, block, Unbounded(), CountNow(block, count),
             [&](mir::Builder body, mir::LocalId index) {
               return CountAsIntegral(
                   body, CountNow(body, index), ElementType());
@@ -2105,17 +2073,48 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   [[nodiscard]] auto OperationBodyOf(support::BuiltinFn name) const
       -> const OperationBody&;
 
-  // An array of no elements of this type.
-  auto Empty(mir::Builder block) -> mir::ExprId {
-    return Constructed(block, WholeType());
+  // Where an array's own code finds the array it acts on, a place made afresh
+  // for each use in a block: what a parameter refers to, at a mutability, or a
+  // local of the body.
+  using PlaceAt = std::function<mir::ExprId(mir::Builder)>;
+
+  // The bounds an array is held to for as long as it lives (LRM 7.10.5), named
+  // afresh for each use in a block: those of the array `array` names, and those
+  // of a value a body makes that no declaration has bounded.
+  using BoundsAt = std::function<mir::ExprId(mir::Builder)>;
+  auto BoundsOf(const PlaceAt& array) -> BoundsAt {
+    return [this, array](mir::Builder at) {
+      const auto held_by = [&](auto member) {
+        return at.Read(
+            mir::LibraryRecordMemberPlace(Unit(), at, array(at), member));
+      };
+      return std::visit(
+          Overloaded{
+              [](const FixedSizeKind&) -> mir::ExprId {
+                throw InternalError(
+                    "hir_to_mir: a fixed-size array is asked for the bounds "
+                    "it is held to, which its elements hold -- please report "
+                    "this as a bug");
+              },
+              [&](const DynamicArrayKind&) {
+                return held_by(&value::DynamicArrayCore::bounds);
+              },
+              [&](const QueueKind&) {
+                return held_by(&value::QueueCore::bounds);
+              }},
+          kind_);
+    };
   }
-  // An empty value of `type`, a run-time-sized array: a construction of the
-  // type, which is its type's default.
-  static auto Constructed(mir::Builder block, mir::TypeId type) -> mir::ExprId {
+  auto Unbounded() -> BoundsAt {
+    return [this](mir::Builder at) {
+      return BuildUnbounded(Unit(), at, WholeType());
+    };
+  }
+
+  // An array of no elements of this type held to `bounds`.
+  auto Empty(mir::Builder block, const BoundsAt& bounds) -> mir::ExprId {
     return block.Add(
-        mir::Expr{
-            .data = mir::CallExpr{.callee = mir::Construct{}, .arguments = {}},
-            .type = type});
+        BuildDefaultValueExpr(Unit(), block, WholeType(), bounds(block)));
   }
 
   // A comparison of two positions, as a condition; their sum; and one of two
@@ -2161,34 +2160,36 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
             Unit().builtins.machine_bool));
   }
 
-  // A queue of `type` holding `count` elements, a machine count, the one at
-  // each machine index built as `value(body, index)` makes it, `index` the
-  // local holding it, in storage its core hands out, kept in a local of the
-  // body; none of them is held to the bound yet.
+  // A queue held to `bounds` holding `count` elements, a machine count they
+  // admit, the one at each machine index holding what `value(body, index)`
+  // makes, `index` the local holding it, in storage its core hands out, kept in
+  // a local of the body.
   template <typename Value>
   auto QueueFilled(
-      mir::CallableCode& code, mir::Builder block, mir::TypeId type,
+      mir::CallableCode& code, mir::Builder block, const BoundsAt& bounds,
       mir::ExprId count, Value value) -> mir::LocalId {
     const mir::TypeId nothing = Unit().builtins.void_type;
     const mir::LocalId queue =
-        Declared(code, block, type, Constructed(block, type));
+        Declared(code, block, WholeType(), Empty(block, bounds));
     const mir::LocalId held_count = DeclaredCount(code, block, count);
     Statement(
         block, Core(
                    block, support::BuiltinFn::kQueueReserve,
-                   block.LocalPlace(queue, type), {CountNow(block, held_count)},
-                   nothing));
+                   block.LocalPlace(queue, WholeType()),
+                   {CountNow(block, held_count)}, nothing));
     ForEachIndex(
         code, block, CountNow(block, held_count),
         [&](mir::Builder body, mir::LocalId index) {
+          const mir::ExprId element =
+              BoundedElement(body, bounds, value(body, index));
           Statement(
               body, Core(
                         body, support::BuiltinFn::kQueueCommit,
-                        body.LocalPlace(queue, type),
+                        body.LocalPlace(queue, WholeType()),
                         {CountNow(body, index),
                          MadeInQueueStorage(
-                             Unit(), body, body.LocalPlace(queue, type),
-                             value(body, index), ElementPointer())},
+                             Unit(), body, body.LocalPlace(queue, WholeType()),
+                             element, ElementPointer())},
                         nothing));
         });
     return queue;
@@ -2210,10 +2211,6 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         });
   }
 
-  // Where an array's own code finds the array it acts on, a place made afresh
-  // for each use in a block: what a parameter refers to, at a mutability, or a
-  // local of the body.
-  using PlaceAt = std::function<mir::ExprId(mir::Builder)>;
   auto ParameterArray(mir::LocalId parameter, support::Mutability mutability)
       -> PlaceAt {
     return [this, parameter, mutability](mir::Builder at) {
@@ -2542,104 +2539,53 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         mir::BuildMachineIntLiteral(Unit(), block, 0));
   }
 
-  // The queue held to its bound, which drops what lies past it, each element
-  // let go of as a removed one is, and says so where the operation was asked
-  // for (LRM 7.10.5); a queue of no bound holds whatever it is given.
-  void HoldToBound(
-      mir::CallableCode& code, mir::Builder block, const PlaceAt& queue) {
-    std::visit(
-        Overloaded{
-            [](const support::UnboundedQueue&) {},
-            [&](const support::BoundedQueue& most) {
-              DropPast(code, block, queue, most.count + 1);
-            }},
-        Unit().types.Get(WholeType()).Get<mir::LibraryType>().Bound());
+  // How many elements a queue held to `bounds` may hold, as a machine count,
+  // and what is said, where the operation was asked for, of elements that did
+  // not fit (LRM 7.10.5).
+  auto MaxSize(mir::Builder block, const BoundsAt& bounds) -> mir::ExprId {
+    return block.Read(
+        mir::LibraryRecordMemberPlace(
+            Unit(), block,
+            block.Deref(
+                Unit().types, bounds(block),
+                mir::LibraryTypeOf(
+                    Unit().types, support::LibraryDecl::kQueueBounds)),
+            &value::QueueBounds::max_size));
   }
-  void DropPast(
-      mir::CallableCode& code, mir::Builder block, const PlaceAt& queue,
-      std::uint64_t most) {
-    const mir::TypeId machine = Unit().builtins.machine_int64;
-    const mir::LocalId count = Declared(
-        code, block, machine,
-        CoreCount(block, queue, &value::QueueCore::count));
-    const mir::LocalId kept = Declared(
-        code, block, machine,
-        mir::BuildMachineIntLiteral(
-            Unit(), block, static_cast<std::int64_t>(most)));
-    mir::Block over;
-    mir::Builder over_builder = block.Into(over);
-    const mir::LocalId dropped = Declared(
-        code, over_builder, machine,
-        mir::BuildMachineIntBinary(
-            Unit(), over_builder, mir::BinaryOp::kSub,
-            over_builder.ReadLocal(count, machine),
-            over_builder.ReadLocal(kept, machine)));
-    ForEachIndex(
-        code, over_builder, over_builder.ReadLocal(dropped, machine),
-        [&](mir::Builder body, mir::LocalId index) {
-          const mir::LocalId storage = Declared(
-              code, body, ElementStoragePointer(),
-              CastTo(
-                  body,
-                  GetUncheckedPointer(
-                      body, queue,
-                      mir::BuildMachineIntBinary(
-                          Unit(), body, mir::BinaryOp::kAdd,
-                          body.ReadLocal(kept, machine), CountNow(body, index)),
-                      support::Mutability::kMutable),
-                  ElementStoragePointer()));
-          Release(body, queue, storage);
-        });
-    SetCoreCount(
-        over_builder, queue, &value::QueueCore::count,
-        over_builder.ReadLocal(kept, machine));
+  void ReportDroppedElements(mir::Builder block) {
     Statement(
-        over_builder,
-        over_builder.Add(
+        block,
+        block.Add(
             mir::MakeCallExpr(
                 mir::Direct{
                     .target = support::BuiltinFn::kQueueGrewPastItsBound},
                 {}, Unit().builtins.void_type)));
-    block.AppendIfThen(
-        mir::BuildMachineIntComparison(
-            Unit(), block, mir::BinaryOp::kGreaterThan,
-            block.ReadLocal(count, machine), block.ReadLocal(kept, machine)),
-        std::move(over));
   }
 
-  // `made`, an array of this type, held to its bound where it is a queue,
-  // which may hold more elements than its type admits (LRM 7.10.5).
-  auto HeldToItsBound(
-      mir::CallableCode& code, mir::Builder block, mir::ExprId made)
-      -> mir::ExprId {
+  // How many of `count` elements, a machine count, an array of this type held
+  // to `bounds` takes: every one for a dynamic array, and for a queue as many
+  // as its bound admits, which is said where that is not all of them.
+  auto ClampToBound(
+      mir::CallableCode& code, mir::Builder block, const BoundsAt& bounds,
+      mir::ExprId count) -> mir::ExprId {
     return std::visit(
         Overloaded{
-            [&](const FixedSizeKind&) { return made; },
-            [&](const DynamicArrayKind&) { return made; },
+            [&](const FixedSizeKind&) { return count; },
+            [&](const DynamicArrayKind&) { return count; },
             [&](const QueueKind&) {
-              return Answered(
-                  code, block, Declared(code, block, WholeType(), made));
-            }},
-        kind_);
-  }
-
-  // What a body made in the local `out` of this type, as what it answers:
-  // the value itself for a fixed-size array, and for a run-time-sized one
-  // what the local holds taken out of it, a queue's first held to its bound
-  // (LRM 7.10.5).
-  auto Answered(mir::CallableCode& code, mir::Builder block, mir::LocalId out)
-      -> mir::ExprId {
-    return std::visit(
-        Overloaded{
-            [&](const FixedSizeKind&) {
-              return block.ReadLocal(out, WholeType());
-            },
-            [&](const DynamicArrayKind&) {
-              return TakenOutOf(block, out, WholeType());
-            },
-            [&](const QueueKind&) {
-              HoldToBound(code, block, LocalArray(out));
-              return TakenOutOf(block, out, WholeType());
+              const mir::LocalId given = DeclaredCount(code, block, count);
+              const mir::LocalId most =
+                  DeclaredCount(code, block, MaxSize(block, bounds));
+              mir::Block over;
+              mir::Builder over_builder = block.Into(over);
+              SetCount(over_builder, given, CountNow(over_builder, most));
+              ReportDroppedElements(over_builder);
+              block.AppendIfThen(
+                  mir::BuildMachineIntComparison(
+                      Unit(), block, mir::BinaryOp::kGreaterThan,
+                      CountNow(block, given), CountNow(block, most)),
+                  std::move(over));
+              return CountNow(block, given);
             }},
         kind_);
   }
@@ -2720,17 +2666,18 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   }
 
   // A new generation of `count` elements, a machine count, the one at each
-  // machine index built as `value(body, index)` makes it, `index` the local
+  // machine index holding what `value(body, index)` makes, `index` the local
   // holding it, in storage the core of the array `array(block)` names in a
-  // block hands out: that storage, and how many elements it holds. Nothing
-  // the program wrote runs before an array takes it, so it is always taken.
+  // block hands out and held to that array's bounds: that storage, and how
+  // many elements it holds. Nothing the program wrote runs before an array
+  // takes it, so it is always taken.
   struct Generated {
     mir::LocalId data;
     mir::LocalId count;
   };
-  template <typename ArrayAt, typename Value>
+  template <typename Value>
   auto Generate(
-      mir::CallableCode& code, mir::Builder block, ArrayAt array,
+      mir::CallableCode& code, mir::Builder block, const PlaceAt& array,
       mir::ExprId count, Value value) -> Generated {
     const mir::LocalId held_count = DeclaredCount(code, block, count);
     const mir::TypeId pointer = ElementPointer();
@@ -2745,7 +2692,8 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
     ForEachIndex(
         code, block, CountNow(block, held_count),
         [&](mir::Builder body, mir::LocalId at) {
-          const mir::ExprId built = value(body, at);
+          const mir::ExprId built =
+              BoundedElement(body, BoundsOf(array), value(body, at));
           const mir::ExprId index = CountNow(body, at);
           const mir::ExprId storage = body.ReadLocal(data, pointer);
           Statement(
@@ -2772,9 +2720,8 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   // The elements of the dynamic array `array(block)` names ended, unless a
   // call leases them, which keeps them to the last lease (LRM 13.5.2) and
   // leaves the array holding none; the array's core says which.
-  template <typename ArrayAt>
   void LetGoOfGeneration(
-      mir::CallableCode& code, mir::Builder block, ArrayAt array) {
+      mir::CallableCode& code, mir::Builder block, const PlaceAt& array) {
     const mir::TypeId boolean = Unit().builtins.machine_bool;
     const mir::LocalId ends = Declared(
         code, block, boolean,
@@ -2799,20 +2746,22 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
     block.AppendIfThen(block.ReadLocal(ends, boolean), std::move(ended));
   }
 
-  // The array `array(block)` names made to hold such a generation, ending the
-  // elements it held, or leaving them to the last lease on them.
-  template <typename ArrayAt, typename Value>
+  // The array `array(block)` names made to hold such a generation, as much of
+  // it as its bounds admit, ending the elements it held, or leaving them to the
+  // last lease on them.
+  template <typename Value>
   void Regenerate(
-      mir::CallableCode& code, mir::Builder block, ArrayAt array,
+      mir::CallableCode& code, mir::Builder block, const PlaceAt& array,
       mir::ExprId count, Value value) {
     // A queue made of new elements takes them from a queue built first, every
     // element read before its own end (LRM 7.10.3).
     const auto adopted = [&](const QueueKind&) {
-      const mir::LocalId made =
-          QueueFilled(code, block, WholeType(), count, value);
+      const BoundsAt bounds = BoundsOf(array);
+      const mir::LocalId made = QueueFilled(
+          code, block, bounds, ClampToBound(code, block, bounds, count), value);
       // The queue lets go of what it held; its core then gives back the ring
       // and takes the new elements' order.
-      ReleaseEach(code, block, PlaceAt(array));
+      ReleaseEach(code, block, array);
       Statement(
           block, Core(
                      block, support::BuiltinFn::kQueueAdopt, array(block),
@@ -2846,19 +2795,18 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         kind_);
   }
 
-  // A new array holding such a generation, built in storage the core of the
-  // array `shape(block)` names hands out.
-  template <typename ArrayAt, typename Value>
+  // A new array held to `bounds` holding such a generation, of a count they
+  // admit.
+  template <typename Value>
   auto Built(
-      mir::CallableCode& code, mir::Builder block, ArrayAt shape,
+      mir::CallableCode& code, mir::Builder block, const BoundsAt& bounds,
       mir::ExprId count, Value value) -> mir::ExprId {
     const auto filled = [&](const QueueKind&) {
       return TakenOutOf(
-          block, QueueFilled(code, block, WholeType(), count, value),
-          WholeType());
+          block, QueueFilled(code, block, bounds, count, value), WholeType());
     };
     const auto generated_anew = [&](const DynamicArrayKind&) {
-      return BuiltFromGeneration(code, block, shape, count, value);
+      return BuiltFromGeneration(code, block, bounds, count, value);
     };
     return std::visit(
         Overloaded{
@@ -2871,14 +2819,16 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         kind_);
   }
 
-  // A new dynamic array holding such a generation, built in storage the core
-  // of the array `shape(block)` names hands out.
-  template <typename ArrayAt, typename Value>
+  // A new dynamic array held to `bounds` holding such a generation, built in
+  // storage its own core hands out.
+  template <typename Value>
   auto BuiltFromGeneration(
-      mir::CallableCode& code, mir::Builder block, ArrayAt shape,
+      mir::CallableCode& code, mir::Builder block, const BoundsAt& bounds,
       mir::ExprId count, Value value) -> mir::ExprId {
-    const Generated generated = Generate(code, block, shape, count, value);
-    const mir::LocalId made = Declared(code, block, WholeType(), Empty(block));
+    const mir::LocalId made =
+        Declared(code, block, WholeType(), Empty(block, bounds));
+    const Generated generated =
+        Generate(code, block, LocalArray(made), count, value);
     Statement(
         block, Core(
                    block, support::BuiltinFn::kDynamicArrayAdopt,
@@ -2888,19 +2838,12 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
     return TakenOutOf(block, made, WholeType());
   }
 
-  // A copy of every element of the array `from` lies in, in turn, as a new
-  // generation of the array `into(block)` names in a block.
-  template <typename ArrayAt>
-  void CopyElementsInto(
-      mir::CallableCode& code, mir::Builder block, ArrayAt into,
-      mir::LocalId from) {
-    Regenerate(
-        code, block, into,
-        ElementCount(Unit(), block, WholeType(), Read(block, from)),
-        [&](mir::Builder body, mir::LocalId index) {
-          return body.AsValue(
-              Unit().types, GetUnchecked(body, Read(body, from), index));
-        });
+  // A generation's elements, each a copy of the one the array `from` names
+  // holds at the same index.
+  auto ElementsOf(const PlaceAt& from) {
+    return [this, from](mir::Builder body, mir::LocalId index) {
+      return body.AsValue(Unit().types, GetUnchecked(body, from(body), index));
+    };
   }
 
   // A copy of each element of the source as a new generation of the array
@@ -2911,9 +2854,12 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         Declaration(support::ValueStep::kAssign),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          CopyElementsInto(
+          const PlaceAt from =
+              ParameterArray(p[1], support::Mutability::kReadOnly);
+          Regenerate(
               code, block, ParameterArray(p[0], support::Mutability::kMutable),
-              p[1]);
+              ElementCount(Unit(), block, WholeType(), from(block)),
+              ElementsOf(from));
           block.AppendStmt(
               mir::ReturnStmt{
                   .value = block.ReadLocal(p[0], code.locals.Get(p[0]).type)});
@@ -2957,24 +2903,32 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                    Unit().builtins.void_type));
   }
 
-  // LRM Table 7-1: an array of no elements.
+  // LRM Table 7-1, held to the bounds the parameter holds: an array of no
+  // elements, and for a fixed-size one of each element's own default.
   auto Default(support::DefaultItem answers) -> mir::CallableCode {
     return Defined(
-        Declaration(answers), [&](mir::CallableCode&, mir::Builder block,
-                                  const std::vector<mir::LocalId>&) {
-          block.AppendStmt(mir::ReturnStmt{.value = EmptyFromCore(block)});
+        Declaration(answers), [&](mir::CallableCode& code, mir::Builder block,
+                                  const std::vector<mir::LocalId>& p) {
+          const mir::ExprId bounds =
+              block.ReadLocal(p[0], code.locals.Get(p[0]).type);
+          block.AppendStmt(
+              mir::ReturnStmt{
+                  .value = IsFixedSize()
+                               ? block.Add(BuildDefaultValueExpr(
+                                     Unit(), block, WholeType(), bounds))
+                               : EmptyFromCore(block, bounds)});
         });
   }
 
   // The empty array of this type its core answers, told the record of the
-  // element type, which is the value its core is, nothing else of it being
-  // its own.
-  auto EmptyFromCore(mir::Builder block) -> mir::ExprId {
+  // element type and the bounds the array is held to, which is the value its
+  // core is, nothing else of it being its own.
+  auto EmptyFromCore(mir::Builder block, mir::ExprId bounds) -> mir::ExprId {
     const mir::ExprId record = TypeRecordOf(Unit(), block, ElementType());
     return block.Add(
         mir::MakeBuiltinCall(
             Unit(), block.Body(), CoreConstructOf(kind_), std::nullopt,
-            std::nullopt, {WholeType()}, {record}, WholeType()));
+            std::nullopt, {WholeType()}, {record, bounds}, WholeType()));
   }
 
   // LRM 7.5.1 `new[N]`: `N` elements, each the element type's default; and
@@ -2986,11 +2940,8 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
           const mir::ExprId count = RequestedCount(block, p[0]);
-          // An array of no elements, whose core hands out the storage.
-          const mir::LocalId shape =
-              Declared(code, block, WholeType(), Empty(block));
           const mir::ExprId made = Built(
-              code, block, LocalArray(shape), count,
+              code, block, Unbounded(), count,
               [&](mir::Builder body, mir::LocalId) {
                 return body.Add(
                     BuildDefaultValueExpr(Unit(), body, ElementType()));
@@ -3012,14 +2963,17 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         });
   }
 
-  // An array `count` elements long, a machine count, each one the element at
-  // the same index of the array `from(block)` names as far as it reaches and
-  // the element default past it (LRM 7.5.1).
+  // An array held to the bounds of the array `from(block)` names and `count`
+  // elements long, a machine count, as far as they admit: each one the element
+  // at the same index of that array as far as it reaches and the element
+  // default past it (LRM 7.5.1).
   auto KeptAndGrown(
       mir::CallableCode& code, mir::Builder block, const PlaceAt& from,
       mir::ExprId count) -> mir::ExprId {
+    const BoundsAt bounds = BoundsOf(from);
     return Built(
-        code, block, from, count, [&](mir::Builder body, mir::LocalId index) {
+        code, block, bounds, ClampToBound(code, block, bounds, count),
+        [&](mir::Builder body, mir::LocalId index) {
           const mir::ExprId kept = mir::BuildMachineIntComparison(
               Unit(), body, mir::BinaryOp::kLessThan, CountNow(body, index),
               ElementCount(Unit(), body, WholeType(), from(body)));
@@ -3039,7 +2993,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
 
   // The array the parameter `from` refers to made the count the parameter
   // `count` refers to long, kept as far as it reaches and grown by element
-  // defaults (LRM 7.5.1), a queue then held to its bound (LRM 7.10.5).
+  // defaults (LRM 7.5.1), a queue as far as its bound admits (LRM 7.10.5).
   auto Resized() -> mir::CallableCode {
     return Defined(
         Declaration(support::ResizeItem::kResized),
@@ -3050,12 +3004,10 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
               block.AsValue(Unit().types, Referent(block, p[1], machine));
           block.AppendStmt(
               mir::ReturnStmt{
-                  .value = HeldToItsBound(
+                  .value = KeptAndGrown(
                       code, block,
-                      KeptAndGrown(
-                          code, block,
-                          ParameterArray(p[0], support::Mutability::kReadOnly),
-                          count))});
+                      ParameterArray(p[0], support::Mutability::kReadOnly),
+                      count)});
         });
   }
 
@@ -3091,19 +3043,74 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   }
 
   // LRM 7.6: a copy of the array the parameter refers to, answered as a
-  // value, as Rust's `Clone::clone` answers one: the type's default, then a
-  // copy of each element taken as its generation.
+  // value, as Rust's `Clone::clone` answers one: an array held to the same
+  // bounds, which admit every element there is, holding a copy of each.
   auto Copy() -> mir::CallableCode {
     return Defined(
         Declaration(support::ValueStep::kCopy),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          const mir::LocalId made =
-              Declared(code, block, WholeType(), Empty(block));
-          CopyElementsInto(code, block, LocalArray(made), p[0]);
+          const PlaceAt from =
+              ParameterArray(p[0], support::Mutability::kReadOnly);
           block.AppendStmt(
-              mir::ReturnStmt{.value = TakenOutOf(block, made, WholeType())});
+              mir::ReturnStmt{
+                  .value = Built(
+                      code, block, BoundsOf(from),
+                      ElementCount(Unit(), block, WholeType(), from(block)),
+                      ElementsOf(from))});
         });
+  }
+
+  // The same, held to the bounds the second parameter holds, which a queue has
+  // no more elements than (LRM 7.10.5).
+  auto CopyWithBounds() -> mir::CallableCode {
+    return Defined(
+        Declaration(support::BuiltinFn::kCopyWithBounds),
+        [&](mir::CallableCode& code, mir::Builder block,
+            const std::vector<mir::LocalId>& p) {
+          const PlaceAt from =
+              ParameterArray(p[0], support::Mutability::kReadOnly);
+          const BoundsAt bounds = [&](mir::Builder at) {
+            return at.ReadLocal(p[1], code.locals.Get(p[1]).type);
+          };
+          const auto count = [&] {
+            return ElementCount(Unit(), block, WholeType(), from(block));
+          };
+          block.AppendStmt(
+              mir::ReturnStmt{
+                  .value = IsFixedSize()
+                               ? BuiltFixedArray(
+                                     code, block, WholeType(), bounds, from)
+                               : Built(
+                                     code, block, bounds,
+                                     ClampToBound(code, block, bounds, count()),
+                                     ElementsOf(from))});
+        });
+  }
+
+  // A fixed-size array of `destination`, of this type's element type, held to
+  // `bounds` and holding a copy of each element of the array `from` names, one
+  // of this type holding as many. An element keeps the bounds it starts with
+  // when it is assigned to, so each starts as its default at them.
+  auto BuiltFixedArray(
+      mir::CallableCode& code, mir::Builder block, mir::TypeId destination,
+      const BoundsAt& bounds, const PlaceAt& from) -> mir::ExprId {
+    const mir::LocalId built = Declared(
+        code, block, destination,
+        block.Add(
+            BuildDefaultValueExpr(Unit(), block, destination, bounds(block))));
+    const auto element = ElementsOf(from);
+    ForEachIndex(
+        code, block,
+        CountLiteral(
+            block,
+            Unit().types.Get(destination).Get<mir::UnpackedArrayType>().Size()),
+        [&](mir::Builder body, mir::LocalId index) {
+          StoredUnchecked(
+              body, body.LocalPlace(built, destination), index,
+              element(body, index));
+        });
+    return TakenOutOf(block, built, destination);
   }
 
   // The array the place `array` names lent to be written through.
@@ -3325,7 +3332,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
           if (!StreamsItsElements(ElementType())) {
-            RefuseTheStream(block, Empty(block));
+            RefuseTheStream(block, Empty(block, Unbounded()));
             return;
           }
           const auto source = [&](mir::Builder at) {
@@ -3361,10 +3368,8 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                     block.ReadLocal(length, machine), CountLiteral(block, 0)),
                 CountLiteral(block, 1), CountLiteral(block, 0));
           }
-          const mir::LocalId shape =
-              Declared(code, block, WholeType(), Empty(block));
           const mir::ExprId made = Built(
-              code, block, LocalArray(shape), count,
+              code, block, Unbounded(), count,
               [&](mir::Builder body, mir::LocalId index) {
                 if (!each.has_value()) {
                   return BuildFromBitVec(
@@ -3382,8 +3387,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                     BuildRunLoad(Unit(), body, source(body), start, *each),
                     ElementType());
               });
-          block.AppendStmt(
-              mir::ReturnStmt{.value = HeldToItsBound(code, block, made)});
+          block.AppendStmt(mir::ReturnStmt{.value = made});
         });
   }
 
@@ -3415,8 +3419,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
           at.AppendStmt(
               mir::ReturnStmt{
                   .value = Built(
-                      code, at,
-                      ParameterArray(p[0], support::Mutability::kReadOnly),
+                      code, at, Unbounded(),
                       ElementCount(Unit(), at, WholeType(), Read(at, p[0])),
                       merged)});
           block.AppendStmt(
@@ -3424,7 +3427,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                   .condition = same_count,
                   .then_scope = block.AddScope(std::move(paired)),
                   .else_scope = std::nullopt});
-          block.AppendStmt(mir::ReturnStmt{.value = Empty(block)});
+          block.AppendStmt(mir::ReturnStmt{.value = Empty(block, Unbounded())});
         });
   }
 
@@ -3541,9 +3544,9 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   // LRM 7.10.2.2, 7.10.2.6, 7.10.2.7: an element built from a value put in
   // the queue -- at a position at most the count, where no side is named, which
   // inserts nothing where it names none, at the front, or at the back -- and
-  // the queue held to its bound (LRM 7.10.5). The value is read before the
-  // element is built, so a value read from the queue itself is a value of its
-  // own.
+  // the last element dropped where that passes the queue's bound (LRM 7.10.5).
+  // The value is read before the element is built, so a value read from the
+  // queue itself is a value of its own.
   auto Inserted(support::ValueOperation answers, std::optional<QueueSide> side)
       -> mir::CallableCode {
     const mir::TypeId position_type = mir::PositionType(Unit().types);
@@ -3560,18 +3563,18 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
             return;
           }
           const auto insert = [&](mir::Builder at, mir::ExprId position) {
+            const mir::ExprId element = BoundedElement(
+                at, BoundsOf(ParameterQueue(p[0])),
+                at.AsValue(Unit().types, Referent(at, item, ElementType())));
             Statement(
-                at,
-                Core(
-                    at, support::BuiltinFn::kQueueCommit, Written(at, p[0]),
-                    {BuildToInt64Call(Unit(), at, position),
-                     MadeInQueueStorage(
-                         Unit(), at, Written(at, p[0]),
-                         at.AsValue(
-                             Unit().types, Referent(at, item, ElementType())),
-                         ElementPointer())},
-                    Unit().builtins.void_type));
-            HoldToBound(code, at, ParameterQueue(p[0]));
+                at, Core(
+                        at, support::BuiltinFn::kQueueCommit, Written(at, p[0]),
+                        {BuildToInt64Call(Unit(), at, position),
+                         MadeInQueueStorage(
+                             Unit(), at, Written(at, p[0]), element,
+                             ElementPointer())},
+                        Unit().builtins.void_type));
+            TruncateToBound(code, at, ParameterQueue(p[0]));
           };
           const mir::LocalId at = Declared(
               code, block, position_type,
@@ -3744,9 +3747,8 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
   // LRM 7.4.5, 7.5, 7.10.1: where a write through a position lands, told where
   // the write was written. A dynamic array's element is there where the
   // position names one; a queue's is, and one past the last appends the
-  // element default first, the queue then held to its bound (LRM 7.10.5),
-  // which may drop it again; any other position names none, which a queue says
-  // where the write was written.
+  // element default first, which a full queue drops again (LRM 7.10.5); any
+  // other position names none, which a queue says where the write was written.
   auto ElementPlace() -> mir::CallableCode {
     const mir::TypeId position_type = mir::PositionType(Unit().types);
     return Defined(
@@ -3909,8 +3911,8 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
 
   // LRM 7.10.2.6, 7.10.2.7: an element built from the value `value(block)`
   // makes put at the front or the back of the queue `queue` names, in storage
-  // its recycler hands out, the ring grown first where it is full, and a
-  // bounded queue then held to its bound (LRM 7.10.5).
+  // its recycler hands out, the ring grown first where it is full, and the last
+  // element dropped where that passes the queue's bound (LRM 7.10.5).
   template <typename Value>
   void PutAtSide(
       mir::CallableCode& code, mir::Builder block, const PlaceAt& queue,
@@ -3948,11 +3950,13 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                     mir::BuildMachineIntLiteral(Unit(), block, 1)))),
         std::move(full));
     const mir::LocalId storage = AllocatedStorage(code, block, queue);
+    const mir::ExprId element =
+        BoundedElement(block, BoundsOf(queue), value(block));
     Statement(
         block,
         block.Add(
             mir::MakePlacementNewExpr(
-                value(block),
+                element,
                 mir::PlacementAllocation{
                     .allocate = support::BuiltinFn::kDefaultPlacementNew,
                     .arguments = {CastTo(
@@ -3991,7 +3995,37 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         mir::BuildMachineIntBinary(
             Unit(), block, mir::BinaryOp::kAdd, block.ReadLocal(count, machine),
             mir::BuildMachineIntLiteral(Unit(), block, 1)));
-    HoldToBound(code, block, queue);
+    TruncateToBound(code, block, queue);
+  }
+
+  // The last element of the queue `queue` names let go of, as a removed one is,
+  // where putting one in passed the queue's bound (LRM 7.10.5), and that said
+  // where the operation was asked for.
+  void TruncateToBound(
+      mir::CallableCode& code, mir::Builder block, const PlaceAt& queue) {
+    mir::Block over;
+    mir::Builder over_builder = block.Into(over);
+    const mir::LocalId last = Declared(
+        code, over_builder, ElementStoragePointer(),
+        CastTo(
+            over_builder,
+            Core(
+                over_builder, support::BuiltinFn::kQueueUnlink,
+                queue(over_builder),
+                {mir::BuildMachineIntBinary(
+                    Unit(), over_builder, mir::BinaryOp::kSub,
+                    CoreCount(over_builder, queue, &value::QueueCore::count),
+                    mir::BuildMachineIntLiteral(Unit(), over_builder, 1))},
+                Address()),
+            ElementStoragePointer()));
+    Release(over_builder, queue, last);
+    ReportDroppedElements(over_builder);
+    block.AppendIfThen(
+        mir::BuildMachineIntComparison(
+            Unit(), block, mir::BinaryOp::kGreaterThan,
+            CoreCount(block, queue, &value::QueueCore::count),
+            MaxSize(block, BoundsOf(queue))),
+        std::move(over));
   }
 
   // LRM 7.10.2.4, 7.10.2.5: the element at the front or the back of the queue
@@ -4309,20 +4343,10 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         });
   }
 
-  // LRM 7.10.5: the queue held to its bound.
-  auto HoldToBoundBody() -> mir::CallableCode {
-    return Defined(
-        Declaration(support::BuiltinFn::kQueueHoldToBound),
-        [&](mir::CallableCode& code, mir::Builder block,
-            const std::vector<mir::LocalId>& p) {
-          HoldToBound(code, block, ParameterQueue(p[0]));
-        });
-  }
-
-  // LRM 7.6: a fixed-size array of this type taking the elements of the
-  // run-time-sized array the method is taken at, in order, whose own bodies
-  // build it; a source of another count is the design's own error.
-  auto FromRunTimeSized(const mir::TypeOperationTarget& source)
+  // LRM 7.6: a fixed-size array of this type made from the elements of the
+  // array the method is taken at, in order, whose own bodies build it; a source
+  // of another count is the design's own error.
+  auto FixedFromArray(const mir::TypeOperationTarget& source)
       -> mir::CallableCode {
     return ArrayBodies(Unit(), source.arguments.at(0), ElementType())
         .IntoFixedArray(WholeType());
@@ -4353,6 +4377,13 @@ struct ArrayOperationBodies {
       .name = support::BuiltinFn::kWithArrayRange,
       .build = [](ArrayBodies& b, const mir::TypeOperationTarget&) {
         return b.WithArrayRange();
+      }};
+
+  // A copy at other bounds, which every kind has (LRM 7.10.5).
+  static constexpr OperationBody kCopyWithBoundsBody{
+      .name = support::BuiltinFn::kCopyWithBounds,
+      .build = [](ArrayBodies& b, const mir::TypeOperationTarget&) {
+        return b.CopyWithBounds();
       }};
 
   // The LRM 7.12.2 orderings, in the order MIR lists them.
@@ -4442,8 +4473,9 @@ struct ArrayOperationBodies {
       {.name = support::BuiltinFn::kUnpackedArrayFromArray,
        .build =
            [](ArrayBodies& b, const mir::TypeOperationTarget& s) {
-             return b.FromRunTimeSized(s);
+             return b.FixedFromArray(s);
            }},
+      kCopyWithBoundsBody,
   });
 
   // A dynamic array's own methods (LRM 7.5).
@@ -4467,6 +4499,7 @@ struct ArrayOperationBodies {
            [](ArrayBodies& b, const mir::TypeOperationTarget& s) {
              return b.FromArray(s.answers, s.arguments.at(0));
            }},
+      kCopyWithBoundsBody,
       kElementSliceBody,
       kAssignElementSliceBody,
       kArrayRangeBody,
@@ -4524,16 +4557,12 @@ struct ArrayOperationBodies {
       {.name = support::BuiltinFn::kQueueAllocate,
        .build = [](ArrayBodies& b,
                    const mir::TypeOperationTarget&) { return b.Allocate(); }},
-      {.name = support::BuiltinFn::kQueueHoldToBound,
-       .build =
-           [](ArrayBodies& b, const mir::TypeOperationTarget&) {
-             return b.HoldToBoundBody();
-           }},
       {.name = support::BuiltinFn::kQueueFromArray,
        .build =
            [](ArrayBodies& b, const mir::TypeOperationTarget& s) {
              return b.FromArray(s.answers, s.arguments.at(0));
            }},
+      kCopyWithBoundsBody,
       kArrayRangeBody,
       kAssignArrayRangeBody,
   });
@@ -4646,15 +4675,14 @@ auto BuildDynamicArrayNew(
 namespace {
 
 // A container of `type` holding `count` replications of `items`, in order: the
-// container `start(steps, body, total)` makes for that many elements, kept in
-// a local, the item `j` of pass `k` laid down at `k * items + j` as
-// `place(at, built, landing, item)` lays it in that local, and the container
-// then as `finish(body, built)` leaves it.
-template <typename Start, typename Place, typename Finish>
+// container `start(total)` makes for that many elements, kept in a local, the
+// item `j` of pass `k` laid down at `k * items + j` as
+// `place(at, built, landing, item)` lays it in that local.
+template <typename Start, typename Place>
 auto FilledFromList(
     const mir::CompilationUnit& unit, const WalkFrame& frame, mir::TypeId type,
     const std::vector<mir::ExprId>& items, mir::ExprId count, Start start,
-    Place place, Finish finish) -> mir::Expr {
+    Place place) -> mir::ExprId {
   const mir::TypeId element =
       unit.types.Get(type).ContainerElementType().value();
   const mir::TypeId machine = unit.builtins.machine_int64;
@@ -4665,16 +4693,15 @@ auto FilledFromList(
   }
   const mir::LocalId repeats = DeclareLocal(frame, count);
 
-  BlockBuilder steps(frame);
-  mir::Builder body = steps.Body();
+  mir::Builder body = frame.Builder();
   const mir::ExprId total = mir::BuildMachineIntBinary(
       unit, body, mir::BinaryOp::kMul, body.ReadLocal(repeats, machine),
       mir::BuildMachineIntLiteral(
           unit, body, static_cast<std::int64_t>(items.size())));
-  const mir::LocalId built = start(steps, body, total);
+  const mir::LocalId built = start(total);
 
   const mir::LocalId pass =
-      steps.DeclareLocal(machine, mir::BuildMachineIntLiteral(unit, body, 0));
+      DeclareLocal(frame, mir::BuildMachineIntLiteral(unit, body, 0));
   mir::Block each;
   mir::Builder at = body.Into(each);
   for (std::size_t j = 0; j < held.size(); ++j) {
@@ -4703,15 +4730,15 @@ auto FilledFromList(
               unit, body, mir::BinaryOp::kLessThan,
               body.ReadLocal(pass, machine), body.ReadLocal(repeats, machine)),
           .scope = scope});
-  finish(body, built);
-  return steps.Build(body.ReadLocal(built, type));
+  return body.ReadLocal(built, type);
 }
 
 }  // namespace
 
 auto BuildContainerFromList(
     const mir::CompilationUnit& unit, const WalkFrame& frame, mir::TypeId type,
-    std::vector<mir::ExprId> items, mir::ExprId count) -> mir::Expr {
+    std::vector<mir::ExprId> items, mir::ExprId count) -> mir::ExprId {
+  mir::Builder block = frame.Builder();
   const mir::TypeId element =
       unit.types.Get(type).ContainerElementType().value();
   const mir::TypeId nothing = unit.builtins.void_type;
@@ -4728,15 +4755,14 @@ auto BuildContainerFromList(
                             .arguments = std::move(arguments)},
                     .type = nothing})});
   };
-  const auto none = [](mir::Builder, mir::LocalId) {};
   // A dynamic array is made holding every element at once, each then written
   // where it lies.
   const auto dynamic_array = [&](const DynamicArrayKind&) {
     return FilledFromList(
         unit, frame, type, items, count,
-        [&](BlockBuilder& steps, mir::Builder body, mir::ExprId total) {
-          return steps.DeclareLocal(
-              type, body.Add(BuildDynamicArrayNew(unit, body, type, total)));
+        [&](mir::ExprId total) {
+          return DeclareLocal(
+              frame, block.Add(BuildDynamicArrayNew(unit, block, type, total)));
         },
         [&](mir::Builder at, mir::LocalId built, mir::ExprId landing,
             mir::ExprId item) {
@@ -4751,29 +4777,27 @@ auto BuildContainerFromList(
                               element, support::Mutability::kMutable),
                           .descent = {}},
                       item))});
-        },
-        none);
+        });
   };
   // A queue is made holding none, with room for every one, each built in
-  // storage its core hands out; a list longer than its bound leaves it
-  // holding what the bound admits, said once (LRM 7.10.5).
+  // storage its core hands out and held to no bound, as the queue is.
   const auto queue = [&](const QueueKind&) {
     const mir::TypeId element_pointer = mir::BorrowedPointerTo(
         unit.types, element, support::Mutability::kMutable);
+    std::vector<mir::ExprId> elements;
+    elements.reserve(items.size());
+    for (const mir::ExprId item : items) {
+      elements.push_back(BuildBoundedValue(
+          unit, block, item, BuildUnbounded(unit, block, element)));
+    }
     return FilledFromList(
-        unit, frame, type, items, count,
-        [&](BlockBuilder& steps, mir::Builder body, mir::ExprId total) {
-          const mir::LocalId made = steps.DeclareLocal(
-              type,
-              body.Add(
-                  mir::Expr{
-                      .data =
-                          mir::CallExpr{
-                              .callee = mir::Construct{}, .arguments = {}},
-                      .type = type}));
+        unit, frame, type, elements, count,
+        [&](mir::ExprId total) {
+          const mir::LocalId made = DeclareLocal(
+              frame, block.Add(BuildDefaultValueExpr(unit, block, type)));
           core(
-              body, support::BuiltinFn::kQueueReserve,
-              body.LocalPlace(made, type), {total});
+              block, support::BuiltinFn::kQueueReserve,
+              block.LocalPlace(made, type), {total});
           return made;
         },
         [&](mir::Builder at, mir::LocalId built, mir::ExprId landing,
@@ -4783,19 +4807,11 @@ auto BuildContainerFromList(
               {landing, MadeInQueueStorage(
                             unit, at, at.LocalPlace(built, type), item,
                             element_pointer)});
-        },
-        [&](mir::Builder body, mir::LocalId built) {
-          body.AppendStmt(
-              mir::ExprStmt{
-                  .expr = body.Add(*ContainerOperationCall(
-                      unit, body, support::BuiltinFn::kQueueHoldToBound,
-                      body.LocalPlace(built, type), {},
-                      unit.builtins.void_type))});
         });
   };
   return std::visit(
       Overloaded{
-          [](const FixedSizeKind&) -> mir::Expr {
+          [](const FixedSizeKind&) -> mir::ExprId {
             throw InternalError(
                 "hir_to_mir: a fixed-size array is built as a container from "
                 "a list -- please report this as a bug");

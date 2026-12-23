@@ -15,11 +15,10 @@ namespace lyra::lowering::hir_to_mir {
 // in the destination type; an integral value's bytes and an unpacked array of
 // bytes lift to a string, and text lowers into an unpacked array of bytes, each
 // through the bits it makes (LRM 5.9); an array is taken into an array of
-// another type element by element (LRM 7.6), each queue in it keeping what its
-// own bound admits (LRM 7.10.5); an operand whose representation already is the
-// destination's is returned unchanged. The (source, destination) type pair
-// fully drives the choice; this helper is the one place that makes it, and a
-// pair the language defines no conversion for is an internal error.
+// another kind element by element (LRM 7.6); an operand whose representation
+// already is the destination's is returned unchanged. The (source, destination)
+// type pair fully drives the choice; this helper is the one place that makes
+// it, and a pair the language defines no conversion for is an internal error.
 // Reinterpreting a reference, and converting a machine integer's width, are
 // structurally different operations -- each has its own primitive and is
 // materialized directly at its producer, not through this helper.
@@ -45,9 +44,7 @@ namespace lyra::lowering::hir_to_mir {
 // side through to reach the destination's full declared representation, for
 // every value family -- the store boundary never decides per type whether a
 // conversion applies. Every other assignment-like context (LRM 10.8) routes
-// its value through it too, since the front end states no conversion between
-// two equivalent types, which may still differ in their queues' bounds (LRM
-// 6.22.2 e).
+// its value through it too.
 [[nodiscard]] auto ConvertToType(
     const mir::CompilationUnit& unit, mir::Builder block,
     mir::ExprId operand_id, mir::TypeId dst_type) -> mir::ExprId;

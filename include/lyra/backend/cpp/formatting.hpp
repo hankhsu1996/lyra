@@ -131,6 +131,16 @@ void WriteNonStaticDataMember(
   Write(out, type, " ", name, "{};\n");
 }
 
+// A non-static data member with a default member initializer calling a static
+// member function of its class, `T name = initializer();`.
+template <typename Type, typename Name, typename Initializer>
+void WriteNonStaticDataMember(
+    TargetText& out, const Type& type, const Name& name,
+    const Initializer& initializer) {
+  out.OpenLine();
+  Write(out, type, " ", name, " = ", initializer, "();\n");
+}
+
 // A static data member declared and defined where its class is, however many
 // files include it, `inline static T name{};`.
 template <typename Type, typename Name>

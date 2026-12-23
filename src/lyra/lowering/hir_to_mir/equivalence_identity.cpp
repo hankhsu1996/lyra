@@ -1,10 +1,8 @@
 #include "lyra/lowering/hir_to_mir/equivalence_identity.hpp"
 
 #include <format>
-#include <optional>
 #include <string>
-#include <utility>
-#include <variant>
+#include <string_view>
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
@@ -134,50 +132,6 @@ auto EquivalenceIdentityOf(const UnitLowerer& unit_lowerer, hir::TypeId type)
             return no_value("a value of any type");
           },
           [&](const hir::VoidType&) { return no_value("'void'"); }});
-}
-
-auto WithoutQueueBounds(const mir::TypePool& types, mir::TypeId type)
-    -> mir::TypeId {
-  const auto element = [&](mir::TypeId of) {
-    return WithoutQueueBounds(types, of);
-  };
-  const mir::Type& held = types.Get(type);
-  if (const auto* array = held.As<mir::UnpackedArrayType>()) {
-    return types.Intern(
-        mir::Type{mir::UnpackedArrayType{
-            .element_type = element(array->element_type),
-            .count = array->count}});
-  }
-  // A container the library declares: each type it is named with taken the
-  // same way, an index type included, and a queue's own bound dropped.
-  if (held.IsLibraryContainer()) {
-    mir::LibraryType container = held.Get<mir::LibraryType>();
-    for (mir::LibraryType::Arg& arg : container.args) {
-      arg = std::visit(
-          Overloaded{
-              [&](mir::TypeId of) -> mir::LibraryType::Arg {
-                return element(of);
-              },
-              [](const support::QueueBound&) -> mir::LibraryType::Arg {
-                return support::QueueBound{support::UnboundedQueue{}};
-              },
-              [](support::Mutability) -> mir::LibraryType::Arg {
-                throw InternalError(
-                    "equivalence identity: a container is named with a "
-                    "mutability -- please report this as a bug");
-              }},
-          arg);
-    }
-    return types.Intern(mir::Type{std::move(container)});
-  }
-  return type;
-}
-
-auto HoldsBoundedQueueBelow(const mir::TypePool& types, mir::TypeId type)
-    -> bool {
-  const std::optional<mir::TypeId> element =
-      types.Get(type).ContainerElementType();
-  return element.has_value() && *element != WithoutQueueBounds(types, *element);
 }
 
 }  // namespace lyra::lowering::hir_to_mir

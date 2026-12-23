@@ -160,6 +160,17 @@ inline constexpr std::string_view kDynamicArrayStepWitnessTableSymbol =
     "lyra_rt_dynamic_array_step_witness_table";
 inline constexpr std::string_view kQueueStepWitnessTableSymbol =
     "lyra_rt_queue_step_witness_table";
+inline constexpr std::string_view kFixedArrayAssignmentWitnessTableSymbol =
+    "lyra_rt_fixed_array_assignment_witness_table";
+inline constexpr std::string_view kDynamicArrayAssignmentWitnessTableSymbol =
+    "lyra_rt_dynamic_array_assignment_witness_table";
+inline constexpr std::string_view kQueueAssignmentWitnessTableSymbol =
+    "lyra_rt_queue_assignment_witness_table";
+inline constexpr std::string_view
+    kAssociativeArrayAssignmentWitnessTableSymbol =
+        "lyra_rt_associative_array_assignment_witness_table";
+// The bounds of an array no declaration limits (LRM 7.10.5).
+inline constexpr std::string_view kUnboundedSymbol = "lyra_rt_unbounded";
 inline constexpr std::string_view kTypeLacksOperationSymbol =
     "lyra_rt_type_lacks_operation";
 

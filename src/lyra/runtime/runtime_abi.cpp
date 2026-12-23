@@ -5914,12 +5914,13 @@ auto lyra_rt_laidout_cell_sampled_get(void* cell, const void* location) -> const
       SourceLocationAt(location));
 }
 
-auto lyra_rt_dynamic_array_construct(const void* element, void* out) noexcept
-    -> void* {
+auto lyra_rt_dynamic_array_construct(
+    const void* element, const void* bounds, void* out) noexcept -> void* {
   return std::construct_at(
       static_cast<lyra::value::DynamicArrayCore*>(out),
       lyra::value::DynamicArrayConstruct(
-          static_cast<const lyra::value::ValueType*>(element)));
+          static_cast<const lyra::value::ValueType*>(element),
+          static_cast<const lyra::value::QueueBounds*>(bounds)));
 }
 
 auto lyra_rt_dynamic_array_generation(
@@ -5944,11 +5945,13 @@ void lyra_rt_dynamic_array_free(void* array) noexcept {
       *static_cast<lyra::value::DynamicArrayCore*>(array));
 }
 
-auto lyra_rt_queue_construct(const void* element, void* out) noexcept -> void* {
+auto lyra_rt_queue_construct(
+    const void* element, const void* bounds, void* out) noexcept -> void* {
   return std::construct_at(
       static_cast<lyra::value::QueueCore*>(out),
       lyra::value::QueueConstruct(
-          static_cast<const lyra::value::ValueType*>(element)));
+          static_cast<const lyra::value::ValueType*>(element),
+          static_cast<const lyra::value::QueueBounds*>(bounds)));
 }
 
 void lyra_rt_queue_reserve(void* queue, std::uint64_t count) noexcept {
@@ -6745,12 +6748,12 @@ void lyra_rt_managedref_unresolved_net_driver_set(
 
 auto lyra_rt_assoc_construct(
     std::int64_t kind, const void* index, const void* element,
-    void* out) noexcept -> void* {
+    const void* bounds, void* out) noexcept -> void* {
   return std::construct_at(
       static_cast<lyra::value::AssociativeArrayCore*>(out),
       lyra::value::AssociativeArrayConstruct(
-          kind, &lyra::runtime::TypeAt(index),
-          &lyra::runtime::TypeAt(element)));
+          kind, &lyra::runtime::TypeAt(index), &lyra::runtime::TypeAt(element),
+          static_cast<const lyra::value::QueueBounds*>(bounds)));
 }
 auto lyra_rt_assoc_find(const void* array, const void* index) noexcept
     -> void* {
@@ -7044,6 +7047,13 @@ auto lyra_rt_dpi_open_array_data(void* array) noexcept -> void* {
 
 auto lyra_rt_dpi_open_array_handle(void* array) -> void* {
   return static_cast<DpiOpenArray*>(array)->Handle();
+}
+
+auto lyra_rt_source_location_scope_make(
+    const void* location, void* out) noexcept -> void* {
+  return std::construct_at(
+      static_cast<lyra::base::SourceLocationScope*>(out),
+      SourceLocationAt(location));
 }
 
 // Opening a write into the storage a wrapper stands for (LRM 11.5.1), in the
@@ -8137,6 +8147,9 @@ void lyra_rt_dpi_open_array_destroy(void* object) {
 }
 void lyra_rt_memory_words_destroy(void* object) {
   std::destroy_at(static_cast<lyra::runtime::MemoryWords*>(object));
+}
+void lyra_rt_source_location_scope_destroy(void* object) {
+  std::destroy_at(static_cast<lyra::base::SourceLocationScope*>(object));
 }
 void lyra_rt_channel_cancellation_destroy(void* object) {
   std::destroy_at(static_cast<ChannelCancellation*>(object));

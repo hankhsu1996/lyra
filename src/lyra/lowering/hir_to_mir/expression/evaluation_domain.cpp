@@ -18,7 +18,6 @@
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/concatenation.hpp"
 #include "lyra/lowering/hir_to_mir/condition.hpp"
-#include "lyra/lowering/hir_to_mir/expression/aggregates.hpp"
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
@@ -241,11 +240,6 @@ auto ConcreteDomain::ReversedBlocks(
     Operand stream, std::uint64_t block_bits) const -> Value {
   mir::Builder block = frame_.Builder();
   return block.Get(BuildReorderedStream(*unit_, block, stream, block_bits));
-}
-
-auto ConcreteDomain::Aggregate(mir::TypeId type, std::vector<Operand> elements)
-    const -> diag::Result<Value> {
-  return BuildPositionalAggregate(*unit_, frame_, type, std::move(elements));
 }
 
 }  // namespace lyra::lowering::hir_to_mir

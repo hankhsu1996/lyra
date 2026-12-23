@@ -1292,7 +1292,7 @@ TEST(MirVerifyTest, AnEntryIsCalledOnTheKindOfContainerItReaches) {
 // keeps, are the library's to answer.
 TEST(MirVerifyTest, TheLibraryIsNotAskedWhatAContainerStatesAsItsOwn) {
   const auto queue = [](CompilationUnit& u) {
-    return UnboundedQueueOf(u.types, u.builtins.int_type);
+    return QueueOf(u.types, u.builtins.int_type);
   };
   const auto numbered = [](CompilationUnit& u) {
     return FourOf(u.types, u.builtins.int_type);
@@ -1402,7 +1402,7 @@ TEST(MirVerifyTest, ACallIsHeldToItsEntrysOneDeclaration) {
   const auto string = [](CompilationUnit& u) { return u.builtins.string; };
   const auto bit = [](CompilationUnit& u) { return u.builtins.bit1; };
   const auto queue = [](CompilationUnit& u) {
-    return QueueOf(u.types, u.builtins.int_type, support::UnboundedQueue{});
+    return QueueOf(u.types, u.builtins.int_type);
   };
   const auto keyed = [](CompilationUnit& u) {
     return AssociativeArrayOf(
@@ -2644,10 +2644,11 @@ TEST(MirVerifyTest, ACastReadsAValueAsATypeEveryTargetConvertsItTo) {
 // A call names an operation of a type no declaration states it for only where
 // the type can have one, and no body has to exist for the call to be whole.
 TEST(MirVerifyTest, ACallNamesOnlyAnOperationItsTypeCanHave) {
-  const auto calling = [](const auto& type_of,
-                          support::ValueOperation answers) {
+  const auto calling = [](const auto& type_of, support::ValueOperation answers,
+                          const auto& handed) {
     return UnitWithBody([&](CompilationUnit& u, Builder body) {
       const TypeId type = type_of(u);
+      std::vector<ExprId> arguments = handed(u, body);
       body.AppendStmt(
           ExprStmt{
               .expr = body.Add(
@@ -2660,9 +2661,22 @@ TEST(MirVerifyTest, ACallNamesOnlyAnOperationItsTypeCanHave) {
                                           TypeOperationTarget{
                                               .type = type,
                                               .answers = answers}},
-                              .arguments = {}},
+                              .arguments = std::move(arguments)},
                       .type = type})});
     });
+  };
+  const auto nothing = [](CompilationUnit&, Builder) {
+    return std::vector<ExprId>{};
+  };
+  // An array's default is told how many elements each queue in it may hold.
+  const auto bounds = [](CompilationUnit& u, Builder body) {
+    return std::vector<ExprId>{body.Add(
+        Expr{
+            .data = NullLiteral{},
+            .type = BorrowedPointerTo(
+                u.types,
+                LibraryTypeOf(u.types, support::LibraryDecl::kQueueBounds),
+                support::Mutability::kReadOnly)})};
   };
   const auto array = [](CompilationUnit& u) {
     return u.types.Intern(
@@ -2677,14 +2691,15 @@ TEST(MirVerifyTest, ACallNamesOnlyAnOperationItsTypeCanHave) {
   const support::ValueOperation default_value =
       support::DefaultItem::kDeclaredDefault;
 
-  EXPECT_NO_THROW(Verify(calling(array, default_value)));
-  EXPECT_NO_THROW(Verify(calling(string_type, default_value)));
+  EXPECT_NO_THROW(Verify(calling(array, default_value, bounds)));
+  EXPECT_NO_THROW(Verify(calling(string_type, default_value, nothing)));
   // What is no data type has no default, and a type whose other operations
   // are the library's has no other.
   ExpectRefused(
-      calling(machine_bool, default_value), "which that type cannot have");
+      calling(machine_bool, default_value, nothing),
+      "which that type cannot have");
   ExpectRefused(
-      calling(int_type, support::EqualityItem::kEqual),
+      calling(int_type, support::EqualityItem::kEqual, nothing),
       "which that type cannot have");
 }
 

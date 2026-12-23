@@ -129,20 +129,22 @@ class Observable {
   // A write of the whole place, of one with nothing to consult but what it
   // places in a queue, which is nearly every write of a variable or a net: the
   // compare and the overwrite are made where the value is, `already_held`
-  // answering whether the place holds the same bits and `overwrite` replacing
-  // them, and the walk that places those is handed the place alone, last, so
-  // the call is a jump. A value never crosses a call, which a wide one could
-  // only do through a copy.
-  template <class AlreadyHeld, class Overwrite>
-  void StoreReachedAlone(AlreadyHeld already_held, Overwrite overwrite) {
-    const bool wakes = HasReachedAlone();
-    if (wakes && already_held()) {
+  // answering whether the place holds the same bits, `overwrite` replacing
+  // them, and `changes` replacing them by bits known to differ and answering
+  // whether the place then holds others, and the walk that places those is
+  // handed the place alone, last, so the call is a jump. A value never crosses
+  // a call, which a wide one could only do through a copy.
+  template <class AlreadyHeld, class Overwrite, class Changes>
+  void StoreReachedAlone(
+      AlreadyHeld already_held, Overwrite overwrite, Changes changes) {
+    if (!HasReachedAlone()) {
+      overwrite();
       return;
     }
-    overwrite();
-    if (wakes) {
-      WakeReachedAlone();
+    if (already_held() || !changes()) {
+      return;
     }
+    WakeReachedAlone();
   }
 
   [[nodiscard]] auto HasEnrolled() const noexcept -> bool {

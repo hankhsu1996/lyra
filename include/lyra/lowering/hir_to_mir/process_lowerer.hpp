@@ -573,12 +573,13 @@ class ProcessLowerer {
     return frame.WithScopeName(RootScope().name);
   }
 
-  // How this body passes its result back, and the result's own type, which a
-  // return binds its value to as an actual is bound to a formal (LRM 13.4.1).
+  // How this body passes its result back, and the type the result is declared
+  // at, which a return binds its value to as an actual is bound to a formal
+  // (LRM 13.4.1).
   [[nodiscard]] auto ResultPassing() const -> Passing {
     return result_passing_;
   }
-  [[nodiscard]] auto DeclaredResultType() const -> mir::TypeId {
+  [[nodiscard]] auto DeclaredResultType() const -> hir::TypeId {
     return declared_result_type_;
   }
 
@@ -662,7 +663,7 @@ class ProcessLowerer {
   mir::TypeId result_type_;
   std::optional<hir::SubroutineVariable> result_var_;
   Passing result_passing_ = Passing::kByValue;
-  mir::TypeId declared_result_type_;
+  hir::TypeId declared_result_type_;
   std::vector<hir::SubroutineVariable> output_vars_;
   // The parameter the body being lowered runs on, set as what it takes ahead
   // of its formals is bound; absent where it takes none.

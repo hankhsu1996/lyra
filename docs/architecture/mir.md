@@ -116,41 +116,42 @@ what the construct means.
 ### Types the runtime library declares
 
 - One type for every type the runtime library declares, named by its declaration and the arguments
-  the language gives it -- a type, or a value such as a queue's bound -- as rustc's `Adt(def, args)`
-  names a definition of a library crate. A type is MIR's own only where MIR's constructs make, take
-  apart or lay out its values, or a rule of the language reads its parts; every other type is the
-  library's: a string, a value of any type, the containers whose size changes as the program runs --
-  a dynamic array, a queue, an associative array -- a run of bits, a wildcard index, a weak
-  reference, what a print or a wait is built from, the handles a declaration standing for several
-  objects covers (LRM 23.3.2), the storage a scope, a timer or an assertion keeps, the storage of
-  the design's own variables and nets and the drivers of a net, a reference to a variable's storage,
-  a write in progress and the parts designated within it, the facilities the runtime holds, the
-  structures a unit states constants of, and the library classes. Whatever MIR asks of one --
-  whether a variable may be declared to hold one (LRM 6.2), which of its arguments is a container's
-  element type, its index type or a queue's bound, whether a temporary may stand in for it, whether
-  it is storage reached only where it lies, how large a frame holding one is, the entry that builds
-  what a declared variable of it starts as (taking no operands, called at the type it builds) and
-  the constructor a construction of one reaches, the type of the values it holds where it is storage
-  holding them, which operations it defines and whether each reads or writes the storage it is or
-  reaches or rebinds it, what a dereference of it reaches -- the storage it stands for, the place a
-  write lands, the object a write is into, or nothing -- whether it is a reference to storage
-  somebody else keeps, whether it is a pointer, a value of which refers into what it is built from,
-  and which driver a net of it is given -- it reads off that declaration, which states it once for
-  every layer, and MIR holds no per-type answer of its own. The verification holds a writing
-  operation to what rustc's borrow check holds a mutable use to: made on a reference, that reference
-  may write (a `const ref` formal may not, LRM 13.5.2); made on storage itself, the place it lies in
-  may be written; a part a reference lends may be written no more than the lender may; and rebinding
-  a reference held as a member writes the object its handle owns, neither what it refers to nor
-  where the handle lies, so one that may not write through is rebound too. An argument is read by
-  the role its parameter plays, never by its position, and the verification refuses a type named
-  with arguments its declaration does not take. A structure of the library whose members MIR reaches
-  -- a dynamic array's core, a queue's core and the recycler its elements' storage comes from, an
-  associative array's core, a structure a unit states constants of -- stays the library's. MIR names
-  each member by its position, as it names a record's, and reads the member's type and place off
-  that declaration, which lays it out, as rustc projects a field of an `Adt` another crate defines.
-  A rule the language gives containers -- iterating by key or by position, leasing an element a call
-  binds, what a queue's bound admits -- is MIR's to state, and it reads the element type, the index
-  type and the bound as the arguments the declaration names them; a rule naming one container asks
+  the language gives it -- a type, or whether a reference may be written through -- as rustc's
+  `Adt(def, args)` names a definition of a library crate. A type is MIR's own only where MIR's
+  constructs make, take apart or lay out its values, or a rule of the language reads its parts;
+  every other type is the library's: a string, a value of any type, the containers whose size
+  changes as the program runs -- a dynamic array, a queue, an associative array -- a run of bits, a
+  wildcard index, a weak reference, what a print or a wait is built from, the handles a declaration
+  standing for several objects covers (LRM 23.3.2), the storage a scope, a timer or an assertion
+  keeps, the storage of the design's own variables and nets and the drivers of a net, a reference to
+  a variable's storage, a write in progress and the parts designated within it, the facilities the
+  runtime holds, the structures a unit states constants of, and the library classes. Whatever MIR
+  asks of one -- whether a variable may be declared to hold one (LRM 6.2), which of its arguments is
+  a container's element type or its index type, whether a temporary may stand in for it, whether it
+  is storage reached only where it lies, how large a frame holding one is, the entry that builds
+  what a declared variable of it starts as (called at the type it builds, and handed the bounds it
+  is to keep where the type is an array's) and the constructor a construction of one reaches, the
+  type of the values it holds where it is storage holding them, which operations it defines and
+  whether each reads or writes the storage it is or reaches or rebinds it, what a dereference of it
+  reaches -- the storage it stands for, the place a write lands, the object a write is into, or
+  nothing -- whether it is a reference to storage somebody else keeps, whether it is a pointer, a
+  value of which refers into what it is built from, and which driver a net of it is given -- it
+  reads off that declaration, which states it once for every layer, and MIR holds no per-type answer
+  of its own. The verification holds a writing operation to what rustc's borrow check holds a
+  mutable use to: made on a reference, that reference may write (a `const ref` formal may not, LRM
+  13.5.2); made on storage itself, the place it lies in may be written; a part a reference lends may
+  be written no more than the lender may; and rebinding a reference held as a member writes the
+  object its handle owns, neither what it refers to nor where the handle lies, so one that may not
+  write through is rebound too. An argument is read by the role its parameter plays, never by its
+  position, and the verification refuses a type named with arguments its declaration does not take.
+  A structure of the library whose members MIR reaches -- a dynamic array's core, a queue's core and
+  the recycler its elements' storage comes from, an associative array's core, a structure a unit
+  states constants of -- stays the library's. MIR names each member by its position, as it names a
+  record's, and reads the member's type and place off that declaration, which lays it out, as rustc
+  projects a field of an `Adt` another crate defines. A rule the language gives containers --
+  iterating by key or by position, leasing an element a call binds, what a queue's bound admits --
+  is MIR's to state, and it reads the element type and the index type as the arguments the
+  declaration names them, and a queue's bound off the queue; a rule naming one container asks
   whether a type is declared by that declaration.
 
 ### Records, packed aggregates and enumerations
@@ -312,13 +313,23 @@ what the construct means.
   each operation of its interface some trait requires, since the library asks each item of a value
   apart from the rest. Each target's library asks the items it needs, however it is told of them,
   and no target decides which items the type has.
-- For an array of any kind holding a bounded queue below its outermost dimension, a value of it
-  taken into the form of its type with no queue bounded, and a value of that form built as one of
-  it, each element built afresh. Every type equivalent to it has that form (a bound is no part of
-  equivalence, LRM 6.22.2), so a value is assigned across two such types by passing through it, each
-  queue keeping what its own bound admits (LRM 7.6, 7.10.5) -- wherever a value is assigned to a
-  type of its own: an assignment, an argument, a returned value, a pattern's item, a value a queue
-  method inserts. Each is built where a call reaches it, as a fixed-size array's operations are.
+- What a queue's bound does (LRM 7.10.5). A bound is no part of a type, since queues of two bounds
+  are equivalent (LRM 6.22.2): it is the variable's, given by its declaration. So one queue type
+  serves every bound, as one `std::vector` type serves vectors of every allocator state, and the
+  value a declaration starts at is what states the bounds -- of each dimension of the array down to
+  the last that is a queue, as one constant of the unit. An array keeps the bounds it is built with
+  for its life, and each element it makes is built with the bounds its own hold for an element.
+  Construction gives bounds and an assignment leaves them: every step that writes an array -- an
+  assignment, a growing method, an element made by being written -- reads the bound of the array it
+  writes and drops what is past it, so a write reached through a reference, a port or a capture is
+  the write a name would make, and no reference says anything of a bound. Whatever holds a value of
+  its own and is given one where it is built -- a formal, a returned value, a cast's result, a
+  member a pattern gives -- is a copy of that value at its own declaration's bounds, as C++'s copy
+  constructor told an allocator makes a vector keeping another. That copy is one call standing where
+  the value stands, never steps placed ahead of the expression, so each operand beside it is
+  evaluated in its own turn. An assignment may leave its target other than its source, which a
+  holder deciding whether a write changed it has to allow for ([storage.md](storage.md) invariant
+  13).
 
 ### A type's value before anything is written
 
@@ -335,6 +346,14 @@ what the construct means.
   them, of each member of a structure whose declaration gives it no initializer -- and an array
   growing by `new[N]` (LRM 7.5.1) each state a new object per position on top of the type's value,
   so no copy of one value stands for several objects.
+- What a field begins as where its type's value is not what its declaration starts it at: a callable
+  of the class, taking nothing and answering a value of the field's type, named on the field as a
+  C++ default member initializer is written there and rustc's `FieldDef` names a body. An object is
+  reached before its class's constructor states a property -- by a method a base's constructor or a
+  default argument calls, by a shallow copy, which runs none -- so what has to hold of a property
+  from the first moment is the field's and not the constructor's. A bound of a queue the property
+  holds is such a fact; the value the source assigns the property is not, and stays the
+  constructor's assignment (LRM 8.7).
 
 ### Object references and capability wrappers
 
@@ -704,11 +723,14 @@ what the construct means.
   entry takes one unless its declaration says it takes none, and a body of the tool's own text, or
   one generated for a type's operation that can report, states the parameter it is handed it in --
   and a rewrite of the stage states the argument for every such call, so no site composing a call
-  knows which callees take it, and the verifier holds every call to it. How the library carries a
-  location past its door is the library's ([runtime_distribution.md](runtime_distribution.md)), and
-  MIR says nothing of it. The semantic kept is what LRM 20.10 asks of a report and rustc's
-  `track_caller` gives a callee: where a failure is reported is the design's statement, never the
-  library's or the tool's own line.
+  knows which callees take it, and the verifier holds every call to it. An assignment is handed no
+  argument beside its value, so one that can report -- it may drop what a queue's bound does not
+  admit -- stands in a block with a scope binding its place for as long as it runs, as a C++ program
+  guards an operator it can hand nothing more; a type's operation the assignment reaches is handed
+  no place and reports at the one bound. How the library carries a location past its door is the
+  library's ([runtime_distribution.md](runtime_distribution.md)), and MIR says nothing of it. The
+  semantic kept is what LRM 20.10 asks of a report and rustc's `track_caller` gives a callee: where
+  a failure is reported is the design's statement, never the library's or the tool's own line.
 - A textual dumper that serializes MIR for inspection. The dumper is not a backend; its output is
   not executable, and nothing asserts on its wording. It prints no source span, which only the front
   end can read.

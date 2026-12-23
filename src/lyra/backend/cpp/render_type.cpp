@@ -162,9 +162,6 @@ void WriteLibraryClass(
       std::visit(
           Overloaded{
               [&](mir::TypeId t) { Write(out, CppType(unit, t)); },
-              [&](const support::QueueBound& bound) {
-                WriteNumber(out, support::LibraryBoundOf(bound), 10);
-              },
               [](support::Mutability) {
                 throw InternalError(
                     "backend::cpp: a mutability is written as a template "

@@ -4,10 +4,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <memory>
 #include <span>
 #include <utility>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/value/container_core.hpp"
 #include "lyra/value/element_policy.hpp"
 #include "lyra/value/formation.hpp"
 #include "lyra/value/integral.hpp"
@@ -53,7 +55,9 @@ struct UnpackedArray {
   // (LRM Table 7-1) and the items of a `'{n{...}}` pattern (LRM 10.9.1) are
   // each such a unit. How many elements the array has is the type's, so a unit
   // that is empty, or of which no whole number fills the array, is a lowering
-  // defect.
+  // defect. Each element is begun as a copy rather than assigned one, since an
+  // assignment leaves a queue the bound it was begun with (LRM 7.10.5) and the
+  // bound the unit states is the one meant.
   [[nodiscard]] static auto Filled(std::span<const T> unit) -> UnpackedArray {
     if (unit.empty() || N % unit.size() != 0) {
       throw InternalError(
@@ -63,7 +67,8 @@ struct UnpackedArray {
     }
     UnpackedArray filled{};
     for (std::size_t i = 0; i < N; ++i) {
-      filled.items[i] = unit[i % unit.size()];
+      std::destroy_at(&filled.items[i]);
+      std::construct_at(&filled.items[i], unit[i % unit.size()]);
     }
     return filled;
   }
@@ -124,8 +129,19 @@ struct UnpackedArray {
     return ordinal ? items[*ordinal] : DefaultOf<T>();
   }
 
-  [[nodiscard]] static auto DeclaredDefault() -> UnpackedArray {
-    return Impl::DeclaredDefault();
+  // The value a declaration starts as: each queue in it held to the limit the
+  // declaration states, or to none where nothing states any.
+  [[nodiscard]] static auto DeclaredDefault(
+      const QueueBounds* bounds = &lyra_rt_unbounded) -> UnpackedArray {
+    return Impl::DeclaredDefault(bounds);
+  }
+  // Whether the array, assigned any other of its type, then equals it (LRM
+  // 7.10.5), which it answers as its first element does: every element is
+  // declared as that one is, and there is always one (LRM 7.4.2).
+  [[nodiscard]] auto AdmitsEveryValue() const -> bool
+    requires AnswersWhatItAdmits<T>
+  {
+    return items[0].AdmitsEveryValue();
   }
   [[nodiscard]] auto IsBitIdentical(const UnpackedArray& other) const
       -> decltype(auto) {

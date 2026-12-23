@@ -384,42 +384,54 @@ class CellRareState final : public RareWriteState {
 template <class HeldAs>
 CellRareState<HeldAs>::~CellRareState() = default;
 
-// Replaces the whole of `storage` by `overwrite`, a write already known to
-// change it, and has `tell` tell its waits what changed (LRM 4.3). Where
-// `inside_watched` says a wait reads only part of it, what it held is kept
-// until the waits are told, so each is told whether its own part changed: of a
-// bit-addressed value its words from before, so a wait reading bits the new
-// value leaves as they were is not visited, and of any other value the value
-// replaced, kept aside, a large one never in this frame, which costs the
-// value's size. Where no such wait is enrolled every wait reads the whole,
-// which a change of it reaches whatever moved, so nothing is kept.
-template <class T, class Overwrite, class Tell>
-void ReplaceWhole(
-    const T& storage, bool inside_watched, Overwrite overwrite, Tell tell) {
-  if (!inside_watched) {
+// Writes the whole of the value of `type` at `at` by `overwrite`, which assigns
+// it a value it does not equal, and answers whether it then holds another value
+// (LRM 4.3). It does wherever it takes on the value assigned; one that need not
+// is kept aside and compared with after, which costs the value's size.
+template <class Overwrite>
+[[nodiscard]] auto OverwriteLaidOut(
+    const value::ValueType& type, const void* at, Overwrite overwrite) -> bool {
+  if (type.AdmitsEveryValue(at)) {
     overwrite();
-    tell(Change::Whole());
-    return;
+    return true;
   }
-  if constexpr (BitAddressed<T>) {
-    Change change = KeptBefore(storage);
-    overwrite();
-    KeepAfter(change, storage);
-    tell(change);
-  } else {
-    const value::KeptCopy before(value::TypeOfPart<T>(), &storage);
-    overwrite();
-    tell(Change::Replacing(before.Type(), before.Bytes(), &storage));
-  }
+  const value::KeptCopy before(type, at);
+  overwrite();
+  return !before.IsBitIdenticalTo(at);
 }
 
-// The same of a value of `type` laid out at `at`, whose type is handed rather
-// than known where this is compiled.
+// The same of what a cell's storage holds: bits, which take on whatever is
+// assigned; a value of a type known where it is compiled; or one laid out by
+// the type the storage is told.
+template <class HeldAs, class Overwrite>
+[[nodiscard]] auto OverwriteHeld(const HeldAs& held, Overwrite overwrite)
+    -> bool {
+  if constexpr (BitAddressed<std::remove_cvref_t<decltype(held.Get())>>) {
+    overwrite();
+    return true;
+  } else {
+    return OverwriteLaidOut(held.Type(), &held.Get(), overwrite);
+  }
+}
+template <class Overwrite>
+[[nodiscard]] auto OverwriteHeld(
+    const LaidOutStorage& held, Overwrite overwrite) -> bool {
+  return OverwriteLaidOut(held.Type(), held.Get(), overwrite);
+}
+
+// Replaces the whole of the value of `type` at `at` by `overwrite`, which
+// assigns it a value it does not equal, and has `tell` tell its waits what
+// changed, where anything did (LRM 4.3). Where `inside_watched` says a wait
+// reads only part of it, the value replaced is kept aside until the waits are
+// told, a large one never in this frame, so each is told whether its own part
+// changed; and so it is where the value need not take on what it is assigned.
+// That costs the value's size. Otherwise every wait reads the whole, which has
+// changed whatever moved.
 template <class Overwrite, class Tell>
 void ReplaceLaidOut(
     const value::ValueType& type, const void* at, bool inside_watched,
     Overwrite overwrite, Tell tell) {
-  if (!inside_watched) {
+  if (!inside_watched && type.AdmitsEveryValue(at)) {
     overwrite();
     tell(Change::Whole());
     return;
@@ -429,6 +441,28 @@ void ReplaceLaidOut(
   if (const std::optional<Change> change =
           Change::Between(type, before.Bytes(), at)) {
     tell(*change);
+  }
+}
+
+// The same of a value of a type known where this is compiled. Bits take on
+// whatever is assigned, and what is kept of them is their words from before, so
+// a wait reading bits the new value leaves as they were is not visited.
+template <class T, class Overwrite, class Tell>
+void ReplaceWhole(
+    const T& storage, bool inside_watched, Overwrite overwrite, Tell tell) {
+  if constexpr (BitAddressed<T>) {
+    if (!inside_watched) {
+      overwrite();
+      tell(Change::Whole());
+      return;
+    }
+    Change change = KeptBefore(storage);
+    overwrite();
+    KeepAfter(change, storage);
+    tell(change);
+  } else {
+    ReplaceLaidOut(
+        value::TypeOfPart<T>(), &storage, inside_watched, overwrite, tell);
   }
 }
 
@@ -636,7 +670,9 @@ class Cell : public VariableCell {
       WriteExtended(already_held, overwrite, overridden);
       return;
     }
-    this->StoreReachedAlone(already_held, overwrite);
+    this->StoreReachedAlone(already_held, overwrite, [&] {
+      return OverwriteHeld(storage_, overwrite);
+    });
   }
   template <class AlreadyHeld, class Overwrite, class Overridden>
   [[gnu::noinline]] void WriteExtended(
@@ -655,9 +691,9 @@ class Cell : public VariableCell {
   // value arriving is compared with the one it would replace before anything
   // is written, so telling whoever waits keeps no copy of the old value,
   // except the old words a packed value's moved bits are found from and the
-  // old value where a wait watches a part inside it. Never folded into the
-  // stores that consult nothing, which stay the size of the write and its
-  // compare.
+  // old value where a wait watches a part inside it or where what is held need
+  // not become the value arriving. Never folded into the stores that consult
+  // nothing, which stay the size of the write and its compare.
   template <class AlreadyHeld, class Overwrite>
   [[gnu::noinline]] void StoreExtended(
       AlreadyHeld already_held, Overwrite overwrite) {
@@ -670,8 +706,9 @@ class Cell : public VariableCell {
     }
     if (IntrusiveHList<WaitMembership>* const waits =
             this->WaitsAllReadingTheWhole()) {
-      overwrite();
-      current_runtime().WakeParkedOn(*waits);
+      if (OverwriteHeld(storage_, overwrite)) {
+        current_runtime().WakeParkedOn(*waits);
+      }
       return;
     }
     StoreToldWhatChanged(overwrite);
@@ -754,12 +791,11 @@ class Var final : public Cell<ValueStorageCore<T>> {
   }
   // The write a declaration makes, which may run more than once: a declaration
   // reached again begins a fresh variable in the one storage, over the value
-  // the storage has held since it was built.
+  // the storage has held since it was built. A variable keeps through every
+  // later write what its declaration fixed, as a queue does its bound (LRM
+  // 7.10.5), so this begins a value rather than assigning to the one there.
   void Initialize(const T& prototype) {
-    this->Held().Assign(prototype);
-  }
-  void Initialize(T&& prototype) {
-    this->Held().Assign(std::move(prototype));
+    this->Held().Emplace(prototype);
   }
 
   // Opens a write into the cell for the full-expression that writes. The cell's
@@ -787,9 +823,10 @@ class TailCell final : public Cell<HeldAs> {
   auto operator=(TailCell&&) -> TailCell& = delete;
   ~TailCell();
 
-  // The write a declaration makes, which may run more than once.
+  // The write a declaration makes, which may run more than once and begins a
+  // value rather than assigning to the one there.
   void Initialize(const void* bytes) {
-    this->Held().AssignBytes(bytes);
+    this->Held().EmplaceBytes(bytes);
   }
 
   [[nodiscard]] auto Bytes() const -> void* {

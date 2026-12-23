@@ -123,6 +123,7 @@ template <value::LyraValue T>
     const ErasedReference& whole, const value::ValueType& type)
     -> ArrayResizer {
   return ArrayResizer{
+      .max_size = static_cast<const T*>(whole.storage)->MaxSize(),
       .count =
           [whole] { return static_cast<const T*>(whole.storage)->Count(); },
       .resize =

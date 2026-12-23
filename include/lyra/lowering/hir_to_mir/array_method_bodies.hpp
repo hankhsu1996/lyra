@@ -12,8 +12,10 @@
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/condition.hpp"
 #include "lyra/lowering/hir_to_mir/container_bodies.hpp"
+#include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/operation_bodies.hpp"
+#include "lyra/lowering/hir_to_mir/queue_bounds.hpp"
 #include "lyra/lowering/hir_to_mir/queue_building.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/mir/array_impls.hpp"
@@ -53,7 +55,8 @@ enum class WalkFrom : std::uint8_t { kFirst, kLast };
 //   ExprId EntryElement(at, entry)
 //
 // and builds `map` itself, whose answer is an array of its own kind and shape
-// (LRM 7.12.5).
+// (LRM 7.12.5). Every kind also holds an element it is given to its bounds the
+// one way.
 //
 // A clause may change the array it walks: what the method then answers is
 // unpredictable (LRM 7.12), and the walk still reads only storage the array
@@ -65,6 +68,22 @@ template <typename Bodies>
 class ArrayMethodBodies : public OperationBodies {
  public:
   using OperationBodies::OperationBodies;
+
+  // `value` as an element of an array of this type held to the bounds
+  // `bounds(block)` names, at those they give each element (LRM 7.10.5). An
+  // array whose elements hold no queue is not asked for its bounds, so a walk
+  // storing its elements reads nothing of it for this.
+  template <typename BoundsAt>
+  auto BoundedElement(
+      mir::Builder block, const BoundsAt& bounds, mir::ExprId value)
+      -> mir::ExprId {
+    if (!HasQueueDimension(Unit().types, block.Get(value).type)) {
+      return value;
+    }
+    return BuildBoundedValue(
+        Unit(), block, value,
+        BuildElementBounds(Unit(), block, bounds(block), WholeType()));
+  }
 
   // The rows of a kind's table building the LRM 7.12 methods every kind of
   // array has, in the order MIR lists them. Its type is the kind's row type,
@@ -549,8 +568,7 @@ class ArrayMethodBodies : public OperationBodies {
           const mir::TypeId kept_type =
               Unit().types.Get(result).ContainerElementType().value();
           const mir::TypeId key_type = KeyTypeOf(key);
-          const mir::TypeId keys_type =
-              mir::UnboundedQueueOf(Unit().types, key_type);
+          const mir::TypeId keys_type = mir::QueueOf(Unit().types, key_type);
           const mir::LocalId found = DeclaredAtDefault(code, block, result);
           const mir::LocalId seen_keys =
               DeclaredAtDefault(code, block, keys_type);

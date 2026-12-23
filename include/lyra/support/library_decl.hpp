@@ -23,9 +23,9 @@ namespace lyra::support {
 // arguments the language gives it, as rustc's `Adt(def, args)` names a
 // definition of a library crate: nothing the IR builds makes, takes apart or
 // lays out a value of one, and what a rule of the language reads of one -- a
-// container's element type, its index type, a queue's bound -- is an argument
-// its declaration names. Every layer asks what it needs of one of its
-// declaration, which states it once.
+// container's element type, its index type -- is an argument its declaration
+// names. Every layer asks what it needs of one of its declaration, which states
+// it once.
 //
 // Two sides name it: the compiler's layers, which name one and read its
 // declaration, and the runtime, which defines the class each declaration
@@ -36,8 +36,8 @@ enum class LibraryDecl : std::uint8_t {
   // (LRM 6.16), a value of any type kept with the identity it is tested by when
   // it is asked to become a value of another (LRM 15.4.9), and the containers
   // whose size changes as the program runs -- a dynamic array (LRM 7.5), a
-  // queue and the bound it may hold up to (LRM 7.10), and an associative array
-  // and the type it is indexed by (LRM 7.8).
+  // queue (LRM 7.10), and an associative array and the type it is indexed by
+  // (LRM 7.8).
   kString,
   kAny,
   kDynamicArray,
@@ -136,6 +136,10 @@ enum class LibraryDecl : std::uint8_t {
   // LRM 21.4, 21.5 the words a memory task moves between a file and a memory,
   // which the memory type's own code reads or writes.
   kMemoryWords,
+  // For as long as it lives, the place whatever is reported is reported at
+  // where the code reporting it was handed none, as an assignment's operator,
+  // which takes the two values and nothing more, is not.
+  kSourceLocationScope,
 
   // The members an enumeration declares, each its whole value at the base
   // type and its name, in declared order, a table the unit states once.
@@ -244,6 +248,9 @@ enum class LibraryDecl : std::uint8_t {
   // elements are kept in, which generated code takes storage from and gives it
   // back to.
   kRecycler,
+  // How many elements a declaration lets a queue hold, at each depth its type
+  // has an array (LRM 7.10.5), which an array is told where it is built.
+  kQueueBounds,
   // How many calls lease the storage of a container's element, and whether
   // the container has let it go, kept beside the element in that storage.
   kLeaseCount,
@@ -331,46 +338,19 @@ enum class LibraryDecl : std::uint8_t {
 
 // What one parameter of a declaration takes. Most take a type. A container's
 // say what a rule of the language reads its argument as: the type of the
-// elements it holds a sequence of, the type an associative array is indexed
-// by (LRM 7.8), and how many elements a queue may hold (LRM 7.10), which is a
-// value rather than a type. Storage of the design, what stands for it and a
+// elements it holds a sequence of, and the type an associative array is
+// indexed by (LRM 7.8). Storage of the design, what stands for it and a
 // history of its samples say the value it holds, a write into an object the
 // class it writes, a write in progress what it reports to, and a reference
-// whether it may be written through, which is a value too.
+// whether it may be written through, which is a value rather than a type.
 enum class LibraryParam : std::uint8_t {
   kType,
   kElement,
   kIndex,
-  kBound,
   kValue,
   kSink,
   kMutability,
 };
-
-// How many elements a queue may hold (LRM 7.10): no bound, or at most a
-// stated count. It is part of the queue's type, so a type naming a queue
-// carries it as the argument its declaration's bound parameter takes.
-struct UnboundedQueue {
-  auto operator==(const UnboundedQueue&) const -> bool = default;
-};
-struct BoundedQueue {
-  std::uint64_t count;
-
-  auto operator==(const BoundedQueue&) const -> bool = default;
-};
-using QueueBound = std::variant<UnboundedQueue, BoundedQueue>;
-
-// The bound as the library's queue class is written over it, where a count
-// below zero is no bound.
-constexpr auto LibraryBoundOf(const QueueBound& bound) -> std::int64_t {
-  return std::visit(
-      Overloaded{
-          [](const UnboundedQueue&) -> std::int64_t { return -1; },
-          [](const BoundedQueue& most) {
-            return static_cast<std::int64_t>(most.count);
-          }},
-      bound);
-}
 
 // How long an object lives: static, for the whole run, as an instance of the
 // design hierarchy does, owned by the tree built at time zero (LRM 23.3), or
@@ -735,7 +715,7 @@ auto IsAddressOnly(LibraryDecl decl) -> bool;
 
 // The position of the parameter of `decl` that takes `param`, and nothing
 // where none does: the element type of a container, the index type of an
-// associative array, a queue's bound.
+// associative array.
 auto ParamOf(LibraryDecl decl, LibraryParam param)
     -> std::optional<std::size_t>;
 
@@ -746,8 +726,6 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
   static constexpr std::array<LibraryParam, 1> kOneType{LibraryParam::kType};
   static constexpr std::array<LibraryParam, 1> kElements{
       LibraryParam::kElement};
-  static constexpr std::array<LibraryParam, 2> kElementsUpToABound{
-      LibraryParam::kElement, LibraryParam::kBound};
   static constexpr std::array<LibraryParam, 2> kElementsByIndex{
       LibraryParam::kIndex, LibraryParam::kElement};
   static constexpr std::array<LibraryParam, 1> kOneValue{LibraryParam::kValue};
@@ -1214,9 +1192,8 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     // LRM Table 6-7: a string starts empty, and a dynamic array, a queue and
     // an associative array start with no elements (LRM Table 7-1); a string
     // is built from its text, and a container from its elements or its
-    // entries. A queue's bound is a value of its class template, and an
-    // associative array is written over its index type first, as a map is
-    // over its key.
+    // entries. An associative array is written over its index type first, as a
+    // map is over its key.
     case LibraryDecl::kString: {
       static constexpr LibraryDeclData kString = kBuiltBy(
           kDesignValue(
@@ -1227,19 +1204,19 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
     }
     case LibraryDecl::kDynamicArray: {
       static constexpr LibraryDeclData kDynamicArray = kLaidOutValue(
-          "dynamic array", kElements, kWordsNeedingEnd(24),
+          "dynamic array", kElements, kWordsNeedingEnd(32),
           "lyra::value::DynamicArrayCore", kRunTimeSizedArrayTraits);
       return &kDynamicArray;
     }
     case LibraryDecl::kQueue: {
       static constexpr LibraryDeclData kQueue = kLaidOutValue(
-          "queue", kElementsUpToABound, kWordsNeedingEnd(40),
-          "lyra::value::QueueCore", kRunTimeSizedArrayTraits);
+          "queue", kElements, kWordsNeedingEnd(48), "lyra::value::QueueCore",
+          kRunTimeSizedArrayTraits);
       return &kQueue;
     }
     case LibraryDecl::kAssociativeArray: {
       static constexpr LibraryDeclData kAssociativeArray = kLaidOutValue(
-          "associative array", kElementsByIndex, kWordsNeedingEnd(48),
+          "associative array", kElementsByIndex, kWordsNeedingEnd(56),
           "lyra::value::AssociativeArrayCore", kAssociativeArrayTraits);
       return &kAssociativeArray;
     }
@@ -1542,6 +1519,19 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         return declaration;
       }();
       return &kMemoryWords;
+    }
+    case LibraryDecl::kSourceLocationScope: {
+      static constexpr LibraryDeclData kSourceLocationScope = [] {
+        LibraryDeclData declaration = kBuiltBy(
+            kPayload(
+                "source location scope", "source_location_scope",
+                kWordsNeedingEnd(8), "lyra::base::SourceLocationScope",
+                LifetimeCategory::kNotAPointer),
+            LibraryConstructor{.entry = BuiltinFn::kSourceLocationScopeMake});
+        declaration.movability = Movability::kImmovable;
+        return declaration;
+      }();
+      return &kSourceLocationScope;
     }
     // A table a unit states as a constant, which outlives every reader, so a
     // member naming one points at it rather than owning a copy.
@@ -1885,6 +1875,12 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       static constexpr LibraryDeclData kRecycler = kNamedByAddress(
           "recycler", "lyra::value::Recycler", LifetimeCategory::kNotAPointer);
       return &kRecycler;
+    }
+    case LibraryDecl::kQueueBounds: {
+      static constexpr LibraryDeclData kQueueBounds = kNamedByAddress(
+          "queue bounds", "lyra::value::QueueBounds",
+          LifetimeCategory::kNotAPointer);
+      return &kQueueBounds;
     }
     case LibraryDecl::kLeaseCount: {
       static constexpr LibraryDeclData kLeaseCount = kNamedByAddress(

@@ -316,14 +316,8 @@ auto UnitLowerer::TranslateType(const hir::Type& type)
                     unit_.types, TranslateType(src.element_type)));
           },
           [&](const hir::QueueType& src) -> std::optional<mir::Type> {
-            const support::QueueBound bound =
-                src.max_bound.has_value()
-                    ? support::QueueBound{support::BoundedQueue{
-                          .count = *src.max_bound}}
-                    : support::QueueBound{support::UnboundedQueue{}};
             return unit_.types.Get(
-                mir::QueueOf(
-                    unit_.types, TranslateType(src.element_type), bound));
+                mir::QueueOf(unit_.types, TranslateType(src.element_type)));
           },
           [&](const hir::AssociativeArrayType& src)
               -> std::optional<mir::Type> {

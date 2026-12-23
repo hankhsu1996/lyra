@@ -100,8 +100,6 @@ class SymbolicDomain {
       -> diag::Result<Value>;
   [[nodiscard]] auto ReversedBlocks(
       Operand stream, std::uint64_t block_bits) const -> Value;
-  [[nodiscard]] auto Aggregate(mir::TypeId type, std::vector<Operand> elements)
-      const -> diag::Result<Value>;
   [[nodiscard]] static auto Null(mir::TypeId type) -> diag::Result<Value>;
 
  private:

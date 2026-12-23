@@ -459,16 +459,6 @@ class MirDumper {
                         [](TypeId type) {
                           return std::format("Type[{}]", type.value);
                         },
-                        [](const support::QueueBound& bound) {
-                          return std::visit(
-                              Overloaded{
-                                  [](const support::UnboundedQueue&)
-                                      -> std::string { return "unbounded"; },
-                                  [](const support::BoundedQueue& most) {
-                                    return std::format("max={}", most.count);
-                                  }},
-                              bound);
-                        },
                         [](support::Mutability mutability) -> std::string {
                           return mutability == support::Mutability::kReadOnly
                                      ? "readonly"
@@ -1224,10 +1214,14 @@ class MirDumper {
       const base::Arena<FieldDecl, FieldId>& fields,
       std::span<const NamedField> named) {
     for (const FieldId id : fields.Ids()) {
+      const FieldDecl& field = fields.Get(id);
       Line(
           std::format(
-              "[{}]{} : {}", id.value, FormatName(NameOf(named, id)),
-              FormatVarType(fields.Get(id).type)));
+              "[{}]{} : {}{}", id.value, FormatName(NameOf(named, id)),
+              FormatVarType(field.type),
+              field.initializer.has_value()
+                  ? std::format(" = Callable[{}]()", field.initializer->value)
+                  : std::string{}));
     }
   }
 

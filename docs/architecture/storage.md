@@ -154,10 +154,12 @@ actual; an unpacked array element is both. Every rule below follows from taking 
    whole value.** A semantic store -- an assignment, an initialization, a port connection, a
    write-back -- converts its source to the destination's declared type, which the lowering states
    as a conversion, and writes storage that keeps its declared type. A copy, a move or a returned
-   value carries the value's own type with no conversion, because a value is pure: no value type's
-   assignment keeps a shape of its own. _Serves LRM 10.7 and 10.8, which convert an assignment's
-   source to its target's type; a semantic store reaching for the bare whole-value assignment would
-   carry the source's type into the variable._
+   value carries the value's own type with no conversion. What the declaration gives that no type
+   states -- a queue's bound -- the storage keeps itself: building a value there sets it, an
+   assignment leaves it and takes of its source what it admits, and a copy carries it. _Serves LRM
+   10.7 and 10.8, which convert an assignment's source to its target's type, so a semantic store
+   reaching for the bare whole-value assignment would carry the source's type into the variable; and
+   LRM 7.10.5, which bounds the queue variable, whichever name a write reaches it by._
 
 10. **A read of a part makes a value; a write of a part lands where the part lies.** A slice read
     gathers the positions it names into a value of its own, an out-of-range position read as the
@@ -215,7 +217,9 @@ actual; an unpacked array element is both. Every rule below follows from taking 
     fixed-size array a wait watches inside, which it keeps and compares as a whole-value store does,
     since the positions say nothing of what an element held; bits of a packed value are designated
     within the write, which keeps only the words they lie in; a whole-value store compares the new
-    value with the old before writing and keeps a copy only where a wait watches a part inside it. A
+    value with the old before writing and keeps a copy only where a wait watches a part inside it,
+    or where the value held is one an assignment may leave other than its source -- an array holding
+    a queue to a bound, which may drop all that is new (LRM 7.10.5) -- and is then compared after. A
     write tells each wait on a part inside the part it reached whether that part changed, stepping
     through the type's own description of its parts; where it kept no value to compare there --
     inside a part it replaced, an element made or ended, an element of an array whose size the run

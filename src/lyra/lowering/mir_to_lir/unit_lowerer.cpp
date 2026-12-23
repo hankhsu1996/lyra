@@ -621,8 +621,14 @@ auto UnitLowerer::LowerClass(mir::ClassId owner, const mir::Class& cls)
       [&](const mir::ClassRef& base) { return BaseType(base); });
 
   for (const mir::FieldId id : cls.fields.Ids()) {
+    const mir::FieldDecl& field = cls.fields.Get(id);
     out.members.push_back(
-        lir::Member{.type = TranslateType(cls.fields.Get(id).type)});
+        lir::Member{
+            .type = TranslateType(field.type),
+            .initializer =
+                field.initializer.transform([&](mir::CallableId initializer) {
+                  return FunctionOf(initializer);
+                })});
   }
   out.dispatch = LowerDispatch(cls);
   out.interface_tables = LowerInterfaceTables(cls);

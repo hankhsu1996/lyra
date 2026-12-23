@@ -62,7 +62,6 @@ auto TakesAType(LibraryParam param) -> bool {
     case LibraryParam::kValue:
     case LibraryParam::kSink:
       return true;
-    case LibraryParam::kBound:
     case LibraryParam::kMutability:
       return false;
   }

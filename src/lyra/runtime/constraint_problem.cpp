@@ -595,6 +595,15 @@ namespace {
 
 // A size is an `int` (LRM 7.5.2), never negative.
 constexpr std::size_t kSizeWidth = 32;
+constexpr std::int64_t kSizeEnd = std::int64_t{1} << (kSizeWidth - 1);
+
+auto SizeBits(std::uint64_t count) -> std::vector<bool> {
+  std::vector<bool> bits(kSizeWidth);
+  for (std::size_t i = 0; i < kSizeWidth; ++i) {
+    bits[i] = ((count >> i) & 1U) != 0;
+  }
+  return bits;
+}
 
 }  // namespace
 
@@ -602,11 +611,7 @@ auto ConstraintProblem::ArraySize(
     const ErasedReference& whole, std::size_t count) -> std::int64_t {
   const auto it = array_at_.find(whole.storage);
   if (it == array_at_.end() || !arrays_[it->second].enabled) {
-    std::vector<bool> bits(kSizeWidth);
-    for (std::size_t i = 0; i < kSizeWidth; ++i) {
-      bits[i] = ((count >> i) & 1U) != 0;
-    }
-    return Make(ConstraintCircuit::Constant(bits));
+    return Make(ConstraintCircuit::Constant(SizeBits(count)));
   }
   const RandomArray& array = arrays_[it->second];
   if (!array.size.has_value()) {
@@ -629,9 +634,22 @@ void ConstraintProblem::MakeSizeVariable(
     bits.push_back(input);
     inputs.push_back(circuit_.InputIndex(input.Node()));
   }
-  // The bound every size meets, as a size is never negative (LRM 7.5.2).
+  // What every size meets: it is never negative (LRM 7.5.2), and a bounded
+  // queue holds no more elements than its declaration allows (LRM 7.10.5).
   hard_.push_back(
       Hard{.condition = bits.back().Negated(), .from_program = false});
+  if (array.resize.max_size < kSizeEnd) {
+    hard_.push_back(
+        Hard{
+            .condition =
+                circuit_
+                    .Less(
+                        ConstraintCircuit::Constant(SizeBits(
+                            static_cast<std::uint64_t>(array.resize.max_size))),
+                        bits, false)
+                    .Negated(),
+            .from_program = false});
+  }
   const auto term = static_cast<std::uint32_t>(Make(std::move(bits)));
   array.size = variables_.size();
   variables_.push_back(
@@ -687,16 +705,13 @@ auto ConstraintProblem::Holds(
     return it->second;
   }
   const CircuitBits& size = Bits(variables_.at(*arrays_[at].size).term);
-  const auto bound = std::int64_t{1} << (size.size() - 1);
-  if (position < 0 || position >= bound) {
+  if (position < 0 || position >= kSizeEnd) {
     return Make(CircuitBits{kFalseLiteral});
   }
-  std::vector<bool> bits(size.size());
-  for (std::size_t i = 0; i < bits.size(); ++i) {
-    bits[i] = ((static_cast<std::uint64_t>(position) >> i) & 1U) != 0;
-  }
-  const std::int64_t holds =
-      Defined(circuit_.Less(ConstraintCircuit::Constant(bits), size, false));
+  const std::int64_t holds = Defined(circuit_.Less(
+      ConstraintCircuit::Constant(
+          SizeBits(static_cast<std::uint64_t>(position))),
+      size, false));
   positions.emplace(position, holds);
   return holds;
 }
@@ -1319,11 +1334,8 @@ auto ConstraintProblem::Grow() -> bool {
     }
     const CircuitBits& size = Bits(variables_[*array.size].term);
     const auto at_least = [&](std::uint64_t count) {
-      std::vector<bool> bits(size.size());
-      for (std::size_t i = 0; i < bits.size(); ++i) {
-        bits[i] = ((count >> i) & 1U) != 0;
-      }
-      return circuit_.Less(size, ConstraintCircuit::Constant(bits), false)
+      return circuit_
+          .Less(size, ConstraintCircuit::Constant(SizeBits(count)), false)
           .Negated();
     };
     const std::uint64_t now = array.resize.count();
@@ -1334,7 +1346,7 @@ auto ConstraintProblem::Grow() -> bool {
     // to: the answer's size is at most that, and every position below it is
     // then an element the constraints read.
     std::uint64_t low = now + 1;
-    std::uint64_t high = (std::uint64_t{1} << (size.size() - 1)) - 1;
+    std::uint64_t high = kSizeEnd - 1;
     while (low < high) {
       const std::uint64_t middle = low + ((high - low + 1) / 2);
       if (sampler.Satisfiable(circuit_.And(hard, at_least(middle)))) {

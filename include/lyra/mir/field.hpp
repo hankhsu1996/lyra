@@ -6,6 +6,7 @@
 #include <string_view>
 
 #include "lyra/base/id.hpp"
+#include "lyra/mir/callable_id.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/type_id.hpp"
 
@@ -22,12 +23,16 @@ using FieldId = base::Id<struct FieldIdTag>;
 // printable character but white space (LRM 5.6.1) and so leaves no word
 // reserved to mint one from.
 //
-// LRM 10.5 variable initialization (the user-supplied `= value` or the LRM
-// Table 6-7 type default) lowers to an `AssignExpr` statement in the enclosing
-// class's constructor body; every backend renders construction-time state from
-// that statement list.
+// A field begins, as the object holding it is created and before any code
+// reaches the object, holding what `initializer` answers: a callable of the
+// class that takes nothing and answers a value of `type`, as a C++ default
+// member initializer states one and rustc's `FieldDef` names the body of one. A
+// field with none begins as its type does. What the source assigns a property
+// or a variable (LRM 8.7, 10.5) is assigned later, by a statement of the
+// constructor.
 struct FieldDecl {
   TypeId type;
+  std::optional<CallableId> initializer = std::nullopt;
 };
 
 // One entry of the relation between a name space and the storage it answers:

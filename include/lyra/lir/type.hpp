@@ -374,9 +374,6 @@ class Type {
   // so it is none.
   [[nodiscard]] auto ContainerElementType() const -> std::optional<TypeId>;
 
-  // True for a queue (LRM 7.10), the one such container holding to a bound.
-  [[nodiscard]] auto IsQueue() const -> bool;
-
   // True for a run-time-sized container whose core its type lays out and
   // whose every step is the body built for its type.
   [[nodiscard]] auto IsLaidOutContainer() const -> bool;

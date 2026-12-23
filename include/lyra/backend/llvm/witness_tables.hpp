@@ -118,7 +118,7 @@ auto WitnessOf(
       .filled_by = filled_by};
 }
 
-// Every witness of the type's table but its parts, which no body fills.
+// Every witness of the type's table a body of the type's own fills.
 inline auto ValueWitnesses() {
   using support::BuiltinFn;
   using value::ValueWitnessTable;
@@ -138,11 +138,12 @@ inline auto ValueWitnesses() {
   });
 }
 
-// The table is its witnesses, then the parts a path's steps name, one address
-// each.
+// The table is its witnesses, then the two tables the library states for every
+// type of a kind -- the parts a path's steps name, and what a value answers
+// about being assigned -- one address each.
 static_assert(
     sizeof(value::ValueWitnessTable) ==
-    (std::tuple_size_v<decltype(ValueWitnesses())> + 1) * sizeof(void*));
+    (std::tuple_size_v<decltype(ValueWitnesses())> + 2) * sizeof(void*));
 
 // Whether `type` implements the library's trait `trait`, as the unit
 // states its implementation.

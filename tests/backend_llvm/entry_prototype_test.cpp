@@ -385,9 +385,8 @@ auto Disagreement(
            told.front().name == name &&
            told_at.front() + from_the_end == parameters.size();
   };
-  // The type of what an entry answers -- an array it builds, or any value --
-  // goes right ahead of the storage the answer is built in, which is the last
-  // thing the entry takes.
+  // The type of what an entry answers goes right ahead of the storage the
+  // answer is built in, which is the last thing the entry takes.
   const auto is_told_of_its_answer_as = [&](std::string_view name) {
     return is_told_alone_as(name, 2) && parameters.back().name == "out";
   };
@@ -399,17 +398,6 @@ auto Disagreement(
       return std::format(
           "takes{} past the operands its declaration states a reading of",
           told_names());
-    // Which of the two the array it builds is told as is the type the call
-    // answers at to say, which no declaration holds.
-    case support::AnswerTold::kBuiltArray:
-      if (!is_told_of_its_answer_as("answer_type") &&
-          !is_told_of_its_answer_as("answer_element_type")) {
-        return std::format(
-            "is declared told of the array it builds, as `answer_type` or "
-            "`answer_element_type` ahead of `out`, and takes{}",
-            told_names());
-      }
-      return std::nullopt;
     case support::AnswerTold::kAnswerTypeAndOperations:
       if (told.size() != 2 || told[0].name != "answer_type" ||
           told[1].name != "answer_operations" ||
@@ -824,9 +812,9 @@ TEST(EntryPrototypeTest, ADeclarationThatDisagreesIsRefused) {
 }
 
 // The comparison holds what an entry is told of its answer to the entry's
-// declaration: of an array it builds one type, in either of its two forms, and
-// of any other value its type, each taken where the declaration says so and
-// nowhere else, and only right ahead of the storage the answer is built in.
+// declaration: the type of the value it answers, right ahead of the storage the
+// answer is built in, or the element type of the element it answers with, last,
+// each taken where the declaration says so and nowhere else.
 TEST(EntryPrototypeTest, WhatAnAnswerIsToldIsHeldToItsDeclaration) {
   const auto parameters_of = [](std::string_view prototype) {
     return PrototypesIn(prototype).at("lyra_rt_probe");
@@ -836,39 +824,31 @@ TEST(EntryPrototypeTest, WhatAnAnswerIsToldIsHeldToItsDeclaration) {
         .operands = {}, .told = ToldNothing{}, .answer_told = answer_told};
   };
   const std::vector<Parameter> told = parameters_of(
-      "auto lyra_rt_probe(const void* source, "
-      "const void* answer_element_type, void* out) -> void*;");
-  const std::vector<Parameter> untold = parameters_of(
-      "auto lyra_rt_probe(const void* source, void* out) -> void*;");
-  const std::vector<Parameter> fixed = parameters_of(
       "auto lyra_rt_probe(const void* source, const void* answer_type, "
       "void* out) -> void*;");
+  const std::vector<Parameter> untold = parameters_of(
+      "auto lyra_rt_probe(const void* source, void* out) -> void*;");
   const std::vector<Parameter> both = parameters_of(
       "auto lyra_rt_probe(const void* source, const void* answer_type, "
-      "const void* answer_element_type, void* out) -> void*;");
+      "const void* element_type, void* out) -> void*;");
   const std::vector<Parameter> misplaced = parameters_of(
-      "auto lyra_rt_probe(const void* answer_element_type, "
-      "const void* source, void* out) -> void*;");
+      "auto lyra_rt_probe(const void* answer_type, const void* source, "
+      "void* out) -> void*;");
   const std::vector<Parameter> asked = parameters_of(
       "auto lyra_rt_probe(const void* element_type) -> const void*;");
   const auto disagrees = [&](support::AnswerTold answer_told,
                              const std::vector<Parameter>& parameters) {
     return Disagreement(declared(answer_told), parameters).has_value();
   };
-  EXPECT_FALSE(disagrees(support::AnswerTold::kBuiltArray, told));
-  EXPECT_FALSE(disagrees(support::AnswerTold::kBuiltArray, fixed));
-  EXPECT_TRUE(disagrees(support::AnswerTold::kBuiltArray, untold));
-  EXPECT_TRUE(disagrees(support::AnswerTold::kBuiltArray, both));
-  EXPECT_TRUE(disagrees(support::AnswerTold::kBuiltArray, misplaced));
+  EXPECT_FALSE(disagrees(support::AnswerTold::kNothing, untold));
   EXPECT_TRUE(disagrees(support::AnswerTold::kNothing, told));
-  EXPECT_TRUE(disagrees(support::AnswerTold::kNothing, fixed));
-  EXPECT_TRUE(disagrees(support::AnswerTold::kElementType, told));
   EXPECT_FALSE(disagrees(support::AnswerTold::kElementType, asked));
-  EXPECT_TRUE(disagrees(support::AnswerTold::kBuiltArray, asked));
-  EXPECT_FALSE(disagrees(support::AnswerTold::kAnswerType, fixed));
-  EXPECT_TRUE(disagrees(support::AnswerTold::kAnswerType, told));
+  EXPECT_TRUE(disagrees(support::AnswerTold::kElementType, told));
+  EXPECT_FALSE(disagrees(support::AnswerTold::kAnswerType, told));
   EXPECT_TRUE(disagrees(support::AnswerTold::kAnswerType, untold));
+  EXPECT_TRUE(disagrees(support::AnswerTold::kAnswerType, both));
   EXPECT_TRUE(disagrees(support::AnswerTold::kAnswerType, misplaced));
+  EXPECT_TRUE(disagrees(support::AnswerTold::kAnswerType, asked));
 }
 
 // What an entry making storage is told of the values it holds -- their width,
@@ -979,7 +959,7 @@ TEST(EntryPrototypeTest, ALaidOutTypeIsToldOnceAfterTheOperands) {
       "void lyra_rt_probe(const void* lhs, const void* lhs_type, "
       "const void* rhs, const void* rhs_type);"));
   EXPECT_FALSE(disagrees(
-      support::AnswerTold::kBuiltArray,
+      support::AnswerTold::kAnswerType,
       "auto lyra_rt_probe(const void* array, std::int64_t count, "
       "const void* array_type, const void* answer_type, void* out) -> void*;"));
 }

@@ -145,12 +145,6 @@ auto Change::Whole() -> Change {
   return Change(Unknown{});
 }
 
-auto Change::Replacing(
-    const value::ValueType& type, const void* before, const void* after)
-    -> Change {
-  return Change(ReplacedValue{.type = &type, .before = before, .after = after});
-}
-
 auto Change::Elements(std::optional<PositionRun> reached) -> Change {
   if (!reached.has_value()) {
     return Whole();
@@ -425,7 +419,7 @@ auto Change::Between(
   if (type.BitIdentical(before, after)) {
     return std::nullopt;
   }
-  return Replacing(type, before, after);
+  return Change(ReplacedValue{.type = &type, .before = before, .after = after});
 }
 
 }  // namespace lyra::runtime

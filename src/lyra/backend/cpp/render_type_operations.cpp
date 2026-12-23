@@ -63,9 +63,6 @@ auto OperationWord(support::ValueOperation answers) -> std::string {
           [&](support::LibraryAnsweredItem) {
             return std::string(support::ValueOperationName(answers));
           },
-          [&](support::BoundFreeItem) {
-            return std::string(support::ValueOperationName(answers));
-          },
           [&](support::BuiltinFn) {
             return std::string(support::ValueOperationName(answers));
           },
@@ -120,8 +117,6 @@ auto IsNonMemberBody(
   }
   switch (*kind) {
     case mir::TypeOperationKind::kContainer:
-    case mir::TypeOperationKind::kToBoundFree:
-    case mir::TypeOperationKind::kFromBoundFree:
     case mir::TypeOperationKind::kStructural:
     case mir::TypeOperationKind::kExpandedIntegral:
       return true;

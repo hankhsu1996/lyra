@@ -87,6 +87,11 @@ class WordsStorage : public TailValue<WordsStorage<kDomain>> {
   void AssignBytes(const void* bytes) {
     std::memmove(this->Bytes(), bytes, ByteSize());
   }
+  // The value at `bytes` in place of the one held. An integral value is its
+  // bits, so beginning one is assigning one.
+  void EmplaceBytes(const void* bytes) {
+    AssignBytes(bytes);
+  }
   [[nodiscard]] auto AsOwned() const -> Owned {
     return ToOwned(this->Bytes());
   }

@@ -160,23 +160,25 @@ reference -- destroys a distinction a consumer has to read.
    the value.
 
 6. **An object is created whole, then constructed.** Creation brings the complete object into
-   existence -- every member of every class of its lineage at the value its type starts with, the
-   object's own class as what it dispatches and casts as, and, where its class is a type of
-   instances, the run-time class it is of (invariant 14) -- and runs no code of the program.
-   Construction is the class's constructor entered on that object, an ordinary body of the class
-   that, in order, records what the compiler keeps for the object of its own construction (a scope's
-   place in the hierarchy), calls its base's constructor on the same object with the arguments the
-   class states for it, gives each of its own properties its start value and then its initializer in
-   declaration order, and runs what the source wrote (LRM 8.7). A class extending an object root
-   makes no base call. Because the object is of its own class from creation on, a dispatch, a cast
-   and a call to a pure method made during construction answer for that class (LRM 8.17 NOTE 2,
-   8.16, 8.21), and a property read before its initializer runs holds its type's start value, one of
-   the values LRM 8.7 leaves undefined. Which run-time class it is of holds from creation too,
-   because code runs on the object before a base's constructor begins -- an argument a class hands
-   its base, which may read the object (LRM 8.7's own example does), and a default -- where Java,
-   whose class model this is, forbids it, so the run-time class cannot wait for the constructor of
-   the class, as Java's enclosing instance does. A shallow copy (LRM 8.12) is created the same way
-   and never constructed: what each property holds is copied into it instead (invariant 9).
+   existence -- every member of every class of its lineage at the value its type starts with or,
+   where its declaration gives it something no type states and code may reach before a constructor
+   runs (a queue's bound, LRM 7.10.5), at the value its declaration starts it at; the object's own
+   class as what it dispatches and casts as; and, where its class is a type of instances, the
+   run-time class it is of (invariant 14) -- and runs no code of the program. Construction is the
+   class's constructor entered on that object, an ordinary body of the class that, in order, records
+   what the compiler keeps for the object of its own construction (a scope's place in the
+   hierarchy), calls its base's constructor on the same object with the arguments the class states
+   for it, gives each of its own properties its start value and then its initializer in declaration
+   order, and runs what the source wrote (LRM 8.7). A class extending an object root makes no base
+   call. Because the object is of its own class from creation on, a dispatch, a cast and a call to a
+   pure method made during construction answer for that class (LRM 8.17 NOTE 2, 8.16, 8.21), and a
+   property read before its initializer runs holds what creation gave it, one of the values LRM 8.7
+   leaves undefined. Which run-time class it is of holds from creation too, because code runs on the
+   object before a base's constructor begins -- an argument a class hands its base, which may read
+   the object (LRM 8.7's own example does), and a default -- where Java, whose class model this is,
+   forbids it, so the run-time class cannot wait for the constructor of the class, as Java's
+   enclosing instance does. A shallow copy (LRM 8.12) is created the same way and never constructed:
+   what each property holds is copied into it instead (invariant 9).
 
    A `new` evaluates the arguments the source wrote, creates the object, takes the creator's
    reference to it, records in it the run-time class it is of, where its class is a type of

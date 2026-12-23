@@ -524,8 +524,8 @@ void UnitLowerer::StateClassSteps() {
       fn.linkage = cls.linkage;
       out_.functions.Add(lir::FunctionAttributes{}, std::move(fn));
     };
-    // The parts the class places in the object at `o`: what it extends, and
-    // then its own members.
+    // The parts the class places in the object the function is handed: what it
+    // extends, and then its own members.
     const auto parts = [&](StepBody& body) {
       const lir::Operand as_base = body.Emit(
           pointer_to(*cls.base),
@@ -543,10 +543,29 @@ void UnitLowerer::StateClassSteps() {
       return held;
     };
 
+    // A member's storage begins holding its type's value, and one with an
+    // initializer then holds what that answers in its stead, before anything
+    // reaches the object.
     {
       StepBody body({}, std::array{object}, void_type, false);
-      for (lir::Place& part : parts(body)) {
-        body.Statement(lir::BeginStorageInstr{.place = std::move(part)});
+      const std::vector<lir::Place> held = parts(body);
+      for (const lir::Place& part : held) {
+        body.Statement(lir::BeginStorageInstr{.place = part});
+      }
+      for (std::size_t i = 0; i < cls.members.size(); ++i) {
+        const lir::Member& member = cls.members[i];
+        if (!member.initializer.has_value()) continue;
+        const lir::Operand value = body.Emit(
+            pointer_to(member.type), lir::AddrOfInstr{.place = held.at(i + 1)});
+        body.Statement(
+            lir::EndAndReplaceInstr{
+                .place =
+                    lir::Place{
+                        .base = value, .chain = {lir::DerefProjection{}}},
+                .value = lir::CallInstr{
+                    .target =
+                        lir::FunctionTarget{.function = *member.initializer},
+                    .args = {}}});
       }
       stated(
           lir::CreationSymbol(definition, lir::Creation::kBaseObject),

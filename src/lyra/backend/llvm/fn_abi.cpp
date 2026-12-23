@@ -42,26 +42,6 @@ auto ToldOfType(std::optional<lir::TypeId> stated, std::string_view what)
   return *stated;
 }
 
-// What an entry building an array of `built` is told of it, which no operand
-// states: a fixed-size unpacked array's type, a queue's whole type, or an
-// element type.
-auto BuiltArrayTypeArgs(const lir::TypePool& types, lir::TypeId built)
-    -> std::vector<TypeArg> {
-  const lir::Type& array = types.Get(built);
-  // A fixed-size array is told its whole type, and so is a queue, whose bound
-  // is part of it (LRM 7.10).
-  if (array.Is<lir::ArrayType>() || array.IsQueue()) {
-    return {TypeConstantArg{.type = built}};
-  }
-  const std::optional<lir::TypeId> element = array.ContainerElementType();
-  if (!element.has_value()) {
-    throw InternalError(
-        "llvm codegen: an entry told of the array it builds builds no array "
-        "-- please report this as a bug");
-  }
-  return {ElementTypeArg{.type = *element}};
-}
-
 }  // namespace
 
 auto WrapperOf(const lir::Type& type)
@@ -300,13 +280,8 @@ auto TypeArgsCalledAt(
     case support::AnswerTold::kTypeCalledAt:
       return {TypeConstantArg{
           .type = ToldOfType(called_at, "the type it is called at")}};
-    // The array an entry builds, and the value it answers, are what the call
-    // answers with, which a call stating only the type it is made at does not
-    // name.
-    case support::AnswerTold::kBuiltArray:
-      throw InternalError(
-          "llvm codegen: an entry told of the array it builds is called where "
-          "no answer is stated -- please report this as a bug");
+    // The value an entry answers is what the call answers with, which a call
+    // stating only the type it is made at does not name.
     case support::AnswerTold::kAnswerType:
       throw InternalError(
           "llvm codegen: an entry told the type it answers is called where no "
@@ -320,22 +295,17 @@ auto TypeArgsCalledAt(
   throw InternalError("llvm codegen: unknown answer told");
 }
 
-// The same for a call answering a value of `answered`, out of which the type
-// of an array the entry builds is read -- the array's own where it is a
-// fixed-size unpacked array or a queue, and otherwise its element type -- and
-// the type of the value it answers is read too.
+// The same for a call answering a value of `answered`, out of which the type of
+// the value it answers is read.
 auto TypeArgsToldAs(
-    const lir::TypePool& types, support::AnswerTold told,
-    std::optional<lir::TypeId> called_at, lir::TypeId answered)
-    -> std::vector<TypeArg> {
+    support::AnswerTold told, std::optional<lir::TypeId> called_at,
+    lir::TypeId answered) -> std::vector<TypeArg> {
   switch (told) {
     case support::AnswerTold::kAnswerType:
       return {TypeConstantArg{.type = answered}};
     case support::AnswerTold::kAnswerTypeAndOperations:
       return {
           ElementTypeArg{.type = answered}, OperationsArg{.type = answered}};
-    case support::AnswerTold::kBuiltArray:
-      return BuiltArrayTypeArgs(types, answered);
     case support::AnswerTold::kNothing:
     case support::AnswerTold::kElementType:
     case support::AnswerTold::kIntegralExtent:
@@ -393,13 +363,12 @@ auto AnswerTypeArgs(
             "it is told nothing of -- please report this as a bug");
       }
       return {};
-    case support::AnswerTold::kBuiltArray:
     case support::AnswerTold::kAnswerType:
     case support::AnswerTold::kAnswerTypeAndOperations:
     case support::AnswerTold::kElementType:
     case support::AnswerTold::kIntegralExtent:
     case support::AnswerTold::kTypeCalledAt:
-      return TypeArgsToldAs(types, declared, called_at, answered);
+      return TypeArgsToldAs(declared, called_at, answered);
   }
   throw InternalError("llvm codegen: unknown answer told");
 }

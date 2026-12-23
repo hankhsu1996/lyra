@@ -450,7 +450,9 @@ auto CallReturns(const CallTarget& target) -> bool;
 // question, of what it owes at the call, as rustc's MIR building asks of its
 // drop scopes. A construction is told apart by what it answers, which is the
 // whole of its callee: a value with no copy is its operand handed on and calls
-// nothing, and another construction is a library entry that may raise.
+// nothing, a fixed-size array copies the values it is given, which raises
+// nothing, a library value is built by the constructor its declaration names,
+// which answers for itself, and another construction may raise.
 auto CallCanUnwind(
     const CompilationUnit& unit, const CallTarget& target, TypeId answer)
     -> bool;

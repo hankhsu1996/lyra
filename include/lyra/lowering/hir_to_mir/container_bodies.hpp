@@ -51,14 +51,15 @@ namespace lyra::lowering::hir_to_mir {
 
 // A run-time-sized container of `type` holding `count` replications of
 // `items`, each already of the container's element type, in order (LRM
-// 10.9.1): a dynamic array's own `new[]` of that many elements, then each
-// written in turn; and a queue of none with room for that many, each built in
-// storage its core hands out, then held to its bound once (LRM 7.10.5). The
-// items are evaluated once, before the count, as they are written, and `count`,
-// a machine count, is read once.
+// 10.9.1), made by steps of the block `frame` is lowering: a dynamic array's
+// own `new[]` of that many elements, then each written in turn; and a queue of
+// none with room for that many, each built in storage its core hands out. No
+// declaration bounds it, so what takes it says how much of it is kept (LRM
+// 7.10.5). The items are evaluated once, before the count, as they are
+// written, and `count`, a machine count, is read once.
 [[nodiscard]] auto BuildContainerFromList(
     const mir::CompilationUnit& unit, const WalkFrame& frame, mir::TypeId type,
-    std::vector<mir::ExprId> items, mir::ExprId count) -> mir::Expr;
+    std::vector<mir::ExprId> items, mir::ExprId count) -> mir::ExprId;
 
 // LRM 7.5.1 `new[count]` and `new[count](source)`: a dynamic array of `type`
 // holding `count` elements, a machine count, each the element default, or the

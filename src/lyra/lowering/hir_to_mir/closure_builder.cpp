@@ -2,7 +2,6 @@
 
 #include <optional>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
@@ -26,6 +25,7 @@
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/visit.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/callable_bounds.hpp"
 #include "lyra/support/library_decl.hpp"
@@ -68,17 +68,17 @@ auto Unsized(
           {held}, type));
 }
 
-// Whether `block`, or a block nested in it, makes a call that hands over where
-// it was written and was written in one of the pieces of `supplied`.
+// Whether anything `block`, or a block nested in it, does is reported at one of
+// the pieces of `supplied`.
 auto ReportsInSuppliedText(
     const mir::CompilationUnit& unit, const mir::Block& block,
     const mir::SuppliedPositions& supplied) -> bool {
   return mir::AnyExpr(
-      block, [&](const mir::Block&, mir::ExprId, const mir::Expr& expr) {
-        const auto* call = std::get_if<mir::CallExpr>(&expr.data);
-        return call != nullptr &&
-               mir::TakesCallerLocation(unit, *call, expr.type) &&
-               supplied.IndexOf(expr.span).has_value();
+      block,
+      [&](const mir::Block& holding, mir::ExprId, const mir::Expr& expr) {
+        const std::optional<source::SpanId> at =
+            mir::ReportSpan(unit, holding, expr);
+        return at.has_value() && supplied.IndexOf(*at).has_value();
       });
 }
 
@@ -127,11 +127,11 @@ auto ClosureBuilder::Finish(mir::TypeId result_type) -> mir::Expr {
     root.root_stmts.insert(root.root_stmts.begin(), declared);
     invoke_.caller_location = held;
   }
-  // A closure making such a call in text a bind directive wrote into the
-  // object it was built on reads where that text lies off the object, ahead of
-  // every statement too. It reaches the object through the pointer it captured
-  // of it, which nothing has to be read before: an object of the unit's own
-  // scope is held by its parent for the whole run, so no share keeps it.
+  // A closure reporting in text a bind directive wrote into the object it was
+  // built on reads where that text lies off the object, ahead of every
+  // statement too. It reaches the object through the pointer it captured of it,
+  // which nothing has to be read before: an object of the unit's own scope is
+  // held by its parent for the whole run, so no share keeps it.
   if (const std::optional<mir::SuppliedPositions>& supplied =
           unit_->supplied_positions;
       supplied.has_value() &&

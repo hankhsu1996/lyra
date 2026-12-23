@@ -28,6 +28,7 @@
 #include "lyra/value/string.hpp"
 #include "lyra/value/unmanaged_ref.hpp"
 #include "lyra/value/value_type.hpp"
+#include "lyra/value/value_witnesses_of.hpp"
 #include "lyra/value/wildcard_index.hpp"
 
 namespace lyra::value {
@@ -181,6 +182,20 @@ void FreeRing(QueueCore& queue) noexcept {
 
 }  // namespace
 
+extern "C" {
+constinit const QueueBounds lyra_rt_unbounded{
+    .max_size = QueueBounds::kUnboundedSize, .element = &lyra_rt_unbounded};
+
+constinit const AssignmentWitnessTable lyra_rt_queue_assignment_witness_table =
+    kAssignmentWitnessTableOf<QueueCore>;
+constinit const AssignmentWitnessTable
+    lyra_rt_dynamic_array_assignment_witness_table =
+        kAssignmentWitnessTableOf<DynamicArrayCore>;
+constinit const AssignmentWitnessTable
+    lyra_rt_associative_array_assignment_witness_table =
+        kAssignmentWitnessTableOf<AssociativeArrayCore>;
+}
+
 auto RecyclerAllocate(Recycler* recycler) -> void* {
   if (recycler->next == recycler->end) {
     const std::size_t bytes = recycler->size * kStoragesPerPage;
@@ -193,13 +208,15 @@ auto RecyclerAllocate(Recycler* recycler) -> void* {
   return storage;
 }
 
-auto QueueConstruct(const ValueType* element) -> QueueCore {
+auto QueueConstruct(const ValueType* element, const QueueBounds* bounds)
+    -> QueueCore {
   return QueueCore{
       .ring = nullptr,
       .mask = 0,
       .head = 0,
       .count = 0,
-      .recycler = RecyclerFor(*element)};
+      .recycler = RecyclerFor(*element),
+      .bounds = bounds};
 }
 
 void TakeCore(QueueCore& from, QueueCore& out) noexcept {
@@ -351,8 +368,10 @@ void EndDetachedGeneration(void* generation, const void* element) {
 
 }  // namespace
 
-auto DynamicArrayConstruct(const ValueType* element) -> DynamicArrayCore {
-  return DynamicArrayCore{.data = nullptr, .count = 0, .element = element};
+auto DynamicArrayConstruct(const ValueType* element, const QueueBounds* bounds)
+    -> DynamicArrayCore {
+  return DynamicArrayCore{
+      .data = nullptr, .count = 0, .element = element, .bounds = bounds};
 }
 
 void TakeCore(DynamicArrayCore& from, DynamicArrayCore& out) noexcept {
@@ -783,8 +802,8 @@ auto OrderedIndicesOf(const AssociativeArrayCore& array)
 }  // namespace
 
 auto AssociativeArrayConstruct(
-    std::int64_t kind, const ValueType* index, const ValueType* element)
-    -> AssociativeArrayCore {
+    std::int64_t kind, const ValueType* index, const ValueType* element,
+    const QueueBounds* bounds) -> AssociativeArrayCore {
   if (kind < 0 || kind > static_cast<std::int64_t>(IndexKind::kOther)) {
     throw InternalError(
         "an associative array is built over a kind of index no kind names -- "
@@ -797,6 +816,7 @@ auto AssociativeArrayConstruct(
       .element = element,
       .index = index,
       .stated_default = nullptr,
+      .bounds = bounds,
       .kind = static_cast<IndexKind>(kind)};
 }
 

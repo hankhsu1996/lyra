@@ -604,16 +604,13 @@ enum class StructuralOperationsType : std::uint8_t { kFixedArray, kTuple };
     -> std::optional<StructuralOperationsType>;
 
 // What the body of an operation of a type no declaration states it for is built
-// from: an array's passage into or out of the form of it with no queue bounded
-// (LRM 7.6, 7.10.5), the parts of a value no declaration states operations for,
-// or the default of a data type, which code holding an array asks for by the
-// element type alone (LRM 7.4.5), every operation of a run-time-sized
-// container (LRM 7.5, 7.8, 7.10), built over the core the library keeps its
-// elements in, and an operator on an integral value wider than a machine
-// operates on at once, built over its words.
+// from: the parts of a value no declaration states operations for, or the
+// default of a data type, which code holding an array asks for by the element
+// type alone (LRM 7.4.5), every operation of a run-time-sized container (LRM
+// 7.5, 7.8, 7.10), built over the core the library keeps its elements in, and
+// an operator on an integral value wider than a machine operates on at once,
+// built over its words.
 enum class TypeOperationKind : std::uint8_t {
-  kToBoundFree,
-  kFromBoundFree,
   kStructural,
   kDefault,
   kContainer,
@@ -631,6 +628,14 @@ enum class TypeOperationKind : std::uint8_t {
 // operations are bodies built for its type, over the core the library keeps
 // its elements in.
 [[nodiscard]] auto IsLaidOutContainer(const TypePool& types, TypeId type)
+    -> bool;
+
+// Whether a value of `type` is a queue, or an array one of whose elements'
+// dimensions is one. Only the variable holding such a value says how many
+// elements each queue may hold (LRM 7.10), so storing one drops what does not
+// fit and says so (LRM 7.10.5). A structure holds its own members to their
+// bounds, so an array of structures has no such dimension.
+[[nodiscard]] auto HasQueueDimension(const TypePool& types, TypeId type)
     -> bool;
 
 }  // namespace lyra::mir

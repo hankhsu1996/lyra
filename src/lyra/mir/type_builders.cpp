@@ -83,11 +83,10 @@ auto DynamicArrayOf(const TypePool& types, TypeId element) -> TypeId {
           .decl = support::LibraryDecl::kDynamicArray, .args = {element}}});
 }
 
-auto QueueOf(const TypePool& types, TypeId element, support::QueueBound bound)
-    -> TypeId {
+auto QueueOf(const TypePool& types, TypeId element) -> TypeId {
   return types.Intern(
       Type{LibraryType{
-          .decl = support::LibraryDecl::kQueue, .args = {element, bound}}});
+          .decl = support::LibraryDecl::kQueue, .args = {element}}});
 }
 
 auto AssociativeArrayOf(const TypePool& types, TypeId index, TypeId element)

@@ -115,7 +115,10 @@ template <typename Element>
 // own class. Its move constructor takes over the core of the object it moves
 // and leaves that core empty, which ending does nothing with, so C++
 // destroying the object moved from ends nothing. Its assignments write a copy
-// over the value, or end the value and take over another's. Its destructor
+// over the value, or end the value and take over another's where the two are
+// held to the same bounds, since an assignment leaves the bounds the target was
+// built with, as a standard container takes over another's storage only where
+// their allocators are equal. Its destructor
 // ends the value in the destructor of the complete object, whose body runs
 // while the object is still in use ([class.dtor]); a class declaring its own
 // destructor or copy assignment would get no move constructor
@@ -129,7 +132,7 @@ class Container final : public Core {
  public:
   explicit Container(Core core) noexcept : Core(core) {
   }
-  Container() noexcept : Container(Impl::DeclaredDefault()) {
+  Container() noexcept : Container(DeclaredDefault()) {
   }
   Container(const Container& from) noexcept : Container(Impl::Copy(from)) {
   }
@@ -141,9 +144,14 @@ class Container final : public Core {
     return *this;
   }
   auto operator=(Container&& from) noexcept -> Container& {
-    if (this != &from) {
+    if (this == &from) {
+      return *this;
+    }
+    if (SameBounds(this->bounds, from.bounds)) {
       Impl::End(*this);
       TakeCore(from, *this);
+    } else {
+      Impl::Assign(*this, from);
     }
     return *this;
   }
@@ -151,8 +159,11 @@ class Container final : public Core {
     Impl::End(*this);
   }
 
-  [[nodiscard]] static auto DeclaredDefault() noexcept -> Container {
-    return Impl::DeclaredDefault();
+  // The value a declaration starts as: held to the limits it states, or to
+  // none where nothing states any, as a temporary is.
+  [[nodiscard]] static auto DeclaredDefault(
+      const QueueBounds* bounds = &lyra_rt_unbounded) noexcept -> Container {
+    return Impl::DeclaredDefault(bounds);
   }
   [[nodiscard]] auto GetUnchecked(std::size_t index) const -> decltype(auto) {
     return Impl::GetUnchecked(*this, index);
@@ -242,20 +253,24 @@ class Container final : public Core {
 };
 
 // The empty array of the type `T`, a container class, told the record of its
-// element type, and an associative array its index kind and index type too:
-// the core the library builds, made the object of that class.
+// element type and the bounds it is declared with, and an associative array
+// its index kind and index type too: the core the library builds, made the
+// object of that class.
 template <typename T>
-[[nodiscard]] auto QueueConstruct(const ValueType* element) -> T {
-  return T(QueueConstruct(element));
+[[nodiscard]] auto QueueConstruct(
+    const ValueType* element, const QueueBounds* bounds) -> T {
+  return T(QueueConstruct(element, bounds));
 }
 template <typename T>
-[[nodiscard]] auto DynamicArrayConstruct(const ValueType* element) -> T {
-  return T(DynamicArrayConstruct(element));
+[[nodiscard]] auto DynamicArrayConstruct(
+    const ValueType* element, const QueueBounds* bounds) -> T {
+  return T(DynamicArrayConstruct(element, bounds));
 }
 template <typename T>
 [[nodiscard]] auto AssociativeArrayConstruct(
-    std::int64_t kind, const ValueType* index, const ValueType* element) -> T {
-  return T(AssociativeArrayConstruct(kind, index, element));
+    std::int64_t kind, const ValueType* index, const ValueType* element,
+    const QueueBounds* bounds) -> T {
+  return T(AssociativeArrayConstruct(kind, index, element, bounds));
 }
 
 }  // namespace lyra::value

@@ -55,9 +55,6 @@ enum class BuiltinFn : std::uint16_t {
   // call, which a placement new-expression builds the element in: what the
   // queue's recycler was given back, or fresh storage from it.
   kQueueAllocate,
-  // The queue held to its bound, which drops what lies past it and says so
-  // (LRM 7.10.5); a queue of no bound holds whatever it is given.
-  kQueueHoldToBound,
   // LRM 11.4.14.4 `with [...]`: the elements an array range names, from a
   // position, as many as a machine count the running program computes. They
   // are read as a dynamic array of them, an element outside the array reading
@@ -407,18 +404,11 @@ enum class BuiltinFn : std::uint16_t {
   // structure's each member at the initial value its declaration assigns (LRM
   // 7.2.2), and at its own type's default where it assigns none; a union's its
   // first member's; an array's each element's. A type with operations of its
-  // own answers it with its own body, and no value the library holds does.
+  // own answers it with its own body, and no value the library holds does. An
+  // array's is told how many elements each queue in it may hold, which the
+  // declaration of what holds it states and its type does not (LRM 6.22.2,
+  // 7.10.5).
   kDeclaredDefault,
-  // A value of a type holding a bounded queue below its outermost dimension, as
-  // a value of the same type with no queue in it bounded, and back (LRM 6.22.2
-  // e, 7.6,
-  // 7.10.5). Every type equivalent to it has that unbounded form, so a value is
-  // assigned across types that differ only in their queues' bounds by taking it
-  // into that form and out of it again. Into it nothing is lost; out of it each
-  // queue keeps what its own bound admits. The first is asked of a value and
-  // answers its unbounded form; the second is asked of the type it builds.
-  kToBoundFree,
-  kFromBoundFree,
   // LRM 20.8.1. ceil(log2) of the operand read as unsigned; $clog2(0) is 0.
   // A constant argument is folded downstream, never in lowering.
   kClog2,
@@ -1852,16 +1842,19 @@ enum class BuiltinFn : std::uint16_t {
   // characters are, every one kept.
   kIntegralFromText,
   kByteStringToBitVec,
-  // LRM 7.6: an unpacked array taking another array's elements, one entry per
-  // destination kind, the source of any of the three kinds -- a queue among
-  // them, which is how a queue takes another of a different bound. Each takes
-  // the source alone: what the destination's declaration states -- a
-  // fixed-size array's count, a queue's bound (LRM 7.10.5) -- is the type the
-  // call answers at. The elements cross as they are, so the call answers at a
-  // type whose element type is the source's.
+  // LRM 7.6: an unpacked array made from the elements of an array of another
+  // kind, one entry per destination kind. The elements cross as they are, so
+  // the call answers at a type whose element type is the source's, and a
+  // fixed-size array taking another number of elements than it has is an error.
+  // No declaration bounds what a conversion makes.
   kDynamicArrayFromArray,
   kUnpackedArrayFromArray,
   kQueueFromArray,
+  // A copy of an unpacked array of any kind held, for as long as it lives, to
+  // bounds the caller gives in place of the source's (LRM 7.10.5), as C++'s
+  // `vector(const vector&, const allocator_type&)` is told an allocator. A
+  // queue keeps as many elements as they admit and says where it drops any.
+  kCopyWithBounds,
   // A dynamic array sized at run time: `new[N]` and `new[N](src)` (LRM 7.5.1).
   // Each is named because the argument list does not tell them apart -- a
   // `new` copying a source and an element list both carry two operands -- so a
@@ -1927,7 +1920,9 @@ enum class BuiltinFn : std::uint16_t {
   // value-change wait (LRM 9.4.2), a format specification, a print item and a
   // format argument over a value each reads (LRM 21.2.1), the last two with an
   // entry of their own serving every integral value, and the storage an
-  // open array's actual is presented to C in (LRM 35.5.6.1, Annex H.12).
+  // open array's actual is presented to C in (LRM 35.5.6.1, Annex H.12); and
+  // the scope a write is reported at its own place within, built of the place
+  // it was written.
   kHierarchySegmentMake,
   kTriggerMake,
   kFormatSpecMake,
@@ -1936,6 +1931,7 @@ enum class BuiltinFn : std::uint16_t {
   kFormatArgMake,
   kIntegralFormatArgMake,
   kDpiOpenArrayMake,
+  kSourceLocationScopeMake,
   // LRM 11.4.12.2 concatenation of strings: every part the source lists, one
   // list of strings, joined in order into one string sized once.
   kConcatStrings,
@@ -2182,13 +2178,6 @@ using CallableOperands = PerOperand<CallableBounds, 3>;
 enum class AnswerTold : std::uint8_t {
   // Nothing: the operands, or the library's own types, settle the layout.
   kNothing,
-  // The type of the array it builds: the array's own where that type states
-  // more than its elements -- a fixed-size unpacked array's count, which its
-  // bytes do not state, or a queue's bound (LRM 7.10.5) -- and otherwise its
-  // element type, which says what a position of the array holds before
-  // anything is written to it (LRM 7.4.5, Table 7-1). Which of these it is is
-  // the type the call answers at to say.
-  kBuiltArray,
   // The type of the value it answers, which nothing it is handed states: what
   // it answers where it finds nothing to answer with -- the 'x an associative
   // dimension holding no index reports (LRM 20.7) -- is a value of that type,

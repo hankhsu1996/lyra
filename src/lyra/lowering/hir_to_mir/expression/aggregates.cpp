@@ -22,7 +22,6 @@
 #include "lyra/lowering/hir_to_mir/declared_initial_value.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/entry_walk.hpp"
-#include "lyra/lowering/hir_to_mir/equivalence_identity.hpp"
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
@@ -46,19 +45,15 @@ namespace {
 
 // LRM 10.10: an unpacked concatenation part that contributes its elements in
 // order rather than contributing itself as one element. The array being built
-// is what settles it: a part of a type equivalent to the element type is one
-// element however array-shaped that type is -- a queue's bound is no part of
-// equivalence (LRM 6.22.2 e) -- and any other container spreads. Where the
+// is what settles it: a part of the element type is one element however
+// array-shaped that type is, and any other container spreads. Where the
 // element type is itself a container, both readings fit the part's own type
 // and only the destination tells them apart.
 auto ContributesItsElements(
     const mir::CompilationUnit& unit, mir::TypeId part, mir::TypeId element)
     -> bool {
-  if (WithoutQueueBounds(unit.types, part) ==
-      WithoutQueueBounds(unit.types, element)) {
-    return false;
-  }
-  return unit.types.Get(part).ContainerElementType().has_value();
+  return part != element &&
+         unit.types.Get(part).ContainerElementType().has_value();
 }
 
 // A container whose value is built from a positional list of its elements,
@@ -81,12 +76,12 @@ auto BuildsFromAnElementList(const mir::Type& ty) -> bool {
 //   { q = {}; q.push_back(a); foreach (e in b) q.push_back(e); ...; q }
 //
 // The steps stand beside each other however many parts the source lists, and
-// each element is appended once. The queue holds no bound, so it is the
-// destination itself only where that holds none either; any other destination
-// takes what was appended as an assignment between array kinds does, once,
-// which a bounded queue holds to its bound and a fixed-size array refuses where
-// the counts differ (LRM 7.6, 7.10.5, 10.10). The empty `{}` is the queue with
-// nothing appended.
+// each element is appended once. The queue is the value itself where a queue is
+// what is built, and an array of another kind takes what was appended as an
+// assignment between array kinds does, once, which a fixed-size array refuses
+// where the counts differ (LRM 7.6, 10.10). No declaration bounds the queue, so
+// a bounded variable the value is assigned to is what holds it to a bound (LRM
+// 7.10.5). The empty `{}` is the queue with nothing appended.
 template <ExprLowerer Lowerer>
 auto BuildUnpackedConcatSteps(
     Lowerer& lowerer, const WalkFrame& frame,
@@ -96,8 +91,7 @@ auto BuildUnpackedConcatSteps(
   mir::CompilationUnit& unit = owner.Unit();
   const mir::TypeId element_type =
       RequiredContainerElementType(unit, result_type);
-  const mir::TypeId queue_type =
-      mir::QueueOf(unit.types, element_type, support::UnboundedQueue{});
+  const mir::TypeId queue_type = mir::QueueOf(unit.types, element_type);
   BlockBuilder steps(frame);
   mir::Builder body = steps.Body();
   const mir::LocalId appended = steps.DeclareLocal(
@@ -133,21 +127,83 @@ auto BuildUnpackedConcatSteps(
 
 }  // namespace
 
+namespace {
+
+// The operands `ids` evaluated in the order the source wrote them.
+template <ValueLowerer Lowerer>
+auto LowerOperands(
+    Lowerer& lowerer, const WalkFrame& frame, std::span<const hir::ExprId> ids)
+    -> diag::Result<std::vector<OperandOf<Lowerer>>> {
+  std::vector<OperandOf<Lowerer>> operands;
+  operands.reserve(ids.size());
+  for (const hir::ExprId id : ids) {
+    auto operand = LowerAndAddOperand(lowerer, frame, id);
+    if (!operand) return std::unexpected(std::move(operand.error()));
+    operands.push_back(*operand);
+  }
+  return operands;
+}
+
+// The packed `type` whose bits are those of `parts`, the first the most
+// significant.
+template <ValueLowerer Lowerer>
+auto LowerJoinedBits(
+    Lowerer& lowerer, const WalkFrame& frame,
+    std::span<const hir::ExprId> parts, mir::TypeId type)
+    -> diag::Result<ValueOf<Lowerer>> {
+  auto lowered = LowerOperands(lowerer, frame, parts);
+  if (!lowered) return std::unexpected(std::move(lowered.error()));
+  const auto domain = lowerer.DomainAt(frame);
+  auto joined = domain.JoinBits(*lowered);
+  if (!joined) return std::unexpected(std::move(joined.error()));
+  return domain.ValueConversion(*joined, type);
+}
+
+// The fixed-size array `type` of the elements `items`, in order.
+auto BuildFixedArrayOf(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId type,
+    std::vector<mir::ExprId> items) -> mir::Expr {
+  return mir::Expr{
+      .data =
+          mir::CompositeExpr{
+              .parts = ItemsAt(unit, block, std::move(items), type)},
+      .type = type};
+}
+
+// The dynamic array or queue `type` holding `items` in order, as many times
+// over as `count` says and once where the source wrote none. The list is a
+// block of its own, in which its items are evaluated, so what they compute
+// comes in the list's turn among the operands it stands beside.
+template <ExprLowerer Lowerer>
+auto LowerContainerFromList(
+    Lowerer& lowerer, const WalkFrame& frame,
+    std::span<const hir::ExprId> items, std::optional<hir::ExprId> count,
+    mir::TypeId type) -> diag::Result<mir::Expr> {
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
+  return lowerer.DomainAt(frame).Block(
+      [&](const WalkFrame& at) -> diag::Result<mir::ExprId> {
+        auto lowered = LowerOperands(lowerer, at, items);
+        if (!lowered) return std::unexpected(std::move(lowered.error()));
+        mir::Builder block = at.Builder();
+        mir::ExprId times = mir::BuildMachineIntLiteral(unit, block, 1);
+        if (count.has_value()) {
+          auto written = LowerAndAddOperand(lowerer, at, *count);
+          if (!written) return std::unexpected(std::move(written.error()));
+          times = BuildToInt64Call(unit, block, *written);
+        }
+        return BuildContainerFromList(
+            unit, at, type, ItemsAt(unit, block, *std::move(lowered), type),
+            times);
+      });
+}
+
+}  // namespace
+
 template <ValueLowerer Lowerer>
 auto LowerHirIntegralConcatExpr(
     Lowerer& lowerer, WalkFrame frame, const hir::ConcatExpr& c,
     mir::TypeId result_type) -> diag::Result<ValueOf<Lowerer>> {
-  const auto domain = lowerer.DomainAt(frame);
-  std::vector<OperandOf<Lowerer>> parts;
-  parts.reserve(c.operands.size());
-  for (const hir::ExprId id : c.operands) {
-    auto part = LowerAndAddOperand(lowerer, frame, id);
-    if (!part) return std::unexpected(std::move(part.error()));
-    parts.push_back(*part);
-  }
-  auto joined = domain.JoinBits(parts);
-  if (!joined) return std::unexpected(std::move(joined.error()));
-  return domain.ValueConversion(*joined, result_type);
+  return LowerJoinedBits(lowerer, frame, c.operands, result_type);
 }
 
 // What the operator joins -- bits, characters, elements -- differs by operand
@@ -180,18 +236,13 @@ auto LowerHirConcatExpr(
       return BuildUnpackedConcatSteps(lowerer, frame, c.operands, result_type);
     }
   }
-  std::vector<mir::ExprId> parts;
-  parts.reserve(c.operands.size());
-  for (const hir::ExprId id : c.operands) {
-    auto part = LowerAndAddOperand(lowerer, frame, id);
-    if (!part) return std::unexpected(std::move(part.error()));
-    parts.push_back(*part);
-  }
+  auto parts = LowerOperands(lowerer, frame, c.operands);
+  if (!parts) return std::unexpected(std::move(parts.error()));
   mir::Builder block = frame.Builder();
   if (result_ty.IsDeclaredBy(support::LibraryDecl::kString)) {
-    return block.Get(BuildStringJoin(unit, block, parts));
+    return block.Get(BuildStringJoin(unit, block, *parts));
   }
-  return BuildArrayConstructionCall(unit, block, result_type, std::move(parts));
+  return BuildFixedArrayOf(unit, block, result_type, *std::move(parts));
 }
 
 namespace {
@@ -306,59 +357,65 @@ auto LowerHirReplicationExpr(
 }
 
 auto BuildPositionalAggregate(
-    const mir::CompilationUnit& unit, const WalkFrame& frame,
-    mir::TypeId result_type, std::vector<mir::ExprId> elements) -> mir::Expr {
-  mir::Builder block = frame.Builder();
-  const auto& result_ty = unit.types.Get(result_type);
-  if (mir::IsLaidOutContainer(unit.types, result_type)) {
-    return BuildContainerFromList(
-        unit, frame, result_type,
-        ItemsAt(unit, block, std::move(elements), result_type),
-        mir::BuildMachineIntLiteral(unit, block, 1));
+    const UnitLowerer& unit_lowerer, mir::Builder block,
+    hir::TypeId hir_result_type, std::vector<mir::ExprId> elements)
+    -> mir::Expr {
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  const mir::TypeId result_type = unit_lowerer.TranslateType(hir_result_type);
+  if (unit.types.Get(result_type).Is<mir::UnpackedArrayType>()) {
+    return BuildFixedArrayOf(unit, block, result_type, std::move(elements));
   }
-  if (BuildsFromAnElementList(result_ty)) {
-    return BuildArrayConstructionCall(
-        unit, block, result_type, std::move(elements));
+  // Each item is assigned to the member it lands in (LRM 10.8, 10.9.2), which
+  // holds what its own declaration admits (LRM 7.10.5).
+  const std::vector<hir::TypeId> members = MemberTypesOf(
+      unit_lowerer, unit_lowerer.Hir().types.Get(hir_result_type));
+  for (std::size_t i = 0; i < elements.size(); ++i) {
+    elements[i] = BuildDeclaredValue(
+        unit_lowerer, block, members[i],
+        AtType(
+            unit, block, elements[i], unit_lowerer.TranslateType(members[i])));
   }
-  if (const std::optional<std::span<const mir::TypeId>> components =
-          mir::ProductElements(unit, result_type)) {
-    // Each item is assigned to the member it lands in (LRM 10.8, 10.9.2).
-    for (std::size_t i = 0; i < elements.size(); ++i) {
-      elements[i] = AtType(unit, block, elements[i], (*components)[i]);
-    }
-    return mir::Expr{
-        .data = mir::CompositeExpr{.parts = std::move(elements)},
-        .type = result_type};
-  }
-  return BuildValueConversion(
-      unit, block, BuildBitsJoin(unit, frame, elements), result_type);
+  return mir::Expr{
+      .data = mir::CompositeExpr{.parts = std::move(elements)},
+      .type = result_type};
 }
 
-// A pattern that states every element by position, dispatched on the
-// destination type's runtime shape. A struct's keys reach this form already
-// resolved into a member-ordered element list (LRM 10.9.2), because members
-// differ in type and a key names one of them; an array's keys do not, and are
-// lowered from the keys themselves.
-//
-// The shapes differ only in how they package the positional elements: a packed
-// target joins them into one bit plane, because its members share one; a
-// container with no size of its own is built by its construction, which takes
-// the element list as an argument; and an unpacked struct or a fixed-size
-// unpacked array -- whose members or elements are independent value slots,
-// not a shared bit plane -- is those elements and nothing more.
+// A packed target's members share one bit plane, so the pattern joins them
+// into it.
 template <ValueLowerer Lowerer>
-auto LowerHirAssignmentPatternExpr(
+auto LowerHirIntegralAssignmentPatternExpr(
     Lowerer& lowerer, WalkFrame frame, const hir::AssignmentPatternExpr& a,
     mir::TypeId result_type) -> diag::Result<ValueOf<Lowerer>> {
-  const auto domain = lowerer.DomainAt(frame);
-  std::vector<OperandOf<Lowerer>> elements;
-  elements.reserve(a.elements.size());
-  for (const hir::ExprId id : a.elements) {
-    auto element = LowerAndAddOperand(lowerer, frame, id);
-    if (!element) return std::unexpected(std::move(element.error()));
-    elements.push_back(*element);
+  return LowerJoinedBits(lowerer, frame, a.elements, result_type);
+}
+
+// A pattern that states every element by position. A struct's keys reach this
+// form already resolved into a member-ordered element list (LRM 10.9.2),
+// because members differ in type and a key names one of them; an array's keys
+// do not, and are lowered from the keys themselves.
+//
+// The target's shape settles how the elements are packaged: a container with
+// no size of its own is built from the list, and an unpacked struct or a
+// fixed-size unpacked array, whose members or elements are each a value of
+// their own, is those elements and nothing more.
+template <ExprLowerer Lowerer>
+auto LowerHirAssignmentPatternExpr(
+    Lowerer& lowerer, WalkFrame frame, const hir::AssignmentPatternExpr& a,
+    hir::TypeId hir_result_type, mir::TypeId result_type)
+    -> diag::Result<mir::Expr> {
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
+  if (unit.types.Get(result_type).IsIntegral()) {
+    return LowerHirIntegralAssignmentPatternExpr(
+        lowerer, frame, a, result_type);
   }
-  return domain.Aggregate(result_type, std::move(elements));
+  if (mir::IsLaidOutContainer(unit.types, result_type)) {
+    return LowerContainerFromList(
+        lowerer, frame, a.elements, std::nullopt, result_type);
+  }
+  auto elements = LowerOperands(lowerer, frame, a.elements);
+  if (!elements) return std::unexpected(std::move(elements.error()));
+  return BuildPositionalAggregate(
+      lowerer.Owner(), frame.Builder(), hir_result_type, *std::move(elements));
 }
 
 namespace {
@@ -409,7 +466,12 @@ auto BuildKeyedPatternBase(
         unit, lowerer.DomainAt(frame), *fill,
         unit.types.Get(result_type).Integral().state_kind, result_type);
   }
-  return BuildFixedArrayConstructionCall(unit, block, result_type, {*fill});
+  // The default is assigned to each element (LRM 10.9.1), which holds what the
+  // array's own declaration admits, whatever a named element then stores in it.
+  return BuildFixedArrayConstructionCall(
+      unit, block, result_type,
+      {BuildDeclaredValue(
+          lowerer.Owner(), block, *hir_ty.ContainerElementType(), *fill)});
 }
 
 // The type of one element of the array a keyed pattern builds: a packed
@@ -547,14 +609,9 @@ auto LowerHirIntegralAssignmentPatternReplicationExpr(
     -> diag::Result<ValueOf<Lowerer>> {
   const auto domain = lowerer.DomainAt(frame);
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  std::vector<OperandOf<Lowerer>> items;
-  items.reserve(a.items.size());
-  for (const hir::ExprId id : a.items) {
-    auto item = LowerAndAddOperand(lowerer, frame, id);
-    if (!item) return std::unexpected(std::move(item.error()));
-    items.push_back(*item);
-  }
-  auto inner = domain.JoinBits(items);
+  auto items = LowerOperands(lowerer, frame, a.items);
+  if (!items) return std::unexpected(std::move(items.error()));
+  auto inner = domain.JoinBits(*items);
   if (!inner) return std::unexpected(std::move(inner.error()));
   return PackedFill(
       unit, domain, *inner,
@@ -564,8 +621,8 @@ auto LowerHirIntegralAssignmentPatternReplicationExpr(
 template <ExprLowerer Lowerer>
 auto LowerHirAssignmentPatternReplicationExpr(
     Lowerer& lowerer, WalkFrame frame,
-    const hir::AssignmentPatternReplicationExpr& a, mir::TypeId result_type)
-    -> diag::Result<mir::Expr> {
+    const hir::AssignmentPatternReplicationExpr& a, hir::TypeId hir_result_type,
+    mir::TypeId result_type) -> diag::Result<mir::Expr> {
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
   const mir::Type& result_ty = unit.types.Get(result_type);
   if (result_ty.IsIntegral()) {
@@ -581,44 +638,27 @@ auto LowerHirAssignmentPatternReplicationExpr(
   // position; LRM 10.9.1 leaves that count undefined.
   if (const std::optional<std::span<const mir::TypeId>> parts =
           mir::ProductElements(unit, result_type)) {
-    const std::size_t position_count = parts->size();
-    std::vector<mir::ExprId> components;
-    components.reserve(position_count);
-    for (std::size_t i = 0; i < position_count; ++i) {
-      auto item =
-          LowerAndAddOperand(lowerer, frame, a.items[i % a.items.size()]);
-      if (!item) return std::unexpected(std::move(item.error()));
-      components.push_back(*item);
+    std::vector<hir::ExprId> positions;
+    positions.reserve(parts->size());
+    for (std::size_t i = 0; i < parts->size(); ++i) {
+      positions.push_back(a.items[i % a.items.size()]);
     }
-    return mir::Expr{
-        .data = mir::CompositeExpr{.parts = std::move(components)},
-        .type = result_type};
+    auto components = LowerOperands(lowerer, frame, positions);
+    if (!components) return std::unexpected(std::move(components.error()));
+    return BuildPositionalAggregate(
+        lowerer.Owner(), frame.Builder(), hir_result_type,
+        *std::move(components));
   }
 
-  std::vector<mir::ExprId> items;
-  items.reserve(a.items.size());
-  for (const hir::ExprId id : a.items) {
-    auto item = LowerAndAddOperand(lowerer, frame, id);
-    if (!item) return std::unexpected(std::move(item.error()));
-    items.push_back(*item);
-  }
-  mir::Builder block = frame.Builder();
   // A fixed-size array is the items laid down until it is full, and how many
   // times that is its own type says, as a structure's does.
   if (result_ty.template Is<mir::UnpackedArrayType>()) {
+    auto items = LowerOperands(lowerer, frame, a.items);
+    if (!items) return std::unexpected(std::move(items.error()));
     return BuildFixedArrayConstructionCall(
-        unit, block, result_type, std::move(items));
+        unit, frame.Builder(), result_type, *std::move(items));
   }
-  auto count = LowerAndAddOperand(lowerer, frame, a.count);
-  if (!count) return std::unexpected(std::move(count.error()));
-  const mir::ExprId count_id = BuildToInt64Call(unit, block, *count);
-  if (mir::IsLaidOutContainer(unit.types, result_type)) {
-    return BuildContainerFromList(
-        unit, frame, result_type,
-        ItemsAt(unit, block, std::move(items), result_type), count_id);
-  }
-  return BuildArrayRepeatCall(
-      unit, block, result_type, std::move(items), count_id);
+  return LowerContainerFromList(lowerer, frame, a.items, a.count, result_type);
 }
 
 // LRM 7.5.1 `new[N]` / `new[N](other)`. The lowered call's arguments are the
@@ -696,33 +736,35 @@ auto LowerHirDynamicArrayNewExpr(
   return block.Get(block.ReadLocal(array, result_type));
 }
 
-// LRM 7.9.11 associative literal. Each (key, value) entry is lowered into a
-// pair of MIR ExprIds and handed to the shared construction helper, which wraps
-// them as tuples; the `default:` clause, where the literal writes one, is the
-// value a read of an absent key answers with (LRM 7.8.6).
+// LRM 7.9.11 associative literal: its (key, value) entries, and the value a
+// read of an absent key answers with where it writes a `default:` clause (LRM
+// 7.8.6). Like any list it is a block of its own, in which they are evaluated.
 template <ExprLowerer Lowerer>
 auto LowerHirAssociativeAssignmentPatternExpr(
     Lowerer& lowerer, WalkFrame frame,
     const hir::AssociativeAssignmentPatternExpr& a, mir::TypeId result_type)
     -> diag::Result<mir::Expr> {
-  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  std::vector<std::pair<mir::ExprId, mir::ExprId>> entries;
-  entries.reserve(a.entries.size());
-  for (const auto& entry : a.entries) {
-    auto key = LowerAndAddOperand(lowerer, frame, entry.key);
-    if (!key) return std::unexpected(std::move(key.error()));
-    auto value = LowerAndAddOperand(lowerer, frame, entry.value);
-    if (!value) return std::unexpected(std::move(value.error()));
-    entries.emplace_back(*key, *value);
-  }
-  std::optional<mir::ExprId> stated_default;
-  if (a.default_value.has_value()) {
-    auto value = LowerAndAddOperand(lowerer, frame, *a.default_value);
-    if (!value) return std::unexpected(std::move(value.error()));
-    stated_default = *value;
-  }
-  return BuildAssociativeConstruction(
-      unit, frame, result_type, std::move(entries), stated_default);
+  return lowerer.DomainAt(frame).Block(
+      [&](const WalkFrame& at) -> diag::Result<mir::ExprId> {
+        std::vector<std::pair<mir::ExprId, mir::ExprId>> entries;
+        entries.reserve(a.entries.size());
+        for (const auto& entry : a.entries) {
+          auto key = LowerAndAddOperand(lowerer, at, entry.key);
+          if (!key) return std::unexpected(std::move(key.error()));
+          auto value = LowerAndAddOperand(lowerer, at, entry.value);
+          if (!value) return std::unexpected(std::move(value.error()));
+          entries.emplace_back(*key, *value);
+        }
+        std::optional<mir::ExprId> stated_default;
+        if (a.default_value.has_value()) {
+          auto value = LowerAndAddOperand(lowerer, at, *a.default_value);
+          if (!value) return std::unexpected(std::move(value.error()));
+          stated_default = *value;
+        }
+        return BuildAssociativeConstruction(
+            lowerer.Owner().Unit(), at, result_type, std::move(entries),
+            stated_default);
+      });
 }
 
 // One concrete instantiation per pass class. The handler templates are defined
@@ -744,17 +786,17 @@ template auto LowerHirStreamingConcatExpr(
     const ConstraintLowerer&, WalkFrame, const hir::StreamingConcatExpr&)
     -> diag::Result<ValueOf<const ConstraintLowerer>>;
 template auto LowerHirAssignmentPatternExpr(
-    ProcessLowerer&, WalkFrame, const hir::AssignmentPatternExpr&, mir::TypeId)
-    -> diag::Result<ValueOf<ProcessLowerer>>;
+    ProcessLowerer&, WalkFrame, const hir::AssignmentPatternExpr&, hir::TypeId,
+    mir::TypeId) -> diag::Result<mir::Expr>;
 template auto LowerHirAssignmentPatternExpr(
     const StructuralScopeLowerer&, WalkFrame, const hir::AssignmentPatternExpr&,
-    mir::TypeId) -> diag::Result<ValueOf<const StructuralScopeLowerer>>;
+    hir::TypeId, mir::TypeId) -> diag::Result<mir::Expr>;
 template auto LowerHirAssignmentPatternReplicationExpr(
     ProcessLowerer&, WalkFrame, const hir::AssignmentPatternReplicationExpr&,
-    mir::TypeId) -> diag::Result<mir::Expr>;
+    hir::TypeId, mir::TypeId) -> diag::Result<mir::Expr>;
 template auto LowerHirAssignmentPatternReplicationExpr(
     const StructuralScopeLowerer&, WalkFrame,
-    const hir::AssignmentPatternReplicationExpr&, mir::TypeId)
+    const hir::AssignmentPatternReplicationExpr&, hir::TypeId, mir::TypeId)
     -> diag::Result<mir::Expr>;
 template auto LowerHirAssignmentPatternKeyedExpr(
     ProcessLowerer&, WalkFrame, const hir::AssignmentPatternKeyedExpr&,
@@ -788,7 +830,7 @@ template auto LowerHirIntegralConcatExpr(
 template auto LowerHirIntegralReplicationExpr(
     const ConstraintLowerer&, WalkFrame, const hir::ReplicationExpr&,
     mir::TypeId) -> diag::Result<ValueOf<const ConstraintLowerer>>;
-template auto LowerHirAssignmentPatternExpr(
+template auto LowerHirIntegralAssignmentPatternExpr(
     const ConstraintLowerer&, WalkFrame, const hir::AssignmentPatternExpr&,
     mir::TypeId) -> diag::Result<ValueOf<const ConstraintLowerer>>;
 template auto LowerHirIntegralAssignmentPatternReplicationExpr(

@@ -13,6 +13,7 @@
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/concatenation.hpp"
 #include "lyra/lowering/hir_to_mir/default_value.hpp"
+#include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -105,6 +106,13 @@ auto LowerHirTaggedUnionExpr(
         lowerer.Owner().Unit(), result_type, t.member_index);
     payload = block.Add(
         BuildDefaultValueExpr(lowerer.Owner().Unit(), block, component));
+  } else {
+    // The payload is assigned to the member, which holds what the member's own
+    // declaration admits (LRM 7.10.5, 11.9).
+    payload = BuildDeclaredValue(
+        lowerer.Owner(), block,
+        MemberTypesOf(lowerer.Owner(), hir_type).at(t.member_index.value),
+        *payload);
   }
   return mir::MakeTaggedUnionExpr(*payload, t.member_index, result_type);
 }

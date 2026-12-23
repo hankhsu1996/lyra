@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <utility>
@@ -24,6 +25,7 @@
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/operation_bodies.hpp"
+#include "lyra/lowering/hir_to_mir/queue_bounds.hpp"
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/mir/array_impls.hpp"
@@ -90,13 +92,20 @@ auto MethodsOf(const mir::CompilationUnit& unit, mir::RecordId record)
 // Builds the operations of one product, a structure (LRM 7.2) or a tuple: its
 // components side by side, so every operation on the whole value is that
 // operation on each component in turn, the first most significant in a
-// stream. Another of its operations is named as `own` says.
+// stream. Another of its operations is named as `own` says, and what each
+// component is held to for as long as the product lives (LRM 7.10.5) as
+// `component_bounds` says.
 class ProductBodies : public OperationBodies {
  public:
+  // Names, in a block, the bounds the component at an index is held to.
+  using ComponentBounds = std::function<mir::ExprId(mir::Builder, std::size_t)>;
+
   ProductBodies(
       const mir::CompilationUnit& unit, mir::TypeId product,
-      std::vector<mir::TypeId> components, OwnTarget own)
-      : OperationBodies(unit, product, std::move(components), std::move(own)) {
+      std::vector<mir::TypeId> components, OwnTarget own,
+      ComponentBounds component_bounds)
+      : OperationBodies(unit, product, std::move(components), std::move(own)),
+        component_bounds_(std::move(component_bounds)) {
   }
 
   auto Equality() -> mir::CallableCode;
@@ -225,6 +234,8 @@ class ProductBodies : public OperationBodies {
             .data = mir::CompositeExpr{.parts = std::move(members)},
             .type = WholeType()});
   }
+
+  ComponentBounds component_bounds_;
 };
 
 // The methods of one struct, named by the declaration being made, and what a
@@ -237,7 +248,11 @@ class StructBodies : public ProductBodies {
       std::vector<mir::TypeId> members)
       : ProductBodies(
             lowerer.Unit(), structure, std::move(members),
-            MethodsOf(lowerer.Unit(), record)),
+            MethodsOf(lowerer.Unit(), record),
+            [&lowerer, &source](mir::Builder block, std::size_t member) {
+              return BuildDeclaredBounds(
+                  lowerer, block, source.fields[member].type);
+            }),
         lowerer_(&lowerer),
         source_(&source) {
   }
@@ -463,8 +478,8 @@ auto ProductBodies::ToBitVec() -> mir::CallableCode {
 // program's takes what the members after it leave where they are empty, so
 // the first such member takes the rest (LRM 11.4.14.4). Each member is made
 // by steps of its own, which note where it starts and move the cursor past
-// it, so it is made where it lies in the product and the body holds nothing
-// for it beside the product.
+// it, so each is made where it lies in the product, and the body holds nothing
+// for it beside.
 auto ProductBodies::FromBitVec() -> mir::CallableCode {
   const mir::TypeId run = Unit().builtins.bit_vec;
   return BodyOf(
@@ -503,7 +518,8 @@ auto ProductBodies::FromBitVec() -> mir::CallableCode {
                   width));
         };
         std::vector<mir::ExprId> members;
-        for (const mir::TypeId member : Members()) {
+        for (std::size_t i = 0; i < Members().size(); ++i) {
+          const mir::TypeId member = Members()[i];
           after -= StreamFillOf(Unit(), member).empty_width;
           if (const std::optional<mir::StreamShape> fixed =
                   mir::FixedStreamShapeOf(Unit(), member)) {
@@ -526,12 +542,15 @@ auto ProductBodies::FromBitVec() -> mir::CallableCode {
             const mir::LocalId start =
                 DeclaredCount(code, part, CountNow(part, at));
             advance(part, CountNow(part, allotted));
-            return BuildFromBitVec(
+            return BuildBoundedValue(
                 Unit(), part,
-                BuildRunExtract(
-                    Unit(), part, Referent(part, p[0], run),
-                    CountNow(part, start), CountNow(part, allotted)),
-                member);
+                BuildFromBitVec(
+                    Unit(), part,
+                    BuildRunExtract(
+                        Unit(), part, Referent(part, p[0], run),
+                        CountNow(part, start), CountNow(part, allotted)),
+                    member),
+                component_bounds_(part, i));
           }));
         }
         return Built(block, std::move(members));
@@ -1430,10 +1449,15 @@ auto BuildTupleOperationBody(
     const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source)
     -> mir::CallableCode {
   const mir::TypeId type = source.type;
+  const std::vector<mir::TypeId>& components =
+      unit.types.Get(type).Get<mir::TupleType>().elements;
   ProductBodies bodies(
-      unit, type, unit.types.Get(type).Get<mir::TupleType>().elements,
+      unit, type, components,
       [type](support::ValueOperation answers) -> mir::DirectTarget {
         return mir::TypeOperationTarget{.type = type, .answers = answers};
+      },
+      [&](mir::Builder block, std::size_t component) {
+        return BuildUnbounded(unit, block, components[component]);
       });
   return bodies.Build(source.answers);
 }

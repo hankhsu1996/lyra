@@ -178,13 +178,15 @@ ways.
    wrapper for the write, and each step the write takes into a part, are calls, and only where the
    write lands -- the dereference of what those steps designate -- reaches this dispatch.
 
-5. **Member declaration is a type at a position -- nothing else reaches member render.** A member's
-   target-language declaration form is determined by its type and by what its class answers for that
-   position: the type carries size, offset, and target type form, and the class answers with the
-   identifier the source wrote or with nothing, which is what tells a render whether to spell the
-   member from a name or from the position. Wrapper-typed members are no exception: any per-member
-   construction state arrives later as ordinary MIR expressions in the constructor body, never as
-   type payload that member render reads.
+5. **A member declaration states a type at a position and, where the member has one, its initializer
+   -- nothing else reaches member render.** A member's target-language declaration form is
+   determined by its type and by what its class answers for that position: the type carries size,
+   offset, and target type form, and the class answers with the identifier the source wrote or with
+   nothing, which is what tells a render whether to spell the member from a name or from the
+   position. The initializer is a function of the class MIR names, which a render writes as a call
+   to it and never looks into, so what a member begins as is decided in MIR. Wrapper-typed members
+   are no exception: any other per-member construction state arrives later as ordinary MIR
+   expressions in the constructor body, never as type payload that member render reads.
 
 6. **The LLVM IR backend is the canonical cross-check.** When invariant 2 leaves a branch in doubt,
    ask: could a mechanical LLVM IR backend translate the same MIR node without working out what the
@@ -538,18 +540,20 @@ any kind -- a construction, `new[n]`, a conversion from one array kind to anothe
 -- carries none, so each operation has one operand list whatever kind of array it answers. The same
 holds of every other fact a type fixes: what a reduction answers over no entries, the index an
 associative dimension reports where nothing is allocated and the shape a value read out of a stream
-of bits takes are each its answer type's, and a queue's declared bound is the queue type's. Each is
-a fact the type carries, so it reaches an entry with that type -- named where the call is written by
-a backend that resolves types there, handed as the type's constant by one calling code compiled once
-for every type -- and never as an operand. On the C++ backend nothing is emitted for an element's
-default: the host compiler's default construction of the element type is the same statement. A value
-passed for its type alone is the wrong way to say any of them: nothing downstream can tell such an
-operand from one whose contents matter, so every backend builds contents it then discards, and every
-runtime entry taking one advertises a parameter whose value it must document as unused. What a
-declaration fixes and an entry needs as numbers -- an array's declared range -- is machine operands
-of the call that needs it. An enumeration's member table is a constant like any other: the unit
-holds it once as a value, a use names it, and it reaches render as that name, never composed by the
-consuming call's render.
+of bits takes are each its answer type's. Each is a fact the type carries, so it reaches an entry
+with that type -- named where the call is written by a backend that resolves types there, handed as
+the type's constant by one calling code compiled once for every type -- and never as an operand. A
+queue's bound is no such fact: a declaration gives it to the variable and not to the type (LRM
+6.22.2), so the call that builds an array is handed the bounds it is to keep, and every later
+operation reads them off the array. On the C++ backend nothing is emitted for an element's default:
+the host compiler's default construction of the element type is the same statement. A value passed
+for its type alone is the wrong way to say any of them: nothing downstream can tell such an operand
+from one whose contents matter, so every backend builds contents it then discards, and every runtime
+entry taking one advertises a parameter whose value it must document as unused. What a declaration
+fixes and an entry needs as numbers -- an array's declared range -- is machine operands of the call
+that needs it. An enumeration's member table is a constant like any other: the unit holds it once as
+a value, a use names it, and it reaches render as that name, never composed by the consuming call's
+render.
 
 How a value reads under a format (LRM 21.2.1.6) is computation MIR states, never data a backend's
 formatter walks. A type either decides nothing the value does not -- an integral, a real, a string,
