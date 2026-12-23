@@ -10,25 +10,26 @@ class RuntimeEffects;
 struct ExecutionContext;
 
 // What a queued item is: the activation of a coroutine frame, a reaction, the
-// carried drives of the run taking their turn together, or one of them giving
-// its target what its object holds.
+// carried drives of the run taking their turn together, or those of one object
+// giving their targets what it holds.
 enum class SchedulableKind : std::uint8_t {
   kActivation,
   kReaction,
   kCarriedDrives,
-  kCarriedDrive,
+  kFanout,
 };
 
 // What a region's queue holds and the engine runs once it takes it off: an
 // activation, resumed where it stopped, a reaction, evaluated again from the
 // start of its body, or work of the run's own -- the carried drives' turn, or
-// one drive's update. All sit in one queue, so the order they were placed in is
-// the order they run in whatever kind each is, but for a reaction or a drive's
-// update the order of the reactions ranks, which a pass runs once the queue is
-// empty. The engine runs each through the one entry below, except a reaction
-// whose evaluation is a call of its pass and nothing else -- nearly every
-// evaluation there is -- which it makes itself, as a kernel calls a process
-// that never suspends directly and dispatches only those that do.
+// the update of what one object is given to. All sit in one queue, and the
+// order they were placed in is the order they run in whatever kind each is, but
+// for an update, which is placed ahead of all that is not one, and a reaction
+// the order of the reactions ranks, which a pass runs once the queue is empty.
+// The engine runs each through the one entry below, except a reaction whose
+// evaluation is a call of its pass and nothing else -- nearly every evaluation
+// there is -- which it makes itself, as a kernel calls a process that never
+// suspends directly and dispatches only those that do.
 //
 // It is a node of the scheduler queue, delay slot or end-of-run list it sits
 // in, and it is in at most one at a time. The kinds are few and fixed, and

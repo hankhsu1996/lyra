@@ -202,40 +202,30 @@ topology assembled as the design is built, never a list the net's unit gathers.
     force or a release -- lays them into every name it reaches before anything waiting on any of
     them is told, and what those waits wake to run at the occurrence runs once all are told, so no
     name is read with its old value while another holds the new (LRM 10.11, 23.3.3.7, 9.4.2). A
-    write that telling sets off -- a driver following the name it was just told of -- is an update
-    of its own and is made once the telling is done. Each laying keeps what it moved in each name
-    apart until it has told it, since one laying can reach a physical net twice, through two parts
-    of one name that a connection made one net; so every change is told once, against what the name
-    showed before it. Where the connection made the names one simulated net (LRM 23.3.3.7), every
-    name of a physical net being exactly its positions and holding them laid out alike, one name
-    holds the value and every other shows it where it lies, whatever drives it, so positions are
-    laid into that one name alone, what covers any name covers it, and nothing runs for the others.
-    That name is the one whose driver is the only one, where one is, so a driver deciding the
-    positions alone writes where every name reads; it is chosen once, as the positions settle.
-    Whether one driver decides a physical net's positions is settled over the elaborated design,
-    once every driver has attached and every connection has joined, and never where a unit is
-    compiled. Under a procedural continuous assignment the driver's writes land in its contribution,
-    which the net resolves under the assignment as any net does, so the positions it does not hold
-    show the driver's value and the rest show it once released (LRM 10.6.2). Where one driver
-    decides the whole net and carries the whole of a variable, another net, or a variable read
-    through the member standing for it, of the net's own type, unchanged, the contribution is that
-    object's value, so the net shows the object where it lies, a wait on the net is a wait on the
-    object, and nothing runs to carry it (LRM 23.3.3, 4.8). Such a driver beside others gives the
-    object's value at its turn and again at each change of the object, and its unit compiles nothing
-    for it in either case beyond stating the drive, since what it gives is never computed. The net
-    shows its own undriven value until the driver's turn at time zero, so the first value is a
-    change as any driver's first value is; a procedural continuous assignment puts it back on its
-    own storage, which never reaches the object; and a net that shows another net shows whatever
-    that one comes to show. Where that one already shows this net, directly or through others,
-    showing it back would leave neither holding a value, so this net is decided by its driver as any
-    net is. A force on the other reaches this net through that driver, and a force on this net
-    reaches the other, which shows it. The net shows the object only where that object is written by
-    one design driver alone and by nothing else, so showing it gives what the driver's update would;
-    otherwise the driver gives the object's value by an update queued at each change of it, ranked
-    after the object's writers, or the net shows the target of another such drive of the same object
-    where that drive's update alone writes it ([`scheduling.md`](scheduling.md)). A net names what
-    it shows the way a variable a continuous assignment gives a whole object names it, so the two
-    follow binding, forcing and that rule as one.
+    write that telling sets off -- one made by an execution run at the occurrence -- is an update of
+    its own and is made once the telling is done. Each laying keeps what it moved in each name apart
+    until it has told it, since one laying can reach a physical net twice, through two parts of one
+    name that a connection made one net; so every change is told once, against what the name showed
+    before it. Where the connection made the names one simulated net (LRM 23.3.3.7), every name of a
+    physical net being exactly its positions and holding them laid out alike, one name holds the
+    value and every other shows it where it lies, whatever drives it, so positions are laid into
+    that one name alone, what covers any name covers it, and nothing runs for the others. That name
+    is the one whose driver is the only one, where one is, so a driver deciding the positions alone
+    writes where every name reads; it is chosen once, as the positions settle. Whether one driver
+    decides a physical net's positions is settled over the elaborated design, once every driver has
+    attached and every connection has joined, and never where a unit is compiled. Under a procedural
+    continuous assignment the driver's writes land in its contribution, which the net resolves under
+    the assignment as any net does, so the positions it does not hold show the driver's value and
+    the rest show it once released (LRM 10.6.2). It is in force from the moment it begins and not
+    from its first evaluated value, so a net that shows its one driver's value without resolving
+    keeps that value apart from what it shows from then on. A driver that gives the whole of an
+    object of the net's own type, unchanged -- a variable, or another net -- is carried by the run:
+    its unit compiles nothing for it beyond stating the drive, since what it gives is never
+    computed, and it gives the object's value at its turn and after each change of the object (LRM
+    23.3.3, 4.9.1). The net it is of is an object with a value of its own as any net is, and names
+    where that value is kept the way a variable so driven does, so which nets and variables are kept
+    in one place is one rule for both ([`scheduling.md`](scheduling.md)). A net several drivers
+    reach is never kept with another, since what it shows is what they resolve to.
 11. A driver's contribution starts at high impedance and the driver gives its first value at time
     zero, in its turn after every procedure that starts by waiting for a change is waiting
     (`elaboration_lifecycle.md`), so the net's first value is a change a waiting procedure sees (LRM
@@ -418,8 +408,9 @@ contribution's value, so `w` tracks `e`. What `w` shows is the N=1 reading of th
 because no fold changes a lone contribution, `w` holds that contribution as its value instead of
 resolving it (LRM 6.5, 6.6.1). Where `e` is the whole of a variable of `w`'s type, written
 `assign w = v;` or as the connection of an input port written with no port kind, that contribution
-is `v`'s value, so `w` shows `v` where it lies and the assignment runs nothing after its turn at
-time zero.
+is `v`'s value, which the run gives `w` at the drivers' turn and after each change of `v`: nothing
+is compiled for the assignment beyond stating it, and one write serves every name `v` is given to
+that nothing acts on (invariant 10).
 
 A multiply-driven net `assign w = e1; assign w = e2;` together with a child output connected to `w`
 has three contributions; the wire/tri resolver combines them per its truth table, yielding `x` where
@@ -582,10 +573,11 @@ ports those are, and every other one is the continuous assignment LRM 23.3.3 sta
 join where the continuous assignment installs a process, and it is what lets a weak driver or a
 three-state gate inside a child meet the parent's drivers at its own strength. Where the two sides
 are whole nets of one type, every name of the merged net shows one value (invariant 10), so a
-resolution is laid once however long the chain, and a chain of ports carrying one variable runs
-nothing at all. Where nets stand on both sides of a port left apart and one of them is a `uwire`,
-the build warns that they are not merged, as 23.3.3.6 asks; the front end merges nothing and so
-cannot know, which makes the warning the lowering's, issued where it decides the connection.
+resolution is laid once however long the chain, and a chain of ports carrying one variable costs one
+write at each change of the variable, however long it is. Where nets stand on both sides of a port
+left apart and one of them is a `uwire`, the build warns that they are not merged, as 23.3.3.6 asks;
+the front end merges nothing and so cannot know, which makes the warning the lowering's, issued
+where it decides the connection.
 
 LRM 10.11's own example is why a name reaches one physical net per range of its positions rather
 than one per name. Its byte swap relates `A[7:0]` to `B[31:24]` and `A[15:8]` to `B[23:16]` in one
@@ -635,10 +627,10 @@ lie at no fixed position and are no run of positions. Showing what a takeover ho
 positions is one question every type answers, its operation of taking those positions from another
 value of it.
 
-A target that shows the object its connection gives it -- a port, or a variable assigned a whole
-object -- holds a variable of its own all the same, its declared storage, driven continuously by the
-connection. A force makes the target name that variable again, which first takes what the target
-showed, and is taken over as any variable is, so the positions no takeover holds go on following the
-source (LRM 23.3.3) and the source is never forced with it. A takeover reached through a reference
-acts on what the reference names, which follows from how each instance is connected, so the
-statement is lowered one way whatever its target.
+A target given a whole object -- a port, or a variable assigned one -- holds a value of its own,
+driven continuously by the connection or the assignment. A force has the target kept in that value
+first, which takes what the target showed, and then takes it over as any variable or net is taken
+over, so the positions no takeover holds go on following the source (LRM 23.3.3) and the source is
+never forced with it. A takeover reached through a reference acts on what the reference names, which
+follows from how each instance is connected, so the statement is lowered one way whatever its
+target.

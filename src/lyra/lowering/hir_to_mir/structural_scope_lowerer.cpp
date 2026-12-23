@@ -2064,12 +2064,12 @@ void InstallClockingBlocks(
 // An input or an output port is the implied continuous assignment between the
 // child's member and the parent's expression, lowered as a scope-level
 // `assign` is: the run carries one giving the whole of an object unchanged to
-// a destination that can show it, and any other is a synthesized process. A
-// `ref` port carries no edge and is emitted into the resolve block instead,
-// binding the child's reference member -- reached by the route to it -- as
-// another name of what the connection names: one statement, with no second
-// cell and no continuous assignment. An input left unconnected is driven by
-// its pull alone, and by nothing where it has none.
+// the whole of another, and any other is a synthesized process. A `ref` port
+// carries no edge and is emitted into the resolve block instead, binding the
+// child's reference member -- reached by the route to it -- as another name of
+// what the connection names: one statement, with no second cell and no
+// continuous assignment. An input left unconnected is driven by its pull alone,
+// and by nothing where it has none.
 //
 // A port merging the nets on its two sides -- a bidirectional one, or an input
 // or an output between nets alike (LRM 23.3.3.7) -- carries no data in either
@@ -4027,8 +4027,8 @@ void StructuralScopeLowerer::PopulateBodies() {
   }
   // A variable a continuous assignment drives holds its type's value from the
   // start (LRM Table 6-7), as any variable does, and its member names that
-  // value until the drivers' turn, so whatever reads it before then reads its
-  // own value, and an assignment computing its value writes it.
+  // value, so whatever reads it before the drivers' turn reads its own value,
+  // and an assignment computing its value writes it.
   for (const auto& [id, own] : own_values_) {
     mir::CompilationUnit& unit = unit_lowerer.Unit();
     const mir::ClassFieldTarget own_field{.owner = class_id_, .slot = own};

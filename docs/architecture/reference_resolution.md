@@ -27,8 +27,8 @@ both accessing the target's value and observing its changes.
 - The rule that a route whose leaf is an object reference binds how to reach the target rather than
   where the target is, and that a name continuing past it is an access compiled against the class
   the reached storage was declared with.
-- The rule that connectivity is linkage between objects, and where a port connection's sink names
-  its source's storage rather than holding a copy.
+- The rule that connectivity is linkage between objects, and that a port connection's sink is an
+  object with a value of its own, which the run may keep in one place with others.
 - The rule that what a name denotes is answered by a total classification, and a reach not built is
   a refusal rather than one of its answers.
 
@@ -114,18 +114,16 @@ both accessing the target's value and observing its changes.
    value of its own, its declared storage, which the member names from construction on. A connection
    or assignment that gives the whole of an object of the type, unchanged, with no delay, and that a
    design instance evaluates, is carried by the run: at the drivers' turn at time zero the own value
-   takes the object's value, so the first value is a change as any driver's is. Where the object is
-   written by one design driver alone and by nothing else, the member then names the object's
-   storage and nothing runs; otherwise each change of the object queues one update giving the own
-   value the object's value, and every other such connection of the same object names that own
-   value, which its update alone writes ([`scheduling.md`](scheduling.md)). A force, or a write from
-   foreign code, puts the member back on its own value, and leaves the object alone (LRM 10.6.2,
-   38.34); each such move is seen at once by every read but a sampled one, which reads what the
-   member named when the time slot began ([`assertions.md`](assertions.md)). A reference bound to
-   such a variable for longer than the statement binding it -- a `ref` argument of a call, which may
-   run for any length of time, or one a covergroup keeps (LRM 13.5.2, 19.3) -- is a copy that
-   nothing moves, so binding one pins the member: it names its own value for the rest of the run,
-   and its connection follows the object as a computing one does. Pinning costs one call where the
+   takes the object's value, so the first value is a change as any driver's is. From then on the
+   member names either the own value or one place the variable is kept in with others that hold the
+   same value, by the one rule [`scheduling.md`](scheduling.md) states: it is kept apart while
+   something acts on it, and the objects it was kept with, and the object its connection gives it,
+   are never touched by that. A move holds the value the variable showed, so no read, wait or
+   sampled read sees one. A reference bound to such a variable for longer than the statement binding
+   it -- a `ref` argument of a call, which may run for any length of time, or one a covergroup keeps
+   (LRM 13.5.2, 19.3) -- is a copy that nothing moves, so binding one pins the member: it names its
+   own value for the rest of the run, which the run writes at each change of the object, and
+   whatever the variable is connected to in turn stays as it is. Pinning costs one call where the
    reference is bound, and leaves every read of the variable as it was. Every other connection --
    one that computes, or one a program instance evaluates -- writes the own value through the member
    as any continuous assignment writes a variable, and where nothing is connected the own value

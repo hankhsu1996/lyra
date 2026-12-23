@@ -44,19 +44,16 @@ answers for the current slot, and from the storage itself otherwise, since nothi
 the slot began. A part is named by the steps that reach it, whether a select written at the read or
 the path a reference was formed by, so `$sampled(mem[i])` and a port connected to `mem[2]` each
 answer their own element, found in the copy where it lies there. A net keeps the same way wherever
-what it shows changes: a driver's value shown, positions resolution lays, an override. A name that
-comes to name other storage within a slot -- a member under a force or a release, one a connection
-has show its object, one written from foreign code -- is read through what it named when the slot
-began, while every other read sees the move at once (LRM 10.6.2): its first move of a slot keeps
-that, and each storage it moves to is armed as it moves, so what it names when any later slot begins
-has kept its Preponed value from then. At time zero the storage a connection moves a member to has
-the member's own default, since it is of the member's type and one continuous driver alone writes
-it.
+what it shows changes: a driver's value shown, positions resolution lays, an override. A
+continuously driven name whose value comes to be kept elsewhere within a slot (`scheduling.md`)
+takes its Preponed answer with it: the place it goes to is armed and answers for the slot what the
+place it left did, so a sampled read reads whatever the name names now and asks nothing of where it
+was. A sampled name is kept in its own value through time zero, where its default is its own and
+that of the object driving it may be another.
 
 Arming goes through the name the reading scope reads, in Activate, after Initialize has run the
-declaration assignments the default is defined by (`elaboration_lifecycle.md`). A variable reached
-through a member therefore arms whatever storage the member names, then and later. A sampled read of
-a `ref static` formal is refused, since the standard does not settle whether it reads the variable a
+declaration assignments the default is defined by (`elaboration_lifecycle.md`). A sampled read of a
+`ref static` formal is refused, since the standard does not settle whether it reads the variable a
 call passes or an automatic (`language_conformance.md`). At time zero the whole slot answers the
 default sampled value, which is the value the declaration assigns for a static variable and the
 type's default for a net. A place nothing samples, and a slot a sampled place does not change in,
@@ -64,12 +61,10 @@ cost nothing; a slot that changes one costs a record per part it changes, howeve
 each, and, at its first change, a copy of each part the last changing slot recorded, so the cost
 follows the parts changed and not the size of the place. The copy is a second value of each armed
 place, made once; where the place holds a handle the copy holds a reference, so an object the place
-let go of lives until the next slot that changes the place. A move of a name a sampled read reads
-costs one kept reference, the first time in its slot, and a sampled read through a name compares one
-time unless such a name moved in the slot. A sampled read compares one time and, where the slot
-changed the place, finds the part as far into the copy as it lies into the place. A pass over
-Preponed that snapshots every armed place fails the bound the engine is built on, since that work
-follows the slots that pass rather than the changes made.
+let go of lives until the next slot that changes the place. A sampled read compares one time and,
+where the slot changed the place, finds the part as far into the copy as it lies into the place. A
+pass over Preponed that snapshots every armed place fails the bound the engine is built on, since
+that work follows the slots that pass rather than the changes made.
 
 **A property of an object is kept by the object, as its classes require.** No scope holds a
 property, so no scope arms one. Each class keeps the properties its own bodies take `$sampled` of in

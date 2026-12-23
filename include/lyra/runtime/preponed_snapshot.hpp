@@ -49,6 +49,10 @@ class PreponedSnapshot {
   void BeforeModifyBits(
       const PartPath& at, value::BitPositions bits, SimTime now);
 
+  // Has the slot `now` find that the place held in its Preponed region the
+  // value lying at `preponed`, whatever the place has held in the slot since.
+  void Answer(const void* preponed, SimTime now);
+
   // Whether the storage at `live` lies within the place.
   [[nodiscard]] auto Contains(const void* live) const -> bool {
     return value::OffsetWithin(live_, size_, live).has_value();

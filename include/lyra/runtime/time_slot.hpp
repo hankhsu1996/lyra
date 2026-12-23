@@ -57,6 +57,12 @@ class RegionQueue {
     timers_.PushBack(timer);
     Occupy();
   }
+  // Places `execution`, in no queue, here right after `at`, which lies here, or
+  // ahead of every other where `at` is null.
+  void PlaceAfter(Schedulable* at, Schedulable& execution) noexcept {
+    executions_.InsertAfter(at, execution);
+    Occupy();
+  }
   // What places executions here one after another, each in no queue, as long
   // as it stands. The region is marked as it is handed out, which holds until
   // the executions are placed because only the engine forgets a mark.
@@ -87,9 +93,9 @@ class RegionQueue {
     return effects_;
   }
 
-  // The executions placed here, in the order they were placed: what a pass of
-  // a region run until it is empty runs from, and what a pass of any other
-  // takes whole as it begins.
+  // The executions placed here, in the order they run: what a pass of a region
+  // run until it is empty runs from, and what a pass of any other takes whole
+  // as it begins.
   auto Executions() noexcept -> IntrusiveList<Schedulable>& {
     return executions_;
   }

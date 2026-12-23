@@ -13,7 +13,6 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
-#include "lyra/runtime/bound_members.hpp"
 #include "lyra/runtime/object_ref.hpp"
 #include "lyra/runtime/owned_call.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
@@ -241,17 +240,15 @@ void ErasedReference::ArmSampling() const {
 }
 
 auto ErasedReference::Preponed() const -> const void* {
-  RuntimeEffects& effects = current_runtime();
-  const SimTime now = effects.Now();
-  const ErasedReference& named = *effects.Bound().NamedInPreponed(this, now);
+  const SimTime now = current_runtime().Now();
   return std::visit(
       Overloaded{
-          [&](std::monostate) -> const void* { return named.storage; },
+          [&](std::monostate) -> const void* { return storage; },
           [&](const HeldByVariable& variable) -> const void* {
-            return variable.cell->Preponed(named.storage, now);
+            return variable.cell->Preponed(storage, now);
           },
           [&](const GcObject* object) -> const void* {
-            return object->Preponed(named.storage, now);
+            return object->Preponed(storage, now);
           },
           [&](HeldByNet net) -> const void* {
             // A net's default sampled value is its type's, which no
@@ -261,9 +258,9 @@ auto ErasedReference::Preponed() const -> const void* {
             if (!reports_to.Sampled()) {
               net.holding->arm_sampling(reports_to);
             }
-            return reports_to.Preponed(named.storage, now);
+            return reports_to.Preponed(storage, now);
           }},
-      named.holder);
+      holder);
 }
 
 void KeepSampledProperty(

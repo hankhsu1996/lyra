@@ -266,14 +266,46 @@ constexpr std::array kLoads{
 // value laid out by its type. The member's own value knows its type, so the
 // variable is told nothing of a value laid out by it.
 constexpr std::array kDrivesFromAnObject{
-    ThroughWrapper{
+    FromWrapper{
         .wrapper = support::LibraryDecl::kResolvedNet,
+        .source = support::LibraryDecl::kCell,
         .realized = {.domains = kResolvedNetValues}},
-    ThroughWrapper{
+    FromWrapper{
+        .wrapper = support::LibraryDecl::kResolvedNet,
+        .source = support::LibraryDecl::kResolvedNet,
+        .realized = {.domains = kResolvedNetValues}},
+    FromWrapper{
+        .wrapper = support::LibraryDecl::kResolvedNet,
+        .source = support::LibraryDecl::kVariableReference,
+        .realized = {.domains = kResolvedNetValues}},
+    FromWrapper{
         .wrapper = support::LibraryDecl::kUnresolvedNet,
+        .source = support::LibraryDecl::kCell,
         .realized = {.domains = kUnresolvedNetValues}},
-    ThroughWrapper{
+    FromWrapper{
+        .wrapper = support::LibraryDecl::kUnresolvedNet,
+        .source = support::LibraryDecl::kUnresolvedNet,
+        .realized = {.domains = kUnresolvedNetValues}},
+    FromWrapper{
+        .wrapper = support::LibraryDecl::kUnresolvedNet,
+        .source = support::LibraryDecl::kVariableReference,
+        .realized = {.domains = kUnresolvedNetValues}},
+    FromWrapper{
         .wrapper = support::LibraryDecl::kVariableReference,
+        .source = support::LibraryDecl::kCell,
+        .realized =
+            {.domains = kVariableValuesTakenOver, .told = ToldNothing{}}},
+    FromWrapper{
+        .wrapper = support::LibraryDecl::kVariableReference,
+        .source = support::LibraryDecl::kResolvedNet,
+        .realized = {.domains = kResolvedNetValues, .told = ToldNothing{}}},
+    FromWrapper{
+        .wrapper = support::LibraryDecl::kVariableReference,
+        .source = support::LibraryDecl::kUnresolvedNet,
+        .realized = {.domains = kUnresolvedNetValues, .told = ToldNothing{}}},
+    FromWrapper{
+        .wrapper = support::LibraryDecl::kVariableReference,
+        .source = support::LibraryDecl::kVariableReference,
         .realized = {
             .domains = kVariableValuesTakenOver, .told = ToldNothing{}}}};
 // The storage a wrapper stands for, where a wait on it enrols and where
@@ -486,13 +518,15 @@ auto PerDomain(const EntryNaming& naming) -> std::span<const RealizedFor> {
           },
           [](const NamedAlone&) -> Realized { return {}; },
           [](const NamedByWrapper&) -> Realized { return {}; },
+          [](const NamedByWrapperAndSource&) -> Realized { return {}; },
           [](const NamedByConversion&) -> Realized { return {}; },
           [](const OverIntegralValues&) -> Realized { return {}; },
           [](const NotRealized&) -> Realized { return {}; }},
       naming);
 }
 
-// The same for an entry named by a capability wrapper, and for a conversion.
+// The same for an entry named by a capability wrapper, for one named by the
+// wrapper another gives its value as well, and for a conversion.
 auto ThroughWrappers(const EntryNaming& naming)
     -> std::span<const ThroughWrapper> {
   using Realized = std::span<const ThroughWrapper>;
@@ -504,6 +538,25 @@ auto ThroughWrappers(const EntryNaming& naming)
           [](const NamedAlone&) -> Realized { return {}; },
           [](const NamedByValue&) -> Realized { return {}; },
           [](const NamedByResult&) -> Realized { return {}; },
+          [](const NamedByWrapperAndSource&) -> Realized { return {}; },
+          [](const NamedByStorageDomain&) -> Realized { return {}; },
+          [](const NamedByConversion&) -> Realized { return {}; },
+          [](const OverIntegralValues&) -> Realized { return {}; },
+          [](const NotRealized&) -> Realized { return {}; }},
+      naming);
+}
+
+auto FromWrappers(const EntryNaming& naming) -> std::span<const FromWrapper> {
+  using Realized = std::span<const FromWrapper>;
+  return std::visit(
+      Overloaded{
+          [](const NamedByWrapperAndSource& named) -> Realized {
+            return named.realized;
+          },
+          [](const NamedAlone&) -> Realized { return {}; },
+          [](const NamedByValue&) -> Realized { return {}; },
+          [](const NamedByResult&) -> Realized { return {}; },
+          [](const NamedByWrapper&) -> Realized { return {}; },
           [](const NamedByStorageDomain&) -> Realized { return {}; },
           [](const NamedByConversion&) -> Realized { return {}; },
           [](const OverIntegralValues&) -> Realized { return {}; },
@@ -522,6 +575,7 @@ auto Conversions(const EntryNaming& naming) -> std::span<const Conversion> {
           [](const NamedByValue&) -> Realized { return {}; },
           [](const NamedByResult&) -> Realized { return {}; },
           [](const NamedByWrapper&) -> Realized { return {}; },
+          [](const NamedByWrapperAndSource&) -> Realized { return {}; },
           [](const NamedByStorageDomain&) -> Realized { return {}; },
           [](const OverIntegralValues&) -> Realized { return {}; },
           [](const NotRealized&) -> Realized { return {}; }},
@@ -596,6 +650,24 @@ auto ToldOf(
       std::format(
           "{} through a {}", support::ValueDomainName(domain),
           support::DeclarationOf(wrapper).name)));
+}
+
+auto ToldOf(
+    support::ValueDomain domain, support::LibraryDecl wrapper,
+    support::BuiltinFn fn, support::LibraryDecl source) -> Told {
+  const EntryNaming naming = EntryNamingOf(fn);
+  for (const FromWrapper& one : FromWrappers(naming)) {
+    if (one.wrapper == wrapper && one.source == source &&
+        one.realized.domains.Holds(domain)) {
+      return ToldThroughTheWrapper(domain, wrapper, one.realized.told);
+    }
+  }
+  throw InternalError(Refusal(
+      support::RuntimeEntryOf(fn).name,
+      std::format(
+          "{} through a {} from a {}", support::ValueDomainName(domain),
+          support::DeclarationOf(wrapper).name,
+          support::DeclarationOf(source).name)));
 }
 
 auto ToldOfAnOperator(support::ValueDomain domain) -> Told {
@@ -1010,11 +1082,10 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
       return NamedByWrapper{.realized = kThreeStateSets};
     // A driver of the whole of a net carrying an object of the net's type is
     // attached by the net, at strengths where it resolves positions, so the
-    // net names the entry.
-    case support::BuiltinFn::kDriveFromVariable:
-    case support::BuiltinFn::kDriveFromNet:
-    case support::BuiltinFn::kDriveFromReference:
-      return NamedByWrapper{.realized = kDrivesFromAnObject};
+    // net names the entry, with what holds the object, which the entry reaches
+    // the value of.
+    case support::BuiltinFn::kDriveFrom:
+      return NamedByWrapperAndSource{.realized = kDrivesFromAnObject};
     // Each wrapper answers where a wait on it enrols, so the wrapper names the
     // entry.
     case support::BuiltinFn::kReportsTo:
@@ -1372,11 +1443,11 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kLeaseObject:
     case support::BuiltinFn::kLeasedReference:
     // Binding a reference -- a port's, as a member or as another name, or one
-    // an object holds -- readying a member for a write from foreign code,
-    // pinning one for a reference bound past its statement, and telling one it
-    // is driven continuously, act on the reference alone.
+    // an object holds -- readying what one names for a write from foreign code
+    // or for a reference held past its statement, and telling one it is driven
+    // continuously, act on the reference alone.
     case support::BuiltinFn::kBindOwnValue:
-    case support::BuiltinFn::kDeposit:
+    case support::BuiltinFn::kUnshare:
     case support::BuiltinFn::kPin:
     case support::BuiltinFn::kBindAlias:
     case support::BuiltinFn::kBindReference:

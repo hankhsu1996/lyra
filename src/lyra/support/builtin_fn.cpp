@@ -1149,10 +1149,10 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "bind_own_value",
           .declaration = RuntimeFunction("BindOwnValue"),
           .takes_the_location = false};
-    case BuiltinFn::kDeposit:
+    case BuiltinFn::kUnshare:
       return {
-          .name = "deposit",
-          .declaration = RuntimeFunction("Deposit"),
+          .name = "unshare",
+          .declaration = RuntimeFunction("Unshare"),
           .takes_the_location = false};
     case BuiltinFn::kPin:
       return {
@@ -1191,19 +1191,9 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "attach_whole_driver",
           .declaration = Method{"AttachWholeDriver"},
           .takes_the_location = true};
-    case BuiltinFn::kDriveFromVariable:
+    case BuiltinFn::kDriveFrom:
       return {
-          .name = "drive_from_variable",
-          .declaration = Method{"DriveFrom"},
-          .takes_the_location = true};
-    case BuiltinFn::kDriveFromNet:
-      return {
-          .name = "drive_from_net",
-          .declaration = Method{"DriveFrom"},
-          .takes_the_location = true};
-    case BuiltinFn::kDriveFromReference:
-      return {
-          .name = "drive_from_reference",
+          .name = "drive_from",
           .declaration = Method{"DriveFrom"},
           .takes_the_location = true};
     case BuiltinFn::kNetJoin:

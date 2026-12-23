@@ -480,11 +480,9 @@ template <value::HeldAsWords T>
 auto WideRefDriveTakeover(
     void* reference, std::int64_t level, std::int64_t generation,
     const void* value, base::SourceLocation at) -> bool {
-  using Words = typename VariableOf<T>::Type;
-  return DriveTakeoverThrough<Words>(
-      ErasedAt(reference), level, [&](Words& variable) {
-        return variable.DriveTakeoverBytes(level, generation, value, at);
-      });
+  return VariableTakenOver<typename VariableOf<T>::Type>(
+             ErasedAt(reference), level)
+      .DriveTakeoverBytes(level, generation, value, at);
 }
 
 // How a takeover of a value laid out by its type shows what it holds: the
@@ -507,11 +505,9 @@ auto LaidOutRefBeginTakeover(
 auto LaidOutRefDriveTakeover(
     void* reference, std::int64_t level, std::int64_t generation,
     const void* value, base::SourceLocation at) -> bool {
-  using LaidOut = VariableOf<value::LaidOutValue>::Type;
-  return DriveTakeoverThrough<LaidOut>(
-      ErasedAt(reference), level, [&](LaidOut& variable) {
-        return variable.DriveTakeoverBytes(level, generation, value, at);
-      });
+  return VariableTakenOver<VariableOf<value::LaidOutValue>::Type>(
+             ErasedAt(reference), level)
+      .DriveTakeoverBytes(level, generation, value, at);
 }
 
 // The value of `T`, `width` bits wide, lying at `bytes`.
@@ -974,22 +970,14 @@ void DriveFrom(void* net, Source* source, base::SourceLocation at) {
 }
 
 // The same of a variable a continuous assignment drives, named by the member
-// standing for it, which `take` writes a whole value of the variable's type
-// into.
+// standing for it, whose own value is reached through `access`.
 template <class Source>
 void MemberDriveFrom(
-    TakeWhole take, void* member, Source* source, base::SourceLocation at) {
+    const OwnValueAccess& access, void* member, Source* source,
+    base::SourceLocation at) {
   const base::SourceLocationScope bound(at);
-  current_runtime().Bound().ShowFrom(
-      *static_cast<ErasedReference*>(member), CarriedObjectOf(source), take);
-}
-
-// A value wider than a word, or one laid out by its type, lies in its cell as
-// bytes the cell was told the layout of where it was made, so it takes a whole
-// value as those bytes.
-template <value::LyraValue T>
-void TakeWholeBytes(const ErasedReference& own, const void* bytes) {
-  WholeVariable<typename VariableOf<T>::Type>(own).SetBytes(bytes);
+  current_runtime().Bound().DriveFrom(
+      *static_cast<ErasedReference*>(member), CarriedObjectOf(source), access);
 }
 
 template <class T>
@@ -1924,7 +1912,6 @@ using lyra::runtime::Activation;
 using lyra::runtime::AdoptClosure;
 using lyra::runtime::AdoptObject;
 using lyra::runtime::AnyReference;
-using lyra::runtime::ArmSamplingThrough;
 using lyra::runtime::ArrayAt;
 using lyra::runtime::ArrayTypeAt;
 using lyra::runtime::AssertionControl;
@@ -2016,6 +2003,7 @@ using lyra::runtime::InstantiationTable;
 using lyra::runtime::IntegralTypeAt;
 using lyra::runtime::IntOf;
 using lyra::runtime::JoinAwaiter;
+using lyra::runtime::kOwnValue;
 using lyra::runtime::LaidOutRefSet;
 using lyra::runtime::LandDesignation;
 using lyra::runtime::LandLaidOutDesignation;
@@ -2114,8 +2102,6 @@ using lyra::runtime::STimeInUnit;
 using lyra::runtime::StoreObservation;
 using lyra::runtime::SuppliedPositions;
 using lyra::runtime::TakeBranches;
-using lyra::runtime::TakeWholeBytes;
-using lyra::runtime::TakeWholeValue;
 using lyra::runtime::TestPlusargs;
 using lyra::runtime::ThreeStateNetDriverAt;
 using lyra::runtime::Timer;
@@ -2130,6 +2116,7 @@ using lyra::runtime::ValueCellFor;
 using lyra::runtime::Var;
 using lyra::runtime::VariableAt;
 using lyra::runtime::VariableOf;
+using lyra::runtime::VariableTakenOver;
 using lyra::runtime::VectorPropagationDelay;
 using lyra::runtime::WaitFork;
 using lyra::runtime::WaitForkAwaiter;
@@ -4693,13 +4680,13 @@ void lyra_rt_bind_own_value(void* member, const void* own) {
       *static_cast<ErasedReference*>(member), ErasedAt(own));
 }
 
-void lyra_rt_deposit(const void* reference) {
-  lyra::runtime::current_runtime().Carried().Deposit(ErasedAt(reference));
+void lyra_rt_unshare(const void* reference) {
+  lyra::runtime::current_runtime().Carried().Unshare(ErasedAt(reference));
 }
 
 auto lyra_rt_pin(const void* reference, void* out) -> void* {
-  lyra::runtime::current_runtime().Carried().Pin(ErasedAt(reference));
-  return BuildReference(out, ErasedAt(reference));
+  return BuildReference(
+      out, lyra::runtime::current_runtime().Carried().Pin(ErasedAt(reference)));
 }
 
 void lyra_rt_bind_alias(void* alias, const void* bound) {
@@ -4893,7 +4880,7 @@ void lyra_rt_laidout_ref_set(
 }
 
 void lyra_rt_laidout_ref_arm_sampling(void* reference) {
-  ArmSamplingThrough(ErasedAt(reference));
+  ErasedAt(reference).ArmSampling();
 }
 
 auto lyra_rt_laidout_ref_sampled_get(void* reference, const void* location)
@@ -5912,10 +5899,8 @@ auto lyra_rt_laidout_ref_drive_takeover(
 void lyra_rt_laidout_ref_end_takeover(
     void* reference, std::int64_t level, std::int64_t first, std::int64_t count,
     const void* location) {
-  lyra::runtime::EndTakeoverThrough<
-      lyra::runtime::VariableOf<LaidOutValue>::Type>(
-      lyra::runtime::ErasedAt(reference), level, first, count,
-      SourceLocationAt(location));
+  VariableTakenOver<VariableOf<LaidOutValue>::Type>(ErasedAt(reference), level)
+      .EndTakeover(level, first, count, SourceLocationAt(location));
 }
 
 auto lyra_rt_laidout_cell_sampled_get(void* cell, const void* location) -> const
@@ -7127,603 +7112,606 @@ auto lyra_rt_managedref_unresolved_net_driver_open_for_write(
     void* driver, void* out) -> void* {
   return OpenDriverWrite<ObjectRef>(driver, out);
 }
-void lyra_rt_bit8_resolved_net_drive_from_variable(
+void lyra_rt_bit8_resolved_net_drive_from_cell(
     void* net, void* cell, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<Bit8>>(
       net, &VariableAt<Bit8>(cell), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_bit16_resolved_net_drive_from_variable(
+void lyra_rt_bit16_resolved_net_drive_from_cell(
     void* net, void* cell, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<Bit16>>(
       net, &VariableAt<Bit16>(cell), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_bit32_resolved_net_drive_from_variable(
+void lyra_rt_bit32_resolved_net_drive_from_cell(
     void* net, void* cell, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<Bit32>>(
       net, &VariableAt<Bit32>(cell), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_bit64_resolved_net_drive_from_variable(
+void lyra_rt_bit64_resolved_net_drive_from_cell(
     void* net, void* cell, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<Bit64>>(
       net, &VariableAt<Bit64>(cell), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_bit_wide_resolved_net_drive_from_variable(
+void lyra_rt_bit_wide_resolved_net_drive_from_cell(
     void* net, void* cell, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<BitWide>>(
       net, &VariableAt<BitWide>(cell), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_logic8_resolved_net_drive_from_variable(
+void lyra_rt_logic8_resolved_net_drive_from_cell(
     void* net, void* cell, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<Logic8>>(
       net, &VariableAt<Logic8>(cell), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_logic16_resolved_net_drive_from_variable(
+void lyra_rt_logic16_resolved_net_drive_from_cell(
     void* net, void* cell, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<Logic16>>(
       net, &VariableAt<Logic16>(cell), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_logic32_resolved_net_drive_from_variable(
+void lyra_rt_logic32_resolved_net_drive_from_cell(
     void* net, void* cell, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<Logic32>>(
       net, &VariableAt<Logic32>(cell), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_logic64_resolved_net_drive_from_variable(
+void lyra_rt_logic64_resolved_net_drive_from_cell(
     void* net, void* cell, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<Logic64>>(
       net, &VariableAt<Logic64>(cell), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_logic_wide_resolved_net_drive_from_variable(
+void lyra_rt_logic_wide_resolved_net_drive_from_cell(
     void* net, void* cell, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<LogicWide>>(
       net, &VariableAt<LogicWide>(cell), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_laidout_resolved_net_drive_from_variable(
+void lyra_rt_laidout_resolved_net_drive_from_cell(
     void* net, void* cell, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<LaidOutValue>>(
       net, &VariableAt<LaidOutValue>(cell), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_string_unresolved_net_drive_from_variable(
+void lyra_rt_string_unresolved_net_drive_from_cell(
     void* net, void* cell, const void* location) {
   DriveFrom<UnresolvedNet<String>>(
       net, &VariableAt<String>(cell), SourceLocationAt(location));
 }
-void lyra_rt_real_unresolved_net_drive_from_variable(
+void lyra_rt_real_unresolved_net_drive_from_cell(
     void* net, void* cell, const void* location) {
   DriveFrom<UnresolvedNet<Real>>(
       net, &VariableAt<Real>(cell), SourceLocationAt(location));
 }
-void lyra_rt_shortreal_unresolved_net_drive_from_variable(
+void lyra_rt_shortreal_unresolved_net_drive_from_cell(
     void* net, void* cell, const void* location) {
   DriveFrom<UnresolvedNet<ShortReal>>(
       net, &VariableAt<ShortReal>(cell), SourceLocationAt(location));
 }
-void lyra_rt_managedref_unresolved_net_drive_from_variable(
+void lyra_rt_managedref_unresolved_net_drive_from_cell(
     void* net, void* cell, const void* location) {
   DriveFrom<UnresolvedNet<ObjectRef>>(
       net, &VariableAt<ObjectRef>(cell), SourceLocationAt(location));
 }
-void lyra_rt_laidout_unresolved_net_drive_from_variable(
+void lyra_rt_laidout_unresolved_net_drive_from_cell(
     void* net, void* cell, const void* location) {
   DriveFrom<UnresolvedNet<LaidOutValue>>(
       net, &VariableAt<LaidOutValue>(cell), SourceLocationAt(location));
 }
 
-void lyra_rt_bit8_resolved_net_drive_from_net(
+void lyra_rt_bit8_resolved_net_drive_from_resolved_net(
     void* net, void* source, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<Bit8>>(
       net, static_cast<ResolvedNet<Bit8>*>(source), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_bit16_resolved_net_drive_from_net(
+void lyra_rt_bit16_resolved_net_drive_from_resolved_net(
     void* net, void* source, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<Bit16>>(
       net, static_cast<ResolvedNet<Bit16>*>(source), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_bit32_resolved_net_drive_from_net(
+void lyra_rt_bit32_resolved_net_drive_from_resolved_net(
     void* net, void* source, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<Bit32>>(
       net, static_cast<ResolvedNet<Bit32>*>(source), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_bit64_resolved_net_drive_from_net(
+void lyra_rt_bit64_resolved_net_drive_from_resolved_net(
     void* net, void* source, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<Bit64>>(
       net, static_cast<ResolvedNet<Bit64>*>(source), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_bit_wide_resolved_net_drive_from_net(
+void lyra_rt_bit_wide_resolved_net_drive_from_resolved_net(
     void* net, void* source, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<BitWide>>(
       net, static_cast<ResolvedNet<BitWide>*>(source), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_logic8_resolved_net_drive_from_net(
+void lyra_rt_logic8_resolved_net_drive_from_resolved_net(
     void* net, void* source, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<Logic8>>(
       net, static_cast<ResolvedNet<Logic8>*>(source), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_logic16_resolved_net_drive_from_net(
+void lyra_rt_logic16_resolved_net_drive_from_resolved_net(
     void* net, void* source, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<Logic16>>(
       net, static_cast<ResolvedNet<Logic16>*>(source), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_logic32_resolved_net_drive_from_net(
+void lyra_rt_logic32_resolved_net_drive_from_resolved_net(
     void* net, void* source, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<Logic32>>(
       net, static_cast<ResolvedNet<Logic32>*>(source), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_logic64_resolved_net_drive_from_net(
+void lyra_rt_logic64_resolved_net_drive_from_resolved_net(
     void* net, void* source, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<Logic64>>(
       net, static_cast<ResolvedNet<Logic64>*>(source), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_logic_wide_resolved_net_drive_from_net(
+void lyra_rt_logic_wide_resolved_net_drive_from_resolved_net(
     void* net, void* source, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<LogicWide>>(
       net, static_cast<ResolvedNet<LogicWide>*>(source), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_laidout_resolved_net_drive_from_net(
+void lyra_rt_laidout_resolved_net_drive_from_resolved_net(
     void* net, void* source, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<LaidOutValue>>(
       net, static_cast<ResolvedNet<LaidOutValue>*>(source), strength0,
       strength1, SourceLocationAt(location));
 }
-void lyra_rt_string_unresolved_net_drive_from_net(
+void lyra_rt_string_unresolved_net_drive_from_unresolved_net(
     void* net, void* source, const void* location) {
   DriveFrom<UnresolvedNet<String>>(
       net, static_cast<UnresolvedNet<String>*>(source),
       SourceLocationAt(location));
 }
-void lyra_rt_real_unresolved_net_drive_from_net(
+void lyra_rt_real_unresolved_net_drive_from_unresolved_net(
     void* net, void* source, const void* location) {
   DriveFrom<UnresolvedNet<Real>>(
       net, static_cast<UnresolvedNet<Real>*>(source),
       SourceLocationAt(location));
 }
-void lyra_rt_shortreal_unresolved_net_drive_from_net(
+void lyra_rt_shortreal_unresolved_net_drive_from_unresolved_net(
     void* net, void* source, const void* location) {
   DriveFrom<UnresolvedNet<ShortReal>>(
       net, static_cast<UnresolvedNet<ShortReal>*>(source),
       SourceLocationAt(location));
 }
-void lyra_rt_managedref_unresolved_net_drive_from_net(
+void lyra_rt_managedref_unresolved_net_drive_from_unresolved_net(
     void* net, void* source, const void* location) {
   DriveFrom<UnresolvedNet<ObjectRef>>(
       net, static_cast<UnresolvedNet<ObjectRef>*>(source),
       SourceLocationAt(location));
 }
-void lyra_rt_laidout_unresolved_net_drive_from_net(
+void lyra_rt_laidout_unresolved_net_drive_from_unresolved_net(
     void* net, void* source, const void* location) {
   DriveFrom<UnresolvedNet<LaidOutValue>>(
       net, static_cast<UnresolvedNet<LaidOutValue>*>(source),
       SourceLocationAt(location));
 }
 
-void lyra_rt_bit8_resolved_net_drive_from_reference(
+void lyra_rt_bit8_resolved_net_drive_from_ref(
     void* net, void* reference, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<Bit8>>(
       net, static_cast<ErasedReference*>(reference), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_bit16_resolved_net_drive_from_reference(
+void lyra_rt_bit16_resolved_net_drive_from_ref(
     void* net, void* reference, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<Bit16>>(
       net, static_cast<ErasedReference*>(reference), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_bit32_resolved_net_drive_from_reference(
+void lyra_rt_bit32_resolved_net_drive_from_ref(
     void* net, void* reference, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<Bit32>>(
       net, static_cast<ErasedReference*>(reference), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_bit64_resolved_net_drive_from_reference(
+void lyra_rt_bit64_resolved_net_drive_from_ref(
     void* net, void* reference, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<Bit64>>(
       net, static_cast<ErasedReference*>(reference), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_bit_wide_resolved_net_drive_from_reference(
+void lyra_rt_bit_wide_resolved_net_drive_from_ref(
     void* net, void* reference, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<BitWide>>(
       net, static_cast<ErasedReference*>(reference), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_logic8_resolved_net_drive_from_reference(
+void lyra_rt_logic8_resolved_net_drive_from_ref(
     void* net, void* reference, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<Logic8>>(
       net, static_cast<ErasedReference*>(reference), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_logic16_resolved_net_drive_from_reference(
+void lyra_rt_logic16_resolved_net_drive_from_ref(
     void* net, void* reference, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<Logic16>>(
       net, static_cast<ErasedReference*>(reference), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_logic32_resolved_net_drive_from_reference(
+void lyra_rt_logic32_resolved_net_drive_from_ref(
     void* net, void* reference, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<Logic32>>(
       net, static_cast<ErasedReference*>(reference), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_logic64_resolved_net_drive_from_reference(
+void lyra_rt_logic64_resolved_net_drive_from_ref(
     void* net, void* reference, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<Logic64>>(
       net, static_cast<ErasedReference*>(reference), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_logic_wide_resolved_net_drive_from_reference(
+void lyra_rt_logic_wide_resolved_net_drive_from_ref(
     void* net, void* reference, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<LogicWide>>(
       net, static_cast<ErasedReference*>(reference), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_laidout_resolved_net_drive_from_reference(
+void lyra_rt_laidout_resolved_net_drive_from_ref(
     void* net, void* reference, std::int64_t strength0, std::int64_t strength1,
     const void* location) {
   DriveFrom<ResolvedNet<LaidOutValue>>(
       net, static_cast<ErasedReference*>(reference), strength0, strength1,
       SourceLocationAt(location));
 }
-void lyra_rt_string_unresolved_net_drive_from_reference(
+void lyra_rt_string_unresolved_net_drive_from_ref(
     void* net, void* reference, const void* location) {
   DriveFrom<UnresolvedNet<String>>(
       net, static_cast<ErasedReference*>(reference),
       SourceLocationAt(location));
 }
-void lyra_rt_real_unresolved_net_drive_from_reference(
+void lyra_rt_real_unresolved_net_drive_from_ref(
     void* net, void* reference, const void* location) {
   DriveFrom<UnresolvedNet<Real>>(
       net, static_cast<ErasedReference*>(reference),
       SourceLocationAt(location));
 }
-void lyra_rt_shortreal_unresolved_net_drive_from_reference(
+void lyra_rt_shortreal_unresolved_net_drive_from_ref(
     void* net, void* reference, const void* location) {
   DriveFrom<UnresolvedNet<ShortReal>>(
       net, static_cast<ErasedReference*>(reference),
       SourceLocationAt(location));
 }
-void lyra_rt_managedref_unresolved_net_drive_from_reference(
+void lyra_rt_managedref_unresolved_net_drive_from_ref(
     void* net, void* reference, const void* location) {
   DriveFrom<UnresolvedNet<ObjectRef>>(
       net, static_cast<ErasedReference*>(reference),
       SourceLocationAt(location));
 }
-void lyra_rt_laidout_unresolved_net_drive_from_reference(
+void lyra_rt_laidout_unresolved_net_drive_from_ref(
     void* net, void* reference, const void* location) {
   DriveFrom<UnresolvedNet<LaidOutValue>>(
       net, static_cast<ErasedReference*>(reference),
       SourceLocationAt(location));
 }
 
-void lyra_rt_bit8_ref_drive_from_variable(
+void lyra_rt_bit8_ref_drive_from_cell(
     void* member, void* cell, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<Bit8>, member, &VariableAt<Bit8>(cell),
+      kOwnValue<Bit8>, member, &VariableAt<Bit8>(cell),
       SourceLocationAt(location));
 }
-void lyra_rt_bit16_ref_drive_from_variable(
+void lyra_rt_bit16_ref_drive_from_cell(
     void* member, void* cell, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<Bit16>, member, &VariableAt<Bit16>(cell),
+      kOwnValue<Bit16>, member, &VariableAt<Bit16>(cell),
       SourceLocationAt(location));
 }
-void lyra_rt_bit32_ref_drive_from_variable(
+void lyra_rt_bit32_ref_drive_from_cell(
     void* member, void* cell, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<Bit32>, member, &VariableAt<Bit32>(cell),
+      kOwnValue<Bit32>, member, &VariableAt<Bit32>(cell),
       SourceLocationAt(location));
 }
-void lyra_rt_bit64_ref_drive_from_variable(
+void lyra_rt_bit64_ref_drive_from_cell(
     void* member, void* cell, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<Bit64>, member, &VariableAt<Bit64>(cell),
+      kOwnValue<Bit64>, member, &VariableAt<Bit64>(cell),
       SourceLocationAt(location));
 }
-void lyra_rt_bit_wide_ref_drive_from_variable(
+void lyra_rt_bit_wide_ref_drive_from_cell(
     void* member, void* cell, const void* location) {
   MemberDriveFrom(
-      &TakeWholeBytes<BitWide>, member, &VariableAt<BitWide>(cell),
+      kOwnValue<BitWide>, member, &VariableAt<BitWide>(cell),
       SourceLocationAt(location));
 }
-void lyra_rt_logic8_ref_drive_from_variable(
+void lyra_rt_logic8_ref_drive_from_cell(
     void* member, void* cell, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<Logic8>, member, &VariableAt<Logic8>(cell),
+      kOwnValue<Logic8>, member, &VariableAt<Logic8>(cell),
       SourceLocationAt(location));
 }
-void lyra_rt_logic16_ref_drive_from_variable(
+void lyra_rt_logic16_ref_drive_from_cell(
     void* member, void* cell, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<Logic16>, member, &VariableAt<Logic16>(cell),
+      kOwnValue<Logic16>, member, &VariableAt<Logic16>(cell),
       SourceLocationAt(location));
 }
-void lyra_rt_logic32_ref_drive_from_variable(
+void lyra_rt_logic32_ref_drive_from_cell(
     void* member, void* cell, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<Logic32>, member, &VariableAt<Logic32>(cell),
+      kOwnValue<Logic32>, member, &VariableAt<Logic32>(cell),
       SourceLocationAt(location));
 }
-void lyra_rt_logic64_ref_drive_from_variable(
+void lyra_rt_logic64_ref_drive_from_cell(
     void* member, void* cell, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<Logic64>, member, &VariableAt<Logic64>(cell),
+      kOwnValue<Logic64>, member, &VariableAt<Logic64>(cell),
       SourceLocationAt(location));
 }
-void lyra_rt_logic_wide_ref_drive_from_variable(
+void lyra_rt_logic_wide_ref_drive_from_cell(
     void* member, void* cell, const void* location) {
   MemberDriveFrom(
-      &TakeWholeBytes<LogicWide>, member, &VariableAt<LogicWide>(cell),
+      kOwnValue<LogicWide>, member, &VariableAt<LogicWide>(cell),
       SourceLocationAt(location));
 }
-void lyra_rt_real_ref_drive_from_variable(
+void lyra_rt_real_ref_drive_from_cell(
     void* member, void* cell, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<Real>, member, &VariableAt<Real>(cell),
+      kOwnValue<Real>, member, &VariableAt<Real>(cell),
       SourceLocationAt(location));
 }
-void lyra_rt_shortreal_ref_drive_from_variable(
+void lyra_rt_shortreal_ref_drive_from_cell(
     void* member, void* cell, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<ShortReal>, member, &VariableAt<ShortReal>(cell),
+      kOwnValue<ShortReal>, member, &VariableAt<ShortReal>(cell),
       SourceLocationAt(location));
 }
-void lyra_rt_string_ref_drive_from_variable(
+void lyra_rt_string_ref_drive_from_cell(
     void* member, void* cell, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<String>, member, &VariableAt<String>(cell),
+      kOwnValue<String>, member, &VariableAt<String>(cell),
       SourceLocationAt(location));
 }
-void lyra_rt_managedref_ref_drive_from_variable(
+void lyra_rt_managedref_ref_drive_from_cell(
     void* member, void* cell, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<ObjectRef>, member, &VariableAt<ObjectRef>(cell),
+      kOwnValue<ObjectRef>, member, &VariableAt<ObjectRef>(cell),
       SourceLocationAt(location));
 }
-void lyra_rt_laidout_ref_drive_from_variable(
+void lyra_rt_laidout_ref_drive_from_cell(
     void* member, void* cell, const void* location) {
   MemberDriveFrom(
-      &TakeWholeBytes<LaidOutValue>, member, &VariableAt<LaidOutValue>(cell),
+      kOwnValue<LaidOutValue>, member, &VariableAt<LaidOutValue>(cell),
       SourceLocationAt(location));
 }
 
-// A net giving a variable the whole of itself is of the variable's type, which
-// decides which kind of net it is: one resolving positions holds an integral
-// value or one laid out by its type, and a value no net type resolves is held
-// by a net with no resolution function (LRM 6.6.7).
-void lyra_rt_bit8_ref_drive_from_net(
+void lyra_rt_bit8_ref_drive_from_resolved_net(
     void* member, void* source, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<Bit8>, member, static_cast<ResolvedNet<Bit8>*>(source),
+      kOwnValue<Bit8>, member, static_cast<ResolvedNet<Bit8>*>(source),
       SourceLocationAt(location));
 }
-void lyra_rt_bit16_ref_drive_from_net(
+void lyra_rt_bit16_ref_drive_from_resolved_net(
     void* member, void* source, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<Bit16>, member, static_cast<ResolvedNet<Bit16>*>(source),
+      kOwnValue<Bit16>, member, static_cast<ResolvedNet<Bit16>*>(source),
       SourceLocationAt(location));
 }
-void lyra_rt_bit32_ref_drive_from_net(
+void lyra_rt_bit32_ref_drive_from_resolved_net(
     void* member, void* source, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<Bit32>, member, static_cast<ResolvedNet<Bit32>*>(source),
+      kOwnValue<Bit32>, member, static_cast<ResolvedNet<Bit32>*>(source),
       SourceLocationAt(location));
 }
-void lyra_rt_bit64_ref_drive_from_net(
+void lyra_rt_bit64_ref_drive_from_resolved_net(
     void* member, void* source, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<Bit64>, member, static_cast<ResolvedNet<Bit64>*>(source),
+      kOwnValue<Bit64>, member, static_cast<ResolvedNet<Bit64>*>(source),
       SourceLocationAt(location));
 }
-void lyra_rt_bit_wide_ref_drive_from_net(
+void lyra_rt_bit_wide_ref_drive_from_resolved_net(
     void* member, void* source, const void* location) {
   MemberDriveFrom(
-      &TakeWholeBytes<BitWide>, member,
-      static_cast<ResolvedNet<BitWide>*>(source), SourceLocationAt(location));
+      kOwnValue<BitWide>, member, static_cast<ResolvedNet<BitWide>*>(source),
+      SourceLocationAt(location));
 }
-void lyra_rt_logic8_ref_drive_from_net(
+void lyra_rt_logic8_ref_drive_from_resolved_net(
     void* member, void* source, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<Logic8>, member,
-      static_cast<ResolvedNet<Logic8>*>(source), SourceLocationAt(location));
+      kOwnValue<Logic8>, member, static_cast<ResolvedNet<Logic8>*>(source),
+      SourceLocationAt(location));
 }
-void lyra_rt_logic16_ref_drive_from_net(
+void lyra_rt_logic16_ref_drive_from_resolved_net(
     void* member, void* source, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<Logic16>, member,
-      static_cast<ResolvedNet<Logic16>*>(source), SourceLocationAt(location));
+      kOwnValue<Logic16>, member, static_cast<ResolvedNet<Logic16>*>(source),
+      SourceLocationAt(location));
 }
-void lyra_rt_logic32_ref_drive_from_net(
+void lyra_rt_logic32_ref_drive_from_resolved_net(
     void* member, void* source, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<Logic32>, member,
-      static_cast<ResolvedNet<Logic32>*>(source), SourceLocationAt(location));
+      kOwnValue<Logic32>, member, static_cast<ResolvedNet<Logic32>*>(source),
+      SourceLocationAt(location));
 }
-void lyra_rt_logic64_ref_drive_from_net(
+void lyra_rt_logic64_ref_drive_from_resolved_net(
     void* member, void* source, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<Logic64>, member,
-      static_cast<ResolvedNet<Logic64>*>(source), SourceLocationAt(location));
+      kOwnValue<Logic64>, member, static_cast<ResolvedNet<Logic64>*>(source),
+      SourceLocationAt(location));
 }
-void lyra_rt_logic_wide_ref_drive_from_net(
+void lyra_rt_logic_wide_ref_drive_from_resolved_net(
     void* member, void* source, const void* location) {
   MemberDriveFrom(
-      &TakeWholeBytes<LogicWide>, member,
+      kOwnValue<LogicWide>, member,
       static_cast<ResolvedNet<LogicWide>*>(source), SourceLocationAt(location));
 }
-void lyra_rt_real_ref_drive_from_net(
+void lyra_rt_real_ref_drive_from_unresolved_net(
     void* member, void* source, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<Real>, member, static_cast<UnresolvedNet<Real>*>(source),
+      kOwnValue<Real>, member, static_cast<UnresolvedNet<Real>*>(source),
       SourceLocationAt(location));
 }
-void lyra_rt_shortreal_ref_drive_from_net(
+void lyra_rt_shortreal_ref_drive_from_unresolved_net(
     void* member, void* source, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<ShortReal>, member,
+      kOwnValue<ShortReal>, member,
       static_cast<UnresolvedNet<ShortReal>*>(source),
       SourceLocationAt(location));
 }
-void lyra_rt_string_ref_drive_from_net(
+void lyra_rt_string_ref_drive_from_unresolved_net(
     void* member, void* source, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<String>, member,
-      static_cast<UnresolvedNet<String>*>(source), SourceLocationAt(location));
+      kOwnValue<String>, member, static_cast<UnresolvedNet<String>*>(source),
+      SourceLocationAt(location));
 }
-void lyra_rt_managedref_ref_drive_from_net(
+void lyra_rt_managedref_ref_drive_from_unresolved_net(
     void* member, void* source, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<ObjectRef>, member,
+      kOwnValue<ObjectRef>, member,
       static_cast<UnresolvedNet<ObjectRef>*>(source),
       SourceLocationAt(location));
 }
-void lyra_rt_laidout_ref_drive_from_net(
+void lyra_rt_laidout_ref_drive_from_resolved_net(
     void* member, void* source, const void* location) {
   MemberDriveFrom(
-      &TakeWholeBytes<LaidOutValue>, member,
+      kOwnValue<LaidOutValue>, member,
       static_cast<ResolvedNet<LaidOutValue>*>(source),
       SourceLocationAt(location));
 }
+void lyra_rt_laidout_ref_drive_from_unresolved_net(
+    void* member, void* source, const void* location) {
+  MemberDriveFrom(
+      kOwnValue<LaidOutValue>, member,
+      static_cast<UnresolvedNet<LaidOutValue>*>(source),
+      SourceLocationAt(location));
+}
 
-void lyra_rt_bit8_ref_drive_from_reference(
+void lyra_rt_bit8_ref_drive_from_ref(
     void* member, void* reference, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<Bit8>, member, static_cast<ErasedReference*>(reference),
+      kOwnValue<Bit8>, member, static_cast<ErasedReference*>(reference),
       SourceLocationAt(location));
 }
-void lyra_rt_bit16_ref_drive_from_reference(
+void lyra_rt_bit16_ref_drive_from_ref(
     void* member, void* reference, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<Bit16>, member, static_cast<ErasedReference*>(reference),
+      kOwnValue<Bit16>, member, static_cast<ErasedReference*>(reference),
       SourceLocationAt(location));
 }
-void lyra_rt_bit32_ref_drive_from_reference(
+void lyra_rt_bit32_ref_drive_from_ref(
     void* member, void* reference, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<Bit32>, member, static_cast<ErasedReference*>(reference),
+      kOwnValue<Bit32>, member, static_cast<ErasedReference*>(reference),
       SourceLocationAt(location));
 }
-void lyra_rt_bit64_ref_drive_from_reference(
+void lyra_rt_bit64_ref_drive_from_ref(
     void* member, void* reference, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<Bit64>, member, static_cast<ErasedReference*>(reference),
+      kOwnValue<Bit64>, member, static_cast<ErasedReference*>(reference),
       SourceLocationAt(location));
 }
-void lyra_rt_bit_wide_ref_drive_from_reference(
+void lyra_rt_bit_wide_ref_drive_from_ref(
     void* member, void* reference, const void* location) {
   MemberDriveFrom(
-      &TakeWholeBytes<BitWide>, member,
-      static_cast<ErasedReference*>(reference), SourceLocationAt(location));
-}
-void lyra_rt_logic8_ref_drive_from_reference(
-    void* member, void* reference, const void* location) {
-  MemberDriveFrom(
-      &TakeWholeValue<Logic8>, member, static_cast<ErasedReference*>(reference),
+      kOwnValue<BitWide>, member, static_cast<ErasedReference*>(reference),
       SourceLocationAt(location));
 }
-void lyra_rt_logic16_ref_drive_from_reference(
+void lyra_rt_logic8_ref_drive_from_ref(
     void* member, void* reference, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<Logic16>, member,
-      static_cast<ErasedReference*>(reference), SourceLocationAt(location));
-}
-void lyra_rt_logic32_ref_drive_from_reference(
-    void* member, void* reference, const void* location) {
-  MemberDriveFrom(
-      &TakeWholeValue<Logic32>, member,
-      static_cast<ErasedReference*>(reference), SourceLocationAt(location));
-}
-void lyra_rt_logic64_ref_drive_from_reference(
-    void* member, void* reference, const void* location) {
-  MemberDriveFrom(
-      &TakeWholeValue<Logic64>, member,
-      static_cast<ErasedReference*>(reference), SourceLocationAt(location));
-}
-void lyra_rt_logic_wide_ref_drive_from_reference(
-    void* member, void* reference, const void* location) {
-  MemberDriveFrom(
-      &TakeWholeBytes<LogicWide>, member,
-      static_cast<ErasedReference*>(reference), SourceLocationAt(location));
-}
-void lyra_rt_real_ref_drive_from_reference(
-    void* member, void* reference, const void* location) {
-  MemberDriveFrom(
-      &TakeWholeValue<Real>, member, static_cast<ErasedReference*>(reference),
+      kOwnValue<Logic8>, member, static_cast<ErasedReference*>(reference),
       SourceLocationAt(location));
 }
-void lyra_rt_shortreal_ref_drive_from_reference(
+void lyra_rt_logic16_ref_drive_from_ref(
     void* member, void* reference, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<ShortReal>, member,
-      static_cast<ErasedReference*>(reference), SourceLocationAt(location));
-}
-void lyra_rt_string_ref_drive_from_reference(
-    void* member, void* reference, const void* location) {
-  MemberDriveFrom(
-      &TakeWholeValue<String>, member, static_cast<ErasedReference*>(reference),
+      kOwnValue<Logic16>, member, static_cast<ErasedReference*>(reference),
       SourceLocationAt(location));
 }
-void lyra_rt_managedref_ref_drive_from_reference(
+void lyra_rt_logic32_ref_drive_from_ref(
     void* member, void* reference, const void* location) {
   MemberDriveFrom(
-      &TakeWholeValue<ObjectRef>, member,
-      static_cast<ErasedReference*>(reference), SourceLocationAt(location));
+      kOwnValue<Logic32>, member, static_cast<ErasedReference*>(reference),
+      SourceLocationAt(location));
 }
-void lyra_rt_laidout_ref_drive_from_reference(
+void lyra_rt_logic64_ref_drive_from_ref(
     void* member, void* reference, const void* location) {
   MemberDriveFrom(
-      &TakeWholeBytes<LaidOutValue>, member,
-      static_cast<ErasedReference*>(reference), SourceLocationAt(location));
+      kOwnValue<Logic64>, member, static_cast<ErasedReference*>(reference),
+      SourceLocationAt(location));
+}
+void lyra_rt_logic_wide_ref_drive_from_ref(
+    void* member, void* reference, const void* location) {
+  MemberDriveFrom(
+      kOwnValue<LogicWide>, member, static_cast<ErasedReference*>(reference),
+      SourceLocationAt(location));
+}
+void lyra_rt_real_ref_drive_from_ref(
+    void* member, void* reference, const void* location) {
+  MemberDriveFrom(
+      kOwnValue<Real>, member, static_cast<ErasedReference*>(reference),
+      SourceLocationAt(location));
+}
+void lyra_rt_shortreal_ref_drive_from_ref(
+    void* member, void* reference, const void* location) {
+  MemberDriveFrom(
+      kOwnValue<ShortReal>, member, static_cast<ErasedReference*>(reference),
+      SourceLocationAt(location));
+}
+void lyra_rt_string_ref_drive_from_ref(
+    void* member, void* reference, const void* location) {
+  MemberDriveFrom(
+      kOwnValue<String>, member, static_cast<ErasedReference*>(reference),
+      SourceLocationAt(location));
+}
+void lyra_rt_managedref_ref_drive_from_ref(
+    void* member, void* reference, const void* location) {
+  MemberDriveFrom(
+      kOwnValue<ObjectRef>, member, static_cast<ErasedReference*>(reference),
+      SourceLocationAt(location));
+}
+void lyra_rt_laidout_ref_drive_from_ref(
+    void* member, void* reference, const void* location) {
+  MemberDriveFrom(
+      kOwnValue<LaidOutValue>, member, static_cast<ErasedReference*>(reference),
+      SourceLocationAt(location));
 }
 
 auto lyra_rt_bit8_cell_reports_to(void* cell) -> void* {
@@ -9924,9 +9912,8 @@ auto lyra_rt_bit_wide_ref_drive_takeover(
 void lyra_rt_bit_wide_ref_end_takeover(
     void* reference, std::int64_t level, std::int64_t first, std::int64_t count,
     const void* location) {
-  lyra::runtime::EndTakeoverThrough<lyra::runtime::VariableOf<BitWide>::Type>(
-      lyra::runtime::ErasedAt(reference), level, first, count,
-      SourceLocationAt(location));
+  VariableTakenOver<VariableOf<BitWide>::Type>(ErasedAt(reference), level)
+      .EndTakeover(level, first, count, SourceLocationAt(location));
 }
 auto lyra_rt_bit_wide_cell_refer(void* cell, void* out) -> void* {
   return lyra::runtime::ReferToCell<BitWide>(cell, out);
@@ -9945,7 +9932,7 @@ void lyra_rt_bit_wide_ref_set(
   lyra::runtime::WideRefSet<BitWide>(reference, width, value);
 }
 void lyra_rt_bit_wide_ref_arm_sampling(void* reference) {
-  ArmSamplingThrough(ErasedAt(reference));
+  ErasedAt(reference).ArmSampling();
 }
 auto lyra_rt_bit_wide_ref_sampled_get(void* reference, const void* location)
     -> const void* {
@@ -10104,9 +10091,8 @@ auto lyra_rt_logic_wide_ref_drive_takeover(
 void lyra_rt_logic_wide_ref_end_takeover(
     void* reference, std::int64_t level, std::int64_t first, std::int64_t count,
     const void* location) {
-  lyra::runtime::EndTakeoverThrough<lyra::runtime::VariableOf<LogicWide>::Type>(
-      lyra::runtime::ErasedAt(reference), level, first, count,
-      SourceLocationAt(location));
+  VariableTakenOver<VariableOf<LogicWide>::Type>(ErasedAt(reference), level)
+      .EndTakeover(level, first, count, SourceLocationAt(location));
 }
 auto lyra_rt_logic_wide_cell_refer(void* cell, void* out) -> void* {
   return lyra::runtime::ReferToCell<LogicWide>(cell, out);
@@ -10126,7 +10112,7 @@ void lyra_rt_logic_wide_ref_set(
   lyra::runtime::WideRefSet<LogicWide>(reference, width, value);
 }
 void lyra_rt_logic_wide_ref_arm_sampling(void* reference) {
-  ArmSamplingThrough(ErasedAt(reference));
+  ErasedAt(reference).ArmSampling();
 }
 auto lyra_rt_logic_wide_ref_sampled_get(void* reference, const void* location)
     -> const void* {

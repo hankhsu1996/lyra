@@ -464,8 +464,8 @@ auto TailThroughOffset(Through through) -> std::uint64_t {
   }
 }
 
-// How far into a net of `Net`, holding values of `T`, the address of what it
-// shows lies: its own value, or the object its one driver carries.
+// How far into a net of `Net`, holding values of `T`, the address of the value
+// it shows lies.
 template <class Net, class T>
 auto ShownOffsetOf() -> std::uint64_t {
   const auto shown = [](const auto& net) { return net.ShownThrough(); };
@@ -499,10 +499,10 @@ auto HeldContentsOf(support::DeclaredMemberStorage storage)
           },
           // What storage an owner keeps holds, read where the class the
           // library builds for its declaration keeps it: a net keeps the
-          // address of what it shows, its own value or the object its one
-          // driver carries; a variable's cell its value at an offset, or the
-          // address of one it lays out after itself; and a history answers
-          // the value a read names, so it holds no single one to reach.
+          // address of the value it shows; a variable's cell its value at an
+          // offset, or the address of one it lays out after itself; and a
+          // history answers the value a read names, so it holds no single one
+          // to reach.
           [&](const support::LibraryStorageMember& m) {
             std::optional<Held> found;
             const auto held = [&](support::LibraryDecl paired,

@@ -296,7 +296,7 @@ using StepFormed = std::variant<ElementThere, ElementNowhere, ElementMade>;
 template <class Sink>
 class ScopedMutation;
 
-class CarriedDriveTarget;
+class ConnectedObject;
 
 template <value::LyraValue T>
 class VariableRef;
@@ -481,14 +481,9 @@ class Cell : public VariableCell {
         [&] { ApplyOverriddenWrite(other.storage_.AsOwned()); });
   }
 
-  // The same write of a value handed as its bytes, laid out as what the cell
-  // holds is, which the cell compares with and takes into the storage it has.
-  void SetBytes(const void* bytes)
-    requires requires(HeldAs& held, Owned& owned) {
-      held.AssignBytes(bytes);
-      owned.AssignBytes(bytes);
-    }
-  {
+  // The same write of the value lying at `bytes` as a reference names one,
+  // which the cell compares with and takes into the storage it has.
+  void SetBytes(const void* bytes) {
     WriteBy(
         [&] { return storage_.IsBitIdenticalTo(bytes); },
         [&] { storage_.AssignBytes(bytes); },
@@ -504,13 +499,9 @@ class Cell : public VariableCell {
   // overrides stays small enough to be folded into whatever writes.
   [[gnu::noinline]] void ApplyOverriddenWrite(const Owned& written);
 
-  // The same of a value handed as its bytes.
-  void ApplyOverriddenWriteBytes(const void* bytes)
-    requires requires(Owned& owned) { owned.AssignBytes(bytes); }
-  {
-    Owned written = storage_.AsOwned();
-    written.AssignBytes(bytes);
-    ApplyOverriddenWrite(written);
+  // The same of the value lying at `bytes` as a reference names one.
+  void ApplyOverriddenWriteBytes(const void* bytes) {
+    ApplyOverriddenWrite(storage_.ToOwned(bytes));
   }
 
   // Starts a procedural continuous assignment at `level` over the `count`
@@ -568,6 +559,16 @@ class Cell : public VariableCell {
     return takeovers == nullptr ? nullptr : takeovers->Beneath();
   }
 
+  // The type of the value the cell holds.
+  [[nodiscard]] auto Type() const -> const value::ValueType& {
+    return storage_.Type();
+  }
+
+  // How the value is held, which says how wide it is or its type.
+  [[nodiscard]] auto HeldStorage() const -> const HeldAs& {
+    return storage_;
+  }
+
   // Has the cell answer for what it held in the Preponed region of each time
   // slot from now on (LRM 16.5.1).
   void ArmSampling() {
@@ -604,9 +605,6 @@ class Cell : public VariableCell {
   ~Cell();
 
   [[nodiscard]] auto Held() -> HeldAs& {
-    return storage_;
-  }
-  [[nodiscard]] auto Held() const -> const HeldAs& {
     return storage_;
   }
 
@@ -744,7 +742,7 @@ class Var final : public Cell<ValueStorageCore<T>> {
   ~Var();
 
   [[nodiscard]] auto Get() const noexcept -> const T& {
-    return this->Held().Get();
+    return this->HeldStorage().Get();
   }
   [[nodiscard]] auto Storage() noexcept -> T& {
     return this->Held().Storage();
@@ -789,18 +787,13 @@ class TailCell final : public Cell<HeldAs> {
   auto operator=(TailCell&&) -> TailCell& = delete;
   ~TailCell();
 
-  // How the value is held, which says how wide it is or its type.
-  [[nodiscard]] auto HeldStorage() const -> const HeldAs& {
-    return this->Held();
-  }
-
   // The write a declaration makes, which may run more than once.
   void Initialize(const void* bytes) {
     this->Held().AssignBytes(bytes);
   }
 
   [[nodiscard]] auto Bytes() const -> void* {
-    return this->Held().Bytes();
+    return this->HeldStorage().Bytes();
   }
 
   // What the cell held in the Preponed region of the current time slot (LRM
@@ -826,6 +819,21 @@ struct VariableOf<T> {
 template <class HeldAs, class Told>
 auto MakeTailCell(const Told& told) -> std::shared_ptr<TailCell<HeldAs>> {
   return MakeWithTail<TailCell<HeldAs>>(HeldAs::ValueLayoutFor(told), told);
+}
+
+// A variable the library makes for itself of the type `held` holds a value of.
+template <value::LyraValue T>
+auto MakeCellLike(const ValueStorageCore<T>& held) -> std::shared_ptr<Var<T>> {
+  return std::make_shared<Var<T>>(held.Get());
+}
+template <value::StateDomain kDomain>
+auto MakeCellLike(const WordsStorage<kDomain>& held)
+    -> std::shared_ptr<TailCell<WordsStorage<kDomain>>> {
+  return MakeTailCell<WordsStorage<kDomain>>(held.Width());
+}
+inline auto MakeCellLike(const LaidOutStorage& held)
+    -> std::shared_ptr<TailCell<LaidOutStorage>> {
+  return MakeTailCell<LaidOutStorage>(held.Held());
 }
 
 // What became of a part between `before` and `now`: the bits that moved where
@@ -1062,7 +1070,7 @@ void StoreInto(T& storage, const T& value) {
 struct NetHolding {
   Observable* reports_to;
   WrittenStorage written_to;
-  CarriedDriveTarget* carried;
+  ConnectedObject* connected;
   // Arms the net, which `reports_to` is, to answer for the sampled value of
   // its own value, whose default is the type's (LRM 16.5.1, 6.8 Table 6-7)
   // whatever the net showed before time zero.
@@ -1218,10 +1226,9 @@ struct ErasedReference {
 
   // Where what the reference named held in the Preponed region of the current
   // time slot lies (LRM 4.4.2.1, 16.5.1), laid out as that storage is, until
-  // the slot ends. What the reference named then is what it names now, unless
-  // its member moved in the slot. What holds that storage answers, and storage
-  // nothing holds answers where it lies. Asked only of a reference whose
-  // holder something armed.
+  // the slot ends. What holds the storage it names now answers, for a member
+  // moved in the slot too, and storage nothing holds answers where it lies.
+  // Asked only of a reference whose holder something armed.
   [[nodiscard]] auto Preponed() const -> const void*;
 
   // The reference to a part of what this one names, at `storage`, reached by
@@ -1412,12 +1419,6 @@ auto WholeReference(TailCell<HeldAs>& variable) -> ErasedReference {
       .holder = HolderOf(variable), .storage = variable.Bytes(), .whole = true};
 }
 
-// Arms what `name` names to answer for its sampled value (LRM 16.5.1), as a
-// sampled read through `name` reads it for the rest of the run: a member a
-// connection drives that a sampled read reads names storage of its own from
-// then on, and whatever storage it names comes to answer.
-void ArmSamplingThrough(const ErasedReference& name);
-
 // Storage that shows its value through a member it keeps, as a net does (LRM
 // 23.3.3): a reference to that value is a copy of the member, which says it is
 // one, so it follows whatever the member is bound to.
@@ -1474,8 +1475,7 @@ class VariableRef {
   // Keeps, while the design resolves, a connection that gives the variable
   // this member stands for the whole of the object `source` names, of its own
   // type, unchanged and with no delay (LRM 23.3.3, 10.3). The run carries it,
-  // so the design states nothing more of it: from the continuous drivers' turn
-  // the member names the object where it lies.
+  // so the design states nothing more of it.
   template <class Source>
   void DriveFrom(Source* source, base::SourceLocation at);
 
@@ -1505,8 +1505,8 @@ class VariableRef {
 
   // A procedural continuous assignment through the reference (LRM 10.6.2), by
   // the operations a variable itself answers: where the reference is a member
-  // standing for a variable a continuous assignment drives, the procedural
-  // assignment has it name that variable's own value until it ends.
+  // standing for a variable a continuous assignment drives, they are that
+  // variable's, over the value it holds of its own.
   [[nodiscard]] auto BeginTakeover(
       std::int64_t level, std::int64_t first, std::int64_t count,
       base::SourceLocation at, TakePositionsOf<T> take_positions = {}) const
@@ -1601,7 +1601,7 @@ class VariableRef {
   // value is what that storage held in the Preponed region, whichever part of
   // whatever holds it the storage is (LRM 16.5.1).
   void ArmSampling() const {
-    ArmSamplingThrough(erased_);
+    erased_.ArmSampling();
   }
   [[nodiscard]] auto SampledGet(base::SourceLocation at) const -> const T& {
     const base::SourceLocationScope bound(at);

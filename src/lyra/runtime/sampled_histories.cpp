@@ -55,7 +55,7 @@ void SampledHistories::Keep(
         "SampledHistories::Keep: a variable was kept before the history "
         "keeping it was installed -- please report this as a bug");
   }
-  ArmSamplingThrough(whole);
+  whole.ArmSampling();
   Kept kept{
       .whole = whole, .type = &type, .entries = {}, .newest = 0, .taken = {}};
   const void* default_sampled_value = Settled(kept);

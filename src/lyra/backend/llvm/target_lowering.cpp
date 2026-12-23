@@ -495,6 +495,18 @@ auto TargetLowering::EntryOf(
         .realization =
             Realization{.told = ToldOf(*domain, target.fn), .of = of}};
   };
+  // The capability wrapper the operand at `position` reaches, and the type of
+  // the value it holds.
+  const auto wrapper_at = [&](std::size_t position)
+      -> std::pair<support::LibraryDecl, lir::TypeId> {
+    const auto wrapper =
+        WrapperOf(StorageReached(OperandType(call.args.at(position))));
+    if (!wrapper.has_value()) {
+      throw InternalError(
+          "llvm codegen: an operation on a wrapper needs one to act on");
+    }
+    return *wrapper;
+  };
   return std::visit(
       Overloaded{
           [&](const NamedAlone&) -> Named {
@@ -510,15 +522,7 @@ auto TargetLowering::EntryOf(
           // through it, and a wrapper classifies the same way whether it
           // arrives as an operand or as a place.
           [&](const NamedByWrapper&) -> Named {
-            const std::optional<std::pair<support::LibraryDecl, lir::TypeId>>
-                wrapper =
-                    WrapperOf(StorageReached(OperandType(call.args.at(0))));
-            if (!wrapper.has_value()) {
-              throw InternalError(
-                  "llvm codegen: an operation on a wrapper needs one to act "
-                  "on");
-            }
-            const auto& [declared, held] = *wrapper;
+            const auto [declared, held] = wrapper_at(0);
             auto domain = RealizedDomainOf(*unit_, held);
             if (!domain) {
               return std::unexpected(std::move(domain.error()));
@@ -527,6 +531,19 @@ auto TargetLowering::EntryOf(
                 .symbol = RuntimeSymbol(*domain, declared, target.fn),
                 .realization = Realization{
                     .told = ToldOf(*domain, declared, target.fn), .of = held}};
+          },
+          [&](const NamedByWrapperAndSource&) -> Named {
+            const auto [declared, held] = wrapper_at(0);
+            const support::LibraryDecl source = wrapper_at(1).first;
+            auto domain = RealizedDomainOf(*unit_, held);
+            if (!domain) {
+              return std::unexpected(std::move(domain.error()));
+            }
+            return LibraryEntry{
+                .symbol = RuntimeSymbol(*domain, declared, target.fn, source),
+                .realization = Realization{
+                    .told = ToldOf(*domain, declared, target.fn, source),
+                    .of = held}};
           },
           [&](const NamedByStorageDomain&) -> Named {
             return over(ValuesBehind(OperandType(call.args.at(0))));
@@ -768,6 +785,11 @@ auto TargetLowering::ConstructorEntryOf(
             throw InternalError(
                 "llvm codegen: a constructor is named by the storage a wrapper "
                 "stands for -- please report this as a bug");
+          },
+          [&](const NamedByWrapperAndSource&) -> Built {
+            throw InternalError(
+                "llvm codegen: a constructor is named by two wrappers -- "
+                "please report this as a bug");
           },
           [&](const NamedByStorageDomain&) -> Built {
             throw InternalError(

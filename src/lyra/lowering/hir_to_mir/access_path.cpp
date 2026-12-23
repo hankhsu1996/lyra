@@ -1183,8 +1183,8 @@ auto PathBoundReference(
   const mir::ExprId owned = OwnerReference(unit, block, path.owner);
   mir::ExprId reference = std::visit(
       Overloaded{
-          // What a member names may move, and the reference bound is a copy
-          // nothing moves, so the member it is copied from is pinned.
+          // Where a member's value is kept may move, and the reference bound is
+          // a copy nothing moves, so the member it is copied from is pinned.
           [&](mir::ExprId place) {
             if (!unit.types.Get(block.Get(place).type)
                      .Defines(support::BuiltinFn::kPin)) {
