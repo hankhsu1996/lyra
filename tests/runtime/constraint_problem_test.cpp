@@ -257,19 +257,20 @@ TEST(ConstraintProblemTest, FewAnswersADiagramCannotHoldAreDrawnUniformly) {
 // LRM 18.5.9 asks for a uniform draw, which the run cannot make where the
 // answers are too many to list and too few among what it can count to be
 // found by drawing; the call stops as a limit of the tool rather than drawing
-// from another distribution. x == y + 1 over 32 bits holds for 2^32 pairs of
-// 2^64.
+// from another distribution. (x & y) == 0 over 64 bits holds for 3^64 pairs of
+// 4^64, about one in a hundred million, and gives neither value from the other.
 TEST(ConstraintProblemTest, ACallTheRunCannotDrawUniformlyStops) {
   DrawRng rng{RandomSeed{42}};
-  BitVector<32> x = BitVector<32>::FromInt(0);
-  BitVector<32> y = BitVector<32>::FromInt(0);
-  BitVector<32> one = BitVector<32>::FromInt(1);
+  BitVector<64> x = BitVector<64>::FromInt(0);
+  BitVector<64> y = BitVector<64>::FromInt(0);
+  BitVector<64> zero = BitVector<64>::FromInt(0);
   ConstraintProblem problem(
       ARunOfFourNodes(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
   const std::int64_t tx = TermOf(problem, x, kRand);
   const std::int64_t ty = TermOf(problem, y, kRand);
   problem.Require(problem.Equal(
-      tx, problem.Add(ty, problem.Constant(&one, TypeOf<BitVector<32>>()))));
+      problem.BitwiseAnd(tx, ty),
+      problem.Constant(&zero, TypeOf<BitVector<64>>())));
   try {
     std::ignore = problem.Solve();
     ADD_FAILURE() << "the call drew without stopping";

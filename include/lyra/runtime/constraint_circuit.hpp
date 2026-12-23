@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <utility>
@@ -14,6 +15,11 @@ namespace lyra::runtime {
 // the constant false, so the literal 0 is false and 1 is true.
 struct CircuitLiteral {
   std::uint32_t code = 0;
+
+  // `node` read as it is.
+  [[nodiscard]] static auto Of(std::uint32_t node) -> CircuitLiteral {
+    return CircuitLiteral{node << 1U};
+  }
 
   [[nodiscard]] auto Node() const -> std::uint32_t {
     return code >> 1U;
@@ -120,6 +126,20 @@ class ConstraintCircuit {
   // The two inputs of a gate node.
   [[nodiscard]] auto FaninOf(std::uint32_t node) const
       -> std::pair<CircuitLiteral, CircuitLiteral>;
+  // The two literals `node` is true exactly where they differ, or none where it
+  // is no gate stating that of two.
+  [[nodiscard]] auto DifferingPairOf(std::uint32_t node) const
+      -> std::optional<std::pair<CircuitLiteral, CircuitLiteral>>;
+
+  // How far each node lies above the inputs, the longest way down.
+  [[nodiscard]] auto Depths() const -> std::vector<std::uint32_t>;
+
+  // The conjuncts of `condition`, as a walk from it meets them: what its
+  // top-level ANDs join, or false alone where one of them is another's
+  // negation. A gate stating that two literals differ is one conjunct, since
+  // neither of its halves alone relates the two.
+  [[nodiscard]] auto ConjunctsOf(CircuitLiteral condition) const
+      -> std::vector<CircuitLiteral>;
 
   // The inputs `roots` read, as input positions in increasing order.
   [[nodiscard]] auto Support(std::span<const CircuitLiteral> roots) const
@@ -128,6 +148,13 @@ class ConstraintCircuit {
   // The value of `literal` where input `i` holds `inputs[i]`.
   [[nodiscard]] auto Evaluate(
       CircuitLiteral literal, const std::vector<bool>& inputs) const -> bool;
+  // The value of each of `literals`, in their order.
+  [[nodiscard]] auto Evaluate(
+      std::span<const CircuitLiteral> literals,
+      const std::vector<bool>& inputs) const -> std::vector<bool>;
+
+  // About how many bytes the circuit holds.
+  [[nodiscard]] auto HeldBytes() const -> std::size_t;
 
  private:
   // Node 0, false, which every constant literal names.
