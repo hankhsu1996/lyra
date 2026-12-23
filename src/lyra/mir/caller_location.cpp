@@ -10,8 +10,11 @@
 #include "lyra/mir/class_id.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
+#include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/value_operation.hpp"
@@ -96,6 +99,43 @@ auto TakesCallerLocation(
                    construction_reports_at_caller(object->of);
           }},
       call.callee);
+}
+
+namespace {
+
+// The value `expr` stores whole, for a write of a place or of a variable
+// through what holds it.
+auto StoredExpr(const Expr& expr) -> std::optional<ExprId> {
+  if (const auto* assign = std::get_if<AssignExpr>(&expr.data)) {
+    return assign->value;
+  }
+  if (const CallExpr* set = BuiltinCallOf(expr, support::BuiltinFn::kSet)) {
+    return set->arguments.front();
+  }
+  return std::nullopt;
+}
+
+}  // namespace
+
+auto StoreMayDropElements(
+    const CompilationUnit& unit, const Block& block, const Expr& expr) -> bool {
+  const std::optional<ExprId> stored = StoredExpr(expr);
+  return stored.has_value() &&
+         HasQueueDimension(unit.types, block.exprs.Get(*stored).type);
+}
+
+auto ReportSpan(
+    const CompilationUnit& unit, const Block& block, const Expr& expr)
+    -> std::optional<source::SpanId> {
+  if (const auto* call = std::get_if<CallExpr>(&expr.data);
+      call != nullptr && TakesCallerLocation(unit, *call, expr.type)) {
+    return expr.span;
+  }
+  if (StoreMayDropElements(unit, block, expr)) {
+    const source::SpanId stored = block.exprs.Get(*StoredExpr(expr)).span;
+    return stored.IsValid() ? stored : expr.span;
+  }
+  return std::nullopt;
 }
 
 }  // namespace lyra::mir

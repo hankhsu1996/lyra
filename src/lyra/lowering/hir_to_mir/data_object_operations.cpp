@@ -14,6 +14,7 @@
 #include "lyra/lowering/hir_to_mir/callee_interface.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/part_bodies.hpp"
+#include "lyra/lowering/hir_to_mir/queue_bounds.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/statement/procedural_continuous.hpp"
@@ -520,8 +521,9 @@ auto OperationsBuilder::Subscribe() -> mir::CallableCode {
 }  // namespace
 
 auto DataObjectOperationsOf(
-    UnitLowerer& owner, hir::TypeId value, mir::TypeId storage)
+    UnitLowerer& owner, hir::TypeId declared, mir::TypeId storage)
     -> mir::DataObjectOperations {
+  const hir::TypeId value = CanonicalTypeUpToBounds(owner, declared);
   auto& known = owner.DataObjectOperationsByType();
   if (const auto found = known.find({value, storage}); found != known.end()) {
     return found->second;
@@ -545,8 +547,9 @@ auto DataObjectOperationsOf(
 }
 
 auto DataObjectReadOf(
-    UnitLowerer& owner, hir::TypeId value, mir::TypeId storage)
+    UnitLowerer& owner, hir::TypeId declared, mir::TypeId storage)
     -> mir::CallableId {
+  const hir::TypeId value = CanonicalTypeUpToBounds(owner, declared);
   return owner.GetOrCreateCallable(
       owner.DataObjectReadsByType(), std::pair{value, storage},
       [&] { return OperationsBuilder(owner, value, storage).Read(); });

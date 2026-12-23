@@ -184,9 +184,11 @@ integral type's shape -- opens with it, so the type's address is the record's. T
 of function pointers, each handed the type first, and holds what every holder of a value asks: a
 copy, a move, an end, a write over a value already there, and whether a write changed the value,
 which a cell, a net or an element asks on every write because any variable may be waited on (LRM
-9.4.2). What a value answers about its parts by position is a second record of the same form. The
-library defines its own kinds' types through the same declaration, and every integral type answers
-through the library's one table.
+9.4.2). What a value answers about its parts by position is a second record of the same form. An
+array also answers whether what is assigned to it is what it then holds, which decides whether a
+write can be judged before it is made; one holding a queue to a bound may drop some of it (LRM
+7.10.5), and a type stating nothing always holds it. The library defines its own kinds' types
+through the same declaration, and every integral type answers through the library's one table.
 
 Every other operation of a type is handed to what asks it, as a record of its own: comparing,
 testing for unknown bits and streaming are one record per type, handed after the operands of a call

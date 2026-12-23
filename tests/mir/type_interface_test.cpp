@@ -7,7 +7,6 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/type_id.hpp"
-#include "lyra/support/library_decl.hpp"
 #include "lyra/support/library_trait.hpp"
 #include "lyra/support/value_operation.hpp"
 #include "lyra/support/value_step.hpp"
@@ -22,8 +21,7 @@ namespace {
 TEST(MirImplTest, AContainerImplementsTheTraitsItsElementsAllow) {
   CompilationUnit unit;
   unit.name = "U";
-  const TypeId of_ints =
-      QueueOf(unit.types, unit.builtins.int_type, support::UnboundedQueue{});
+  const TypeId of_ints = QueueOf(unit.types, unit.builtins.int_type);
   const TypeId of_reals = DynamicArrayOf(unit.types, unit.builtins.real);
   const auto implements = [&](TypeId type, const support::LibraryTrait& trait) {
     const std::optional<Impl> impl = ImplOf(unit, type);

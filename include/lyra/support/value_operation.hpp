@@ -111,33 +111,18 @@ using LibraryAnsweredItem = std::variant<
 [[nodiscard]] auto LibraryEntryOf(ResizeItem item) -> BuiltinFn;
 [[nodiscard]] auto LibraryEntryOf(LibraryAnsweredItem item) -> BuiltinFn;
 
-// The conversions of an array holding a bounded queue below its outermost
-// dimension into the form of its type with no queue bounded, and back, which
-// every such type has and the compiler builds the bodies of (LRM 7.6, 7.10.5).
-// The library's entries of the same names state how each is called and answer
-// none.
-enum class BoundFreeItem : std::uint8_t {
-  kToBoundFree,
-  kFromBoundFree,
-};
-
-// The library entry naming a bound-free conversion and saying how it is
-// called.
-[[nodiscard]] auto LibraryEntryOf(BoundFreeItem item) -> BuiltinFn;
-
 // An operation a type may answer with a body of its own: an item of the
-// equality trait, an item of a trait the library also answers, a bound-free
-// conversion, an operation an array kind is called by -- one of its own
-// methods or an item of a language trait it implements -- a step of the
-// value's life, or an operator the language defines on an integral value,
-// which a type laid out as more words than the machine operates on at once
-// answers with a body built at its width. A value the library holds is asked an
-// item by the library entry's name. Only a type whose steps are not built from
-// its parts -- a run-time-sized container, whose elements are no parts a type
-// lays out -- answers a step with a body.
+// equality trait, an item of a trait the library also answers, an operation an
+// array kind is called by -- one of its own methods or an item of a language
+// trait it implements -- a step of the value's life, or an operator the
+// language defines on an integral value, which a type laid out as more words
+// than the machine operates on at once answers with a body built at its width.
+// A value the library holds is asked an item by the library entry's name. Only
+// a type whose steps are not built from its parts -- a run-time-sized
+// container, whose elements are no parts a type lays out -- answers a step with
+// a body.
 using ValueOperation = std::variant<
-    EqualityItem, LibraryAnsweredItem, BoundFreeItem, BuiltinFn, ValueStep,
-    IntegralOp>;
+    EqualityItem, LibraryAnsweredItem, BuiltinFn, ValueStep, IntegralOp>;
 
 // Whether the operation is asked of a value, which the body answering it takes
 // as its receiver, rather than of a type, which builds one.

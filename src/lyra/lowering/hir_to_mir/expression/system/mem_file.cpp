@@ -352,7 +352,7 @@ auto LowerMemFileSystemSubroutineCallStmt(
     // file does not address keeps what it held, and the memory takes the
     // whole of what the load made through its own write.
     auto changed = ReadThenWrite(
-        unit, step_frame,
+        unit_lowerer, step_frame,
         MemoryWriteTarget(unit_lowerer, std::move(memory->path), mem_hir));
     if (!changed) return std::unexpected(std::move(changed.error()));
     const mir::LocalId loaded = DeclareLocal(step_frame, changed->incoming);

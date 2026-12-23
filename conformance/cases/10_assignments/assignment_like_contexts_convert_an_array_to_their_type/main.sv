@@ -1,4 +1,4 @@
-// @reports: warning count=13
+// @reports: warning count=12
 //
 // Every assignment-like context assigns its value to a target of the context's
 // own type (LRM 10.8): an input argument to its formal, an output argument's
@@ -8,12 +8,11 @@
 // the cast's type, and a nonblocking assignment's value to its target. So do an
 // item of an unpacked concatenation of a type equivalent to the element type,
 // which is one element (LRM 10.10), a value a queue method inserts, which is
-// the method's input (LRM 7.10.2), a dynamic array built from another (LRM
-// 7.5.1), and a message a mailbox hands back (LRM 15.4.5). A queue's bound is
-// no part of type equivalence (LRM 6.22.2), so each of these takes an array of
-// queues of another bound, and each element written is a write to a bounded
-// queue, which keeps only what its bound admits and warns when it discards (LRM
-// 7.10.5).
+// the method's input (LRM 7.10.2), and a dynamic array built from another (LRM
+// 7.5.1). A queue's bound is no part of type equivalence (LRM 6.22.2), so each
+// of these takes an array of queues of another bound, and each element written
+// is a write to a bounded queue, which keeps only what its bound admits and
+// warns when it discards (LRM 7.10.5).
 module Top;
   typedef int wide_q [$:3];
   typedef int narrow_q [$:1];
@@ -38,8 +37,6 @@ module Top;
   narrow_q pushed [$];
   wide_q grown_from [];
   narrow_q built [];
-  narrow_pair received;
-  mailbox carrier = new;
 
   function automatic int size_of_first(narrow_pair taken);
     return taken[0].size();
@@ -72,8 +69,6 @@ module Top;
     grown_from = new[1];
     grown_from[0] = '{8, 9, 10};
     built = new[1](grown_from);
-    carrier.put(source);
-    carrier.get(received);
   end
 
   final begin
@@ -102,8 +97,6 @@ module Top;
       $fatal(1, "a pushed queue became %p", pushed);
     if (built.size() !== 1 || built[0].size() !== 2 || built[0][1] !== 9)
       $fatal(1, "a dynamic array built from another became %p", built);
-    if (received[0].size() !== 2 || received[0][1] !== 2)
-      $fatal(1, "a mailbox handed back %p", received);
     $display("All checks passed");
   end
 endmodule

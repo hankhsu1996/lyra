@@ -53,9 +53,12 @@ using UsedTypeOperations = std::function<std::vector<TypeOperation>()>;
 // by a member projection. Its position in the declaring list is its member
 // identity there, and it carries no other, because nothing below here reaches a
 // member by a name. Where it sits in the value is decided below this layer,
-// when the declaration is laid out.
+// when the declaration is laid out. A member of a class begins, as an object is
+// created, holding what `initializer` answers, a function taking nothing, or
+// as its type does where it has none.
 struct Member {
   TypeId type;
+  std::optional<FunctionId> initializer = std::nullopt;
 };
 
 struct Constant;

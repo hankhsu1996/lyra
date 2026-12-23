@@ -30,6 +30,10 @@ auto QueueType::Count(const void* queue) -> std::size_t {
   return CoreOf(queue).count;
 }
 
+auto QueueType::MaxSize(const void* queue) -> std::int64_t {
+  return CoreOf(queue).MaxSize();
+}
+
 auto QueueType::GetUnchecked(const void* queue, std::size_t index) -> const
     void* {
   return StorageAt(CoreOf(queue), index);

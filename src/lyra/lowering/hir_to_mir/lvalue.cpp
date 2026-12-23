@@ -11,7 +11,6 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
-#include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
@@ -77,11 +76,10 @@ auto DistributePacked(
 
 // The step from an aggregate of `whole` to its member `position`: a component
 // of a product, or an element of a fixed-size array in the order its elements
-// are numbered (LRM 10.9.1, 10.9.2). Nothing for an aggregate whose members
-// are not counted by its type.
+// are numbered (LRM 10.9.1, 10.9.2).
 auto PatternMemberStep(
     const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId whole,
-    std::size_t position) -> std::optional<DescentStep> {
+    std::size_t position) -> DescentStep {
   if (const auto components = mir::ProductElements(unit, whole)) {
     return DescentStep{
         .to =
@@ -90,16 +88,14 @@ auto PatternMemberStep(
                     base::ComponentIndex{static_cast<std::uint32_t>(position)}},
         .part_type = (*components)[position]};
   }
-  if (const auto* array = unit.types.Get(whole).As<mir::UnpackedArrayType>()) {
-    const mir::TypeId element = array->element_type;
-    return DescentStep{
-        .to =
-            StepToElement{
-                .position = BuildConstantPosition(
-                    unit, block, static_cast<std::int64_t>(position))},
-        .part_type = element};
-  }
-  return std::nullopt;
+  const mir::TypeId element =
+      unit.types.Get(whole).Get<mir::UnpackedArrayType>().element_type;
+  return DescentStep{
+      .to =
+          StepToElement{
+              .position = BuildConstantPosition(
+                  unit, block, static_cast<std::int64_t>(position))},
+      .part_type = element};
 }
 
 auto DistributeUnpacked(
@@ -115,16 +111,8 @@ auto DistributeUnpacked(
                                ? value
                                : MaterializedTemporary(frame, value);
   for (std::size_t i = 0; i < join.operands.size(); ++i) {
-    const std::optional<DescentStep> step =
-        PatternMemberStep(unit, block, lvalue.type, i);
-    if (!step.has_value()) {
-      // LRM 10.9.
-      return diag::Fail(
-          lvalue.span, diag::DiagCode::kUnsupportedExpressionForm,
-          "an assignment pattern of this type is not yet supported as the "
-          "target of a write");
-    }
-    const mir::ExprId component = block.Add(StepRead(unit, block, *step, held));
+    const mir::ExprId component = block.Add(StepRead(
+        unit, block, PatternMemberStep(unit, block, lvalue.type, i), held));
     auto taken =
         Distribute(unit_lowerer, frame, join.operands[i], component, sink);
     if (!taken) return taken;
@@ -461,15 +449,17 @@ namespace {
 // join, selected from that.
 template <typename ReadPlace>
 auto ReadEachPlace(
-    const mir::CompilationUnit& unit, const WalkFrame& frame, Lvalue lvalue,
+    const UnitLowerer& unit_lowerer, const WalkFrame& frame, Lvalue lvalue,
     const ReadPlace& read_place) -> diag::Result<LvalueReadThenWritten> {
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder block = frame.Builder();
   const auto read_operands = [&](std::vector<Lvalue>& operands)
       -> diag::Result<std::vector<mir::ExprId>> {
     std::vector<mir::ExprId> incoming;
     incoming.reserve(operands.size());
     for (Lvalue& operand : operands) {
-      auto settled = ReadEachPlace(unit, frame, std::move(operand), read_place);
+      auto settled =
+          ReadEachPlace(unit_lowerer, frame, std::move(operand), read_place);
       if (!settled) return std::unexpected(std::move(settled.error()));
       operand = std::move(settled->lvalue);
       incoming.push_back(settled->incoming);
@@ -490,16 +480,9 @@ auto ReadEachPlace(
                   lvalue.type);
             },
             [&](const UnpackedJoin&) -> mir::ExprId {
-              for (std::size_t i = 0; i < incoming.size(); ++i) {
-                const std::optional<DescentStep> step =
-                    PatternMemberStep(unit, block, lvalue.type, i);
-                if (step.has_value()) {
-                  incoming[i] =
-                      ConvertToType(unit, block, incoming[i], step->part_type);
-                }
-              }
               return block.Add(BuildPositionalAggregate(
-                  unit, frame, lvalue.type, std::move(incoming)));
+                  unit_lowerer, block, lvalue.source_type,
+                  std::move(incoming)));
             }},
         join.kind);
   };
@@ -537,19 +520,21 @@ auto ReadEachPlace(
 }  // namespace
 
 auto ReadThenWrite(
-    const mir::CompilationUnit& unit, const WalkFrame& frame, Lvalue lvalue)
+    const UnitLowerer& unit_lowerer, const WalkFrame& frame, Lvalue lvalue)
     -> diag::Result<LvalueReadThenWritten> {
-  return ReadEachPlace(unit, frame, std::move(lvalue), [&](AccessPath place) {
-    return ReadThenWrite(unit, frame, std::move(place));
-  });
+  return ReadEachPlace(
+      unit_lowerer, frame, std::move(lvalue), [&](AccessPath place) {
+        return ReadThenWrite(unit_lowerer.Unit(), frame, std::move(place));
+      });
 }
 
 auto ReadModifyWrite(
-    const mir::CompilationUnit& unit, const WalkFrame& frame, Lvalue lvalue)
+    const UnitLowerer& unit_lowerer, const WalkFrame& frame, Lvalue lvalue)
     -> diag::Result<LvalueReadThenWritten> {
-  return ReadEachPlace(unit, frame, std::move(lvalue), [&](AccessPath place) {
-    return ReadModifyWrite(unit, frame, std::move(place));
-  });
+  return ReadEachPlace(
+      unit_lowerer, frame, std::move(lvalue), [&](AccessPath place) {
+        return ReadModifyWrite(unit_lowerer.Unit(), frame, std::move(place));
+      });
 }
 
 }  // namespace lyra::lowering::hir_to_mir

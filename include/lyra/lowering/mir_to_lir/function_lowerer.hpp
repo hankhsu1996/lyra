@@ -674,7 +674,9 @@ class FunctionLowerer {
   // yet holding a value.
   auto OpenLocalSlot(mir::LocalId local, lir::TypeId type) -> lir::ValueId;
   auto Load(lir::Place place, lir::TypeId type) -> lir::Operand;
-  auto Store(lir::Place place, lir::Operand value) -> lir::Operand;
+  // Assigns `value`, a value of `stored`, to the one `place` holds.
+  auto Store(lir::Place place, lir::Operand value, mir::TypeId stored)
+      -> lir::Operand;
 
   // Reserves the storage this body's variables live in. Runs once, before
   // anything the body does, because a declaration reached many times is one

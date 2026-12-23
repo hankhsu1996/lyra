@@ -351,8 +351,7 @@ void SpellType(const CompilationUnit& unit, TypeId type, std::string& out) {
             of(t.result);
           },
           // A type the library declares is its declaration and its arguments,
-          // a queue's bound written as its count, or as `-` where it has
-          // none, and a reference's mutability as its number.
+          // a reference's mutability written as its number.
           [&](const LibraryType& t) {
             kind('l');
             number(std::to_underlying(t.decl));
@@ -361,17 +360,6 @@ void SpellType(const CompilationUnit& unit, TypeId type, std::string& out) {
               std::visit(
                   Overloaded{
                       [&](TypeId part) { of(part); },
-                      [&](const support::QueueBound& bound) {
-                        std::visit(
-                            Overloaded{
-                                [&](const support::UnboundedQueue&) {
-                                  out += "-;";
-                                },
-                                [&](const support::BoundedQueue& most) {
-                                  number(most.count);
-                                }},
-                            bound);
-                      },
                       [&](support::Mutability mutability) {
                         number(std::to_underlying(mutability));
                       }},

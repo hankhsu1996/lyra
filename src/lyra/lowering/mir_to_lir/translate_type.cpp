@@ -160,8 +160,6 @@ auto UnitLowerer::TranslateType(const mir::Type& ty) -> lir::Type {
                           [&](mir::TypeId type) -> lir::LibraryType::Arg {
                             return TranslateType(type);
                           },
-                          [](const support::QueueBound& bound)
-                              -> lir::LibraryType::Arg { return bound; },
                           [](support::Mutability mutability)
                               -> lir::LibraryType::Arg { return mutability; }},
                       arg));

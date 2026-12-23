@@ -11,20 +11,18 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/lowering/hir_to_mir/bitstream.hpp"
-#include "lyra/lowering/hir_to_mir/equivalence_identity.hpp"
+#include "lyra/lowering/hir_to_mir/container_construction.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/expr_id.hpp"
 #include "lyra/mir/integral_constant_folding.hpp"
-#include "lyra/mir/storage_part.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/mir/value_parts.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_decl.hpp"
-#include "lyra/support/value_operation.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -210,8 +208,7 @@ auto RunOfText(
 // LRM 5.9, 7.6: text assigned to an unpacked array of bytes, its first
 // character at the array's left bound. A fixed-size array keeps its count, the
 // text's run cut to the bits it holds or followed by zero bits, the element
-// default; a dynamic array or a queue holds an element per character, a
-// bounded queue then keeping what its bound admits (LRM 7.10.5).
+// default; a dynamic array or a queue holds an element per character.
 auto ArrayOfBytesHolding(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId operand,
     mir::TypeId destination) -> mir::Expr {
@@ -230,102 +227,23 @@ auto IsUnpackedArrayKind(const mir::Type& type) -> bool {
   return type.ContainerElementType().has_value();
 }
 
-// Whether the two arrays are of one kind at their outermost dimension: both of
-// fixed size, or both declared by one declaration of the library's.
-auto AreOneKind(const mir::Type& a, const mir::Type& b) -> bool {
-  if (a.Is<mir::UnpackedArrayType>() || b.Is<mir::UnpackedArrayType>()) {
-    return a.Is<mir::UnpackedArrayType>() && b.Is<mir::UnpackedArrayType>();
-  }
-  const auto* left = a.As<mir::LibraryType>();
-  const auto* right = b.As<mir::LibraryType>();
-  return left != nullptr && right != nullptr && left->decl == right->decl;
-}
-
-// The type of the array kind `array` is -- its count, its bound, its index
-// type -- holding elements of `element`.
-auto WithElement(
-    const mir::TypePool& types, mir::TypeId array, mir::TypeId element)
-    -> mir::TypeId {
-  const mir::Type& held = types.Get(array);
-  if (const auto* fixed = held.As<mir::UnpackedArrayType>()) {
-    return types.Intern(
-        mir::Type{mir::UnpackedArrayType{
-            .element_type = element, .count = fixed->count}});
-  }
-  if (held.IsRunTimeSizedArray()) {
-    return mir::WithElementType(types, array, element);
-  }
-  RefuseConversion("an array of another element type");
-}
-
-// The operation `type`'s body answers at `arguments`, asked of `operand`, as
-// a value of `result`: the body borrows what it is asked of.
-auto CallBoundFreeOperation(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    support::ValueOperation operation, mir::TypeId type, mir::ExprId operand,
-    mir::TypeId result, std::vector<mir::TypeId> arguments = {}) -> mir::Expr {
-  const mir::ExprId borrowed = mir::Borrow(unit, block, operand);
-  const bool asked_of_the_value = support::ReachesAReceiver(operation);
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee =
-                  mir::Direct{
-                      .target =
-                          mir::TypeOperationTarget{
-                              .type = type,
-                              .answers = operation,
-                              .arguments = std::move(arguments)},
-                      .receiver = asked_of_the_value
-                                      ? std::optional<mir::ExprId>{borrowed}
-                                      : std::nullopt},
-              .arguments = asked_of_the_value ? std::vector<mir::ExprId>{}
-                                              : std::vector{borrowed}},
-      .type = result};
-}
-
-// The array of `destination` taking `operand`'s elements as they are (LRM
-// 7.6), an array of its element type and of another kind, or a queue of
-// another bound, which the destination then holds to its own (LRM 7.10.5).
-// Taking another array's elements is the destination's own body, at the
-// source's type.
+// The array of `destination` holding `operand`'s elements as they are (LRM
+// 7.6), an array of its element type and of another kind.
 auto ArrayTakingElementsOf(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId operand,
     mir::TypeId destination) -> mir::Expr {
-  const mir::TypeId source = block.Get(operand).type;
   const mir::Type& to = unit.types.Get(destination);
-  if (to.IsDeclaredBy(support::LibraryDecl::kDynamicArray)) {
-    return CallBoundFreeOperation(
-        unit, block, support::BuiltinFn::kDynamicArrayFromArray, destination,
-        operand, destination, {source});
+  const mir::Type& from = unit.types.Get(block.Get(operand).type);
+  if (to.IsRunTimeSizedArray() ||
+      (to.Is<mir::UnpackedArrayType>() && from.IsRunTimeSizedArray())) {
+    return BuildArrayFromArray(unit, block, destination, operand);
   }
-  if (to.IsDeclaredBy(support::LibraryDecl::kQueue)) {
-    return CallBoundFreeOperation(
-        unit, block, support::BuiltinFn::kQueueFromArray, destination, operand,
-        destination, {source});
-  }
-  if (!to.Is<mir::UnpackedArrayType>()) {
-    RefuseConversion("an array of another kind");
-  }
-  const mir::Type& from = unit.types.Get(source);
-  if (!from.IsDeclaredBy(support::LibraryDecl::kDynamicArray) &&
-      !from.IsDeclaredBy(support::LibraryDecl::kQueue)) {
-    RefuseConversion("an array of another kind");
-  }
-  return CallBoundFreeOperation(
-      unit, block, support::BuiltinFn::kUnpackedArrayFromArray, destination,
-      operand, destination, {source});
+  RefuseConversion("an array of another kind");
 }
 
 // LRM 7.6: an array assigned to an array of another type, which the front end
-// admits only where the two differ in kind at their outermost dimension or in
-// the bounds of the queues they hold, every element type below being
-// equivalent (LRM 6.22.2). The outermost kind changes first, the elements
-// crossing as they are, so what is left differs only in bounds. Then a queue
-// keeps what its own bound admits (LRM 7.10.5), and where queues below the
-// outermost dimension are bounded the value passes through the form with no
-// queue bounded, which every type equivalent to it shares, each element built
-// afresh on the way out.
+// admits only where the two differ in kind at their outermost dimension, every
+// element type below being equivalent (LRM 6.22.2) and so one type here.
 auto ToArrayOfAnotherType(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId operand,
     mir::TypeId destination) -> mir::Expr {
@@ -333,37 +251,11 @@ auto ToArrayOfAnotherType(
   if (source == destination) {
     return block.Get(operand);
   }
-  const mir::Type& from = unit.types.Get(source);
-  const mir::Type& to = unit.types.Get(destination);
-  const mir::TypeId element = *from.ContainerElementType();
-  if (!AreOneKind(from, to)) {
-    const mir::TypeId reshaped = WithElement(unit.types, destination, element);
-    const mir::Expr built =
-        ArrayTakingElementsOf(unit, block, operand, reshaped);
-    if (reshaped == destination) {
-      return built;
-    }
-    return ToArrayOfAnotherType(unit, block, block.Add(built), destination);
-  }
-  if (element == *to.ContainerElementType()) {
-    return ArrayTakingElementsOf(unit, block, operand, destination);
-  }
-  const mir::TypeId bound_free = WithoutQueueBounds(unit.types, source);
-  if (bound_free != WithoutQueueBounds(unit.types, destination)) {
+  if (unit.types.Get(source).ContainerElementType() !=
+      unit.types.Get(destination).ContainerElementType()) {
     RefuseConversion("an array of a type not equivalent to it");
   }
-  const mir::ExprId freed = block.Add(
-      HoldsBoundedQueueBelow(unit.types, source)
-          ? CallBoundFreeOperation(
-                unit, block, support::BoundFreeItem::kToBoundFree, source,
-                operand, bound_free)
-          : ToArrayOfAnotherType(unit, block, operand, bound_free));
-  if (!HoldsBoundedQueueBelow(unit.types, destination)) {
-    return ToArrayOfAnotherType(unit, block, freed, destination);
-  }
-  return CallBoundFreeOperation(
-      unit, block, support::BoundFreeItem::kFromBoundFree, destination, freed,
-      destination);
+  return ArrayTakingElementsOf(unit, block, operand, destination);
 }
 
 auto ToFixedSizeArray(

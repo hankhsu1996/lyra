@@ -17,11 +17,12 @@
 
 namespace lyra::runtime {
 
-// How a random array's size is read and changed: `count` answers how many
-// elements it holds now, `resize` makes it `count` elements big, and
-// `snapshot` answers how to make it what it holds now again, its elements at
-// any depth included.
+// How a random array's size is read and changed: `max_size` is the most
+// elements its declaration lets it hold (LRM 7.10.5), `count` answers how many
+// it holds now, `resize` makes it `count` elements big, and `snapshot` answers
+// how to make it what it holds now again, its elements at any depth included.
 struct ArrayResizer {
+  std::int64_t max_size;
   std::function<std::size_t()> count;
   std::function<void(std::size_t count)> resize;
   std::function<std::function<void()>()> snapshot;

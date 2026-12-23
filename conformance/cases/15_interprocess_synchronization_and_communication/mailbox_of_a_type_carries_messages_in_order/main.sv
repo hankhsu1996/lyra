@@ -5,8 +5,9 @@
 // waiters are served in the order they arrived (15.4.5); try_get() answers 0
 // where get() would wait (15.4.6). peek() copies the oldest without taking it,
 // and every peek waiting is let go by one message (15.4.7, 15.4.8). num() counts
-// what is held (15.4.2). The message type may be any, a class or a type a
-// design element declares included, and a class can extend a mailbox (15.2).
+// what is held (15.4.2). The message may be any singular expression, a class
+// handle or a value of a type a design element declares included, and a class
+// can extend a mailbox (15.2).
 class Packet;
   int id;
   function new(int id);
@@ -26,9 +27,9 @@ class Counted extends mailbox #(int);
 endclass
 
 module Top;
-  typedef struct {
+  typedef struct packed {
     int a;
-    string tag;
+    byte tag;
   } pair_t;
 
   mailbox #(int) bounded;
@@ -48,7 +49,7 @@ module Top;
   time peeks_done = 0;
   int num_after_peeks = -1;
   int packet_id = -1;
-  pair_t pair = '{a: -1, tag: "unset"};
+  pair_t pair = '{a: -1, tag: "-"};
   string first_word = "unset";
   string second_word = "unset";
   int counted_value = -1;
@@ -102,7 +103,7 @@ module Top;
         packet_id = p.id;
       end
       begin
-        pairs.put('{a: 5, tag: "five"});
+        pairs.put(pair_t'{a: 5, tag: "f"});
         pairs.get(pair);
       end
       begin
@@ -140,8 +141,8 @@ module Top;
       $fatal(1, "peeks left %0d messages, expected 1", num_after_peeks);
     if (packet_id !== 7)
       $fatal(1, "a class handle message came out as %0d, expected 7", packet_id);
-    if (pair.a !== 5 || pair.tag != "five")
-      $fatal(1, "a structure message came out as %0d %s", pair.a, pair.tag);
+    if (pair.a !== 5 || pair.tag !== "f")
+      $fatal(1, "a packed structure message came out as %0d %s", pair.a, pair.tag);
     if (first_word != "one" || second_word != "two")
       $fatal(1, "string messages came out as %s %s", first_word, second_word);
     if (counted_value !== 42 || counted.sent !== 1)

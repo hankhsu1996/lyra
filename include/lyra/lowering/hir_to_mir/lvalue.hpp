@@ -258,7 +258,7 @@ auto PlacesNamed(L& lowerer, const hir::Expr& expr, WalkFrame frame)
 // `inout`): every place settled here, and the value they hold going in, joined
 // by kind and, for a select of a join, selected from that.
 [[nodiscard]] auto ReadThenWrite(
-    const mir::CompilationUnit& unit, const WalkFrame& frame, Lvalue lvalue)
+    const UnitLowerer& unit_lowerer, const WalkFrame& frame, Lvalue lvalue)
     -> diag::Result<LvalueReadThenWritten>;
 
 // `lvalue` as the target of an assignment operator or an increment (LRM
@@ -266,7 +266,7 @@ auto PlacesNamed(L& lowerer, const hir::Expr& expr, WalkFrame frame)
 // what reaching it computed held for the rest of the evaluation `frame`
 // lowers, and the value they hold going in, joined as above.
 [[nodiscard]] auto ReadModifyWrite(
-    const mir::CompilationUnit& unit, const WalkFrame& frame, Lvalue lvalue)
+    const UnitLowerer& unit_lowerer, const WalkFrame& frame, Lvalue lvalue)
     -> diag::Result<LvalueReadThenWritten>;
 
 // Whether `expr` in target position names several places -- a join of lvalues,

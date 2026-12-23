@@ -48,18 +48,17 @@ auto MachineArrayOf(const TypePool& types, TypeId element, std::size_t size)
     -> TypeId;
 
 // The containers the library declares (LRM 7.5, 7.8, 7.10): a dynamic array of
-// `element`, a queue of `element` holding up to `bound`, and an associative
-// array of `element` indexed by `index`. Which argument each type is named
-// with where is its declaration's, settled here once.
+// `element`, a queue of `element`, and an associative array of `element`
+// indexed by `index`. Which argument each type is named with where is its
+// declaration's, settled here once.
 auto DynamicArrayOf(const TypePool& types, TypeId element) -> TypeId;
-auto QueueOf(const TypePool& types, TypeId element, support::QueueBound bound)
-    -> TypeId;
+auto QueueOf(const TypePool& types, TypeId element) -> TypeId;
 auto AssociativeArrayOf(const TypePool& types, TypeId index, TypeId element)
     -> TypeId;
 
 // `container`, an array of any kind, holding elements of `element`: everything
-// else it is named with -- a fixed-size array's count, a queue's bound, an
-// associative array's index type -- kept.
+// else it is named with -- a fixed-size array's count, an associative array's
+// index type -- kept.
 auto WithElementType(const TypePool& types, TypeId container, TypeId element)
     -> TypeId;
 

@@ -46,6 +46,7 @@ using lyra::value::DynamicArrayPlace;
 using lyra::value::IndexKind;
 using lyra::value::IntegralValueType;
 using lyra::value::LeaseCount;
+using lyra::value::lyra_rt_unbounded;
 using lyra::value::QueueCommit;
 using lyra::value::QueueConstruct;
 using lyra::value::QueueCore;
@@ -95,7 +96,8 @@ constexpr ValueWitnessTable kCountedWitnesses{
           return static_cast<const Counted*>(lhs)->value ==
                  static_cast<const Counted*>(rhs)->value;
         },
-    .steps = nullptr};
+    .steps = nullptr,
+    .assignment = nullptr};
 
 auto ValueAt(const void* slot) -> int {
   return static_cast<const Counted*>(slot)->value;
@@ -141,7 +143,7 @@ class ContainerCoreTest : public ::testing::Test {
 // wraps and grows, and taking an element out, reordering and reversing move
 // only the addresses in the ring.
 TEST_F(ContainerCoreTest, QueueKeepsOrderAcrossItsRing) {
-  QueueCore queue = QueueConstruct(&counted_type);
+  QueueCore queue = QueueConstruct(&counted_type, &lyra_rt_unbounded);
   for (int i = 0; i < 10; ++i) {
     Commit(queue, queue.count, i);
     Commit(queue, 0, -i - 1);
@@ -176,7 +178,7 @@ TEST_F(ContainerCoreTest, QueueKeepsOrderAcrossItsRing) {
 // An element its queue let go of while a call leases it is left to the last
 // lease, which then ends it once (LRM 13.5.2).
 TEST_F(ContainerCoreTest, QueueLeavesALeasedElementToTheLastLease) {
-  QueueCore queue = QueueConstruct(&counted_type);
+  QueueCore queue = QueueConstruct(&counted_type, &lyra_rt_unbounded);
   Commit(queue, 0, 8);
   void* last = SlotAt(queue, 0);
   std::optional<ContainerLease> lease(QueueLease(counted_type, last));
@@ -221,7 +223,8 @@ void LetGoOf(DynamicArrayCore& array) {
 // a call leases one of them keeps every element of that generation until the
 // lease lets go (LRM 13.5.2).
 TEST_F(ContainerCoreTest, DynamicArrayGenerationOutlivesItsLease) {
-  DynamicArrayCore array = DynamicArrayConstruct(&counted_type);
+  DynamicArrayCore array =
+      DynamicArrayConstruct(&counted_type, &lyra_rt_unbounded);
   DynamicArrayAdopt(array, Generation(array, {1, 2, 3}), 3);
   EXPECT_EQ(array.count, 3U);
   EXPECT_EQ(ValueAt(lyra::value::Offset(array.data, 2 * sizeof(Counted))), 3);
@@ -242,6 +245,23 @@ TEST_F(ContainerCoreTest, DynamicArrayGenerationOutlivesItsLease) {
   EXPECT_FALSE(DynamicArrayLetGo(array));
   DynamicArrayFree(array);
   EXPECT_EQ(ended, 4);
+}
+
+// A queue moved to another place is the value it was, held to the bound it was
+// built with (LRM 7.10.5), and leaves nothing behind.
+TEST_F(ContainerCoreTest, AMovedQueueTakesItsBoundsAlong) {
+  using lyra::value::QueueBounds;
+  using lyra::value::TakeCore;
+  const QueueBounds two{.max_size = 2, .element = nullptr};
+  QueueCore held = QueueConstruct(&counted_type, &two);
+  Commit(held, 0, 1);
+
+  QueueCore moved{};
+  TakeCore(held, moved);
+  EXPECT_EQ(QueueAt(moved, 0), 1);
+  EXPECT_EQ(moved.MaxSize(), 2);
+  EXPECT_EQ(held.count, 0U);
+  QueueFreeRing(moved);
 }
 
 // The number an array's own code hands the core for the index kind `kind`.
@@ -271,7 +291,8 @@ TEST_F(ContainerCoreTest, AssociativeArrayOrdersSignedIndices) {
   using lyra::value::Int;
   const ValueType& int_type = IntegralValueType::Of<Int>().Type();
   AssociativeArrayCore array = AssociativeArrayConstruct(
-      KindNumber(IndexKind::kIntegral), &int_type, &counted_type);
+      KindNumber(IndexKind::kIntegral), &int_type, &counted_type,
+      &lyra_rt_unbounded);
   for (const int key : {5, -3, 0, -100, 7}) {
     const Int index = Int::FromInt(key);
     Insert(array, &index, key);
@@ -296,7 +317,8 @@ TEST_F(ContainerCoreTest, AssociativeArrayOrdersStringsAndKeepsOtherIndices) {
   using lyra::value::String;
   const ValueType& string_type = lyra::value::kValueTypeOf<String>;
   AssociativeArrayCore strings = AssociativeArrayConstruct(
-      KindNumber(IndexKind::kString), &string_type, &counted_type);
+      KindNumber(IndexKind::kString), &string_type, &counted_type,
+      &lyra_rt_unbounded);
   const String b("banana, long enough to own its storage");
   const String a("apple, long enough to own its storage");
   Insert(strings, &b, 2);
@@ -307,7 +329,8 @@ TEST_F(ContainerCoreTest, AssociativeArrayOrdersStringsAndKeepsOtherIndices) {
 
   ended = 0;
   AssociativeArrayCore other = AssociativeArrayConstruct(
-      KindNumber(IndexKind::kOther), &counted_type, &counted_type);
+      KindNumber(IndexKind::kOther), &counted_type, &counted_type,
+      &lyra_rt_unbounded);
   for (const int key : {30, 10, 20}) {
     const Counted index{.value = key};
     Insert(other, &index, key + 1);
@@ -331,7 +354,8 @@ TEST_F(ContainerCoreTest, AssociativeArrayLeaseAndStatedDefault) {
   using lyra::value::Int;
   const ValueType& int_type = IntegralValueType::Of<Int>().Type();
   AssociativeArrayCore array = AssociativeArrayConstruct(
-      KindNumber(IndexKind::kIntegral), &int_type, &counted_type);
+      KindNumber(IndexKind::kIntegral), &int_type, &counted_type,
+      &lyra_rt_unbounded);
   const Int index = Int::FromInt(4);
   Insert(array, &index, 40);
   void* entry = AssociativeArrayFind(array, &index);

@@ -41,16 +41,6 @@ auto LibraryEntryOf(LibraryAnsweredItem item) -> BuiltinFn {
       item);
 }
 
-auto LibraryEntryOf(BoundFreeItem item) -> BuiltinFn {
-  switch (item) {
-    case BoundFreeItem::kToBoundFree:
-      return BuiltinFn::kToBoundFree;
-    case BoundFreeItem::kFromBoundFree:
-      return BuiltinFn::kFromBoundFree;
-  }
-  throw InternalError("value operation: unknown bound-free conversion");
-}
-
 auto LibraryEntryOf(ElementAccessItem item) -> BuiltinFn {
   switch (item) {
     case ElementAccessItem::kGetUnchecked:
@@ -142,9 +132,6 @@ auto EntryNaming(ValueOperation operation) -> std::optional<BuiltinFn> {
           [](LibraryAnsweredItem item) -> std::optional<BuiltinFn> {
             return LibraryEntryOf(item);
           },
-          [](BoundFreeItem item) -> std::optional<BuiltinFn> {
-            return LibraryEntryOf(item);
-          },
           [](BuiltinFn fn) -> std::optional<BuiltinFn> { return fn; },
           [](ValueStep) -> std::optional<BuiltinFn> { return std::nullopt; },
           [](IntegralOp) -> std::optional<BuiltinFn> { return std::nullopt; }},
@@ -188,9 +175,6 @@ auto ValueOperationName(ValueOperation operation) -> std::string_view {
       Overloaded{
           [](EqualityItem item) { return EqualityItemName(item); },
           [](LibraryAnsweredItem item) {
-            return RuntimeEntryOf(LibraryEntryOf(item)).name;
-          },
-          [](BoundFreeItem item) {
             return RuntimeEntryOf(LibraryEntryOf(item)).name;
           },
           [](BuiltinFn fn) { return RuntimeEntryOf(fn).name; },

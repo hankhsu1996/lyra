@@ -592,19 +592,7 @@ auto SymbolicDomain::ReversedBlocks(
 }
 
 // A value the solver does not hold is computed by the program before any term
-// reads it, so an unpacked aggregate or a null handle never reaches a term.
-auto SymbolicDomain::Aggregate(mir::TypeId type, std::vector<Operand> elements)
-    const -> diag::Result<Value> {
-  if (!IsIntegralType(writer_->At(frame_), type)) {
-    throw InternalError(
-        "SymbolicDomain::Aggregate: an unpacked aggregate reached a term, "
-        "which the program computes -- please report this as a bug");
-  }
-  auto joined = JoinBits(elements);
-  if (!joined) return std::unexpected(std::move(joined.error()));
-  return ValueConversion(*joined, type);
-}
-
+// reads it, so a null handle never reaches a term.
 auto SymbolicDomain::Null(mir::TypeId type) -> diag::Result<Value> {
   throw InternalError(
       std::format(

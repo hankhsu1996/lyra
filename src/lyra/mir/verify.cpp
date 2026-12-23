@@ -3342,13 +3342,25 @@ void VerifyNothingFollowsAMove(
   }
 }
 
-// Whether a call `call` answering `type` can be unwound out of: as its
-// library entry, or the declaration of the type's operation it names or is,
-// says; any other callee can, as far as this can see.
+// Whether the call `call`, answering at `type`, can be unwound out of: as its
+// library entry, or the declaration of the type's operation it names, says, and
+// a library value's construction as the constructor its declaration names. A
+// fixed-size array constructed takes a copy of each value it is given, and a
+// copy of a value cannot unwind. Any other callee can, as far as this can see.
 auto CallCanUnwind(
     const CompilationUnit& unit, const CallExpr& call, TypeId type) -> bool {
   if (const std::optional<support::BuiltinFn> fn = DirectBuiltinFn(call)) {
     return support::RuntimeEntryOf(*fn).can_unwind;
+  }
+  if (std::holds_alternative<Construct>(call.callee)) {
+    const Type& built = unit.types.Get(type);
+    if (const auto* library = built.As<LibraryType>()) {
+      const std::optional<support::LibraryConstructor> entered =
+          support::DeclarationOf(library->decl).constructor;
+      return !entered.has_value() ||
+             support::RuntimeEntryOf(entered->entry).can_unwind;
+    }
+    return !built.Is<UnpackedArrayType>();
   }
   if (const auto* direct = std::get_if<Direct>(&call.callee)) {
     if (const auto* operation =
@@ -3361,15 +3373,6 @@ auto CallCanUnwind(
         return declared->can_unwind;
       }
     }
-  }
-  if (const std::optional<TypeOperationTarget> operation =
-          ConstructedByTheTypesDefault(unit.types, call, type)) {
-    return OperationDeclarationOf(
-               unit,
-               TypeOperationTarget{
-                   .type = operation->type, .answers = operation->answers})
-        .value()
-        .can_unwind;
   }
   return true;
 }
@@ -4256,8 +4259,8 @@ class HandedClosures {
 
 // A type the library declares is named with one argument for each parameter
 // its declaration takes, each of the kind that parameter takes: a type, or a
-// queue's bound. A reader asks an argument by the role its parameter plays, so
-// one missing or of the other kind would be read as something it is not.
+// mutability. A reader asks an argument by the role its parameter plays, so one
+// missing or of the other kind would be read as something it is not.
 void VerifyLibraryTypes(const CompilationUnit& unit, std::string_view when) {
   for (const TypeId id : unit.types.Ids()) {
     const auto* library = unit.types.Get(id).As<LibraryType>();
@@ -4343,6 +4346,26 @@ void VerifyMembers(const CompilationUnit& unit, std::string_view when) {
     if (!closure_bodies[id.value].has_value()) {
       refuse_owner(
           std::format("declares closure {} with no body to invoke", id.value));
+    }
+  }
+  // What a field begins with is answered before there is an object to run on,
+  // and only the unit defining the class creates its part of one.
+  for (const ClassId id : unit.classes.Ids()) {
+    const Class& cls = unit.GetClass(id);
+    for (const FieldDecl& field : cls.fields) {
+      if (!field.initializer.has_value()) continue;
+      const CallableDecl& initializer = unit.callables.Get(*field.initializer);
+      const auto* owner = std::get_if<DeclaredByClass>(&initializer.owner);
+      if (cls.defining_unit.has_value() || owner == nullptr ||
+          owner->cls != id || !initializer.code.params.empty() ||
+          initializer.code.result_type != field.type ||
+          !initializer.code.body.has_value()) {
+        refuse_owner(
+            std::format(
+                "begins a field of class {} with what is not a body of the "
+                "class taking nothing and answering the field's type",
+                id.value));
+      }
     }
   }
 }

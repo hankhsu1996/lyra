@@ -17,7 +17,8 @@ namespace lyra::mir_transform {
 // caller, was written, as `call` is handed it, added to `rebuild`: the location
 // `code` was handed, where it reports at its caller itself, and otherwise the
 // static datum recording `call_at`, which then has to name a piece of the
-// source.
+// source. An operation of a type that is handed no place names none and hands
+// on none, so what it reports stands where whoever asked for it was.
 [[nodiscard]] auto BuildCallLocation(
     const mir::CompilationUnit& unit, const mir::CodeSource& at,
     const mir::CallableCode& code, const mir::CallExpr& call,
@@ -31,7 +32,9 @@ namespace lyra::mir_transform {
 // caller, the one that body was handed, as rustc hands a `track_caller` callee
 // the location of the call or the one its own caller handed it. It is stated
 // here, once for every call, so that no site composing a call has to know which
-// callees take one, and the verifier can hold every call to it.
+// callees take one, and the verifier can hold every call to it. A store that
+// reports takes no such argument, so the same place is bound for as long as it
+// runs, as C++ code guards an operator it can hand nothing more.
 auto StateCallerLocationsOnBody(
     const PassContext& context, const mir::CallableCode& code)
     -> std::optional<mir::CallableCode>;

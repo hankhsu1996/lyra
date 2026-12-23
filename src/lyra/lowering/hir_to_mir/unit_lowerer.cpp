@@ -47,6 +47,7 @@
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 #include "lyra/lowering/hir_to_mir/expression/dpi_call.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/queue_bounds.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/sampled_history.hpp"
 #include "lyra/lowering/hir_to_mir/scope_table.hpp"
@@ -804,6 +805,7 @@ auto UnitLowerer::TakeClassCallables(hir::ClassId cls) -> ClassCallables {
       .hooks = std::nullopt,
       .reporting_forms = {},
       .constant_forms = {},
+      .property_initializers = {},
       .link = std::nullopt,
       .initialize = std::nullopt};
   if (!declared.is_interface_class) {
@@ -845,6 +847,11 @@ auto UnitLowerer::TakeClassCallables(hir::ClassId cls) -> ClassCallables {
       continue;
     }
     taken.constant_forms.emplace_back(method, take());
+  }
+  for (const hir::FieldId property : declared.properties.Ids()) {
+    if (HoldsBoundedQueue(*this, declared.properties.Get(property).type)) {
+      taken.property_initializers.emplace_back(property, take());
+    }
   }
   if (declared.of_instances) {
     taken.link = take();
@@ -1750,8 +1757,8 @@ auto UnitLowerer::StaticCellTypeOf(
                                      .type));
 }
 
-auto UnitLowerer::ClassFieldsOf(const hir::ClassDeclaration& declared) const
-    -> ClassFields {
+auto UnitLowerer::ClassFieldsOf(hir::ClassId cls) const -> ClassFields {
+  const hir::ClassDeclaration& declared = hir_->classes.Declaration(cls);
   // An object records one run-time class, the one it was made of, so only the
   // first class of a lineage that records one declares the member, and every
   // class extending it has it by inheritance.
@@ -1764,6 +1771,13 @@ auto UnitLowerer::ClassFieldsOf(const hir::ClassDeclaration& declared) const
     fields.properties.push_back(
         PropertyField{
             .name = property.name, .type = TranslateType(property.type)});
+  }
+  if (const auto own = class_callables_.find(cls);
+      own != class_callables_.end()) {
+    for (const auto& [property, initializer] :
+         own->second.property_initializers) {
+      fields.properties.at(property.value).initializer = initializer;
+    }
   }
   return fields;
 }
@@ -1783,8 +1797,7 @@ void UnitLowerer::StateDeclaredLayout(
   for (const hir::ClassId iface : declared.implements) {
     stated.implements.push_back(ClassIdentity(iface));
   }
-  LayOutClassFields(
-      ClassFieldsOf(declared), stated.fields, stated.named_fields);
+  LayOutClassFields(ClassFieldsOf(cls), stated.fields, stated.named_fields);
 }
 
 auto UnitLowerer::RunTimeClassMemberOf(hir::ClassId cls) const
@@ -1806,8 +1819,8 @@ auto UnitLowerer::RunTimeClassMemberOf(hir::ClassId cls) const
   // The member is where the first class's own layout places it.
   base::Arena<mir::FieldDecl, mir::FieldId> slots;
   std::vector<mir::NamedField> named;
-  const std::optional<mir::FieldId> member = LayOutClassFields(
-      ClassFieldsOf(classes.Declaration(first)), slots, named);
+  const std::optional<mir::FieldId> member =
+      LayOutClassFields(ClassFieldsOf(first), slots, named);
   if (!member.has_value()) {
     throw InternalError(
         "RunTimeClassMemberOf: the first class of a lineage recording a "
@@ -1827,7 +1840,10 @@ auto LayOutClassFields(
     named.push_back(
         mir::NamedField{
             .name = std::move(property.name),
-            .slot = slots.Add(mir::FieldDecl{.type = property.type})});
+            .slot = slots.Add(
+                mir::FieldDecl{
+                    .type = property.type,
+                    .initializer = property.initializer})});
   }
   return fields.recorded.transform([&](mir::TypeId type) {
     return slots.Add(mir::FieldDecl{.type = type});

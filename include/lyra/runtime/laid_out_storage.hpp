@@ -20,7 +20,8 @@ namespace lyra::runtime {
 // for as long as the holder lives.
 //
 // The value is built where the holder is, at its type's default, as words
-// storage fills its words; every value assigned afterwards assigns into it.
+// storage fills its words; the value a declaration gives takes its place, and
+// every value assigned afterwards assigns into it.
 class LaidOutStorage : public TailValue<LaidOutStorage> {
  public:
   using Owned = value::LaidOutValue;
@@ -73,6 +74,15 @@ class LaidOutStorage : public TailValue<LaidOutStorage> {
   }
   void AssignBytes(const void* bytes) {
     Type().Assign(this->Bytes(), bytes);
+  }
+  // Ends the value held and begins another in its place, a copy of the one at
+  // `bytes`, so what a value keeps through every assignment is the new one's.
+  void EmplaceBytes(const void* bytes) {
+    if (this->Bytes() == bytes) {
+      return;
+    }
+    Type().Destroy(this->Bytes());
+    Type().Copy(bytes, this->Bytes());
   }
   [[nodiscard]] auto AsOwned() const -> Owned {
     return ToOwned(this->Bytes());

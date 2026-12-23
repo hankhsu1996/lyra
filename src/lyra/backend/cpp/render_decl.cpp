@@ -169,16 +169,23 @@ void RenderMemberFunctionDef(
   out += "\n";
 }
 
-// Each field holds no value; statements in the constructor body give it its
-// initial value and any other setup, such as how a net resolves its drivers.
+// Each field begins as its initializer answers, or as its type does; statements
+// in the constructor body give it what the source assigns it and any other
+// setup, such as how a net resolves its drivers.
 void RenderFieldList(
     const mir::CompilationUnit& unit,
     std::span<const mir::NamedField> named_fields,
     const base::Arena<mir::FieldDecl, mir::FieldId>& fields, TargetText& out) {
   for (const mir::FieldId slot : fields.Ids()) {
-    WriteNonStaticDataMember(
-        out, CppType(unit, fields.Get(slot).type),
-        CppFieldName(named_fields, slot));
+    const mir::FieldDecl& field = fields.Get(slot);
+    const auto type = CppType(unit, field.type);
+    const auto name = CppFieldName(named_fields, slot);
+    if (field.initializer.has_value()) {
+      WriteNonStaticDataMember(
+          out, type, name, CppClassCallableName(unit, *field.initializer));
+    } else {
+      WriteNonStaticDataMember(out, type, name);
+    }
   }
 }
 
@@ -389,9 +396,8 @@ void RenderClassCallableDef(
 // It is entered on an object already created whole -- every member built by
 // the C++ constructor the class leaves implicit, and the object given its
 // class by the library function creating it -- so every step of the
-// construction, the base's included, is a
-// statement of the body, which reaches the object through its receiver as
-// every other body does.
+// construction, the base's included, is a statement of the body, which reaches
+// the object through its receiver as every other body does.
 void RenderConstructor(
     const mir::CompilationUnit& unit, UnitRenderReport& report,
     mir::CallableId ctor, DefinedAs defined, TargetText& signature,

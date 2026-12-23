@@ -310,8 +310,7 @@ class OperationBodies {
 
   // The body answering `answers`, built by `answer`, which takes the item of
   // each trait and each operation the type is called by. A step of a value's
-  // life, a bound-free conversion and an integral operator are never one of
-  // these types' own.
+  // life and an integral operator are never one of these types' own.
   template <typename Answer>
   static auto Dispatched(support::ValueOperation answers, Answer answer)
       -> mir::CallableCode {
@@ -325,9 +324,6 @@ class OperationBodies {
             },
             [&](support::BuiltinFn fn) -> mir::CallableCode {
               return answer(fn);
-            },
-            [](support::BoundFreeItem) -> mir::CallableCode {
-              NoBoundFreeBody();
             },
             [](support::ValueStep) -> mir::CallableCode {
               throw InternalError(
@@ -344,15 +340,6 @@ class OperationBodies {
     throw InternalError(
         "hir_to_mir: a type's interface declares an operation no body here is "
         "built for -- please report this as a bug");
-  }
-
-  // A bound-free conversion, which no interface declares: its body is built
-  // apart from a type's own bodies.
-  [[noreturn]] static void NoBoundFreeBody() {
-    throw InternalError(
-        "hir_to_mir: a bound-free conversion is asked of a type's own bodies, "
-        "and its body is built apart from them -- please report this as a "
-        "bug");
   }
 
   // A call of the body answering another operation of this type.

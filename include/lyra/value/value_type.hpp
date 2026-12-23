@@ -52,6 +52,17 @@ struct StepWitnessTable {
       const ValueType& type, void* value, std::uint32_t step);
 };
 
+// What a value answers about being assigned another of its type, handed the
+// type first: whether it then equals that other, as a C++ regular type's value
+// does. An array holding a queue to a bound may not, since the bound is the
+// array's own and an element past it is dropped (LRM 7.10.5). Every value of a
+// type that states none does equal it, a structure's and a union's among them,
+// whose members are held to the bounds their declarations state in every value
+// of the type.
+struct AssignmentWitnessTable {
+  bool (*admits_every_value)(const ValueType& type, const void* held);
+};
+
 // Where a type states one of its numbers: how far into the record the number
 // lies, and how many bytes it takes.
 struct StatedAt {
@@ -171,6 +182,9 @@ struct ValueWitnessTable {
   // What a value of the type answers about the part a step of a path names,
   // and nothing for a type whose value is answered as a whole.
   const StepWitnessTable* steps;
+  // What it answers about being assigned, and nothing for a type whose value
+  // always equals what it is assigned.
+  const AssignmentWitnessTable* assignment;
 };
 
 // What every witness of an operation the language does not define for its type
@@ -211,9 +225,10 @@ using TakePositionsWitness = void (*)(
 
 // The tables of the witnesses `W` states: a static member for each entry, a
 // function or a lambda taking and answering what the entry does, and, for a
-// type's table, `W::kSteps` for the parts a path's steps name. Every such
-// table the library states for its own kinds is made this way, so a witness
-// is written once and a table only lists them.
+// type's table, `W::kSteps` for the parts a path's steps name and
+// `W::kAssignment` for being assigned, each null where it states none. Every
+// such table the library states for its own kinds is made this way, so a
+// witness is written once and a table only lists them.
 template <typename W>
 inline constexpr OperationFunctions kOperationFunctionsFor{
     .equal = W::Equal,
@@ -231,7 +246,8 @@ inline constexpr ValueWitnessTable kValueWitnessTableFor{
     .destroy = W::Destroy,
     .assign = W::Assign,
     .bit_identical = W::BitIdentical,
-    .steps = W::kSteps};
+    .steps = W::kSteps,
+    .assignment = W::kAssignment};
 
 // A type as code compiled before any design existed is handed it: how much
 // storage a value of it takes, its table, and which record it opens. A library
@@ -288,6 +304,13 @@ class ValueType {
   [[nodiscard]] auto BitIdentical(const void* lhs, const void* rhs) const
       -> bool {
     return witnesses_->bit_identical(*this, lhs, rhs);
+  }
+
+  // Whether the value at `held`, assigned any value of the type, then equals
+  // that value.
+  [[nodiscard]] auto AdmitsEveryValue(const void* held) const -> bool {
+    return witnesses_->assignment == nullptr ||
+           witnesses_->assignment->admits_every_value(*this, held);
   }
 
   // Whether the type answers the part a step of a path names, and the part

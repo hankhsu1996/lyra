@@ -46,6 +46,13 @@ namespace lyra::lowering::hir_to_mir {
 // explicit initializer expression: the SV "no initializer means LRM default"
 // sugar is decomposed into a primitive Expr at the HIR-to-MIR boundary so
 // downstream layers see one shape (an Expr) instead of two.
+//
+// `bounds` is what an array of the type is held to for as long as it lives
+// (LRM 7.10.5): the bounds of the container it is an element of, say. Where
+// none is given the value is a temporary no declaration bounds.
+[[nodiscard]] auto BuildDefaultValueExpr(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId type,
+    mir::ExprId bounds) -> mir::Expr;
 [[nodiscard]] auto BuildDefaultValueExpr(
     const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId type)
     -> mir::Expr;
@@ -58,10 +65,26 @@ namespace lyra::lowering::hir_to_mir {
     const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId type)
     -> std::expected<mir::Expr, std::string_view>;
 
-// The same for a type named as the source layer names it.
+// The same for a type named as the source layer names it, whose declaration
+// bounds what the value holds.
 [[nodiscard]] auto BuildDefaultValueFromHir(
     const UnitLowerer& unit_lowerer, mir::Builder block, hir::TypeId hir_type)
     -> mir::Expr;
+
+// `value` made anew held to `bounds`: as much of it as they admit (LRM 7.10.5),
+// whatever `value` was built with, as C++'s copy constructor told an allocator
+// makes a vector that keeps another. It is `value` itself where its type has no
+// queue to bound.
+[[nodiscard]] auto BuildBoundedValue(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId value,
+    mir::ExprId bounds) -> mir::ExprId;
+
+// The same for what a declaration at `hir_type` holds: what a variable, a
+// formal, a return value or a member starts as where its initial value is
+// given.
+[[nodiscard]] auto BuildDeclaredValue(
+    const UnitLowerer& unit_lowerer, mir::Builder block, hir::TypeId hir_type,
+    mir::ExprId value) -> mir::ExprId;
 
 // LRM Table 7-1's unpacked-struct row, as a value of `structure`: each member
 // at the initial value its declaration assigns (LRM 7.2.2), and at the value

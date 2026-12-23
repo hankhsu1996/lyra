@@ -167,7 +167,9 @@ auto BuildTextRead(
   auto& unit = process.Owner().Unit();
   const CompletionLayout layout = BuildCompletionLayout(
       {CalleeFormal{
-          .direction = hir::ParamDirection::kOutput, .type = destination_type}},
+          .direction = hir::ParamDirection::kOutput,
+          .type = destination_type,
+          .source_type = destination.source_type}},
       unit.builtins.int_type);
   const mir::TypeId payload = CompletionPayloadType(unit, layout.components);
   const std::array writebacks{CompletionWriteback{
@@ -234,7 +236,8 @@ auto LowerFileReadMemory(
   auto named = NameMemory(process, step_frame, dest_hir);
   if (!named) return std::unexpected(std::move(named.error()));
   auto changed = ReadThenWrite(
-      unit, step_frame, MemoryWriteTarget(unit_lowerer, named->path, dest_hir));
+      unit_lowerer, step_frame,
+      MemoryWriteTarget(unit_lowerer, named->path, dest_hir));
   if (!changed) return std::unexpected(std::move(changed.error()));
 
   const std::vector<hir::ExprId> head = RequiredLeadingOperands(call, 2);
@@ -385,14 +388,15 @@ auto LowerFileReadCall(
 
   auto dest_or = LowerLvalue(process, dest_hir, step_frame);
   if (!dest_or) return std::unexpected(std::move(dest_or.error()));
-  auto dest =
-      ReadThenWrite(unit_lowerer.Unit(), step_frame, *std::move(dest_or));
+  auto dest = ReadThenWrite(unit_lowerer, step_frame, *std::move(dest_or));
   if (!dest) return std::unexpected(std::move(dest.error()));
   auto fd_or = BuildMachineIntOperand(process, step_frame, head[1]);
   if (!fd_or) return std::unexpected(std::move(fd_or.error()));
   const CompletionLayout layout = BuildCompletionLayout(
       {CalleeFormal{
-          .direction = hir::ParamDirection::kInOut, .type = dest_type}},
+          .direction = hir::ParamDirection::kInOut,
+          .type = dest_type,
+          .source_type = dest_hir.type}},
       unit.builtins.int_type);
   const mir::TypeId payload = CompletionPayloadType(unit, layout.components);
   const std::array writebacks{CompletionWriteback{

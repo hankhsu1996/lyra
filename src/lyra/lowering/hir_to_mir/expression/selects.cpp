@@ -98,8 +98,8 @@ auto OneElementStep(mir::ExprId position, mir::TypeId part_type)
       .to = StepToElement{.position = position}, .part_type = part_type};
 }
 
-// The two positions bounding a queue's slice, lowest first.
-struct QueueBounds {
+// The two positions a queue's slice runs between, both in it, lowest first.
+struct QueueWindow {
   mir::ExprId lo;
   mir::ExprId hi;
 };
@@ -110,12 +110,12 @@ struct QueueBounds {
 template <ExprLowerer Lowerer>
 auto QueueSpan(
     Lowerer& lowerer, WalkFrame frame, hir::ExprId base, hir::ExprId width,
-    bool up) -> diag::Result<QueueBounds> {
+    bool up) -> diag::Result<QueueWindow> {
   mir::Builder block = frame.Builder();
   auto base_or = lowerer.LowerExpr(lowerer.HirExprs().Get(base), frame);
   if (!base_or) return std::unexpected(std::move(base_or.error()));
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  // The base is one bound and the other is counted from it, so the position it
+  // The base is one end and the other is counted from it, so the position it
   // names is evaluated once and both read that.
   const mir::ExprId base_id = EvaluatedOnce(
       frame, BuildOrdinalPosition(unit, block, block.Add(*std::move(base_or))));
@@ -123,11 +123,11 @@ auto QueueSpan(
   if (!width_or) return std::unexpected(std::move(width_or.error()));
   const mir::ExprId width_id = block.Add(*std::move(width_or));
   const mir::ExprId other = BuildSpanEnd(unit, block, base_id, width_id, up);
-  return up ? QueueBounds{.lo = base_id, .hi = other}
-            : QueueBounds{.lo = other, .hi = base_id};
+  return up ? QueueWindow{.lo = base_id, .hi = other}
+            : QueueWindow{.lo = other, .hi = base_id};
 }
 
-// A queue's slice is bounded by two positions, which the running program can
+// A queue's slice runs between two positions, which the running program can
 // move (`$`, LRM 7.10.1), so how many elements it takes is the queue's to work
 // out.
 template <ExprLowerer Lowerer>
@@ -136,9 +136,9 @@ auto QueueSliceStep(
     mir::TypeId result_type) -> diag::Result<DescentStep> {
   mir::Builder block = frame.Builder();
   const mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  auto queue_bounds = std::visit(
+  auto window = std::visit(
       Overloaded{
-          [&](const hir::RangeConstantBounds& c) -> diag::Result<QueueBounds> {
+          [&](const hir::RangeConstantBounds& c) -> diag::Result<QueueWindow> {
             auto lo =
                 lowerer.LowerExpr(lowerer.HirExprs().Get(c.left_bound), frame);
             if (!lo) return std::unexpected(std::move(lo.error()));
@@ -147,7 +147,7 @@ auto QueueSliceStep(
             auto hi =
                 lowerer.LowerExpr(lowerer.HirExprs().Get(c.right_bound), frame);
             if (!hi) return std::unexpected(std::move(hi.error()));
-            return QueueBounds{
+            return QueueWindow{
                 .lo = lo_id,
                 .hi = BuildOrdinalPosition(
                     unit, block, block.Add(*std::move(hi)))};
@@ -160,11 +160,9 @@ auto QueueSliceStep(
           },
       },
       bounds);
-  if (!queue_bounds) return std::unexpected(std::move(queue_bounds.error()));
+  if (!window) return std::unexpected(std::move(window.error()));
   return DescentStep{
-      .to =
-          StepToQueueWindow{
-              .lowest = queue_bounds->lo, .highest = queue_bounds->hi},
+      .to = StepToQueueWindow{.lowest = window->lo, .highest = window->hi},
       .part_type = result_type};
 }
 

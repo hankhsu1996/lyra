@@ -226,11 +226,10 @@ void GiveElementsNewEvents(
 auto BuildDeclaredInitialValue(
     UnitLowerer& unit_lowerer, const WalkFrame& frame, hir::TypeId type)
     -> mir::ExprId {
-  mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder block = frame.Builder();
   const mir::TypeId value_type = unit_lowerer.TranslateType(type);
   const mir::ExprId default_value =
-      block.Add(BuildDefaultValueExpr(unit, block, value_type));
+      block.Add(BuildDefaultValueFromHir(unit_lowerer, block, type));
   if (!HoldsADeclaredEvent(unit_lowerer.Hir(), type)) {
     return default_value;
   }

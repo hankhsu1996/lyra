@@ -1,5 +1,6 @@
 #include "lyra/lir/function.hpp"
 
+#include <optional>
 #include <string_view>
 #include <variant>
 #include <vector>
@@ -7,7 +8,10 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/lir/compilation_unit.hpp"
+#include "lyra/lir/type.hpp"
 #include "lyra/lir/type_id.hpp"
+#include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/library_decl.hpp"
 
 namespace lyra::lir {
 
@@ -158,7 +162,14 @@ auto CallCanUnwind(
           },
           // Building a value held as the address it is handed runs nothing.
           [&](const ConstructTarget&) {
-            return !unit.types.Get(answer).IsOwnedStorageAddress();
+            const Type& built = unit.types.Get(answer);
+            if (const auto* library = built.As<LibraryType>()) {
+              const std::optional<support::LibraryConstructor> entered =
+                  support::DeclarationOf(library->decl).constructor;
+              return !entered.has_value() ||
+                     support::RuntimeEntryOf(entered->entry).can_unwind;
+            }
+            return !built.Is<ArrayType>() && !built.IsOwnedStorageAddress();
           },
           [](const CreationTarget&) { return false; },
           // Landing, answering the part and telling what moved only move

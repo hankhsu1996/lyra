@@ -55,6 +55,7 @@ struct IntegralWitnesses {
   // A packed value's bits are no storage of their own (LRM 7.4.1), so no path
   // steps into an integral value.
   static constexpr const StepWitnessTable* kSteps = nullptr;
+  static constexpr const AssignmentWitnessTable* kAssignment = nullptr;
 };
 
 // The language's operations on an integral value, each reading the shape off

@@ -144,13 +144,6 @@ auto Type::Hash::operator()(const Type& type) const -> std::size_t {
               std::visit(
                   Overloaded{
                       [&](TypeId type) { HashId(seed, type); },
-                      [&](const support::QueueBound& bound) {
-                        HashField(seed, bound.index());
-                        if (const auto* most =
-                                std::get_if<support::BoundedQueue>(&bound)) {
-                          HashField(seed, most->count);
-                        }
-                      },
                       [&](support::Mutability mutability) {
                         HashEnum(seed, mutability);
                       }},
@@ -643,6 +636,16 @@ auto IsExpandedIntegral(const TypePool& types, TypeId type) -> bool {
 auto IsLaidOutContainer(const TypePool& types, TypeId type) -> bool {
   const auto* library = types.Get(type).As<LibraryType>();
   return library != nullptr && support::IsLaidOutByItsType(library->decl);
+}
+
+auto HasQueueDimension(const TypePool& types, TypeId type) -> bool {
+  for (std::optional<TypeId> dimension = type; dimension.has_value();
+       dimension = types.Get(*dimension).ContainerElementType()) {
+    if (types.Get(*dimension).IsDeclaredBy(support::LibraryDecl::kQueue)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 auto StructuralOperationsTypeOf(const Type& type)

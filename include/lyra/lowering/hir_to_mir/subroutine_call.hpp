@@ -37,13 +37,14 @@ class UnitLowerer;
 // takes by reference, so a default answering a place may answer one of these.
 // A formal handed a value holds it in a local of the call, read for the
 // callee; a formal bound by reference is held as that reference; and a formal
-// the call hands nothing holds what it starts as, an `output`'s starting value
-// (LRM 13.3.2). A call that leaves nothing to a default holds nothing.
+// the call hands nothing holds what a variable declared at its type starts as,
+// an `output`'s starting value (LRM 13.3.2). A call that leaves nothing to a
+// default holds nothing.
 class HeldActuals {
  public:
   HeldActuals(
-      const mir::CompilationUnit& unit, std::size_t positions, bool omits_any)
-      : unit_(&unit), omits_any_(omits_any) {
+      const UnitLowerer& unit_lowerer, std::size_t positions, bool omits_any)
+      : unit_lowerer_(&unit_lowerer), omits_any_(omits_any) {
     if (omits_any) earlier_.resize(positions);
   }
 
@@ -54,7 +55,7 @@ class HeldActuals {
       const WalkFrame& frame, std::size_t position, mir::ExprId reference)
       -> mir::ExprId;
   void HoldStartValue(
-      const WalkFrame& frame, std::size_t position, mir::TypeId type);
+      const WalkFrame& frame, std::size_t position, hir::TypeId formal);
 
   // What the positions before `position` hold.
   [[nodiscard]] auto Before(std::size_t position) const
@@ -63,7 +64,7 @@ class HeldActuals {
   }
 
  private:
-  const mir::CompilationUnit* unit_;
+  const UnitLowerer* unit_lowerer_;
   bool omits_any_;
   std::vector<mir::ExprId> earlier_;
 };
@@ -188,16 +189,19 @@ auto ResolveBodiesEntered(
     Lowerer& lowerer, const WalkFrame& frame, hir::ExprId call)
     -> diag::Result<std::vector<ResolvedCallee>>;
 
-// Emits into `frame` the argument an `input` or a `ref` formal of `type` is
-// handed for `actual`: its value, or what it designates (LRM 13.5.2), which is
-// the whole of a variable or a class property or a part of one, so a write
-// through the formal is a write of what holds that storage, told to whoever
-// waits on it when it lands. A formal generic over a type takes the actual seen
-// as any. A return binds its value to the result the same way.
+// Emits into `frame` the argument an `input` or a `ref` formal declared at
+// `formal` is handed for `actual`: its value, or what it designates (LRM
+// 13.5.2), which is the whole of a variable or a class property or a part of
+// one, so a write through the formal is a write of what holds that storage,
+// told to whoever waits on it when it lands. A value is what the formal holds
+// once it is assigned, so the call makes it and the callee takes it as it is,
+// as C++ initializes a parameter in the calling function ([expr.call]). A
+// formal generic over a type takes the actual seen as any. A return binds its
+// value to the result the same way.
 template <ExprLowerer Lowerer>
 auto EmitBoundActual(
     Lowerer& lowerer, const WalkFrame& frame, const hir::Expr& actual,
-    Passing passing, mir::TypeId type) -> diag::Result<mir::ExprId>;
+    Passing passing, hir::TypeId formal) -> diag::Result<mir::ExprId>;
 
 // Emits into `frame` the arguments a construction of `cls` is entered with
 // (LRM 8.7) for `actuals`, each bound by its formal's direction as a call

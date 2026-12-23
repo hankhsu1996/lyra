@@ -325,8 +325,7 @@ auto ExternStorageType(mir::CompilationUnit& unit, const ExternBinding& binding)
     case hir::ExternForm::kExtern:
       return binding.handle;
     case hir::ExternForm::kExternForkJoin:
-      return mir::QueueOf(
-          unit.types, binding.handle, support::UnboundedQueue{});
+      return mir::QueueOf(unit.types, binding.handle);
   }
   throw InternalError("hir_to_mir: unknown ExternForm");
 }

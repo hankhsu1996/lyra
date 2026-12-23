@@ -18,6 +18,7 @@
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/entry_walk.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
+#include "lyra/lowering/hir_to_mir/queue_bounds.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/value_operations.hpp"
@@ -665,8 +666,9 @@ auto PartBodyBuilder::Write() -> mir::CallableCode {
 
 }  // namespace
 
-auto PartBodyOf(UnitLowerer& owner, hir::TypeId type, PartBody body)
+auto PartBodyOf(UnitLowerer& owner, hir::TypeId declared, PartBody body)
     -> mir::CallableId {
+  const hir::TypeId type = CanonicalTypeUpToBounds(owner, declared);
   return owner.GetOrCreateCallable(
       owner.PartBodiesByType(), std::pair{type, body},
       [&]() -> mir::CallableCode {

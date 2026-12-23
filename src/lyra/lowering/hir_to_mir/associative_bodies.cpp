@@ -172,9 +172,6 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
                       }},
                   trait_item);
             },
-            [](support::BoundFreeItem) -> mir::CallableCode {
-              NoBoundFreeBody();
-            },
             [&](support::BuiltinFn fn) -> mir::CallableCode {
               return OperationBodyOf(fn).build(*this, source);
             }},
@@ -503,9 +500,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
                       return at.LocalPlace(mapped, result);
                     },
                     [&](mir::Builder at) { return IndexOfEntry(at, entry); },
-                    [&](mir::Builder at) {
-                      return at.ReadLocal(held, mapped_element);
-                    });
+                    body.ReadLocal(held, mapped_element));
               });
           block.AppendStmt(
               mir::ReturnStmt{.value = AnsweredLocal(block, mapped, result)});
@@ -587,13 +582,27 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
             pointer));
   }
 
+  // The bounds the array the place `array` names is held to (LRM 7.10.5), and
+  // the same named afresh for each use in a block.
+  auto BoundsOf(mir::Builder block, mir::ExprId array) -> mir::ExprId {
+    return block.Read(
+        mir::LibraryRecordMemberPlace(
+            Unit(), block, array, &value::AssociativeArrayCore::bounds));
+  }
+  template <typename ArrayAt>
+  auto BoundsAtEachUse(ArrayAt array) {
+    return [this, array](mir::Builder at) { return BoundsOf(at, array(at)); };
+  }
+
   // An entry of the array the place `array(block)` names, its index a copy of
-  // what `index(block)` names and its element `element(block)` builds, made
-  // and committed; where its element lies.
-  template <typename ArrayAt, typename IndexAt, typename ElementValue>
+  // what `index(block)` names and its element holding `value`, made and
+  // committed; where its element lies.
+  template <typename ArrayAt, typename IndexAt>
   auto Committed(
       mir::CallableCode& code, mir::Builder block, ArrayAt array, IndexAt index,
-      ElementValue element) -> mir::LocalId {
+      mir::ExprId value) -> mir::LocalId {
+    const mir::ExprId element =
+        BoundedElement(block, BoundsAtEachUse(array), value);
     const mir::TypeId address = Address(support::Mutability::kMutable);
     const mir::LocalId entry = Declared(
         code, block, address,
@@ -610,25 +619,27 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
                      return at.AsValue(Unit().types, index(at));
                    }));
     Statement(
-        block,
-        BuiltAt(
-            block, block.ReadLocal(entry, address), ElementType(), element));
+        block, BuiltAt(
+                   block, block.ReadLocal(entry, address), ElementType(),
+                   [&](mir::Builder) { return element; }));
     CoreStatement(
         block, support::BuiltinFn::kAssociativeArrayCommit, array(block),
         {block.ReadLocal(entry, address)});
     return entry;
   }
 
-  // LRM Table 7-1: an array of no entries, told its index kind and the
-  // records of its index and element types.
+  // LRM Table 7-1: an array of no entries, told its index kind, the records of
+  // its index and element types, and the bounds it is held to.
   auto Default() -> mir::CallableCode {
-    return Body(
+    return BodyOf(
         support::DefaultItem::kDeclaredDefault,
-        [&](mir::Builder block, const std::vector<mir::LocalId>&) {
-          return Empty(block);
+        [&](mir::CallableCode& code, mir::Builder block,
+            const std::vector<mir::LocalId>& p) {
+          return Empty(
+              block, block.ReadLocal(p[0], code.locals.Get(p[0]).type));
         });
   }
-  auto Empty(mir::Builder block) -> mir::ExprId {
+  auto Empty(mir::Builder block, mir::ExprId bounds) -> mir::ExprId {
     const auto record = [&](mir::TypeId of) {
       return TypeRecordOf(Unit(), block, of);
     };
@@ -639,79 +650,89 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
             std::nullopt, {WholeType()},
             {mir::BuildMachineIntLiteral(
                  Unit(), block, static_cast<std::int64_t>(kind_)),
-             record(index_), record(ElementType())},
+             record(index_), record(ElementType()), bounds},
             WholeType()));
   }
 
+  // A local holding what an array held to `bounds` holds once the array the
+  // parameter `source` refers to is assigned to it: the value a `default:`
+  // clause gave that array and each of its entries, in order.
+  auto DeclareCopyWithBounds(
+      mir::CallableCode& code, mir::Builder block, mir::ExprId bounds,
+      mir::LocalId source) -> mir::LocalId {
+    const mir::LocalId made =
+        Declared(code, block, WholeType(), Empty(block, bounds));
+    const auto into = [&](mir::Builder at) {
+      return at.LocalPlace(made, WholeType());
+    };
+    const auto from = [&](mir::Builder at) { return Read(at, source); };
+    const mir::TypeId stated_pointer =
+        ElementPointer(support::Mutability::kReadOnly);
+    const mir::LocalId stated = StatedDefaultOf(code, block, from(block));
+    mir::Block given;
+    mir::Builder given_builder = block.Into(given);
+    SetDefaultTo(
+        given_builder, into,
+        given_builder.Deref(
+            Unit().types, given_builder.ReadLocal(stated, stated_pointer),
+            ElementType()));
+    block.AppendIfThen(
+        IsSome(block, block.ReadLocal(stated, stated_pointer)),
+        std::move(given));
+    ForEachEntry(code, block, from, [&](mir::Builder body, mir::LocalId entry) {
+      const mir::TypeId address = Address(support::Mutability::kMutable);
+      Committed(
+          code, body, into,
+          [&](mir::Builder at) {
+            return IndexOf(at, from(at), at.ReadLocal(entry, address));
+          },
+          body.AsValue(
+              Unit().types, ElementOf(
+                                body, body.ReadLocal(entry, address),
+                                support::Mutability::kReadOnly)));
+    });
+    return made;
+  }
+
   // LRM 7.9.9: a copy of the array the parameter refers to, answered as a
-  // value, as Rust's `Clone::clone` answers one: an array of no entries, then
-  // the value a `default:` clause gave it and each entry copied in order.
+  // value, as Rust's `Clone::clone` answers one, held to what it is held to.
   auto Copy() -> mir::CallableCode {
     return Defined(
         Declaration(support::ValueStep::kCopy),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          const mir::LocalId made =
-              Declared(code, block, WholeType(), Empty(block));
-          const auto into = [&](mir::Builder at) {
-            return at.LocalPlace(made, WholeType());
-          };
-          const auto from = [&](mir::Builder at) { return Read(at, p[0]); };
-          const mir::TypeId stated_pointer =
-              ElementPointer(support::Mutability::kReadOnly);
-          const mir::LocalId stated = StatedDefaultOf(code, block, from(block));
-          mir::Block given;
-          mir::Builder given_builder = block.Into(given);
-          SetDefaultTo(given_builder, into, [&](mir::Builder at) {
-            return at.Deref(
-                Unit().types, at.ReadLocal(stated, stated_pointer),
-                ElementType());
-          });
-          block.AppendIfThen(
-              IsSome(block, block.ReadLocal(stated, stated_pointer)),
-              std::move(given));
-          ForEachEntry(
-              code, block, from, [&](mir::Builder body, mir::LocalId entry) {
-                const mir::TypeId address =
-                    Address(support::Mutability::kMutable);
-                Committed(
-                    code, body, into,
-                    [&](mir::Builder at) {
-                      return IndexOf(
-                          at, from(at), at.ReadLocal(entry, address));
-                    },
-                    [&](mir::Builder at) {
-                      return at.AsValue(
-                          Unit().types, ElementOf(
-                                            at, at.ReadLocal(entry, address),
-                                            support::Mutability::kReadOnly));
-                    });
-              });
+          const mir::LocalId made = DeclareCopyWithBounds(
+              code, block, BoundsOf(block, Read(block, p[0])), p[0]);
           block.AppendStmt(
-              mir::ReturnStmt{
-                  .value = block.Add(
-                      mir::Expr{
-                          .data =
-                              mir::MoveExpr{
-                                  .operand =
-                                      block.LocalPlace(made, WholeType())},
-                          .type = WholeType()})});
+              mir::ReturnStmt{.value = TakenOutOf(block, made, WholeType())});
+        });
+  }
+
+  // The same, held to the bounds the second parameter holds (LRM 7.10.5).
+  auto CopyWithBounds() -> mir::CallableCode {
+    return Defined(
+        Declaration(support::BuiltinFn::kCopyWithBounds),
+        [&](mir::CallableCode& code, mir::Builder block,
+            const std::vector<mir::LocalId>& p) {
+          const mir::LocalId made = DeclareCopyWithBounds(
+              code, block, block.ReadLocal(p[1], code.locals.Get(p[1]).type),
+              p[0]);
+          block.AppendStmt(
+              mir::ReturnStmt{.value = TakenOutOf(block, made, WholeType())});
         });
   }
 
   // LRM 7.9.9: the array written over clears its entries and takes a copy of
-  // each of the source's; a copy is made first, so writing an array over
-  // itself copies its entries before ending them, and the array then takes
-  // the copy's entries as its own.
+  // each of the source's, as much of it as its own bounds admit (LRM 7.10.5);
+  // the copy is made first, so writing an array over itself copies its entries
+  // before ending them, and the array then takes the copy's entries as its own.
   auto Assign() -> mir::CallableCode {
     return Defined(
         Declaration(support::ValueStep::kAssign),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          const mir::LocalId made = Declared(
-              code, block, WholeType(),
-              Own(block, support::ValueStep::kCopy, Read(block, p[1]), {},
-                  WholeType()));
+          const mir::LocalId made = DeclareCopyWithBounds(
+              code, block, BoundsOf(block, Written(block, p[0])), p[1]);
           CoreStatement(
               block, support::BuiltinFn::kAssociativeArrayAdopt,
               Written(block, p[0]),
@@ -745,16 +766,17 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
   }
 
   // The value a `default:` clause gives the array the place `array(block)`
-  // names set to a copy of what `value(block)` names (LRM 7.9.11).
-  template <typename ArrayAt, typename ValueAt>
-  void SetDefaultTo(mir::Builder block, ArrayAt array, ValueAt value) {
+  // names set to a copy of what the place `source` names (LRM 7.9.11).
+  template <typename ArrayAt>
+  void SetDefaultTo(mir::Builder block, ArrayAt array, mir::ExprId source) {
+    const mir::ExprId element = BoundedElement(
+        block, BoundsAtEachUse(array), block.AsValue(Unit().types, source));
     const mir::TypeId address = Address(support::Mutability::kMutable);
     const mir::ExprId storage = CoreAddress(
         block, support::BuiltinFn::kAssociativeArrayPrepareDefault,
         array(block), {});
     const mir::ExprId built = BuiltAt(
-        block, storage, ElementType(),
-        [&](mir::Builder at) { return at.AsValue(Unit().types, value(at)); });
+        block, storage, ElementType(), [&](mir::Builder) { return element; });
     CoreStatement(
         block, support::BuiltinFn::kAssociativeArraySetDefault, array(block),
         {CastTo(block, built, address)});
@@ -901,13 +923,11 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
           const mir::LocalId made = Committed(
               code, block, array,
               [&](mir::Builder at) { return IndexAt(at, p[1]); },
-              [&](mir::Builder at) {
-                return at.AsValue(
-                    Unit().types,
-                    at.Deref(
-                        Unit().types, at.ReadLocal(absent, absent_pointer),
-                        ElementType()));
-              });
+              block.AsValue(
+                  Unit().types,
+                  block.Deref(
+                      Unit().types, block.ReadLocal(absent, absent_pointer),
+                      ElementType())));
           block.AppendStmt(
               mir::ReturnStmt{
                   .value = FoundElement(
@@ -1250,9 +1270,7 @@ class AssociativeBodies : public ArrayMethodBodies<AssociativeBodies> {
             const std::vector<mir::LocalId>& p) {
           SetDefaultTo(
               block, [&](mir::Builder at) { return Written(at, p[0]); },
-              [&](mir::Builder at) {
-                return Referent(at, p[1], ElementType());
-              });
+              Referent(block, p[1], ElementType()));
         });
   }
 
@@ -1691,6 +1709,11 @@ struct AssociativeOperationBodies {
        .build =
            [](AssociativeBodies& b, const mir::TypeOperationTarget&) {
              return b.SetStatedDefault();
+           }},
+      {.name = support::BuiltinFn::kCopyWithBounds,
+       .build =
+           [](AssociativeBodies& b, const mir::TypeOperationTarget&) {
+             return b.CopyWithBounds();
            }},
   });
 

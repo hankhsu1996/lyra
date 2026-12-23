@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <tuple>
 #include <type_traits>
@@ -68,31 +69,107 @@ struct Recycler {
   }
 };
 
+// How many elements a queue may hold (LRM 7.10.5) as the declaration of the
+// array it is or lies in states it: an array's own limit, which only a queue's
+// can be less than every count, and what each element of it that is an array is
+// declared with. Every array holds the one it was built with, and neither a
+// write to it nor taking over another's elements changes that, as a C++
+// container keeps its allocator where the allocator does not propagate on an
+// assignment. `element` is null where no array lies below that a limit could
+// apply to, and nothing reads it there.
+struct QueueBounds {
+  std::int64_t max_size;
+  const QueueBounds* element;
+
+  // What `max_size` is where nothing limits how many there may be.
+  static constexpr std::int64_t kUnboundedSize =
+      std::numeric_limits<std::int64_t>::max();
+
+  // Each member, in the order it is declared, and the one at position `N`,
+  // which generated code reaches a member by.
+  template <typename Self>
+  static auto Tie(Self& self) noexcept {
+    return std::tie(self.max_size, self.element);
+  }
+  template <std::size_t N>
+  auto Component() noexcept -> auto& {
+    return std::get<N>(Tie(*this));
+  }
+  template <std::size_t N>
+  [[nodiscard]] auto Component() const noexcept -> const auto& {
+    return std::get<N>(Tie(*this));
+  }
+};
+
+// The bounds of an array no declaration limits, however deep it is, which
+// generated code names by this name where it builds one of a type alone.
+extern "C" {
+extern const QueueBounds lyra_rt_unbounded;
+}
+
+// Whether two arrays of one type built with `left` and `right` are held to the
+// same limits at every depth.
+[[nodiscard]] constexpr auto SameBounds(
+    const QueueBounds* left, const QueueBounds* right) -> bool {
+  while (left != right && left != nullptr && right != nullptr) {
+    if (left->max_size != right->max_size) {
+      return false;
+    }
+    left = left->element;
+    right = right->element;
+  }
+  return true;
+}
+
+// Whether an array built with `bounds` may hold every element a value of its
+// type holds, at every depth.
+[[nodiscard]] constexpr auto IsUnbounded(const QueueBounds* bounds) -> bool {
+  while (bounds != nullptr && bounds != &lyra_rt_unbounded) {
+    if (bounds->max_size != QueueBounds::kUnboundedSize) {
+      return false;
+    }
+    bounds = bounds->element;
+  }
+  return true;
+}
+
 // A queue (LRM 7.10): each element in storage of its own that never moves
 // while it is in the queue, and the order held as a ring of their addresses,
 // so the element at position `i` lies at `ring[(head + i) & mask]`. The ring's
 // length is `mask + 1`, a power of two, and an empty queue may hold no ring at
 // all. Its elements' storage comes from `recycler`, the run's recycler for
-// storage of its element's size. Nothing in it depends on the element type.
+// storage of its element's size, and it holds at most `bounds->max_size` of
+// them. Nothing in it depends on the element type.
 struct QueueCore {
   void** ring;
   std::uint64_t mask;
   std::uint64_t head;
   std::uint64_t count;
   Recycler* recycler;
+  const QueueBounds* bounds;
 
-  // The kind of value a queue is, and how many elements it holds, which a
-  // library template holding a value of any type asks of it.
+  // The kind of value a queue is, how many elements it holds and how many it
+  // may, which a library template holding a value of any type asks of it.
   static constexpr ValueTypeKind kKind = ValueTypeKind::kQueue;
   [[nodiscard]] auto Count() const noexcept -> std::size_t {
     return count;
+  }
+  [[nodiscard]] auto MaxSize() const noexcept -> std::int64_t {
+    return bounds->max_size;
+  }
+  // Whether the queue, assigned any other of its type, then equals it, which
+  // one that drops what its bounds do not admit does not (LRM 7.10.5).
+  [[nodiscard]] auto AdmitsEveryValue() const -> bool {
+    return IsUnbounded(bounds);
   }
 
   // Each member, in the order it is declared, and the one at position `N`,
   // which generated code reaches a member by.
   template <typename Self>
   static auto Tie(Self& self) noexcept {
-    return std::tie(self.ring, self.mask, self.head, self.count, self.recycler);
+    return std::tie(
+        self.ring, self.mask, self.head, self.count, self.recycler,
+        self.bounds);
   }
   template <std::size_t N>
   auto Component() noexcept -> auto& {
@@ -106,24 +183,36 @@ struct QueueCore {
 
 // A dynamic array (LRM 7.5): its elements one after another, the one at index
 // `i` at `data + i * size`, where `size` is the element type's. An array of no
-// elements may hold no storage.
+// elements may hold no storage. Nothing limits its own count, so of `bounds`
+// it reads only what its elements are declared with.
 struct DynamicArrayCore {
   void* data;
   std::uint64_t count;
   const ValueType* element;
+  const QueueBounds* bounds;
 
-  // The kind of value a dynamic array is, and how many elements it holds,
-  // which a library template holding a value of any type asks of it.
+  // The kind of value a dynamic array is, how many elements it holds and how
+  // many it may, which a library template holding a value of any type asks of
+  // it.
   static constexpr ValueTypeKind kKind = ValueTypeKind::kDynamicArray;
   [[nodiscard]] auto Count() const noexcept -> std::size_t {
     return count;
+  }
+  [[nodiscard]] static constexpr auto MaxSize() noexcept -> std::int64_t {
+    return QueueBounds::kUnboundedSize;
+  }
+  // Whether the array, assigned any other of its type, then equals it, which
+  // one whose elements drop what their bounds do not admit does not (LRM
+  // 7.10.5).
+  [[nodiscard]] auto AdmitsEveryValue() const -> bool {
+    return IsUnbounded(bounds);
   }
 
   // Each member, in the order it is declared, and the one at position `N`,
   // which generated code reaches a member by.
   template <typename Self>
   static auto Tie(Self& self) noexcept {
-    return std::tie(self.data, self.count, self.element);
+    return std::tie(self.data, self.count, self.element, self.bounds);
   }
   template <std::size_t N>
   auto Component() noexcept -> auto& {
@@ -152,13 +241,15 @@ enum class IndexKind : std::uint32_t {
 // storage of its own that never moves while the entry is in the array, and
 // how many there are. What a read of an absent index answers is the value a
 // `default:` clause gave the array (LRM 7.9.11), where one did, and the
-// element type's default otherwise.
+// element type's default otherwise. Nothing limits its own count, so of
+// `bounds` it reads only what its elements are declared with.
 struct AssociativeArrayCore {
   void* entries;
   std::uint64_t count;
   const ValueType* element;
   const ValueType* index;
   void* stated_default;
+  const QueueBounds* bounds;
   IndexKind kind;
 
   // The kind of value an associative array is, and how many entries it
@@ -167,6 +258,12 @@ struct AssociativeArrayCore {
   [[nodiscard]] auto Count() const noexcept -> std::size_t {
     return count;
   }
+  // Whether the array, assigned any other of its type, then equals it, which
+  // one whose elements drop what their bounds do not admit does not (LRM
+  // 7.10.5).
+  [[nodiscard]] auto AdmitsEveryValue() const -> bool {
+    return IsUnbounded(bounds);
+  }
 
   // Each member, in the order it is declared, and the one at position `N`,
   // which generated code reaches a member by.
@@ -174,7 +271,7 @@ struct AssociativeArrayCore {
   static auto Tie(Self& self) noexcept {
     return std::tie(
         self.entries, self.count, self.element, self.index, self.stated_default,
-        self.kind);
+        self.bounds, self.kind);
   }
   template <std::size_t N>
   auto Component() noexcept -> auto& {
@@ -194,6 +291,17 @@ static_assert(std::is_trivially_copyable_v<DynamicArrayCore>);
 static_assert(std::is_standard_layout_v<AssociativeArrayCore>);
 static_assert(std::is_trivially_copyable_v<AssociativeArrayCore>);
 
+// What an array of each kind whose size changes at run time answers about being
+// assigned, which it reads off its own bounds. The table of every type of the
+// kind names the kind's.
+extern "C" {
+extern const AssignmentWitnessTable lyra_rt_queue_assignment_witness_table;
+extern const AssignmentWitnessTable
+    lyra_rt_dynamic_array_assignment_witness_table;
+extern const AssignmentWitnessTable
+    lyra_rt_associative_array_assignment_witness_table;
+}
+
 // Fresh storage from `recycler`, whose free list is empty: the next piece of
 // its page, a new page taken first where that one is used up. A free piece
 // holds the link to the next one in its first word, over whatever it holds in
@@ -201,18 +309,21 @@ static_assert(std::is_trivially_copyable_v<AssociativeArrayCore>);
 // it.
 [[nodiscard]] auto RecyclerAllocate(Recycler* recycler) -> void*;
 
-// A queue of no elements of `element`, its storage from the run's recycler
-// for that element. What a queue does with its elements -- taking storage for
-// one, building it, letting it go, holding the queue to its bound -- is the
-// queue type's own code; the functions below move the addresses in its ring
-// and nothing else, and the lease, which ends an element its queue let go of,
-// is handed the element's type, which the queue does not keep.
-[[nodiscard]] auto QueueConstruct(const ValueType* element) -> QueueCore;
-// Takes what `from` holds into `out`, which holds nothing, leaving `from`
-// holding nothing, which ending does nothing with.
+// A queue of no elements of `element`, declared with `bounds`, its storage from
+// the run's recycler for that element. What a queue does with its elements --
+// taking storage for one, building it, letting it go, holding the queue to its
+// bound -- is the queue type's own code; the functions below move the
+// addresses in its ring and nothing else, and the lease, which ends an element
+// its queue let go of, is handed the element's type, which the queue does not
+// keep.
+[[nodiscard]] auto QueueConstruct(
+    const ValueType* element, const QueueBounds* bounds) -> QueueCore;
+// Takes `from` whole into `out`, which holds nothing, its bounds with its
+// elements, leaving `from` holding nothing, which ending does nothing with: a
+// value moved to another place is the value it was.
 void TakeCore(QueueCore& from, QueueCore& out) noexcept;
-// Makes what `from` holds the elements of `queue`, which has let go of the
-// ones it held, `from` left empty.
+// Makes the elements of `from`, a queue built with the bounds `queue` has,
+// those of `queue`, which has let go of the ones it held, `from` left empty.
 void QueueAdopt(QueueCore& queue, QueueCore& from) noexcept;
 // Gives back the ring of a queue holding no element.
 void QueueFreeRing(QueueCore& queue) noexcept;
@@ -241,9 +352,9 @@ void QueueReverse(QueueCore& queue) noexcept;
 [[nodiscard]] auto QueueLease(const ValueType& element, void* storage)
     -> ContainerLease;
 
-// A dynamic array of no elements of `element`.
-[[nodiscard]] auto DynamicArrayConstruct(const ValueType* element)
-    -> DynamicArrayCore;
+// A dynamic array of no elements of `element`, declared with `bounds`.
+[[nodiscard]] auto DynamicArrayConstruct(
+    const ValueType* element, const QueueBounds* bounds) -> DynamicArrayCore;
 // The same for a dynamic array.
 void TakeCore(DynamicArrayCore& from, DynamicArrayCore& out) noexcept;
 // The array letting go of its elements, answering whether its own code ends
@@ -271,17 +382,19 @@ void DynamicArrayAdopt(
 
 // An associative array of no entries, of elements of `element` indexed by
 // `index`, whose order is that of the index kind numbered `kind`, which the
-// array type's own code hands over as the machine integer it can write.
+// array type's own code hands over as the machine integer it can write,
+// declared with `bounds`.
 [[nodiscard]] auto AssociativeArrayConstruct(
-    std::int64_t kind, const ValueType* index, const ValueType* element)
-    -> AssociativeArrayCore;
+    std::int64_t kind, const ValueType* index, const ValueType* element,
+    const QueueBounds* bounds) -> AssociativeArrayCore;
 // The same for an associative array.
 void TakeCore(AssociativeArrayCore& from, AssociativeArrayCore& out) noexcept;
 // Ends every entry and the value a `default:` clause gave, leaving the array
 // holding nothing.
 void AssociativeArrayEnd(AssociativeArrayCore& array) noexcept;
-// Makes what `from` holds the entries of `array`, which ends the ones it held,
-// `from` left empty.
+// Makes the entries of `from`, an array built with the bounds `array` has, and
+// the value a `default:` clause gave it, those of `array`, which ends the ones
+// it held, `from` left empty.
 void AssociativeArrayAdopt(
     AssociativeArrayCore& array, AssociativeArrayCore& from) noexcept;
 // The element of the entry `index` names, an index of the array's index type

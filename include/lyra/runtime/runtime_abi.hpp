@@ -43,19 +43,11 @@
 // container it goes into crosses alone, as any element does.
 //
 // What the type of an answer fixes reaches the entry with that type, and never
-// as a value built only to show it. An entry that builds a dynamic array or an
-// associative array out of no array of that kind is told the type of that
-// array's elements, a pointer to it, as `answer_element_type` just before
-// `out`: what it is told of its elements is all it is told, which includes
-// what a position holds before anything is written to it (LRM 7.4.5, Table
-// 7-1). One built out of an array of its own kind keeps that array's element
-// type. An entry whose answer
-// nothing it is handed states the type of -- a value read out of a stream of
-// bits, a reduction, an index an
-// associative array may not hold -- is told that type as `answer_type` just
-// before `out`.
-// An entry asking what an element type answers for an index naming no element
-// is told that type as `element_type`.
+// as a value built only to show it. An entry whose answer nothing it is handed
+// states the type of -- a value read out of a stream of bits, a reduction, an
+// index an associative array may not hold -- is told that type as `answer_type`
+// just before `out`. An entry asking what an element type answers for an index
+// naming no element is told that type as `element_type`.
 //
 // A comparison of two values of a kind the runtime holds answers one scalar in
 // a byte -- 0, 1, or 3 where it is unknown (LRM 11.4.4, 11.4.5) -- which the
@@ -2007,14 +1999,15 @@ auto lyra_rt_laidout_cell_sampled_get(void* cell, const void* location) -> const
     void*;
 
 // The core a dynamic array is, laid out as its type says: an array of no
-// elements told the record `element` of its element type, built in `out`;
+// elements told the record `element` of its element type and the bounds
+// `bounds` it was declared with (LRM 7.10.5), built in `out`;
 // storage for `count` elements, holding no value; that storage made the
 // array's elements; and the array letting go of its elements, answering
 // whether its own code ends them, and the storage of elements so ended given
 // back. Where an element of the storage lies, and how many the array holds,
 // are read off the core's published fields where they lie.
-auto lyra_rt_dynamic_array_construct(const void* element, void* out) noexcept
-    -> void*;
+auto lyra_rt_dynamic_array_construct(
+    const void* element, const void* bounds, void* out) noexcept -> void*;
 auto lyra_rt_dynamic_array_generation(
     const void* array, std::uint64_t count) noexcept -> void*;
 void lyra_rt_dynamic_array_adopt(
@@ -2232,17 +2225,19 @@ void lyra_rt_assoc_read_at_a_missing_entry(const void* location) noexcept;
 void lyra_rt_assoc_written_at_an_invalid_index(const void* location) noexcept;
 
 // The core a queue is, laid out as its type says (LRM 7.10): a queue of no
-// elements told the record `element` of its element type, built in `out`; a
-// ring long enough for `count` elements; the element built at `storage` put at
+// elements told the record `element` of its element type and the bounds
+// `bounds` it was declared with (LRM 7.10.5), built in `out`; a ring long
+// enough for `count` elements; the element built at `storage` put at
 // `position`; the ring of a queue holding no element given back; what `from`
 // holds made the elements of a queue that let go of its own, `from` left
-// holding none; the elements in the opposite
+// holding none and the queue keeping its bounds; the elements in the opposite
 // order; the element at `position` taken out of the order, answering the
 // storage it still lies in; and the elements put in the order of positions
 // `order`, a dynamic array of 64-bit two-state integers, holds. How many
 // elements the queue holds, and where one lies, are read off the core's
 // published fields where they lie.
-auto lyra_rt_queue_construct(const void* element, void* out) noexcept -> void*;
+auto lyra_rt_queue_construct(
+    const void* element, const void* bounds, void* out) noexcept -> void*;
 void lyra_rt_queue_reserve(void* queue, std::uint64_t count) noexcept;
 void lyra_rt_queue_commit(
     void* queue, std::uint64_t position, void* storage) noexcept;
@@ -2255,18 +2250,18 @@ void lyra_rt_queue_apply_order(void* queue, const void* order) noexcept;
 
 // The core an associative array is, laid out as its type says (LRM 7.8): an
 // array of no entries ordered by the index kind numbered `kind`, told the
-// records of its index and element types, built in `out`; the element of the
-// entry an index of a kind the core orders names, or none; storage for an
-// entry, answering where its element lies, and where its index lies; the
-// entry built there committed; the entry whose element lies at `element`
-// removed, or every entry; the entries in order, and the one after or before
-// an index; storage for the value a `default:` clause gives, that value set,
-// and where it lies, none where none was given (LRM 7.9.11); and the whole
-// ended. How many entries the array holds is read off the core's field where
-// it lies.
+// records of its index and element types and the bounds `bounds` it was
+// declared with (LRM 7.10.5), built in `out`; the element of the entry an index
+// of a kind the core orders names, or none; storage for an entry, answering
+// where its element lies, and where its index lies; the entry built there
+// committed; the entry whose element lies at `element` removed, or every entry;
+// the entries in order, and the one after or before an index; storage for the
+// value a `default:` clause gives, that value set, and where it lies, none
+// where none was given (LRM 7.9.11); and the whole ended. How many entries the
+// array holds is read off the core's field where it lies.
 auto lyra_rt_assoc_construct(
     std::int64_t kind, const void* index, const void* element,
-    void* out) noexcept -> void*;
+    const void* bounds, void* out) noexcept -> void*;
 auto lyra_rt_assoc_find(const void* array, const void* index) noexcept -> void*;
 auto lyra_rt_assoc_prepare(const void* array) noexcept -> void*;
 auto lyra_rt_assoc_index_of(const void* array, void* element) noexcept -> void*;
@@ -2632,6 +2627,11 @@ auto lyra_rt_dpi_open_array_make(
     bool addressable, void* out) -> void*;
 auto lyra_rt_dpi_open_array_data(void* array) noexcept -> void*;
 auto lyra_rt_dpi_open_array_handle(void* array) -> void*;
+
+// Binds `location` as the place whatever is reported is reported at where the
+// code reporting it was handed none, until the scope built at `out` ends.
+auto lyra_rt_source_location_scope_make(
+    const void* location, void* out) noexcept -> void*;
 
 // A write into the storage a wrapper stands for (LRM 11.5.1), opened in storage
 // the writing body gives. The body designates the wrapper's contents within
@@ -3072,6 +3072,7 @@ void lyra_rt_foreign_task_call_wait_destroy(void* object);
 void lyra_rt_property_evaluation_wait_destroy(void* object);
 void lyra_rt_dpi_open_array_destroy(void* object);
 void lyra_rt_memory_words_destroy(void* object);
+void lyra_rt_source_location_scope_destroy(void* object);
 void lyra_rt_channel_cancellation_destroy(void* object);
 void lyra_rt_shared_pointer_destroy(void* object);
 void lyra_rt_weak_reference_destroy(void* object);

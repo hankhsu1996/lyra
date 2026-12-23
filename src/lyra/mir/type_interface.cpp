@@ -224,6 +224,8 @@ enum class SignatureBase : std::uint8_t {
   kMemoryWords,
   // The problem of a call of `randomize()` (LRM 18.6).
   kConstraintProblem,
+  // How many elements each queue in an array may hold (LRM 7.10.5).
+  kQueueBounds,
 };
 
 // Whether `base` is the type a family is taken at.
@@ -246,6 +248,7 @@ constexpr auto IsTheTypeArgument(SignatureBase base) -> bool {
     case SignatureBase::kPositionsRead:
     case SignatureBase::kMemoryWords:
     case SignatureBase::kConstraintProblem:
+    case SignatureBase::kQueueBounds:
       return false;
   }
   throw InternalError("mir: unknown signature base");
@@ -274,8 +277,8 @@ enum class SignatureStep : std::uint8_t {
   kPtrMut,
   // Where a write of it lands, and whether the write made it there.
   kFound,
-  // A queue of it declaring no bound (LRM 7.10.1), and a dynamic array of it.
-  kUnboundedQueue,
+  // A queue of it (LRM 7.10), and a dynamic array of it.
+  kQueue,
   kDynamicArray,
   // The array the operation belongs to, rebound to hold it (LRM 7.12.5).
   kRebound,
@@ -322,6 +325,7 @@ constexpr SignatureType kPositionsRead = Named(SignatureBase::kPositionsRead);
 constexpr SignatureType kMemoryWords = Named(SignatureBase::kMemoryWords);
 constexpr SignatureType kConstraintProblem =
     Named(SignatureBase::kConstraintProblem);
+constexpr SignatureType kQueueBounds = Named(SignatureBase::kQueueBounds);
 
 constexpr auto Element(SignatureType of) -> SignatureType {
   return of.Then(SignatureStep::kElement);
@@ -362,8 +366,8 @@ constexpr auto PtrMut(SignatureType to) -> SignatureType {
 constexpr auto Found(SignatureType of) -> SignatureType {
   return of.Then(SignatureStep::kFound);
 }
-constexpr auto UnboundedQueue(SignatureType of) -> SignatureType {
-  return of.Then(SignatureStep::kUnboundedQueue);
+constexpr auto Queue(SignatureType of) -> SignatureType {
+  return of.Then(SignatureStep::kQueue);
 }
 constexpr auto DynamicArray(SignatureType of) -> SignatureType {
   return of.Then(SignatureStep::kDynamicArray);
@@ -469,10 +473,14 @@ constexpr auto kOperationDeclarations = [] {
       operation(
           BuiltinFn::kAssocStatedDefault, Fn(Ref(kSelf)).Returns(Ptr(kT))),
       operation(BuiltinFn::kAssocSetStatedDefault, Fn(RefMut(kSelf), Ref(kT))),
-      // LRM 7.6: an array taking the elements of another array.
+      // LRM 7.6: an array taking the elements of an array of another kind.
       operation(BuiltinFn::kDynamicArrayFromArray, Fn(Ref(kA)).Returns(kSelf)),
       operation(BuiltinFn::kQueueFromArray, Fn(Ref(kA)).Returns(kSelf)),
       operation(BuiltinFn::kUnpackedArrayFromArray, Fn(Ref(kA)).Returns(kSelf)),
+      // LRM 7.10.5: a copy held to the bounds given.
+      operation(
+          BuiltinFn::kCopyWithBounds,
+          Fn(Ref(kSelf), Ptr(kQueueBounds)).Returns(kSelf)),
       // LRM 7.10.2.
       operation(BuiltinFn::kDeleteIndex, Fn(RefMut(kSelf), Ref(kPosition))),
       operation(
@@ -482,8 +490,6 @@ constexpr auto kOperationDeclarations = [] {
       operation(BuiltinFn::kPushFront, Fn(RefMut(kSelf), Ref(kT))),
       operation(BuiltinFn::kPopBack, Fn(RefMut(kSelf)).Returns(kT)),
       operation(BuiltinFn::kPopFront, Fn(RefMut(kSelf)).Returns(kT)),
-      // LRM 7.10.5: the queue held to its bound.
-      operation(BuiltinFn::kQueueHoldToBound, Fn(RefMut(kSelf))),
       // LRM 7.4.5, 7.10.1: where the element a position names lies, to read
       // it or to write it, and where the position names none; and the same of
       // an associative array's index (LRM 7.8.6, 7.8.7).
@@ -504,15 +510,14 @@ constexpr auto kOperationDeclarations = [] {
       // Storage for one element of a queue, holding no value.
       operation(
           BuiltinFn::kQueueAllocate, Fn(RefMut(kSelf)).Returns(PtrMut(kT))),
-      // LRM 7.10.1: a queue's slice is a queue declaring no bound, and its
-      // write answers the positions it changed, as an array's run write does.
+      // LRM 7.10.1: a queue's slice is a queue, and its write answers the
+      // positions it changed, as an array's run write does.
       operation(
-          BuiltinFn::kQueueSlice, Fn(Ref(kSelf), Ref(kPosition), Ref(kPosition))
-                                      .Returns(UnboundedQueue(kT))),
+          BuiltinFn::kQueueSlice,
+          Fn(Ref(kSelf), Ref(kPosition), Ref(kPosition)).Returns(Queue(kT))),
       operation(
           BuiltinFn::kAssignQueueSlice,
-          Fn(RefMut(kSelf), Ref(kPosition), Ref(kPosition),
-             Ref(UnboundedQueue(kT)))
+          Fn(RefMut(kSelf), Ref(kPosition), Ref(kPosition), Ref(Queue(kT)))
               .Returns(kChangedRange)),
       // LRM 7.4.6: a run of elements read and written as a fixed-size array.
       operation(
@@ -569,41 +574,36 @@ constexpr auto kOperationDeclarations = [] {
       // whose key is least or greatest, and one element or index for each
       // distinct key, each a queue.
       operation(
-          BuiltinFn::kFind,
-          Fn(Ref(kSelf), RefMut(kF)).Returns(UnboundedQueue(kT))),
+          BuiltinFn::kFind, Fn(Ref(kSelf), RefMut(kF)).Returns(Queue(kT))),
       operation(
           BuiltinFn::kFindIndex,
-          Fn(Ref(kSelf), RefMut(kF)).Returns(UnboundedQueue(SeenIndex(kSelf)))),
+          Fn(Ref(kSelf), RefMut(kF)).Returns(Queue(SeenIndex(kSelf)))),
       operation(
-          BuiltinFn::kFindFirst,
-          Fn(Ref(kSelf), RefMut(kF)).Returns(UnboundedQueue(kT))),
+          BuiltinFn::kFindFirst, Fn(Ref(kSelf), RefMut(kF)).Returns(Queue(kT))),
       operation(
           BuiltinFn::kFindFirstIndex,
-          Fn(Ref(kSelf), RefMut(kF)).Returns(UnboundedQueue(SeenIndex(kSelf)))),
+          Fn(Ref(kSelf), RefMut(kF)).Returns(Queue(SeenIndex(kSelf)))),
       operation(
-          BuiltinFn::kFindLast,
-          Fn(Ref(kSelf), RefMut(kF)).Returns(UnboundedQueue(kT))),
+          BuiltinFn::kFindLast, Fn(Ref(kSelf), RefMut(kF)).Returns(Queue(kT))),
       operation(
           BuiltinFn::kFindLastIndex,
-          Fn(Ref(kSelf), RefMut(kF)).Returns(UnboundedQueue(SeenIndex(kSelf)))),
-      operation(BuiltinFn::kMin, Fn(Ref(kSelf)).Returns(UnboundedQueue(kT))),
-      operation(BuiltinFn::kMax, Fn(Ref(kSelf)).Returns(UnboundedQueue(kT))),
+          Fn(Ref(kSelf), RefMut(kF)).Returns(Queue(SeenIndex(kSelf)))),
+      operation(BuiltinFn::kMin, Fn(Ref(kSelf)).Returns(Queue(kT))),
+      operation(BuiltinFn::kMax, Fn(Ref(kSelf)).Returns(Queue(kT))),
       operation(
-          BuiltinFn::kMinWith,
-          Fn(Ref(kSelf), RefMut(kF)).Returns(UnboundedQueue(kT))),
+          BuiltinFn::kMinWith, Fn(Ref(kSelf), RefMut(kF)).Returns(Queue(kT))),
       operation(
-          BuiltinFn::kMaxWith,
-          Fn(Ref(kSelf), RefMut(kF)).Returns(UnboundedQueue(kT))),
-      operation(BuiltinFn::kUnique, Fn(Ref(kSelf)).Returns(UnboundedQueue(kT))),
+          BuiltinFn::kMaxWith, Fn(Ref(kSelf), RefMut(kF)).Returns(Queue(kT))),
+      operation(BuiltinFn::kUnique, Fn(Ref(kSelf)).Returns(Queue(kT))),
       operation(
           BuiltinFn::kUniqueIndex,
-          Fn(Ref(kSelf)).Returns(UnboundedQueue(SeenIndex(kSelf)))),
+          Fn(Ref(kSelf)).Returns(Queue(SeenIndex(kSelf)))),
       operation(
           BuiltinFn::kUniqueWith,
-          Fn(Ref(kSelf), RefMut(kF)).Returns(UnboundedQueue(kT))),
+          Fn(Ref(kSelf), RefMut(kF)).Returns(Queue(kT))),
       operation(
           BuiltinFn::kUniqueIndexWith,
-          Fn(Ref(kSelf), RefMut(kF)).Returns(UnboundedQueue(SeenIndex(kSelf)))),
+          Fn(Ref(kSelf), RefMut(kF)).Returns(Queue(SeenIndex(kSelf)))),
       // LRM 7.12.5: an array of the receiver's kind and shape holding the key
       // the closure answers for each entry.
       operation(
@@ -776,7 +776,7 @@ auto SignatureOf(
             }
             throw InternalError("mir: unknown equality item");
           },
-          [](support::LibraryAnsweredItem trait_item) -> Signature {
+          [&](support::LibraryAnsweredItem trait_item) -> Signature {
             return std::visit(
                 Overloaded{
                     [](support::ChangeTestItem item) -> Signature {
@@ -871,22 +871,23 @@ auto SignatureOf(
                       }
                       throw InternalError("mir: unknown resize item");
                     },
-                    // A default takes nothing and answers a value of the type.
-                    [](support::DefaultItem item) -> Signature {
+                    // A default answers a value of the type: an array's is
+                    // told how many elements each queue in it may hold, which
+                    // its declaration states (LRM 7.10.5), and any other
+                    // type's takes nothing.
+                    [&](support::DefaultItem item) -> Signature {
                       switch (item) {
                         case support::DefaultItem::kDeclaredDefault:
-                          return Fn().Returns(kSelf);
+                          return (unit.types.Get(a)
+                                          .ContainerElementType()
+                                          .has_value()
+                                      ? Fn(Ptr(kQueueBounds))
+                                      : Fn())
+                              .Returns(kSelf);
                       }
                       throw InternalError("mir: unknown default item");
                     }},
                 trait_item);
-          },
-          // A bound-free conversion is no operation of an interface: its body
-          // declares itself.
-          [](support::BoundFreeItem) -> Signature {
-            throw InternalError(
-                "mir: a bound-free conversion's declaration is asked of a "
-                "type's interface -- please report this as a bug");
           },
           [](support::BuiltinFn operation) -> Signature {
             return OperationSignatureOf(operation);
@@ -941,6 +942,8 @@ auto BaseNamed(
       return LibraryTypeOf(types, support::LibraryDecl::kMemoryWords);
     case SignatureBase::kConstraintProblem:
       return unit.builtins.constraint_problem;
+    case SignatureBase::kQueueBounds:
+      return LibraryTypeOf(types, support::LibraryDecl::kQueueBounds);
   }
   throw InternalError("mir: unknown signature base");
 }
@@ -983,8 +986,8 @@ auto StepTaken(
       return BorrowedPointerTo(types, type, support::Mutability::kMutable);
     case SignatureStep::kFound:
       return FoundElementType(unit, type);
-    case SignatureStep::kUnboundedQueue:
-      return UnboundedQueueOf(types, type);
+    case SignatureStep::kQueue:
+      return QueueOf(types, type);
     case SignatureStep::kDynamicArray:
       return DynamicArrayOf(types, type);
     case SignatureStep::kRebound:
@@ -1067,8 +1070,11 @@ auto ValueOperationDeclaration(
       support::ElementAccessItem::kGetUnchecked,
       support::ElementAccessItem::kGetUncheckedMut};
   // An integral operator answers a value of every operand it is handed,
-  // whatever bits they hold, so a body answering one cannot unwind.
-  if (std::holds_alternative<support::IntegralOp>(answers)) {
+  // whatever bits they hold, so a body answering one cannot unwind. Nor can a
+  // copy at other bounds, of an array of any kind: it is the copy a value's
+  // life has, and a queue the bounds cut short is a warning (LRM 7.10.5).
+  if (std::holds_alternative<support::IntegralOp>(answers) ||
+      answers == support::ValueOperation{support::BuiltinFn::kCopyWithBounds}) {
     declaration.can_unwind = false;
     return declaration;
   }
@@ -1241,17 +1247,6 @@ auto ImplOf(const CompilationUnit& unit, TypeId type) -> std::optional<Impl> {
   return impl;
 }
 
-auto ConstructedByTheTypesDefault(
-    const TypePool& types, const CallExpr& call, TypeId type)
-    -> std::optional<TypeOperationTarget> {
-  if (!std::holds_alternative<Construct>(call.callee) ||
-      !call.arguments.empty() || !IsLaidOutContainer(types, type)) {
-    return std::nullopt;
-  }
-  return TypeOperationTarget{
-      .type = type, .answers = support::DefaultItem::kDeclaredDefault};
-}
-
 auto FoundElementType(const CompilationUnit& unit, TypeId element) -> TypeId {
   return unit.types.Intern(
       Type{TupleType{
@@ -1405,7 +1400,6 @@ auto OperationNamedByEntry(
             },
             [&](support::BuiltinFn method) { return method == entry; },
             [](support::EqualityItem) { return false; },
-            [](support::BoundFreeItem) { return false; },
             [](support::ValueStep) { return false; },
             [](support::IntegralOp) { return false; }},
         operation);
@@ -1469,19 +1463,6 @@ auto TypeOperationKindOf(
   };
   return std::visit(
       Overloaded{
-          // Every type holding elements has both bound-free conversions.
-          [&](support::BoundFreeItem item) -> Kind {
-            if (!unit.types.Get(type).ContainerElementType().has_value()) {
-              return std::nullopt;
-            }
-            switch (item) {
-              case support::BoundFreeItem::kToBoundFree:
-                return TypeOperationKind::kToBoundFree;
-              case support::BoundFreeItem::kFromBoundFree:
-                return TypeOperationKind::kFromBoundFree;
-            }
-            throw InternalError("mir: unknown bound-free conversion");
-          },
           [&](support::LibraryAnsweredItem item) -> Kind {
             return declared(std::holds_alternative<support::DefaultItem>(item));
           },
@@ -1517,10 +1498,6 @@ auto OrderType(const TypePool& types) -> TypeId {
                      .bit_width = 64,
                      .signedness = Signedness::kSigned,
                      .state_kind = IntegralStateKind::kTwoState}}));
-}
-
-auto UnboundedQueueOf(const TypePool& types, TypeId element) -> TypeId {
-  return QueueOf(types, element, support::UnboundedQueue{});
 }
 
 auto ChangedRangeType(const TypePool& types) -> TypeId {

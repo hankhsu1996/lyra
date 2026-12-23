@@ -18,7 +18,6 @@
 #include "lyra/lir/type_id.hpp"
 #include "lyra/support/machine_signature.hpp"
 #include "lyra/support/value_operation.hpp"
-#include "lyra/value/layout.hpp"
 
 namespace llvm {
 class Constant;
@@ -227,6 +226,12 @@ class CodeGenValueTypes {
       lir::TypeId type, std::string_view witness,
       const support::MachineSignature& stands_in_for, lir::FunctionId method)
       -> llvm::Constant*;
+  // The body building the default of an array type for the library, which asks
+  // for one of a type alone, where the type's own function `method` is told
+  // what bounds the queues in it: no declaration bounds what is asked for so.
+  // It is named for the constant `element_type` holding it.
+  auto UnboundedDefaultBody(
+      std::string_view element_type, lir::FunctionId method) -> llvm::Constant*;
   // A call of the library entry `op` with `args` as they stand, answering a
   // value of `answers`.
   auto ForwardToEntry(

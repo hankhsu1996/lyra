@@ -147,10 +147,12 @@ struct PublishedField {
   mir::TypeId type;
 };
 
-// The field a property of a class is, named as the class declares it.
+// The field a property of a class is, named as the class declares it, and what
+// answers the value it begins with where it does not begin as its type does.
 struct PropertyField {
   std::string name;
   mir::TypeId type;
+  std::optional<mir::CallableId> initializer = std::nullopt;
 };
 
 // The fields of an object of a class, as the class this unit defines and every
@@ -209,15 +211,17 @@ auto LayOutClassFields(
 // 8.12), absent for an interface class, which has no object (LRM 8.26); the
 // form a waited evaluation calls of each method with a body that a call hands
 // a report (LRM 9.4.2), in method order; the form a constant function call
-// runs of each static method one may call (LRM 13.4.3), in method order; and,
-// for a class that is a type of instances (LRM 6.22, 8.25), the two the run
-// calls on each run-time class of it -- linking it, and giving its static
-// properties their declared values (LRM 10.5), which an interface class has
-// none of.
+// runs of each static method one may call (LRM 13.4.3), in method order; for
+// each property that is held to a bound from the object's creation on (LRM
+// 7.10.5), in property order, what answers the value it begins with; and, for a
+// class that is a type of instances (LRM 6.22, 8.25), the two the run calls on
+// each run-time class of it -- linking it, and giving its static properties
+// their declared values (LRM 10.5), which an interface class has none of.
 struct ClassCallables {
   std::optional<ClassObjectHooks> hooks;
   std::vector<std::pair<hir::MethodId, mir::CallableId>> reporting_forms;
   std::vector<std::pair<hir::MethodId, mir::CallableId>> constant_forms;
+  std::vector<std::pair<hir::FieldId, mir::CallableId>> property_initializers;
   std::optional<mir::CallableId> link;
   std::optional<mir::CallableId> initialize;
 };
@@ -498,9 +502,10 @@ class UnitLowerer {
   [[nodiscard]] auto RunTimeClassMemberOf(hir::ClassId cls) const
       -> RunTimeClassThroughMember;
 
-  // The fields of an object of the class `declared` describes.
-  [[nodiscard]] auto ClassFieldsOf(const hir::ClassDeclaration& declared) const
-      -> ClassFields;
+  // The fields of an object of the class `cls`. What each begins with is stated
+  // for a class of this unit alone, since only the unit defining a class
+  // creates its part of an object.
+  [[nodiscard]] auto ClassFieldsOf(hir::ClassId cls) const -> ClassFields;
 
   // The body that records, in a new object of the class `cls` a covergroup is
   // written as, the instance the covergroup belongs to, and hands each class
@@ -787,6 +792,13 @@ class UnitLowerer {
     return id;
   }
 
+  // The type standing for every type that is the one here but for the bounds of
+  // its queue dimensions, by the type with none.
+  [[nodiscard]] auto CanonicalTypesUpToBounds()
+      -> std::unordered_map<hir::Type, hir::TypeId, hir::Type::Hash>& {
+    return canonical_types_up_to_bounds_;
+  }
+
   // Each body reaching a part of a value of a type that a description has
   // asked for so far, by the type and the body.
   [[nodiscard]] auto PartBodiesByType()
@@ -982,6 +994,8 @@ class UnitLowerer {
   // names a peer. Lives only on the lowerer; the finished compilation unit
   // holds the only authoritative class representation.
   base::SymbolTable<mir::ClassId, ClassShape> declarations_;
+  std::unordered_map<hir::Type, hir::TypeId, hir::Type::Hash>
+      canonical_types_up_to_bounds_;
   std::unordered_map<hir::TypeId, mir::CallableId> assignment_pattern_texts_;
   std::map<std::pair<hir::TypeId, PartBody>, mir::CallableId> part_bodies_;
   std::unordered_map<hir::TypeId, mir::CallableId> unformatted_forms_;

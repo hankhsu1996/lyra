@@ -564,7 +564,7 @@ auto TranslateType(
         return std::unexpected(std::move(elem_id_or.error()));
       }
       // slang encodes the unbounded queue (`[$]`) as maxBound == 0; a bounded
-      // queue (`[$:N]`) carries the bound (LRM 7.10.4).
+      // queue (`[$:N]`) carries the bound (LRM 7.10.5).
       return hir::Type{hir::QueueType{
           .element_type = *elem_id_or,
           .max_bound = q.maxBound == 0

@@ -7,10 +7,11 @@
 #include "lyra/base/component_index.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/callee_interface.hpp"
-#include "lyra/hir/class_ref.hpp"
+#include "lyra/hir/class_id.hpp"
 #include "lyra/hir/param_direction.hpp"
 #include "lyra/hir/subroutine_kind.hpp"
 #include "lyra/hir/subroutine_prototype.hpp"
+#include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/passing.hpp"
@@ -20,7 +21,6 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/local.hpp"
-#include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_id.hpp"
 
 namespace lyra::hir {
@@ -80,13 +80,15 @@ auto BindCompletion(
     mir::TypeId payload_type, std::span<const CompletionWriteback> writebacks)
     -> diag::Result<mir::LocalId>;
 
-// One formal as a completion is derived from it: how the call transfers it and
-// what type it carries. Both HIR spellings of a callee's formals -- a
+// One formal as a completion is derived from it: how the call transfers it,
+// what type it carries, and the type its declaration states, which bounds the
+// queues it holds (LRM 7.10.5). Both HIR spellings of a callee's formals -- a
 // declaration's own, and the interface a by-name reference records -- normalize
 // to this, so one rule derives every completion.
 struct CalleeFormal {
   hir::ParamDirection direction = hir::ParamDirection::kInput;
   mir::TypeId type{};
+  hir::TypeId source_type{};
 };
 
 // The completion a callee hands back. `components` is the ordered product it
@@ -99,6 +101,7 @@ struct CompletionLayout {
   struct Formal {
     hir::ParamDirection direction = hir::ParamDirection::kInput;
     mir::TypeId type{};
+    hir::TypeId source_type{};
     std::optional<base::ComponentIndex> component;
   };
   std::vector<Formal> formals;

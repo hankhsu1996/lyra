@@ -127,17 +127,6 @@ void Write(const CompilationUnit& unit, TypeId type, std::string& out) {
               std::visit(
                   Overloaded{
                       [&](TypeId part) { of(part); },
-                      [&](const support::QueueBound& bound) {
-                        std::visit(
-                            Overloaded{
-                                [&](const support::UnboundedQueue&) {
-                                  out += "-;";
-                                },
-                                [&](const support::BoundedQueue& most) {
-                                  number(most.count);
-                                }},
-                            bound);
-                      },
                       [&](support::Mutability mutability) {
                         number(std::to_underlying(mutability));
                       }},

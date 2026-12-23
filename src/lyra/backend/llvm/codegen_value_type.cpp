@@ -559,26 +559,36 @@ auto CodeGenValueTypes::GetAddrOfLaidOutType(lir::TypeId type)
   }
   constant->setLinkage(*linkage);
   // The table, each witness where the library's declaration of it lays it
-  // out, and the library's answer for the part a path's step names, which
-  // reads it off the type it is handed: an array's element by position, a
-  // tuple's component by index. An associative array states none, its entries
-  // named by an index and not a position; nor does a tagged union, whose
-  // member holds a value only under its tag.
+  // out, and the library's answers for every type of a kind. The part a path's
+  // step names is read off the type it is handed: an array's element by
+  // position, a tuple's component by index. An associative array states none,
+  // its entries named by an index and not a position; nor does a tagged union,
+  // whose member holds a value only under its tag. Only an array may hold other
+  // than what it is assigned (LRM 7.10.5), so only an array answers about it.
   ConstantRecord witnesses(ctx, sizeof(value::ValueWitnessTable));
   for (const Witness& witness : ValueWitnesses()) {
     witnesses.Place(witness.offset, FillWitness(type, witness));
   }
   const FieldsShape fields = types_->FieldsOf(type);
   llvm::Constant* steps = llvm::ConstantPointerNull::get(ptr);
+  llvm::Constant* assignment = llvm::ConstantPointerNull::get(ptr);
   switch (ValueTypeKindOf(stated)) {
     case value::ValueTypeKind::kFixedArray:
       steps = owner_->LibraryData(kFixedArrayStepWitnessTableSymbol);
+      assignment = owner_->LibraryData(kFixedArrayAssignmentWitnessTableSymbol);
       break;
     case value::ValueTypeKind::kDynamicArray:
       steps = owner_->LibraryData(kDynamicArrayStepWitnessTableSymbol);
+      assignment =
+          owner_->LibraryData(kDynamicArrayAssignmentWitnessTableSymbol);
       break;
     case value::ValueTypeKind::kQueue:
       steps = owner_->LibraryData(kQueueStepWitnessTableSymbol);
+      assignment = owner_->LibraryData(kQueueAssignmentWitnessTableSymbol);
+      break;
+    case value::ValueTypeKind::kAssociativeArray:
+      assignment =
+          owner_->LibraryData(kAssociativeArrayAssignmentWitnessTableSymbol);
       break;
     // A tuple's record is the one a product laid out by its own type opens.
     case value::ValueTypeKind::kOther:
@@ -587,10 +597,11 @@ auto CodeGenValueTypes::GetAddrOfLaidOutType(lir::TypeId type)
       }
       break;
     case value::ValueTypeKind::kIntegral:
-    case value::ValueTypeKind::kAssociativeArray:
       break;
   }
   witnesses.Place(OffsetInTable(&value::ValueWitnessTable::steps), steps);
+  witnesses.Place(
+      OffsetInTable(&value::ValueWitnessTable::assignment), assignment);
   llvm::Constant* const table_data = std::move(witnesses).Build();
   llvm::GlobalVariable* const table =
       global(std::format("lyra.type{}.witnesses", key), table_data->getType());
@@ -631,8 +642,6 @@ auto CodeGenValueTypes::GetAddrOfLaidOutType(lir::TypeId type)
           key, constant, std::move(out).Build(),
           alignof(value::DynamicArrayType));
     }
-    // A queue's type also states the bound it declares (LRM 7.10.5), which a
-    // queue built at it is held to.
     case value::ValueTypeKind::kQueue: {
       const TypeConstantReferences container = ReferencesOf(*unit_, type);
       auto element = GetAddrOfElementType(*container.element_type);
@@ -645,10 +654,6 @@ auto CodeGenValueTypes::GetAddrOfLaidOutType(lir::TypeId type)
           out, table, *support::ObjectStorageOf(library->decl),
           value::ValueTypeKind::kQueue);
       out.Place(value::QueueType::ElementStatedAt(), *element);
-      out.PlaceInteger(
-          value::QueueType::BoundStatedAt(),
-          static_cast<std::uint64_t>(
-              support::LibraryBoundOf(library->Bound())));
       out.Place(
           value::QueueType::ElementPlaceStatedAt(),
           OwnBodyWitness(
@@ -662,9 +667,9 @@ auto CodeGenValueTypes::GetAddrOfLaidOutType(lir::TypeId type)
       return Defined(
           key, constant, std::move(out).Build(), alignof(value::QueueType));
     }
-    // An associative array's type states its index type in place of a bound,
-    // which what loads a memory file into one builds its indices at (LRM
-    // 21.4.1), and has no count to be made at.
+    // An associative array's type also states its index type, which what loads
+    // a memory file into one builds its indices at (LRM 21.4.1), and has no
+    // count to be made at.
     case value::ValueTypeKind::kAssociativeArray: {
       const TypeConstantReferences container = ReferencesOf(*unit_, type);
       auto element = GetAddrOfElementType(*container.element_type);
@@ -1060,6 +1065,21 @@ auto CodeGenValueTypes::GetAddrOfValueType(lir::TypeId type)
       *held);
 }
 
+auto CodeGenValueTypes::UnboundedDefaultBody(
+    std::string_view element_type, lir::FunctionId method) -> llvm::Constant* {
+  llvm::Function* const filling = owner_->UnitFunction(method);
+  llvm::Function* const body = llvm::Function::Create(
+      llvm::FunctionType::get(types_->Ptr(), {types_->Ptr()}, false),
+      llvm::GlobalValue::InternalLinkage,
+      std::format("{}.default", element_type), owner_->Module());
+  llvm::IRBuilder<> b(
+      llvm::BasicBlock::Create(owner_->Module().getContext(), "", body));
+  b.CreateCall(
+      filling, {owner_->LibraryData(kUnboundedSymbol), body->getArg(0)});
+  b.CreateRet(body->getArg(0));
+  return body;
+}
+
 auto CodeGenValueTypes::GetAddrOfElementType(lir::TypeId element)
     -> diag::Result<llvm::Constant*> {
   if (const auto found = element_types_.find(element);
@@ -1112,7 +1132,10 @@ auto CodeGenValueTypes::GetAddrOfElementType(lir::TypeId element)
   ConstantRecord out(owner_->Context(), sizeof(ElementType));
   out.Place(ElementType::TypeStatedAt(), *type);
   out.Place(
-      ElementType::BuildDefaultStatedAt(), owner_->UnitFunction(*builder));
+      ElementType::BuildDefaultStatedAt(),
+      unit_->functions.Get(*builder).params.empty()
+          ? owner_->UnitFunction(*builder)
+          : UnboundedDefaultBody(name, *builder));
   out.Place(ElementType::ScratchStatedAt(), scratch);
   llvm::GlobalVariable* defined = owner_->DefineConstant(
       name, std::move(out).Build(), linkage, llvm::Align(alignof(ElementType)));

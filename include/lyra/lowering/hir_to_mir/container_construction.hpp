@@ -39,24 +39,6 @@ namespace lyra::lowering::hir_to_mir {
     const mir::CompilationUnit& unit, mir::Builder block,
     mir::TypeId array_type, std::vector<mir::ExprId> repeat_unit) -> mir::Expr;
 
-// Builds an array-shaped container from an explicit element list, laid down
-// once. A fixed-size unpacked array states every element (LRM 10.9), so it is
-// those elements composed at its type. A queue and a dynamic array have no
-// size of their own, so their arguments are `[elements, 1]`.
-[[nodiscard]] auto BuildArrayConstructionCall(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    mir::TypeId array_type, std::vector<mir::ExprId> elements) -> mir::Expr;
-
-// Builds a queue or a dynamic array holding `count` replications of
-// `repeat_unit` (LRM 10.9.1), in the argument shape of the construction call
-// above with the count where it has one, so the value's MIR stays
-// O(repeat_unit) rather than O(repeat_unit * count). A fixed-size unpacked
-// array states no count and is built by its own construction.
-[[nodiscard]] auto BuildArrayRepeatCall(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    mir::TypeId array_type, std::vector<mir::ExprId> repeat_unit,
-    mir::ExprId count_id) -> mir::Expr;
-
 // Builds the construction call for a sequence: the values it holds, in order.
 // A sequence is built from its values alone and repeats nothing, so the element
 // list is the constructor's one argument. A sequence composed one element at
@@ -65,17 +47,32 @@ namespace lyra::lowering::hir_to_mir {
     const mir::CompilationUnit& unit, mir::Builder block,
     mir::TypeId sequence_type, std::vector<mir::ExprId> elements) -> mir::Expr;
 
+// The array of `destination` made from the elements of the array `source`, of
+// another kind and holding elements of its element type (LRM 7.6), which it
+// borrows. No declaration bounds what a conversion makes, so what takes it says
+// how much of it is kept (LRM 7.10.5).
+[[nodiscard]] auto BuildArrayFromArray(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    mir::TypeId destination, mir::ExprId source) -> mir::Expr;
+
+// A copy of the array `source`, which it borrows, held to `bounds` for as long
+// as it lives (LRM 7.10.5).
+[[nodiscard]] auto BuildCopyWithBounds(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId source,
+    mir::ExprId bounds) -> mir::Expr;
+
 // Builds the value of an associative-array literal (LRM 7.9.11), in steps
 // after what `frame`'s block holds: an array of no entries, each (index,
-// value) entry written into it as the array's own element write writes one,
-// and, where the literal writes a `default:` clause, the value a read of an
-// absent index returns (LRM 7.8.6) set as only the literal can state it. Where
-// it writes none, such a read returns what the element type says. The answer
-// is the array the steps made, taken out of the local holding it.
+// value) entry, the index evaluated first, written into it as the array's own
+// element write writes one, and, where the literal writes a `default:` clause,
+// the value a read of an absent index returns (LRM 7.8.6) set as only the
+// literal can state it. Where it writes none, such a read returns what the
+// element type says. The answer is the array the steps made, taken out of the
+// local holding it.
 [[nodiscard]] auto BuildAssociativeConstruction(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
     mir::TypeId assoc_type,
     std::vector<std::pair<mir::ExprId, mir::ExprId>> entries,
-    std::optional<mir::ExprId> stated_default) -> mir::Expr;
+    std::optional<mir::ExprId> stated_default) -> mir::ExprId;
 
 }  // namespace lyra::lowering::hir_to_mir

@@ -718,7 +718,7 @@ auto ProcessLowerer::LowerSubroutine(
   const mir::TypeId result_type = SubroutineCallTypeOf(*owner_, src);
   result_type_ = result_type;
   result_passing_ = ResultPassingOf(src.result_direction);
-  declared_result_type_ = owner_->TranslateType(src.result_type);
+  declared_result_type_ = src.result_type;
 
   auto after = after_formals(code, bindings, body_frame, params);
   if (!after) return std::unexpected(std::move(after.error()));

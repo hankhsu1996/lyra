@@ -26,6 +26,7 @@
 #include "lyra/lowering/hir_to_mir/expression/enum_method.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/print_items.hpp"
+#include "lyra/lowering/hir_to_mir/queue_bounds.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/mir/binary_op.hpp"
@@ -154,11 +155,12 @@ class Renderer {
   UnitLowerer* unit_lowerer_;
 };
 
-// The callable answering the text of `type`. Its identity is recorded before
-// its body is built, since the body reaches the texts of the types `type`
-// names.
-auto AssignmentPatternTextOf(UnitLowerer& owner, hir::TypeId type)
+// The callable answering the text of a value declared at `declared`, which no
+// bound of a queue in it is part of. Its identity is recorded before its body
+// is built, since the body reaches the texts of the types that type names.
+auto AssignmentPatternTextOf(UnitLowerer& owner, hir::TypeId declared)
     -> mir::CallableTarget {
+  const hir::TypeId type = CanonicalTypeUpToBounds(owner, declared);
   return mir::CallableTarget{
       .callable = owner.GetOrCreateCallable(
           owner.AssignmentPatternTextsByType(), type,

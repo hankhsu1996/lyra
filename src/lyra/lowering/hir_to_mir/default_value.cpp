@@ -13,6 +13,7 @@
 #include "lyra/hir/type_definition.hpp"
 #include "lyra/lowering/hir_to_mir/constant_value.hpp"
 #include "lyra/lowering/hir_to_mir/container_construction.hpp"
+#include "lyra/lowering/hir_to_mir/queue_bounds.hpp"
 #include "lyra/lowering/hir_to_mir/real_literal.hpp"
 #include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/mir/builder.hpp"
@@ -68,9 +69,12 @@ auto BuildFilledValue(
   return block.Add(BuildFromPositions(unit, block, filled, type));
 }
 
-auto DefaultValueOf(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId type)
-    -> std::expected<mir::Expr, std::string_view> {
+namespace {
+
+// The default of `type`, every array of it held to `bounds`.
+auto DefaultValueWithBounds(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId type,
+    mir::ExprId bounds) -> std::expected<mir::Expr, std::string_view> {
   using Answer = std::expected<mir::Expr, std::string_view>;
   const auto& ty = unit.types.Get(type);
   const auto component_wise =
@@ -118,7 +122,9 @@ auto DefaultValueOf(
           // the element type's default. One element default fills the array,
           // so stating it stays O(1) in the array's element count.
           [&](const mir::UnpackedArrayType& ua) -> Answer {
-            Answer element = DefaultValueOf(unit, block, ua.element_type);
+            Answer element = DefaultValueWithBounds(
+                unit, block, ua.element_type,
+                BuildElementBounds(unit, block, bounds, type));
             if (!element) {
               return element;
             }
@@ -186,7 +192,7 @@ auto DefaultValueOf(
               return holds_no_declared_value(declaration.name);
             }
             // A container's default is its type's own body for the default
-            // trait.
+            // trait, told the bounds it is held to.
             if (support::IsLaidOutByItsType(t.decl)) {
               return mir::Expr{
                   .data =
@@ -198,7 +204,7 @@ auto DefaultValueOf(
                                           .type = type,
                                           .answers = support::DefaultItem::
                                               kDeclaredDefault}},
-                          .arguments = {}},
+                          .arguments = {bounds}},
                   .type = type};
             }
             return mir::Expr{
@@ -261,11 +267,27 @@ auto DefaultValueOf(
       });
 }
 
+}  // namespace
+
+auto DefaultValueOf(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId type)
+    -> std::expected<mir::Expr, std::string_view> {
+  return DefaultValueWithBounds(
+      unit, block, type, BuildUnbounded(unit, block, type));
+}
+
 auto BuildDefaultValueExpr(
     const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId type)
     -> mir::Expr {
+  return BuildDefaultValueExpr(
+      unit, block, type, BuildUnbounded(unit, block, type));
+}
+
+auto BuildDefaultValueExpr(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::TypeId type,
+    mir::ExprId bounds) -> mir::Expr {
   std::expected<mir::Expr, std::string_view> built =
-      DefaultValueOf(unit, block, type);
+      DefaultValueWithBounds(unit, block, type, bounds);
   if (!built) {
     throw InternalError(
         std::format(
@@ -276,6 +298,26 @@ auto BuildDefaultValueExpr(
   return *std::move(built);
 }
 
+auto BuildBoundedValue(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId value,
+    mir::ExprId bounds) -> mir::ExprId {
+  const mir::Expr& copied = block.Get(value);
+  if (!HasQueueDimension(unit.types, copied.type)) {
+    return value;
+  }
+  // The source writes no copy, so what it drops is reported at the value.
+  mir::Builder at_value = block.At(copied.span);
+  return at_value.Add(BuildCopyWithBounds(unit, at_value, value, bounds));
+}
+
+auto BuildDeclaredValue(
+    const UnitLowerer& unit_lowerer, mir::Builder block, hir::TypeId hir_type,
+    mir::ExprId value) -> mir::ExprId {
+  return BuildBoundedValue(
+      unit_lowerer.Unit(), block, value,
+      BuildDeclaredBounds(unit_lowerer, block, hir_type));
+}
+
 auto BuildDeclaredStructValue(
     const UnitLowerer& unit_lowerer, mir::Builder block,
     const hir::UnpackedStructDefinition& source, mir::TypeId structure)
@@ -283,6 +325,7 @@ auto BuildDeclaredStructValue(
   std::vector<mir::ExprId> components;
   components.reserve(source.fields.size());
   for (const auto& field : source.fields) {
+    // A settled value holds no queue, so there is nothing of it to bound.
     components.push_back(block.Add(
         field.default_init.has_value()
             ? LowerHirConstantValue(
@@ -299,7 +342,8 @@ auto BuildDefaultValueFromHir(
     const UnitLowerer& unit_lowerer, mir::Builder block, hir::TypeId hir_type)
     -> mir::Expr {
   return BuildDefaultValueExpr(
-      unit_lowerer.Unit(), block, unit_lowerer.TranslateType(hir_type));
+      unit_lowerer.Unit(), block, unit_lowerer.TranslateType(hir_type),
+      BuildDeclaredBounds(unit_lowerer, block, hir_type));
 }
 
 }  // namespace lyra::lowering::hir_to_mir

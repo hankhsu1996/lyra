@@ -946,13 +946,9 @@ inline void WriteOne(TargetText& out, const ClosureQualifiedName& ref) {
     support::ValueOperation operation) -> VerbatimName {
   return std::visit(
       Overloaded{
-          // An item the library also answers for other types, and a
-          // bound-free conversion, is called by the name the library's entry
-          // for it declares.
+          // An item the library also answers for other types is called by the
+          // name the library's entry for it declares.
           [](support::LibraryAnsweredItem item) -> VerbatimName {
-            return CppValueOperationMemberName(support::LibraryEntryOf(item));
-          },
-          [](support::BoundFreeItem item) -> VerbatimName {
             return CppValueOperationMemberName(support::LibraryEntryOf(item));
           },
           [](support::EqualityItem item) -> VerbatimName {
@@ -1046,9 +1042,6 @@ inline void WriteOne(TargetText& out, const ClosureQualifiedName& ref) {
             throw InternalError("backend::cpp: unknown equality item");
           },
           [&](support::LibraryAnsweredItem) -> VerbatimName {
-            return CppValueOperationMemberName(operation);
-          },
-          [&](support::BoundFreeItem) -> VerbatimName {
             return CppValueOperationMemberName(operation);
           },
           [&](support::BuiltinFn) -> VerbatimName {

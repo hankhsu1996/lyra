@@ -30,8 +30,7 @@ namespace lyra::backend::cpp {
 // of the library's traits, which the struct holding that implementation
 // declares; and whether it is a free function the code file calling it
 // defines: any other operation MIR builds for a type -- one over a
-// container's core, a fixed-size array's or a tuple's, a passage of an array
-// of any kind between its type and the form of it with no queue bounded.
+// container's core, a fixed-size array's or a tuple's.
 [[nodiscard]] auto IsImplItem(
     const mir::CompilationUnit& unit, const mir::TypeOperationTarget& source)
     -> bool;

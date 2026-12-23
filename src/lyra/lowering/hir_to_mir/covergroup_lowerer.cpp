@@ -1666,7 +1666,7 @@ class ClassWriter {
       auto bound = EmitBoundActual(
           e.Body(), e.Frame(), named,
           *ParamPassingOf(published.formals.at(i).direction),
-          u_->TranslateType(published.formals.at(i).type));
+          published.formals.at(i).type);
       if (!bound) return std::unexpected(std::move(bound.error()));
       arguments.push_back(*bound);
     }
@@ -2665,9 +2665,9 @@ auto BindCovergroupActuals(
   std::vector<mir::ExprId> bound;
   for (std::size_t i = 0; i < formals.size(); ++i) {
     const hir::Expr& written = lowerer.HirExprs().Get(actuals[i]);
-    const mir::TypeId type = lowerer.Owner().TranslateType(formals[i].type);
     auto actual = EmitBoundActual(
-        lowerer, frame, written, *ParamPassingOf(formals[i].direction), type);
+        lowerer, frame, written, *ParamPassingOf(formals[i].direction),
+        formals[i].type);
     if (!actual) return std::unexpected(std::move(actual.error()));
     bound.push_back(*actual);
   }
@@ -2766,9 +2766,9 @@ auto BindLibraryActuals(
     const hir::CalleeParam& formal =
         method.prototype.interface.params.at(leading + i);
     const hir::Expr& written = lowerer.HirExprs().Get(actuals[i]);
-    const mir::TypeId type = lowerer.Owner().TranslateType(formal.type);
     auto actual = EmitBoundActual(
-        lowerer, frame, written, *ParamPassingOf(formal.direction), type);
+        lowerer, frame, written, *ParamPassingOf(formal.direction),
+        formal.type);
     if (!actual) return std::unexpected(std::move(actual.error()));
     bound.push_back(*actual);
   }

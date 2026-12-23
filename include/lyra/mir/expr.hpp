@@ -200,14 +200,13 @@ struct ExternalBringUpTarget {
 
 // An operation of a type no declaration states it for, named by the type, the
 // operation and the types it is instantiated at: an operation of a fixed-size
-// unpacked array (LRM 7.4.2), a tuple or a run-time-sized container, an
-// array's passage through the form of it with no queue bounded (LRM 7.6), or a
-// data type's default (LRM 7.4.5). The arguments are what the body takes or
-// answers that the type does not fix -- the array a container is built out
-// of, the array a run of its elements is read as -- so each instantiation is a
-// body of its own, as rustc's `Instance` is a definition at its generic
-// arguments. MIR holds no body for it: each unit using one has it built once
-// something below MIR finds the use, from this and nothing else.
+// unpacked array (LRM 7.4.2), a tuple or a run-time-sized container, or a data
+// type's default (LRM 7.4.5). The arguments are what the body takes or answers
+// that the type does not fix -- the array a container is built out of, the
+// array a run of its elements is read as -- so each instantiation is a body of
+// its own, as rustc's `Instance` is a definition at its generic arguments. MIR
+// holds no body for it: each unit using one has it built once something below
+// MIR finds the use, from this and nothing else.
 struct TypeOperationTarget {
   TypeId type;
   support::ValueOperation answers;

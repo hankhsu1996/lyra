@@ -12,13 +12,12 @@ namespace lyra::value {
 
 // The type of a queue (LRM 7.10) as code compiled before any design existed is
 // handed it: the numbers and the table every type states, then the type of
-// its elements and how many it may hold (LRM 7.10.5), and the type's own
-// bodies finding where a write through a position lands and making a value a
-// count long. The element type and the bound are facts of the type the program
-// declares rather than of any value, so a queue built at the type reads them
-// here, and a write through a holder reaching an element asks the body here. A
-// value of it is the core its elements are kept in, whose fields say where they
-// lie.
+// its elements and the type's own bodies finding where a write through a
+// position lands and making a value a count long, which a write through a
+// holder reaching an element asks. How many elements a queue may hold is no
+// fact of its type, since queues of two bounds are one type to the code
+// handling either (LRM 6.22.2, 7.10.5); the queue holds it. A value of the type
+// is the core its elements are kept in, whose fields say where they lie.
 //
 // Generated code states one of these for each queue type it hands such code a
 // queue of, as constant data laid out as this record is.
@@ -31,11 +30,6 @@ class QueueType {
     return *element_;
   }
 
-  // LRM 7.10.5: the largest index the queue holds; below zero, none.
-  [[nodiscard]] auto Bound() const -> std::int64_t {
-    return bound_;
-  }
-
   // LRM 7.10.1: where a write through the position `position` points at, into
   // the queue lying at `queue`, lands, which may append an element, as the
   // queue type's own body finds it.
@@ -46,10 +40,12 @@ class QueueType {
     return found;
   }
 
-  // How many elements the queue lying at `queue` holds, and where the one at
-  // the index `index`, which names one it holds, lies; an index naming none is
-  // a bug of whoever asked, which this reports.
+  // How many elements the queue lying at `queue` holds and how many it may
+  // (LRM 7.10.5), and where the one at the index `index`, which names one it
+  // holds, lies; an index naming none is a bug of whoever asked, which this
+  // reports.
   [[nodiscard]] static auto Count(const void* queue) -> std::size_t;
+  [[nodiscard]] static auto MaxSize(const void* queue) -> std::int64_t;
   [[nodiscard]] static auto GetUnchecked(const void* queue, std::size_t index)
       -> const void*;
   [[nodiscard]] static auto GetUnchecked(void* queue, std::size_t index)
@@ -67,9 +63,6 @@ class QueueType {
   [[nodiscard]] static constexpr auto ElementStatedAt() -> std::size_t {
     return offsetof(QueueType, element_);
   }
-  [[nodiscard]] static constexpr auto BoundStatedAt() -> StatedAt {
-    return {.offset = offsetof(QueueType, bound_), .bytes = sizeof(bound_)};
-  }
   [[nodiscard]] static constexpr auto ElementPlaceStatedAt() -> std::size_t {
     return offsetof(QueueType, element_place_);
   }
@@ -80,7 +73,6 @@ class QueueType {
  private:
   ValueType type_;
   const value::ElementType* element_;
-  std::int64_t bound_;
   ElementPlaceFunction element_place_;
   ResizedFunction resized_;
 };

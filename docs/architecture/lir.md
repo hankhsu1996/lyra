@@ -82,9 +82,10 @@ below LIR, at LIR-to-LLVM.
   of them or of a body's return place, where a value is built part by part -- is an assignment
   naming that storage as its destination, made there or moved in, and every other write is a store
   into the value already there. A value ended and built anew where it lies -- a tagged union whose
-  live member changes -- is one statement doing both, so the storage holds nothing only within it.
-  Both are stated, so nothing below works out which a write is from the shape of its place, as SIL
-  states `store [init]` beside `store [assign]`.
+  live member changes, a member of an object just created that its initializer gives another value
+  than its type's -- is one statement doing both, so the storage holds nothing only within it. Both
+  are stated, so nothing below works out which a write is from the shape of its place, as SIL states
+  `store [init]` beside `store [assign]`.
 - What each step of a value's life does for each type -- a copy into storage holding nothing, a
   relocation into such storage, which ends nothing of its source, a write over a value already
   there, an end -- and whether ending a value of a type does anything, answered once by one query:
@@ -640,9 +641,9 @@ something only for the type. A type crosses as a constant record laid out as C l
 the code generator and the library both read: the value's size and alignment and a table of what
 every holder asks of a value -- copy, relocation, end, a write over a value already there, and
 whether a write changed it -- plus what a kind of value adds (a fixed-size array's count and its
-element type's record, a queue type's element and its bound, the function building an element type's
-default). Each operation a caller asks by name is handed by the calling unit as a record of its own,
-so no type carries an answer for a holder that never asks. Every unit handing a type over states its
+element type's record, a queue type's element, the function building an element type's default).
+Each operation a caller asks by name is handed by the calling unit as a record of its own, so no
+type carries an answer for a holder that never asks. Every unit handing a type over states its
 record under a name the type settles, and the linker keeps one, as it keeps one copy of a template's
 static data member, so one type is one object in the program. How an entry reads each operand is
 declared with the entry -- its planes with their width, a quantity with its signedness, a value the

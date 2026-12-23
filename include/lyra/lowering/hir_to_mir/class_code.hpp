@@ -77,6 +77,12 @@ namespace lyra::lowering::hir_to_mir {
     const mir::CompilationUnit& unit, mir::TypeId self_pointer_type,
     const mir::ClassFieldTarget& member) -> mir::CallableCode;
 
+// The body answering what a property declared at `type` begins with, held to
+// the bounds the declaration states. It reads nothing of the object, which is
+// being created as it runs, and is stated whole from the declaration too.
+[[nodiscard]] auto PropertyInitializerBody(
+    const UnitLowerer& unit_lowerer, hir::TypeId type) -> mir::CallableCode;
+
 // The class each run-time class of the class of instances `cls` holds its
 // static properties in an object of, or of a class extending it (LRM 8.25): a
 // cell for each, at the property's position, named by the class's path and a

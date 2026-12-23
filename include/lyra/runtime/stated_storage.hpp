@@ -8,6 +8,7 @@
 #include <type_traits>
 #include <variant>
 
+#include "lyra/base/source_location.hpp"
 #include "lyra/runtime/access_report.hpp"
 #include "lyra/runtime/any.hpp"
 #include "lyra/runtime/assertion_control.hpp"
@@ -155,6 +156,8 @@ constexpr void ForEachDeclaredObjectClass(const Visit& visit) {
   visit(LibraryDecl::kDpiBitChunk, BuiltIn<svBitVecVal>{});
   visit(LibraryDecl::kDpiLogicChunk, BuiltIn<svLogicVecVal>{});
   visit(LibraryDecl::kMemoryWords, BuiltIn<MemoryWords>{});
+  visit(
+      LibraryDecl::kSourceLocationScope, BuiltIn<base::SourceLocationScope>{});
   visit(LibraryDecl::kCancellationTarget, BuiltIn<CancellationTarget>{});
   visit(LibraryDecl::kTimer, BuiltIn<Timer>{});
   visit(LibraryDecl::kSampledHistories, BuiltIn<SampledHistories>{});

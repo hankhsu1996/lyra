@@ -51,9 +51,9 @@ inline constexpr std::array kOrderingMethods{
 // A fixed-size array's methods (LRM 7.4): a run of its elements read and
 // written (LRM 7.4.6), the elements an array range names read and written and
 // the array with them replaced (LRM 11.4.14.4) -- the last for one lying in a
-// union's storage, which only a fixed-size array does (LRM 7.3) -- and the
-// array taking another's elements (LRM 7.6), then its orderings and the
-// methods of every kind.
+// union's storage, which only a fixed-size array does (LRM 7.3) -- the array
+// taking another's elements (LRM 7.6) and a copy at other bounds (LRM 7.10.5),
+// then its orderings and the methods of every kind.
 inline constexpr auto kFixedArrayMethods = Concatenated(
     std::array{
         support::BuiltinFn::kElementSlice,
@@ -62,6 +62,7 @@ inline constexpr auto kFixedArrayMethods = Concatenated(
         support::BuiltinFn::kAssignArrayRange,
         support::BuiltinFn::kWithArrayRange,
         support::BuiltinFn::kUnpackedArrayFromArray,
+        support::BuiltinFn::kCopyWithBounds,
     },
     kOrderingMethods, kArrayMethodsOfEveryKind);
 
@@ -75,6 +76,7 @@ inline constexpr auto kDynamicArrayMethods = Concatenated(
         support::BuiltinFn::kDelete,
         support::BuiltinFn::kSize,
         support::BuiltinFn::kDynamicArrayFromArray,
+        support::BuiltinFn::kCopyWithBounds,
         support::BuiltinFn::kElementSlice,
         support::BuiltinFn::kAssignElementSlice,
         support::BuiltinFn::kArrayRange,
@@ -98,8 +100,8 @@ inline constexpr auto kQueueMethods = Concatenated(
         support::BuiltinFn::kQueueSlice,
         support::BuiltinFn::kAssignQueueSlice,
         support::BuiltinFn::kQueueAllocate,
-        support::BuiltinFn::kQueueHoldToBound,
         support::BuiltinFn::kQueueFromArray,
+        support::BuiltinFn::kCopyWithBounds,
         support::BuiltinFn::kArrayRange,
         support::BuiltinFn::kAssignArrayRange,
     },
@@ -108,9 +110,9 @@ inline constexpr auto kQueueMethods = Concatenated(
 // An associative array's (LRM 7.8, 7.9): an element an index names, to read
 // it and to write it, how many entries it holds, whether an index names one,
 // removing one or every entry, where the first, last, next and previous index
-// lies (LRM 7.9.4 -- 7.9.7), and the value an absent index reads, as a
-// `default:` clause gives it (LRM 7.9.11), then the methods of every kind; it
-// has no ordering (LRM 7.12.2).
+// lies (LRM 7.9.4 -- 7.9.7), the value an absent index reads, as a `default:`
+// clause gives it (LRM 7.9.11), and a copy at other bounds (LRM 7.10.5), then
+// the methods of every kind; it has no ordering (LRM 7.12.2).
 inline constexpr auto kAssociativeArrayMethods = Concatenated(
     std::array{
         support::BuiltinFn::kSize,
@@ -125,6 +127,7 @@ inline constexpr auto kAssociativeArrayMethods = Concatenated(
         support::BuiltinFn::kAssocPrev,
         support::BuiltinFn::kAssocStatedDefault,
         support::BuiltinFn::kAssocSetStatedDefault,
+        support::BuiltinFn::kCopyWithBounds,
     },
     kArrayMethodsOfEveryKind);
 

@@ -23,6 +23,7 @@
 #include "lyra/lowering/hir_to_mir/access_summary.hpp"
 #include "lyra/lowering/hir_to_mir/callee_interface.hpp"
 #include "lyra/lowering/hir_to_mir/class_shape.hpp"
+#include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/lowering/hir_to_mir/library_entry_body.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/mir/builder.hpp"
@@ -278,6 +279,19 @@ auto RunTimeClassBody(
       mir::ReturnStmt{
           .value = block.Read(BuildRunTimeClassMember(
               unit, block, block.ReadLocal(self, self_pointer_type), member))});
+  return code;
+}
+
+auto PropertyInitializerBody(const UnitLowerer& unit_lowerer, hir::TypeId type)
+    -> mir::CallableCode {
+  mir::CallableCode code =
+      ClassOperation({}, unit_lowerer.TranslateType(type), false);
+  code.body.emplace();
+  mir::Builder block(code.Body(), source::SpanId{});
+  block.AppendStmt(
+      mir::ReturnStmt{
+          .value =
+              block.Add(BuildDefaultValueFromHir(unit_lowerer, block, type))});
   return code;
 }
 
@@ -568,9 +582,10 @@ auto StateClassFromDeclaration(UnitLowerer& unit_lowerer, hir::ClassId cls)
   }
   // What `randomize()` and a shallow copy ask of the class (LRM 18.6, 8.12),
   // the form a waited evaluation calls of each function (LRM 9.4.2) and the
-  // form a constant function call runs (LRM 13.4.3), the run-time class an
-  // object of it was made of (LRM 6.22, 8.25), where the class declares the
-  // member recording it, and what the run does to each run-time class of it.
+  // form a constant function call runs (LRM 13.4.3), what a property begins
+  // with, the run-time class an object of it was made of (LRM 6.22, 8.25),
+  // where the class declares the member recording it, and what the run does to
+  // each run-time class of it.
   const auto define = [&](mir::CallableId callable, mir::CallableCode code) {
     unit.StateCallable(callable, std::move(code));
   };
@@ -591,6 +606,11 @@ auto StateClassFromDeclaration(UnitLowerer& unit_lowerer, hir::ClassId cls)
   }
   for (const auto& [method, form] : callables.constant_forms) {
     define_entry(form, CallableFormOf(declared.methods.Get(method).dispatch));
+  }
+  for (const auto& [property, initializer] : callables.property_initializers) {
+    define(
+        initializer, PropertyInitializerBody(
+                         unit_lowerer, declared.properties.Get(property).type));
   }
   if (DeclaresRunTimeClassMember(classes, declared)) {
     const mir::CallableId getter = unit_lowerer.RunTimeClassGetterOf(id);

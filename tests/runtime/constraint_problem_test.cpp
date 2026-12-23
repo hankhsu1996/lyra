@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <gtest/gtest.h>
+#include <limits>
 #include <optional>
 #include <tuple>
 
@@ -462,6 +463,7 @@ TEST(ConstraintProblemTest, ASizeChosenFirstKeepsItsSoftConstraints) {
     const std::int64_t array = problem.DeclareArray(
         Lent(whole), PartOf(whole),
         lyra::runtime::ArrayResizer{
+            .max_size = std::numeric_limits<std::int64_t>::max(),
             .count = [] { return std::size_t{0}; },
             .resize = [&](std::size_t count) { chosen = count; },
             .snapshot = []() -> std::function<void()> { return [] {}; }},

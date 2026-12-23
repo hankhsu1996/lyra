@@ -1,7 +1,7 @@
 #pragma once
 
 #include <concepts>
-#include <utility>
+#include <memory>
 
 #include "lyra/runtime/value_handle.hpp"
 #include "lyra/value/concepts.hpp"
@@ -80,8 +80,17 @@ class ValueStorageCore {
   void Assign(const T& value) {
     *held_ = value;
   }
-  void Assign(T&& value) {
-    *held_ = std::move(value);
+  // Ends the value held and begins another in its place, a copy of `value`, as
+  // `std::optional`'s `emplace` does. What a value keeps through every
+  // assignment, as a queue keeps the bound it was declared with (LRM 7.10.5),
+  // is then the new one's.
+  void Emplace(const T& value) {
+    T& held = *held_;
+    if (&held == &value) {
+      return;
+    }
+    std::destroy_at(&held);
+    std::construct_at(&held, value);
   }
   [[nodiscard]] auto IsBitIdentical(const ValueStorageCore& other) const
       -> bool {

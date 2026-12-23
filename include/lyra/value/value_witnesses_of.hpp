@@ -75,6 +75,21 @@ inline constexpr StepWitnessTable kStepWitnessTableOf{
       return static_cast<T*>(value)->PartAtStepMut(step);
     }};
 
+// A value of `T` answers whether, assigned any value of `T`, it then equals
+// that value, which an array does, since a queue in it may be held to a bound
+// (LRM 7.10.5). Every value of a type answering nothing does equal it.
+template <typename T>
+concept AnswersWhatItAdmits = requires(const T& held) {
+  { held.AdmitsEveryValue() } -> std::same_as<bool>;
+};
+
+// What a value of `T` answers about being assigned, which `T` answers.
+template <AnswersWhatItAdmits T>
+inline constexpr AssignmentWitnessTable kAssignmentWitnessTableOf{
+    .admits_every_value = [](const ValueType&, const void* held) -> bool {
+      return static_cast<const T*>(held)->AdmitsEveryValue();
+    }};
+
 // What `T` answers each operation of its table with, which is what `T` itself
 // does: C++ states a type's operations as its own members, so the table is
 // made from them rather than written. Each reads the value as a `T`, and none
@@ -109,6 +124,14 @@ struct ValueWitnessesOf {
       []() -> const StepWitnessTable* {
     if constexpr (AnswersPartsAtSteps<T>) {
       return &kStepWitnessTableOf<T>;
+    } else {
+      return nullptr;
+    }
+  }();
+  static constexpr const AssignmentWitnessTable* kAssignment =
+      []() -> const AssignmentWitnessTable* {
+    if constexpr (AnswersWhatItAdmits<T>) {
+      return &kAssignmentWitnessTableOf<T>;
     } else {
       return nullptr;
     }

@@ -39,14 +39,6 @@ struct Impl {
 [[nodiscard]] auto ImplOf(const CompilationUnit& unit, TypeId type)
     -> std::optional<Impl>;
 
-// The operation of the type `call` answers, `type`, that `call` is, where it
-// is a construction of no arguments of a run-time-sized container type: the
-// type's default, as C++'s `T()` runs a class's default constructor. Any other
-// construction is built from what it is handed, or the type's parts.
-[[nodiscard]] auto ConstructedByTheTypesDefault(
-    const TypePool& types, const CallExpr& call, TypeId type)
-    -> std::optional<TypeOperationTarget>;
-
 // The operations a value of a type has, as rustc's impl block for a type
 // names its items: each operation of a fixed signature, and each family
 // of operations taken at a type argument. It names them and nothing more; what
@@ -163,11 +155,6 @@ struct PassedOperands {
 // The type of the order an ordering method builds and applies, a dynamic array
 // of longint positions (LRM 7.12.2).
 [[nodiscard]] auto OrderType(const TypePool& types) -> TypeId;
-
-// The type a queue's slice is read as: a queue of `element` declaring no
-// bound, whatever the bound of the queue it was taken from (LRM 7.10.1).
-[[nodiscard]] auto UnboundedQueueOf(const TypePool& types, TypeId element)
-    -> TypeId;
 
 // The type a write of several elements in a row answers what it changed at:
 // the position of the first element that took a different value and the one

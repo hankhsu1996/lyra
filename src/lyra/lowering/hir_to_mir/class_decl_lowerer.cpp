@@ -450,7 +450,8 @@ auto ClassDeclLowerer::DeclareShape(ClassShape* declaring_shape)
   // it as the design resolves and it outlives every object, so nothing here
   // owns it.
   LayOutClassFields(
-      unit_lowerer.ClassFieldsOf(declared), shape.fields, shape.named_fields);
+      unit_lowerer.ClassFieldsOf(hir_class_id_), shape.fields,
+      shape.named_fields);
   if (RecordsRunTimeClass(declared)) {
     shape.run_time_class = unit_lowerer.RunTimeClassMemberOf(hir_class_id_);
   }
@@ -1063,6 +1064,15 @@ auto ClassDeclLowerer::DefineRunTimeClassBodies(
         getter,
         RunTimeClassBody(
             unit, mir_class.self_pointer_type, shape.run_time_class->member));
+  }
+  if (!declared.instance_scope.has_value()) {
+    for (const auto& [property, initializer] :
+         callables.property_initializers) {
+      compiled.callables.emplace(
+          initializer,
+          PropertyInitializerBody(
+              unit_lowerer, declared.properties.Get(property).type));
+    }
   }
 
   // Each is handed the run-time class it acts on, as a static method is (LRM

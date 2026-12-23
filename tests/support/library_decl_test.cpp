@@ -77,7 +77,7 @@ TEST(LibraryDeclTest, EachDeclarationStatesAConsistentType) {
 
 // A container sized while the program runs states its element type among its
 // arguments, so the rules the language gives containers read it there; it is
-// a data type (LRM 7.5, 7.8, 7.10), and a bound is a queue's alone.
+// a data type (LRM 7.5, 7.8, 7.10).
 TEST(LibraryDeclTest, AContainerStatesItsElementAmongItsArguments) {
   std::set<LibraryDecl> containers;
   for (const LibraryDecl decl : EveryDecl()) {
@@ -89,7 +89,6 @@ TEST(LibraryDeclTest, AContainerStatesItsElementAmongItsArguments) {
         ParamOf(decl, LibraryParam::kIndex);
     if (!element.has_value()) {
       EXPECT_FALSE(index.has_value());
-      EXPECT_FALSE(ParamOf(decl, LibraryParam::kBound).has_value());
       continue;
     }
     containers.insert(decl);
@@ -100,7 +99,6 @@ TEST(LibraryDeclTest, AContainerStatesItsElementAmongItsArguments) {
                       LibraryDecl::kDynamicArray, LibraryDecl::kQueue,
                       LibraryDecl::kAssociativeArray}));
   EXPECT_EQ(ParamOf(LibraryDecl::kQueue, LibraryParam::kElement), 0U);
-  EXPECT_EQ(ParamOf(LibraryDecl::kQueue, LibraryParam::kBound), 1U);
   EXPECT_EQ(ParamOf(LibraryDecl::kAssociativeArray, LibraryParam::kIndex), 0U);
   EXPECT_EQ(
       ParamOf(LibraryDecl::kAssociativeArray, LibraryParam::kElement), 1U);

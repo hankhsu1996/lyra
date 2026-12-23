@@ -40,7 +40,6 @@
 #include "lyra/mir/storage_part.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_builders.hpp"
-#include "lyra/mir/type_interface.hpp"
 #include "lyra/mir/unary_op.hpp"
 #include "lyra/profiling/time_trace.hpp"
 #include "lyra/support/builtin_fn.hpp"
@@ -1046,14 +1045,18 @@ auto FunctionLowerer::Load(lir::Place place, lir::TypeId type) -> lir::Operand {
   return Emit(type, lir::LoadInstr{.place = std::move(place)});
 }
 
-auto FunctionLowerer::Store(lir::Place place, lir::Operand value)
-    -> lir::Operand {
+auto FunctionLowerer::Store(
+    lir::Place place, lir::Operand value, mir::TypeId stored) -> lir::Operand {
   // A frame slot of a type whose end does something ends the one it held
   // before taking the one it is given, and takes that one's end with it. What
   // it is given may lie inside what it held, as in `n = n.next`, so that is
   // made a value of its own first, as rustc evaluates the right-hand side of a
-  // drop and replace.
-  if (lir::IsPlaceLocal(fn_, place.base) && place.chain.empty()) {
+  // drop and replace. That is the assignment only where a value assigned is
+  // left as what it was given: an array with a queue dimension keeps the bounds
+  // it was built with, as a C++ container keeps an allocator that is not always
+  // equal to another, so it is assigned where it lies.
+  if (lir::IsPlaceLocal(fn_, place.base) && place.chain.empty() &&
+      !mir::HasQueueDimension(unit_->Mir().types, stored)) {
     const lir::TypeId type =
         fn_.values.Get(std::get<lir::Use>(place.base).value).type;
     if (NeedsEnd(type)) {
@@ -2882,16 +2885,6 @@ auto FunctionLowerer::LowerCallInto(
     }
   }
 
-  // A construction that is its type's default is a call of it, which
-  // answers the value.
-  if (const std::optional<mir::TypeOperationTarget> operation =
-          mir::ConstructedByTheTypesDefault(unit_->Mir().types, call, type)) {
-    return CallInto(
-        lir::FunctionTarget{
-            .function = unit_->TypeOperationFunction(*operation)},
-        {}, destination);
-  }
-
   auto args = LowerCallOperands(block, call, type);
   if (!args) {
     return std::unexpected(std::move(args.error()));
@@ -3059,7 +3052,8 @@ auto FunctionLowerer::LowerAssign(
   if (!value) {
     return std::unexpected(std::move(value.error()));
   }
-  return Store(*std::move(place), *std::move(value));
+  return Store(
+      *std::move(place), *std::move(value), block.exprs.Get(assign.value).type);
 }
 
 auto FunctionLowerer::SliceReceiverPlace(

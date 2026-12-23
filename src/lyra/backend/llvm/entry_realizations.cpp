@@ -884,10 +884,10 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kWithArrayRange:
     case support::BuiltinFn::kFromBitVec:
     case support::BuiltinFn::kQueueFromArray:
+    case support::BuiltinFn::kCopyWithBounds:
     case support::BuiltinFn::kQueueSlice:
     case support::BuiltinFn::kAssignQueueSlice:
     case support::BuiltinFn::kQueueAllocate:
-    case support::BuiltinFn::kQueueHoldToBound:
     case support::BuiltinFn::kInsert:
     case support::BuiltinFn::kPopFront:
     case support::BuiltinFn::kPopBack:
@@ -1020,19 +1020,12 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kTakePositions:
     case support::BuiltinFn::kToPositions:
     case support::BuiltinFn::kWritePositions:
-    // A value holding a bounded queue below its outermost dimension, taken
-    // into the form of its type with no queue bounded, which the unit's body
-    // for the type answers whatever the outer kind.
-    case support::BuiltinFn::kToBoundFree:
       return NamedByValue{.realized = {}};
     // What a structure's declaration states, which the structure's own
     // generated body answers and nothing the library holds does.
     case support::BuiltinFn::kDeclaredDefault:
     case support::BuiltinFn::kPositionCount:
     case support::BuiltinFn::kFromPositions:
-    // A value built out of the form of its type with no queue bounded, which
-    // the unit's body for the type it builds answers.
-    case support::BuiltinFn::kFromBoundFree:
       return NamedByResult{.realized = {}};
 
     // The factories. Each builds a value out of operands that are the material
@@ -1505,6 +1498,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kIntegralPrintItemMake:
     case support::BuiltinFn::kIntegralFormatArgMake:
     case support::BuiltinFn::kDpiOpenArrayMake:
+    case support::BuiltinFn::kSourceLocationScopeMake:
     case support::BuiltinFn::kEnterTarget:
     case support::BuiltinFn::kLeaveTarget:
     case support::BuiltinFn::kRegionLandsEffect:

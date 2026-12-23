@@ -55,6 +55,7 @@ auto BuildCompletionLayout(
     CompletionLayout::Formal out{
         .direction = formal.direction,
         .type = formal.type,
+        .source_type = formal.source_type,
         .component = std::nullopt};
     if (hir::RequiresWriteback(formal.direction)) {
       out.component = base::ComponentIndex{
@@ -155,7 +156,8 @@ auto CalleeFormalsOf(UnitLowerer& unit_lowerer, const hir::SubroutineDecl& decl)
     formals.push_back(
         CalleeFormal{
             .direction = param.direction,
-            .type = unit_lowerer.TranslateType(param.type)});
+            .type = unit_lowerer.TranslateType(param.type),
+            .source_type = param.type});
   }
   return formals;
 }
@@ -169,7 +171,8 @@ auto CalleeFormalsOf(
     formals.push_back(
         CalleeFormal{
             .direction = param.direction,
-            .type = unit_lowerer.TranslateType(param.type)});
+            .type = unit_lowerer.TranslateType(param.type),
+            .source_type = param.type});
   }
   return formals;
 }
