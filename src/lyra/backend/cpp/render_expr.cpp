@@ -569,15 +569,34 @@ void RenderBlockExpr(
 }
 
 // A closure value is its type built from its captures in the type's member
-// order, `sv_closure_<n>{init, ...}`.
+// order, `sv_closure_<n>{{}, init, ...}`, each made where the closure keeps it.
+// The part the library keeps leads the type and follows from it, so the list
+// gives it nothing.
 void RenderClosureExpr(
     const ScopeView& view, const mir::ClosureExpr& construct, TargetText& out) {
   const mir::ClosureDecl& decl = view.Unit().GetClosure(construct.closure);
-  Write(out, CppClosureName(construct.closure), "{");
-  WriteSeparated(out, decl.field_order, ", ", [&](mir::FieldId field) {
-    Write(view, out, FieldInitValue(construct.field_inits, field));
-  });
+  Write(out, CppClosureName(construct.closure), "{{}");
+  for (const mir::FieldId field : decl.field_order) {
+    Write(view, out, ", ", FieldInitValue(construct.field_inits, field));
+  }
   out += "}";
+}
+
+// A tagged union is built by its type's constructor, told the member it holds
+// and handed a function answering that member's value:
+//
+//   u_t(kMemberIndex<I>, [&]() -> M { return v; })
+//
+// What a function answers is made where its caller keeps it, while a parameter
+// is an object of its own, so the member is made once, in the union.
+void RenderTaggedUnionExpr(
+    const ScopeView& view, const mir::TaggedUnionExpr& built, mir::TypeId type,
+    TargetText& out) {
+  Write(
+      view, out, CppType(view.Unit(), type), "(",
+      CppTaggedUnionMemberTag{.member = built.member}, ", [&]() -> ",
+      CppType(view.Unit(), view.Expr(built.value).type), " { return ",
+      built.value, "; })");
 }
 
 // The type is always written: a bare `{parts}` as an argument or inside
@@ -824,10 +843,7 @@ void RenderExpr(
             RenderComposite(view, expr.type, c.parts, out);
           },
           [&](const mir::TaggedUnionExpr& u) {
-            Write(
-                view, out, CppType(view.Unit(), expr.type), "(",
-                CppTaggedUnionMemberTag{.member = u.member}, ", ", u.value,
-                ")");
+            RenderTaggedUnionExpr(view, u, expr.type, out);
           },
           [&](const mir::AwaitExpr& a) {
             const Enclosure enclosure(out, Precedence::kPrefix, at_least);

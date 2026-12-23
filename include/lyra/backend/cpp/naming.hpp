@@ -900,13 +900,6 @@ inline void WriteOne(TargetText& out, const ClosureQualifiedName& ref) {
   return MintedWord{.word = "construct"};
 }
 
-// The constant naming how a closure is run and ended,
-// `sv_closure_definition_<n>`, which the runtime reaches the closure through.
-[[nodiscard]] inline auto CppClosureDefinitionName(mir::ClosureId id)
-    -> MintedName {
-  return MintedCppName("closure_definition", id.value);
-}
-
 // The name of a constant of the unit, `sv_const_<n>`: a position in the unit's
 // list of constants, since the source wrote the value and no name.
 [[nodiscard]] inline auto CppConstantName(mir::ConstantId constant)
@@ -922,9 +915,9 @@ inline void WriteOne(TargetText& out, const ClosureQualifiedName& ref) {
   return MintedCppName("held", position);
 }
 
-// The name a struct or a union gives the library type it is built on,
-// `sv_base`, through which it takes that type's constructors as its own. A
-// member of the declared type, so no source name reaches it.
+// The name a tagged union gives the library type it is built on, `sv_base`,
+// through which it takes that type's constructors as its own. A member of the
+// declared type, so no source name reaches it.
 [[nodiscard]] inline auto CppRecordBaseName() -> MintedWord {
   return MintedWord{.word = "base"};
 }

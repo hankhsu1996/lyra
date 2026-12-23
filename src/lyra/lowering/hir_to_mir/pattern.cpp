@@ -106,13 +106,22 @@ auto MemberOf(Subject subject, hir::TypeId of, base::ComponentIndex member)
   return subject;
 }
 
-auto Read(UnitLowerer& owner, mir::Builder block, const Subject& subject)
+// The level `subject` names as the place it lies in, or as its bits where a
+// packed level is on the way, which has none. A tag is read through this, so
+// reading it reads no member.
+auto PlaceOf(UnitLowerer& owner, mir::Builder block, const Subject& subject)
     -> mir::ExprId {
   mir::ExprId reached = block.LocalPlace(subject.whole, subject.whole_type);
   for (const Subject::Step& step : subject.steps) {
     reached = SubjectMember(owner, block, reached, step.of, step.member);
   }
-  return block.AsValue(owner.Unit().types, reached);
+  return reached;
+}
+
+// The value of the level `subject` names.
+auto Read(UnitLowerer& owner, mir::Builder block, const Subject& subject)
+    -> mir::ExprId {
+  return block.AsValue(owner.Unit().types, PlaceOf(owner, block, subject));
 }
 
 // Adds to `tests` the conditions a pattern imposes on `subject`, the value it
@@ -172,7 +181,7 @@ void CollectPatternTests(
                   auto& owner = lowerer.Owner();
                   mir::Builder block = at.WithSpan(span).Builder();
                   return BuildHoldsMember(
-                      owner, block, Read(owner, block, subject), of, member,
+                      owner, block, PlaceOf(owner, block, subject), of, member,
                       keyword);
                 });
             if (!tagged.value_pattern.has_value()) return;

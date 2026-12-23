@@ -362,8 +362,8 @@ class LirDumper {
                   "set discriminant {} = {}", FormatPlace(set.place),
                   set.member.value);
             },
-            [&](const SetClosureDefinitionInstr& set) -> std::string {
-              return std::format("set definition {}", FormatPlace(set.place));
+            [&](const SetClosureVTableInstr& set) -> std::string {
+              return std::format("set vtable {}", FormatPlace(set.place));
             },
             [&](const StoreInstr& store) -> std::string {
               return std::format(

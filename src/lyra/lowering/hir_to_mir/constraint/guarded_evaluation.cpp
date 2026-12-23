@@ -259,11 +259,12 @@ auto WhereReadSucceeds(
             return WithHeld(
                 w, r.tagged,
                 [&](const ConstraintWriter& at) -> diag::Result<void> {
-                  auto held = Evaluated(at, r.tagged);
+                  auto held = at.Lowerer().LowerAsPlace(
+                      HirExpr(at, r.tagged), at.Frame());
                   if (!held) return std::unexpected(std::move(held.error()));
                   mir::Builder block = at.Block();
                   const mir::ExprId holds = BuildHoldsMember(
-                      at.Lowerer().Owner(), block, *held,
+                      at.Lowerer().Owner(), block, block.Add(*std::move(held)),
                       HirExpr(at, r.tagged).type, r.member,
                       hir::CaseKeyword::kCase);
                   return WhereHolds(

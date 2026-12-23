@@ -169,8 +169,8 @@ auto CodeGenFunction::LowerInstrInto(const lir::Instr& instr)
           [&](const lir::SetDiscriminantInstr& set) -> Done {
             return done(LowerSetDiscriminant(set));
           },
-          [&](const lir::SetClosureDefinitionInstr& set) -> Done {
-            return done(LowerSetClosureDefinition(set));
+          [&](const lir::SetClosureVTableInstr& set) -> Done {
+            return done(LowerSetClosureVTable(set));
           },
           [&](const lir::EndAndReplaceInstr& replaced) -> Done {
             return LowerEndAndReplaceInto(replaced);
@@ -2508,19 +2508,19 @@ auto CodeGenFunction::LowerNullConst(const lir::NullConst& constant)
 }
 
 // The library's part at the start of a closure's storage is the address of its
-// definition, and its captures lie after it, each made there afterwards.
-auto CodeGenFunction::LowerSetClosureDefinition(
-    const lir::SetClosureDefinitionInstr& set) -> diag::Result<llvm::Value*> {
+// vtable, and its captures lie after it, each made there afterwards.
+auto CodeGenFunction::LowerSetClosureVTable(
+    const lir::SetClosureVTableInstr& set) -> diag::Result<llvm::Value*> {
   auto address = ResolvePlaceAddress(set.place, PlaceAccess::kWrite);
   if (!address) {
     return std::unexpected(std::move(address.error()));
   }
-  auto definition =
+  auto vtable =
       module_->DefinitionOf(lir::PlaceType(module_->Unit(), *fn_, set.place));
-  if (!definition) {
-    return std::unexpected(std::move(definition.error()));
+  if (!vtable) {
+    return std::unexpected(std::move(vtable.error()));
   }
-  builder_.CreateStore(*definition, *address);
+  builder_.CreateStore(*vtable, *address);
   return nullptr;
 }
 

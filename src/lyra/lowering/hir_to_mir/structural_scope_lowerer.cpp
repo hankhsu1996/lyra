@@ -2510,9 +2510,8 @@ auto LowerLabelledChoiceInto(
       frame.WithEvaluationContext(ConstantEvaluated{}));
   if (!selector) return std::unexpected(std::move(selector.error()));
   const mir::TypeId selector_type = selector->type;
-  const mir::LocalId held = SnapshotExprToLocal(
-      lowerer.Owner(), frame, block, selector_type,
-      block.Add(*std::move(selector)));
+  const mir::LocalId held =
+      DeclareLocal(frame, block.Add(*std::move(selector)));
 
   const auto branch_into =
       [&](const hir::SelectionBranch& branch) -> diag::Result<mir::Block> {

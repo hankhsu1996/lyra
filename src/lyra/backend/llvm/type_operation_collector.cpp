@@ -396,7 +396,7 @@ void TypeOperationCollector::VisitFunction(const lir::Function& fn) {
               [&](const lir::SetDiscriminantInstr& set) {
                 VisitPlace(lowering, fn, set.place);
               },
-              [&](const lir::SetClosureDefinitionInstr& set) {
+              [&](const lir::SetClosureVTableInstr& set) {
                 VisitPlace(lowering, fn, set.place);
               },
               [&](const lir::EndAndReplaceInstr& replaced) {

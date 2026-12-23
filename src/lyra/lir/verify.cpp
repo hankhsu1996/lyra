@@ -379,15 +379,15 @@ void VerifyInstr(
             RequireOverlaidMember(
                 unit, PlaceType(unit, fn, set.place), set.member);
           },
-          // A closure is given its definition in storage holding nothing yet,
-          // which the captures made after it then initialize.
-          [&](const SetClosureDefinitionInstr& set) {
+          // A closure is given its vtable in storage holding nothing yet, which
+          // the captures made after it then initialize.
+          [&](const SetClosureVTableInstr& set) {
             RequireInitializes(unit, fn, allocated, set.place, true);
             if (!unit.types.Get(PlaceType(unit, fn, set.place))
                      .Is<ClosureType>()) {
               throw InternalError(
                   "lir verify: something other than a closure is given a "
-                  "definition");
+                  "closure's vtable");
             }
           },
           // What replaces a value is made where it lies, so it has to be a

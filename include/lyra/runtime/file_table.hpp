@@ -448,7 +448,7 @@ auto FileTable::Scan(
 template <value::IntegralValue T>
 auto FileTable::Read(const T& dest, std::int64_t fd) -> BinaryRead<T> {
   // The destination is read into where the answer keeps it.
-  BinaryRead<T> answer(value::Int{}, dest);
+  BinaryRead<T> answer{{{value::Int{}}, {dest}}};
   answer.template Component<0>() = ReadInto(
       answer.template Component<1>().AsMutableWords().MutableView(), fd);
   return answer;

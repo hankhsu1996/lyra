@@ -740,10 +740,10 @@ struct SetDiscriminantInstr {
 // Makes the storage at `place`, which holds nothing, a closure of the type it
 // holds, its captures holding nothing yet, for statements after it to make
 // each capture in place through a member step. A closure's storage starts with
-// the library's part naming the body a call runs, which is stored first, as a
-// C++ constructor stores its class's table address before any member is made
-// (clang's `InitializeVTablePointers`).
-struct SetClosureDefinitionInstr {
+// the address of its type's vtable, which is stored first, as a C++
+// constructor stores its class's before any member is made (clang's
+// `InitializeVTablePointers`).
+struct SetClosureVTableInstr {
   Place place;
 };
 
@@ -791,12 +791,12 @@ struct EndAndReplaceInstr {
 // a write into a value already there, a frame's bytes coming into or going out
 // of use, a variable ending, the storage at a place beginning or ending, an
 // object being given its class, a tagged union being given the member it
-// holds, a closure being given its definition, or a value ended and built anew
+// holds, a closure being given its vtable, or a value ended and built anew
 // where it lies.
 using InstrData = std::variant<
     AssignInstr, StoreInstr, StorageInstr, EndVariableInstr, BeginStorageInstr,
     EndStorageInstr, SetObjectClassInstr, SetDiscriminantInstr,
-    SetClosureDefinitionInstr, EndAndReplaceInstr>;
+    SetClosureVTableInstr, EndAndReplaceInstr>;
 
 struct Instr {
   InstrData data;

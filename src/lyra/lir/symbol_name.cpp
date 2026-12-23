@@ -33,7 +33,7 @@ auto CategoryTag(SymbolCategory category) -> char {
   switch (category) {
     case SymbolCategory::kClassDefinition:
       return 'd';
-    case SymbolCategory::kClosureDefinition:
+    case SymbolCategory::kClosureVTable:
       return 'e';
     case SymbolCategory::kConstructor:
       return 'n';
@@ -348,7 +348,7 @@ void SpellType(const CompilationUnit& unit, TypeId type, std::string& out) {
           },
           [&](const ClosureType& t) {
             kind('K');
-            named(DefinitionSymbol(unit, t.closure_id));
+            named(VTableSymbol(unit, t.closure_id));
           },
           [&](const ErasedCallableType& t) {
             kind('E');
@@ -476,7 +476,7 @@ auto DefinitionSymbol(const CompilationUnit& unit, TypeId type)
             return DefinitionSymbol(unit, o.class_id);
           },
           [&](const ClosureType& c) {
-            return DefinitionSymbol(unit, c.closure_id);
+            return VTableSymbol(unit, c.closure_id);
           }},
       *declaration);
 }
@@ -504,10 +504,9 @@ auto DefinitionSymbol(const CompilationUnit& unit, ClassId id) -> std::string {
 
 // A closure has no declaration of the source to take a name from, so what
 // identifies it is the position its unit counted it at.
-auto DefinitionSymbol(const CompilationUnit& unit, ClosureId id)
-    -> std::string {
+auto VTableSymbol(const CompilationUnit& unit, ClosureId id) -> std::string {
   return SymbolName(
-      SymbolCategory::kClosureDefinition,
+      SymbolCategory::kClosureVTable,
       {SymbolPart::Name(unit.body_name), SymbolPart::Ordinal(id.value)});
 }
 

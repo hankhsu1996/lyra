@@ -187,14 +187,14 @@ void ClosureRecycler::Deallocate(void* block) noexcept {
 auto Evaluator::Answer(
     support::AttemptEvent event, std::uint64_t asked, std::uint64_t context,
     std::uint64_t other) const -> std::uint64_t {
-  return detail::DefinitionAt<support::AttemptClosureSignature>(*closure).call(
+  return detail::VTableAt<support::AttemptClosureSignature>(*closure).call(
       closure.get(), static_cast<std::uint64_t>(event), asked, context, other);
 }
 
 void Evaluator::Run(
     support::AttemptEvent event, std::uint64_t asked, std::uint64_t context,
     std::uint64_t other) const {
-  detail::DefinitionAt<support::AttemptClosureSignature>(*closure).call(
+  detail::VTableAt<support::AttemptClosureSignature>(*closure).call(
       closure.get(), static_cast<std::uint64_t>(event), asked, context, other);
 }
 

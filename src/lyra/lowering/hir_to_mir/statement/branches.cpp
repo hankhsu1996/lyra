@@ -160,10 +160,7 @@ auto SnapshotCaseSubject(
   if (!lowered) return std::unexpected(std::move(lowered.error()));
   const mir::ExprId value = wrapper.Add(*std::move(lowered));
   const mir::TypeId type = wrapper.Get(value).type;
-  return CaseSubject{
-      .local = SnapshotExprToLocal(
-          process.Owner(), wrapper_frame, wrapper, type, value),
-      .type = type};
+  return CaseSubject{.local = DeclareLocal(wrapper_frame, value), .type = type};
 }
 
 // Whether the items may be taken by a switch over the subject's value, which

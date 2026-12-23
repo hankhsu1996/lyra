@@ -2,7 +2,6 @@
 
 #include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
-#include "lyra/lowering/hir_to_mir/default_value.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
@@ -10,23 +9,6 @@
 #include "lyra/mir/verify.hpp"
 
 namespace lyra::lowering::hir_to_mir {
-
-auto SnapshotExprToLocal(
-    const UnitLowerer& unit_lowerer, WalkFrame frame, mir::Builder wrapper,
-    mir::TypeId type, mir::ExprId expr_id) -> mir::LocalId {
-  const mir::LocalId snap_var = frame.bindings->DeclareAnonymous(type);
-  const mir::ExprId default_init =
-      wrapper.Add(BuildDefaultValueExpr(unit_lowerer.Unit(), wrapper, type));
-  wrapper.AppendStmt(
-      mir::LocalDeclStmt{.target = snap_var, .init = default_init});
-
-  const mir::ExprId target_id = wrapper.LocalPlace(snap_var, type);
-  const mir::ExprId assign_id = wrapper.Add(
-      mir::MakeAssignExpr(unit_lowerer.Unit().builtins, target_id, expr_id));
-  wrapper.AppendStmt(mir::ExprStmt{.expr = assign_id});
-
-  return snap_var;
-}
 
 auto DeclareLocal(const WalkFrame& frame, mir::ExprId init) -> mir::LocalId {
   mir::Builder block = frame.Builder();

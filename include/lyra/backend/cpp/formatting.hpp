@@ -14,18 +14,15 @@
 
 namespace lyra::backend::cpp {
 
-// These specifiers -- `static`, `extern`, `inline`, `constexpr`, a weak
-// definition's attribute, a language linkage -- are spelled here and nowhere
-// else, each derived from what the declaration states, as clang's
-// `DeclPrinter` prints a declaration's specifiers from the declaration alone.
+// These specifiers -- `static`, `extern`, `inline`, a weak definition's
+// attribute, a language linkage -- are spelled here and nowhere else, each
+// derived from what the declaration states, as clang's `DeclPrinter` prints a
+// declaration's specifiers from the declaration alone.
 
-// Whether a variable may change after it is defined: it may; it may not; or
-// it may not and its value is known while the program is compiled, so the
-// compiler builds it rather than the program at start-up.
+// Whether a variable may change after it is defined.
 enum class Constness : std::uint8_t {
   kMutable,
   kConst,
-  kConstexpr,
 };
 
 inline void WriteConstness(TargetText& out, Constness constness) {
@@ -34,9 +31,6 @@ inline void WriteConstness(TargetText& out, Constness constness) {
       return;
     case Constness::kConst:
       out += "const ";
-      return;
-    case Constness::kConstexpr:
-      out += "constexpr ";
       return;
   }
   throw InternalError("backend::cpp: unknown constness");
@@ -175,7 +169,6 @@ void WriteStaticDeclaration(
     case Constness::kMutable:
       return false;
     case Constness::kConst:
-    case Constness::kConstexpr:
       switch (defined.linkage) {
         case support::Linkage::kInternal:
           return false;

@@ -228,9 +228,7 @@ auto ClausePredicate(
         BlockBuilder steps(at);
         auto subject_or = subject_value.evaluate(steps.Frame());
         if (!subject_or) return std::unexpected(std::move(subject_or.error()));
-        const mir::LocalId subject = SnapshotExprToLocal(
-            lowerer.Owner(), steps.Frame(), steps.Body(), subject_value.type,
-            *subject_or);
+        const mir::LocalId subject = DeclareLocal(steps.Frame(), *subject_or);
         auto matched = PatternPredicate(
                            lowerer, declared_in, subject, subject_value.type,
                            pattern, hir::CaseKeyword::kCase)
