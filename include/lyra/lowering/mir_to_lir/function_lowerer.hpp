@@ -171,8 +171,8 @@ class FunctionLowerer {
   // `value` handed on, the end this body owed for it going with it. Only a
   // value this body owns is handed on.
   auto HandOn(lir::Operand value) -> lir::Operand;
-  // `value` as a callee, or an entry reading a span, takes it: one with no copy
-  // is handed over, its end going with it, and any other is lent.
+  // `value` as a callee takes it: a move-only one is handed over, its end going
+  // with it, and any other is lent.
   auto LendOrHandOn(lir::Operand value) -> lir::Operand;
   // What the scope at `index` owed is owed no longer, from here on: its value
   // went to whoever holds it now, or the storage it was to give back holds
@@ -613,35 +613,42 @@ class FunctionLowerer {
   auto LowerConditionalInto(
       const mir::Block& block, const mir::ConditionalExpr& cond,
       const lir::Place& destination) -> diag::Result<void>;
-  // Whether the composite `id`, a value of `built`, is made where it lies, part
-  // by part: every value MIR builds from parts but one whose copy is its bytes
-  // and whose every part is a constant the unit lays out, which is copied in at
+  // Whether the parts `parts` of a composite, a value of `built`, are each made
+  // where they lie in it: all but those of a value whose copy is its bytes and
+  // whose every part is a constant the unit lays out, which is copied in at
   // once.
   [[nodiscard]] auto IsMadeInPlace(
-      const mir::Block& block, mir::ExprId id, lir::TypeId built) const -> bool;
-  // A value built from parts, a tagged union and a closure, each made in the
-  // storage `destination` names, which holds nothing yet, every part where its
-  // position, member or capture lies, as clang emits an initializer list into
-  // its destination.
+      const mir::Block& block, std::span<const mir::ExprId> parts,
+      lir::TypeId built) const -> bool;
+  // The value `whole` builds from parts, `composite`, `built` or `closure`,
+  // made in the storage `destination` names, which holds nothing yet, every
+  // part where its position, member or capture lies, as clang emits an
+  // initializer list into its destination.
   auto LowerCompositeInto(
-      const mir::Block& block, const mir::CompositeExpr& composite,
-      const lir::Place& destination) -> diag::Result<void>;
+      const mir::Block& block, const mir::Expr& whole,
+      const mir::CompositeExpr& composite, const lir::Place& destination)
+      -> diag::Result<void>;
   auto LowerTaggedUnionInto(
-      const mir::Block& block, const mir::TaggedUnionExpr& built,
-      const lir::Place& destination) -> diag::Result<void>;
+      const mir::Block& block, const mir::Expr& whole,
+      const mir::TaggedUnionExpr& built, const lir::Place& destination)
+      -> diag::Result<void>;
   auto LowerClosureInto(
-      const mir::Block& block, const mir::ClosureExpr& closure,
-      const lir::Place& destination) -> diag::Result<void>;
+      const mir::Block& block, const mir::Expr& whole,
+      const mir::ClosureExpr& closure, const lir::Place& destination)
+      -> diag::Result<void>;
   // One part of a value built from parts, and the storage it is made in.
   struct PartInit {
     mir::ExprId value;
     lir::Place into;
   };
-  // Makes `parts` in order, each an evaluation of its own whose temporaries end
-  // once the part is made, and owes the end of each until the whole is
-  // complete, then the whole's.
-  auto MakeParts(const mir::Block& block, std::span<const PartInit> parts)
-      -> diag::Result<void>;
+  // Makes the parts of `whole` in order, and owes the end of each until the
+  // whole is complete, then the whole's. What making a part leaves behind ends
+  // once the part is made where MIR makes the part an evaluation of its own,
+  // and otherwise lasts as long as the evaluation the whole stands in, since a
+  // part may refer into it.
+  auto MakeParts(
+      const mir::Block& block, const mir::Expr& whole,
+      std::span<const PartInit> parts) -> diag::Result<void>;
 
   // `value` computed and put where `destination` says, as rustc's
   // `push_assign`; a transient holding an owned value owes its end here.

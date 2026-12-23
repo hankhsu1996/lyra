@@ -111,7 +111,7 @@ auto AggregateAsData(
     }
     data.push_back(*std::move(constant));
   }
-  if (unit.types.Get(type).Is<lir::UnpackedArrayType>()) {
+  if (unit.types.Get(type).Is<lir::ArrayType>()) {
     return lir::Constant{lir::ConstantArray{.elements = std::move(data)}};
   }
   return lir::Constant{lir::ConstantRecord{.parts = std::move(data)}};
@@ -232,9 +232,6 @@ auto CodeGenFunction::LowerRvalue(
             return LowerAggregate(
                 built, result_type, EnsureDestination(destination));
           },
-          [&](const lir::ArrayInstr& array) -> Lowered {
-            return LowerArray(array, destination);
-          },
           [&](const lir::DiscriminantInstr& read) -> Lowered {
             return LowerDiscriminant(read, result_type);
           },
@@ -299,13 +296,6 @@ auto CodeGenFunction::LoadPlace(
   }
   if (module_->Types().HasAggregateEvaluationKind(result_type)) {
     return *address;
-  }
-  if (module_->Types().IsReadAsView(result_type)) {
-    return ViewOver(
-        *address, module_->Unit()
-                      .types.Get(result_type)
-                      .Get<lir::MachineArrayType>()
-                      .size);
   }
   return builder_.CreateLoad(result, *address);
 }
@@ -506,12 +496,6 @@ auto CodeGenFunction::LowerUse(
       Overloaded{
           [&](const PendingOperand&) { return value; },
           [&](const PlaceRef& place) -> diag::Result<llvm::Value*> {
-            if (module_->Types().IsReadAsView(place.type)) {
-              throw InternalError(
-                  "llvm codegen: a sequence of machine values is built where "
-                  "it is kept, never moved into storage -- please report this "
-                  "as a bug");
-            }
             if (!module_->Types().HasAggregateEvaluationKind(place.type)) {
               return value;
             }
@@ -674,27 +658,20 @@ auto CodeGenFunction::ResolvePlaceAddress(
                   "read and written by the load or store of their place -- "
                   "please report this as a bug");
             },
-            // An element of a machine array lies its index's count of
-            // strides past where the array starts, as C subscripts one, a
-            // stride being an element's storage rounded up to its alignment.
+            // An index within the array names the element that many strides
+            // past where the array starts, as C subscripts one.
             [&](const lir::IndexProjection& element)
                 -> diag::Result<llvm::Value*> {
               auto index = LowerOperand(element.index);
               if (!index) {
                 return std::unexpected(std::move(index.error()));
               }
-              const auto& array = module_->Unit()
-                                      .types.Get(reached)
-                                      .Get<lir::MachineArrayType>();
-              const std::size_t stride =
-                  value::SequenceLayoutOf(
-                      module_->Types().LayoutOf(array.element).layout, 1)
-                      .stride;
               return builder_.CreateInBoundsGEP(
                   builder_.getInt8Ty(), address,
                   builder_.CreateMul(
                       builder_.CreateSExtOrTrunc(*index, builder_.getInt64Ty()),
-                      builder_.getInt64(stride)));
+                      builder_.getInt64(
+                          module_->Types().LayoutOfArray(reached).stride)));
             }},
         *step);
     if (!reached_storage) {
@@ -2261,35 +2238,6 @@ auto CodeGenFunction::ViewOver(llvm::Value* storage, std::uint64_t count)
       span,
       llvm::ConstantInt::get(llvm::Type::getInt64Ty(module_->Context()), count),
       {1});
-}
-
-// The values are built where the sequence is kept: in the frame for one the
-// body holds as a transient, and in the storage that holds it otherwise -- a
-// box made for a sequence too large for a frame.
-auto CodeGenFunction::LowerArray(
-    const lir::ArrayInstr& array, const DestinationRef& destination)
-    -> diag::Result<llvm::Value*> {
-  const lir::TypeId element_type = module_->Unit()
-                                       .types.Get(TypeOf(destination))
-                                       .Get<lir::MachineArrayType>()
-                                       .element;
-  llvm::ArrayType* const storage_ty = llvm::ArrayType::get(
-      module_->Types().Map(element_type), array.elements.size());
-  llvm::Value* const storage = std::visit(
-      Overloaded{
-          [&](const PendingOperand&) { return FrameStorage(storage_ty); },
-          [&](const PlaceRef& place) { return place.address; }},
-      destination);
-  for (std::size_t i = 0; i < array.elements.size(); ++i) {
-    auto element = LowerOperand(array.elements[i]);
-    if (!element) {
-      return std::unexpected(std::move(element.error()));
-    }
-    builder_.CreateStore(
-        *element,
-        builder_.CreateConstInBoundsGEP2_64(storage_ty, storage, 0, i));
-  }
-  return ViewOver(storage, array.elements.size());
 }
 
 auto CodeGenFunction::LowerAggregate(

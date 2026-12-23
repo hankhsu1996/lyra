@@ -111,9 +111,8 @@ auto UnitLowerer::TranslateType(const mir::Type& ty) -> lir::Type {
             return lir::Type{TranslateIntegral(e.base)};
           },
           [&](const mir::UnpackedArrayType& ua) -> lir::Type {
-            return lir::Type{lir::UnpackedArrayType{
-                .element_type = TranslateType(ua.element_type),
-                .size = ua.Size()}};
+            return lir::Type{lir::ArrayType{
+                .element = TranslateType(ua.element_type), .size = ua.Size()}};
           },
           [](const mir::MachineCStringType&) -> lir::Type {
             return lir::Type{lir::MachineCStringType{}};
@@ -130,7 +129,7 @@ auto UnitLowerer::TranslateType(const mir::Type& ty) -> lir::Type {
             return lir::Type{lir::MachineFloatType{.width = mf.width}};
           },
           [&](const mir::MachineArrayType& ma) -> lir::Type {
-            return lir::Type{lir::MachineArrayType{
+            return lir::Type{lir::ArrayType{
                 .element = TranslateType(ma.element), .size = ma.size}};
           },
           [&](const mir::MachineSpanType& ms) -> lir::Type {

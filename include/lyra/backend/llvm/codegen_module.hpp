@@ -17,7 +17,6 @@
 #include "lyra/backend/llvm/emit.hpp"
 #include "lyra/backend/llvm/llvm_fn_abi.hpp"
 #include "lyra/backend/llvm/type_realization.hpp"
-#include "lyra/base/translation.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/sink.hpp"
 #include "lyra/lir/class_id.hpp"
@@ -129,9 +128,9 @@ class CodeGenModule {
     return debug_info_.get();
   }
 
-  // The LLVM function a unit function was emitted as, reached by the identity a
-  // call carries. Identity is the function's own, never a reconstructed symbol
-  // name.
+  // The LLVM function a unit function is emitted as, reached by the identity a
+  // call carries and declared where it is first asked for. Identity is the
+  // function's own, never a reconstructed symbol name.
   auto UnitFunction(lir::FunctionId function) -> llvm::Function*;
 
   // Data the library defines and generated code names by address, linked
@@ -148,8 +147,7 @@ class CodeGenModule {
   // A function something outside this module defines -- an entry the runtime
   // publishes, a body of another artifact, a function of the host -- declared
   // under `name` at `type`, as clang's `CodeGenModule::CreateRuntimeFunction`
-  // declares one. A name has one type, so declaring it again at another is
-  // refused.
+  // declares one.
   auto CreateRuntimeFunction(llvm::FunctionType* type, std::string_view name)
       -> llvm::FunctionCallee;
   // The library entry `symbol`, declared at the type a call crossing to it as
@@ -338,7 +336,20 @@ class CodeGenModule {
   auto MemberStorageDestructor(support::DeclaredMemberStorage storage)
       -> llvm::Function*;
 
+  // The module's function linked under `name`, declared at `type` where it is
+  // first asked for, as clang's `CodeGenModule::GetOrCreateLLVMFunction`
+  // answers one. Every reference to a function of the unit comes through here,
+  // so one of this module's alone is generated once any reaches it. A name has
+  // one type, so asking for it at another is refused.
+  auto GetOrCreateLLVMFunction(std::string_view name, llvm::FunctionType* type)
+      -> llvm::Function*;
   auto DeclareCallable(lir::FunctionId id) -> llvm::Function*;
+  // Generates the body of the function `id`.
+  void EmitFunction(lir::FunctionId id, diag::DiagnosticSink& sink);
+  // Generates the body of every function of this module's alone that something
+  // refers to, and of each one those bodies refer to in their turn, as clang's
+  // `CodeGenModule::EmitDeferred` does.
+  void EmitDeferred(diag::DiagnosticSink& sink);
   // The type of a function taking `params` and answering `result`, as this
   // module declares a function of its own and one another module emits.
   auto FunctionTypeOf(std::span<const lir::TypeId> params, lir::TypeId result)
@@ -384,14 +395,12 @@ class CodeGenModule {
   // this backend lays a value of the type out.
   auto ProductData(lir::TypeId type, const lir::ConstantRecord& record)
       -> llvm::Constant*;
-  // A fixed-size unpacked array of type `type` as data, its elements one after
-  // another at the stride this backend lays a value of the type out at.
-  auto UnpackedArrayData(lir::TypeId type, const lir::ConstantArray& array)
+  // An array of type `type` as data, its elements one after another at the
+  // stride this backend lays a value of the type out at.
+  auto ArrayData(lir::TypeId type, const lir::ConstantArray& array)
       -> llvm::Constant*;
   // A view of entries of a constant array as data.
   auto SpanData(const lir::ConstantSpan& span) -> llvm::Constant*;
-  // The alignment data of `type` is laid out at.
-  auto DataAlign(lir::TypeId type) -> std::uint64_t;
   // What code generation reads of a class a value holds part of, of this unit
   // or another: the symbol its definition is linked under; what it extends,
   // which is nothing for an interface, of which no value is built, and
@@ -430,7 +439,15 @@ class CodeGenModule {
   std::unique_ptr<CodeGenDebugInfo> debug_info_;
   CodeGenTypes types_;
   CodeGenValueTypes value_types_;
-  base::Translation<lir::FunctionId, llvm::Function*> functions_;
+  // The LLVM function of each of the unit's, by its identity, and none for one
+  // nothing has referred to yet.
+  std::vector<llvm::Function*> functions_;
+  // The functions of this module's alone, by the name each is linked under,
+  // that nothing has referred to yet, as clang's `DeferredDecls`.
+  std::unordered_map<std::string_view, lir::FunctionId> deferred_functions_;
+  // Those something refers to and whose bodies are still to be generated, as
+  // clang's `DeferredDeclsToEmit`.
+  std::vector<lir::FunctionId> deferred_functions_to_emit_;
   std::unordered_map<lir::ConstantId, llvm::GlobalVariable*> constants_;
   std::unordered_map<lir::TypeId, PlacedMembers> placed_members_;
 };

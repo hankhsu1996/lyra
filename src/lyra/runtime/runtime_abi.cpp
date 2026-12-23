@@ -70,6 +70,7 @@
 #include "lyra/runtime/sim_time.hpp"
 #include "lyra/runtime/simulation_entry.hpp"
 #include "lyra/runtime/stacktrace.hpp"
+#include "lyra/runtime/stated_storage.hpp"
 #include "lyra/runtime/synchronization_object.hpp"
 #include "lyra/runtime/timer.hpp"
 #include "lyra/runtime/value_cell.hpp"
@@ -142,10 +143,36 @@ auto AdoptExecution(void* frame) -> Coroutine<void> {
   return PromiseOfFrame(frame).get_return_object();
 }
 
+// Whether a caller compiled apart from this library spaces values of `T` built
+// one after another as an array of `T` does here. Such a caller lays a class of
+// the library's out at the storage its declaration states, which may be more
+// than the class takes.
+template <typename T>
+consteval auto HasStatedStride() -> bool {
+  bool as_stated = true;
+  ForEachDeclaredObjectClass(
+      [&]<typename Built, typename Written>(
+          support::LibraryDecl decl, BuiltIn<Built, Written>) {
+        if (!std::is_same_v<Built, std::remove_const_t<T>>) {
+          return;
+        }
+        const std::optional<support::ObjectLayout> stated =
+            support::ObjectStorageOf(decl);
+        as_stated = as_stated && stated.has_value() &&
+                    stated->layout.size == sizeof(Built) &&
+                    stated->layout.align == alignof(Built);
+      });
+  return as_stated;
+}
+
 // A run of `count` values of `T` this call does not own, which crosses as
 // where it lies and how many there are.
 template <typename T>
 auto SpanAt(void* first, std::uint64_t count) -> std::span<T> {
+  static_assert(
+      HasStatedStride<T>(),
+      "a run of a class of the library's lies at another stride than its "
+      "array's");
   return {static_cast<T*>(first), count};
 }
 
@@ -1872,32 +1899,6 @@ void BuildWait(void* out, Make&& make) {
   }
 }
 
-// The print items a format's caller hands over, one handle each.
-auto PrintItemsAt(void* items, std::uint64_t items_count)
-    -> std::vector<value::PrintItem> {
-  const std::span<value::PrintItem*> handles =
-      SpanAt<value::PrintItem*>(items, items_count);
-  std::vector<value::PrintItem> collected;
-  collected.reserve(items_count);
-  for (value::PrintItem* handle : handles) {
-    collected.push_back(*handle);
-  }
-  return collected;
-}
-
-// The operands of a format whose string is parsed at run time, one handle
-// each, every one borrowing its value.
-auto FormatArgsAt(void* args, std::uint64_t args_count)
-    -> std::vector<value::FormatArg> {
-  const std::span<const void* const> handles =
-      SpanAt<const void* const>(args, args_count);
-  std::vector<value::FormatArg> arguments(handles.size());
-  std::ranges::transform(handles, arguments.begin(), [](const void* handle) {
-    return *static_cast<const value::FormatArg*>(handle);
-  });
-  return arguments;
-}
-
 }  // namespace
 
 }  // namespace lyra::runtime
@@ -1992,7 +1993,6 @@ using lyra::runtime::FindExportEntry;
 using lyra::runtime::ForeignTaskCallAwaiter;
 using lyra::runtime::ForkWaitAll;
 using lyra::runtime::ForkWaitFirst;
-using lyra::runtime::FormatArgsAt;
 using lyra::runtime::GcObject;
 using lyra::runtime::HandleTo;
 using lyra::runtime::HierarchySegment;
@@ -2040,7 +2040,6 @@ using lyra::runtime::OwnedLaidOutCopy;
 using lyra::runtime::ParkAt;
 using lyra::runtime::PerIntervalAwaiter;
 using lyra::runtime::PositionNamedAt;
-using lyra::runtime::PrintItemsAt;
 using lyra::runtime::ProcessAwait;
 using lyra::runtime::ProcessKill;
 using lyra::runtime::ProcessResume;
@@ -2313,7 +2312,7 @@ auto lyra_rt_format(
     const void* location, void* out) -> void* {
   return Emplace(
       out, Format(
-               PrintItemsAt(items, items_count),
+               SpanAt<const PrintItem>(items, items_count),
                *static_cast<const TimeFormat*>(time_format),
                SourceLocationAt(location)));
 }
@@ -2323,7 +2322,7 @@ auto lyra_rt_format_as_string(
     const void* location, void* out) -> void* {
   return Emplace(
       out, lyra::value::FormatAsString(
-               PrintItemsAt(items, items_count),
+               SpanAt<const PrintItem>(items, items_count),
                *static_cast<const TimeFormat*>(time_format),
                SourceLocationAt(location)));
 }
@@ -3586,7 +3585,7 @@ void lyra_rt_wait_until_watch(
 auto lyra_rt_wait_on(void* triggers, std::uint64_t triggers_count, void* out)
     -> void* {
   BuildWait<StandingAwaiter>(out, [&] {
-    return WaitOn(SpanAt<const Trigger* const>(triggers, triggers_count));
+    return WaitOn(SpanAt<const Trigger>(triggers, triggers_count));
   });
   return out;
 }
@@ -3612,8 +3611,7 @@ auto lyra_rt_wait_per_interval_on_implicit_list(const void* report, void* out)
 auto lyra_rt_wait_continuously_on(
     void* triggers, std::uint64_t triggers_count, void* out) -> void* {
   BuildWait<ContinuousAwaiter>(out, [&] {
-    return WaitContinuouslyOn(
-        SpanAt<const Trigger* const>(triggers, triggers_count));
+    return WaitContinuouslyOn(SpanAt<const Trigger>(triggers, triggers_count));
   });
   return out;
 }
@@ -3627,10 +3625,9 @@ auto lyra_rt_wait_on_property_evaluation(
   BuildWait<PropertyEvaluationAwaiter>(out, [&] {
     return WaitOnPropertyEvaluation(
         *static_cast<RuntimeEffects*>(runtime),
-        SpanAt<const Trigger* const>(clocks, clocks_count),
+        SpanAt<const Trigger>(clocks, clocks_count),
         SpanAt<const std::int64_t>(clock_of_leaf, clock_of_leaf_count),
-        SpanAt<const Trigger* const>(
-            read_between_ticks, read_between_ticks_count),
+        SpanAt<const Trigger>(read_between_ticks, read_between_ticks_count),
         static_cast<PropertyEvaluationPool*>(pool),
         SpanAt<const std::int64_t>(program, program_count),
         static_cast<const AssertionControl*>(control),
@@ -3662,7 +3659,7 @@ auto lyra_rt_park_coroutine(void* runtime, void* stopping, void* wait) -> bool {
 void lyra_rt_reaction_waits_on(
     void* reaction, void* triggers, std::uint64_t triggers_count) {
   lyra::runtime::ReactionWaitsOn(
-      reaction, SpanAt<const Trigger* const>(triggers, triggers_count));
+      reaction, SpanAt<const Trigger>(triggers, triggers_count));
 }
 
 void lyra_rt_reaction_waits_per_change_on_implicit_list(
@@ -3680,7 +3677,7 @@ void lyra_rt_reaction_waits_per_interval_on_implicit_list(
 void lyra_rt_reaction_waits_continuously_on(
     void* reaction, void* triggers, std::uint64_t triggers_count) {
   lyra::runtime::ReactionWaitsContinuouslyOn(
-      reaction, SpanAt<const Trigger* const>(triggers, triggers_count));
+      reaction, SpanAt<const Trigger>(triggers, triggers_count));
 }
 
 auto lyra_rt_access_report_for_waited_evaluation(void* out) -> void* {
@@ -5272,6 +5269,10 @@ auto lyra_rt_string_as_text(const void* value, void* out) -> void* {
   return Emplace(out, Read<String>(value).AsText());
 }
 
+auto lyra_rt_string_view(const void* value, void* out) -> void* {
+  return Emplace(out, Read<String>(value).View());
+}
+
 auto lyra_rt_string_cstr(const void* value) -> const char* {
   return Read<String>(value).CStr();
 }
@@ -5315,12 +5316,8 @@ auto lyra_rt_string_substr(
 
 auto lyra_rt_string_concat(void* parts, std::uint64_t parts_count, void* out)
     -> void* {
-  const std::span<const void* const> handles =
-      SpanAt<const void* const>(parts, parts_count);
   return Emplace(
-      out, String::Concat(handles.size(), [&](std::size_t i) -> const String& {
-        return Read<String>(handles[i]);
-      }));
+      out, String::Concat(SpanAt<const std::string_view>(parts, parts_count)));
 }
 
 auto lyra_rt_replicate_string(
@@ -6025,17 +6022,17 @@ auto lyra_rt_laidout_repeat(
     void* unit, std::uint64_t unit_count, const void* answer_type, void* out)
     -> void* {
   const lyra::value::FixedArrayType& type = ArrayTypeAt(answer_type);
-  const std::span<const void* const> handles =
-      SpanAt<const void* const>(unit, unit_count);
-  if (handles.empty() || type.Count() % handles.size() != 0) {
+  if (unit_count == 0 || type.Count() % unit_count != 0) {
     throw lyra::InternalError(
         std::format(
             "a fixed-size unpacked array of {} elements is built from a unit "
             "of {}, which does not fill it -- please report this as a bug",
-            type.Count(), handles.size()));
+            type.Count(), unit_count));
   }
+  // The unit's elements are the array's, so they lie as the array's do.
   type.BuildEach(out, [&](std::size_t i, void* built) {
-    type.ElementType().Type().Copy(handles[i % handles.size()], built);
+    type.ElementType().Type().Copy(
+        type.GetUnchecked(unit, i % unit_count), built);
   });
   return out;
 }
@@ -6924,7 +6921,7 @@ auto lyra_rt_format_runtime(
     void* out) -> void* {
   return Emplace(
       out, lyra::value::FormatRuntime(
-               Read<String>(format), FormatArgsAt(args, args_count),
+               Read<String>(format), SpanAt<const FormatArg>(args, args_count),
                Read<String>(scope_path), Read<String>(library_binding),
                Read<TimeFormat>(time_format), timeunit_power,
                SourceLocationAt(location)));
@@ -6937,7 +6934,7 @@ auto lyra_rt_format_runtime_as_string(
     void* out) -> void* {
   return Emplace(
       out, lyra::value::FormatRuntimeAsString(
-               Read<String>(format), FormatArgsAt(args, args_count),
+               Read<String>(format), SpanAt<const FormatArg>(args, args_count),
                Read<String>(scope_path), Read<String>(library_binding),
                Read<TimeFormat>(time_format), timeunit_power,
                SourceLocationAt(location)));
@@ -8050,14 +8047,6 @@ void lyra_rt_bitvec_assign(void* storage, const void* value) {
 void lyra_rt_managedref_assign(void* storage, const void* value) {
   *static_cast<ObjectRef*>(storage) = Read<ObjectRef>(value);
 }
-// Binding a reference-typed place -- a `ref` port's own name (LRM 23.3.3.2) --
-// replaces the reference it holds, never what it names.
-void lyra_rt_ref_assign(void* storage, const void* value) {
-  *static_cast<ErasedReference*>(storage) = Read<ErasedReference>(value);
-}
-void lyra_rt_any_reference_assign(void* storage, const void* value) {
-  *static_cast<AnyReference*>(storage) = Read<AnyReference>(value);
-}
 void lyra_rt_weak_reference_assign(void* storage, const void* value) {
   *static_cast<WeakObjectRef*>(storage) = Read<WeakObjectRef>(value);
 }
@@ -8180,15 +8169,6 @@ auto lyra_rt_shared_pointer_copy(const void* value, void* out) -> void* {
 auto lyra_rt_leased_reference_copy(const void* value, void* out) -> void* {
   return Emplace(out, Read<LeasedReference>(value));
 }
-auto lyra_rt_print_item_copy(const void* value, void* out) -> void* {
-  return Emplace(out, Read<PrintItem>(value));
-}
-auto lyra_rt_format_spec_copy(const void* value, void* out) -> void* {
-  return Emplace(out, Read<FormatSpec>(value));
-}
-auto lyra_rt_format_arg_copy(const void* value, void* out) -> void* {
-  return Emplace(out, Read<FormatArg>(value));
-}
 auto lyra_rt_hierarchy_segment_copy(const void* value, void* out) -> void* {
   return Emplace(out, Read<HierarchySegment>(value));
 }
@@ -8203,15 +8183,6 @@ auto lyra_rt_dpi_open_array_copy(const void* value, void* out) -> void* {
 }
 auto lyra_rt_channel_cancellation_copy(const void* value, void* out) -> void* {
   return Emplace(out, Read<ChannelCancellation>(value));
-}
-auto lyra_rt_no_thread_context_copy(const void* value, void* out) -> void* {
-  return Emplace(out, Read<lyra::runtime::NoThreadContext>(value));
-}
-auto lyra_rt_ref_copy(const void* value, void* out) -> void* {
-  return Emplace(out, Read<ErasedReference>(value));
-}
-auto lyra_rt_any_reference_copy(const void* value, void* out) -> void* {
-  return Emplace(out, Read<AnyReference>(value));
 }
 auto lyra_rt_weak_reference_copy(const void* value, void* out) -> void* {
   return Emplace(out, Read<WeakObjectRef>(value));
@@ -8234,15 +8205,6 @@ auto lyra_rt_managedref_relocate(void* value, void* out) -> void* {
 auto lyra_rt_shared_pointer_relocate(void* value, void* out) -> void* {
   return Relocate<SharedPointer>(value, out);
 }
-auto lyra_rt_print_item_relocate(void* value, void* out) -> void* {
-  return Relocate<PrintItem>(value, out);
-}
-auto lyra_rt_format_spec_relocate(void* value, void* out) -> void* {
-  return Relocate<FormatSpec>(value, out);
-}
-auto lyra_rt_format_arg_relocate(void* value, void* out) -> void* {
-  return Relocate<FormatArg>(value, out);
-}
 auto lyra_rt_hierarchy_segment_relocate(void* value, void* out) -> void* {
   return Relocate<HierarchySegment>(value, out);
 }
@@ -8260,15 +8222,6 @@ auto lyra_rt_dpi_open_array_relocate(void* value, void* out) -> void* {
 }
 auto lyra_rt_channel_cancellation_relocate(void* value, void* out) -> void* {
   return Relocate<ChannelCancellation>(value, out);
-}
-auto lyra_rt_no_thread_context_relocate(void* value, void* out) -> void* {
-  return Relocate<lyra::runtime::NoThreadContext>(value, out);
-}
-auto lyra_rt_ref_relocate(void* value, void* out) -> void* {
-  return Relocate<ErasedReference>(value, out);
-}
-auto lyra_rt_any_reference_relocate(void* value, void* out) -> void* {
-  return Relocate<AnyReference>(value, out);
 }
 auto lyra_rt_weak_reference_relocate(void* value, void* out) -> void* {
   return Relocate<WeakObjectRef>(value, out);

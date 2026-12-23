@@ -41,9 +41,9 @@ namespace lyra::lowering::hir_to_mir {
     std::span<const mir::ExprId> operands) -> mir::ExprId;
 
 // Builds the string `operands` join into, their characters in the order given
-// (LRM 11.4.12.2), by one call over one list holding every operand, however
-// many the source listed. One operand is not a join, and the string is that
-// operand.
+// (LRM 11.4.12.2), by one call over one list holding a view of each operand,
+// however many the source listed. One operand is not a join, and the string is
+// that operand.
 [[nodiscard]] auto BuildStringJoin(
     const mir::CompilationUnit& unit, mir::Builder block,
     std::span<const mir::ExprId> operands) -> mir::ExprId;

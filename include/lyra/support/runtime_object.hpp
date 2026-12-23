@@ -121,10 +121,6 @@ constexpr auto StatedStorageOf(const RuntimeObject& object)
 // design is realized in, or the declaration itself for an object of its own.
 auto ObjectOf(LibraryDecl decl) -> std::optional<RuntimeObject>;
 
-// Whether `object` is copied, moved and written over as its bytes, which only
-// an object a declaration states as its own and as such can be.
-auto IsTriviallyCopyable(const RuntimeObject& object) -> bool;
-
 // The spelling the entries over an object carry, stated once for both sides.
 // A value domain's object is spelled as the domain is, so every entry over a
 // value leads with the same word; an object a declaration states as its own is

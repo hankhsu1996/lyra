@@ -24,6 +24,7 @@
 #include "lyra/mir/static_data_id.hpp"
 #include "lyra/mir/static_property_id.hpp"
 #include "lyra/mir/static_variable_id.hpp"
+#include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/unary_op.hpp"
 #include "lyra/source/span_id.hpp"
@@ -811,6 +812,12 @@ struct Expr {
 [[nodiscard]] inline auto MakeCopyExpr(ExprId place, TypeId type) -> Expr {
   return Expr{.data = CopyExpr{.place = place}, .type = type};
 }
+
+// The value the place `place` of type `type` holds, taken by its one reader: a
+// copy where the type has one, and otherwise moved out, as rustc's builder
+// consumes a place.
+[[nodiscard]] auto ConsumeByCopyOrMove(
+    const TypePool& types, ExprId place, TypeId type) -> Expr;
 
 // The local a reference names, for a consumer following where storage lives;
 // absent for a reference to anything a body does not bind.

@@ -50,7 +50,7 @@ auto BuiltArrayTypeArgs(const lir::TypePool& types, lir::TypeId built)
   const lir::Type& array = types.Get(built);
   // A fixed-size array is told its whole type, and so is a queue, whose bound
   // is part of it (LRM 7.10).
-  if (array.Is<lir::UnpackedArrayType>() || array.IsQueue()) {
+  if (array.Is<lir::ArrayType>() || array.IsQueue()) {
     return {TypeConstantArg{.type = built}};
   }
   const std::optional<lir::TypeId> element = array.ContainerElementType();
@@ -103,6 +103,15 @@ void RequireReadAs(
             "declaration states no reading of -- please report this as a bug");
       }
       break;
+    case support::OperandReading::kElements:
+      if (!types.Get(operand).Is<lir::ArrayType>() &&
+          !types.Get(operand).Is<lir::MachineSpanType>()) {
+        throw InternalError(
+            "llvm codegen: an entry reads a run of elements where it is handed "
+            "neither an array nor a view of one -- please report this as a "
+            "bug");
+      }
+      break;
     case support::OperandReading::kHeld:
     case support::OperandReading::kBits:
     case support::OperandReading::kNumber:
@@ -126,6 +135,8 @@ auto PassModeOf(support::OperandReading reading, lir::TypeId operand)
       return PassWithShape{.type = operand};
     case support::OperandReading::kTyped:
       return PassWithType{.type = operand};
+    case support::OperandReading::kElements:
+      return PassWithCount{.type = operand};
   }
   throw InternalError("llvm codegen: unknown operand reading");
 }
@@ -140,6 +151,11 @@ auto CrossingModeOf(
         return PassModeOf(reading, *types.Get(operand).Pointee());
       }
       return PassModeOf(reading, operand);
+    case support::OperandReading::kElements:
+      if (types.Get(operand).Is<lir::MachineSpanType>()) {
+        return PassDirect{};
+      }
+      return PassModeOf(reading, operand);
     case support::OperandReading::kHeld:
     case support::OperandReading::kPosition:
     case support::OperandReading::kMachine:
@@ -151,6 +167,35 @@ auto CrossingModeOf(
 }
 
 namespace {
+
+// Refuses an array, `own`, that an entry reads as a machine value unless its
+// `realization` is for that type: the array's bytes do not state how many
+// elements there are, and nothing else would tell the entry. Under every other
+// reading the entry is told the type or the count, or knows the layout from
+// what it acts on.
+void RequireCountKnown(
+    const lir::TypePool& types, const std::optional<Realization>& realization,
+    support::OperandReading reading, lir::TypeId own) {
+  if (!types.Get(own).Is<lir::ArrayType>() ||
+      (realization.has_value() && realization->of == own)) {
+    return;
+  }
+  switch (reading) {
+    case support::OperandReading::kMachine:
+      throw InternalError(
+          "llvm codegen: an entry is handed an array its declaration does not "
+          "read as a run of elements -- please report this as a bug");
+    case support::OperandReading::kHeld:
+    case support::OperandReading::kPosition:
+    case support::OperandReading::kBits:
+    case support::OperandReading::kNumber:
+    case support::OperandReading::kTyped:
+    case support::OperandReading::kKey:
+    case support::OperandReading::kElements:
+      return;
+  }
+  throw InternalError("llvm codegen: unknown operand reading");
+}
 
 // How operand `index`, of type `own` and read as `reading`, crosses where what
 // `realization` is told concerns it -- with what it is told, or as it; nothing
@@ -203,6 +248,7 @@ auto ToldModeOf(
               case support::OperandReading::kPosition:
               case support::OperandReading::kTyped:
               case support::OperandReading::kKey:
+              case support::OperandReading::kElements:
                 return std::nullopt;
             }
             throw InternalError("llvm codegen: unknown operand reading");
@@ -375,17 +421,24 @@ auto ArrangeCall(
                 Overloaded{
                     [&](const ValueOperand& value) -> PassMode {
                       RequireReadAs(types, reading, value.type);
+                      RequireCountKnown(
+                          types, realization, reading, value.type);
                       return ToldModeOf(
                                  realization, i, reading, value.type, types)
                           .value_or(CrossingModeOf(types, reading, value.type));
                     },
                     // A machine value is of no type whose facts could cross
-                    // with it, so it is only ever read as the machine value it
-                    // is.
-                    [&](const MachineOperand&) -> PassMode {
+                    // with it, so it is read as the machine value it is, or, a
+                    // view, as the elements it names.
+                    [&](const MachineOperand& machine) -> PassMode {
                       switch (reading) {
                         case support::OperandReading::kMachine:
                           return PassDirect{};
+                        case support::OperandReading::kElements:
+                          if (machine.kind == MachineOperandKind::kSpan) {
+                            return PassDirect{};
+                          }
+                          break;
                         case support::OperandReading::kHeld:
                         case support::OperandReading::kPosition:
                         case support::OperandReading::kBits:

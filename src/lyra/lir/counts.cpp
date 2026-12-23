@@ -22,8 +22,7 @@ auto CountsOf(const CompilationUnit& unit) -> std::vector<statistics::Count> {
   for (const auto& [operation, function] : type_operations) {
     if (!function.has_value()) continue;
     ++operations;
-    operations_of_arrays +=
-        types.Get(operation.type).Is<UnpackedArrayType>() ? 1 : 0;
+    operations_of_arrays += types.Get(operation.type).Is<ArrayType>() ? 1 : 0;
   }
 
   std::uint64_t declared = 0;

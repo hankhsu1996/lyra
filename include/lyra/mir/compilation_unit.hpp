@@ -276,6 +276,7 @@ struct BuiltinMirTypes {
   TypeId enumeration;
   TypeId channel_cancellation;
   TypeId no_thread_context;
+  TypeId string_view;
   TypeId print_item;
   TypeId format_spec;
   TypeId format_arg;
@@ -473,6 +474,7 @@ struct CompilationUnit {
             .enumeration = LibraryTypeOf(types, support::LibraryDecl::kEnumeration),
             .channel_cancellation = LibraryTypeOf(types, support::LibraryDecl::kChannelCancellation),
             .no_thread_context = LibraryTypeOf(types, support::LibraryDecl::kNoThreadContext),
+            .string_view = LibraryTypeOf(types, support::LibraryDecl::kStringView),
             .print_item = LibraryTypeOf(types, support::LibraryDecl::kPrintItem),
             .format_spec = LibraryTypeOf(types, support::LibraryDecl::kFormatSpec),
             .format_arg = LibraryTypeOf(types, support::LibraryDecl::kFormatArg),

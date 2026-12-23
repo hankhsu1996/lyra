@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
@@ -93,18 +94,20 @@ auto BuildStringJoin(
   if (operands.size() == 1) {
     return operands.front();
   }
-  const mir::TypeId string = unit.builtins.string;
-  const mir::ExprId listed = block.Add(
-      mir::Expr{
-          .data =
-              mir::CompositeExpr{
-                  .parts = std::vector<mir::ExprId>(
-                      operands.begin(), operands.end())},
-          .type = mir::MachineArrayOf(unit.types, string, operands.size())});
+  const mir::TypeId view = unit.builtins.string_view;
+  std::vector<mir::ExprId> views;
+  views.reserve(operands.size());
+  for (const mir::ExprId operand : operands) {
+    views.push_back(block.Add(
+        mir::MakeBuiltinCall(
+            unit, block.Body(), support::BuiltinFn::kStringView, operand, {},
+            view)));
+  }
   return block.Add(
       mir::MakeBuiltinCall(
           unit, block.Body(), support::BuiltinFn::kConcatStrings, std::nullopt,
-          {listed}, string));
+          {mir::BuildMachineArray(unit, block, view, std::move(views))},
+          unit.builtins.string));
 }
 
 }  // namespace lyra::lowering::hir_to_mir

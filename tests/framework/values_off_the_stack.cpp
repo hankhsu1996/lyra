@@ -40,8 +40,11 @@ using conformance::framework::RunChildProcess;
 // forced and released, its sampled value, an element of a net of an array
 // forced and released, a net no net type resolves forced whole and released,
 // one a loop's step discards, one a dump reads, and an array handed to C by
-// reference in each direction -- each checked against what it must hold. A list
-// of arguments longer than a frame keeps is checked beside them, and so are
+// reference in each direction -- each checked against what it must hold. Lists
+// of parts are checked beside them, each part made for the list -- the strings
+// a concatenation joins, the unit an array repeats, what a print prints, the
+// branches a fork starts, the events a process waits on -- both longer than a
+// frame keeps one and short but in a frame that keeps no more; and so are
 // locals each as large as a frame keeps one and together many times the stack:
 // in a function, which hands one by reference and a value made of them by
 // value, in a method, in a process that is done with them before it first
@@ -52,7 +55,7 @@ using conformance::framework::RunChildProcess;
 // a tagged union, each held by a variable, a property, a parameter, a
 // container, an answer, a deferred update and a deferred assertion. And so is
 // a tagged union whose tag alone is read, by a pattern or by a constraint.
-constexpr int kManyArguments = 200;
+constexpr int kManyParts = 200;
 constexpr int kManyLocals = 600;
 constexpr int kLocalsAFrameKeeps = 16;
 
@@ -350,6 +353,93 @@ module Test;
     endfunction
   endclass
 
+  // Texts no string holds within itself, so each is storage of its own.
+  function automatic string text_of(int n);
+    return $sformatf("a text whose last characters are %0d", n);
+  endfunction
+
+  function automatic string texts_up_to(int count);
+    string joined = "";
+    for (int i = 0; i < count; i++) joined = {joined, text_of(i)};
+    return joined;
+  endfunction
+
+  typedef string texts_t [2 * MANY_PARTS];
+  typedef string few_texts_t [4];
+  typedef wide_t wides_t [4];
+
+  function automatic bit repeats_many_texts();
+    texts_t texts = '{2{MANY_TEXTS}};
+    foreach (texts[i]) if (texts[i] != text_of(i % MANY_PARTS)) return 0;
+    return 1;
+  endfunction
+
+  function automatic bit repeats_wide_values(wide_t w);
+    wides_t wides = '{2{twice(w), w}};
+    return wides[0] === w + w && wides[1] === w && wides[2] === w + w &&
+           wides[3] === w;
+  endfunction
+
+  function automatic bit lists_in_a_full_frame();
+    logic [4095:0] FEW_LOCALS;
+    string joined = {text_of(0), text_of(1), text_of(2)};
+    few_texts_t texts = '{2{text_of(3), text_of(4)}};
+    string printed = $sformatf("%s%s%s", text_of(0), text_of(1), text_of(2));
+    return (FEW_ENDS) === '1 && joined == texts_up_to(3) &&
+           printed == joined && texts[2] == text_of(3) &&
+           texts[3] == text_of(4);
+  endfunction
+
+  bit many_ticks [MANY_PARTS];
+  bit many_branched [MANY_PARTS];
+  bit few_branched [2];
+  bit many_ticked, few_ticked;
+
+  task automatic branches_in_a_full_frame(output bit kept);
+    logic [4095:0] FEW_LOCALS;
+    fork
+      #1 few_branched[0] = 1;
+      #2 few_branched[1] = 1;
+    join
+    kept = (FEW_ENDS) === '1 && few_branched[0] && few_branched[1];
+  endtask
+
+  task automatic events_in_a_full_frame(output bit ticked);
+    logic [4095:0] FEW_LOCALS;
+    @(posedge many_ticks[0] or posedge many_ticks[MANY_PARTS - 1]);
+    ticked = (FEW_ENDS) === '1;
+  endtask
+
+  initial begin
+    @(MANY_EVENTS);
+    many_ticked = 1;
+  end
+  initial events_in_a_full_frame(few_ticked);
+  initial begin
+    automatic string format = "MANY_TEXT_FORMATS";
+    automatic bit branches_kept;
+    if ({MANY_TEXTS} != texts_up_to(MANY_PARTS))
+      $fatal(1, "the concatenation of many strings");
+    if (!repeats_many_texts()) $fatal(1, "the repeated list of many strings");
+    if (!repeats_wide_values(5)) $fatal(1, "the repeated list of wide values");
+    if (!lists_in_a_full_frame()) $fatal(1, "the lists in a full frame");
+    if ($sformatf("MANY_TEXT_FORMATS", MANY_TEXTS) != texts_up_to(MANY_PARTS))
+      $fatal(1, "the print of many strings");
+    if ($sformatf(format, MANY_TEXTS) != texts_up_to(MANY_PARTS))
+      $fatal(1, "the print of many strings by a computed format");
+    fork
+      MANY_BRANCHES
+    join
+    foreach (many_branched[i])
+      if (!many_branched[i]) $fatal(1, "the branch %0d of many", i);
+    branches_in_a_full_frame(branches_kept);
+    if (!branches_kept) $fatal(1, "the branches in a full frame");
+    many_ticks[MANY_PARTS - 1] = 1;
+    #1;
+    if (!many_ticked) $fatal(1, "the last of many events");
+    if (!few_ticked) $fatal(1, "the events in a full frame");
+  end
+
   wide_t dumped = {1'b1, {4194302{1'b0}}, 1'b1};
   initial begin
     $dumpfile("DUMPFILE");
@@ -637,14 +727,24 @@ auto ExpectValuesKeptOffTheStack(std::span<const std::string> build_options)
   ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
   const auto memory = *tmp_or / "memory.hex";
   std::ofstream(memory) << "a\n5a\n";
-  // A list of arguments longer than a frame keeps, each its own number.
+  // Lists longer than a frame keeps: numbers, texts, branches and events, each
+  // naming its own position.
   std::string formats;
   std::string arguments;
   std::string printed;
-  for (int i = 0; i < kManyArguments; ++i) {
+  std::string text_formats;
+  std::string texts;
+  std::string branches;
+  std::string events;
+  for (int i = 0; i < kManyParts; ++i) {
+    const std::string_view separator = i == 0 ? "" : ", ";
     formats += "%0d";
-    arguments += std::format("{}{}", i == 0 ? "" : ", ", i);
+    arguments += std::format("{}{}", separator, i);
     printed += std::to_string(i);
+    text_formats += "%s";
+    texts += std::format("{}text_of({})", separator, i);
+    branches += std::format("#1 many_branched[{}] = 1;\n", i);
+    events += std::format("{}posedge many_ticks[{}]", separator, i);
   }
   // Locals all ones, each named once, and the first and the last of them.
   const auto locals = [](int count) {
@@ -677,6 +777,11 @@ auto ExpectValuesKeptOffTheStack(std::span<const std::string> build_options)
   replace("MANY_FORMATS", formats);
   replace("MANY_ARGUMENTS", arguments);
   replace("MANY_LENGTH", std::to_string(printed.size()));
+  replace("MANY_PARTS", std::to_string(kManyParts));
+  replace("MANY_TEXT_FORMATS", text_formats);
+  replace("MANY_TEXTS", texts);
+  replace("MANY_BRANCHES", branches);
+  replace("MANY_EVENTS", events);
   replace("MANY_LOCALS", many_locals);
   replace("MANY_ENDS", many_ends);
   replace("MANY_LAST", std::format("p{}", kManyLocals - 1));

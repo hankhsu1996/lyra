@@ -119,22 +119,16 @@ class String {
   // LRM 11.4.12 over string operands, Table 6-9: the parts join contents in the
   // order written, and the result grows to hold them rather than truncating.
   // It is sized once, and each part is copied into it once.
-  [[nodiscard]] static auto Concat(std::span<const String> parts) -> String {
-    return Concat(
-        parts.size(), [&](std::size_t i) -> const String& { return parts[i]; });
-  }
-
-  // The same join over the `count` parts `part(i)` answers.
-  [[nodiscard]] static auto Concat(std::size_t count, const auto& part)
+  [[nodiscard]] static auto Concat(std::span<const std::string_view> parts)
       -> String {
     std::size_t size = 0;
-    for (std::size_t i = 0; i < count; ++i) {
-      size += part(i).impl_.size();
+    for (const std::string_view part : parts) {
+      size += part.size();
     }
     std::string out;
     out.reserve(size);
-    for (std::size_t i = 0; i < count; ++i) {
-      out.append(part(i).impl_);
+    for (const std::string_view part : parts) {
+      out.append(part);
     }
     return Holding(std::move(out));
   }

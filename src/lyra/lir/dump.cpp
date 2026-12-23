@@ -395,9 +395,6 @@ class LirDumper {
                   "begin variable {}[{}]", FormatOperand(begun.variables),
                   begun.position.value);
             },
-            [&](const ArrayInstr& array) -> std::string {
-              return std::format("array({})", FormatOperands(array.elements));
-            },
             [&](const CastInstr& cast) -> std::string {
               return std::format("cast {}", FormatOperand(cast.operand));
             },

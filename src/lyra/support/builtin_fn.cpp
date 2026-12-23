@@ -708,7 +708,8 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "evaluation_attempts_install",
           .declaration = Method{"Install"},
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .operands = {kMachine, kMachine, kElements}};
     case BuiltinFn::kEvaluationAttemptsBind:
       return {
           .name = "evaluation_attempts_bind",
@@ -757,7 +758,9 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = RuntimeFunction("WaitOnPropertyEvaluation"),
           .takes_the_runtime_handle = true,
           .builds_wait = LibraryDecl::kPropertyEvaluationWait,
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .operands = {
+              kMachine, kElements, kElements, kElements, kMachine, kElements}};
     case BuiltinFn::kAttemptsOf:
       return {
           .name = "attempts_of",
@@ -1420,19 +1423,25 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = Method{"IsCancelled"},
           .takes_the_location = false};
     case BuiltinFn::kFormat:
-      return {.name = "format", .declaration = ValueFunction("Format")};
+      return {
+          .name = "format",
+          .declaration = ValueFunction("Format"),
+          .operands = {kElements}};
     case BuiltinFn::kFormatRuntime:
       return {
           .name = "format_runtime",
-          .declaration = ValueFunction("FormatRuntime")};
+          .declaration = ValueFunction("FormatRuntime"),
+          .operands = {kMachine, kElements}};
     case BuiltinFn::kFormatAsString:
       return {
           .name = "format_as_string",
-          .declaration = ValueFunction("FormatAsString")};
+          .declaration = ValueFunction("FormatAsString"),
+          .operands = {kElements}};
     case BuiltinFn::kFormatRuntimeAsString:
       return {
           .name = "format_runtime_as_string",
-          .declaration = ValueFunction("FormatRuntimeAsString")};
+          .declaration = ValueFunction("FormatRuntimeAsString"),
+          .operands = {kMachine, kElements}};
     case BuiltinFn::kRenderedFormatArgMake:
       return {
           .name = "rendered_format_arg_make",
@@ -1583,7 +1592,8 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "file_read_words",
           .declaration = Method{"ReadWords"},
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .operands = {kMachine, kMachine, kElements}};
     case BuiltinFn::kFileSeek:
       return {
           .name = "file_seek",
@@ -1842,37 +1852,43 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "read_mem",
           .declaration = RuntimeFunction("ReadMem"),
           .takes_the_runtime_handle = true,
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .operands = {kMachine, kMachine, kElements}};
     case BuiltinFn::kReadMemWithin:
       return {
           .name = "read_mem_within",
           .declaration = RuntimeFunction("ReadMemWithin"),
           .takes_the_runtime_handle = true,
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .operands = {kMachine, kMachine, kElements}};
     case BuiltinFn::kReadEnumeratedMem:
       return {
           .name = "read_enumerated_mem",
           .declaration = RuntimeFunction("ReadMem"),
           .takes_the_runtime_handle = true,
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .operands = {kMachine, kMachine, kMachine, kElements}};
     case BuiltinFn::kReadEnumeratedMemWithin:
       return {
           .name = "read_enumerated_mem_within",
           .declaration = RuntimeFunction("ReadMemWithin"),
           .takes_the_runtime_handle = true,
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .operands = {kMachine, kMachine, kMachine, kElements}};
     case BuiltinFn::kWriteMem:
       return {
           .name = "write_mem",
           .declaration = RuntimeFunction("WriteMem"),
           .takes_the_runtime_handle = true,
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .operands = {kMachine, kMachine, kElements}};
     case BuiltinFn::kWriteMemWithin:
       return {
           .name = "write_mem_within",
           .declaration = RuntimeFunction("WriteMemWithin"),
           .takes_the_runtime_handle = true,
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .operands = {kMachine, kMachine, kElements}};
     case BuiltinFn::kMemoryWordsReadGrid:
       return {
           .name = "memory_words_read_grid",
@@ -2035,7 +2051,8 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "wait_recollecting_watch",
           .declaration = Method{"Watch"},
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .operands = {kMachine, kElements, kElements}};
     case BuiltinFn::kWaitUntil:
       return {
           .name = "wait_until",
@@ -2046,14 +2063,16 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "wait_until_watch",
           .declaration = Method{"Watch"},
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .operands = {kMachine, kElements}};
     case BuiltinFn::kWaitOn:
       return {
           .name = "wait_on",
           .declaration = RuntimeFunction("WaitOn"),
           .builds_wait = LibraryDecl::kStandingWait,
           .as_a_reaction = BuiltinFn::kReactionWaitsOn,
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .operands = {kElements}};
     case BuiltinFn::kWaitPerChangeOnImplicitList:
       return {
           .name = "wait_per_change_on_implicit_list",
@@ -2074,7 +2093,8 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = RuntimeFunction("WaitContinuouslyOn"),
           .builds_wait = LibraryDecl::kContinuousWait,
           .as_a_reaction = BuiltinFn::kReactionWaitsContinuouslyOn,
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .operands = {kElements}};
     case BuiltinFn::kAccessReportForWaitedEvaluation:
       return {
           .name = "access_report_for_waited_evaluation",
@@ -2095,7 +2115,8 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "access_report_add",
           .declaration = Method{"Add"},
           .takes_the_location = false,
-          .can_unwind = false};
+          .can_unwind = false,
+          .operands = {kMachine, kMachine, kElements}};
     case BuiltinFn::kAccessReportAddObject:
       return {
           .name = "access_report_add_object",
@@ -2328,7 +2349,8 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "sequence_make",
           .declaration = Constructor{},
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .operands = {kElements}};
     case BuiltinFn::kSequenceEmpty:
       return {
           .name = "sequence_empty",
@@ -2364,7 +2386,8 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "load_run_time_class",
           .declaration = RuntimeFunction("LoadRunTimeClass"),
           .takes_the_runtime_handle = true,
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .operands = {kMachine, kMachine, kElements}};
     case BuiltinFn::kRunTimeClassInstance:
       return {
           .name = "run_time_class_instance",
@@ -2393,7 +2416,8 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "link_run_time_class",
           .declaration = RuntimeFunction("LinkRunTimeClass"),
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .operands = {kMachine, kMachine, kElements, kElements}};
     case BuiltinFn::kInitializeRunTimeClasses:
       return {
           .name = "initialize_run_time_classes",
@@ -2518,6 +2542,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .takes_the_runtime_handle = true,
           .builds_wait = LibraryDecl::kJoinWait,
           .takes_the_location = false,
+          .operands = {kMachine, kElements},
           .callables = {kStartedTheAnswer}};
     case BuiltinFn::kForkWaitFirst:
       return {
@@ -2526,6 +2551,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .takes_the_runtime_handle = true,
           .builds_wait = LibraryDecl::kJoinWait,
           .takes_the_location = false,
+          .operands = {kMachine, kElements},
           .callables = {kStartedStatic}};
     case BuiltinFn::kSpawnAll:
       return {
@@ -2533,6 +2559,7 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = RuntimeFunction("SpawnAll"),
           .takes_the_runtime_handle = true,
           .takes_the_location = false,
+          .operands = {kMachine, kElements},
           .callables = {kStartedStatic}};
     case BuiltinFn::kWaitFork:
       return {
@@ -3096,7 +3123,8 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "constraint_prefer",
           .declaration = RuntimeFunction("ConstraintPrefer"),
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .operands = {kMachine, kMachine, kElements}};
     case BuiltinFn::kConstraintDisableSoft:
       return {
           .name = "constraint_disable_soft",
@@ -3116,7 +3144,8 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "constraint_soft_distribution",
           .declaration = RuntimeFunction("ConstraintSoftDistribution"),
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .operands = {kMachine, kMachine, kMachine, kMachine, kElements}};
     case BuiltinFn::kConstraintDistributionItem:
       return {
           .name = "constraint_distribution_item",
@@ -3246,7 +3275,8 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "reaction_waits_on",
           .declaration = RuntimeFunction("ReactionWaitsOn"),
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .operands = {kMachine, kElements}};
     case BuiltinFn::kReactionWaitsPerChangeOnImplicitList:
       return {
           .name = "reaction_waits_per_change_on_implicit_list",
@@ -3263,7 +3293,8 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "reaction_waits_continuously_on",
           .declaration = RuntimeFunction("ReactionWaitsContinuouslyOn"),
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .operands = {kMachine, kElements}};
     case BuiltinFn::kRegisterFinal:
       return {
           .name = "register_final",
@@ -3390,6 +3421,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "from_bits",
           .declaration = StaticFactory{"FromBits"},
           .type_parameters = TypeParameters::kOne,
+          .takes_the_location = false};
+    case BuiltinFn::kStringView:
+      return {
+          .name = "string_view",
+          .declaration = Method{"View"},
           .takes_the_location = false};
     case BuiltinFn::kStringCStr:
       return {
@@ -3819,12 +3855,14 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "hierarchy_segment_make",
           .declaration = Constructor{},
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .operands = {kMachine, kElements}};
     case BuiltinFn::kTriggerMake:
       return {
           .name = "trigger_make",
           .declaration = Constructor{},
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .operands = {kMachine, kMachine, kElements}};
     case BuiltinFn::kFormatSpecMake:
       return {
           .name = "format_spec_make",
@@ -3860,12 +3898,14 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "dpi_open_array_make",
           .declaration = Constructor{},
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .operands = {kElements}};
     case BuiltinFn::kConcatStrings:
       return {
           .name = "concat",
           .declaration = StaticFactory{"Concat"},
-          .takes_the_location = false};
+          .takes_the_location = false,
+          .operands = {kElements}};
     case BuiltinFn::kReplicateBits:
       return IntegralEntry(IntegralOp::kReplicate, ValueFunction("Replicate"));
     case BuiltinFn::kReplicateString:

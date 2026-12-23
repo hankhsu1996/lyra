@@ -22,9 +22,9 @@ namespace lyra::lowering::hir_to_mir {
 
 namespace {
 
-// The elements a construction is handed, as one value: the plain-data array of
-// the container's element type holding them in order. The container is what
-// the construction makes of the list, never what the list itself is.
+// The elements a construction is handed, as one value: the array of the
+// container's element type holding them in order. The container is what the
+// construction makes of the list, never what the list itself is.
 auto BuildElementList(
     const mir::CompilationUnit& unit, mir::Builder block,
     mir::TypeId array_type, std::vector<mir::ExprId> elements) -> mir::ExprId {

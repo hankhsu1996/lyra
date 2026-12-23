@@ -273,6 +273,25 @@ auto Type::DereferenceReaches() const
   return support::DeclarationOf(library->decl).dereference;
 }
 
+auto Type::DereferenceTakesStorage() const -> bool {
+  if (OwnsPointee()) {
+    return true;
+  }
+  const std::optional<support::DereferenceReaches> reaches =
+      DereferenceReaches();
+  if (!reaches.has_value()) {
+    return false;
+  }
+  switch (*reaches) {
+    case support::DereferenceReaches::kLanding:
+    case support::DereferenceReaches::kWrittenObject:
+      return true;
+    case support::DereferenceReaches::kStorage:
+      return false;
+  }
+  throw InternalError("mir: a pointer reaches through no known dereference");
+}
+
 auto Type::FindValueType() const -> std::optional<TypeId> {
   const auto* library = As<LibraryType>();
   if (library == nullptr) {
@@ -403,10 +422,11 @@ auto Type::IsAggregateOrLibraryValue() const -> bool {
           [](const VoidType&) { return false; }});
 }
 
-auto Type::ValueMovability() const -> support::Movability {
+auto ValueMovability(const TypePool& types, TypeId type)
+    -> support::Movability {
   // One arm per MIR type and no catch-all, so a type added later fails to
   // compile here until it says how a temporary can stand in its place.
-  return Visit(
+  return types.Get(type).Visit(
       Overloaded{
           // A value of the program, whoever holds it holding the whole of it.
           [](const IntegralType&) { return support::Movability::kCopyable; },
@@ -414,7 +434,6 @@ auto Type::ValueMovability() const -> support::Movability {
           [](const UnpackedArrayType&) {
             return support::Movability::kCopyable;
           },
-          [](const TupleType&) { return support::Movability::kCopyable; },
           [](const RecordType&) { return support::Movability::kCopyable; },
           [](const RealType&) { return support::Movability::kCopyable; },
           [](const ManagedRefType&) { return support::Movability::kCopyable; },
@@ -458,20 +477,30 @@ auto Type::ValueMovability() const -> support::Movability {
             throw InternalError("mir: unknown pointer ownership");
           },
 
+          // What holds each of its parts as its own is copied where every part
+          // is, moved where every part can be, and otherwise neither, as a
+          // tuple is `Copy` in Rust where each of its components is.
+          [&](const TupleType& t) {
+            support::Movability whole = support::Movability::kCopyable;
+            for (const TypeId element : t.elements) {
+              whole = std::max(whole, ValueMovability(types, element));
+            }
+            return whole;
+          },
+          [&](const MachineArrayType& t) {
+            return ValueMovability(types, t.element);
+          },
+
           // A value made only to be handed on, which nothing holds a second
-          // copy of.
+          // copy of. A coroutine is one, since its frame has one owner.
           [](const ErasedCallableType&) {
             return support::Movability::kMovable;
           },
+          [](const CoroutineType&) { return support::Movability::kMovable; },
 
           // A value no temporary stands in for: one whose identity is where it
           // was made -- a closure, whose captures' references were handed out
-          // there, an object. A sequence of machine values is built where it
-          // is kept.
-          [](const MachineArrayType&) {
-            return support::Movability::kImmovable;
-          },
-          [](const CoroutineType&) { return support::Movability::kImmovable; },
+          // there, an object.
           [](const ObjectType&) { return support::Movability::kImmovable; },
           [](const ClosureType&) { return support::Movability::kImmovable; },
           [](const VoidType&) { return support::Movability::kImmovable; }});

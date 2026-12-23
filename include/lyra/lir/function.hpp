@@ -461,26 +461,15 @@ struct CallInstr {
 };
 
 // Builds a value whose type places its parts by position -- a tuple, a
-// structure, or a fixed-size unpacked array, whose elements are numbered from
-// the left -- whose every part is a constant of the unit and whose copy is its
-// bytes, so the whole is a constant copied in at once, as clang emits an
-// aggregate initializer of constants. Its result is the value itself; each
-// part is of the type its position has. A value with any other part is made
-// where it lies, each part into its component's place, as clang emits any
-// other initializer list into its destination.
+// structure, or an array, whose elements are numbered from the left -- whose
+// every part is a constant of the unit and whose copy is its bytes, so the
+// whole is a constant copied in at once, as clang emits an aggregate
+// initializer of constants. Its result is the value itself; each part is of
+// the type its position has. A value with any other part is made where it lies,
+// each part into its component's place, as clang emits any other initializer
+// list into its destination.
 struct AggregateInstr {
   std::vector<Operand> parts;
-};
-
-// Collects `elements` into contiguous storage and names it by a
-// {pointer, length} span. The result is that storage, not a container built
-// from it: a container the span feeds is a separate construction, so this
-// instruction is the same operation whichever one consumes it. A value lying
-// in storage is collected as its address and lent to the entry reading the
-// span, the body going on owning it; one with no copy, a pointer owning what it
-// points at, was handed on, and the entry takes it over.
-struct ArrayInstr {
-  std::vector<Operand> elements;
 };
 
 // Where one declaration put one of its own members: the member's stable
@@ -528,13 +517,12 @@ struct ElementProjection {
   std::vector<Operand> coordinates;
 };
 
-// Selects one component of whatever product, tagged union or fixed-size
-// unpacked array the projection has reached, by its position, which the code
-// states rather than computes, as rustc's `ConstantIndex` selects an array's
-// element. A product's component is storage of its own (LRM 7.2), an untagged
-// union's one storage among them; a tagged union's member lies at the start of
-// the union's storage (LRM 7.3.2); an array's elements are numbered from the
-// left.
+// Selects one component of whatever product, tagged union or array the
+// projection has reached, by its position, which the code states rather than
+// computes, as rustc's `ConstantIndex` selects an array's element. A product's
+// component is storage of its own (LRM 7.2), an untagged union's one storage
+// among them; a tagged union's member lies at the start of the union's storage
+// (LRM 7.3.2); an array's elements are numbered from the left.
 struct ComponentProjection {
   base::ComponentIndex index;
 };
@@ -551,10 +539,11 @@ struct SliceProjection {
   TypeId part;
 };
 
-// Selects the element at the machine integer `index` of the machine array the
-// projection has reached, as rustc's `ProjectionElem::Index` does: the words a
-// body built for a type reads a value laid out as words through, an index
-// that lies within the array by that body's construction.
+// Selects the element at the machine integer `index` of the array the
+// projection has reached, as rustc's `ProjectionElem::Index` does, where the
+// body taking the step is built so that the index lies within the array: the
+// words of a value laid out as words, and the elements a step of an array's
+// value takes one after another.
 struct IndexProjection {
   Operand index;
 };
@@ -751,8 +740,8 @@ struct SetClosureVTableInstr {
 // assignment: every instruction that yields one, a call to a callee answering
 // nothing included, whose value is the void one.
 using Rvalue = std::variant<
-    CallInstr, AggregateInstr, ArrayInstr, DiscriminantInstr, LoadInstr,
-    AddrOfInstr, BinaryInstr, UnaryInstr, CastInstr, VariableStorageInstr,
+    CallInstr, AggregateInstr, DiscriminantInstr, LoadInstr, AddrOfInstr,
+    BinaryInstr, UnaryInstr, CastInstr, VariableStorageInstr,
     BeginVariableInstr, UseInstr>;
 
 // A value computed once and consumed where it is used, with a pure dataflow

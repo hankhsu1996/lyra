@@ -37,9 +37,9 @@ struct ProductLayout {
   support::ObjectLayout storage;
 };
 
-// How a fixed-size unpacked array is laid out: its elements one after another
-// `stride` bytes apart, where the array lies. `storage` is what the array
-// takes of whatever holds it.
+// How an array is laid out: its elements one after another `stride` bytes
+// apart, where the array lies. `storage` is what the array takes of whatever
+// holds it.
 struct ArrayLayout {
   lir::TypeId element;
   std::uint64_t count = 0;
@@ -90,12 +90,11 @@ class CodeGenTypes {
   auto GetFunctionType(const LlvmFnAbi& abi) -> llvm::FunctionType*;
 
   // The storage a value an owner holds occupies. A product's -- a tuple, or
-  // a structure -- is composed from its components'; a fixed-size unpacked
-  // array's is its elements'; a tagged union's is its members' overlaid, then
-  // its tag; a scalar's is its own bytes, as the machine holds one of its
-  // kind; a machine integer's is that integer's; a sequence of machine values
-  // is the values, as a C++ `std::array` is; every other owned value is one
-  // runtime object, whose storage the library states.
+  // a structure -- is composed from its components'; an array's is its
+  // elements'; a tagged union's is its members' overlaid, then its tag; a
+  // scalar's is its own bytes, as the machine holds one of its kind; a machine
+  // integer's is that integer's; every other owned value is one runtime
+  // object, whose storage the library states.
   auto LayoutOf(lir::TypeId type) -> support::ObjectLayout;
   // How a coroutine's promise is laid out: the library's own promise first,
   // where the library's coroutine handle finds it, then the value of `answer`
@@ -110,10 +109,6 @@ class CodeGenTypes {
   // so does a structure of machine data, as clang's
   // `hasAggregateEvaluationKind` answers for any C structure.
   [[nodiscard]] auto HasAggregateEvaluationKind(lir::TypeId type) const -> bool;
-  // Whether a value of `type` is a sequence of machine values, which is built
-  // where it is kept and read as the {pointer, length} view over that, as C++
-  // forms a `std::span` over a `std::array` where one is taken.
-  [[nodiscard]] auto IsReadAsView(lir::TypeId type) const -> bool;
   // An integral type as the value layer states one, or nothing for a type that
   // is not integral.
   [[nodiscard]] auto IntegralShapeOf(lir::TypeId type) const
@@ -125,7 +120,7 @@ class CodeGenTypes {
       -> value::IntegralShape;
   // Where each component of a product sits. Asked only of a product.
   auto LayoutOfProduct(lir::TypeId product) -> const ProductLayout&;
-  // Where the elements of a fixed-size unpacked array lie. Asked only of one.
+  // Where the elements of an array lie. Asked only of one.
   auto LayoutOfArray(lir::TypeId array) -> const ArrayLayout&;
   // Where a tagged union's members and tag lie. Asked only of a tagged union.
   auto LayoutOfTaggedUnion(lir::TypeId tagged_union)
@@ -155,8 +150,8 @@ class CodeGenTypes {
 
  private:
   // The storage machine data the design does not hold takes where it lies: a
-  // machine number or boolean, an address, a sequence of any of these or of
-  // values the design holds, or a structure of such data laid out as C does.
+  // machine number or boolean, an address, or a structure of such data laid
+  // out as C does.
   auto MachineDataLayout(lir::TypeId type) -> support::ObjectLayout;
   // The storage `members` overlay, each laid out by its own type.
   auto OverlayOf(std::span<const lir::TypeId> members) -> support::Layout;

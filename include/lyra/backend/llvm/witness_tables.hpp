@@ -244,8 +244,8 @@ struct TypeConstantReferences {
 inline auto ReferencesOf(const lir::CompilationUnit& unit, lir::TypeId type)
     -> TypeConstantReferences {
   const lir::Type& stated = unit.types.Get(type);
-  if (const auto* array = stated.As<lir::UnpackedArrayType>()) {
-    return {.element_type = array->element_type, .components = {}};
+  if (const auto* array = stated.As<lir::ArrayType>()) {
+    return {.element_type = array->element, .components = {}};
   }
   if (stated.Is<lir::LibraryType>()) {
     return {.element_type = stated.ContainerElementType(), .components = {}};

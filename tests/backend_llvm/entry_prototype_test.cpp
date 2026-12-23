@@ -36,14 +36,15 @@ namespace {
 
 constexpr std::string_view kAbiHeader = "include/lyra/runtime/runtime_abi.hpp";
 
-// What a parameter of a prototype hands the entry: a value, or one of the
-// things an entry is told of a type -- how wide an integral type is, whether
-// it is signed, whether it is four-state, the constant of a type the entry
-// keeps and acts on, what a net asks of it, the function taking some of
-// a value's positions, or the operations a value of it is read out of a stream
-// by.
+// What a parameter of a prototype hands the entry: a value, how many elements
+// lie at the one ahead of it, or one of the things an entry is told of a type
+// -- how wide an integral type is, whether it is signed, whether it is
+// four-state, the constant of a type the entry keeps and acts on, what a net
+// asks of it, the function taking some of a value's positions, or the
+// operations a value of it is read out of a stream by.
 enum class Hands : std::uint8_t {
   kValue,
+  kCount,
   kWidth,
   kSignedness,
   kFourState,
@@ -125,15 +126,15 @@ auto ParametersOf(std::span<const Spelled> spelled) -> std::vector<Parameter> {
   parameters.reserve(spelled.size());
   for (std::size_t at = 0; at < spelled.size(); ++at) {
     const Spelled& p = spelled[at];
-    // A run of values crosses as where it lies and then how many there are,
-    // `_count` after its name: one value handed in two parameters.
-    if (at > 0 && p.type == "std::uint64_t" &&
-        p.name == std::string(spelled[at - 1].name) + "_count") {
-      continue;
-    }
     const bool pointer = p.type.contains('*');
     Hands hands = Hands::kValue;
-    if (!pointer && p.type.contains("std::int64_t") && names_a_width(at)) {
+    // A run of values crosses as where it lies and then how many there are,
+    // `_count` after its name.
+    if (at > 0 && p.type == "std::uint64_t" &&
+        p.name == std::string(spelled[at - 1].name) + "_count") {
+      hands = Hands::kCount;
+    } else if (
+        !pointer && p.type.contains("std::int64_t") && names_a_width(at)) {
       hands = Hands::kWidth;
     } else if (IsFlag(p, "_is_signed")) {
       hands = Hands::kSignedness;
@@ -298,6 +299,9 @@ auto Disagreement(
             [&](const PassWithType&) {
               return take(Hands::kValue) && take(Hands::kTypeConstant);
             },
+            [&](const PassWithCount&) {
+              return take(Hands::kValue) && take(Hands::kCount);
+            },
             [&](const PassWithWidth&) {
               return take(Hands::kValue) && take(Hands::kWidth);
             }},
@@ -319,6 +323,7 @@ auto Disagreement(
       case Hands::kValue:
         ++at;
         break;
+      case Hands::kCount:
       case Hands::kWidth:
       case Hands::kSignedness:
       case Hands::kFourState:

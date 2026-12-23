@@ -68,7 +68,6 @@ void BeginContinuousWait(
 class StandingAwaiter : public WatchingAwaiter {
  public:
   explicit StandingAwaiter(std::span<const Trigger> triggers);
-  explicit StandingAwaiter(std::span<const Trigger* const> triggers);
   StandingAwaiter(const StandingAwaiter&) = delete;
   auto operator=(const StandingAwaiter&) -> StandingAwaiter& = delete;
   StandingAwaiter(StandingAwaiter&&) = delete;
@@ -142,8 +141,6 @@ class ContinuousAwaiter final : public WatchingAwaiter {
   // first evaluation.
   ContinuousAwaiter(
       ProcessExecution& waiting, std::span<const Trigger> triggers);
-  ContinuousAwaiter(
-      ProcessExecution& waiting, std::span<const Trigger* const> triggers);
   ContinuousAwaiter(const ContinuousAwaiter&) = delete;
   auto operator=(const ContinuousAwaiter&) -> ContinuousAwaiter& = delete;
   ContinuousAwaiter(ContinuousAwaiter&&) = delete;
@@ -254,10 +251,8 @@ class RecollectingEventAwaiter final : public ReachedPlacesAwaiter {
 // the body holding it runs: what a change there is measured from is taken where
 // the wait begins, and only an occurrence while the body is parked on it is
 // one. An empty span is a wait that is never woken. The leaves are read here
-// and not kept, laid out in one array or each where its builder left it.
+// and not kept.
 [[nodiscard]] auto WaitOn(std::span<const Trigger> triggers) -> StandingAwaiter;
-[[nodiscard]] auto WaitOn(std::span<const Trigger* const> triggers)
-    -> StandingAwaiter;
 
 // The wait of an `always_comb` or `always_latch` on the implicit list `report`
 // settled, for each dialect: a per-change observer, and a per-interval one.
@@ -276,8 +271,6 @@ class RecollectingEventAwaiter final : public ReachedPlacesAwaiter {
 // stop evaluates it again in the active region of this time step instead of
 // waiting.
 [[nodiscard]] auto WaitContinuouslyOn(std::span<const Trigger> triggers)
-    -> ContinuousAwaiter;
-[[nodiscard]] auto WaitContinuouslyOn(std::span<const Trigger* const> triggers)
     -> ContinuousAwaiter;
 
 // The wait of an event control its process decides, and of a `wait (cond)`,

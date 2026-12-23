@@ -120,13 +120,10 @@ class CodeGenFunction {
   // states that object.
   auto ObjectStorage(support::RuntimeObject object) -> llvm::Value*;
   // Where a value of `type` an instruction makes is built: storage for a value
-  // lying in storage and for a sequence of machine values, as clang builds a
-  // class-type result through `sret`, and nothing for any other value, which
-  // the instruction answers as itself. LIR states where each is ended.
+  // lying in storage, as clang builds a class-type result through `sret`, and
+  // nothing for any other value, which the instruction answers as itself. LIR
+  // states where each is ended.
   auto StorageFor(lir::TypeId type) -> llvm::Value*;
-  // Whether a value of `type` is built in storage -- one lying in storage of
-  // its own, or a sequence of machine values -- rather than computed as itself.
-  [[nodiscard]] auto IsBuiltInStorage(lir::TypeId type) const -> bool;
   // Leaves what was computed where `destination` says, as rustc's
   // `store_return`: a pending transient becomes that value, and a value not
   // built in storage is stored into its place.
@@ -329,9 +326,6 @@ class CodeGenFunction {
       std::span<llvm::Value* const> args) -> diag::Result<llvm::FunctionCallee>;
   // The {pointer, length} view over `count` values lying at `storage`.
   auto ViewOver(llvm::Value* storage, std::uint64_t count) -> llvm::Value*;
-  auto LowerArray(
-      const lir::ArrayInstr& array, const DestinationRef& destination)
-      -> diag::Result<llvm::Value*>;
   // A value whose type places its parts, every one a constant, copied into
   // `out` out of data of the module, as clang's aggregate build copies a
   // constant initializer.

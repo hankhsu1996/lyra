@@ -30,9 +30,8 @@ constexpr DomainSet kOneWordIntegral{
 constexpr DomainSet kWideIntegral{Domain::kBitWide, Domain::kLogicWide};
 constexpr DomainSet kIntegral = kOneWordIntegral | kWideIntegral;
 // What is laid out by a type the design is compiled with and states nothing of
-// it in its bytes: a tuple, a record, a fixed-size unpacked array, and a
-// dynamic array, a queue or an associative array, whose bytes are the core
-// keeping its elements.
+// it in its bytes: a tuple, a record, an array, and a dynamic array, a queue or
+// an associative array, whose bytes are the core keeping its elements.
 constexpr DomainSet kLaidOutByType{Domain::kLaidOut};
 // The kinds of value no other type parameterizes whose operations the library
 // states whole.
@@ -1663,8 +1662,10 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     // What an object keeps of a property is the whole of it, whatever its
     // type, told where it is kept (LRM 16.5.1).
     case support::BuiltinFn::kKeepSampledProperty:
-    // Reading the C string a string carries. Only a string carries one, so the
-    // operation's own name is the whole of what a symbol needs.
+    // Reading the characters or the C string a string carries. Only a string
+    // carries them, so the operation's own name is the whole of what a symbol
+    // needs.
+    case support::BuiltinFn::kStringView:
     case support::BuiltinFn::kStringCStr:
     // A check before an access reads a machine boolean and a message, so one
     // function serves every check.

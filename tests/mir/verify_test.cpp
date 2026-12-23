@@ -623,7 +623,8 @@ TEST(MirVerifyTest, ADereferenceReadsAPointerAndNotAnOwner) {
       opening(PointerOwnership::kBorrowed, false),
       "a place stands as one only under a read");
   ExpectRefused(
-      opening(PointerOwnership::kUnique, true), "would act on a copy");
+      opening(PointerOwnership::kUnique, true),
+      "reads a copy of a value of a type that has none");
   ExpectRefused(
       UnitWithBody([](const CompilationUnit& u, Builder body) {
         const ExprId literal = body.Add(

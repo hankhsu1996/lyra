@@ -99,8 +99,7 @@ struct ConstantRecord {
   std::vector<Constant> parts;
 };
 
-// Values of the array's element type, one after another: a machine array's or
-// a fixed-size unpacked array's.
+// Values of the array's element type, one after another.
 struct ConstantArray {
   std::vector<Constant> elements;
 };
@@ -384,8 +383,7 @@ struct CompilationUnit {
           },
           // A sequence of one type, a scalar, an address, or a declaration
           // reached through a handle: none is parts side by side.
-          [&](const UnpackedArrayType&) { return none(); },
-          [&](const MachineArrayType&) { return none(); },
+          [&](const ArrayType&) { return none(); },
           [&](const MachineSpanType&) { return none(); },
           [&](const LibraryType&) { return none(); },
           [&](const IntegralType&) { return none(); },
@@ -461,8 +459,7 @@ struct CompilationUnit {
           },
           // A sequence of one type, a scalar, an address, or a declaration
           // reached through a handle: none has components a step reaches.
-          [&](const UnpackedArrayType&) { return none(); },
-          [&](const MachineArrayType&) { return none(); },
+          [&](const ArrayType&) { return none(); },
           [&](const MachineSpanType&) { return none(); },
           [&](const IntegralType&) { return none(); },
           [&](const RealType&) { return none(); },

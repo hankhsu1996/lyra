@@ -126,11 +126,10 @@ TEST(LirVerifyTest, AnAggregateIsBuiltOfEveryPartItsTypePlaces) {
   const auto building = [](bool of_an_array, std::size_t count,
                            const std::string& because) {
     PairBody body;
-    const TypeId type = of_an_array
-                            ? body.unit.types.Intern(
-                                  Type{UnpackedArrayType{
-                                      .element_type = body.integer, .size = 2}})
-                            : body.pair;
+    const TypeId type =
+        of_an_array ? body.unit.types.Intern(
+                          Type{ArrayType{.element = body.integer, .size = 2}})
+                    : body.pair;
     const Operand one = body.IntegerConstant();
     const Instr built{
         .data = AssignInstr{

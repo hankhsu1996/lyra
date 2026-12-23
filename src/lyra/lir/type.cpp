@@ -85,8 +85,8 @@ auto Type::Hash::operator()(const Type& type) const -> std::size_t {
   type.Visit(
       Overloaded{
           [&](const IntegralType& t) { Combine(seed, t); },
-          [&](const UnpackedArrayType& t) {
-            Combine(seed, t.element_type);
+          [&](const ArrayType& t) {
+            Combine(seed, t.element);
             Combine(seed, t.size);
           },
           [](const MachineCStringType&) {},
@@ -96,10 +96,6 @@ auto Type::Hash::operator()(const Type& type) const -> std::size_t {
             Combine(seed, t.signedness);
           },
           [&](const MachineFloatType& t) { Combine(seed, t.width); },
-          [&](const MachineArrayType& t) {
-            Combine(seed, t.element);
-            Combine(seed, t.size);
-          },
           [&](const MachineStructType& t) { Combine(seed, t.elements); },
           [&](const MachineSpanType& t) { Combine(seed, t.element); },
           [&](const MachineFunctionType& t) {
@@ -156,12 +152,11 @@ auto Type::KindName() const -> std::string_view {
   return Visit(
       Overloaded{
           [](const IntegralType&) -> Name { return "integral"; },
-          [](const UnpackedArrayType&) -> Name { return "unpacked array"; },
+          [](const ArrayType&) -> Name { return "array"; },
           [](const MachineCStringType&) -> Name { return "machine C string"; },
           [](const MachineBoolType&) -> Name { return "machine boolean"; },
           [](const MachineIntType&) -> Name { return "machine integer"; },
           [](const MachineFloatType&) -> Name { return "machine float"; },
-          [](const MachineArrayType&) -> Name { return "machine array"; },
           [](const MachineStructType&) -> Name { return "machine structure"; },
           [](const MachineSpanType&) -> Name { return "machine span"; },
           [](const MachineFunctionType&) -> Name { return "machine function"; },
@@ -205,7 +200,7 @@ auto Type::Declaration() const -> std::optional<TypeDeclaration> {
 
           // A value, however it is shaped and however its elements are held.
           [&](const IntegralType&) { return names_none(); },
-          [&](const UnpackedArrayType&) { return names_none(); },
+          [&](const ArrayType&) { return names_none(); },
           [&](const RealType&) { return names_none(); },
           [&](const TupleType&) { return names_none(); },
           [&](const VoidType&) { return names_none(); },
@@ -216,7 +211,6 @@ auto Type::Declaration() const -> std::optional<TypeDeclaration> {
           [&](const MachineBoolType&) { return names_none(); },
           [&](const MachineIntType&) { return names_none(); },
           [&](const MachineFloatType&) { return names_none(); },
-          [&](const MachineArrayType&) { return names_none(); },
           [&](const MachineStructType&) { return names_none(); },
           [&](const MachineSpanType&) { return names_none(); },
           [&](const MachineFunctionType&) { return names_none(); },
@@ -241,15 +235,12 @@ auto Type::ContainerElementType() const -> std::optional<TypeId> {
           // A sequence of values whose count is the type's, and a container
           // the library declares, which says which of its arguments is its
           // element type.
-          [](const UnpackedArrayType& t) -> Element { return t.element_type; },
+          [](const ArrayType& t) -> Element { return t.element; },
           [](const LibraryType& t) -> Element {
             return t.FindTypeArg(support::LibraryParam::kElement);
           },
 
-          // These hold a sequence of values too and are still not containers: a
-          // lowering builds them to carry something, where a container is a
-          // type a declaration named.
-          [](const MachineArrayType&) -> Element { return std::nullopt; },
+          // A view names a sequence that lies elsewhere and holds none itself.
           [](const MachineSpanType&) -> Element { return std::nullopt; },
 
           // One vector of bits: what looks like an element is bits of that
@@ -387,11 +378,11 @@ auto Type::HeldAs() const -> std::optional<Holding> {
             return value::Scalar{value::UnmanagedRefScalar{}};
           },
           // A value laid out by its type -- a tuple, a structure, a union of
-          // either kind, a fixed-size unpacked array (LRM 7.4.2) -- is held as
-          // the bytes that type lays out, whatever the type says lies where.
+          // either kind, an array -- is held as the bytes that type lays out,
+          // whatever the type says lies where.
           [](const TupleType&) -> Held { return LaidOutByType{}; },
           [](const RecordType&) -> Held { return LaidOutByType{}; },
-          [](const UnpackedArrayType&) -> Held { return LaidOutByType{}; },
+          [](const ArrayType&) -> Held { return LaidOutByType{}; },
           // A class handle (LRM 8.3) refers to an object the simulator owns.
           // Which object it refers to is the whole value, so the value's
           // operations are the ones over a reference -- defaulting to null,
@@ -429,13 +420,12 @@ auto Type::HeldAs() const -> std::optional<Holding> {
             return support::ObjectOf(library.decl);
           },
 
-          // Machine data is held as itself: a scalar, an array, a structure, a
+          // Machine data is held as itself: a scalar, a structure, a view, a
           // code address.
           [](const MachineCStringType&) -> Held { return std::nullopt; },
           [](const MachineBoolType&) -> Held { return std::nullopt; },
           [](const MachineIntType&) -> Held { return std::nullopt; },
           [](const MachineFloatType&) -> Held { return std::nullopt; },
-          [](const MachineArrayType&) -> Held { return std::nullopt; },
           [](const MachineStructType&) -> Held { return std::nullopt; },
           [](const MachineSpanType&) -> Held { return std::nullopt; },
           [](const MachineFunctionType&) -> Held { return std::nullopt; },
@@ -455,13 +445,13 @@ auto Type::IsOwnedValue() const -> bool {
   return HeldAs().has_value();
 }
 
-auto Type::IsHeldInStorage() const -> bool {
-  return IsOwnedValue() && !IsMoveOnly();
-}
-
-auto Type::IsMoveOnly() const -> bool {
+auto Type::IsOwnedStorageAddress() const -> bool {
   const std::optional<Holding> held = HeldAs();
   return held.has_value() && std::holds_alternative<OwnedStorageAddress>(*held);
+}
+
+auto Type::IsHeldInStorage() const -> bool {
+  return IsOwnedValue() && !IsOwnedStorageAddress();
 }
 
 auto Type::LibraryClassOf() const -> std::optional<support::LibraryDecl> {

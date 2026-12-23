@@ -118,7 +118,6 @@ auto MakesValue(const Rvalue& value) -> bool {
           [](const DiscriminantInstr&) { return true; },
           [](const BinaryInstr&) { return true; },
           [](const UnaryInstr&) { return true; },
-          [](const ArrayInstr&) { return true; },
           [](const AddrOfInstr&) { return true; },
           [](const VariableStorageInstr&) { return true; },
           [](const BeginVariableInstr&) { return true; },
@@ -166,12 +165,11 @@ auto PlaceType(
               current = *element;
             },
             [&](const ComponentProjection& projection) {
-              if (const auto* array =
-                      unit.types.Get(current).As<UnpackedArrayType>()) {
+              if (const auto* array = unit.types.Get(current).As<ArrayType>()) {
                 if (projection.index.value >= array->size) {
                   throw InternalError("lir: component step out of range");
                 }
-                current = array->element_type;
+                current = array->element;
                 return;
               }
               const std::optional<std::span<const TypeId>> components =
@@ -179,7 +177,7 @@ auto PlaceType(
               if (!components.has_value()) {
                 throw InternalError(
                     "lir: a component step over a type that is neither a "
-                    "product, a union nor a fixed-size array");
+                    "product, a union nor an array");
               }
               if (projection.index.value >= components->size()) {
                 throw InternalError("lir: component step out of range");
@@ -190,11 +188,10 @@ auto PlaceType(
               current = projection.part;
             },
             [&](const IndexProjection&) {
-              const auto* array =
-                  unit.types.Get(current).As<MachineArrayType>();
+              const auto* array = unit.types.Get(current).As<ArrayType>();
               if (array == nullptr) {
                 throw InternalError(
-                    "lir: an index step over a type that is no machine array");
+                    "lir: an index step over a type that is no array");
               }
               current = array->element;
             }},

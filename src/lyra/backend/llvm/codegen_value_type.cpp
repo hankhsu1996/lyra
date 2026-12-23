@@ -505,7 +505,7 @@ namespace {
 // Which record the library reads a value of `stated` through, among those an
 // array opens; every other type opens none of these.
 auto ValueTypeKindOf(const lir::Type& stated) -> value::ValueTypeKind {
-  if (stated.Is<lir::UnpackedArrayType>()) {
+  if (stated.Is<lir::ArrayType>()) {
     return value::ValueTypeKind::kFixedArray;
   }
   if (const auto* library = stated.As<lir::LibraryType>()) {
@@ -781,7 +781,7 @@ auto CodeGenValueTypes::LinkageOfItsOperations(lir::TypeId type) const
     }
     return LinkageOf(declared.linkage);
   }
-  if (stated.Is<lir::UnpackedArrayType>()) {
+  if (stated.Is<lir::ArrayType>()) {
     return llvm::GlobalValue::LinkOnceODRLinkage;
   }
   return llvm::GlobalValue::InternalLinkage;
@@ -884,8 +884,8 @@ auto CodeGenValueTypes::GetAddrOfOperations(lir::TypeId type)
       return elsewhere;
     }
     llvm::GlobalVariable* const of = GetAddrOfLaidOutType(type);
-    // A fixed-size unpacked array names its element's operations, as any
-    // array does, for what the library does with a run of its elements.
+    // An array names its element's operations, for what the library does with a
+    // run of its elements.
     llvm::Constant* element = none;
     if (const std::optional<lir::TypeId> held = stated.ContainerElementType()) {
       auto of_element = GetAddrOfOperations(*held);

@@ -57,11 +57,14 @@ struct IntegralType {
 // The states a bit of a type holds, as the value library names them.
 [[nodiscard]] auto StateDomainOf(IntegralStateKind state) -> value::StateDomain;
 
-struct UnpackedArrayType {
-  TypeId element_type;
+// A run of `size` values of one type side by side, numbered from the left, each
+// the array's own: a fixed-size unpacked array of the design (LRM 7.4.2), a run
+// of machine data, and a list made for the call that reads it alike.
+struct ArrayType {
+  TypeId element;
   std::uint64_t size;
 
-  auto operator==(const UnpackedArrayType&) const -> bool = default;
+  auto operator==(const ArrayType&) const -> bool = default;
 };
 
 // A borrowed pointer to machine characters (C `const char*`): raw character
@@ -105,17 +108,6 @@ struct MachineFloatType {
   support::FloatWidth width;
 
   auto operator==(const MachineFloatType&) const -> bool = default;
-};
-
-// A fixed-size contiguous aggregate of plain machine data (C++ `std::array<T,
-// N>`), distinct from `UnpackedArrayType`, which is a value of the design. Its
-// interior is not independently addressable; the storage is reached as a whole
-// or through a pointer to its first element.
-struct MachineArrayType {
-  TypeId element;
-  std::uint32_t size;
-
-  auto operator==(const MachineArrayType&) const -> bool = default;
 };
 
 // A structure of plain machine data, its members laid out one after another as
@@ -253,17 +245,16 @@ using TypeDeclaration = std::variant<ObjectType, ClosureType>;
 // its width and states, a real of its width, a reference owning nothing -- as
 // its own bytes, which that scalar lays out, as rustc's layout calls a value
 // one machine scalar; a value laid out by its type -- a tuple, a structure, a
-// union of either kind, a fixed-size unpacked array (LRM 7.4.2) -- as the
-// bytes that type places its parts in, stepped part by part by code compiled
-// for the type; an object of the library's, built and ended by its entries --
-// a class handle or a value of a type the library declares as an object of its
-// value domain, an object a declaration states as its own as that object, and
-// what the library builds for a type the IR owns as that object; a pointer
-// owning what it points at as the address of that storage, which its end
-// gives back, as Rust's `Box` is held, and an execution as the address of its
-// frame, which its end destroys; and a closure as the storage its
-// declaration lays out, which the body its declaration states for it ends, as
-// a C++ lambda's object is held.
+// union of either kind, an array -- as the bytes that type places its parts in,
+// stepped part by part by code compiled for the type; an object of the
+// library's, built and ended by its entries -- a class handle or a value of a
+// type the library declares as an object of its value domain, an object a
+// declaration states as its own as that object, and what the library builds
+// for a type the IR owns as that object; a pointer owning what it points at as
+// the address of that storage, which its end gives back, as Rust's `Box` is
+// held, and an execution as the address of its frame, which its end destroys;
+// and a closure as the storage its declaration lays out, which the body its
+// declaration states for it ends, as a C++ lambda's object is held.
 struct LaidOutByType {};
 struct OwnedStorageAddress {};
 struct ClosureStorage {};
@@ -283,10 +274,10 @@ using Holding = std::variant<
 class Type {
  private:
   using Data = std::variant<
-      IntegralType, UnpackedArrayType, MachineCStringType, MachineBoolType,
-      MachineIntType, MachineFloatType, MachineArrayType, MachineStructType,
-      MachineSpanType, MachineFunctionType, RealType, VoidType, ObjectType,
-      ClosureType, ErasedCallableType, LibraryType, CoroutineType, PointerType,
+      IntegralType, ArrayType, MachineCStringType, MachineBoolType,
+      MachineIntType, MachineFloatType, MachineStructType, MachineSpanType,
+      MachineFunctionType, RealType, VoidType, ObjectType, ClosureType,
+      ErasedCallableType, LibraryType, CoroutineType, PointerType,
       ManagedRefType, UnmanagedRefType, TupleType, RecordType>;
 
  public:
@@ -364,11 +355,12 @@ class Type {
   // full-expression and a local with its block.
   [[nodiscard]] auto IsOwnedValue() const -> bool;
 
-  // True for an owned value that has no copy: a pointer owning what it points
-  // at, which two holders would each give back. Wherever one is handed on --
-  // to a slot, to a caller, to a callee, as another type -- its end goes with
-  // it, as Rust moves a value that is not `Copy`.
-  [[nodiscard]] auto IsMoveOnly() const -> bool;
+  // True for a value held as the address of storage it owns -- an owning
+  // pointer, an execution -- so read as another type it is the same address and
+  // its end goes with it. It has no copy, since two holders would each give the
+  // storage back; a value built of parts such as these has none either and is
+  // not itself one.
+  [[nodiscard]] auto IsOwnedStorageAddress() const -> bool;
 
   // True for an owned value that lies in storage of its own, which an operand
   // of it names by where it lies and a step of it is taken at: every owned
@@ -377,11 +369,9 @@ class Type {
   [[nodiscard]] auto IsHeldInStorage() const -> bool;
 
   // The type of the elements this one holds a sequence of, or nothing where it
-  // holds none: the unpacked array (LRM 7.4), the dynamic array (7.5), the
-  // associative array (7.8) and the queue (7.10). Narrower than holding values:
-  // a machine array and a machine span hold a sequence of them and are still
-  // not containers, being shapes a lowering builds rather than types a
-  // declaration named.
+  // holds none: an array, the dynamic array (LRM 7.5), the associative array
+  // (7.8) and the queue (7.10). A view names a sequence something else holds,
+  // so it is none.
   [[nodiscard]] auto ContainerElementType() const -> std::optional<TypeId>;
 
   // True for a queue (LRM 7.10), the one such container holding to a bound.

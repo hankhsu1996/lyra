@@ -302,9 +302,9 @@ void TypeOperationCollector::VisitRvalue(
             VisitAbi(ArrangeVariableBuild(
                 *unit_, fn.variables.at(begun.position.value)));
           },
-          [](const lir::AggregateInstr&) {}, [](const lir::ArrayInstr&) {},
-          [](const lir::UnaryInstr&) {}, [](const lir::CastInstr&) {},
-          [](const lir::VariableStorageInstr&) {}, [](const lir::UseInstr&) {}},
+          [](const lir::AggregateInstr&) {}, [](const lir::UnaryInstr&) {},
+          [](const lir::CastInstr&) {}, [](const lir::VariableStorageInstr&) {},
+          [](const lir::UseInstr&) {}},
       value);
 }
 

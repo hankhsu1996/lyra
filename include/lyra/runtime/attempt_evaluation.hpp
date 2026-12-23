@@ -68,6 +68,13 @@ class PropertyHost {
 // engine's cache keeps its threads' storage from one search to the next.
 class LocalContexts {
  public:
+  LocalContexts() = default;
+  LocalContexts(const LocalContexts&) = delete;
+  auto operator=(const LocalContexts&) -> LocalContexts& = delete;
+  LocalContexts(LocalContexts&&) = delete;
+  auto operator=(LocalContexts&&) -> LocalContexts& = delete;
+  ~LocalContexts() = default;
+
   // A number no thread holds, held by one.
   auto Allocate() -> ContextId {
     if (!free_.empty()) {
