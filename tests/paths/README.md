@@ -48,6 +48,12 @@ Lyra's own) sees what no other run does, so what it finds unfixed is recorded ap
 `<path>.address.defects.yaml`, in the same form. Only that run reads it, since the same case passes
 in every other.
 
+What `randomize()` draws is held over classes made from numbers rather than over cases, so what a
+path draws wrongly is recorded in `<path>.randomize.yaml` by number, with what was wrong of it. The
+number stands for the class only while the generator of them is unchanged (`docs/ci/README.md`,
+"What `randomize()` may draw"). Its entries are what the check reports, taken from a run, and one
+defect may be many of them, so the issue is of the defect and not of a number.
+
 A case appears in at most one of the records -- refused and wrong are different outcomes and a case
 recorded twice leaves no saying which it is held to. No record is a place for a failure that is
 merely inconvenient. What goes in is a defect someone has diagnosed, with an issue saying what the

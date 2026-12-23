@@ -532,9 +532,12 @@ void ConstraintUniqueMember(
 void ConstraintUniqueRequire(
     const value::ObjectRef& p, std::int64_t set, std::int64_t guard);
 
-// LRM 18.8: the mode of the part a mode walk has reached, and every random
-// variable of an object at once. Whether to switch it on is the truth of the
-// bit the source passed.
+// LRM 18.8: beginning a `rand_mode()` written at `at` answers the problem a
+// mode walk then names its variable in; the mode of the part that walk has
+// reached, and every random variable of an object at once. Whether to switch it
+// on is the truth of the bit the source passed.
+[[nodiscard]] auto RandModeBegin(
+    RuntimeEffects& runtime, base::SourceLocation at) -> value::ObjectRef;
 void RandModeSet(const value::ObjectRef& problem, bool on);
 [[nodiscard]] auto RandModeGet(const value::ObjectRef& problem) -> value::Int;
 void ObjectRandModeSet(GcObject* object, bool on);

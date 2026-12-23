@@ -1628,6 +1628,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kConstraintKnown:
     case support::BuiltinFn::kConstraintUnnamedPart:
     case support::BuiltinFn::kRandomizeNextStep:
+    case support::BuiltinFn::kRandModeBegin:
     case support::BuiltinFn::kRandModeSet:
     case support::BuiltinFn::kRandModeGet:
     case support::BuiltinFn::kObjectRandModeSet:

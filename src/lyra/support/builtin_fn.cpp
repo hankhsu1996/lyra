@@ -1,5 +1,6 @@
 #include "lyra/support/builtin_fn.hpp"
 
+#include <cstdint>
 #include <string_view>
 #include <variant>
 
@@ -3231,6 +3232,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "static_constraint_block_enabled",
           .declaration = RuntimeFunction("StaticConstraintBlockEnabled"),
           .takes_the_location = false};
+    case BuiltinFn::kRandModeBegin:
+      return {
+          .name = "rand_mode_begin",
+          .declaration = RuntimeFunction("RandModeBegin"),
+          .takes_the_runtime_handle = true};
     case BuiltinFn::kRandModeSet:
       return {
           .name = "rand_mode_set",

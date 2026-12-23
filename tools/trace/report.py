@@ -6,7 +6,7 @@ and its numbers; the compiler prints no summary of either, because which
 reading is wanted depends on who is reading. This is two of those readings. A
 program run with `+lyra+stats=<file>` writes its own numbers: how many times it
 did each kind of scheduling work, and the time and memory the run itself, each
-procedure and each scope took.
+procedure, each `randomize()` and each scope took.
 
 `summary` prints one run: the stages that ran alone with their time and peak
 memory, the time each per-unit stage took summed over units with the slowest
@@ -14,7 +14,9 @@ unit, the bodies by what they left behind, how often each kind of work ran, how
 long each tool the build ran took, and for a program's run the procedures that
 took the most time, each named by what the source writes it as and where, the
 same added up over every instance of the text they are written as and over
-every procedure of each construct, and the scopes that allocated the most.
+every procedure of each construct, the `randomize()` calls that took the most
+time with what one of them asks of the solver, and the scopes that allocated
+the most.
 
 `compare` holds a run against a base and exits with the number of regressions,
 so a check can be built on it. Counts -- bodies, and for each definition its
@@ -52,7 +54,8 @@ PER_UNIT_SPANS = (
 DEFAULT_PERCENT = 5.0
 DEFAULT_FLOOR_BYTES = 1 << 20
 
-# How many procedures, places and scopes a summary names, the most costly first.
+# How many procedures, places, `randomize()` calls and scopes a summary names,
+# the most costly first.
 SHOWN_OWNERS = 20
 
 
@@ -132,7 +135,8 @@ def usage(owner):
 
 
 def owners(stats):
-    """What a program's run used: itself, each procedure, each place, each scope."""
+    """What a program's run used: itself, each procedure, each place, each
+    `randomize()`, each scope."""
     if "run" not in stats:
         return
     print()
@@ -174,6 +178,40 @@ def owners(stats):
             f"  {construct:<48}{summed['procedures']:>10} procedures"
             f"{summed['runs']:>10} runs{usage(summed)}"
         )
+
+    # What one call took says which shape of constraints it is, and the sum says
+    # whether that shape matters to this run.
+    calls = stats.get("randomize_calls", [])
+    if calls:
+        whole = sum(
+            owner["busy_ns"]
+            for owner in (*procedures, *stats["scopes"], *calls, stats["run"])
+        )
+        print()
+        print(
+            f"randomize() calls, by time: "
+            f"{sum(call['busy_ns'] for call in calls) / max(whole, 1):.1%} "
+            f"of the run"
+        )
+        print(
+            f"  {'':<32}{'calls':>10}{'failed':>8}{'each took':>13}"
+            f"{'of the run':>12}   each: {'bits':>6}{'stated':>8}"
+            f"{'diagrams':>10}{'solvers':>9}{'questions':>11}"
+        )
+        for call in sorted(calls, key=lambda c: c["busy_ns"], reverse=True)[
+            :SHOWN_OWNERS
+        ]:
+            made = call["calls"]
+            print(
+                f"  {place(call):<32}{made:>10}{call['failed']:>8}"
+                f"{call['busy_ns'] / made / 1e3:>10.1f} us"
+                f"{call['busy_ns'] / max(whole, 1):>12.1%}         "
+                f"{call['most_bits_open'] / made:>6.0f}"
+                f"{call['statements'] / made:>8.1f}"
+                f"{call['diagrams_built'] / made:>10.2f}"
+                f"{call['sat_solvers_built'] / made:>9.1f}"
+                f"{call['sat_questions'] / made:>11.1f}"
+            )
 
     print()
     print("scopes, by memory allocated")

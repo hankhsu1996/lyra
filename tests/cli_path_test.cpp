@@ -7,6 +7,7 @@
 #include <array>
 #include <charconv>
 #include <chrono>
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -16,10 +17,13 @@
 #include <fstream>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <initializer_list>
+#include <ios>
 #include <iterator>
 #include <map>
 #include <memory>
 #include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
 #include <optional>
 #include <ranges>
 #include <set>
@@ -1326,11 +1330,11 @@ TEST(LyraRun, TheShippedUvmReachesTheDesignAsItDocuments) {
       "message);\n"
       "}\n");
 
-  const std::string kWidth =
+  const std::string too_wide =
       "uvm_reg : hdl path 'Test.w1025' is 1025 bits, but the maximum size is "
       "1024.  You can increase the maximum via a compile-time flag: "
       "+define+UVM_HDL_MAX_WIDTH=<value>\n";
-  const std::string kMisnamed =
+  const std::string misnamed =
       " Either the name is incorrect, or you may not have PLI/ACC visibility "
       "to that name\n";
   for (const std::string_view release : {"1.2", "2020.3.1"}) {
@@ -1366,16 +1370,16 @@ TEST(LyraRun, TheShippedUvmReachesTheDesignAsItDocuments) {
                 "(Test.v[3:0])\n a release takes no part of a variable\n";
       EXPECT_EQ(
           run.stdout_text,
-          "UVM_ERROR UVM/DPI/HDL_GET " + kWidth +
+          "UVM_ERROR UVM/DPI/HDL_GET " + too_wide +
               "UVM_ERROR UVM/DPI/HDL_GET get: unable to locate hdl path "
               "(Test.s[63:0])\n" +
-              kMisnamed +
+              misnamed +
               "UVM_ERROR UVM/DPI/HDL_GET get: unable to locate hdl path "
               "(Test.nope)\n" +
-              kMisnamed +
+              misnamed +
               "UVM_ERROR UVM/DPI/HDL_GET get: unable to locate hdl path "
               "(Test.w32[8:15])\n" +
-              kMisnamed +
+              misnamed +
               "UVM_ERROR UVM/DPI/HDL_GET get: unable to read hdl path "
               "(Test)\n It holds no value of bits\n"
               "UVM_ERROR UVM/DPI/HDL_GET get: unable to locate hdl path "
@@ -1384,10 +1388,10 @@ TEST(LyraRun, TheShippedUvmReachesTheDesignAsItDocuments) {
               "(Test.n[3:0])\n a net is not yet supported\n"
               "UVM_ERROR UVM/DPI/HDL_SET set: unable to locate hdl path "
               "(Test.nope)\n" +
-              kMisnamed +
+              misnamed +
               "UVM_ERROR UVM/DPI/HDL_SET set: unable to locate hdl path "
               "(Test.s[63:0])\n" +
-              kMisnamed + "UVM_ERROR UVM/DPI/HDL_SET " + kWidth + refused +
+              misnamed + "UVM_ERROR UVM/DPI/HDL_SET " + too_wide + refused +
               "0 checks failed\n")
           << "UVM " << release << " " << backend
           << (tolerant ? " under --compat all" : "");
@@ -4377,7 +4381,7 @@ TEST(LyraRun, AForeignNameNothingDefinesIsNamedOnce) {
       "error: nothing the program is linked with defines 'c_add' or 'c_sub'\n";
   // The foreign code's own helper is a name nothing defines as much as an
   // import is.
-  const std::array<std::pair<std::string, std::string>, 4> kPositions = {
+  const std::array<std::pair<std::string, std::string>, 4> positions = {
       {{"own.sv", own_names + given + counted},
        {"uvm.sv",
         "error: nothing the program is linked with defines 'c_add' or "
@@ -4389,7 +4393,7 @@ TEST(LyraRun, AForeignNameNothingDefinesIsNamedOnce) {
        {"--dpi-link helped.c own.sv",
         "error: nothing the program is linked with defines 'c_helper'\n" +
             given + counted}}};
-  for (const auto& [args, said] : kPositions) {
+  for (const auto& [args, said] : positions) {
     const auto run = RunLyraFrom(
         lyra, *tmp_or,
         std::format("run --backend {} --top Test {}", backend, args));
@@ -5687,6 +5691,139 @@ TEST(LyraRun, TheRunChargesItsTimeAndMemoryToEachProcedureWhenAsked) {
       longer_stats["work"].value("NBA deferred effects run", 0),
       stats["work"].value("NBA deferred effects run", 0))
       << longer_stats["work"].dump(2);
+}
+
+// A counting run says what each `randomize()` the source writes took: how many
+// calls it made and how many found no answer, what they used, how many times
+// they stated their constraints and how many bits those left open, and what the
+// solver did for them. A call made by another call's hook is its own, and so
+// is the work it takes.
+TEST(LyraRun, TheRunSaysWhatEachRandomizeCallTookWhenAsked) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path dir = *tmp_or;
+
+  WriteFile(
+      dir / "calls.sv",
+      "module Test;\n"
+      "  class Ranged;\n"
+      "    rand bit [7:0] a;\n"
+      "    rand bit [3:0] b;\n"
+      "    constraint c { a < 100; b != a[3:0]; }\n"
+      "  endclass\n"
+      "  class Weighed;\n"
+      "    rand bit [2:0] a, b;\n"
+      "    constraint c { a dist {0 := 1, [1:7] :/ 3}; a < b; }\n"
+      "  endclass\n"
+      "  class Sized;\n"
+      "    rand bit [7:0] q [];\n"
+      "    constraint c { q.size() == 4; foreach (q[i]) q[i] > 7; }\n"
+      "  endclass\n"
+      "  class Outer;\n"
+      "    rand bit [4:0] a;\n"
+      "    Ranged inner = new;\n"
+      "    function void post_randomize();\n"
+      "      void'(inner.randomize());\n"
+      "    endfunction\n"
+      "  endclass\n"
+      "  function automatic int twice(int x); return x * 2; endfunction\n"
+      "  initial begin\n"
+      "    automatic Ranged ranged = new;\n"
+      "    automatic Weighed weighed = new;\n"
+      "    automatic Sized sized = new;\n"
+      "    automatic Outer outer = new;\n"
+      "    automatic bit [5:0] free;\n"
+      "    automatic bit [1:0][3:0] halves;\n"
+      "    automatic bit [7:0] q [];\n"
+      "    void'(ranged.randomize());\n"
+      "    repeat (3) void'(ranged.randomize());\n"
+      "    repeat (2) void'(ranged.randomize() with { a > 200; });\n"
+      "    void'(weighed.randomize());\n"
+      "    void'(sized.randomize());\n"
+      "    repeat (5) void'(outer.randomize());\n"
+      "    void'(std::randomize(free));\n"
+      "    void'(std::randomize(halves[0], q) with {\n"
+      "      q.size() == twice(int'(halves[0]));\n"
+      "      foreach (q[i]) q[i] < 9;\n"
+      "      halves[0] == 8;\n"
+      "    });\n"
+      "    ranged.a.rand_mode(0);\n"
+      "    if (ranged.a.rand_mode() != 0) $fatal(1, \"mode\");\n"
+      "  end\n"
+      "endmodule\n");
+
+  const std::filesystem::path file = dir / "calls.json";
+  const auto ran = RunLyraFrom(
+      lyra, dir,
+      std::format(
+          "run --backend {} --runtime-statistics --top Test calls.sv -- "
+          "+lyra+stats={}",
+          backend, file.string()));
+  ASSERT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+  const nlohmann::json stats = ReadJson(file);
+  ASSERT_TRUE(stats.contains("randomize_calls")) << stats.dump(2);
+  const nlohmann::json& calls = stats["randomize_calls"];
+  // A `rand_mode()` names a random variable and draws nothing (LRM 18.8), so it
+  // is no call of these.
+  EXPECT_EQ(calls.size(), 9U) << calls.dump(2);
+
+  struct Expected {
+    int line;
+    int calls;
+    int failed;
+    int bits;
+  };
+  for (const Expected& expected : std::to_array<Expected>(
+           {{.line = 19, .calls = 5, .failed = 0, .bits = 60},
+            {.line = 31, .calls = 1, .failed = 0, .bits = 12},
+            {.line = 32, .calls = 3, .failed = 0, .bits = 36},
+            {.line = 33, .calls = 2, .failed = 2, .bits = 24},
+            {.line = 34, .calls = 1, .failed = 0, .bits = 6},
+            {.line = 35, .calls = 1, .failed = 0, .bits = 32},
+            {.line = 36, .calls = 5, .failed = 0, .bits = 25},
+            {.line = 37, .calls = 1, .failed = 0, .bits = 6},
+            // Sixteen elements of eight bits, once the bits and the size they
+            // follow from are held.
+            {.line = 38, .calls = 1, .failed = 0, .bits = 128}})) {
+    SCOPED_TRACE(expected.line);
+    const auto at = std::ranges::find_if(calls, [&](const auto& entry) {
+      return entry.value("line", 0) == expected.line;
+    });
+    ASSERT_NE(at, calls.end()) << calls.dump(2);
+    EXPECT_TRUE(at->value("file", "").ends_with("calls.sv")) << at->dump(2);
+    EXPECT_GT(at->value("column", 0), 0) << at->dump(2);
+    EXPECT_EQ(at->value("calls", -1), expected.calls) << at->dump(2);
+    EXPECT_EQ(at->value("failed", -1), expected.failed) << at->dump(2);
+    EXPECT_EQ(at->value("most_bits_open", -1), expected.bits) << at->dump(2);
+    EXPECT_GT(at->value("bytes_allocated", -1), 0) << at->dump(2);
+    EXPECT_TRUE(at->contains("busy_ns")) << at->dump(2);
+    // A call states its constraints once, and again only where what it chose
+    // has to be known before the rest is stated: a size (LRM 18.5.7.1), or
+    // what a function is handed (LRM 18.5.11).
+    const int stated = at->value("statements", -1);
+    if (expected.line == 35 || expected.line == 38) {
+      EXPECT_GT(stated, expected.calls) << at->dump(2);
+    } else {
+      EXPECT_EQ(stated, expected.calls) << at->dump(2);
+    }
+    // The first call on a class builds the diagram its answers are drawn from,
+    // and the ones after it, asking the same, draw from that.
+    if (expected.line == 31) {
+      EXPECT_GT(at->value("diagrams_built", -1), 0) << at->dump(2);
+    } else if (expected.line == 32 || expected.line == 19) {
+      EXPECT_EQ(at->value("diagrams_built", -1), 0) << at->dump(2);
+    }
+    // Which item of a distribution can still be had is the solver's to say.
+    if (expected.line == 34) {
+      EXPECT_GT(at->value("sat_solvers_built", -1), 0) << at->dump(2);
+      EXPECT_GE(
+          at->value("sat_questions", -1), at->value("sat_solvers_built", -1))
+          << at->dump(2);
+    }
+  }
 }
 
 // An attempt of a concurrent assertion that has ended leaves its storage to the

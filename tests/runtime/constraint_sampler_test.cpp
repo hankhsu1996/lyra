@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <gtest/gtest.h>
@@ -14,6 +13,7 @@
 
 #include "lyra/runtime/constraint_circuit.hpp"
 #include "lyra/runtime/rng.hpp"
+#include "tests/framework/chi_squared.hpp"
 
 namespace {
 
@@ -121,23 +121,21 @@ TEST(ConstraintCircuitTest, ArithmeticAgreesWithTheMachineAtEveryValue) {
 }
 
 // Whether `counts`, drawn from `solutions` equally likely values, are as even
-// as a uniform draw makes them: Pearson's statistic below the value a uniform
-// draw exceeds about once in a million runs (the Wilson-Hilferty
-// approximation of the chi-square quantile).
+// as a uniform draw makes them all but about once in a million runs.
 auto LooksUniform(
     const std::map<std::vector<bool>, int>& counts, std::size_t solutions,
     int draws) -> bool {
-  const double expected =
-      static_cast<double>(draws) / static_cast<double>(solutions);
-  double statistic = static_cast<double>(solutions - counts.size()) * expected;
+  constexpr double kUnlikely = 4.75;
+  // A value never drawn has no count.
+  std::vector<lyra::test::Cell> cells(
+      solutions,
+      {.expected = static_cast<double>(draws) / static_cast<double>(solutions),
+       .seen = 0});
+  std::size_t next = 0;
   for (const auto& [value, count] : counts) {
-    const double off = static_cast<double>(count) - expected;
-    statistic += off * off / expected;
+    cells.at(next++).seen = count;
   }
-  const double df = static_cast<double>(solutions) - 1;
-  constexpr double kZ = 4.75;
-  const double t = 1 - (2 / (9 * df)) + (kZ * std::sqrt(2 / (9 * df)));
-  return statistic < df * t * t * t;
+  return lyra::test::ChiSquaredDeviate(cells) < kUnlikely;
 }
 
 struct Shape {

@@ -28,6 +28,7 @@
 #include "lyra/runtime/constraint_circuit.hpp"
 #include "lyra/runtime/constraint_sampler.hpp"
 #include "lyra/runtime/diagnostic.hpp"
+#include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/natural.hpp"
 #include "lyra/runtime/object_change.hpp"
 #include "lyra/runtime/randomization.hpp"
@@ -302,6 +303,7 @@ ConstraintProblem::ConstraintProblem(
     RuntimeEffects& runtime, DrawRng& generator, value::ObjectRef object,
     bool listed, base::SourceLocation at)
     : GcObject(kDefinition),
+      under_way_(std::in_place, at),
       runtime_(&runtime),
       written_at_(at),
       generator_(&generator),
@@ -310,6 +312,14 @@ ConstraintProblem::ConstraintProblem(
   if (listed) {
     listed_.emplace();
   }
+}
+
+ConstraintProblem::ConstraintProblem(
+    RuntimeEffects& runtime, DrawRng& generator, base::SourceLocation at)
+    : GcObject(kDefinition),
+      runtime_(&runtime),
+      written_at_(at),
+      generator_(&generator) {
 }
 
 ConstraintProblem::~ConstraintProblem() = default;
@@ -1006,7 +1016,22 @@ void ConstraintProblem::Fail(const EvaluationError& error) {
   runtime_->Diagnostic().ReportAt(error.at, Severity::kError, error.message);
 }
 
+auto ConstraintProblem::BitsLeftOpen() const -> std::uint64_t {
+  std::uint64_t open = 0;
+  for (const Variable& variable : variables_) {
+    for (std::size_t bit = 0; bit < variable.inputs.size(); ++bit) {
+      if (!variable.chosen.has_value() || (*variable.chosen)[bit]) {
+        ++open;
+      }
+    }
+  }
+  return open;
+}
+
 auto ConstraintProblem::NextStep() -> bool {
+  if constexpr (kKeepsStatistics) {
+    under_way_->Stated(BitsLeftOpen());
+  }
   const std::optional<EvaluationError> error =
       std::exchange(statement_error_, std::nullopt);
   const auto taken = [&](bool took) {
@@ -1529,6 +1554,7 @@ void ConstraintProblem::Hold(std::span<const std::size_t> held) {
 }
 
 void ConstraintProblem::Abandon() {
+  under_way_->Failed();
   for (const std::function<void()>& undo : std::views::reverse(undo_)) {
     undo();
   }

@@ -429,7 +429,7 @@ auto ModeWalkTo(const ConstraintWriter& w, hir::ExprId variable)
   const mir::LocalId problem = w.Bind(
       unit.builtins.constraint_problem,
       w.Call(
-          BuiltinFn::kRandomizeScope,
+          BuiltinFn::kRandModeBegin,
           {w.Block().Add(BuildCurrentRuntimeCallExpr(unit))},
           unit.builtins.constraint_problem));
   AppendModeWalk(

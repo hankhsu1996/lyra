@@ -120,6 +120,7 @@ Each moment answers a different question, and the answers are not interchangeabl
 | nightly    | does an answer rest on optional work | `bazel test //tests:llvm_unoptimized_tests`  |
 | nightly    | how far does a real design get       | `bazel test //tests:external_design_tests`   |
 | nightly    | what does each configuration answer  | `bazel run //conformance/runner:conformance` |
+| nightly    | what does `randomize()` get wrong    | `search_randomize`, over classes new to it   |
 | each merge | how much more work does it make      | `instruction-count.yml`, base against head   |
 
 Pre-commit and the merge gate run the same tests, and that is the whole point: a green run before
@@ -156,6 +157,8 @@ On top of the default set, what a change touches selects what else to run:
 - **What a repeated construct or a wide type leaves behind when compiled** -- `growth_tests`,
   already in the gate.
 - **Which units an edit makes again** -- `incremental_tests`, already in the gate.
+- **What a `randomize()` call draws** -- `randomize_tests`, already in the gate; the nightly search
+  dispatched on the branch looks further, at classes the gate's set does not hold.
 - **How long an expression the compiler follows** -- `compile_stack_tests`, already in the gate.
 - **Anything else** -- HIR, MIR, LIR, the execution backend, the runtime value library -- the
   default set is the whole answer.
@@ -249,6 +252,30 @@ answer for every case. The record is `tests/paths/<path>.incremental.yaml`, held
 the growth record: `made X` is a body of the definition `X` made again that the edit left meaning
 what it did, and `kept X` one kept that it did not.
 
+## What `randomize()` may draw
+
+The corpus states what one class's constraints ask, and what goes wrong is a mixture of constraints
+nobody wrote down. So `randomize_tests` makes classes from numbers and holds each to all it may
+draw: a class is a few variables of a few bits, so every assignment of them is listed, the chance
+each has under LRM clause 18 is worked out from that list, and the program's own draws are held to
+it, both to what may not be drawn and to how often the rest is. Neither side is another simulator's
+answer.
+
+The gate runs a fixed set of numbers, so a class it passes stays passing, and
+`tests/paths/llvm.randomize.yaml` names the numbers the path gets wrong, with what is wrong of each.
+It is held as every record is: an entry that stops being true fails the run until it goes. A number
+is one class for as long as the generator is unchanged, so a change to the generator is a change to
+every number, and the record is written again with it.
+
+A class found there or by the nightly search is looked at by itself with the search program, which
+leaves out of each one whatever it is still wrong the same way without, and prints those by what
+they have in common:
+
+```bash
+bazel build //:lyra //tests:search_randomize
+./bazel-bin/tests/search_randomize 439 1 1   # first number, how many, programs at once
+```
+
 ## How much more work a change makes
 
 Every test above asks whether something is right, and a change can pass all of them while every
@@ -291,7 +318,9 @@ stage is never marked: work moved from one stage to another is no move of the bu
 stages are compared only where both were split into the same stages, since a stage one of them lacks
 puts its work in that one's rest. Both are split by one table, `run_benchmarks.py`'s, so a stage the
 table names and head's profile does not have is a measurement lost: on a merge, a stage's function
-was renamed and the table was not.
+was renamed and the table was not. A corpus case that randomizes is split the same way, by what
+solving one call took, since a call's cost is of parts that move apart: the diagrams built, the SAT
+solver asked, the rest of solving, the answer written back, and the constraints stated.
 
 A measurement is marked where it moved by two percent or more, or where the parent counted it and
 the change could not. Two counts of one compiler agree to a few hundredths of a percent of the
@@ -577,6 +606,14 @@ Pages. Pages is set to take its site from a workflow, so this job is the only th
 The site shows the latest night only: whether a change made Lyra regress is the merge gate's
 question, answered before the change lands, and a record of an earlier night stays an artifact of
 its own run.
+
+`randomize-nightly.yml` asks what `randomize_tests` asks of classes no run has had: each night takes
+the next few thousand numbers, counted by the workflow's own runs, and the summary names them, so a
+night is repeated by dispatching it with its first number. It **gates its own run**: it is red where
+any class is drawn otherwise than its constraints ask, and its summary is each kind of thing found,
+with the smallest class that shows it. It holds no record, since the numbers are never the same
+twice, so it stays red while a kind of defect the gate's record names stands. It is a nightly
+because what it finds need not be the doing of the change in front of it.
 
 `benchmark-nightly.yml` builds every case under `tests/benchmark/` on each backend and times it
 beside Verilator on the same sources, and beside the case's hand-written C++ program where it has

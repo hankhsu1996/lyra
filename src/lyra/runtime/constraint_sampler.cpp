@@ -19,8 +19,10 @@
 #include "lyra/runtime/constraint_bdd.hpp"
 #include "lyra/runtime/constraint_circuit.hpp"
 #include "lyra/runtime/constraint_sat.hpp"
+#include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/randomization.hpp"
 #include "lyra/runtime/rng.hpp"
+#include "lyra/runtime/run_work.hpp"
 
 namespace lyra::runtime {
 
@@ -85,6 +87,9 @@ auto HeldBytes(const Distribution& distribution) -> std::size_t {
 auto DistributionOf(
     const CanonicalCondition& condition, std::size_t node_budget)
     -> Distribution {
+  if constexpr (kKeepsStatistics) {
+    ++TheKeptWork().Randomizing().diagrams_built;
+  }
   ConstraintBdd diagram = ConstraintBdd::Build(condition, node_budget);
   if (diagram.Exact() || diagram.Empty()) {
     return DiagramOfAnswers{.diagram = std::move(diagram)};

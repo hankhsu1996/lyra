@@ -11,10 +11,12 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
+#include "lyra/base/source_location.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/support/region.hpp"
 
@@ -84,9 +86,10 @@ struct RunWork {
 
 // What one owner of the run's work took of the run's time and memory: a
 // procedure while it runs, a scope while it is built or one of its phases
-// runs, and the run itself in between. The time is the owner's own, since
-// what another owner ran inside it is charged to that one, and the memory is
-// what it allocated, whether or not it is still held.
+// runs, a `randomize()` while a call of it is under way, and the run itself in
+// between. The time is the owner's own, since what another owner ran inside it
+// is charged to that one, and the memory is what it allocated, whether or not
+// it is still held.
 struct Usage {
   std::chrono::steady_clock::duration busy{};
   std::uint64_t bytes_allocated = 0;
@@ -98,6 +101,26 @@ struct ProcedureWork {
   ProcedureContext procedure;
   std::uint64_t runs = 0;
   std::uint64_t woken = 0;
+  Usage usage;
+};
+
+// What the calls of one `randomize()` the source writes did (LRM 18.6.1,
+// 18.12).
+struct RandomizeCallWork {
+  std::uint64_t calls = 0;
+  // Those that found no answer (LRM 18.6.3).
+  std::uint64_t failed = 0;
+  // How many times they stated their constraints: once a call, and again after
+  // each step that chose what the rest waits for.
+  std::uint64_t statements = 0;
+  // How many bits they had left to choose at once, each call's the most any one
+  // of its statements left open.
+  std::uint64_t most_bits_open = 0;
+  // How many diagrams of a condition's answers were built, none for a
+  // condition whose diagram is still kept from an earlier draw.
+  std::uint64_t diagrams_built = 0;
+  std::uint64_t sat_solvers_built = 0;
+  std::uint64_t sat_questions = 0;
   Usage usage;
 };
 
@@ -180,6 +203,21 @@ struct KeptWork {
       std::pair<const Scope*, Usage*>,
       UncountedAllocator<std::pair<const Scope*, Usage*>>>
       being_built;
+  // What each `randomize()` the source writes did, by the text of its place,
+  // since two records of one place are two addresses.
+  struct Place {
+    std::string_view file;
+    std::uint32_t line = 0;
+    std::uint32_t column = 0;
+
+    auto operator<=>(const Place&) const = default;
+  };
+  std::map<
+      Place, RandomizeCallWork, std::less<>,
+      UncountedAllocator<std::pair<const Place, RandomizeCallWork>>>
+      randomize_calls;
+  // The one whose call is under way, the innermost, or none.
+  RandomizeCallWork* randomizing = nullptr;
 
   // What is charged holds addresses into it, so it stays where it was made.
   KeptWork() = default;
@@ -214,6 +252,10 @@ struct KeptWork {
   // The reactions are ranked between the two.
   void RankingBegins();
   void RankingEnds();
+  // The `randomize()` written at `at`.
+  [[nodiscard]] auto WorkOf(base::SourceLocation at) -> RandomizeCallWork&;
+  // The one whose call is under way, for what works only within one.
+  [[nodiscard]] auto Randomizing() const -> RandomizeCallWork&;
 };
 
 [[nodiscard]] auto TheKeptWork() -> KeptWork&;
@@ -294,6 +336,34 @@ class RankingUnderWay {
   auto operator=(RankingUnderWay&&) -> RankingUnderWay& = delete;
 };
 
+// A call of the `randomize()` written at `at` is under way while it stands:
+// what the run uses meanwhile is the call's, and so is what the solver does.
+// Calls nest, since a hook of one may make another (LRM 18.6.2). In a build of
+// the runtime that counts nothing it does nothing.
+class RandomizeCallUnderWay {
+ public:
+  explicit RandomizeCallUnderWay(base::SourceLocation at);
+  ~RandomizeCallUnderWay();
+
+  RandomizeCallUnderWay(const RandomizeCallUnderWay&) = delete;
+  auto operator=(const RandomizeCallUnderWay&)
+      -> RandomizeCallUnderWay& = delete;
+  RandomizeCallUnderWay(RandomizeCallUnderWay&&) = delete;
+  auto operator=(RandomizeCallUnderWay&&) -> RandomizeCallUnderWay& = delete;
+
+  // The call has stated its constraints once more, leaving `open` bits for it
+  // to choose.
+  void Stated(std::uint64_t open);
+  // The call found no answer.
+  void Failed();
+
+ private:
+  RandomizeCallWork* work_ = nullptr;
+  RandomizeCallWork* around_ = nullptr;
+  Usage* outer_ = nullptr;
+  std::uint64_t most_open_ = 0;
+};
+
 // The file the run's options ask its statistics to be written to, the last of
 // them where several do.
 [[nodiscard]] auto RunStatisticsFile(std::span<const std::string> plusargs)
@@ -301,8 +371,9 @@ class RankingUnderWay {
 
 // The statistics as a run writes them, read as the compiler's own statistics
 // are read: its work, each kind by name, then what the run itself, each
-// procedure and each scope used, a procedure named by its scope and the place
-// its source is written.
+// procedure, each `randomize()` and each scope used, a procedure named by its
+// scope and the place its source is written, and a `randomize()` by its
+// place.
 [[nodiscard]] auto RunStatisticsText(const KeptWork& kept) -> std::string;
 
 }  // namespace lyra::runtime

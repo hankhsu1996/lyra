@@ -140,7 +140,19 @@ today reads against one taken a year ago.
     from, and that same correction is applied here until the suite holds it, so the design goes on
     being measured on the work it was written to do.
 
-19. **A run is read by a reader for its tool and judged once for every tool.** The reader asks its
+19. **Where answers are drawn rather than fixed, a program is held to every answer the standard
+    allows and to how often each is due, over classes no person chose.** A case can state one
+    mixture of constraints and one way of missing it, and what goes wrong in `randomize()` is a
+    mixture nobody wrote. So classes are made from numbers, each small enough that every assignment
+    of its variables can be listed, and the chance of each answer is worked out from the list by the
+    rules of LRM clause 18 alone, in code that shares none with the solver. Whether an assignment
+    makes one condition true is asked of the same program, as an ordinary expression: that is the
+    language's own arithmetic, which the corpus holds to the standard, and nothing the solver has a
+    part in. A fixed set of numbers is held to a record as any body of tests is, so it answers for a
+    change; a scheduled run takes numbers no run has had, and what it finds becomes a case or an
+    entry.
+
+20. **A run is read by a reader for its tool and judged once for every tool.** The reader asks its
     tool for what the case needs and reads what it wrote; the judgement gives conforms, does not
     conform, unresolved where the reading cannot decide, or not run where the case never reached the
     tool. A failure of the harness is never read as an answer of the tool.
@@ -311,6 +323,7 @@ The bodies of tests that keep a record, each with the question it asks:
 | What does a program do?                      | `conformance/cases/`                                                           | `<path>.yaml`, `<path>.defects.yaml`, `<path>.address.defects.yaml` |
 | What does compiling cost as a design grows?  | `tests/growth/`                                                                | `<path>.growth.yaml`                                                |
 | Which units does an edit make again?         | `tests/incremental/`                                                           | `<path>.incremental.yaml`                                           |
+| What does `randomize()` draw?                | classes made from numbers, `tests/framework/random_class.cpp`                  | `<path>.randomize.yaml`                                             |
 | How far does a design written elsewhere get? | the benchmark suite's, and those `tests/external_design_suites.yaml` describes | `<path>.external_designs.yaml`                                      |
 
 The second and third are the same kind of question along two axes: a cost no program can observe and

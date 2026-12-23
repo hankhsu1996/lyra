@@ -850,6 +850,7 @@ cc_test(
     srcs = ["runtime/constraint_sampler_test.cpp"],
     copts = LYRA_COPTS,
     deps = [
+        ":framework",
         "//:runtime",
         "@googletest//:gtest_main",
     ],
@@ -1228,6 +1229,39 @@ cc_test(
         ":framework",
         "//:base",
         "@googletest//:gtest_main",
+    ],
+)
+
+# Each case is one program of small classes, built and run, and what is drawn is
+# checked here. A shard holds one program, so the gate waits on one. A shard
+# with a call that never answers runs its classes again by halves until it can
+# name the one, which is what its time is for.
+cc_test(
+    name = "randomize_tests",
+    size = "large",
+    srcs = ["randomize_test.cpp"],
+    copts = LYRA_COPTS,
+    data = [
+        "paths/llvm.randomize.yaml",
+        "//:lyra",
+    ],
+    shard_count = 27,
+    deps = [
+        ":framework",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# The same check over numbers nobody has asked about, which is a search and not
+# a test: what it finds depends on where it is told to look.
+cc_binary(
+    name = "search_randomize",
+    srcs = ["search_randomize.cpp"],
+    copts = LYRA_COPTS,
+    data = ["//:lyra"],
+    deps = [
+        ":framework",
+        "@bazel_tools//tools/cpp/runfiles",
     ],
 )
 
