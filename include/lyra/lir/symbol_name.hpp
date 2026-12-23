@@ -27,7 +27,7 @@ namespace lyra::lir {
 // borrowing a spelling the source could also write.
 enum class SymbolCategory : std::uint8_t {
   kClassDefinition,
-  kClosureDefinition,
+  kClosureVTable,
   kConstructor,
   kClassCallable,
   kMethodEntry,
@@ -239,9 +239,10 @@ auto QualifierOf(const CompilationUnit& unit, const support::ClassName& name)
 auto DefinitionSymbol(const CompilationUnit& unit, TypeId type)
     -> std::optional<std::string>;
 
-// The same for a declaration of this unit, which always has one.
+// The same for a declaration of this unit, which always has one: a class's
+// definition, and a closure's vtable.
 auto DefinitionSymbol(const CompilationUnit& unit, ClassId id) -> std::string;
-auto DefinitionSymbol(const CompilationUnit& unit, ClosureId id) -> std::string;
+auto VTableSymbol(const CompilationUnit& unit, ClosureId id) -> std::string;
 
 // The bodies that create a value of a declaration, running none of the
 // design's code: the base object creation brings into existence, in storage

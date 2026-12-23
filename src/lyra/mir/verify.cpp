@@ -942,19 +942,28 @@ void VerifyTypeOperationCalls(
   });
 }
 
-// A tag is read of a tagged union, and a union value holds one of the members
-// its type declares (LRM 7.3, 7.3.2).
+// A tag is read of a tagged union, and never of a copy made for that read,
+// which would read every member. A union value holds one of the members its
+// type declares (LRM 7.3, 7.3.2).
 void VerifyUnionValues(
     const CompilationUnit& unit, const Block& block, ExprId id,
     const Expr& expr, const auto& describe) {
-  if (const auto* read = std::get_if<DiscriminantExpr>(&expr.data);
-      read != nullptr &&
-      !IsTaggedUnion(unit, block.exprs.Get(read->tagged).type)) {
-    throw InternalError(
-        std::format(
-            "mir verify: {} reads a tag of something that is no tagged union "
-            "(expression {} of its block) -- please report this as a bug",
-            describe(), id.value));
+  if (const auto* read = std::get_if<DiscriminantExpr>(&expr.data)) {
+    const Expr& tagged = block.exprs.Get(read->tagged);
+    if (!IsTaggedUnion(unit, tagged.type)) {
+      throw InternalError(
+          std::format(
+              "mir verify: {} reads a tag of something that is no tagged union "
+              "(expression {} of its block) -- please report this as a bug",
+              describe(), id.value));
+    }
+    if (std::holds_alternative<CopyExpr>(tagged.data)) {
+      throw InternalError(
+          std::format(
+              "mir verify: {} copies a tagged union to read its tag "
+              "(expression {} of its block) -- please report this as a bug",
+              describe(), id.value));
+    }
   }
   // A tagged union is built holding a member it has; an untagged union is
   // built as its one storage (LRM 7.3, 7.3.2).

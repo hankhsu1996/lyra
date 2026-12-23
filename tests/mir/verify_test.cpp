@@ -502,6 +502,33 @@ TEST(MirVerifyTest, ANodeThatComputesNothingMayStandAtSeveralPlaces) {
   EXPECT_NO_THROW(Verify(member_of_local(true)));
 }
 
+// The tag of a union is read where the union lies: read of a copy, every member
+// would be read for it.
+TEST(MirVerifyTest, ATagIsNotReadOfACopyOfTheUnion) {
+  const auto reading_a_tag = [](bool of_a_copy) {
+    return UnitWithCode([of_a_copy](CompilationUnit& u, CallableCode& code) {
+      const RecordId record = u.records.Add(
+          RecordDecl{
+              .defining_unit = std::nullopt,
+              .path = {},
+              .shape = TaggedUnionRecord{.members = {u.builtins.int_type}}});
+      const TypeId type =
+          u.types.Intern(Type{RecordType{.declaration = record}});
+      const LocalId local = code.locals.Add(LocalDecl{.type = type});
+      Builder body(code.Body(), kWritten);
+      const ExprId place = body.LocalPlace(local, type);
+      const ExprId tagged =
+          of_a_copy ? body.Add(MakeCopyExpr(place, type)) : place;
+      body.AppendStmt(
+          ExprStmt{
+              .expr = body.Add(
+                  MakeDiscriminantExpr(tagged, u.builtins.machine_int64))});
+    });
+  };
+  EXPECT_NO_THROW(Verify(reading_a_tag(false)));
+  ExpectRefused(reading_a_tag(true), "copies a tagged union to read its tag");
+}
+
 // Two operands that each run code can be run in the other order to another
 // answer, so a legalized unit keeping both under one node is refused, and the
 // refusal names the node and the operand that has to run first; two without

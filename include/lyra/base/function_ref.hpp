@@ -21,7 +21,7 @@ class FunctionRef<R(Params...)> {
   // before one is lent into it. Calling it is an error.
   FunctionRef() = default;
   // Refers to `callable`, called by `callback`: for a callable whose call is
-  // known only as a function, such as a closure's definition or a member
+  // known only as a function, such as a closure's vtable entry or a member
   // function of the object lent.
   FunctionRef(void* callable, Callback callback)
       : callable_(callable), callback_(callback) {

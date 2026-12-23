@@ -9,22 +9,22 @@ void EndClosure::operator()(ClosureValue* closure) const noexcept {
   ::operator delete(closure);
 }
 
-ClosureValue::ClosureValue(const ClosureCommonEntries* definition)
-    : definition_(definition) {
+ClosureValue::ClosureValue(const ClosureCommonEntries* vtable)
+    : vtable_(vtable) {
 }
 
 void ClosureValue::End() {
-  if (definition_->end != nullptr) {
-    definition_->end(this);
+  if (vtable_->end != nullptr) {
+    vtable_->end(this);
   }
 }
 
 template ClosureValue::ClosureValue(
-    const ClosureDefinition<support::EffectSignature>* definition);
+    const ClosureVTable<support::EffectSignature>* vtable);
 template ClosureValue::ClosureValue(
-    const ClosureDefinition<support::ConditionSignature>* definition);
+    const ClosureVTable<support::ConditionSignature>* vtable);
 template ClosureValue::ClosureValue(
-    const ClosureDefinition<support::WatchSignature>* definition);
+    const ClosureVTable<support::WatchSignature>* vtable);
 template class OwnedClosure<support::EffectSignature>;
 template class OwnedClosure<support::ConditionSignature>;
 template class OwnedClosure<support::WatchSignature>;

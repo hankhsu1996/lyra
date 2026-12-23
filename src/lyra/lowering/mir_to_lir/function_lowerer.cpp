@@ -2844,7 +2844,7 @@ auto FunctionLowerer::LowerCallInto(
 
   if (const auto fn = mir::DirectBuiltinFn(call); fn.has_value()) {
     // A closure made one of no known type is the one value read as another
-    // type: this target's closure opens with its definition, so the address
+    // type: this target's closure opens with its vtable pointer, so the address
     // it lies at is the erased closure's too, as a C++ object's is its first
     // base's.
     if (*fn == support::BuiltinFn::kUnsize) {
@@ -3317,10 +3317,9 @@ auto FunctionLowerer::LowerTaggedUnionInto(
   return MakeParts(block, parts);
 }
 
-// The closure is given its definition first, as a constructor stores its
-// vtable pointer before any member, and then each capture is made where it
-// lies, in the order its declaration lists them, as a braced initializer makes
-// its members.
+// The closure is given its vtable first, as a constructor stores its class's
+// before any member, and then each capture is made where it lies, in the order
+// its declaration lists them, as a braced initializer makes its members.
 auto FunctionLowerer::LowerClosureInto(
     const mir::Block& block, const mir::ClosureExpr& closure,
     const lir::Place& destination) -> diag::Result<void> {
@@ -3329,7 +3328,7 @@ auto FunctionLowerer::LowerClosureInto(
     throw InternalError(
         "mir_to_lir: closure construction does not initialize every capture");
   }
-  EmitStatement(lir::SetClosureDefinitionInstr{.place = destination});
+  EmitStatement(lir::SetClosureVTableInstr{.place = destination});
   std::vector<PartInit> parts;
   parts.reserve(decl.field_order.size());
   for (const mir::FieldId field : decl.field_order) {

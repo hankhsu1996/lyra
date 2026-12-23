@@ -174,7 +174,7 @@ auto IntegerArgument(std::int64_t value) -> DistInt {
 
 auto DrawnWith(DistInt value, DistInt seed) -> DistributionDraw {
   return DistributionDraw{
-      value::Int::FromInt(value), value::Int::FromInt(seed)};
+      {{value::Int::FromInt(value)}, {value::Int::FromInt(seed)}}};
 }
 
 // LRM 20.14.2 requires a positive mean, degree of freedom, and stage count. A

@@ -36,24 +36,17 @@ namespace lyra::value {
 // An access names an element by its ordinal, counted from the left (LRM 7.6),
 // because the declared range is a fact of the static type the select was
 // written against and is read there.
+//
+// It is an aggregate as `std::array` is, so a braced list of every element's
+// value (LRM 10.9) makes each where it lies and in order, however many there
+// are.
 template <typename T, std::size_t N, typename Impl>
-class UnpackedArray {
+struct UnpackedArray {
   static_assert(N >= 1, "a fixed-size unpacked array has at least one element");
 
- public:
   static constexpr ValueTypeKind kKind = ValueTypeKind::kFixedArray;
 
-  UnpackedArray() = default;
-
-  // An array at the value every element starts at, then written by `fill`,
-  // which is handed it: made where whoever asked for it keeps it, since what
-  // this answers is the array being made and never a copy of one made here
-  // (C++17 guaranteed copy elision), so an array too large for a frame is
-  // never one in the frame of the operation computing it.
-  template <typename Fill>
-  [[nodiscard]] static auto Built(Fill fill) -> UnpackedArray {
-    return UnpackedArray(WrittenBy<Fill>{.fill = &fill});
-  }
+  std::array<T, N> items{};
 
   // The array `unit` fills when laid down again and again from the left:
   // element `i` is a copy of `unit[i % unit.size()]`. One element default
@@ -61,33 +54,18 @@ class UnpackedArray {
   // each such a unit. How many elements the array has is the type's, so a unit
   // that is empty, or of which no whole number fills the array, is a lowering
   // defect.
-  explicit UnpackedArray(std::span<const T> unit) {
+  [[nodiscard]] static auto Filled(std::span<const T> unit) -> UnpackedArray {
     if (unit.empty() || N % unit.size() != 0) {
       throw InternalError(
           std::format(
               "an unpacked array of {} elements was built from a unit of {}", N,
               unit.size()));
     }
+    UnpackedArray filled{};
     for (std::size_t i = 0; i < N; ++i) {
-      items_[i] = unit[i % unit.size()];
+      filled.items[i] = unit[i % unit.size()];
     }
-  }
-
-  // The array whose element at ordinal `i` is `items[i]`, every element stated
-  // (LRM 10.9).
-  constexpr explicit UnpackedArray(std::array<T, N> items)
-      : items_(std::move(items)) {
-  }
-
-  // An array whose element at ordinal `i` is a copy of what `element_at(i)`
-  // names.
-  template <typename ElementAt>
-  [[nodiscard]] static auto Gathered(ElementAt element_at) -> UnpackedArray {
-    return Built([&](UnpackedArray& out) {
-      for (std::size_t i = 0; i < N; ++i) {
-        out.items_[i] = element_at(i);
-      }
-    });
+    return filled;
   }
 
   // LRM 7.4.2: size() yields an SV int.
@@ -105,10 +83,10 @@ class UnpackedArray {
   // checked element access, which answers the element default where it names
   // none (LRM 7.4.5).
   [[nodiscard]] auto GetUnchecked(std::size_t i) const -> const T& {
-    return items_[i];
+    return items[i];
   }
   [[nodiscard]] auto GetUnchecked(std::size_t i) -> T& {
-    return items_[i];
+    return items[i];
   }
 
   // The element a path's step names where it lies, with its type (LRM 7.4);
@@ -117,13 +95,13 @@ class UnpackedArray {
     if (step >= N) {
       return {.at = nullptr, .type = nullptr};
     }
-    return {.at = &items_[step], .type = &TypeOfPart<T>()};
+    return {.at = &items[step], .type = &TypeOfPart<T>()};
   }
   [[nodiscard]] auto PartAtStepMut(std::uint32_t step) -> ValuePartMut {
     if (step >= N) {
       return {.at = nullptr, .type = nullptr};
     }
-    return {.at = &items_[step], .type = &TypeOfPart<T>()};
+    return {.at = &items[step], .type = &TypeOfPart<T>()};
   }
 
   // LRM 7.4.5: an invalid-index write lands where no read reaches, which is no
@@ -132,7 +110,7 @@ class UnpackedArray {
       -> T& {
     const auto ordinal = ElementOrdinal(position, N);
     formed = ordinal ? Formation::kExisting : Formation::kNowhere;
-    return ordinal ? items_[*ordinal] : detail::DiscardedWriteOf<T>();
+    return ordinal ? items[*ordinal] : detail::DiscardedWriteOf<T>();
   }
   [[nodiscard]] auto ElementMut(const Position& position) -> T& {
     Formation formed{};
@@ -143,7 +121,7 @@ class UnpackedArray {
   // 7-1).
   [[nodiscard]] auto Element(const Position& position) const -> const T& {
     const auto ordinal = ElementOrdinal(position, N);
-    return ordinal ? items_[*ordinal] : DefaultOf<T>();
+    return ordinal ? items[*ordinal] : DefaultOf<T>();
   }
 
   [[nodiscard]] static auto DeclaredDefault() -> UnpackedArray {
@@ -236,19 +214,6 @@ class UnpackedArray {
   {
     return Impl::ToPositions(*this);
   }
-
- private:
-  // What writes an array `Built` makes.
-  template <typename Fill>
-  struct WrittenBy {
-    Fill* fill;
-  };
-  template <typename Fill>
-  explicit UnpackedArray(WrittenBy<Fill> written) : UnpackedArray() {
-    (*written.fill)(*this);
-  }
-
-  std::array<T, N> items_{};
 };
 
 }  // namespace lyra::value

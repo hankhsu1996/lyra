@@ -136,7 +136,7 @@ auto CodeGenModule::Run(diag::DiagnosticSink& sink)
     DefineData(definition);
   }
   for (const lir::ClosureId id : unit_->closures.Ids()) {
-    if (auto defined = EmitClosureDefinition(id); !defined) {
+    if (auto defined = EmitClosureVTable(id); !defined) {
       sink.Report(std::move(defined.error()));
     }
   }
@@ -501,7 +501,7 @@ auto CodeGenModule::EmitStep(
           },
           // What only the definition a value opens with knows how to end is
           // ended through it: an object as the class it was created as, a
-          // closure of no known type by the entry that reads its definition,
+          // closure of no known type by the entry that reads its vtable,
           // and an execution's frame by the destroy function it opens with.
           [&](const lir::VirtualStep&) -> diag::Result<void> {
             if (step != support::ValueStep::kEnd) {
@@ -1452,17 +1452,16 @@ auto CodeGenModule::DefineConstant(
   return defined;
 }
 
-auto CodeGenModule::EmitClosureDefinition(lir::ClosureId id)
-    -> diag::Result<void> {
+auto CodeGenModule::EmitClosureVTable(lir::ClosureId id) -> diag::Result<void> {
   using runtime::ClosureCommonEntries;
   const lir::Closure& closure = unit_->closures.Get(id);
-  const std::string symbol = lir::DefinitionSymbol(*unit_, id);
+  const std::string symbol = lir::VTableSymbol(*unit_, id);
 
   // A body taking its closure over is started where it is made rather than
-  // called, so its definition is the common entries alone. Any other is called
-  // through the definition at the one signature it has; every call is a code
-  // address wherever it lies, so the definition at one signature lays out
-  // every other.
+  // called, so its vtable is the common entries alone. Any other is called
+  // through the vtable at the one signature it has; every call is a code
+  // address wherever it lies, so the vtable at one signature lays out every
+  // other.
   const lir::Function& invoke = unit_->functions.Get(closure.invoke);
   const auto takes_closure_over = [&] {
     const auto* receiver =
@@ -1480,9 +1479,9 @@ auto CodeGenModule::EmitClosureDefinition(lir::ClosureId id)
     }
     throw InternalError("llvm codegen: unknown PointerOwnership");
   }();
-  using CalledDefinition = runtime::ClosureDefinition<support::EffectSignature>;
-  const std::size_t size = takes_closure_over ? sizeof(ClosureCommonEntries)
-                                              : sizeof(CalledDefinition);
+  using CalledVTable = runtime::ClosureVTable<support::EffectSignature>;
+  const std::size_t size =
+      takes_closure_over ? sizeof(ClosureCommonEntries) : sizeof(CalledVTable);
   ConstantRecord out(*context_, size);
   // What ends a value of the closure is the function the unit states for it,
   // and none where its captures have nothing to end.
@@ -1496,12 +1495,12 @@ auto CodeGenModule::EmitClosureDefinition(lir::ClosureId id)
                 *unit_, closure_type, support::ValueStep::kEnd)));
   }
   if (!takes_closure_over) {
-    out.Place(offsetof(CalledDefinition, call), UnitFunction(closure.invoke));
+    out.Place(offsetof(CalledVTable, call), UnitFunction(closure.invoke));
   }
-  // The definition is named wherever the invoke is, and nowhere else.
+  // The vtable is named wherever the invoke is, and nowhere else.
   DefineConstant(
       symbol, std::move(out).Build(), LinkageOf(invoke.linkage),
-      llvm::Align(alignof(CalledDefinition)));
+      llvm::Align(alignof(CalledVTable)));
   return {};
 }
 

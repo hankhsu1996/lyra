@@ -91,14 +91,14 @@ below LIR, at LIR-to-LLVM.
   the value's bytes, the library's entry for what it is held as, a function the unit states built
   from the type's parts (a product's components in order, an array's elements, a tagged union's live
   member, a closure's captures), the body built for a run-time-sized container's type over the
-  library's core, the definition a value opens with, or, for an owning pointer's end, what it points
-  at, ended where the pointer ends. Every type the unit names whose step is such a function is given
-  it, whatever else then uses it, since a type's declaration brings its steps; the operations of a
-  type on a whole value, by contrast, are built only where something asks for one (Boundary below).
-  And for each class the unit defines that a value is built of, how the parts it places begin and
-  end and how an object of it is created whole and given its class, and ended. The step is stated as
-  an operation -- a copy, a value built of parts, a value put in storage -- and the query says what
-  it does, as rustc's `Drop` names a type's drop glue.
+  library's core, the class definition or the vtable a value opens with, or, for an owning pointer's
+  end, what it points at, ended where the pointer ends. Every type the unit names whose step is such
+  a function is given it, whatever else then uses it, since a type's declaration brings its steps;
+  the operations of a type on a whole value, by contrast, are built only where something asks for
+  one (Boundary below). And for each class the unit defines that a value is built of, how the parts
+  it places begin and end and how an object of it is created whole and given its class, and ended.
+  The step is stated as an operation -- a copy, a value built of parts, a value put in storage --
+  and the query says what it does, as rustc's `Drop` names a type's drop glue.
 - Who ends a value a pointer owns: a uniquely owning pointer is an owned value with no copy, moved
   wherever it is handed on -- into a slot, to a caller, to a callee -- and ended by its last holder,
   which ends what it points at and gives the storage back, or gives the storage back alone where
@@ -111,17 +111,17 @@ below LIR, at LIR-to-LLVM.
   closure's captures, a tagged union's member: in storage holding nothing yet, each part made where
   it lies by an assignment naming its component, member or capture, in the order the parts are
   listed, as clang emits an initializer list into its destination. A tagged union is tagged first
-  and a closure given its definition first, and each part made after. A part made owes its end until
-  the whole is complete, then the whole's holder owes it, as clang pushes a destroy for each member
-  an aggregate initializer builds and deactivates them once it is done; so a part never passes
-  through a value of its own, and making N parts holds no more than the whole and one part's own
-  making. A value whose copy is its bytes and whose every part is a constant the unit lays out is
-  instead one statement copying it in from data. A value built from parts that is wanted as an
-  operand is made in a slot and moved out of it, as rustc's `as_operand` takes `Operand::Move` of a
-  temporary. A sequence of machine values collected for a span is read by the entry it is handed to,
-  which takes each element as a callee takes an argument: a value lying in storage is lent by its
-  address and the body goes on owning it, and one with no copy -- an execution a fork starts -- is
-  handed over, and the entry takes it.
+  and a closure given its vtable first, and each part made after. A part made owes its end until the
+  whole is complete, then the whole's holder owes it, as clang pushes a destroy for each member an
+  aggregate initializer builds and deactivates them once it is done; so a part never passes through
+  a value of its own, and making N parts holds no more than the whole and one part's own making. A
+  value whose copy is its bytes and whose every part is a constant the unit lays out is instead one
+  statement copying it in from data. A value built from parts that is wanted as an operand is made
+  in a slot and moved out of it, as rustc's `as_operand` takes `Operand::Move` of a temporary. A
+  sequence of machine values collected for a span is read by the entry it is handed to, which takes
+  each element as a callee takes an argument: a value lying in storage is lent by its address and
+  the body goes on owning it, and one with no copy -- an execution a fork starts -- is handed over,
+  and the entry takes it.
 - The transient-value vocabulary: a computed value with a pure dataflow origin, not backed by a
   named memory location.
 - Where every computed value goes, stated on the step that computes it as Rust's MIR states an
@@ -496,8 +496,8 @@ read-only borrow for a closure that only reads its captures, a mutable one for a
 state between calls, the box for a body that takes the closure over. `self` is the first argument,
 supplied like any other; LIR has no implicit receiver. A direct call to a statically known callable
 passes its receiver and arguments to a named function. LIR knows only "call target" and "arguments";
-which values a closure captures was decided in MIR. A closure, its body and its definition belong to
-the body building it, and nothing outside that body names them, so all three are linked within the
+which values a closure captures was decided in MIR. A closure, its body and its vtable belong to the
+body building it, and nothing outside that body names them, so all three are linked within the
 artifact holding that body.
 
 A place is the logical path -- `self.counter`, `*p`, `(*p).flag` -- the way Rust's MIR names a field

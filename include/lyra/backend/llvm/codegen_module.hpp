@@ -365,10 +365,9 @@ class CodeGenModule {
   auto StateSharedStorage(
       llvm::IRBuilderBase& builder, const lir::StaticStorage& storage)
       -> diag::Result<void>;
-  // Defines what the library reads of one closure this unit declares: what its
-  // captures need, and the body a call runs in the protocol that body answers
-  // to.
-  auto EmitClosureDefinition(lir::ClosureId id) -> diag::Result<void>;
+  // Defines the vtable of one closure this unit declares: what ends its
+  // captures, and the body a call runs in the protocol that body answers to.
+  auto EmitClosureVTable(lir::ClosureId id) -> diag::Result<void>;
   // Defines the data `constant` states, under its symbol and linkage.
   auto DefineData(const lir::GlobalConstant& constant) -> llvm::GlobalVariable*;
   // `value`, a value of `type`, as the data it is laid out as.

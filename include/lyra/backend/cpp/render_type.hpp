@@ -7,6 +7,7 @@
 #include <utility>
 #include <variant>
 
+#include "lyra/backend/cpp/naming.hpp"
 #include "lyra/backend/cpp/precedence.hpp"
 #include "lyra/backend/cpp/target_text.hpp"
 #include "lyra/base/component_index.hpp"
@@ -14,7 +15,6 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/mir/class_ref.hpp"
 #include "lyra/mir/compilation_unit.hpp"
-#include "lyra/mir/constant_value.hpp"
 #include "lyra/mir/static_data_key.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/type_id.hpp"
@@ -89,31 +89,25 @@ void WriteOne(TargetText& out, const CppMachineIntLiteral& literal);
 
 // What a construction call names before its argument list: usually the type
 // itself, `T(args)`; for a shared pointer the function that allocates what it
-// holds, and for a library type its class without the qualifier saying whether
-// it may be written through, which a functional cast cannot spell.
+// holds, for a fixed-size unpacked array the function that fills it with the
+// elements it is given, and for a library type its class without the qualifier
+// saying whether it may be written through, which a functional cast cannot
+// spell.
 struct CppConstructorName {
   CppType of;
 };
 
 void WriteOne(TargetText& out, const CppConstructorName& constructor);
 
-// How C++ list-initializes a value of a type from every part in order, as
-// clang's `InitListExpr` builds one. A structure, a tuple and a machine array
-// take the parts in their braces, `T{a, b}`. A fixed-size unpacked array takes
-// the C++ array of its elements, `T{std::array<E, N>{a, b}}`: its class is
-// built through a constructor, whose parameters a C++ compiler bounds in
-// number, while a brace list initializes a C++ array of any length. Any other
-// type is not built of its parts and is refused.
-struct InitListOfParts {};
-
-struct InitListOfElementArray {
-  mir::ArrayShape elements;
+// The type a braced list of every part in order builds a value of, `T{a, b}`,
+// as clang's `InitListExpr` states one. The C++ type of each such type is an
+// aggregate, so C++ makes each part where the value keeps it. Any other type is
+// not built of its parts and is refused.
+struct CppInitListType {
+  CppType of;
 };
 
-using InitListSpelling = std::variant<InitListOfParts, InitListOfElementArray>;
-
-[[nodiscard]] auto InitListSpellingAsCpp(
-    const mir::CompilationUnit& unit, mir::TypeId type) -> InitListSpelling;
+void WriteOne(TargetText& out, const CppInitListType& built);
 
 // How C++ names a component of a product by its position, as the product's
 // C++ type declares it. A tuple, a record of the language's own values and a
@@ -136,28 +130,15 @@ using ComponentSpelling =
 template <typename WriteParts>
 void WriteInitList(
     TargetText& out, const CppType& built, WriteParts write_parts) {
-  std::visit(
-      Overloaded{
-          [&](InitListOfParts) {
-            Write(out, built, "{");
-            write_parts();
-            out += "}";
-          },
-          [&](const InitListOfElementArray& array) {
-            Write(
-                out, built, "{std::array<",
-                CppType(built.Unit(), array.elements.element), ", ",
-                array.elements.count, ">{");
-            write_parts();
-            out += "}}";
-          }},
-      InitListSpellingAsCpp(built.Unit(), built.Type()));
+  Write(out, CppInitListType{.of = built}, "{");
+  write_parts();
+  out += "}";
 }
 
-// What says which member a tagged union is built holding, ahead of that
-// member's value: `lyra::value::kMemberIndex<I>`, the position a union type's
-// constructor takes, as `std::variant`'s takes `std::in_place_index<I>`. The
-// constructor places the member at the start of the union's storage with
+// What says which member a tagged union is built holding, ahead of what makes
+// that member's value: `lyra::value::kMemberIndex<I>`, the position a union
+// type's constructor takes, as `std::variant`'s takes `std::in_place_index<I>`.
+// The constructor makes the member at the start of the union's storage with
 // every other byte zero.
 struct CppTaggedUnionMemberTag {
   base::ComponentIndex member;
@@ -243,14 +224,13 @@ struct CppRecordBase {
 
 void WriteOne(TargetText& out, const CppRecordBase& base);
 
-// The part of every closure the runtime library keeps, which a closure's type
-// extends: the definition it is called and ended through.
-[[nodiscard]] auto CppClosureBase() -> std::string_view;
+// The base class of a closure's type `C`, `ClosureBase<C>`: the part of a
+// closure the runtime library keeps, whose vtable it reads off `C`.
+struct CppClosureBase {
+  MintedName closure;
+};
 
-// What builds that definition, a constant each closure's type states, from the
-// closure's type, `DefinitionOf<C>()`: the library reads the signature of the
-// closure's body off the type, and the constant's type follows from it.
-[[nodiscard]] auto CppClosureDefinitionOf() -> std::string_view;
+void WriteOne(TargetText& out, const CppClosureBase& base);
 
 // The signature a closure of no known type is called at, `R(Ts...)`, as a
 // borrow or a box of one names it.

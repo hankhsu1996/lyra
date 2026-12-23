@@ -70,7 +70,7 @@ OwnedEffect::~OwnedEffect() {
 
 void OwnedEffect::Call() const {
   ClosureValue* const effect = EffectAt(place_);
-  detail::DefinitionAt<support::EffectSignature>(*effect).call(effect);
+  detail::VTableAt<support::EffectSignature>(*effect).call(effect);
 }
 
 DeferredEffects::~DeferredEffects() {

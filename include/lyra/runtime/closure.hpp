@@ -9,56 +9,53 @@
 
 namespace lyra::runtime {
 
-// What every closure's definition begins with: the body ending the closure,
-// the one thing any holder may ask of a closure whatever its signature, as
-// every rustc vtable begins with the entries any `dyn` type has before the
-// methods of its trait. A closure whose captures have nothing to end has
-// none, as a rustc vtable holds no drop entry for a type that needs no drop,
-// so ending it costs no call.
+// The entries every closure's vtable begins with, rustc's
+// `COMMON_VTABLE_ENTRIES`: the body ending the closure, the one thing any
+// holder may ask of a closure whatever its signature. A closure whose captures
+// have nothing to end has none, as a rustc vtable holds no drop entry for a
+// type that needs no drop, so ending it costs no call.
 //
 // The captures lie in the closure value, after what this library keeps there,
 // where the code building the closure placed them and fills them. So of the
-// value this states only the body ending it, as a class's definition states
-// its destructor; where the value lies and how large it is are the building
-// code's to say.
+// value this states only the body ending it; where the value lies and how large
+// it is are the building code's to say.
 struct ClosureCommonEntries {
   void (*end)(void* self) = nullptr;
 };
 
-// The immutable definition of one closure: how it is ended, then the body a
-// call runs, entered on the closure value its captures live in at the one
-// signature it has, as the call method of a rustc `dyn FnMut(A) -> R` vtable
-// is. Held once and shared by every value built from it, the way a class's
-// definition is shared by its values, and emitted by the unit declaring it as
-// a constant laid out as C lays a structure out. Every signature takes and
-// answers machine values only, so nothing here knows a type of the program.
+// The vtable of one closure type, as rustc's of a `dyn FnMut(A) -> R`: how a
+// closure of the type is ended, then the body a call runs, entered on the
+// closure value its captures live in at the one signature it has. One constant
+// is shared by every value of the type, emitted by the unit declaring it and
+// laid out as C lays a structure out. Every signature takes and answers
+// machine values only, so nothing here knows a type of the program.
 //
 // A body started where it is made -- a fork's branch, a task enabled with
 // arguments to copy back, an update waiting for its event -- has no call and
-// is never held as a closure of no known type, so its definition is the
-// common entries alone.
+// is never held as a closure of no known type, so its vtable is the common
+// entries alone.
 template <typename Signature>
-struct ClosureDefinition;
+struct ClosureVTable;
 
 template <typename R, typename... Params>
-struct ClosureDefinition<R(Params...)> {
+struct ClosureVTable<R(Params...)> {
   ClosureCommonEntries common;
   R (*call)(void* self, Params... params) = nullptr;
 };
 
-// The part of every closure this library keeps, at its start: the definition
-// it is ended and called through. Whatever the library is handed to run or ask
-// later, it holds as this part, without knowing the closure's type; the
-// captures lie after it, laid out by the code that built it. This is the shape
-// of a C++ object holding its class's table address, rather than the address
+// The part of every closure this library keeps, at its start: the address of
+// the vtable it is ended and called through. Whatever the library is handed to
+// run or ask later, it holds as this part, without knowing the closure's type;
+// the captures lie after it, laid out by the code that built it. This is the
+// shape of a C++ object holding its vtable pointer, rather than the address
 // pair a Rust `Box<dyn>` is, so a box of a closure is one address wherever it
 // is held, as a box of anything else is.
 //
 // The value never moves: a coroutine body's frame reads the captures through
 // the value it was entered on for as long as it runs, and whatever keeps the
 // closure is handed the box it was made in instead. Code that lays a closure
-// out itself makes this part by storing the definition's address at the
-// closure's start, as a constructor stores a class's table address.
+// out itself makes this part by storing the vtable's address at the closure's
+// start, as a constructor stores its class's.
 class ClosureValue {
  public:
   ClosureValue(const ClosureValue&) = delete;
@@ -69,42 +66,40 @@ class ClosureValue {
   // Ends the closure where it lies, captures included.
   void End();
 
-  [[nodiscard]] auto Definition() const -> const ClosureCommonEntries* {
-    return definition_;
+  [[nodiscard]] auto VTable() const -> const ClosureCommonEntries* {
+    return vtable_;
   }
 
  protected:
   // The part of a closure of a known type this library keeps, made by that
   // closure's own construction.
-  explicit ClosureValue(const ClosureCommonEntries* definition);
+  explicit ClosureValue(const ClosureCommonEntries* vtable);
 
   template <typename Signature>
-  explicit ClosureValue(const ClosureDefinition<Signature>* definition);
+  explicit ClosureValue(const ClosureVTable<Signature>* vtable);
 
   ~ClosureValue() = default;
 
  private:
-  const ClosureCommonEntries* definition_;
+  const ClosureCommonEntries* vtable_;
 };
 
 // Ends a closure of no known type held through a box, and gives back the
-// storage it was made in: its end comes from the definition it opens with, as
-// a Rust `Box<dyn>` is dropped through its vtable.
+// storage it was made in: its end comes from its vtable, as a Rust `Box<dyn>`
+// is dropped through its own.
 struct EndClosure {
   void operator()(ClosureValue* closure) const noexcept;
 };
 
 namespace detail {
 
-// The definition `closure` was made from, which the holder knows to be at
-// `Signature` because that is the signature it was handed the closure at. The
-// common entries are the definition's first member, so the two share an
-// address.
+// The vtable of `closure`, which the holder knows to be at `Signature` because
+// that is the signature it was handed the closure at. The common entries are
+// the vtable's first member, so the two share an address.
 template <typename Signature>
-auto DefinitionAt(const ClosureValue& closure)
-    -> const ClosureDefinition<Signature>& {
-  const void* definition = closure.Definition();
-  return *static_cast<const ClosureDefinition<Signature>*>(definition);
+auto VTableAt(const ClosureValue& closure) -> const ClosureVTable<Signature>& {
+  const void* vtable = closure.VTable();
+  return *static_cast<const ClosureVTable<Signature>*>(vtable);
 }
 
 }  // namespace detail
@@ -118,7 +113,7 @@ class OwnedClosure;
 template <typename R, typename... Params>
 class OwnedClosure<R(Params...)> {
  public:
-  // Takes over the box `closure` was made in, whose definition is at this
+  // Takes over the box `closure` was made in, whose vtable is at this
   // signature.
   explicit OwnedClosure(ClosureValue* closure);
   ~OwnedClosure();
@@ -128,8 +123,7 @@ class OwnedClosure<R(Params...)> {
   auto operator=(OwnedClosure&&) noexcept -> OwnedClosure&;
 
   auto operator()(Params... params) -> R {
-    return detail::DefinitionAt<R(Params...)>(*box_).call(
-        box_.get(), params...);
+    return detail::VTableAt<R(Params...)>(*box_).call(box_.get(), params...);
   }
 
   // Gives the box up with the closure in it still live, to a holder that ends
@@ -143,8 +137,8 @@ class OwnedClosure<R(Params...)> {
 };
 
 template <typename Signature>
-ClosureValue::ClosureValue(const ClosureDefinition<Signature>* definition)
-    : ClosureValue(&definition->common) {
+ClosureValue::ClosureValue(const ClosureVTable<Signature>* vtable)
+    : ClosureValue(&vtable->common) {
 }
 
 template <typename R, typename... Params>
@@ -166,22 +160,22 @@ auto OwnedClosure<R(Params...)>::operator=(OwnedClosure&&) noexcept
 // so what a closure needs of this library at each is compiled once, here,
 // rather than in every unit that builds a closure.
 extern template ClosureValue::ClosureValue(
-    const ClosureDefinition<support::EffectSignature>* definition);
+    const ClosureVTable<support::EffectSignature>* vtable);
 extern template ClosureValue::ClosureValue(
-    const ClosureDefinition<support::ConditionSignature>* definition);
+    const ClosureVTable<support::ConditionSignature>* vtable);
 extern template ClosureValue::ClosureValue(
-    const ClosureDefinition<support::WatchSignature>* definition);
+    const ClosureVTable<support::WatchSignature>* vtable);
 extern template class OwnedClosure<support::EffectSignature>;
 extern template class OwnedClosure<support::ConditionSignature>;
 extern template class OwnedClosure<support::WatchSignature>;
 
 // The closure the library was handed a borrow of, of no known type, read as
 // one called at `Signature`, as a Rust `&dyn Fn` is: where the closure lies,
-// and the call of its definition.
+// and the call of its vtable.
 template <typename Signature>
 [[nodiscard]] auto Borrow(ClosureValue& closure)
     -> base::FunctionRef<Signature> {
-  return {&closure, detail::DefinitionAt<Signature>(closure).call};
+  return {&closure, detail::VTableAt<Signature>(closure).call};
 }
 
 namespace detail {
@@ -232,8 +226,8 @@ using SignatureOf =
 // A closure of a known type made one of no known type called at `Signature`,
 // as Rust's unsizing coercion makes a `Box<dyn FnMut>` of a `Box<T>` and a
 // `&dyn FnMut` of a `&T`: the closure stays where it was made, and is called,
-// and for a box ended, from then on through its definition. A box is taken
-// over; a borrow is called through the call its type has, which is known here.
+// and for a box ended, from then on through its vtable. A box is taken over; a
+// borrow is called through the call its type has, which is known here.
 template <typename Signature, std::derived_from<ClosureValue> Closure>
 [[nodiscard]] auto Unsize(std::unique_ptr<Closure> box)
     -> OwnedClosure<Signature> {
@@ -253,23 +247,48 @@ template <typename Signature, std::derived_from<ClosureValue> Closure>
       &detail::CallAt<Closure, Signature>::Call};
 }
 
-// The definition of the closure type `Closure`: the body ending it, where
-// ending it does anything, and the call its call operator is entered through,
-// at that operator's signature. A closure with no call operator is entered
-// where it is started, and its definition is the common entries alone.
+namespace detail {
+
+// What the vtable of the closure type `Closure` holds: the body ending it,
+// where ending it does anything, and the call its call operator is entered
+// through, at that operator's signature. A closure with no call operator is
+// entered where it is started, and has the common entries alone.
 template <std::derived_from<ClosureValue> Closure>
-consteval auto DefinitionOf() {
+consteval auto VTableOf() {
   constexpr ClosureCommonEntries kCommon{
-      .end = std::is_trivially_destructible_v<Closure>
-                 ? nullptr
-                 : &detail::EndAt<Closure>};
+      .end = std::is_trivially_destructible_v<Closure> ? nullptr
+                                                       : &EndAt<Closure>};
   if constexpr (requires { &Closure::operator(); }) {
     using Signature = SignatureOf<Closure>;
-    return ClosureDefinition<Signature>{
-        .common = kCommon, .call = &detail::CallAt<Closure, Signature>::Call};
+    return ClosureVTable<Signature>{
+        .common = kCommon, .call = &CallAt<Closure, Signature>::Call};
   } else {
     return kCommon;
   }
 }
+
+}  // namespace detail
+
+// The one vtable every closure of the type `Closure` points at.
+template <std::derived_from<ClosureValue> Closure>
+inline constexpr auto kClosureVTable = detail::VTableOf<Closure>();
+
+// The base of the closure type `Closure`, which hands its own type to it, as a
+// view does to `std::ranges::view_interface`:
+//
+//   struct Report final : ClosureBase<Report> {
+//     int count;
+//     void operator()() { ... }
+//   };
+//
+// The base fills in the vtable pointer from that type and takes nothing, so a
+// closure declaring its captures and no constructor is an aggregate: a braced
+// list, `Report{{}, f()}`, makes each capture where it lies.
+template <typename Closure>
+class ClosureBase : public ClosureValue {
+ public:
+  ClosureBase() : ClosureValue(&kClosureVTable<Closure>) {
+  }
+};
 
 }  // namespace lyra::runtime

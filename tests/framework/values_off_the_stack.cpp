@@ -1,5 +1,6 @@
 #include "tests/framework/values_off_the_stack.hpp"
 
+#include <array>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -46,7 +47,11 @@ using conformance::framework::RunChildProcess;
 // value, in a method, in a process that is done with them before it first
 // waits, in a branch it forks, and in a process that waits on one and forks a
 // branch reading them; beside a function declaring as many as a frame keeps
-// together and one discarding as many values of that size.
+// together and one discarding as many values of that size. So is a value built
+// from parts: a structure, an array of each length and of many small elements,
+// a tagged union, each held by a variable, a property, a parameter, a
+// container, an answer, a deferred update and a deferred assertion. And so is
+// a tagged union whose tag alone is read, by a pattern or by a constraint.
 constexpr int kManyArguments = 200;
 constexpr int kManyLocals = 600;
 constexpr int kLocalsAFrameKeeps = 16;
@@ -72,7 +77,166 @@ typedef struct {
 module Loose (input loose_t port);
 endmodule
 
+// Each value here is built from parts, at least one of them past the stack or
+// all of them past it together.
+typedef int part_t [262144];
+typedef struct { int head; part_t body; } pair_t;
+
+function automatic part_t part(int v);
+  foreach (part[i]) part[i] = v;
+endfunction
+
+function automatic bit is_part(part_t p, int v);
+  return p[0] == v && p[262143] == v;
+endfunction
+
+module BuiltParameter #(parameter part_t P = '{default: 7}) ();
+  initial if (!is_part(P, 7) && !is_part(P, 8)) $fatal(1, "the array parameter");
+endmodule
+
+module Built;
+  typedef struct { part_t only; } one_t;
+  typedef struct { string name; part_t body; } owning_t;
+  typedef struct { pair_t inner; string name; } nested_t;
+  typedef pair_t pairs_t [2];
+  typedef pair_t single_t [1];
+  typedef union tagged { void None; int Few; part_t Many; owning_t Owned; } sum_t;
+  typedef union tagged { part_t Many; int Few; } plain_sum_t;
+  typedef logic [4095:0] small_t;
+  typedef small_t smalls_t [ELEMENT_COUNT];
+
+  class Holding;
+    pair_t held = '{1, part(2)};
+    static pair_t shared;
+    function new(pair_t other);
+      if (!is_part(held.body, 2)) $fatal(1, "the property's initial value");
+      held = other;
+    endfunction
+  endclass
+
+  BuiltParameter given ();
+  BuiltParameter #(.P('{default: 8})) overridden ();
+
+  function automatic bit structures();
+    pair_t pair = '{1, part(2)};
+    one_t one = '{part(3)};
+    owning_t owning = '{"a name longer than a string keeps in place", part(4)};
+    owning_t copied = owning;
+    nested_t nested = '{'{5, part(6)}, "a name"};
+    return pair.head == 1 && is_part(pair.body, 2) && is_part(one.only, 3) &&
+           copied.name == owning.name && is_part(copied.body, 4) &&
+           nested.inner.head == 5 && is_part(nested.inner.body, 6);
+  endfunction
+
+  function automatic bit arrays();
+    pairs_t pairs = '{'{1, part(2)}, '{3, part(4)}};
+    single_t single = '{'{5, part(6)}};
+    pair_t repeated = '{7, part(8)};
+    pairs_t filled = '{default: repeated};
+    return pairs[0].head == 1 && is_part(pairs[0].body, 2) &&
+           pairs[1].head == 3 && is_part(pairs[1].body, 4) &&
+           single[0].head == 5 && is_part(single[0].body, 6) &&
+           filled[1].head == 7 && is_part(filled[1].body, 8);
+  endfunction
+
+  function automatic bit many_elements(small_t one);
+    smalls_t smalls = '{ELEMENT_LIST};
+    return smalls[0] === one &&
+           smalls[ELEMENT_COUNT - 1] === (one << (ELEMENT_COUNT - 1));
+  endfunction
+
+  function automatic bit unions();
+    plain_sum_t plain;
+    sum_t sum = tagged Owned ('{"a name longer than a string keeps in place",
+                                part(2)});
+    sum_t copied = sum;
+    if (!is_part(plain.Many, 0)) return 0;
+    plain = tagged Many (part(1));
+    if (!is_part(plain.Many, 1)) return 0;
+    if (copied.Owned.name != sum.Owned.name || !is_part(copied.Owned.body, 2))
+      return 0;
+    sum = tagged Many (part(3));
+    if (!is_part(sum.Many, 3)) return 0;
+    sum = tagged Few (4);
+    if (sum.Few != 4) return 0;
+    return 1;
+  endfunction
+
+  // Which member a union holds, asked by patterns and by a constraint.
+  class Drawn;
+    rand int drawn;
+    plain_sum_t sum = tagged Few (3);
+    constraint c { drawn == sum.Few; }
+  endclass
+
+  function automatic bit tags();
+    typedef struct { int head; sum_t sum; } outer_t;
+    Drawn drawing = new;
+    outer_t outer;
+    sum_t sum = tagged None;
+    int few = 0;
+    outer.sum = tagged Few (4);
+    if (sum matches tagged None &&& outer matches '{head: 0, sum: tagged Few .n})
+      few = n;
+    if (few != 4) return 0;
+    case (outer.sum) matches
+      tagged Many .many: return 0;
+      tagged Few 4: ;
+      default: return 0;
+    endcase
+    return drawing.randomize() && drawing.drawn == 3;
+  endfunction
+
+  function automatic bit containers();
+    pair_t queued [$], dynamic [], keyed [int], found [$];
+    pair_t pair = '{1, part(2)};
+    Holding holding = new('{3, part(4)});
+    Holding::shared = holding.held;
+    queued.push_back('{5, part(6)});
+    queued = {queued, pair};
+    dynamic = new[2]('{pair, '{7, part(8)}});
+    keyed[4] = '{9, part(10)};
+    found = queued.find(x) with (x.head == 5);
+    pair = dynamic[1].head > 3 ? dynamic[1] : '{0, part(0)};
+    return queued.size() == 2 && is_part(queued[1].body, 2) &&
+           is_part(keyed[4].body, 10) && is_part(Holding::shared.body, 4) &&
+           is_part(found[0].body, 6) && is_part(pair.body, 8);
+  endfunction
+
+  task automatic give(output pair_t pair, output int count);
+    pair = '{1, part(2)};
+    count = 3;
+  endtask
+
+  pair_t given_back, now, later, reported;
+  int count, reports;
+  function automatic void report(pair_t pair);
+    if (pair.head == 4 && is_part(pair.body, 5)) reports++;
+  endfunction
+
+  initial begin
+    if (!structures()) $fatal(1, "the structures built from parts");
+    if (!arrays()) $fatal(1, "the arrays built from parts");
+    if (!many_elements(1)) $fatal(1, "the array of many elements");
+    if (!unions()) $fatal(1, "the tagged unions built from parts");
+    if (!tags()) $fatal(1, "the tags read");
+    if (!containers()) $fatal(1, "the containers' elements built from parts");
+    give(given_back, count);
+    if (count != 3 || !is_part(given_back.body, 2))
+      $fatal(1, "the task's two outputs");
+    now <= '{1, part(2)};
+    later <= #1 '{3, part(4)};
+    reported = '{4, part(5)};
+    assert final (0) else report(reported);
+    #2;
+    if (!is_part(now.body, 2) || !is_part(later.body, 4))
+      $fatal(1, "the deferred updates built from parts");
+    if (reports != 1) $fatal(1, "the deferred assertion's captures");
+  end
+endmodule
+
 module Test;
+  Built built ();
   typedef logic [4194303:0] wide_t;
   typedef int arr_t [262144];
   typedef struct { int head; arr_t body; } rec_t;
@@ -393,6 +557,40 @@ module Test;
 endmodule
 )";
 
+// A design for a build told to coalesce what an always_comb writes, which keeps
+// the value a write replaces and exchanges it with the variable's. Two waits
+// name one structure, one of them a member alone, so the member's own value is
+// kept first and the structure's after it.
+constexpr std::string_view kExchangedValuesPastTheStack = R"(
+module Test;
+  typedef int part_t [262144];
+  typedef struct { int head; part_t body; } pair_t;
+  pair_t source, combined;
+  int member_seen, whole_seen;
+  function automatic int first_of(part_t p);
+    return p[0];
+  endfunction
+  function automatic int sum_of(pair_t pair);
+    return pair.head + pair.body[1];
+  endfunction
+  always_comb member_seen = first_of(combined.body);
+  always_comb whole_seen = sum_of(combined);
+  always_comb begin
+    combined.body = source.body;
+    combined = source;
+  end
+  initial begin
+    #1;
+    source.head = 4;
+    source.body[0] = 5;
+    source.body[1] = 6;
+    #1;
+    if (member_seen != 5 || whole_seen != 10)
+      $fatal(1, "the structure and its member waited on together");
+  end
+endmodule
+)";
+
 // The C side of the array handed by reference, which fills it with each
 // element's index and doubles what it is handed.
 constexpr std::string_view kForeignArrays = R"(
@@ -404,12 +602,37 @@ void double_many(int* d) {
 }
 )";
 
+// Builds the design of the file `source` in `dir` with `options`, and expects
+// it to run to its end on a stack of half a megabyte.
+void ExpectRunsOnASmallStack(
+    const std::filesystem::path& dir, const std::filesystem::path& source,
+    std::span<const std::string> build_options,
+    std::span<const std::string> options) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  const auto sh = conformance::framework::FindOnPath("sh");
+  ASSERT_TRUE(sh.has_value());
+  const auto program = dir / source.stem();
+  std::vector<std::string> build = {
+      "build", "--top",         "Test", "--cache-dir", (dir / "cache").string(),
+      "-o",    program.string()};
+  build.insert(build.end(), build_options.begin(), build_options.end());
+  build.insert(build.end(), options.begin(), options.end());
+  build.push_back(source.string());
+  const auto built = RunChildProcess(lyra, build);
+  ASSERT_THAT(built, ExitedWithCode(0)) << built.stderr_text;
+
+  const std::vector<std::string> run = {
+      "-c",
+      std::format("ulimit -s 512 && exec '{}' +wide=f", program.string())};
+  const auto ran = RunChildProcess(*sh, run);
+  EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+}
+
 }  // namespace
 
 auto ExpectValuesKeptOffTheStack(std::span<const std::string> build_options)
     -> void {
-  const auto lyra = ResolveLyra();
-  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
   auto tmp_or = MakeScratchDir();
   ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
   const auto memory = *tmp_or / "memory.hex";
@@ -437,6 +660,10 @@ auto ExpectValuesKeptOffTheStack(std::span<const std::string> build_options)
   for (int i = 0; i < kManyLocals; ++i) {
     discards += "void'(ones());\n";
   }
+  std::string elements;
+  for (int i = 0; i < kManyLocals; ++i) {
+    elements += std::format("{}one << {}", i == 0 ? "" : ", ", i);
+  }
   std::string design(kValuesPastTheStack);
   const auto replace = [&](std::string_view name, const std::string& with) {
     for (std::size_t at = design.find(name); at != std::string::npos;
@@ -456,34 +683,19 @@ auto ExpectValuesKeptOffTheStack(std::span<const std::string> build_options)
   replace("MANY_DISCARDS", discards);
   replace("FEW_LOCALS", few_locals);
   replace("FEW_ENDS", few_ends);
+  replace("ELEMENT_COUNT", std::to_string(kManyLocals));
+  replace("ELEMENT_LIST", elements);
   const auto src = *tmp_or / "test.sv";
   std::ofstream(src) << design;
   const auto foreign = *tmp_or / "foreign.c";
   std::ofstream(foreign) << kForeignArrays;
-  auto sh_or = conformance::framework::FindOnPath("sh");
-  ASSERT_TRUE(sh_or.has_value());
+  const std::array<std::string, 2> linked = {"--dpi-link", foreign.string()};
+  ExpectRunsOnASmallStack(*tmp_or, src, build_options, linked);
 
-  const auto program = *tmp_or / "program";
-  std::vector<std::string> build = {
-      "build",
-      "--top",
-      "Test",
-      "--cache-dir",
-      (*tmp_or / "cache").string(),
-      "-o",
-      program.string(),
-      "--dpi-link",
-      foreign.string()};
-  build.insert(build.end(), build_options.begin(), build_options.end());
-  build.push_back(src.string());
-  const auto built = RunChildProcess(lyra, build);
-  ASSERT_THAT(built, ExitedWithCode(0)) << built.stderr_text;
-
-  const std::vector<std::string> run = {
-      "-c",
-      std::format("ulimit -s 512 && exec '{}' +wide=f", program.string())};
-  const auto ran = RunChildProcess(*sh_or, run);
-  EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+  const auto exchanged = *tmp_or / "exchanged.sv";
+  std::ofstream(exchanged) << kExchangedValuesPastTheStack;
+  const std::array<std::string, 1> coalesced = {"--coalesce-comb-updates"};
+  ExpectRunsOnASmallStack(*tmp_or, exchanged, build_options, coalesced);
 
   // The dump read every bit of the variable where the design holds it.
   std::ifstream dumped_file(dump);

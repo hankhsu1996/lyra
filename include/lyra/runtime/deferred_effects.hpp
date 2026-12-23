@@ -10,7 +10,6 @@
 #include "lyra/runtime/closure.hpp"
 #include "lyra/runtime/effect_storage.hpp"
 #include "lyra/runtime/running_state.hpp"
-#include "lyra/support/callable_bounds.hpp"
 
 namespace lyra::runtime {
 
@@ -19,9 +18,10 @@ namespace detail {
 // An effect the library itself defers, made a closure of the one signature a
 // region runs its effects at, so a region holds it as it holds the program's.
 template <typename Effect>
-class LibraryEffect final : public ClosureValue {
+class LibraryEffect final : public ClosureBase<LibraryEffect<Effect>> {
  public:
-  explicit LibraryEffect(Effect effect);
+  explicit LibraryEffect(Effect effect) : effect_(std::move(effect)) {
+  }
 
   void operator()() {
     effect_();
@@ -30,16 +30,6 @@ class LibraryEffect final : public ClosureValue {
  private:
   Effect effect_;
 };
-
-template <typename Effect>
-inline constexpr ClosureDefinition<support::EffectSignature>
-    kLibraryEffectDefinition = DefinitionOf<LibraryEffect<Effect>>();
-
-template <typename Effect>
-LibraryEffect<Effect>::LibraryEffect(Effect effect)
-    : ClosureValue(&kLibraryEffectDefinition<Effect>),
-      effect_(std::move(effect)) {
-}
 
 // One effect's place in the order of the effects holding it, the procedure
 // that made it, which a report the effect makes names, since no process is

@@ -247,8 +247,7 @@ auto DeclareWhetherHolds(
             auto subject = lowered(item.subject)(frame);
             if (!subject) return std::unexpected(std::move(subject.error()));
             const mir::TypeId subject_type = block.Get(*subject).type;
-            const mir::LocalId subject_local = SnapshotExprToLocal(
-                action.Owner(), frame, block, subject_type, *subject);
+            const mir::LocalId subject_local = DeclareLocal(frame, *subject);
             std::vector<Evaluation> labels;
             labels.reserve(item.labels.size());
             for (const hir::ExprId label : item.labels) {

@@ -12,17 +12,6 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-// Materialises an already-lowered expression into a fresh local in `wrapper`:
-// declares the local with its type's default initialiser, then assigns
-// `expr_id` to it. The decl and assign are split (rather than a single
-// var-decl-with-init) so the cpp backend's packed-init gap does not bite when
-// the type unifies to a packed-explicit form. Snapshotting a case's selector
-// once is what lets each label be compared with one evaluation of it (LRM
-// 12.5).
-auto SnapshotExprToLocal(
-    const UnitLowerer& unit_lowerer, WalkFrame frame, mir::Builder wrapper,
-    mir::TypeId type, mir::ExprId expr_id) -> mir::LocalId;
-
 // A local of the body `frame` is lowering, declared in its block and starting
 // out as `init`.
 [[nodiscard]] auto DeclareLocal(const WalkFrame& frame, mir::ExprId init)

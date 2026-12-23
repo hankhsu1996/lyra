@@ -927,7 +927,11 @@ class ValueOriginal final : public PartOriginal {
   }
 
   void Exchange() override {
-    std::swap(*live_, *before_);
+    // The part's type decides how large the value held between the two moves
+    // is, so it is held where a large one is outside this frame.
+    value::SmallBox<Part> held(std::move(*live_));
+    *live_ = std::move(*before_);
+    *before_ = std::move(*held);
   }
 
  private:

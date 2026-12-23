@@ -184,7 +184,7 @@ class CodeGenFunction {
       -> diag::Result<llvm::Value*>;
   auto LowerSetDiscriminant(const lir::SetDiscriminantInstr& set)
       -> diag::Result<llvm::Value*>;
-  auto LowerSetClosureDefinition(const lir::SetClosureDefinitionInstr& set)
+  auto LowerSetClosureVTable(const lir::SetClosureVTableInstr& set)
       -> diag::Result<llvm::Value*>;
 
   // A value an operation is handed, with the type it is a value of.

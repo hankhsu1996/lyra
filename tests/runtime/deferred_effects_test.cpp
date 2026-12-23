@@ -12,7 +12,7 @@
 
 namespace {
 
-using lyra::runtime::ClosureValue;
+using lyra::runtime::ClosureBase;
 using lyra::runtime::DeferredEffects;
 using lyra::runtime::EffectStorage;
 
@@ -22,9 +22,11 @@ using Log = std::vector<int>;
 // storage the effects hand out, by a placement new-expression naming them, and
 // then kept there. What it captures is shared with the test, so the test sees
 // whether it was ended by whether the share was let go of.
-class ProgramEffect final : public ClosureValue {
+class ProgramEffect final : public ClosureBase<ProgramEffect> {
  public:
-  ProgramEffect(std::shared_ptr<Log> log, int id);
+  ProgramEffect(std::shared_ptr<Log> log, int id)
+      : log_(std::move(log)), id_(id) {
+  }
 
   void operator()() {
     log_->push_back(id_);
@@ -34,13 +36,6 @@ class ProgramEffect final : public ClosureValue {
   std::shared_ptr<Log> log_;
   int id_;
 };
-
-constexpr lyra::runtime::ClosureDefinition<void()> kProgramEffectDefinition =
-    lyra::runtime::DefinitionOf<ProgramEffect>();
-
-ProgramEffect::ProgramEffect(std::shared_ptr<Log> log, int id)
-    : ClosureValue(&kProgramEffectDefinition), log_(std::move(log)), id_(id) {
-}
 
 // What a placement new-expression naming the effects does, then the commit:
 // storage from them, the closure made there, and then kept by its address.

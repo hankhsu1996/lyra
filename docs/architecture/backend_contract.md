@@ -415,6 +415,17 @@ expression can find only that one. The execution backend calls the function the 
 it the size and the alignment from the type's layout, as clang's code generation does; the alignment
 is the least the storage meets, so both reach storage the value fits.
 
+What a value built from parts asks of a target. MIR makes each part in the value, once
+([`mir.md`](mir.md)), so that a part too large for a frame needs none, and a target's realization
+keeps that. The execution backend writes each part at its place in the destination. C++ makes a
+value in its destination only where a prvalue initializes it ([dcl.init.general]), and a parameter,
+taken by value or by reference, is another object, so on that backend no part passes through one: a
+type built from a list of its parts is mapped to a C++ aggregate, a class that neither declares nor
+inherits a constructor, whose braced list initializes each member from its own clause in order
+([dcl.init.aggr]). A tagged union is no aggregate, since copying and ending it follow its tag, so
+its constructor takes a function answering the member's value and makes the member of the answer.
+The render writes the same text whatever the parts' sizes are.
+
 An operand is the one thing a call entry may not read past. Where a call carries something the
 target spells somewhere other than its argument list -- a position fixed where the call is written,
 which a typed target resolves where it resolves types -- that thing belongs to the callee rather
@@ -602,5 +613,5 @@ answer `void`, so an entry answering text does not compile where it would be wri
 `tools/policy/check_architecture.py` refuses `std::format` anywhere in the C++ backend. The LLVM
 backend builds its artifact through LLVM's own interface rather than as text, so invariant 11, which
 governs a text backend, does not reach it. The same script refuses a declaration specifier spelled
-in the C++ backend outside `formatting.hpp`, which holds the spelling of every specifier that rule
-lists; whether a render entry is named for a target construct is not machine-checked, and is read.
+in the C++ backend outside `formatting.hpp`, where every specifier the backend writes is spelled;
+whether a render entry is named for a target construct is not machine-checked, and is read.

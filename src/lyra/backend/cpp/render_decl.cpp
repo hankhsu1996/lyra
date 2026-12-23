@@ -710,13 +710,24 @@ void RenderLanguageRecord(
   const DefinedAs defined_as{
       .linkage = mir::LinkageOf(unit, id), .in = WrittenIn::kCodeFile};
   const CppRecordBase library_type{.unit = &unit, .of = &decl};
-  const MintedWord base = CppRecordBaseName();
   Write(declared, "struct ", name, " : ", library_type, " {\n");
   declared.Indent();
-  declared.OpenLine();
-  Write(declared, "using ", base, " = ", library_type, ";\n");
-  declared.OpenLine();
-  Write(declared, "using ", base, "::", base, ";\n");
+  // A structure is built by a braced list of its members, which C++ takes only
+  // where the type has no constructor, one it inherits included. A tagged union
+  // is built by its library type's constructor, which it takes by naming it.
+  switch (mir::KindOf(decl)) {
+    case mir::RecordKind::kStruct:
+    case mir::RecordKind::kUnion:
+      break;
+    case mir::RecordKind::kTaggedUnion: {
+      const MintedWord base = CppRecordBaseName();
+      declared.OpenLine();
+      Write(declared, "using ", base, " = ", library_type, ";\n");
+      declared.OpenLine();
+      Write(declared, "using ", base, "::", base, ";\n");
+      break;
+    }
+  }
   TargetText non_members;
   for (const mir::CallableId method : unit.RecordMethodsOf(id)) {
     const mir::CallableCode& code = unit.callables.Get(method).code;
@@ -832,27 +843,17 @@ auto RenderUnitClosures(
       }
       WriteMemberSignatureTail(unit, code, receiver, code.params, out);
     };
-    // The constructor takes each capture in the closure's member order.
-    const auto write_constructor_params = [&](TargetText& out) {
-      WriteSeparated(out, decl.field_order, ", ", [&](mir::FieldId field) {
-        Write(
-            out, CppType(unit, decl.fields.Get(field).type), " ",
-            CppClosureCaptureName(field));
-      });
-    };
 
     {
       TargetText& out = text.declarations;
       const TargetText::Section declared(out);
       // The library holds a closure of no known type by the part it keeps,
-      // which leads the value: the definition it calls and ends the closure
+      // which leads the value: the vtable it calls and ends the closure
       // through, then the captures.
-      Write(out, "struct ", name, " final : ", CppClosureBase(), " {\n");
+      Write(
+          out, "struct ", name, " final : ", CppClosureBase{.closure = name},
+          " {\n");
       out.Indent();
-      out.OpenLine();
-      Write(out, "explicit ", name, "(");
-      write_constructor_params(out);
-      out += ");\n";
       for (const mir::FieldId field : decl.field_order) {
         WriteNonStaticDataMember(
             out, CppType(unit, decl.fields.Get(field).type),
@@ -864,30 +865,10 @@ auto RenderUnitClosures(
       out += ";\n";
       out.Outdent();
       out += "};\n";
-      // How the runtime library calls the closure and ends it, which the
-      // library reads off the closure's type, as a class's table belongs to
-      // the class: it is this file's own, as the type is.
-      WriteStaticDefinition(
-          out, NamespaceVariableOf{.ns = EnclosingNamespace{}},
-          DefinedAs{.linkage = linkage, .in = WrittenIn::kCodeFile},
-          Constness::kConstexpr, std::string_view{"auto"},
-          CppClosureDefinitionName(id), [&](TargetText& value) {
-            Write(value, CppClosureDefinitionOf(), "<", name, ">()");
-          });
     }
 
     TargetText& out = text.definitions;
     const TargetText::Section defined(out);
-    const MintedName definition = CppClosureDefinitionName(id);
-    Write(out, name, "::", name, "(");
-    write_constructor_params(out);
-    Write(out, ") : ", CppClosureBase(), "(&", definition, ")");
-    for (const mir::FieldId field : decl.field_order) {
-      const MintedName capture = CppClosureCaptureName(field);
-      Write(out, ", ", capture, "(std::move(", capture, "))");
-    }
-    out += " {}\n";
-
     const TargetText::ApplyDefinitionLine defined_at(
         out, SourceLineAt(report, code.span));
     Write(

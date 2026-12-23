@@ -142,8 +142,8 @@ auto LaidOut(const CompilationUnit& unit, TypeId type, const auto& part)
             }
             throw InternalError("mir: unknown record kind");
           },
-          // A closure opens with the address of the definition the library
-          // runs and ends it through, and its captures lie after it, each as
+          // A closure opens with the address of the vtable the library calls
+          // and ends it through, and its captures lie after it, each as
           // it is held: one too large for a frame is held through a box,
           // whether its declaration names the value or that box.
           [&](const ClosureType& t) {

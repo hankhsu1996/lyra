@@ -42,11 +42,12 @@ class UnionStorage {
     return *std::launder(std::bit_cast<const Member<I>*>(bytes_.data()));
   }
 
-  // Member `I` built from `value` over storage holding no member.
-  template <std::size_t I, typename V>
-  void Build(V&& value) {
-    std::construct_at(
-        std::bit_cast<Member<I>*>(bytes_.data()), std::forward<V>(value));
+  // Member `I` made of what `make` answers, over storage holding no member. A
+  // value `make` answers is made where the member lies ([dcl.init.general]).
+  template <std::size_t I, typename Make>
+  void Build(Make&& make) {
+    ::new (static_cast<void*>(bytes_.data()))
+        Member<I>(std::forward<Make>(make)());
   }
 
  private:
@@ -103,14 +104,20 @@ class TaggedUnion {
 
   // LRM 11.9 leaves an uninitialized tagged union undefined, tag included; it
   // holds its first member at that member's default.
-  TaggedUnion() : TaggedUnion(kMemberIndex<0>, DefaultOf<Member<0>>()) {
+  TaggedUnion()
+      : TaggedUnion(kMemberIndex<0>, []() -> const Member<0>& {
+          return DefaultOf<Member<0>>();
+        }) {
   }
 
-  // The union holding member `member` as `value`.
-  template <std::size_t I, typename V>
-  TaggedUnion(MemberIndex<I> member, V&& value)
+  // The union holding member `member` as what `make` answers, as
+  // `std::expected::transform` makes the value it holds of what its function
+  // answers: a member too large for a frame is made in the union and never
+  // passed to it.
+  template <std::size_t I, typename Make>
+  TaggedUnion(MemberIndex<I> member, Make&& make)
       : tag_(static_cast<Tag>(member())) {
-    storage_.template Build<I>(std::forward<V>(value));
+    storage_.template Build<I>(std::forward<Make>(make));
   }
 
   TaggedUnion(const TaggedUnion&)
@@ -133,14 +140,18 @@ class TaggedUnion {
     requires(!kOwnsNothing)
       : storage_(other.storage_), tag_(other.tag_) {
     WithTag([&]<std::size_t I>() {
-      storage_.template Build<I>(other.storage_.template At<I>());
+      storage_.template Build<I>([&]() -> const Member<I>& {
+        return other.storage_.template At<I>();
+      });
     });
   }
   TaggedUnion(TaggedUnion&& other) noexcept
     requires(!kOwnsNothing)
       : storage_(other.storage_), tag_(other.tag_) {
     WithTag([&]<std::size_t I>() {
-      storage_.template Build<I>(std::move(other.storage_.template At<I>()));
+      storage_.template Build<I>([&]() -> Member<I>&& {
+        return std::move(other.storage_.template At<I>());
+      });
     });
   }
   auto operator=(const TaggedUnion& other) -> TaggedUnion&
