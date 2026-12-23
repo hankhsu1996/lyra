@@ -322,39 +322,16 @@ auto OpenArrayShapeOf(const slang::ast::Type& type)
   return shape;
 }
 
-// What one element of an open array is held as (LRM Annex H.7.3): a 2- or
-// 4-state scalar or packed element in canonical form, of the actual's width
-// where the packed dimension is unsized, and every other element as an
-// individual value of its type is. An element is addressable where it is held
-// as that individual value is (Annex H.12.4) -- every element but a scalar
-// `bit` / `logic` and a predefined integer, whose individual value is a C
-// scalar.
+// What one element of an open array is presented to C as: what an individual
+// value of its type is (LRM Annex H.7.3), which for a packed element whose
+// dimension is unsized is canonical form of the actual's width.
 auto OpenArrayElementOf(const OpenArrayShape& shape, source::SpanId span)
-    -> diag::Result<std::pair<support::DpiRepresentation, bool>> {
-  const slang::ast::Type& element = shape.element->getCanonicalType();
-  if (shape.packed_unsized) {
-    return std::pair{
-        support::DpiRepresentation{
-            .dimensions = {},
-            .element =
-                support::DpiCanonical{
-                    .width = std::nullopt,
-                    .four_state = element.isFourState()}},
-        true};
-  }
-  auto individual = RepresentationOf(*shape.element, span);
-  if (!individual) return std::unexpected(std::move(individual.error()));
-  if (!support::CScalarOf(*individual).has_value() || !element.isIntegral()) {
-    return std::pair{*std::move(individual), true};
-  }
-  return std::pair{
-      support::DpiRepresentation{
-          .dimensions = {},
-          .element =
-              support::DpiCanonical{
-                  .width = static_cast<std::uint32_t>(element.getBitWidth()),
-                  .four_state = element.isFourState()}},
-      false};
+    -> diag::Result<support::DpiRepresentation> {
+  if (!shape.packed_unsized) return RepresentationOf(*shape.element, span);
+  return support::DpiRepresentation{
+      .dimensions = {},
+      .element = support::DpiCanonical{
+          .width = std::nullopt, .four_state = shape.element->isFourState()}};
 }
 
 // Classifies a DPI-C function result. LRM 35.5.5 restricts a result to a small
@@ -987,11 +964,8 @@ auto ClassifyDpiParams(
       abi_params.push_back(
           hir::DpiParamAbi{
               .sv_type = *param_type,
-              .representation = std::move(element->first),
-              .passing =
-                  support::DpiByHandle{
-                      .unpacked = open->unpacked,
-                      .addressable = element->second},
+              .representation = *std::move(element),
+              .passing = support::DpiByHandle{.unpacked = open->unpacked},
               .direction = direction});
       continue;
     }

@@ -114,13 +114,9 @@ struct DpiByReference {
 
 // An open array (LRM 35.5.6.1): the formal's unpacked dimensions outermost
 // first, each the range it declares or nothing where the actual supplies one
-// (Annex H.7.6), around an element the representation states. `addressable`
-// says an element is held in the representation a value of its type has on
-// its own, which is when the foreign side may take its address (Annex
-// H.12.4).
+// (Annex H.7.6), around an element the representation states.
 struct DpiByHandle {
   std::vector<std::optional<DpiRange>> unpacked;
-  bool addressable = false;
 
   auto operator==(const DpiByHandle&) const -> bool = default;
 };

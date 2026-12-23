@@ -624,26 +624,38 @@ void Convert(
       element);
 }
 
-// The width and state domain of an element held as canonical groups (LRM
-// Annex H.7.7), in which an open array's handle answers the queries that read
-// one (Annex H.12.5); an element held otherwise has none, width 0.
-struct CanonicalShape {
+// The packed part of an open array, which is its element's bits (LRM Annex
+// H.12.2): their width, 0 where the element has none, their state domain, and
+// whether the element is held as canonical groups or as the C scalar of its
+// type. A basic integer type has one, as an array query reads it (LRM 20.7).
+struct PackedPart {
   std::int64_t width = 0;
   bool four_state = false;
+  bool canonical = false;
 };
 
-auto CanonicalShapeOf(
-    const support::DpiElement& element,
-    std::optional<std::uint32_t> actual_width) -> CanonicalShape {
+// `sv_element` is the actual's element type, whose width a formal with an
+// unsized packed dimension takes (Annex H.7.6) and whose bits a C scalar holds.
+auto PackedPartOf(
+    const support::DpiElement& element, const mir::Type& sv_element)
+    -> PackedPart {
+  if (!sv_element.IsIntegral()) return PackedPart{};
+  const mir::IntegralType& integral = sv_element.Integral();
+  const auto width = static_cast<std::int64_t>(integral.bit_width);
   return std::visit(
       Overloaded{
-          [](support::DpiScalarAbi) { return CanonicalShape{}; },
-          [&](const support::DpiCanonical& canonical) {
-            return CanonicalShape{
-                .width = canonical.width.value_or(actual_width.value_or(0)),
-                .four_state = canonical.four_state};
+          [&](support::DpiScalarAbi) {
+            return PackedPart{
+                .width = width,
+                .four_state = mir::IsFourState(integral.state_kind)};
           },
-          [](const support::DpiStruct&) { return CanonicalShape{}; }},
+          [&](const support::DpiCanonical& canonical) {
+            return PackedPart{
+                .width = width,
+                .four_state = canonical.four_state,
+                .canonical = true};
+          },
+          [](const support::DpiStruct&) { return PackedPart{}; }},
       element);
 }
 
@@ -660,8 +672,8 @@ struct OpenArrayStorage {
 
 auto DeclareOpenArrayStorage(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
-    mir::TypeId element, mir::ExprId bounds, CanonicalShape canonical,
-    bool addressable) -> OpenArrayStorage {
+    mir::TypeId element, mir::ExprId bounds, PackedPart packed)
+    -> OpenArrayStorage {
   mir::Builder block = frame.Builder();
   const mir::TypeId storage_type = mir::LibraryTypeOf(
       unit.types, support::LibraryDecl::kDpiOpenArray, element);
@@ -682,9 +694,9 @@ auto DeclareOpenArrayStorage(
                           {bounds, layout_of(support::BuiltinFn::kSizeOf),
                            layout_of(support::BuiltinFn::kAlignOf),
                            mir::BuildMachineIntLiteral(
-                               unit, block, canonical.width),
-                           BuildMachineBool(unit, block, canonical.four_state),
-                           BuildMachineBool(unit, block, addressable)}},
+                               unit, block, packed.width),
+                           BuildMachineBool(unit, block, packed.four_state),
+                           BuildMachineBool(unit, block, packed.canonical)}},
               .type = storage_type}));
   const mir::TypeId data_type = mir::BorrowedPointerTo(
       unit.types, element, support::Mutability::kMutable);
@@ -963,8 +975,7 @@ auto CrossToOpenArray(
       .storage = DeclareOpenArrayStorage(
           unit, frame, element,
           mir::BuildMachineIntArray(unit, block, std::move(bounds)),
-          CanonicalShapeOf(param.representation.element, actual_width),
-          handle.addressable),
+          PackedPartOf(param.representation.element, sv_element)),
       .element = element,
       .sv_element = cursor,
       .dimensions = std::move(dimensions)};

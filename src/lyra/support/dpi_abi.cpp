@@ -70,7 +70,7 @@ auto DpiPassingName(const DpiPassing& passing) -> std::string {
                          ? std::format("[{}:{}]", dim->left, dim->right)
                          : std::string{"[]"};
             }
-            return h.addressable ? out + " addressable" : out;
+            return out;
           }},
       passing);
 }

@@ -2613,18 +2613,17 @@ auto lyra_rt_to_sv_logic(
     -> std::uint8_t;
 
 // The storage an open array is presented to C in for one call (Annex H.7,
-// H.12), built clear: `bounds` is the
-// `(left, right)` pair of each unpacked dimension, outermost first, each
-// element `element_size` bytes at `element_align`, in canonical form of
-// `canonical_width` bits in the state domain `four_state` names where that
-// width is not 0, and `addressable` says an element is held as an individual
-// value of its type is presented (Annex H.12.4). The call site fills it at
-// its first element, hands the foreign side that element or the handle, and
-// reads it back at the first element.
+// H.12), built clear: `bounds` is the `(left, right)` pair of each unpacked
+// dimension, outermost first, and each element is `element_size` bytes at
+// `element_align`. It is `packed_width` bits in the state domain `four_state`
+// names, none where its type has none, held as canonical groups where
+// `canonical` says and as the C scalar of its type otherwise. The call site
+// fills it at its first element, hands the foreign side the handle, and reads
+// it back at the first element.
 auto lyra_rt_dpi_open_array_make(
     void* bounds, std::uint64_t bounds_count, std::int64_t element_size,
-    std::int64_t element_align, std::int64_t canonical_width, bool four_state,
-    bool addressable, void* out) -> void*;
+    std::int64_t element_align, std::int64_t packed_width, bool four_state,
+    bool canonical, void* out) -> void*;
 auto lyra_rt_dpi_open_array_data(void* array) noexcept -> void*;
 auto lyra_rt_dpi_open_array_handle(void* array) -> void*;
 
