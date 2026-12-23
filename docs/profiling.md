@@ -46,13 +46,14 @@ python3 tools/trace/report.py summary --stats run.json
 
 `summary` lists the procedures that took the most time, each by its instance, what the source writes
 it as and where; the same summed over every instance of one piece of text; and the same summed over
-every procedure of one construct, which answers how much of a run its assertions, its gates or its
-clocking blocks took. Where the design randomizes, it says what part of the run that was and lists
-the `randomize()` calls that took the most time, each by where it is written, with what one call
-took and what it asked: the most bits it had open at once, how often it stated its constraints, and
-the diagrams, SAT solvers and SAT questions solving it came to. A call that builds a diagram every
-time asks something new every time, and a call with many solvers or questions is one whose
-distributions, soft constraints, or arrays read past the size they hold are what it costs.
+every procedure of one construct, which answers how much of a run its gates, its clocking blocks or
+what its clocking events evaluate for its assertions took. Where the design randomizes, it says what
+part of the run that was and lists the `randomize()` calls that took the most time, each by where it
+is written, with what one call took and what it asked: the most bits it had open at once, how often
+it stated its constraints, and the diagrams, SAT solvers and SAT questions solving it came to. A
+call that builds a diagram every time asks something new every time, and a call with many solvers or
+questions is one whose distributions, soft constraints, or arrays read past the size they hold are
+what it costs.
 
 ## Ask what you are measuring before you measure
 

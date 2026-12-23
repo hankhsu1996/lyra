@@ -1651,8 +1651,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kSampledHistoriesInstall:
     case support::BuiltinFn::kSampledHistoriesInstallThrough:
     case support::BuiltinFn::kSampledHistoriesKeep:
-    case support::BuiltinFn::kSampledHistoriesTake:
-    case support::BuiltinFn::kSampledHistoriesCommit:
+    case support::BuiltinFn::kSampledHistoriesPush:
     case support::BuiltinFn::kSampledHistoriesAt:
     // What an object keeps of a property is the whole of it, whatever its
     // type, told where it is kept (LRM 16.5.1).

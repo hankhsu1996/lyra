@@ -1,12 +1,12 @@
 // A concurrent assertion whose sequence changes clock N times, each part a
 // Boolean of its own under a clock of its own (LRM 16.13.1). What waits for a
-// clock is a process of the assertion, so a step adds that process and its
-// record, the clock, and the condition the part reads, and nothing that
-// follows how many clocks stand beside it.
+// clock is a process of the scope, so a step adds that process, its record and
+// where the record says the clock is written, the clock, and the condition the
+// part reads, and nothing that follows how many clocks stand beside it.
 // @each-adds: bytes,
 // @each-adds: mir.fields 2, lir.members 2,
 // @each-adds: mir.callables 2, lir.functions 2,
-// @each-adds: mir.constants 3, lir.constants 3, mir.static data 1,
+// @each-adds: mir.constants 4, lir.constants 4, mir.static data 2,
 // @each-adds: mir.statements 16
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked

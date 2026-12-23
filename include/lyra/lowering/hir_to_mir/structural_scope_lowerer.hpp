@@ -700,11 +700,11 @@ struct ProcedureDescription {
     source::SpanId written_at, const ProcedureDescription& described)
     -> mir::ExprId;
 
-// Hands `body`, a body of the unit's namespace keeping a history that code of
-// the namespace reads (LRM 16.9.3), to the run in `activate_frame`'s block, as
-// a static process of the design root, which creates it and whose code it
-// evaluates: a namespace has no instance to run it (LRM 26.2). `written_at` is
-// the call it keeps the history for.
+// Hands `body`, a body of the unit's namespace keeping the histories that code
+// of the namespace reads by one clocking event (LRM 16.9.3), to the run in
+// `activate_frame`'s block, as a static process of the design root, which
+// creates it and whose code it evaluates: a namespace has no instance to run it
+// (LRM 26.2). `written_at` is where the source writes the event.
 void AppendDesignRootProcessRegistration(
     UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
     mir::CallableId body, source::SpanId written_at);

@@ -3505,12 +3505,8 @@ void lyra_rt_sampled_histories_keep(
       ErasedAt(reference), lyra::runtime::TypeAt(value_type));
 }
 
-void lyra_rt_sampled_histories_take(void* histories) {
-  static_cast<SampledHistories*>(histories)->Take();
-}
-
-void lyra_rt_sampled_histories_commit(void* histories) {
-  static_cast<SampledHistories*>(histories)->Commit();
+void lyra_rt_sampled_histories_push(void* histories) {
+  static_cast<SampledHistories*>(histories)->Push();
 }
 
 auto lyra_rt_sampled_histories_at(

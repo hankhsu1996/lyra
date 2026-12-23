@@ -93,7 +93,7 @@ struct PieceWalk {
     });
   }
 
-  // Whether `id` is evaluated on its own, as a history's sampler evaluates
+  // Whether `id` is evaluated on its own, as what records a history evaluates
   // what it keeps and the read asks for it: a range of values is only a
   // bound of the membership or the case item it stands in, and a part reading
   // a `$` is evaluated within the select it counts from.
@@ -415,7 +415,7 @@ auto KeptPieces(const hir::StructuralScope& scope, hir::ExprId call)
   return PiecesOf(ScopeArenas(scope), call);
 }
 
-auto SampledClockOf(const hir::Expr& call) -> const hir::EventControl* {
+auto SampledClockOf(const hir::Expr& call) -> const hir::ClockingEvent* {
   const auto* as_call = std::get_if<hir::CallExpr>(&call.data);
   if (as_call == nullptr) return nullptr;
   if (const auto* past = std::get_if<hir::PastValueRef>(&as_call->callee)) {

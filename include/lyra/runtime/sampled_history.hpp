@@ -2,10 +2,13 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <utility>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/time.hpp"
+#include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/value/concepts.hpp"
 
 namespace lyra::runtime {
@@ -22,8 +25,11 @@ namespace lyra::runtime {
 // 16.9.3). A value change function compares the sampled value of this time step
 // against the most recent entry; `$past(e, k)` reads the kth.
 //
-// Only strictly prior ticks are ever read (LRM 16.9.3), so what is recorded
-// here is never a tick of the time step a reader is asking in.
+// Only strictly prior ticks are ever read (LRM 16.9.3), and a tick is recorded
+// where it is evaluated, before some readers of its time step and after others.
+// So the time step the newest entry was settled in is kept with it, and a read
+// in that step passes over it: every reader in a step finds the same tick,
+// whichever region it runs in.
 //
 // It is installed already full of the expression's default sampled value, which
 // is exactly what the standard requires before the kth prior tick exists -- so
@@ -55,14 +61,18 @@ class SampledHistory {
           "SampledHistory::Install: a history reaching no prior tick answers "
           "nothing, and a tick count is one or greater (LRM 16.9.3)");
     }
-    entries_.assign(static_cast<std::size_t>(entries), default_sampled_value);
+    // One more than a read reaches back, since the newest may be passed over.
+    entries_.assign(
+        static_cast<std::size_t>(entries) + 1, default_sampled_value);
     newest_ = 0;
+    settled_in_.reset();
   }
 
-  // Records what this tick settled. The entry that falls off the end is the one
-  // no read can name, which is what bounds this to the declared depth.
+  // Records what the tick of the current time step settled. The entry that
+  // falls off the end is one no read can name, which is what bounds this to the
+  // declared depth.
   void Push(const T& value) {
-    Advance() = value;
+    EntryOfThisStep() = value;
   }
 
   // The same of a value handed as its bytes, laid out as the default the
@@ -70,27 +80,34 @@ class SampledHistory {
   void PushBytes(const void* bytes)
     requires value::TakesBytesInPlace<T>
   {
-    Advance().AssignBytes(bytes);
+    EntryOfThisStep().AssignBytes(bytes);
   }
 
-  // What the tick `back` ticks before this one settled, counting from 1
-  // for the most recent. Reaching past what has happened answers with the
-  // default sampled value, because that is what the entry still holds.
+  // What the tick `back` ticks before the current time step settled, counting
+  // from 1 for the most recent. Reaching past what has happened answers with
+  // the default sampled value, because that is what the entry still holds.
   [[nodiscard]] auto At(std::int64_t back) const -> const T& {
     RequireInstalled();
-    if (back < 1 || std::cmp_greater(back, entries_.size())) {
+    if (back < 1 || std::cmp_greater_equal(back, entries_.size())) {
       SampledHistoryReadBeyondItsDepth();
     }
-    const auto offset = static_cast<std::size_t>(back - 1);
+    const auto reached = static_cast<std::size_t>(back);
+    const std::size_t offset =
+        settled_in_ == current_runtime().Now() ? reached : reached - 1;
     return entries_[(newest_ + entries_.size() - offset) % entries_.size()];
   }
 
  private:
-  // Makes the oldest entry the newest and answers it, for the tick being
-  // recorded to replace.
-  [[nodiscard]] auto Advance() -> T& {
+  // The entry of the current time step's tick: the oldest, made the newest, or
+  // the one that tick already has, a tick being a time step its event occurs in
+  // (LRM 16.5).
+  [[nodiscard]] auto EntryOfThisStep() -> T& {
     RequireInstalled();
-    newest_ = (newest_ + 1) % entries_.size();
+    const SimTime now = current_runtime().Now();
+    if (settled_in_ != now) {
+      newest_ = (newest_ + 1) % entries_.size();
+      settled_in_ = now;
+    }
     return entries_[newest_];
   }
 
@@ -102,6 +119,8 @@ class SampledHistory {
   // tick moves where the newest entry is instead of moving every entry.
   std::vector<T> entries_;
   std::size_t newest_ = 0;
+  // The time step of the tick the newest entry holds, none before any.
+  std::optional<SimTime> settled_in_;
 };
 
 // Defaulted here rather than where they are declared, for the reason a variable

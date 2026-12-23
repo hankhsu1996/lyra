@@ -5,6 +5,7 @@
 #include <expected>
 #include <iterator>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <span>
 #include <string>
@@ -63,16 +64,26 @@
 
 namespace lyra::lowering::ast_to_hir {
 
+auto StepsOf(
+    std::span<const slang::ast::HierarchicalReference::Element> path,
+    std::size_t expansions_around) -> std::vector<WrittenStep> {
+  std::vector<WrittenStep> steps;
+  steps.reserve(path.size());
+  for (const slang::ast::HierarchicalReference::Element& element : path) {
+    steps.push_back(
+        WrittenStep{
+            .element = element, .expansions_around = expansions_around});
+  }
+  return steps;
+}
+
 namespace {
 
 // Whether a path the source wrote passes a block of a generate construct.
-auto PassesAGenerateBlock(
-    std::span<const slang::ast::HierarchicalReference::Element> written)
-    -> bool {
-  return std::ranges::any_of(
-      written, [](const slang::ast::HierarchicalReference::Element& element) {
-        return element.symbol->kind == slang::ast::SymbolKind::GenerateBlock;
-      });
+auto PassesAGenerateBlock(std::span<const WrittenStep> written) -> bool {
+  return std::ranges::any_of(written, [](const WrittenStep& step) {
+    return step.element.symbol->kind == slang::ast::SymbolKind::GenerateBlock;
+  });
 }
 
 // The dimensions a name left open, with the outermost narrowed to the part the
@@ -235,9 +246,36 @@ auto UnitLowerer::RoutesOf(ScopeFrameId owner_frame) -> hir::ScopeRoutes& {
   return routes_by_frame_[owner_frame];
 }
 
+auto UnitLowerer::NumberClockingEvent(
+    ScopeFrameId owner_frame, const ClockingEvent& event)
+    -> hir::ClockingEventId {
+  NamedClockingEvents& named = clocking_events_by_frame_[owner_frame];
+  const std::size_t hash = HashOfClock(event);
+  const auto [first, last] = named.by_hash.equal_range(hash);
+  for (const auto& [of_event, id] : std::ranges::subrange(first, last)) {
+    if (IsSameClock(named.events.Get(id), event)) return id;
+  }
+  const hir::ClockingEventId added = named.events.Add(event);
+  named.by_hash.emplace(hash, added);
+  return added;
+}
+
+auto UnitLowerer::ClockingEventNumbered(
+    ScopeFrameId owner_frame, hir::ClockingEventId id) const
+    -> const ClockingEvent& {
+  const auto it = clocking_events_by_frame_.find(owner_frame);
+  if (it == clocking_events_by_frame_.end()) {
+    throw InternalError(
+        "UnitLowerer::ClockingEventNumbered: the scope names no clocking "
+        "event");
+  }
+  return it->second.events.Get(id);
+}
+
 auto UnitLowerer::TakeRoutesForFrame(ScopeFrameId owner_frame)
     -> hir::ScopeRoutes {
   scopes_under_construction_.erase(owner_frame);
+  clocking_events_by_frame_.erase(owner_frame);
   const auto it = routes_by_frame_.find(owner_frame);
   if (it == routes_by_frame_.end()) {
     return {};
@@ -266,20 +304,21 @@ auto UnitLowerer::RouteHolderOf(const WalkFrame& frame) const
 }
 
 auto UnitLowerer::LoopSelects(
-    const WalkFrame& frame,
-    std::span<const slang::ast::HierarchicalReference::Element> written) const
+    const WalkFrame& frame, std::span<const WrittenStep> written) const
     -> diag::Result<LoopSelectOf> {
   // Each loop's block a route passes is the one its select picks in the
   // object the route is walked from, so the select goes where the route is
   // held, beside it, lowered by the scope holding it as it is read from
-  // `frame`.
+  // `frame`, outside every sequence and property entered after the name was
+  // written.
   const ScopeUnderConstruction& holder = RouteHolderOf(frame);
   std::vector<std::pair<const slang::ast::Symbol*, hir::ExprId>> lowered;
-  for (const slang::ast::HierarchicalReference::Element& element : written) {
+  for (const auto& [element, expansions_around] : written) {
     const slang::ast::Expression* select = LoopBlockSelectOf(element);
     if (select == nullptr) continue;
     WalkFrame in_holder = frame;
     in_holder.current_exprs = &holder.scope->exprs;
+    in_holder.expansion_stack.resize(expansions_around);
     auto expr = holder.lowerer->LowerExpr(*select, in_holder);
     if (!expr) return std::unexpected(std::move(expr.error()));
     lowered.emplace_back(
@@ -510,7 +549,7 @@ auto UnitLowerer::DisableTargetOf(
     std::vector<slang::ast::HierarchicalReference::Element> path(
         reference.path.begin(), reference.path.end() - kPortAndTask);
     path.emplace_back(*definition);
-    origin.written = path;
+    origin.written = StepsOf(path, frame.expansion_stack.size());
     return DisableTargetFrom(frame, *definition, origin, span);
   }
   if (prototype.flags.has(slang::ast::MethodFlags::ForkJoin)) {
@@ -624,21 +663,36 @@ auto NamesOwnDeclaration(const RouteOrigin& origin) -> bool {
 auto UnitLowerer::StartOf(
     const WalkFrame& frame, const slang::ast::Symbol& found,
     const slang::ast::HierarchicalReference& written) -> RouteOrigin {
+  return StartWithin(frame, frame.expansion_stack, found, written);
+}
+
+auto UnitLowerer::StartWithin(
+    const WalkFrame& frame, std::span<const ExpansionInstance> around,
+    const slang::ast::Symbol& found,
+    const slang::ast::HierarchicalReference& written) -> RouteOrigin {
+  std::vector<WrittenStep> steps = StepsOf(written.path, around.size());
   if (!hir::RootsAnObject(unit_.definition)) {
-    return RouteOrigin{.start = FromReader{}, .written = written.path};
+    return RouteOrigin{.start = FromReader{}, .written = std::move(steps)};
   }
 
   // A name the body of a sequence or property writes binds in the scope
-  // declaring it (LRM 16.8, 11.12), so where the instance reached that
-  // declaration by a hierarchical name, a name declared beside it is reached
-  // the way that name reached the declaration: where it led, and through the
-  // blocks it selected on the way. The innermost such instance is the one whose
-  // body holds the name.
-  if (const ExpansionInstance* expansion =
-          ExpansionDeclaringBeside(frame, found)) {
-    return StartOf(
-        frame, expansion->instance->symbol,
-        *ReachedThrough(*expansion->instance));
+  // declaring it or in one around that (LRM 16.8, 11.12), so where the
+  // instance reached that declaration by a hierarchical name, the name goes on
+  // from where that one led, through the blocks it selected on the way there. A
+  // block entered below the scope the name binds in is none of them.
+  const slang::ast::Symbol& head = *HeadOfName(found, written);
+  if (const ExpansionInstance* expansion = ExpansionWriting(around, head)) {
+    RouteOrigin origin = StartWithin(
+        frame, ExpansionsAround(around, *expansion),
+        expansion->instance->symbol, *ReachedThrough(*expansion->instance));
+    const slang::ast::Scope& binds_in = *ScopeBeside(head);
+    std::erase_if(origin.written, [&](const WrittenStep& step) {
+      const auto* block =
+          step.element.symbol->as_if<slang::ast::GenerateBlockSymbol>();
+      return block != nullptr && !EnclosesInOneInstance(*block, binds_in);
+    });
+    std::ranges::move(steps, std::back_inserter(origin.written));
+    return origin;
   }
 
   // Through a port the name stands in whatever instance the port was bound to,
@@ -689,7 +743,7 @@ auto UnitLowerer::StartOf(
                 .below = &bound->body,
                 .base = std::move(reach.base),
                 .leading = std::move(reach.hop)},
-        .written = written.path};
+        .written = std::move(steps)};
   }
 
   // Upward the name stands in the scope it landed in, an instance or a
@@ -700,19 +754,18 @@ auto UnitLowerer::StartOf(
   // One whose declaration and the head of its path stand in no other instance
   // never leaves it, and any other is looked up in the environment.
   const slang::ast::Scope* found_in = ScopeOfStep(found);
-  const slang::ast::Scope* head_in =
-      ScopeOfStep(written.path.empty() ? found : *written.path.front().symbol);
+  const slang::ast::Scope* head_in = ScopeOfStep(head);
   if (found_in != nullptr && head_in != nullptr &&
       !StandsInAnotherInstance(*found_in) &&
       !StandsInAnotherInstance(*head_in)) {
-    return RouteOrigin{.start = FromReader{}, .written = written.path};
+    return RouteOrigin{.start = FromReader{}, .written = std::move(steps)};
   }
   const slang::ast::Scope* landed = environment_.LandingOf(found, written);
   if (landed == nullptr) {
-    return RouteOrigin{.start = FromReader{}, .written = written.path};
+    return RouteOrigin{.start = FromReader{}, .written = std::move(steps)};
   }
   return RouteOrigin{
-      .start = StartInEnclosing(*landed), .written = written.path};
+      .start = StartInEnclosing(*landed), .written = std::move(steps)};
 }
 
 auto UnitLowerer::StartsOfNames(
@@ -828,7 +881,8 @@ auto UnitLowerer::ReachThroughInterfacePort(
   // ended on.
   std::optional<KeptPositions> part;
 
-  auto selects = LoopSelects(frame, path);
+  auto selects =
+      LoopSelects(frame, StepsOf(path, frame.expansion_stack.size()));
   if (!selects) return std::unexpected(std::move(selects.error()));
   const LoopSelectOf& select_of = *selects;
   for (std::size_t hop = 1; hop < path.size(); ++hop) {
@@ -1038,10 +1092,9 @@ auto UnitLowerer::RouteSelecting(
   // elaboration being lowered, so the route meets the reader no lower than
   // above every such block the name passes.
   std::unordered_set<const slang::ast::Symbol*> selected_blocks;
-  for (const slang::ast::HierarchicalReference::Element& element :
-       origin.written) {
-    if (LoopBlockSelectOf(element) != nullptr) {
-      selected_blocks.insert(element.symbol);
+  for (const WrittenStep& step : origin.written) {
+    if (LoopBlockSelectOf(step.element) != nullptr) {
+      selected_blocks.insert(step.element.symbol);
     }
   }
   // A scope enclosing the reader is reached by climbing to it. Where it is not
@@ -1844,8 +1897,7 @@ auto UnitLowerer::PublishedClockingEntries(
   // The instance declaring the block is reached the way a name in a body the
   // block declares reaches it (LRM 16.8).
   auto walked = RouteToScope(
-      frame, *clock.block->getParentScope(),
-      StartOf(frame, *clock.declaration, *clock.reached_through));
+      frame, *clock.block->getParentScope(), StartOf(frame, *clock.block, {}));
   if (!walked) return std::unexpected(std::move(walked.error()));
   std::optional<ScopeRoute> reached = *std::move(walked);
   const auto* on = reached.has_value()

@@ -9,6 +9,7 @@
 
 #include "lyra/base/component_index.hpp"
 #include "lyra/hir/clocking_block_id.hpp"
+#include "lyra/hir/clocking_event_id.hpp"
 #include "lyra/hir/derived_position_id.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/published_callable.hpp"
@@ -219,6 +220,17 @@ struct EventControl {
   std::vector<EventEntry> entries;
 
   auto operator==(const EventControl&) const -> bool = default;
+};
+
+// A clocking event (LRM 16.5, 16.9.3) as what waits for it, and which of the
+// distinct ones its scope names it is. Two of one `id` are one clock in every
+// object of the scope, whatever expressions each is written with; two of
+// different ids may tick together.
+struct ClockingEvent {
+  EventControl control;
+  ClockingEventId id;
+
+  auto operator==(const ClockingEvent&) const -> bool = default;
 };
 
 // LRM 9.4.2.2 `@*` / `@(*)`: the controlled statement waits on what its text

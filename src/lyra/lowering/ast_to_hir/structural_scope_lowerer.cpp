@@ -1486,7 +1486,9 @@ auto StructuralScopeLowerer::RecordExternDefinition(
   const RouteOrigin origin =
       written.isViaIfacePort()
           ? owner_->StartOf(frame, defined, written)
-          : RouteOrigin{.start = FromReader{}, .written = written.path};
+          : RouteOrigin{
+                .start = FromReader{},
+                .written = StepsOf(path, frame.expansion_stack.size())};
   auto walked = owner_->RouteToScopeOrRefuse(
       frame, *defined.getParentScope(), origin, span);
   if (!walked) return std::unexpected(std::move(walked.error()));

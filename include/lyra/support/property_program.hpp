@@ -370,9 +370,10 @@ struct PropertyProgram {
 // reaches past that tick and no local variable carries a value from one of its
 // parts to another. Such a property is a test of one tick's sampled values, as
 // an immediate assertion's expression is a test of the values it reads (LRM
-// 16.3), so the attempt's closure answers it as generated code
-// (`AttemptEvent::kOneTickOutcome`), and the compiler that writes that code and
-// the library that calls it both ask this.
+// 16.3), so generated code answers it: a function its clock's process calls,
+// for a static assertion, and otherwise the attempt's closure
+// (`AttemptEvent::kOneTickOutcome`). The compiler that writes that code and the
+// library that calls the closure both ask this.
 [[nodiscard]] auto IsOneTickProperty(const PropertyProgram& program) -> bool;
 
 // What every attempt of a property is where it is one obligation: the trigger

@@ -2,10 +2,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <ranges>
 #include <string>
-#include <unordered_map>
 #include <variant>
 #include <vector>
 
@@ -15,6 +15,7 @@
 #include "lyra/base/registry.hpp"
 #include "lyra/hir/assertion.hpp"
 #include "lyra/hir/class_decl.hpp"
+#include "lyra/hir/clocking_event_id.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/pattern_id.hpp"
 #include "lyra/hir/procedural_body.hpp"
@@ -38,6 +39,7 @@ class AssertionInstanceExpression;
 class ClassType;
 class ClockingBlockSymbol;
 class DisableIffAssertionExpr;
+class Expression;
 class HierarchicalReference;
 class SignalEventControl;
 class Symbol;
@@ -55,28 +57,34 @@ using ScopeFrameId = base::Id<struct ScopeFrameIdTag>;
 
 // The clocking event of a clocking block of another instance, which clocks a
 // sequence or property the block declares (LRM 14.13, 16.16). That instance
-// publishes the event; `declaration` and `reached_through` are an instance of
-// a sequence or property -- one the block declares, or one declared beside the
-// block whose body named it -- and the hierarchical name it reached its
-// declaration by, which together say which instance the block is one of.
+// publishes the event, and the sequence and property instances the clock was
+// met within say which one it is.
 struct ClockOfAnotherInstance {
   const slang::ast::ClockingBlockSymbol* block;
-  const slang::ast::Symbol* declaration;
-  const slang::ast::HierarchicalReference* reached_through;
 };
 
 struct ExpansionInstance;
+
+// The expression gating a clock whose ticks `$past` counts (LRM 16.9.3), with
+// the sequence and property instances the call was written within, outermost
+// first.
+struct ClockGate {
+  const slang::ast::Expression* expression;
+  std::vector<ExpansionInstance> written_within;
+};
 
 // One entry of a clocking event's list (LRM 9.4.2.1): an event the source
 // wrote, or the clocking event of another instance's clocking block, whose own
 // events that instance publishes. The sequence and property instances it was
 // written within go with it, outermost first, since what its names bind to
 // depends on them and the clock is read outside them too: an action block
-// counts ticks of a clock a deeper instance names.
+// counts ticks of a clock a deeper instance names. A gated entry ticks where
+// its gate holds beside the qualifier the source gave it, as an `iff` does.
 struct ClockEntry {
   std::variant<const slang::ast::SignalEventControl*, ClockOfAnotherInstance>
       event;
   std::vector<ExpansionInstance> written_within;
+  std::optional<ClockGate> gate;
 };
 
 // A clocking event in force (LRM 16.9.3, 16.16), as the events it stands for:
@@ -87,13 +95,10 @@ using ClockingEvent = std::vector<ClockEntry>;
 // An assertion while its property is still being walked: what the parts of the
 // property state about the whole of it, wherever in it they stand.
 struct OpenAssertion {
-  // The clocks named so far, each distinct one once, as the events it stands
-  // for and as what waits for it.
-  std::vector<ClockingEvent> clocking_events;
-  base::Arena<hir::EventControl, hir::AssertionClockId> clocks;
-  // The clocks whose events name a declaration, by that declaration.
-  std::unordered_multimap<const slang::ast::Symbol*, hir::AssertionClockId>
-      clocks_naming;
+  // The clocks named so far, each distinct one once, and which of them each
+  // clocking event of the enclosing scope is.
+  base::Arena<hir::ClockingEvent, hir::AssertionClockId> clocks;
+  std::map<hir::ClockingEventId, hir::AssertionClockId> clock_of_event;
   // The one `disable iff` written over the whole property, null where none is,
   // and the disable condition in force, once met.
   const slang::ast::DisableIffAssertionExpr* disable_clause = nullptr;
@@ -105,8 +110,8 @@ struct OpenAssertion {
 // its formals' defaults stands for (LRM 16.14.7); none where no clock is. The
 // instance carries its declaration, the actual arguments its body was expanded
 // with, and the hierarchical name it reached its declaration by, where it named
-// one: a name the body writes binds in the scope declaring it (LRM 16.8,
-// 11.12), which is the scope that name reached.
+// one: a name the body writes binds in the scope declaring it, which is the
+// scope that name reached, or in one around that (LRM 16.8, 11.12).
 struct ExpansionInstance {
   const slang::ast::AssertionInstanceExpression* instance;
   std::optional<ClockingEvent> clock;

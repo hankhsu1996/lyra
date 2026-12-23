@@ -15,6 +15,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <variant>
@@ -930,15 +931,26 @@ auto Runtime::RunningProcedure() const noexcept -> ProcedureRef {
              : running->Procedure();
 }
 
-auto Runtime::MakeProcedure(
+auto Runtime::KeepProcedure(const ProcedureContext& procedure) -> ProcedureRef {
+  return ProcedureRef(procedures_.emplace_back(procedure));
+}
+
+auto Runtime::ProcedureOfAction(
     Scope* scope, base::SourceLocation written_at,
     const abi::ProcedureDescription* description) -> ProcedureRef {
-  return ProcedureRef(procedures_.emplace_back(
+  const std::tuple key{
+      static_cast<const Scope*>(scope), written_at.Line(), written_at.Column(),
+      std::string_view{written_at.File()}, description};
+  const auto found = action_procedures_.find(key);
+  if (found != action_procedures_.end()) return found->second;
+  const ProcedureRef made = KeepProcedure(
       ProcedureContext{
           .id = NextProcedureId(),
           .scope = scope,
           .written_at = written_at,
-          .description = description}));
+          .description = description});
+  action_procedures_.emplace(key, made);
+  return made;
 }
 
 void Runtime::LeaveNoThread() {
@@ -1423,9 +1435,9 @@ auto ContextIn(ProcedureRef procedure, Scope* runs_as, ThreadCreator creator)
 }
 
 // A continuous assignment's driver is a thread of its own (LRM 10.3) that no
-// procedure created, and what runs a clocking block's sampling or evaluates a
-// concurrent assertion is no procedure at all; every other kind that starts at
-// time zero is an initial or always procedure (LRM 9.2).
+// procedure created, and what runs a clocking block's sampling or what a
+// clocking event has evaluated is no procedure at all; every other kind that
+// starts at time zero is an initial or always procedure (LRM 9.2).
 auto CreatorOf(support::StartKind kind) noexcept -> ThreadCreator {
   switch (kind) {
     case support::StartKind::kAlwaysWaitingFirst:
@@ -1435,7 +1447,7 @@ auto CreatorOf(support::StartKind kind) noexcept -> ThreadCreator {
       return ThreadCreator::kInitialOrAlwaysProcedure;
     case support::StartKind::kContinuousDriver:
     case support::StartKind::kObserver:
-    case support::StartKind::kPropertyEvaluator:
+    case support::StartKind::kClockingEventEvaluator:
       return ThreadCreator::kAnotherConstruct;
   }
   std::unreachable();
@@ -1457,7 +1469,7 @@ auto ProgramRootedIn(Runtime& rt, support::StartKind kind, Scope& unit_instance)
       }
       std::unreachable();
     case support::StartKind::kObserver:
-    case support::StartKind::kPropertyEvaluator:
+    case support::StartKind::kClockingEventEvaluator:
     case support::StartKind::kAlwaysWaitingFirst:
     case support::StartKind::kContinuousDriver:
     case support::StartKind::kAlwaysExecutingFirst:
@@ -1474,7 +1486,15 @@ auto StaticContextOf(
     Scope* runs_as) -> ExecutionContext {
   const support::StartKind kind = definition.Kind();
   return StaticProcessContext(
-      kind, rt.MakeProcedure(owning_scope, written_at, definition.description),
+      kind,
+      rt.KeepProcedure(
+          ProcedureContext{
+              .id = rt.NextProcedureId(),
+              .scope = owning_scope,
+              .written_at = written_at,
+              .description = definition.description,
+              .evaluates_a_clocking_event =
+                  support::EvaluatesAClockingEvent(kind)}),
       runs_as->Definition().Execution(),
       ProgramRootedIn(rt, kind, *unit_instance));
 }
@@ -1494,7 +1514,7 @@ auto StaticProcessContext(
     case support::StartKind::kInitialProcedure:
       return program != nullptr ? context.InProgram(*program) : context;
     case support::StartKind::kObserver:
-    case support::StartKind::kPropertyEvaluator:
+    case support::StartKind::kClockingEventEvaluator:
     case support::StartKind::kAlwaysWaitingFirst:
     case support::StartKind::kContinuousDriver:
     case support::StartKind::kAlwaysExecutingFirst:
@@ -1575,7 +1595,12 @@ void RegisterFinalProcedure(
   rt.RegisterFinal(
       RegisteredFinal{
           .context = ContextIn(
-              rt.MakeProcedure(owning_scope, written_at, description),
+              rt.KeepProcedure(
+                  ProcedureContext{
+                      .id = rt.NextProcedureId(),
+                      .scope = owning_scope,
+                      .written_at = written_at,
+                      .description = description}),
               unit_instance, ThreadCreator::kAnotherConstruct),
           .call = std::move(call)});
 }
@@ -1593,11 +1618,13 @@ struct ActionStart {
 // that the attempt's settling handed over, which carries the context of the
 // execution that decided it and the generator handed over to it there (LRM
 // 18.14): no thread creates the action, so it runs in that context and draws
-// from that generator, as a deferred assertion's action does. At the end of
-// the run nothing decides it but the finished trace, and nothing hands one
-// over, so it is a procedure of its own drawing from the next of its
-// instance's initialization RNG, the actions there running in the order their
-// assertions registered (LRM 18.14.1).
+// from that generator, as a deferred assertion's action does. Where a clocking
+// event's process decided it, which decides for every assertion under the
+// event, it is the assertion's own procedure, so a report names the assertion.
+// At the end of the run nothing decides it but the finished trace, and nothing
+// hands a generator over, so it is that procedure too, drawing from the next
+// of its instance's initialization RNG, the actions there running in the order
+// their assertions registered (LRM 18.14.1).
 auto ActionStartIn(
     Runtime& rt, Scope* owning_scope, Scope* unit_instance,
     base::SourceLocation written_at,
@@ -1606,15 +1633,20 @@ auto ActionStartIn(
   if (handed == nullptr) {
     return ActionStart{
         .context = ContextIn(
-            rt.MakeProcedure(owning_scope, written_at, description),
+            rt.ProcedureOfAction(owning_scope, written_at, description),
             unit_instance, ThreadCreator::kAnotherConstruct),
         .generator = unit_instance->InitializationSeeds().Split()};
   }
   switch (handed->Kind()) {
-    case RunnerKind::kNoThreadRun:
+    case RunnerKind::kNoThreadRun: {
+      ExecutionContext context = handed->Context();
+      if (ProcedureOf(context.procedure).evaluates_a_clocking_event) {
+        context.procedure =
+            rt.ProcedureOfAction(owning_scope, written_at, description);
+      }
       return ActionStart{
-          .context = handed->Context(),
-          .generator = handed->State().generator.Get()};
+          .context = context, .generator = handed->State().generator.Get()};
+    }
     case RunnerKind::kCoroutineThread:
     case RunnerKind::kReaction:
     case RunnerKind::kCalledProcess:

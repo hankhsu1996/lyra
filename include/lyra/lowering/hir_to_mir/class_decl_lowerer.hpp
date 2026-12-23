@@ -89,12 +89,13 @@ class ClassDeclLowerer {
 
   // Keeps what every sampled value function in the class's methods and
   // constructor keeps (LRM 16.9.3), as `KeepSampledHistories` keeps a body's,
-  // for whatever replicates the class's declaration to run: the instance of
-  // the scope declaring it, whose names the class's bodies resolve in, or the
-  // namespace declaring it.
+  // in the processes of whatever replicates the class's declaration: the
+  // instance of the scope declaring it, whose names the class's bodies resolve
+  // in, or the namespace declaring it.
   [[nodiscard]] auto KeepSampledHistories(
-      const WalkFrame& ctor_frame, const WalkFrame& activate_frame) const
-      -> std::vector<diag::Result<HistorySampler>>;
+      const WalkFrame& ctor_frame, ClockingEventProcesses& processes,
+      const WalkFrame& activate_frame) const
+      -> std::vector<diag::Result<mir::Stmt>>;
 
  private:
   // What the class declares, which states what its bodies here compile against.

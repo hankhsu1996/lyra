@@ -15,6 +15,18 @@ auto ControlOf(const ConcurrentAssertion& assertion) -> ControlledAssertionId {
       assertion);
 }
 
+auto PropertyOf(const ConcurrentAssertion& assertion) -> const PropertySpec& {
+  return std::visit(
+      Overloaded{
+          [](const ConcurrentAssertStmt& s) -> const PropertySpec& {
+            return s.spec;
+          },
+          [](const ConcurrentCoverStmt& s) -> const PropertySpec& {
+            return s.spec;
+          }},
+      assertion);
+}
+
 auto ConcurrentAssertionOf(const StmtData& data)
     -> std::optional<ConcurrentAssertion> {
   return std::visit(

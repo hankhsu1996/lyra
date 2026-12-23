@@ -95,8 +95,8 @@ struct Evaluator {
   // queuing an instance that matured (LRM 16.14.6), what that procedure's
   // instance ran in as it matured: the procedure decides the attempt's action
   // at whichever tick it settles. None for the evaluator a static assertion
-  // binds, whose attempts its own process decides, or where no outcome runs a
-  // statement.
+  // binds, whose attempts its clock's process decides, or where no outcome runs
+  // a statement.
   std::optional<NoThreadContext> queued_in;
 };
 
@@ -182,7 +182,7 @@ class EvaluationAttempt {
 // tick (LRM 16.14.6). A static assertion begins one at every tick of its
 // leading clock, which LRM 16.14.5 makes the same statement reached in an
 // `always` procedure; it saves nothing, so each is evaluated by the one
-// evaluator its procedure binds here as it starts.
+// evaluator bound here as the design activates.
 //
 // A property is evaluated once at a time step, over every clock of it that
 // ticks there (Annex F.5.1). A property of one clock is evaluated as that
@@ -192,9 +192,10 @@ class EvaluationAttempt {
 // the time step carries on what was waiting for it.
 //
 // The property's program is given at installation and decoded once, and what
-// it is decides how an attempt is carried. An attempt of a one-tick property
-// is answered at the tick it starts by its closure's code and leaves nothing
-// in flight (`support::IsOneTickProperty`). Where every attempt of a static
+// it is decides how an attempt is carried. An attempt of a one-tick property,
+// which only a procedural assertion keeps here, is answered at the tick it
+// starts by its closure's code and leaves nothing in flight
+// (`support::IsOneTickProperty`). Where every attempt of a static
 // assertion is one obligation (`support::ObligationOf`), its attempts in
 // flight are kept as nothing but the tick each began at and what its control
 // allowed then. Every other attempt runs the program in an evaluation of its
@@ -255,7 +256,7 @@ class EvaluationAttempts {
       LocalContexts* contexts);
 
   // The evaluator of every attempt of an installed assertion that saves
-  // nothing, whose closure the procedure beginning them made once in `box`;
+  // nothing, whose closure the design's activation made once in `box`;
   // the box is ended here as a block of this storage.
   void Bind(OwnedClosure<support::AttemptClosureSignature> box);
 
@@ -347,7 +348,7 @@ class EvaluationAttempts {
   // decides which arm may run.
   //
   // An installed assertion that saves nothing asks one evaluator for every
-  // attempt, bound once its procedure begins.
+  // attempt, bound as the design activates.
   struct Uninstalled {};
   struct Installed {
     RuntimeEffects* effects;
@@ -364,7 +365,7 @@ class EvaluationAttempts {
   // The statement a settled attempt's answer selected, which runs in the
   // Reactive region of now as an execution of no lineage drawing from what
   // the procedure deciding it hands over (LRM 16.14.1): the one that queued
-  // the attempt's instance, or the assertion's own process.
+  // the attempt's instance, or the process of a clock ticking where it settled.
   struct SelectedStatement {
     std::optional<Evaluator> own;
     support::AttemptEvent event;
@@ -373,7 +374,7 @@ class EvaluationAttempts {
 
   // How the attempts are carried, which the program decides as the storage is
   // activated, and for a static assertion, which every attempt is one
-  // obligation of, its procedure's binding of the evaluator they share. An
+  // obligation of, the binding of the evaluator they share. An
   // attempt of a one-tick property is answered as it begins and leaves nothing
   // in flight; pending obligations keep a static assertion's attempts as the
   // ticks they began at; every other attempt in flight runs an evaluation of

@@ -481,27 +481,27 @@ not teach the engine the construct. Which region set a thread runs in is not suc
 standard places a thread by it as it places one by time (LRM 24.3.1), so it is part of the
 placement, chosen where the placement is and never read by the dispatch. Nor is where a satisfied
 wait places an execution: in the Active region of its set, as every thread is; in the Observed
-region, where a concurrent assertion's process evaluates each tick of its clock (LRM 4.4.2.5, 16.5);
-or at the occurrence itself, once every wait it reached has been asked and before the execution that
-made it occur goes on, which is where Lyra takes a clocking block's samples, as its event is
-processed (LRM 14.13), and how a covergroup is sampled on its event (LRM 19.3). It is held beside
-the region set, chosen where the execution is started and passed on to nothing it starts, and read
-by the one verb that wakes; an asynchronous runtime holds the same choice in the same place, as the
-dispatcher of a coroutine's context, one of which resumes a coroutine in whatever resumed it. The
-executions an occurrence wakes there run, of those waiting on one part, in the order their waits
-enrolled on it, which stopping at a wait again never changes, and a wait first made from inside the
-occurrence enrols behind every one already there, so executions that began to wait in some order
-keep that order across every occurrence they wait out; the placements they then make into one region
-of one slot run in the order made. A clocking block's drives rely on exactly this to land, of those
-maturing together, in the order they were made (LRM 14.16.2;
-[verification_constructs.md](verification_constructs.md)). Running it only once the waits have all
-been asked is what an event library does when it copies its listeners before calling them: no code
-of the design runs while the list it was reached through is walked. What follows a place it does not
-show -- a driver giving a net the whole of an object the net does not show, or the storage standing
-for a place while a procedural continuous assignment covers part of it -- writes there too, before
-any execution the occurrence woke: its write is an update of its own, so a wait the occurrence
-reached judges the occurrence by what it left, an `iff` included (LRM 9.4.2.3), and everything run
-at it reads what follows from it.
+region, where a clocking event's process runs what its concurrent assertions evaluate at each tick
+(LRM 4.4.2.5, 16.5); or at the occurrence itself, once every wait it reached has been asked and
+before the execution that made it occur goes on, which is where Lyra takes a clocking block's
+samples, as its event is processed (LRM 14.13), and how a covergroup is sampled on its event (LRM
+19.3). It is held beside the region set, chosen where the execution is started and passed on to
+nothing it starts, and read by the one verb that wakes; an asynchronous runtime holds the same
+choice in the same place, as the dispatcher of a coroutine's context, one of which resumes a
+coroutine in whatever resumed it. The executions an occurrence wakes there run, of those waiting on
+one part, in the order their waits enrolled on it, which stopping at a wait again never changes, and
+a wait first made from inside the occurrence enrols behind every one already there, so executions
+that began to wait in some order keep that order across every occurrence they wait out; the
+placements they then make into one region of one slot run in the order made. A clocking block's
+drives rely on exactly this to land, of those maturing together, in the order they were made (LRM
+14.16.2; [verification_constructs.md](verification_constructs.md)). Running it only once the waits
+have all been asked is what an event library does when it copies its listeners before calling them:
+no code of the design runs while the list it was reached through is walked. What follows a place it
+does not show -- a driver giving a net the whole of an object the net does not show, or the storage
+standing for a place while a procedural continuous assignment covers part of it -- writes there too,
+before any execution the occurrence woke: its write is an update of its own, so a wait the
+occurrence reached judges the occurrence by what it left, an `iff` included (LRM 9.4.2.3), and
+everything run at it reads what follows from it.
 
 ## Deferred work is a closure submit, not a suspension
 
@@ -1181,18 +1181,20 @@ each kind to its count, the shape of the compiler's own `--stats-file`; `held` h
 `run`, `procedures`, `randomize_calls` and `scopes` hold what each owner used. A `randomize()` is
 named by its file, line and column. A procedure is named by its scope, by what the source writes it
 as, and by the place that is written. One construct of one instance may run as several procedures,
-as an assertion is evaluated by one and acted on by another when the run ends; each has a row, and
-those rows name the same text, since it is the text a reader looks for. What it is written as is the
+as what an assertion tests between ticks is watched by one and its statement run by another; each
+has a row, and those rows name the same text, since it is the text a reader looks for. What a
+clocking event has evaluated at its ticks -- the assertions of the scope under it and the histories
+of its sampled value functions (LRM 16.5, 16.9.3) -- is one procedure and one row, named by the
+event, and a statement one of those assertions runs is the assertion's. What it is written as is the
 construct, in the standard's words -- an `always_ff` procedure, a continuous assignment, an `and`
 gate, a clocking block, an `assert property` -- and the name the source gives it, a gate's or a
 clocking block's or the label of an assertion (LRM 16.14, 39.3.2), empty where it gives none. A
 procedure the tool keeps for text that writes none is named by that text: the drive across a port
 connection, placed at the expression it connects or at the port's name or `.*` standing for one (LRM
-23.3.2), what `unconnected_drive` pulls an unconnected input to (LRM 22.9), and a sampled value
-function's history (LRM 16.9.3). Each description is a constant of the unit, shared by every
-instance and by every procedure written the same, and a procedure holds only its address.
-`tools/trace/report.py` reads and compares either file. A file it cannot write fails the run as the
-tool's failure.
+23.3.2), and what `unconnected_drive` pulls an unconnected input to (LRM 22.9). Each description is
+a constant of the unit, shared by every instance and by every procedure written the same, and a
+procedure holds only its address. `tools/trace/report.py` reads and compares either file. A file it
+cannot write fails the run as the tool's failure.
 
 Only a program built to count carries any counting, because a count is work on every event
 ([building_a_program.md](building_a_program.md)), and nothing the engine decides reads any of it.

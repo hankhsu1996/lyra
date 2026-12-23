@@ -10,6 +10,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <variant>
@@ -102,7 +103,7 @@ constexpr auto TurnOf(support::StartKind kind) -> std::size_t {
   switch (kind) {
     case support::StartKind::kAlwaysWaitingFirst:
     case support::StartKind::kObserver:
-    case support::StartKind::kPropertyEvaluator:
+    case support::StartKind::kClockingEventEvaluator:
       return 0;
     case support::StartKind::kContinuousDriver:
       return 1;
@@ -365,10 +366,14 @@ class Runtime final : public RuntimeEffects {
     return ProcedureId{.value = ++procedures_made_};
   }
 
-  // A procedure made now, numbered so, which the run keeps until it ends:
-  // `scope` is what a report raised while it runs names, `written_at` where
-  // the source writes it, and `description` what it writes it as.
-  [[nodiscard]] auto MakeProcedure(
+  // Keeps `procedure`, which is no reaction, until the run ends.
+  [[nodiscard]] auto KeepProcedure(const ProcedureContext& procedure)
+      -> ProcedureRef;
+
+  // The procedure an assertion's action runs as where no procedure of the
+  // source decided it, made as the first of its actions runs and the same for
+  // every later one, so what an assertion runs again and again holds no more.
+  [[nodiscard]] auto ProcedureOfAction(
       Scope* scope, base::SourceLocation written_at,
       const abi::ProcedureDescription* description) -> ProcedureRef;
 
@@ -598,6 +603,14 @@ class Runtime final : public RuntimeEffects {
   // effect -- so it outlives all of them, and a run stopped from outside reads
   // a whole one however late it is asked.
   std::deque<ProcedureContext> procedures_;
+  // Those an assertion's actions run as, by the scope the assertion stands in,
+  // where it is written -- line, column and file -- and what it is written as.
+  std::map<
+      std::tuple<
+          const Scope*, std::uint32_t, std::uint32_t, std::string_view,
+          const abi::ProcedureDescription*>,
+      ProcedureRef>
+      action_procedures_;
   // Where every deferred effect of the run gets its bytes, whichever slot and
   // region holds it, and every original an interval keeps, so it
   // outlives every slot and every place.
@@ -783,14 +796,14 @@ void RegisterReaction(
 
 // Where a static process of `kind` is placed once what it waits for is
 // satisfied: inside the occurrence where it is an observer (LRM 14.7), in the
-// Observed region where it evaluates a property (LRM 4.4.2.5), and in the
-// Active region of its region set otherwise.
+// Observed region where it runs what a clocking event has evaluated (LRM
+// 4.4.2.5), and in the Active region of its region set otherwise.
 [[nodiscard]] constexpr auto WakePlacementOf(support::StartKind kind) noexcept
     -> WakePlacement {
   switch (kind) {
     case support::StartKind::kObserver:
       return WakePlacement::kAtTheOccurrence;
-    case support::StartKind::kPropertyEvaluator:
+    case support::StartKind::kClockingEventEvaluator:
       return WakePlacement::kObservedRegion;
     case support::StartKind::kInitialProcedure:
     case support::StartKind::kAlwaysWaitingFirst:

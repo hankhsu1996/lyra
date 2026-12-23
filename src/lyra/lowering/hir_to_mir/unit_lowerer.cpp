@@ -39,6 +39,7 @@
 #include "lyra/lowering/hir_to_mir/class_code.hpp"
 #include "lyra/lowering/hir_to_mir/class_decl_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/class_definition.hpp"
+#include "lyra/lowering/hir_to_mir/clocking_event_processes.hpp"
 #include "lyra/lowering/hir_to_mir/covergroup_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/declared_initial_value.hpp"
 #include "lyra/lowering/hir_to_mir/declared_scope.hpp"
@@ -1355,40 +1356,42 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
   if (Reported()) return std::nullopt;
 
   // What a sampled value function of the namespace's code keeps (LRM 16.9.3)
-  // is kept by a process with nothing to run on, since the namespace has no
-  // instance, which the design root starts. Its history is filled once what
-  // the namespace's code samples is armed, as an instance arms its own.
+  // is kept by the process of its clocking event, which the design root starts
+  // and which has nothing to run on, since the namespace has no instance. Its
+  // history is filled once what the namespace's code samples is armed, as an
+  // instance arms its own.
+  ClockingEventProcesses clocked(*this, namespace_frame);
   std::vector<mir::Stmt> fills;
-  const auto start_samplers =
-      [&](std::vector<diag::Result<HistorySampler>> samplers) {
-        for (diag::Result<HistorySampler>& sampler : samplers) {
-          if (!sampler) {
-            Report(std::move(sampler.error()));
-            continue;
-          }
-          const mir::CallableId body = unit_.TakeNamespaceCallable();
-          unit_.StateCallable(body, std::move(sampler->code));
-          AppendDesignRootProcessRegistration(
-              *this, activate_frame, body, sampler->written_at);
-          fills.push_back(std::move(sampler->fill));
-        }
-      };
+  const auto take_fills = [&](std::vector<diag::Result<mir::Stmt>> kept) {
+    for (diag::Result<mir::Stmt>& fill : kept) {
+      if (!fill) {
+        Report(std::move(fill.error()));
+        continue;
+      }
+      fills.push_back(*std::move(fill));
+    }
+  };
   for (const hir::StructuralSubroutineId id :
        scope.structural_subroutines.Ids()) {
     const hir::SubroutineDecl& src = scope.structural_subroutines.Get(id);
     ProcessLowerer reader(
         *this, nullptr, src.body, src.root_stmt, namespace_frame,
         package_scopes, subroutine_statics.Get(id));
-    start_samplers(
-        KeepSampledHistories(reader, namespace_frame, activate_frame));
+    take_fills(KeepSampledHistories(reader, clocked, activate_frame));
   }
   for (const ClassDeclLowerer& class_lowerer : class_lowerers) {
-    start_samplers(
-        class_lowerer.KeepSampledHistories(namespace_frame, activate_frame));
+    take_fills(class_lowerer.KeepSampledHistories(
+        namespace_frame, clocked, activate_frame));
   }
   for (const CovergroupLowerer& covergroup_lowerer : covergroup_lowerers) {
-    start_samplers(covergroup_lowerer.KeepSampledHistories(
-        namespace_frame, activate_frame));
+    take_fills(covergroup_lowerer.KeepSampledHistories(
+        namespace_frame, clocked, activate_frame));
+  }
+  for (ClockingEventProcess& process : clocked.Build()) {
+    const mir::CallableId body = unit_.TakeNamespaceCallable();
+    unit_.StateCallable(body, std::move(process.code));
+    AppendDesignRootProcessRegistration(
+        *this, activate_frame, body, process.written_at);
   }
   const StructuralScopeLowerer scope_lowerer(*this, scope);
   ArmSampledPlaces(scope_lowerer, activate_frame, sampled_places);

@@ -16,7 +16,6 @@
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
-#include "lyra/lowering/hir_to_mir/closure_builder.hpp"
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/kept_piece.hpp"
@@ -24,17 +23,13 @@
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
-#include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
-#include "lyra/lowering/hir_to_mir/statement/timing.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
-#include "lyra/lowering/hir_to_mir/synthesized_body.hpp"
 #include "lyra/lowering/hir_to_mir/unit_object_access.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
-#include "lyra/support/callable_bounds.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -248,81 +243,45 @@ void AppendHistoryCall(
                   std::move(arguments), unit.builtins.void_type))});
 }
 
-// The process keeping one history. LRM 14.7 already describes the sampling
-// agent as an always procedure -- one copy per instance of the scope declaring
-// it -- and a history has to record every tick of its clock whether or not
-// anything is reading it, so it is lowered as one.
+// Has each tick of the clock of the sampled value function `id` record what
+// the function keeps, whether or not anything reads it there. A history owes
+// nothing before the first tick, since it starts out full of the default
+// sampled value the standard asks for until then (LRM 16.9.3).
 template <ExprLowerer Lowerer>
-auto LowerSampler(Lowerer& reader, const WalkFrame& ctor_frame, hir::ExprId id)
-    -> diag::Result<mir::CallableCode> {
+auto RecordAtEachTick(
+    Lowerer& reader, ClockingEventProcesses& processes, hir::ExprId id)
+    -> diag::Result<void> {
   mir::CompilationUnit& unit = reader.Owner().Unit();
   const hir::Expr& call = reader.HirExprs().Get(id);
-  const std::vector<KeptPiece> kept = reader.Histories().PiecesOf(id);
-  // What runs it is what `ctor_frame` stands on, whichever of its bodies reads
-  // the history.
-  return ScopeExecution(
-      reader.Owner(), ctor_frame, call.span,
-      [&](const WalkFrame& body_frame) -> diag::Result<void> {
-        mir::Builder body_block = body_frame.Builder();
-        // The tick comes first. A continuous assignment evaluates before its
-        // first wait because it owes a value at time zero; a history owes
-        // none, because it was installed full of the default sampled value
-        // the standard asks for until a tick has happened (LRM 16.9.3).
-        auto wait_or = BuildEventWaitStmt(
-            reader, body_frame, body_block, *SampledClockOf(call));
-        if (!wait_or) return std::unexpected(std::move(wait_or.error()));
-        body_block.AppendStmt(*std::move(wait_or));
-
-        // What the tick settles is taken here rather than where the answer is
-        // used, and recorded in the Postponed region of this same time step,
-        // so the tick a reader in this step sees is never this one -- which is
-        // what makes "strictly prior" hold by construction rather than by
-        // anyone's ordering.
-        ClosureBuilder closure(unit, body_frame, support::ClosureKind::kFn);
-        for (const KeptPiece& piece : kept) {
-          const mir::ExprId cell = closure.Body().Add(
-              reader.Histories().CellOf(unit, closure.Frame(), id, piece));
-          auto recorded = std::visit(
-              Overloaded{
-                  [&](const KeptAsValue&) -> diag::Result<void> {
-                    auto settled_or = KeptValue(reader, body_frame, piece);
-                    if (!settled_or) {
-                      return std::unexpected(std::move(settled_or.error()));
-                    }
-                    const mir::ExprId captured = SnapshotValueIntoClosure(
-                        reader.Owner(), body_frame, closure, *settled_or);
-                    AppendHistoryCall(
-                        unit, closure.Body(),
-                        support::BuiltinFn::kSampledHistoryPush, cell,
-                        {captured});
-                    return {};
-                  },
-                  // Each member is taken whole where the tick settles, and
-                  // what was taken recorded with the rest.
-                  [&](const MemberOfEveryScope&) -> diag::Result<void> {
-                    AppendHistoryCall(
-                        unit, body_block,
-                        support::BuiltinFn::kSampledHistoriesTake,
-                        body_block.Add(reader.Histories().CellOf(
-                            unit, body_frame, id, piece)),
-                        {});
-                    AppendHistoryCall(
-                        unit, closure.Body(),
-                        support::BuiltinFn::kSampledHistoriesCommit, cell, {});
-                    return {};
-                  }},
-              piece.kept_as);
-          if (!recorded) return std::unexpected(std::move(recorded.error()));
-        }
-        mir::Expr keeper = BuildRegionEffectsCallExpr(
-            reader.Owner(), body_block, support::BuiltinFn::kPostponedEffects);
-        body_block.AppendStmt(
-            mir::ExprStmt{
-                .expr = body_block.Add(BuildEmplacedClosure(
-                    unit, body_frame, std::move(keeper),
-                    closure.BuildVoid()))});
-        return {};
-      });
+  auto tick_or = processes.AtTick(reader, *SampledClockOf(call));
+  if (!tick_or) return std::unexpected(std::move(tick_or.error()));
+  const WalkFrame tick = tick_or->WithSpan(call.span);
+  mir::Builder ticked = tick.Builder();
+  for (const KeptPiece& piece : reader.Histories().PiecesOf(id)) {
+    const mir::ExprId cell =
+        ticked.Add(reader.Histories().CellOf(unit, tick, id, piece));
+    auto recorded = std::visit(
+        Overloaded{
+            [&](const KeptAsValue&) -> diag::Result<void> {
+              auto settled_or = KeptValue(reader, tick, piece);
+              if (!settled_or) {
+                return std::unexpected(std::move(settled_or.error()));
+              }
+              AppendHistoryCall(
+                  unit, ticked, support::BuiltinFn::kSampledHistoryPush, cell,
+                  {*settled_or});
+              return {};
+            },
+            [&](const MemberOfEveryScope&) -> diag::Result<void> {
+              AppendHistoryCall(
+                  unit, ticked, support::BuiltinFn::kSampledHistoriesPush, cell,
+                  {});
+              return {};
+            }},
+        piece.kept_as);
+    if (!recorded) return std::unexpected(std::move(recorded.error()));
+  }
+  return {};
 }
 
 // Sizes the history of variables `cell` holds for `piece`, read `depth` ticks
@@ -457,10 +416,9 @@ void ArmSampledPlaces(
 
 template <ExprLowerer Lowerer>
 auto KeepSampledHistories(
-    Lowerer& reader, const WalkFrame& ctor_frame,
-    const WalkFrame& activate_frame)
-    -> std::vector<diag::Result<HistorySampler>> {
-  std::vector<diag::Result<HistorySampler>> samplers;
+    Lowerer& reader, ClockingEventProcesses& processes,
+    const WalkFrame& activate_frame) -> std::vector<diag::Result<mir::Stmt>> {
+  std::vector<diag::Result<mir::Stmt>> fills;
   // A history kept through another reads that one's, so each is filled after
   // the histories of the calls inside its operand, which the arena holds
   // before it.
@@ -469,8 +427,7 @@ auto KeepSampledHistories(
     const diag::FailureContext at(reader.HirExprs().Get(id).span);
     const std::vector<KeptPiece> kept = reader.Histories().PiecesOf(id);
     // An operand keeping no piece reads only what answers as it is now, at
-    // every tick alike (LRM 16.5.1), so nothing has a tick to record and no
-    // process runs for it.
+    // every tick alike (LRM 16.5.1), so it has no tick to record.
     if (kept.empty()) continue;
     for (const KeptPiece& piece : kept) {
       for (const hir::ExprId inner : piece.through) {
@@ -482,23 +439,18 @@ auto KeepSampledHistories(
       }
     }
     filled.push_back(id);
-    auto sampler_or = LowerSampler(reader, ctor_frame, id);
-    if (!sampler_or) {
-      samplers.emplace_back(std::unexpected(std::move(sampler_or.error())));
+    if (auto recorded = RecordAtEachTick(reader, processes, id); !recorded) {
+      fills.emplace_back(std::unexpected(std::move(recorded.error())));
       continue;
     }
     BlockBuilder fill(activate_frame);
     if (auto installed = InstallHistory(reader, fill.Frame(), id); !installed) {
-      samplers.emplace_back(std::unexpected(std::move(installed.error())));
+      fills.emplace_back(std::unexpected(std::move(installed.error())));
       continue;
     }
-    samplers.emplace_back(
-        HistorySampler{
-            .code = *std::move(sampler_or),
-            .fill = fill.BuildStatement(),
-            .written_at = reader.HirExprs().Get(id).span});
+    fills.emplace_back(fill.BuildStatement());
   }
-  return samplers;
+  return fills;
 }
 
 template <ExprLowerer Lowerer>
@@ -598,11 +550,11 @@ auto LowerValueChangeCall(
 }
 
 template auto KeepSampledHistories(
-    ProcessLowerer&, const WalkFrame&, const WalkFrame&)
-    -> std::vector<diag::Result<HistorySampler>>;
+    ProcessLowerer&, ClockingEventProcesses&, const WalkFrame&)
+    -> std::vector<diag::Result<mir::Stmt>>;
 template auto KeepSampledHistories(
-    const StructuralScopeLowerer&, const WalkFrame&, const WalkFrame&)
-    -> std::vector<diag::Result<HistorySampler>>;
+    const StructuralScopeLowerer&, ClockingEventProcesses&, const WalkFrame&)
+    -> std::vector<diag::Result<mir::Stmt>>;
 template auto ReadOfKeptPiece(
     ProcessLowerer&, const hir::Expr&, const WalkFrame&)
     -> std::optional<diag::Result<mir::Expr>>;
