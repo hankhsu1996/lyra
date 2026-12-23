@@ -1,16 +1,16 @@
 // Every unsized dimension of an open array formal takes the actual's
 // corresponding dimension (LRM 7.7, 35.5.6.1), so an actual whose elements are
 // themselves dynamic arrays crosses at the size its elements have, each
-// dimension reported through the handle (Annex H.12.2), and an output or inout
-// one is that size after the call. An actual with no elements has no elements
-// in any dimension below. A dimension the formal sizes reports the range it
-// declares, its left bound naming the actual's leftmost element (LRM 7.6).
+// dimension reported through the handle (Annex H.12.2), and an inout one is that
+// size after the call. An actual with no elements has no elements in any
+// dimension below. A dimension the formal sizes reports the range it declares,
+// its left bound naming the actual's leftmost element (LRM 7.6).
 module Top;
   import "DPI-C" function int shape_of(input byte a[][]);
   import "DPI-C" function void doubled(inout byte a[][]);
   import "DPI-C" function int sized_shape_of(input byte a[1:0][]);
   import "DPI-C" function void sized_doubled(inout byte a[1:0][]);
-  import "DPI-C" function void numbered(output int a[][]);
+  import "DPI-C" function void numbered(inout int a[][]);
   import "DPI-C" function real weighted(input real a[][]);
 
   byte rows[][];

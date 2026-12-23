@@ -1503,12 +1503,9 @@ auto UnitLowerer::InternDeclaredType(const slang::ast::Symbol& holder)
   if (const auto* offered = holder.as_if<slang::ast::ModportPortSymbol>()) {
     return InternType(offered->getType(), span);
   }
-  if (const auto* formal = holder.as_if<slang::ast::FormalArgumentSymbol>()) {
-    return InternType(formal->getType(), span);
-  }
   throw InternalError(
-      "UnitLowerer::InternDeclaredType: only a port, a name a view offers and "
-      "a formal hold an expression another unit asks this one to evaluate");
+      "UnitLowerer::InternDeclaredType: only a port and a name a view offers "
+      "declare a type here");
 }
 
 auto UnitLowerer::LookupSubroutineBinding(

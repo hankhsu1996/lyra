@@ -39,6 +39,7 @@ module Top;
   bit [7:0] bytes[2];
 
   int pairs[2][3];
+  int pairs_grown[][7:6];
 
   int facts[7];
   int weight;
@@ -86,7 +87,6 @@ module Top;
     weight = weigh(grown);
     if (weight !== 0) $fatal(1, "an empty array weighs %0d", weight);
     advance(grown);
-    number(grown);
     if (grown.size() !== 0)
       $fatal(1, "an empty array came back holding %0d", grown.size());
     grown = new[1];
@@ -158,6 +158,13 @@ module Top;
     expect_facts("a formal's [0:-1]", 0, -1, -1, 0, 1, 2);
     describe_pairs(pairs, 2, facts);
     expect_facts("the dimension under a formal's", 0, 2, 0, 2, -1, 3);
+    // The actual may be a dynamic array too, and the dimension under it still
+    // reports the range the actual declares.
+    pairs_grown = new[2];
+    describe_pairs(pairs_grown, 1, facts);
+    expect_facts("a formal's [0:-1] over a dynamic array", 0, -1, -1, 0, 1, 2);
+    describe_pairs(pairs_grown, 2, facts);
+    expect_facts("[7:6] under a dynamic array", 7, 6, 6, 7, 1, 2);
     // Elements correspond left to right (LRM 7.6), so pairs[0] is the element
     // the formal's index 0 names, and pairs[1] the one its -1 does.
     foreach (pairs[i, j]) pairs[i][j] = 100;

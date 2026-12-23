@@ -1066,7 +1066,11 @@ auto UnitLowerer::InternDefaultType(
     -> diag::Result<hir::TypeId> {
   switch (ParamDirectionOf(formal)) {
     case hir::ParamDirection::kInput:
-      return InternType(formal.getType(), span);
+      // An open array crosses at its actual's type, a default's included
+      // (LRM 35.6.1.1).
+      return HoldsOpenArray(formal.getType())
+                 ? InternExpressionType(DefaultExpressionOf(formal), span)
+                 : InternType(formal.getType(), span);
     case hir::ParamDirection::kOutput:
     case hir::ParamDirection::kInOut:
     case hir::ParamDirection::kRef:

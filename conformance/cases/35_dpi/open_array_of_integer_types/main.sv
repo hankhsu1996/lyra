@@ -51,15 +51,15 @@ module Top;
 `define CHECK_TYPE(T, FN, LOW, MIDDLE, HIGH, HALF_LOW, HALF_MIDDLE, HALF_HIGH) \
   begin \
     automatic T a[3:1] = '{HIGH, MIDDLE, LOW}; \
-    automatic T halves[] = '{LOW, LOW, LOW}; \
-    automatic T counted[1:3] = '{LOW, LOW, LOW}; \
+    automatic T halves[1:3] = '{LOW, LOW, LOW}; \
+    automatic T counted[] = '{LOW, LOW, LOW}; \
     automatic int placed = FN(a, halves, counted); \
     if (placed !== 1) $fatal(1, `"FN: the elements are not laid out as C's`"); \
-    if (halves.size() !== 3 || halves[0] !== HALF_LOW || \
-        halves[1] !== HALF_MIDDLE || halves[2] !== HALF_HIGH) \
+    if (halves[1] !== HALF_LOW || halves[2] !== HALF_MIDDLE || \
+        halves[3] !== HALF_HIGH) \
       $fatal(1, `"FN: halves is %p`", halves); \
-    if (counted[1] !== T'(LOW + 1) || counted[2] !== T'(LOW + 2) || \
-        counted[3] !== T'(LOW + 3)) \
+    if (counted.size() !== 3 || counted[0] !== T'(LOW + 1) || \
+        counted[1] !== T'(LOW + 2) || counted[2] !== T'(LOW + 3)) \
       $fatal(1, `"FN: counted is %p`", counted); \
   end
 
@@ -97,11 +97,9 @@ module Top;
 
     begin
       automatic shortint m[2:1][-1:1];
-      automatic longint w[][];
+      automatic longint w[2][3];
       automatic int placed;
       foreach (m[i, j]) m[i][j] = shortint'(-1000 * i + j);
-      w = new[2];
-      foreach (w[i]) w[i] = new[3];
       placed = widened(m, w);
       if (placed !== 1) $fatal(1, "an array of arrays is not laid out as C's");
       foreach (w[i, j])

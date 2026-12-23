@@ -193,9 +193,9 @@ auto EvaluatorParametersOf(
 auto EvaluatorParamDirectionOf(const slang::ast::FormalArgumentSymbol& formal)
     -> hir::ParamDirection;
 
-// What `formal`'s default evaluates: the expression the front end bound, or the
-// place it binds, which is the left side of the assignment the front end writes
-// for a formal copied back to its actual.
+// What `formal`'s default evaluates: the value a call that omits it passes, or
+// the place a formal copied back to its actual binds. An open array's is at the
+// type of the expression the source wrote, any other value at the formal's.
 auto DefaultExpressionOf(const slang::ast::FormalArgumentSymbol& formal)
     -> const slang::ast::Expression&;
 

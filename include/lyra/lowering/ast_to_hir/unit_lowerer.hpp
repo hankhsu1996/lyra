@@ -1509,12 +1509,11 @@ class UnitLowerer {
   [[nodiscard]] auto FindEvaluator(const slang::ast::Expression& evaluated)
       const -> std::optional<hir::StructuralSubroutineId>;
 
-  // The type a port (LRM 23.2.2), a name a view offers or a formal declares,
-  // which for the name is the self-determined type of the expression it was
-  // written with (LRM 25.5.4). A unit reading the name places its selects by
-  // that range, so what crosses for it -- the value an evaluator returns, or
-  // the place a view names -- has this type, whatever its expression yields;
-  // a formal's default is a value of the formal's type (LRM 13.5.3).
+  // The type a port (LRM 23.2.2) or a name a view offers declares, which for
+  // the name is the self-determined type of the expression it was written with
+  // (LRM 25.5.4). A unit reading the name places its selects by that range, so
+  // what crosses for it -- the value an evaluator returns, or the place a view
+  // names -- has this type, whatever its expression yields.
   auto InternDeclaredType(const slang::ast::Symbol& holder)
       -> diag::Result<hir::TypeId>;
 

@@ -205,6 +205,15 @@ dynamic array's or a queue's as `[0:size-1]` with its size read as the call begi
 35.6.1.1), and an open packed width from the actual's element type. Each unsized dimension reports
 the actual's range and each sized one its declared range, unnormalized (Annex H.7.5, H.7.6).
 
+**An actual has a type of its own, however it is written.** An unsized unpacked dimension follows
+the rules of a dynamic array formal (LRM 7.7), so an array keeps the type it was declared with, and
+an expression that takes its type from its target -- an assignment pattern, an unpacked array or a
+streaming concatenation, a string literal -- is a value whose unsized unpacked dimensions are
+dynamic arrays. An unsized packed dimension gives such an expression's elements no width, so an
+assignment pattern there is an error. The front end settles both. A default a call leaves the formal
+to is an actual too (LRM 13.5.3), so it is evaluated and crosses at the type of the expression the
+declaration wrote, where any other `input` formal's default is evaluated at the formal's type.
+
 **A dimension is told to the runtime as its left bound, its right bound and the way it runs.** The C
 queries have the semantics of the language's own (Annex H.12.2), where the left bound, the right one
 and the increment are stated for the kind of array and the low bound, the high one and the size

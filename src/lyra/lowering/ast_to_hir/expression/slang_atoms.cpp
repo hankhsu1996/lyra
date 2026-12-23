@@ -396,18 +396,16 @@ auto HoldsOpenArray(const slang::ast::Type& type) -> bool {
   return layer->kind == slang::ast::SymbolKind::DPIOpenArrayType;
 }
 
-auto OpenArrayActual(const slang::ast::Expression& expr)
-    -> const slang::ast::Expression* {
-  if (expr.kind != slang::ast::ExpressionKind::Conversion ||
-      !HoldsOpenArray(*expr.type)) {
-    return nullptr;
-  }
+auto ActualAsWritten(const slang::ast::Expression& expr)
+    -> const slang::ast::Expression& {
+  const slang::ast::Expression* place = ArgLValue(expr);
+  if (place != nullptr) return *place;
   const slang::ast::Expression* actual = &expr;
   while (actual->kind == slang::ast::ExpressionKind::Conversion &&
          HoldsOpenArray(*actual->type)) {
     actual = &actual->as<slang::ast::ConversionExpression>().operand();
   }
-  return actual;
+  return *actual;
 }
 
 auto CompoundExpansionOf(const slang::ast::Expression& slang_expanded_rhs)
