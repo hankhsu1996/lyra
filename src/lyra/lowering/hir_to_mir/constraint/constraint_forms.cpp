@@ -405,8 +405,8 @@ auto LowerConstraintInto(
           },
           // LRM 18.5.13.2: a soft constraint names what its own expression
           // reads, never the condition it is under. One whose expression is
-          // false is never kept, and one that cannot be evaluated fails the
-          // call (LRM 18.5.12), so either is stated no further.
+          // false still asks that its condition be false (LRM 18.5.13), so it
+          // is stated like any other.
           [&](const hir::ExpressionConstraint& c) -> diag::Result<void> {
             // Each conjunct is evaluated where none before it is held false,
             // and where one is, the conjunction is false whatever the others
@@ -442,18 +442,12 @@ auto LowerConstraintInto(
             if (!term) return std::unexpected(std::move(term.error()));
             const mir::LocalId held =
                 w.Bind(w.Unit().builtins.machine_int64, *term);
-            return WhereAdmitted(
-                w, held, [&](const ConstraintWriter& at) -> diag::Result<void> {
-                  std::vector<mir::LocalId> named;
-                  if (auto r = NamedDirectly(at, c.condition, named); !r) {
-                    return r;
-                  }
-                  at.Effect(
-                      BuiltinFn::kConstraintPrefer,
-                      {Guarded(at, guard, at.ReadTerm(held)),
-                       PrimaryList(at, named)});
-                  return {};
-                });
+            std::vector<mir::LocalId> named;
+            if (auto r = NamedDirectly(w, c.condition, named); !r) return r;
+            w.Effect(
+                BuiltinFn::kConstraintPrefer,
+                {Guarded(w, guard, w.ReadTerm(held)), PrimaryList(w, named)});
+            return {};
           },
           // LRM 18.5.3: each item's bounds at the subject's width, compared
           // as the subject is, and its weight as the value it reads. A soft
@@ -461,31 +455,11 @@ auto LowerConstraintInto(
           [&](const hir::DistConstraint& c) -> diag::Result<void> {
             auto subject = TermOf(w, c.subject);
             if (!subject) return std::unexpected(std::move(subject.error()));
-            std::vector<mir::ExprId> operands{
-                *subject, GuardTerm(w, guard), w.Bool(IsSigned(w, c.subject))};
-            if (c.is_soft) {
-              std::vector<hir::ExprId> read{c.subject};
-              for (const hir::DistItem& item : c.items) {
-                read.push_back(item.value);
-                if (item.weight.has_value()) read.push_back(*item.weight);
-              }
-              if (c.default_weight.has_value()) {
-                read.push_back(*c.default_weight);
-              }
-              std::vector<mir::LocalId> named;
-              for (const hir::ExprId expr : read) {
-                if (auto r = NamedDirectly(w, expr, named); !r) {
-                  return r;
-                }
-              }
-              operands.push_back(PrimaryList(w, named));
-            }
             const mir::LocalId distribution = w.Bind(
                 w.Unit().builtins.machine_int64,
                 w.Term(
-                    c.is_soft ? BuiltinFn::kConstraintSoftDistribution
-                              : BuiltinFn::kConstraintDistribution,
-                    std::move(operands)));
+                    BuiltinFn::kConstraintDistribution,
+                    {*subject, w.Bool(IsSigned(w, c.subject))}));
             const auto weight_of = [&](std::optional<hir::ExprId> weight)
                 -> diag::Result<mir::ExprId> {
               return weight.has_value()
@@ -509,6 +483,28 @@ auto LowerConstraintInto(
                   BuiltinFn::kConstraintDistributionDefault,
                   {w.ReadTerm(distribution), *weight});
             }
+            if (!c.is_soft) {
+              w.Effect(
+                  BuiltinFn::kConstraintDistributionRequire,
+                  {w.ReadTerm(distribution), GuardTerm(w, guard)});
+              return {};
+            }
+            std::vector<hir::ExprId> read{c.subject};
+            for (const hir::DistItem& item : c.items) {
+              read.push_back(item.value);
+              if (item.weight.has_value()) read.push_back(*item.weight);
+            }
+            if (c.default_weight.has_value()) {
+              read.push_back(*c.default_weight);
+            }
+            std::vector<mir::LocalId> named;
+            for (const hir::ExprId expr : read) {
+              if (auto r = NamedDirectly(w, expr, named); !r) return r;
+            }
+            w.Effect(
+                BuiltinFn::kConstraintDistributionPrefer,
+                {w.ReadTerm(distribution), GuardTerm(w, guard),
+                 PrimaryList(w, named)});
             return {};
           },
           [&](const hir::ImplicationConstraint& c) -> diag::Result<void> {

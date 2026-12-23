@@ -1608,9 +1608,10 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kConstraintDisableSoft:
     case support::BuiltinFn::kConstraintSolveBefore:
     case support::BuiltinFn::kConstraintDistribution:
-    case support::BuiltinFn::kConstraintSoftDistribution:
     case support::BuiltinFn::kConstraintDistributionItem:
     case support::BuiltinFn::kConstraintDistributionDefault:
+    case support::BuiltinFn::kConstraintDistributionRequire:
+    case support::BuiltinFn::kConstraintDistributionPrefer:
     case support::BuiltinFn::kConstraintUniqueSet:
     case support::BuiltinFn::kConstraintUniqueMember:
     case support::BuiltinFn::kConstraintUniqueRequire:

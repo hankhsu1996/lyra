@@ -1,11 +1,11 @@
 #include "lyra/runtime/constraint_circuit.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -498,40 +498,53 @@ auto ConstraintCircuit::Support(std::span<const CircuitLiteral> roots) const
 }
 
 auto ConstraintCircuit::Evaluate(
-    CircuitLiteral literal, const std::vector<bool>& inputs) const -> bool {
-  const std::array literals{literal};
-  return Evaluate(literals, inputs).front();
-}
-
-auto ConstraintCircuit::Evaluate(
-    std::span<const CircuitLiteral> literals,
-    const std::vector<bool>& inputs) const -> std::vector<bool> {
-  // A gate's inputs are made before it, so one pass in creation order sees
-  // every fanin settled.
+    const CircuitBits& bits, const std::vector<bool>& inputs) const
+    -> std::vector<bool> {
   std::uint32_t last = 0;
-  for (const CircuitLiteral literal : literals) {
-    last = std::max(last, literal.Node());
+  for (const CircuitLiteral bit : bits) {
+    last = std::max(last, bit.Node());
   }
+  std::vector<bool> met(last + 1, false);
   std::vector<bool> value(last + 1, false);
+  std::vector<std::uint32_t> gates;
+  const auto meet = [&](std::uint32_t node) {
+    if (met[node]) {
+      return;
+    }
+    met[node] = true;
+    std::visit(
+        Overloaded{
+            [](const ConstantNode&) {},
+            [&](const PrimaryInput& input) {
+              value[node] = inputs[input.index];
+            },
+            [&](const AndGate&) { gates.push_back(node); }},
+        nodes_[node]);
+  };
+  for (const CircuitLiteral bit : bits) {
+    meet(bit.Node());
+  }
+  std::size_t walked = 0;
+  while (walked < gates.size()) {
+    const auto [left, right] = FaninOf(gates[walked]);
+    ++walked;
+    meet(left.Node());
+    meet(right.Node());
+  }
   const auto holds = [&](CircuitLiteral l) -> bool {
     return value[l.Node()] != l.IsNegated();
   };
-  for (std::uint32_t node = 1; node <= last; ++node) {
-    value[node] = std::visit(
-        Overloaded{
-            [](const ConstantNode&) { return false; },
-            [&](const PrimaryInput& input) -> bool {
-              return inputs[input.index];
-            },
-            [&](const AndGate& gate) {
-              return holds(gate.left) && holds(gate.right);
-            }},
-        nodes_[node]);
+  // A gate is made after the nodes it reads, so in the order made each finds
+  // them settled.
+  std::ranges::sort(gates);
+  for (const std::uint32_t gate : gates) {
+    const auto [left, right] = FaninOf(gate);
+    value[gate] = holds(left) && holds(right);
   }
   std::vector<bool> out;
-  out.reserve(literals.size());
-  for (const CircuitLiteral literal : literals) {
-    out.push_back(holds(literal));
+  out.reserve(bits.size());
+  for (const CircuitLiteral bit : bits) {
+    out.push_back(holds(bit));
   }
   return out;
 }

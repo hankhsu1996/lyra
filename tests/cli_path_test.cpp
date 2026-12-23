@@ -5714,7 +5714,8 @@ TEST(LyraRun, TheRunSaysWhatEachRandomizeCallTookWhenAsked) {
       "  endclass\n"
       "  class Weighed;\n"
       "    rand bit [2:0] a, b;\n"
-      "    constraint c { a dist {0 := 1, [1:7] :/ 3}; a < b; }\n"
+      "    constraint c { a dist {0 := 1, [1:7] :/ 3}; a < b;"
+      " b dist {[1:3] := 1, [4:7] := 2}; soft a > 5; }\n"
       "  endclass\n"
       "  class Sized;\n"
       "    rand bit [7:0] q [];\n"
@@ -5814,12 +5815,12 @@ TEST(LyraRun, TheRunSaysWhatEachRandomizeCallTookWhenAsked) {
     } else if (expected.line == 32 || expected.line == 19) {
       EXPECT_EQ(at->value("diagrams_built", -1), 0) << at->dump(2);
     }
-    // Which item of a distribution can still be had is the solver's to say.
+    // Which item of a distribution can still be had, and whether a soft
+    // constraint can be kept, is the solver's to say: one solver for all that
+    // is asked of variables tied together, however much that is.
     if (expected.line == 34) {
-      EXPECT_GT(at->value("sat_solvers_built", -1), 0) << at->dump(2);
-      EXPECT_GE(
-          at->value("sat_questions", -1), at->value("sat_solvers_built", -1))
-          << at->dump(2);
+      EXPECT_EQ(at->value("sat_solvers_built", -1), 1) << at->dump(2);
+      EXPECT_GE(at->value("sat_questions", -1), 1) << at->dump(2);
     }
   }
 }
@@ -6566,8 +6567,8 @@ TEST(LyraRun, AnErrorInANonblockingEventControlStopsTheProcedure) {
 // code placed for the end (LRM 38.36.3) -- is done when the simulation ends as
 // the language defines an end, a run-time error of the design ending it as
 // `$fatal` does among them. A run the tool cannot carry on, because a time
-// slot never settles or because the design asks for what the tool does not
-// yet carry out, reaches no such end, and does none of it, even where that
+// slot never settles or because the design asks for more than a limit of the
+// tool allows, reaches no such end, and does none of it, even where that
 // happens inside a final procedure.
 TEST(LyraRun, ARunTheToolCannotCarryOnDoesNothingTheEndOwes) {
   const std::string& backend = ThePathName();
@@ -6598,8 +6599,8 @@ TEST(LyraRun, ARunTheToolCannotCarryOnDoesNothingTheEndOwes) {
         dir / "test.sv",
         std::format(
             "class Draw;\n"
-            "  rand bit [3:0] x, y;\n"
-            "  constraint c {{ x dist {{ [0:y] := 1 }}; }}\n"
+            "  rand bit elements[];\n"
+            "  constraint c {{ elements.size() == 400_000; }}\n"
             "endclass\n"
             "class Holder;\n"
             "  int x;\n"
@@ -6663,25 +6664,25 @@ TEST(LyraRun, ARunTheToolCannotCarryOnDoesNothingTheEndOwes) {
     EXPECT_NE(unsettled.stderr_text.find(link), std::string::npos)
         << backend << ": " << unsettled.stderr_text;
   }
-  constexpr std::string_view kNotYet =
-      "error: a distribution whose weight or range a random variable decides "
-      "is not yet supported";
-  const auto not_yet = stopped(
-      "not-yet",
+  constexpr std::string_view kPastTheLimit =
+      "error: the constraints allow a random array 400000 elements long, past "
+      "what the run can count";
+  const auto past_the_limit = stopped(
+      "past-a-limit",
       "  initial begin\n"
       "    static Draw d = new;\n"
       "    void'(d.randomize());\n"
       "  end\n",
-      kNotYet);
-  EXPECT_EQ(not_yet.stdout_text.find("final ran"), std::string::npos)
-      << backend << ": " << not_yet.stdout_text;
+      kPastTheLimit);
+  EXPECT_EQ(past_the_limit.stdout_text.find("final ran"), std::string::npos)
+      << backend << ": " << past_the_limit.stdout_text;
   stopped(
-      "not-yet-in-a-final",
+      "past-a-limit-in-a-final",
       "  final begin\n"
       "    static Draw d = new;\n"
       "    void'(d.randomize());\n"
       "  end\n",
-      kNotYet);
+      kPastTheLimit);
 
   const auto [failed, dir] =
       run("the-designs-error",

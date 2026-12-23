@@ -22,6 +22,7 @@
 #include "lyra/runtime/decision_order.hpp"
 #include "lyra/runtime/independent_draw.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
+#include "lyra/runtime/natural.hpp"
 #include "lyra/runtime/randomization.hpp"
 #include "lyra/runtime/rng.hpp"
 #include "lyra/runtime/run_work.hpp"
@@ -117,9 +118,10 @@ auto ListedAnswersOf(const NumberedCondition& condition)
       read_drawn.push_back(v);
     }
   }
+  ConstraintSat sat(circuit);
+  sat.Require(instantiated);
   std::optional<std::vector<std::vector<bool>>> answers =
-      ConstraintSat(circuit, instantiated)
-          .Answers(read_drawn, kMostAnswersListed);
+      std::move(sat).Answers(read_drawn, kMostAnswersListed);
   if (!answers.has_value()) {
     return std::nullopt;
   }
@@ -253,14 +255,6 @@ ConstraintSampler::ConstraintSampler(
     : circuit_(&circuit), node_budget_(node_budget) {
 }
 
-auto ConstraintSampler::Satisfiable(CircuitLiteral condition) const -> bool {
-  if (condition.IsConstant()) {
-    return condition == kTrueLiteral;
-  }
-  ConstraintSat sat(*circuit_, condition);
-  return sat.Satisfiable({});
-}
-
 auto ConstraintSampler::Draw(
     CircuitLiteral condition, std::span<const std::uint32_t> inputs,
     DrawRng& rng) const -> std::optional<std::vector<bool>> {
@@ -315,15 +309,18 @@ auto ConstraintSampler::Draw(
           },
           [&](const DiagramCoveringAnswers& of)
               -> std::optional<std::vector<bool>> {
-            ConstraintSat sat(draw.circuit, draw.condition);
-            std::vector<std::pair<std::uint32_t, bool>> fixed(
-                draw.inputs.size());
+            ConstraintSat sat(draw.circuit);
+            sat.Require(draw.condition);
+            std::vector<CircuitLiteral> drawn_bits(draw.inputs.size());
             for (int drawn = 0; drawn < kMostDrawsChecked; ++drawn) {
               const std::vector<bool> decided = of.diagram.Draw(rng);
               for (std::size_t i = 0; i < draw.inputs.size(); ++i) {
-                fixed[i] = {draw.inputs[i], decided[level_of_input[i]]};
+                const CircuitLiteral input =
+                    CircuitLiteral::Of(draw.circuit.InputNode(draw.inputs[i]));
+                drawn_bits[i] =
+                    decided[level_of_input[i]] ? input : input.Negated();
               }
-              if (sat.Satisfiable(fixed)) {
+              if (sat.Satisfiable(drawn_bits)) {
                 return asked_where(decided);
               }
             }
@@ -331,6 +328,40 @@ auto ConstraintSampler::Draw(
                 "'randomize' cannot draw uniformly among the values its "
                 "constraints allow within '+{}{}'",
                 RandomizeSettings::kNodeBudgetOption, node_budget_);
+          }},
+      distribution->answers);
+}
+
+auto ConstraintSampler::Count(
+    CircuitLiteral condition, std::span<const std::uint32_t> inputs) const
+    -> std::optional<Natural> {
+  if (condition == kFalseLiteral) {
+    return Natural{};
+  }
+  const std::shared_ptr<const Distribution> distribution =
+      Distributions().FindOrBuild(
+          DistributionKey{
+              .condition =
+                  CanonicalConditionOf(*circuit_, condition, inputs).condition,
+              .node_budget = node_budget_});
+  // Each answer of the inputs left to draw is one answer of those asked about,
+  // the rest being computed from them.
+  return std::visit(
+      Overloaded{
+          [](const DiagramOfAnswers& of) -> std::optional<Natural> {
+            return of.diagram.Count();
+          },
+          [](const ListOfAnswers& of) -> std::optional<Natural> {
+            if (of.answers.empty()) {
+              return Natural{};
+            }
+            // Each bit the condition does not read takes either value.
+            return Natural{of.answers.size()}.ShiftedLeft(
+                of.levels -
+                static_cast<std::uint32_t>(of.answers.front().size()));
+          },
+          [](const DiagramCoveringAnswers&) -> std::optional<Natural> {
+            return std::nullopt;
           }},
       distribution->answers);
 }

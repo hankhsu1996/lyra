@@ -1,0 +1,16 @@
+--- a/src/options.cpp
++++ b/src/options.cpp
+@@ -141,13 +141,6 @@
+   assert (!has ("non-existing-option"));
+   assert (!has ("zzzzz"));
+ #endif
+-
+-  // Now overwrite default options with environment values.
+-  //
+-#define OPTION(N, V, L, H, O, P, R, D) \
+-  initialize_from_environment (N, #N, L, H);
+-  OPTIONS
+-#undef OPTION
+ }
+
+ /*------------------------------------------------------------------------*/

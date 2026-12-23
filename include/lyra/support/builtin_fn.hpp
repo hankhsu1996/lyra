@@ -1604,13 +1604,15 @@ enum class BuiltinFn : std::uint16_t {
   kConstraintPrefer,
   kConstraintDisableSoft,
   kConstraintSolveBefore,
-  // LRM 18.5.3: a distribution of a value, answered as which one it is, and a
-  // soft one (LRM 18.5.13), then its items and its default. LRM 18.5.4: a set
-  // of values that differ, its members, and its requirement.
+  // LRM 18.5.3: a distribution of a value, answered as which one it is, its
+  // items and its default, and then its requirement, or its preference where
+  // it is soft (LRM 18.5.13). LRM 18.5.4: a set of values that differ, its
+  // members, and its requirement.
   kConstraintDistribution,
-  kConstraintSoftDistribution,
   kConstraintDistributionItem,
   kConstraintDistributionDefault,
+  kConstraintDistributionRequire,
+  kConstraintDistributionPrefer,
   kConstraintUniqueSet,
   kConstraintUniqueMember,
   kConstraintUniqueRequire,

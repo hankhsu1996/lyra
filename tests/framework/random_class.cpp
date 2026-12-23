@@ -475,11 +475,19 @@ class ClassMaker {
           choices_.Percent(50) ? low : choices_.Between(low, highest);
       const int weight = choices_.OneOf({0, 1, 1, 3, 9});
       all += weight;
+      const bool per_value = choices_.Percent(50);
+      std::optional<int> weighed_by;
+      if (choices_.Percent(20)) {
+        const std::vector<int> named = Nameable(false);
+        weighed_by = named[static_cast<std::size_t>(
+            choices_.Below(static_cast<int>(named.size())))];
+      }
       made.items.push_back(
           {.low = low,
            .high = high,
            .weight = weight,
-           .per_value = choices_.Percent(50)});
+           .weighed_by = weighed_by,
+           .per_value = per_value});
     }
     if (all == 0) {
       made.items.front().weight = 1;
@@ -490,7 +498,7 @@ class ClassMaker {
 
   void AddConstraint() {
     Constraint made;
-    const int kind = kind_ == ClassKind::kConstraints ? choices_.Below(15) : 0;
+    const int kind = kind_ == ClassKind::kConstraints ? choices_.Below(18) : 0;
     bool guardable = true;
     if (kind < 5) {
       made.body = MakeHardCondition();
@@ -499,7 +507,7 @@ class ClassMaker {
       made.body = MakeCondition(false, plain_);
     } else if (kind < 12) {
       const std::vector<int> subjects = Nameable(false);
-      made.soft = kind == 11;
+      made.soft = choices_.Percent(40);
       made.body = MakeDistribution(
           subjects[static_cast<std::size_t>(
               choices_.Below(static_cast<int>(subjects.size())))]);
@@ -509,6 +517,12 @@ class ClassMaker {
         return;
       }
       made.body = *std::move(alike);
+    } else if (kind < 16) {
+      std::optional<DisableSoft> disabled = MakeDisable();
+      if (!disabled) {
+        return;
+      }
+      made.body = *disabled;
     } else {
       std::optional<SolvedBefore> order = MakeOrder();
       if (!order) {
@@ -517,11 +531,9 @@ class ClassMaker {
       made.body = *order;
       guardable = false;
     }
-    // What guards a distribution is drawn before it, so how often each answer
-    // is due depends on which variables that is: it reads each whole.
-    if (guardable && choices_.Percent(30)) {
-      const bool weighed = std::holds_alternative<Distribution>(made.body);
-      Condition condition = MakeCondition(!made.soft, plain_ || weighed);
+    const bool disables = std::holds_alternative<DisableSoft>(made.body);
+    if (guardable && choices_.Percent(disables ? 60 : 30)) {
+      Condition condition = MakeCondition(!made.soft, plain_);
       made.guard = Guard{
           .condition = std::move(condition), .negated = choices_.Percent(40)};
     }
@@ -545,6 +557,26 @@ class ClassMaker {
       return std::nullopt;
     }
     return largest;
+  }
+
+  // One that drops something: it names a variable some soft constraint before
+  // it names, or is not made where there is none.
+  auto MakeDisable() -> std::optional<DisableSoft> {
+    std::vector<int> named;
+    for (int v = 0; std::cmp_less(v, made_.variables.size()); ++v) {
+      if (std::ranges::any_of(
+              made_.constraints, [&](const Constraint& constraint) {
+                return (NamedBySoft(constraint) & (VariableSet{1} << v)) != 0;
+              })) {
+        named.push_back(v);
+      }
+    }
+    if (named.empty()) {
+      return std::nullopt;
+    }
+    return DisableSoft{
+        .variable = named[static_cast<std::size_t>(
+            choices_.Below(static_cast<int>(named.size())))]};
   }
 
   // One names the earlier declared first, so no orders of a class go round in
@@ -577,7 +609,13 @@ auto TextOf(const Distribution& weighed) -> std::string {
     items += item.low == item.high
                  ? std::format("{}", item.low)
                  : std::format("[{}:{}]", item.low, item.high);
-    items += std::format(" {} {}", item.per_value ? ":=" : ":/", item.weight);
+    items += std::format(
+        " {} {}", item.per_value ? ":=" : ":/",
+        item.weighed_by
+            ? std::format(
+                  "$unsigned({})",
+                  NameOf(static_cast<std::size_t>(*item.weighed_by)))
+            : std::format("{}", item.weight));
   }
   if (weighed.default_weight != 0) {
     items += std::format(", default :/ {}", weighed.default_weight);
@@ -607,6 +645,11 @@ auto TextOf(const Constraint& constraint) -> std::string {
                 "solve {} before {};",
                 NameOf(static_cast<std::size_t>(order.first)),
                 NameOf(static_cast<std::size_t>(order.after)));
+          },
+          [](const DisableSoft& disabled) {
+            return std::format(
+                "disable soft {};",
+                NameOf(static_cast<std::size_t>(disabled.variable)));
           }},
       constraint.body);
   const auto* condition = std::get_if<Condition>(&constraint.body);
@@ -675,10 +718,19 @@ auto KindOf(const Constraint& constraint) -> std::string {
             return condition.loop.empty() ? "condition"
                                           : "condition on each element";
           },
-          [](const Distribution&) -> std::string_view { return "dist"; },
+          [](const Distribution& weighed) -> std::string_view {
+            const bool by_a_variable = std::ranges::any_of(
+                weighed.items, [](const WeightedRange& item) {
+                  return item.weighed_by.has_value();
+                });
+            return by_a_variable ? "dist weighed by a variable" : "dist";
+          },
           [](const AllDifferent&) -> std::string_view { return "unique"; },
           [](const SolvedBefore&) -> std::string_view {
             return "solve before";
+          },
+          [](const DisableSoft&) -> std::string_view {
+            return "disable soft";
           }},
       constraint.body);
   return std::format(
@@ -687,6 +739,21 @@ auto KindOf(const Constraint& constraint) -> std::string {
 }
 
 }  // namespace
+
+auto NamedBySoft(const Constraint& constraint) -> VariableSet {
+  if (!constraint.soft) {
+    return 0;
+  }
+  if (const auto* condition = std::get_if<Condition>(&constraint.body)) {
+    return condition->reads;
+  }
+  const auto& weighed = std::get<Distribution>(constraint.body);
+  VariableSet named = VariableSet{1} << weighed.subject;
+  for (const WeightedRange& item : weighed.items) {
+    named |= item.weighed_by ? VariableSet{1} << *item.weighed_by : 0;
+  }
+  return named;
+}
 
 auto RandomClassOf(std::uint64_t number) -> RandomClass {
   return ClassMaker(number).Make();
@@ -705,6 +772,19 @@ auto Reductions(const RandomClass& drawn) -> std::vector<RandomClass> {
       RandomClass less = drawn;
       less.constraints[n].guard.reset();
       out.push_back(std::move(less));
+    }
+  }
+  for (std::size_t n = 0; n < drawn.constraints.size(); ++n) {
+    const auto* weighed = std::get_if<Distribution>(&drawn.constraints[n].body);
+    const std::size_t items = weighed != nullptr ? weighed->items.size() : 0;
+    for (std::size_t i = 0; i < items; ++i) {
+      if (weighed->items[i].weighed_by) {
+        RandomClass less = drawn;
+        std::get<Distribution>(less.constraints[n].body)
+            .items[i]
+            .weighed_by.reset();
+        out.push_back(std::move(less));
+      }
     }
   }
   for (std::size_t v = 0; v < drawn.variables.size(); ++v) {

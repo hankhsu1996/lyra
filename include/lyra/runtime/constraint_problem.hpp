@@ -169,8 +169,10 @@ using StatedTerm = std::variant<CircuitBits, EvaluationError>;
 // 18.5.13.1), and choosing the bits an ordering names before those it names
 // after them, each set as late as the orderings let it be and among the values
 // the later sets can complete (LRM 18.5.9), a size in a set above the
-// elements it holds (LRM 18.4). What a step writes is put back where the call
-// finds no answer, which leaves every variable as it was (LRM 18.6.3).
+// elements it holds (LRM 18.4). A distribution is one of those constraints,
+// and weighs its subject once the last of it is about to be drawn (LRM 18.5.3).
+// What a step writes is put back where the call finds no answer, which leaves
+// every variable as it was (LRM 18.6.3).
 class ConstraintProblem final : public GcObject {
  public:
   // A problem of a call made in `runtime` drawing from `generator`, for a call
@@ -465,31 +467,30 @@ class ConstraintProblem final : public GcObject {
   // names (LRM 18.5.9).
   void SolveBefore(std::int64_t before, std::int64_t after);
 
-  // A distribution of the value of `subject` (LRM 18.5.3), holding where
-  // `guard` does, answered as which distribution it is; its items follow.
-  // Its ranges compare as `is_signed` says. The subject is one of the values
-  // an item of nonzero weight names, or any value at all where a default is
-  // given, and which item's values it takes is chosen by weight among those
-  // the constraints leave some value of; within it every value the
-  // constraints allow is equally likely. A soft one holds where the other
-  // constraints allow it, a soft constraint stated where it is (LRM 18.5.13),
-  // whose own text names `named`.
-  [[nodiscard]] auto Distribution(
-      std::int64_t subject, std::int64_t guard, bool is_signed) -> std::int64_t;
-  [[nodiscard]] auto SoftDistribution(
-      std::int64_t subject, std::int64_t guard, bool is_signed,
-      std::span<const std::int64_t> named) -> std::int64_t;
+  // A distribution of the value of `subject` (LRM 18.5.3), whose ranges compare
+  // as `is_signed` says, answered as which distribution it is; its items
+  // follow, and it is required or preferred once they are all named.
+  [[nodiscard]] auto Distribution(std::int64_t subject, bool is_signed)
+      -> std::int64_t;
   // An item of the distribution `distribution`: the values from `low` to
   // `high`, weighing `weight` each where `per_value` is set (`:=`) and
-  // `weight` together otherwise (`:/`). The weight is a value the
-  // description reads, not one it chooses, known by the time an item is
-  // chosen.
+  // `weight` together otherwise (`:/`).
   void DistributionItem(
       std::int64_t distribution, std::int64_t low, std::int64_t high,
       std::int64_t weight, bool per_value);
   // `default :/ weight`: every value no item names, weighing `weight`
   // together.
   void DistributionDefault(std::int64_t distribution, std::int64_t weight);
+  // Where `guard` holds, the subject is a value something of nonzero weight
+  // names, in every answer or, preferred, in one that can meet it (LRM
+  // 18.5.13); and which item's values it takes is picked by weight among those
+  // the constraints leave some value of, every value of the item they allow
+  // being equally likely. Its bounds, weights and guard may read what the call
+  // chooses. A preferred one's own text names the primaries `named`.
+  void DistributionRequire(std::int64_t distribution, std::int64_t guard);
+  void DistributionPrefer(
+      std::int64_t distribution, std::int64_t guard,
+      std::span<const std::int64_t> named);
 
   // A set of values that differ pairwise (LRM 18.5.4), answered as which set
   // it is; its members follow, each a member where `present` holds -- an
@@ -626,33 +627,62 @@ class ConstraintProblem final : public GcObject {
     // Whether the objects its elements name wait for its size to join.
     bool joins_later = false;
   };
-  // Where a soft constraint stands among the others, which is its priority
-  // (LRM 18.5.13.1), what its own text names, and where a disable drops it:
-  // wherever the condition of some disable naming it holds.
-  struct SoftStanding {
-    std::size_t stated = 0;
+  // A distribution's terms as the description states them (LRM 18.5.3): the
+  // value it is of, whether its ranges compare as signed, each item's bounds
+  // and weight, and the weight of every value no item names, where it gives
+  // one.
+  struct StatedItem {
+    std::int64_t low;
+    std::int64_t high;
+    std::int64_t weight;
+    bool per_value;
+  };
+  struct StatedDistribution {
+    std::int64_t subject;
+    bool is_signed;
+    std::vector<StatedItem> items;
+    std::optional<std::int64_t> default_weight;
+  };
+  // That a constraint is a distribution, by its place in `distributions_`,
+  // whose item is picked by weight where `guard` holds: where its subject is
+  // one of the values each item names, in the order of the items, and where it
+  // is none that any names.
+  struct Weighing {
+    std::size_t distribution = 0;
+    CircuitLiteral guard = kTrueLiteral;
+    CircuitBits members;
+    CircuitLiteral unnamed = kTrueLiteral;
+  };
+  // What a constraint asks of an answer: a condition it meets, and, of a
+  // distribution, how its subject is weighed.
+  struct Constraint {
+    CircuitLiteral condition;
+    std::optional<Weighing> weighing = std::nullopt;
+  };
+  // What an answer meets where it can, what its own text names, and where a
+  // disable drops it: wherever the condition of some disable naming it holds
+  // (LRM 18.5.13.2).
+  struct Soft {
+    Constraint asks;
     std::vector<ConstraintPrimary> named;
     CircuitLiteral dropped = kFalseLiteral;
   };
-  struct Soft {
-    CircuitLiteral condition;
-    SoftStanding standing;
-  };
-  // A condition every answer meets, and whether the program's constraints
-  // state it, rather than the problem keeping a variable to what it may take:
-  // an enumeration's members, a size's bound, a bit held, a cycle's position.
-  // Only a size one the program states reads is constrained (LRM 18.4).
+  // What every answer meets, and whether the program's constraints state it,
+  // rather than the problem keeping a variable to what it may take: an
+  // enumeration's members, a size's bound, a bit held, a cycle's position. Only
+  // a size one the program states reads is constrained (LRM 18.4).
   struct Hard {
-    CircuitLiteral condition;
+    Constraint asks;
     bool from_program = false;
   };
 
-  // What the soft constraint `soft` asks of an answer: its condition, except
-  // where a disable drops it.
-  [[nodiscard]] auto Asked(const Soft& soft) -> CircuitLiteral;
+  // What the soft constraint `soft` asks of an answer once its disables are
+  // taken in: where one drops it, it asks nothing and weighs nothing.
+  [[nodiscard]] auto Asked(const Soft& soft) -> Constraint;
 
-  // The random variables, by their index, that `term` reads, and those that
-  // each value it reads that is not known yet waits for.
+  // The random variables, by their index, that `term` reads, those settling a
+  // bit the problem defines among them, and those that each value it reads that
+  // is not known yet waits for.
   [[nodiscard]] auto RandomVariablesRead(std::int64_t term) const
       -> std::unordered_set<std::size_t>;
   [[nodiscard]] auto AwaitedBy(std::int64_t term) const
@@ -662,15 +692,99 @@ class ConstraintProblem final : public GcObject {
   [[nodiscard]] auto AwaitedValue(
       std::unordered_set<std::size_t> awaits, std::int64_t width, bool unnamed)
       -> std::int64_t;
-  // Bits the description reads rather than chooses, which a weight's and a
-  // range's bounds are, as their values.
-  [[nodiscard]] auto HeldBits(const CircuitBits& bits) const
-      -> std::vector<bool>;
-  // Which item of each distribution its subject takes, each required where
-  // its guard holds, `condition` being every constraint so far; false where
-  // a distribution required to hold has no item the constraints leave room
-  // for.
-  [[nodiscard]] auto ChooseDistributions(CircuitLiteral& condition) -> bool;
+  // Where the subject of `stated` is one of the values `item` names.
+  [[nodiscard]] auto MemberOf(
+      const StatedDistribution& stated, const StatedItem& item)
+      -> CircuitLiteral;
+  // What the distribution `distribution` asks of an answer under `guard`: that
+  // its subject be a value something of nonzero weight names (LRM 18.5.3).
+  // None where something it reads has no value, and it is not stated.
+  [[nodiscard]] auto ConstraintOf(std::int64_t distribution, std::int64_t guard)
+      -> std::optional<Constraint>;
+  // Every bit `weighing` reads apart from its subject: whether it is asked for,
+  // and the bounds and the weights of its items.
+  [[nodiscard]] auto ReadToWeigh(const Weighing& weighing) const -> CircuitBits;
+
+  // Random variables that constraints tie together, by their index, which are
+  // drawn apart from every other: what every answer meets, the distributions
+  // among that, and the soft constraints on them, the highest ranked first.
+  struct TiedVariables {
+    CircuitLiteral condition = kTrueLiteral;
+    std::vector<Weighing> weighings;
+    std::vector<Constraint> soft;
+    std::vector<std::size_t> variables;
+  };
+  // A distribution whose item is not picked yet: the inputs its subject is made
+  // of, and those weighing it reads, each in increasing order; and where each
+  // of its items of nonzero weight that can still be picked is picked.
+  struct WaitingDistribution {
+    Weighing weighing;
+    std::vector<std::uint32_t> subject;
+    std::vector<std::uint32_t> read;
+    CircuitBits items;
+  };
+  // What an answer is held to so far.
+  class PartialAnswer;
+  // Draws `tied`, whose inputs are chosen in the order `height` gives; false
+  // where nothing meets its constraints. `read_by_program` says which inputs a
+  // constraint the program states reads, a soft one only where it is kept.
+  [[nodiscard]] auto SolveTied(
+      const TiedVariables& tied, std::span<const std::size_t> height,
+      std::vector<bool>& read_by_program) -> bool;
+  // Picks an item of each of `due`, the distributions of what is drawn with the
+  // inputs `set`. Whether one is asked for, its bounds and its weights are
+  // known before its item is picked; where they differ among the answers left,
+  // they are held to what a uniform draw of the set gives them, and what they
+  // are computed from is left to be drawn. False where nothing meets the
+  // constraints.
+  [[nodiscard]] auto WeighAll(
+      PartialAnswer& answer, std::vector<WaitingDistribution> due,
+      std::span<const std::uint32_t> set) -> bool;
+  // Whether the numbers of `due[at]` -- whether it is asked for, its bounds,
+  // its weights -- can come to something that leaves another of `due` asked for
+  // and without an item it could otherwise pick, one its weights then no longer
+  // speak of.
+  [[nodiscard]] auto TakesAnItem(
+      PartialAnswer& answer, std::span<WaitingDistribution> due, std::size_t at)
+      -> bool;
+  // Where `weighing` is asked for and its subject is a value an item of nonzero
+  // weight names, a condition for each item.
+  [[nodiscard]] auto ItemsOf(const Weighing& weighing) -> CircuitBits;
+  // What the numbers of `weighing` can come to among the answers left, a
+  // condition for each: that it is not asked for, and each value its bounds and
+  // weights take together where it is. None where those values are too many to
+  // ask about one at a time.
+  [[nodiscard]] auto WaysToSettle(
+      PartialAnswer& answer, const Weighing& weighing)
+      -> std::optional<CircuitBits>;
+  // What `TakesAnItem` answers, by counting rather than by listing: whether the
+  // numbers of `due[at]` can come to fewer things beside some item of another
+  // of `due` than beside that one being asked for. True too where a count does
+  // not fit the budget, so one that cannot be told is settled after those that
+  // take none.
+  [[nodiscard]] auto LeavesFewerValues(
+      const PartialAnswer& answer, std::span<const WaitingDistribution> due,
+      std::size_t at) -> bool;
+  // Where the subject of a distribution is a value one of its items names, or
+  // one no item names, and how much that weighs.
+  struct WeightedValues {
+    CircuitLiteral member;
+    Natural weight;
+  };
+  // What `weighing` picks among: what has a weight, and nothing where the
+  // distribution is not asked for. None while any of that differs among the
+  // answers left.
+  [[nodiscard]] auto Candidates(PartialAnswer& answer, const Weighing& weighing)
+      -> std::optional<std::vector<WeightedValues>>;
+  // Picks one of `candidates` by weight among those the constraints leave some
+  // value of, and holds the subject to its values (LRM 18.5.3).
+  void Pick(PartialAnswer& answer, std::vector<WeightedValues> candidates);
+  // Puts a uniform draw of `inputs` among what `answer` leaves them into
+  // `answer_`, and holds the answer to none of it; false where nothing meets
+  // the constraints.
+  [[nodiscard]] auto DrawInputs(
+      const PartialAnswer& answer, std::span<const std::uint32_t> inputs)
+      -> bool;
 
   // How many bits this statement leaves for the call to choose.
   [[nodiscard]] auto BitsLeftOpen() const -> std::uint64_t;
@@ -762,7 +876,8 @@ class ConstraintProblem final : public GcObject {
   // ordering names is chosen with the last set. A size is ordered before the
   // elements its array holds (LRM 18.4), and a variable a computation reads
   // before what reads its value (LRM 18.5.11), so each is chosen in a set above
-  // the last whether or not what follows it is stated yet. A circle of
+  // the last whether or not what follows it is stated yet. A bit the problem
+  // defines stands where the last of what settles it does. A circle of
   // orderings is an error of the call.
   [[nodiscard]] auto Heights() const -> std::vector<std::size_t>;
   // An order between two sets of inputs: `first` is chosen before `after`, and
@@ -776,14 +891,17 @@ class ConstraintProblem final : public GcObject {
   // in the order it states them, then a size before the elements its array
   // holds.
   [[nodiscard]] auto Orderings() const -> std::vector<Precedence>;
-  // What each constraint the description states reads: a soft one whether a
-  // disable drops it too, and a distribution its items' ranges and weights.
+  // The inputs `constraint` reads, each once: those its condition reads, and,
+  // of a distribution, its subject and all that weighing it reads.
+  [[nodiscard]] auto InputsRead(const Constraint& constraint) const
+      -> std::vector<std::uint32_t>;
+  // What every constraint the description states reads, by its place in
+  // `hard_` and `soft_`.
   struct ConstraintInputs {
     std::vector<std::vector<std::uint32_t>> hard;
     std::vector<std::vector<std::uint32_t>> soft;
-    std::vector<std::vector<std::uint32_t>> distributions;
   };
-  [[nodiscard]] auto InputsRead() -> ConstraintInputs;
+  [[nodiscard]] auto EveryInputRead() -> ConstraintInputs;
   // The orderings in force and those a computation sets: each other random
   // variable of a constraint reading a value not known yet is chosen a step
   // after the variables the value waits for (LRM 18.5.11).
@@ -822,10 +940,6 @@ class ConstraintProblem final : public GcObject {
       const -> std::optional<std::int64_t>;
   [[nodiscard]] auto Unevaluated(std::span<const std::int64_t> terms) const
       -> std::optional<std::int64_t>;
-  // A distribution over `subject`, hard or soft as `soft` says.
-  [[nodiscard]] auto StateDistribution(
-      std::int64_t subject, std::int64_t guard, bool is_signed,
-      std::optional<SoftStanding> soft) -> std::int64_t;
   // Whether `term` is a truth the description holds false.
   [[nodiscard]] auto HeldFalse(std::int64_t term) -> bool;
   [[nodiscard]] auto HeldTrue(std::int64_t term) -> bool;
@@ -836,10 +950,8 @@ class ConstraintProblem final : public GcObject {
   void Fail(const EvaluationError& error);
   [[nodiscard]] auto PrimaryAt(std::int64_t primary) const
       -> const ConstraintPrimary&;
-  // Where the next soft constraint stands, its own text naming the primaries
-  // `named` answer as.
-  [[nodiscard]] auto NextSoftStanding(std::span<const std::int64_t> named)
-      -> SoftStanding;
+  [[nodiscard]] auto PrimariesAt(std::span<const std::int64_t> primaries) const
+      -> std::vector<ConstraintPrimary>;
   // Whether the primary an ordering or a disable names is a part the call
   // places, which the construct cannot act on until the answer has placed it
   // (LRM 18.5.9 orders variables, and such a part is none of them until then).
@@ -901,9 +1013,9 @@ class ConstraintProblem final : public GcObject {
   std::unordered_map<const void*, std::size_t> variable_at_;
   std::unordered_map<const void*, value::Enumeration> members_;
   std::vector<Hard> hard_;
+  // In the order stated, which is their priority, the last the highest (LRM
+  // 18.5.13.1).
   std::vector<Soft> soft_;
-  // How many soft constraints and soft distributions are stated so far.
-  std::size_t softs_stated_ = 0;
   std::vector<ConstraintPrimary> primaries_;
   // Each ordering, as the primaries it names: what is chosen first, and what
   // after it. They are read as inputs when the call solves, since a variable a
@@ -911,32 +1023,7 @@ class ConstraintProblem final : public GcObject {
   std::vector<std::pair<ConstraintPrimary, ConstraintPrimary>> order_;
   // The first ordering or disable stated that names a part the call places.
   std::optional<std::string_view> unplaced_;
-  // An item of a distribution as the description states it: `member` holds
-  // where the subject is one of its values.
-  struct WeightedRange {
-    CircuitLiteral member;
-    CircuitBits low;
-    CircuitBits high;
-    CircuitBits weight;
-    bool per_value;
-  };
-  // A distribution, and where a soft one stands, which becomes the soft
-  // constraint of the item chosen. One something it reads has no value for is
-  // not stated, and nothing is chosen for it.
-  struct WeightedChoice {
-    CircuitBits subject;
-    CircuitLiteral guard;
-    bool is_signed;
-    std::optional<SoftStanding> soft;
-    std::vector<WeightedRange> items;
-    std::optional<CircuitBits> default_weight;
-    bool stated = true;
-  };
-  // What all the values of `item` weigh together, in the order `is_signed`
-  // says a range compares by.
-  [[nodiscard]] auto WeightOf(const WeightedRange& item, bool is_signed) const
-      -> Natural;
-  std::vector<WeightedChoice> distributions_;
+  std::vector<StatedDistribution> distributions_;
   // Each uniqueness set: its members, each with the bit saying it is one.
   struct UniqueMemberTerm {
     std::int64_t term;
@@ -962,8 +1049,14 @@ class ConstraintProblem final : public GcObject {
   std::unordered_map<
       std::size_t, std::unordered_map<std::int64_t, std::int64_t>>
       holds_;
-  // Which soft constraints the last answer kept, by their place in `soft_`.
-  std::vector<bool> kept_;
+  // A bit the problem defines, and the inputs of random variables that settle
+  // it: it has no value of its own to choose, so what reads it reads those
+  // variables, and it is settled once the last of them is chosen.
+  struct DefinedBit {
+    std::uint32_t input;
+    std::vector<std::uint32_t> settled_by;
+  };
+  std::vector<DefinedBit> defined_;
   // The random variables each computation of this statement reads, by their
   // index.
   std::vector<std::unordered_set<std::size_t>> computations_;

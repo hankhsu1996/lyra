@@ -600,16 +600,17 @@ void lyra_rt_constraint_disable_soft(
 void lyra_rt_constraint_solve_before(
     const void* problem, std::int64_t before, std::int64_t after);
 auto lyra_rt_constraint_distribution(
-    const void* problem, std::int64_t subject, std::int64_t guard,
-    bool is_signed) -> std::int64_t;
-auto lyra_rt_constraint_soft_distribution(
-    const void* problem, std::int64_t subject, std::int64_t guard,
-    bool is_signed, void* named, std::uint64_t named_count) -> std::int64_t;
+    const void* problem, std::int64_t subject, bool is_signed) -> std::int64_t;
 void lyra_rt_constraint_distribution_item(
     const void* problem, std::int64_t distribution, std::int64_t low,
     std::int64_t high, std::int64_t weight, bool per_value);
 void lyra_rt_constraint_distribution_default(
     const void* problem, std::int64_t distribution, std::int64_t weight);
+void lyra_rt_constraint_distribution_require(
+    const void* problem, std::int64_t distribution, std::int64_t guard);
+void lyra_rt_constraint_distribution_prefer(
+    const void* problem, std::int64_t distribution, std::int64_t guard,
+    void* named, std::uint64_t named_count);
 auto lyra_rt_constraint_unique_set(const void* problem) -> std::int64_t;
 void lyra_rt_constraint_unique_member(
     const void* problem, std::int64_t set, std::int64_t term,

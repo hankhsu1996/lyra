@@ -35,8 +35,9 @@ auto NameOf(Disagreement disagreement) -> std::string_view;
 // How often each answer of the class is due, by its assignment. `every` is
 // every assignment there is. A set of variables an ordering puts first is
 // drawn first, uniformly among the values the rest can complete (LRM 18.5.9);
-// a distribution picks one of its items by weight in the set that settles what
-// it weighs (LRM 18.5.3), after what guards it is drawn as the set would be.
+// a distribution picks one of its items by weight in the set that settles its
+// subject (LRM 18.5.3), after whether it is asked for and its weights are
+// settled, each as likely as a draw of the set makes it.
 auto SharesOf(const RandomClass& drawn, const std::vector<Assignment>& every)
     -> std::map<std::uint32_t, double>;
 

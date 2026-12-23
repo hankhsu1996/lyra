@@ -585,6 +585,11 @@ auto ConstraintBdd::Empty() const -> bool {
   return root_ == 0;
 }
 
+auto ConstraintBdd::Count() const -> Natural {
+  // The levels above the root take either value.
+  return counts_[root_].ShiftedLeft(nodes_[root_].level);
+}
+
 auto ConstraintBdd::Draw(DrawRng& rng) const -> std::vector<bool> {
   if (Empty()) {
     throw InternalError(
@@ -597,7 +602,7 @@ auto ConstraintBdd::Draw(DrawRng& rng) const -> std::vector<bool> {
   // branch where the number falls among the values below it, which keeps
   // every value one number.
   const std::uint32_t above = nodes_[root_].level;
-  Natural rank = Natural::DrawBelow(rng, counts_[root_].ShiftedLeft(above));
+  Natural rank = Natural::DrawBelow(rng, Count());
   const auto take_free = [&](std::uint32_t from, std::uint32_t count) {
     const std::vector<bool> free = rank.TakeLowBits(count);
     for (std::uint32_t i = 0; i < count; ++i) {

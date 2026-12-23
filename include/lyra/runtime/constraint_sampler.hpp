@@ -7,14 +7,14 @@
 #include <vector>
 
 #include "lyra/runtime/constraint_circuit.hpp"
+#include "lyra/runtime/natural.hpp"
 #include "lyra/runtime/rng.hpp"
 
 namespace lyra::runtime {
 
-// Answers questions about conditions of one constraint circuit: whether
-// anything makes one true, and a value of some inputs drawn uniformly among
-// those the other inputs can complete into an assignment making it true (LRM
-// 18.5.9).
+// Draws from conditions of one constraint circuit: a value of some inputs,
+// uniformly among those the other inputs can complete into an assignment making
+// the condition true (LRM 18.5.9).
 //
 // What a draw returns follows from the condition and the generator alone,
 // never from what was drawn or built before (LRM 18.14), so how a condition
@@ -34,13 +34,18 @@ class ConstraintSampler {
  public:
   ConstraintSampler(const ConstraintCircuit& circuit, std::size_t node_budget);
 
-  [[nodiscard]] auto Satisfiable(CircuitLiteral condition) const -> bool;
-
   // A value of `inputs`, in their order, such that some value of every other
   // input makes `condition` true; none where nothing makes it true.
   [[nodiscard]] auto Draw(
       CircuitLiteral condition, std::span<const std::uint32_t> inputs,
       DrawRng& rng) const -> std::optional<std::vector<bool>>;
+
+  // How many values of `inputs` some value of every other input completes into
+  // an assignment making `condition` true; none where they are too many to list
+  // and their diagram does not fit the budget.
+  [[nodiscard]] auto Count(
+      CircuitLiteral condition, std::span<const std::uint32_t> inputs) const
+      -> std::optional<Natural>;
 
  private:
   const ConstraintCircuit* circuit_;
