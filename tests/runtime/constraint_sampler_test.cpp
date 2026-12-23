@@ -11,7 +11,10 @@
 #include <string>
 #include <vector>
 
+#include "lyra/runtime/constraint_bdd.hpp"
 #include "lyra/runtime/constraint_circuit.hpp"
+#include "lyra/runtime/decision_order.hpp"
+#include "lyra/runtime/independent_draw.hpp"
 #include "lyra/runtime/rng.hpp"
 #include "tests/framework/chi_squared.hpp"
 
@@ -19,10 +22,14 @@ namespace {
 
 using lyra::runtime::CircuitBits;
 using lyra::runtime::CircuitLiteral;
+using lyra::runtime::ConstraintBdd;
 using lyra::runtime::ConstraintCircuit;
 using lyra::runtime::ConstraintSampler;
+using lyra::runtime::DecisionOrderOf;
 using lyra::runtime::DrawRng;
+using lyra::runtime::IndependentDrawOf;
 using lyra::runtime::RandomSeed;
+using lyra::runtime::ScheduledConditionOf;
 
 auto Inputs(ConstraintCircuit& c, std::size_t width) -> CircuitBits {
   CircuitBits out;
@@ -144,10 +151,23 @@ struct Shape {
   CircuitLiteral (*build)(ConstraintCircuit&);
 };
 
+// A constraint on x alone and one on y alone, each through a bit of its own:
+// t == (x > 2) and s -> y == 1.
+auto EachBounded(
+    ConstraintCircuit& c, const CircuitBits& x, const CircuitBits& y)
+    -> CircuitLiteral {
+  const CircuitLiteral t = c.Input();
+  const CircuitLiteral s = c.Input();
+  const CircuitLiteral above = c.Less(ConstantOf(2, x.size()), x, false);
+  return c.And(
+      c.Xor(t, above).Negated(),
+      c.Or(s.Negated(), c.Equal(y, ConstantOf(1, y.size()))));
+}
+
 // x < y, where the solutions are many and alike; the LRM's own `s -> d == 0`
-// drawn whole, where one solution stands alone beside a run of them; and an
-// easy region beside a few scattered solutions, where a solver reaches some
-// values first.
+// drawn whole, where one solution stands alone beside a run of them; an easy
+// region beside a few scattered solutions, where a solver reaches some values
+// first; and values tied to each other, one computed from another or not.
 const std::array kShapes{
     Shape{
         .name = "x < y",
@@ -181,6 +201,124 @@ const std::array kShapes{
                   c.And(
                       c.Equal(c.Mul(x, y), ConstantOf(21, 5)),
                       c.Less(ConstantOf(1, 5), x, false)));
+            }},
+    // s holds for one value of x and leaves all eight where it is 0.
+    Shape{
+        .name = "y == x, t == (x > 2), s -> y == 1",
+        .solutions = 9,
+        .build =
+            [](ConstraintCircuit& c) {
+              const CircuitBits x = Inputs(c, 3);
+              const CircuitBits y = Inputs(c, 3);
+              return c.And(c.Equal(y, x), EachBounded(c, x, y));
+            }},
+    // Each pair of bits is one of three, and s leaves four values of x.
+    Shape{
+        .name = "(x & y) == 0, t == (x > 2), s -> y == 1",
+        .solutions = 31,
+        .build =
+            [](ConstraintCircuit& c) {
+              const CircuitBits x = Inputs(c, 3);
+              const CircuitBits y = Inputs(c, 3);
+              return c.And(
+                  c.Equal(c.And(x, y), ConstantOf(0, 3)), EachBounded(c, x, y));
+            }},
+    // Each value is stated from the other, so one of the two is chosen.
+    Shape{
+        .name = "x == y + 1, y == x - 1",
+        .solutions = 8,
+        .build =
+            [](ConstraintCircuit& c) {
+              const CircuitBits x = Inputs(c, 3);
+              const CircuitBits y = Inputs(c, 3);
+              return c.And(
+                  c.Equal(x, c.Add(y, ConstantOf(1, 3))),
+                  c.Equal(y, c.Sub(x, ConstantOf(1, 3))));
+            }},
+    // x is stated twice, which states y from z, and z is fixed but for a bit.
+    Shape{
+        .name = "x == y, x == z * 3, z[2:1] == 2",
+        .solutions = 2,
+        .build =
+            [](ConstraintCircuit& c) {
+              const CircuitBits x = Inputs(c, 3);
+              const CircuitBits y = Inputs(c, 3);
+              const CircuitBits z = Inputs(c, 3);
+              return c.And(
+                  c.And(c.Equal(x, y), c.Equal(x, c.Mul(z, ConstantOf(3, 3)))),
+                  c.And(z[1].Negated(), z[2]));
+            }},
+    // A bit unlike another, stated of single bits rather than of a value.
+    Shape{
+        .name = "x != y of one bit, y == (z < 3)",
+        .solutions = 8,
+        .build =
+            [](ConstraintCircuit& c) {
+              const CircuitLiteral x = c.Input();
+              const CircuitLiteral y = c.Input();
+              const CircuitBits z = Inputs(c, 3);
+              return c.And(
+                  c.Xor(x, y),
+                  c.Xor(y, c.Less(z, ConstantOf(3, 3), false)).Negated());
+            }},
+    // z is a term of a sum the two others give.
+    Shape{
+        .name = "x * y == z + 1",
+        .solutions = 64,
+        .build =
+            [](ConstraintCircuit& c) {
+              const CircuitBits x = Inputs(c, 3);
+              const CircuitBits y = Inputs(c, 3);
+              const CircuitBits z = Inputs(c, 3);
+              return c.Equal(c.Mul(x, y), c.Add(z, ConstantOf(1, 3)));
+            }},
+    Shape{
+        .name = "z - w == x * y",
+        .solutions = 64,
+        .build =
+            [](ConstraintCircuit& c) {
+              const CircuitBits z = Inputs(c, 2);
+              const CircuitBits w = Inputs(c, 2);
+              const CircuitBits x = Inputs(c, 2);
+              const CircuitBits y = Inputs(c, 2);
+              return c.Equal(c.Sub(z, w), c.Mul(x, y));
+            }},
+    // Any of the three is given by the others, and one of them is bounded.
+    Shape{
+        .name = "x + y == z, z < 3",
+        .solutions = 24,
+        .build =
+            [](ConstraintCircuit& c) {
+              const CircuitBits x = Inputs(c, 3);
+              const CircuitBits y = Inputs(c, 3);
+              const CircuitBits z = Inputs(c, 3);
+              return c.And(
+                  c.Equal(c.Add(x, y), z), c.Less(z, ConstantOf(3, 3), false));
+            }},
+    // x equals two things, one of them read from x itself, in either order. y
+    // and z multiply to 0, 1, 2 and 3 in 8, 2, 4 and 2 ways, and w covers those
+    // in 4, 2, 2 and 1.
+    Shape{
+        .name = "x == (x & w), x == y * z",
+        .solutions = 46,
+        .build =
+            [](ConstraintCircuit& c) {
+              const CircuitBits x = Inputs(c, 2);
+              const CircuitBits y = Inputs(c, 2);
+              const CircuitBits z = Inputs(c, 2);
+              const CircuitBits w = Inputs(c, 2);
+              return c.And(c.Equal(x, c.And(x, w)), c.Equal(x, c.Mul(y, z)));
+            }},
+    Shape{
+        .name = "x == y * z, x == (x & w)",
+        .solutions = 46,
+        .build =
+            [](ConstraintCircuit& c) {
+              const CircuitBits w = Inputs(c, 2);
+              const CircuitBits x = Inputs(c, 2);
+              const CircuitBits y = Inputs(c, 2);
+              const CircuitBits z = Inputs(c, 2);
+              return c.And(c.Equal(x, c.Mul(y, z)), c.Equal(x, c.And(x, w)));
             }},
 };
 
@@ -278,6 +416,259 @@ TEST(ConstraintSamplerTest, AProjectedDrawWeighsEachValueOfWhatIsDrawn) {
     EXPECT_GT(ones, 1800);
     EXPECT_LT(ones, 2200);
   }
+}
+
+// A drawn bit computed from a value the draw does not decide is still weighed
+// as a value of its own: of `s == (d == 0)`, directly or through another bit
+// the draw does not decide, s is 1 half the time.
+TEST(ConstraintSamplerTest, AProjectedDrawWeighsABitTheRestComputes) {
+  ConstraintCircuit c;
+  const CircuitLiteral s = c.Input();
+  const CircuitLiteral between = c.Input();
+  const CircuitBits d = Inputs(c, 8);
+  const CircuitLiteral zero = c.Equal(d, ConstantOf(0, 8));
+  const std::array conditions{
+      c.Xor(s, zero).Negated(),
+      c.And(c.Xor(s, between).Negated(), c.Xor(between, zero).Negated())};
+  const std::array<std::uint32_t, 1> s_input{0};
+  for (const std::size_t budget : {kRoomy, kCramped}) {
+    SCOPED_TRACE("budget " + std::to_string(budget));
+    for (const CircuitLiteral condition : conditions) {
+      ConstraintSampler sampler(c, budget);
+      DrawRng rng{RandomSeed{5}};
+      int ones = 0;
+      constexpr int kDraws = 4000;
+      for (int i = 0; i < kDraws; ++i) {
+        const auto value = sampler.Draw(condition, s_input, rng);
+        ASSERT_TRUE(value.has_value());
+        ones += (*value)[0] ? 1 : 0;
+      }
+      EXPECT_GT(ones, 1800);
+      EXPECT_LT(ones, 2200);
+    }
+  }
+}
+
+// Two values one constraint ties together, each constrained alone as well, are
+// drawn within a budget that follows their width and not how many values they
+// take, whichever of the constraints is the largest. A diagram of a few times
+// that size holds every answer and no other, so none is drawn to be refused.
+TEST(ConstraintSamplerTest, TiedWideValuesFitABudgetOfTheirWidth) {
+  using Tie = CircuitLiteral (*)(
+      ConstraintCircuit&, const CircuitBits&, const CircuitBits&);
+  const std::array<Tie, 10> ties{
+      [](ConstraintCircuit& c, const CircuitBits& x, const CircuitBits& y) {
+        return c.Equal(x, y);
+      },
+      [](ConstraintCircuit& c, const CircuitBits& x, const CircuitBits& y) {
+        return c.Equal(y, c.Add(x, ConstantOf(1, x.size())));
+      },
+      [](ConstraintCircuit& c, const CircuitBits& x, const CircuitBits& y) {
+        return c.Equal(c.And(x, y), ConstantOf(0, x.size()));
+      },
+      [](ConstraintCircuit& c, const CircuitBits& x, const CircuitBits& y) {
+        return c.Equal(
+            c.And(x, ConstraintCircuit::Not(y)), ConstantOf(0, x.size()));
+      },
+      [](ConstraintCircuit& c, const CircuitBits& x, const CircuitBits& y) {
+        return c.Equal(y, c.Add(x, Inputs(c, x.size())));
+      },
+      [](ConstraintCircuit& c, const CircuitBits& x, const CircuitBits& y) {
+        const CircuitLiteral guard = c.Input();
+        return c.Or(guard, c.Equal(x, y));
+      },
+      // The low half of the bits tied in pairs, the high half in threes.
+      [](ConstraintCircuit& c, const CircuitBits& x, const CircuitBits& y) {
+        CircuitLiteral all = lyra::runtime::kTrueLiteral;
+        for (std::size_t i = 0; i < x.size(); ++i) {
+          const CircuitLiteral both = c.And(x[i], y[i]);
+          all = c.And(
+              all,
+              (i < x.size() / 2 ? both : c.And(both, c.Input())).Negated());
+        }
+        return all;
+      },
+      // Three values, each two next to each other equal where a bit of their
+      // own says so, the middle one held in pairs of bits by one of those.
+      [](ConstraintCircuit& c, const CircuitBits& x, const CircuitBits& y) {
+        const CircuitBits z = Inputs(c, x.size());
+        const CircuitLiteral first = c.Input();
+        const CircuitLiteral second = c.Input();
+        const CircuitLiteral above =
+            c.Less(ConstantOf(0x0123'4567, x.size()), x, false);
+        CircuitLiteral all = c.And(
+            c.And(
+                c.Or(first.Negated(), c.Equal(x, y)),
+                c.Or(second.Negated(), c.Equal(y, z))),
+            c.And(above, c.Equal(z, ConstantOf(0x1230, z.size()))).Negated());
+        for (std::size_t i = 0; i < y.size(); i += 2) {
+          all = c.And(all, c.And(second, c.And(y[i], y[i + 1])).Negated());
+        }
+        return all;
+      },
+      // One value or the next as a bit says, and each four bits of it held off
+      // one value where another bit is set.
+      [](ConstraintCircuit& c, const CircuitBits& x, const CircuitBits& y) {
+        const CircuitLiteral next = c.Input();
+        const CircuitLiteral held = c.Input();
+        CircuitLiteral all =
+            c.Equal(y, c.Select(next, c.Add(x, ConstantOf(1, x.size())), x));
+        for (std::size_t i = 0; i < y.size(); i += 4) {
+          const CircuitLiteral low = c.And(y[i], y[i + 1]);
+          const CircuitLiteral high = c.And(y[i + 2], y[i + 3]);
+          all = c.And(all, c.And(held, c.And(low, high)).Negated());
+        }
+        return all;
+      },
+      // The same in two parts, the other bit being whether the first value is
+      // past a bound.
+      [](ConstraintCircuit& c, const CircuitBits& x, const CircuitBits& y) {
+        const CircuitLiteral next = c.Input();
+        const CircuitLiteral held = c.Input();
+        CircuitLiteral all = c.And(
+            c.Or(next, c.Equal(y, x)),
+            c.Or(
+                next.Negated(), c.Equal(y, c.Add(x, ConstantOf(1, x.size())))));
+        all = c.And(
+            all,
+            c.Equal(
+                {held}, {c.Less(ConstantOf(0x1234'5678, x.size()), x, false)}));
+        for (std::size_t i = 0; i < y.size(); i += 4) {
+          const CircuitLiteral low = c.And(y[i], y[i + 1]);
+          const CircuitLiteral high = c.And(y[i + 2], y[i + 3]);
+          all = c.And(all, c.And(held, c.And(low, high)).Negated());
+        }
+        return all;
+      }};
+  for (const std::size_t width : {std::size_t{32}, std::size_t{128}}) {
+    SCOPED_TRACE("width " + std::to_string(width));
+    for (std::size_t tie = 0; tie < ties.size(); ++tie) {
+      SCOPED_TRACE("tie " + std::to_string(tie));
+      ConstraintCircuit c;
+      const CircuitBits x = Inputs(c, width);
+      const CircuitBits y = Inputs(c, width);
+      const CircuitLiteral condition =
+          c.And(ties.at(tie)(c, x, y), EachBounded(c, x, y));
+      const std::vector<std::uint32_t> inputs = AllInputs(c);
+      const auto left = IndependentDrawOf(
+          c, condition, inputs, DecisionOrderOf(c, condition));
+      EXPECT_TRUE(
+          ConstraintBdd::Build(
+              ScheduledConditionOf(
+                  left.circuit, left.condition, left.inputs, left.order)
+                  .condition,
+              width * 1024)
+              .Exact());
+      ConstraintSampler sampler(c, width * 128);
+      DrawRng rng{RandomSeed{9}};
+      for (int i = 0; i < 20; ++i) {
+        const auto value = sampler.Draw(condition, inputs, rng);
+        ASSERT_TRUE(value.has_value());
+        EXPECT_TRUE(c.Evaluate(condition, *value));
+      }
+    }
+  }
+}
+
+// A run of values each one more than the one before leaves the width of one of
+// them to draw, however many there are and in whatever order they are asked.
+TEST(ConstraintSamplerTest, ARunOfSumsLeavesOneValueToDraw) {
+  constexpr std::size_t kWidth = 16;
+  constexpr std::size_t kLength = 8;
+  ConstraintCircuit c;
+  std::vector<CircuitBits> run;
+  for (std::size_t i = 0; i < kLength; ++i) {
+    run.push_back(Inputs(c, kWidth));
+    // A bit wider, so the sum holds only where it does not pass the greatest.
+    run.back().push_back(lyra::runtime::kFalseLiteral);
+  }
+  CircuitLiteral condition = lyra::runtime::kTrueLiteral;
+  for (std::size_t i = 1; i < kLength; ++i) {
+    condition = c.And(
+        condition,
+        c.Equal(run[i], c.Add(run[i - 1], ConstantOf(1, kWidth + 1))));
+  }
+  for (const bool last_first : {false, true}) {
+    for (const bool highest_first : {false, true}) {
+      SCOPED_TRACE(
+          std::string{last_first ? "last" : "first"} + " value first, " +
+          (highest_first ? "highest" : "lowest") + " bit first");
+      std::vector<std::uint32_t> asked;
+      for (std::size_t i = 0; i < kLength; ++i) {
+        const CircuitBits& value = run[last_first ? kLength - 1 - i : i];
+        for (std::size_t j = 0; j < kWidth; ++j) {
+          asked.push_back(
+              c.InputIndex(value[highest_first ? kWidth - 1 - j : j].Node()));
+        }
+      }
+      EXPECT_EQ(
+          IndependentDrawOf(c, condition, asked, DecisionOrderOf(c, condition))
+              .inputs.size(),
+          kWidth);
+    }
+  }
+}
+
+// A value the condition computes is not drawn, however much deeper than it the
+// relations of what it is computed from lie.
+TEST(ConstraintSamplerTest, AComputedValueIsNotDrawn) {
+  constexpr std::size_t kWidth = 16;
+  ConstraintCircuit c;
+  const CircuitBits masked = Inputs(c, kWidth);
+  const CircuitBits next = Inputs(c, kWidth);
+  const CircuitBits value = Inputs(c, kWidth);
+  const CircuitBits mask = Inputs(c, kWidth);
+  const CircuitLiteral condition = c.And(
+      c.Equal(masked, c.And(value, mask)),
+      c.Equal(next, c.Add(value, ConstantOf(1, kWidth))));
+  EXPECT_EQ(
+      IndependentDrawOf(
+          c, condition, AllInputs(c), DecisionOrderOf(c, condition))
+          .inputs.size(),
+      2 * kWidth);
+}
+
+// A bit that says whether a product is large, and holds another value to a few
+// of many, is drawn though no diagram of the product fits.
+TEST(ConstraintSamplerTest, WhatAProductGuardsIsDrawn) {
+  constexpr std::size_t kWidth = 20;
+  ConstraintCircuit c;
+  const CircuitBits x = Inputs(c, kWidth);
+  const CircuitBits y = Inputs(c, kWidth);
+  const CircuitBits guarded = Inputs(c, kWidth);
+  const CircuitLiteral large = c.Input();
+  const CircuitLiteral condition = c.And(
+      c.Equal({large}, {c.Mul(x, y).back()}),
+      c.And(
+          c.Or(large.Negated(), c.Equal(guarded, ConstantOf(5, kWidth))),
+          c.Or(large, c.Less(guarded, ConstantOf(3, kWidth), false))));
+  const std::vector<std::uint32_t> inputs = AllInputs(c);
+  ConstraintSampler sampler(c, 1U << 12U);
+  DrawRng rng{RandomSeed{9}};
+  for (int i = 0; i < 20; ++i) {
+    const auto value = sampler.Draw(condition, inputs, rng);
+    ASSERT_TRUE(value.has_value());
+    EXPECT_TRUE(c.Evaluate(condition, *value));
+  }
+}
+
+// Two products that are one once two values are equal, one of them asked to
+// hold and the other not.
+TEST(ConstraintSamplerTest, AContradictionOnlyEqualValuesShowHasNoDraw) {
+  constexpr std::size_t kWidth = 32;
+  ConstraintCircuit c;
+  const CircuitBits x = Inputs(c, kWidth);
+  const CircuitBits y = Inputs(c, kWidth);
+  const CircuitBits same = Inputs(c, kWidth);
+  const CircuitBits other = Inputs(c, kWidth);
+  const CircuitLiteral condition = c.And(
+      c.And(c.Equal(y, same), c.Mul(x, y).back()),
+      c.And(
+          c.Equal(c.Xor(x, other), y).Negated(),
+          c.Mul(x, same).back().Negated()));
+  ConstraintSampler sampler(c, 1U << 14U);
+  DrawRng rng{RandomSeed{9}};
+  EXPECT_FALSE(sampler.Draw(condition, AllInputs(c), rng).has_value());
 }
 
 // Nothing satisfies a contradiction, whether its diagram fits or not.

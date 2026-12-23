@@ -1,8 +1,10 @@
 #include "lyra/runtime/constraint_circuit.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <utility>
 #include <variant>
@@ -22,7 +24,7 @@ auto ConstraintCircuit::Input() -> CircuitLiteral {
   nodes_.emplace_back(
       PrimaryInput{.index = static_cast<std::uint32_t>(input_nodes_.size())});
   input_nodes_.push_back(node);
-  return CircuitLiteral{node << 1U};
+  return CircuitLiteral::Of(node);
 }
 
 auto ConstraintCircuit::And(CircuitLiteral a, CircuitLiteral b)
@@ -45,7 +47,7 @@ auto ConstraintCircuit::And(CircuitLiteral a, CircuitLiteral b)
   if (inserted) {
     nodes_.emplace_back(AndGate{.left = a, .right = b});
   }
-  return CircuitLiteral{it->second << 1U};
+  return CircuitLiteral::Of(it->second);
 }
 
 auto ConstraintCircuit::Or(CircuitLiteral a, CircuitLiteral b)
@@ -55,7 +57,24 @@ auto ConstraintCircuit::Or(CircuitLiteral a, CircuitLiteral b)
 
 auto ConstraintCircuit::Xor(CircuitLiteral a, CircuitLiteral b)
     -> CircuitLiteral {
-  return Or(And(a, b.Negated()), And(a.Negated(), b));
+  // `(p ^ k) ^ k` is `p`, so a sum solved for an operand and added up again is
+  // the same gate as the sum.
+  for (const auto& [sum, term] : {std::pair{a, b}, std::pair{b, a}}) {
+    if (const auto differing = DifferingPairOf(sum.Node())) {
+      for (const auto& [one, other] :
+           {*differing, std::pair{differing->second, differing->first}}) {
+        if (one.Node() == term.Node()) {
+          return (one != term) != sum.IsNegated() ? other.Negated() : other;
+        }
+      }
+    }
+  }
+  // Negating an operand negates what is stated, so one gate serves two bits
+  // however each is read.
+  const CircuitLiteral p = CircuitLiteral::Of(a.Node());
+  const CircuitLiteral q = CircuitLiteral::Of(b.Node());
+  const CircuitLiteral differ = Or(And(p, q.Negated()), And(p.Negated(), q));
+  return a.IsNegated() != b.IsNegated() ? differ.Negated() : differ;
 }
 
 auto ConstraintCircuit::Ite(
@@ -384,6 +403,71 @@ auto ConstraintCircuit::FaninOf(std::uint32_t node) const
   return {gate->left, gate->right};
 }
 
+auto ConstraintCircuit::DifferingPairOf(std::uint32_t node) const
+    -> std::optional<std::pair<CircuitLiteral, CircuitLiteral>> {
+  const auto* gate = std::get_if<AndGate>(&nodes_[node]);
+  if (gate == nullptr || !gate->left.IsNegated() || !gate->right.IsNegated()) {
+    return std::nullopt;
+  }
+  const auto* not_both = std::get_if<AndGate>(&nodes_[gate->left.Node()]);
+  const auto* not_neither = std::get_if<AndGate>(&nodes_[gate->right.Node()]);
+  if (not_both == nullptr || not_neither == nullptr) {
+    return std::nullopt;
+  }
+  const CircuitLiteral a = not_both->left;
+  const CircuitLiteral b = not_both->right;
+  const CircuitLiteral c = not_neither->left;
+  const CircuitLiteral d = not_neither->right;
+  if ((c == a.Negated() && d == b.Negated()) ||
+      (c == b.Negated() && d == a.Negated())) {
+    return std::pair{a, b};
+  }
+  return std::nullopt;
+}
+
+auto ConstraintCircuit::Depths() const -> std::vector<std::uint32_t> {
+  std::vector<std::uint32_t> depths;
+  depths.reserve(nodes_.size());
+  // A gate is made after the nodes it reads.
+  for (const auto& node : nodes_) {
+    const auto* gate = std::get_if<AndGate>(&node);
+    depths.push_back(
+        gate == nullptr
+            ? 0
+            : 1 + std::max(
+                      depths[gate->left.Node()], depths[gate->right.Node()]));
+  }
+  return depths;
+}
+
+auto ConstraintCircuit::ConjunctsOf(CircuitLiteral condition) const
+    -> std::vector<CircuitLiteral> {
+  std::vector<CircuitLiteral> conjuncts;
+  std::vector<bool> met(2 * nodes_.size(), false);
+  std::vector<CircuitLiteral> walk{condition};
+  while (!walk.empty()) {
+    const CircuitLiteral literal = walk.back();
+    walk.pop_back();
+    if (met[literal.code]) {
+      continue;
+    }
+    if (met[literal.Negated().code]) {
+      return {kFalseLiteral};
+    }
+    met[literal.code] = true;
+    const std::uint32_t node = literal.Node();
+    const auto* gate = std::get_if<AndGate>(&nodes_[node]);
+    if (literal.IsNegated() || gate == nullptr ||
+        DifferingPairOf(node).has_value()) {
+      conjuncts.push_back(literal);
+      continue;
+    }
+    walk.push_back(gate->right);
+    walk.push_back(gate->left);
+  }
+  return conjuncts;
+}
+
 auto ConstraintCircuit::Support(std::span<const CircuitLiteral> roots) const
     -> std::vector<std::uint32_t> {
   std::vector<bool> seen(nodes_.size(), false);
@@ -415,14 +499,24 @@ auto ConstraintCircuit::Support(std::span<const CircuitLiteral> roots) const
 
 auto ConstraintCircuit::Evaluate(
     CircuitLiteral literal, const std::vector<bool>& inputs) const -> bool {
+  const std::array literals{literal};
+  return Evaluate(literals, inputs).front();
+}
+
+auto ConstraintCircuit::Evaluate(
+    std::span<const CircuitLiteral> literals,
+    const std::vector<bool>& inputs) const -> std::vector<bool> {
   // A gate's inputs are made before it, so one pass in creation order sees
   // every fanin settled.
-  const std::uint32_t last = literal.Node();
+  std::uint32_t last = 0;
+  for (const CircuitLiteral literal : literals) {
+    last = std::max(last, literal.Node());
+  }
   std::vector<bool> value(last + 1, false);
+  const auto holds = [&](CircuitLiteral l) -> bool {
+    return value[l.Node()] != l.IsNegated();
+  };
   for (std::uint32_t node = 1; node <= last; ++node) {
-    const auto holds = [&](CircuitLiteral l) {
-      return value[l.Node()] != l.IsNegated();
-    };
     value[node] = std::visit(
         Overloaded{
             [](const ConstantNode&) { return false; },
@@ -434,7 +528,21 @@ auto ConstraintCircuit::Evaluate(
             }},
         nodes_[node]);
   }
-  return value[last] != literal.IsNegated();
+  std::vector<bool> out;
+  out.reserve(literals.size());
+  for (const CircuitLiteral literal : literals) {
+    out.push_back(holds(literal));
+  }
+  return out;
+}
+
+auto ConstraintCircuit::HeldBytes() const -> std::size_t {
+  // A gate looked up is its key, its node and the links of its table.
+  constexpr std::size_t kGateBytes =
+      sizeof(decltype(gates_)::value_type) + (3 * sizeof(void*));
+  return (nodes_.size() * sizeof(Node)) +
+         (input_nodes_.size() * sizeof(std::uint32_t)) +
+         (gates_.size() * kGateBytes);
 }
 
 }  // namespace lyra::runtime

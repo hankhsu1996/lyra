@@ -507,24 +507,40 @@ a library.
   every set uniformly among the values the rest can complete (LRM 18.5.9). How a set is drawn is
   decided by its condition and the run's node budget alone, never by the generator, so what a call
   draws follows from the problem and the object's generator alone, never from what any call drew or
-  built before (LRM 18.14). The condition is split into its conjuncts and built as a decision
-  diagram over its inputs in the order walks from the conjuncts meet them, the deepest conjunct and
-  the deeper operand first (Malik et al., ICCAD 1988), each conjunct's new inputs set among those of
-  its own already placed rather than after all of them (Fujii, Ootomo and Hori, ICCAD 1993). That
-  keeps the operands of a comparison, and a value and the sum it equals, side by side bit by bit,
-  whatever bound each alone is given. The conjuncts are joined in turn, each next the one reading
+  built before (LRM 18.14). A bit the others give is not drawn. What the condition forces is
+  followed through its gates, bits are chosen freely one at a time, those that depend on least
+  first, and whatever the chosen ones give -- a gate's value, an operand of a sum from the sum and
+  the other operand -- is computed from them, so each answer of the chosen bits is one answer of the
+  whole and a uniform draw of the first is one of the second (Yuan et al., ICCAD 2002; Soos and
+  Meel, ICCAD 2022). A bit the set draws is computed only from bits it draws too, since a draw
+  weighs the values of those bits however many ways the others complete them. The condition is then
+  restated over the chosen bits from its own gates, so whatever it still asks of them is asked. What
+  is left is split into its conjuncts and built as a decision diagram. The diagram is narrow where
+  few gates are read across any one place in its input order, and no one rule finds such an order
+  for every way constraints tie values together, so two are laid out and the one read across least
+  at its widest is taken. Each comes of walks from the conjuncts in turn, the deeper operand first
+  (Malik et al., ICCAD 1988) and each conjunct's new inputs set among those of its own already
+  placed (Fujii, Ootomo and Hori, ICCAD 1993), turned round where it is read across less that way,
+  with what is read together then pulled together (FORCE; Aloul, Markov and Sakallah, GLSVLSI 2003);
+  one takes next the conjunct with fewest inputs left to place, the other the one with the largest
+  share of its inputs placed. The order is taken from the condition as stated, before bits are
+  computed, because a conjunct reading a computed bit reads all it is computed from, and which bits
+  a relation ties no longer shows. The conjuncts are joined in turn, each next the one reading
   fewest inputs none before it reads (a conjunction schedule; Moon, Hachtel and Somenzi, FMCAD
   2000), which keeps the conjuncts about one element of an array together, and a conjunct whose
   diagram or whose joining passes the budget, or whose joining grows the diagram by more than both
-  its own diagram and its share of what is left, is left out. Where none is left out, the diagram
-  counts every completion and is drawn from exactly. Where some is, every value of the drawn bits
-  the condition reads is listed by a satisfiability solver, each found ruled out before the next is
-  asked for (as UniGen does where the solutions are few), and one is chosen by index where there are
-  at most about a thousand; past that, a value drawn from the diagram is kept only where the whole
-  condition holds, which is uniform among the values it holds, and a call none of whose draws is
-  kept in tens of thousands stops as a limit of the tool, its message naming the budget the command
-  line may raise. What a condition is drawn by is kept by the condition and reused by the next call
-  stating the same one.
+  its own diagram and its share of what is left, is left out. A part several conjuncts share that
+  passes the budget, as a comparison of a product that guards two constraints of another value, is a
+  variable of its own instead, summed out once the last of them is joined (a cutpoint; Kuehlmann and
+  Krohm, DAC 1997), so what those conjuncts ask of everything else stays in the diagram. Where every
+  conjunct is joined as it is, the diagram counts every completion and is drawn from exactly. Where
+  one is not, every value of the drawn bits the condition reads is listed by a satisfiability
+  solver, each found ruled out before the next is asked for (as UniGen does where the solutions are
+  few), and one is chosen by index where there are at most about a thousand; past that, a value
+  drawn from the diagram is kept only where the whole condition holds, which is uniform among the
+  values it holds, and a call none of whose draws is kept in tens of thousands stops as a limit of
+  the tool, its message naming the budget the command line may raise. What a condition is drawn by
+  is kept by the condition and reused by the next call stating the same one.
 - **A `randc` variable takes the next value of a keyed permutation of its range**, or, where
   constraints reach it, a value among those they allow that the permutation has not yet taken; a new
   permutation begins when none is left, and when the constraints on it differ from the previous

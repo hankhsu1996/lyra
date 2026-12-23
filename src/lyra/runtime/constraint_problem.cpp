@@ -2355,7 +2355,8 @@ auto ConstraintProblem::Pin(
     const Variable& variable, const std::vector<bool>& bits) -> CircuitLiteral {
   CircuitLiteral pinned = kTrueLiteral;
   for (std::size_t i = 0; i < variable.inputs.size(); ++i) {
-    const CircuitLiteral input{circuit_.InputNode(variable.inputs[i]) << 1U};
+    const CircuitLiteral input =
+        CircuitLiteral::Of(circuit_.InputNode(variable.inputs[i]));
     pinned = circuit_.And(pinned, bits[i] ? input : input.Negated());
   }
   return pinned;
@@ -2373,7 +2374,7 @@ auto ConstraintSignature(
   for (const CircuitLiteral root : roots) {
     all = circuit.And(all, root);
   }
-  return CanonicalCondition::Hash{}(
+  return NumberedCondition::Hash{}(
       CanonicalConditionOf(circuit, all, own).condition);
 }
 
@@ -2711,7 +2712,8 @@ auto ConstraintProblem::Solve() -> bool {
       }
       for (std::size_t i = 0; i < inputs.size(); ++i) {
         answer_[inputs[i]] = (*value)[i];
-        const CircuitLiteral input{circuit_.InputNode(inputs[i]) << 1U};
+        const CircuitLiteral input =
+            CircuitLiteral::Of(circuit_.InputNode(inputs[i]));
         condition =
             circuit_.And(condition, (*value)[i] ? input : input.Negated());
       }

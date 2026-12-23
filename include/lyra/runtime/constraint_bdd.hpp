@@ -13,26 +13,11 @@
 namespace lyra::runtime {
 
 // A condition of a constraint circuit as a draw of some of its inputs sees
-// it, numbered by itself alone: its inputs in the order a diagram decides
-// them, then each gate in the order the walks from its conjuncts finish it.
-// Two conditions that state the same thing about the drawn bits the same way
-// are equal, whatever else the circuits around them hold, and what this
-// states is all a diagram is built from.
-//
-// The condition is the conjunction of its conjuncts, the parts its top-level
-// ANDs join. Its inputs are ordered by walks from the conjuncts, the deepest
-// conjunct first and the deeper of a gate's two inputs walked first (Malik,
-// Wang, Brayton and Sangiovanni-Vincentelli, ICCAD 1988; CUDD's nanotrav
-// orders a network's inputs so), each conjunct's new inputs set among those of
-// its own an earlier conjunct placed rather than after all of them (Fujii,
-// Ootomo and Hori, ICCAD 1993). Bits one relation ties then stand next to each
-// other: a comparison, or a value equal to a sum, decides its operands' bits a
-// position at a time, and its diagram grows with their width rather than with
-// how many values one of them holds. The conjuncts are
-// listed in the order they are joined, each next the one reading fewest
-// inputs that none before it reads (a conjunction schedule; Moon, Hachtel and
-// Somenzi, FMCAD 2000).
-struct CanonicalCondition {
+// it, numbered by itself alone: its inputs, then each gate in the order the
+// walks from its conjuncts finish it. The condition is the conjunction of its
+// conjuncts, the parts its top-level ANDs join, two bits stated equal or unlike
+// being one part.
+struct NumberedCondition {
   // Whether the draw decides each input, in the inputs' order; one it does
   // not is summed out of the diagram.
   std::vector<bool> drawn;
@@ -43,7 +28,7 @@ struct CanonicalCondition {
   // for false, then the inputs and the gates, doubled and plus one where
   // negated.
   std::vector<std::uint32_t> words;
-  // The conjuncts in the order scheduled, each a literal over the numbering.
+  // The conjuncts, each a literal over the numbering.
   std::vector<std::uint32_t> conjuncts;
 
   // The two literals the gate numbered `node` reads.
@@ -53,29 +38,40 @@ struct CanonicalCondition {
     return {words[2 * gate], words[(2 * gate) + 1]};
   }
 
-  auto operator==(const CanonicalCondition&) const -> bool = default;
+  auto operator==(const NumberedCondition&) const -> bool = default;
 
   struct Hash {
-    auto operator()(const CanonicalCondition& condition) const -> std::size_t;
+    auto operator()(const NumberedCondition& condition) const -> std::size_t;
   };
 };
 
 // A draw's condition in canonical form, and where each bit the draw asked for
-// lies among the bits a diagram of it decides, in the order the draw asked.
-struct CanonicalDraw {
-  CanonicalCondition condition;
+// lies among the drawn bits of it, in the order the draw asked.
+struct NumberedDraw {
+  NumberedCondition condition;
   std::vector<std::uint32_t> level_of_drawn;
 };
 
-// `condition` as a draw of `drawn` sees it.
+// `condition` as a draw of `drawn` sees it, its inputs and conjuncts as walks
+// from it meet them. Two conditions that state the same thing about the drawn
+// bits the same way are equal so, whatever else the circuits around them hold,
+// which is what tells a condition met before.
 [[nodiscard]] auto CanonicalConditionOf(
     const ConstraintCircuit& circuit, CircuitLiteral condition,
-    std::span<const std::uint32_t> drawn) -> CanonicalDraw;
+    std::span<const std::uint32_t> drawn) -> NumberedDraw;
+
+// `condition` as a draw of `drawn` sees it, laid out for building its diagram:
+// its inputs as `order` lists them, which holds every one it reads, and its
+// conjuncts in the order they are joined.
+[[nodiscard]] auto ScheduledConditionOf(
+    const ConstraintCircuit& circuit, CircuitLiteral condition,
+    std::span<const std::uint32_t> drawn, std::span<const std::uint32_t> order)
+    -> NumberedDraw;
 
 // `condition` built in `circuit`, which holds nothing yet: its inputs become
 // the circuit's, in their order.
 [[nodiscard]] auto Instantiate(
-    const CanonicalCondition& condition, ConstraintCircuit& circuit)
+    const NumberedCondition& condition, ConstraintCircuit& circuit)
     -> CircuitLiteral;
 
 // Every value of the drawn bits of a condition that some value of its other
@@ -89,22 +85,23 @@ struct CanonicalDraw {
 // it at once.
 //
 // Where the whole condition does not fit, the diagram is of the conjuncts
-// that do, or of every value where summing the other inputs out does not fit
-// either, so it holds every value the condition makes true and others
-// besides. A value drawn from it and kept only where the whole condition
+// that do, a part several of them share that does not fit taken to be true or
+// false as each value needs, or of every value where summing the other inputs
+// out does not fit either. So it holds every value the condition makes true and
+// others besides. A value drawn from it and kept only where the whole condition
 // holds is drawn uniformly among those the condition makes true (von
 // Neumann, 1951).
 class ConstraintBdd {
  public:
   // The diagram of `condition`, built by a decision-diagram package (CUDD;
   // Somenzi) that stops an operation once about `node_budget` nodes are live
-  // while it is built. The conjuncts are joined one at a time, in the order
-  // scheduled, and one whose own diagram or whose joining passes the budget,
+  // while it is built. The conjuncts are joined one at a time, as the condition
+  // lists them, and one whose own diagram or whose joining passes the budget,
   // or whose joining grows the diagram by more than its own diagram and its
   // share of the budget left, is left out, so what is left out is a property
   // of the condition and the budget alone.
   [[nodiscard]] static auto Build(
-      const CanonicalCondition& condition, std::size_t node_budget)
+      const NumberedCondition& condition, std::size_t node_budget)
       -> ConstraintBdd;
 
   // Whether the diagram holds exactly the values the condition makes true,

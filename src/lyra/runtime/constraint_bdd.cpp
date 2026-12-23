@@ -4,10 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cudd.h>
-#include <functional>
 #include <map>
 #include <mutex>
-#include <numeric>
 #include <optional>
 #include <span>
 #include <util.h>
@@ -18,188 +16,20 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/runtime/constraint_circuit.hpp"
+#include "lyra/runtime/decision_order.hpp"
 #include "lyra/runtime/natural.hpp"
 #include "lyra/runtime/rng.hpp"
 
 namespace lyra::runtime {
 
-auto CanonicalConditionOf(
-    const ConstraintCircuit& circuit, CircuitLiteral condition,
-    std::span<const std::uint32_t> drawn) -> CanonicalDraw {
-  std::vector<std::int64_t> drawn_at(circuit.InputCount(), -1);
-  for (std::size_t i = 0; i < drawn.size(); ++i) {
-    drawn_at[drawn[i]] = static_cast<std::int64_t>(i);
-  }
-  // How far each gate of the condition lies above the inputs, the longest way
-  // down, from a walk's finishing order: every node after the nodes it reads.
-  std::vector<std::uint32_t> depth(circuit.NodeCount(), 0);
-  {
-    std::vector<bool> seen(circuit.NodeCount(), false);
-    std::vector<std::pair<std::uint32_t, bool>> stack{
-        {condition.Node(), false}};
-    while (!stack.empty()) {
-      const auto [node, expanded] = stack.back();
-      stack.pop_back();
-      if (expanded) {
-        const auto [left, right] = circuit.FaninOf(node);
-        depth[node] = 1 + std::max(depth[left.Node()], depth[right.Node()]);
-        continue;
-      }
-      if (node == 0 || seen[node] || circuit.IsInput(node)) {
-        continue;
-      }
-      seen[node] = true;
-      stack.emplace_back(node, true);
-      const auto [left, right] = circuit.FaninOf(node);
-      stack.emplace_back(right.Node(), false);
-      stack.emplace_back(left.Node(), false);
-    }
-  }
-  // A walk that takes a gate's deeper input before the other, its left one
-  // where neither is deeper.
-  const auto deeper_first = [&](std::uint32_t node) {
-    const auto [left, right] = circuit.FaninOf(node);
-    return depth[right.Node()] > depth[left.Node()] ? std::pair{right, left}
-                                                    : std::pair{left, right};
-  };
-  // The condition as the conjunction of its conjuncts: the gates an unnegated
-  // edge from the condition reaches through unnegated edges join them, and
-  // whatever such a gate reads that is not another of them is one, listed as a
-  // walk from the condition meets them, deeper first.
-  std::vector<CircuitLiteral> conjuncts;
-  {
-    std::vector<bool> met(2 * std::size_t{circuit.NodeCount()}, false);
-    std::vector<CircuitLiteral> walk{condition};
-    while (!walk.empty()) {
-      const CircuitLiteral literal = walk.back();
-      walk.pop_back();
-      const std::size_t index =
-          (2 * std::size_t{literal.Node()}) + (literal.IsNegated() ? 1 : 0);
-      if (met[index]) {
-        continue;
-      }
-      met[index] = true;
-      const std::uint32_t node = literal.Node();
-      if (literal.IsNegated() || node == 0 || circuit.IsInput(node)) {
-        conjuncts.push_back(literal);
-        continue;
-      }
-      const auto [first, second] = deeper_first(node);
-      walk.push_back(second);
-      walk.push_back(first);
-    }
-  }
-  // The inputs each conjunct reads, in the order a walk from it, deeper first,
-  // reaches them.
-  std::vector<std::vector<std::uint32_t>> reads(conjuncts.size());
-  {
-    std::vector<std::size_t> walked_for(circuit.NodeCount(), conjuncts.size());
-    for (std::size_t c = 0; c < conjuncts.size(); ++c) {
-      std::vector<std::uint32_t> walk{conjuncts[c].Node()};
-      while (!walk.empty()) {
-        const std::uint32_t node = walk.back();
-        walk.pop_back();
-        if (node == 0 || walked_for[node] == c) {
-          continue;
-        }
-        walked_for[node] = c;
-        if (circuit.IsInput(node)) {
-          reads[c].push_back(node);
-          continue;
-        }
-        const auto [first, second] = deeper_first(node);
-        walk.push_back(second.Node());
-        walk.push_back(first.Node());
-      }
-    }
-  }
-  // The inputs in the order a diagram decides them. The conjuncts are walked
-  // deepest first, and each places the inputs no conjunct before it read
-  // beside the input its walk reaches nearest them that is already placed:
-  // after the one it reached just before them, or where it reached none
-  // before, ahead of the first it reaches after; only a conjunct that reads
-  // nothing placed adds its inputs at the end. A value and the sum it equals
-  // then stand bit by bit beside the sum's operands however deep its carries
-  // run, and the two operands of a comparison stay side by side whatever bound
-  // each alone is given.
-  constexpr std::uint32_t kNone = ~std::uint32_t{0};
-  std::vector<std::uint32_t> after(circuit.NodeCount(), kNone);
-  std::vector<std::uint32_t> before(circuit.NodeCount(), kNone);
-  std::uint32_t first_input = kNone;
-  std::uint32_t last_input = kNone;
-  const auto link = [&](std::uint32_t input, std::uint32_t previous,
-                        std::uint32_t next) {
-    before[input] = previous;
-    after[input] = next;
-    (previous == kNone ? first_input : after[previous]) = input;
-    (next == kNone ? last_input : before[next]) = input;
-  };
-  std::vector<std::size_t> deepest_first(conjuncts.size());
-  std::ranges::iota(deepest_first, std::size_t{0});
-  std::ranges::stable_sort(
-      deepest_first, std::ranges::greater{},
-      [&](std::size_t c) { return depth[conjuncts[c].Node()]; });
-  std::vector<bool> placed(circuit.NodeCount(), false);
-  std::vector<std::uint32_t> leading;
-  for (const std::size_t c : deepest_first) {
-    std::uint32_t previous = kNone;
-    for (const std::uint32_t input : reads[c]) {
-      if (placed[input]) {
-        for (const std::uint32_t lead : leading) {
-          link(lead, before[input], input);
-        }
-        leading.clear();
-        previous = input;
-      } else if (previous == kNone) {
-        placed[input] = true;
-        leading.push_back(input);
-      } else {
-        placed[input] = true;
-        link(input, previous, after[previous]);
-        previous = input;
-      }
-    }
-    for (const std::uint32_t lead : leading) {
-      link(lead, last_input, kNone);
-    }
-    leading.clear();
-  }
-  // The conjuncts in turn, each next the one reading fewest inputs that none
-  // before it reads, the first listed where several tie, so an input enters
-  // the joined diagram as late as it can and the conjuncts reading it follow
-  // close behind.
-  {
-    std::vector<bool> read_before(circuit.NodeCount(), false);
-    std::vector<bool> scheduled(conjuncts.size(), false);
-    std::vector<CircuitLiteral> schedule;
-    schedule.reserve(conjuncts.size());
-    while (schedule.size() < conjuncts.size()) {
-      std::size_t next = conjuncts.size();
-      std::size_t fewest = 0;
-      for (std::size_t c = 0; c < conjuncts.size(); ++c) {
-        if (scheduled[c]) {
-          continue;
-        }
-        const auto unread = static_cast<std::size_t>(
-            std::ranges::count(reads[c], false, [&](std::uint32_t input) {
-              return static_cast<bool>(read_before[input]);
-            }));
-        if (next == conjuncts.size() || unread < fewest) {
-          next = c;
-          fewest = unread;
-        }
-      }
-      scheduled[next] = true;
-      for (const std::uint32_t input : reads[next]) {
-        read_before[input] = true;
-      }
-      schedule.push_back(conjuncts[next]);
-    }
-    conjuncts = std::move(schedule);
-  }
-  // The walks' finishing order, from each conjunct in turn: every node after
-  // the nodes it reads. A gate joining conjuncts is in it only where a
-  // conjunct reads it.
+namespace {
+
+// The nodes `conjuncts` read in the order walks from each in turn finish them,
+// every node after the nodes it reads. A gate joining conjuncts is among them
+// only where a conjunct reads it.
+auto FinishedFrom(
+    const ConstraintCircuit& circuit, std::span<const CircuitLiteral> conjuncts)
+    -> std::vector<std::uint32_t> {
   std::vector<std::uint32_t> finished;
   std::vector<bool> seen(circuit.NodeCount(), false);
   for (const CircuitLiteral conjunct : conjuncts) {
@@ -223,59 +53,52 @@ auto CanonicalConditionOf(
       }
     }
   }
-  std::vector<std::uint32_t> gate_at(circuit.NodeCount(), 0);
-  std::uint32_t gates = 0;
-  for (const std::uint32_t node : finished) {
-    if (!circuit.IsInput(node)) {
-      gate_at[node] = gates++;
-    }
+  return finished;
+}
+
+// The conjunction of `conjuncts` as a draw of `drawn` sees it, numbered with
+// the inputs it reads as `read` lists them and its gates as `finished` does.
+auto Numbered(
+    const ConstraintCircuit& circuit, std::span<const CircuitLiteral> conjuncts,
+    std::span<const std::uint32_t> finished,
+    std::span<const std::uint32_t> read, std::span<const std::uint32_t> drawn)
+    -> NumberedDraw {
+  std::vector<bool> is_drawn(circuit.InputCount(), false);
+  for (const std::uint32_t input : drawn) {
+    is_drawn[input] = true;
   }
-  // The inputs the condition reads in their order, then the drawn bits it does
-  // not read, as the draw lists them.
-  std::vector<std::uint32_t> input_at(circuit.NodeCount(), 0);
-  CanonicalDraw out;
-  const auto place = [&](std::uint32_t node) {
-    input_at[node] = static_cast<std::uint32_t>(out.condition.drawn.size());
-    out.condition.drawn.push_back(drawn_at[circuit.InputIndex(node)] >= 0);
+  NumberedDraw out;
+  std::vector<std::uint32_t> number(circuit.NodeCount(), 0);
+  std::uint32_t numbered = 0;
+  // Each drawn bit's level is how many drawn bits come before it.
+  std::vector<std::uint32_t> level_of(circuit.InputCount(), 0);
+  std::uint32_t levels = 0;
+  const auto place = [&](std::uint32_t input) {
+    number[circuit.InputNode(input)] = ++numbered;
+    out.condition.drawn.push_back(is_drawn[input]);
+    level_of[input] = levels;
+    levels += is_drawn[input] ? 1 : 0;
   };
-  for (std::uint32_t input = first_input; input != kNone;
-       input = after[input]) {
+  for (const std::uint32_t input : read) {
     place(input);
   }
-  out.condition.read = static_cast<std::uint32_t>(out.condition.drawn.size());
+  out.condition.read = static_cast<std::uint32_t>(read.size());
+  // Then the drawn bits it does not read, as the draw lists them.
   for (const std::uint32_t input : drawn) {
-    const std::uint32_t node = circuit.InputNode(input);
-    if (!placed[node]) {
-      placed[node] = true;
-      place(node);
+    if (number[circuit.InputNode(input)] == 0) {
+      place(input);
     }
-  }
-  const auto inputs = static_cast<std::uint32_t>(out.condition.drawn.size());
-  // Each drawn bit's level is how many drawn bits come before it.
-  std::vector<std::uint32_t> level_at(inputs, 0);
-  std::uint32_t levels = 0;
-  for (std::uint32_t i = 0; i < inputs; ++i) {
-    level_at[i] = levels;
-    levels += out.condition.drawn[i] ? 1 : 0;
   }
   out.level_of_drawn.reserve(drawn.size());
   for (const std::uint32_t input : drawn) {
-    out.level_of_drawn.push_back(level_at[input_at[circuit.InputNode(input)]]);
+    out.level_of_drawn.push_back(level_of[input]);
   }
-  const auto number = [&](std::uint32_t node) -> std::uint32_t {
-    if (node == 0) {
-      return 0;
-    }
-    if (circuit.IsInput(node)) {
-      return 1 + input_at[node];
-    }
-    return 1 + inputs + gate_at[node];
-  };
   const auto literal = [&](CircuitLiteral l) {
-    return (number(l.Node()) << 1U) | (l.IsNegated() ? 1U : 0U);
+    return (number[l.Node()] << 1U) | (l.IsNegated() ? 1U : 0U);
   };
   for (const std::uint32_t node : finished) {
     if (!circuit.IsInput(node)) {
+      number[node] = ++numbered;
       const auto [left, right] = circuit.FaninOf(node);
       out.condition.words.push_back(literal(left));
       out.condition.words.push_back(literal(right));
@@ -288,8 +111,44 @@ auto CanonicalConditionOf(
   return out;
 }
 
-auto CanonicalCondition::Hash::operator()(
-    const CanonicalCondition& condition) const -> std::size_t {
+}  // namespace
+
+auto CanonicalConditionOf(
+    const ConstraintCircuit& circuit, CircuitLiteral condition,
+    std::span<const std::uint32_t> drawn) -> NumberedDraw {
+  const std::vector<CircuitLiteral> conjuncts = circuit.ConjunctsOf(condition);
+  const std::vector<std::uint32_t> finished = FinishedFrom(circuit, conjuncts);
+  std::vector<std::uint32_t> read;
+  for (const std::uint32_t node : finished) {
+    if (circuit.IsInput(node)) {
+      read.push_back(circuit.InputIndex(node));
+    }
+  }
+  return Numbered(circuit, conjuncts, finished, read, drawn);
+}
+
+auto ScheduledConditionOf(
+    const ConstraintCircuit& circuit, CircuitLiteral condition,
+    std::span<const std::uint32_t> drawn, std::span<const std::uint32_t> order)
+    -> NumberedDraw {
+  const std::vector<CircuitLiteral> conjuncts =
+      ScheduleOf(circuit, circuit.ConjunctsOf(condition));
+  const std::vector<std::uint32_t> finished = FinishedFrom(circuit, conjuncts);
+  std::vector<bool> is_read(circuit.NodeCount(), false);
+  for (const std::uint32_t node : finished) {
+    is_read[node] = true;
+  }
+  std::vector<std::uint32_t> read;
+  for (const std::uint32_t input : order) {
+    if (is_read[circuit.InputNode(input)]) {
+      read.push_back(input);
+    }
+  }
+  return Numbered(circuit, conjuncts, finished, read, drawn);
+}
+
+auto NumberedCondition::Hash::operator()(
+    const NumberedCondition& condition) const -> std::size_t {
   std::size_t seed = 0;
   base::HashField(seed, condition.drawn);
   for (const std::uint32_t word : condition.words) {
@@ -301,8 +160,7 @@ auto CanonicalCondition::Hash::operator()(
   return seed;
 }
 
-auto Instantiate(
-    const CanonicalCondition& condition, ConstraintCircuit& circuit)
+auto Instantiate(const NumberedCondition& condition, ConstraintCircuit& circuit)
     -> CircuitLiteral {
   const auto nodes = static_cast<std::uint32_t>(
       1 + condition.drawn.size() + (condition.words.size() / 2));
@@ -399,7 +257,7 @@ void CheckStoppedAtLimit(DdManager* dd) {
 }  // namespace
 
 auto ConstraintBdd::Build(
-    const CanonicalCondition& condition, std::size_t node_budget)
+    const NumberedCondition& condition, std::size_t node_budget)
     -> ConstraintBdd {
   // The package swaps one process-wide allocation hook in and out around its
   // allocations, whichever manager makes them, so two builds never run at
@@ -466,12 +324,69 @@ auto ConstraintBdd::Build(
     return f;
   };
 
+  // `f` with the variables of `indices` summed out, or none where that passes
+  // the budget.
+  const auto sum_out = [&](DdNode* f, std::vector<int> indices) -> DdNode* {
+    DdNode* const cube = Cudd_IndicesToCube(
+        dd, indices.data(), static_cast<int>(indices.size()));
+    DdNode* summed = nullptr;
+    if (cube != nullptr) {
+      Cudd_Ref(cube);
+      const std::optional<unsigned int> limit = room();
+      summed = limit.has_value()
+                   ? Cudd_bddExistAbstractLimit(dd, f, cube, *limit)
+                   : nullptr;
+      if (summed != nullptr) {
+        Cudd_Ref(summed);
+      }
+      Cudd_RecursiveDeref(dd, cube);
+    }
+    if (summed == nullptr) {
+      CheckStoppedAtLimit(dd);
+      Cudd_ClearErrorCode(dd);
+    }
+    return summed;
+  };
+
+  // How many of the conjuncts, each an OR of parts, have each node as a part.
+  // A gate that is itself an OR of parts is walked once, whichever conjuncts
+  // read it.
+  std::vector<std::uint32_t> part_of(of.size(), 0);
+  std::vector<std::uint32_t> ors;
+  const auto add_or = [&](std::uint32_t word) {
+    if ((word & 1U) != 0 && is_gate(word >> 1U)) {
+      ors.push_back(word >> 1U);
+    }
+  };
+  std::ranges::for_each(condition.conjuncts, add_or);
+  while (!ors.empty()) {
+    const auto [left, right] = condition.FaninOf(ors.back());
+    ors.pop_back();
+    for (const std::uint32_t part : {left, right}) {
+      if (part_of[part >> 1U]++ == 0) {
+        add_or(part ^ 1U);
+      }
+    }
+  }
+
   // The conjuncts joined one at a time, each built just before it is joined
   // and let go once joined, so the budget holds what is joined so far and the
   // one conjunct being added rather than every conjunct at once. A gate that
   // reads one that did not fit does not fit either; a conjunct that does not
   // fit, or whose joining passes the budget, is left out, so what is built
   // holds every value the condition does.
+  //
+  // A part of several conjuncts that does not fit is a variable of its own
+  // instead, one value in all of them, summed out once none is left to join
+  // (a cutpoint; Kuehlmann and Krohm, DAC 1997). What the conjuncts ask of
+  // everything else then stays, as where a product guards two constraints of
+  // one value.
+  bool exact = true;
+  struct Cutpoint {
+    std::uint32_t node;
+    int variable;
+  };
+  std::vector<Cutpoint> cutpoints;
   std::vector<bool> visited(of.size(), false);
   std::vector<std::uint32_t> cone;
   const auto build_cone = [&](std::uint32_t top) {
@@ -498,6 +413,20 @@ auto ConstraintBdd::Build(
         of[node] = conjoin(read(left), read(right));
         fits[node] = of[node] != nullptr;
       }
+      if (!fits[node] && part_of[node] > 1) {
+        DdNode* const variable = Cudd_bddNewVar(dd);
+        if (variable == nullptr) {
+          CheckStoppedAtLimit(dd);
+        } else {
+          Cudd_Ref(variable);
+          of[node] = variable;
+          fits[node] = true;
+          exact = false;
+          cutpoints.push_back(
+              {.node = node,
+               .variable = static_cast<int>(Cudd_NodeReadIndex(variable))});
+        }
+      }
       release(left);
       release(right);
     }
@@ -508,7 +437,6 @@ auto ConstraintBdd::Build(
   // conjunct after it needs, and each conjunct left out divides how often a
   // draw holds (as image computation bounds each cluster of a partitioned
   // relation; Ranjan et al., IWLS 1995).
-  bool exact = true;
   DdNode* whole = Cudd_ReadOne(dd);
   Cudd_Ref(whole);
   std::int64_t whole_size = Cudd_DagSize(whole);
@@ -532,11 +460,24 @@ auto ConstraintBdd::Build(
     release(word);
     if (joined == nullptr) {
       exact = false;
-      continue;
+    } else {
+      Cudd_RecursiveDeref(dd, whole);
+      whole = joined;
+      whole_size = joined_size;
     }
-    Cudd_RecursiveDeref(dd, whole);
-    whole = joined;
-    whole_size = joined_size;
+    std::erase_if(cutpoints, [&](const Cutpoint& cut) {
+      if (readers[cut.node] != 0) {
+        return false;
+      }
+      DdNode* const summed = sum_out(whole, {cut.variable});
+      if (summed == nullptr) {
+        return false;
+      }
+      Cudd_RecursiveDeref(dd, whole);
+      whole = summed;
+      whole_size = Cudd_DagSize(whole);
+      return true;
+    });
   }
 
   // The other inputs summed out: true wherever some value of them makes the
@@ -544,6 +485,9 @@ auto ConstraintBdd::Build(
   // among them. Where summing them out passes the budget, every value of the
   // drawn bits is held.
   std::vector<int> others;
+  for (const Cutpoint& cut : cutpoints) {
+    others.push_back(cut.variable);
+  }
   std::vector<std::uint32_t> level_of(variables, 0);
   std::uint32_t levels = 0;
   for (std::uint32_t v = 0; v < variables; ++v) {
@@ -553,25 +497,13 @@ auto ConstraintBdd::Build(
       others.push_back(static_cast<int>(v));
     }
   }
-  DdNode* projected = nullptr;
-  DdNode* const cube =
-      Cudd_IndicesToCube(dd, others.data(), static_cast<int>(others.size()));
-  if (cube != nullptr) {
-    Cudd_Ref(cube);
-    const std::optional<unsigned int> limit = room();
-    projected = limit.has_value()
-                    ? Cudd_bddExistAbstractLimit(dd, whole, cube, *limit)
-                    : nullptr;
-    Cudd_RecursiveDeref(dd, cube);
-  }
+  DdNode* projected = sum_out(whole, std::move(others));
   Cudd_RecursiveDeref(dd, whole);
   if (projected == nullptr) {
-    CheckStoppedAtLimit(dd);
-    Cudd_ClearErrorCode(dd);
     exact = false;
     projected = Cudd_ReadOne(dd);
+    Cudd_Ref(projected);
   }
-  Cudd_Ref(projected);
 
   // The diagram copied out with each negated edge carried down to the
   // terminals, so it reads without the package, and counted bottom up.
