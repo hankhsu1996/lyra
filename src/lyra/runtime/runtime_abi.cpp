@@ -114,7 +114,6 @@
 #include "lyra/value/take_built.hpp"
 #include "lyra/value/tuple_type.hpp"
 #include "lyra/value/unmanaged_ref.hpp"
-#include "lyra/value/unpacked_range.hpp"
 #include "lyra/value/value_type_kind.hpp"
 #include "lyra/value/wide.hpp"
 #include "lyra/value/wildcard_index.hpp"
@@ -2144,7 +2143,6 @@ using lyra::value::ShortReal;
 using lyra::value::String;
 using lyra::value::TimeFormat;
 using lyra::value::UnmanagedRef;
-using lyra::value::UnpackedRange;
 
 extern "C" {
 
@@ -2231,13 +2229,13 @@ auto lyra_rt_file_read(
 }
 
 auto lyra_rt_file_read_words(
-    void* files, std::int64_t fd, void* bounds, std::uint64_t bounds_count,
+    void* files, std::int64_t fd, void* ranges, std::uint64_t ranges_count,
     std::int64_t start, std::int64_t count, std::int64_t word_width, void* out)
     -> void* {
   return std::construct_at(
       static_cast<lyra::runtime::MemoryWords*>(out),
       static_cast<FileTable*>(files)->ReadWords(
-          fd, SpanAt<const std::int64_t>(bounds, bounds_count), start, count,
+          fd, SpanAt<const std::int64_t>(ranges, ranges_count), start, count,
           word_width));
 }
 
@@ -7028,12 +7026,12 @@ auto lyra_rt_to_sv_logic(
 }
 
 auto lyra_rt_dpi_open_array_make(
-    void* bounds, std::uint64_t bounds_count, std::int64_t element_size,
+    void* ranges, std::uint64_t ranges_count, std::int64_t element_size,
     std::int64_t element_align, std::int64_t packed_width, bool four_state,
     bool canonical, void* out) -> void* {
   return std::construct_at(
       static_cast<DpiOpenArray*>(out),
-      SpanAt<const std::int64_t>(bounds, bounds_count), element_size,
+      SpanAt<const std::int64_t>(ranges, ranges_count), element_size,
       element_align, packed_width, four_state, canonical);
 }
 

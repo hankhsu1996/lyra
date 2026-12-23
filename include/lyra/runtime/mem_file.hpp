@@ -70,18 +70,19 @@ using WordValues = std::variant<AnyNumber, MemberValues>;
 class MemoryWords {
  public:
   // A load, of any number or of an enumeration's members only, and a dump,
-  // each with no window or with one ending at `finish`. `bounds` holds every
-  // declared range of a memory of fixed size, highest dimension first, as
-  // left and right bounds, and none for any other memory.
+  // each with no window or with one ending at `finish`. `ranges` holds every
+  // declared range of a memory of fixed size, highest dimension first, as its
+  // left bound, its right and its increment (LRM 20.7), and none for any other
+  // memory.
   MemoryWords(
       RuntimeEffects& runtime, WordValues values, const value::String& filename,
-      std::span<const std::int64_t> bounds, std::int64_t base,
+      std::span<const std::int64_t> ranges, std::int64_t base,
       std::int64_t start, std::optional<std::int64_t> finish);
   // LRM 21.3.4.4 $fread into a memory: at most `count` words, from the
   // address `start` toward the highest, of `width` bits each, the next ones
   // the open file `fd` holds, read as bytes most significant first.
   MemoryWords(
-      FileTable& files, std::int64_t fd, std::span<const std::int64_t> bounds,
+      FileTable& files, std::int64_t fd, std::span<const std::int64_t> ranges,
       std::int64_t start, std::int64_t count, std::int64_t width);
   MemoryWords(const MemoryWords&) = delete;
   auto operator=(const MemoryWords&) -> MemoryWords& = delete;
@@ -89,7 +90,7 @@ class MemoryWords {
   auto operator=(MemoryWords&&) noexcept -> MemoryWords&;
   ~MemoryWords();
 
-  // The words the file gives a memory of fixed size, by its bounds; a memory
+  // The words the file gives a memory of fixed size, by its ranges; a memory
   // of `count` elements addressed from 0; and one addressed by key. Each word
   // the file gives an address the memory does not hold is left out.
   void ReadGrid(base::SourceLocation at);
@@ -146,27 +147,27 @@ class MemoryWords {
 // moves; the memory's own code then reads or writes them.
 [[nodiscard]] auto ReadMem(
     RuntimeEffects& runtime, const value::String& filename,
-    std::span<const std::int64_t> bounds, std::int64_t base, std::int64_t start)
+    std::span<const std::int64_t> ranges, std::int64_t base, std::int64_t start)
     -> MemoryWords;
 [[nodiscard]] auto ReadMemWithin(
     RuntimeEffects& runtime, const value::String& filename,
-    std::span<const std::int64_t> bounds, std::int64_t base, std::int64_t start,
+    std::span<const std::int64_t> ranges, std::int64_t base, std::int64_t start,
     std::int64_t finish) -> MemoryWords;
 [[nodiscard]] auto ReadMem(
     RuntimeEffects& runtime, const value::Enumeration& members,
-    const value::String& filename, std::span<const std::int64_t> bounds,
+    const value::String& filename, std::span<const std::int64_t> ranges,
     std::int64_t base, std::int64_t start) -> MemoryWords;
 [[nodiscard]] auto ReadMemWithin(
     RuntimeEffects& runtime, const value::Enumeration& members,
-    const value::String& filename, std::span<const std::int64_t> bounds,
+    const value::String& filename, std::span<const std::int64_t> ranges,
     std::int64_t base, std::int64_t start, std::int64_t finish) -> MemoryWords;
 [[nodiscard]] auto WriteMem(
     RuntimeEffects& runtime, const value::String& filename,
-    std::span<const std::int64_t> bounds, std::int64_t base, std::int64_t start)
+    std::span<const std::int64_t> ranges, std::int64_t base, std::int64_t start)
     -> MemoryWords;
 [[nodiscard]] auto WriteMemWithin(
     RuntimeEffects& runtime, const value::String& filename,
-    std::span<const std::int64_t> bounds, std::int64_t base, std::int64_t start,
+    std::span<const std::int64_t> ranges, std::int64_t base, std::int64_t start,
     std::int64_t finish) -> MemoryWords;
 
 }  // namespace lyra::runtime

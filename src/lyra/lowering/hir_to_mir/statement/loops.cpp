@@ -38,6 +38,7 @@
 #include "lyra/mir/type_id.hpp"
 #include "lyra/mir/value_parts.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/range_direction.hpp"
 #include "lyra/support/value_operation.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -317,13 +318,17 @@ auto BuildRangeLoopStmt(
     const AccessPath& index, std::int64_t left, std::int64_t right,
     mir::BlockId body_scope, std::optional<mir::LabelId> break_label)
     -> mir::Stmt {
-  const bool ascending = left <= right;
+  const bool descends =
+      support::IsDescending(support::DeclaredDirection(left, right));
   const mir::ExprId first = mir::BuildIntLiteral(unit, block, left);
-  const mir::ExprId bound = mir::BuildIntLiteral(unit, block, right);
+  // The loop ends on reaching the index a step past `right`, wrapped as the
+  // index's own step wraps. An order comparison with `right` never fails where
+  // `right` is the last value an `int` holds the way the range runs.
+  const mir::ExprId end = mir::BuildIntLiteral(
+      unit, block, static_cast<std::int32_t>(descends ? right - 1 : right + 1));
   return BuildStoredIndexLoopStmt(
-      unit, block, index, first,
-      ascending ? mir::BinaryOp::kLessEqual : mir::BinaryOp::kGreaterEqual,
-      bound, ascending ? mir::BinaryOp::kAdd : mir::BinaryOp::kSub, body_scope,
+      unit, block, index, first, mir::BinaryOp::kInequality, end,
+      descends ? mir::BinaryOp::kSub : mir::BinaryOp::kAdd, body_scope,
       break_label);
 }
 

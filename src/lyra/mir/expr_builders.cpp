@@ -31,6 +31,7 @@
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/integral_operation.hpp"
 #include "lyra/support/library_decl.hpp"
+#include "lyra/support/range_direction.hpp"
 #include "lyra/value/integral_words.hpp"
 
 namespace lyra::mir {
@@ -466,6 +467,20 @@ auto BuildMachineIntArray(
     -> ExprId {
   return BuildMachineArray(
       unit, block, unit.builtins.machine_int64, std::move(numbers));
+}
+
+auto BuildDimensionRanges(
+    const CompilationUnit& unit, Builder block,
+    std::span<const DimensionRange> dimensions) -> ExprId {
+  std::vector<ExprId> numbers;
+  numbers.reserve(3 * dimensions.size());
+  for (const DimensionRange& dimension : dimensions) {
+    numbers.push_back(dimension.left);
+    numbers.push_back(dimension.right);
+    numbers.push_back(BuildMachineIntLiteral(
+        unit, block, support::IncrementOf(dimension.direction)));
+  }
+  return BuildMachineIntArray(unit, block, std::move(numbers));
 }
 
 auto BuildMachineIntConditional(

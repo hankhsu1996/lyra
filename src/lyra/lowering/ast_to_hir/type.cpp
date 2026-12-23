@@ -59,6 +59,7 @@
 #include "lyra/source/span.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/random_qualifier.hpp"
+#include "lyra/support/range_direction.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -1977,22 +1978,20 @@ auto UnitLowerer::InternResultType(
   }
   auto handed = TranslateType(*this, type, span);
   if (!handed) return std::unexpected(std::move(handed.error()));
-  const auto from_zero = [](std::int64_t left, std::int64_t right,
-                            std::uint64_t count) {
-    const auto last = static_cast<std::int64_t>(count) - 1;
-    return left >= right ? std::pair{last, std::int64_t{0}}
-                         : std::pair{std::int64_t{0}, last};
+  const auto from_zero = [](const auto& range) {
+    const auto last = static_cast<std::int64_t>(range.ElementCount()) - 1;
+    return support::IsDescending(range.Direction())
+               ? std::pair{last, std::int64_t{0}}
+               : std::pair{std::int64_t{0}, last};
   };
   if (const auto* packed = handed->As<hir::PackedArrayType>()) {
-    const auto [left, right] = from_zero(
-        packed->dim.left, packed->dim.right, packed->dim.ElementCount());
+    const auto [left, right] = from_zero(packed->dim);
     hir::PackedArrayType numbered = *packed;
     numbered.dim = hir::PackedRange{.left = left, .right = right};
     return unit_.types.Intern(hir::Type{std::move(numbered)});
   }
   if (const auto* unpacked = handed->As<hir::UnpackedArrayType>()) {
-    const auto [left, right] = from_zero(
-        unpacked->dim.left, unpacked->dim.right, unpacked->dim.ElementCount());
+    const auto [left, right] = from_zero(unpacked->dim);
     hir::UnpackedArrayType numbered = *unpacked;
     numbered.dim = hir::UnpackedRange{.left = left, .right = right};
     return unit_.types.Intern(hir::Type{std::move(numbered)});

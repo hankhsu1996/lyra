@@ -6,11 +6,13 @@
 #include <cstdint>
 #include <cstdio>
 #include <gtest/gtest.h>
+#include <span>
 #include <string>
 #include <string_view>
 #include <sys/stat.h>
 #include <system_error>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 #include "lyra/runtime/file.hpp"
@@ -125,6 +127,44 @@ TEST(FileTableTest, AReadTheSystemRefusesIsNoEndOfFile) {
   EXPECT_EQ(files.Getc(fd).ToInt64(), -1);
   EXPECT_EQ(files.Eof(fd).ToInt64(), 0);
   EXPECT_EQ(ErrorOf(files, fd).code, EISDIR);
+}
+
+// How many bytes a load read, and the code of the error it met.
+using LoadResult = std::pair<std::int32_t, std::int64_t>;
+
+// What loading at most `count` words of 8 bits, from address `start` of a
+// memory of `size` words addressed from 0, answers.
+auto Load(std::int64_t size, std::int64_t start, std::int64_t count)
+    -> LoadResult {
+  FileTable files;
+  const std::string path = ::testing::TempDir() + "loaded.bin";
+  const std::int64_t writer = Opened(files, path, "w");
+  files.Write(writer, ByteString{"abc"});
+  files.Close(writer);
+  const std::int64_t reader = Opened(files, path, "r");
+  const std::int32_t read = files.ReadMemoryWords(
+      reader, 8, 0, size - 1, start, count,
+      [&](std::int64_t address, std::span<const char>) {
+        EXPECT_TRUE(address >= start && address < size) << address;
+      });
+  return {read, ErrorOf(files, reader).code};
+}
+
+// LRM 21.3.4.4 says nothing of a start outside the memory, which meets EINVAL
+// whatever the count is. The lowest address is where a load naming no start
+// begins, so it meets none, in a memory holding no element too.
+TEST(FileTableTest, ALoadStartsAtAnAddressOfTheMemory) {
+  EXPECT_EQ(Load(2, 0, 4), LoadResult(2, 0));
+  EXPECT_EQ(Load(2, 1, 4), LoadResult(1, 0));
+  EXPECT_EQ(Load(2, 0, 0), LoadResult(0, 0));
+  EXPECT_EQ(Load(2, 0, -1), LoadResult(0, 0));
+  EXPECT_EQ(Load(2, 2, 0), LoadResult(0, EINVAL));
+  EXPECT_EQ(Load(2, -1, 4), LoadResult(0, EINVAL));
+
+  EXPECT_EQ(Load(0, 0, 0), LoadResult(0, 0));
+  EXPECT_EQ(Load(0, 0, 4), LoadResult(0, 0));
+  EXPECT_EQ(Load(0, 5, -5), LoadResult(0, EINVAL));
+  EXPECT_EQ(Load(0, -1, 4), LoadResult(0, EINVAL));
 }
 
 // An opening that fails answers descriptor 0, and what it met is answered

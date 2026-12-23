@@ -304,7 +304,7 @@ struct MemoryWords::State {
 
 MemoryWords::MemoryWords(
     RuntimeEffects& runtime, WordValues values, const value::String& filename,
-    std::span<const std::int64_t> bounds, std::int64_t base, std::int64_t start,
+    std::span<const std::int64_t> ranges, std::int64_t base, std::int64_t start,
     std::optional<std::int64_t> finish)
     : state_(
           std::make_unique<State>(State{
@@ -314,14 +314,14 @@ MemoryWords::MemoryWords(
                       .runtime = &runtime,
                       .filename = filename,
                       .base = static_cast<unsigned>(base)},
-              .dims = value::UnpackedRangesOf(bounds),
+              .dims = value::UnpackedRangesOf(ranges),
               .start = start,
               .finish = finish,
               .words = {}})) {
 }
 
 MemoryWords::MemoryWords(
-    FileTable& files, std::int64_t fd, std::span<const std::int64_t> bounds,
+    FileTable& files, std::int64_t fd, std::span<const std::int64_t> ranges,
     std::int64_t start, std::int64_t count, std::int64_t width)
     : state_(
           std::make_unique<State>(State{
@@ -332,7 +332,7 @@ MemoryWords::MemoryWords(
                       .fd = fd,
                       .count = count,
                       .width = static_cast<std::uint64_t>(width)},
-              .dims = value::UnpackedRangesOf(bounds),
+              .dims = value::UnpackedRangesOf(ranges),
               .start = start,
               .finish = std::nullopt,
               .words = {}})) {
@@ -511,8 +511,7 @@ void MemoryWords::State::ReadGrid(
 void MemoryWords::State::ReadBytes(
     OpenFile& file, std::int64_t top_lo, std::int64_t top_hi) {
   file.bytes_read = file.files->ReadMemoryWords(
-      file.fd, file.width,
-      value::UnpackedRange{.left = top_lo, .right = top_hi}, start, file.count,
+      file.fd, file.width, top_lo, top_hi, start, file.count,
       [&](std::int64_t address, std::span<const char> bytes) {
         words.push_back(
             Text{
@@ -569,9 +568,10 @@ void MemoryWords::State::ReadText(
     } else if (!reported_outside) {
       Warn(
           *runtime,
-          "'{}' read a word for address {}, which the memory does not hold; "
-          "no word for an address outside {} to {} is stored",
-          TaskName(base, Direction::kLoad), cursor, top_lo, top_hi);
+          "'{}' read a word for address {}, which a memory of size {} starting "
+          "at address {} does not hold; every such word is dropped",
+          TaskName(base, Direction::kLoad), cursor, top_hi - top_lo + 1,
+          top_lo);
       reported_outside = true;
     }
     if (++inner == inner_count) {
@@ -619,41 +619,41 @@ void MemoryWords::State::PlanGrid(
 
 auto ReadMem(
     RuntimeEffects& runtime, const value::String& filename,
-    std::span<const std::int64_t> bounds, std::int64_t base, std::int64_t start)
+    std::span<const std::int64_t> ranges, std::int64_t base, std::int64_t start)
     -> MemoryWords {
-  return {runtime, AnyNumber{}, filename, bounds, base, start, std::nullopt};
+  return {runtime, AnyNumber{}, filename, ranges, base, start, std::nullopt};
 }
 auto ReadMemWithin(
     RuntimeEffects& runtime, const value::String& filename,
-    std::span<const std::int64_t> bounds, std::int64_t base, std::int64_t start,
+    std::span<const std::int64_t> ranges, std::int64_t base, std::int64_t start,
     std::int64_t finish) -> MemoryWords {
-  return {runtime, AnyNumber{}, filename, bounds, base, start, finish};
+  return {runtime, AnyNumber{}, filename, ranges, base, start, finish};
 }
 auto ReadMem(
     RuntimeEffects& runtime, const value::Enumeration& members,
-    const value::String& filename, std::span<const std::int64_t> bounds,
+    const value::String& filename, std::span<const std::int64_t> ranges,
     std::int64_t base, std::int64_t start) -> MemoryWords {
-  return {runtime, MemberValues{members}, filename, bounds, base,
+  return {runtime, MemberValues{members}, filename, ranges, base,
           start,   std::nullopt};
 }
 auto ReadMemWithin(
     RuntimeEffects& runtime, const value::Enumeration& members,
-    const value::String& filename, std::span<const std::int64_t> bounds,
+    const value::String& filename, std::span<const std::int64_t> ranges,
     std::int64_t base, std::int64_t start, std::int64_t finish) -> MemoryWords {
-  return {runtime, MemberValues{members}, filename, bounds, base, start,
+  return {runtime, MemberValues{members}, filename, ranges, base, start,
           finish};
 }
 auto WriteMem(
     RuntimeEffects& runtime, const value::String& filename,
-    std::span<const std::int64_t> bounds, std::int64_t base, std::int64_t start)
+    std::span<const std::int64_t> ranges, std::int64_t base, std::int64_t start)
     -> MemoryWords {
-  return {runtime, AnyNumber{}, filename, bounds, base, start, std::nullopt};
+  return {runtime, AnyNumber{}, filename, ranges, base, start, std::nullopt};
 }
 auto WriteMemWithin(
     RuntimeEffects& runtime, const value::String& filename,
-    std::span<const std::int64_t> bounds, std::int64_t base, std::int64_t start,
+    std::span<const std::int64_t> ranges, std::int64_t base, std::int64_t start,
     std::int64_t finish) -> MemoryWords {
-  return {runtime, AnyNumber{}, filename, bounds, base, start, finish};
+  return {runtime, AnyNumber{}, filename, ranges, base, start, finish};
 }
 
 }  // namespace lyra::runtime

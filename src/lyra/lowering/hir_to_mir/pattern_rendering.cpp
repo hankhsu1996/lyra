@@ -38,6 +38,7 @@
 #include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/range_direction.hpp"
 #include "lyra/value/format.hpp"
 #include "lyra/value/format_parse.hpp"
 
@@ -540,7 +541,7 @@ auto Renderer::BuildIndexedElements(
   mir::ExprId count{};
   if (const auto* fixed = t.As<hir::UnpackedArrayType>()) {
     first_index = fixed->dim.left;
-    index_step = fixed->dim.left <= fixed->dim.right ? 1 : -1;
+    index_step = support::IsDescending(fixed->dim.Direction()) ? -1 : 1;
     count = mir::BuildIntLiteral(
         Unit(), block, static_cast<std::int64_t>(fixed->dim.ElementCount()));
   } else {

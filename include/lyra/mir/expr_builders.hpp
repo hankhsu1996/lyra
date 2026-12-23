@@ -1,10 +1,8 @@
 #pragma once
 
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <ranges>
 #include <span>
 #include <string>
 #include <utility>
@@ -26,6 +24,7 @@
 #include "lyra/source/source_manager.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/range_direction.hpp"
 
 namespace lyra::mir {
 
@@ -90,31 +89,21 @@ void AppendRunTimeCheck(
     const CompilationUnit& unit, Builder block, std::vector<ExprId> numbers)
     -> ExprId;
 
-// A declared range as whichever layer states one: its left bound and its
-// right.
-template <typename Range>
-concept DeclaredRange = requires(const Range& range) {
-  { range.left } -> std::convertible_to<std::int64_t>;
-  { range.right } -> std::convertible_to<std::int64_t>;
+// The range of one unpacked dimension as a program states it: its bounds, each
+// a machine integer the declaration fixes or the run computes, and the way it
+// runs, which its type alone answers.
+struct DimensionRange {
+  ExprId left;
+  ExprId right;
+  support::RangeDirection direction{};
 };
 
-// The declared ranges of an array's unpacked dimensions, outermost first, as
-// the operand an entry addressing the array by its declared indices takes:
-// machine integers, each dimension's left bound then its right. A range is
-// fixed by the declaration, so it is stated as numbers.
-template <std::ranges::sized_range Ranges>
-  requires DeclaredRange<std::ranges::range_value_t<Ranges>>
-[[nodiscard]] auto BuildDeclaredRanges(
-    const CompilationUnit& unit, Builder block, const Ranges& ranges)
-    -> ExprId {
-  std::vector<ExprId> bounds;
-  bounds.reserve(2 * std::ranges::size(ranges));
-  for (const auto& range : ranges) {
-    bounds.push_back(BuildMachineIntLiteral(unit, block, range.left));
-    bounds.push_back(BuildMachineIntLiteral(unit, block, range.right));
-  }
-  return BuildMachineIntArray(unit, block, std::move(bounds));
-}
+// The ranges of an array's unpacked dimensions, outermost first, as the operand
+// an entry addressing the array by its indices takes: machine integers, each
+// dimension's left bound, its right and its increment (LRM 20.7).
+[[nodiscard]] auto BuildDimensionRanges(
+    const CompilationUnit& unit, Builder block,
+    std::span<const DimensionRange> dimensions) -> ExprId;
 
 // The bits of `value` in the form a value of `integral` holds them: one word
 // per 64 bits of its width with the bits above it cleared, and no unknown plane

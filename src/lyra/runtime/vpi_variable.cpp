@@ -34,6 +34,7 @@
 #include "lyra/support/data_object.hpp"
 #include "lyra/support/force_targets.hpp"
 #include "lyra/support/random_qualifier.hpp"
+#include "lyra/support/range_direction.hpp"
 #include "lyra/value/any_value.hpp"
 #include "lyra/value/bit_vec.hpp"
 #include "lyra/value/format.hpp"
@@ -376,13 +377,16 @@ auto OffsetIn(support::Range range, std::int64_t index)
     return std::nullopt;
   }
   return static_cast<std::uint64_t>(
-      range.left >= range.right ? index - range.right : range.right - index);
+      support::IsDescending(support::DeclaredDirection(range.left, range.right))
+          ? index - range.right
+          : range.right - index);
 }
 
 // The indices of `range` in the order the source writes them, left to right.
 auto IndicesOf(support::Range range) -> std::vector<std::int64_t> {
   std::vector<std::int64_t> indices;
-  const std::int64_t step = range.left <= range.right ? 1 : -1;
+  const std::int64_t step = -support::IncrementOf(
+      support::DeclaredDirection(range.left, range.right));
   for (std::int64_t at = range.left;; at += step) {
     indices.push_back(at);
     if (at == range.right) break;

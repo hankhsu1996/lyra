@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "lyra/support/dpi_abi.hpp"
+#include "lyra/support/range_direction.hpp"
 #include "lyra/value/integral_words.hpp"
 #include "lyra/value/layout.hpp"
 #include "lyra/value/unpacked_range.hpp"
@@ -102,10 +103,10 @@ void GroupsToScalar(
 }  // namespace
 
 DpiOpenArray::DpiOpenArray(
-    std::span<const std::int64_t> bounds, std::int64_t element_size,
+    std::span<const std::int64_t> ranges, std::int64_t element_size,
     std::int64_t element_align, std::int64_t packed_width, bool four_state,
     bool canonical)
-    : dims_(UnpackedRangesOf(bounds)),
+    : dims_(UnpackedRangesOf(ranges)),
       stride_(AlignTo(
           static_cast<std::size_t>(element_size),
           static_cast<std::size_t>(element_align))),
@@ -121,13 +122,15 @@ auto DpiOpenArray::Data() noexcept -> void* {
   return storage_.data();
 }
 
-auto DpiOpenArray::Bounds(int dimension) const -> UnpackedRange {
+auto DpiOpenArray::Range(int dimension) const -> UnpackedRange {
   if (dimension == 0 && packed_width_ > 0) {
     return UnpackedRange{
-        .left = static_cast<std::int64_t>(packed_width_) - 1, .right = 0};
+        .left = static_cast<std::int64_t>(packed_width_) - 1,
+        .right = 0,
+        .direction = support::RangeDirection::kDescending};
   }
   if (dimension < 1 || static_cast<std::size_t>(dimension) > dims_.size()) {
-    return UnpackedRange{.left = 0, .right = -1};
+    return kEmptyRange;
   }
   return dims_[static_cast<std::size_t>(dimension) - 1];
 }
@@ -219,14 +222,14 @@ using lyra::value::DpiOpenArray;
   return static_cast<DpiOpenArray*>(handle);
 }
 
-// The declared bounds a query reports, or the empty range for a null handle --
-// the svdpi surface answers rather than faults.
-[[nodiscard]] auto Bounds(svOpenArrayHandle handle, int dimension)
+// The range a query reports of, that of a dimension holding nothing for a null
+// handle -- the svdpi surface answers rather than faults.
+[[nodiscard]] auto RangeOf(svOpenArrayHandle handle, int dimension)
     -> lyra::value::UnpackedRange {
   if (handle == nullptr) {
-    return lyra::value::UnpackedRange{.left = 0, .right = -1};
+    return lyra::value::kEmptyRange;
   }
-  return Array(handle)->Bounds(dimension);
+  return Array(handle)->Range(dimension);
 }
 
 [[nodiscard]] auto AddressOf(
@@ -320,27 +323,27 @@ auto svDimensions(const svOpenArrayHandle h) -> int {
 }
 
 auto svLeft(const svOpenArrayHandle h, int d) -> int {
-  return static_cast<int>(Bounds(h, d).left);
+  return static_cast<int>(RangeOf(h, d).left);
 }
 
 auto svRight(const svOpenArrayHandle h, int d) -> int {
-  return static_cast<int>(Bounds(h, d).right);
+  return static_cast<int>(RangeOf(h, d).right);
 }
 
 auto svLow(const svOpenArrayHandle h, int d) -> int {
-  return static_cast<int>(Bounds(h, d).Low());
+  return static_cast<int>(RangeOf(h, d).Low());
 }
 
 auto svHigh(const svOpenArrayHandle h, int d) -> int {
-  return static_cast<int>(Bounds(h, d).High());
+  return static_cast<int>(RangeOf(h, d).High());
 }
 
 auto svIncrement(const svOpenArrayHandle h, int d) -> int {
-  return Bounds(h, d).IsAscending() ? -1 : 1;
+  return static_cast<int>(lyra::support::IncrementOf(RangeOf(h, d).direction));
 }
 
 auto svSize(const svOpenArrayHandle h, int d) -> int {
-  return static_cast<int>(Bounds(h, d).Count());
+  return static_cast<int>(RangeOf(h, d).Count());
 }
 
 auto svGetArrayPtr(const svOpenArrayHandle h) -> void* {

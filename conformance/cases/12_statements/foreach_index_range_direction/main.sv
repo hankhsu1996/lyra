@@ -3,8 +3,19 @@
 // ascending range therefore counts up and a descending one counts down, and
 // the range need neither begin at zero nor stay positive; the standard's own
 // example walks a [5:1] dimension from 5 down to 1. Each dimension of a
-// multidimensional array keeps its own direction (LRM 12.7.3).
+// multidimensional array keeps its own direction (LRM 12.7.3). A range whose
+// right bound is the greatest or the least value an int holds ends there as
+// any other does, after one pass for each of its indices.
 module Top;
+  int to_greatest [2147483646:2147483647];
+  int to_least [-2147483647:-2147483648];
+  int greatest_alone [2147483647:2147483647];
+  int least_alone [-2147483648:-2147483648];
+  int to_greatest_passes;
+  int to_least_passes;
+  int greatest_alone_passes;
+  int least_alone_passes;
+
   int neg_base [-2:1] = '{1, 2, 3, 4};
   int neg_base_sum;
   int neg_base_index_sum;
@@ -45,9 +56,38 @@ module Top;
       mixed_dirs[i][j] = mixed_passes;
       mixed_passes = mixed_passes + 1;
     end
+
+    // Each stops itself past the passes it should make, so one that never
+    // ends is a failed check.
+    to_greatest_passes = 0;
+    foreach (to_greatest[i]) begin
+      to_greatest_passes = to_greatest_passes + 1;
+      if (to_greatest_passes > 2) break;
+    end
+    to_least_passes = 0;
+    foreach (to_least[i]) begin
+      to_least_passes = to_least_passes + 1;
+      if (to_least_passes > 2) break;
+    end
+    greatest_alone_passes = 0;
+    foreach (greatest_alone[i]) begin
+      greatest_alone_passes = greatest_alone_passes + 1;
+      if (greatest_alone_passes > 1) break;
+    end
+    least_alone_passes = 0;
+    foreach (least_alone[i]) begin
+      least_alone_passes = least_alone_passes + 1;
+      if (least_alone_passes > 1) break;
+    end
   end
 
   final begin
+    if (to_greatest_passes !== 2 || to_least_passes !== 2)
+      $fatal(1, "ranges of two ending at the int bounds ran %0d and %0d times",
+             to_greatest_passes, to_least_passes);
+    if (greatest_alone_passes !== 1 || least_alone_passes !== 1)
+      $fatal(1, "ranges of one at the int bounds ran %0d and %0d times",
+             greatest_alone_passes, least_alone_passes);
     if (neg_base_sum !== 10)
       $fatal(1, "neg_base_sum was %0d, expected 10", neg_base_sum);
     if (neg_base_index_sum !== -2)

@@ -7,10 +7,10 @@
 namespace lyra::hir {
 
 // The two endpoints of a constant range-select `[left:right]`, in source syntax
-// order (`sel.left()` / `sel.right()`). Which one is the physical low end is a
-// property of the base container's orientation, decided at lowering -- not of
-// the numeric magnitudes: for an ascending vector `[0:N]` the left endpoint is
-// the least significant, for a descending `[N:0]` it is the most significant.
+// order. Which one names the slice's lowest position follows from what is
+// selected from, never from the numeric magnitudes: the right one for a packed
+// value, whose right bound is its least significant end however it was
+// declared, and the left one for an unpacked array.
 struct RangeConstantBounds {
   ExprId left_bound;
   ExprId right_bound;

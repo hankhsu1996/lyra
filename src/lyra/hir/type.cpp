@@ -7,10 +7,10 @@
 #include <vector>
 
 #include "lyra/base/hash.hpp"
-#include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/hir/class_id.hpp"
 #include "lyra/hir/type_id.hpp"
+#include "lyra/support/range_direction.hpp"
 
 namespace lyra::hir {
 
@@ -19,29 +19,8 @@ auto PackedRange::ElementCount() const -> std::uint64_t {
   return static_cast<std::uint64_t>(span) + 1U;
 }
 
-auto PackedRange::IsAscending() const -> bool {
-  return left <= right;
-}
-
-auto PackedRange::Contains(std::int64_t index) const -> bool {
-  const std::int64_t lo = std::min(left, right);
-  const std::int64_t hi = std::max(left, right);
-  return index >= lo && index <= hi;
-}
-
-// A packed array's elements read most significant first from the dimension's
-// left end (LRM 7.4.1), so the element the dimension names first is offset
-// zero however the range was declared -- which is the order a concatenation of
-// those elements takes them in, and the reverse of index order whenever the
-// dimension descends.
-auto PackedRange::LinearOffset(std::int64_t index) const -> std::uint64_t {
-  if (!Contains(index)) {
-    throw InternalError("PackedRange::LinearOffset: index out of range");
-  }
-  if (left >= right) {
-    return static_cast<std::uint64_t>(left - index);
-  }
-  return static_cast<std::uint64_t>(index - left);
+auto PackedRange::Direction() const -> support::RangeDirection {
+  return support::DeclaredDirection(left, right);
 }
 
 auto UnpackedRange::ElementCount() const -> std::uint64_t {
@@ -51,6 +30,10 @@ auto UnpackedRange::ElementCount() const -> std::uint64_t {
 
 auto UnpackedRange::LowestIndex() const -> std::int64_t {
   return std::min(left, right);
+}
+
+auto UnpackedRange::Direction() const -> support::RangeDirection {
+  return support::DeclaredDirection(left, right);
 }
 
 namespace {

@@ -38,8 +38,9 @@ struct WalkedArray {
     -> std::optional<hir::UnpackedRange>;
 
 // Whether an array numbered by `declared` numbers its entries otherwise than
-// by their positions: a fixed-size array whose declaration numbers them from a
-// left bound other than 0, or descending (LRM 7.4.5).
+// by their positions, which count up from 0: a fixed-size array whose
+// declaration numbers them from a left bound other than 0, or from 0 down to a
+// bound below it (LRM 7.4.5).
 [[nodiscard]] auto RenumbersPositions(
     const std::optional<hir::UnpackedRange>& declared) -> bool;
 

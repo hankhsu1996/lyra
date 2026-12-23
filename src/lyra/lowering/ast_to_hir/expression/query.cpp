@@ -28,6 +28,7 @@
 #include "lyra/lowering/ast_to_hir/process_lowerer.hpp"
 #include "lyra/lowering/ast_to_hir/structural_scope_lowerer.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/range_direction.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
@@ -94,13 +95,13 @@ auto DimensionType(const slang::ast::Type& operand, std::int32_t index)
 }
 
 // A dimension with declared bounds; its six query results all follow from them
-// (LRM 20.7). `$increment` is 1 when the left bound is at or above the right
-// one and -1 otherwise; `$low` and `$high` follow it, and `$size` spans them.
+// (LRM 20.7): `$low` and `$high` follow `$increment`, and `$size` spans them.
 auto FixedDimensionValue(QueryKind query, slang::ConstantRange range)
     -> std::int64_t {
   const std::int64_t left = range.left;
   const std::int64_t right = range.right;
-  const std::int64_t increment = left >= right ? 1 : -1;
+  const std::int64_t increment =
+      support::IncrementOf(support::DeclaredDirection(left, right));
   const std::int64_t low = increment == 1 ? right : left;
   const std::int64_t high = increment == 1 ? left : right;
   switch (query) {

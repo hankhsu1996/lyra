@@ -32,7 +32,6 @@
 #include "lyra/value/integral.hpp"
 #include "lyra/value/integral_words.hpp"
 #include "lyra/value/string.hpp"
-#include "lyra/value/unpacked_range.hpp"
 
 namespace lyra::runtime {
 
@@ -601,16 +600,15 @@ void ReadBigEndian(
 }
 
 auto FileTable::ReadWords(
-    std::int64_t fd, std::span<const std::int64_t> bounds,
+    std::int64_t fd, std::span<const std::int64_t> ranges,
     std::int64_t sv_start, std::int64_t count, std::int64_t width)
     -> MemoryWords {
-  return {*this, fd, bounds, sv_start, count, width};
+  return {*this, fd, ranges, sv_start, count, width};
 }
 
 auto FileTable::ReadMemoryWords(
-    std::int64_t fd, std::uint64_t element_width,
-    const value::UnpackedRange& declared, std::int64_t start_sv,
-    std::int64_t count,
+    std::int64_t fd, std::uint64_t element_width, std::int64_t lowest,
+    std::int64_t highest, std::int64_t start_sv, std::int64_t count,
     const std::function<void(std::int64_t, std::span<const char>)>& write_word)
     -> std::int32_t {
   Sentry sentry(*this, fd);
@@ -619,21 +617,20 @@ auto FileTable::ReadMemoryWords(
 
   // LRM 21.3.4.4: out-of-range start has no defined behaviour. The operation
   // meets EINVAL and reads nothing, so the user sees the failure rather than a
-  // silent no-op.
-  if (start_sv < declared.Low() || start_sv > declared.High()) {
+  // silent no-op. The lowest address is where a load naming no start begins,
+  // so it is in range of a memory holding no element too, which is full as the
+  // load begins.
+  if (start_sv < lowest || start_sv > std::max(lowest, highest)) {
     sentry.Meet(ErrorCodeOf(EINVAL));
     return 0;
   }
-  const auto available_elements =
-      static_cast<std::size_t>(declared.High() - start_sv + 1);
-  const auto target_count =
-      std::min(static_cast<std::size_t>(count), available_elements);
+  const std::int64_t target_count = std::min(count, highest - start_sv + 1);
 
   const auto bytes_per_elem =
       static_cast<std::size_t>((element_width + 7U) / 8U);
   std::size_t total_bytes = 0;
 
-  for (std::size_t k = 0; k < target_count; ++k) {
+  for (std::int64_t k = 0; k < target_count; ++k) {
     std::vector<char> buf(bytes_per_elem, '\0');
     const std::size_t got_this = ReadBytes(*file, buf);
     if (got_this == 0U) break;
@@ -642,7 +639,7 @@ auto FileTable::ReadMemoryWords(
     // form's "as much as available" behaviour. Written by source-declared
     // index: the declared range is the receiver's static-type coordinate
     // system, and the holder resolves it.
-    write_word(start_sv + static_cast<std::int64_t>(k), buf);
+    write_word(start_sv + k, buf);
     total_bytes += got_this;
     if (got_this < bytes_per_elem) break;
   }
