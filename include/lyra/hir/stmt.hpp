@@ -507,4 +507,8 @@ struct Stmt {
 [[nodiscard]] auto ControlOf(const ConcurrentAssertion& assertion)
     -> ControlledAssertionId;
 
+// The property `assertion` evaluates (LRM 16.12).
+[[nodiscard]] auto PropertyOf(const ConcurrentAssertion& assertion)
+    -> const PropertySpec&;
+
 }  // namespace lyra::hir

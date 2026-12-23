@@ -302,45 +302,27 @@ auto LowerTicksBack(
 
 // The event a sampled value function counts the ticks of, written at
 // `clock_arg` or settled where the call is, gated by `gate` where `$past` was
-// given one. The gate belongs to the event, and the event already carries a
-// qualifier of exactly that shape -- the LRM 9.4.2.3 `iff`, read where an
-// occurrence happens -- so it composes with whatever the event stated rather
-// than needing a place of its own. An entry the source already qualified
-// admits a tick only where both hold, and each entry reads the gate for
-// itself. It is lowered where the call is, since the gate may read what only
-// that body names.
+// given one: which ticks count is part of which event it is.
 template <typename Lowerer>
 auto LowerSampledClock(
     Lowerer& lowerer, const WalkFrame& frame,
     const slang::ast::CallExpression& call, std::size_t clock_arg,
     const slang::ast::Expression* gate, std::string_view name,
-    source::Span span) -> diag::Result<hir::EventControl> {
+    source::Span span) -> diag::Result<hir::ClockingEvent> {
   auto clock_or =
       CountedClockingEvent(lowerer, frame, call, clock_arg, name, span);
   if (!clock_or) return std::unexpected(std::move(clock_or.error()));
-  auto event_or = LowerEventControl(lowerer, frame, *clock_or, span);
-  if (!event_or) return std::unexpected(std::move(event_or.error()));
-  if (gate == nullptr) return event_or;
-  for (hir::EventEntry& entry : event_or->entries) {
-    auto gate_or = lowerer.LowerExpr(*gate, frame);
-    if (!gate_or) return std::unexpected(std::move(gate_or.error()));
-    const hir::ExprId gate_id = frame.Exprs().Add(*std::move(gate_or));
-    if (!entry.condition.has_value()) {
-      entry.condition = gate_id;
-      continue;
+  if (gate != nullptr) {
+    for (ClockEntry& entry : *clock_or) {
+      entry.gate = ClockGate{
+          .expression = gate, .written_within = frame.expansion_stack};
     }
-    entry.condition = frame.Exprs().Add(
-        hir::Expr{
-            .type = lowerer.Owner().Unit().builtins.scalar_bit,
-            .data =
-                hir::BinaryExpr{
-                    .op = hir::BinaryOp::kLogicalAnd,
-                    .lhs = *entry.condition,
-                    .rhs = gate_id},
-            .span = frame.InternSpan(span),
-        });
   }
-  return event_or;
+  auto control_or = LowerEventControl(lowerer, frame, *clock_or, span);
+  if (!control_or) return std::unexpected(std::move(control_or.error()));
+  return hir::ClockingEvent{
+      .control = *std::move(control_or),
+      .id = lowerer.Owner().NumberClockingEvent(frame.Current(), *clock_or)};
 }
 
 // A sampled value function that reaches across the ticks of a clocking event

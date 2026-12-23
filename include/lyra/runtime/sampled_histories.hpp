@@ -2,8 +2,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
+#include "lyra/base/time.hpp"
 #include "lyra/runtime/var.hpp"
 #include "lyra/value/any_value.hpp"
 #include "lyra/value/concepts.hpp"
@@ -29,13 +31,13 @@ class SampledHistories {
 
   // Fixes how many ticks each variable keeps. Run where the design activates,
   // as a history of one value is installed, before any variable is kept.
-  void Install(std::int64_t entries);
+  void Install(std::int64_t depth);
 
   // The same, for a read inside a further sampled value function of the
   // operand: what is kept of each variable at a tick is what `inner` holds of
   // it `inner_back` of its own ticks before (LRM 16.9.3).
   void InstallThrough(
-      std::int64_t entries, const SampledHistories& inner,
+      std::int64_t depth, const SampledHistories& inner,
       std::int64_t inner_back);
 
   // Keeps the variable `whole` names, of type `type`, from here on, armed to
@@ -48,18 +50,14 @@ class SampledHistories {
     Keep(whole.Erased(), value::TypeOfPart<T>());
   }
 
-  // Takes what each kept variable held in the Preponed region of this time
-  // slot, at a tick of the clock (LRM 16.5.1), or what the history it is kept
-  // through holds of it, for `Commit` to record.
-  void Take();
-
-  // Records what `Take` took as each variable's most recent tick. Run in the
-  // Postponed region of the tick's time slot, so no read in that slot sees it
-  // (LRM 16.9.3).
-  void Commit();
+  // Records, at a tick of the clock, what each kept variable held in the
+  // Preponed region of this time slot (LRM 16.5.1), or what the history it is
+  // kept through holds of it. No read in this slot finds it, whichever region
+  // it runs in (LRM 16.9.3).
+  void Push();
 
   // What the part `reference` names held at the tick `back` ticks before this
-  // one, counting from 1 for the most recent, laid out as that part is.
+  // time slot, counting from 1 for the most recent, laid out as that part is.
   [[nodiscard]] auto At(
       const ErasedReference& reference, std::int64_t back) const -> const void*;
   template <value::LyraValue T>
@@ -72,10 +70,8 @@ class SampledHistories {
   struct Kept {
     ErasedReference whole;
     const value::ValueType* type = nullptr;
-    // A ring of the ticks, `newest` the most recent.
+    // A ring of the ticks, one more than a read reaches back.
     std::vector<value::AnyValue> entries;
-    std::size_t newest = 0;
-    value::AnyValue taken;
 
     // What `whole` names now. A reference bound into a member is followed
     // through the member, as a wait on it is, since where the value of what the
@@ -92,11 +88,16 @@ class SampledHistories {
   [[nodiscard]] auto KeptHolding(const ErasedReference& reference) const
       -> const Kept&;
 
-  // What `kept` held `back` ticks before this one.
-  [[nodiscard]] static auto EntryOf(const Kept& kept, std::int64_t back)
+  // What `kept` held `back` ticks before this time slot.
+  [[nodiscard]] auto EntryOf(const Kept& kept, std::int64_t back) const
       -> const value::AnyValue&;
 
-  std::int64_t entries_ = 0;
+  // How many ticks back a read reaches.
+  std::int64_t depth_ = 0;
+  // Which entry of every ring is the most recent tick's, and the time slot of
+  // that tick, none before any.
+  std::size_t newest_ = 0;
+  std::optional<SimTime> settled_in_;
   // The history this one is kept through, and how far back in it.
   const SampledHistories* inner_ = nullptr;
   std::int64_t inner_back_ = 0;

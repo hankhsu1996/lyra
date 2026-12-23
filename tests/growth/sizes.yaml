@@ -20,6 +20,7 @@ aggregate_parameter_elements: 512
 array_method_calls: 64
 array_pattern_elements: 512
 assertion_bounds: 4096
+assertions_of_one_clock: 64
 bound_instances_each_by_a_directive: 64
 call_arguments: 256
 case_items: 256

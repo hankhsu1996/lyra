@@ -2279,12 +2279,13 @@ void CovergroupLowerer::PopulateBodies(
 }
 
 auto CovergroupLowerer::KeepSampledHistories(
-    const WalkFrame& ctor_frame, const WalkFrame& activate_frame) const
-    -> std::vector<diag::Result<HistorySampler>> {
+    const WalkFrame& ctor_frame, ClockingEventProcesses& processes,
+    const WalkFrame& activate_frame) const
+    -> std::vector<diag::Result<mir::Stmt>> {
   ProcessLowerer reader(
       *unit_lowerer_, declaring_scope_, decl_->body, std::nullopt, ctor_frame,
       scopes_, statics_);
-  return hir_to_mir::KeepSampledHistories(reader, ctor_frame, activate_frame);
+  return hir_to_mir::KeepSampledHistories(reader, processes, activate_frame);
 }
 
 auto CovergroupOperations() -> std::array<CovergroupOperation, 4> {

@@ -137,7 +137,8 @@ void BringUpStaticCell(
             RegisterAssertionControl(
                 process, bring_up.resolve, binding, control);
           },
-          // The assertion installs its own attempts, beside its clock.
+          // The assertion fills the storage of its own attempts, whose program
+          // and conditions it alone states.
           [](const ConcurrentAttemptsCell&) {},
           // An expect statement keeping no evaluation yet, a pool numbering no
           // context yet, and a local variable holding no context's value yet,

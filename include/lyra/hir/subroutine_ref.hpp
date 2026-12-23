@@ -143,7 +143,7 @@ struct ArrayIteratorMethodRef {
 // `$past`: the operand, then the tick count -- the expression the source wrote
 // there or the 1 it defaults to, settled before the program runs.
 struct PastValueRef {
-  EventControl clock;
+  ClockingEvent clock;
 
   auto operator==(const PastValueRef&) const -> bool = default;
 };
@@ -152,7 +152,7 @@ struct PastValueRef {
 // current time step against the one of the most recent strictly prior tick.
 // The operand is its one argument.
 struct ValueChangeRef {
-  EventControl clock;
+  ClockingEvent clock;
   support::ValueChangeReading reading = support::ValueChangeReading::kRoseToOne;
 
   auto operator==(const ValueChangeRef&) const -> bool = default;

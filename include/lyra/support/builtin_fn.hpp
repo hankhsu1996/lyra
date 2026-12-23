@@ -303,14 +303,13 @@ enum class BuiltinFn : std::uint16_t {
   // made, which keeps each variable it can choose, whole. `Install` fixes how
   // far back it reaches, directly or, for `InstallThrough`, through another
   // such history; `Keep` keeps one variable, whose default sampled value is
-  // what it holds once armed; `Take` takes each kept variable at a tick and
-  // `Commit` records it in the Postponed region; `At` answers with what the
-  // part a reference names held at the tick a read names.
+  // what it holds once armed; `Push` records each kept variable at a tick;
+  // `At` answers with what the part a reference names held at the tick a read
+  // names.
   kSampledHistoriesInstall,
   kSampledHistoriesInstallThrough,
   kSampledHistoriesKeep,
-  kSampledHistoriesTake,
-  kSampledHistoriesCommit,
+  kSampledHistoriesPush,
   kSampledHistoriesAt,
   // LRM 16.5.1 what a property of an object, named by a reference to it, held
   // before the first write of the current time slot, kept by the object for

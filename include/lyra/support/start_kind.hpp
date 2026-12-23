@@ -11,17 +11,17 @@ namespace lyra::support {
 // (LRM 9.7). The runtime owns the order they start in.
 enum class StartKind : std::uint8_t {
   // An `always` or `always_ff` procedure whose first action is to wait for a
-  // change, by an event control (LRM 9.4.2), or a process the compiler clocks
-  // as one: a sampled value function's, or what watches the conditions a
-  // concurrent assertion tests between the ticks of its clock.
+  // change, by an event control (LRM 9.4.2), or what watches, as one does, the
+  // conditions a concurrent assertion tests between the ticks of its clock.
   kAlwaysWaitingFirst,
   // An execution of the scope that is no procedure and runs inside each
   // occurrence of what it waits for: a clocking block's sampling (LRM 14.13).
   kObserver,
-  // An execution of the scope that is no procedure and evaluates a concurrent
-  // assertion at each tick of its clock, in the Observed region of the slot the
-  // tick happens in (LRM 4.4.2.5, 16.5).
-  kPropertyEvaluator,
+  // An execution of the scope that is no procedure and runs what a clocking
+  // event has evaluated -- its concurrent assertions, the histories of its
+  // sampled value functions -- at each tick, in the Observed region of the slot
+  // the tick happens in (LRM 4.4.2.5, 16.5, 16.9.3).
+  kClockingEventEvaluator,
   kContinuousDriver,
   kInitialProcedure,
   // An `always` or `always_ff` procedure whose first action is anything but a
@@ -31,6 +31,22 @@ enum class StartKind : std::uint8_t {
   // An `always_comb` or `always_latch` (LRM 9.2.2.2, 9.2.2.3).
   kTriggeredProcedure,
 };
+
+// Whether a process of `kind` runs what a clocking event has evaluated.
+[[nodiscard]] constexpr auto EvaluatesAClockingEvent(StartKind kind) -> bool {
+  switch (kind) {
+    case StartKind::kClockingEventEvaluator:
+      return true;
+    case StartKind::kAlwaysWaitingFirst:
+    case StartKind::kObserver:
+    case StartKind::kContinuousDriver:
+    case StartKind::kInitialProcedure:
+    case StartKind::kAlwaysExecutingFirst:
+    case StartKind::kTriggeredProcedure:
+      return false;
+  }
+  return false;
+}
 
 // How the run calls the parts of a static process whose body runs to its end
 // each time it is triggered. Running its loop's statements and then stopping,

@@ -442,7 +442,7 @@ struct DisableCondition {
 // 16.14.6, 14.12). Where a body has none flowing into it, every part of it is
 // under a clock it names itself, and the first is only the first named.
 struct PropertySpec {
-  base::Arena<EventControl, AssertionClockId> clocks;
+  base::Arena<ClockingEvent, AssertionClockId> clocks;
   std::optional<DisableCondition> disable;
   PropertyExprId body;
 

@@ -100,12 +100,13 @@ class CovergroupLowerer {
       const WalkFrame& declaring_frame, const StorageBringUp& bring_up);
 
   // Keeps what every sampled value function in the covergroup's expressions
-  // keeps (LRM 16.9.3), as `KeepSampledHistories` keeps a body's, for whatever
-  // replicates the covergroup's declaration to run: the instance of the scope
-  // declaring it, or the namespace declaring it.
+  // keeps (LRM 16.9.3), as `KeepSampledHistories` keeps a body's, in the
+  // processes of whatever replicates the covergroup's declaration: the
+  // instance of the scope declaring it, or the namespace declaring it.
   [[nodiscard]] auto KeepSampledHistories(
-      const WalkFrame& ctor_frame, const WalkFrame& activate_frame) const
-      -> std::vector<diag::Result<HistorySampler>>;
+      const WalkFrame& ctor_frame, ClockingEventProcesses& processes,
+      const WalkFrame& activate_frame) const
+      -> std::vector<diag::Result<mir::Stmt>>;
 
  private:
   UnitLowerer* unit_lowerer_;

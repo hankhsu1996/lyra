@@ -92,16 +92,16 @@ clock, the default clocking outside a procedure (LRM 14.12), a property declared
 lowered, over clocking events the front end built. Where no rule yields a clock the construct is
 refused with the diagnostic the standard requires, never sampled against a guess.
 
-**A history is kept by a sampler, a synthesized process.** A clocking block is specified like an
-always procedure (LRM 14.7), and a history has to record every tick whether or not anything was
-waiting when it happened, which an observation armed by a reader does not. So each sampled value
-function that keeps anything has a process of the instance its body belongs to, waiting on the
-function's clock through its own loop as any `always` does, which takes the sampled value of each
-piece it keeps and commits it in the Postponed region of the tick's time step. `$past(e, k)` reads
-the kth strictly prior tick (LRM 16.9.3), so committing at the end of the step means the history
-cannot hold the current step's tick, and every reader agrees whichever order it ran in beside the
-sampler. Committing at the tick fails that: whether a reader skips the newest entry would depend on
-an order within one region that nothing fixes (LRM 4.7).
+**A history is kept by the process of its clocking event.** A history has to record every tick
+whether or not anything was waiting when it happened, which an observation armed by a reader does
+not. So what each sampled value function keeps is recorded by the process the instance its body
+belongs to has for the function's clock (Where it runs, below), which at each tick records the
+sampled value of each piece. The value is the same wherever in the step it is taken, since it is the
+one the step began with. `$past(e, k)` reads the kth strictly prior tick (LRM 16.9.3), and a tick is
+prior to the time steps after its own, whichever region asks. So a history knows the time step its
+newest entry was recorded in, and a read in that same step passes over it. Every reader of the step
+then agrees, whether it ran before the process or after it, in the Observed region, the Reactive one
+or the Postponed one.
 
 **What is kept is each piece of the operand that has a past.** `$past(e)` is `e` evaluated where the
 call stands as of the tick it names: every static variable it reads as of that tick, every
@@ -115,8 +115,8 @@ sampled value function of the operand is kept as that function's history holds i
 the outer function's clock, so functions nest across clocks with every history of a fixed depth.
 
 Each history is static storage of the body the function is written in, or of the scope where it
-stands among the scope's own expressions, so it lives where that body's statics live and its sampler
-reaches what they reach. Its depth is the tick count, an elaboration-time constant, and it is
+stands among the scope's own expressions, so it lives where that body's statics live, which the
+process recording it reaches. Its depth is the tick count, an elaboration-time constant, and it is
 installed full of each piece's default sampled value, which LRM 16.9.3 requires before the kth prior
 tick exists, so it has no empty case and no counter. A read names the entry where the history keeps
 it, so `$past(mem[i])` reaches one element of the kept `mem`. A clocking block input is read, by
@@ -131,7 +131,8 @@ not yet carried out from another scope. Where the value is a handle the history 
 sampling extends an object's life by at most the declared depth per history: `$past` has to answer
 with a handle a member can be reached through (LRM 8.4).
 
-A design that samples nothing pays nothing. No place keeps a sampled value, and no sampler exists.
+A design that samples nothing pays nothing. No place keeps a sampled value, and no process records
+one.
 
 ## Concurrent assertions
 
@@ -253,8 +254,9 @@ wakes first is not fixed (LRM 4.7), and an abort under one clock can decide what
 another would, so evaluating at each clock as it is heard would answer by that order. The clocks
 heard in one pass of the Observed region are evaluated together as the pass ends. A clock heard in a
 later pass of the same step is read at that step by what still waits for it; what the earlier pass
-settled stays settled, since its action may have run in the Reactive region between them. A clock
-tick is a time step its event occurs in, so two occurrences in one step are one tick (LRM 16.5).
+settled stays settled, since its action may have run in the Reactive region between them. An event
+occurring twice in one step leaves the behavior undefined (LRM 16.5), so nothing is spent on telling
+that step from two.
 
 **A step no clock ticks at is evaluated only where something can be read there.** With one clock the
 step after a tick is the next tick, since a clocking event equal to the one in force changes nothing
@@ -266,9 +268,9 @@ part is due there, and at the end of the run one more step is taken where time m
 No time step is made for it. An asynchronous abort is read in the Observed region with everything
 else at its step, under one clock too, so of two aborts holding at one step the outer decides.
 
-What a property of several clocks costs follows from this: a process per clock it reads at, and at
-each step one of them ticks, the attempts in flight. A clock written over by another before anything
-reads at it is none of them.
+What a property of several clocks costs follows from this: a call in the process of each clock it
+reads at, and at each step one of them ticks, the attempts in flight. A clock written over by
+another before anything reads at it is none of them.
 
 ### What an evaluation answers, and when an attempt reports
 
@@ -329,28 +331,44 @@ holds where a strong one does not. An immediate assertion has no vacuous success
 
 ### Where it runs
 
-**What advances attempts is a synthesized process, one per assertion and clocking event.** It waits
-on the clocking event, and each tick wakes it in the Observed region of that time step (LRM 4.4.2.5,
-16.5), where every live attempt advances and, at the clock the property begins with (LRM 16.16.1),
-the matured ones and a static assertion's own begin. The statement the answer of each that resolved
-selects, where it selects one, runs in the Reactive region (LRM 16.14.1), as an execution of no
-lineage, since two attempts resolving together owe two actions side by side: started where the
+**A scope has one process per clocking event, which runs everything the event has evaluated.** It
+waits on the event, and each tick wakes it in the Observed region of that time step (LRM 4.4.2.5,
+16.5), where it runs in turn what each assertion of the scope under that event evaluates and takes
+what each sampled value function under it keeps. None of these waits, and LRM 4.7 fixes no order
+among them, so one wake serves them all, as a person writing the checks by hand would put them in
+one `always`; a process for each fails on cost, since the wake and the walk to the process then cost
+several times a simple check. What one assertion evaluates is a function of its own where it is
+code, so the process stays as long as its list and no function grows with the number of assertions.
+
+**Which events are equal is stated in HIR.** LRM 16.13.1 speaks of clocking events being equal, and
+the front end answers it for two events it can compare, so the translation into HIR numbers the
+events of a scope, equal ones alike, and a lowering compares numbers and never expressions. Two
+events it cannot show equal keep a number each, which costs a wake and answers the same. A name an
+instance reaches through a port may be one clock in one instance and two in another, so events are
+compared as the unit's text names them and never as one instance resolves them. Events of different
+scopes are not joined: a generate block is constructed as a scope of its own, as many times as the
+run makes it (`north_star.md`).
+
+At the clock the property begins with (LRM 16.16.1), the attempts matured and a static assertion's
+own begin, and at every clock it reads the live ones advance. The statement the answer of each that
+resolved selects, where it selects one, runs in the Reactive region (LRM 16.14.1), as an execution
+of no lineage, since two attempts resolving together owe two actions side by side: started where the
 statement may wait, called to its end where it cannot (`scheduling.md`). The statement runs as the
-procedure whose execution decided it -- the assertion's own process, or for a procedural assertion
+procedure whose execution decided it -- the clocking event's process, or for a procedural assertion
 the procedure that queued the attempt -- and draws from the generator that execution handed over
 where the attempt settled, as a deferred assertion's action does (LRM 18.14). Where the source
-writes a `disable iff` or an asynchronous abort, one more process waits on what those conditions
-read and has them tested between ticks (LRM 16.12, 16.12.14). An answer that selects none -- a
-success with no pass statement, or an outcome the assertion control turned off -- places nothing
-there, and the statements of one assertion's attempts resolving at one tick are run by one entry in
-the region, in the order their attempts resolved. Where a satisfied wait places the process is
-chosen where the process is registered, as a clocking block's sampling is placed at the occurrence,
-so the engine learns nothing of what an assertion is. Waking it in the Active region fails LRM 16.5:
-the values a design writes in Active and NBA are what the region order settles before an assertion
-looks, and handing the tick on from there to Observed costs a second context and a kept effect on
-every tick, for nothing the standard asks. An attempt as a coroutine fails the merge the three
-levels rest on: two partial matches have to be compared to be merged, and a suspended frame cannot
-be.
+writes a `disable iff` or an asynchronous abort on a property an attempt of which can outlive its
+tick, one more process waits on what those conditions read and has them tested between ticks (LRM
+16.12, 16.12.14). An answer that selects none -- a success with no pass statement, or an outcome the
+assertion control turned off -- places nothing there, and the statements of one assertion's attempts
+resolving at one tick are run by one entry in the region, in the order their attempts resolved.
+Where a satisfied wait places the process is chosen where the process is registered, as a clocking
+block's sampling is placed at the occurrence, so the engine learns nothing of what an assertion is.
+Waking it in the Active region fails LRM 16.5: the values a design writes in Active and NBA are what
+the region order settles before an assertion looks, and handing the tick on from there to Observed
+costs a second context and a kept effect on every tick, for nothing the standard asks. An attempt as
+a coroutine fails the merge the three levels rest on: two partial matches have to be compared to be
+merged, and a suspended frame cannot be.
 
 **The property is compiled to a program at HIR-to-MIR, and what runs it each tick is chosen by the
 program's shape.** HIR holds the sequence and property tree as LRM 16.7 and 16.12 write it, which is
@@ -368,10 +386,13 @@ is run in one of three ways, each the one such a person would write for its shap
 a property of one clock:
 
 - **A one-tick property**, which settles at the tick it begins -- one with no temporal operator,
-  such as `a |-> b` -- is a check written as code, as a deferred immediate assertion's is. The
-  attempt's closure answers the tick's outcome directly, reading each Boolean only where the answer
-  still depends on it, so the property's connectives carry vacuity as LRM 16.14.8 says, and no
-  attempt is held past its tick.
+  such as `a |-> b` -- is a check written as code, as a deferred immediate assertion's is, reading
+  each Boolean only where the answer still depends on it, so the property's connectives carry
+  vacuity as LRM 16.14.8 says. A static assertion's is a function the clocking event's process
+  calls: whether its control allows checking, whether its disable condition holds, the property, and
+  the statement the answer selects. Nothing of an attempt is left after that, so it has no storage
+  for attempts and nothing watches its disable condition. A procedural assertion's attempt is queued
+  before it is evaluated, so it is held until its tick, and its closure answers the tick's outcome.
 - **An obligation** -- a trigger Boolean, or none, then a delay window `##[m:n]` or `##[m:$]`, then
   a target Boolean, with no local variable and no match item -- is a queue of the ticks it was
   triggered at, each with what its control allowed as it began (LRM 20.11). Every entry waits the
@@ -383,12 +404,12 @@ a property of one clock:
 - **Every other property** is run by one engine in the library, compiled once into the runtime,
   which states what each operator means (Annex F) for every assertion, by the three levels above.
 
-Which way runs a program is a function of the program alone, asked by the lowering to write the
-closure's answer to it and by the library to choose how to run it, as a calling convention is
-computed by caller and callee from one signature, so nothing crosses between them for it. The first
-two are written as code because the code is no larger than the Booleans it reads; a matcher
-generated for every property is several hundred statements beside the text, paid by every assertion
-of a design that states them by the thousand, so the general case stays in the library.
+Which way runs a program is a function of the program alone, asked by the lowering to choose what an
+assertion keeps and what code answers it, and by the library to choose how to run it, as a calling
+convention is computed by caller and callee from one signature, so nothing crosses between them for
+it. The first two are written as code because the code is no larger than the Booleans it reads; a
+matcher generated for every property is several hundred statements beside the text, paid by every
+assertion of a design that states them by the thousand, so the general case stays in the library.
 
 **The design's expressions stay generated code, and the attempts are runtime storage.** The program
 names each Boolean and each action -- a match item, a declaration assignment, the setting of a
@@ -415,12 +436,12 @@ be, it allocates nothing per tick, but for the values of a property's local vari
 attempt holds for as long as it must remember them. An attempt begins in the evaluation the last
 settled one left and takes its first tick there, and is kept in flight only where that tick leaves
 it unsettled. A static assertion saves nothing, so all its attempts read the design through one
-closure, made where its process starts. What a tick works through and leaves empty belongs to the
-thread running ticks, not to any evaluation: it is lent to each tick, as a regular-expression
-engine's pool lends a search its cache, so an attempt that is waiting keeps none of it. A MIR node
-for a sequence, a property or an attempt fails `mir.md`'s mechanical translation, and an engine
-reading the design's expressions would be an interpreter inside a compiler. MIR gains one library
-type, the member holding an assertion's attempts, and LIR nothing.
+closure, made where the storage is filled as the design activates. What a tick works through and
+leaves empty belongs to the thread running ticks, not to any evaluation: it is lent to each tick, as
+a regular-expression engine's pool lends a search its cache, so an attempt that is waiting keeps
+none of it. A MIR node for a sequence, a property or an attempt fails `mir.md`'s mechanical
+translation, and an engine reading the design's expressions would be an interpreter inside a
+compiler. MIR gains one library type, the member holding an assertion's attempts, and LIR nothing.
 
 **The disable condition reads current values, not sampled ones** (LRM 16.12), tested from the start
 of the attempt in the Observed region through its end inclusive. A disabled evaluation is a third

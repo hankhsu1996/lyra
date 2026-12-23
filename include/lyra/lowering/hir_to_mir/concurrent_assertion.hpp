@@ -1,83 +1,52 @@
 #pragma once
 
-#include <cstdint>
 #include <optional>
 #include <string>
-#include <vector>
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/hir/structural_scope.hpp"
+#include "lyra/lowering/hir_to_mir/clocking_event_processes.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/static_cell_binding.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
-#include "lyra/mir/callable_id.hpp"
+#include "lyra/mir/callable_code.hpp"
 #include "lyra/mir/stmt.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
-// What the design's activation has to do with the callables one concurrent
-// assertion lowered to.
-struct InstalledConcurrentAssertion {
-  // The processes that evaluate the assertion, one for each clock its property
-  // reads, the leading one first, which a tick of the clock wakes in the
-  // Observed region (LRM 4.4.2.5, 16.5).
-  std::vector<mir::CallableId> evaluators;
-  // Where the source wrote a `disable iff` or an asynchronous abort, the
-  // process watching those conditions between ticks (LRM 16.12, 16.12.14).
-  std::optional<mir::CallableId> between_ticks;
-  // The property's program, as the machine integers the design carries it in
-  // (Annex F).
-  std::vector<std::int64_t> program;
-  // The cell of the assertion's control (LRM 20.11), which decides whether an
-  // attempt begins and which statement its outcome runs.
-  StaticCellBinding control;
-  // The outcomes the statement gives an action, as the bits its control
-  // allows each by: one with a null statement, or with none where nothing
-  // stands in for it, runs nothing (LRM 16.14.1).
-  std::uint64_t acting_outcomes = 0;
-  // The cell holding the assertion's attempts.
-  StaticCellBinding attempts;
-  // The cell numbering the local variable contexts of every property the
-  // assertion's body evaluates (LRM 16.10).
-  StaticCellBinding contexts;
-};
-
-// Lowers one concurrent assertion the scope declares into its program and the
-// callables it takes -- a process for each clock its property reads, at each
-// tick of the leading one of which the statement the assertion stands for is
-// reached and its attempt matures (LRM 16.14.5, 16.14.6); and where it writes a
-// `disable iff` or an asynchronous abort, the process watching those
-// conditions -- each declared by the class `ctor_frame` constructs.
-// `statics` are the cells its action block keeps past an activation, which
-// `bring_up` brings up.
+// Lowers one concurrent assertion the scope declares, which is the statement
+// reached at every tick of its leading clock (LRM 16.14.5): what a tick of each
+// clock its property reads evaluates of it is written into that clock's
+// process among `processes`. An assertion whose attempts all end at the tick
+// they begin is a function that process calls; any other keeps its attempts in
+// storage that `activate_frame`'s block fills, which nothing about it needs in
+// an earlier phase, since what it reads is reached through cells bound in
+// Resolve. `statics` are the cells its action block keeps past an activation,
+// which `bring_up` brings up.
+//
+// Answers with the process watching what the assertion tests between ticks
+// (LRM 16.12, 16.12.14), where an attempt that outlives its tick has such a
+// condition, for the scope to start.
 [[nodiscard]] auto LowerConcurrentAssertion(
     StructuralScopeLowerer& lowerer, const WalkFrame& ctor_frame,
+    const WalkFrame& activate_frame, ClockingEventProcesses& processes,
     const StorageBringUp& bring_up, const DeclaredScopes& scopes,
     const StaticCellBindings& statics, const hir::ConcurrentAssertionDecl& decl)
-    -> diag::Result<InstalledConcurrentAssertion>;
+    -> diag::Result<std::optional<mir::CallableCode>>;
 
-// Fills the storage where the design activates: the property's program, its
-// control, and which outcomes run a statement.
-// Nothing about an assertion needs an earlier phase -- what it reads is reached
-// through cells bound in Resolve -- and Activate is where the sampling those
-// cells answer from is armed.
-void AppendConcurrentAssertionInstall(
-    const StructuralScopeLowerer& lowerer, const WalkFrame& activate_frame,
-    const InstalledConcurrentAssertion& installed);
-
-// Lowers one concurrent assertion a procedure of the scope holds as a statement
-// into what the scope keeps for it -- the machinery a declared one takes,
-// whose attempt matures where an instance the statement queued matures
-// rather than at every tick (LRM 16.14.6) -- each callable declared by the
-// class `ctor_frame` constructs. `statics` are the procedure's own, which its
-// own lowering brings up.
+// The same for a concurrent assertion a procedure of the scope holds as a
+// statement, whose attempt matures where an instance the statement queued
+// matures rather than at every tick (LRM 16.14.6), so its attempts are always
+// kept in storage. `statics` are the procedure's own, which its own lowering
+// brings up.
 [[nodiscard]] auto LowerProceduralConcurrentAssertion(
     StructuralScopeLowerer& lowerer, const WalkFrame& ctor_frame,
+    const WalkFrame& activate_frame, ClockingEventProcesses& processes,
     const DeclaredScopes& scopes, const StaticCellBindings& statics,
     const hir::ProceduralBody& body, const hir::ConcurrentAssertion& assertion)
-    -> diag::Result<InstalledConcurrentAssertion>;
+    -> diag::Result<std::optional<mir::CallableCode>>;
 
 // LRM 16.14.6: reaching the statement queues a pending instance on the running
 // process's queue, which matures in the Observed region unless a flush point

@@ -192,7 +192,8 @@ void ReachConditions(
 
 void ReachPropertySpec(const PropertySpec& spec, const auto& reach) {
   for (const AssertionClockId clock : spec.clocks.Ids()) {
-    ReachEventControl(spec.clocks.Get(clock), OperandSlot::kOperand, reach);
+    ReachEventControl(
+        spec.clocks.Get(clock).control, OperandSlot::kOperand, reach);
   }
   if (spec.disable.has_value()) {
     reach(spec.disable->condition, OperandSlot::kOperand);
@@ -239,10 +240,10 @@ void ReachCallee(const SubroutineRef& callee, const auto& reach) {
             }
           },
           [&](const PastValueRef& ref) {
-            ReachEventControl(ref.clock, OperandSlot::kHistory, reach);
+            ReachEventControl(ref.clock.control, OperandSlot::kHistory, reach);
           },
           [&](const ValueChangeRef& ref) {
-            ReachEventControl(ref.clock, OperandSlot::kHistory, reach);
+            ReachEventControl(ref.clock.control, OperandSlot::kHistory, reach);
           },
           [](const ForeignImportRef&) {}, [](const NamespaceSubroutineRef&) {},
           [&](const PublishedScopeMethodRef& ref) {

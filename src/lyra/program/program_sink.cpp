@@ -236,8 +236,7 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_sampled_histories_install_through",
       &lyra_rt_sampled_histories_install_through);
   add("lyra_rt_sampled_histories_keep", &lyra_rt_sampled_histories_keep);
-  add("lyra_rt_sampled_histories_take", &lyra_rt_sampled_histories_take);
-  add("lyra_rt_sampled_histories_commit", &lyra_rt_sampled_histories_commit);
+  add("lyra_rt_sampled_histories_push", &lyra_rt_sampled_histories_push);
   add("lyra_rt_sampled_histories_at", &lyra_rt_sampled_histories_at);
   add("lyra_rt_keep_sampled_property", &lyra_rt_keep_sampled_property);
   add("lyra_rt_trigger_make", &lyra_rt_trigger_make);

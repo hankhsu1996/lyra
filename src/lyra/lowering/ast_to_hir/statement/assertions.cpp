@@ -251,22 +251,11 @@ auto DeclaredClockOf(
     return std::nullopt;
   }
   const auto& block = scope->asSymbol().as<slang::ast::ClockingBlockSymbol>();
-  ClockOfAnotherInstance reach{
-      .block = &block,
-      .declaration = &instance.symbol,
-      .reached_through = ReachedThrough(instance)};
-  if (reach.reached_through == nullptr) {
-    if (const ExpansionInstance* through =
-            ExpansionDeclaringBeside(frame, instance.symbol)) {
-      reach.declaration = &through->instance->symbol;
-      reach.reached_through = ReachedThrough(*through->instance);
-    }
-  }
-  if (reach.reached_through != nullptr &&
-      !NamesOwnDeclaration(
-          owner.StartOf(frame, *reach.declaration, *reach.reached_through))) {
-    return ClockingEvent{
-        ClockEntry{.event = reach, .written_within = frame.expansion_stack}};
+  if (!NamesOwnDeclaration(owner.StartOf(frame, block, {}))) {
+    return ClockingEvent{ClockEntry{
+        .event = ClockOfAnotherInstance{.block = &block},
+        .written_within = frame.expansion_stack,
+        .gate = std::nullopt}};
   }
   auto event = ResolvedClockingEvent(frame, block.getEvent(), span);
   if (!event) return std::unexpected(std::move(event.error()));
@@ -280,19 +269,18 @@ auto DeclareAssertionClock(
     ProcessLowerer& proc, const WalkFrame& frame, const ClockingEvent& event,
     source::Span span) -> diag::Result<hir::AssertionClockId> {
   OpenAssertion& assertion = *frame.open_assertion;
-  const slang::ast::Symbol* named = ClockLookupKey(event);
-  const auto [first, last] = assertion.clocks_naming.equal_range(named);
-  for (const auto& [symbol, clock] : std::ranges::subrange(first, last)) {
-    if (IsSameClock(assertion.clocking_events[clock.value], event)) {
-      return clock;
-    }
+  const hir::ClockingEventId id =
+      proc.Owner().NumberClockingEvent(frame.Current(), event);
+  if (const auto named = assertion.clock_of_event.find(id);
+      named != assertion.clock_of_event.end()) {
+    return named->second;
   }
   auto control = LowerEventControl(
       proc, frame.WithAssertionClock(std::nullopt), event, span);
   if (!control) return std::unexpected(std::move(control.error()));
-  assertion.clocking_events.push_back(event);
-  const hir::AssertionClockId added = assertion.clocks.Add(*std::move(control));
-  assertion.clocks_naming.emplace(named, added);
+  const hir::AssertionClockId added = assertion.clocks.Add(
+      hir::ClockingEvent{.control = *std::move(control), .id = id});
+  assertion.clock_of_event.emplace(id, added);
   return added;
 }
 
@@ -1699,13 +1687,16 @@ auto LowerPropertySpec(
         "LowerPropertySpec: the front end holds an assertion to one leading "
         "clock (LRM 16.16.1)");
   }
+  const hir::ClockingEventId leading_event =
+      assertion.clocks.Get(*leading.begin()).id;
   return AssertedProperty{
       .spec =
           hir::PropertySpec{
               .clocks = std::move(assertion.clocks),
               .disable = std::move(assertion.disable),
               .body = body},
-      .leading_clock = assertion.clocking_events[leading.begin()->value]};
+      .leading_clock =
+          proc.Owner().ClockingEventNumbered(frame.Current(), leading_event)};
 }
 
 // LRM 16.17: the process reaching an expect waits for one evaluation of its

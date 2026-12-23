@@ -4,12 +4,14 @@
 #include <cstddef>
 #include <expected>
 #include <iterator>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <variant>
 #include <vector>
 
 #include <slang/analysis/ClockInference.h>
+#include <slang/ast/ASTVisitor.h>
 #include <slang/ast/Compilation.h>
 #include <slang/ast/Expression.h>
 #include <slang/ast/HierarchicalReference.h>
@@ -17,21 +19,20 @@
 #include <slang/ast/Symbol.h>
 #include <slang/ast/TimingControl.h>
 #include <slang/ast/expressions/CallExpression.h>
+#include <slang/ast/expressions/LiteralExpressions.h>
 #include <slang/ast/expressions/MiscExpressions.h>
+#include <slang/ast/expressions/SelectExpressions.h>
 #include <slang/ast/symbols/MemberSymbols.h>
 #include <slang/parsing/KnownSystemName.h>
 
+#include "lyra/base/hash.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diag_code.hpp"
+#include "lyra/lowering/ast_to_hir/generate_construct.hpp"
 
 namespace lyra::lowering::ast_to_hir {
 
-namespace {
-
-// The scope a name declared beside `declared` stands in: its own, or the one
-// holding the clocking block it is declared in, which declares no storage of
-// its own a name could stand for.
 auto ScopeBeside(const slang::ast::Symbol& declared)
     -> const slang::ast::Scope* {
   const slang::ast::Scope* scope = declared.getParentScope();
@@ -42,27 +43,52 @@ auto ScopeBeside(const slang::ast::Symbol& declared)
   return scope;
 }
 
-}  // namespace
+auto EnclosesInOneInstance(
+    const slang::ast::Scope& scope, const slang::ast::Scope& within) -> bool {
+  const slang::ast::Scope* around = &within;
+  while (around != nullptr) {
+    if (around == &scope) return true;
+    if (around->asSymbol().kind == slang::ast::SymbolKind::InstanceBody) {
+      return false;
+    }
+    around = around->asSymbol().getParentScope();
+  }
+  return false;
+}
+
+auto HeadOfName(
+    const slang::ast::Symbol& found,
+    const slang::ast::HierarchicalReference& written)
+    -> const slang::ast::Symbol* {
+  return written.path.empty() ? &found : written.path.front().symbol.get();
+}
 
 auto ReachedThrough(const slang::ast::AssertionInstanceExpression& instance)
     -> const slang::ast::HierarchicalReference* {
   return instance.hierRef.target != nullptr ? &instance.hierRef : nullptr;
 }
 
-auto ExpansionDeclaringBeside(
-    const WalkFrame& frame, const slang::ast::Symbol& declared)
-    -> const ExpansionInstance* {
-  for (const ExpansionInstance& expansion :
-       std::views::reverse(frame.expansion_stack)) {
-    const slang::ast::Symbol& declaration = expansion.instance->symbol;
-    if (ReachedThrough(*expansion.instance) == nullptr ||
-        &declared == &declaration ||
-        ScopeBeside(declared) != ScopeBeside(declaration)) {
-      continue;
+auto ExpansionWriting(
+    std::span<const ExpansionInstance> enclosing,
+    const slang::ast::Symbol& head) -> const ExpansionInstance* {
+  const slang::ast::Scope* binds_in = ScopeBeside(head);
+  if (binds_in == nullptr) return nullptr;
+  for (const ExpansionInstance& expansion : std::views::reverse(enclosing)) {
+    const slang::ast::Scope* declaring =
+        ScopeBeside(expansion.instance->symbol);
+    if (ReachedThrough(*expansion.instance) != nullptr &&
+        declaring != nullptr && EnclosesInOneInstance(*binds_in, *declaring)) {
+      return &expansion;
     }
-    return &expansion;
   }
   return nullptr;
+}
+
+auto ExpansionsAround(
+    std::span<const ExpansionInstance> enclosing,
+    const ExpansionInstance& expansion) -> std::span<const ExpansionInstance> {
+  return enclosing.first(
+      static_cast<std::size_t>(&expansion - enclosing.data()));
 }
 
 auto ClockingEventsOf(const slang::ast::ClockingBlockSymbol& block)
@@ -130,8 +156,10 @@ auto ResolvedClockingEvent(
   }
   const auto& event = written.as<slang::ast::SignalEventControl>();
   if (!slang::analysis::ClockInference::isInferredClockCall(event.expr)) {
-    return ClockingEvent{
-        ClockEntry{.event = &event, .written_within = frame.expansion_stack}};
+    return ClockingEvent{ClockEntry{
+        .event = &event,
+        .written_within = frame.expansion_stack,
+        .gate = std::nullopt}};
   }
   // The call is bound in the declaration whose formal it is the default of,
   // which is how the instance it stands for is found among those enclosing it.
@@ -160,39 +188,185 @@ auto ResolvedClockingEvent(
 
 namespace {
 
-// Whether two names reach one instance: the same steps to the scope holding
-// what each names last.
-auto ReachOneInstance(
-    const slang::ast::HierarchicalReference& first,
-    const slang::ast::HierarchicalReference& second) -> bool {
-  if (first.path.size() != second.path.size() || first.path.empty()) {
-    return false;
+// The path of a name written with none.
+const slang::ast::HierarchicalReference kNoPath;
+
+// A hierarchical name, and the sequence and property instances around where it
+// was written, which its selects are read within.
+struct WrittenPath {
+  const slang::ast::HierarchicalReference* name;
+  std::span<const ExpansionInstance> within;
+};
+
+// The paths a name takes to what it finds, innermost first: the one it writes,
+// then those by which each declaration whose body wrote it was reached.
+using WrittenPaths = std::vector<WrittenPath>;
+
+void AppendPathsOf(
+    std::span<const ExpansionInstance> within, const slang::ast::Symbol& found,
+    const slang::ast::HierarchicalReference& written, WrittenPaths& paths) {
+  paths.push_back(WrittenPath{.name = &written, .within = within});
+  const ExpansionInstance* expansion =
+      ExpansionWriting(within, *HeadOfName(found, written));
+  if (expansion == nullptr) return;
+  AppendPathsOf(
+      ExpansionsAround(within, *expansion), expansion->instance->symbol,
+      *ReachedThrough(*expansion->instance), paths);
+}
+
+// The paths of every name in an expression, in the order it holds them.
+class PathsOfNames : public slang::ast::ASTVisitor<
+                         PathsOfNames, slang::ast::VisitFlags::Expressions> {
+ public:
+  explicit PathsOfNames(std::span<const ExpansionInstance> within)
+      : within_(within) {
   }
-  for (std::size_t at = 0; at + 1 < first.path.size(); ++at) {
-    if (first.path[at].symbol != second.path[at].symbol ||
-        first.path[at].selector != second.path[at].selector) {
+
+  void handle(const slang::ast::NamedValueExpression& name) {
+    AppendPathsOf(within_, name.symbol, kNoPath, paths_);
+  }
+  void handle(const slang::ast::HierarchicalValueExpression& name) {
+    AppendPathsOf(within_, name.symbol, name.ref, paths_);
+  }
+  void handle(const slang::ast::ArbitrarySymbolExpression& name) {
+    AppendPathsOf(within_, *name.symbol, name.hierRef, paths_);
+  }
+  void handle(const slang::ast::CallExpression& call) {
+    if (const auto* const* called =
+            std::get_if<const slang::ast::SubroutineSymbol*>(
+                &call.subroutine)) {
+      AppendPathsOf(within_, **called, call.hierRef, paths_);
+    }
+    visitDefault(call);
+  }
+  void handle(const slang::ast::AssertionInstanceExpression& instance) {
+    AppendPathsOf(within_, instance.symbol, instance.hierRef, paths_);
+    visitDefault(instance);
+  }
+
+  [[nodiscard]] auto Paths() const -> const WrittenPaths& {
+    return paths_;
+  }
+
+ private:
+  std::span<const ExpansionInstance> within_;
+  WrittenPaths paths_;
+};
+
+auto IsSameExpression(
+    const slang::ast::Expression* first,
+    std::span<const ExpansionInstance> first_within,
+    const slang::ast::Expression* second,
+    std::span<const ExpansionInstance> second_within) -> bool;
+
+// Whether two paths lead to one instance: the same steps to the scope holding
+// what each names last, a block of a loop picked by the same expression, whose
+// value may differ from one block to the next (LRM 27.4).
+auto ReachOneInstance(const WrittenPath& first, const WrittenPath& second)
+    -> bool {
+  const auto steps = first.name->path;
+  const auto others = second.name->path;
+  if (steps.size() != others.size()) return false;
+  for (std::size_t at = 0; at + 1 < steps.size(); ++at) {
+    if (steps[at].symbol != others[at].symbol ||
+        steps[at].selector != others[at].selector ||
+        !IsSameExpression(
+            LoopBlockSelectOf(steps[at]), first.within,
+            LoopBlockSelectOf(others[at]), second.within)) {
       return false;
     }
   }
   return true;
 }
 
-auto IsSameEntry(const ClockEntry& first, const ClockEntry& second) -> bool {
+// Whether two expressions, each written within its own sequence and property
+// instances, read the same in every instance of the code holding both.
+auto IsSameExpression(
+    const slang::ast::Expression* first,
+    std::span<const ExpansionInstance> first_within,
+    const slang::ast::Expression* second,
+    std::span<const ExpansionInstance> second_within) -> bool {
+  if (first == nullptr || second == nullptr) return first == second;
+  if (!first->isEquivalentTo(*second)) return false;
+  PathsOfNames first_names(first_within);
+  first->visit(first_names);
+  PathsOfNames second_names(second_within);
+  second->visit(second_names);
+  return std::ranges::equal(
+      first_names.Paths(), second_names.Paths(), ReachOneInstance);
+}
+
+auto IsSameEvent(const ClockEntry& first, const ClockEntry& second) -> bool {
   return std::visit(
       Overloaded{
-          [](const slang::ast::SignalEventControl* written,
-             const slang::ast::SignalEventControl* other) {
-            return written->isEquivalentTo(*other);
+          [&](const slang::ast::SignalEventControl* written,
+              const slang::ast::SignalEventControl* other) {
+            return written->edge == other->edge &&
+                   IsSameExpression(
+                       &written->expr, first.written_within, &other->expr,
+                       second.written_within) &&
+                   IsSameExpression(
+                       written->iffCondition, first.written_within,
+                       other->iffCondition, second.written_within);
           },
-          [](const ClockOfAnotherInstance& published,
-             const ClockOfAnotherInstance& other) {
-            return published.block == other.block &&
-                   ReachOneInstance(
-                       *published.reached_through, *other.reached_through);
+          [&](const ClockOfAnotherInstance& published,
+              const ClockOfAnotherInstance& other) {
+            if (published.block != other.block) return false;
+            WrittenPaths paths;
+            AppendPathsOf(
+                first.written_within, *published.block, kNoPath, paths);
+            WrittenPaths other_paths;
+            AppendPathsOf(
+                second.written_within, *other.block, kNoPath, other_paths);
+            return std::ranges::equal(paths, other_paths, ReachOneInstance);
           },
           [](const auto&, const auto&) { return false; }},
       first.event, second.event);
 }
+
+auto IsSameGate(
+    const std::optional<ClockGate>& first,
+    const std::optional<ClockGate>& second) -> bool {
+  if (!first.has_value() || !second.has_value()) {
+    return first.has_value() == second.has_value();
+  }
+  return IsSameExpression(
+      first->expression, first->written_within, second->expression,
+      second->written_within);
+}
+
+auto IsSameEntry(const ClockEntry& first, const ClockEntry& second) -> bool {
+  return IsSameEvent(first, second) && IsSameGate(first.gate, second.gate);
+}
+
+// A hash of the declarations and integer literals expressions hold, in the
+// order they hold them, which two expressions the front end finds equivalent
+// share: a property written through `this` counts as written by its name.
+class HashOfWritten : public slang::ast::ASTVisitor<
+                          HashOfWritten, slang::ast::VisitFlags::Expressions> {
+ public:
+  void Add(const slang::ast::Symbol& named) {
+    base::HashField(hash_, &named);
+  }
+
+  void handle(const slang::ast::ValueExpressionBase& name) {
+    Add(name.symbol);
+  }
+  void handle(const slang::ast::MemberAccessExpression& access) {
+    if (access.getThisMemberReference() == nullptr) access.value().visit(*this);
+    Add(access.member);
+  }
+  void handle(const slang::ast::IntegerLiteral& literal) {
+    base::HashCombine(hash_, literal.getValue().hash());
+  }
+
+  [[nodiscard]] auto Value() const -> std::size_t {
+    return hash_;
+  }
+
+ private:
+  std::size_t hash_ = 0;
+};
 
 }  // namespace
 
@@ -209,22 +383,27 @@ auto IsSameClock(const ClockingEvent& first, const ClockingEvent& second)
   return covers(first, second) && covers(second, first);
 }
 
-auto ClockLookupKey(const ClockingEvent& event) -> const slang::ast::Symbol* {
-  // One clock may list its events in any order and one of them twice, so the
-  // least of what they name is the same however it was written.
-  const auto named =
+auto HashOfClock(const ClockingEvent& event) -> std::size_t {
+  // One clock may list its entries in any order and one of them twice, so the
+  // least of their hashes is the same however it was written.
+  return std::ranges::min(
       event | std::views::transform([](const ClockEntry& entry) {
-        return std::visit(
+        HashOfWritten hash;
+        std::visit(
             Overloaded{
-                [](const slang::ast::SignalEventControl* written)
-                    -> const slang::ast::Symbol* {
-                  return written->expr.getSymbolReference();
+                [&](const slang::ast::SignalEventControl* written) {
+                  written->expr.visit(hash);
+                  if (written->iffCondition != nullptr) {
+                    written->iffCondition->visit(hash);
+                  }
                 },
-                [](const ClockOfAnotherInstance& published)
-                    -> const slang::ast::Symbol* { return published.block; }},
+                [&](const ClockOfAnotherInstance& published) {
+                  hash.Add(*published.block);
+                }},
             entry.event);
-      });
-  return std::ranges::min(named);
+        if (entry.gate.has_value()) entry.gate->expression->visit(hash);
+        return hash.Value();
+      }));
 }
 
 auto IsSameExpansion(

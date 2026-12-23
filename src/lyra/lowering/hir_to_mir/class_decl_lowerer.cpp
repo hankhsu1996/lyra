@@ -1585,23 +1585,24 @@ void ClassDeclLowerer::PopulateBodies(
 }
 
 auto ClassDeclLowerer::KeepSampledHistories(
-    const WalkFrame& ctor_frame, const WalkFrame& activate_frame) const
-    -> std::vector<diag::Result<HistorySampler>> {
-  std::vector<diag::Result<HistorySampler>> samplers;
+    const WalkFrame& ctor_frame, ClockingEventProcesses& processes,
+    const WalkFrame& activate_frame) const
+    -> std::vector<diag::Result<mir::Stmt>> {
+  std::vector<diag::Result<mir::Stmt>> fills;
   const auto keep = [&](const hir::SubroutineDecl& body,
                         const StaticCellBindings& statics) {
     ProcessLowerer reader(
         *owner_, declaring_scope_, body.body, body.root_stmt, ctor_frame,
         scopes_, statics);
     std::ranges::move(
-        hir_to_mir::KeepSampledHistories(reader, ctor_frame, activate_frame),
-        std::back_inserter(samplers));
+        hir_to_mir::KeepSampledHistories(reader, processes, activate_frame),
+        std::back_inserter(fills));
   };
   for (const hir::MethodId id : hir_class_->methods.Ids()) {
     keep(hir_class_->methods.Get(id), method_statics_.Get(id));
   }
   keep(hir_class_->constructor, ctor_static_bindings_);
-  return samplers;
+  return fills;
 }
 
 }  // namespace lyra::lowering::hir_to_mir

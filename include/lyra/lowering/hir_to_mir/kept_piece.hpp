@@ -74,7 +74,7 @@ struct KeptPiece {
 // The event whose ticks `call` counts, where it is a sampled value function
 // that reaches across them (LRM 16.9.3), and nothing for any other expression.
 [[nodiscard]] auto SampledClockOf(const hir::Expr& call)
-    -> const hir::EventControl*;
+    -> const hir::ClockingEvent*;
 
 // The operand of the sampled value function `call`.
 [[nodiscard]] auto SampledOperandOf(const hir::Expr& call) -> hir::ExprId;

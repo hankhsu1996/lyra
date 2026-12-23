@@ -25,6 +25,7 @@
 #include "lyra/hir/procedural_var.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
+#include "lyra/lowering/hir_to_mir/assertion_control.hpp"
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
@@ -701,6 +702,27 @@ struct AttemptCode {
   ProcedureDescription described;
 };
 
+// Keeps what `lower` writes for the Reactive region of the time step `frame`'s
+// code runs in, where it runs as an execution of its own (LRM 16.14.1).
+auto KeepForReactive(
+    ProcessLowerer& action, const WalkFrame& frame,
+    const std::function<diag::Result<void>(const WalkFrame&)>& lower)
+    -> diag::Result<void> {
+  mir::CompilationUnit& unit = action.Owner().Unit();
+  ClosureBuilder reactive(unit, frame, support::ClosureKind::kFn);
+  RunDeferredBodyOnNoThread(action.Owner(), frame, reactive);
+  auto lowered = lower(reactive.Frame());
+  if (!lowered) return lowered;
+  mir::Builder block = frame.Builder();
+  mir::Expr keeper = BuildRegionEffectsCallExpr(
+      action.Owner(), block, support::BuiltinFn::kReactiveEffects);
+  block.AppendStmt(
+      mir::ExprStmt{
+          .expr = block.Add(BuildEmplacedClosure(
+              unit, frame, std::move(keeper), reactive.BuildVoid()))});
+  return {};
+}
+
 // One item attached to a sequence's match, run where `frame` stands as the
 // match ends (LRM 16.10, 16.11): an assignment or an increment of a local
 // variable made there, or a subroutine call, what it is passed by value
@@ -727,30 +749,23 @@ auto LowerMatchItemInto(
   }
   const ArgumentsEvaluatedEarlier arguments{
       .operands = operands, .statement = &frame};
-  ClosureBuilder reactive(unit, frame, support::ClosureKind::kFn);
-  RunDeferredBodyOnNoThread(action.Owner(), frame, reactive);
-  ClosureBuilder execution(
-      unit, reactive.Frame(), ActionClosureKind(item.can_stop));
-  auto made = LowerExprStmt(
-      action,
-      execution.Frame()
-          .WithRunsAsFunctionCall(false)
-          .WithReadsAsOf(ReadsAsOf::kNow)
-          .WithArgumentsEvaluatedEarlier(&arguments),
-      std::nullopt, hir::ExprStmt{.expr = item.expr});
-  if (!made) return std::unexpected(std::move(made.error()));
-  execution.Body().AppendStmt(*std::move(made));
-  AppendActionRun(
-      action, reactive.Frame(), execution, item.can_stop, written_at,
-      described);
-  mir::Builder block = frame.Builder();
-  mir::Expr keeper = BuildRegionEffectsCallExpr(
-      action.Owner(), block, support::BuiltinFn::kReactiveEffects);
-  block.AppendStmt(
-      mir::ExprStmt{
-          .expr = block.Add(BuildEmplacedClosure(
-              unit, frame, std::move(keeper), reactive.BuildVoid()))});
-  return {};
+  return KeepForReactive(
+      action, frame, [&](const WalkFrame& reactive) -> diag::Result<void> {
+        ClosureBuilder execution(
+            unit, reactive, ActionClosureKind(item.can_stop));
+        auto made = LowerExprStmt(
+            action,
+            execution.Frame()
+                .WithRunsAsFunctionCall(false)
+                .WithReadsAsOf(ReadsAsOf::kNow)
+                .WithArgumentsEvaluatedEarlier(&arguments),
+            std::nullopt, hir::ExprStmt{.expr = item.expr});
+        if (!made) return std::unexpected(std::move(made.error()));
+        execution.Body().AppendStmt(*std::move(made));
+        AppendActionRun(
+            action, reactive, execution, item.can_stop, written_at, described);
+        return {};
+      });
 }
 
 // One local variable of the property (LRM 16.10) as an attempt's closure
@@ -1361,87 +1376,86 @@ auto LowerBetweenTicksWatcher(
   return code;
 }
 
-// The process of the clock an assertion's property numbers `number`, whose
-// event is `clock`, which has the assertion evaluated at each tick. LRM 16.5
-// evaluates an assertion in the Observed region, which is where the tick wakes
-// the process. A static assertion is the statement reached at every tick of its
-// leading clock (LRM 16.14.5), so where `begun_at_each_tick` is given, the
-// attempts begin one of that code at each tick. It saves nothing, so every
-// attempt asks one closure, made as the process starts and bound in the
-// attempts, and what it starts reports from the scope `ctor_frame` names.
-auto LowerProcess(
+// The function deciding a static assertion of `code` at one tick of its clock,
+// where every attempt ends at the tick it begins: nothing of an attempt is
+// left once the answer is known, so it is a test and the statement the answer
+// selects, as an immediate assertion's is. An attempt begins where the
+// assertion's control allows checking, and its statement runs where the
+// control, as it stood then, allows the outcome one (LRM 20.11). The disable
+// condition is tested as it is now (LRM 16.12), which is the whole of the time
+// between the attempt's start and its end.
+auto LowerOneTickCheck(
     ProcessLowerer& action, const WalkFrame& ctor_frame,
-    const hir::EventControl& clock, support::ClockId number,
-    const StaticCellBinding& attempts,
-    const std::optional<AttemptCode>& begun_at_each_tick)
+    hir::ControlledAssertionId control, const AttemptCode& code)
     -> diag::Result<mir::CallableCode> {
   mir::CompilationUnit& unit = action.Owner().Unit();
-  const mir::TypeId void_type = unit.builtins.void_type;
-  const mir::TypeId self_ptr_type =
-      ctor_frame.current_class.cls->self_pointer_type;
+  const mir::TypeId bool_type = unit.builtins.machine_bool;
+  mir::CallableCode check = mir::CallableCode::Defined(ctor_frame.span);
+  CallableBindings bindings(unit, check);
+  check.params = {bindings.Declare(
+      ReceiverOrigin{}, ctor_frame.current_class.cls->self_pointer_type)};
+  check.result_type = unit.builtins.void_type;
+  const WalkFrame frame =
+      ctor_frame.WithBindings(&bindings).WithBlock(&check.Body());
+  mir::Builder block = frame.Builder();
+  const auto return_where = [&](mir::ExprId condition) {
+    mir::Block ends;
+    block.Into(ends).AppendStmt(mir::ReturnStmt{.value = std::nullopt});
+    block.AppendIfThen(condition, std::move(ends));
+  };
 
-  mir::CallableCode code = mir::CallableCode::Defined(ctor_frame.span);
-  CallableBindings bindings(unit, code);
-  const mir::LocalId self_id =
-      bindings.Declare(ReceiverOrigin{}, self_ptr_type);
-
-  if (begun_at_each_tick.has_value()) {
-    const WalkFrame entry_frame =
-        ctor_frame.WithBindings(&bindings).WithBlock(&code.Body());
-    auto made =
-        BuildAttemptClosure(action, entry_frame, *begun_at_each_tick, {});
-    if (!made) return std::unexpected(std::move(made.error()));
-    mir::Builder entry = entry_frame.Builder();
-    const mir::ExprId evaluator =
-        BuildKeptClosure(unit, entry, *std::move(made));
-    entry.AppendStmt(
-        mir::ExprStmt{
-            .expr = entry.Add(
-                mir::MakeCallExpr(
-                    mir::Direct{
-                        .target = support::BuiltinFn::kEvaluationAttemptsBind,
-                        .receiver =
-                            AttemptsAt(unit, entry_frame, attempts)(entry)},
-                    {evaluator}, void_type))});
+  const mir::LocalId allowed = ReadAllowed(action, frame, control);
+  return_where(BuildConditionNot(
+      unit, block, Allows(unit, block, allowed, support::kAssertionChecks)));
+  if (code.spec->disable.has_value()) {
+    auto disabled = action.LowerExpr(
+        action.HirBody().exprs.Get(code.spec->disable->condition), frame);
+    if (!disabled) return std::unexpected(std::move(disabled.error()));
+    return_where(
+        ReduceToCondition(unit, block, block.Add(*std::move(disabled))));
   }
+  auto answer = OneTickTest(action, *code.compiled)
+                    .Property(frame, code.compiled->program.root);
+  if (!answer) return std::unexpected(std::move(answer.error()));
 
-  mir::Block body_block;
-  const WalkFrame body_frame =
-      ctor_frame.WithBindings(&bindings).WithBlock(&body_block);
-  mir::Builder body_block_builder = body_frame.Builder();
-
-  // The clock's own expression lives in the assertion's body, beside the
-  // Booleans the property reads, so it is that body's lowering that resolves
-  // it.
-  auto wait = BuildEventWaitStmt(action, body_frame, body_block_builder, clock);
-  if (!wait) return std::unexpected(std::move(wait.error()));
-  body_block_builder.AppendStmt(*std::move(wait));
-  body_block_builder.AppendStmt(
-      mir::ExprStmt{
-          .expr = body_block_builder.Add(
-              mir::MakeCallExpr(
-                  mir::Direct{
-                      .target = support::BuiltinFn::kEvaluationAttemptsTick,
-                      .receiver = AttemptsAt(
-                          unit, body_frame, attempts)(body_block_builder)},
-                  {Word(
-                      body_block_builder, unit.builtins.machine_word,
-                      number.value)},
-                  void_type))});
-
-  mir::Builder entry_builder(code.Body(), body_frame.span);
-  const mir::BlockId body_scope_id =
-      entry_builder.AddScope(std::move(body_block));
-  entry_builder.AppendStmt(
-      mir::ForStmt{
-          .init = {},
-          .condition = std::nullopt,
-          .step = {},
-          .scope = body_scope_id});
-  entry_builder.AppendStmt(mir::ReturnStmt{.value = std::nullopt});
-  code.params = {self_id};
-  code.result_type = unit.builtins.coroutine_void;
-  return code;
+  const auto run_where = [&](mir::ExprId selected,
+                             const ActionArm& arm) -> diag::Result<void> {
+    mir::Block runs;
+    auto kept = KeepForReactive(
+        action, frame.WithBlock(&runs), [&](const WalkFrame& reactive) {
+          return LowerActionInto(
+              action, reactive, arm, code.written_at, code.described);
+        });
+    if (!kept) return kept;
+    block.AppendIfThen(selected, std::move(runs));
+    return {};
+  };
+  if (Acts(code.fail)) {
+    const std::array fails{
+        BuildConditionNot(
+            unit, block, block.ReadLocal(answer->holds, bool_type)),
+        Allows(unit, block, allowed, support::kAssertionFails)};
+    auto kept = run_where(AllHold(unit, block, fails), code.fail);
+    if (!kept) return std::unexpected(std::move(kept.error()));
+  }
+  if (Acts(code.pass)) {
+    const std::array nonvacuously{
+        block.ReadLocal(answer->nonvacuous, bool_type),
+        Allows(unit, block, allowed, support::kAssertionPassesNonvacuously)};
+    const std::array vacuously{
+        BuildConditionNot(
+            unit, block, block.ReadLocal(answer->nonvacuous, bool_type)),
+        Allows(unit, block, allowed, support::kAssertionPassesVacuously)};
+    const std::array either{
+        AllHold(unit, block, nonvacuously), AllHold(unit, block, vacuously)};
+    const std::array passes{
+        block.ReadLocal(answer->holds, bool_type),
+        AnyHolds(unit, block, either)};
+    auto kept = run_where(AllHold(unit, block, passes), code.pass);
+    if (!kept) return std::unexpected(std::move(kept.error()));
+  }
+  block.AppendStmt(mir::ReturnStmt{.value = std::nullopt});
+  return check;
 }
 
 // LRM 16.14.6.1: what a procedural concurrent assertion saves where its
@@ -1526,9 +1540,9 @@ auto AnalyzeProceduralAssertion(
       process.HirBody(), assertion, SavedOperands(process, assertion));
 }
 
-// The code of each attempt of an installed assertion, which starts the
-// statement its outcome selects.
-auto InstalledAttemptCode(
+// The code of each attempt of an assertion, which starts the statement its
+// outcome selects.
+auto AssertionAttemptCode(
     const hir::ProceduralBody& body, const AnalyzedAssertion& analyzed,
     source::SpanId written_at) -> AttemptCode {
   return AttemptCode{
@@ -1541,46 +1555,20 @@ auto InstalledAttemptCode(
           body.controlled_assertions.Get(analyzed.dispositions.control))};
 }
 
-// The machinery of one assertion, from the body its expressions are written
-// in, each callable declared by the class the construction `ctor_frame` builds,
-// in the scope it names: a process for each clock its property reads, and
-// where the source wrote `disable iff` or an asynchronous abort the process
-// watching what those conditions read. The process of a static assertion's
-// leading clock makes the one closure every attempt it begins asks.
-auto LowerMachinery(
-    ProcessLowerer& action, const WalkFrame& ctor_frame,
-    const AnalyzedAssertion& analyzed,
+// Fills the storage `attempts` of an assertion in the block of
+// `activate_frame`, the code the design activates by: the property's program,
+// the assertion's control, which outcomes run a statement, and the numbering
+// of its local variable contexts. A static assertion saves nothing, so every
+// attempt it begins asks one closure, of `begun_at_each_tick`, which the
+// storage is handed here and which reports from the scope the frame names.
+auto InstallAttempts(
+    ProcessLowerer& action, const WalkFrame& activate_frame,
+    const AnalyzedAssertion& analyzed, const StaticCellBinding& attempts,
     const std::optional<AttemptCode>& begun_at_each_tick)
-    -> diag::Result<InstalledConcurrentAssertion> {
-  const AssertionDispositions& dispositions = analyzed.dispositions;
-  const StaticCellBinding& attempts =
-      action.AttemptsCellOf(dispositions.control);
-
+    -> diag::Result<void> {
   mir::CompilationUnit& unit = action.Owner().Unit();
-  const mir::ClassId owner = ctor_frame.current_class.id;
-  std::vector<mir::CallableId> evaluators;
-  for (const hir::AssertionClockId clock : analyzed.compiled.clocks) {
-    const support::ClockId number{
-        static_cast<std::uint32_t>(evaluators.size())};
-    auto process = LowerProcess(
-        action, ctor_frame, dispositions.spec->clocks.Get(clock), number,
-        attempts,
-        number == support::kLeadingClock ? begun_at_each_tick : std::nullopt);
-    if (!process) return std::unexpected(std::move(process.error()));
-    evaluators.push_back(
-        unit.AddClassCallable(owner, std::nullopt, *std::move(process)));
-  }
-  std::optional<mir::CallableId> between_ticks;
-  if (dispositions.spec->disable.has_value() ||
-      !analyzed.compiled.abort_sensitivity.empty()) {
-    auto watcher = LowerBetweenTicksWatcher(
-        action, ctor_frame, attempts, *dispositions.spec,
-        analyzed.compiled.abort_sensitivity, analyzed.saved);
-    if (!watcher) return std::unexpected(std::move(watcher.error()));
-    between_ticks =
-        unit.AddClassCallable(owner, std::nullopt, *std::move(watcher));
-  }
-
+  mir::Builder block = activate_frame.Builder();
+  const AssertionDispositions& dispositions = analyzed.dispositions;
   std::uint64_t acting_outcomes = 0;
   if (Acts(PassArmOf(action.HirBody(), dispositions))) {
     acting_outcomes |= support::kAssertionPasses;
@@ -1588,23 +1576,125 @@ auto LowerMachinery(
   if (Acts(FailArmOf(action.HirBody(), dispositions))) {
     acting_outcomes |= support::kAssertionFails;
   }
-  return InstalledConcurrentAssertion{
-      .evaluators = std::move(evaluators),
-      .between_ticks = between_ticks,
-      .program = support::EncodePropertyProgram(analyzed.compiled.program),
-      .control = action.ControlCellOf(dispositions.control),
-      .acting_outcomes = acting_outcomes,
-      .attempts = attempts,
-      .contexts = action.ContextsCell()};
+  const auto call = [&](support::BuiltinFn entry,
+                        std::vector<mir::ExprId> arguments) {
+    block.AppendStmt(
+        mir::ExprStmt{
+            .expr = block.Add(
+                mir::MakeCallExpr(
+                    mir::Direct{
+                        .target = entry,
+                        .receiver =
+                            AttemptsAt(unit, activate_frame, attempts)(block)},
+                    std::move(arguments), unit.builtins.void_type))});
+  };
+  const auto address_of = [&](const StaticCellBinding& cell) {
+    return block.Add(
+        BuildStaticStorageAddress(unit, block, activate_frame, cell));
+  };
+  call(
+      support::BuiltinFn::kEvaluationAttemptsInstall,
+      {block.Add(BuildCurrentRuntimeCallExpr(unit)),
+       MachineIntArray(
+           unit, block,
+           support::EncodePropertyProgram(analyzed.compiled.program)),
+       address_of(action.ControlCellOf(dispositions.control)),
+       Word(block, unit.builtins.machine_word, acting_outcomes),
+       address_of(action.ContextsCell())});
+  if (begun_at_each_tick.has_value()) {
+    auto made =
+        BuildAttemptClosure(action, activate_frame, *begun_at_each_tick, {});
+    if (!made) return std::unexpected(std::move(made.error()));
+    call(
+        support::BuiltinFn::kEvaluationAttemptsBind,
+        {BuildKeptClosure(unit, block, *std::move(made))});
+  }
+  return {};
+}
+
+// Has the attempts of one assertion advanced, from the body its expressions
+// are written in: at each tick of each clock its property reads, the leading
+// one first, in that clock's process among `processes` (LRM 16.5); and, where
+// the source wrote `disable iff` or an asynchronous abort, by a process
+// watching what those conditions read, which is the answer. The storage the
+// attempts lie in is filled as the design activates. The watching process
+// stands in the scope `ctor_frame` names.
+auto AdvanceAttempts(
+    ProcessLowerer& action, const WalkFrame& ctor_frame,
+    const WalkFrame& activate_frame, ClockingEventProcesses& processes,
+    const AnalyzedAssertion& analyzed,
+    const std::optional<AttemptCode>& begun_at_each_tick)
+    -> diag::Result<std::optional<mir::CallableCode>> {
+  mir::CompilationUnit& unit = action.Owner().Unit();
+  const AssertionDispositions& dispositions = analyzed.dispositions;
+  const StaticCellBinding& attempts =
+      action.AttemptsCellOf(dispositions.control);
+  auto installed = InstallAttempts(
+      action, activate_frame, analyzed, attempts, begun_at_each_tick);
+  if (!installed) return std::unexpected(std::move(installed.error()));
+
+  std::uint32_t number = support::kLeadingClock.value;
+  for (const hir::AssertionClockId clock : analyzed.compiled.clocks) {
+    auto tick_or =
+        processes.AtTick(action, dispositions.spec->clocks.Get(clock));
+    if (!tick_or) return std::unexpected(std::move(tick_or.error()));
+    const WalkFrame tick = tick_or->WithSpan(ctor_frame.span);
+    mir::Builder block = tick.Builder();
+    block.AppendStmt(
+        mir::ExprStmt{
+            .expr = block.Add(
+                mir::MakeCallExpr(
+                    mir::Direct{
+                        .target = support::BuiltinFn::kEvaluationAttemptsTick,
+                        .receiver = AttemptsAt(unit, tick, attempts)(block)},
+                    {Word(block, unit.builtins.machine_word, number)},
+                    unit.builtins.void_type))});
+    ++number;
+  }
+
+  if (!dispositions.spec->disable.has_value() &&
+      analyzed.compiled.abort_sensitivity.empty()) {
+    return std::nullopt;
+  }
+  return LowerBetweenTicksWatcher(
+      action, ctor_frame, attempts, *dispositions.spec,
+      analyzed.compiled.abort_sensitivity, analyzed.saved);
+}
+
+// Has a static assertion of `code`, whose every attempt ends at the tick it
+// begins, decided at each tick of its one clock, in that clock's process among
+// `processes`. A function of its own holds the check, so the process stays as
+// small as the count of its assertions however large each one is.
+auto CheckAtEachTick(
+    ProcessLowerer& action, const WalkFrame& ctor_frame,
+    ClockingEventProcesses& processes, const AnalyzedAssertion& analyzed,
+    const AttemptCode& code) -> diag::Result<void> {
+  mir::CompilationUnit& unit = action.Owner().Unit();
+  auto check = LowerOneTickCheck(
+      action, ctor_frame, analyzed.dispositions.control, code);
+  if (!check) return std::unexpected(std::move(check.error()));
+  auto tick_or = processes.AtTick(
+      action, code.spec->clocks.Get(analyzed.compiled.clocks.front()));
+  if (!tick_or) return std::unexpected(std::move(tick_or.error()));
+  const WalkFrame tick = tick_or->WithSpan(ctor_frame.span);
+  tick.Builder().AppendStmt(
+      mir::ExprStmt{
+          .expr = BuildOwnCallExpr(
+              unit, tick,
+              unit.AddClassCallable(
+                  ctor_frame.current_class.id, std::nullopt, *std::move(check)),
+              unit.builtins.void_type)});
+  return {};
 }
 
 }  // namespace
 
 auto LowerConcurrentAssertion(
     StructuralScopeLowerer& lowerer, const WalkFrame& ctor_frame,
+    const WalkFrame& activate_frame, ClockingEventProcesses& processes,
     const StorageBringUp& bring_up, const DeclaredScopes& scopes,
     const StaticCellBindings& statics, const hir::ConcurrentAssertionDecl& decl)
-    -> diag::Result<InstalledConcurrentAssertion> {
+    -> diag::Result<std::optional<mir::CallableCode>> {
   const diag::FailureContext at(decl.span);
   ProcessLowerer action(
       lowerer.Owner(), &lowerer, decl.action, std::nullopt, ctor_frame, scopes,
@@ -1616,31 +1706,42 @@ auto LowerConcurrentAssertion(
       AnalyzeAssertion(decl.action, decl.assertion, {});
   // The statement stands in the block its label makes (LRM 9.3.5), so what it
   // reports and prints names that block (LRM 20.10, 21.2.1.5).
-  const WalkFrame standing =
-      ctor_frame.WithScopeName(action.Scopes().Get(decl.standing_scope).name);
-  auto built = LowerMachinery(
-      action, standing, analyzed,
-      InstalledAttemptCode(decl.action, analyzed, decl.span));
-  if (!built) return std::unexpected(std::move(built.error()));
-
+  const hir::FixedName& stands_in =
+      action.Scopes().Get(decl.standing_scope).name;
+  const WalkFrame standing = ctor_frame.WithScopeName(stands_in);
+  const AttemptCode code =
+      AssertionAttemptCode(decl.action, analyzed, decl.span);
   for (const StaticCellBinding& binding : statics) {
     BringUpStaticCell(action, decl.action, bring_up, binding);
   }
-  return built;
+  const bool keeps_attempts =
+      std::ranges::any_of(statics, [](const StaticCellBinding& binding) {
+        return std::holds_alternative<ConcurrentAttemptsCell>(binding.of);
+      });
+  if (keeps_attempts) {
+    return AdvanceAttempts(
+        action, standing, activate_frame.WithScopeName(stands_in), processes,
+        analyzed, code);
+  }
+  auto checked = CheckAtEachTick(action, standing, processes, analyzed, code);
+  if (!checked) return std::unexpected(std::move(checked.error()));
+  return std::nullopt;
 }
 
 auto LowerProceduralConcurrentAssertion(
     StructuralScopeLowerer& lowerer, const WalkFrame& ctor_frame,
+    const WalkFrame& activate_frame, ClockingEventProcesses& processes,
     const DeclaredScopes& scopes, const StaticCellBindings& statics,
     const hir::ProceduralBody& body, const hir::ConcurrentAssertion& assertion)
-    -> diag::Result<InstalledConcurrentAssertion> {
+    -> diag::Result<std::optional<mir::CallableCode>> {
   ProcessLowerer action(
       lowerer.Owner(), &lowerer, body, std::nullopt, ctor_frame, scopes,
       statics);
   const AnalyzedAssertion analyzed =
       AnalyzeProceduralAssertion(action, assertion);
-  return LowerMachinery(
-      action, action.InRootScope(ctor_frame), analyzed, std::nullopt);
+  return AdvanceAttempts(
+      action, action.InRootScope(ctor_frame), activate_frame, processes,
+      analyzed, std::nullopt);
 }
 
 auto LowerExpectStmt(
@@ -1658,7 +1759,7 @@ auto LowerExpectStmt(
   // occurrence only the waiting process could decide has nothing to watch it.
   for (const hir::AssertionClockId clock : compiled.clocks) {
     if (!ChangeDecides(
-            process.HirBody().exprs, expect.spec.clocks.Get(clock))) {
+            process.HirBody().exprs, expect.spec.clocks.Get(clock).control)) {
       return diag::Fail(
           span, diag::DiagCode::kUnsupportedStatementForm,
           "an 'expect' whose clocking event calls a function or reads through "
@@ -1679,7 +1780,7 @@ auto LowerExpectStmt(
   std::int64_t number = 0;
   for (const hir::AssertionClockId clock : compiled.clocks) {
     auto leaves =
-        BuildEventLeaves(process, inner, expect.spec.clocks.Get(clock));
+        BuildEventLeaves(process, inner, expect.spec.clocks.Get(clock).control);
     if (!leaves) return std::unexpected(std::move(leaves.error()));
     std::ranges::move(*leaves, std::back_inserter(clock_leaves));
     clock_of_leaf.resize(clock_leaves.size(), number++);
@@ -1831,33 +1932,6 @@ auto LowerExpectStmt(
           mir::BlockStmt{.scope = frame.Builder().AddScope(std::move(scope))}};
 }
 
-void AppendConcurrentAssertionInstall(
-    const StructuralScopeLowerer& lowerer, const WalkFrame& activate_frame,
-    const InstalledConcurrentAssertion& installed) {
-  mir::CompilationUnit& unit = lowerer.Owner().Unit();
-  mir::Builder block = activate_frame.Builder();
-  const mir::ExprId attempts =
-      AttemptsAt(unit, activate_frame, installed.attempts)(block);
-  block.AppendStmt(
-      mir::ExprStmt{
-          .expr = block.Add(
-              mir::MakeCallExpr(
-                  mir::Direct{
-                      .target = support::BuiltinFn::kEvaluationAttemptsInstall,
-                      .receiver = attempts},
-                  {block.Add(
-                       BuildCurrentRuntimeCallExpr(lowerer.Owner().Unit())),
-                   MachineIntArray(unit, block, installed.program),
-                   block.Add(BuildStaticStorageAddress(
-                       unit, block, activate_frame, installed.control)),
-                   Word(
-                       block, unit.builtins.machine_word,
-                       installed.acting_outcomes),
-                   block.Add(BuildStaticStorageAddress(
-                       unit, block, activate_frame, installed.contexts))},
-                  unit.builtins.void_type))});
-}
-
 auto LowerProceduralConcurrentAssertionStmt(
     ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
     const hir::ConcurrentAssertion& assertion, source::SpanId span)
@@ -1879,7 +1953,7 @@ auto LowerProceduralConcurrentAssertionStmt(
   // It matures in the Observed region, where no process runs it.
   RunDeferredBodyOnNoThread(process.Owner(), scope_frame, instance);
   if (auto due = AppendAttemptBecomingDue(
-          process, instance.Frame(), InstalledAttemptCode(body, analyzed, span),
+          process, instance.Frame(), AssertionAttemptCode(body, analyzed, span),
           *saved, process.AttemptsCellOf(dispositions.control));
       !due) {
     return std::unexpected(std::move(due.error()));

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -27,6 +28,7 @@
 #include <slang/ast/types/Type.h>
 #include <slang/numeric/ConstantValue.h>
 
+#include "lyra/base/arena.hpp"
 #include "lyra/base/id_range.hpp"
 #include "lyra/base/indexed_arena.hpp"
 #include "lyra/base/internal_error.hpp"
@@ -34,6 +36,7 @@
 #include "lyra/diag/sink.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/class_ref.hpp"
+#include "lyra/hir/clocking_event_id.hpp"
 #include "lyra/hir/compilation_unit.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/field_id.hpp"
@@ -589,16 +592,37 @@ struct ScopeUnderConstruction {
   hir::StructuralScope* scope = nullptr;
 };
 
+// The distinct clocking events a scope and the code replicated with it name,
+// each at the position of its id, and those of one hash by it.
+struct NamedClockingEvents {
+  base::Arena<ClockingEvent, hir::ClockingEventId> events;
+  std::unordered_multimap<std::size_t, hir::ClockingEventId> by_hash;
+};
+
+// A step of the path a name takes, and how many of the sequence and property
+// instances around the reader, outermost first, are around where the step was
+// written: its select is read there (LRM 16.8).
+struct WrittenStep {
+  slang::ast::HierarchicalReference::Element element;
+  std::size_t expansions_around = 0;
+};
+
+// The steps of `path`, written within `expansions_around` instances.
+auto StepsOf(
+    std::span<const slang::ast::HierarchicalReference::Element> path,
+    std::size_t expansions_around) -> std::vector<WrittenStep>;
+
 // Where a route to a scope starts -- at the reader, for a name that stays
 // inside the reader's instance and where no name is involved at all, or where
 // a name that left it starts -- and the path the source wrote for it. Each
 // select that path writes for a loop generate picks the block the route
 // passes, in each object the route is walked from (LRM 23.6, 27.4); a route
 // no name writes, to the scope a class belongs to, passes no loop it would
-// have to pick a block of.
+// have to pick a block of. The path of a name the body of a sequence or
+// property writes goes on from the one its declaration was reached by.
 struct RouteOrigin {
   std::variant<FromReader, RouteStart> start;
-  std::span<const slang::ast::HierarchicalReference::Element> written;
+  std::vector<WrittenStep> written;
 };
 
 // Whether the declaration the front end resolved a name to is what the name
@@ -1560,6 +1584,15 @@ class UnitLowerer {
   auto RoutesOf(ScopeFrameId owner_frame) -> hir::ScopeRoutes&;
   auto TakeRoutesForFrame(ScopeFrameId owner_frame) -> hir::ScopeRoutes;
 
+  // Which of the distinct clocking events named in `owner_frame`, by the scope
+  // and by the code replicated with it, `event` is, numbered in the order each
+  // was first named.
+  auto NumberClockingEvent(ScopeFrameId owner_frame, const ClockingEvent& event)
+      -> hir::ClockingEventId;
+  [[nodiscard]] auto ClockingEventNumbered(
+      ScopeFrameId owner_frame, hir::ClockingEventId id) const
+      -> const ClockingEvent&;
+
   // `scope`, which `lowerer` builds as `frame`, holds the routes the names
   // read in it take, and so the selects those names write; until its routes
   // are taken, a select is lowered into it by its own lowerer.
@@ -1589,8 +1622,7 @@ class UnitLowerer {
   // doing so, or one a type was declared in, which fixes the block (LRM 23.6,
   // 27.4). Each is stored beside the routes it belongs to.
   [[nodiscard]] auto LoopSelects(
-      const WalkFrame& frame,
-      std::span<const slang::ast::HierarchicalReference::Element> written) const
+      const WalkFrame& frame, std::span<const WrittenStep> written) const
       -> diag::Result<LoopSelectOf>;
 
   // The scope holding the routes of what is read where `frame` stands: the
@@ -1920,6 +1952,13 @@ class UnitLowerer {
   // empty for a name written plainly; how it was spelled decides nothing.
   [[nodiscard]] auto StartOf(
       const WalkFrame& frame, const slang::ast::Symbol& found,
+      const slang::ast::HierarchicalReference& written) -> RouteOrigin;
+
+  // The same for a name written within the sequence and property instances
+  // `around`.
+  [[nodiscard]] auto StartWithin(
+      const WalkFrame& frame, std::span<const ExpansionInstance> around,
+      const slang::ast::Symbol& found,
       const slang::ast::HierarchicalReference& written) -> RouteOrigin;
 
   // The events the clocking event of another instance's clocking block stands
@@ -2422,6 +2461,7 @@ class UnitLowerer {
   // The classes some lowered scope holds the code of.
   std::set<hir::ClassId> classes_with_code_;
   std::map<ScopeFrameId, hir::ScopeRoutes> routes_by_frame_;
+  std::map<ScopeFrameId, NamedClockingEvents> clocking_events_by_frame_;
   std::map<ScopeFrameId, ScopeUnderConstruction> scopes_under_construction_;
   std::uint32_t next_scope_frame_ = 0;
   // The procedural scopes each class of this unit minted, which outlive any

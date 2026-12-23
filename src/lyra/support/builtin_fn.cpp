@@ -679,15 +679,10 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .type_parameters = TypeParameters::kOne,
           .takes_the_location = false,
           .answer_told = AnswerTold::kTypeCalledAt};
-    case BuiltinFn::kSampledHistoriesTake:
+    case BuiltinFn::kSampledHistoriesPush:
       return {
-          .name = "sampled_histories_take",
-          .declaration = Method{"Take"},
-          .takes_the_location = false};
-    case BuiltinFn::kSampledHistoriesCommit:
-      return {
-          .name = "sampled_histories_commit",
-          .declaration = Method{"Commit"},
+          .name = "sampled_histories_push",
+          .declaration = Method{"Push"},
           .takes_the_location = false};
     case BuiltinFn::kSampledHistoriesAt:
       return {

@@ -40,6 +40,7 @@
 #include "lyra/lowering/hir_to_mir/class_definition.hpp"
 #include "lyra/lowering/hir_to_mir/class_shape.hpp"
 #include "lyra/lowering/hir_to_mir/clocking_block.hpp"
+#include "lyra/lowering/hir_to_mir/clocking_event_processes.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
 #include "lyra/lowering/hir_to_mir/concurrent_assertion.hpp"
 #include "lyra/lowering/hir_to_mir/condition.hpp"
@@ -1234,10 +1235,9 @@ auto DescriptionOf(const hir::ClockingBlockDecl& clocking)
   return {.construct = "clocking block", .name = clocking.name};
 }
 
-// What the process keeping a sampled value function's history (LRM 16.9.3) is
-// described as: the call it keeps the history for, the one construct asking
-// for it.
-constexpr std::string_view kSampledValueFunction = "sampled value function";
+// What the process running what a clocking event has evaluated is described as:
+// the event, the one construct common to everything it runs (LRM 16.5, 16.9.3).
+constexpr std::string_view kClockingEvent = "clocking event";
 
 // The unit's record of a static process it starts: what kind of process it
 // is, the summary of what it accesses, where the source writes it,
@@ -1368,24 +1368,19 @@ void AppendProcessRegistration(
       described);
 }
 
-// Registers the processes of one concurrent assertion: one evaluating it at
-// each tick of each clock it reads, and the one watching what it tests between
-// ticks where it has one, which waits as an `always` procedure does. Each is
-// the assertion, as the source writes it.
-void AppendAssertionRegistration(
+// Registers what watches the conditions one concurrent assertion tests between
+// the ticks of its clock, where it has such conditions, which waits as an
+// `always` procedure does. It is the assertion, as the source writes it.
+void AppendWatcherRegistration(
     UnitLowerer& unit_lowerer, const WalkFrame& activate_frame,
-    const InstalledConcurrentAssertion& installed, source::SpanId written_at,
+    std::optional<mir::CallableCode> watcher, source::SpanId written_at,
     const ProcedureDescription& described) {
-  for (const mir::CallableId evaluator : installed.evaluators) {
-    AppendProcessRegistration(
-        unit_lowerer, activate_frame, evaluator,
-        support::StartKind::kPropertyEvaluator, written_at, described);
-  }
-  if (installed.between_ticks.has_value()) {
-    AppendProcessRegistration(
-        unit_lowerer, activate_frame, *installed.between_ticks,
-        support::StartKind::kAlwaysWaitingFirst, written_at, described);
-  }
+  if (!watcher.has_value()) return;
+  AppendProcessRegistration(
+      unit_lowerer, activate_frame,
+      unit_lowerer.Unit().AddClassCallable(
+          activate_frame.current_class.id, std::nullopt, *std::move(watcher)),
+      support::StartKind::kAlwaysWaitingFirst, written_at, described);
 }
 
 // Registers `body`, a final procedure of the scope, to be called at the end of
@@ -2901,9 +2896,8 @@ void AppendDesignRootProcessRegistration(
                        unit,
                        InternProcessDefinition(
                            unit_lowerer,
-                           support::StartKind::kAlwaysWaitingFirst,
-                           std::nullopt, written_at,
-                           Unnamed(kSampledValueFunction)),
+                           support::StartKind::kClockingEventEvaluator,
+                           std::nullopt, written_at, Unnamed(kClockingEvent)),
                        block),
                    BuildSourceLocationIn(unit, activate_frame, written_at),
                    block.Add(
@@ -3402,8 +3396,8 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
 
   // What the scope's own sampled value functions keep is storage nothing
   // outside this scope names, so the unit publishes nothing about it: what
-  // reaches it is the scope's own activation, its sampler, and the reads that
-  // asked for it (LRM 16.9.3).
+  // reaches it is the scope's own activation, its clock's process, and the
+  // reads that asked for it (LRM 16.9.3).
   for (const hir::ExprId call : SampledValueCalls(hir_scope.exprs)) {
     const diag::FailureContext at(hir_scope.exprs.Get(call).span);
     for (KeptPiece& kept : KeptPieces(hir_scope, call)) {
@@ -3718,10 +3712,9 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
     const hir::ConcurrentAssertionDecl& assertion =
         hir_scope.concurrent_assertions.Get(id);
     const diag::FailureContext at(assertion.span);
-    assertion_statics.push_back(BindBodyCells(
+    assertion_statics.push_back(BindAssertionCells(
         unit_lowerer, hir_scope.procedural_scopes,
-        InstanceStorage{.owner = class_id_, .shape = &shape},
-        assertion.action));
+        InstanceStorage{.owner = class_id_, .shape = &shape}, assertion));
   }
   assertion_static_bindings_ = {
       hir_scope.concurrent_assertions.size(), std::move(assertion_statics)};
@@ -4430,10 +4423,14 @@ void StructuralScopeLowerer::PopulateBodies() {
                 .span));
   }
 
-  // A concurrent assertion a procedure holds keeps its machinery on the scope,
+  // What each clocking event of the scope and of its bodies has evaluated at a
+  // tick, written into the event's one process by each construct below that
+  // has something evaluated there.
+  ClockingEventProcesses clocked(unit_lowerer, ctor_frame);
+
+  // A concurrent assertion a procedure holds keeps its attempts on the scope,
   // as a declared one does; the statement only says where an attempt falls
   // due (LRM 16.14.6).
-  std::vector<InstalledConcurrentAssertion> installed_assertions;
   for (const hir::ProcessId id : hir_scope.processes.Ids()) {
     const auto& p = hir_scope.processes.Get(id);
     const diag::FailureContext at_process(p.span);
@@ -4444,18 +4441,18 @@ void StructuralScopeLowerer::PopulateBodies() {
       const std::optional<hir::ConcurrentAssertion> held =
           hir::ConcurrentAssertionOf(stmt.data);
       if (!held.has_value()) continue;
-      auto built = LowerProceduralConcurrentAssertion(
-          *this, ctor_frame.WithSpan(stmt.span), scopes_, statics, p.body,
+      auto watcher = LowerProceduralConcurrentAssertion(
+          *this, ctor_frame.WithSpan(stmt.span),
+          activate_frame.WithSpan(stmt.span), clocked, scopes_, statics, p.body,
           *held);
-      if (!built) {
-        Refuse(std::move(built.error()));
+      if (!watcher) {
+        Refuse(std::move(watcher.error()));
         continue;
       }
-      AppendAssertionRegistration(
-          unit_lowerer, activate_frame, *built, stmt.span,
+      AppendWatcherRegistration(
+          unit_lowerer, activate_frame, *std::move(watcher), stmt.span,
           DescriptionOf(
               p.body.controlled_assertions.Get(hir::ControlOf(*held))));
-      installed_assertions.push_back(*std::move(built));
     }
 
     // What the procedure's body is built of, beyond its statements, is lowered
@@ -4613,29 +4610,26 @@ void StructuralScopeLowerer::PopulateBodies() {
     covergroup_lowerer.PopulateBodies(ctor_frame, scope_bring_up);
   }
 
-  // One evaluating process per assertion and clocking event: two assertions
-  // under one event could share the wait, and deciding that two clocks are the
-  // same event means comparing lowered expressions for equality.
   for (const hir::ConcurrentAssertionId id :
        hir_scope.concurrent_assertions.Ids()) {
     const hir::ConcurrentAssertionDecl& assertion =
         hir_scope.concurrent_assertions.Get(id);
-    auto installed = LowerConcurrentAssertion(
+    auto watcher = LowerConcurrentAssertion(
         *this, ctor_frame.WithSpan(assertion.span),
+        activate_frame.WithSpan(assertion.span), clocked,
         StorageBringUp{
             .construct = ctor_frame.WithSpan(assertion.span),
             .resolve = resolve_frame.WithSpan(assertion.span),
             .value = init_frame.WithSpan(assertion.span)},
         scopes_, assertion_static_bindings_.Get(id), assertion);
-    if (!installed) {
-      Refuse(std::move(installed.error()));
+    if (!watcher) {
+      Refuse(std::move(watcher.error()));
       continue;
     }
-    AppendAssertionRegistration(
-        unit_lowerer, activate_frame, *installed, assertion.span,
+    AppendWatcherRegistration(
+        unit_lowerer, activate_frame, *std::move(watcher), assertion.span,
         DescriptionOf(assertion.action.controlled_assertions.Get(
             hir::ControlOf(assertion.assertion))));
-    installed_assertions.push_back(*std::move(installed));
   }
 
   for (const hir::GenerateId gen : hir_scope.generates.Ids()) {
@@ -4656,34 +4650,19 @@ void StructuralScopeLowerer::PopulateBodies() {
   // kept from here (LRM 16.9.3). Filling a history reads sampled values at
   // activation, so it runs after the arming below; which places that arms is
   // known only once every read of the scope's code is lowered, the histories'
-  // own included, so the fills are built apart and placed after it. One
-  // process per function, not one per clocking event: two under one event
-  // could share the wait, but deciding that two clocks are the same event
-  // means comparing lowered expressions for equality -- and a wrong answer
-  // there records one function's ticks against another's clock, which no test
-  // would obviously catch. What sharing would save is a wait.
+  // own included, so the fills are built apart and placed after it.
   std::vector<mir::Stmt> fills;
-  const auto start_samplers =
-      [&](std::vector<diag::Result<HistorySampler>> samplers) {
-        // A sampler is the tool's own, kept for the call that reads its
-        // history, and it stands where that call is written.
-        for (diag::Result<HistorySampler>& sampler : samplers) {
-          if (!sampler) {
-            Refuse(std::move(sampler.error()));
-            continue;
-          }
-          AppendProcessRegistration(
-              unit_lowerer, activate_frame,
-              unit_lowerer.Unit().AddClassCallable(
-                  ctor_frame.current_class.id, std::nullopt,
-                  std::move(sampler->code)),
-              support::StartKind::kAlwaysWaitingFirst, sampler->written_at,
-              Unnamed(kSampledValueFunction));
-          fills.push_back(std::move(sampler->fill));
-        }
-      };
+  const auto take_fills = [&](std::vector<diag::Result<mir::Stmt>> kept) {
+    for (diag::Result<mir::Stmt>& fill : kept) {
+      if (!fill) {
+        Refuse(std::move(fill.error()));
+        continue;
+      }
+      fills.push_back(*std::move(fill));
+    }
+  };
   const auto keep_histories = [&](auto& reader) {
-    start_samplers(KeepSampledHistories(reader, ctor_frame, activate_frame));
+    take_fills(KeepSampledHistories(reader, clocked, activate_frame));
   };
   keep_histories(std::as_const(*this));
   for (const hir::ProcessId id : hir_scope.processes.Ids()) {
@@ -4712,12 +4691,20 @@ void StructuralScopeLowerer::PopulateBodies() {
     keep_histories(reader);
   }
   for (const ClassDeclLowerer& class_lowerer : class_lowerers_) {
-    start_samplers(
-        class_lowerer.KeepSampledHistories(ctor_frame, activate_frame));
+    take_fills(class_lowerer.KeepSampledHistories(
+        ctor_frame, clocked, activate_frame));
   }
   for (const CovergroupLowerer& covergroup_lowerer : covergroup_lowerers_) {
-    start_samplers(
-        covergroup_lowerer.KeepSampledHistories(ctor_frame, activate_frame));
+    take_fills(covergroup_lowerer.KeepSampledHistories(
+        ctor_frame, clocked, activate_frame));
+  }
+  for (ClockingEventProcess& process : clocked.Build()) {
+    AppendProcessRegistration(
+        unit_lowerer, activate_frame,
+        unit_lowerer.Unit().AddClassCallable(
+            ctor_frame.current_class.id, std::nullopt, std::move(process.code)),
+        support::StartKind::kClockingEventEvaluator, process.written_at,
+        Unnamed(kClockingEvent));
   }
   ArmSampledPlaces(std::as_const(*this), activate_frame, sampled_places);
   for (mir::Stmt& fill : fills) {
@@ -4759,13 +4746,6 @@ void StructuralScopeLowerer::PopulateBodies() {
     exports.push_back(
         mir::NamedCallable{
             .name = std::move(entry.linkage.foreign_name), .body = entry_id});
-  }
-
-  // Every assertion's storage is filled here too. Nothing about one needs an
-  // earlier phase -- what it reads it reaches through cells bound in Resolve --
-  // and the sampling those cells answer from is armed just above.
-  for (const InstalledConcurrentAssertion& installed : installed_assertions) {
-    AppendConcurrentAssertionInstall(*this, activate_frame, installed);
   }
 
   ctor_code.params.clear();

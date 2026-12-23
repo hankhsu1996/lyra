@@ -81,7 +81,7 @@ auto ConclusionOf(support::OneTickOutcome outcome, std::uint64_t allowed)
 [[noreturn]] [[gnu::cold]] [[gnu::noinline]] void BeganBeforeBinding() {
   throw InternalError(
       "EvaluationAttempts: an attempt with no evaluator of its own began "
-      "before its procedure bound the assertion's");
+      "before the design's activation bound the assertion's");
 }
 
 [[noreturn]] [[gnu::cold]] [[gnu::noinline]] void QueuedAsAnObligation() {
@@ -316,12 +316,12 @@ void EvaluationAttempts::Bind(
   auto* installed = std::get_if<Installed>(&state_);
   if (installed == nullptr) {
     throw InternalError(
-        "EvaluationAttempts::Bind: only an installed assertion's procedure "
-        "binds the evaluator its attempts share");
+        "EvaluationAttempts::Bind: only an installed assertion has an "
+        "evaluator its attempts share");
   }
   installed->bound.emplace(EvaluatorOver(std::move(box).IntoRaw()));
   // Every attempt is now the bound evaluator's, so where each is one
-  // obligation, the attempts are carried as that. A one-tick property is none.
+  // obligation, the attempts are carried as that.
   if (const std::optional<support::Obligation> each =
           support::ObligationOf(property_.program)) {
     carried_.emplace<PendingObligations>(*each);

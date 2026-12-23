@@ -37,15 +37,39 @@ namespace lyra::lowering::ast_to_hir {
 auto ReachedThrough(const slang::ast::AssertionInstanceExpression& instance)
     -> const slang::ast::HierarchicalReference*;
 
-// The innermost sequence or property instance being expanded whose declaration
-// was reached by a hierarchical name or through an interface port and stands
-// where `declared` stands, out of any clocking block: a name the body writes
-// binds where the declaration is (LRM 16.8, 11.12), so `declared` is a
-// declaration of the instance that name led to. Nothing where no such instance
-// encloses what is being lowered.
-auto ExpansionDeclaringBeside(
-    const WalkFrame& frame, const slang::ast::Symbol& declared)
-    -> const ExpansionInstance*;
+// The scope a name declared beside `declared` stands in: its own, or the one
+// holding the clocking block it is declared in, which declares no storage of
+// its own a name could stand for.
+auto ScopeBeside(const slang::ast::Symbol& declared)
+    -> const slang::ast::Scope*;
+
+// Whether `scope` is `within` or one of the scopes around it inside the
+// instance `within` belongs to.
+auto EnclosesInOneInstance(
+    const slang::ast::Scope& scope, const slang::ast::Scope& within) -> bool;
+
+// The declaration a name is looked up by: what it wrote first, or `found`
+// itself where it was written with no path and `written` is empty.
+auto HeadOfName(
+    const slang::ast::Symbol& found,
+    const slang::ast::HierarchicalReference& written)
+    -> const slang::ast::Symbol*;
+
+// The innermost of `enclosing`, the sequence and property instances around a
+// name whose head is `head`, whose body wrote the name and whose declaration
+// was reached by a hierarchical name or through an interface port. A body's
+// names bind where its declaration is (LRM 16.8, 11.12), so `head` is then a
+// declaration of the instance that name led to. Nothing where the name was
+// written outside every such body.
+auto ExpansionWriting(
+    std::span<const ExpansionInstance> enclosing,
+    const slang::ast::Symbol& head) -> const ExpansionInstance*;
+
+// The instances around `expansion`, one of `enclosing`, which are those around
+// the name it reached its declaration by.
+auto ExpansionsAround(
+    std::span<const ExpansionInstance> enclosing,
+    const ExpansionInstance& expansion) -> std::span<const ExpansionInstance>;
 
 // The events of a clocking block's clocking event, in the order its event list
 // wrote them (LRM 14.3, 9.4.2.1); one written alone is a list of one.
@@ -90,17 +114,17 @@ auto ClockInForce(Lowerer& lowerer, const WalkFrame& frame, source::Span span)
   return *std::move(clock);
 }
 
-// Whether two clocking events are one clock: the same entries, two the source
-// wrote compared as the front end compares two events (LRM 16.13.3), and two of
-// another instance's clocking blocks the same where they are one block of one
-// instance.
+// Whether two clocking events are one clock (LRM 16.13.3) in every instance the
+// code being lowered serves: the same entries, with the same qualifiers, each
+// of whose names is written along the same path. Two paths that lead to one
+// declaration in the elaboration the front end read may part in another
+// instance of the same body, whose interface ports are connected otherwise.
 auto IsSameClock(const ClockingEvent& first, const ClockingEvent& second)
     -> bool;
 
-// A declaration `event` names, the same one for every event that is the same
-// clock, by which a clock is looked up among many; null for one whose events
-// are of expressions naming none.
-auto ClockLookupKey(const ClockingEvent& event) -> const slang::ast::Symbol*;
+// A hash of what `event` is written with, equal for events that are one clock,
+// so a clock is looked up among many without comparing it with each.
+auto HashOfClock(const ClockingEvent& event) -> std::size_t;
 
 // Whether two nestings of sequence and property instances are one: the same
 // instances, each standing under the same clock.

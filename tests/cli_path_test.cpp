@@ -5566,29 +5566,35 @@ TEST(LyraRun, TheRunChargesItsTimeAndMemoryToEachProcedureWhenAsked) {
   EXPECT_GE(entry_at("Test", 10).value("runs", -1), 1);
   EXPECT_GE(entry_at("Test", 11).value("runs", -1), 1);
   // The clocked procedure's assertion fails at each rise, and the action that
-  // waits runs as that procedure, still named where it is written; the
-  // assertion is a procedure of its own (LRM 16.14.6).
-  EXPECT_GE(entry_at("Test", 20).value("runs", -1), 8);
-  EXPECT_GE(entry_at("Test", 22).value("runs", -1), 1);
+  // waits runs as that procedure, still named where it is written. Every
+  // assertion of the scope under a rise of `clk`, and every sampled value
+  // function, is evaluated by one execution, woken once at each of the four
+  // (LRM 16.5), written where the first of them takes its clock from.
+  std::multiset<std::string> at_rise;
+  for (const nlohmann::json& entry : entries_at("Test", 20)) {
+    at_rise.insert(entry.value("construct", ""));
+    if (entry.value("construct", "") == "clocking event") {
+      EXPECT_EQ(entry.value("woken", -1), 4) << entry.dump(2);
+    } else {
+      EXPECT_GE(entry.value("runs", -1), 8) << entry.dump(2);
+    }
+  }
+  EXPECT_EQ(
+      at_rise,
+      (std::multiset<std::string>{"always procedure", "clocking event"}))
+      << procedures.dump(2);
   // The one attempt still in flight at the end fails then, a strong sequence
   // holding only where it matched (LRM 16.12.2), and its action is a
-  // procedure the end of the run made, beside the assertion.
-  const std::vector<nlohmann::json> settled = entries_at("Test", 24);
-  ASSERT_EQ(settled.size(), 2U) << procedures.dump(2);
-  for (const nlohmann::json& entry : settled) {
-    EXPECT_GE(entry.value("runs", -1), 1) << entry.dump(2);
-  }
+  // procedure the end of the run made.
+  EXPECT_GE(entry_at("Test", 24).value("runs", -1), 1);
   // Each entry says what the source writes its procedure as, in the
   // standard's words, and the name the source gives it, none where it gives
-  // none: a procedure has none (LRM 9.2), and an assertion is named by its
-  // label (LRM 16.14) -- which is a named block holding the statement alone,
-  // whichever way the source writes it (LRM 9.3.5) -- a gate by its instance
+  // none: a procedure has none (LRM 9.2), a gate is named by its instance
   // (LRM 28.3) and a clocking block by its identifier (LRM 14.3). What the
-  // tool keeps for a construct -- the
-  // action the end of the run decides, the history a sampled value function
-  // reads -- is described as that construct, and so is a drive the
-  // instantiation creates: a port connection, and what an unconnected input
-  // is pulled to (LRM 22.9).
+  // tool runs for a construct -- the action the end of the run decides, what a
+  // clocking event evaluates -- is described as that construct, and so is a
+  // drive the instantiation creates: a port connection, and what an
+  // unconnected input is pulled to (LRM 22.9).
   using Described = std::tuple<std::string, int, std::string, std::string>;
   std::multiset<Described> described;
   for (const nlohmann::json& entry : procedures) {
@@ -5609,8 +5615,7 @@ TEST(LyraRun, TheRunChargesItsTimeAndMemoryToEachProcedureWhenAsked) {
                      {"Test", 14, "initial procedure", ""},
                      {"Test", 18, "final procedure", ""},
                      {"Test", 20, "always procedure", ""},
-                     {"Test", 22, "assert property", ""},
-                     {"Test", 24, "assert property", ""},
+                     {"Test", 20, "clocking event", ""},
                      {"Test", 24, "assert property", ""},
                      {"Test", 27, "always_comb procedure", ""},
                      {"Test", 28, "always_latch procedure", ""},
@@ -5619,17 +5624,10 @@ TEST(LyraRun, TheRunChargesItsTimeAndMemoryToEachProcedureWhenAsked) {
                      {"Test", 31, "and gate", "gate_cl"},
                      {"Test", 32, "or gate", ""},
                      {"Test", 33, "clocking block", "cb"},
-                     {"Test", 34, "assert property", "check_c"},
-                     {"Test", 35, "cover property", ""},
-                     {"Test", 36, "assume property", "held"},
                      {"Test", 37, "always procedure", ""},
-                     {"Test", 37, "assert property", "inner"},
                      {"Test", 38, "always procedure", ""},
-                     {"Test", 38, "sampled value function", ""},
                      {"Test", 39, "always procedure", ""},
-                     {"Test", 39, "assert property", "alone"},
                      {"Test", 40, "always procedure", ""},
-                     {"Test", 40, "assert property", ""},
                      {"Test", 42, "port connection", ""},
                      {"Test", 42, "port connection", ""},
                      {"Test", 43, "unconnected_drive", ""},
@@ -5826,6 +5824,79 @@ TEST(LyraRun, TheRunSaysWhatEachRandomizeCallTookWhenAsked) {
   }
 }
 
+// Each tick of a clocking event wakes a scope once for everything it evaluates
+// under it (LRM 16.5, 16.9.3), whatever that is and however many there are: an
+// assertion settled at its tick, one waiting for later ticks, one a procedure
+// queues, and a sampled value function's history. Another edge of the same
+// signal is another event.
+TEST(LyraRun, ATickWakesAScopeOnceForAllItEvaluatesUnderTheClockingEvent) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path dir = *tmp_or;
+
+  const auto wakes_of = [&](std::string_view name, std::string_view checks) {
+    WriteFile(
+        dir / std::format("{}.sv", name),
+        std::format(
+            "module Test;\n"
+            "  logic clk = 0, a = 0, b = 0;\n"
+            "  int seen = 0;\n"
+            "  initial repeat (16) #1 clk = ~clk;\n"
+            "  always @(negedge clk) {{a, b}} <= {{b, ~a}};\n"
+            "{}"
+            "endmodule\n",
+            checks));
+    const std::filesystem::path file = dir / std::format("{}.json", name);
+    const auto ran = RunLyraFrom(
+        lyra, dir,
+        std::format(
+            "run --backend {} --runtime-statistics --top Test {}.sv -- "
+            "+lyra+stats={}",
+            backend, name, file.string()));
+    EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+    std::int64_t wakes = 0;
+    const nlohmann::json stats = ReadJson(file);
+    for (const nlohmann::json& entry : stats["procedures"]) {
+      wakes += entry.value("woken", std::int64_t{0});
+    }
+    return wakes;
+  };
+
+  constexpr std::int64_t kTicks = 8;
+  const std::int64_t bare = wakes_of("bare", "");
+  EXPECT_EQ(
+      wakes_of(
+          "one", "  assert property (@(posedge clk) a |-> a) else seen++;\n"),
+      bare + kTicks);
+  EXPECT_EQ(
+      wakes_of(
+          "all",
+          "  assert property (@(posedge clk) a |-> a) else seen++;\n"
+          "  assert property (@(posedge clk) a |-> ##[1:3] 1) else seen++;\n"
+          "  assert property (@(posedge clk) a ##1 1 |-> 1) else seen++;\n"
+          "  assert property (@(posedge clk) $rose(a) |-> $past(b, 1) == $past("
+          "b));\n"
+          "  cover property (@(posedge clk) a ##1 b);\n"),
+      bare + kTicks);
+  // The procedure queueing one is woken by its own event control.
+  EXPECT_EQ(
+      wakes_of(
+          "queued",
+          "  assert property (@(posedge clk) a |-> a) else seen++;\n"
+          "  always @(posedge clk) assert property (a |-> ##1 1);\n"),
+      bare + (2 * kTicks));
+  EXPECT_EQ(
+      wakes_of(
+          "edges",
+          "  assert property (@(posedge clk) a |-> a) else seen++;\n"
+          "  assert property (@(negedge clk) a |-> a) else seen++;\n"
+          "  assert property (@(negedge clk) $stable(b) || 1);\n"),
+      bare + (2 * kTicks));
+}
+
 // An attempt of a concurrent assertion that has ended leaves its storage to the
 // next one, so once the first attempts have ended a run twice as long
 // allocates no more for an assertion, whether its attempts end at the tick
@@ -5888,27 +5959,29 @@ TEST(LyraRun, AConcurrentAssertionAllocatesNothingMoreOnceItsAttemptsEnded) {
   const nlohmann::json shorter = run_for("shorter", "");
   const nlohmann::json longer = run_for("longer", "+long");
 
-  // What every procedure written at `line` allocated, the clock's process of
-  // an assertion and the watcher of what its disable condition reads alike,
-  // and none where the run kept no procedure of that line.
-  const auto allocated_at = [](const nlohmann::json& stats,
-                               int line) -> std::optional<std::int64_t> {
-    std::optional<std::int64_t> bytes;
+  // What everything the run charges allocated, by the construct and where it is
+  // written: the procedures, what the clocking event evaluates of every
+  // assertion, and the watchers of what a disable condition reads.
+  const auto allocated = [](const nlohmann::json& stats) {
+    std::map<std::string, std::int64_t> bytes;
     for (const nlohmann::json& entry : stats["procedures"]) {
-      if (entry.value("line", 0) == line) {
-        bytes =
-            bytes.value_or(0) + entry.value("bytes_allocated", std::int64_t{0});
-      }
+      bytes[std::format(
+          "{}:{} {}", entry.value("line", 0), entry.value("column", 0),
+          entry.value("construct", ""))] +=
+          entry.value("bytes_allocated", std::int64_t{0});
     }
     return bytes;
   };
-  for (const int line : {7, 8, 9, 10, 13, 15, 16, 17, 18, 19, 20, 21}) {
-    SCOPED_TRACE(line);
-    const std::optional<std::int64_t> in_shorter = allocated_at(shorter, line);
-    ASSERT_TRUE(in_shorter.has_value()) << shorter["procedures"].dump(2);
-    EXPECT_EQ(allocated_at(longer, line), in_shorter)
-        << longer["procedures"].dump(2);
-  }
+  const std::map<std::string, std::int64_t> in_shorter = allocated(shorter);
+  EXPECT_EQ(
+      std::ranges::count_if(
+          in_shorter,
+          [](const auto& row) {
+            return row.first.ends_with("clocking event");
+          }),
+      1)
+      << shorter["procedures"].dump(2);
+  EXPECT_EQ(allocated(longer), in_shorter) << longer["procedures"].dump(2);
   for (const nlohmann::json* stats : {&shorter, &longer}) {
     EXPECT_EQ((*stats)["work"].value("Reactive passes", -1), 0)
         << (*stats)["work"].dump(2);

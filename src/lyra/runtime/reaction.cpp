@@ -130,7 +130,9 @@ auto Reaction::AsProcedure() const noexcept -> ProcedureContext {
       .id = ProcedureNumber(),
       .scope = scope_,
       .written_at = WrittenAt(),
-      .description = definition_->process->description};
+      .description = definition_->process->description,
+      .evaluates_a_clocking_event =
+          EvaluatesAClockingEvent(definition_->process->Kind())};
 }
 
 auto Reaction::WokenIntoAQueue() const -> bool {

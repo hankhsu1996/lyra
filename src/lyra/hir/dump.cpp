@@ -1173,6 +1173,13 @@ class HirDumper {
     return out;
   }
 
+  [[nodiscard]] static auto FormatClockingEvent(const ClockingEvent& event)
+      -> std::string {
+    return std::format(
+        "ClockingEvent[{}] {}", event.id.value,
+        FormatEventControl(event.control));
+  }
+
   [[nodiscard]] static auto FormatTimingControlHeader(const TimingControl& tc)
       -> std::string {
     return std::visit(
@@ -1432,13 +1439,13 @@ class HirDumper {
             },
             [](const PastValueRef& p) -> std::string {
               return std::format(
-                  "PastValue clock={}", FormatEventControl(p.clock));
+                  "PastValue clock={}", FormatClockingEvent(p.clock));
             },
             [](const ValueChangeRef& v) -> std::string {
               return std::format(
                   "ValueChange reading={} clock={}",
                   support::ValueChangeReadingName(v.reading),
-                  FormatEventControl(v.clock));
+                  FormatClockingEvent(v.clock));
             },
             [this](const ForeignImportRef& f) -> std::string {
               const auto& decl = unit_->foreign_imports.Get(f.id);
@@ -4038,7 +4045,7 @@ class HirDumper {
       Line(
           std::format(
               "Clock[{}]={}", id.value,
-              FormatEventControl(spec.clocks.Get(id))));
+              FormatClockingEvent(spec.clocks.Get(id))));
     }
     if (spec.disable.has_value()) {
       Line(

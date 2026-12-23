@@ -9,6 +9,7 @@
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_scope.hpp"
+#include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/type_id.hpp"
 #include "lyra/lowering/hir_to_mir/kept_piece.hpp"
 #include "lyra/mir/builder.hpp"
@@ -205,6 +206,16 @@ auto BindBodyCells(
         scopes,
     const StaticStorageOwner& owner, const hir::ProceduralBody& body)
     -> StaticCellBindings;
+
+// The same for the body of a concurrent assertion the scope declares, where
+// the assertion has storage for its attempts and their contexts only if an
+// attempt can outlive the tick it begins at.
+auto BindAssertionCells(
+    const UnitLowerer& unit_lowerer,
+    const base::Registry<hir::ProceduralScopeDecl, hir::ProceduralScopeId>&
+        scopes,
+    const StaticStorageOwner& owner,
+    const hir::ConcurrentAssertionDecl& assertion) -> StaticCellBindings;
 
 // The type of what keeps the past values of a piece of type `value`, per tick
 // of a clock, as deep as its reads reach (LRM 16.9.3), keeping what `kept_as`

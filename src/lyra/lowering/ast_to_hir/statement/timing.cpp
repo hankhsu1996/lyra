@@ -154,6 +154,37 @@ auto LowerEventEntry(
                        : std::nullopt};
 }
 
+// Qualifies each of `entries` by `gate` too, as the LRM 9.4.2.3 `iff` it is
+// written like: one the source already qualified ticks only where both hold,
+// and each reads the gate for itself.
+template <typename Lowerer>
+auto GateEntries(
+    Lowerer& lowerer, WalkFrame frame, const ClockGate& gate,
+    std::vector<hir::EventEntry>& entries, source::Span span)
+    -> diag::Result<void> {
+  frame.expansion_stack = gate.written_within;
+  for (hir::EventEntry& entry : entries) {
+    auto holds = lowerer.LowerExpr(*gate.expression, frame);
+    if (!holds) return std::unexpected(std::move(holds.error()));
+    const hir::ExprId gate_id = frame.Exprs().Add(*std::move(holds));
+    if (!entry.condition.has_value()) {
+      entry.condition = gate_id;
+      continue;
+    }
+    entry.condition = frame.Exprs().Add(
+        hir::Expr{
+            .type = lowerer.Owner().Unit().builtins.scalar_bit,
+            .data =
+                hir::BinaryExpr{
+                    .op = hir::BinaryOp::kLogicalAnd,
+                    .lhs = *entry.condition,
+                    .rhs = gate_id},
+            .span = frame.InternSpan(span),
+        });
+  }
+  return {};
+}
+
 // LRM 9.4.1 `#N`. The amount is an ordinary expression, read where the control
 // is, so nothing about the scope's time unit is decided here.
 auto LowerDelayControl(
@@ -289,6 +320,10 @@ auto LowerEventControl(
             }},
         entry.event);
     if (!entries) return std::unexpected(std::move(entries.error()));
+    if (entry.gate.has_value()) {
+      auto gated = GateEntries(lowerer, frame, *entry.gate, *entries, span);
+      if (!gated) return std::unexpected(std::move(gated.error()));
+    }
     std::ranges::move(*entries, std::back_inserter(control.entries));
   }
   return control;

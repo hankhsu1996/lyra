@@ -22,6 +22,7 @@
 
 #include "lyra/lowering/ast_to_hir/canonical_body.hpp"
 #include "lyra/lowering/ast_to_hir/climb.hpp"
+#include "lyra/lowering/ast_to_hir/generate_construct.hpp"
 #include "lyra/lowering/ast_to_hir/pattern_visitor.hpp"
 #include "lyra/lowering/ast_to_hir/scope_members.hpp"
 #include "lyra/lowering/ast_to_hir/unit_identity.hpp"
@@ -120,10 +121,18 @@ struct ReachedOutside : PatternVisitor<ReachedOutside> {
     visitDefault(node);
   }
 
+  // What a name written `written` reaches: the declaration it finds, where that
+  // lands outside, and what the selects of the loops' blocks it passes read.
   void Note(
       const slang::ast::Symbol& found,
       const slang::ast::HierarchicalReference& written) {
     NoteDeclaration(found);
+    for (const slang::ast::HierarchicalReference::Element& step :
+         written.path) {
+      if (const slang::ast::Expression* select = LoopBlockSelectOf(step)) {
+        select->visit(*this);
+      }
+    }
     std::optional<ClimbAnchor> landing = ClimbOutOf(found, written, *body);
     if (landing.has_value()) landings.push_back(*std::move(landing));
   }

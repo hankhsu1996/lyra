@@ -100,6 +100,9 @@ struct ProcedureContext {
   // the run's own work and a scope's static initialization, which the source
   // writes as no procedure.
   const abi::ProcedureDescription* description = nullptr;
+  // Whether it runs what a clocking event has evaluated, for every construct
+  // written under the event: what one of them starts is that construct's.
+  bool evaluates_a_clocking_event = false;
 };
 
 // What belongs to no procedure: the run's own work, where no scope is reported.

@@ -4241,7 +4241,26 @@ TEST(LyraRun, ARunWhoseTimeNeverAdvancesNamesTheProcessesKeepingItThere) {
       acted.stderr_text.find("note: this process"),
       acted.stderr_text.rfind("note: this process"))
       << acted.stderr_text;
-  for (const auto* outcome : {&forked, &acted}) {
+  // Of several assertions under one clock, the one whose action loops is named.
+  const auto acted_beside_another = stopped(
+      "acting_beside.sv",
+      "module Test;\n"
+      "  bit c;\n"
+      "  initial #1 c = 1;\n"
+      "  default clocking cb @(c); endclocking\n"
+      "  assert property (1);\n"
+      "  assert property (1) forever #0;\n"
+      "endmodule\n");
+  EXPECT_NE(
+      acted_beside_another.stderr_text.find(
+          "acting_beside.sv:6:3: note: this process in 'Test' ran"),
+      std::string::npos)
+      << acted_beside_another.stderr_text;
+  EXPECT_EQ(
+      acted_beside_another.stderr_text.find("note: this process"),
+      acted_beside_another.stderr_text.rfind("note: this process"))
+      << acted_beside_another.stderr_text;
+  for (const auto* outcome : {&forked, &acted, &acted_beside_another}) {
     EXPECT_EQ(outcome->stderr_text.find("it is woken by"), std::string::npos)
         << outcome->stderr_text;
   }

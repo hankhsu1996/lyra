@@ -949,16 +949,15 @@ void lyra_rt_timer_arm(
 // is chosen where the read is made (LRM 16.9.3, 25.9): installed with how many
 // ticks it keeps, directly or through the history `inner` reads `inner_back`
 // ticks before; keeping the variable of type `value_type` that `reference`
-// names; each kept variable taken at a tick and recorded in the Postponed
-// region; and the part `reference` names, as it was `back` ticks before.
+// names; each kept variable recorded at a tick; and the part `reference`
+// names, as it was `back` ticks before this time slot.
 void lyra_rt_sampled_histories_install(void* histories, std::int64_t entries);
 void lyra_rt_sampled_histories_install_through(
     void* histories, std::int64_t entries, const void* inner,
     std::int64_t inner_back);
 void lyra_rt_sampled_histories_keep(
     void* histories, const void* reference, const void* value_type);
-void lyra_rt_sampled_histories_take(void* histories);
-void lyra_rt_sampled_histories_commit(void* histories);
+void lyra_rt_sampled_histories_push(void* histories);
 auto lyra_rt_sampled_histories_at(
     const void* histories, const void* reference, std::int64_t back) -> const
     void*;
