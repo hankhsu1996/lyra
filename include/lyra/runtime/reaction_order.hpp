@@ -38,19 +38,21 @@ class RuntimeProcess;
 // What each process writes is a hint its definition states, which the ranking
 // reads afresh against the process's object each time it ranks, so the run
 // keeps none of it, and counts until the process ends. A writer is a reaction,
-// the update of a drive the run carries, which writes its target whole, or a
-// static process run as a coroutine, but only the first two are ranked: a
-// coroutine stops where its body says, which no order moves, and waits
-// wherever it has reached, which no ranking between two slots sees, so its
-// writes are taken to arrive at the start of a pass. From those writes the
-// reactions a write wakes are found through the waits the write reaches -- for
-// a net, under every name of the physical nets the write lands in, whichever
-// of them the writer and the reader each named, since the ports joining them
-// are settled only once the design has been built (LRM 23.3.3.7, 10.11) -- so
-// the graph runs from the reactions' writes through waits to readers across
-// the whole run, and a coroutine's writes only mark what they reach in it as
-// reached at the start. A run whose reactions write nothing as they run, every
-// write of theirs landing in the NBA region, builds no graph.
+// the update of what an object's carried drives give, which writes each place
+// whole, or a static process run as a coroutine, but only a reaction is ranked.
+// An update runs before whatever the change queuing it woke, so what it writes
+// arrives with that change. A coroutine stops where its body says, which no
+// order moves, and waits wherever it has reached, which no ranking between two
+// slots sees, so its writes are taken to arrive at the start of a pass. From
+// those writes the reactions a write wakes are found through the waits the
+// write reaches -- for a net, under every name of the physical nets the write
+// lands in, whichever of them the writer and the reader each named, since the
+// ports joining them are settled only once the design has been built (LRM
+// 23.3.3.7, 10.11) -- so the graph runs from the reactions' writes through
+// waits to readers across the whole run, and a coroutine's writes only mark
+// what they reach in it as reached at the start. A run whose reactions write
+// nothing as they run, every write of theirs landing in the NBA region, builds
+// no graph.
 // Each node takes the earliest and the latest arrival of what reaches it, and
 // a ranked reaction takes the height of its strongly connected component over
 // the condensation of that graph. A reaction no rank orders stays where it was
@@ -114,10 +116,12 @@ class ReactionOrder {
       ReactionTable& reactions, std::span<const ProcedureId> procedures) const
       -> std::vector<Wake>;
 
-  // What the reactions watch, or which of them run, changed: a reaction's wait
-  // is built, so the writes stated may reach places they did not, or a
-  // reaction ended, so it writes nothing more. A coroutine that ends writes
-  // nothing more either, which the next ranking reads off it.
+  // What the reactions watch or which of them run changed: a reaction's wait is
+  // built, so the writes stated may reach waits they did not, or a reaction
+  // ended, so it writes nothing more. A coroutine that ends writes nothing more
+  // either, which the next ranking reads off it. A driven name coming to be
+  // kept in other storage changes neither: what waits on it is reached by the
+  // same writes, at the same place in the pass.
   void MarkStale() noexcept {
     stale_ = true;
   }
@@ -212,9 +216,8 @@ class ReactionOrder {
   // reactions are ranked.
   AccessReport writes_ = AccessReport::ForWrites();
   bool stale_ = false;
-  // The executions holding a rank, each given none again before ranking
-  // afresh.
-  std::vector<Schedulable*> ranked_;
+  // The reactions holding a rank, each given none again before ranking afresh.
+  std::vector<Reaction*> ranked_;
   // The reactions set aside under each rank, the first unused: an unranked
   // reaction holds rank zero.
   std::deque<IntrusiveList<Schedulable>> by_rank_;

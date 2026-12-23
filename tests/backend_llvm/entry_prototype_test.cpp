@@ -550,6 +550,17 @@ auto DeclaredRealizations() -> Realizations {
                 }
               }
             },
+            [&](const NamedByWrapperAndSource& named) {
+              for (const FromWrapper& one : named.realized) {
+                for (const support::ValueDomain domain : domains) {
+                  if (one.realized.domains.Holds(domain)) {
+                    builtin(
+                        RuntimeSymbol(domain, one.wrapper, fn, one.source), fn,
+                        ToldOf(domain, one.wrapper, fn, one.source));
+                  }
+                }
+              }
+            },
             [&](const NamedByConversion& named) {
               for (const Conversion& one : named.realized) {
                 builtin(
@@ -746,24 +757,35 @@ TEST(EntryPrototypeTest, EveryRealizationThroughATypeIsOfAnOperationItDefines) {
        Every<support::BuiltinFn>([](support::BuiltinFn fn) {
          return support::RuntimeEntryOf(fn).name;
        })) {
-    const EntryNaming naming = EntryNamingOf(fn);
-    const auto* named = std::get_if<NamedByWrapper>(&naming);
-    if (named == nullptr) {
-      continue;
-    }
-    for (const ThroughWrapper& one : named->realized) {
+    const auto check = [&](support::LibraryDecl wrapper) {
       bool defined = false;
       support::ForEachLibraryDecl([&](support::LibraryDecl decl) {
-        defined =
-            defined || (support::ExecutedDeclaration(decl) == one.wrapper &&
-                        support::FindAccess(decl, fn).has_value());
+        defined = defined || (support::ExecutedDeclaration(decl) == wrapper &&
+                              support::FindAccess(decl, fn).has_value());
       });
       if (!defined) {
         undefined += std::format(
             "  {} through {}\n", support::RuntimeEntryOf(fn).name,
-            support::DeclarationOf(one.wrapper).name);
+            support::DeclarationOf(wrapper).name);
       }
-    }
+    };
+    std::visit(
+        Overloaded{
+            [&](const NamedByWrapper& named) {
+              for (const ThroughWrapper& one : named.realized) {
+                check(one.wrapper);
+              }
+            },
+            [&](const NamedByWrapperAndSource& named) {
+              for (const FromWrapper& one : named.realized) {
+                check(one.wrapper);
+              }
+            },
+            [](const NamedAlone&) {}, [](const NamedByValue&) {},
+            [](const NamedByResult&) {}, [](const NamedByStorageDomain&) {},
+            [](const NamedByConversion&) {}, [](const OverIntegralValues&) {},
+            [](const NotRealized&) {}},
+        EntryNamingOf(fn));
   }
   EXPECT_TRUE(undefined.empty()) << undefined;
 }

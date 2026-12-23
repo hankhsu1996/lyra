@@ -577,28 +577,26 @@ enum class BuiltinFn : std::uint16_t {
   kLeasedReference,
   // Where occurrences at the storage a capability wrapper stands for are
   // reported, which is what a wait on it enrols on and what an access report
-  // names (LRM 9.4.2): a variable answers itself; a net whatever it shows its
-  // value through, its own value or the object its one driver carries; and a
-  // reference whatever a write through it is told to -- the variable, or the
-  // object a property belongs to (LRM 13.5.2, 23.3.3) -- named by the member
-  // it was bound into where it was, so a wait follows a force (LRM 10.6.2).
+  // names (LRM 9.4.2): a variable answers itself; a net the member it shows its
+  // value through; and a reference whatever a write through it is told to --
+  // the variable, or the object a property belongs to (LRM 13.5.2, 23.3.3) --
+  // named by the member it was bound into where it was, so a wait follows the
+  // name wherever its value is kept.
   kReportsTo,
   // Binding a member that stands for a variable a continuous assignment drives
   // to the variable its declaration makes (LRM 10.3.2): the value it holds of
-  // its own, which it names until the drivers' turn, and again wherever
-  // something overrides what the assignment gives it (LRM 10.6.2, 38.34).
+  // its own, which it names wherever it is not kept in one place with what the
+  // assignment gives it.
   kBindOwnValue,
-  // Readying a member for a write from foreign code of what it names (LRM
-  // 38.34): where it shows the object its assignment gives it, it names its
-  // own value again, so the write leaves that object alone, and the assignment
-  // gives it the object's next change (LRM 10.3.2).
-  kDeposit,
-  // A member pinned, answered as itself, for a reference to what it names that
-  // is bound for longer than the statement binding it (LRM 13.5.2): where it
-  // shows the object its assignment gives it, it names its own value for the
-  // rest of the run, which the assignment gives each change of that object, so
-  // the copy bound stays a name of the variable whatever is forced on it (LRM
-  // 10.3.2, 10.6.2).
+  // Readying what a reference names for a write that is not its continuous
+  // assignment's, one from foreign code (LRM 38.34): it is kept in its own
+  // value from here on, so the write reaches it and what it gives, and no
+  // other name it was kept in one place with.
+  kUnshare,
+  // Readying what a reference names for a reference to it held for longer than
+  // the statement binding it (LRM 13.5.2), which is answered: it is kept in its
+  // own value for the rest of the run, so what is held goes on being a name of
+  // it whatever is forced on it (LRM 10.3.2, 10.6.2).
   kPin,
   // Binding a `ref` port to what its connection names (LRM 23.3.3.2): another
   // name of that, so where it names a member the port goes on naming whatever
@@ -640,12 +638,9 @@ enum class BuiltinFn : std::uint16_t {
   // driver drives a 0 and a 1 at. A variable a continuous assignment drives
   // the same way is named by the member standing for it. The run carries the
   // drive from there: the target takes the object's value at the drivers' turn
-  // and by an update queued at each change of it, or, where that driver alone
-  // decides the target and one design driver alone writes the object, shows
-  // the object where it lies (LRM 4.8).
-  kDriveFromVariable,
-  kDriveFromNet,
-  kDriveFromReference,
+  // and by an update queued at each change of it, and is kept in one place with
+  // what else holds that value while nothing acts on it (LRM 4.8).
+  kDriveFrom,
   // Joining two nets into one resolution (LRM 23.3.3.7): a net's method taking
   // the other net, after which every driver of either is a contribution to the
   // same fold at the strengths it drives at, and both nets show what that fold

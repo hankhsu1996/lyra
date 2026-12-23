@@ -54,6 +54,13 @@ void PreponedSnapshot::BeforeModifyBits(
   Record(ModifiedPart{.at = at, .words = value::WordsHolding(bits)});
 }
 
+void PreponedSnapshot::Answer(const void* preponed, SimTime now) {
+  type_->Assign(image_.Bytes(), preponed);
+  held_for_ = now;
+  whole_ = true;
+  modified_.clear();
+}
+
 // A write repeated on one part, as a loop over the bits of a word makes, is
 // recorded once at once; writes of several parts in turn are merged part by
 // part when the record fills, and where merging leaves it more than half full

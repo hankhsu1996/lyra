@@ -138,6 +138,24 @@ struct NamedByWrapper {
   std::span<const ThroughWrapper> realized;
 };
 
+// The domains one capability wrapper may be given the value of another in, told
+// the same thing. A pair no row states is one no program joins: the type the
+// two hold decides which kind of net either is.
+struct FromWrapper {
+  support::LibraryDecl wrapper{};
+  support::LibraryDecl source{};
+  RealizedFor realized;
+};
+
+// The operation acts on one capability wrapper and is handed another that holds
+// a value of the same type, and its realization depends on both, as an
+// overloaded function is told apart by what it is handed. So the domain and
+// the family of entries come from the wrapper acted on, as they do for any
+// access, and which of the family from the other.
+struct NamedByWrapperAndSource {
+  std::span<const FromWrapper> realized;
+};
+
 // The operation likewise acts on storage an argument reaches rather than on a
 // value it is handed, but its own name already says which storage -- attaching
 // the one driver of an unresolved net, which only such a net does; filling,
@@ -175,7 +193,8 @@ struct NotRealized {
 
 using EntryNaming = std::variant<
     NamedAlone, NamedByValue, NamedByResult, NamedByWrapper,
-    NamedByStorageDomain, NamedByConversion, OverIntegralValues, NotRealized>;
+    NamedByWrapperAndSource, NamedByStorageDomain, NamedByConversion,
+    OverIntegralValues, NotRealized>;
 
 // How the entry behind a builtin is named, and which representations the
 // library realizes it for. Total over the builtin set: what the library
@@ -201,6 +220,9 @@ auto ToldOf(support::ValueDomain domain, support::BuiltinFn fn) -> Told;
 auto ToldOf(
     support::ValueDomain domain, support::LibraryDecl wrapper,
     support::BuiltinFn fn) -> Told;
+auto ToldOf(
+    support::ValueDomain domain, support::LibraryDecl wrapper,
+    support::BuiltinFn fn, support::LibraryDecl source) -> Told;
 // What the realization of an operator for `domain` is told, which is the same
 // for every operator. No table states which domains realize an operator, so
 // none is refused here.

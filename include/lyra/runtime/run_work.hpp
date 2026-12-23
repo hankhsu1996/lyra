@@ -71,6 +71,10 @@ struct RunWork {
   // How many names' contributions the resolutions of physical nets folded,
   // summed over every resolution, which is what resolving costs.
   std::uint64_t net_names_folded = 0;
+  // How many values the updates of the continuous drives the run carries
+  // wrote, which is what carrying a change to everything it is connected to
+  // costs.
+  std::uint64_t connected_values_written = 0;
   // How many procedures other than its reactions the run keeps a record of,
   // which every thread, timer and effect working for one refers to. Starting,
   // forking or deferring makes none, so this follows the design and not how

@@ -50,7 +50,6 @@ class Observable;
 class PartWaits;
 class RuntimeProcess;
 class Scope;
-class SourceFollower;
 class Timer;
 class ValueDumps;
 class VpiCallbacks;
@@ -109,6 +108,13 @@ class RuntimeEffects {
   void PlaceWoken(
       Schedulable& woken, WakePlacement placement, RegionSet regions);
 
+  // `update`, in no queue, gives what just changed to the names the design's
+  // own drives give it to, which is part of the change: it is placed ahead of
+  // every process, behind the updates placed before it that have yet to run. So
+  // the names are told in the order what they are given changed, as they are
+  // where one storage holds them all.
+  void PlaceUpdate(Schedulable& update);
+
   // The queue a wake places an execution running in `regions` in, where a wake
   // places it in one: the current slot's, which lasts the whole run, so it is
   // the same queue whenever it is asked.
@@ -117,14 +123,6 @@ class RuntimeEffects {
   // `callbacks` holds callbacks of foreign code an occurrence made due, which
   // run at the occurrence as an execution woken there does (LRM 38.36.1).
   void RunCallbacksAtTheOccurrence(VpiCallbacks& callbacks);
-
-  // `follower` was told of a change of the place it follows, and writes what
-  // follows from it once the occurrence has been told to every wait it
-  // reaches, before anything the occurrence woke runs there: its write is an
-  // update of its own (LRM 4.5, 10.3.2), so a wait the occurrence reaches
-  // reads what the occurrence left (LRM 9.4.2.3), and whatever runs at it
-  // reads the place's stand-in as it now is.
-  void FollowAtTheOccurrence(SourceFollower& follower);
 
   // Something has happened where the waits enrolled on `enrolled` watch, and
   // reached every one of them whatever it was -- a named event triggered, a
@@ -210,8 +208,8 @@ class RuntimeEffects {
   // keeps, get their bytes.
   [[nodiscard]] auto StorageForEffects() -> EffectStorage&;
 
-  // The members of scopes that references were bound into, which a force on
-  // one acts through (LRM 10.6.2).
+  // The members of scopes that references were bound into, which naming a
+  // place through one goes by (LRM 23.3.3).
   [[nodiscard]] auto Bound() -> BoundMembers&;
 
   // Every scope of the design hierarchy whose class is `cls` or extends it, in
@@ -222,8 +220,8 @@ class RuntimeEffects {
   [[nodiscard]] auto ScopesOfClass(const abi::ObjectDefinition* cls)
       -> std::span<Scope* const>;
 
-  // The continuous drives that give a net the whole of an object of its own
-  // type, which the run carries itself (LRM 23.3.3, 10.3).
+  // The continuous drives that give a net or a variable the whole of an object
+  // of its own type, which the run carries itself (LRM 23.3.3, 10.3).
   [[nodiscard]] auto Carried() -> CarriedDrives&;
 
   // Whether the scope resolving now is a program's, whose continuous

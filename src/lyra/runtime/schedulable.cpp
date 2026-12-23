@@ -5,6 +5,7 @@
 #include "lyra/runtime/cancellation.hpp"
 #include "lyra/runtime/carried_drives.hpp"
 #include "lyra/runtime/coroutine.hpp"
+#include "lyra/runtime/fanout.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/reaction.hpp"
@@ -32,9 +33,8 @@ auto Schedulable::Context() const -> ExecutionContext {
     case SchedulableKind::kReaction:
       return static_cast<const Reaction&>(*this).Context();
     case SchedulableKind::kCarriedDrives:
-      return static_cast<const CarriedDrives&>(*this).Context();
-    case SchedulableKind::kCarriedDrive:
-      return CarriedDrives::Drive::Context();
+    case SchedulableKind::kFanout:
+      return ExecutionContext::OfTheRun();
   }
   std::unreachable();
 }
@@ -47,8 +47,8 @@ auto Schedulable::RunQueued(RuntimeEffects& effects) -> bool {
       return static_cast<Reaction&>(*this).RunQueued(effects);
     case SchedulableKind::kCarriedDrives:
       return static_cast<CarriedDrives&>(*this).RunQueued(effects);
-    case SchedulableKind::kCarriedDrive:
-      return static_cast<CarriedDrives::Drive&>(*this).RunQueued(effects);
+    case SchedulableKind::kFanout:
+      return static_cast<Fanout&>(*this).RunQueued(effects);
   }
   std::unreachable();
 }

@@ -1,18 +1,19 @@
 #pragma once
 
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
-#include <span>
 #include <unordered_map>
 #include <variant>
 #include <vector>
 
-#include "lyra/runtime/running_state.hpp"
+#include "lyra/base/time.hpp"
+#include "lyra/runtime/fanout.hpp"
 #include "lyra/runtime/schedulable.hpp"
-#include "lyra/runtime/source_follower.hpp"
 #include "lyra/runtime/var.hpp"
+#include "lyra/value/value_type.hpp"
 
 namespace lyra::runtime {
 
@@ -21,8 +22,7 @@ class RuntimeEffects;
 // The object a drive the run carries gives, as its target is told it: a
 // variable, named by a reference to all of it, which nothing else keeps, or
 // the member another net or a variable a continuous assignment drives names
-// its value through, which is followed as it is bound and forced (LRM 23.3.3,
-// 10.6.2).
+// its value through (LRM 23.3.3, 10.6.2).
 using CarriedObject = std::variant<ErasedReference, const ErasedReference*>;
 
 // A driver of the whole of a drive's target, given the whole of a value of the
@@ -30,42 +30,79 @@ using CarriedObject = std::variant<ErasedReference, const ErasedReference*>;
 using WholeDriver =
     std::move_only_function<void(RuntimeEffects& runtime, const void* bytes)>;
 
-// The target of a drive the run carries -- a net, or a variable read through
-// the member standing for it -- as the run asks it of a driver of the whole of
-// it that gives the whole of an object of its own type, unchanged: kept by
-// every net as a part of itself rather than as a base, since a base with
-// virtual functions would put the net's address apart from its observable's,
-// and by the bound members for each such variable.
-class CarriedDriveTarget {
+// A net, or a variable read through the member standing for it, as the run
+// asks it which storage its name may be kept in: kept by every net as a part of
+// itself rather than as a base, since a base with virtual functions would put
+// the net's address apart from its observable's, and by the bound members for
+// each such variable.
+class ConnectedObject {
  public:
-  CarriedDriveTarget(const CarriedDriveTarget&) = delete;
-  auto operator=(const CarriedDriveTarget&) -> CarriedDriveTarget& = delete;
-  CarriedDriveTarget(CarriedDriveTarget&&) = delete;
-  auto operator=(CarriedDriveTarget&&) -> CarriedDriveTarget& = delete;
+  ConnectedObject(const ConnectedObject&) = delete;
+  auto operator=(const ConnectedObject&) -> ConnectedObject& = delete;
+  ConnectedObject(ConnectedObject&&) = delete;
+  auto operator=(ConnectedObject&&) -> ConnectedObject& = delete;
 
-  // The turn of the continuous drivers has come at time zero: answers whether
-  // the target shows `shown` from here on -- the object such a driver carries,
-  // or the target of another drive of that object, which that drive's update
-  // alone writes -- which it does where that driver alone decides the target
-  // and `shown` does not already show it (LRM 23.3.3, 4.8).
-  virtual auto ShowSource(const ErasedReference& shown) -> bool = 0;
-
-  // The target is not to show what it shows through such a driver from here
-  // on, whether or not it shows anything now: where it does, it shows its own
-  // value again, holding what it showed. Answers whether the driver gives it
-  // the changes of the object it carries from here on, which it does unless the
-  // target shows another name of the one simulated net it is part of instead
-  // (LRM 23.3.3.7).
-  virtual auto FollowSource() -> bool = 0;
-
-  // As the object another such drive gives: whether what it shows is written
-  // by one driver alone, one of the design's continuous drivers, and by
-  // nothing else now -- no procedural continuous assignment covers it.
+  // Whether one continuous driver alone gives it its value, one of the design
+  // and not of a program, whose drivers update in the reactive region set (LRM
+  // 24.3.1). Settled once the design has resolved.
   [[nodiscard]] virtual auto WrittenByOneDesignDriver() -> bool = 0;
 
+  // Whether a procedural continuous assignment overrides what drives it now, or
+  // what one left has yet to be reevaluated (LRM 10.6.2).
+  [[nodiscard]] virtual auto OverridesWrites() -> bool = 0;
+
+  // The value it holds of its own, and that value's type.
+  [[nodiscard]] virtual auto Own() -> const ErasedReference& = 0;
+  [[nodiscard]] virtual auto Type() -> const value::ValueType& = 0;
+
+  // Makes the one value it is kept in with the other names its source is given
+  // to.
+  [[nodiscard]] virtual auto MakeSharedValue() -> SharedValue = 0;
+
  protected:
-  CarriedDriveTarget();
-  ~CarriedDriveTarget();
+  ConnectedObject();
+  ~ConnectedObject();
+};
+
+// One object a drive the run carries joins to another, as the target of one or
+// as what others give, whether or not a drive the run carries gives it: a net,
+// or a variable. It has a value of its own whatever its name reads.
+struct ConnectedName {
+  // What every read of it goes through: the member that stands for it, or,
+  // where none does, a reference to all of it, kept here.
+  const ErasedReference* reference = nullptr;
+  std::optional<ErasedReference> variable;
+  // The net or the variable it names. None where something other than one drive
+  // writes it, a variable a process writes, say.
+  ConnectedObject* object = nullptr;
+
+  // The drive that gives it the whole of another: what gives it a value, what
+  // it is given as the drive's statement names that, and the name that is. None
+  // of them where no drive the run carries does, and the last only once the
+  // design has resolved.
+  WholeDriver driver;
+  std::optional<CarriedObject> given;
+  ConnectedName* source = nullptr;
+
+  // The drives that give it to others; none where none does.
+  std::unique_ptr<Fanout> fanout;
+
+  // Whether it is kept in its own value for the rest of the run: where
+  // something other than one drive of the design writes it, where a reference
+  // to it is held for longer than the statement binding it, and for one name of
+  // a ring of drives.
+  bool pinned = false;
+  // Whether it is kept in its own value now, apart from the other names of what
+  // gives it. Of one no carried drive gives, whether those it is given to may
+  // not read its own storage.
+  bool unshared = true;
+  // The time slot in which an update last left its own value and the one the
+  // others read equal, with nothing having acted on it since.
+  std::optional<SimTime> equal_since;
+  // How many updates that find nothing acting on it a return waits for, and how
+  // many of them are still to come.
+  std::uint64_t skips = 1;
+  std::uint64_t remaining_skips = 1;
 };
 
 // The continuous drives of the run that each give a target the whole of an
@@ -74,70 +111,14 @@ class CarriedDriveTarget {
 // 10.3) -- for which nothing is compiled beyond stating them. They take the
 // continuous drivers' turn at time zero as one execution (LRM 4.9.1).
 //
-// Each drive gives its target the value the object holds when the drive's
-// update runs, as an assignment evaluated then gives it: a change overwritten
-// before then does not reach the target, so no value the object held only
-// within one execution does, and every read of the target and every event on
-// it comes from one settled state. So a drive whose object is written by one
-// design driver alone and by nothing else -- a net that one driver decides, or
-// a variable that is itself the target of a drive the run carries -- has its
-// target show the object where it lies (LRM 4.8 leaves open when the target
-// sees the update). What allows that is how that driver writes, not that it is
-// one: it writes once per evaluation, and only a change, so no observer can
-// tell its writes from such an update. Of the drives of any other object, one
-// gives its target the object's value as it stands at the turn, and again as an
-// update of its own, queued in the active region set by each change of the
-// object and run once however many come first, ranked after whatever writes the
-// object; every other drive of that object has its target show that drive's
-// target, which that update alone writes, since its own update would give it
-// the same value at the same point.
-//
-// A target stops showing, keeping what it shows without an event, and follows
-// its object from then on, the moment that equivalence would break: before
-// a force or a write from foreign code lands on what it shows, and as a waiter
-// run at the occurrence comes to watch what it shows.
+// Every name so driven is an object with a value of its own. Names are kept in
+// one place exactly while nothing but their drives writes them and nothing acts
+// in the middle of their change, since only then does no reader see which of
+// them it reads. One something acts on is kept in its own value from before
+// that lands, whatever it was kept with staying as it is, and goes back once
+// nothing has acted on it for long enough.
 class CarriedDrives final : public Schedulable {
  public:
-  // One drive, as whoever stated it keeps it. The target is asked through one
-  // part of it, and given to through a closure of its own, since what a net
-  // resolving positions is given lands in the drive's own contribution, of the
-  // several it may have. Its update is queued as itself.
-  class Drive final : public Schedulable {
-   public:
-    Drive();
-    Drive(const Drive&) = delete;
-    auto operator=(const Drive&) -> Drive& = delete;
-    Drive(Drive&&) = delete;
-    auto operator=(Drive&&) -> Drive& = delete;
-    ~Drive();
-
-    // The run's own work, which belongs to no procedure and runs in the
-    // design's region set.
-    [[nodiscard]] static auto Context() -> ExecutionContext;
-
-    // Gives the target what the object holds now.
-    auto RunQueued(RuntimeEffects& effects) -> bool;
-
-   private:
-    friend class CarriedDrives;
-
-    CarriedDriveTarget* target_ = nullptr;
-    // The member the target names its value through.
-    const ErasedReference* member_ = nullptr;
-    WholeDriver driver_;
-    WrittenStorage written_;
-    // The variable the drive carries, where it carries one, which `object_`
-    // then names.
-    std::optional<ErasedReference> variable_;
-    const ErasedReference* object_ = nullptr;
-    // What queues the update at each change of the object, where the target
-    // does not show the object itself.
-    std::unique_ptr<SourceFollower> follower_;
-    // Whether the target may still show the object, which it may until
-    // something asks that it follow the object instead.
-    bool may_show_ = true;
-  };
-
   CarriedDrives();
   CarriedDrives(const CarriedDrives&) = delete;
   auto operator=(const CarriedDrives&) -> CarriedDrives& = delete;
@@ -146,85 +127,47 @@ class CarriedDrives final : public Schedulable {
   ~CarriedDrives();
 
   // Keeps, while the design resolves, a drive of `target` through `driver`
-  // that gives it the whole of `object`, for the rest of the run. `member` is
-  // the member the target names its value through, and `written` the target as
-  // a write to it lands, which `driver` writes.
+  // that gives it the whole of `given`, for the rest of the run. `member` is
+  // the member the target names its value through.
   void Add(
-      CarriedDriveTarget& target, const ErasedReference& member,
-      WholeDriver driver, CarriedObject object, WrittenStorage written);
+      ConnectedObject& target, const ErasedReference& member,
+      WholeDriver driver, CarriedObject given);
 
-  // The drive whose target names its value through `member`, none where no
-  // drive the run carries drives it.
-  [[nodiscard]] auto DriveOf(const ErasedReference& member) const -> Drive*;
+  // The design has resolved: every connection and every driver has been stated
+  // and every net has settled, so the object of each drive is found, and which
+  // names nothing may keep with others.
+  void DesignResolved();
 
-  [[nodiscard]] auto Context() const -> ExecutionContext;
+  // The drivers' turn: gives every target what its object holds.
   auto RunQueued(RuntimeEffects& effects) -> bool;
 
-  // A waiter run at the occurrence comes to watch what `through` names: every
-  // target showing that storage but `through` and what it shows follows its
-  // object instead, from the drivers' turn on.
-  void WatchedAtTheOccurrence(const ErasedReference& through);
+  // Something is about to act on what `reference` names: a procedural
+  // continuous assignment (LRM 10.6.2), a write from foreign code (LRM 38.34),
+  // or a waiter run at the occurrence. It is kept in its own value from here
+  // on, which holds what it showed, so what is done to it reaches it and what
+  // it gives, and nothing it was kept with.
+  void Unshare(const ErasedReference& reference);
 
-  // Something other than what drives it is about to write what `member`
-  // names -- a procedural continuous assignment (LRM 10.6.2) -- so every
-  // target showing it through a drive of its own follows its object instead.
-  void StopShowingBelow(const ErasedReference& member) const;
-
-  // Foreign code is about to write what `reference` names (LRM 38.34). Where
-  // that is a member, every target showing it follows its object instead, and
-  // so does the member itself, where a drive gives it one: it names its own
-  // value, which takes what it showed, so the write lands on the member and
-  // leaves the object alone, and the drive gives it the object's next change
-  // (LRM 10.3.2).
-  void Deposit(const ErasedReference& reference) const;
-
-  // A reference to what `reference` names is bound for longer than the
-  // statement binding it. Where that is a member a drive gives an object, the
-  // member names its own value from here on, whatever happens to it after,
-  // and the drive follows the object instead.
-  void Pin(const ErasedReference& reference) const;
+  // A reference to what `reference` names is held for longer than the
+  // statement binding it, so it is kept in its own value for the rest of the
+  // run, whatever happens to it after. Answers the reference to hold, which
+  // `reference`, naming what it did before, may no longer be.
+  auto Pin(const ErasedReference& reference) -> ErasedReference;
 
  private:
-  // The target of `drive` does not show the object the drive carries from here
-  // on, whether or not it does now, and the drive follows that object instead.
-  void FollowSource(Drive& drive) const;
+  // The name `reference` is one of, none where no drive the run carries joins
+  // it to anything.
+  [[nodiscard]] auto NameOf(const ErasedReference& reference) const
+      -> ConnectedName*;
 
-  // The drive of each of `targets` follows its object from here on.
-  void StopShowing(std::span<const ErasedReference* const> targets) const;
+  // The names in an order that has every one after its source, but where a ring
+  // of drives leaves none: one name of each ring is then pinned.
+  [[nodiscard]] auto SourcesFirst() -> std::vector<ConnectedName*>;
 
-  // Has `drive` give its target each change of its object from here on.
-  static void Follow(Drive& drive);
-
-  // What the target of `drive` shows at the drivers' turn, where it shows
-  // anything: its object, where one design driver alone writes it, or else the
-  // target of the drive of that object in `publishers`, where that target is
-  // written by that drive alone.
-  [[nodiscard]] static auto ShownAtTheTurn(
-      const Drive& drive,
-      const std::unordered_map<const void*, Drive*>& publishers)
-      -> const ErasedReference*;
-
-  // What tells one object apart from another, as drives name it: the member it
-  // is named through, or the storage of a variable no member stands for.
-  [[nodiscard]] static auto ObjectKey(const ErasedReference& object) -> const
-      void*;
-
-  // Whether the storage `object` names is written by one design driver alone
-  // and by nothing else now.
-  static auto WrittenByOneDesignDriver(const ErasedReference& object) -> bool;
-
-  // A deque, so each drive stays where it is as others are kept.
-  std::deque<Drive> drives_;
-  // Each drive by the member its target names its value through.
-  std::unordered_map<const ErasedReference*, Drive*> by_member_;
-  // Whether the drivers' turn has come.
-  bool turn_taken_ = false;
-  // The members a waiter run at the occurrence came to watch before the turn,
-  // which the turn answers once every drive has taken it.
-  std::vector<const ErasedReference*> watched_before_turn_;
-  // The run's own work, which belongs to no procedure and runs in the
-  // design's region set.
-  ExecutionContext context_;
+  // A deque, so each stays where it is as others are made.
+  std::deque<ConnectedName> names_;
+  // Each by the member that stands for it.
+  std::unordered_map<const ErasedReference*, ConnectedName*> by_member_;
 };
 
 }  // namespace lyra::runtime

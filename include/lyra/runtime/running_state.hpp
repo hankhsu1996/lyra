@@ -190,6 +190,12 @@ struct ExecutionContext {
   std::optional<support::CombinationalUpdates> combinational_updates =
       std::nullopt;
 
+  // The context of the run's own work, which belongs to no procedure and runs
+  // in the design's region set.
+  [[nodiscard]] static auto OfTheRun() -> ExecutionContext {
+    return ExecutionContext{};
+  }
+
   // The context of a root thread of `program`, whose initial procedure it is,
   // and so of every thread it starts (LRM 24.3, 24.7).
   [[nodiscard]] auto InProgram(ProgramThreads& program) const

@@ -491,9 +491,8 @@ auto UnitLowerer::MemberCellType(
             // A `ref` port's member is bound by its connection after the
             // object is built (LRM 23.3.3.2). The member of a variable a
             // continuous assignment drives is bound to its own value as the
-            // object is built, and again as the run carries the assignment and
-            // as a force covers it (LRM 10.3.2, 10.6.2); it is mutable because
-            // an assignment computing its value writes through it.
+            // object is built (LRM 10.3.2); it is mutable because an assignment
+            // computing its value writes through it.
             const auto mutability = [&] {
               switch (reference.binding) {
                 case hir::ReferenceBinding::kRef:

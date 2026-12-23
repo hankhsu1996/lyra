@@ -192,10 +192,14 @@ auto RuntimeSymbol(support::ValueDomain domain, support::BuiltinFn fn)
 // as well, since a cell, a net, a driver and a reference each answer a read of
 // one domain differently; the declaration names the family of entries it
 // defines its accesses in. An access the wrapper does not define is refused
-// rather than spelled, because it is an upstream mistake and not a gap.
+// rather than spelled, because it is an upstream mistake and not a gap. One
+// giving the wrapper what another holds ends with that other's declaration.
 auto RuntimeSymbol(
     support::ValueDomain domain, support::LibraryDecl wrapper,
     support::BuiltinFn fn) -> std::string;
+auto RuntimeSymbol(
+    support::ValueDomain domain, support::LibraryDecl wrapper,
+    support::BuiltinFn fn, support::LibraryDecl source) -> std::string;
 auto RuntimeSymbol(
     support::ValueDomain destination, support::BuiltinFn fn,
     support::ValueDomain source) -> std::string;

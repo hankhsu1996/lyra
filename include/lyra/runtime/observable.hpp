@@ -1,7 +1,6 @@
 #pragma once
 
 #include <memory>
-#include <vector>
 
 #include "lyra/base/function_ref.hpp"
 #include "lyra/base/time.hpp"
@@ -73,8 +72,10 @@ class RareWriteState {
 //
 // A write tells part by part -- each part holding the one written, that part,
 // its runs, the parts inside it -- and the waits on one part in the order they
-// were enrolled, whatever each waits for; the order across parts is the
-// tool's to choose (LRM 4.7).
+// were enrolled, whatever each waits for, but for the update of the drives the
+// run carries, which is told first, since giving the names its source is given
+// to is part of the change; the order across parts is the tool's to choose
+// (LRM 4.7).
 //
 // Nearly every wait puts something in a queue whenever the whole place
 // changes, with nothing asked: a reaction, or the update of a drive the run
@@ -118,7 +119,8 @@ class Observable {
 
   // Tells those, of a place where one is enrolled, that the whole place
   // changed, which places each that is not already queued in the one queue
-  // they are all placed into, asked of the runtime once for them all. Placing
+  // they are all placed into, an update at its front and the rest at its back,
+  // where the queue is asked of the runtime once for them all. Placing
   // one asks nothing more and runs nothing of the design, so no wait enrols
   // here or leaves while it goes. Never folded into a write, which then stays
   // small enough to be made where it is written and ends in a jump here.
@@ -266,6 +268,11 @@ class Observable {
       const value::ValueType& type, void* live,
       base::FunctionRef<void()> show_default);
 
+  // Has every sampled read of the place in the time slot `now` find the value
+  // lying at `preponed`, which what is read through the place held then. Asked
+  // only of a place something armed.
+  void AnswerPreponed(const void* preponed, SimTime now);
+
   // Where the value the part lying at `live` held in the Preponed region of
   // the time slot `now` lies (LRM 16.5.1, 4.4.2.1): `live` where nothing has
   // modified the place in this slot, and the same part of what the place held
@@ -274,13 +281,11 @@ class Observable {
   [[nodiscard]] auto Preponed(const void* live, SimTime now) const -> const
       void*;
 
-  // One wait enrolled here, with the part it is enrolled at.
-  struct Enrolled {
-    VariablePart part{};
-    WaitMembership* membership = nullptr;
-  };
-  // Every wait enrolled on this place and on any part of it.
-  [[nodiscard]] auto EveryEnrolled() -> std::vector<Enrolled>;
+  // Visits every wait enrolled on this place and on any part of it, with the
+  // part it is enrolled at. `visit` neither enrols a wait here nor takes one
+  // away.
+  void ForEachEnrolled(
+      base::FunctionRef<void(const VariablePart&, WaitMembership&)> visit);
 
   // Visits each list of waits a write of `written` reaches, whatever it changes
   // there, as a write telling only that `written` may have changed visits

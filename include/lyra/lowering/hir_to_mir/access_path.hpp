@@ -340,7 +340,7 @@ using HoldLease = std::function<mir::ExprId(mir::ExprId leased)>;
 // written in the call's full-expression, which then holds it to that
 // full-expression's end, or a local holding it where the call runs after that
 // full-expression has ended. The reference is a copy nothing moves, so where
-// the owner is a member a connection may have show another object, it is
+// the owner is a member whose value the run may come to keep elsewhere, it is
 // copied from the member pinned, which names storage of its own from then on
 // (LRM 10.3.2).
 [[nodiscard]] auto PathBoundReference(

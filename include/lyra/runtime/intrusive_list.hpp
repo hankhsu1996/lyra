@@ -167,6 +167,17 @@ class IntrusiveList {
     sentinel_.prev = &link;
   }
 
+  // Puts `node`, in no list, right after `at`, a node of this one, or ahead of
+  // every other where `at` is null.
+  void InsertAfter(Node* at, Node& node) noexcept {
+    Link& before = at == nullptr ? sentinel_ : static_cast<Link&>(*at);
+    Link& link = node;
+    link.prev = &before;
+    link.next = before.next;
+    before.next->prev = &link;
+    before.next = &link;
+  }
+
   // Takes the oldest node off the list, or null when there is none.
   auto PopFront() noexcept -> Node* {
     Link* link = sentinel_.next;
@@ -266,6 +277,18 @@ class IntrusiveHList {
     last->next = &link;
     link.prev = last;
     first_->prev = &link;
+  }
+
+  void PushFront(Node& node) noexcept {
+    if (first_ == nullptr) {
+      PushBack(node);
+      return;
+    }
+    Link& link = node;
+    link.next = first_;
+    link.prev = first_->prev;
+    first_->prev = &link;
+    first_ = &link;
   }
 
   // Takes the oldest node off the list, or null when there is none.

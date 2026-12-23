@@ -62,8 +62,8 @@ Read top to bottom on first pass:
 20. `hierarchy_and_generate.md` -- hierarchy and generate ownership; what a scope states of itself
     to the run; packages beside the tree
 21. `reference_resolution.md` -- references as routes from origin to typed endpoint; every step
-    typed against what a scope published; bound endpoint on the hot path; one reference per use; how
-    the target of a whole copy names its source
+    typed against what a scope published; bound endpoint on the hot path; one reference per use;
+    where the target of a whole copy is kept
 22. `net_resolution.md` -- a net's value as the resolution of its driver contributions; net vs
     variable; drivers attached along the reference route; procedural continuous assignment
 23. `binding_and_capture.md` -- the lexical reference axis: logical binding identity, per-body

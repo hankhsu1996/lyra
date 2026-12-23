@@ -78,10 +78,8 @@ class SampledHistories {
     value::AnyValue taken;
 
     // What `whole` names now. A reference bound into a member is followed
-    // through the member, as a wait on it is, since what holds the member
-    // binds it again: a net's driver at its turn at time zero, after the
-    // history was told of it (LRM 23.3.3), a force and its release (LRM
-    // 10.6.2).
+    // through the member, as a wait on it is, since where the value of what the
+    // member stands for is kept can move after the history was told of it.
     [[nodiscard]] auto NamedNow() const -> const ErasedReference&;
   };
 

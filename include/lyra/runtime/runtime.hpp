@@ -218,9 +218,9 @@ class Runtime final : public RuntimeEffects {
       const abi::ProcessDefinition& definition, void* object,
       const std::shared_ptr<RuntimeProcess>& process);
 
-  // What the reactions watch, or which of them run, changed: a reaction's
-  // setup has built its wait, whose places a write may reach, or a reaction
-  // ended, so the order ranks them afresh.
+  // What the reactions watch or which of them run changed: a reaction's setup
+  // has built its wait, whose places a write may reach, or a reaction ended, so
+  // the order ranks them afresh.
   void MarkReactionOrderStale() noexcept;
 
   // Runs an assertion's pass or fail statement as an execution of no lineage
@@ -623,9 +623,10 @@ class Runtime final : public RuntimeEffects {
   std::vector<std::variant<Schedulable*, VpiCallbacks*>>
       woken_at_the_occurrence_;
   int occurrences_being_told_ = 0;
-  // The followers an occurrence told, held likewise and run before any of
-  // those, in the order they were told.
-  std::deque<SourceFollower*> followers_told_;
+  // The update of what the design's own drives give placed last, whether or not
+  // it has run. None before the first, and where it waits for the next pass,
+  // since nothing goes behind it there.
+  Schedulable* last_update_placed_ = nullptr;
   // The timers due as the slot time next moves to begins (LRM 38.36.2).
   IntrusiveList<Timer> due_at_next_slot_;
   // The design's processes start in the active region set, and a program's in

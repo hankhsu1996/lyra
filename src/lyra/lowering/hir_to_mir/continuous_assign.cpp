@@ -304,28 +304,20 @@ void AppendDrivesContinuously(
                   {whole}, unit.builtins.void_type))});
 }
 
-// The entry attaching a driver that gives the whole of the object `source`
-// names, unchanged: a variable, a net, or a variable read through the member
-// standing for it, named whole, of the type the drive writes. Any other source
-// is evaluated and given.
-auto CarriedObjectEntry(
+// Whether `source` names the whole of an object a drive can give unchanged: a
+// variable, a net, or a variable read through the member standing for it, of
+// the type the drive writes. Any other source is evaluated and given.
+auto NamesTheWholeOfAnObject(
     const UnitLowerer& owner, const hir::StructuralScope& scope,
-    const hir::Expr& source, hir::TypeId written_type)
-    -> std::optional<support::BuiltinFn> {
+    const hir::Expr& source, hir::TypeId written_type) -> bool {
   const auto named = WholeRoutedTarget(owner, scope, source);
-  if (!named.has_value() || source.type != written_type) return std::nullopt;
-  return std::visit<std::optional<support::BuiltinFn>>(
+  if (!named.has_value() || source.type != written_type) return false;
+  return std::visit(
       Overloaded{
-          [](const hir::VariableStorage&) {
-            return support::BuiltinFn::kDriveFromVariable;
-          },
-          [](const hir::NetStorage&) {
-            return support::BuiltinFn::kDriveFromNet;
-          },
-          [](const hir::ReferenceStorage&) {
-            return support::BuiltinFn::kDriveFromReference;
-          },
-          [](const hir::BorrowedObjectStorage&) { return std::nullopt; }},
+          [](const hir::VariableStorage&) { return true; },
+          [](const hir::NetStorage&) { return true; },
+          [](const hir::ReferenceStorage&) { return true; },
+          [](const hir::BorrowedObjectStorage&) { return false; }},
       hir::CellOf(scope.routes.values.Get(named->id).leaf).storage);
 }
 
@@ -374,15 +366,14 @@ auto GivesItsSourceAsItIs(const ContinuousDrive& drive) -> bool {
 
 // Attaches `drive` in `resolve_frame`'s body as the one statement it is, where
 // it gives the whole of `named` the whole of an object of `named`'s type as
-// that object holds it, and `named` can show one -- a net, or a variable read
-// through the member standing for it -- and answers whether it did. The run
-// then carries it (LRM 23.3.3 has a port connection be a continuous
-// assignment): a destination the drive alone decides shows the object where it
-// lies, which only the built design says (LRM 4.8 leaves open when the target
-// of an assignment sees the update), and any other is given the object's value
-// at each change of it. A net resolving positions is told the strengths the
-// drive gives a 0 and a 1 at (LRM 28.11); one no net type resolves has none
-// (LRM 6.6.7, 28.12), and neither has a variable.
+// that object holds it, and `named` is read through a member standing for it --
+// a net, or a variable -- and answers whether it did. The run then carries it
+// (LRM 23.3.3 has a port connection be a continuous assignment), and only the
+// built design says which of the names so joined may be kept in one place (LRM
+// 4.8 leaves open when the target of an assignment sees the update). A net
+// resolving positions is told the strengths the drive gives a 0 and a 1 at (LRM
+// 28.11); one no net type resolves has none (LRM 6.6.7, 28.12), and neither has
+// a variable.
 auto TryAttachCarriedDrive(
     const StructuralScopeLowerer& lowerer, const WalkFrame& resolve_frame,
     const ContinuousDrive& drive, const Lvalue& named) -> diag::Result<bool> {
@@ -391,12 +382,14 @@ auto TryAttachCarriedDrive(
   const auto* root = std::get_if<mir::ExprId>(&whole->owner);
   if (root == nullptr || !GivesItsSourceAsItIs(drive)) return false;
   const hir::Expr& source = *std::get<const hir::Expr*>(drive.source);
-  const std::optional<support::BuiltinFn> entry = CarriedObjectEntry(
-      lowerer.Owner(), lowerer.HirScope(), source, named.source_type);
   mir::CompilationUnit& unit = lowerer.Owner().Unit();
   mir::Builder block = resolve_frame.Builder();
   const mir::Type& destination = unit.types.Get(block.Get(*root).type);
-  if (!entry.has_value() || !destination.Defines(*entry)) return false;
+  if (!destination.Defines(support::BuiltinFn::kDriveFrom) ||
+      !NamesTheWholeOfAnObject(
+          lowerer.Owner(), lowerer.HirScope(), source, named.source_type)) {
+    return false;
+  }
   const std::optional<support::NetDriving> driving = destination.Driving();
   auto object = lowerer.LowerAccessPath(source, resolve_frame);
   if (!object) return std::unexpected(std::move(object.error()));
@@ -423,8 +416,7 @@ auto TryAttachCarriedDrive(
       mir::ExprStmt{
           .expr = block.Add(
               mir::MakeDriveFromCallExpr(
-                  *root, std::move(arguments), *entry,
-                  unit.builtins.void_type))});
+                  *root, std::move(arguments), unit.builtins.void_type))});
   return true;
 }
 

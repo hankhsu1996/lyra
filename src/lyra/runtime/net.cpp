@@ -165,10 +165,6 @@ auto NetName::ShownMember() const -> const ErasedReference& {
   return net_->ShownMember();
 }
 
-void NetName::SettleDecision() {
-  net_->SettleDecision();
-}
-
 DrivenNet::DrivenNet() = default;
 DrivenNet::~DrivenNet() = default;
 
@@ -406,18 +402,6 @@ auto ConnectableNet::MemberShownWithoutName() const -> const ErasedReference* {
   return shown == this ? nullptr : &shown->ShownMember();
 }
 
-void ConnectableNet::SettleJoinedWithoutName() {
-  if (joined_ == nullptr || joined_->settled) {
-    return;
-  }
-  joined_->settled = true;
-  for (ConnectableNet* const net : joined_->nets) {
-    if (net != this) {
-      net->SettleDecision();
-    }
-  }
-}
-
 void ConnectableNet::MakeNames() {
   // A net no connection joined is a simulated net of its own.
   const std::vector<ConnectableNet*> nets =
@@ -501,14 +485,6 @@ void NetHasNoResolution() {
       "driver");
 }
 
-void RequireUnsettled(bool settled) {
-  if (settled) {
-    throw InternalError(
-        "Net: every driver attaches while the design resolves, which "
-        "is before the net settles what decides it");
-  }
-}
-
 void NetName::SettleReaches() {
   if (reaches_.empty()) {
     throw InternalError(
@@ -516,7 +492,7 @@ void NetName::SettleReaches() {
         "which is after what it reaches is laid out");
   }
   for (const NetReach& reach : reaches_) {
-    reach.physical->Settle(*this);
+    reach.physical->Settle();
   }
 }
 
@@ -638,7 +614,7 @@ void NetName::ShowReaches(
 auto NetName::Overridden() const -> bool {
   return std::ranges::any_of(reaches_, [](const NetReach& reach) {
     const PhysicalNet& physical = *reach.physical;
-    return physical.takeovers_ != nullptr && physical.takeovers_->Shows();
+    return physical.takeovers_ != nullptr && physical.takeovers_->Holds();
   });
 }
 
@@ -847,7 +823,7 @@ auto PhysicalNet::RetainsCharge() const -> bool {
 
 PhysicalNet::~PhysicalNet() = default;
 
-void PhysicalNet::Settle(const NetName& asking) {
+void PhysicalNet::Settle() {
   if (names_settled_) {
     return;
   }
@@ -879,14 +855,6 @@ void PhysicalNet::Settle(const NetName& asking) {
   }
   if (whole_and_alike_) {
     shown_by_ = driving_ == 1 ? driving_name : placements_.front().net;
-  }
-  if (shown_by_ == nullptr) {
-    return;
-  }
-  for (const NetPlacement& placement : placements_) {
-    if (placement.net != &asking) {
-      placement.net->SettleDecision();
-    }
   }
 }
 

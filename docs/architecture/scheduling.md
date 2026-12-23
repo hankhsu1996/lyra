@@ -37,8 +37,9 @@ loop's stop is no statement of the pass, and the evaluation stops the process at
 named once a part returns, as the loop would have at its head. A body that never stops is its setup
 alone. What a region's queue holds is an execution of either kind, or work of the run's own that
 belongs to no procedure, such as the drives the run carries taking the continuous drivers' turn at
-time zero, in one queue, so every kind keeps the order it was placed in, but for the reactions a
-pass takes by rank (below). The engine runs each through one entry -- a frame resumed, a reaction
+time zero, in one queue, so every kind keeps the order it was placed in, but for the update of what
+an object's drives give, which is placed ahead of every other kind, and the reactions a pass takes
+by rank (both below). The engine runs each through one entry -- a frame resumed, a reaction
 evaluated, the run's own work done -- except the evaluation nearly every reaction makes, a call of
 its pass and nothing else, which the engine's loop makes itself, as a kernel calls a process that
 never suspends directly and dispatches only those that do. What unwinds out of such a pass ends that
@@ -333,36 +334,39 @@ the union, and a character's write reports the string. A written path is therefo
 watched path it can change, and the walk reaches every wait the write can affect.
 
 Nearly every wait puts something in a queue whenever the whole variable changes, with nothing asked
--- a reaction, or the update of a drive the run carries -- so where those are every wait a place
-has, all placed into one queue, the place keeps them in a list of their own and nothing more. A
-write then asks one pointer whether it has anything else to consult -- other waits, the originals a
-per-interval observer is told from, a takeover or a sampled value -- and otherwise compares and
-overwrites where the value is and walks that list, placing each that is not already queued and
-asking nothing, as an async runtime's change notification compares and writes in place and notifies
-with no value. A place where that list is empty as well has nothing to tell, and that is asked
-first, by every write, however it reaches the place -- a whole write, a write into a part in
-progress, a write through a reference -- so such a write is the steps to its part and the store: it
-keeps nothing and tells nothing, as a borrow guard whose flag says no borrow is out is a test and a
-store (Rust's `RefCell::borrow_mut`), and as LLVM tests `HasValueHandle` before it tells any handle
-of a value. The test stands where the write is made, so each target has the library's answer to it
-written there rather than called: the C++ backend by the library's own templates, the execution
-backend by the library's entries, which an optimized build with the library's bodies in reach
-inlines. The walk links the reactions it wakes onto the back of that queue one after another and
-closes the queue once, at its end. The tree and the rest are made the first time one is needed, and
-once any other wait enrols, the reactions join it at the root ahead of it. A part keeps its waits
-apart by what each waits for -- any change of the part, or a posedge, a negedge or either edge of
-its least significant bit (LRM 9.4.2) -- as a signal keeps an event for each, and a change visits
-the waits for an edge only where that bit made it. An edge wait is enrolled on the part its control
-names, and the rule that it reads that part's least significant bit is applied once per part, as a
-change is told to it. Where a select reaches below what it selects within, that bit lies outside the
-storage, where no write moves it (LRM 11.5.1), so the wait is enrolled on none of the part, which is
-settled with the part's other numbers. A write tells part by part -- each part holding the one
-written, that part, its ranges, the parts inside it -- and each wait keeps when it enrolled, so the
-waits a change visits at one part are told in that order whatever each waits for. The order across
-parts is the tool's to choose (LRM 4.7). So a change costs a constant at each part that holds waits
-and one for each wait it visits: whether a wait for an edge is visited is a test of the one bit, a
-part holding no wait of its own is passed over, and the enrolments are compared only while two kinds
-at the part still have waits to visit, as a merge of sorted runs copies the rest of the last one.
+-- a reaction, or the update of what an object's carried drives give -- so where those are every
+wait a place has, all placed into one queue, the place keeps them in a list of their own and nothing
+more. A write then asks one pointer whether it has anything else to consult -- other waits, the
+originals a per-interval observer is told from, a takeover or a sampled value -- and otherwise
+compares and overwrites where the value is and walks that list, placing each that is not already
+queued and asking nothing, as an async runtime's change notification compares and writes in place
+and notifies with no value. A place where that list is empty as well has nothing to tell, and that
+is asked first, by every write, however it reaches the place -- a whole write, a write into a part
+in progress, a write through a reference -- so such a write is the steps to its part and the store:
+it keeps nothing and tells nothing, as a borrow guard whose flag says no borrow is out is a test and
+a store (Rust's `RefCell::borrow_mut`), and as LLVM tests `HasValueHandle` before it tells any
+handle of a value. The test stands where the write is made, so each target has the library's answer
+to it written there rather than called: the C++ backend by the library's own templates, the
+execution backend by the library's entries, which an optimized build with the library's bodies in
+reach inlines. The update stands first in the list, as it runs first, so the walk places it ahead in
+the queue, then links the reactions it wakes onto the back one after another and closes the queue
+once, at its end; a kernel's wait queue keeps its priority entries at the head for the same single
+walk. The tree and the rest are made the first time one is needed, and once any other wait enrols,
+the reactions join it at the root ahead of it. A part keeps its waits apart by what each waits for
+-- any change of the part, or a posedge, a negedge or either edge of its least significant bit (LRM
+9.4.2) -- as a signal keeps an event for each, and a change visits the waits for an edge only where
+that bit made it. An edge wait is enrolled on the part its control names, and the rule that it reads
+that part's least significant bit is applied once per part, as a change is told to it. Where a
+select reaches below what it selects within, that bit lies outside the storage, where no write moves
+it (LRM 11.5.1), so the wait is enrolled on none of the part, which is settled with the part's other
+numbers. A write tells part by part -- each part holding the one written, that part, its ranges, the
+parts inside it -- and each wait keeps when it enrolled, so the waits a change visits at one part
+are told in that order whatever each waits for, the update of what an object's drives give ahead of
+them all. The order across parts is the tool's to choose (LRM 4.7). So a change costs a constant at
+each part that holds waits and one for each wait it visits: whether a wait for an edge is visited is
+a test of the one bit, a part holding no wait of its own is passed over, and the enrolments are
+compared only while two kinds at the part still have waits to visit, as a merge of sorted runs
+copies the rest of the last one.
 
 What the write compares, and where it can say only that a part may have changed, is
 [`storage.md`](storage.md) invariant 13; a write of bits of a packed value tells each wait which of
@@ -802,10 +806,10 @@ by bit reaches a reader of the part of the parent's net it is joined to, and an 
 reader of the other name. The written positions are the bits written of an integral net, those of
 them the net has (LRM 11.5.1), and every position of an aggregate one, whose type alone numbers its
 positions while a write names elements (LRM 7.4.5) -- a reader more, never one fewer. Storage that
-copies a place at each change of it -- the target of a drive the run carries, where it does not show
-the object, or the own value a force has such a target name -- is written whenever the place is
-while the active region set executes, before anything that write woke runs, so a write of the place
-reaches that storage's readers as well; outside that set it is written once the set runs.
+takes a place's value at each change of it -- what the targets of the drives the run carries are
+kept in, where that is not the object itself -- is written whenever the place is while the active
+region set executes, before anything that write woke runs, so a write of the place reaches that
+storage's readers as well; outside that set it is written once the set runs.
 
 A pass runs a reaction again where what it waits on changes after it ran. A pass begins with what
 changed before it; a reaction no rank orders runs one step after what woke it, in the order it was
@@ -822,31 +826,35 @@ a reaction is a writer there and is never ranked itself. It waits wherever its b
 which no ranking between two slots sees, so its writes are taken to arrive at the start of the pass,
 and a reaction one of its writes reaches in the middle of a pass runs again there. A reaction its
 wake runs at the occurrence runs inside what woke it, each time, so it is never ranked and adds no
-step: what it writes arrives when what woke it did. A place a reaction watches that no stated write
-reaches is written by a nonblocking write landing before the pass, by a delayed drive, or through a
-handle, and is taken to be written at the start of the pass too; only a write through a handle can
-land in the middle of one, and where it lands is known only as the pass runs (LRM 11.5.3). Taking a
-coroutine's write or a write through a handle as arriving apart from every other change would rank
-every reaction it reaches beside another source -- every flop whose reset a procedure drives through
-a virtual interface -- which costs each run of those a step to save a run again only where the write
-lands mid-pass. So a flop whose clock and reset two procedures write is reached by both at the start
-of a pass and never ranked, and a reaction reading a value and what a chain of reactions computes
-from it is. A reaction a pass cannot run twice runs once a change however it is taken, so a rank
-would cost it a step and save nothing; Incremental recomputes a node with one child at once for the
-same reason, leaving it out of the heap that orders the rest by height.
+step: what it writes arrives when what woke it did. The same holds of the update of what an object's
+drives give, which runs before any reaction the change queuing it woke. A place a reaction watches
+that no stated write reaches is written by a nonblocking write landing before the pass, by a delayed
+drive, or through a handle, and is taken to be written at the start of the pass too; only a write
+through a handle can land in the middle of one, and where it lands is known only as the pass runs
+(LRM 11.5.3). Taking a coroutine's write or a write through a handle as arriving apart from every
+other change would rank every reaction it reaches beside another source -- every flop whose reset a
+procedure drives through a virtual interface -- which costs each run of those a step to save a run
+again only where the write lands mid-pass. So a flop whose clock and reset two procedures write is
+reached by both at the start of a pass and never ranked, and a reaction reading a value and what a
+chain of reactions computes from it is. A reaction a pass cannot run twice runs once a change
+however it is taken, so a rank would cost it a step and save nothing; Incremental recomputes a node
+with one child at once for the same reason, leaving it out of the heap that orders the rest by
+height.
 
 The run ranks afresh between two time slots if a process stated what it writes, a reaction's wait
-was built or a reaction ended since it last ranked. Ranking walks every write stated, the lists of
-waits it reaches and the waits in each, once each. A write of the whole of a storage -- a variable
-written whole, every position of a net, which is any write of an aggregate net -- reaches one node
-standing for every list of waits there, walked once however many writes reach it, so what ranking
-costs follows what the design states and never the writes times the waits. A reaction's wait is
-built by its first evaluation, which at time zero spreads over several passes as one evaluation
-wakes the next; so time zero runs every execution in the order it was placed, and the design is
-ranked once after it rather than once for each of its passes. An activation that has ended is left
-out the next time the run ranks, and until then what it stated costs at most a rank that need not
-be. A wait that enrols afresh on what each evaluation reaches (LRM 9.4.2) is ranked by what it
-watched when the reactions were last ranked, so a place it reaches only later costs a run more.
+was built or a reaction ended since it last ranked. Which storage a continuously driven name is kept
+in (below) changes no rank, since what waits on the name is reached at the same point of the pass
+wherever that is. Ranking walks every write stated, the lists of waits it reaches and the waits in
+each, once each. A write of the whole of a storage -- a variable written whole, every position of a
+net, which is any write of an aggregate net -- reaches one node standing for every list of waits
+there, walked once however many writes reach it, so what ranking costs follows what the design
+states and never the writes times the waits. A reaction's wait is built by its first evaluation,
+which at time zero spreads over several passes as one evaluation wakes the next; so time zero runs
+every execution in the order it was placed, and the design is ranked once after it rather than once
+for each of its passes. An activation that has ended is left out the next time the run ranks, and
+until then what it stated costs at most a rank that need not be. A wait that enrols afresh on what
+each evaluation reaches (LRM 9.4.2) is ranked by what it watched when the reactions were last
+ranked, so a place it reaches only later costs a run more.
 
 The order is applied where an execution is taken, never where one is placed: taking a ranked
 reaction off the queue sets it aside under its rank, and once the queue is empty the pass takes the
@@ -913,33 +921,65 @@ waits for, which is no procedure, starts in the turn of the procedures waiting f
 
 A continuous drive the run carries ([`net_resolution.md`](net_resolution.md) invariant 10,
 [`reference_resolution.md`](reference_resolution.md) invariant 6) gives its target the value the
-object holds when the drive's update runs, and a change of the object overwritten before then does
-not reach the target. The update is an execution of its own, queued in the Active region by each
-change of the object, run once however many changes come first, and ranked after whatever writes the
-object, so a value the object held only within one execution, or a change made outside the active
-set, reaches the target only once that update runs (LRM 4.5, 4.8, 4.9.1). It promises no point
-nearer than that: a writer that runs again later in the time slot queues the update again. Once the
-simulation is over no region runs again (LRM 9.2.3), so an update queued by a final procedure's
-write never runs. Where the object is written by one design driver alone and by nothing else -- a
-net one driver decides, or a variable that is itself the target of a drive the run carries -- the
-target shows the object where it lies instead (LRM 4.8). What allows that is how the driver writes,
-not that it is one: it writes once per evaluation and only a change, so each change it makes is one
-the update would also give, and no observer tells the two apart. A variable that a computed
-continuous assignment drives is not recognized, since that assignment may write only part of it and
-another writer the rest (LRM 6.5), and the run does not know which. Those conditions are a
-conservative screen read off the drivers and waiters the object has once its connections are made,
-not a proof over every program. A case they do not recognize is updated, and showing is never
-required for an answer to be right. Where the object is not written so, one of the object's drives
-is updated as above, and the target of every other drive of that object shows that drive's target,
-which that update alone writes, since its own update would give it the same value at the same point;
-so a change of the object runs one update however many connections it has. A target stops showing,
-keeping what it shows without an event, and is updated as any other target from then on, the moment
-one could: before a force, a release or a write from foreign code lands on what it shows, and as a
-waiter run at the occurrence -- a covergroup's sampling event (LRM 19.3), a value-change callback
-(LRM 38.36.1) -- comes to watch what it shows, since such a waiter would see the target changed
-before the update could have run. A target that a reference bound past its statement pins stops
-showing its object in the same way, alone. What a program instance evaluates updates in the reactive
-set, so it is never carried, and a net any program drives is not shown.
+object holds when the object's update runs, and a change of the object overwritten before then does
+not reach the target. An object has one update for all such drives of it, an execution of its own,
+queued in the Active region by each change of the object and run once however many changes come
+first, so a value the object held only within one execution, or a change made outside the active
+set, reaches the targets only once that update runs (LRM 4.5, 4.8, 4.9.1). A writer that runs again
+later in the time slot queues the update again.
+
+**Giving the targets is part of the object's change.** The updates due run as soon as the execution
+writing the object stops, in the order they came due and with those they bring about, before any
+process the change woke. The standard leaves that order open (LRM 4.7), and this one is what makes
+where a name is kept invisible: what waits on the object and what waits on any of its names are
+woken together whether the name shares the object's storage, shares another value or holds its own,
+so a process waiting on both runs once a change, and reads every name at the value that woke it. A
+reactive system runs its derived values before its effects for the same reason. A loop of drives
+that settles nowhere is found as any loop in a time slot is: an update met a second time in a pass
+of a slot being checked waits for the next pass, and may then run behind what it woke.
+
+Once the simulation is over no region runs again (LRM 9.2.3), so an update queued by a final
+procedure's write never runs. What a program instance evaluates updates in the reactive set, so it
+is never carried.
+
+Every continuously driven name is an object with a value of its own, and keeping several in one
+place is a saving on top that no other part of the engine knows of. **Two names are kept in one
+place exactly while nothing but their drives writes them and nothing acts in the middle of their
+change; a name for which that ends costs itself, and not the names it was kept with.** While it
+holds, the names take the same value at the same point, so no observer tells which of them it reads.
+Three things end it: a procedural continuous assignment in force (LRM 10.6.2), a write from foreign
+code (LRM 38.34), and a waiter run at the occurrence -- a covergroup's sampling event (LRM 19.3), a
+value-change callback (LRM 38.36.1) -- which would see another name changed before the drive giving
+it had run. Whatever is about to do one of these has the name kept in its own value first, which
+takes what the name showed, with no event; after that each means on this object what it means on
+any.
+
+The names one object is given to are kept in the object's own storage where the object is itself a
+name one design driver alone writes and nothing acts on. That driver writes once per evaluation and
+only a change, so each change it makes is one the update would also give, and nothing runs. A
+variable that a computed continuous assignment drives is not taken for one, since that assignment
+may write only part of it and another writer the rest (LRM 6.5), and the run does not know which.
+Otherwise the names are kept in one value that belongs to the object's drives and to none of the
+names, as a watch channel keeps the value its receivers read, so no name leaving it moves another.
+The update gives each name kept apart, those apart from the start in the order their drives are
+written and each later one behind them as it came to be apart, and then that one value. A change of
+an object therefore costs one write for each name something acts on and at most one for all the
+rest, however many there are.
+
+A name that leaves takes the waits enrolled through it along, found by walking the waits at the
+place it leaves, once however many names leave together. A wait does not say which others share its
+name, since a list per name would cost every wait of every design a word pair to save that walk in
+the few names something acts on.
+
+A name goes back at the end of an update, the one point where what it shows and what the others show
+are written together. It goes once an update of an earlier slot left the two equal and nothing has
+acted on it since, since then they are equal now and were equal as the slot began, and neither a
+read nor a sampled read can tell them apart (LRM 16.5.1). Each return doubles how many updates the
+next one waits for, as a page merger skips a page it tried in vain for longer each time, so a name
+acted on again and again moves a number of times logarithmic in the changes it sees. Some names
+never go back: one several drivers or a program's drive write, one a reference is held to past the
+statement binding it, and one of each ring of drives, whose names would otherwise leave none holding
+a value.
 
 ### The current slot and the later ones
 

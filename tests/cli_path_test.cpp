@@ -597,7 +597,11 @@ TEST(LyraRun, AForceOnAnUnpackedVariableHoldsWhatItNames) {
       "  assign driven_whole = src;\n"
       "  int driven_arr [2], arr_src [2];\n"
       "  assign driven_arr = arr_src;\n"
+      "  int lent [4];\n"
       "\n"
+      "  function automatic int lent_part(const ref int part);\n"
+      "    return part;\n"
+      "  endfunction\n"
       "  task automatic poke(ref logic [7:0] n);\n"
       "    n = 8'h77;\n"
       "  endtask\n"
@@ -791,6 +795,12 @@ TEST(LyraRun, AForceOnAnUnpackedVariableHoldsWhatItNames) {
       "    if (a[2] !== 5) $fatal(1, \"a write after release read %p\", a);\n"
       "    if (whole_q.size() !== 0)\n"
       "      $fatal(1, \"a write after release read %p\", whole_q);\n"
+      "    lent = '{1, 2, 3, 4};\n"
+      "    force lent = '{lent_part(lent[3]), 7, 8, 4};\n"
+      "    #1;\n"
+      "    if (lent[0] !== 4 || lent[1] !== 7)\n"
+      "      $fatal(1, \"a force reading a part of its own target gave %p\",\n"
+      "             lent);\n"
       "    $display(\"All checks passed\");\n"
       "  end\n"
       "endmodule\n");
@@ -5249,6 +5259,178 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   EXPECT_TRUE(both.stderr_text.contains(
       "'--runtime-statistics' and '--sanitize' cannot be given together"))
       << both.stderr_text;
+}
+
+// A change of an object connected to N others is carried by one value written,
+// which all of them are read through, whatever N is. One of them that a force
+// holds or a covergroup watches has a value of its own, written beside it, and
+// where that value changes, one more is written for whatever it is connected to
+// in turn. That is the cost whichever of them it is, and nothing is left of it
+// once the force has ended and the object has changed a few times more (LRM
+// 4.9.1, 10.6.2, 19.3). An object its one continuous assignment alone writes is
+// read where it lies, and so needs none, but while something else acts on it.
+TEST(LyraRun, ANameActedOnCostsItselfAndNotTheNamesConnectedBesideIt) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path dir = *tmp_or;
+
+  struct Acted {
+    std::string_view name;
+    std::string_view connected = "a";
+    std::string_view declared = "var logic";
+    std::string_view act{};
+    int per_change = 0;
+  };
+  constexpr std::string_view kNet = "wire logic";
+  constexpr std::string_view kForcedAndReleased =
+      "#1 force g[0].s.i = 1; #2 release g[0].s.i;";
+  // `a` changes at every even time, and what acts on a name does so at an odd
+  // one, before the changes that are counted. `n` is a net one continuous
+  // assignment alone writes.
+  const std::array acts{
+      Acted{.name = "never", .per_change = 1},
+      Acted{.name = "never_net", .declared = kNet, .per_change = 1},
+      Acted{.name = "never_shown", .connected = "n", .per_change = 0},
+      Acted{.name = "first", .act = "#1 force g[0].s.i = 1;", .per_change = 2},
+      Acted{.name = "last", .act = "#1 force g[N-1].s.i = 1;", .per_change = 2},
+      Acted{
+          .name = "first_net",
+          .declared = kNet,
+          .act = "#1 force g[0].s.i = 1;",
+          .per_change = 2},
+      Acted{
+          .name = "below", .act = "#1 force g[0].s.d.i = 1;", .per_change = 2},
+      Acted{
+          .name = "part_net",
+          .declared = kNet,
+          .act = "#1 force g[0].s.i[0] = 1;",
+          .per_change = 2},
+      Acted{
+          .name = "source_net",
+          .connected = "n",
+          .act = "#1 force n[3] = 1;",
+          .per_change = 1},
+      Acted{.name = "released", .act = kForcedAndReleased, .per_change = 1},
+      Acted{
+          .name = "released_net",
+          .declared = kNet,
+          .act = kForcedAndReleased,
+          .per_change = 1},
+      Acted{
+          .name = "released_source_net",
+          .connected = "n",
+          .declared = kNet,
+          .act = "#1 force n = 1; #2 release n;",
+          .per_change = 0},
+      Acted{.name = "watched", .act = "watching = new;", .per_change = 3},
+      Acted{.name = "each_released", .per_change = 1},
+  };
+  const auto text = [](const Acted& acted, int names) {
+    const std::string_view each =
+        acted.name == "each_released"
+            ? "    initial begin #1 force s.i = 1; #2 release s.i; end\n"
+            : "";
+    return std::format(
+        "module Deep (input {1} [3:0] i);\n"
+        "endmodule\n"
+        "module Sink (input {1} [3:0] i);\n"
+        "  Deep d (.i(i));\n"
+        "endmodule\n"
+        "module Test;\n"
+        "  parameter int N = {0};\n"
+        "  logic [3:0] a = 0;\n"
+        "  wire [3:0] n;\n"
+        "  int changes;\n"
+        "  assign n = a | 4'd0;\n"
+        "  for (genvar k = 0; k < N; k++) begin : g\n"
+        "    Sink s (.i({2}));\n"
+        "{4}"
+        "  end\n"
+        "  covergroup watch @(g[0].s.i);\n"
+        "    coverpoint g[0].s.i;\n"
+        "  endgroup\n"
+        "  watch watching;\n"
+        "  initial begin {3} end\n"
+        "  initial begin\n"
+        "    if (!$value$plusargs(\"changes=%d\", changes)) changes = 1;\n"
+        "    repeat (changes) #2 a = a + 1;\n"
+        "  end\n"
+        "endmodule\n",
+        names, acted.declared, acted.connected, acted.act, each);
+  };
+  for (const Acted& acted : acts) {
+    for (const int names : {4, 32}) {
+      SCOPED_TRACE(std::format("{} of {}", acted.name, names));
+      const std::string source = std::format("{}{}.sv", acted.name, names);
+      WriteFile(dir / source, text(acted, names));
+      const auto written = [&](int changes) {
+        const std::filesystem::path stats_file =
+            dir / std::format("{}{}_{}.json", acted.name, names, changes);
+        const auto ran = RunLyraFrom(
+            lyra, dir,
+            std::format(
+                "run --backend {} --runtime-statistics --top Test {} -- "
+                "+lyra+stats={} +changes={}",
+                backend, source, stats_file.string(), changes));
+        EXPECT_THAT(ran, ExitedWithCode(0))
+            << ran.stdout_text << ran.stderr_text;
+        return ReadJson(stats_file)["work"].value(
+            "connected values written", -1);
+      };
+      EXPECT_EQ(written(20) - written(10), 10 * acted.per_change);
+    }
+  }
+}
+
+// Where a name is kept is no part of the order the run takes its processes in,
+// so forcing each of N names in a time slot of its own, and releasing it,
+// leaves the order as it was found once: finding it follows the design, and
+// finding it again for each name would follow the design times the names.
+TEST(LyraRun, ANameActedOnLeavesTheOrderOfTheProcessesAsItWas) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path dir = *tmp_or;
+
+  WriteFile(
+      dir / "order.sv",
+      "module Sink (input wire logic [3:0] i, output var logic [3:0] o);\n"
+      "  assign o = i + 1;\n"
+      "endmodule\n"
+      "module Test;\n"
+      "  logic [3:0] a = 0;\n"
+      "  logic [3:0] o [16];\n"
+      "  for (genvar k = 0; k < 16; k++) begin : g\n"
+      "    Sink s (.i(a), .o(o[k]));\n"
+      "    initial if ($test$plusargs(\"act\")) begin\n"
+      "      #(4 * k + 1) force s.i = 1;\n"
+      "      #2 release s.i;\n"
+      "    end\n"
+      "  end\n"
+      "  initial begin\n"
+      "    repeat (100) #2 a = a + 1;\n"
+      "    $display(\"%0d %0d\", o[0], o[15]);\n"
+      "  end\n"
+      "endmodule\n");
+  const auto visits = [&](std::string_view name, std::string_view act) {
+    const std::filesystem::path stats_file = dir / std::format("{}.json", name);
+    const auto ran = RunLyraFrom(
+        lyra, dir,
+        std::format(
+            "run --backend {} --runtime-statistics --top Test order.sv -- "
+            "+lyra+stats={} {}",
+            backend, stats_file.string(), act));
+    EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+    return ReadJson(stats_file)["work"].value("ranking visits", -1);
+  };
+  const int unacted = visits("unacted", "");
+  EXPECT_GT(unacted, 0);
+  EXPECT_EQ(visits("acted", "+act"), unacted);
 }
 
 // A counting run also says which procedure each run, each wake, and the run's

@@ -250,7 +250,11 @@ void Runtime::EndResolution() {
   for (ConnectableNet* net : declared_nets_) {
     net->DesignResolved();
   }
+  for (ConnectableNet* net : declared_nets_) {
+    net->Settle();
+  }
   declared_nets_ = {};
+  carried_drives_.DesignResolved();
   // Each scope loads the types of instances its bodies name as it resolves, and
   // once every scope has, each is linked: what it extends and names is a type
   // of instances the whole tree reaches.
@@ -1247,6 +1251,9 @@ void Runtime::RunExecutions(
     running_.store(nullptr, std::memory_order_release);
     if (!ran_in_pass_.insert(&scheduled).second) {
       scheduled.Queue(pass_.held_for_next_pass);
+      if (last_update_placed_ == &scheduled) {
+        last_update_placed_ = nullptr;
+      }
       return false;
     }
     if (noting != nullptr) {

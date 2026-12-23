@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <exception>
 #include <optional>
 #include <span>
@@ -24,6 +23,7 @@
 #include "lyra/runtime/coroutine.hpp"
 #include "lyra/runtime/delay.hpp"
 #include "lyra/runtime/diagnostic.hpp"
+#include "lyra/runtime/fanout.hpp"
 #include "lyra/runtime/interval_accumulator.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/loop_blocks.hpp"
@@ -37,7 +37,6 @@
 #include "lyra/runtime/runtime_process.hpp"
 #include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/scope.hpp"
-#include "lyra/runtime/source_follower.hpp"
 #include "lyra/runtime/timer.hpp"
 #include "lyra/runtime/value_dump.hpp"
 #include "lyra/runtime/vpi_callbacks.hpp"
@@ -241,6 +240,19 @@ void RuntimeEffects::PlaceWoken(
       return;
   }
   UnknownWakePlacement();
+}
+
+void RuntimeEffects::PlaceUpdate(Schedulable& update) {
+  if constexpr (kKeepsStatistics) {
+    KeptWork& kept = TheKeptWork();
+    ++kept.counts.executions_woken;
+    ++kept.WorkOf(update.Context().procedure).woken;
+  }
+  // One that has run lies in no queue.
+  Schedulable*& last = AsRuntime(*this).last_update_placed_;
+  WokenQueueIn(ExecutionContext::OfTheRun().regions)
+      .PlaceAfter(last != nullptr && last->Linked() ? last : nullptr, update);
+  last = &update;
 }
 
 auto RuntimeEffects::WokenQueueIn(RegionSet regions) -> RegionQueue& {
@@ -557,15 +569,10 @@ class TellingAnOccurrence {
 // one event in some order run in that order at each occurrence they wait out.
 // A clocking block's drives land in the order they were made by this (LRM
 // 14.16.2). The callbacks of foreign code an occurrence made due run in that
-// order too, from the place the first of them was reached. Before any of
-// them, every follower the occurrence told writes, in the order told, and
-// what those writes tell is told within the same extent, so that each of them
-// runs after every follower has written and none runs inside a follower's
-// write.
+// order too, from the place the first of them was reached.
 void RuntimeEffects::RunWokenAtTheOccurrence() {
   Runtime& rt = AsRuntime(*this);
-  if (rt.occurrences_being_told_ != 0 ||
-      (rt.followers_told_.empty() && rt.woken_at_the_occurrence_.empty())) {
+  if (rt.occurrences_being_told_ != 0 || rt.woken_at_the_occurrence_.empty()) {
     return;
   }
   RunEachWokenAtTheOccurrence();
@@ -573,14 +580,6 @@ void RuntimeEffects::RunWokenAtTheOccurrence() {
 
 void RuntimeEffects::RunEachWokenAtTheOccurrence() {
   Runtime& rt = AsRuntime(*this);
-  {
-    const TellingAnOccurrence telling(rt.occurrences_being_told_);
-    while (!rt.followers_told_.empty()) {
-      SourceFollower* const follower = rt.followers_told_.front();
-      rt.followers_told_.pop_front();
-      follower->Follow();
-    }
-  }
   while (!rt.woken_at_the_occurrence_.empty()) {
     std::vector<std::variant<Schedulable*, VpiCallbacks*>> woken;
     woken.swap(rt.woken_at_the_occurrence_);
@@ -607,11 +606,6 @@ void RuntimeEffects::RunCallbacksAtTheOccurrence(VpiCallbacks& callbacks) {
   RunWokenAtTheOccurrence();
 }
 
-void RuntimeEffects::FollowAtTheOccurrence(SourceFollower& follower) {
-  AsRuntime(*this).followers_told_.push_back(&follower);
-  RunWokenAtTheOccurrence();
-}
-
 namespace {
 
 // Tells the observer of `membership` that an occurrence reached it, which what
@@ -625,7 +619,7 @@ void Reach(RuntimeEffects& effects, WaitMembership& membership) {
             }
           },
           [&](Reaction* reaction) { reaction->Reached(effects, membership); },
-          [&](SourceFollower* follower) { follower->Reached(effects); },
+          [&](Fanout* fanout) { fanout->Reached(effects); },
           [&](ProgramThreads* program) { program->RootEnded(effects); },
           [&](PropertyEvaluation* evaluation) {
             evaluation->Reached(membership);
@@ -705,18 +699,34 @@ void RuntimeEffects::WakeParkedOn(IntrusiveHList<WaitMembership>& enrolled) {
   }
   WaitMembership* const rest =
       enrolled.ForEachWhile([this](WaitMembership& membership) {
-        std::optional<QueuedByReaching> queued = membership.WokenByReaching();
-        if (!queued.has_value() ||
-            !queued->WakeIfBlocked(WokenQueueIn(queued->Regions()))) {
+        const std::optional<QueuedByReaching> queued =
+            membership.WokenByReaching();
+        if (!queued.has_value()) {
           return false;
         }
-        CountReached();
-        if constexpr (kKeepsStatistics) {
-          KeptWork& kept = TheKeptWork();
-          ++kept.counts.executions_woken;
-          ++kept.WorkOf(queued->Context().procedure).woken;
+        const bool placed = std::visit(
+            Overloaded{
+                [&](Reaction* reaction) {
+                  if (!reaction->WakeIfBlocked(
+                          WokenQueueIn(reaction->Regions()))) {
+                    return false;
+                  }
+                  if constexpr (kKeepsStatistics) {
+                    KeptWork& kept = TheKeptWork();
+                    ++kept.counts.executions_woken;
+                    ++kept.WorkOf(reaction->Context().procedure).woken;
+                  }
+                  return true;
+                },
+                [&](Fanout* fanout) {
+                  fanout->Reached(*this);
+                  return true;
+                }},
+            *queued);
+        if (placed) {
+          CountReached();
         }
-        return true;
+        return placed;
       });
   if (rest != nullptr) {
     TellFrom(enrolled, *rest);

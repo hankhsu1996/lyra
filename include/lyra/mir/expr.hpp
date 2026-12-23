@@ -1146,17 +1146,19 @@ struct CompilationUnit;
 // `net.DriveFrom(object, ...)` -- attaches a driver of the whole of the net
 // that gives it the whole of the object the first of `arguments` is, a
 // borrowed pointer to a variable's cell, to another net or to a reference, of
-// the net's own type, unchanged; `entry` says which it is. A net resolving
-// positions is handed after it the strengths the driver drives a 0 and a 1 at
-// (LRM 28.11); a net with no resolution function has no strength levels (LRM
-// 6.6.7, 28.12), and is handed none.
+// the net's own type, unchanged. A net resolving positions is handed after it
+// the strengths the driver drives a 0 and a 1 at (LRM 28.11); a net with no
+// resolution function has no strength levels (LRM 6.6.7, 28.12), and is handed
+// none.
 [[nodiscard]] inline auto MakeDriveFromCallExpr(
-    ExprId net, std::vector<ExprId> arguments, support::BuiltinFn entry,
-    TypeId void_type) -> Expr {
+    ExprId net, std::vector<ExprId> arguments, TypeId void_type) -> Expr {
   return Expr{
       .data =
           CallExpr{
-              .callee = Direct{.target = entry, .receiver = net},
+              .callee =
+                  Direct{
+                      .target = support::BuiltinFn::kDriveFrom,
+                      .receiver = net},
               .arguments = std::move(arguments)},
       .type = void_type};
 }

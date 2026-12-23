@@ -3,7 +3,6 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -19,8 +18,8 @@
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/bound_members.hpp"
 #include "lyra/runtime/carried_drives.hpp"
+#include "lyra/runtime/fanout.hpp"
 #include "lyra/runtime/observable.hpp"
-#include "lyra/runtime/owned_call.hpp"
 #include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/storage_for.hpp"
@@ -61,28 +60,6 @@ template <BitAddressed T>
 // The scalar a net type contributes at each position (LRM 6.7.1), which
 // arrives at a net's install as the machine integer every runtime scalar is.
 [[nodiscard]] auto NetFillOf(std::int64_t fill) -> value::FourStateBit;
-
-// What decides the value a net shows. It is settled by the time a driver first
-// gives a value (LRM 4.9.1): every driver has attached and every connection
-// has been stated before any does. A net one driver decides has no value
-// apart from what that driver last produced, because every table
-// contributions resolve under leaves a lone one as it stands, its
-// high-impedance positions included (LRM 6.6.1 Table 6-2, 6.6.3 Tables 6-3 and
-// 6-4), strength decides only between drivers (LRM 28.12.1) once the driver
-// gives neither value at high impedance (LRM 28.11), and a net with no
-// resolution function has its one driver's value (LRM 6.6.7). Where that one
-// driver carries the whole of another object of the net's own type unchanged,
-// the net's value is that object's, so the net shows it where it lies and
-// nothing runs to carry it (LRM 23.3.3 has a port connection be a continuous
-// assignment, and LRM 4.8 leaves open when its target sees the update) --
-// unless that object already shows this net, directly or through others, where
-// the one driver decides it. Any other net shows what its contributions resolve
-// to.
-enum class NetDecision : std::uint8_t { kShowsSource, kOneDriver, kResolution };
-
-// Refuses a driver attaching to a net once it is `settled`: every driver
-// attaches while the design resolves, before any gives a value.
-void RequireUnsettled(bool settled);
 
 // Replaces the whole of the value `net` shows, which `shown` holds, by what
 // the one driver deciding it gives, as a whole write of a variable is taken
@@ -328,7 +305,7 @@ struct ContributionId {
 // name its positions resolve under only once one is needed. A driver drives
 // some of the net's positions and gives them whole each time (LRM 10.3.2), so
 // what it hands over is those positions, whatever type it names them by.
-class DrivenNet : public CarriedDriveTarget {
+class DrivenNet : public ConnectedObject {
  public:
   DrivenNet(const DrivenNet&) = delete;
   auto operator=(const DrivenNet&) -> DrivenNet& = delete;
@@ -358,9 +335,9 @@ class DrivenNet : public CarriedDriveTarget {
   // Every position of the value the net shows now.
   [[nodiscard]] virtual auto ShownPositions() const -> NetPositions = 0;
 
-  // Settles what decides the value the net shows, which a net a connection
-  // made one simulated net with it asks as the first of them settles.
-  virtual void SettleDecision() = 0;
+  // Settles whether one driver alone decides the net and which net's value it
+  // shows, once what every net reaches is laid out.
+  virtual void Settle() = 0;
 
  protected:
   DrivenNet();
@@ -386,12 +363,11 @@ struct AttachedDriver {
 // A net (LRM 6.5, 6.6): readable and observable like a `Var<T>` (it extends
 // `Observable`, so a process can wait on it), but never written directly. A
 // value reaches it through a driver, and what it shows is what its drivers
-// determine -- the value of the one driver that decides it, the object that
-// driver carries, what another name of the one simulated net it is part of
-// shows, or what every contribution reaching it resolves to -- published on a
-// real change (LRM 9.4.2). The net owns where each driver's value lies; a
-// driver names its contribution by the identity the net issued, so the storage
-// stays the net's to reorganize.
+// determine -- the value of the one driver that decides it, what another name
+// of the one simulated net it is part of shows, or what every contribution
+// reaching it resolves to -- published on a real change (LRM 9.4.2). The net
+// owns where each driver's value lies; a driver names its contribution by the
+// identity the net issued, so the storage stays the net's to reorganize.
 //
 // A net of an integral type and one of an unpacked aggregate a net type
 // resolves are each a class of their own over what every net resolving
@@ -401,22 +377,11 @@ template <NetValue T>
 class ResolvedNet;
 
 // Where the value a net shows lies, named by a member of the design's bindings
-// -- the kind a variable a continuous assignment drives is (LRM 10.3.2):
-// the net's own value, or, for a net whose one driver carries the whole of
-// another object of its type, that object's, where it lies. A net whose value
-// is another name's of one simulated net names what that one's member names
-// (LRM 23.3.3.7).
-//
-// The member names the net's own value until that driver's turn at time zero,
-// as a net whose driver has given nothing shows (LRM 4.9.1). The turn binds it
-// to the object, so whoever waits on the net waits on the object, and whatever
-// is bound from the net follows (LRM 4.8); an object that already follows the
-// member is never bound to it, and the net is then decided by its driver. A net
-// showing another name's value has no turn to wait for, and is bound to that
-// name's member when it settles. A procedural continuous assignment covering
-// the net is a force of the member onto the net's own value, which first holds
-// what the net showed, so it never reaches the object; its release binds the
-// member back (LRM 10.6.2).
+// -- the kind a variable a continuous assignment drives is (LRM 10.3.2). It
+// names the net's own value from the net's construction on, and another value
+// only where that always shows the same: the one every net a connection made
+// one simulated net with it shows (LRM 23.3.3.7), or the one a drive the run
+// carries keeps it in with others.
 //
 // The member names a value where it lies, as every reference does, and the net
 // holds its own value as `HeldAs` holds it, which reads and takes a value
@@ -425,9 +390,9 @@ template <class HeldAs>
 class NetShowing {
  public:
   NetShowing(
-      Observable& net, WrittenStorage written_to, CarriedDriveTarget& carried,
+      Observable& net, WrittenStorage written_to, ConnectedObject& connected,
       void (*arm_sampling)(Observable& net))
-      : holding_{.reports_to = &net, .written_to = written_to, .carried = &carried, .arm_sampling = arm_sampling},
+      : holding_{.reports_to = &net, .written_to = written_to, .connected = &connected, .arm_sampling = arm_sampling},
         own_{.holder = HeldByNet{&holding_}, .storage = nullptr, .whole = true},
         shown_(own_) {
     shown_.member = &shown_;
@@ -463,113 +428,16 @@ class NetShowing {
     return shown_;
   }
 
-  // The net as a write to it lands.
-  [[nodiscard]] auto WrittenTo() const noexcept -> WrittenStorage {
-    return holding_.written_to;
+  // The net's own value, whatever the member names.
+  [[nodiscard]] auto Own() const noexcept -> const ErasedReference& {
+    return own_;
   }
 
-  // Records, while the design resolves, that a driver of the whole of the net
-  // carries an object, which the net may show once that driver's turn names
-  // what to show.
-  void RecordCarried() {
-    carried_ = true;
-  }
-
-  // Records, while the design resolves, that the net shows the member of
-  // another name of the one simulated net it is part of: a reference to it that
-  // lasts the run, followed as it is bound and forced.
-  void RecordSource(const ErasedReference& source) {
-    source_ = &source;
-    carried_ = false;
-  }
-
-  // What decides the net once its drivers have all attached, `one_driver`
-  // saying whether one driver alone decides it: that driver carries an object,
-  // or the net shows another name, or neither.
-  [[nodiscard]] auto Decide(bool one_driver) const -> NetDecision {
-    if (!one_driver) {
-      return NetDecision::kResolution;
-    }
-    return carried_ || source_ != nullptr ? NetDecision::kShowsSource
-                                          : NetDecision::kOneDriver;
-  }
-
-  // The driver's turn has come at time zero, `covered` saying whether something
-  // covers the net now; answers whether the net shows its source from here on:
-  // `shown`, where its driver carries an object, or else the other name of the
-  // one simulated net it is part of. It does not where that already follows
-  // the net's member: each of a ring of nets is driven whole by the next, the
-  // first of them to take its turn shows the next, and the last showing its
-  // source would show itself. Such a net is decided by its driver as any net
-  // one driver decides, and a force of another in the ring reaches it through
-  // that driver (LRM 10.6.2).
-  [[nodiscard]] auto StartShowingSource(
-      bool covered, const ErasedReference& shown) -> bool {
-    const ErasedReference& source = carried_ ? shown : LiveSource();
-    if (current_runtime().Bound().Follows(source, shown_)) {
-      return false;
-    }
-    source_ = &source;
-    Start(covered);
-    return true;
-  }
-
-  // What the net shows in place of its own value, where it lies now.
-  [[nodiscard]] auto ShownSource() const -> const void* {
-    return LiveSource().storage;
-  }
-
-  // Whether the driver's turn has come.
-  [[nodiscard]] auto Started() const -> bool {
-    return started_;
-  }
-
-  // The net is not to show what its driver's turn had it show from here on:
-  // where it does, its own value takes what it showed, unless a cover holds it
-  // already, and the member names that value for the rest of the run, as a
-  // net that driver decides by giving. Answers whether the driver gives the
-  // net from here on, which it does unless the net shows another name of the
-  // one simulated net it is part of instead (LRM 23.3.3.7).
-  [[nodiscard]] auto FollowSource() -> bool {
-    if (!carried_) {
-      return false;
-    }
-    if (!started_) {
-      return true;
-    }
-    BoundMembers& bound = current_runtime().Bound();
-    if (!bound.Forced(shown_)) {
-      TakeIntoOwn(current_runtime(), Shown());
-    }
-    bound.StopShowing(shown_, own_);
-    return true;
-  }
-
-  // The driver's turn has come: from here on the net shows its source wherever
-  // nothing covers it. `covered` says whether something does now.
-  void Start(bool covered) {
-    started_ = true;
-    if (!covered) {
-      Uncover();
-    }
-  }
-
-  // Nothing covers the net any longer: the member is bound to the source, or
-  // released back to it. The net's own value first takes the source's, as any
-  // write, so whoever waits on the net -- and on nothing else, since only waits
-  // through the member are enrolled there -- is told exactly when what it shows
-  // changed, measured against the value it shows from then on.
-  void Uncover() {
-    BoundMembers& bound = current_runtime().Bound();
-    const bool forced = bound.Forced(shown_);
-    TakeIntoOwn(
-        current_runtime(),
-        forced ? bound.DriverOf(shown_).storage : LiveSource().storage);
-    if (forced) {
-      bound.Release(shown_);
-    } else {
-      bound.Bind(shown_, LiveSource());
-    }
+  // The net shows what `other` does for the whole run, the member of another
+  // name of the one simulated net it is part of. No driver has given yet, so
+  // both show what the one net type they state contributes.
+  void ShowAnotherName(const ErasedReference& other) {
+    current_runtime().Bound().Bind(shown_, other);
   }
 
   // The net's own value takes the value lying at `bytes`, of the net's type,
@@ -582,42 +450,11 @@ class NetShowing {
         [&] { own_value_->AssignBytes(bytes); });
   }
 
-  // Something now covers the net: its own value takes what it showed, and the
-  // member and whatever is bound from it name that, where a covering value then
-  // lands. Each change to the source from then on runs what `follow` makes of
-  // it, so the positions nothing covers go on showing it.
-  void Cover(
-      const std::function<OwnedCall(const ErasedReference& source)>& follow) {
-    BoundMembers& bound = current_runtime().Bound();
-    if (!started_ || bound.Forced(shown_)) {
-      return;
-    }
-    own_value_->AssignBytes(Shown());
-    bound.Force(shown_, own_, follow);
-  }
-
  private:
-  // The source as it names its storage now.
-  [[nodiscard]] auto LiveSource() const -> const ErasedReference& {
-    if (source_ == nullptr) {
-      throw InternalError(
-          "NetShowing: a net shows a source its driver never named");
-    }
-    return *source_;
-  }
-
-  // The net's own value, and the reference to it, which the member is until the
-  // driver's turn and while something covers the net.
   HeldAs* own_value_ = nullptr;
   NetHolding holding_;
   ErasedReference own_;
   ErasedReference shown_;
-  // What the net shows in place of its own value, none until it is named.
-  const ErasedReference* source_ = nullptr;
-  // Whether the net's one driver carries an object, so that what it shows is
-  // named at that driver's turn.
-  bool carried_ = false;
-  bool started_ = false;
 };
 
 // Where one declared net sits in a physical net: the net, and where among that
@@ -745,8 +582,7 @@ class NetName {
 
   // Fixes which names reach the positions this name reaches: no connection
   // joins or cuts them, and no driver attaches, from here on. Each physical
-  // net it reaches settles then, and so does every other name of the simulated
-  // net it is part of, where it is one.
+  // net it reaches settles then.
   void SettleReaches();
 
   // The name whose value this one shows: the one every name of the physical
@@ -763,12 +599,6 @@ class NetName {
   // Where the value this name shows lies, as a member another name showing the
   // same is bound from.
   [[nodiscard]] auto ShownMember() const -> const ErasedReference&;
-
-  // A procedural continuous assignment has come to cover what this name shows,
-  // or has released `released` of its positions (LRM 10.6.2), whichever name
-  // it was made by.
-  virtual void Covered() = 0;
-  virtual void ShowReleased(value::BitPositions released) = 0;
 
   // How many contributions this name's drivers make.
   [[nodiscard]] auto ContributionCount() const -> std::size_t;
@@ -920,10 +750,6 @@ class NetName {
   // telling, since two reaches can be parts of one physical net.
   void ShowReaches(RuntimeEffects& runtime, std::size_t begin, std::size_t end);
 
-  // Settles what decides the value this name shows, which a physical net whose
-  // names are one simulated net asks of every other name as the first settles.
-  void SettleDecision();
-
   // Which of this name's own positions a write of `written` of it lands in,
   // which only the net's type says, and the lists of waits a change of
   // `positions` of them reaches under this name alone, each visited.
@@ -1058,9 +884,8 @@ class PhysicalNet {
   // them as it stands. Where every name is exactly them laid out alike, one
   // name is chosen for every name to show -- the one whose contribution is the
   // only one, so that contribution lands where every name reads it, or else
-  // the first. Where one is chosen, every name other than `asking` then
-  // settles too, before any value it shows moves.
-  void Settle(const NetName& asking);
+  // the first.
+  void Settle();
 
   // What the net type contributes at each of these positions: what it was
   // declared with, or what the drivers last decided, where it retains that.
@@ -1192,19 +1017,17 @@ template <value::LyraValue T>
 template <class Source>
 void VariableRef<T>::DriveFrom(Source* source, base::SourceLocation at) {
   const base::SourceLocationScope bound(at);
-  current_runtime().Bound().ShowFrom(
-      erased_, CarriedObjectOf(source), &TakeWholeValue<T>);
+  current_runtime().Bound().DriveFrom(
+      erased_, CarriedObjectOf(source), kOwnValue<T>);
 }
 
 // The nets a connection has made one simulated net whole (LRM 23.3.3.7) while
 // none of them has a name made: every one of them, and the one a driver
 // reaches, where one does, which is the net every one of them shows -- the
-// first where none does. A second driver makes them need a resolution. Set
-// once the first of them has settled what decides it, which settles the rest.
+// first where none does. A second driver makes them need a resolution.
 struct WholeJoin {
   std::vector<ConnectableNet*> nets;
   ConnectableNet* driven = nullptr;
-  bool settled = false;
 };
 
 // A net as a connection reaches it: the name its positions resolve under. A
@@ -1259,11 +1082,6 @@ class ConnectableNet : public Observable {
     return driven_->ShownMember();
   }
 
-  // Settles what decides the value the net shows.
-  void SettleDecision() {
-    driven_->SettleDecision();
-  }
-
   // Whether a procedural continuous assignment in force covers any of the
   // net's positions (LRM 10.6.2).
   [[nodiscard]] auto Overridden() const -> bool;
@@ -1275,6 +1093,13 @@ class ConnectableNet : public Observable {
   // The design has resolved: every connection and every driver of the net has
   // been stated, so what its name reaches is laid out, where it has one.
   void DesignResolved();
+
+  // The same is so of every net, so the net settles whether one driver alone
+  // decides it and which net's value it shows, before anything of the design
+  // reads, waits on, forces or drives one.
+  void Settle() {
+    driven_->Settle();
+  }
 
   // Visits each list of waits a write of `written` of the net reaches, under
   // every name of the physical nets its positions are. A net with no name is
@@ -1376,11 +1201,6 @@ class ConnectableNet : public Observable {
   // Where no name has been made: whether a driver reaches this net.
   [[nodiscard]] auto DrivenWithoutName() const -> bool;
 
-  // Where no name has been made: this net has settled what decides it, so
-  // every net a connection made one simulated net with it settles too, the
-  // first time any of them does, before any value it shows moves.
-  void SettleJoinedWithoutName();
-
  private:
   // The positions a driver drives: the run of the part it gives that it
   // reaches, within the net.
@@ -1439,12 +1259,11 @@ class ConnectableNet : public Observable {
 
 // What a net resolving positions is, whatever type it shows them as: a name
 // for some positions, the contributions its drivers make to the positions each
-// drives, and the value it shows -- what those positions last resolved to, the
-// object its one driver carries, or what another name of the one simulated
-// net it is part of shows. A procedural continuous assignment may override
-// what the drivers determine (LRM 10.6.2). `Self` is the net, which says how
-// what its positions resolve to is laid into the value it shows and how the
-// positions of a value of its type are read out.
+// drives, and the value it shows -- what those positions last resolved to, or
+// what another name of the one simulated net it is part of shows. A procedural
+// continuous assignment may override what the drivers determine (LRM 10.6.2).
+// `Self` is the net, which says how what its positions resolve to is laid into
+// the value it shows and how the positions of a value of its type are read out.
 //
 // What resolves is not the net. A port connection merging nets and an `alias`
 // each state that positions across several nets are the same physical net
@@ -1472,7 +1291,7 @@ class PositionalNet : public ConnectableNet {
     return showing_.Member();
   }
   // Where a wait on the net enrols: whatever its member names, reached through
-  // the member, so the wait follows it as it is bound and forced.
+  // the member, so the wait follows it to whatever it names later.
   [[nodiscard]] auto ReportsTo() const -> WatchedPlace {
     return WatchedPlace::Through(Member());
   }
@@ -1480,7 +1299,7 @@ class PositionalNet : public ConnectableNet {
   // A sampled read of the net reads what its member names, as a wait on it
   // does, so it is armed through the member (LRM 16.5.1).
   void ArmSampling() {
-    ArmSamplingThrough(Member());
+    Member().ArmSampling();
   }
 
   // Where what the net showed in the Preponed region of the current time slot
@@ -1504,13 +1323,13 @@ class PositionalNet : public ConnectableNet {
   // updated underneath and are what they answer with again once released.
   //
   // What is forced is the physical nets those positions are, so the value
-  // shows under every name reaching them, and whatever shows that value
-  // through a drive of its own follows it from then on instead.
+  // shows under every name reaching them, and under no other a drive kept the
+  // net in one value with.
   auto BeginTakeover(
       std::int64_t level, std::int64_t first, std::int64_t count,
       base::SourceLocation at) -> std::int64_t {
     const base::SourceLocationScope bound(at);
-    current_runtime().Carried().StopShowingBelow(ShowingName().ShownMember());
+    current_runtime().Carried().Unshare(Member());
     return std::int64_t{this->Name().BeginTakeover(
         TakeoverLevelOf(level), PositionsNamed(first, count))};
   }
@@ -1526,7 +1345,7 @@ class PositionalNet : public ConnectableNet {
         !name->EndTakeover(TakeoverLevelOf(level), released)) {
       return;
     }
-    ShowingName().ShowReleased(released);
+    name->Reresolve(current_runtime(), released);
   }
 
   // Fixes, once, what the net's declared net type states, one entry per
@@ -1576,8 +1395,7 @@ class PositionalNet : public ConnectableNet {
   // States, while the design resolves, a driver of the whole of the net that
   // gives it the whole of the object `source` names, of the net's own type,
   // unchanged, giving a 0 at `strength0` and a 1 at `strength1` (LRM 23.3.3,
-  // 10.3). The run carries it, so the design states nothing more of it: where
-  // it alone decides the net, the net shows what the run names at its turn.
+  // 10.3). The run carries it, so the design states nothing more of it.
   template <class Source>
   void DriveFrom(
       Source* source, std::int64_t strength0, std::int64_t strength1,
@@ -1591,8 +1409,7 @@ class PositionalNet : public ConnectableNet {
         [this, index](RuntimeEffects& runtime, const void* bytes) {
           GiveWhole(runtime, index, bytes);
         },
-        CarriedObjectOf(source), showing_.WrittenTo());
-    showing_.RecordCarried();
+        CarriedObjectOf(source));
   }
 
  protected:
@@ -1608,14 +1425,10 @@ class PositionalNet : public ConnectableNet {
       std::int64_t level, std::int64_t generation,
       const value::ConstIntegralView& forced) -> bool {
     NetName& name = this->Name();
-    const bool was_covered = name.Overridden();
     const std::optional<value::BitPositions> spans = name.DriveTakeover(
         TakeoverLevelOf(level), TakeoverGenerationOf(generation), forced);
     if (!spans.has_value()) {
       return false;
-    }
-    if (!was_covered) {
-      ShowingName().Covered();
     }
     name.Reresolve(current_runtime(), *spans);
     return true;
@@ -1637,13 +1450,6 @@ class PositionalNet : public ConnectableNet {
   class NamePart final : public NetName {
    public:
     explicit NamePart(PositionalNet& net) : NetName(net), net_(&net) {
-    }
-
-    void Covered() override {
-      net_->Covered();
-    }
-    void ShowReleased(value::BitPositions released) override {
-      net_->ShowReleased(released);
     }
 
    private:
@@ -1690,14 +1496,20 @@ class PositionalNet : public ConnectableNet {
         const value::ConstIntegralView& enable, std::uint32_t skip) override {
       net_->GiveThreeState(contribution.value, given, enable, skip);
     }
-    auto ShowSource(const ErasedReference& shown) -> bool override {
-      return net_->StartShowingSource(shown);
-    }
-    auto FollowSource() -> bool override {
-      return net_->FollowSource();
-    }
     [[nodiscard]] auto WrittenByOneDesignDriver() -> bool override {
-      return net_->WrittenByOneDesignDriver();
+      return net_->one_driver_ && !net_->DrivenFromProgram();
+    }
+    [[nodiscard]] auto OverridesWrites() -> bool override {
+      return net_->Overridden();
+    }
+    [[nodiscard]] auto Own() -> const ErasedReference& override {
+      return net_->showing_.Own();
+    }
+    [[nodiscard]] auto Type() -> const value::ValueType& override {
+      return net_->Itself().held_.Type();
+    }
+    [[nodiscard]] auto MakeSharedValue() -> SharedValue override {
+      return SharedValue::Like(net_->Itself().held_);
     }
     [[nodiscard]] auto MakeName() -> std::unique_ptr<NetName> override {
       return std::make_unique<NamePart>(*net_);
@@ -1708,7 +1520,7 @@ class PositionalNet : public ConnectableNet {
     [[nodiscard]] auto ShownPositions() const -> NetPositions override {
       return net_->ShownPositions();
     }
-    void SettleDecision() override {
+    void Settle() override {
       net_->Settle();
     }
 
@@ -1829,160 +1641,28 @@ class PositionalNet : public ConnectableNet {
     Itself().ReadPositions(bytes, this->Name().PositionsOf(index));
   }
 
-  // An override has come to cover the net, which has a name since only a name
-  // is covered. A driver keeps its contribution whatever covers it, so only a
-  // net showing the object its driver carries has anything to do: it goes back
-  // to its own storage, so the object is never forced with it, and that
-  // driver's contribution then holds what the object holds, which the cover
-  // keeps following the object (LRM 10.6.2).
-  void Covered() {
-    switch (Decision()) {
-      case NetDecision::kResolution:
-      case NetDecision::kOneDriver:
-        return;
-      case NetDecision::kShowsSource:
-        showing_.Cover([this](const ErasedReference& source) {
-          return OwnedCall([this, &source] {
-            TakeIntoDriverContribution(0, source.storage);
-            this->Name().Reresolve(
-                current_runtime(), {.lsb = 0, .width = this->Count()});
-          });
-        });
-        TakeIntoDriverContribution(0, Itself().OwnBytes());
-        return;
-    }
-  }
-
-  // An override has released `released` of the net's positions, which it
-  // named by the net's name. The object its driver carries is what a net
-  // showing it shows once nothing covers it, from the driver's turn on; before
-  // that it shows what an undriven net does. Any other net shows what its
-  // drivers produced meanwhile (LRM 10.6.2), which their contributions took
-  // while covered.
-  void ShowReleased(value::BitPositions released) {
-    switch (Decision()) {
-      case NetDecision::kShowsSource:
-        if (!this->Overridden() && showing_.Started()) {
-          showing_.Uncover();
-          return;
-        }
-        break;
-      case NetDecision::kResolution:
-      case NetDecision::kOneDriver:
-        break;
-    }
-    this->Name().Reresolve(current_runtime(), released);
-  }
-
-  // The name whose value this net shows, which is what a cover or a release
-  // by this net's name acts on.
-  [[nodiscard]] auto ShowingName() -> NetName& {
-    Settle();
-    return this->Name().ShownBy();
-  }
-
-  // What decides this net, settled the first time it is asked, and moved once
-  // more at its driver's turn where the object that driver carries already
-  // shows the net.
-  [[nodiscard]] auto Decision() -> NetDecision {
-    Settle();
-    return *decision_;
-  }
-
-  // Settles, once, what decides this net: the object its one driver carries,
-  // where that driver alone decides every position of the net and carries one;
-  // otherwise what its contributions resolve to, which positions one
-  // contribution decides show as that contribution is. Where the design made
-  // this net one simulated net with others and the value it shows is
-  // another's, its member is bound to that one's at once: the other's member
-  // names what it shows from its construction on, so nothing waits for a
-  // driver's turn.
+  // Settles whether one driver alone decides every position of this net, and
+  // so what the net shows: every table contributions resolve under leaves a
+  // lone one as it stands, its high-impedance positions included (LRM 6.6.1
+  // Table 6-2, 6.6.3 Tables 6-3 and 6-4), and strength decides only between
+  // drivers (LRM 28.12.1). A net the design made one simulated net with others
+  // shows the value of the one of them that holds it from here on.
   void Settle() {
-    if (decision_.has_value()) {
-      return;
-    }
-    bool one_driver = false;
     if (NetName* const name = this->MadeName(); name != nullptr) {
       name->SettleReaches();
       if (const NetName& shown = name->ShownBy(); &shown != name) {
-        showing_.RecordSource(shown.ShownMember());
-        showing_.Start(false);
+        showing_.ShowAnotherName(shown.ShownMember());
       }
-      one_driver = name->ContributionCount() == 1 && name->FirstOf(0) == 0 &&
-                   name->PositionsOf(0).Count() == this->Count() &&
-                   name->DecidesAlone(0);
-    } else {
-      if (const ErasedReference* const shown = this->MemberShownWithoutName();
-          shown != nullptr) {
-        showing_.RecordSource(*shown);
-        showing_.Start(false);
-      }
-      one_driver = this->DrivenWithoutName();
+      one_driver_ = name->ContributionCount() == 1 && name->FirstOf(0) == 0 &&
+                    name->PositionsOf(0).Count() == this->Count() &&
+                    name->DecidesAlone(0);
+      return;
     }
-    decision_ = showing_.Decide(one_driver);
-    if (this->MadeName() == nullptr) {
-      this->SettleJoinedWithoutName();
+    if (const ErasedReference* const shown = this->MemberShownWithoutName();
+        shown != nullptr) {
+      showing_.ShowAnotherName(*shown);
     }
-  }
-
-  // The turn of this net's drivers has come at time zero. One that may show
-  // what its one driver carries shows `shown` from here on, and that driver has
-  // nothing left to give; one `shown` already shows is decided by that driver
-  // instead.
-  auto StartShowingSource(const ErasedReference& shown) -> bool {
-    switch (Decision()) {
-      case NetDecision::kShowsSource:
-        if (showing_.StartShowingSource(this->Overridden(), shown)) {
-          return true;
-        }
-        decision_ = NetDecision::kOneDriver;
-        return false;
-      case NetDecision::kOneDriver:
-      case NetDecision::kResolution:
-        return false;
-    }
-    throw InternalError("ResolvedNet: unknown net decision");
-  }
-
-  // The net is not to show what its one driver's turn had it show from here
-  // on: it is decided by that driver, whose contribution takes what it showed,
-  // since a release reresolves from it. Answers whether the driver gives the
-  // net from here on.
-  auto FollowSource() -> bool {
-    switch (Decision()) {
-      case NetDecision::kShowsSource: {
-        const void* const shown =
-            showing_.Started() ? showing_.ShownSource() : nullptr;
-        if (!showing_.FollowSource()) {
-          return false;
-        }
-        if (shown != nullptr && this->MadeName() != nullptr) {
-          TakeIntoDriverContribution(0, shown);
-        }
-        decision_ = NetDecision::kOneDriver;
-        return true;
-      }
-      case NetDecision::kOneDriver:
-      case NetDecision::kResolution:
-        return true;
-    }
-    throw InternalError("ResolvedNet: unknown net decision");
-  }
-
-  // Whether what the net shows is written by its one driver alone, a driver
-  // of the design, and by nothing else now. A net one driver decides shows
-  // that driver's value, or the object it carries, which the same holds of;
-  // a resolution folds several, and a procedural continuous assignment
-  // overrides them (LRM 10.6.2).
-  [[nodiscard]] auto WrittenByOneDesignDriver() -> bool {
-    switch (Decision()) {
-      case NetDecision::kShowsSource:
-      case NetDecision::kOneDriver:
-        return !this->Overridden() && !this->DrivenFromProgram();
-      case NetDecision::kResolution:
-        return false;
-    }
-    throw InternalError("ResolvedNet: unknown net decision");
+    one_driver_ = this->DrivenWithoutName();
   }
 
   // The driver of the contribution `index` gives `given`, of which the
@@ -1991,7 +1671,6 @@ class PositionalNet : public ConnectableNet {
   void Give(
       std::uint32_t index, const value::ConstIntegralView& given,
       std::uint32_t skip) {
-    RequireDriverGives();
     if (NetName* const name = this->MadeName(); name != nullptr) {
       value::Extract(name->PositionsOf(index).MutableView(), given, skip);
       name->Gave(current_runtime(), index);
@@ -2009,27 +1688,12 @@ class PositionalNet : public ConnectableNet {
   // net, gives the whole of the value lying at `bytes`, of the net's type.
   void GiveWhole(
       RuntimeEffects& runtime, std::uint32_t index, const void* bytes) {
-    RequireDriverGives();
     if (NetName* const name = this->MadeName(); name != nullptr) {
       TakeIntoDriverContribution(index, bytes);
       name->Gave(runtime, index);
       return;
     }
     showing_.TakeIntoOwn(runtime, bytes);
-  }
-
-  // A driver gives, which it does only where the net does not show the object
-  // it carries: once the net shows it, nothing has anything to give.
-  void RequireDriverGives() {
-    switch (Decision()) {
-      case NetDecision::kShowsSource:
-        throw InternalError(
-            "ResolvedNet: a driver whose net shows the object it carries "
-            "gives, though nothing gives once the net shows it");
-      case NetDecision::kOneDriver:
-      case NetDecision::kResolution:
-        return;
-    }
   }
 
   // The three-state driver of the contribution `index` gives `given` where
@@ -2048,7 +1712,8 @@ class PositionalNet : public ConnectableNet {
       *this, static_cast<ConnectableNet*>(this), driven_,
       &PositionalNet::ArmOwnSampling};
   bool installed_ = false;
-  std::optional<NetDecision> decision_;
+  // Whether one driver alone decides every position, fixed as the net settles.
+  bool one_driver_ = false;
 };
 
 // A net of an integral type, whose positions are its value's bits.
@@ -2330,7 +1995,7 @@ class UnresolvedNet : public Observable {
   // A sampled read of the net reads what its member names, as a wait on it
   // does, so it is armed through the member (LRM 16.5.1).
   void ArmSampling() {
-    ArmSamplingThrough(Member());
+    Member().ArmSampling();
   }
 
   // Where what the net showed in the Preponed region of the current time slot
@@ -2354,15 +2019,15 @@ class UnresolvedNet : public Observable {
   }
 
   // Puts the net under a procedural continuous assignment and takes it back
-  // out (LRM 10.6.2), positions of its value as its type numbers them.
-  // Whatever shows the net's value through a drive of its own follows it from
-  // then on instead.
+  // out (LRM 10.6.2), positions of its value as its type numbers them. What
+  // covers it shows under no other name a drive kept it in one value with.
   auto BeginTakeover(
       std::int64_t level, std::int64_t first, std::int64_t count,
       base::SourceLocation at, TakePositionsOf<T> take_positions = {})
       -> std::int64_t {
     const base::SourceLocationScope bound(at);
-    current_runtime().Carried().StopShowingBelow(Member());
+    current_runtime().Carried().Unshare(Member());
+    StartKeepingContribution();
     if (takeovers_ == nullptr) {
       takeovers_ = std::make_unique<Takeovers<T>>(take_positions);
     }
@@ -2375,16 +2040,10 @@ class UnresolvedNet : public Observable {
       std::int64_t level, std::int64_t generation, const T& value,
       base::SourceLocation at) -> bool {
     const base::SourceLocationScope bound(at);
-    if (takeovers_ == nullptr) {
-      return false;
-    }
-    const bool was_covered = Overridden();
-    if (!takeovers_->Drive(
+    if (takeovers_ == nullptr ||
+        !takeovers_->Drive(
             TakeoverLevelOf(level), TakeoverGenerationOf(generation), value)) {
       return false;
-    }
-    if (!was_covered) {
-      Covered();
     }
     Reresolve(current_runtime());
     return true;
@@ -2405,21 +2064,6 @@ class UnresolvedNet : public Observable {
             TakeoverLevelOf(level), PositionsNamed(first, count))) {
       return;
     }
-    // The object its driver carries is what such a net shows once nothing
-    // covers it, from the driver's turn on; before that it shows what an
-    // undriven net does. Any other shows what its driver produced meanwhile
-    // (LRM 10.6.2), which its contribution took while covered.
-    switch (Decision()) {
-      case NetDecision::kShowsSource:
-        if (!Overridden() && showing_.Started()) {
-          showing_.Uncover();
-          return;
-        }
-        break;
-      case NetDecision::kOneDriver:
-      case NetDecision::kResolution:
-        break;
-    }
     Reresolve(current_runtime());
   }
 
@@ -2431,41 +2075,43 @@ class UnresolvedNet : public Observable {
 
   // Attaches the net's one driver as one that gives it the whole of the object
   // `source` names, of the net's own type, unchanged (LRM 23.3.3, 10.3). The
-  // run carries it, so the design states nothing more of it: the net shows
-  // what the run names at the driver's turn.
+  // run carries it, so the design states nothing more of it.
   template <class Source>
   void DriveFrom(Source* source, base::SourceLocation at) {
     const base::SourceLocationScope bound(at);
     AttachOneDriver();
     current_runtime().Carried().Add(
-        carried_drive_part_, showing_.Member(),
+        connected_part_, showing_.Member(),
         [this](RuntimeEffects& runtime, const void* bytes) {
           GiveWhole(runtime, bytes);
         },
-        CarriedObjectOf(source), showing_.WrittenTo());
-    showing_.RecordCarried();
+        CarriedObjectOf(source));
   }
 
  private:
   friend class UnresolvedNetDriver<T>;
 
-  // This net as the run asks it, at its driver's turn, whether it shows the
-  // object that driver carries.
-  class CarriedDrivePart final : public CarriedDriveTarget {
+  // This net as the drives the run carries reach it.
+  class ConnectedPart final : public ConnectedObject {
    public:
-    explicit CarriedDrivePart(UnresolvedNet& net) : net_(&net) {
+    explicit ConnectedPart(UnresolvedNet& net) : net_(&net) {
     }
 
    private:
-    auto ShowSource(const ErasedReference& shown) -> bool override {
-      return net_->StartShowingSource(shown);
-    }
-    auto FollowSource() -> bool override {
-      return net_->FollowSource();
-    }
     [[nodiscard]] auto WrittenByOneDesignDriver() -> bool override {
-      return net_->driven_.has_value() && !net_->driven_from_program_ &&
-             !net_->Overridden();
+      return net_->driven_.has_value() && !net_->driven_from_program_;
+    }
+    [[nodiscard]] auto OverridesWrites() -> bool override {
+      return net_->Overridden();
+    }
+    [[nodiscard]] auto Own() -> const ErasedReference& override {
+      return net_->showing_.Own();
+    }
+    [[nodiscard]] auto Type() -> const value::ValueType& override {
+      return net_->held_.Type();
+    }
+    [[nodiscard]] auto MakeSharedValue() -> SharedValue override {
+      return SharedValue::Like(net_->held_);
     }
 
     UnresolvedNet* net_;
@@ -2473,7 +2119,6 @@ class UnresolvedNet : public Observable {
 
   // Attaches the net's one driver, whose value starts at the type's default.
   void AttachOneDriver() {
-    RequireUnsettled(decision_.has_value());
     if (driven_.has_value()) {
       NetHasNoResolution();
     }
@@ -2497,31 +2142,6 @@ class UnresolvedNet : public Observable {
                   [&] { to.shown->AssignBytes(bytes); });
             }},
         Landing());
-  }
-
-  // An override has come to cover the net. Its one driver gave what the net
-  // shows, which its contribution now holds, so that what it gives from here
-  // on shows wherever the override holds no position (LRM 10.6.2). One showing
-  // the object its driver carries goes back to its own storage, so the object
-  // is never forced with it; the driver's contribution then holds what the
-  // object holds, and the cover keeps it following the object.
-  void Covered() {
-    switch (Decision()) {
-      case NetDecision::kResolution:
-        return;
-      case NetDecision::kOneDriver:
-        TakeIntoDriverContribution(held_.Bytes());
-        return;
-      case NetDecision::kShowsSource:
-        showing_.Cover([this](const ErasedReference& source) {
-          return OwnedCall([this, &source] {
-            TakeIntoDriverContribution(source.storage);
-            Reresolve(current_runtime());
-          });
-        });
-        TakeIntoDriverContribution(held_.Bytes());
-        return;
-    }
   }
 
   // Sets the one driver's contribution to the value lying at `bytes`, of the
@@ -2551,76 +2171,34 @@ class UnresolvedNet : public Observable {
         });
   }
 
-  // What decides this net, settled the first time it is asked: its one driver
-  // wherever it has one, or the object that driver carries, until the driver's
-  // turn finds that object already showing the net.
-  [[nodiscard]] auto Decision() -> NetDecision {
-    if (!decision_.has_value()) {
-      decision_ = showing_.Decide(driven_.has_value());
-    }
-    return *decision_;
-  }
-
-  // The turn of this net's driver has come at time zero. A net that may show
-  // what its driver carries shows `shown` from here on, and the driver has
-  // nothing left to give; one `shown` already shows is decided by the driver
-  // instead.
-  auto StartShowingSource(const ErasedReference& shown) -> bool {
-    switch (Decision()) {
-      case NetDecision::kShowsSource:
-        if (showing_.StartShowingSource(Overridden(), shown)) {
-          return true;
-        }
-        decision_ = NetDecision::kOneDriver;
-        return false;
-      case NetDecision::kOneDriver:
-      case NetDecision::kResolution:
-        return false;
-    }
-    throw InternalError("UnresolvedNet: unknown net decision");
-  }
-
-  // The net is not to show what its driver's turn had it show from here on: it
-  // is decided by that driver. A cover kept the driver's value following what
-  // it showed, and an uncovered net's own value takes what it showed. Answers
-  // whether the driver gives the net from here on.
-  auto FollowSource() -> bool {
-    switch (Decision()) {
-      case NetDecision::kShowsSource:
-        if (!showing_.FollowSource()) {
-          return false;
-        }
-        decision_ = NetDecision::kOneDriver;
-        return true;
-      case NetDecision::kOneDriver:
-      case NetDecision::kResolution:
-        return true;
-    }
-    throw InternalError("UnresolvedNet: unknown net decision");
-  }
-
+  // Whether a procedural continuous assignment in force covers any of the net
+  // (LRM 10.6.2).
   [[nodiscard]] auto Overridden() const -> bool {
-    return takeovers_ != nullptr && takeovers_->Shows();
+    return takeovers_ != nullptr && takeovers_->Holds();
   }
 
-  // Where a write of the net's one driver lands. Where a sampled read reads the
-  // net, it lands in the driver's contribution, which the net then shows as a
+  // Whether what the one driver gives is kept apart from what the net shows:
+  // where something may cover it, so that it shows again once released (LRM
+  // 10.6.2), and where a sampled read reads the net, which then shows it as a
   // whole, keeping what it showed (LRM 16.5.1).
-  [[nodiscard]] auto Landing() -> DriverLanding<T> {
-    switch (Decision()) {
-      case NetDecision::kResolution:
-        return Contributing<T>{.contribution = &DriverValue()};
-      case NetDecision::kOneDriver:
-        if (Overridden() || this->Sampled()) {
-          return Contributing<T>{.contribution = &DriverValue()};
-        }
-        return Showing<T>{.shown = &held_, .watched = this->HasEnrolled()};
-      case NetDecision::kShowsSource:
-        throw InternalError(
-            "UnresolvedNet: a driver whose net shows the object it carries "
-            "gives, though nothing gives once the net shows it");
+  [[nodiscard]] auto KeepsContribution() const -> bool {
+    return Overridden() || this->Sampled();
+  }
+
+  // Has what the one driver gives kept apart from here on. Until then the net
+  // shows what that driver gave last, so its contribution starts from there.
+  void StartKeepingContribution() {
+    if (driven_.has_value() && !KeepsContribution()) {
+      TakeIntoDriverContribution(held_.Bytes());
     }
-    throw InternalError("UnresolvedNet: unknown net decision");
+  }
+
+  // Where a write of the net's one driver lands.
+  [[nodiscard]] auto Landing() -> DriverLanding<T> {
+    if (KeepsContribution()) {
+      return Contributing<T>{.contribution = &DriverValue()};
+    }
+    return Showing<T>{.shown = &held_, .watched = this->HasEnrolled()};
   }
 
   void SetDriver(RuntimeEffects& runtime, const T& value) {
@@ -2695,6 +2273,7 @@ class UnresolvedNet : public Observable {
   // 6-7).
   static void ArmOwnSampling(Observable& net) {
     auto& self = static_cast<UnresolvedNet&>(net);
+    self.StartKeepingContribution();
     const value::ValueType& type = self.held_.Type();
     if (current_runtime().Now() != 0) {
       self.Observable::ArmSampling(type, self.held_.Bytes());
@@ -2706,7 +2285,7 @@ class UnresolvedNet : public Observable {
   }
 
   NetShowing<HeldAs> showing_{
-      *this, static_cast<Observable*>(this), carried_drive_part_,
+      *this, static_cast<Observable*>(this), connected_part_,
       &UnresolvedNet::ArmOwnSampling};
   // What the net shows where nothing drives it, its type's default.
   T nondriving_{};
@@ -2714,8 +2293,7 @@ class UnresolvedNet : public Observable {
   // Whether the net's one driver belongs to a program, whose continuous
   // assignments update their targets in the reactive region set (LRM 24.3.1).
   bool driven_from_program_ = false;
-  std::optional<NetDecision> decision_;
-  CarriedDrivePart carried_drive_part_{*this};
+  ConnectedPart connected_part_{*this};
   // The procedural continuous assignments the net has been put under (LRM
   // 10.6.2), absent until the first one starts.
   std::unique_ptr<Takeovers<T>> takeovers_;

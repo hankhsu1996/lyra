@@ -8,13 +8,16 @@
 // woke, so each sees what the assignment drives as it was before the change,
 // whatever drives its operand: a net, a variable a continuous assignment
 // drives, or a variable a procedure writes. Two assignments of one variable
-// are two such processes, and Lyra evaluates them in the order they are
-// written, so a sample at the change of the first sees the second as it was
-// and a sample at the change of the second sees the first as it is after,
-// whatever the other's target is -- a net another assignment also drives
-// included -- and whether or not the procedure's write is the last before it
-// stops; a callback on the first sees the second as it was, and a write of the
-// first from foreign code leaves the second alone.
+// are two such processes. Lyra evaluates first those whose target something
+// acts on -- a sample or a callback watching it, another assignment driving it
+// -- in the order they are written where that is so from the start and in the
+// order it came to be so otherwise, and then every other. So a sample at the
+// change of the first sees the second as it was, and a sample at the change of
+// the second sees the first as it is after where another assignment drives the
+// first too, and as it was where nothing acts on it, whether or not the
+// procedure's write is the last before it stops. A callback on the first sees
+// the second as it was, and a write of the first from foreign code leaves the
+// second alone.
 `timescale 1ns / 1ns
 
 module Top;
@@ -76,6 +79,17 @@ module Top;
   on_the_second sampled_second = new;
   initial #1 g = 1'b1;
 
+  // The sample on the second, the first a net nothing acts on.
+  logic h = 1'b0;
+  wire h1;
+  logic h2;
+  assign h1 = h;
+  assign h2 = h;
+  covergroup on_the_second_beside_a_plain_net @(posedge h2);
+    first_at_the_rise: coverpoint h1 {bins zero = {1'b0};}
+  endgroup
+  on_the_second_beside_a_plain_net sampled_beside_a_plain_net = new;
+
   logic [7:0] d = 8'd0;
   logic [7:0] d1, d2;
   assign d1 = d;
@@ -96,7 +110,11 @@ module Top;
     c = 1'b1;
     f = 1'b1;
     e = 1'b1;
+    h = 1'b1;
     #1;
+    if (h1 !== 1'b1) $fatal(1, "h1 is %b, expected 1", h1);
+    if (sampled_beside_a_plain_net.first_at_the_rise.get_inst_coverage() != 100.0)
+      $fatal(1, "h1 at the rise of h2 was not sampled at 0");
     if (sampled_beside_a_net.net_at_the_rise.get_inst_coverage() != 100.0)
       $fatal(1, "f2 at the rise of f1 was not sampled at 0");
     if (sampled_second.first_at_the_rise.get_inst_coverage() != 100.0)

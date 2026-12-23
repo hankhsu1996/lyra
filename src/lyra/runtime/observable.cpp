@@ -14,11 +14,13 @@
 #include <span>
 #include <tuple>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "lyra/base/function_ref.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/runtime/fanout.hpp"
 #include "lyra/runtime/interval_accumulator.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
@@ -31,7 +33,6 @@
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/scope_exit.hpp"
-#include "lyra/runtime/source_follower.hpp"
 #include "lyra/runtime/time_slot.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/wait.hpp"
@@ -307,23 +308,42 @@ void Observable::InstallRare(std::unique_ptr<RareWriteState> rare) {
   TheExtension().rare = std::move(rare);
 }
 
+// The updates are enrolled ahead of every reaction, so the walk queues them
+// first, each ahead of what the queue holds, and what is left once it meets a
+// reaction is reactions, pushed onto the queue's back one after another.
 void Observable::WakeReachedAlone() {
   if constexpr (kKeepsStatistics) {
     ++TheKeptWork().counts.changes_told;
   }
-  // Only a membership through which being reached alone places something of
-  // design code in a queue is enrolled here, so each is placed in that one.
+  RuntimeEffects& effects = current_runtime();
+  WaitMembership* const first_reaction =
+      reached_alone_.ForEachWhile([&](WaitMembership& membership) {
+        auto* const update = membership.observer.GetIf<Fanout>();
+        if (update == nullptr) {
+          return false;
+        }
+        if constexpr (kKeepsStatistics) {
+          ++TheKeptWork().counts.memberships_reached;
+        }
+        update->Reached(effects);
+        return true;
+      });
+  if (first_reaction == nullptr) {
+    return;
+  }
+  // Only what being reached alone places in a queue of design code is enrolled
+  // here, so each is placed in that one.
   IntrusiveList<Schedulable>::BackInserter woken =
-      current_runtime().WokenQueueIn(kRegionsOfReachedAlone).PlaceInOrder();
-  reached_alone_.ForEach([&](WaitMembership& membership) {
-    QueuedByReaching queued = *membership.WokenByReaching();
-    const bool was_woken = queued.ReachedAlone(woken);
+      effects.WokenQueueIn(kRegionsOfReachedAlone).PlaceInOrder();
+  reached_alone_.ForEachFrom(*first_reaction, [&](WaitMembership& membership) {
+    Reaction& reaction = *membership.observer.GetIf<Reaction>();
+    const bool was_woken = reaction.ReachedAlone(woken);
     if constexpr (kKeepsStatistics) {
       KeptWork& kept = TheKeptWork();
       ++kept.counts.memberships_reached;
       if (was_woken) {
         ++kept.counts.executions_woken;
-        ++kept.WorkOf(queued.Context().procedure).woken;
+        ++kept.WorkOf(reaction.Context().procedure).woken;
       }
     }
   });
@@ -478,26 +498,40 @@ void Observable::TellIntervalChange(
 }
 
 void Observable::Enrol(const VariablePart& part, WaitMembership& membership) {
-  membership.enrolled_as = NextEnrolment();
+  const std::optional<QueuedByReaching> queued = membership.WokenByReaching();
+  // The names a change gives are given before what else it wakes runs, so an
+  // update is told ahead of every other wait, enrolled as less than any count
+  // handed out.
+  const bool is_an_update =
+      queued.has_value() && std::holds_alternative<Fanout*>(*queued);
+  membership.enrolled_as = is_an_update ? 0 : NextEnrolment();
+  // An update is of the design's own drives, so it runs where design code does.
+  const auto runs_in = Overloaded{
+      [](const Reaction* reaction) { return reaction->Regions(); },
+      [](const Fanout* fanout) { return fanout->Context().regions; }};
   const bool reached_alone =
-      membership.woken_by_reaching && part.path.IsWhole() &&
-      !part.run.has_value() && !support::IsAnEdge(membership.edge) &&
-      !ToldPerInterval(membership) &&
-      membership.WokenByReaching()->Regions() == kRegionsOfReachedAlone;
-  if (reached_alone && (extension_ == nullptr || !extension_->HoldsWaits())) {
-    reached_alone_.PushBack(membership);
-    return;
+      queued.has_value() && part.path.IsWhole() && !part.run.has_value() &&
+      !support::IsAnEdge(membership.edge) && !ToldPerInterval(membership) &&
+      std::visit(runs_in, *queued) == kRegionsOfReachedAlone;
+  IntrusiveHList<WaitMembership>* waits = &reached_alone_;
+  if (!reached_alone || (extension_ != nullptr && extension_->HoldsWaits())) {
+    // Every wait enrolled before this one goes in ahead of it. Nothing walks
+    // what is reached alone while a wait enrols, since walking it runs nothing
+    // that could enrol one.
+    Extension& extension = TheExtension();
+    extension.root.whole.For(support::EventEdge::kAnyChange)
+        .Append(reached_alone_);
+    waits = &EnrolledAt(part, membership.edge);
+    if (ToldPerInterval(membership) && extension.accumulator == nullptr) {
+      extension.accumulator = std::make_unique<IntervalAccumulator>();
+      extension.accumulator->place = this;
+    }
   }
-  // Every wait enrolled before this one goes ahead of it. Nothing walks what
-  // is reached alone while a wait enrols, since walking it runs nothing that
-  // could enrol one.
-  Extension& extension = TheExtension();
-  extension.root.whole.For(support::EventEdge::kAnyChange)
-      .Append(reached_alone_);
-  EnrolledAt(part, membership.edge).PushBack(membership);
-  if (ToldPerInterval(membership) && extension.accumulator == nullptr) {
-    extension.accumulator = std::make_unique<IntervalAccumulator>();
-    extension.accumulator->place = this;
+  // A list holds its waits by what each was enrolled as.
+  if (membership.enrolled_as == 0) {
+    waits->PushFront(membership);
+  } else {
+    waits->PushBack(membership);
   }
 }
 
@@ -678,6 +712,10 @@ void Observable::ArmSampling(
   type.Assign(live, shown.Bytes());
 }
 
+void Observable::AnswerPreponed(const void* preponed, SimTime now) {
+  extension_->preponed->Answer(preponed, now);
+}
+
 namespace {
 
 // What a sampled read of the place lying at `live` answers before anything
@@ -707,53 +745,50 @@ auto Observable::Preponed(const void* live, SimTime now) const -> const void* {
   return PreponedBeforeArming(live);
 }
 
-auto Observable::EveryEnrolled() -> std::vector<Enrolled> {
-  std::vector<Enrolled> enrolled;
-  const auto collect_one = [&](const VariablePart& part) {
-    return [&enrolled, part](WaitMembership& membership) {
-      enrolled.push_back({.part = part, .membership = &membership});
-    };
+void Observable::ForEachEnrolled(
+    base::FunctionRef<void(const VariablePart&, WaitMembership&)> visit) {
+  const auto visit_at = [&](const VariablePart& part) {
+    return
+        [&visit, part](WaitMembership& membership) { visit(part, membership); };
   };
-  const auto collect = [&](const PartPath& path, Node& node) {
+  const auto visit_node = [&](const PartPath& path, Node& node) {
     const auto every_edge = [](support::EventEdge) { return true; };
     node.whole.Waits().ForEach(
-        every_edge,
-        collect_one(VariablePart{.path = path, .run = std::nullopt}));
+        every_edge, visit_at(VariablePart{.path = path, .run = std::nullopt}));
     if (node.runs != nullptr) {
       node.runs->ForEachPosition(
           [&](std::int64_t position, const PartWaits& waits) {
             waits.ForEach(
                 every_edge,
-                collect_one(
+                visit_at(
                     VariablePart{
                         .path = path,
                         .run = PositionRun{.first = position, .count = 1}}));
           });
       for (auto& [run, waits] : node.runs->by_run) {
         waits.Waits().ForEach(
-            every_edge, collect_one(VariablePart{.path = path, .run = run}));
+            every_edge, visit_at(VariablePart{.path = path, .run = run}));
       }
     }
   };
-  const auto collect_under = [&](const auto& self, const PartPath& parent,
-                                 Children* children) -> void {
+  const auto visit_under = [&](const auto& self, const PartPath& parent,
+                               Children* children) -> void {
     if (children == nullptr) {
       return;
     }
     for (auto& [step, node] : children->by_step) {
       const PartPath path = parent.Join(PartPath::Child(step));
-      collect(path, node);
+      visit_node(path, node);
       self(self, path, node.children.get());
     }
   };
   const PartPath whole{};
   reached_alone_.ForEach(
-      collect_one(VariablePart{.path = whole, .run = std::nullopt}));
+      visit_at(VariablePart{.path = whole, .run = std::nullopt}));
   if (extension_ != nullptr) {
-    collect(whole, extension_->root);
-    collect_under(collect_under, whole, extension_->root.children.get());
+    visit_node(whole, extension_->root);
+    visit_under(visit_under, whole, extension_->root.children.get());
   }
-  return enrolled;
 }
 
 void Observable::ForEachWaitListReachedBy(

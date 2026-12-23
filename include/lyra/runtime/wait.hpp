@@ -24,8 +24,6 @@ namespace lyra::runtime {
 struct Activation;
 class Awaiter;
 struct ErasedReference;
-struct ExecutionContext;
-class RegionQueue;
 class RuntimeEffects;
 
 // What reached a wait since it last began while what waits there was not
@@ -131,23 +129,22 @@ class Stopping {
 class CallbackWatch;
 class DumpWatch;
 class ProgramThreads;
+class Fanout;
 class PropertyEvaluation;
 class Reaction;
-class SourceFollower;
 class WatchingAwaiter;
 
 // What is enrolled on a place to be told of what happens there: the awaiter of
 // a wait, told so that the execution parked on it may be woken; a static
 // process whose body stops only at the head of its loop, told directly, since
-// the wait it subscribed once is the only thing it ever waits on; a sampled
-// value, which wakes nothing; what keeps forced storage showing its source,
-// which wakes nothing either; a program, told as each of its initial
-// procedures ends, which ends the rest of its threads at once once they all
-// have (LRM 24.3); an expect statement's evaluation, told of each tick of its
-// clock and each change its disable condition reads, which wakes nothing
-// either (LRM 16.17); a value dump recording the place, which wakes nothing
-// and records the change at the end of the time step (LRM 21.7.1.4); or a
-// callback foreign code placed on the place, told of each write as it lands
+// the wait it subscribed once is the only thing it ever waits on; the drives
+// that give the place to others, whose update a change queues; a program, told
+// as each of its initial procedures ends, which ends the rest of its threads
+// at once once they all have (LRM 24.3); an expect statement's evaluation, told
+// of each tick of its clock and each change its disable condition reads, which
+// wakes nothing (LRM 16.17); a value dump recording the place, which wakes
+// nothing and records the change at the end of the time step (LRM 21.7.1.4); or
+// a callback foreign code placed on the place, told of each write as it lands
 // and called at the occurrence (LRM 38.36.1).
 //
 // One is held for every place every waiting process watches, so it takes one
@@ -158,7 +155,7 @@ class WatchingAwaiter;
 class Observer {
  public:
   using Kind = std::variant<
-      WatchingAwaiter*, Reaction*, SourceFollower*, ProgramThreads*,
+      WatchingAwaiter*, Reaction*, Fanout*, ProgramThreads*,
       PropertyEvaluation*, DumpWatch*, CallbackWatch*>;
 
   Observer() = default;
@@ -217,9 +214,9 @@ enum class WritesTold : std::uint8_t {
 
 // What decides whether reaching a membership is an event for its wait
 // (LRM 9.4.2), and the member of a scope the place was reached through, where
-// it was reached through a reference bound into one (LRM 23.3.3): a force on
-// that member makes it name other storage (LRM 10.6.2), and what was enrolled
-// through it is then enrolled there.
+// it was reached through a reference bound into one (LRM 23.3.3): where that
+// member comes to name other storage, what was enrolled through it is enrolled
+// there.
 //
 // A membership holds one of the two at most nearly always -- nearly every wait
 // on a net is reached through a member and decided by being reached -- so the
@@ -279,36 +276,24 @@ class DecidingAndThrough {
 
 // What being reached alone puts in a queue, where that is all reaching a
 // membership decides for its observer: a reaction its wait tells, or the update
-// of a drive the run carries, which a follower of the drive's object queues.
-// Either is placed in the queue of the active region of its region set, once
-// however often it is reached before it runs, and placing it asks nothing of
-// the occurrence. Its operations are defined where both are whole.
-class QueuedByReaching {
- public:
-  explicit QueuedByReaching(Reaction& reaction) noexcept : queued_(&reaction) {
-  }
-  explicit QueuedByReaching(SourceFollower& follower) noexcept
-      : queued_(&follower) {
-  }
+// of the drives that give an object to others, which runs ahead of every
+// reaction. Either is placed in the queue of the active region of its region
+// set, once however often it is reached before it runs, and placing it asks
+// nothing of the occurrence.
+using QueuedByReaching = std::variant<Reaction*, Fanout*>;
 
-  // The region set it runs in.
-  [[nodiscard]] auto Regions() const -> RegionSet;
-
-  // What it runs in.
-  [[nodiscard]] auto Context() const -> ExecutionContext;
-
-  // Reached alone by one occurrence among those of several memberships, all
-  // placed into one queue through `woken` in turn: placed, where it waits to
-  // be reached. Answers whether it was.
-  auto ReachedAlone(IntrusiveList<Schedulable>::BackInserter& woken) -> bool;
-
-  // The same, placed into `woken_into`, the queue of the active region of its
-  // region set, which asks nothing that calls out. Where it was not placed,
-  // nothing of it changed, and the occurrence is told it as every other is.
-  auto WakeIfBlocked(RegionQueue& woken_into) -> bool;
-
- private:
-  std::variant<Reaction*, SourceFollower*> queued_;
+// What an occurrence reaching a membership does with what observes there, where
+// the observer settles it as it enrols: places it in a queue, being reached
+// deciding that alone, which is what nearly every occurrence meets; runs it at
+// the occurrence, before whatever made that goes on, where it reads or writes
+// in the middle of a change of what a member names -- a callback from foreign
+// code (LRM 38.36.1), or what is woken there, as a covergroup's clocking event
+// samples it (LRM 19.3); or anything else, which the observer is told of and
+// answers for itself.
+enum class WhenReached : std::uint8_t {
+  kTold,
+  kQueued,
+  kRunAtTheOccurrence,
 };
 
 // One place an observer watches: an observable, a join, a `wait fork`
@@ -323,9 +308,10 @@ struct WaitMembership : IntrusiveListNode<WaitMembership> {
 
   DecidingAndThrough deciding_and_through;
 
-  // When it was enrolled, as a count no earlier enrolment reached: a part's
-  // waits, kept apart by edge, are told in this order. The order is the
-  // tool's (LRM 4.7), so a count that wraps in a run long enough to enrol
+  // When it was enrolled, as a count no earlier enrolment reached, and zero for
+  // the update of the drives the run carries, which goes ahead of every other:
+  // a part's waits, kept apart by edge, are told in this order. The order is
+  // the tool's (LRM 4.7), so a count that wraps in a run long enough to enrol
   // four billion waits only tells some of them in another order.
   std::uint32_t enrolled_as = 0;
 
@@ -339,12 +325,9 @@ struct WaitMembership : IntrusiveListNode<WaitMembership> {
 
   WritesTold told = WritesTold::kEach;
 
-  // Whether being reached is all this decides for what it tells, and being
-  // reached places that in a queue -- a reaction, or the update a follower
-  // queues -- which is what nearly every occurrence meets. Each of those is
-  // fixed once the membership is enrolled, so this is answered then, and an
+  // Fixed once the membership is enrolled, so it is answered then, and an
   // occurrence asks it alone.
-  bool woken_by_reaching = false;
+  WhenReached when_reached = WhenReached::kTold;
 
   // Whether it is the last of the memberships a reaction's wait holds, which
   // lie in a row, so the reaction finds where they end by it rather than by a
@@ -356,23 +339,36 @@ struct WaitMembership : IntrusiveListNode<WaitMembership> {
   [[nodiscard]] auto WokenByReaching() const noexcept
       -> std::optional<QueuedByReaching> {
     using Queued = std::optional<QueuedByReaching>;
-    if (!woken_by_reaching) {
-      return std::nullopt;
+    switch (when_reached) {
+      case WhenReached::kTold:
+      case WhenReached::kRunAtTheOccurrence:
+        return std::nullopt;
+      case WhenReached::kQueued:
+        break;
     }
     return std::visit(
         Overloaded{
-            [](Reaction* reaction) -> Queued {
-              return QueuedByReaching(*reaction);
-            },
-            [](SourceFollower* follower) -> Queued {
-              return QueuedByReaching(*follower);
-            },
+            [](Reaction* reaction) -> Queued { return reaction; },
+            [](Fanout* fanout) -> Queued { return fanout; },
             [](WatchingAwaiter*) -> Queued { return std::nullopt; },
             [](ProgramThreads*) -> Queued { return std::nullopt; },
             [](PropertyEvaluation*) -> Queued { return std::nullopt; },
             [](DumpWatch*) -> Queued { return std::nullopt; },
             [](CallbackWatch*) -> Queued { return std::nullopt; }},
         observer.Get());
+  }
+
+  // Whether what observes here, reached through a member, runs at the
+  // occurrence it waits for.
+  [[nodiscard]] auto RunsAtTheOccurrence() const noexcept -> bool {
+    switch (when_reached) {
+      case WhenReached::kTold:
+      case WhenReached::kQueued:
+        return false;
+      case WhenReached::kRunAtTheOccurrence:
+        return true;
+    }
+    std::unreachable();
   }
 };
 

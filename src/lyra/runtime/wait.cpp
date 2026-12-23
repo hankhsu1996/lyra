@@ -21,7 +21,6 @@
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/schedulable.hpp"
-#include "lyra/runtime/source_follower.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/var.hpp"
 #include "lyra/support/region.hpp"
@@ -30,42 +29,51 @@ namespace lyra::runtime {
 
 namespace {
 
-// Whether `observer`, enrolling now, runs at the occurrence it waits for,
-// before whatever made it occur goes on: a callback from foreign code (LRM
-// 38.36.1), or a reaction or an execution woken there, as a covergroup's
-// clocking event samples it (LRM 19.3). The rest are woken into a queue, or
-// read what a time slot settled on.
-auto RunsAtTheOccurrence(RuntimeEffects& effects, Observer observer) -> bool {
-  const auto woken_there = [](WakePlacement wake) {
+// What an occurrence does with `observer`, which enrols now at a place reached
+// and decided as `how` says. Where a waiter runs is asked of the run only for
+// one reached through a member, since only a member's name is ever kept with
+// others.
+auto WhenReachedOf(Observer observer, const DecidingAndThrough& how)
+    -> WhenReached {
+  const auto woken_at = [](WakePlacement wake) {
     switch (wake) {
       case WakePlacement::kActiveRegion:
       case WakePlacement::kObservedRegion:
-        return false;
+        return WhenReached::kTold;
       case WakePlacement::kAtTheOccurrence:
-        return true;
+        return WhenReached::kRunAtTheOccurrence;
     }
     std::unreachable();
   };
   return std::visit(
       Overloaded{
           [&](const WatchingAwaiter*) {
-            const Runner* const running = effects.RunningExecution();
-            return running != nullptr && woken_there(running->Context().wake);
+            if (how.Through() == nullptr) {
+              return WhenReached::kTold;
+            }
+            const Runner* const running = current_runtime().RunningExecution();
+            return running != nullptr ? woken_at(running->Context().wake)
+                                      : WhenReached::kTold;
           },
-          [](const Reaction* reaction) { return !reaction->WokenIntoAQueue(); },
-          [](const CallbackWatch*) { return true; },
-          [](const SourceFollower*) { return false; },
-          [](const ProgramThreads*) { return false; },
-          [](const PropertyEvaluation*) { return false; },
-          [](const DumpWatch*) { return false; }},
+          [&](const Reaction* reaction) {
+            if (!reaction->WokenIntoAQueue()) {
+              return WhenReached::kRunAtTheOccurrence;
+            }
+            return how.Deciding() != nullptr ? WhenReached::kTold
+                                             : WhenReached::kQueued;
+          },
+          [](const CallbackWatch*) { return WhenReached::kRunAtTheOccurrence; },
+          [](const Fanout*) { return WhenReached::kQueued; },
+          [](const ProgramThreads*) { return WhenReached::kTold; },
+          [](const PropertyEvaluation*) { return WhenReached::kTold; },
+          [](const DumpWatch*) { return WhenReached::kTold; }},
       observer.Get());
 }
 
 }  // namespace
 
 // A waiter run at the occurrence watching what a member names reads it before
-// any drive gives it onward, so whatever shows the same storage through a drive
-// of its own stops.
+// any drive gives it onward, so the name is kept apart from any other.
 void EnrolOnPlace(
     WaitMembership& membership, Observer observer, WritesTold told,
     const Trigger& watched) {
@@ -78,28 +86,11 @@ void EnrolOnPlace(
   membership.told = told;
   membership.edge = watched.edge;
   membership.deciding_and_through.Hold(watched.observation, watched.through);
-  membership.woken_by_reaching =
-      membership.deciding_and_through.Deciding() == nullptr &&
-      std::visit(
-          Overloaded{
-              [](const Reaction* reaction) {
-                return reaction->WokenIntoAQueue();
-              },
-              [](const SourceFollower* follower) {
-                return follower->WokenIntoAQueue();
-              },
-              [](const WatchingAwaiter*) { return false; },
-              [](const ProgramThreads*) { return false; },
-              [](const PropertyEvaluation*) { return false; },
-              [](const DumpWatch*) { return false; },
-              [](const CallbackWatch*) { return false; }},
-          observer.Get());
+  membership.when_reached =
+      WhenReachedOf(observer, membership.deciding_and_through);
   watched.observable->Enrol(watched.part, membership);
-  if (watched.through != nullptr && watched.through->member != nullptr) {
-    RuntimeEffects& effects = current_runtime();
-    if (RunsAtTheOccurrence(effects, observer)) {
-      effects.Carried().WatchedAtTheOccurrence(*watched.through);
-    }
+  if (watched.through != nullptr && membership.RunsAtTheOccurrence()) {
+    current_runtime().Carried().Unshare(*watched.through);
   }
 }
 

@@ -789,13 +789,11 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
                             kWrites(BuiltinFn::kOpenForWrite),
                         }));
   // A net is never written: it is installed with what its net type states,
-  // driven, told what its one driver carries, and joined to another (LRM 6.5,
-  // 6.6, 23.3.3.7).
+  // driven, given the whole of an object by a drive the run carries, and joined
+  // to another (LRM 6.5, 6.6, 23.3.3.7).
   static constexpr auto kNetAccesses = JoinedAccesses(
       kStorageAccesses, std::to_array<LibraryAccess>({
-                            kWrites(BuiltinFn::kDriveFromVariable),
-                            kWrites(BuiltinFn::kDriveFromNet),
-                            kWrites(BuiltinFn::kDriveFromReference),
+                            kWrites(BuiltinFn::kDriveFrom),
                         }));
   static constexpr auto kResolvedNetAccesses = JoinedAccesses(
       kNetAccesses, std::to_array<LibraryAccess>({
@@ -847,13 +845,11 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
   static constexpr auto kReferenceWrapperAccesses = JoinedAccesses(
       kReferenceAccesses, std::to_array<LibraryAccess>({
                               kRebinds(BuiltinFn::kBindOwnValue),
-                              kRebinds(BuiltinFn::kDeposit),
+                              kRebinds(BuiltinFn::kUnshare),
                               kRebinds(BuiltinFn::kPin),
                               kRebinds(BuiltinFn::kBindAlias),
                               kRebinds(BuiltinFn::kBindReference),
-                              kRebinds(BuiltinFn::kDriveFromVariable),
-                              kRebinds(BuiltinFn::kDriveFromNet),
-                              kRebinds(BuiltinFn::kDriveFromReference),
+                              kRebinds(BuiltinFn::kDriveFrom),
                           }));
   static constexpr auto kAnyReferenceAccesses =
       std::to_array<LibraryAccess>({kWrites(BuiltinFn::kReceiveAny)});
