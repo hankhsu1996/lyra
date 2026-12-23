@@ -9,9 +9,9 @@ what a run writes out.
 Every number here is observed from outside the compiler: a wall time around a subprocess, the
 instructions callgrind counted in one, a file size, an exit status. Nothing is read out of the
 compiler's own reports, which is what keeps a measurement independent of whether any diagnostic
-happens to be available. The one thing read of its insides is a design's build split by stage, taken
-from the function names the compiler's symbols give callgrind's profile; the build's own count
-stands without it.
+happens to be available. The one thing read of its insides is a count split by stage -- a design's
+build, and a call of a randomizing case -- taken from the function names the symbols of the compiler
+and of the runtime library give callgrind's profile; the count itself stands without it.
 
 A run either times or counts, and `metric` says which. A timing run measures Lyra on each backend
 and the reference simulator, and its number is `rate`. A count run, `--count`, measures Lyra and no
@@ -54,7 +54,7 @@ All fields are always present. A field that does not apply carries its zero valu
 | `growth`                | float         | The power of `work` a timing's cost grew as; zero where unseen.                                          |
 | `detail`                | string        | Which step failed and how it ended; empty when `ok`.                                                     |
 | `output`                | string        | The last lines that step printed; empty when `ok`.                                                       |
-| `stages`                | object        | A design's build count by stage, each stage found and `rest`; empty for every other result.              |
+| `stages`                | object        | A count split by stage; empty where nothing was split.                                                   |
 
 ## Reading `rate`
 
@@ -86,6 +86,17 @@ is an `error`, with what it measured, and so is one whose higher amount counted 
 
 A design's counts are totals rather than differences, `work` is 1, and `resolution_percent` is null:
 the suite fixes how much each of its cases does, and what a run does once is part of what it costs.
+
+## Reading `stages`
+
+A design's build is split into the compiler's stages, each stage found in the profile and `rest`,
+and the numbers are of the whole build. A case of the `randomize` family is split into what solving
+one call took -- building the diagrams its answers are drawn from, asking the SAT solver, the rest
+of solving, writing the answer back -- and what is in none of them, which is stating the constraints
+and the case's own loop; those numbers are per unit, differenced as the count is, and add up to
+`instructions_per_unit`. A stage such a call never reached is 0; one whose functions the program
+does not have is left out, and what it took is in the stage around it or in the last; and a split
+that could not be made is empty.
 
 ## Reading `growth`
 
@@ -133,7 +144,8 @@ and a "Not measured" section names each one with its `detail` and `output`.
 - Consumers must check `schema_version` before parsing.
 - Fields may be added; consumers should ignore unknown ones.
 - Removing a field or changing its type requires a version bump.
-- Within v8, `stages` was added; a file without it has no stage of any build.
+- Within v8, `stages` was added; a file without it has no stage of any build. It was then filled for
+  a `randomize` case's `run` too, so a consumer of builds' stages selects them by `measure`.
 - v8 added `resolution_percent`, and a design has a result per measure, which a v7 consumer keying
   results by case and backend would read as one.
 - Within v8, `tool` gained `hand-written`, whose results have an empty `backend`; a consumer that

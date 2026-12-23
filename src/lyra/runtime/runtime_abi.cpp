@@ -3167,6 +3167,14 @@ auto lyra_rt_randomize_next_step(const void* problem) -> bool {
   return lyra::runtime::RandomizeNextStep(Read<ObjectRef>(problem));
 }
 
+auto lyra_rt_rand_mode_begin(void* runtime, const void* location, void* out)
+    -> void* {
+  return Emplace(
+      out,
+      lyra::runtime::RandModeBegin(
+          *static_cast<RuntimeEffects*>(runtime), SourceLocationAt(location)));
+}
+
 void lyra_rt_rand_mode_set(const void* problem, bool on) {
   lyra::runtime::RandModeSet(Read<ObjectRef>(problem), on);
 }

@@ -11,6 +11,8 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/runtime/constraint_circuit.hpp"
+#include "lyra/runtime/keeps_statistics.hpp"
+#include "lyra/runtime/run_work.hpp"
 
 namespace lyra::runtime {
 
@@ -20,12 +22,32 @@ namespace {
 constexpr int kSatisfiable = 10;
 constexpr int kUnsatisfiable = 20;
 
+// Whether some assignment makes what the solver holds true.
+auto Solvable(CaDiCaL::Solver& solver) -> bool {
+  if constexpr (kKeepsStatistics) {
+    ++TheKeptWork().Randomizing().sat_questions;
+  }
+  switch (solver.solve()) {
+    case kSatisfiable:
+      return true;
+    case kUnsatisfiable:
+      return false;
+    default:
+      throw InternalError(
+          "ConstraintSat: the solver stopped without an answer -- please "
+          "report this as a bug");
+  }
+}
+
 }  // namespace
 
 ConstraintSat::ConstraintSat(
     const ConstraintCircuit& circuit, CircuitLiteral condition)
     : solver_(std::make_unique<CaDiCaL::Solver>()),
       variable_of_input_(circuit.InputCount(), 0) {
+  if constexpr (kKeepsStatistics) {
+    ++TheKeptWork().Randomizing().sat_solvers_built;
+  }
   // One variable per gate and input the condition reads, each gate tied to
   // its inputs by three clauses (Tseitin's encoding), and a clause making the
   // condition true.
@@ -97,14 +119,8 @@ auto ConstraintSat::Satisfiable(
       solver_->assume(value ? variable : -variable);
     }
   }
-  const int answer = solver_->solve();
-  if (answer == kUnsatisfiable) {
+  if (!Solvable(*solver_)) {
     return false;
-  }
-  if (answer != kSatisfiable) {
-    throw InternalError(
-        "ConstraintSat: the solver stopped without an answer -- please report "
-        "this as a bug");
   }
   std::vector<bool> witness(variable_of_input_.size(), false);
   for (std::size_t input = 0; input < variable_of_input_.size(); ++input) {
@@ -131,16 +147,7 @@ auto ConstraintSat::Answers(
     variables.push_back(variable);
   }
   std::vector<std::vector<bool>> answers;
-  while (true) {
-    const int answer = solver_->solve();
-    if (answer == kUnsatisfiable) {
-      break;
-    }
-    if (answer != kSatisfiable) {
-      throw InternalError(
-          "ConstraintSat: the solver stopped without an answer -- please "
-          "report this as a bug");
-    }
+  while (Solvable(*solver_)) {
     if (answers.size() == limit) {
       return std::nullopt;
     }

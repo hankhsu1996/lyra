@@ -644,6 +644,8 @@ auto lyra_rt_randomize_next_step(const void* problem) -> bool;
 // walk has reached it, which knows the object or the run owning it; a block by
 // its name on an object, or a static block by its key; the answer of a query
 // is an `int` laid out in `out`.
+auto lyra_rt_rand_mode_begin(void* runtime, const void* location, void* out)
+    -> void*;
 void lyra_rt_rand_mode_set(const void* problem, bool on);
 auto lyra_rt_rand_mode_get(const void* problem, void* out) -> void*;
 void lyra_rt_object_rand_mode_set(void* object, bool on);

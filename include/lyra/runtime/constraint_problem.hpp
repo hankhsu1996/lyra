@@ -21,6 +21,7 @@
 #include "lyra/runtime/object_ref.hpp"
 #include "lyra/runtime/randomization.hpp"
 #include "lyra/runtime/rng.hpp"
+#include "lyra/runtime/run_work.hpp"
 #include "lyra/runtime/var.hpp"
 #include "lyra/support/random_qualifier.hpp"
 #include "lyra/value/enumeration.hpp"
@@ -180,6 +181,10 @@ class ConstraintProblem final : public GcObject {
   ConstraintProblem(
       RuntimeEffects& runtime, DrawRng& generator, value::ObjectRef object,
       bool listed, base::SourceLocation at);
+  // A problem of a `rand_mode()` written at `at`, which only names a random
+  // variable, by a mode walk, and draws nothing (LRM 18.8).
+  ConstraintProblem(
+      RuntimeEffects& runtime, DrawRng& generator, base::SourceLocation at);
   ConstraintProblem(const ConstraintProblem&) = delete;
   auto operator=(const ConstraintProblem&) -> ConstraintProblem& = delete;
   ConstraintProblem(ConstraintProblem&&) = delete;
@@ -667,6 +672,9 @@ class ConstraintProblem final : public GcObject {
   // for.
   [[nodiscard]] auto ChooseDistributions(CircuitLiteral& condition) -> bool;
 
+  // How many bits this statement leaves for the call to choose.
+  [[nodiscard]] auto BitsLeftOpen() const -> std::uint64_t;
+
   // A new variable, the part `part` where it is one, answering its term.
   auto AddVariable(
       const ErasedReference& lent, std::optional<RandomPart> part,
@@ -860,6 +868,11 @@ class ConstraintProblem final : public GcObject {
   [[nodiscard]] auto SameWidth(std::int64_t a, std::int64_t b) const
       -> const CircuitBits&;
 
+  // What a counting run keeps of the call, which lasts as long as the problem
+  // does: made before everything else the problem holds and ended after it, so
+  // that making and ending them is the call's work too. None for a
+  // `rand_mode()`, which is no call of `randomize()`.
+  std::optional<RandomizeCallUnderWay> under_way_;
   // The run the call is made in, whose command line bounds how far a call
   // counts solutions and to which a draw past that is reported.
   RuntimeEffects* runtime_;

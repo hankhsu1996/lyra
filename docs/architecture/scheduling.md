@@ -1147,15 +1147,27 @@ procedure that wrote. The owner is a procedure while one of its executions runs,
 or timer it made runs, an action its assertion decided runs, or a final procedure is called; a scope
 while it is built -- from its placing to its handing over to its parent -- or while one of its
 phases runs, and while what a declaration's initializer started there runs, which no procedure runs;
-and the run itself otherwise, from the program's start. A procedure is the one the run made (LRM
-9.2), so two instances of one `always` are two owners, and is named as the run made it; an action it
-decides runs as it. Time is read as the owner changes, as a scheduler charges a task's time at each
-switch, so each owner's time is its own however executions nest; an allocation is charged to the
-owner in force as it is made, through the counting build's own allocation functions, so it is what
-each allocated, not what it holds. A scope's own object is allocated before its construction begins,
-and so is charged to its parent, or for the root to the run. For each procedure the run also counts
-its executions run and woken. A write that changed nothing is not counted: that is decided in the
+a `randomize()` while a call it makes is under way, whichever of the others reached it; and the run
+itself otherwise, from the program's start. A procedure is the one the run made (LRM 9.2), so two
+instances of one `always` are two owners, and is named as the run made it; an action it decides runs
+as it. Time is read as the owner changes, as a scheduler charges a task's time at each switch, so
+each owner's time is its own however executions nest; an allocation is charged to the owner in force
+as it is made, through the counting build's own allocation functions, so it is what each allocated,
+not what it holds. A scope's own object is allocated before its construction begins, and so is
+charged to its parent, or for the root to the run. For each procedure the run also counts its
+executions run and woken. A write that changed nothing is not counted: that is decided in the
 design's own code, which asks the library nothing, and its cost is already the writer's time.
+
+A `randomize()` is the place the source writes one, since what a call costs is up to the constraints
+stated there, and one class drawn with other constraints added (LRM 18.7) is another cost. What a
+call takes is from its start to its end, the functions its constraints call and the object's
+`pre_randomize` and `post_randomize` included, except what a call made inside it takes, which is
+that one's. Beside the time and memory the run counts the calls made there and those that found no
+answer; how many bits a call had open at once at the most, which is how large what was asked is; how
+many times they stated their constraints, more than once a call where what is chosen first, a size
+or what a function is handed, has to be known before the rest is stated (LRM 18.5.7.1, 18.5.11); and
+what solving took, the diagrams built, the SAT solvers built and the questions put to them, which is
+what tells a call that is slow for its size from one that asks much.
 
 It also counts the bytes the run holds: every block its allocation functions hand out and take back,
 at the size the C library made it, so the count is the same on every run of one build. It keeps what
@@ -1166,20 +1178,21 @@ one more of something is read as the difference between two runs.
 
 Run with `+lyra+stats=<file>`, it writes all of it as it ends, as a JSON object whose `work` maps
 each kind to its count, the shape of the compiler's own `--stats-file`; `held` holds the bytes held;
-`run`, `procedures` and `scopes` hold what each owner used. A procedure is named by its scope, by
-what the source writes it as, and by the place that is written. One construct of one instance may
-run as several procedures, as an assertion is evaluated by one and acted on by another when the run
-ends; each has a row, and those rows name the same text, since it is the text a reader looks for.
-What it is written as is the construct, in the standard's words -- an `always_ff` procedure, a
-continuous assignment, an `and` gate, a clocking block, an `assert property` -- and the name the
-source gives it, a gate's or a clocking block's or the label of an assertion (LRM 16.14, 39.3.2),
-empty where it gives none. A procedure the tool keeps for text that writes none is named by that
-text: the drive across a port connection, placed at the expression it connects or at the port's name
-or `.*` standing for one (LRM 23.3.2), what `unconnected_drive` pulls an unconnected input to (LRM
-22.9), and a sampled value function's history (LRM 16.9.3). Each description is a constant of the
-unit, shared by every instance and by every procedure written the same, and a procedure holds only
-its address. `tools/trace/report.py` reads and compares either file. A file it cannot write fails
-the run as the tool's failure.
+`run`, `procedures`, `randomize_calls` and `scopes` hold what each owner used. A `randomize()` is
+named by its file, line and column. A procedure is named by its scope, by what the source writes it
+as, and by the place that is written. One construct of one instance may run as several procedures,
+as an assertion is evaluated by one and acted on by another when the run ends; each has a row, and
+those rows name the same text, since it is the text a reader looks for. What it is written as is the
+construct, in the standard's words -- an `always_ff` procedure, a continuous assignment, an `and`
+gate, a clocking block, an `assert property` -- and the name the source gives it, a gate's or a
+clocking block's or the label of an assertion (LRM 16.14, 39.3.2), empty where it gives none. A
+procedure the tool keeps for text that writes none is named by that text: the drive across a port
+connection, placed at the expression it connects or at the port's name or `.*` standing for one (LRM
+23.3.2), what `unconnected_drive` pulls an unconnected input to (LRM 22.9), and a sampled value
+function's history (LRM 16.9.3). Each description is a constant of the unit, shared by every
+instance and by every procedure written the same, and a procedure holds only its address.
+`tools/trace/report.py` reads and compares either file. A file it cannot write fails the run as the
+tool's failure.
 
 Only a program built to count carries any counting, because a count is work on every event
 ([building_a_program.md](building_a_program.md)), and nothing the engine decides reads any of it.

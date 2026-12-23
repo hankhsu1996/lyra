@@ -9,6 +9,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -16,6 +17,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/source_location.hpp"
+#include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/schedulable.hpp"
 #include "lyra/runtime/scope.hpp"
@@ -190,6 +192,24 @@ auto ProceduresText(const KeptWork& kept) -> std::string {
   return ArrayText(rows);
 }
 
+// Each `randomize()` by where the source writes it, in the order of the text.
+auto RandomizeCallsText(const KeptWork& kept) -> std::string {
+  std::vector<std::string> rows;
+  for (const auto& [place, work] : kept.randomize_calls) {
+    rows.push_back(
+        std::format(
+            "{{\"file\": {}, \"line\": {}, \"column\": {}, \"calls\": {}, "
+            "\"failed\": {}, \"statements\": {}, \"most_bits_open\": {}, "
+            "\"diagrams_built\": {}, \"sat_solvers_built\": {}, "
+            "\"sat_questions\": {}, {}}}",
+            JsonString(place.file), place.line, place.column, work.calls,
+            work.failed, work.statements, work.most_bits_open,
+            work.diagrams_built, work.sat_solvers_built, work.sat_questions,
+            UsageText(work.usage)));
+  }
+  return ArrayText(rows);
+}
+
 // Each scope by its path, so a run writes them in one order however its
 // scopes were laid out in memory.
 auto ScopesText(const KeptWork& kept) -> std::string {
@@ -335,6 +355,54 @@ void KeptWork::RankingEnds() {
   held.after_ranking = held.now;
 }
 
+auto KeptWork::WorkOf(base::SourceLocation at) -> RandomizeCallWork& {
+  const Place place =
+      at.IsValid()
+          ? Place{.file = at.File(), .line = at.Line(), .column = at.Column()}
+          : Place{};
+  return randomize_calls[place];
+}
+
+auto KeptWork::Randomizing() const -> RandomizeCallWork& {
+  if (randomizing == nullptr) {
+    throw InternalError(
+        "KeptWork::Randomizing: a constraint is solved within no call of "
+        "'randomize' -- please report this as a bug");
+  }
+  return *randomizing;
+}
+
+RandomizeCallUnderWay::RandomizeCallUnderWay(base::SourceLocation at) {
+  if constexpr (kKeepsStatistics) {
+    KeptWork& kept = TheKeptWork();
+    work_ = &kept.WorkOf(at);
+    ++work_->calls;
+    around_ = std::exchange(kept.randomizing, work_);
+    outer_ = &Charging::SwitchTo(work_->usage);
+  }
+}
+
+RandomizeCallUnderWay::~RandomizeCallUnderWay() {
+  if constexpr (kKeepsStatistics) {
+    work_->most_bits_open += most_open_;
+    TheKeptWork().randomizing = around_;
+    Charging::SwitchTo(*outer_);
+  }
+}
+
+void RandomizeCallUnderWay::Stated(std::uint64_t open) {
+  if constexpr (kKeepsStatistics) {
+    ++work_->statements;
+    most_open_ = std::max(most_open_, open);
+  }
+}
+
+void RandomizeCallUnderWay::Failed() {
+  if constexpr (kKeepsStatistics) {
+    ++work_->failed;
+  }
+}
+
 auto TheKeptWork() -> KeptWork& {
   static KeptWork& kept = *new KeptWork();
   return kept;
@@ -366,10 +434,11 @@ auto RunStatisticsText(const KeptWork& kept) -> std::string {
       "  \"held\": {{\"bytes after ranking\": {}, \"most bytes while "
       "ranking\": "
       "{}, \"most bytes while not ranking\": {}}},\n"
-      "  \"procedures\": {},\n  \"scopes\": {}\n}}\n",
+      "  \"procedures\": {},\n  \"randomize_calls\": {},\n"
+      "  \"scopes\": {}\n}}\n",
       members, UsageText(kept.procedures.front().usage), held.after_ranking,
       held.most_while_ranking, held.most_while_not_ranking,
-      ProceduresText(kept), ScopesText(kept));
+      ProceduresText(kept), RandomizeCallsText(kept), ScopesText(kept));
 }
 
 }  // namespace lyra::runtime

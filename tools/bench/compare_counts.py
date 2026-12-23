@@ -13,14 +13,14 @@ too much to resolve that has no count, so a mark is never a count's
 disagreement with itself. A corpus case that moved by less is listed only in
 the collapsed table.
 
-Each design's build is also split by the stages of `BUILD_STAGES`, in a
-collapsed table of its own and never marked: a stage says where a move of the
-build came from, and work moved from one stage to another is no move of the
-build. A stage's change is shown only where both builds were split into the
-same stages, since a stage one of them lacks puts its work in that one's rest.
-Both sides are split by that one table, so a stage missing from head's split
-is lost, as a measurement is; a stage base lacks is only a gap, since base may
-predate it.
+Each design's build is also split by the stages of `BUILD_STAGES`, and each
+randomizing case's call by those of `RANDOMIZE_STAGES`, each in a collapsed
+table of its own and never marked: a stage says where a move of the whole came
+from, and work moved from one stage to another is no move of the whole. A
+stage's change is shown only where both sides were split into the same stages,
+since a stage one of them lacks puts its work in that one's rest. Both sides
+are split by one table, so a stage missing from head's split is lost, as a
+measurement is; a stage base lacks is only a gap, since base may predate it.
 
 The exit status is 0 whatever moved: what is done about a number is for
 whoever reads the table to decide. It is 1 only when a file cannot be read as
@@ -46,6 +46,10 @@ from run_benchmarks import (
     LYRA,
     MARK_PERCENT,
     MEASURE_BUILD,
+    MEASURE_RUN,
+    RANDOMIZE_FAMILY,
+    RANDOMIZE_SPLIT_ROWS,
+    RANDOMIZE_STAGES,
     STATUS_OK,
     read_count_file,
 )
@@ -104,7 +108,7 @@ def percent(factor: float) -> str:
 
 
 def stage_factors(base: dict, head: dict) -> dict[str, float]:
-    """Each stage's head over base, where both builds were split into the same
+    """Each stage's head over base, where both sides were split into the same
     stages; a stage one of them lacks puts its work in that one's rest, so no
     row of two different splits compares."""
     b, h = base.get("stages", {}), head.get("stages", {})
@@ -114,7 +118,7 @@ def stage_factors(base: dict, head: dict) -> dict[str, float]:
 
 
 def stage_cell(result: dict | None, stage: str) -> str:
-    """A stage's count of a design's build, as a cell."""
+    """A stage's count of what a measurement counted, as a cell."""
     if not counted(result):
         return cell(result)
     count = result.get("stages", {}).get(stage)
@@ -124,25 +128,28 @@ def stage_cell(result: dict | None, stage: str) -> str:
 def stage_rows(
     base: dict[tuple[str, str, str], dict],
     head: dict[tuple[str, str, str], dict],
+    family: str, measure: str, split_rows: tuple[str, ...],
+    entries: dict[str, str],
 ) -> tuple[list[tuple], list[tuple[str, str]]]:
-    """Each design build's stages, base against head, and why each stage of a
-    build head counted is missing from its split."""
-    entries = dict(BUILD_STAGES)
+    """The stages of every measurement of this family and measure, base against
+    head, and why each stage of one head counted is missing from its split.
+    `entries` is what begins each stage."""
     rows: list[tuple] = []
     lost: list[tuple[str, str]] = []
     for key in sorted(base | head):
         b, h = base.get(key), head.get(key)
-        if key[1] != MEASURE_BUILD or (h or b)["family"] != DESIGN_FAMILY:
+        if key[1] != measure or (h or b)["family"] != family:
             continue
         factors = stage_factors(b, h) if counted(b) and counted(h) else {}
         split = h.get("stages", {}) if counted(h) else None
-        for stage in BUILD_SPLIT_ROWS:
+        for stage in split_rows:
             if split is not None and stage not in split:
                 lost.append((
                     f"{'/'.join(key)}: {stage}",
-                    f"{entries[stage]} is not in the profile" if split else
-                    "the build could not be split, and the count job's log "
-                    "says why"))
+                    f"what begins it was not found: {entries[stage]}"
+                    if split else
+                    f"the {measure} could not be split, and the count job's "
+                    f"log says why"))
             text = percent(factors[stage]) if stage in factors else "-"
             rows.append((0.0, key[0], key[2], stage, stage_cell(b, stage),
                          stage_cell(h, stage), text))
@@ -198,7 +205,13 @@ def main() -> None:
                 secondary_marked.append(row)
     for rows in (primary, secondary, secondary_marked):
         rows.sort(key=lambda row: (-row[0], row[1], row[2]))
-    stages, stages_lost = stage_rows(base, head)
+    stages, stages_lost = stage_rows(
+        base, head, DESIGN_FAMILY, MEASURE_BUILD, BUILD_SPLIT_ROWS,
+        dict(BUILD_STAGES))
+    call_stages, call_stages_lost = stage_rows(
+        base, head, RANDOMIZE_FAMILY, MEASURE_RUN, RANDOMIZE_SPLIT_ROWS,
+        {stage.name: ", ".join(stage.entries) for stage in RANDOMIZE_STAGES})
+    stages_lost += call_stages_lost
 
     print("## Instruction count")
     print()
@@ -233,6 +246,13 @@ def main() -> None:
         print("<details><summary>Every case</summary>")
         print()
         print_table(header.format("Case", "Unit"), secondary)
+        print()
+        print("</details>")
+    if call_stages:
+        print()
+        print("<details><summary>Where each randomize() call went</summary>")
+        print()
+        print_table(header.format("Case", "Stage"), call_stages)
         print()
         print("</details>")
 

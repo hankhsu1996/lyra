@@ -1,0 +1,68 @@
+name: Randomize Search (Nightly)
+
+# Looks for classes `randomize()` does not draw as their constraints ask, among
+# classes no run has looked at before. Each class is small enough that every
+# answer its constraints allow is listed, so what a program drew is held to all
+# of them, and no person or other tool is asked what the right answer is.
+#
+# The merge gate asks the same of a fixed set of classes, so a change that
+# breaks what works is stopped there. What this adds is the mixtures of
+# constraints nobody thought to write down. It is red where it found any, with
+# the smallest class that shows each kind of thing found.
+#
+# It runs on a schedule and never on a pull request: a pull request answers for
+# what it changed, and what a new class finds may have stood for months.
+
+on:
+  schedule:
+    - cron: '0 10 * * *'
+  workflow_dispatch:
+    inputs:
+      first:
+        description: 'The first class to look at, to repeat a night; new ones where not given'
+        required: false
+        default: ''
+
+jobs:
+  search:
+    name: Search New Classes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Setup Bazel
+        uses: bazel-contrib/setup-bazel@0.18.0
+        with:
+          bazelisk-cache: true
+          disk-cache: ${{ github.workflow }}-${{ github.job }}-${{ hashFiles('MODULE.bazel') }}
+          repository-cache: true
+
+      - name: Setup Clang
+        uses: ./.github/actions/setup-clang
+
+      # A class is its number, so a night's numbers follow the last night's by
+      # counting the workflow's runs, and the summary names them. `dev` runs the
+      # build's actions remotely and brings the programs back, since they run
+      # here; a checkout with no key builds them on the runner.
+      - name: Search
+        env:
+          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+          FIRST: ${{ inputs.first }}
+        run: |
+          set -o pipefail
+          CLASSES=3000
+          FIRST="${FIRST:-$((GITHUB_RUN_NUMBER * CLASSES))}"
+          REMOTE_FLAGS=""
+          if [[ -n "$BUILDBUDDY_API_KEY" ]]; then
+            REMOTE_FLAGS="--config=dev --remote_header=x-buildbuddy-api-key=$BUILDBUDDY_API_KEY"
+          fi
+          bazel build //tests:search_randomize $REMOTE_FLAGS
+          echo "Classes $FIRST to $((FIRST + CLASSES - 1))" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          STATUS=0
+          ./bazel-bin/tests/search_randomize "$FIRST" "$CLASSES" 4 \
+            | tee -a "$GITHUB_STEP_SUMMARY" || STATUS=$?
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          exit "$STATUS"

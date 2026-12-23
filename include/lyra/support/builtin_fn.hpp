@@ -1639,10 +1639,12 @@ enum class BuiltinFn : std::uint16_t {
   kConstraintKnown,
   kConstraintUnnamedPart,
   kRandomizeNextStep,
-  // LRM 18.8 and 18.9: the mode of the part of a random variable a mode walk
-  // has reached, or every one of an object's at once; a constraint block's,
-  // by its name on an object, every one of an object's, or a static block's by
-  // the key naming it and the class that introduced it.
+  // LRM 18.8 and 18.9: beginning a `rand_mode()` of a random variable, which a
+  // mode walk then names; the mode of the part that walk has reached, or every
+  // one of an object's at once; a constraint block's, by its name on an
+  // object, every one of an object's, or a static block's by the key naming it
+  // and the class that introduced it.
+  kRandModeBegin,
   kRandModeSet,
   kRandModeGet,
   kObjectRandModeSet,

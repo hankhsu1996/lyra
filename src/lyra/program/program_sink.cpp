@@ -1237,6 +1237,7 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_constraint_known", &lyra_rt_constraint_known);
   add("lyra_rt_constraint_unnamed_part", &lyra_rt_constraint_unnamed_part);
   add("lyra_rt_randomize_next_step", &lyra_rt_randomize_next_step);
+  add("lyra_rt_rand_mode_begin", &lyra_rt_rand_mode_begin);
   add("lyra_rt_rand_mode_set", &lyra_rt_rand_mode_set);
   add("lyra_rt_rand_mode_get", &lyra_rt_rand_mode_get);
   add("lyra_rt_object_rand_mode_set", &lyra_rt_object_rand_mode_set);

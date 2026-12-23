@@ -195,6 +195,10 @@ MEASURE_RUN = "run"
 # change moved.
 DESIGN_FAMILY = "designs"
 
+# The family whose cases each do nothing but randomize, so that what one unit of
+# work costs is what one call does, and is split by `RANDOMIZE_STAGES`.
+RANDOMIZE_FAMILY = "randomize"
+
 # What `declare_external_design` writes beside a design's declaration.
 DESIGN_DESCRIPTION = "case.json"
 
@@ -218,6 +222,42 @@ BUILD_STAGES = (
 BUILD_REST = "rest"
 # Every row a design's build is split into, in the order a table shows them.
 BUILD_SPLIT_ROWS = (*(name for name, _ in BUILD_STAGES), BUILD_REST)
+
+
+# One stage of a `randomize()` call: the functions that begin it, and the stages
+# that run inside it.
+@dataclass(frozen=True)
+class RandomizeStage:
+    name: str
+    entries: tuple[str, ...]
+    holds: tuple[str, ...] = ()
+
+
+# The stages what a program's `randomize()` calls execute is split into, as a
+# build's is: each everything the functions that begin it execute, less what the
+# stages it holds do. A program is built with link-time optimization, which may
+# inline a function called from one place, so a stage names functions several
+# places call or one too large to be. What falls in none of them is
+# `RANDOMIZE_REST`: stating the constraints, which is the design's own code
+# calling the library, and whatever the program does besides randomizing.
+RANDOMIZE_STAGES = (
+    RandomizeStage("build diagrams", ("lyra::runtime::ConstraintBdd::Build",)),
+    RandomizeStage(
+        "ask the SAT solver",
+        ("lyra::runtime::ConstraintSat::ConstraintSat",
+         "lyra::runtime::ConstraintSat::Satisfiable",
+         "lyra::runtime::ConstraintSat::Answers",
+         "lyra::runtime::ConstraintSat::~ConstraintSat")),
+    RandomizeStage(
+        "solve besides", ("lyra::runtime::ConstraintProblem::NextStep",),
+        holds=("build diagrams", "ask the SAT solver")),
+    RandomizeStage(
+        "write back", ("lyra::runtime::ConstraintProblem::Commit",)),
+)
+RANDOMIZE_REST = "state constraints, and rest"
+# Every row a call is split into, in the order a table shows them.
+RANDOMIZE_SPLIT_ROWS = (
+    *(stage.name for stage in RANDOMIZE_STAGES), RANDOMIZE_REST)
 
 _DIRECTIVES = {"measure", "work", "work-max"}
 
@@ -260,7 +300,9 @@ class Result:
     detail: str = ""
     output: str = ""
     # A design's build count split by `BUILD_STAGES`, each stage found in the
-    # profile and `BUILD_REST`; empty for every other result.
+    # profile and `BUILD_REST`, or a randomizing case's instructions per unit
+    # split by `RANDOMIZE_STAGES` and `RANDOMIZE_REST`; empty for every other
+    # result.
     stages: dict[str, int] = field(default_factory=dict)
     # What a simulation case's program printed at `PROOF_AMOUNT`. It is read
     # within the run, to hold a hand-written program to Lyra's, and is not
@@ -637,8 +679,8 @@ def verilator_build_command(
 
 
 def hand_written_build_command(cxx: str, case: Case, out_dir: str) -> list[str]:
-    # The containers every hand-written program shares are included by a path
-    # relative to the program, so the command names nothing beside it.
+    # What the hand-written programs share is included by a path relative to
+    # the program, so the command names nothing beside it.
     assert case.hand_written is not None
     return [
         cxx, *HAND_WRITTEN_FLAGS, "-o", str(Path(out_dir) / BINARY_NAME),
@@ -790,14 +832,9 @@ def is_entry(function: str, entry: str) -> bool:
     return False
 
 
-def count_stages(profile: Path, total: int) -> dict[str, int]:
-    """Split a build's count by `BUILD_STAGES`, from the profile callgrind
-    wrote of it.
-
-    A stage whose function is not in the profile is left out, so a reader can
-    tell a stage the compiler no longer begins there from one that did no
-    work; what it did is then in `BUILD_REST`.
-    """
+def count_entries(profile: Path, entries: list[str]) -> dict[str, int]:
+    """What each function of `entries` executed with everything it called, from
+    the profile callgrind wrote; one the profile does not have is left out."""
     annotate = run_process(
         ["callgrind_annotate", "--inclusive=yes", "--threshold=100",
          "--auto=no", "--show-percs=no", str(profile)])
@@ -809,22 +846,84 @@ def count_stages(profile: Path, total: int) -> dict[str, int]:
         if found is None:
             continue
         cost = int(found.group(1).replace(",", ""))
-        for name, entry in BUILD_STAGES:
+        for entry in entries:
             if is_entry(found.group(2), entry):
-                if name in inclusive:
+                if entry in inclusive:
                     raise ValueError(
                         f"the profile has more than one function {entry}")
-                inclusive[name] = cost
-    rest = total - sum(inclusive.values())
+                inclusive[entry] = cost
+    return inclusive
+
+
+def with_rest(
+    stages: dict[str, int], rest_name: str, total: int,
+) -> dict[str, int]:
+    """The stages and what of `total` is in none of them."""
+    rest = total - sum(stages.values())
     if rest < 0:
         raise ValueError(
-            "the stages counted more than the build did, so one of them "
+            "the stages counted more than the whole did, so one of them "
             "runs inside another")
-    return {
-        **{name: inclusive[name] for name, _ in BUILD_STAGES
-           if name in inclusive},
-        BUILD_REST: rest,
+    return {**stages, rest_name: rest}
+
+
+def count_build_stages(profile: Path, total: int) -> dict[str, int]:
+    """Split a build's count by `BUILD_STAGES`, from the profile callgrind
+    wrote of it.
+
+    A stage whose function is not in the profile is left out, so a reader can
+    tell a stage the compiler no longer begins there from one that did no
+    work; what it did is then in `BUILD_REST`.
+    """
+    inclusive = count_entries(profile, [entry for _, entry in BUILD_STAGES])
+    return with_rest(
+        {name: inclusive[entry] for name, entry in BUILD_STAGES
+         if entry in inclusive},
+        BUILD_REST, total)
+
+
+def functions_in(program: Path) -> list[str]:
+    """Every function a program defines, as a profile names them."""
+    symbols = run_process(["nm", "--demangle", "--defined-only", str(program)])
+    if symbols.timed_out or symbols.returncode != 0:
+        raise ValueError(f"nm {how_it_ended(symbols)}")
+    return [
+        line.split(maxsplit=2)[2] for line in symbols.stdout.splitlines()
+        if len(line.split(maxsplit=2)) == 3
+    ]
+
+
+def count_randomize_stages(
+    program: Path, profile: Path, total: int,
+) -> dict[str, int]:
+    """Split a program's count by `RANDOMIZE_STAGES`, from the profile
+    callgrind wrote of it.
+
+    A stage the program never reached counts nothing: whether a call asks the
+    SAT solver is up to its constraints. A stage one of whose functions the
+    program does not have -- renamed, or inlined into its caller -- is left out
+    instead, as a build's is, and what it did is then in the stage around it or
+    in `RANDOMIZE_REST`. A profile has neither kind, so which of the two a
+    stage is comes from the program.
+    """
+    defined = functions_in(program)
+    stages = [
+        stage for stage in RANDOMIZE_STAGES
+        if all(any(is_entry(function, entry) for function in defined)
+               for entry in stage.entries)
+    ]
+    inclusive = count_entries(
+        profile, [entry for stage in stages for entry in stage.entries])
+    whole = {
+        stage.name: sum(inclusive.get(entry, 0) for entry in stage.entries)
+        for stage in stages
     }
+    own = {
+        stage.name: whole[stage.name] - sum(
+            whole.get(held, 0) for held in stage.holds)
+        for stage in stages
+    }
+    return with_rest(own, RANDOMIZE_REST, total)
 
 
 def record_count(
@@ -883,14 +982,32 @@ def count_run_case(
     amount = max(1, min(amount, case.work_max // 2))
 
     counts: list[int] = []
+    splits: list[dict[str, int]] = []
     for n in (amount, 2 * amount, amount):
         count, run = count_instructions(
             [str(binary), f"+work={n}"], str(binary.parent))
         if record_failure(result, f"counted run at +work={n}", run):
             return result
         counts.append(count)
+        # The third only says how far two counts of one amount disagree.
+        if (case.family != RANDOMIZE_FAMILY or tool.name != LYRA
+                or len(counts) > 2):
+            continue
+        # The run's own count stands whether or not it can be split.
+        try:
+            splits.append(count_randomize_stages(
+                binary, binary.parent / "callgrind.out", count))
+        except (OSError, ValueError) as e:
+            splits.append({})
+            print(f"  {result.case}/{result.backend}: its count could not be "
+                  f"split by stage ({e})", file=sys.stderr, flush=True)
     record_count(
         result, [(amount, counts[0]), (2 * amount, counts[1])], counts[2])
+    # Differenced as the counts are, so a call's stages add up to a call.
+    if result.status == STATUS_OK and splits and splits[0] and splits[1]:
+        low, high = splits[0], splits[1]
+        result.stages = {
+            stage: round((high[stage] - low[stage]) / amount) for stage in low}
     return result
 
 
@@ -1044,7 +1161,7 @@ def count_design_into(
     # place. A count that cannot be split is still the build's count; its
     # stages are left out, which a comparison reports as stages lost.
     try:
-        built.stages = count_stages(root / "callgrind.out", count)
+        built.stages = count_build_stages(root / "callgrind.out", count)
     except (OSError, ValueError) as e:
         print(f"  {design.name}/{backend}: its build count could not be "
               f"split by stage ({e})", file=sys.stderr, flush=True)
@@ -1552,6 +1669,20 @@ def print_count_report(
                     f"| {fmt_cell(lyra, count)} "
                     f"| {hand_written_cell(case, written, f'{written_count:,.0f}')} "
                     f"| {ratio} | {work} |")
+
+    split = [r for r in results if r.family == RANDOMIZE_FAMILY and r.stages]
+    if split:
+        print()
+        print("## where each randomize() call went")
+        print()
+        print("| Case | Backend | " + " | ".join(RANDOMIZE_SPLIT_ROWS) + " |")
+        print("|------|---------|" + "---:|" * len(RANDOMIZE_SPLIT_ROWS))
+        for r in split:
+            print(f"| {r.case} | {r.backend} | "
+                  + " | ".join(
+                      f"{r.stages[row]:,}" if row in r.stages else CELL_NOT_RUN
+                      for row in RANDOMIZE_SPLIT_ROWS)
+                  + " |")
 
     print_absences(results, not_reached, missing_lines)
     print()

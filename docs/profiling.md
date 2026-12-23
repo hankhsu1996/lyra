@@ -35,8 +35,8 @@ things did, so a check can be built on it.
 ## Where a run's cost went
 
 A program built with `--runtime-statistics` counts its own work and charges its time and memory to
-each procedure, scope and itself; run with `+lyra+stats=<file>`, it writes them as it ends
-([scheduling.md](architecture/scheduling.md) says what each count is).
+each procedure, `randomize()`, scope and itself; run with `+lyra+stats=<file>`, it writes them as it
+ends ([scheduling.md](architecture/scheduling.md) says what each count is).
 
 ```bash
 ./bazel-bin/lyra build --top Top --runtime-statistics -o out/program design.sv
@@ -47,7 +47,12 @@ python3 tools/trace/report.py summary --stats run.json
 `summary` lists the procedures that took the most time, each by its instance, what the source writes
 it as and where; the same summed over every instance of one piece of text; and the same summed over
 every procedure of one construct, which answers how much of a run its assertions, its gates or its
-clocking blocks took.
+clocking blocks took. Where the design randomizes, it says what part of the run that was and lists
+the `randomize()` calls that took the most time, each by where it is written, with what one call
+took and what it asked: the most bits it had open at once, how often it stated its constraints, and
+the diagrams, SAT solvers and SAT questions solving it came to. A call that builds a diagram every
+time asks something new every time, and a call with many solvers or questions is one whose
+distributions, soft constraints, or arrays read past the size they hold are what it costs.
 
 ## Ask what you are measuring before you measure
 
@@ -83,9 +88,9 @@ bazel build //:lyra
 
 The cases under `tests/benchmark/` are the designs to measure, each isolating one cost family:
 `scheduling/` for the pressure a clocked design puts on the engine, `memory/` and `arithmetic/` and
-`control-flow/` for narrower generated-code behavior, and `compile/` for compile-time rather than
-run-time cost. Keep to one case across a before/after pair -- changing it invalidates the
-comparison.
+`control-flow/` for narrower generated-code behavior, `randomize/` for what one `randomize()` call
+costs by the shape of its constraints, and `compile/` for compile-time rather than run-time cost.
+Keep to one case across a before/after pair -- changing it invalidates the comparison.
 
 A case that times a simulation takes its amount of work from a plusarg, so one build profiles at any
 size:

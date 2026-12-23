@@ -886,6 +886,13 @@ void ConstraintUniqueRequire(
   ProblemOf(p).UniqueRequire(set, guard);
 }
 
+auto RandModeBegin(RuntimeEffects& runtime, base::SourceLocation at)
+    -> value::ObjectRef {
+  auto made = std::make_unique<ConstraintProblem>(
+      runtime, runtime.Running().generator.Get(), at);
+  return AdoptObject(made.release());
+}
+
 void RandModeSet(const value::ObjectRef& problem, bool on) {
   RandomWalk& walk = ProblemOf(problem).Walk();
   walk.modes->SetRand(PartAt(walk).part.path, on);
