@@ -189,8 +189,12 @@ the front end rejects the declaration.
 
 A DPI-C open array (LRM 35.5.6.1) is a formal with one or more unsized dimensions, so one foreign
 function serves actuals of different sizes, and the C side reaches it through a handle and the
-library surface of Annex H.12. Annex H.7.3 states an element's representation: canonical form where
-the element type is a 2- or 4-state scalar or packed type, its C representation otherwise.
+library surface of Annex H.12.
+
+**An element is represented as an individual value of its type is** (Annex H.7.3), whatever the
+type: a scalar and a basic integer as the C type Table H.1 gives it, a packed value as its canonical
+groups, an enumeration as its base type. What a value crosses as is therefore answered once, by its
+type, and the array is one C array of that.
 
 **The formal's open shape lives on how the formal crosses, not in the type system.** LRM 35.6.1.1
 has the unsized ranges determined at the call, so the formal's unsized shape is the type of no value
@@ -208,12 +212,16 @@ handing the foreign side a shape the actual does not have. The foreign side cann
 (Annex H.12), so a formal that is written back gives the actual its value at the shape it crossed
 at.
 
-**The whole-array and element pointers are served where an element is held in the representation a
-value of its type has on its own, and are NULL otherwise** (Annex H.12.4). A `bit [7:0]` crosses
-alone as `svBitVecVal*`, its canonical form, so its pointer is valid; a `byte` crosses alone as a C
-`char` and its element in an open array is a 32-bit group, so its pointer is NULL. The canonical and
-scalar element accessors are the paths the standard makes unconditional, and they serve every
-element type an open array takes, under any number of dimensions.
+**Every element has an address, and so has the whole array.** Annex H.12.4 requires one for an
+element of a type compatible with C, and leaves a scalar or packed element's to the tool, since a
+tool may hold those in a form of its own. Here no element is held in such a form, so nothing is left
+to refuse, and only an index outside the array answers NULL.
+
+**The canonical and scalar accessors copy an element's bits, converting where it is not held as
+canonical groups** (Annex H.12.5, H.12.6). The standard states them for packed and scalar elements
+and does not say what they do with a basic integer one. That type is selected from as a packed array
+of its width (LRM 7.4.1), so they answer for it as for that array. An element with no bits in the
+accessor's state domain, a `real` or a string among them, is left alone.
 
 ## What is in force while foreign code runs is an extent
 
@@ -507,7 +515,7 @@ accepted to wait silently.
   depend on.
 - **An open-array handle aliasing the actual's live storage.** It fails the value model, which lends
   no aggregate's interior across a call the compiler cannot see ([storage.md](storage.md)), and it
-  loses the pointer accessors, since a value's own form is not the canonical one.
+  loses the pointer accessors, since the form a value has in the run is not the one C reads.
 - **An open-array type in the HIR or MIR type systems.** It fails the requirement that a type is the
   type of some value: the formal's unsized shape is the type of none that crosses (LRM 35.6.1.1).
 - **The context scope held by a value whose destructor gives it back.** It fails the requirement

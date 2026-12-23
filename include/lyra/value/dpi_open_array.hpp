@@ -19,27 +19,29 @@ namespace lyra::value {
 // clear, so nothing here aliases the actual: the call site converts the actual
 // into it before the call and back out of it after.
 //
-// Dimension 0 is the sole packed dimension, normalized to `[width-1:0]` where
-// an element is in canonical form; dimensions 1 and up are the unpacked ones,
-// each reporting the range the call site supplied (Annex H.7.5, H.7.6).
+// Dimension 0 is the packed part, an element's bits normalized to
+// `[packed_width-1:0]` where it has any; dimensions 1 and up are the unpacked
+// ones, each reporting the range the call site supplied (Annex H.7.5, H.7.6).
 class DpiOpenArray {
  public:
   // Storage of clear elements, each `element_size` bytes at `element_align`.
   // `bounds` states the range of each unpacked dimension, left bound then
-  // right, outermost first. `canonical_width` is an element's width where it
-  // is a packed value in canonical form -- in the four-state domain where
-  // `four_state` says -- and 0 where it is not. `addressable` says an element
-  // is held in the representation a value of its type has on its own, which is
-  // what lets the foreign side take the address of the array or of one element
-  // (Annex H.12.4).
+  // right, outermost first. `packed_width` is how many bits the packed part
+  // is, in the four-state domain where `four_state` says, and 0 where an
+  // element has none. `canonical` says those bits are held as canonical groups
+  // (Annex H.7.7), rather than as the C scalar of a one-bit or basic integer
+  // type (Annex H.7.4).
   DpiOpenArray(
       std::span<const std::int64_t> bounds, std::int64_t element_size,
-      std::int64_t element_align, std::int64_t canonical_width, bool four_state,
-      bool addressable);
+      std::int64_t element_align, std::int64_t packed_width, bool four_state,
+      bool canonical);
 
   // The first element, where the call site writes the actual and reads it
-  // back.
+  // back, and where the foreign side takes the array as one C array.
   [[nodiscard]] auto Data() noexcept -> void*;
+
+  // The byte size of the whole array.
+  [[nodiscard]] auto SizeOfArray() const -> std::size_t;
 
   [[nodiscard]] auto Handle() -> svOpenArrayHandle {
     return this;
@@ -56,28 +58,26 @@ class DpiOpenArray {
   // bound, so no query carries an out-of-range arm of its own.
   [[nodiscard]] auto Bounds(int dimension) const -> UnpackedRange;
 
-  // The address and byte size of the whole array, which `svGetArrayPtr` and
-  // `svSizeOfArray` answer. Both answer with nothing where an element is not
-  // held in the representation a value of its type has on its own, which is
-  // the null address Annex H.12.4 prescribes; they travel together so neither
-  // caller re-checks the condition.
-  [[nodiscard]] auto ArrayPtr() -> void*;
-  [[nodiscard]] auto SizeOfArray() const -> std::size_t;
-
-  // The address of one element, or null under the condition above or for
-  // indices this array has no element at.
+  // The address of the element at the given indices, one index per unpacked
+  // dimension and outermost first, or null where this array has none there.
   [[nodiscard]] auto ElementAddress(std::span<const int> indices) -> void*;
 
-  // The canonical groups of the element at the given indices, one index per
-  // unpacked dimension and outermost first, in the state domain the caller
-  // asked for. Empty for an index outside its dimension, an index count the
-  // array does not have, an element not in canonical form, or a state domain
-  // that is not the array's -- each a call the foreign side made against a
-  // shape this array does not have.
-  [[nodiscard]] auto BitElement(std::span<const int> indices)
-      -> std::span<svBitVecVal>;
-  [[nodiscard]] auto LogicElement(std::span<const int> indices)
-      -> std::span<svLogicVecVal>;
+  // Copies the element at `indices` out to `groups` in canonical form (Annex
+  // H.12.5), its low `limit` groups where it has more, and answers how many
+  // that was. None are copied where the array has no element there, or where
+  // an element has no bits in the state domain `Group` is of. The bits of the
+  // last group above the element's width are undetermined.
+  template <typename Group>
+  auto CopyToCanonical(
+      std::span<const int> indices, Group* groups,
+      std::size_t limit = std::dynamic_extent) -> std::size_t;
+
+  // The reverse: the element takes its low groups from `groups` and keeps the
+  // bits above them.
+  template <typename Group>
+  void CopyFromCanonical(
+      std::span<const int> indices, const Group* groups,
+      std::size_t limit = std::dynamic_extent);
 
  private:
   // The position of the element at the given indices in natural order, or
@@ -88,19 +88,18 @@ class DpiOpenArray {
   // The one place a position becomes storage.
   [[nodiscard]] auto At(std::size_t position) -> std::byte*;
 
-  // The element at `indices` as the canonical groups of `Word` it is held
-  // as, where it is held as them in the state domain `four_state` names.
-  template <typename Word>
-  [[nodiscard]] auto Groups(std::span<const int> indices, bool four_state)
-      -> std::span<Word>;
+  // The element at `indices` where it has a packed part in the state domain
+  // `four_state` names, or null.
+  [[nodiscard]] auto PackedElement(
+      std::span<const int> indices, bool four_state) -> std::byte*;
 
   std::vector<std::max_align_t> storage_;
   std::vector<UnpackedRange> dims_;
   // How far apart two neighbouring elements lie.
   std::size_t stride_;
-  std::uint32_t canonical_width_;
+  std::uint32_t packed_width_;
   bool four_state_;
-  bool addressable_;
+  bool canonical_;
 };
 
 // The storage as the code that fills it names it, by the C representation of
@@ -117,19 +116,25 @@ class DpiOpenArrayOf : public DpiOpenArray {
 
 }  // namespace lyra::value
 
-// What the svdpi entries taking any number of indices (Annex H.12.3), which
-// read a variable argument list and so are defined in C, are handed once they
-// have read the `count` indices into `indices`: the address of an element,
-// and the canonical groups of one in each state domain, how many of them
-// written to `groups`. Each answers null, and no groups, where the element
-// does not exist so.
+// The svdpi entries taking any number of indices (Annex H.12.3) read a
+// variable argument list and so are defined in C; each hands the `count`
+// indices it read to its counterpart here, which does what the entry says.
 extern "C" {
 auto LyraSvElementAddress(svOpenArrayHandle h, const int* indices, int count)
     -> void*;
-auto LyraSvBitElement(
-    svOpenArrayHandle h, const int* indices, int count, int* groups)
-    -> svBitVecVal*;
-auto LyraSvLogicElement(
-    svOpenArrayHandle h, const int* indices, int count, int* groups)
-    -> svLogicVecVal*;
+void LyraSvGetBitVecVal(
+    svOpenArrayHandle s, const int* indices, int count, svBitVecVal* d);
+void LyraSvGetLogicVecVal(
+    svOpenArrayHandle s, const int* indices, int count, svLogicVecVal* d);
+void LyraSvPutBitVecVal(
+    svOpenArrayHandle d, const int* indices, int count, const svBitVecVal* s);
+void LyraSvPutLogicVecVal(
+    svOpenArrayHandle d, const int* indices, int count, const svLogicVecVal* s);
+auto LyraSvGetBit(svOpenArrayHandle s, const int* indices, int count) -> svBit;
+auto LyraSvGetLogic(svOpenArrayHandle s, const int* indices, int count)
+    -> svLogic;
+void LyraSvPutBit(
+    svOpenArrayHandle d, const int* indices, int count, svBit value);
+void LyraSvPutLogic(
+    svOpenArrayHandle d, const int* indices, int count, svLogic value);
 }

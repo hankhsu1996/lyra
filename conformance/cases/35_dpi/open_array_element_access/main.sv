@@ -6,18 +6,18 @@
 // formal decides which way the elements travel, and for an output or inout
 // open array the room available is the actual's own (LRM Annex H.12).
 module Top;
-  import "DPI-C" function void fill(input int seed, output byte data[]);
+  import "DPI-C" function void fill(input int seed, output bit [7:0] data[]);
   import "DPI-C" function void bump(inout logic [15:0] words[]);
   import "DPI-C" function int element_at(
       input bit [31:0] wide[], input int index);
-  import "DPI-C" function int trace(input int m[][]);
+  import "DPI-C" function int trace(input bit [31:0] m[][]);
   import "DPI-C" function int scalar_digest(input bit flags[]);
   import "DPI-C" function void set_marks(input int mask, output logic marks[]);
 
-  byte out_buf[0:2];
+  bit [7:0] out_buf[0:2];
   logic [15:0] words[0:2];
   bit [31:0] wide[0:1];
-  int grid[2][3];
+  bit [31:0] grid[2][3];
   bit flags[0:3];
   logic marks[0:3];
 
@@ -27,9 +27,9 @@ module Top;
   int digest;
 
   initial begin
-    out_buf[0] = 8'sd0;
-    out_buf[1] = 8'sd0;
-    out_buf[2] = 8'sd0;
+    out_buf[0] = 8'd0;
+    out_buf[1] = 8'd0;
+    out_buf[2] = 8'd0;
     fill(7, out_buf);
 
     // The middle element is partly unknown, so it is the one the foreign side
@@ -66,11 +66,11 @@ module Top;
   end
 
   final begin
-    if (out_buf[0] !== 8'sd7)
+    if (out_buf[0] !== 8'd7)
       $fatal(1, "out_buf[0] was %0d, expected 7", out_buf[0]);
-    if (out_buf[1] !== 8'sd8)
+    if (out_buf[1] !== 8'd8)
       $fatal(1, "out_buf[1] was %0d, expected 8", out_buf[1]);
-    if (out_buf[2] !== 8'sd9)
+    if (out_buf[2] !== 8'd9)
       $fatal(1, "out_buf[2] was %0d, expected 9", out_buf[2]);
 
     if (words[0] !== 16'h000b)

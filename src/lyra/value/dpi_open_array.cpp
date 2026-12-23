@@ -1,33 +1,120 @@
 #include "lyra/value/dpi_open_array.hpp"
 
+#include <algorithm>
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <optional>
 #include <span>
 #include <vector>
 
 #include "lyra/support/dpi_abi.hpp"
+#include "lyra/value/integral_words.hpp"
 #include "lyra/value/layout.hpp"
 #include "lyra/value/unpacked_range.hpp"
 #include "svdpi.h"
 
 namespace lyra::value {
 
+namespace {
+
+constexpr std::size_t kGroupBits = 32;
+
+template <std::unsigned_integral Integer>
+auto LoadAs(const std::byte* at) -> std::uint64_t {
+  Integer integer = 0;
+  std::memcpy(&integer, at, sizeof(integer));
+  return integer;
+}
+
+template <std::unsigned_integral Integer>
+void StoreAs(std::byte* at, std::uint64_t value) {
+  const auto integer = static_cast<Integer>(value);
+  std::memcpy(at, &integer, sizeof(integer));
+}
+
+// The C scalar a type of `width` bits is held as, a one-bit one in a byte of
+// its own (LRM Annex H.7.4).
+auto LoadScalar(const std::byte* at, std::uint32_t width) -> std::uint64_t {
+  if (width <= 8) return LoadAs<std::uint8_t>(at);
+  if (width <= 16) return LoadAs<std::uint16_t>(at);
+  if (width <= 32) return LoadAs<std::uint32_t>(at);
+  return LoadAs<std::uint64_t>(at);
+}
+
+void StoreScalar(std::byte* at, std::uint32_t width, std::uint64_t value) {
+  if (width <= 8) {
+    StoreAs<std::uint8_t>(at, value);
+  } else if (width <= 16) {
+    StoreAs<std::uint16_t>(at, value);
+  } else if (width <= 32) {
+    StoreAs<std::uint32_t>(at, value);
+  } else {
+    StoreAs<std::uint64_t>(at, value);
+  }
+}
+
+// A two-state element held as a C scalar, to and from its canonical groups.
+void ScalarToGroups(
+    const std::byte* scalar, std::uint32_t width,
+    std::span<svBitVecVal> groups) {
+  const std::uint64_t bits = LoadScalar(scalar, width);
+  for (std::size_t g = 0; g < groups.size(); ++g) {
+    groups[g] = static_cast<svBitVecVal>(bits >> (kGroupBits * g));
+  }
+}
+
+// The bits of the last group above the width are undetermined (LRM Annex
+// H.7.7), and an svBit is 0 or 1, so they stay out of the scalar.
+void GroupsToScalar(
+    std::span<const svBitVecVal> groups, std::byte* scalar,
+    std::uint32_t width) {
+  std::uint64_t bits = LoadScalar(scalar, width);
+  for (std::size_t g = 0; g < groups.size(); ++g) {
+    const std::size_t shift = kGroupBits * g;
+    bits &= ~(LowBits(kGroupBits) << shift);
+    bits |= std::uint64_t{groups[g]} << shift;
+  }
+  StoreScalar(scalar, width, bits & LowBits(width));
+}
+
+// A four-state one, which is an svLogic and so one bit of one group.
+void ScalarToGroups(
+    const std::byte* scalar, std::uint32_t width,
+    std::span<svLogicVecVal> groups) {
+  const auto value = static_cast<svLogic>(LoadScalar(scalar, width));
+  for (svLogicVecVal& group : groups) {
+    group = svLogicVecVal{.aval = 0, .bval = 0};
+    svPutBitselLogic(&group, 0, value);
+  }
+}
+
+void GroupsToScalar(
+    std::span<const svLogicVecVal> groups, std::byte* scalar,
+    std::uint32_t width) {
+  for (const svLogicVecVal& group : groups) {
+    StoreScalar(scalar, width, svGetBitselLogic(&group, 0));
+  }
+}
+
+}  // namespace
+
 DpiOpenArray::DpiOpenArray(
     std::span<const std::int64_t> bounds, std::int64_t element_size,
-    std::int64_t element_align, std::int64_t canonical_width, bool four_state,
-    bool addressable)
+    std::int64_t element_align, std::int64_t packed_width, bool four_state,
+    bool canonical)
     : dims_(UnpackedRangesOf(bounds)),
       stride_(AlignTo(
           static_cast<std::size_t>(element_size),
           static_cast<std::size_t>(element_align))),
-      canonical_width_(static_cast<std::uint32_t>(canonical_width)),
+      packed_width_(static_cast<std::uint32_t>(packed_width)),
       four_state_(four_state),
-      addressable_(addressable) {
-  const std::size_t bytes = ElementsSpanned(dims_) * stride_;
+      canonical_(canonical) {
   storage_.resize(
-      (bytes + sizeof(std::max_align_t) - 1) / sizeof(std::max_align_t));
+      (SizeOfArray() + sizeof(std::max_align_t) - 1) /
+      sizeof(std::max_align_t));
 }
 
 auto DpiOpenArray::Data() noexcept -> void* {
@@ -35,9 +122,9 @@ auto DpiOpenArray::Data() noexcept -> void* {
 }
 
 auto DpiOpenArray::Bounds(int dimension) const -> UnpackedRange {
-  if (dimension == 0 && canonical_width_ > 0) {
+  if (dimension == 0 && packed_width_ > 0) {
     return UnpackedRange{
-        .left = static_cast<std::int64_t>(canonical_width_) - 1, .right = 0};
+        .left = static_cast<std::int64_t>(packed_width_) - 1, .right = 0};
   }
   if (dimension < 1 || static_cast<std::size_t>(dimension) > dims_.size()) {
     return UnpackedRange{.left = 0, .right = -1};
@@ -68,43 +155,58 @@ auto DpiOpenArray::At(std::size_t position) -> std::byte* {
       .data();
 }
 
-auto DpiOpenArray::ArrayPtr() -> void* {
-  return addressable_ ? Data() : nullptr;
-}
-
 auto DpiOpenArray::SizeOfArray() const -> std::size_t {
-  return addressable_ ? ElementsSpanned(dims_) * stride_ : 0;
+  return ElementsSpanned(dims_) * stride_;
 }
 
 auto DpiOpenArray::ElementAddress(std::span<const int> indices) -> void* {
   const std::optional<std::size_t> position = PositionOf(indices);
-  if (!addressable_ || !position.has_value()) {
+  return position.has_value() ? At(*position) : nullptr;
+}
+
+auto DpiOpenArray::PackedElement(std::span<const int> indices, bool four_state)
+    -> std::byte* {
+  if (packed_width_ == 0 || four_state != four_state_) {
     return nullptr;
   }
-  return At(*position);
-}
-
-template <typename Word>
-auto DpiOpenArray::Groups(std::span<const int> indices, bool four_state)
-    -> std::span<Word> {
   const std::optional<std::size_t> position = PositionOf(indices);
-  if (canonical_width_ == 0 || four_state != four_state_ ||
-      !position.has_value()) {
-    return {};
+  return position.has_value() ? At(*position) : nullptr;
+}
+
+template <typename Group>
+auto DpiOpenArray::CopyToCanonical(
+    std::span<const int> indices, Group* groups, std::size_t limit)
+    -> std::size_t {
+  std::byte* const element =
+      PackedElement(indices, std::same_as<Group, svLogicVecVal>);
+  if (element == nullptr || groups == nullptr) {
+    return 0;
   }
-  void* const element = At(*position);
-  return {
-      static_cast<Word*>(element), support::CanonicalGroups(canonical_width_)};
+  const std::size_t count =
+      std::min(support::CanonicalGroups(packed_width_), limit);
+  if (canonical_) {
+    std::memcpy(groups, element, count * sizeof(Group));
+  } else {
+    ScalarToGroups(element, packed_width_, std::span{groups, count});
+  }
+  return count;
 }
 
-auto DpiOpenArray::BitElement(std::span<const int> indices)
-    -> std::span<svBitVecVal> {
-  return Groups<svBitVecVal>(indices, false);
-}
-
-auto DpiOpenArray::LogicElement(std::span<const int> indices)
-    -> std::span<svLogicVecVal> {
-  return Groups<svLogicVecVal>(indices, true);
+template <typename Group>
+void DpiOpenArray::CopyFromCanonical(
+    std::span<const int> indices, const Group* groups, std::size_t limit) {
+  std::byte* const element =
+      PackedElement(indices, std::same_as<Group, svLogicVecVal>);
+  if (element == nullptr || groups == nullptr) {
+    return;
+  }
+  const std::size_t count =
+      std::min(support::CanonicalGroups(packed_width_), limit);
+  if (canonical_) {
+    std::memcpy(element, groups, count * sizeof(Group));
+  } else {
+    GroupsToScalar(std::span{groups, count}, element, packed_width_);
+  }
 }
 
 }  // namespace lyra::value
@@ -127,75 +229,75 @@ using lyra::value::DpiOpenArray;
   return Array(handle)->Bounds(dimension);
 }
 
-// The element the foreign side named, as the canonical groups of the state
-// domain the calling entry works in. An empty result is every way the named
-// element can fail to exist so -- a null handle, an index outside its
-// dimension, the wrong index count, an element not in canonical form, the
-// other state domain -- so no entry tests those separately.
-[[nodiscard]] auto BitElementOf(
-    svOpenArrayHandle handle, std::span<const int> indices)
-    -> std::span<svBitVecVal> {
-  return handle == nullptr ? std::span<svBitVecVal>{}
-                           : Array(handle)->BitElement(indices);
-}
-
-[[nodiscard]] auto LogicElementOf(
-    svOpenArrayHandle handle, std::span<const int> indices)
-    -> std::span<svLogicVecVal> {
-  return handle == nullptr ? std::span<svLogicVecVal>{}
-                           : Array(handle)->LogicElement(indices);
-}
-
 [[nodiscard]] auto AddressOf(
     svOpenArrayHandle handle, std::span<const int> indices) -> void* {
   return handle == nullptr ? nullptr : Array(handle)->ElementAddress(indices);
 }
 
-// Copies one element's canonical groups between the array and a caller
-// buffer. An element that does not exist leaves the destination untouched,
-// the same non-answer the addressing entries give as a null.
-template <typename Word>
-void CopyOut(std::span<Word> source, Word* destination) {
-  if (source.empty() || destination == nullptr) {
-    return;
-  }
-  const std::span<Word> out{destination, source.size()};
-  for (std::size_t i = 0; i < source.size(); ++i) {
-    out[i] = source[i];
+// Copies one element's value to and from a caller's canonical groups. An
+// element that does not exist, a null handle's among them, leaves the
+// destination untouched, the same non-answer the addressing entries give as a
+// null.
+template <typename Group>
+void GetVecVal(
+    svOpenArrayHandle handle, std::span<const int> indices, Group* groups) {
+  if (handle != nullptr) {
+    Array(handle)->CopyToCanonical(indices, groups);
   }
 }
 
-template <typename Word>
-void CopyIn(std::span<Word> destination, const Word* source) {
-  if (destination.empty() || source == nullptr) {
-    return;
-  }
-  const std::span<const Word> in{source, destination.size()};
-  for (std::size_t i = 0; i < destination.size(); ++i) {
-    destination[i] = in[i];
+template <typename Group>
+void PutVecVal(
+    svOpenArrayHandle handle, std::span<const int> indices,
+    const Group* groups) {
+  if (handle != nullptr) {
+    Array(handle)->CopyFromCanonical(indices, groups);
   }
 }
 
-// A one-bit element's `svBit` / `svLogic` scalar is the select of its bit 0
-// (Annex H.10.1.1, H.11.5).
-[[nodiscard]] auto ScalarBitOf(std::span<svBitVecVal> element) -> svBit {
-  return element.empty() ? 0U : svGetBitselBit(element.data(), 0);
+// An element's `svBit` or `svLogic` scalar is the select of its bit 0 (Annex
+// H.10.1.1, H.11.5), 0 where it does not exist.
+[[nodiscard]] auto GetBit(
+    svOpenArrayHandle handle, std::span<const int> indices) -> svBit {
+  svBitVecVal low = 0;
+  if (handle != nullptr) {
+    Array(handle)->CopyToCanonical(indices, &low, 1);
+  }
+  return svGetBitselBit(&low, 0);
 }
 
-[[nodiscard]] auto ScalarLogicOf(std::span<svLogicVecVal> element) -> svLogic {
-  return element.empty() ? 0U : svGetBitselLogic(element.data(), 0);
+[[nodiscard]] auto GetLogic(
+    svOpenArrayHandle handle, std::span<const int> indices) -> svLogic {
+  svLogicVecVal low{.aval = 0, .bval = 0};
+  if (handle != nullptr) {
+    Array(handle)->CopyToCanonical(indices, &low, 1);
+  }
+  return svGetBitselLogic(&low, 0);
 }
 
-void PutScalarBit(std::span<svBitVecVal> element, svBit value) {
-  if (!element.empty()) {
-    svPutBitselBit(element.data(), 0, value);
+void PutBit(
+    svOpenArrayHandle handle, std::span<const int> indices, svBit value) {
+  svBitVecVal low = 0;
+  if (handle != nullptr &&
+      Array(handle)->CopyToCanonical(indices, &low, 1) != 0) {
+    svPutBitselBit(&low, 0, value);
+    Array(handle)->CopyFromCanonical(indices, &low, 1);
   }
 }
 
-void PutScalarLogic(std::span<svLogicVecVal> element, svLogic value) {
-  if (!element.empty()) {
-    svPutBitselLogic(element.data(), 0, value);
+void PutLogic(
+    svOpenArrayHandle handle, std::span<const int> indices, svLogic value) {
+  svLogicVecVal low{.aval = 0, .bval = 0};
+  if (handle != nullptr &&
+      Array(handle)->CopyToCanonical(indices, &low, 1) != 0) {
+    svPutBitselLogic(&low, 0, value);
+    Array(handle)->CopyFromCanonical(indices, &low, 1);
   }
+}
+
+[[nodiscard]] auto Indices(const int* indices, int count)
+    -> std::span<const int> {
+  return {indices, static_cast<std::size_t>(count)};
 }
 
 }  // namespace
@@ -209,8 +311,8 @@ void PutScalarLogic(std::span<svLogicVecVal> element, svLogic value) {
 // destination rather than a fault -- and never throw across the C boundary.
 //
 // The forms taking any number of indices read a variable argument list, which
-// C reads; they are defined in C over the three entries at the end, which take
-// the indices as an array.
+// C reads; they are defined in C over the entries at the end, which take the
+// indices as an array.
 extern "C" {
 
 auto svDimensions(const svOpenArrayHandle h) -> int {
@@ -242,7 +344,7 @@ auto svSize(const svOpenArrayHandle h, int d) -> int {
 }
 
 auto svGetArrayPtr(const svOpenArrayHandle h) -> void* {
-  return h == nullptr ? nullptr : Array(h)->ArrayPtr();
+  return h == nullptr ? nullptr : Array(h)->Data();
 }
 
 auto svSizeOfArray(const svOpenArrayHandle h) -> int {
@@ -265,145 +367,167 @@ auto svGetArrElemPtr3(
 
 void svGetBitArrElem1VecVal(
     svBitVecVal* d, const svOpenArrayHandle s, int indx1) {
-  CopyOut(BitElementOf(s, std::array{indx1}), d);
+  GetVecVal(s, std::array{indx1}, d);
 }
 
 void svGetBitArrElem2VecVal(
     svBitVecVal* d, const svOpenArrayHandle s, int indx1, int indx2) {
-  CopyOut(BitElementOf(s, std::array{indx1, indx2}), d);
+  GetVecVal(s, std::array{indx1, indx2}, d);
 }
 
 void svGetBitArrElem3VecVal(
     svBitVecVal* d, const svOpenArrayHandle s, int indx1, int indx2,
     int indx3) {
-  CopyOut(BitElementOf(s, std::array{indx1, indx2, indx3}), d);
+  GetVecVal(s, std::array{indx1, indx2, indx3}, d);
 }
 
 void svGetLogicArrElem1VecVal(
     svLogicVecVal* d, const svOpenArrayHandle s, int indx1) {
-  CopyOut(LogicElementOf(s, std::array{indx1}), d);
+  GetVecVal(s, std::array{indx1}, d);
 }
 
 void svGetLogicArrElem2VecVal(
     svLogicVecVal* d, const svOpenArrayHandle s, int indx1, int indx2) {
-  CopyOut(LogicElementOf(s, std::array{indx1, indx2}), d);
+  GetVecVal(s, std::array{indx1, indx2}, d);
 }
 
 void svGetLogicArrElem3VecVal(
     svLogicVecVal* d, const svOpenArrayHandle s, int indx1, int indx2,
     int indx3) {
-  CopyOut(LogicElementOf(s, std::array{indx1, indx2, indx3}), d);
+  GetVecVal(s, std::array{indx1, indx2, indx3}, d);
 }
 
 void svPutBitArrElem1VecVal(
     const svOpenArrayHandle d, const svBitVecVal* s, int indx1) {
-  CopyIn(BitElementOf(d, std::array{indx1}), s);
+  PutVecVal(d, std::array{indx1}, s);
 }
 
 void svPutBitArrElem2VecVal(
     const svOpenArrayHandle d, const svBitVecVal* s, int indx1, int indx2) {
-  CopyIn(BitElementOf(d, std::array{indx1, indx2}), s);
+  PutVecVal(d, std::array{indx1, indx2}, s);
 }
 
 void svPutBitArrElem3VecVal(
     const svOpenArrayHandle d, const svBitVecVal* s, int indx1, int indx2,
     int indx3) {
-  CopyIn(BitElementOf(d, std::array{indx1, indx2, indx3}), s);
+  PutVecVal(d, std::array{indx1, indx2, indx3}, s);
 }
 
 void svPutLogicArrElem1VecVal(
     const svOpenArrayHandle d, const svLogicVecVal* s, int indx1) {
-  CopyIn(LogicElementOf(d, std::array{indx1}), s);
+  PutVecVal(d, std::array{indx1}, s);
 }
 
 void svPutLogicArrElem2VecVal(
     const svOpenArrayHandle d, const svLogicVecVal* s, int indx1, int indx2) {
-  CopyIn(LogicElementOf(d, std::array{indx1, indx2}), s);
+  PutVecVal(d, std::array{indx1, indx2}, s);
 }
 
 void svPutLogicArrElem3VecVal(
     const svOpenArrayHandle d, const svLogicVecVal* s, int indx1, int indx2,
     int indx3) {
-  CopyIn(LogicElementOf(d, std::array{indx1, indx2, indx3}), s);
+  PutVecVal(d, std::array{indx1, indx2, indx3}, s);
 }
 
 auto svGetBitArrElem1(const svOpenArrayHandle s, int indx1) -> svBit {
-  return ScalarBitOf(BitElementOf(s, std::array{indx1}));
+  return GetBit(s, std::array{indx1});
 }
 
 auto svGetBitArrElem2(const svOpenArrayHandle s, int indx1, int indx2)
     -> svBit {
-  return ScalarBitOf(BitElementOf(s, std::array{indx1, indx2}));
+  return GetBit(s, std::array{indx1, indx2});
 }
 
 auto svGetBitArrElem3(
     const svOpenArrayHandle s, int indx1, int indx2, int indx3) -> svBit {
-  return ScalarBitOf(BitElementOf(s, std::array{indx1, indx2, indx3}));
+  return GetBit(s, std::array{indx1, indx2, indx3});
 }
 
 auto svGetLogicArrElem1(const svOpenArrayHandle s, int indx1) -> svLogic {
-  return ScalarLogicOf(LogicElementOf(s, std::array{indx1}));
+  return GetLogic(s, std::array{indx1});
 }
 
 auto svGetLogicArrElem2(const svOpenArrayHandle s, int indx1, int indx2)
     -> svLogic {
-  return ScalarLogicOf(LogicElementOf(s, std::array{indx1, indx2}));
+  return GetLogic(s, std::array{indx1, indx2});
 }
 
 auto svGetLogicArrElem3(
     const svOpenArrayHandle s, int indx1, int indx2, int indx3) -> svLogic {
-  return ScalarLogicOf(LogicElementOf(s, std::array{indx1, indx2, indx3}));
+  return GetLogic(s, std::array{indx1, indx2, indx3});
 }
 
 void svPutBitArrElem1(const svOpenArrayHandle d, svBit value, int indx1) {
-  PutScalarBit(BitElementOf(d, std::array{indx1}), value);
+  PutBit(d, std::array{indx1}, value);
 }
 
 void svPutBitArrElem2(
     const svOpenArrayHandle d, svBit value, int indx1, int indx2) {
-  PutScalarBit(BitElementOf(d, std::array{indx1, indx2}), value);
+  PutBit(d, std::array{indx1, indx2}, value);
 }
 
 void svPutBitArrElem3(
     const svOpenArrayHandle d, svBit value, int indx1, int indx2, int indx3) {
-  PutScalarBit(BitElementOf(d, std::array{indx1, indx2, indx3}), value);
+  PutBit(d, std::array{indx1, indx2, indx3}, value);
 }
 
 void svPutLogicArrElem1(const svOpenArrayHandle d, svLogic value, int indx1) {
-  PutScalarLogic(LogicElementOf(d, std::array{indx1}), value);
+  PutLogic(d, std::array{indx1}, value);
 }
 
 void svPutLogicArrElem2(
     const svOpenArrayHandle d, svLogic value, int indx1, int indx2) {
-  PutScalarLogic(LogicElementOf(d, std::array{indx1, indx2}), value);
+  PutLogic(d, std::array{indx1, indx2}, value);
 }
 
 void svPutLogicArrElem3(
     const svOpenArrayHandle d, svLogic value, int indx1, int indx2, int indx3) {
-  PutScalarLogic(LogicElementOf(d, std::array{indx1, indx2, indx3}), value);
+  PutLogic(d, std::array{indx1, indx2, indx3}, value);
 }
 
 auto LyraSvElementAddress(svOpenArrayHandle h, const int* indices, int count)
     -> void* {
-  return AddressOf(h, std::span{indices, static_cast<std::size_t>(count)});
+  return AddressOf(h, Indices(indices, count));
 }
 
-auto LyraSvBitElement(
-    svOpenArrayHandle h, const int* indices, int count, int* groups)
-    -> svBitVecVal* {
-  const std::span<svBitVecVal> element =
-      BitElementOf(h, std::span{indices, static_cast<std::size_t>(count)});
-  *groups = static_cast<int>(element.size());
-  return element.data();
+void LyraSvGetBitVecVal(
+    svOpenArrayHandle s, const int* indices, int count, svBitVecVal* d) {
+  GetVecVal(s, Indices(indices, count), d);
 }
 
-auto LyraSvLogicElement(
-    svOpenArrayHandle h, const int* indices, int count, int* groups)
-    -> svLogicVecVal* {
-  const std::span<svLogicVecVal> element =
-      LogicElementOf(h, std::span{indices, static_cast<std::size_t>(count)});
-  *groups = static_cast<int>(element.size());
-  return element.data();
+void LyraSvGetLogicVecVal(
+    svOpenArrayHandle s, const int* indices, int count, svLogicVecVal* d) {
+  GetVecVal(s, Indices(indices, count), d);
+}
+
+void LyraSvPutBitVecVal(
+    svOpenArrayHandle d, const int* indices, int count, const svBitVecVal* s) {
+  PutVecVal(d, Indices(indices, count), s);
+}
+
+void LyraSvPutLogicVecVal(
+    svOpenArrayHandle d, const int* indices, int count,
+    const svLogicVecVal* s) {
+  PutVecVal(d, Indices(indices, count), s);
+}
+
+auto LyraSvGetBit(svOpenArrayHandle s, const int* indices, int count) -> svBit {
+  return GetBit(s, Indices(indices, count));
+}
+
+auto LyraSvGetLogic(svOpenArrayHandle s, const int* indices, int count)
+    -> svLogic {
+  return GetLogic(s, Indices(indices, count));
+}
+
+void LyraSvPutBit(
+    svOpenArrayHandle d, const int* indices, int count, svBit value) {
+  PutBit(d, Indices(indices, count), value);
+}
+
+void LyraSvPutLogic(
+    svOpenArrayHandle d, const int* indices, int count, svLogic value) {
+  PutLogic(d, Indices(indices, count), value);
 }
 
 }  // extern "C"

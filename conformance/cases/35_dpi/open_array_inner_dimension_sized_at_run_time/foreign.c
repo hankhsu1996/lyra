@@ -1,5 +1,6 @@
 /* Each entry asks the handle for every dimension's range (LRM Annex H.12.2),
-   so none assumes a size of its own. */
+   so none assumes a size of its own, and reaches an element, held as the C
+   type of an individual value, through its address (Annex H.7.3, H.12.4). */
 #include <svdpi.h>
 
 /* The two dimensions' sizes, the outer one in the hundreds. */
@@ -10,19 +11,17 @@ int shape_of(const svOpenArrayHandle h) {
 void doubled(const svOpenArrayHandle h) {
   for (int i = svLow(h, 1); i <= svHigh(h, 1); i++) {
     for (int j = svLow(h, 2); j <= svHigh(h, 2); j++) {
-      svBitVecVal element = 0;
-      svGetBitArrElem2VecVal(&element, h, i, j);
-      const svBitVecVal twice = (element * 2U) & 0xFFU;
-      svPutBitArrElem2VecVal(h, &twice, i, j);
+      signed char* element = (signed char*)svGetArrElemPtr2(h, i, j);
+      *element = (signed char)(*element * 2);
     }
   }
 }
 
 void numbered(const svOpenArrayHandle h) {
-  svBitVecVal number = 1;
+  int number = 1;
   for (int i = svLow(h, 1); i <= svHigh(h, 1); i++) {
     for (int j = svLow(h, 2); j <= svHigh(h, 2); j++) {
-      svPutBitArrElem2VecVal(h, &number, i, j);
+      *(int*)svGetArrElemPtr2(h, i, j) = number;
       number++;
     }
   }
@@ -32,9 +31,9 @@ void numbered(const svOpenArrayHandle h) {
    size, and the element at the outer dimension's left bound in the ten
    thousands. */
 int sized_shape_of(const svOpenArrayHandle h) {
-  svBitVecVal first = 0;
-  svGetBitArrElem2VecVal(&first, h, svLeft(h, 1), svLow(h, 2));
-  return (int)(first * 10000U) + (svLeft(h, 1) * 1000) + (svRight(h, 1) * 100) +
+  const signed char* first =
+      (const signed char*)svGetArrElemPtr2(h, svLeft(h, 1), svLow(h, 2));
+  return (*first * 10000) + (svLeft(h, 1) * 1000) + (svRight(h, 1) * 100) +
          svSize(h, 2);
 }
 

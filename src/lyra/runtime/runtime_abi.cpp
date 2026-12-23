@@ -7033,12 +7033,12 @@ auto lyra_rt_to_sv_logic(
 
 auto lyra_rt_dpi_open_array_make(
     void* bounds, std::uint64_t bounds_count, std::int64_t element_size,
-    std::int64_t element_align, std::int64_t canonical_width, bool four_state,
-    bool addressable, void* out) -> void* {
+    std::int64_t element_align, std::int64_t packed_width, bool four_state,
+    bool canonical, void* out) -> void* {
   return std::construct_at(
       static_cast<DpiOpenArray*>(out),
       SpanAt<const std::int64_t>(bounds, bounds_count), element_size,
-      element_align, canonical_width, four_state, addressable);
+      element_align, packed_width, four_state, canonical);
 }
 
 auto lyra_rt_dpi_open_array_data(void* array) noexcept -> void* {

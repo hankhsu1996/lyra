@@ -4,14 +4,12 @@
    SystemVerilog side only fixed while it was running. */
 #include <svdpi.h>
 
-/* A byte element is a packed type, so the array holds it in canonical form and
-   it is read one chunk at a time (LRM Annex H.7.3, H.12.5). */
+/* A byte element is held as a C char, as an individual byte is, and is read
+   through its address (LRM Annex H.7.3, H.7.4, H.12.4). */
 int32_t weigh(const svOpenArrayHandle h) {
   int32_t total = 0;
   for (int i = svLow(h, 1); i <= svHigh(h, 1); i++) {
-    svBitVecVal element = 0;
-    svGetBitArrElem1VecVal(&element, h, i);
-    total += i * (int32_t)(int8_t)(element & 0xFFU);
+    total += i * *(const signed char*)svGetArrElemPtr1(h, i);
   }
   return total;
 }

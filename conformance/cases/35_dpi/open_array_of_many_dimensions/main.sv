@@ -3,24 +3,24 @@
 // functions that take one index per dimension as variable arguments (LRM
 // Annex H.12.3, H.12.5, H.12.6), which serve an array of fewer dimensions too.
 module Top;
-  import "DPI-C" function int walk(input int a[][][][]);
+  import "DPI-C" function int walk(input bit [31:0] a[][][][]);
   import "DPI-C" function void bump(inout logic [7:0] a[][][][]);
   import "DPI-C" function int count_set(input bit a[][][][][]);
   import "DPI-C" function void mark(output logic a[][][][]);
-  import "DPI-C" function int first_of(input int a[]);
+  import "DPI-C" function int first_of(input bit [31:0] a[]);
 
-  int ints[2][2][2][3];
+  bit [31:0] words[2][2][2][3];
   logic [7:0] bytes[2][1][2][2];
   bit bits[2][2][2][2][2];
   logic marks[1][2][1][2];
-  int flat[4];
+  bit [31:0] flat[4];
   int walked;
   int set;
   int first;
 
   initial begin
-    foreach (ints[i, j, k, l]) ints[i][j][k][l] = i * 1000 + j * 100 + k * 10 + l;
-    walked = walk(ints);
+    foreach (words[i, j, k, l]) words[i][j][k][l] = i * 1000 + j * 100 + k * 10 + l;
+    walked = walk(words);
     foreach (bytes[i, j, k, l]) bytes[i][j][k][l] = 8'(i * 8 + k * 2 + l);
     bytes[1][0][1][1] = 8'bxxxx_0000;
     bump(bytes);
