@@ -19,6 +19,7 @@
 #include "lyra/hir/type_id.hpp"
 #include "lyra/support/def_path.hpp"
 #include "lyra/support/imported_library_class.hpp"
+#include "lyra/support/range_direction.hpp"
 
 namespace lyra::hir {
 
@@ -35,9 +36,7 @@ struct PackedRange {
   std::int64_t right;
 
   [[nodiscard]] auto ElementCount() const -> std::uint64_t;
-  [[nodiscard]] auto IsAscending() const -> bool;
-  [[nodiscard]] auto Contains(std::int64_t index) const -> bool;
-  [[nodiscard]] auto LinearOffset(std::int64_t index) const -> std::uint64_t;
+  [[nodiscard]] auto Direction() const -> support::RangeDirection;
 
   auto operator==(const PackedRange&) const -> bool = default;
 };
@@ -158,6 +157,7 @@ struct UnpackedRange {
 
   [[nodiscard]] auto ElementCount() const -> std::uint64_t;
   [[nodiscard]] auto LowestIndex() const -> std::int64_t;
+  [[nodiscard]] auto Direction() const -> support::RangeDirection;
 
   auto operator==(const UnpackedRange&) const -> bool = default;
 };

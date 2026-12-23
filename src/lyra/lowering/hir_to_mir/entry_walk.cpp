@@ -21,13 +21,13 @@
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/support/builtin_fn.hpp"
+#include "lyra/support/range_direction.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
 auto RenumbersPositions(const std::optional<hir::UnpackedRange>& declared)
     -> bool {
-  return declared.has_value() &&
-         (declared->left != 0 || declared->left > declared->right);
+  return declared.has_value() && (declared->left != 0 || declared->right < 0);
 }
 
 auto IndexAtPosition(
@@ -40,8 +40,8 @@ auto IndexAtPosition(
   return block.Add(
       mir::MakeBinary(
           unit, block.Body(),
-          declared->left <= declared->right ? mir::BinaryOp::kAdd
-                                            : mir::BinaryOp::kSub,
+          support::IsDescending(declared->Direction()) ? mir::BinaryOp::kSub
+                                                       : mir::BinaryOp::kAdd,
           mir::BuildIntLiteral(unit, block, declared->left), position,
           unit.builtins.int_type));
 }

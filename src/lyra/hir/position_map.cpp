@@ -12,6 +12,7 @@
 #include "lyra/hir/range_bounds.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/hir/type_id.hpp"
+#include "lyra/support/range_direction.hpp"
 
 namespace lyra::hir {
 
@@ -39,7 +40,7 @@ auto PositionMapOf(const CompilationUnit& unit, TypeId receiver)
                 BitWidthOf(unit, unit.types.Get(packed.element_type));
             return PositionMap{
                 .origin = packed.dim.right,
-                .reversed = packed.dim.IsAscending(),
+                .reversed = !support::IsDescending(packed.dim.Direction()),
                 .step = static_cast<std::int64_t>(element_width),
                 .from_right = true};
           },
@@ -56,7 +57,7 @@ auto PositionMapOf(const CompilationUnit& unit, TypeId receiver)
           [&](const UnpackedArrayType& array) {
             return PositionMap{
                 .origin = array.dim.left,
-                .reversed = array.dim.left > array.dim.right,
+                .reversed = support::IsDescending(array.dim.Direction()),
                 .step = 1,
                 .from_right = false};
           },

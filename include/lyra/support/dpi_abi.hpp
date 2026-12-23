@@ -8,6 +8,8 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/support/range_direction.hpp"
+
 namespace lyra::support {
 
 // The C type a scalar SV value is presented as at the DPI-C boundary (LRM
@@ -59,6 +61,9 @@ struct DpiRange {
   // How many elements the dimension holds.
   [[nodiscard]] constexpr auto Extent() const -> std::int64_t {
     return (left >= right ? left - right : right - left) + 1;
+  }
+  [[nodiscard]] constexpr auto Direction() const -> RangeDirection {
+    return DeclaredDirection(left, right);
   }
 };
 

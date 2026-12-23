@@ -26,8 +26,8 @@ namespace lyra::hir {
 struct PositionMap {
   // The declared index that stands at position zero.
   std::int64_t origin;
-  // Whether positions grow as indices fall, as they do toward the right bound
-  // of an ascending packed range and toward the right of a descending unpacked
+  // Whether positions grow as indices fall, as they do from the right bound of
+  // an ascending packed range and from the left bound of a descending unpacked
   // one.
   bool reversed;
   // How many positions one index step covers.

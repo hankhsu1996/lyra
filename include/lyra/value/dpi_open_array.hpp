@@ -25,14 +25,16 @@ namespace lyra::value {
 class DpiOpenArray {
  public:
   // Storage of clear elements, each `element_size` bytes at `element_align`.
-  // `bounds` states the range of each unpacked dimension, left bound then
-  // right, outermost first. `packed_width` is how many bits the packed part
-  // is, in the four-state domain where `four_state` says, and 0 where an
-  // element has none. `canonical` says those bits are held as canonical groups
-  // (Annex H.7.7), rather than as the C scalar of a one-bit or basic integer
-  // type (Annex H.7.4).
+  // `ranges` states the range of each unpacked dimension, its left bound, its
+  // right and its increment, outermost first, so that a dimension answers for
+  // the kind of array it is as LRM 20.7 has the language's own queries answer
+  // (Annex H.12.2). `packed_width` is how many bits the packed part is, in the
+  // four-state domain where `four_state` says, and 0 where an element has none.
+  // `canonical` says those bits are held as canonical groups (Annex H.7.7),
+  // rather than as the C scalar of a one-bit or basic integer type (Annex
+  // H.7.4).
   DpiOpenArray(
-      std::span<const std::int64_t> bounds, std::int64_t element_size,
+      std::span<const std::int64_t> ranges, std::int64_t element_size,
       std::int64_t element_align, std::int64_t packed_width, bool four_state,
       bool canonical);
 
@@ -53,10 +55,10 @@ class DpiOpenArray {
     return static_cast<int>(dims_.size());
   }
 
-  // The bounds of one dimension, or the empty range for a dimension the array
-  // does not have -- from which every query derives a zero size and a zero
-  // bound, so no query carries an out-of-range arm of its own.
-  [[nodiscard]] auto Bounds(int dimension) const -> UnpackedRange;
+  // The range of one dimension, or that of a dimension holding nothing for one
+  // the array does not have. LRM 20.7 answers 'x there, which a C int cannot
+  // hold; a walk from the low bound of this one to its high visits no index.
+  [[nodiscard]] auto Range(int dimension) const -> UnpackedRange;
 
   // The address of the element at the given indices, one index per unpacked
   // dimension and outermost first, or null where this array has none there.

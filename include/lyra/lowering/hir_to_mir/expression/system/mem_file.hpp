@@ -31,8 +31,7 @@ namespace lyra::lowering::hir_to_mir {
     -> Lvalue;
 
 // The indices of a fixed-size memory's unpacked dimensions `dims`, highest
-// first, as the operand an entry addressing it by them takes -- each
-// dimension's left index then its right, as machine integers -- and the lowest
+// first, as the operand an entry addressing it by them takes, and the lowest
 // index of the highest dimension, where a run starts when the source names no
 // start. A slice's highest dimension is the indices it holds.
 struct MemoryIndices {

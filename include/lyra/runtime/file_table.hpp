@@ -25,7 +25,6 @@
 #include "lyra/value/scan.hpp"
 #include "lyra/value/string.hpp"
 #include "lyra/value/tuple.hpp"
-#include "lyra/value/unpacked_range.hpp"
 
 namespace lyra::runtime {
 
@@ -239,15 +238,16 @@ class FileTable {
   auto Read(const T& dest, std::int64_t fd) -> BinaryRead<T>;
   auto ReadInto(const value::IntegralView& dest, std::int64_t fd) -> value::Int;
 
-  // LRM 21.3.4.4 $fread into a memory: the words of `width` bits a memory of
-  // the declared range `bounds` takes from `fd`, from the index `sv_start`
-  // toward the highest, until end of file or `count` of them, which the
-  // memory's own code then loads. The caller always supplies `sv_start` and
-  // `count`, materializing the lowest declared index and the whole remaining
-  // range where the SV call leaves them out, so one entry serves every form
-  // the source may write.
+  // LRM 21.3.4.4 $fread into a memory: the words of `width` bits a memory takes
+  // from `fd`, from the index `sv_start` toward the highest, until end of file
+  // or `count` of them, which the memory's own code then loads. `ranges` holds
+  // the declared range of a memory of fixed size, as its left bound, its right
+  // and its increment (LRM 20.7), and nothing for any other memory. The caller
+  // always supplies `sv_start` and `count`, materializing the lowest declared
+  // index and the whole remaining range where the SV call leaves them out, so
+  // one entry serves every form the source may write.
   [[nodiscard]] auto ReadWords(
-      std::int64_t fd, std::span<const std::int64_t> bounds,
+      std::int64_t fd, std::span<const std::int64_t> ranges,
       std::int64_t sv_start, std::int64_t count, std::int64_t width)
       -> MemoryWords;
 
@@ -283,23 +283,23 @@ class FileTable {
   // was never told is answered, once a file.
   auto Finish() -> std::vector<LostOutput>;
 
-  // LRM 21.3.4.4 memory load, over whatever holds the words. Reads from
-  // `start_sv` toward the highest declared index, stopping at end of file or
+  // LRM 21.3.4.4 memory load, over whatever holds the words, at the addresses
+  // `lowest` to `highest`, the second a step below the first where it holds
+  // none. Reads from `start_sv` toward the highest, stopping at end of file or
   // after `count` words, and hands each word to `write_word` by its
-  // source-declared index -- the coordinate system the declared range states,
-  // which the holder resolves -- as the bytes it takes, most significant
-  // first. `element_width` is how wide a word is, which is what decides how
-  // many bytes one costs; a word the file ends inside has zeros for the bytes
-  // it lacks. Answers with the byte count, zero where nothing was read.
+  // source-declared index, which the holder resolves, as the bytes it takes,
+  // most significant first. `element_width` is how wide a word is, which is
+  // what decides how many bytes one costs; a word the file ends inside has
+  // zeros for the bytes it lacks. Answers with the byte count, zero where
+  // nothing was read.
   //
   // The holder is a parameter because a memory reached through a
   // monomorphized container and one reached through an erased handle are the
   // same load; a second copy of the addressing and the partial-word rule would
   // be two readings of one clause.
   auto ReadMemoryWords(
-      std::int64_t fd, std::uint64_t element_width,
-      const value::UnpackedRange& declared, std::int64_t start_sv,
-      std::int64_t count,
+      std::int64_t fd, std::uint64_t element_width, std::int64_t lowest,
+      std::int64_t highest, std::int64_t start_sv, std::int64_t count,
       const std::function<void(std::int64_t, std::span<const char>)>&
           write_word) -> std::int32_t;
 

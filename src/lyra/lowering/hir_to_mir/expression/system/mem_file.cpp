@@ -36,6 +36,7 @@
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_decl.hpp"
+#include "lyra/support/range_direction.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -199,7 +200,7 @@ auto MemoryWriteTarget(
 auto MemoryIndicesFromZero(mir::CompilationUnit& unit, mir::Builder block)
     -> MemoryIndices {
   return MemoryIndices{
-      .ranges = mir::BuildMachineIntArray(unit, block, {}),
+      .ranges = mir::BuildDimensionRanges(unit, block, {}),
       .lowest = mir::BuildMachineIntLiteral(unit, block, 0)};
 }
 
@@ -221,17 +222,20 @@ auto MemoryIndicesOf(
         .left = EvaluatedOnce(frame, slice->left),
         .right = EvaluatedOnce(frame, slice->right)};
   }();
-  std::vector<mir::ExprId> bounds{top.left, top.right};
-  for (const hir::UnpackedRange& below : dims.subspan(1)) {
-    bounds.push_back(number(below.left));
-    bounds.push_back(number(below.right));
-  }
   // A slice runs the way the array it is taken from does, which its zero-based
-  // type keeps (LRM 7.4.5).
-  const bool descending = highest.left > highest.right;
+  // type keeps (LRM 7.4.5); a slice of one element reads the same either way.
+  std::vector<mir::DimensionRange> ranges{
+      {.left = top.left, .right = top.right, .direction = highest.Direction()}};
+  for (const hir::UnpackedRange& below : dims.subspan(1)) {
+    ranges.push_back(
+        {.left = number(below.left),
+         .right = number(below.right),
+         .direction = below.Direction()});
+  }
   return MemoryIndices{
-      .ranges = mir::BuildMachineIntArray(unit, block, std::move(bounds)),
-      .lowest = descending ? top.right : top.left};
+      .ranges = mir::BuildDimensionRanges(unit, block, ranges),
+      .lowest =
+          support::IsDescending(highest.Direction()) ? top.right : top.left};
 }
 
 auto LowerMemFileSystemSubroutineCallStmt(

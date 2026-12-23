@@ -123,7 +123,7 @@ auto lyra_rt_file_ungetc(
 // 21.3.4.4, 21.3.7). A binary read is handed the destination as well, because
 // its shape decides how much is read and what the file does not reach keeps
 // what it held; reading into an integral variable and reading into a memory
-// are two requests, and a memory's bounds and window reach the second as
+// are two requests, and a memory's range and window reach the second as
 // operands of their own. A memory is a fixed-size unpacked array, which crosses
 // as its elements with its type beside them.
 auto lyra_rt_file_gets(
@@ -141,7 +141,7 @@ auto lyra_rt_file_read(
     bool dest_is_four_state, std::int64_t fd, const void* answer_type,
     void* out) -> void*;
 auto lyra_rt_file_read_words(
-    void* files, std::int64_t fd, void* bounds, std::uint64_t bounds_count,
+    void* files, std::int64_t fd, void* ranges, std::uint64_t ranges_count,
     std::int64_t start, std::int64_t count, std::int64_t word_width, void* out)
     -> void*;
 auto lyra_rt_file_seek(
@@ -2287,14 +2287,15 @@ void lyra_rt_assoc_adopt(void* array, void* from) noexcept;
 auto lyra_rt_wildcard_index_has_unknown(const void* index) noexcept -> bool;
 
 // LRM 21.4 / 21.5 memory load and dump: the words a task moves, built in `out`
-// from the file name, the declared bounds of a memory of fixed size -- a
-// sequence of machine integers, the addressed dimension first, and none for
-// any other memory -- the radix, and the addresses the run starts from and,
-// for a window, ends at. A load into a memory of an enumerated type is handed
-// the enumeration's members ahead of the file name, since only a member's value
-// is a word of it (LRM 21.4.2). The memory's own code then reads the file
-// through them, by the addressing of its kind, and takes each word, or hands
-// each word of a dump over and has it written.
+// from the file name, the declared ranges of a memory of fixed size -- a
+// sequence of machine integers, each dimension's left bound, its right and its
+// increment (LRM 20.7), the addressed dimension first, and none for any other
+// memory -- the radix, and the addresses the run starts from and, for a window,
+// ends at. A load into a memory of an enumerated type is handed the
+// enumeration's members ahead of the file name, since only a member's value is
+// a word of it (LRM 21.4.2). The memory's own code then reads the file through
+// them, by the addressing of its kind, and takes each word, or hands each word
+// of a dump over and has it written.
 auto lyra_rt_read_mem(
     void* runtime, const void* name, void* dims, std::uint64_t dims_count,
     std::int64_t base, std::int64_t start, void* out) -> void*;
@@ -2612,15 +2613,15 @@ auto lyra_rt_to_sv_logic(
     -> std::uint8_t;
 
 // The storage an open array is presented to C in for one call (Annex H.7,
-// H.12), built clear: `bounds` is the `(left, right)` pair of each unpacked
-// dimension, outermost first, and each element is `element_size` bytes at
-// `element_align`. It is `packed_width` bits in the state domain `four_state`
-// names, none where its type has none, held as canonical groups where
-// `canonical` says and as the C scalar of its type otherwise. The call site
-// fills it at its first element, hands the foreign side the handle, and reads
-// it back at the first element.
+// H.12), built clear: `ranges` is the left bound, the right one and the
+// increment (LRM 20.7) of each unpacked dimension, outermost first, and each
+// element is `element_size` bytes at `element_align`. It is `packed_width` bits
+// in the state domain `four_state` names, none where its type has none, held as
+// canonical groups where `canonical` says and as the C scalar of its type
+// otherwise. The call site fills it at its first element, hands the foreign
+// side the handle, and reads it back at the first element.
 auto lyra_rt_dpi_open_array_make(
-    void* bounds, std::uint64_t bounds_count, std::int64_t element_size,
+    void* ranges, std::uint64_t ranges_count, std::int64_t element_size,
     std::int64_t element_align, std::int64_t packed_width, bool four_state,
     bool canonical, void* out) -> void*;
 auto lyra_rt_dpi_open_array_data(void* array) noexcept -> void*;

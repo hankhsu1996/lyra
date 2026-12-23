@@ -78,6 +78,7 @@
 #include "lyra/support/event_edge.hpp"
 #include "lyra/support/force_targets.hpp"
 #include "lyra/support/lowering_policy.hpp"
+#include "lyra/support/range_direction.hpp"
 
 namespace slang::ast {
 class ClockingBlockSymbol;
@@ -407,27 +408,23 @@ struct OpenDimension {
   hir::UnpackedRange declared;
   KeptPositions kept;
 
-  // How far in from the left end the element at `position` sits.
+  // How far in from the left end the element at `position` sits. A position is
+  // counted from the lower end of the declared range, which is the left end
+  // unless the range descends.
   [[nodiscard]] auto OffsetFromLeft(std::uint32_t position) const
       -> std::uint32_t {
-    return Ascending() ? position - kept.first
-                       : kept.first + kept.count - 1 - position;
+    return support::IsDescending(declared.Direction())
+               ? kept.first + kept.count - 1 - position
+               : position - kept.first;
   }
 
   // The position of the element sitting `offset` places in from the left end,
   // which is `OffsetFromLeft` read the other way.
   [[nodiscard]] auto PositionFromLeft(std::uint32_t offset) const
       -> std::uint32_t {
-    return Ascending() ? kept.first + offset
-                       : kept.first + kept.count - 1 - offset;
-  }
-
- private:
-  // Whether position zero is the left end. A position is counted from the lower
-  // end of the declared range, so the two ends coincide exactly when the range
-  // ascends.
-  [[nodiscard]] auto Ascending() const -> bool {
-    return declared.left <= declared.right;
+    return support::IsDescending(declared.Direction())
+               ? kept.first + kept.count - 1 - offset
+               : kept.first + offset;
   }
 };
 

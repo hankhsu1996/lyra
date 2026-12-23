@@ -2296,6 +2296,40 @@ dimension, which is 0.
 Lyra answers the number of unpacked dimensions, 0 here, so that `svDimensions` is the highest
 dimension the other functions take for that handle.
 
+#### What the C queries answer of a dimension an open array does not have
+
+```systemverilog
+import "DPI-C" function int high_of(input int v[]);
+// int high_of(const svOpenArrayHandle h) { return svHigh(h, 2); }
+```
+
+Annex H.12.2: the query functions "use the same semantics" as the array queries, and 20.7 has those
+return `'x` for a dimension out of range. A C `int` has no `x`, and the annex does not say what is
+returned instead.
+
+Lyra answers as for a dimension holding no element, which 20.7 gives an empty dynamic array: left 0,
+right -1, low 0, high -1, increment -1 and size 0. A loop from the low bound to the high one then
+runs no times.
+
+#### Which way a dimension of equal bounds runs
+
+```systemverilog
+parameter W = 1;
+logic [W-1:0] v;        // [0:0]
+v[i +: 2] = 2'b01;      // i is 0
+```
+
+A part-select written `+:` counts from its base toward the most significant end of a descending
+vector and toward the least significant end of an ascending one (11.5.1), and one partly out of
+range writes only the bits in range, so which bit of the value reaches `v[0]` depends on which way
+`[0:0]` runs. The one text that says is 20.7, where `$increment` is 1, a descending dimension's
+answer, where the left bound is greater than or equal to the right one.
+
+Lyra reads every fixed-size dimension of equal bounds as descending, packed and unpacked, so `v` is
+1 above, as bit 0 of a `v` of any other `W` is. For an unpacked array the standard does not say what
+a slice partly out of range holds at all; Lyra puts the elements the array has where the slice's
+indices name them.
+
 #### When the right-hand side of an intra-assignment delay is read
 
 ```systemverilog

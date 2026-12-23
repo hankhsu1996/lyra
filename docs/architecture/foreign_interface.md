@@ -205,6 +205,16 @@ dynamic array's or a queue's as `[0:size-1]` with its size read as the call begi
 35.6.1.1), and an open packed width from the actual's element type. Each unsized dimension reports
 the actual's range and each sized one its declared range, unnormalized (Annex H.7.5, H.7.6).
 
+**A dimension is told to the runtime as its left bound, its right bound and the way it runs.** The C
+queries have the semantics of the language's own (Annex H.12.2), where the left bound, the right one
+and the increment are stated for the kind of array and the low bound, the high one and the size
+follow from them (LRM 20.7). The bounds alone cannot give the increment: a fixed-size `[0:-1]` holds
+two elements and descends, while an empty dynamic array has the same bounds, ascends and holds none,
+and a fixed-size `[0:0]` and a dynamic array of one element hold one each and still run opposite
+ways. The call knows which kind each dimension is and states the direction, so the runtime never
+works it out from the bounds and no pair of bounds stands for an empty dimension. A memory task's
+dimensions (LRM 21.4.3) are told the same way.
+
 **An actual whose sizes the program fixes while it runs is held to that one shape.** A C array has
 one extent per dimension, so an array of arrays whose subarrays differ in size, or a dimension
 holding another number of elements than the formal declares, stops the run with an error rather than

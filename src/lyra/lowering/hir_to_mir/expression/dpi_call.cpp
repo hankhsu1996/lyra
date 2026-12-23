@@ -60,6 +60,7 @@
 #include "lyra/support/float_width.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/mutability.hpp"
+#include "lyra/support/range_direction.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -485,7 +486,7 @@ void Convert(
   if (!dimensions.empty()) {
     const support::DpiRange& range = dimensions.front();
     const std::int64_t extent = range.Extent();
-    const bool descends = range.left > range.right;
+    const bool descends = support::IsDescending(range.Direction());
     const mir::TypeId c_element =
         unit.types.Get(c_type).Get<mir::MachineArrayType>().element;
     const mir::TypeId sv_element =
@@ -661,7 +662,7 @@ auto PackedPartOf(
 
 // Storage for the elements of an open array's actual, each of the C type
 // `element`, which the call frame holds for one foreign call: under the
-// unpacked dimensions `bounds` states, built clear, and the address of its
+// unpacked dimensions `ranges` states, built clear, and the address of its
 // first element, where the call converts the actual in and back out.
 struct OpenArrayStorage {
   mir::LocalId storage;
@@ -672,7 +673,7 @@ struct OpenArrayStorage {
 
 auto DeclareOpenArrayStorage(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
-    mir::TypeId element, mir::ExprId bounds, PackedPart packed)
+    mir::TypeId element, mir::ExprId ranges, PackedPart packed)
     -> OpenArrayStorage {
   mir::Builder block = frame.Builder();
   const mir::TypeId storage_type = mir::LibraryTypeOf(
@@ -691,7 +692,7 @@ auto DeclareOpenArrayStorage(
                   mir::CallExpr{
                       .callee = mir::Construct{},
                       .arguments =
-                          {bounds, layout_of(support::BuiltinFn::kSizeOf),
+                          {ranges, layout_of(support::BuiltinFn::kSizeOf),
                            layout_of(support::BuiltinFn::kAlignOf),
                            mir::BuildMachineIntLiteral(
                                unit, block, packed.width),
@@ -750,6 +751,28 @@ auto ReportedExtent(
     return mir::BuildMachineIntLiteral(unit, block, dimension.range->Extent());
   }
   return block.ReadLocal(*dimension.measured, unit.builtins.machine_int64);
+}
+
+// The range the dimension reports (LRM 20.7, Annex H.7.6): the declared one
+// where a declaration sizes it, and otherwise from 0 upward over the elements
+// it holds, which an array sized at run time runs at every size, none included.
+auto ReportedRange(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    const OpenDimension& dimension) -> mir::DimensionRange {
+  if (dimension.range.has_value()) {
+    return mir::DimensionRange{
+        .left = mir::BuildMachineIntLiteral(unit, block, dimension.range->left),
+        .right =
+            mir::BuildMachineIntLiteral(unit, block, dimension.range->right),
+        .direction = dimension.range->Direction()};
+  }
+  return mir::DimensionRange{
+      .left = mir::BuildMachineIntLiteral(unit, block, 0),
+      .right = mir::BuildMachineIntBinary(
+          unit, block, mir::BinaryOp::kSub,
+          ReportedExtent(unit, block, dimension),
+          mir::BuildMachineIntLiteral(unit, block, 1)),
+      .direction = support::RangeDirection::kAscending};
 }
 
 // How many elements the actual's array at this dimension holds along element 0
@@ -842,7 +865,7 @@ void WalkOpenArray(
                   .TakeText());
   }
   const bool descends = dimension.range.has_value() &&
-                        dimension.range->left > dimension.range->right;
+                        support::IsDescending(dimension.range->Direction());
   const support::Mutability access = SvAccess(conversion.toward);
   ForEachPosition(
       unit, frame, ReportedExtent(unit, block, dimension),
@@ -944,22 +967,10 @@ auto CrossToOpenArray(
     dimensions.push_back(dimension);
   }
 
-  std::vector<mir::ExprId> bounds;
-  bounds.reserve(2 * dimensions.size());
+  std::vector<mir::DimensionRange> ranges;
+  ranges.reserve(dimensions.size());
   for (const OpenDimension& dimension : dimensions) {
-    if (dimension.range.has_value()) {
-      bounds.push_back(
-          mir::BuildMachineIntLiteral(unit, block, dimension.range->left));
-      bounds.push_back(
-          mir::BuildMachineIntLiteral(unit, block, dimension.range->right));
-      continue;
-    }
-    bounds.push_back(mir::BuildMachineIntLiteral(unit, block, 0));
-    bounds.push_back(
-        mir::BuildMachineIntBinary(
-            unit, block, mir::BinaryOp::kSub,
-            block.ReadLocal(*dimension.measured, machine),
-            mir::BuildMachineIntLiteral(unit, block, 1)));
+    ranges.push_back(ReportedRange(unit, block, dimension));
   }
 
   // An element whose formal leaves its packed dimension unsized takes the
@@ -973,8 +984,7 @@ auto CrossToOpenArray(
       RepresentationType(unit_lowerer, param.representation, actual_width);
   OpenArrayCrossing crossing{
       .storage = DeclareOpenArrayStorage(
-          unit, frame, element,
-          mir::BuildMachineIntArray(unit, block, std::move(bounds)),
+          unit, frame, element, mir::BuildDimensionRanges(unit, block, ranges),
           PackedPartOf(param.representation.element, sv_element)),
       .element = element,
       .sv_element = cursor,
