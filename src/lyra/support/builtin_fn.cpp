@@ -3123,12 +3123,6 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "constraint_distribution",
           .declaration = RuntimeFunction("ConstraintDistribution"),
           .takes_the_location = false};
-    case BuiltinFn::kConstraintSoftDistribution:
-      return {
-          .name = "constraint_soft_distribution",
-          .declaration = RuntimeFunction("ConstraintSoftDistribution"),
-          .takes_the_location = false,
-          .operands = {kMachine, kMachine, kMachine, kMachine, kElements}};
     case BuiltinFn::kConstraintDistributionItem:
       return {
           .name = "constraint_distribution_item",
@@ -3139,6 +3133,17 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "constraint_distribution_default",
           .declaration = RuntimeFunction("ConstraintDistributionDefault"),
           .takes_the_location = false};
+    case BuiltinFn::kConstraintDistributionRequire:
+      return {
+          .name = "constraint_distribution_require",
+          .declaration = RuntimeFunction("ConstraintDistributionRequire"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintDistributionPrefer:
+      return {
+          .name = "constraint_distribution_prefer",
+          .declaration = RuntimeFunction("ConstraintDistributionPrefer"),
+          .takes_the_location = false,
+          .operands = {kMachine, kMachine, kMachine, kElements}};
     case BuiltinFn::kConstraintUniqueSet:
       return {
           .name = "constraint_unique_set",

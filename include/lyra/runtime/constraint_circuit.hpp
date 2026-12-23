@@ -145,13 +145,11 @@ class ConstraintCircuit {
   [[nodiscard]] auto Support(std::span<const CircuitLiteral> roots) const
       -> std::vector<std::uint32_t>;
 
-  // The value of `literal` where input `i` holds `inputs[i]`.
+  // The value of each of `bits` where input `i` holds `inputs[i]`, which costs
+  // the gates they read.
   [[nodiscard]] auto Evaluate(
-      CircuitLiteral literal, const std::vector<bool>& inputs) const -> bool;
-  // The value of each of `literals`, in their order.
-  [[nodiscard]] auto Evaluate(
-      std::span<const CircuitLiteral> literals,
-      const std::vector<bool>& inputs) const -> std::vector<bool>;
+      const CircuitBits& bits, const std::vector<bool>& inputs) const
+      -> std::vector<bool>;
 
   // About how many bytes the circuit holds.
   [[nodiscard]] auto HeldBytes() const -> std::size_t;

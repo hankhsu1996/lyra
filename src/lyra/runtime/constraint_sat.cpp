@@ -4,8 +4,11 @@
 #include <cadical.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
+#include <optional>
 #include <span>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -41,125 +44,156 @@ auto Solvable(CaDiCaL::Solver& solver) -> bool {
 
 }  // namespace
 
-ConstraintSat::ConstraintSat(
-    const ConstraintCircuit& circuit, CircuitLiteral condition)
-    : solver_(std::make_unique<CaDiCaL::Solver>()),
-      variable_of_input_(circuit.InputCount(), 0) {
-  if constexpr (kKeepsStatistics) {
-    ++TheKeptWork().Randomizing().sat_solvers_built;
+ConstraintSat::ConstraintSat(const ConstraintCircuit& circuit)
+    : circuit_(&circuit) {
+}
+
+ConstraintSat::~ConstraintSat() = default;
+
+void ConstraintSat::Require(CircuitLiteral condition) {
+  unloaded_.push_back(condition);
+}
+
+auto ConstraintSat::LoadedSolver() -> CaDiCaL::Solver& {
+  if (solver_ == nullptr) {
+    if constexpr (kKeepsStatistics) {
+      ++TheKeptWork().Randomizing().sat_solvers_built;
+    }
+    solver_ = std::make_unique<CaDiCaL::Solver>();
+    // Simplifying a formula before searching it pays where the search is long.
+    // The questions asked here are many and each is short, so it costs far
+    // more than it saves.
+    solver_->set("preprocesslight", 0);
+    const int constant = solver_->declare_one_more_variable();
+    solver_->add(-constant);
+    solver_->add(0);
+    variable_of_.emplace(kFalseLiteral.Node(), constant);
+    kept_.resize(static_cast<std::size_t>(constant) + 1);
   }
-  // One variable per gate and input the condition reads, each gate tied to
-  // its inputs by three clauses (Tseitin's encoding), and a clause making the
-  // condition true.
-  std::vector<int> variable_of(circuit.NodeCount(), 0);
-  const int constant = solver_->declare_one_more_variable();
-  solver_->add(-constant);
-  solver_->add(0);
-  variable_of[0] = constant;
-  const auto literal = [&](CircuitLiteral l) {
-    const int variable = variable_of[l.Node()];
+  for (const CircuitLiteral condition : unloaded_) {
+    const int literal = Encode(condition);
+    solver_->add(literal);
+    solver_->add(0);
+    kept_valid_ &= KeptHolding(literal);
+  }
+  unloaded_.clear();
+  return *solver_;
+}
+
+auto ConstraintSat::Encode(CircuitLiteral literal) -> int {
+  const auto literal_of = [&](CircuitLiteral l) {
+    const int variable = variable_of_.at(l.Node());
     return l.IsNegated() ? -variable : variable;
   };
-  std::vector<bool> seen(circuit.NodeCount(), false);
+  std::unordered_set<std::uint32_t> seen;
   std::vector<std::uint32_t> cone;
-  std::vector<std::uint32_t> stack{condition.Node()};
+  std::vector<std::uint32_t> stack{literal.Node()};
   while (!stack.empty()) {
     const std::uint32_t node = stack.back();
     stack.pop_back();
-    if (node == 0 || seen[node]) {
+    if (variable_of_.contains(node) || !seen.insert(node).second) {
       continue;
     }
-    seen[node] = true;
     cone.push_back(node);
-    if (!circuit.IsInput(node)) {
-      const auto [left, right] = circuit.FaninOf(node);
+    if (!circuit_->IsInput(node)) {
+      const auto [left, right] = circuit_->FaninOf(node);
       stack.push_back(left.Node());
       stack.push_back(right.Node());
     }
   }
   // A gate is made after its inputs, so the order made puts each after them.
   std::ranges::sort(cone);
+  // One variable per gate and input, each gate tied to its inputs by three
+  // clauses (Tseitin's encoding). The assignments kept are carried on to each,
+  // a gate holding what its inputs give it, so those that make everything told
+  // true still do.
   for (const std::uint32_t node : cone) {
     const int variable = solver_->declare_one_more_variable();
-    variable_of[node] = variable;
-    if (circuit.IsInput(node)) {
-      variable_of_input_[circuit.InputIndex(node)] = variable;
-      continue;
+    variable_of_.emplace(node, variable);
+    std::uint64_t held = 0;
+    if (!circuit_->IsInput(node)) {
+      const auto [left, right] = circuit_->FaninOf(node);
+      const int left_literal = literal_of(left);
+      const int right_literal = literal_of(right);
+      for (const int clause :
+           {-variable, left_literal, 0, -variable, right_literal, 0, variable,
+            -left_literal, -right_literal, 0}) {
+        solver_->add(clause);
+      }
+      held = KeptHolding(left_literal) & KeptHolding(right_literal);
     }
-    const auto [left, right] = circuit.FaninOf(node);
-    for (const int clause :
-         {-variable, literal(left), 0, -variable, literal(right), 0, variable,
-          -literal(left), -literal(right), 0}) {
-      solver_->add(clause);
-    }
+    kept_.resize(static_cast<std::size_t>(variable) + 1);
+    kept_.back() = held;
   }
-  solver_->add(literal(condition));
-  solver_->add(0);
+  return literal_of(literal);
 }
 
-ConstraintSat::ConstraintSat(ConstraintSat&&) noexcept = default;
-auto ConstraintSat::operator=(ConstraintSat&&) noexcept
-    -> ConstraintSat& = default;
-ConstraintSat::~ConstraintSat() = default;
+auto ConstraintSat::KeptHolding(int literal) const -> std::uint64_t {
+  const std::uint64_t held = kept_[static_cast<std::size_t>(std::abs(literal))];
+  return literal > 0 ? held : ~held;
+}
 
-auto ConstraintSat::Satisfiable(
-    std::span<const std::pair<std::uint32_t, bool>> fixed) -> bool {
-  const bool agrees =
-      witness_.has_value() && std::ranges::all_of(fixed, [&](const auto& pair) {
-        return variable_of_input_[pair.first] == 0 ||
-               (*witness_)[pair.first] == pair.second;
-      });
-  if (agrees) {
-    return true;
-  }
-  for (const auto& [input, value] : fixed) {
-    // An input the condition does not read takes any value, which no
-    // assignment making the condition true rules out.
-    if (const int variable = variable_of_input_[input]; variable != 0) {
-      solver_->assume(value ? variable : -variable);
+void ConstraintSat::KeepFound(CaDiCaL::Solver& solver) {
+  const std::uint64_t bit = std::uint64_t{1} << next_kept_;
+  next_kept_ = (next_kept_ + 1) % 64;
+  kept_valid_ |= bit;
+  for (std::size_t variable = 1; variable < kept_.size(); ++variable) {
+    if (solver.val(static_cast<int>(variable)) > 0) {
+      kept_[variable] |= bit;
+    } else {
+      kept_[variable] &= ~bit;
     }
   }
-  if (!Solvable(*solver_)) {
+}
+
+auto ConstraintSat::Satisfiable(std::span<const CircuitLiteral> also) -> bool {
+  if (std::ranges::contains(also, kFalseLiteral)) {
     return false;
   }
-  std::vector<bool> witness(variable_of_input_.size(), false);
-  for (std::size_t input = 0; input < variable_of_input_.size(); ++input) {
-    if (const int variable = variable_of_input_[input]; variable != 0) {
-      witness[input] = solver_->val(variable) > 0;
-    }
+  CaDiCaL::Solver& solver = LoadedSolver();
+  std::vector<int> assumed;
+  assumed.reserve(also.size());
+  std::uint64_t agreeing = kept_valid_;
+  for (const CircuitLiteral literal : also) {
+    assumed.push_back(Encode(literal));
+    agreeing &= KeptHolding(assumed.back());
   }
-  witness_ = std::move(witness);
+  if (agreeing != 0) {
+    return true;
+  }
+  for (const int literal : assumed) {
+    solver.assume(literal);
+  }
+  if (!Solvable(solver)) {
+    return false;
+  }
+  KeepFound(solver);
   return true;
 }
 
 auto ConstraintSat::Answers(
     std::span<const std::uint32_t> inputs,
     std::size_t limit) && -> std::optional<std::vector<std::vector<bool>>> {
+  CaDiCaL::Solver& solver = LoadedSolver();
   std::vector<int> variables;
   variables.reserve(inputs.size());
   for (const std::uint32_t input : inputs) {
-    const int variable = variable_of_input_[input];
-    if (variable == 0) {
-      throw InternalError(
-          "ConstraintSat: the answers asked for name an input the condition "
-          "does not read -- please report this as a bug");
-    }
-    variables.push_back(variable);
+    variables.push_back(Encode(CircuitLiteral::Of(circuit_->InputNode(input))));
   }
   std::vector<std::vector<bool>> answers;
-  while (Solvable(*solver_)) {
+  while (Solvable(solver)) {
     if (answers.size() == limit) {
       return std::nullopt;
     }
     std::vector<bool> found;
     found.reserve(variables.size());
     for (const int variable : variables) {
-      found.push_back(solver_->val(variable) > 0);
+      found.push_back(solver.val(variable) > 0);
     }
     for (std::size_t i = 0; i < variables.size(); ++i) {
-      solver_->add(found[i] ? -variables[i] : variables[i]);
+      solver.add(found[i] ? -variables[i] : variables[i]);
     }
-    solver_->add(0);
+    solver.add(0);
     answers.push_back(std::move(found));
   }
   std::ranges::sort(answers);

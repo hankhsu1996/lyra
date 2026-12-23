@@ -514,17 +514,19 @@ void ConstraintDisableSoft(
 void ConstraintSolveBefore(
     const value::ObjectRef& p, std::int64_t before, std::int64_t after);
 [[nodiscard]] auto ConstraintDistribution(
-    const value::ObjectRef& p, std::int64_t subject, std::int64_t guard,
-    bool is_signed) -> std::int64_t;
-// A soft distribution, whose own text names the primaries `named`.
-[[nodiscard]] auto ConstraintSoftDistribution(
-    const value::ObjectRef& p, std::int64_t subject, std::int64_t guard,
-    bool is_signed, std::span<const std::int64_t> named) -> std::int64_t;
+    const value::ObjectRef& p, std::int64_t subject, bool is_signed)
+    -> std::int64_t;
 void ConstraintDistributionItem(
     const value::ObjectRef& p, std::int64_t distribution, std::int64_t low,
     std::int64_t high, std::int64_t weight, bool per_value);
 void ConstraintDistributionDefault(
     const value::ObjectRef& p, std::int64_t distribution, std::int64_t weight);
+void ConstraintDistributionRequire(
+    const value::ObjectRef& p, std::int64_t distribution, std::int64_t guard);
+// A soft distribution, whose own text names the primaries `named`.
+void ConstraintDistributionPrefer(
+    const value::ObjectRef& p, std::int64_t distribution, std::int64_t guard,
+    std::span<const std::int64_t> named);
 [[nodiscard]] auto ConstraintUniqueSet(const value::ObjectRef& p)
     -> std::int64_t;
 void ConstraintUniqueMember(

@@ -856,14 +856,9 @@ void ConstraintSolveBefore(
   ProblemOf(p).SolveBefore(before, after);
 }
 auto ConstraintDistribution(
-    const value::ObjectRef& p, std::int64_t subject, std::int64_t guard,
-    bool is_signed) -> std::int64_t {
-  return ProblemOf(p).Distribution(subject, guard, is_signed);
-}
-auto ConstraintSoftDistribution(
-    const value::ObjectRef& p, std::int64_t subject, std::int64_t guard,
-    bool is_signed, std::span<const std::int64_t> named) -> std::int64_t {
-  return ProblemOf(p).SoftDistribution(subject, guard, is_signed, named);
+    const value::ObjectRef& p, std::int64_t subject, bool is_signed)
+    -> std::int64_t {
+  return ProblemOf(p).Distribution(subject, is_signed);
 }
 void ConstraintDistributionItem(
     const value::ObjectRef& p, std::int64_t distribution, std::int64_t low,
@@ -873,6 +868,15 @@ void ConstraintDistributionItem(
 void ConstraintDistributionDefault(
     const value::ObjectRef& p, std::int64_t distribution, std::int64_t weight) {
   ProblemOf(p).DistributionDefault(distribution, weight);
+}
+void ConstraintDistributionRequire(
+    const value::ObjectRef& p, std::int64_t distribution, std::int64_t guard) {
+  ProblemOf(p).DistributionRequire(distribution, guard);
+}
+void ConstraintDistributionPrefer(
+    const value::ObjectRef& p, std::int64_t distribution, std::int64_t guard,
+    std::span<const std::int64_t> named) {
+  ProblemOf(p).DistributionPrefer(distribution, guard, named);
 }
 auto ConstraintUniqueSet(const value::ObjectRef& p) -> std::int64_t {
   return ProblemOf(p).UniqueSet();

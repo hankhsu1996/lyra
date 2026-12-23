@@ -35,9 +35,34 @@ auto Holds(const Condition& condition, const Assignment& at) -> bool {
   return ((at.holds >> static_cast<unsigned>(condition.index)) & 1U) != 0;
 }
 
-auto IsAskedFor(const Constraint& constraint, const Assignment& at) -> bool {
+auto GuardHolds(const Constraint& constraint, const Assignment& at) -> bool {
   return !constraint.guard ||
          Holds(constraint.guard->condition, at) != constraint.guard->negated;
+}
+
+// The disables that drop the constraint where their own guards hold: those
+// stated after it and naming a variable it names.
+auto DisablesOf(const RandomClass& drawn, const Constraint& constraint)
+    -> std::vector<const Constraint*> {
+  std::vector<const Constraint*> out;
+  for (const Constraint& other : drawn.constraints) {
+    const auto* disabled = std::get_if<DisableSoft>(&other.body);
+    if (disabled != nullptr && &constraint < &other &&
+        (NamedBySoft(constraint) & Only(disabled->variable)) != 0) {
+      out.push_back(&other);
+    }
+  }
+  return out;
+}
+
+auto IsAskedFor(
+    const RandomClass& drawn, const Constraint& constraint,
+    const Assignment& at) -> bool {
+  return GuardHolds(constraint, at) &&
+         std::ranges::none_of(
+             DisablesOf(drawn, constraint), [&](const Constraint* disable) {
+               return GuardHolds(*disable, at);
+             });
 }
 
 // What one item of a distribution weighs together, and which values it is of.
@@ -47,12 +72,28 @@ struct WeightedItem {
   int weight = 0;
 };
 
-// The items something can be drawn from: one of no weight has none.
-auto ItemsOf(const Distribution& weighed) -> std::vector<WeightedItem> {
+// What the text of an item gives as its weight where `at` holds.
+auto WeightAt(
+    const RandomClass& drawn, const WeightedRange& item, const Assignment& at)
+    -> int {
+  if (!item.weighed_by) {
+    return item.weight;
+  }
+  const auto v = static_cast<std::size_t>(*item.weighed_by);
+  const int held = ValueIn(drawn, at.values, v);
+  return held < 0 ? held + (1 << drawn.variables[v].width) : held;
+}
+
+// The items something can be drawn from where `at` holds: one of no weight has
+// none.
+auto ItemsOf(
+    const RandomClass& drawn, const Distribution& weighed, const Assignment& at)
+    -> std::vector<WeightedItem> {
   std::vector<WeightedItem> out;
   for (const WeightedRange& item : weighed.items) {
+    const int stated = WeightAt(drawn, item, at);
     const int weight =
-        item.per_value ? item.weight * (item.high - item.low + 1) : item.weight;
+        item.per_value ? stated * (item.high - item.low + 1) : stated;
     if (weight != 0) {
       out.push_back(
           {.range = std::pair{item.low, item.high}, .weight = weight});
@@ -77,7 +118,7 @@ auto Covers(const WeightedItem& item, const Distribution& weighed, int value)
 auto Meets(
     const RandomClass& drawn, const Constraint& constraint,
     const Assignment& at) -> bool {
-  if (!IsAskedFor(constraint, at)) {
+  if (!IsAskedFor(drawn, constraint, at)) {
     return true;
   }
   const auto value = [&](int v) {
@@ -88,7 +129,7 @@ auto Meets(
           [&](const Condition& condition) { return Holds(condition, at); },
           [&](const Distribution& weighed) {
             return std::ranges::any_of(
-                ItemsOf(weighed), [&](const WeightedItem& item) {
+                ItemsOf(drawn, weighed, at), [&](const WeightedItem& item) {
                   return Covers(item, weighed, value(weighed.subject));
                 });
           },
@@ -99,7 +140,8 @@ auto Meets(
             }
             return seen.size() == alike.variables.size();
           },
-          [](const SolvedBefore&) { return true; }},
+          [](const SolvedBefore&) { return true; },
+          [](const DisableSoft&) { return true; }},
       constraint.body);
 }
 
@@ -182,27 +224,68 @@ class ShareCounter {
         {.left = settled.answers,
          .rank = std::ranges::max(ranks_),
          .weighed = std::move(weighed),
-         .drawn = 0,
+         .last = nullptr,
          .share = 1.0});
     return std::move(shares_);
   }
 
  private:
-  // A draw part way: what it can still become, the set being drawn, the
-  // distributions not used yet, and the variables drawn already.
+  // A draw part way: what it can still become, the set being drawn, and the
+  // distributions not used yet, which are looked at in turn, `last` the one
+  // used last since the first of them was looked at.
   struct PartialDraw {
     Assignments left;
     int rank = 0;
     std::vector<const Constraint*> weighed;
-    VariableSet drawn = 0;
+    const Constraint* last = nullptr;
     double share = 1.0;
   };
+
+  // What a distribution weighs by where an assignment holds: the weight of
+  // each of its items, or nothing where it is not asked for.
+  using Weights = std::optional<std::vector<int>>;
+
+  [[nodiscard]] auto WeightsAt(
+      const Constraint& constraint, const Assignment& at) const -> Weights {
+    if (!IsAskedFor(*drawn_, constraint, at)) {
+      return std::nullopt;
+    }
+    std::vector<int> weights;
+    for (const WeightedRange& item :
+         std::get<Distribution>(constraint.body).items) {
+      weights.push_back(WeightAt(*drawn_, item, at));
+    }
+    return weights;
+  }
+
+  // Whether what the distribution weighs by is the same whatever is drawn.
+  [[nodiscard]] auto IsKnown(
+      const Constraint& constraint, const Assignments& left) const -> bool {
+    const Weights first = WeightsAt(constraint, left.front());
+    return std::ranges::all_of(left, [&](const Assignment& at) {
+      return WeightsAt(constraint, at) == first;
+    });
+  }
 
   static auto SubjectOf(const Constraint& constraint) -> int {
     return std::get<Distribution>(constraint.body).subject;
   }
-  static auto GuardReads(const Constraint& constraint) -> VariableSet {
-    return constraint.guard ? constraint.guard->condition.reads : 0;
+  // The variables that say whether a distribution is asked for and what its
+  // items weigh.
+  [[nodiscard]] auto ReadToWeigh(const Constraint& constraint) const
+      -> VariableSet {
+    const auto read_by_guard = [](const Constraint& of) {
+      return of.guard ? of.guard->condition.reads : 0;
+    };
+    VariableSet reads = read_by_guard(constraint);
+    for (const Constraint* disable : DisablesOf(*drawn_, constraint)) {
+      reads |= read_by_guard(*disable);
+    }
+    for (const WeightedRange& item :
+         std::get<Distribution>(constraint.body).items) {
+      reads |= item.weighed_by ? Only(*item.weighed_by) : 0;
+    }
+    return reads;
   }
 
   // The assignments of `left` by the values they give `which`.
@@ -241,15 +324,20 @@ class ShareCounter {
         at.weighed, std::back_inserter(due), [&](const Constraint* one) {
           return ranks_[static_cast<std::size_t>(SubjectOf(*one))] >= at.rank;
         });
-    const auto ready = std::ranges::find_if(due, [&](const Constraint* one) {
-      return (GuardReads(*one) & ~at.drawn) == 0;
+    const auto known = std::ranges::find_if(due, [&](const Constraint* one) {
+      return (at.last == nullptr || at.last < one) && IsKnown(*one, at.left);
     });
-    if (ready != due.end()) {
-      Weigh(std::move(at), **ready);
+    if (known != due.end()) {
+      Weigh(std::move(at), **known);
+      return;
+    }
+    if (at.last != nullptr) {
+      at.last = nullptr;
+      Draw(std::move(at));
       return;
     }
     if (!due.empty()) {
-      DrawWhatGuardsRead(std::move(at), due);
+      DrawWeights(at, due);
       return;
     }
     const VariableSet here = VariablesOfRank(at.rank);
@@ -259,24 +347,26 @@ class ShareCounter {
           {.left = left,
            .rank = at.rank - 1,
            .weighed = at.weighed,
-           .drawn = at.drawn | here,
+           .last = nullptr,
            .share = at.share / static_cast<double>(values.size())});
     }
   }
 
-  // Every guard is drawn, so whether the distribution is asked for is one
+  // Whether the distribution is asked for and what its items weigh is one
   // answer for everything left; an item nothing left is of is out of the
   // weighing.
   void Weigh(PartialDraw at, const Constraint& constraint) {
     std::erase(at.weighed, &constraint);
-    if (!IsAskedFor(constraint, at.left.front())) {
+    at.last = &constraint;
+    if (!IsAskedFor(*drawn_, constraint, at.left.front())) {
       Draw(std::move(at));
       return;
     }
     const auto& weighed = std::get<Distribution>(constraint.body);
     std::vector<std::pair<Assignments, int>> items;
     int all = 0;
-    for (const WeightedItem& item : ItemsOf(weighed)) {
+    for (const WeightedItem& item :
+         ItemsOf(*drawn_, weighed, at.left.front())) {
       Assignments left = Filter(at.left, [&](const Assignment& one) {
         return Covers(
             item, weighed,
@@ -294,43 +384,106 @@ class ShareCounter {
           {.left = std::move(left),
            .rank = at.rank,
            .weighed = at.weighed,
-           .drawn = at.drawn,
+           .last = &constraint,
            .share = at.share * weight / all});
     }
   }
 
-  // Draws what guards read, first the guards that read no other
-  // distribution's subject. Those variables are drawn as they would be with
-  // the rest of the set.
-  void DrawWhatGuardsRead(
-      const PartialDraw& at, const std::vector<const Constraint*>& due) {
-    VariableSet subjects = 0;
-    for (const Constraint* one : due) {
-      subjects |= Only(SubjectOf(*one));
-    }
-    VariableSet free = 0;
-    VariableSet all = 0;
-    for (const Constraint* one : due) {
-      const VariableSet reads = GuardReads(*one) & ~at.drawn;
-      all |= reads;
-      if ((reads & subjects & ~Only(SubjectOf(*one))) == 0) {
-        free |= reads;
+  // The items of the distribution, by their place, that `at` could be picked
+  // by.
+  [[nodiscard]] auto PickedBy(
+      const Constraint& constraint, const Assignment& at) const
+      -> std::vector<std::size_t> {
+    const auto& weighed = std::get<Distribution>(constraint.body);
+    const int value =
+        ValueIn(*drawn_, at.values, static_cast<std::size_t>(weighed.subject));
+    std::vector<std::size_t> out;
+    bool named = false;
+    for (std::size_t i = 0; i < weighed.items.size(); ++i) {
+      const WeightedRange& item = weighed.items[i];
+      if (item.low <= value && value <= item.high) {
+        named = true;
+        if (WeightAt(*drawn_, item, at) != 0) {
+          out.push_back(i);
+        }
       }
     }
-    const VariableSet read = free != 0 ? free : all;
-    const auto whole = GroupBy(VariablesOfRank(at.rank) | read, at.left);
-    std::map<std::vector<int>, double> chance;
-    for (const auto& [values, left] : whole) {
-      chance[GroupBy(read, left).begin()->first] +=
-          1.0 / static_cast<double>(whole.size());
+    if (!named && weighed.default_weight != 0) {
+      out.push_back(weighed.items.size());
     }
-    for (auto& [values, left] : GroupBy(read, at.left)) {
+    return out;
+  }
+
+  // Whether some weights of `one` leave `other` asked for and without an item
+  // it could otherwise pick.
+  [[nodiscard]] auto TakesAnItem(
+      const Constraint& one, const Constraint& other,
+      const Assignments& left) const -> bool {
+    std::set<std::size_t> all;
+    std::map<Weights, std::set<std::size_t>> left_by;
+    for (const Assignment& at : left) {
+      if (IsAskedFor(*drawn_, other, at)) {
+        const std::vector<std::size_t> items = PickedBy(other, at);
+        all.insert(items.begin(), items.end());
+        left_by[WeightsAt(one, at)].insert(items.begin(), items.end());
+      }
+    }
+    return std::ranges::any_of(
+        left_by, [&](const auto& each) { return each.second != all; });
+  }
+
+  // Settles the weights of the distributions that take no item from another by
+  // them, or of the first alone where each takes one: each outcome is as likely
+  // as a draw of the set, with the variables they read, makes it, and nothing
+  // else of that draw is kept. One that comes to take an item once those before
+  // it are settled is left for later.
+  void DrawWeights(
+      const PartialDraw& at, const std::vector<const Constraint*>& due) {
+    const auto takes_none = [&](const Constraint* one,
+                                const Assignments& left) {
+      return std::ranges::none_of(due, [&](const Constraint* other) {
+        return other != one && TakesAnItem(*one, *other, left);
+      });
+    };
+    std::vector<const Constraint*> first;
+    std::ranges::copy_if(
+        due, std::back_inserter(first),
+        [&](const Constraint* one) { return takes_none(one, at.left); });
+    if (first.empty()) {
+      first.push_back(due.front());
+    }
+    VariableSet drawn = VariablesOfRank(at.rank);
+    for (const Constraint* one : first) {
+      drawn |= ReadToWeigh(*one);
+    }
+    std::vector<Assignments> outcomes{at.left};
+    for (const Constraint* one : first) {
+      std::vector<Assignments> parted;
+      for (Assignments& left : outcomes) {
+        if (one != first.front() && !takes_none(one, left)) {
+          parted.push_back(std::move(left));
+          continue;
+        }
+        std::map<Weights, Assignments> by_weights;
+        for (const Assignment& each : left) {
+          by_weights[WeightsAt(*one, each)].push_back(each);
+        }
+        for (auto& [weights, with] : by_weights) {
+          parted.push_back(std::move(with));
+        }
+      }
+      outcomes = std::move(parted);
+    }
+    // A value drawn settles every weight held, so it is of one outcome alone.
+    const auto draws = static_cast<double>(GroupBy(drawn, at.left).size());
+    for (Assignments& left : outcomes) {
+      const auto drawn_with = static_cast<double>(GroupBy(drawn, left).size());
       Draw(
-          {.left = left,
+          {.left = std::move(left),
            .rank = at.rank,
            .weighed = at.weighed,
-           .drawn = at.drawn | read,
-           .share = at.share * chance.at(values)});
+           .last = nullptr,
+           .share = at.share * drawn_with / draws});
     }
   }
 

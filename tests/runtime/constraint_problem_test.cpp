@@ -377,7 +377,7 @@ TEST(ConstraintProblemTest, ADistributionDrawsByWeight) {
         TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
     const std::int64_t tv = TermOf(problem, v, kRand);
     const std::int64_t guard = problem.Constant(&on, TypeOf<BitVector<1>>());
-    const std::int64_t dist = problem.Distribution(tv, guard, false);
+    const std::int64_t dist = problem.Distribution(tv, false);
     problem.DistributionItem(
         dist, constant(problem, 0), constant(problem, 0), constant(problem, 1),
         true);
@@ -387,6 +387,7 @@ TEST(ConstraintProblemTest, ADistributionDrawsByWeight) {
     problem.DistributionItem(
         dist, constant(problem, 15), constant(problem, 15),
         constant(problem, 0), true);
+    problem.DistributionRequire(dist, guard);
     ASSERT_TRUE(problem.Solve());
     problem.Commit();
     ++seen.at(static_cast<std::size_t>(v.ToInt64()));
@@ -396,6 +397,88 @@ TEST(ConstraintProblemTest, ADistributionDrawsByWeight) {
   }
   EXPECT_GT(seen.at(0), 850);
   EXPECT_LT(seen.at(0), 1150);
+}
+
+// LRM 18.5.3: x is low nine times in ten where c holds, though two weights of
+// y drawn beside it leave x only its high values where their sum is large,
+// which no one bit of either weight says.
+TEST(ConstraintProblemTest, ADistributionIsWeighedBeforeWeightsTakeItsItem) {
+  DrawRng rng{RandomSeed{22}};
+  const auto constant = [](ConstraintProblem& problem, std::int64_t value) {
+    BitVector<5> bits = BitVector<5>::FromInt(value);
+    return problem.Constant(&bits, TypeOf<BitVector<5>>());
+  };
+  int asked = 0;
+  int high = 0;
+  constexpr int kDraws = 1000;
+  for (int i = 0; i < kDraws; ++i) {
+    BitVector<5> x = BitVector<5>::FromInt(0);
+    BitVector<5> y = BitVector<5>::FromInt(0);
+    BitVector<5> v = BitVector<5>::FromInt(0);
+    BitVector<5> w = BitVector<5>::FromInt(0);
+    BitVector<1> c = BitVector<1>::FromInt(0);
+    ConstraintProblem problem(
+        TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
+    const std::int64_t tx = TermOf(problem, x, kRand);
+    const std::int64_t ty = TermOf(problem, y, kRand);
+    const std::int64_t tv = TermOf(problem, v, kRand);
+    const std::int64_t tw = TermOf(problem, w, kRand);
+    const std::int64_t tc = TermOf(problem, c, kRand);
+    for (const std::int64_t term : {tx, ty}) {
+      problem.Require(problem.Less(term, constant(problem, 8), false));
+    }
+    for (const std::int64_t weight : {tv, tw}) {
+      problem.Require(problem.Less(constant(problem, 0), weight, false));
+      problem.Require(problem.Less(weight, constant(problem, 16), false));
+    }
+    problem.Require(problem.LogicalOr(
+        problem.Less(problem.Add(tv, tw), constant(problem, 13), false),
+        problem.Less(constant(problem, 3), tx, false)));
+    const auto low_and_high = [&](std::int64_t subject, std::int64_t low,
+                                  std::int64_t high_weight,
+                                  std::int64_t guard) {
+      const std::int64_t dist = problem.Distribution(subject, false);
+      problem.DistributionItem(
+          dist, constant(problem, 0), constant(problem, 3), low, false);
+      problem.DistributionItem(
+          dist, constant(problem, 4), constant(problem, 7), high_weight, false);
+      problem.DistributionRequire(dist, guard);
+    };
+    low_and_high(ty, tw, tv, Always(problem));
+    low_and_high(tx, constant(problem, 9), constant(problem, 1), tc);
+    ASSERT_TRUE(problem.Solve());
+    problem.Commit();
+    if (c.ToInt64() == 1) {
+      ++asked;
+      high += static_cast<int>(x.ToInt64() > 3);
+    }
+  }
+  EXPECT_GT(asked, 300);
+  EXPECT_GT(high * 100, asked * 4);
+  EXPECT_LT(high * 100, asked * 18);
+}
+
+// LRM 18.5.12: a distribution any part of which has no value is not evaluated,
+// so the call fails.
+TEST(ConstraintProblemTest, ADistributionWithAPartThatHasNoValueFails) {
+  DrawRng rng{RandomSeed{23}};
+  for (const int missing : {0, 1, 2, 3}) {
+    BitVector<4> v = BitVector<4>::FromInt(9);
+    BitVector<4> one = BitVector<4>::FromInt(1);
+    ConstraintProblem problem(
+        TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
+    const std::int64_t tv = TermOf(problem, v, kRand);
+    const auto part = [&](int which) {
+      return which == missing ? problem.NoElement(kWrittenAt)
+                              : problem.Constant(&one, TypeOf<BitVector<4>>());
+    };
+    const std::int64_t dist = problem.Distribution(tv, false);
+    problem.DistributionItem(dist, part(0), part(1), part(2), true);
+    problem.DistributionDefault(dist, part(3));
+    problem.DistributionRequire(dist, Always(problem));
+    EXPECT_FALSE(problem.NextStep()) << missing;
+    EXPECT_TRUE(problem.Failed()) << missing;
+  }
 }
 
 // LRM 18.5.4: the members of a uniqueness constraint differ pairwise.
@@ -736,11 +819,12 @@ TEST(ConstraintProblemTest, ASoftDistributionRanksWhereItWasStated) {
           TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
       const std::int64_t ty = TermOf(problem, y, kRand);
       const std::array named{Whole(problem, y)};
-      const std::int64_t dist = problem.SoftDistribution(
-          ty, problem.Constant(&on, TypeOf<BitVector<1>>()), false, named);
+      const std::int64_t dist = problem.Distribution(ty, false);
       problem.DistributionItem(
           dist, constant(problem, 5), constant(problem, 5),
           constant(problem, 1), true);
+      problem.DistributionPrefer(
+          dist, problem.Constant(&on, TypeOf<BitVector<1>>()), named);
       if (disabled) {
         problem.DisableSoft(Whole(problem, y), Always(problem));
       } else {

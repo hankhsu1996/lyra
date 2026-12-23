@@ -18,6 +18,7 @@
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <functional>
@@ -167,12 +168,23 @@ auto main(int argc, char** argv) -> int {
     std::cerr << "error: failed to create runfiles: " << error << "\n";
     return 2;
   }
+  // Lyra looks for the files it needs beside itself, where a program Bazel
+  // built to be run by another has none, so it is told where this one's are.
+  for (const auto& [name, value] : runfiles->EnvVars()) {
+    if (setenv(name.c_str(), value.c_str(), 1) != 0) {
+      std::cerr << std::format("error: failed to set {}\n", name);
+      return 2;
+    }
+  }
   const std::vector<Found> found =
       Search(runfiles->Rlocation("_main/lyra"), first, count, width);
   Report(found);
+  const auto not_run = std::ranges::count_if(found, [](const Found& one) {
+    return std::holds_alternative<DidNotRun>(one.what);
+  });
   std::cout << std::format(
-      "{} of {} classes from number {} are not drawn as their constraints "
-      "ask\n",
-      found.size(), count, first);
+      "Of {} classes from number {}, {} did not run and {} are not drawn as "
+      "their constraints ask\n",
+      count, first, not_run, std::ssize(found) - not_run);
   return found.empty() ? 0 : 1;
 }

@@ -51,9 +51,10 @@ what its clocking events evaluate for its assertions took. Where the design rand
 part of the run that was and lists the `randomize()` calls that took the most time, each by where it
 is written, with what one call took and what it asked: the most bits it had open at once, how often
 it stated its constraints, and the diagrams, SAT solvers and SAT questions solving it came to. A
-call that builds a diagram every time asks something new every time, and a call with many solvers or
-questions is one whose distributions, soft constraints, or arrays read past the size they hold are
-what it costs.
+call that builds a diagram every time asks something new every time, and a call with many questions
+is one whose distributions, soft constraints, or arrays read past the size they hold are what it
+costs. Its solvers are about one for each group of variables, tied together by constraints, that is
+asked of.
 
 ## Ask what you are measuring before you measure
 

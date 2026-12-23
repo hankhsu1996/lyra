@@ -101,8 +101,9 @@ http_archive(
 
 # `randomize()` solves constraints with CUDD's decision diagrams, which
 # count every solution and so draw exactly uniformly among them, and CaDiCaL,
-# which decides whether a condition can hold where a diagram would grow too
-# large. Built by files of this repository for the reason libfst is.
+# which decides whether a condition can hold: with one more soft constraint or
+# one item of a distribution, and where a diagram of it would grow too large.
+# Built by files of this repository for the reason libfst is.
 http_archive(
     name = "cudd",
     build_file = "//third_party/cudd:cudd.BUILD",
@@ -113,9 +114,14 @@ http_archive(
     urls = ["https://github.com/cuddorg/cudd/releases/download/3.0.0/cudd-3.0.0.tar.gz"],
 )
 
+# The solver is patched not to take its options from the environment, which it
+# looks up one by one each time a solver is made: a program makes several in a
+# call, and what one does is the program's to say.
 http_archive(
     name = "cadical",
     build_file = "//third_party/cadical:cadical.BUILD",
+    patch_args = ["-p1"],
+    patches = ["//third_party/cadical:cadical.patch"],
     sha256 = "282b1c9422fde8631cb721b86450ae94df4e8de0545c17a69a301aaa4bf92fcf",
     strip_prefix = "cadical-rel-3.0.0",
     urls = ["https://github.com/arminbiere/cadical/archive/refs/tags/rel-3.0.0.tar.gz"],

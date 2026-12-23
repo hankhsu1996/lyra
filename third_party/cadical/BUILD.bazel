@@ -1,3 +1,6 @@
 # The build of CaDiCaL, which `MODULE.bazel` fetches.
 
-exports_files(["cadical.BUILD"])
+exports_files([
+    "cadical.BUILD",
+    "cadical.patch",
+])

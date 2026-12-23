@@ -3078,18 +3078,9 @@ void lyra_rt_constraint_solve_before(
 }
 
 auto lyra_rt_constraint_distribution(
-    const void* problem, std::int64_t subject, std::int64_t guard,
-    bool is_signed) -> std::int64_t {
+    const void* problem, std::int64_t subject, bool is_signed) -> std::int64_t {
   return lyra::runtime::ConstraintDistribution(
-      Read<ObjectRef>(problem), subject, guard, is_signed);
-}
-
-auto lyra_rt_constraint_soft_distribution(
-    const void* problem, std::int64_t subject, std::int64_t guard,
-    bool is_signed, void* named, std::uint64_t named_count) -> std::int64_t {
-  return lyra::runtime::ConstraintSoftDistribution(
-      Read<ObjectRef>(problem), subject, guard, is_signed,
-      SpanAt<const std::int64_t>(named, named_count));
+      Read<ObjectRef>(problem), subject, is_signed);
 }
 
 void lyra_rt_constraint_distribution_item(
@@ -3103,6 +3094,20 @@ void lyra_rt_constraint_distribution_default(
     const void* problem, std::int64_t distribution, std::int64_t weight) {
   lyra::runtime::ConstraintDistributionDefault(
       Read<ObjectRef>(problem), distribution, weight);
+}
+
+void lyra_rt_constraint_distribution_require(
+    const void* problem, std::int64_t distribution, std::int64_t guard) {
+  lyra::runtime::ConstraintDistributionRequire(
+      Read<ObjectRef>(problem), distribution, guard);
+}
+
+void lyra_rt_constraint_distribution_prefer(
+    const void* problem, std::int64_t distribution, std::int64_t guard,
+    void* named, std::uint64_t named_count) {
+  lyra::runtime::ConstraintDistributionPrefer(
+      Read<ObjectRef>(problem), distribution, guard,
+      SpanAt<const std::int64_t>(named, named_count));
 }
 
 auto lyra_rt_constraint_unique_set(const void* problem) -> std::int64_t {

@@ -1220,12 +1220,14 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_constraint_disable_soft", &lyra_rt_constraint_disable_soft);
   add("lyra_rt_constraint_solve_before", &lyra_rt_constraint_solve_before);
   add("lyra_rt_constraint_distribution", &lyra_rt_constraint_distribution);
-  add("lyra_rt_constraint_soft_distribution",
-      &lyra_rt_constraint_soft_distribution);
   add("lyra_rt_constraint_distribution_item",
       &lyra_rt_constraint_distribution_item);
   add("lyra_rt_constraint_distribution_default",
       &lyra_rt_constraint_distribution_default);
+  add("lyra_rt_constraint_distribution_require",
+      &lyra_rt_constraint_distribution_require);
+  add("lyra_rt_constraint_distribution_prefer",
+      &lyra_rt_constraint_distribution_prefer);
   add("lyra_rt_constraint_unique_set", &lyra_rt_constraint_unique_set);
   add("lyra_rt_constraint_unique_member", &lyra_rt_constraint_unique_member);
   add("lyra_rt_constraint_unique_require", &lyra_rt_constraint_unique_require);

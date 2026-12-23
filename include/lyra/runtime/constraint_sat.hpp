@@ -5,7 +5,7 @@
 #include <memory>
 #include <optional>
 #include <span>
-#include <utility>
+#include <unordered_map>
 #include <vector>
 
 #include "lyra/runtime/constraint_circuit.hpp"
@@ -16,45 +16,65 @@ class Solver;
 
 namespace lyra::runtime {
 
-// Whether one condition of a constraint circuit can hold, asked again and
-// again under different values of some of its inputs, of one solver instance
-// that keeps what it learned between questions (CaDiCaL; Biere et al., SAT
-// Competition 2024). Which assignment the solver finds depends on what it
-// learned before, so nothing drawn may read one: a question is answered yes or
-// no, and where every value of some inputs is asked for, all of them come back
-// in an order of their own.
+// Whether what is required of one constraint circuit can hold, asked again and
+// again as more is required, of one solver instance that is told each
+// requirement once and keeps what it learned between questions (CaDiCaL; Biere
+// et al., SAT Competition 2024). The instance is made at the first question, so
+// one nothing is asked of costs nothing. Which assignment the solver finds
+// depends on what it learned before, so nothing drawn may read one: a question
+// is answered yes or no, and where every value of some inputs is asked for, all
+// of them come back in an order of their own.
 class ConstraintSat {
  public:
-  ConstraintSat(const ConstraintCircuit& circuit, CircuitLiteral condition);
+  explicit ConstraintSat(const ConstraintCircuit& circuit);
   ConstraintSat(const ConstraintSat&) = delete;
   auto operator=(const ConstraintSat&) -> ConstraintSat& = delete;
-  ConstraintSat(ConstraintSat&&) noexcept;
-  auto operator=(ConstraintSat&&) noexcept -> ConstraintSat&;
+  ConstraintSat(ConstraintSat&&) = delete;
+  auto operator=(ConstraintSat&&) -> ConstraintSat& = delete;
   ~ConstraintSat();
 
-  // Whether some assignment makes the condition true with each input of
-  // `fixed` holding the value beside it.
-  [[nodiscard]] auto Satisfiable(
-      std::span<const std::pair<std::uint32_t, bool>> fixed) -> bool;
+  // Every assignment asked about from here on makes `condition` true.
+  void Require(CircuitLiteral condition);
+
+  // Whether some assignment makes everything required true, and each of `also`
+  // with it, which this question alone asks.
+  [[nodiscard]] auto Satisfiable(std::span<const CircuitLiteral> also) -> bool;
 
   // Every value of `inputs`, each in their order, that some assignment making
-  // the condition true gives them, in increasing order; none where there are
-  // more than `limit`. Each input is one the condition reads. Each value found
-  // is ruled out before the solver is asked again, by a clause over `inputs`
-  // alone, which uses the instance up.
+  // everything required true gives them, in increasing order; none where there
+  // are more than `limit`. Each value found is ruled out before the solver is
+  // asked again, by a clause over `inputs` alone, which uses the instance up.
   [[nodiscard]] auto Answers(
       std::span<const std::uint32_t> inputs,
       std::size_t limit) && -> std::optional<std::vector<std::vector<bool>>>;
 
  private:
+  // The solver, told everything required so far.
+  [[nodiscard]] auto LoadedSolver() -> CaDiCaL::Solver&;
+  // The solver's literal for `literal`, each gate it reads that the solver does
+  // not hold yet stated to it.
+  [[nodiscard]] auto Encode(CircuitLiteral literal) -> int;
+  // Which of the assignments kept make the solver's literal `literal` true, a
+  // bit for each.
+  [[nodiscard]] auto KeptHolding(int literal) const -> std::uint64_t;
+  // Keeps the assignment the solver just found, in place of the oldest where
+  // as many are kept as a word has bits.
+  void KeepFound(CaDiCaL::Solver& solver);
+
+  const ConstraintCircuit* circuit_;
   std::unique_ptr<CaDiCaL::Solver> solver_;
-  // The solver's variable for each input of the circuit, or 0 where the
-  // condition does not read it.
-  std::vector<int> variable_of_input_;
-  // The last assignment found, by input: it makes the condition true, so a
-  // question whose fixed values it agrees with is answered yes without asking
-  // the solver. It decides only whether a question is asked, never its answer.
-  std::optional<std::vector<bool>> witness_;
+  // What is required and the solver is not told yet.
+  std::vector<CircuitLiteral> unloaded_;
+  // The solver's variable for each node of the circuit it holds.
+  std::unordered_map<std::uint32_t, int> variable_of_;
+  // The last assignments found, one to a bit of each word: what each gives a
+  // variable of the solver, by the variable; which of them make everything the
+  // solver was told true; and which bit the next takes. A question one of those
+  // agrees with is answered yes without asking the solver, all of them tried at
+  // once. They decide only whether a question is asked, never its answer.
+  std::vector<std::uint64_t> kept_;
+  std::uint64_t kept_valid_ = 0;
+  std::uint32_t next_kept_ = 0;
 };
 
 }  // namespace lyra::runtime

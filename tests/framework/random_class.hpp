@@ -42,11 +42,13 @@ struct Condition {
 };
 
 // One item of a distribution (LRM 18.5.3): a value or a range of them, and a
-// weight each value has (`:=`) or all of them share (`:/`).
+// weight each value has (`:=`) or all of them share (`:/`): a number, or, where
+// `weighed_by` names a variable, the bits that variable holds read as unsigned.
 struct WeightedRange {
   int low = 0;
   int high = 0;
   int weight = 0;
+  std::optional<int> weighed_by = std::nullopt;
   bool per_value = false;
 };
 struct Distribution {
@@ -68,6 +70,12 @@ struct SolvedBefore {
   int after = 0;
 };
 
+// Every soft constraint stated before it whose own text names a variable is
+// dropped (LRM 18.5.13.2).
+struct DisableSoft {
+  int variable = 0;
+};
+
 // What makes a constraint be asked for: that a condition holds, or, in the
 // `else` of one, that it does not (LRM 18.5.5, 18.5.6).
 struct Guard {
@@ -76,10 +84,16 @@ struct Guard {
 };
 
 struct Constraint {
-  std::variant<Condition, Distribution, AllDifferent, SolvedBefore> body;
+  std::variant<Condition, Distribution, AllDifferent, SolvedBefore, DisableSoft>
+      body;
   bool soft = false;
   std::optional<Guard> guard = std::nullopt;
 };
+
+// The variables a later `disable soft` drops the constraint by naming: those
+// its own text names, its guard's aside, where it is soft, and none where it is
+// not (LRM 18.5.13.2).
+auto NamedBySoft(const Constraint& constraint) -> VariableSet;
 
 // A class whose every answer can be listed: variables of a few bits, and
 // constraints over them, a soft one ranking above those before it (LRM
@@ -95,7 +109,7 @@ struct RandomClass {
 auto RandomClassOf(std::uint64_t number) -> RandomClass;
 
 // Every class that asks for one thing less than `drawn` does: a constraint, a
-// guard, or that a variable is cyclic.
+// guard, a weight that a variable holds, or that a variable is cyclic.
 auto Reductions(const RandomClass& drawn) -> std::vector<RandomClass>;
 
 // How many bits hold one assignment of everything the class draws.

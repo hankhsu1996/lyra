@@ -110,6 +110,8 @@ class ConstraintBdd {
     return exact_;
   }
   [[nodiscard]] auto Empty() const -> bool;
+  // How many values of the drawn bits the diagram holds.
+  [[nodiscard]] auto Count() const -> Natural;
   // The memory the diagram holds.
   [[nodiscard]] auto HeldBytes() const -> std::size_t;
 
