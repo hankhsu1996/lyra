@@ -74,9 +74,8 @@ namespace {
 
 // What a call wrote at each position: the value it passed, nothing where it
 // elided one or wrote a clocking event, and the positions where it left a
-// formal to the callee's default (LRM 13.5.3). A default is of the type the
-// callee states for that formal, which whoever declares the callee published,
-// so it is built only once the callee is known.
+// formal to the callee's default (LRM 13.5.3). The callee's declaration settles
+// the type of a default, so it is built only once the callee is known.
 struct WrittenActuals {
   std::vector<std::optional<hir::ExprId>> values;
   std::vector<std::size_t> omitted;
@@ -99,16 +98,17 @@ struct WrittenActuals {
     return std::move(values);
   }
 
-  // The arguments of a call of `callee`, whose omitted formals take the types
-  // the callee declares them with.
+  // The arguments of a call of `callee`, each omitted one of the type its
+  // default is evaluated at: an open array's formal has none to give it
+  // (LRM 35.6.1.1).
   auto Omitting(
       const slang::ast::SubroutineSymbol& callee, UnitLowerer& unit_lowerer,
       WalkFrame frame,
       source::Span
           span) && -> diag::Result<std::vector<std::optional<hir::ExprId>>> {
     for (const std::size_t position : omitted) {
-      auto type = unit_lowerer.InternType(
-          callee.getArguments()[position]->getType(), span);
+      auto type = unit_lowerer.InternDefaultType(
+          *callee.getArguments()[position], span);
       if (!type) return std::unexpected(std::move(type.error()));
       values[position] = frame.Exprs().Add(
           hir::Expr{
@@ -1556,12 +1556,7 @@ auto LowerCallExpr(
     // LRM 13.5: HIR carries an `output` / `inout` actual as the lvalue it is.
     // What passes between it and the formal follows from the formal's
     // direction and the two types, where MIR is built.
-    const slang::ast::Expression* arg = call.arguments()[i];
-    if (const slang::ast::Expression* lvalue = ArgLValue(*arg)) {
-      arg = lvalue;
-    } else if (const slang::ast::Expression* actual = OpenArrayActual(*arg)) {
-      arg = actual;
-    }
+    const slang::ast::Expression* arg = &ActualAsWritten(*call.arguments()[i]);
     // LRM 21.3.4.4 form 2d: a standalone EmptyArgument marks a positional
     // elision (`$fread(mem, fd, , count)`). Surface as `std::nullopt` so the
     // per-subroutine HIR-to-MIR handler can decide whether elision is valid

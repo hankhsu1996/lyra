@@ -25,7 +25,7 @@ module Top;
   real reals[3];
   shortreal halves[1:0];
   string words[2:0];
-  string labels[];
+  string labels[3];
   point_t points[];
   point_t grid[2][2];
   chandle handles[3];
@@ -43,7 +43,6 @@ module Top;
     // words[0] is the lowest index, so it is the first C element.
     words = '{"ccc", "bb", "a"};
     length = lengths(words);
-    labels = new[3];
     label(labels);
     points = new[2];
     points[0] = '{x: 1, y: 0.5, tag: "p"};
@@ -63,7 +62,6 @@ module Top;
       $fatal(1, "halves was %p, expected '{1.0, 2.5}", halves);
     if (length !== 1 * 1 + 2 * 2 + 3 * 3)
       $fatal(1, "the weighted length was %0d, expected 14", length);
-    if (labels.size() !== 3) $fatal(1, "labels has %0d elements", labels.size());
     if (labels[0] != "l0" || labels[1] != "l1" || labels[2] != "l2")
       $fatal(1, "labels was %p, expected '{\"l0\", \"l1\", \"l2\"}", labels);
     if (points[0].x !== 2 || points[0].y != 1.0 || points[0].tag != "p!")

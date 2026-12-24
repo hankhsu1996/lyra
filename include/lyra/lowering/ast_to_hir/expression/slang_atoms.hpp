@@ -116,13 +116,13 @@ auto ArgLValue(const slang::ast::Expression& expr)
 // (LRM 35.5.6.1).
 auto HoldsOpenArray(const slang::ast::Type& type) -> bool;
 
-// The actual a call hands an open array formal (LRM 35.5.6.1), and nothing
-// where `expr` is not one. Slang binds it converted to the formal's type where
-// that type sizes some dimension, a type holding an open array and so the type
-// of no value: the formal takes the actual's own shape at the call (LRM
-// 35.6.1.1), which is what crosses.
-auto OpenArrayActual(const slang::ast::Expression& expr)
-    -> const slang::ast::Expression*;
+// The actual the source wrote where slang bound `expr` to a formal: the lvalue
+// of one written back to, and an open array's under the conversion slang puts
+// it to the formal's type by. That type is the type of no value, since the
+// formal takes the actual's own shape at the call (LRM 35.5.6.1, 35.6.1.1),
+// which is what crosses. Any other actual is `expr` itself.
+auto ActualAsWritten(const slang::ast::Expression& expr)
+    -> const slang::ast::Expression&;
 
 // What slang's expansion of `lhs op= e` into `Conv(lhs.type) { BinaryOp(op) {
 // Conv(common, LValueRef), Conv(common, e) } }` states: the type the binary

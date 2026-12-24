@@ -21,11 +21,3 @@ void rows_doubled(const svOpenArrayHandle h) {
     }
   }
 }
-
-/* Each element of an output actual written with its position counted from 1,
-   whatever the actual held before. */
-void numbered(const svOpenArrayHandle h) {
-  for (int i = svLow(h, 1); i <= svHigh(h, 1); i++) {
-    *(signed char*)svGetArrElemPtr1(h, i) = (signed char)(i - svLow(h, 1) + 1);
-  }
-}

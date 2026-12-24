@@ -997,6 +997,23 @@ position the call chooses_ below), and an element the array does not hold is wha
 (7.4.5, 7.8.6, 7.9.11). Where the outer index is a loop's own, write the loop over both dimensions,
 `foreach (rows[i, j])`.
 
+#### A dynamic array or a queue as the actual of an unsized `output` of an import
+
+```systemverilog
+import "DPI-C" function void numbered(output int a[]);
+int grown[] = new[3];
+initial numbered(grown);
+```
+
+7.7: "A dynamic array or queue shall not be passed as an actual argument if the DPI formal argument
+has unsized dimensions and an output direction mode." Forbidden.
+
+The front end accepts it with no diagnostic. The nearest allowed text is the same call with an
+`inout` formal. Annex H.12 has the room the foreign side writes into decided by the actual's size
+for an `inout` and an `output` formal alike, so it gives the text its meaning too. Lyra carries it
+out: the foreign side sees the size the actual has as the call begins, and what it writes is the
+actual's value after the call, at that size. Write the formal `inout`, or pass a fixed-size array.
+
 ### Forbidden or not settled, accepted by the front end, and refused by Lyra
 
 #### A cross bin selecting the bins of a coverpoint the cross does not cross

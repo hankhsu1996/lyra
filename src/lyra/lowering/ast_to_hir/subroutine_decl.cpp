@@ -696,9 +696,7 @@ auto EvaluatorParamDirectionOf(const slang::ast::FormalArgumentSymbol& formal)
 
 auto DefaultExpressionOf(const slang::ast::FormalArgumentSymbol& formal)
     -> const slang::ast::Expression& {
-  const slang::ast::Expression& bound = *formal.getDefaultValue();
-  const slang::ast::Expression* place = ArgLValue(bound);
-  return place != nullptr ? *place : bound;
+  return ActualAsWritten(*formal.getDefaultValue());
 }
 
 auto LowerEvaluatorDecl(
@@ -746,8 +744,7 @@ auto LowerEvaluatorDecl(
     root.declarations.push_back(var);
     result_var = var;
   }
-  const slang::ast::Expression* place = ArgLValue(expr);
-  const slang::ast::Expression& evaluated = place != nullptr ? *place : expr;
+  const slang::ast::Expression& evaluated = ActualAsWritten(expr);
   if (names_a_place && NamesNoSingleStorage(evaluated)) {
     return diag::Fail(
         frame.InternSpan(span), diag::DiagCode::kUnsupportedExpressionForm,
