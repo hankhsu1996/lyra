@@ -755,8 +755,8 @@ void RuntimeEffects::WakeParkedOn(
     Observable& place, const PartPath& written, const Change& change,
     bool accumulated) {
   if (written.IsWhole() && !change.ReachesNothing()) {
-    if (!place.Extended()) {
-      if (place.HasReachedAlone()) {
+    if (!place.HasObserverRecord()) {
+      if (!place.Unobserved()) {
         place.WakeReachedAlone();
       }
       return;

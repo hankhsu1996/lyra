@@ -563,7 +563,7 @@ void WideRefSet(void* reference, std::int64_t width, const void* value) {
   const ErasedReference& lent = ErasedAt(reference);
   const value::WideAt<T::kDomain> held = WideHeldAt<T>(lent.storage, width);
   const auto assign = [&] { std::memmove(held.bytes, value, held.ByteSize()); };
-  SetThrough(
+  SetThrough<ComparedInPlace<T>>(
       lent, [&] { ApplyOverriddenWriteThrough<T>(lent, value, assign); },
       assign,
       [&] { return std::memcmp(held.bytes, value, held.ByteSize()) == 0; },
@@ -898,7 +898,7 @@ void WriteLaidOutThrough(
     const ErasedReference& lent, const value::ValueType& type,
     const void* value) {
   const auto assign = [&] { type.Assign(lent.storage, value); };
-  SetThrough(
+  SetThrough<ComparedInPlace<value::LaidOutValue>>(
       lent,
       [&] {
         ApplyOverriddenWriteThrough<value::LaidOutValue>(lent, value, assign);

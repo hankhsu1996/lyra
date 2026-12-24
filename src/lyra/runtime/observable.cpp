@@ -291,22 +291,32 @@ auto NextEnrolment() -> std::uint32_t {
 
 }  // namespace
 
-RareWriteState::RareWriteState() = default;
-RareWriteState::~RareWriteState() = default;
+Observable::Observers::Observers() : word_{} {
+  std::construct_at(std::bit_cast<ReachedAloneList*>(&word_));
+}
+
+Observable::Observers::~Observers() {
+  if (InARecord()) {
+    const std::unique_ptr<ObserverRecord> ends(&Record());
+  } else {
+    std::destroy_at(&ReachedAlone());
+  }
+}
+
+auto Observable::Observers::EnsureRecord() -> ObserverRecord& {
+  if (!InARecord()) {
+    auto record = std::make_unique<ObserverRecord>();
+    record->root.whole.For(support::EventEdge::kAnyChange)
+        .Append(ReachedAlone());
+    std::destroy_at(&ReachedAlone());
+    word_ = std::bit_cast<Word>(
+        std::bit_cast<std::uintptr_t>(record.release()) | kRecordMark);
+  }
+  return Record();
+}
 
 Observable::Observable() = default;
 Observable::~Observable() = default;
-
-auto Observable::TheExtension() -> Extension& {
-  if (extension_ == nullptr) {
-    extension_ = std::make_unique<Extension>();
-  }
-  return *extension_;
-}
-
-void Observable::InstallRare(std::unique_ptr<RareWriteState> rare) {
-  TheExtension().rare = std::move(rare);
-}
 
 // The updates are enrolled ahead of every reaction, so the walk queues them
 // first, each ahead of what the queue holds, and what is left once it meets a
@@ -316,8 +326,9 @@ void Observable::WakeReachedAlone() {
     ++TheKeptWork().counts.changes_told;
   }
   RuntimeEffects& effects = current_runtime();
+  IntrusiveHList<WaitMembership>& enrolled = observers_.ReachedAlone();
   WaitMembership* const first_reaction =
-      reached_alone_.ForEachWhile([&](WaitMembership& membership) {
+      enrolled.ForEachWhile([&](WaitMembership& membership) {
         auto* const update = membership.observer.GetIf<Fanout>();
         if (update == nullptr) {
           return false;
@@ -335,7 +346,7 @@ void Observable::WakeReachedAlone() {
   // here, so each is placed in that one.
   IntrusiveList<Schedulable>::BackInserter woken =
       effects.WokenQueueIn(kRegionsOfReachedAlone).PlaceInOrder();
-  reached_alone_.ForEachFrom(*first_reaction, [&](WaitMembership& membership) {
+  enrolled.ForEachFrom(*first_reaction, [&](WaitMembership& membership) {
     Reaction& reaction = *membership.observer.GetIf<Reaction>();
     const bool was_woken = reaction.ReachedAlone(woken);
     if constexpr (kKeepsStatistics) {
@@ -351,7 +362,7 @@ void Observable::WakeReachedAlone() {
 
 auto Observable::EnrolledAt(const VariablePart& part, support::EventEdge edge)
     -> IntrusiveHList<WaitMembership>& {
-  Node* node = &TheExtension().root;
+  Node* node = &observers_.EnsureRecord().root;
   for (const std::uint32_t step : part.path.Steps()) {
     if (node->children == nullptr) {
       node->children = std::make_unique<Children>();
@@ -393,13 +404,13 @@ template <class Tell>
 void Observable::TellAround(
     const PartPath& at, const Change& change, const Tell& tell) {
   const auto steps = at.Steps();
-  if (!steps.empty() || !change.ReachesNothing()) {
-    tell(reached_alone_);
-  }
-  if (extension_ == nullptr) {
+  if (!observers_.InARecord()) {
+    if (!steps.empty() || !change.ReachesNothing()) {
+      tell(observers_.ReachedAlone());
+    }
     return;
   }
-  Node* node = &extension_->root;
+  Node* node = &observers_.Record().root;
   for (const std::uint32_t step : steps) {
     TellNode(*node, Change::Elements(Only(step)), tell);
     if (node->children == nullptr) {
@@ -433,10 +444,10 @@ void Observable::TellInside(
 }
 
 auto Observable::WatchedInside(const PartPath& at) const -> bool {
-  if (extension_ == nullptr) {
+  if (!observers_.InARecord()) {
     return false;
   }
-  const Node* node = &extension_->root;
+  const Node* node = &observers_.Record().root;
   for (const std::uint32_t step : at.Steps()) {
     if (node->children == nullptr) {
       return false;
@@ -472,15 +483,12 @@ void Observable::TellChange(
 
 auto Observable::WaitsAllReadingTheWhole() noexcept
     -> IntrusiveHList<WaitMembership>* {
-  Extension& extension = *extension_;
-  Node& root = extension.root;
+  Node& root = observers_.Record().root;
   if (root.children != nullptr || root.runs != nullptr ||
       root.whole.WaitsForAnEdge() || KeepsOriginals()) {
     return nullptr;
   }
-  IntrusiveHList<WaitMembership>& enrolled =
-      root.whole.For(support::EventEdge::kAnyChange);
-  return enrolled.Empty() ? &reached_alone_ : &enrolled;
+  return &root.whole.For(support::EventEdge::kAnyChange);
 }
 
 void Observable::TellIntervalChange(
@@ -513,25 +521,24 @@ void Observable::Enrol(const VariablePart& part, WaitMembership& membership) {
       queued.has_value() && part.path.IsWhole() && !part.run.has_value() &&
       !support::IsAnEdge(membership.edge) && !ToldPerInterval(membership) &&
       std::visit(runs_in, *queued) == kRegionsOfReachedAlone;
-  IntrusiveHList<WaitMembership>* waits = &reached_alone_;
-  if (!reached_alone || (extension_ != nullptr && extension_->HoldsWaits())) {
-    // Every wait enrolled before this one goes in ahead of it. Nothing walks
-    // what is reached alone while a wait enrols, since walking it runs nothing
-    // that could enrol one.
-    Extension& extension = TheExtension();
-    extension.root.whole.For(support::EventEdge::kAnyChange)
-        .Append(reached_alone_);
-    waits = &EnrolledAt(part, membership.edge);
-    if (ToldPerInterval(membership) && extension.accumulator == nullptr) {
-      extension.accumulator = std::make_unique<IntervalAccumulator>();
-      extension.accumulator->place = this;
+  // Nothing walks what is reached alone while a wait enrols, since walking it
+  // runs nothing that could enrol one, so it may move into a record here.
+  const bool needs_the_record = observers_.InARecord() || !reached_alone;
+  IntrusiveHList<WaitMembership>& waits =
+      needs_the_record ? EnrolledAt(part, membership.edge)
+                       : observers_.ReachedAlone();
+  if (ToldPerInterval(membership)) {
+    ObserverRecord& record = observers_.EnsureRecord();
+    if (record.accumulator == nullptr) {
+      record.accumulator = std::make_unique<IntervalAccumulator>();
+      record.accumulator->place = this;
     }
   }
   // A list holds its waits by what each was enrolled as.
   if (membership.enrolled_as == 0) {
-    waits->PushFront(membership);
+    waits.PushFront(membership);
   } else {
-    waits->PushBack(membership);
+    waits.PushBack(membership);
   }
 }
 
@@ -654,10 +661,11 @@ auto AccumulateAt(
 
 auto Observable::KeepOriginals(const PartPath& at, CopyOriginal copy) -> bool {
   RuntimeEffects& effects = current_runtime();
-  if (PreponedSnapshot* const preponed = extension_->preponed.get()) {
+  const ObserverRecord& record = observers_.Record();
+  if (PreponedSnapshot* const preponed = record.preponed.get()) {
     preponed->BeforeModify(at, effects.Now());
   }
-  IntervalAccumulator* const accumulator = extension_->accumulator.get();
+  IntervalAccumulator* const accumulator = record.accumulator.get();
   if (accumulator == nullptr) {
     return false;
   }
@@ -667,7 +675,7 @@ auto Observable::KeepOriginals(const PartPath& at, CopyOriginal copy) -> bool {
 }
 
 void Observable::KeepPreponed(const PartPath& at) {
-  extension_->preponed->BeforeModify(at, current_runtime().Now());
+  observers_.Record().preponed->BeforeModify(at, current_runtime().Now());
 }
 
 auto Observable::BeforeModifyBits(
@@ -677,10 +685,11 @@ auto Observable::BeforeModifyBits(
     return false;
   }
   RuntimeEffects& effects = current_runtime();
-  if (PreponedSnapshot* const preponed = extension_->preponed.get()) {
+  const ObserverRecord& record = observers_.Record();
+  if (PreponedSnapshot* const preponed = record.preponed.get()) {
     preponed->BeforeModifyBits(at, bits, effects.Now());
   }
-  IntervalAccumulator* const accumulator = extension_->accumulator.get();
+  IntervalAccumulator* const accumulator = record.accumulator.get();
   if (accumulator == nullptr) {
     return false;
   }
@@ -690,30 +699,30 @@ auto Observable::BeforeModifyBits(
 }
 
 void Observable::ArmSampling(const value::ValueType& type, const void* live) {
-  Extension& extension = TheExtension();
-  if (extension.preponed != nullptr) {
+  ObserverRecord& record = observers_.EnsureRecord();
+  if (record.preponed != nullptr) {
     return;
   }
-  extension.preponed =
+  record.preponed =
       std::make_unique<PreponedSnapshot>(type, live, std::nullopt);
 }
 
 void Observable::ArmSampling(
     const value::ValueType& type, void* live,
     base::FunctionRef<void()> show_default) {
-  Extension& extension = TheExtension();
-  if (extension.preponed != nullptr) {
+  ObserverRecord& record = observers_.EnsureRecord();
+  if (record.preponed != nullptr) {
     return;
   }
   const value::KeptCopy shown(type, live);
   show_default();
-  extension.preponed =
+  record.preponed =
       std::make_unique<PreponedSnapshot>(type, live, current_runtime().Now());
   type.Assign(live, shown.Bytes());
 }
 
 void Observable::AnswerPreponed(const void* preponed, SimTime now) {
-  extension_->preponed->Answer(preponed, now);
+  observers_.Record().preponed->Answer(preponed, now);
 }
 
 namespace {
@@ -740,7 +749,7 @@ namespace {
 
 auto Observable::Preponed(const void* live, SimTime now) const -> const void* {
   if (Sampled()) [[likely]] {
-    return extension_->preponed->Preponed(live, now);
+    return observers_.Record().preponed->Preponed(live, now);
   }
   return PreponedBeforeArming(live);
 }
@@ -783,12 +792,14 @@ void Observable::ForEachEnrolled(
     }
   };
   const PartPath whole{};
-  reached_alone_.ForEach(
-      visit_at(VariablePart{.path = whole, .run = std::nullopt}));
-  if (extension_ != nullptr) {
-    visit_node(whole, extension_->root);
-    visit_under(visit_under, whole, extension_->root.children.get());
+  if (!observers_.InARecord()) {
+    observers_.ReachedAlone().ForEach(
+        visit_at(VariablePart{.path = whole, .run = std::nullopt}));
+    return;
   }
+  Node& root = observers_.Record().root;
+  visit_node(whole, root);
+  visit_under(visit_under, whole, root.children.get());
 }
 
 void Observable::ForEachWaitListReachedBy(
@@ -815,10 +826,10 @@ void Observable::ForEachWaitListReachedBy(
 }
 
 void Observable::ForEachWaitList(base::FunctionRef<void(WaitsReached)> visit) {
-  if (!reached_alone_.Empty()) {
-    visit(&reached_alone_);
-  }
-  if (extension_ == nullptr) {
+  if (!observers_.InARecord()) {
+    if (!observers_.None()) {
+      visit(&observers_.ReachedAlone());
+    }
     return;
   }
   const auto visit_list = [&](IntrusiveHList<WaitMembership>& waits) {
@@ -840,7 +851,7 @@ void Observable::ForEachWaitList(base::FunctionRef<void(WaitsReached)> visit) {
       }
     }
   };
-  visit_node(visit_node, extension_->root);
+  visit_node(visit_node, observers_.Record().root);
 }
 
 }  // namespace lyra::runtime

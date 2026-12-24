@@ -50,9 +50,9 @@ template class TailCell<WordsStorage<value::StateDomain::kTwoState>>;
 template class TailCell<WordsStorage<value::StateDomain::kFourState>>;
 template class TailCell<LaidOutStorage>;
 
-template class CellRareState<WordsStorage<value::StateDomain::kTwoState>>;
-template class CellRareState<WordsStorage<value::StateDomain::kFourState>>;
-template class CellRareState<LaidOutStorage>;
+template class CellTakeovers<WordsStorage<value::StateDomain::kTwoState>>;
+template class CellTakeovers<WordsStorage<value::StateDomain::kFourState>>;
+template class CellTakeovers<LaidOutStorage>;
 
 template class Takeovers<value::WideBitVector>;
 template class Takeovers<value::WideLogicVector>;
@@ -100,14 +100,14 @@ template class Var<value::LogicVector<16>>;
 template class Var<value::LogicVector<32>>;
 template class Var<value::LogicVector<64>>;
 
-template class CellRareState<ValueStorageCore<value::BitVector<8>>>;
-template class CellRareState<ValueStorageCore<value::BitVector<16>>>;
-template class CellRareState<ValueStorageCore<value::BitVector<32>>>;
-template class CellRareState<ValueStorageCore<value::BitVector<64>>>;
-template class CellRareState<ValueStorageCore<value::LogicVector<8>>>;
-template class CellRareState<ValueStorageCore<value::LogicVector<16>>>;
-template class CellRareState<ValueStorageCore<value::LogicVector<32>>>;
-template class CellRareState<ValueStorageCore<value::LogicVector<64>>>;
+template class CellTakeovers<ValueStorageCore<value::BitVector<8>>>;
+template class CellTakeovers<ValueStorageCore<value::BitVector<16>>>;
+template class CellTakeovers<ValueStorageCore<value::BitVector<32>>>;
+template class CellTakeovers<ValueStorageCore<value::BitVector<64>>>;
+template class CellTakeovers<ValueStorageCore<value::LogicVector<8>>>;
+template class CellTakeovers<ValueStorageCore<value::LogicVector<16>>>;
+template class CellTakeovers<ValueStorageCore<value::LogicVector<32>>>;
+template class CellTakeovers<ValueStorageCore<value::LogicVector<64>>>;
 
 template class VariableRef<value::BitVector<8>>;
 template class VariableRef<value::BitVector<16>>;

@@ -29,11 +29,11 @@ extern template class TailCell<WordsStorage<value::StateDomain::kTwoState>>;
 extern template class TailCell<WordsStorage<value::StateDomain::kFourState>>;
 extern template class TailCell<LaidOutStorage>;
 
-extern template class CellRareState<
+extern template class CellTakeovers<
     WordsStorage<value::StateDomain::kTwoState>>;
-extern template class CellRareState<
+extern template class CellTakeovers<
     WordsStorage<value::StateDomain::kFourState>>;
-extern template class CellRareState<LaidOutStorage>;
+extern template class CellTakeovers<LaidOutStorage>;
 
 extern template class Takeovers<value::WideBitVector>;
 extern template class Takeovers<value::WideLogicVector>;
@@ -90,14 +90,14 @@ extern template class Var<value::LogicVector<16>>;
 extern template class Var<value::LogicVector<32>>;
 extern template class Var<value::LogicVector<64>>;
 
-extern template class CellRareState<ValueStorageCore<value::BitVector<8>>>;
-extern template class CellRareState<ValueStorageCore<value::BitVector<16>>>;
-extern template class CellRareState<ValueStorageCore<value::BitVector<32>>>;
-extern template class CellRareState<ValueStorageCore<value::BitVector<64>>>;
-extern template class CellRareState<ValueStorageCore<value::LogicVector<8>>>;
-extern template class CellRareState<ValueStorageCore<value::LogicVector<16>>>;
-extern template class CellRareState<ValueStorageCore<value::LogicVector<32>>>;
-extern template class CellRareState<ValueStorageCore<value::LogicVector<64>>>;
+extern template class CellTakeovers<ValueStorageCore<value::BitVector<8>>>;
+extern template class CellTakeovers<ValueStorageCore<value::BitVector<16>>>;
+extern template class CellTakeovers<ValueStorageCore<value::BitVector<32>>>;
+extern template class CellTakeovers<ValueStorageCore<value::BitVector<64>>>;
+extern template class CellTakeovers<ValueStorageCore<value::LogicVector<8>>>;
+extern template class CellTakeovers<ValueStorageCore<value::LogicVector<16>>>;
+extern template class CellTakeovers<ValueStorageCore<value::LogicVector<32>>>;
+extern template class CellTakeovers<ValueStorageCore<value::LogicVector<64>>>;
 
 extern template class VariableRef<value::BitVector<8>>;
 extern template class VariableRef<value::BitVector<16>>;
