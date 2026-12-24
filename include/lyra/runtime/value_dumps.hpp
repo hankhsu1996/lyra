@@ -124,6 +124,11 @@ class ValueDumps {
       const std::string& file, base::SourceLocation asked_at, SimTime now,
       const DumpSelection& selection);
   [[nodiscard]] auto OptionSelection() -> DumpSelection;
+  // Adds what `name` names to `selection`, an instance with `levels` below it;
+  // whether it names something a dump records.
+  [[nodiscard]] auto SelectNamed(
+      DumpSelection& selection, const HierarchicalName& name,
+      std::int64_t levels) -> bool;
   // Adds the design from its tops to `selection`: each top and `levels`
   // below it, and every package and compilation unit's scope beside them,
   // whole.
@@ -131,7 +136,7 @@ class ValueDumps {
   // The identity a dump finds the variable `declared` states under `name` by,
   // none where it states none: a variable of the instance `instance`, or,
   // where that is none, one a package keeps.
-  [[nodiscard]] static auto FindVariable(
+  [[nodiscard]] auto FindVariable(
       Scope* instance, const abi::ScopeDeclarations& declared,
       std::span<const NamePart> name) -> const void*;
   void OpenWindowsFrom(std::size_t index);

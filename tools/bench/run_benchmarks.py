@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Lyra benchmark runner.
 
-Runs every case under tests/benchmark/ against Lyra, on each backend, and a
-reference simulator, choosing how much work each one does so that every
-measurement lands in the same duration, and reports the rate each sustained.
+Runs every case under tests/benchmark/ against Lyra, on each backend, and,
+where the case has no foreign code, a reference simulator, choosing how much
+work each one does so that every measurement lands in the same duration, and
+reports the rate each sustained.
 
 A case may also hold the program a careful C++ programmer would write for the
 same work, keeping the language's guarantees, which is the floor Lyra's
@@ -270,6 +271,8 @@ class Case:
     work_unit: str
     work_max: int
     sources: tuple[Path, ...]
+    # The C the design calls as foreign code.
+    foreign: tuple[Path, ...] = ()
     hand_written: Path | None = None
 
     @property
@@ -499,6 +502,7 @@ def read_case(entry: Path, corpus_root: Path) -> Case:
         work_unit=work_unit,
         work_max=work_max,
         sources=(*companions, entry),
+        foreign=tuple(sorted(entry.parent.glob("*.c"))),
         hand_written=hand_written if hand_written.is_file() else None,
     )
 
@@ -658,6 +662,8 @@ def lyra_build_command(
     if amount is not None:
         cmd.extend(["-G", f"{WORK_PARAM}={amount}"])
     cmd.extend(str(s) for s in case.sources)
+    for source in case.foreign:
+        cmd.extend(["--dpi-link", str(source)])
     return cmd
 
 
@@ -696,8 +702,11 @@ class Tool:
     binary: Callable[[str], Path]
     env: dict | None = None
     backend: str = ""
-    # Whether a case is one this tool measures: every case, except for the
-    # hand-written programs, which only some cases have.
+    # Whether a case is one this tool measures: every case, except that only
+    # some have a hand-written program, and that the reference simulator is
+    # given none with foreign code, since the foreign code here looks up
+    # instances and structure members by name, which that simulator answers with
+    # no object, so its run would not be the same work.
     measures: Callable[[Case], bool] = lambda case: True
 
 
@@ -1301,6 +1310,7 @@ def verilator_tool(verilator: str) -> Tool:
             verilator, case, amount),
         binary=lambda out: Path(out) / "obj_dir" / f"V{CASE_TOP}",
         env=env,
+        measures=lambda case: not case.foreign,
     )
 
 
@@ -1514,8 +1524,10 @@ def unmeasured_tools(
     reference simulator, so its absence there is no absence."""
     missing = 0
     lines = []
-    if metric == METRIC_TIME and not any(t.name == VERILATOR for t in tools):
-        missing += len(cases)
+    given = [c for c in cases if not c.foreign]
+    if (given and metric == METRIC_TIME
+            and not any(t.name == VERILATOR for t in tools)):
+        missing += len(given)
         lines.append(f"**{VERILATOR}**: not on PATH, so no case was run with it")
     written = [c for c in cases if c.hand_written is not None]
     if written and not any(t.name == HAND_WRITTEN for t in tools):
@@ -1534,6 +1546,14 @@ def hand_written_cell(
     if case.hand_written is None:
         return "-"
     return fmt_cell(written, measured)
+
+
+def verilator_cell(case: Case, ver: Result | None, measured: str) -> str:
+    """What a table says of the reference simulator: nothing where it is given
+    no such case, which is no absence."""
+    if case.foreign:
+        return "-"
+    return fmt_cell(ver, measured)
 
 
 def families_of(cases: list[Case]) -> dict[str, list[Case]]:
@@ -1599,7 +1619,7 @@ def print_report(
                 print(
                     f"| {case.name} | {backend} | {case.work_unit} "
                     f"| {fmt_cell(lyra, fmt_rate(lyra_rate))} "
-                    f"| {fmt_cell(ver, fmt_rate(ver_rate))} "
+                    f"| {verilator_cell(case, ver, fmt_rate(ver_rate))} "
                     f"| {fmt_comparison(lyra_rate, ver_rate)} "
                     f"| {hand_written_cell(case, written, fmt_rate(written_rate))} "
                     f"| {fmt_comparison(lyra_rate, written_rate)} "

@@ -51,6 +51,19 @@ static void ExpectNothing(const char* lookup, vpiHandle scope) {
   }
 }
 
+/* What the variable `lookup` names holds, -1 where it names nothing. */
+static int ValueOf(const char* lookup) {
+  vpiHandle h = vpi_handle_by_name((PLI_BYTE8*)lookup, NULL);
+  if (h == NULL) return -1;
+  s_vpi_value value = {.format = vpiIntVal};
+  vpi_get_value(h, &value);
+  return value.value.integer;
+}
+
+int finds(const char* name) {
+  return vpi_handle_by_name((PLI_BYTE8*)name, NULL) != NULL;
+}
+
 int look(void) {
   *Differences() = 0;
   Expect("Top.arr1", NULL, "Top.arr1", "arr1", "arr1", vpiArrayVar);
@@ -81,6 +94,26 @@ int look(void) {
       "str1.inner1.b1", top, "Top.str1.inner1.b1", "b1", "str1.inner1.b1",
       vpiByteVar);
   Expect("arr1[2][10]", top, "Top.arr1[2][10]", "arr1[2][10]", NULL, vpiBitVar);
+
+  /* From the root of the design, and by an escaped identifier. */
+  Expect("$root.Top.word", NULL, "Top.word", "word", "word", vpiLogicVar);
+  ExpectNothing("$root.word", top);
+  if (ValueOf("Top.\\odd.name ") != 11) Differ("the value differs", "odd.name");
+  if (ValueOf("Top.held.\\odd.member ") != 12)
+    Differ("the value differs", "odd.member");
+  ExpectNothing("Top.odd.name", NULL);
+  /* An escaped identifier whose own first character is a backslash. */
+  if (ValueOf("Top.\\\\slash ") != 13) Differ("the value differs", "\\slash");
+  ExpectNothing("Top.\\slash ", NULL);
+  /* Beside an array and a package whose own names they spell. */
+  if (ValueOf("Top.\\row[2] ") != 14) Differ("the value differs", "\\row[2]");
+  if (ValueOf("Top.row[2]") != 22) Differ("the value differs", "row[2]");
+  if (ValueOf("Top.\\P::counter ") != 15)
+    Differ("the value differs", "\\P::counter");
+  if (ValueOf("P::counter") != 7) Differ("the value differs", "P::counter");
+  /* Asked, released and asked again. */
+  vpi_release_handle(vpi_handle_by_name((PLI_BYTE8*)"Top.word", NULL));
+  Expect("Top.word", NULL, "Top.word", "word", "word", vpiLogicVar);
 
   ExpectNothing("Top.word[8]", NULL);
   ExpectNothing("Top.arr1[5][9]", NULL);

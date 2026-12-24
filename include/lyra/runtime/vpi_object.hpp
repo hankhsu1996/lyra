@@ -35,8 +35,10 @@
 
 namespace lyra::runtime {
 
+class NameLookup;
 class RuntimeEffects;
 class Scope;
+struct NamePart;
 
 // A package or the compilation unit's scope (LRM 37.10): one object of the
 // run, stated by what its unit hands the library.
@@ -294,6 +296,17 @@ using VpiAnswer = std::expected<T, std::string>;
 // so related; an iteration is related only to its use (LRM 37.84).
 [[nodiscard]] auto RelatedOne(
     RuntimeEffects& run, PLI_INT32 relation, const Referent& from)
+    -> VpiAnswer<std::optional<VpiObject>>;
+
+// What `part` names directly in `enclosing` of what `holder` declares, none for
+// what is written in no block (LRM 38.21): an array of scopes as a whole, a
+// scope the run makes no object for, a type parameter, or a data object with
+// the indices the name writes stepped into it. None where nothing is so named,
+// an index names nothing, or what it names is one scope the run builds, which
+// is reached as the scope it built.
+[[nodiscard]] auto DeclaredObjectNamed(
+    NameLookup& names, const ScopeHolder& holder,
+    const abi::LexicalScopeRecord* enclosing, const NamePart& part)
     -> VpiAnswer<std::optional<VpiObject>>;
 
 // The object `name` names, from the design's tops and its namespaces where

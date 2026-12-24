@@ -4452,6 +4452,7 @@ TEST(LyraRun, TheRunsOptionsChooseWhatIsDumped) {
                        << "  initial begin : \\esc.blk\n"
                        << "    static logic [3:0] e = 4'h6;\n"
                        << "  end\n"
+                       << "  logic [3:0] \\\\slash = 4'hc;\n"
                        << "endmodule\n";
   // A variable of a package is named by the dump as a whole variable too,
   // which no instance holds: the package is a scope of its own beside the
@@ -4577,6 +4578,24 @@ TEST(LyraRun, TheRunsOptionsChooseWhatIsDumped) {
         << ran.stderr_text;
     EXPECT_TRUE(
         has(ran.stderr_text, "the dump scope 'Test.esc.blk.e' names no"))
+        << ran.stderr_text;
+  }
+  {
+    // An escaped identifier may itself begin with a backslash, which is a part
+    // of it (LRM 5.6.1), so a path writes two and one written with one names
+    // nothing; and a path may begin at the root of the design (LRM 23.6).
+    const auto file = dir / "slash.txt";
+    const auto ran =
+        run(quiet, {"+lyra+dump=" + file.string(),
+                    "+lyra+dump+scope=$root.Test.\\\\slash ",
+                    "+lyra+dump+scope=Test.\\slash "});
+    ASSERT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+    const std::string text = ReadWholeFile(file);
+    EXPECT_TRUE(has(text, "= 1100")) << text;
+    EXPECT_FALSE(has(text, "Test.a")) << text;
+    EXPECT_TRUE(has(ran.stderr_text, "the dump scope 'Test.\\slash ' names no"))
+        << ran.stderr_text;
+    EXPECT_FALSE(has(ran.stderr_text, "the dump scope '$root.Test."))
         << ran.stderr_text;
   }
   {

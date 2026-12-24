@@ -36,6 +36,7 @@
 #include "lyra/runtime/file_table.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
+#include "lyra/runtime/name_lookup.hpp"
 #include "lyra/runtime/net.hpp"
 #include "lyra/runtime/program_threads.hpp"
 #include "lyra/runtime/reaction_order.hpp"
@@ -787,7 +788,19 @@ auto Runtime::Namespaces() const
 
 void Runtime::RegisterNamespace(
     const abi::ScopeDeclarations& scope_declarations) {
+  if (names_ != nullptr) {
+    throw InternalError(
+        "Runtime::RegisterNamespace: a namespace was registered after a name "
+        "was looked up -- please report this as a bug");
+  }
   namespaces_.push_back(&scope_declarations);
+}
+
+auto Runtime::Names() -> NameLookup& {
+  if (names_ == nullptr) {
+    names_ = std::make_unique<NameLookup>(namespaces_);
+  }
+  return *names_;
 }
 
 auto Runtime::ClaimNamespaceInitialization(std::string_view name) -> bool {

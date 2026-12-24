@@ -67,6 +67,7 @@ struct ScopeDeclarations;
 namespace lyra::runtime {
 
 class Design;
+class NameLookup;
 class Observable;
 class RuntimeProcess;
 class Scope;
@@ -172,6 +173,9 @@ class Runtime final : public RuntimeEffects {
   [[nodiscard]] auto Namespaces() const
       -> std::span<const abi::ScopeDeclarations* const>;
   void RegisterNamespace(const abi::ScopeDeclarations& scope_declarations);
+  // Where a name from outside the design is looked up among what its classes
+  // and namespaces declare, made at the first name once the design is bound.
+  [[nodiscard]] auto Names() -> NameLookup&;
   auto Run() -> int;
 
   // The simulation reached its end -- the design asked (LRM 20.2), or a
@@ -743,6 +747,8 @@ class Runtime final : public RuntimeEffects {
   // each one makes, and no party holds the whole graph.
   std::unordered_map<std::string, InitializationRng> namespace_seeds_;
   std::vector<const abi::ScopeDeclarations*> namespaces_;
+  // None until a name from outside the design is looked up.
+  std::unique_ptr<NameLookup> names_;
   std::atomic<SimTime> now_ = 0;
   std::int8_t global_precision_power_ = kDefaultTimePrecisionPower;
   TickScale tick_scale_{kDefaultTimePrecisionPower};

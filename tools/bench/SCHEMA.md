@@ -124,7 +124,8 @@ and never a zero number is what says a case has none.
 
 **An `error` costs only its own case.** The run goes on to every other one, and the file is
 rewritten as each result arrives, so a run that is itself stopped leaves the results it had. A case
-it never reached has no object at all, and neither has any case under a tool that was not on `PATH`.
+it never reached has no object at all, and neither has any case under a tool that was not on `PATH`
+or that is not given it.
 
 ## Exit status and the printed report
 
@@ -137,7 +138,8 @@ not fail it either.
 
 The report has a row for every case on every backend whatever happened to it. Where a tool has no
 number the cell says `failed` or `not run` rather than a dash, a line under the heading counts both,
-and a "Not measured" section names each one with its `detail` and `output`.
+and a "Not measured" section names each one with its `detail` and `output`. A dash is a case the
+tool is not given: Verilator, one with foreign code; `hand-written`, one with no such program.
 
 ## Compatibility rules
 

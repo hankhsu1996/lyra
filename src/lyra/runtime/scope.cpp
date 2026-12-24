@@ -1,17 +1,75 @@
 #include "lyra/runtime/scope.hpp"
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <format>
+#include <memory>
+#include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 
+#include "lyra/base/hash.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/output_stream.hpp"
 #include "lyra/runtime/class_definition.hpp"
+#include "lyra/runtime/hierarchical_name.hpp"
+#include "lyra/runtime/hierarchy_segment.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
+#include "lyra/runtime/positions_by_name.hpp"
 #include "lyra/runtime/run_work.hpp"
 
 namespace lyra::runtime {
+
+class Scope::ChildrenByName {
+ public:
+  struct Name {
+    std::string_view identifier;
+    std::span<const std::int64_t> indices;
+
+    auto operator==(const Name& other) const -> bool {
+      return identifier == other.identifier &&
+             std::ranges::equal(indices, other.indices);
+    }
+
+    struct Hash {
+      auto operator()(const Name& name) const -> std::size_t {
+        std::size_t seed = 0;
+        base::HashField(seed, name.identifier);
+        for (const std::int64_t index : name.indices) {
+          base::HashField(seed, index);
+        }
+        return seed;
+      }
+    };
+  };
+
+  explicit ChildrenByName(std::span<const OwnedObject<Scope>> children)
+      : children_(children),
+        positions_(children.size(), [this](std::uint32_t position) {
+          return NameAt(position);
+        }) {
+  }
+
+  [[nodiscard]] auto Find(const Name& name) const -> Scope* {
+    const std::optional<std::uint32_t> position =
+        positions_.Find(name, [this](std::uint32_t at) { return NameAt(at); });
+    return position.has_value() ? children_[*position].get() : nullptr;
+  }
+
+ private:
+  [[nodiscard]] auto NameAt(std::uint32_t position) const -> Name {
+    const HierarchySegment& segment = children_[position]->Segment();
+    return {
+        .identifier = IdentifierOf(segment.Declaration().name),
+        .indices = segment.Indices()};
+  }
+
+  std::span<const OwnedObject<Scope>> children_;
+  PositionsByName<Name, Name::Hash> positions_;
+};
 
 Scope::Scope() = default;
 
@@ -35,6 +93,11 @@ auto Scope::Attach(OwnedObject<Scope> child) -> Scope* {
         "Scope::Attach: a scope was attached that was placed under no parent "
         "-- please report this as a bug");
   }
+  if (parent->children_by_name_ != nullptr) {
+    throw InternalError(
+        "Scope::Attach: a scope was attached after one beside it was looked up "
+        "by name -- please report this as a bug");
+  }
   if constexpr (kKeepsStatistics) {
     TheKeptWork().BuildingEnds(*child);
   }
@@ -47,6 +110,17 @@ void Scope::ForEachChild(const ChildVisitor& fn) {
   for (const auto& child : attached_children_) {
     fn(*child);
   }
+}
+
+auto Scope::ChildNamed(
+    std::string_view identifier, std::span<const std::int64_t> indices)
+    -> Scope* {
+  if (children_by_name_ == nullptr) {
+    children_by_name_ =
+        std::make_unique<const ChildrenByName>(attached_children_);
+  }
+  return children_by_name_->Find(
+      {.identifier = identifier, .indices = indices});
 }
 
 auto Scope::Segment() const -> const HierarchySegment& {

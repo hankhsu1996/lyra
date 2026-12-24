@@ -105,11 +105,57 @@ int look(void) {
       }
     }
     if (deep != 1) differences += Differ("deep is not reached from its block");
+    /* A name beginning at the root of the design begins in no scope. */
+    if (vpi_handle_by_name((PLI_BYTE8*)"$root.Top", top) != NULL)
+      differences += Differ("$root.Top is reached from within Top");
   }
 
-  const char* absent[] = {"Top.nothing",      "Top.u[2]", "Top.g[2]",
-                          "Top.main.nothing", "Nothing",  "$unit::unit_task",
-                          "unit_task",        "Top.pt"};
+  differences +=
+      ExpectFull(vpi_handle_by_name((PLI_BYTE8*)"$root.Top", NULL), "Top");
+  differences += ExpectFull(
+      vpi_handle_by_name((PLI_BYTE8*)"$root.Top.g[1].l", NULL), "Top.g[1].l");
+  differences += ExpectFull(
+      vpi_handle_by_name((PLI_BYTE8*)"Top.either.taken", NULL),
+      "Top.either.taken");
+  differences += ExpectFull(
+      vpi_handle_by_name((PLI_BYTE8*)"Top.apart[4].l", NULL), "Top.apart[4].l");
+  differences += ExpectFull(
+      vpi_handle_by_name((PLI_BYTE8*)"Top.grid[1][2]", NULL), "Top.grid[1][2]");
+  differences +=
+      ExpectFull(vpi_handle_by_name((PLI_BYTE8*)"Top.grid", NULL), "Top.grid");
+  const char* built[] = {
+      "Top.down[1]", "Top.down[-2]", "Top.below[-4].l", "Top.one.g[0].l",
+      "Top.three.g[2].l"};
+  for (size_t i = 0; i < sizeof built / sizeof built[0]; ++i) {
+    differences +=
+        ExpectFull(vpi_handle_by_name((PLI_BYTE8*)built[i], NULL), built[i]);
+  }
+
+  const char* absent[] = {
+      "Top.down[2]",
+      "Top.down[-3]",
+      "Top.below[-3]",
+      "Top.one.g[1]",
+      "Top.three.g[3]",
+      "Top.nothing",
+      "Top.u[2]",
+      "Top.g[2]",
+      "Top.main.nothing",
+      "Nothing",
+      "$unit::unit_task",
+      "unit_task",
+      "Top.pt",
+      "$root",
+      "$root.Nothing",
+      "Top.$root.Top",
+      "Top.either.passed_over",
+      "Top.unbuilt",
+      "Top.unbuilt.e",
+      "Top.apart[1]",
+      "Top.grid[1]",
+      "Top.grid[1][3]",
+      "Top.grid[1][2][0]",
+      "Top.main[0]"};
   for (size_t i = 0; i < sizeof absent / sizeof absent[0]; ++i) {
     if (vpi_handle_by_name((PLI_BYTE8*)absent[i], NULL) != NULL) {
       vpi_printf("difference: '%s' reaches something\n", absent[i]);

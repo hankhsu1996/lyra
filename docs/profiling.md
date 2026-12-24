@@ -91,8 +91,9 @@ bazel build //:lyra
 The cases under `tests/benchmark/` are the designs to measure, each isolating one cost family:
 `scheduling/` for the pressure a clocked design puts on the engine, `memory/` and `arithmetic/` and
 `control-flow/` for narrower generated-code behavior, `randomize/` for what one `randomize()` call
-costs by the shape of its constraints, and `compile/` for compile-time rather than run-time cost.
-Keep to one case across a before/after pair -- changing it invalidates the comparison.
+costs by the shape of its constraints, `lookup/` for what foreign code pays to reach an object by
+name, and `compile/` for compile-time rather than run-time cost. Keep to one case across a
+before/after pair -- changing it invalidates the comparison.
 
 A case that times a simulation takes its amount of work from a plusarg, so one build profiles at any
 size:

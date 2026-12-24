@@ -8,7 +8,6 @@
 
 #include <optional>
 #include <string>
-#include <string_view>
 #include <vector>
 
 #include "lyra/abi/records.hpp"
@@ -23,14 +22,10 @@ class RuntimeEffects;
 [[nodiscard]] auto IsParameterPart(const VpiObject& object) -> bool;
 
 // The type parameters declared directly in `enclosing` of what `holder`
-// declares, none for what is written in no block; and the one `identifier`
-// names there, none where none is so named.
+// declares, none for what is written in no block.
 [[nodiscard]] auto TypeParametersDeclaredIn(
     const ScopeHolder& holder, const abi::LexicalScopeRecord* enclosing)
     -> std::vector<VpiObject>;
-[[nodiscard]] auto TypeParameterNamed(
-    const ScopeHolder& holder, const abi::LexicalScopeRecord* enclosing,
-    std::string_view identifier) -> std::optional<VpiObject>;
 
 // The defparams `scope` declares, and the parameters the instantiation
 // `instance` that `scope` declares assigns (LRM 37.11, 37.28).

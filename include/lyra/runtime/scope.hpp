@@ -2,7 +2,10 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "lyra/abi/records.hpp"
@@ -153,7 +156,19 @@ class Scope : public GcObject {
 
   void ForEachChild(const ChildVisitor& fn);
 
+  // The child `identifier` names at `indices`, one per dimension of what
+  // declares it and none for a scope that is no element of an array (LRM 23.6);
+  // null where this scope built none there. Asked once the design is built, the
+  // first question of a scope making the table every one after it looks in, so
+  // finding a child costs its name whatever stands beside it, and a scope never
+  // asked keeps none.
+  [[nodiscard]] auto ChildNamed(
+      std::string_view identifier, std::span<const std::int64_t> indices)
+      -> Scope*;
+
  private:
+  class ChildrenByName;
+
   // The body the scope's class gives one phase, entered on this scope.
   void Enter(abi::ScopePhase abi::ScopeInfo::* phase);
 
@@ -162,6 +177,9 @@ class Scope : public GcObject {
   // Physical containment: every runtime child scope this object owns
   // appears here once, in attach order.
   std::vector<OwnedObject<Scope>> attached_children_;
+  // The same children by the names they are reached by, none until one is asked
+  // for by name.
+  std::unique_ptr<const ChildrenByName> children_by_name_;
   // LRM 18.14.1 puts one on each module, interface, and program instance. A
   // generate scope is none of those and nothing draws from the one it carries.
   InitializationRng initialization_seeds_;

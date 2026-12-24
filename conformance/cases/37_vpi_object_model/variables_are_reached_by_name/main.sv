@@ -6,15 +6,20 @@
 // the full name that reaches it, its name -- the last identifier with the
 // indices after it -- and its decompiled name, the whole of the way from the
 // variable. A variable a generate block, a named block or a package declares
-// is named through them. A name whose index lies outside the dimension it
-// selects in names nothing (LRM 38.19), and so does a member no structure
-// declares.
+// is named through them. A full name may begin with `$root` (LRM 23.6), and an
+// escaped identifier in one is written as the source writes it (LRM 5.6.1), so
+// one spelled like an element or like a package's variable is neither. A name
+// is answered again once a handle to it was released, and already while the
+// design's variables are initialized, when every instance stands (LRM 3.12,
+// 10.5). A name whose index lies outside the dimension it selects in names
+// nothing (LRM 38.19), and so does a member no structure declares.
 package P;
   int counter = 7;
 endpackage
 
 module Top;
   import "DPI-C" context function int look();
+  import "DPI-C" context function int finds(string name);
 
   typedef struct {
     integer i1;
@@ -28,12 +33,21 @@ module Top;
   bit [7:0] arr1[1:4][9:15];
   str_t str1;
   logic [7:0] word;
+  int \odd.name = 11;
+  int \\slash = 13;
+  int row[0:3] = '{20, 21, 22, 23};
+  int \row[2] = 14;
+  int \P::counter = 15;
+  struct {
+    int \odd.member ;
+  } held = '{12};
 
   for (genvar i = 0; i < 2; i++) begin : g
     int in_block = i;
   end
 
   int differences = -1;
+  int found_by_initializer = finds("Top.g[1].in_block");
 
   initial begin : main
     static int kept;
@@ -44,6 +58,8 @@ module Top;
   final begin
     if (differences !== 0)
       $fatal(1, "the lookup found %0d differences", differences);
+    if (found_by_initializer !== 1)
+      $fatal(1, "a variable's initializer reached nothing by name");
     $display("All checks passed");
   end
 endmodule

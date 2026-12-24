@@ -11,10 +11,11 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <variant>
 #include <vector>
 
-#include "lyra/runtime/hierarchy_segment.hpp"
+#include "lyra/abi/records.hpp"
 #include "lyra/runtime/scope.hpp"
 #include "lyra/support/scope_kind.hpp"
 #include "lyra/support/simple_identifier.hpp"
@@ -34,28 +35,39 @@ class NameReader {
   }
 
   auto Read() -> std::optional<HierarchicalName> {
-    HierarchicalName name;
-    while (true) {
-      std::optional<NamePart> part = ReadPart();
-      if (!part.has_value()) return std::nullopt;
-      if (name.parts.empty() && !name.package.has_value() &&
-          Rest().starts_with("::")) {
-        if (!part->indices.empty()) return std::nullopt;
-        name.package = part->identifier;
-        at_ += 2;
-        if (at_ == text_.size()) return name;
-        continue;
-      }
+    constexpr std::string_view kRoot = support::kDesignRootName;
+    if (text_.starts_with(kRoot) &&
+        text_.substr(kRoot.size()).starts_with('.')) {
+      at_ = kRoot.size() + 1;
+      return ReadPartsFrom(BeginsAtRoot{}, ReadPart());
+    }
+    std::optional<NamePart> first = ReadPart();
+    if (!first.has_value() || !text_.substr(at_).starts_with("::")) {
+      return ReadPartsFrom(BeginsUnstated{}, std::move(first));
+    }
+    if (!first->indices.empty()) return std::nullopt;
+    const BeginsInPackage beginning{.package = first->identifier};
+    at_ += 2;
+    if (at_ == text_.size()) {
+      return HierarchicalName{.beginning = beginning, .parts = {}};
+    }
+    return ReadPartsFrom(beginning, ReadPart());
+  }
+
+ private:
+  // The name that begins as `beginning` says and whose parts are `part`, just
+  // read, and each one after a `.` up to the end of the text.
+  auto ReadPartsFrom(NameBeginning beginning, std::optional<NamePart> part)
+      -> std::optional<HierarchicalName> {
+    HierarchicalName name{.beginning = beginning, .parts = {}};
+    while (part.has_value()) {
       name.parts.push_back(*std::move(part));
       if (at_ == text_.size()) return name;
       if (text_[at_] != '.') return std::nullopt;
       ++at_;
+      part = ReadPart();
     }
-  }
-
- private:
-  [[nodiscard]] auto Rest() const -> std::string_view {
-    return text_.substr(at_);
+    return std::nullopt;
   }
 
   // One identifier, escaped or simple, and the selects after it.
@@ -216,17 +228,6 @@ class NameReader {
   std::size_t at_ = 0;
 };
 
-// Whether `part` names the scope standing at `segment`.
-auto IsNamedBy(const HierarchySegment& segment, const NamePart& part) -> bool {
-  return IdentifierOf(segment.Declaration().name) == part.identifier &&
-         std::ranges::equal(
-             segment.Indices(), part.indices,
-             [](std::int64_t index, const NameIndex& named) {
-               const auto* number = std::get_if<std::int64_t>(&named);
-               return number != nullptr && *number == index;
-             });
-}
-
 }  // namespace
 
 auto StringLiteralOf(std::string_view text) -> std::string {
@@ -269,6 +270,12 @@ auto ReadHierarchicalName(std::string_view text)
   return NameReader(text).Read();
 }
 
+auto LoneIdentifierOf(std::span<const NamePart> parts)
+    -> std::optional<std::string_view> {
+  if (parts.size() != 1 || !parts.front().indices.empty()) return std::nullopt;
+  return parts.front().identifier;
+}
+
 auto IdentifierOf(std::string_view written) -> std::string_view {
   if (!written.starts_with('\\')) return written;
   written.remove_prefix(1);
@@ -300,39 +307,15 @@ auto NamedEnclosingScopes(const abi::LexicalScopeRecord* innermost)
   return named;
 }
 
-auto LexicalDeclarationNamed(
-    std::span<const abi::LexicalScopeRecord* const> declarations,
-    const abi::LexicalScopeRecord* enclosing, std::string_view identifier)
-    -> const abi::LexicalScopeRecord* {
-  for (const abi::LexicalScopeRecord* declaration : declarations) {
-    if (declaration->enclosing == enclosing &&
-        IdentifierOf(declaration->name) == identifier) {
-      return declaration;
-    }
-  }
-  return nullptr;
-}
-
-auto PackageNamed(
-    std::span<const abi::ScopeDeclarations* const> namespaces,
-    std::string_view identifier) -> const abi::ScopeDeclarations* {
-  for (const abi::ScopeDeclarations* declared : namespaces) {
-    if (!support::IsCompilationUnit(declared->definition->Kind()) &&
-        IdentifierOf(declared->definition->name) == identifier) {
-      return declared;
-    }
-  }
-  return nullptr;
-}
-
 auto ChildNamed(Scope& scope, const NamePart& part) -> Scope* {
-  Scope* found = nullptr;
-  scope.ForEachChild([&](Scope& child) {
-    if (found == nullptr && IsNamedBy(child.Segment(), part)) {
-      found = &child;
-    }
-  });
-  return found;
+  std::vector<std::int64_t> indices;
+  indices.reserve(part.indices.size());
+  for (const NameIndex& index : part.indices) {
+    const auto* number = std::get_if<std::int64_t>(&index);
+    if (number == nullptr) return nullptr;
+    indices.push_back(*number);
+  }
+  return scope.ChildNamed(part.identifier, indices);
 }
 
 }  // namespace lyra::runtime
