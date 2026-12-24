@@ -1386,10 +1386,13 @@ auto InstantiateProperty(
 
 // A recursive instance (LRM 16.12.17), which the front end leaves unexpanded
 // where it repeats a recursive expansion enclosing it on every actual
-// substituted into the body, binding that instance's arguments where it
-// stands. It stands for the nearest such enclosing expansion, entered again
-// from where that expansion stands under the clock in force here, with each
-// formal that is a local variable set to the actual written here (LRM 16.10).
+// substituted into the body or where the recursion has gone on for as many
+// steps as it expands, binding that instance's arguments where it stands. One
+// that repeats an expansion stands for the nearest such one, entered again from
+// where that expansion stands under the clock in force here, with each formal
+// that is a local variable set to the actual written here (LRM 16.10). One that
+// repeats none has no body to enter: an actual reading a local variable names a
+// different variable at every step, so its steps never come to an equal one.
 auto LowerRecursiveInstance(
     ProcessLowerer& proc, const WalkFrame& frame,
     const slang::ast::AssertionInstanceExpression& recursive,
@@ -1402,9 +1405,10 @@ auto LowerRecursiveInstance(
     enclosing.pop_back();
   }
   if (enclosing.empty()) {
-    throw InternalError(
-        "LowerRecursiveInstance: a recursive instance stood outside every "
-        "expansion it repeats");
+    return RefuseAssertionForm(
+        frame.InternSpan(span),
+        "a recursive property whose arguments do not repeat within a few "
+        "steps");
   }
   const slang::ast::AssertionInstanceExpression& expansion =
       *enclosing.back().instance;
