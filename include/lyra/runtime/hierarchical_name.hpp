@@ -41,16 +41,31 @@ struct NamePart {
 // one written, which reading the name takes back to `text`.
 [[nodiscard]] auto StringLiteralOf(std::string_view text) -> std::string;
 
+// What a hierarchical name says of where its first part is looked for: nothing,
+// which leaves it to whoever looks the name up; the root of the design, by
+// beginning with `$root.` (LRM 23.3.1, 23.6); or a package, by beginning with
+// its name and `::` (LRM 26.3).
+struct BeginsUnstated {};
+struct BeginsAtRoot {};
+struct BeginsInPackage {
+  std::string_view package;
+};
+using NameBeginning =
+    std::variant<BeginsUnstated, BeginsAtRoot, BeginsInPackage>;
+
 struct HierarchicalName {
-  // Where the name begins with a package's name and `::` (LRM 26.3), that
-  // package's.
-  std::optional<std::string_view> package;
+  NameBeginning beginning;
   std::vector<NamePart> parts;
 };
 
 // `text` read as a hierarchical name, none where it is not one.
 [[nodiscard]] auto ReadHierarchicalName(std::string_view text)
     -> std::optional<HierarchicalName>;
+
+// The identifier that is all `parts` are, as where a name is a package's name
+// alone; none where they have an index or a second part.
+[[nodiscard]] auto LoneIdentifierOf(std::span<const NamePart> parts)
+    -> std::optional<std::string_view>;
 
 // The identifier `written` spells as a hierarchical name writes it: the text
 // itself, or, for an escaped identifier, what lies between the backslash and
@@ -77,22 +92,5 @@ struct ScopeReached {
 [[nodiscard]] auto NamedEnclosingScopes(
     const abi::LexicalScopeRecord* innermost)
     -> std::vector<const abi::LexicalScopeRecord*>;
-
-// The declaration among `declarations` that `identifier` names directly in
-// `enclosing`, or directly in the object holding them where it is none: a
-// name reaches only what lies directly in the scope it is relative to, so
-// nothing a scope the source gave no name declares is reached from outside it
-// (LRM 9.3.4). None where no declaration is so named.
-[[nodiscard]] auto LexicalDeclarationNamed(
-    std::span<const abi::LexicalScopeRecord* const> declarations,
-    const abi::LexicalScopeRecord* enclosing, std::string_view identifier)
-    -> const abi::LexicalScopeRecord*;
-
-// The package among `namespaces` that `identifier` names, none where none is
-// so named. A compilation unit's scope answers to no name, since nothing
-// within one is reached by name (LRM 37.10 detail 6).
-[[nodiscard]] auto PackageNamed(
-    std::span<const abi::ScopeDeclarations* const> namespaces,
-    std::string_view identifier) -> const abi::ScopeDeclarations*;
 
 }  // namespace lyra::runtime

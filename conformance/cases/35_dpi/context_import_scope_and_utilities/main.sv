@@ -2,14 +2,15 @@
 // scope of its call site, and that scope is the fully qualified name of the
 // declaration minus the subroutine name (LRM 35.5.3, Annex H.9.1, H.9.2). The
 // utility functions of the C layer operate on it: a scope converts to its name
-// and back, another scope named anywhere in the design is reachable, the
-// current scope can be replaced by it and restored, and user data stored
-// against a scope and a key comes back under the same pair
-// (LRM Annex H.9.3), while a handle that is no scope is refused by the
-// user-data and time utilities and a name no scope carries finds nothing. The
-// time queries read the scope's own time unit and precision and the current
-// time scaled to either the scope's unit or the simulation's, as an integer
-// or, where the time value asks for one, as a real (LRM Annex H.13).
+// and back, another scope named anywhere in the design is reachable, by a name
+// that begins with `$root` as well (LRM 23.3.1), the current scope can be
+// replaced by it and restored, and user data stored against a scope and a key
+// comes back under the same pair (LRM Annex H.9.3), while a
+// handle that is no scope is refused by the user-data and time utilities and a
+// name no scope carries finds nothing. The time queries read the scope's own
+// time unit and precision and the current time scaled to either the scope's
+// unit or the simulation's, as an integer or, where the time value asks for
+// one, as a real (LRM Annex H.13).
 // A name reaches a module, program, interface or generate scope and nothing
 // else, so a named block is not found by its name (LRM Annex H.9).
 `timescale 1ns / 1ps
@@ -36,11 +37,13 @@ module Top;
   int precision_time;
   real scaled_time;
   int named_block_found;
+  int found_from_root;
   int refusals;
 
   initial begin : run
     observed = scope_name();
     named_block_found = scope_is_found("Top.run");
+    found_from_root = scope_is_found("$root.Top.block");
     refusals = invalid_scope_refusals();
     // The generate block below is a second scope, so what the round trip
     // installs is a scope other than the one it started in.
@@ -78,6 +81,8 @@ module Top;
              token_back);
     if (named_block_found !== 0)
       $fatal(1, "a named block was found by its name as a scope");
+    if (found_from_root !== 1)
+      $fatal(1, "a scope was not found by its name from $root");
     if (refusals !== 31)
       $fatal(1, "the invalid scope checks reported %0d, expected 31",
              refusals);

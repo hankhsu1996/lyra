@@ -23,6 +23,7 @@
 
 #include "lyra/abi/records.hpp"
 #include "lyra/runtime/hierarchical_name.hpp"
+#include "lyra/runtime/name_lookup.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/vpi_object.hpp"
 #include "lyra/value/bit_vec.hpp"
@@ -37,17 +38,17 @@ class RuntimeEffects;
 // Whether `object` is one of the objects this file answers for.
 [[nodiscard]] auto IsVariablePart(const VpiObject& object) -> bool;
 
-// The data object `part` names directly in `enclosing` of what `holder`
-// declares -- none for one written in no block -- with the indices the name
-// writes stepped into it; none where none is so named or an index names
-// nothing (LRM 38.21, 37.17 detail 28).
-[[nodiscard]] auto VariableNamed(
-    const ScopeHolder& holder, const abi::LexicalScopeRecord* enclosing,
-    const NamePart& part) -> VpiAnswer<std::optional<VpiObject>>;
+// The data object at `row` of those `holder` declares, with the indices a name
+// writes after it stepped into it, none where an index names nothing (LRM
+// 38.21, 37.17 detail 28).
+[[nodiscard]] auto DataObjectAt(
+    const ScopeHolder& holder, DataObjectRow row,
+    std::span<const NameIndex> indices) -> VpiAnswer<std::optional<VpiObject>>;
 
 // The member `part` names of `at`, with the indices the name writes stepped
 // into it, none where it has no member so named.
-[[nodiscard]] auto MemberNamed(const VariableObject& at, const NamePart& part)
+[[nodiscard]] auto MemberNamed(
+    NameLookup& names, const VariableObject& at, const NamePart& part)
     -> VpiAnswer<std::optional<VpiObject>>;
 
 // Every variable of the run by the storage a wait on it watches, read to find

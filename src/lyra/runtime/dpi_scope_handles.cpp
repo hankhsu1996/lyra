@@ -3,7 +3,9 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 
+#include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/hierarchical_name.hpp"
 #include "lyra/runtime/scope.hpp"
 
@@ -39,9 +41,17 @@ auto DpiScopeHandles::NameOf(const Scope* scope) -> const char* {
 // package names none.
 auto DpiScopeHandles::ScopeOfName(std::string_view name) const -> Scope* {
   const std::optional<HierarchicalName> read = ReadHierarchicalName(name);
-  if (!read.has_value() || read->package.has_value()) return nullptr;
-  const ScopeReached reached = LongestNamedPrefix(*root_, read->parts);
-  return reached.parts == read->parts.size() ? reached.scope : nullptr;
+  if (!read.has_value()) return nullptr;
+  const auto from_root = [&]() -> Scope* {
+    const ScopeReached reached = LongestNamedPrefix(*root_, read->parts);
+    return reached.parts == read->parts.size() ? reached.scope : nullptr;
+  };
+  return std::visit(
+      Overloaded{
+          [&](const BeginsUnstated&) { return from_root(); },
+          [&](const BeginsAtRoot&) { return from_root(); },
+          [](const BeginsInPackage&) -> Scope* { return nullptr; }},
+      read->beginning);
 }
 
 auto DpiScopeHandles::PutUserData(const Scope* scope, void* key, void* data)

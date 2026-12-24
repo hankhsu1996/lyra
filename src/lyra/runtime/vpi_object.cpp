@@ -1,6 +1,5 @@
 #include "lyra/runtime/vpi_object.hpp"
 
-#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -14,6 +13,7 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/hierarchical_name.hpp"
+#include "lyra/runtime/name_lookup.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/scope.hpp"
@@ -275,20 +275,6 @@ auto DeclaredIn(
   return declared;
 }
 
-// The declaration `part` names directly in `enclosing` of what `holder`
-// declares: a data object, with the indices the name writes stepped into it,
-// or a type parameter.
-auto DeclarationNamed(
-    const ScopeHolder& holder, const abi::LexicalScopeRecord* enclosing,
-    const NamePart& part) -> VpiAnswer<std::optional<VpiObject>> {
-  VpiAnswer<std::optional<VpiObject>> object =
-      VariableNamed(holder, enclosing, part);
-  if (!object.has_value() || object->has_value() || !part.indices.empty()) {
-    return object;
-  }
-  return TypeParameterNamed(holder, enclosing, part.identifier);
-}
-
 // The arrays of instances or of blocks `scope` declares.
 auto ArraysIn(Scope& scope) -> std::vector<VpiObject> {
   std::vector<VpiObject> found;
@@ -514,35 +500,10 @@ auto IsInstance(PLI_INT32 type) -> bool {
          type == vpiProgram;
 }
 
-// The array `identifier` names that `scope` declares, none where it declares
-// none so named.
-auto ArrayNamed(Scope& scope, std::string_view identifier)
-    -> std::optional<VpiObject> {
-  for (const abi::ElaboratedScopeRecord* declaration :
-       scope.Declarations().elaborated.Entries()) {
-    if (ArrayTypesOf(declaration->Kind()).has_value() &&
-        IdentifierOf(declaration->name) == identifier) {
-      return ScopeArray{.holder = &scope, .declaration = declaration};
-    }
-  }
-  return std::nullopt;
-}
-
-// The lexical scope `identifier` names directly in `enclosing` of what
-// `holder` declares, none where none is so named.
-auto LexicalScopeNamed(
-    const ScopeHolder& holder, const abi::LexicalScopeRecord* enclosing,
-    std::string_view identifier) -> std::optional<VpiObject> {
-  const abi::LexicalScopeRecord* declaration = LexicalDeclarationNamed(
-      ScopeDeclarationsOf(holder).lexical.Entries(), enclosing, identifier);
-  if (declaration == nullptr) return std::nullopt;
-  return LexicalScope{.holder = holder, .declaration = declaration};
-}
-
 // What `part` names inside `at`. An instance or a block the scope built is a
 // child, and one it did not build is not there; a variable a scope or a block
 // declares is named in it, and a member in a structure or a union variable.
-auto Step(const VpiObject& at, const NamePart& part)
+auto Step(NameLookup& names, const VpiObject& at, const NamePart& part)
     -> VpiAnswer<std::optional<VpiObject>> {
   using Answer = VpiAnswer<std::optional<VpiObject>>;
   const Answer none = std::optional<VpiObject>{};
@@ -552,38 +513,18 @@ auto Step(const VpiObject& at, const NamePart& part)
             if (Scope* child = ChildNamed(*scope, part)) {
               return std::optional<VpiObject>{child};
             }
-            if (part.indices.empty()) {
-              if (auto array = ArrayNamed(*scope, part.identifier)) {
-                return array;
-              }
-              if (auto lexical =
-                      LexicalScopeNamed(scope, nullptr, part.identifier)) {
-                return lexical;
-              }
-            }
-            return DeclarationNamed(scope, nullptr, part);
+            return DeclaredObjectNamed(names, scope, nullptr, part);
           },
-          [&](const NamespaceObject& ns) -> Answer {
-            if (part.indices.empty()) {
-              if (auto lexical =
-                      LexicalScopeNamed(ns, nullptr, part.identifier)) {
-                return lexical;
-              }
-            }
-            return DeclarationNamed(ns, nullptr, part);
+          [&](const NamespaceObject& ns) {
+            return DeclaredObjectNamed(names, ns, nullptr, part);
           },
           [&](const ScopeArray&) { return none; },
-          [&](const LexicalScope& scope) -> Answer {
-            if (part.indices.empty()) {
-              if (auto lexical = LexicalScopeNamed(
-                      scope.holder, scope.declaration, part.identifier)) {
-                return lexical;
-              }
-            }
-            return DeclarationNamed(scope.holder, scope.declaration, part);
+          [&](const LexicalScope& scope) {
+            return DeclaredObjectNamed(
+                names, scope.holder, scope.declaration, part);
           },
           [&](const VariableObject& variable) {
-            return MemberNamed(variable, part);
+            return MemberNamed(names, variable, part);
           },
           [&](const TypespecObject&) { return none; },
           [&](const TypespecMemberObject&) { return none; },
@@ -599,11 +540,12 @@ auto Step(const VpiObject& at, const NamePart& part)
 }
 
 // What `parts` name in turn from `at`.
-auto Walk(std::optional<VpiObject> at, std::span<const NamePart> parts)
-    -> VpiAnswer<std::optional<VpiObject>> {
+auto Walk(
+    NameLookup& names, std::optional<VpiObject> at,
+    std::span<const NamePart> parts) -> VpiAnswer<std::optional<VpiObject>> {
   for (const NamePart& part : parts) {
     if (!at.has_value()) return at;
-    VpiAnswer<std::optional<VpiObject>> stepped = Step(*at, part);
+    VpiAnswer<std::optional<VpiObject>> stepped = Step(names, *at, part);
     if (!stepped.has_value()) return stepped;
     at = *std::move(stepped);
   }
@@ -611,10 +553,9 @@ auto Walk(std::optional<VpiObject> at, std::span<const NamePart> parts)
 }
 
 // The package named `identifier`.
-auto PackageObjectNamed(RuntimeEffects& run, std::string_view identifier)
+auto PackageObjectNamed(const NameLookup& names, std::string_view identifier)
     -> std::optional<VpiObject> {
-  const abi::ScopeDeclarations* declared =
-      PackageNamed(AsRuntime(run).Namespaces(), identifier);
+  const abi::ScopeDeclarations* declared = names.PackageNamed(identifier);
   if (declared == nullptr) {
     return std::nullopt;
   }
@@ -630,34 +571,50 @@ auto InCompilationUnit(const VpiObject& object) -> bool {
          support::IsCompilationUnit(ns->scope_declarations->definition->Kind());
 }
 
-// The object `parts` name from the design's tops, or a package's name alone
+// The object `name` names from the design's tops, or a package's name alone
 // where no top-level instance has that name.
-auto NamedFromDesign(RuntimeEffects& run, const HierarchicalName& name)
+auto NamedFromDesign(Runtime& runtime, const HierarchicalName& name)
     -> VpiAnswer<std::optional<VpiObject>> {
-  if (name.package.has_value()) {
-    return Walk(PackageObjectNamed(run, *name.package), name.parts);
-  }
-  std::span<const NamePart> parts = name.parts;
-  std::optional<VpiObject> at;
-  const ScopeReached reached =
-      LongestNamedPrefix(AsRuntime(run).DesignRoot(), parts);
-  if (reached.parts > 0) {
-    at = reached.scope;
-    parts = parts.subspan(reached.parts);
-  } else if (parts.size() == 1 && parts.front().indices.empty()) {
-    return PackageObjectNamed(run, parts.front().identifier);
-  }
-  return Walk(at, parts);
+  using Answer = VpiAnswer<std::optional<VpiObject>>;
+  NameLookup& names = runtime.Names();
+  const auto from_root = [&] {
+    return Walk(names, VpiObject{&runtime.DesignRoot()}, name.parts);
+  };
+  return std::visit(
+      Overloaded{
+          [&](const BeginsUnstated&) -> Answer {
+            const std::optional<std::string_view> lone =
+                LoneIdentifierOf(name.parts);
+            Answer found = from_root();
+            if (!found.has_value() || found->has_value() || !lone.has_value()) {
+              return found;
+            }
+            return PackageObjectNamed(names, *lone);
+          },
+          [&](const BeginsAtRoot&) -> Answer { return from_root(); },
+          [&](const BeginsInPackage& begins) -> Answer {
+            return Walk(
+                names, PackageObjectNamed(names, begins.package), name.parts);
+          }},
+      name.beginning);
 }
 
 // The object `name` names within `within` and nowhere else (LRM 38.21), so
-// one naming a package from there names nothing.
-auto NamedWithin(const VpiObject& within, const HierarchicalName& name)
+// one stating where it begins names nothing from there.
+auto NamedWithin(
+    NameLookup& names, const VpiObject& within, const HierarchicalName& name)
     -> VpiAnswer<std::optional<VpiObject>> {
-  if (name.package.has_value() || InCompilationUnit(within)) {
-    return std::optional<VpiObject>{};
-  }
-  return Walk(within, name.parts);
+  using Answer = VpiAnswer<std::optional<VpiObject>>;
+  const Answer none = std::optional<VpiObject>{};
+  if (InCompilationUnit(within)) return none;
+  return std::visit(
+      Overloaded{
+          [&](const BeginsUnstated&) {
+            return Walk(names, within, name.parts);
+          },
+          [&](const BeginsAtRoot&) { return none; },
+          [&](const BeginsInPackage&) { return none; }},
+      name.beginning);
 }
 
 auto NamespaceFullName(const NamespaceObject& ns) -> std::string {
@@ -1331,6 +1288,42 @@ auto RelatedOne(RuntimeEffects& run, PLI_INT32 relation, const Referent& from)
   }
 }
 
+auto DeclaredObjectNamed(
+    NameLookup& names, const ScopeHolder& holder,
+    const abi::LexicalScopeRecord* enclosing, const NamePart& part)
+    -> VpiAnswer<std::optional<VpiObject>> {
+  using Answer = VpiAnswer<std::optional<VpiObject>>;
+  const NamedDeclaration* declaration = names.DeclarationNamed(
+      ScopeDeclarationsOf(holder), enclosing, part.identifier);
+  if (declaration == nullptr) return std::optional<VpiObject>{};
+  const auto unindexed = [&](VpiObject object) -> Answer {
+    if (!part.indices.empty()) return std::optional<VpiObject>{};
+    return object;
+  };
+  return std::visit(
+      Overloaded{
+          [&](const abi::ElaboratedScopeRecord* scopes) -> Answer {
+            if (!ArrayTypesOf(scopes->Kind()).has_value()) {
+              return std::optional<VpiObject>{};
+            }
+            return unindexed(
+                ScopeArray{
+                    .holder = std::get<Scope*>(holder), .declaration = scopes});
+          },
+          [&](const abi::LexicalScopeRecord* scope) -> Answer {
+            return unindexed(
+                LexicalScope{.holder = holder, .declaration = scope});
+          },
+          [&](DataObjectRow row) -> Answer {
+            return DataObjectAt(holder, row, part.indices);
+          },
+          [&](TypeParameterRow row) -> Answer {
+            return unindexed(
+                TypeParameterObject{.holder = holder, .row = row.value});
+          }},
+      *declaration);
+}
+
 auto ObjectNamed(
     RuntimeEffects& run, std::string_view name, const Referent& within)
     -> VpiAnswer<std::optional<VpiObject>> {
@@ -1339,11 +1332,11 @@ auto ObjectNamed(
       Overloaded{
           [&](const Simulation&) -> VpiAnswer<std::optional<VpiObject>> {
             if (!read.has_value()) return std::optional<VpiObject>{};
-            return NamedFromDesign(run, *read);
+            return NamedFromDesign(AsRuntime(run), *read);
           },
           [&](const VpiObject& object) -> VpiAnswer<std::optional<VpiObject>> {
             if (!read.has_value()) return std::optional<VpiObject>{};
-            return NamedWithin(object, *read);
+            return NamedWithin(AsRuntime(run).Names(), object, *read);
           },
           [](const VpiIteration*) -> VpiAnswer<std::optional<VpiObject>> {
             return std::unexpected<std::string>("an iterator holds no names");
@@ -1358,12 +1351,10 @@ auto ElementAt(const VpiObject& of, std::span<const std::int64_t> indices)
   }
   const auto* array = std::get_if<ScopeArray>(&of);
   if (array == nullptr) return VpiNotYet("an element of this object");
-  for (Scope* scope : ElementsOf(*array)) {
-    if (std::ranges::equal(scope->Segment().Indices(), indices)) {
-      return VpiObject{scope};
-    }
-  }
-  return std::optional<VpiObject>{};
+  Scope* element = array->holder->ChildNamed(
+      IdentifierOf(array->declaration->name), indices);
+  if (element == nullptr) return std::optional<VpiObject>{};
+  return VpiObject{element};
 }
 
 auto IntegerProperty(

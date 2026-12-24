@@ -21,6 +21,7 @@
 #include "lyra/runtime/application_routine_calls.hpp"
 #include "lyra/runtime/cancellation.hpp"
 #include "lyra/runtime/hierarchical_name.hpp"
+#include "lyra/runtime/name_lookup.hpp"
 #include "lyra/runtime/reflection.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime.hpp"
@@ -1598,51 +1599,32 @@ auto SameVariablePart(const VpiObject& a, const VpiObject& b) -> bool {
              VariableType(*second, VpiMode::k1800v2012);
 }
 
-auto VariableNamed(
-    const ScopeHolder& holder, const abi::LexicalScopeRecord* enclosing,
-    const NamePart& part) -> VpiAnswer<std::optional<VpiObject>> {
-  const std::span<const abi::DataObjectRecord* const> rows =
-      ScopeDeclarationsOf(holder).data_objects.Entries();
-  for (std::size_t row = 0; row < rows.size(); ++row) {
-    const abi::DataObjectRecord& record = *rows[row];
-    if (record.enclosing != enclosing ||
-        std::string_view(record.identifier) != part.identifier) {
-      continue;
-    }
-    if (record.NetType().has_value()) return VpiNotYet("a net");
-    const VariableObject variable{
-        .holder = holder,
-        .row = static_cast<std::uint32_t>(row),
-        .selection = {},
-        .packed = {}};
-    return IndexedBy(variable, part.indices);
-  }
-  return std::optional<VpiObject>{};
+auto DataObjectAt(
+    const ScopeHolder& holder, DataObjectRow row,
+    std::span<const NameIndex> indices) -> VpiAnswer<std::optional<VpiObject>> {
+  const VariableObject object{
+      .holder = holder, .row = row.value, .selection = {}, .packed = {}};
+  if (RecordOf(object).NetType().has_value()) return VpiNotYet("a net");
+  return IndexedBy(object, indices);
 }
 
-auto MemberNamed(const VariableObject& at, const NamePart& part)
+auto MemberNamed(
+    NameLookup& names, const VariableObject& at, const NamePart& part)
     -> VpiAnswer<std::optional<VpiObject>> {
   const abi::Typespec* typespec = TypespecOfPart(at);
   if (typespec == nullptr ||
       FactsOf(*typespec).members == MemberLayout::kNone) {
     return std::optional<VpiObject>{};
   }
-  const std::span<const abi::TypespecMember* const> members =
-      typespec->members.Entries();
-  for (std::size_t index = 0; index < members.size(); ++index) {
-    if (std::string_view(members[index]->identifier) != part.identifier) {
-      continue;
-    }
-    const bool unpacked = at.packed.empty() &&
-                          FactsOf(*typespec).shape == Shape::kUnpackedAggregate;
-    const VariableObject member =
-        unpacked ? WithStep(at, static_cast<std::int64_t>(index))
-                 : WithPacked(
-                       at, PackedMemberStep{
-                               .member = static_cast<std::uint32_t>(index)});
-    return IndexedBy(member, part.indices);
-  }
-  return std::optional<VpiObject>{};
+  const std::optional<std::uint32_t> position =
+      names.MemberNamed(*typespec, part.identifier);
+  if (!position.has_value()) return std::optional<VpiObject>{};
+  const bool unpacked = at.packed.empty() &&
+                        FactsOf(*typespec).shape == Shape::kUnpackedAggregate;
+  const VariableObject member =
+      unpacked ? WithStep(at, std::int64_t{*position})
+               : WithPacked(at, PackedMemberStep{.member = *position});
+  return IndexedBy(member, part.indices);
 }
 
 auto DataObjectsDeclaredIn(

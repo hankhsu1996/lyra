@@ -5,16 +5,15 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <string_view>
 #include <variant>
 #include <vector>
 
 #include "lyra/abi/records.hpp"
 #include "lyra/runtime/hierarchical_name.hpp"
+#include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/scope.hpp"
 #include "lyra/runtime/vpi_object.hpp"
-#include "lyra/runtime/vpi_variable.hpp"
 #include "sv_vpi_user.h"
 #include "vpi_user.h"
 
@@ -43,20 +42,10 @@ auto TypespecObjectOf(const abi::Typespec* typespec)
   return VpiObject{TypespecObject{.typespec = typespec}};
 }
 
-// The parameter `identifier` names among those `holder` declares in no block:
-// a value parameter or a type parameter.
-auto ParameterNamed(const ScopeHolder& holder, std::string_view identifier)
-    -> VpiAnswer<std::optional<VpiObject>> {
-  VpiAnswer<std::optional<VpiObject>> value = VariableNamed(
-      holder, nullptr, NamePart{.identifier = identifier, .indices = {}});
-  if (!value.has_value() || value->has_value()) return value;
-  return TypeParameterNamed(holder, nullptr, identifier);
-}
-
 // The parameter a param assign overrides (LRM 37.28 detail 4): the one of its
 // name in the instance its instantiation builds, the first element of an array
 // of them, each of which the one instantiation gives the same value.
-auto OverriddenBy(const ParamAssignObject& assign)
+auto OverriddenBy(RuntimeEffects& run, const ParamAssignObject& assign)
     -> VpiAnswer<std::optional<VpiObject>> {
   const abi::ParamAssignRecord& record = RecordOf(assign);
   Scope* built = nullptr;
@@ -66,7 +55,9 @@ auto OverriddenBy(const ParamAssignObject& assign)
     }
   });
   if (built == nullptr) return std::optional<VpiObject>{};
-  return ParameterNamed(built, record.parameter);
+  return DeclaredObjectNamed(
+      AsRuntime(run).Names(), built, nullptr,
+      NamePart{.identifier = record.parameter, .indices = {}});
 }
 
 }  // namespace
@@ -90,21 +81,6 @@ auto TypeParametersDeclaredIn(
             .holder = holder, .row = static_cast<std::uint32_t>(row)});
   }
   return found;
-}
-
-auto TypeParameterNamed(
-    const ScopeHolder& holder, const abi::LexicalScopeRecord* enclosing,
-    std::string_view identifier) -> std::optional<VpiObject> {
-  const std::span<const abi::TypeParameterRecord* const> rows =
-      ScopeDeclarationsOf(holder).type_parameters.Entries();
-  for (std::size_t row = 0; row < rows.size(); ++row) {
-    if (rows[row]->enclosing == enclosing &&
-        std::string_view(rows[row]->identifier) == identifier) {
-      return TypeParameterObject{
-          .holder = holder, .row = static_cast<std::uint32_t>(row)};
-    }
-  }
-  return std::nullopt;
 }
 
 auto DefParamsOf(Scope& scope) -> std::vector<VpiObject> {
@@ -182,7 +158,7 @@ auto OneRelatedToParameterPart(
     case vpiScope:
       return Answer{VpiObject{assign.holder}};
     case vpiLhs:
-      return OverriddenBy(assign);
+      return OverriddenBy(run, assign);
     case vpiRhs: {
       const abi::ParamAssignRecord& record = RecordOf(assign);
       if (!record.AssignsType()) {

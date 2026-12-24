@@ -66,17 +66,18 @@ names a scope of the running design.
    runtime builds under it and names no class a child turns out to be; a name reaching a child views
    it as the class its own environment says the child is, a typed step checked where its referrer
    compiles ([`reference_resolution.md`](reference_resolution.md) invariant 2); an instance array's
-   member holds one such handle per element. No second list of child pointers is maintained in
-   parallel, and the parent never restates a child's identity that the child already carries. A
-   hierarchical name the design writes reaches a child through the typed member or the generate
-   entry that holds it, never by searching the child list for its name. Upward it is the same pair:
-   a generate block keeps the scope that built it in a member of the class it published, viewed as
-   the class that scope published and set from the value its builder hands it, and a name declared
-   there is reached through that member and what that scope published, so a block's code is the same
-   whichever body built it. The base scope's generic parent, written once from the same value,
-   serves what the runtime answers by walking the tree -- a scope's name, the scope a name from
-   outside the design names, and where an upward name searched by class starts (LRM 23.8) -- and no
-   name within one unit.
+   member holds one such handle per element. No second list of child pointers is written beside it
+   -- the way in by name of invariant 16 is made from this one, and no attachment writes it -- and
+   the parent never restates a child's identity that the child already carries. A hierarchical name
+   the design writes reaches a child through the typed member or the generate entry that holds it,
+   never by searching the child list for its name. Upward it is the same pair: a generate block
+   keeps the scope that built it in a member of the class it published, viewed as the class that
+   scope published and set from the value its builder hands it, and a name declared there is reached
+   through that member and what that scope published, so a block's code is the same whichever body
+   built it. The base scope's generic parent, written once from the same value, serves what the
+   runtime answers by walking the tree -- a scope's name, the scope a name from outside the design
+   names, and where an upward name searched by class starts (LRM 23.8) -- and no name within one
+   unit.
 5. The same compilation unit compiled once serves every instance of that unit. Hierarchy does not
    fork the unit's compile-time artifacts.
 6. A parameter value read only as a value is a constructor input: it changes how many blocks a loop
@@ -171,10 +172,17 @@ names a scope of the running design.
     run beside the instance tree, not a node of it. The design root brings each up as it installs
     the namespace's storage, which is where it hands the run the namespace's definition and records.
     A name that reaches the run from outside the design -- from foreign code (LRM 35.5.3, 38.21) or
-    the run's command line -- is read in one place, as an identifier with its selects and an
-    optional package prefix, looked for among the scopes the run constructed and then among the
-    declarations each class states; an escaped identifier and the simple one it spells are one name
-    (LRM 5.6.1), and nothing within a compilation unit's scope is reached this way (LRM 37.10).
+    the run's command line -- is read in one place, as an identifier with its selects and, before
+    it, optionally a package or `$root` (LRM 23.3.1), looked for among the scopes the run
+    constructed and then among the declarations each class states; an escaped identifier and the
+    simple one it spells are one name (LRM 5.6.1), and nothing within a compilation unit's scope is
+    reached this way (LRM 37.10).
+16. A scope is a name space in which an identifier declares one thing (LRM 3.13, 23.6), or
+    alternatives of a conditional generate of which at most one is built (LRM 27.5), so finding a
+    name from outside the design costs the parts of the name and never what is declared beside them.
+    What finds it is derived from the object tree and the records once they can no longer change: it
+    holds no fact they do not, a run that asks nothing by name does not pay for it, and nothing
+    traverses the design through it.
 
 ## Boundary to Adjacent Layers
 
@@ -218,8 +226,8 @@ The test each shape answers to: does it break the one tree of invariant 1, its f
   [`reference_resolution.md`](reference_resolution.md) invariant 2: that name's target is fixed by
   the class each step was published as and is checked where the referrer compiles, and a search by
   text defers that check to run time and leaves an unchecked cast in its place. A name from outside
-  the design has no compiled referrer whose check a search could defer, so it is read by the one
-  search of invariant 15.
+  the design has no compiled referrer whose check a search could defer, so it is read in the one
+  place invariant 15 states and found as invariant 16 does.
 - A child-routing or external-reference path that reconstructs hierarchy from flattened symbol
   names. It fails invariant 1: the tree is the authority, and a flattened name is a rendering of it.
 - Per-instance generate trees that duplicate the unit's construction logic. It fails invariant 5.
@@ -337,5 +345,5 @@ and the artifact is the size of the source at any iteration count. The object's 
 holds, for each block, which body each of `seed` and `step` is; `step` is not elaborated at index 0,
 where it names `q[-1]`, and is compiled from a block that did build it.
 
-If resolving a hierarchical reference requires a lookup through a table that mirrors the object
-tree, the table is redundant: the tree itself is the authority.
+If resolving a hierarchical reference the design writes requires a lookup through a table that
+mirrors the object tree, the table is redundant: the tree itself is the authority.

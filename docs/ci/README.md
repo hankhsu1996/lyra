@@ -616,15 +616,15 @@ twice, so it stays red while a kind of defect the gate's record names stands. It
 because what it finds need not be the doing of the change in front of it.
 
 `benchmark-nightly.yml` builds every case under `tests/benchmark/` on each backend and times it
-beside Verilator on the same sources, and beside the case's hand-written C++ program where it has
-one, giving each tool the amount of work it needs to reach the same duration. It gates its own run
-on a narrower claim than a timing: a case that fails to build, fails to run, or outlives the time
-limit is red, and so is a hand-written program that prints something other than Lyra's, while the
-rates themselves are printed for a reader. Failing a run on a rate would be reporting on the machine
-that ran it. Such a case costs only itself: the runner goes on to the others and exits non-zero only
-after printing its report, so a red run's summary still carries every rate that was obtained and
-names each case that has none, with the step that failed, how it ended, and the last lines it
-printed.
+beside Verilator on the same sources where the case has no foreign code, and beside the case's
+hand-written C++ program where it has one, giving each tool the amount of work it needs to reach the
+same duration. It gates its own run on a narrower claim than a timing: a case that fails to build,
+fails to run, or outlives the time limit is red, and so is a hand-written program that prints
+something other than Lyra's, while the rates themselves are printed for a reader. Failing a run on a
+rate would be reporting on the machine that ran it. Such a case costs only itself: the runner goes
+on to the others and exits non-zero only after printing its report, so a red run's summary still
+carries every rate that was obtained and names each case that has none, with the step that failed,
+how it ended, and the last lines it printed.
 
 The comparison it prints needs no stored history, which is what makes it worth running unattended:
 both tools are measured on one machine in one run, so the ratio between them survives a slow runner

@@ -12,15 +12,18 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "lyra/base/diag_message.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/base/time.hpp"
 #include "lyra/runtime/diagnostic.hpp"
 #include "lyra/runtime/dump_writer.hpp"
 #include "lyra/runtime/hierarchical_name.hpp"
+#include "lyra/runtime/name_lookup.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/scope.hpp"
@@ -541,11 +544,8 @@ void ValueDumps::OpenWindowsFrom(std::size_t index) {
       });
 }
 
-// Each path names an instance, walked down from the tops by the names its
-// scopes are written with, or a variable of the instance it stops at, or a
-// package by its name alone where no top has that name, or, after a package's
-// name and `::`, a variable that package keeps; one naming none of these, an
-// empty one among them, is reported and ignored.
+// A path that names nothing a dump records, an empty one among them, is
+// reported and ignored.
 auto ValueDumps::OptionSelection() -> DumpSelection {
   DumpSelection selection;
   // No path at all is the whole design, as `$dumpvars` naming nothing is.
@@ -553,60 +553,66 @@ auto ValueDumps::OptionSelection() -> DumpSelection {
     SelectFromTops(selection, 0);
   }
   for (const NamedScope& named : option_scopes_) {
-    const auto ignored = [&] {
-      // An option of the run's own command line, which no statement wrote.
-      runtime_->Diagnostic().Report(
-          base::kNoSourceLocation, Severity::kWarning,
-          base::DiagMessage(
-              "the dump scope '{}' names no instance, package or variable; it "
-              "is ignored",
-              named.path));
-    };
     const std::optional<HierarchicalName> read =
         ReadHierarchicalName(named.path);
-    if (!read.has_value() || read->parts.empty()) {
-      ignored();
+    if (read.has_value() && SelectNamed(selection, *read, named.levels)) {
       continue;
     }
-    if (read->package.has_value()) {
-      const abi::ScopeDeclarations* kept =
-          PackageNamed(AsRuntime(*runtime_).Namespaces(), *read->package);
-      const void* member =
-          kept != nullptr ? FindVariable(nullptr, *kept, read->parts) : nullptr;
-      if (member == nullptr) {
-        ignored();
-        continue;
-      }
-      selection.variables.push_back(member);
-      continue;
-    }
-    const std::span<const NamePart> parts = read->parts;
-    const ScopeReached reached = LongestNamedPrefix(*root_, parts);
-    // A package's name alone, where no top-level instance has that name, is
-    // the package, as a name handed to the design reads it.
-    if (reached.parts == 0 && parts.size() == 1 &&
-        parts.front().indices.empty()) {
-      if (const abi::ScopeDeclarations* package = PackageNamed(
-              AsRuntime(*runtime_).Namespaces(), parts.front().identifier)) {
-        selection.namespaces.push_back(package);
-        continue;
-      }
-    }
-    const std::span<const NamePart> rest = parts.subspan(reached.parts);
-    if (rest.empty()) {
-      selection.instances.push_back(
-          {.scope = reached.scope, .levels = named.levels});
-      continue;
-    }
-    if (const void* member =
-            FindVariable(reached.scope, reached.scope->Declarations(), rest);
-        member != nullptr) {
-      selection.variables.push_back(member);
-      continue;
-    }
-    ignored();
+    // An option of the run's own command line, which no statement wrote.
+    runtime_->Diagnostic().Report(
+        base::kNoSourceLocation, Severity::kWarning,
+        base::DiagMessage(
+            "the dump scope '{}' names no instance, package or variable; it "
+            "is ignored",
+            named.path));
   }
   return selection;
+}
+
+// A name that begins in no package is an instance, walked down from the tops by
+// the names its scopes are written with, or a variable of the instance it stops
+// at; and where it states no beginning and is neither, a package by its name
+// alone. One beginning in a package is a variable that package keeps.
+auto ValueDumps::SelectNamed(
+    DumpSelection& selection, const HierarchicalName& name, std::int64_t levels)
+    -> bool {
+  const NameLookup& names = AsRuntime(*runtime_).Names();
+  const auto variable = [&](const void* found) {
+    if (found == nullptr) return false;
+    selection.variables.push_back(found);
+    return true;
+  };
+  const auto from_root = [&] {
+    const ScopeReached reached = LongestNamedPrefix(*root_, name.parts);
+    const std::span<const NamePart> rest =
+        std::span(name.parts).subspan(reached.parts);
+    if (!rest.empty()) {
+      return variable(
+          FindVariable(reached.scope, reached.scope->Declarations(), rest));
+    }
+    selection.instances.push_back({.scope = reached.scope, .levels = levels});
+    return true;
+  };
+  return std::visit(
+      Overloaded{
+          [&](const BeginsUnstated&) {
+            if (from_root()) return true;
+            const std::optional<std::string_view> lone =
+                LoneIdentifierOf(name.parts);
+            const abi::ScopeDeclarations* package =
+                lone.has_value() ? names.PackageNamed(*lone) : nullptr;
+            if (package == nullptr) return false;
+            selection.namespaces.push_back(package);
+            return true;
+          },
+          [&](const BeginsAtRoot&) { return from_root(); },
+          [&](const BeginsInPackage& begins) {
+            const abi::ScopeDeclarations* package =
+                names.PackageNamed(begins.package);
+            if (package == nullptr || name.parts.empty()) return false;
+            return variable(FindVariable(nullptr, *package, name.parts));
+          }},
+      name.beginning);
 }
 
 // The leading parts name the blocks, tasks and functions the variable lies in,
@@ -619,25 +625,25 @@ auto ValueDumps::FindVariable(
           name, [](const NamePart& part) { return !part.indices.empty(); })) {
     return nullptr;
   }
+  NameLookup& names = AsRuntime(*runtime_).Names();
   const abi::LexicalScopeRecord* enclosing = nullptr;
   for (const NamePart& part : name.first(name.size() - 1)) {
-    enclosing = LexicalDeclarationNamed(
-        declared.lexical.Entries(), enclosing, part.identifier);
-    if (enclosing == nullptr) return nullptr;
+    const auto* block = std::get_if<const abi::LexicalScopeRecord*>(
+        names.DeclarationNamed(declared, enclosing, part.identifier));
+    if (block == nullptr) return nullptr;
+    enclosing = *block;
   }
-  const std::span<const abi::DataObjectRecord* const> objects =
-      declared.data_objects.Entries();
-  for (std::size_t position = 0; position < objects.size(); ++position) {
-    const abi::DataObjectRecord& object = *objects[position];
-    if (object.enclosing == enclosing && !object.Parameter().has_value() &&
-        IdentifierOf(object.identifier) == name.back().identifier) {
-      return DumpIdentityOf(
-          {.instance = instance,
-           .declarations = &declared,
-           .position = static_cast<std::uint32_t>(position)});
-    }
+  const auto* row = std::get_if<DataObjectRow>(
+      names.DeclarationNamed(declared, enclosing, name.back().identifier));
+  // A dump records no parameter.
+  if (row == nullptr ||
+      declared.data_objects.Entries()[row->value]->Parameter().has_value()) {
+    return nullptr;
   }
-  return nullptr;
+  return DumpIdentityOf(
+      {.instance = instance,
+       .declarations = &declared,
+       .position = row->value});
 }
 
 void DumpFile(
