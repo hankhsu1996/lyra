@@ -336,23 +336,42 @@ watched path it can change, and the walk reaches every wait the write can affect
 Nearly every wait puts something in a queue whenever the whole variable changes, with nothing asked
 -- a reaction, or the update of what an object's carried drives give -- so where those are every
 wait a place has, all placed into one queue, the place keeps them in a list of their own and nothing
-more. A write then asks one pointer whether it has anything else to consult -- other waits, the
-originals a per-interval observer is told from, a takeover or a sampled value -- and otherwise
-compares and overwrites where the value is and walks that list, placing each that is not already
-queued and asking nothing, as an async runtime's change notification compares and writes in place
-and notifies with no value. A place where that list is empty as well has nothing to tell, and that
-is asked first, by every write, however it reaches the place -- a whole write, a write into a part
-in progress, a write through a reference -- so such a write is the steps to its part and the store:
+more. A write that changes the value then overwrites it where it is and walks that list, placing
+each that is not already queued and asking nothing, as an async runtime's change notification
+compares and writes in place and notifies with no value.
+
+**A whole write asks three questions, each of the one thing that answers it: whether something else
+decides the value the variable shows, whether that value changes, and who is told that it did.** The
+first comes first, because what a continuous driver gives beneath a takeover is kept, and shown once
+released, though it equals what the variable shows (LRM 10.6.2), so a compare made before it would
+lose the value ([`net_resolution.md`](net_resolution.md)). The order of the other two is a cost and
+never a result. What observes a variable and what decides its value are therefore kept apart:
+beginning or ending a takeover never changes how waits are kept, and a further kind of observer
+changes nothing in a force, a release or a driver's write. _Serves LRM 4.3, whose update event is a
+change of the value a variable shows, whichever source gave it._
+
+Whether anything at all observes the place is one word beside the value, so every write asks that
+before it compares, however it reaches the place -- a whole write, a write into a part in progress,
+a write through a reference. Where nothing does, the write is the steps to its part and the store:
 it keeps nothing and tells nothing, as a borrow guard whose flag says no borrow is out is a test and
 a store (Rust's `RefCell::borrow_mut`), and as LLVM tests `HasValueHandle` before it tells any
-handle of a value. The test stands where the write is made, so each target has the library's answer
-to it written there rather than called: the C++ backend by the library's own templates, the
-execution backend by the library's entries, which an optimized build with the library's bodies in
-reach inlines. The update stands first in the list, as it runs first, so the walk places it ahead in
-the queue, then links the reactions it wakes onto the back one after another and closes the queue
-once, at its end; a kernel's wait queue keeps its priority entries at the head for the same single
-walk. The tree and the rest are made the first time one is needed, and once any other wait enrols,
-the reactions join it at the root ahead of it. A part keeps its waits apart by what each waits for
+handle of a value. Where something does, who exactly is told may lie elsewhere, and most writes of a
+large design give a variable the value it already holds, so what reads less comes first: a value
+that lies in the variable at a bounded size is compared, and an equal write ends having read the
+variable alone; a value held as words of a run-time width, or laid out by its type, whose compare
+costs its size, is compared only once someone is known to be told. A write of a part asks what
+observes the variable as it opens, since what a sampled read or a per-interval observer is answered
+from has to be kept before the part is modified. The test stands where the write is made, so each
+target has the library's answer to it written there rather than called: the C++ backend by the
+library's own templates, the execution backend by the library's entries, which an optimized build
+with the library's bodies in reach inlines.
+
+The update stands first in the list, as it runs first, so the walk places it ahead in the queue,
+then links the reactions it wakes onto the back one after another and closes the queue once, at its
+end; a kernel's wait queue keeps its priority entries at the head for the same single walk. The
+tree, the originals a per-interval observer is told from and what a sampled read answers from are
+made together the first time any of them is needed, and the waits on the list then join the tree at
+its root, ahead of whatever enrols after them. A part keeps its waits apart by what each waits for
 -- any change of the part, or a posedge, a negedge or either edge of its least significant bit (LRM
 9.4.2) -- as a signal keeps an event for each, and a change visits the waits for an edge only where
 that bit made it. An edge wait is enrolled on the part its control names, and the rule that it reads

@@ -1,12 +1,16 @@
 #pragma once
 
+#include <array>
+#include <bit>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
+#include <new>
 
 #include "lyra/base/function_ref.hpp"
 #include "lyra/base/time.hpp"
 #include "lyra/runtime/interval_accumulator.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
-#include "lyra/runtime/owned_call.hpp"
 #include "lyra/runtime/part_path.hpp"
 #include "lyra/runtime/part_waits.hpp"
 #include "lyra/runtime/preponed_snapshot.hpp"
@@ -20,31 +24,6 @@
 namespace lyra::runtime {
 
 class RuntimeEffects;
-
-// What only a variable something takes over keeps. Almost no variable is
-// taken over, so this exists only once one is, beside whatever else a
-// write of the variable consults. A write asks it whether a procedural
-// continuous assignment overrides the write (LRM 10.6), and one through a
-// reference to part of the variable, which knows the part's type and not the
-// variable's, has it take the write where it lands.
-class RareWriteState {
- public:
-  RareWriteState();
-  RareWriteState(const RareWriteState&) = delete;
-  auto operator=(const RareWriteState&) -> RareWriteState& = delete;
-  RareWriteState(RareWriteState&&) = delete;
-  auto operator=(RareWriteState&&) -> RareWriteState& = delete;
-  virtual ~RareWriteState();
-
-  [[nodiscard]] virtual auto OverridesWrites() const -> bool = 0;
-
-  // A write of part of the variable while a procedural continuous assignment
-  // overrides its writes: `write` lands it in the part where it lies, and the
-  // variable then shows each takeover over what it holds again, telling
-  // whoever waits on it what moved. A takeover may hold some of a part and not
-  // the rest (LRM 10.6.2), so the write shows wherever none holds.
-  virtual void WritePart(OwnedCall write) = 0;
-};
 
 // A place where something happens that activations wait for: an observable cell
 // or a net taking a new value (LRM 4.3 calls that an update event), a named
@@ -81,12 +60,15 @@ class RareWriteState {
 // changes, with nothing asked: a reaction, or the update of a drive the run
 // carries (LRM 10.3.2). Where those are every wait the place has, all placed
 // into one queue, a write that changes it only places each, the lot at once.
-// The place then keeps them in a list of their own and nothing more, so a
-// write asks one pointer whether there is anything else to consult and walks
-// that list asking nothing; the tree, the originals a per-interval observer is
-// told from, the copy a sampled read answers from, and what the place's kind
-// keeps are made the first time one is needed. Once any other wait enrols,
-// those join it at the root, ahead of it, so they keep their place before it.
+// The place then keeps them in a list of their own and nothing more, which such
+// a write walks asking nothing; the tree, the originals a per-interval observer
+// is told from and the copy a sampled read answers from are one record, made
+// the first time any of them is needed. The waits of that list then join the
+// tree at its root, ahead of whatever enrols after them, so they keep their
+// place before it.
+//
+// A place says nothing of what else decides its value: only who is told once
+// the value it shows has changed.
 //
 // Deriving from this has to leave the derived cell's own address equal to the
 // address of what waits on it: generated code hands a cell's address across a C
@@ -103,21 +85,15 @@ class Observable {
   auto operator=(Observable&&) -> Observable& = delete;
   ~Observable();
 
-  // Whether a write has anything to consult beyond what it places in a queue
-  // with nothing asked. Written here, and not in the library's own source,
-  // because every store asks it and the library's own writes fold it.
-  [[nodiscard]] auto Extended() const noexcept -> bool {
-    return extension_ != nullptr;
+  // Whether telling a change takes more than placing waits in a queue with
+  // nothing asked. Written here, and not in the library's own source, because
+  // every store that changes a place asks it and the library's own writes fold
+  // it.
+  [[nodiscard]] auto HasObserverRecord() const noexcept -> bool {
+    return observers_.InARecord();
   }
 
-  // Whether something a change of the whole place puts in a queue with
-  // nothing asked is enrolled where nothing else is. Asked by every store of a
-  // place with nothing else to consult.
-  [[nodiscard]] auto HasReachedAlone() const noexcept -> bool {
-    return !reached_alone_.Empty();
-  }
-
-  // Tells those, of a place where one is enrolled, that the whole place
+  // Tells the waits of a place that has some and no record that the whole place
   // changed, which places each that is not already queued in the one queue
   // they are all placed into, an update at its front and the rest at its back,
   // where the queue is asked of the runtime once for them all. Placing
@@ -126,39 +102,65 @@ class Observable {
   // small enough to be made where it is written and ends in a jump here.
   [[gnu::noinline]] void WakeReachedAlone();
 
-  // A write of the whole place, of one with nothing to consult but what it
-  // places in a queue, which is nearly every write of a variable or a net: the
-  // compare and the overwrite are made where the value is, `already_held`
-  // answering whether the place holds the same bits, `overwrite` replacing
-  // them, and `changes` replacing them by bits known to differ and answering
-  // whether the place then holds others, and the walk that places those is
-  // handed the place alone, last, so the call is a jump. A value never crosses
-  // a call, which a wide one could only do through a copy.
-  template <class AlreadyHeld, class Overwrite, class Changes>
-  void StoreReachedAlone(
-      AlreadyHeld already_held, Overwrite overwrite, Changes changes) {
-    if (!HasReachedAlone()) {
+  // Has the whole place hold another value, telling whoever is told of a
+  // change (LRM 4.3). `already_held` answers whether it holds the same bits,
+  // `overwrite` replaces them, and `changes` replaces them by bits known to
+  // differ and answers whether the place then holds others. Where telling takes
+  // more than placing waits in a queue, `replace_and_tell` does both, of a
+  // value known to differ.
+  //
+  // Most writes of a large design give a place the value it holds, so of the
+  // two questions -- whether that is so, and who is told -- the one that reads
+  // less comes first. Where the place has observers, a value
+  // `kComparedInPlace` says lies in it is compared before the record of them is
+  // read, so an equal write reads the place alone; any other is compared only
+  // once someone would be told.
+  //
+  // The compare and the overwrite are made where the value is, and the walk
+  // that places waits is handed the place alone, last, so the call is a jump. A
+  // value never crosses a call, which a wide one could only do through a copy.
+  // `replace_and_tell` is to be a call of what stands out of line, so that a
+  // write of a place it is not needed for stays small enough to be made where
+  // it is written.
+  template <
+      bool kComparedInPlace, class AlreadyHeld, class Overwrite, class Changes,
+      class ReplaceAndTell>
+  [[gnu::always_inline]] void StoreWhole(
+      AlreadyHeld already_held, Overwrite overwrite, Changes changes,
+      ReplaceAndTell replace_and_tell) {
+    if (Unobserved()) {
       overwrite();
       return;
     }
-    if (already_held() || !changes()) {
+    if constexpr (!kComparedInPlace) {
+      if (!HasEnrolled() && !Sampled()) {
+        overwrite();
+        return;
+      }
+    }
+    if (already_held()) {
       return;
     }
-    WakeReachedAlone();
+    if (HasObserverRecord()) [[unlikely]] {
+      replace_and_tell();
+      return;
+    }
+    if (changes()) {
+      WakeReachedAlone();
+    }
   }
 
   [[nodiscard]] auto HasEnrolled() const noexcept -> bool {
-    return HasReachedAlone() ||
-           (extension_ != nullptr && extension_->HoldsWaits());
+    return observers_.InARecord() ? observers_.Record().HoldsWaits()
+                                  : !observers_.None();
   }
 
-  // Whether a write has nothing to do but store: no wait is enrolled here and
-  // there is nothing else to consult. Read off the two words a write asks
-  // first, so a "no" may be a place that turns out to have nothing to tell,
+  // Whether no change of the place is anyone's to be told. Read off the one
+  // word a write asks, so a "no" may be a place whose every observer has left,
   // which the write that follows finds out exactly. Forced inline, since every
   // write of every place stands on it.
-  [[nodiscard, gnu::always_inline]] auto Quiet() const noexcept -> bool {
-    return reached_alone_.Empty() && extension_ == nullptr;
+  [[nodiscard, gnu::always_inline]] auto Unobserved() const noexcept -> bool {
+    return observers_.None();
   }
 
   // Whether a wait has been enrolled at a part inside the part at `at`, at a
@@ -192,10 +194,9 @@ class Observable {
   // the place has -- none is enrolled at a part of it -- each reads the whole
   // place and the place keeps no originals, so a change of the whole reaches
   // every one of them whatever the change was, and a write telling them keeps
-  // nothing. None otherwise. Asked
-  // only of a place with anything else to consult, so it is defined in this
-  // class's own source file rather than compiled again by every unit whose
-  // writes reach it.
+  // nothing. None otherwise. Asked only of a place with a record, so it is
+  // defined in this class's own source file rather than compiled again by every
+  // unit whose writes reach it.
   [[nodiscard]] auto WaitsAllReadingTheWhole() noexcept
       -> IntrusiveHList<WaitMembership>*;
 
@@ -210,14 +211,15 @@ class Observable {
   // it, either of which it goes on answering for the place's life. Written here
   // because every watched write asks it as it opens.
   [[nodiscard]] auto KeepsOriginals() const noexcept -> bool {
-    return extension_ != nullptr && (extension_->accumulator != nullptr ||
-                                     extension_->preponed != nullptr);
+    return observers_.InARecord() &&
+           (observers_.Record().accumulator != nullptr ||
+            observers_.Record().preponed != nullptr);
   }
 
   // Whether something samples the place (LRM 16.5.1): every modification of it
   // then has it keep what it held in the Preponed region, whoever waits on it.
   [[nodiscard]] auto Sampled() const noexcept -> bool {
-    return extension_ != nullptr && extension_->preponed != nullptr;
+    return observers_.InARecord() && observers_.Record().preponed != nullptr;
   }
 
   // Asked by every modification of the part at `at` immediately before it
@@ -230,7 +232,7 @@ class Observable {
   // the part or of a part holding it is kept. A part an inexact path reaches is
   // never kept for an interval, since what such a path names is more than the
   // part; it is accumulated only where a part holding it is. Where neither
-  // keeps anything, which is nearly every place, it is a null test.
+  // keeps anything, which is nearly every place, it is a test of one word.
   template <class Copy>
   [[nodiscard]] auto BeforeModify(const PartPath& at, Copy copy) -> bool {
     if (!KeepsOriginals()) {
@@ -298,15 +300,6 @@ class Observable {
   // Visits each list holding a wait enrolled on this place or any part of it.
   void ForEachWaitList(base::FunctionRef<void(WaitsReached)> visit);
 
- protected:
-  // What a variable keeps once it is taken over, none until then;
-  // installed once, and kept for the variable's life. Asked by every question
-  // a write of a variable asks of it, so it is read where they are written.
-  [[nodiscard]] auto Rare() const noexcept -> RareWriteState* {
-    return extension_ == nullptr ? nullptr : extension_->rare.get();
-  }
-  void InstallRare(std::unique_ptr<RareWriteState> rare);
-
  private:
   struct Runs;
   struct Children;
@@ -320,28 +313,74 @@ class Observable {
     std::unique_ptr<Children> children;
   };
 
-  // Everything a write of the place consults beyond what it places in a queue
-  // with nothing asked: every other wait, as the tree of its parts; the
-  // originals of what an interval modified, once a per-interval observer
-  // enrols; what the place held in the Preponed region of the slot that last
-  // modified it, once something samples the place; and what a variable keeps
-  // once it is taken over. Made the first time one is needed and kept for the
-  // place's life, so nothing a walk of its waits reaches is ever moved.
-  struct Extension {
+  // Who observes the place and what telling them takes, where that is more than
+  // placing waits in a queue with nothing asked: every wait, as the tree of the
+  // place's parts; the originals of what an interval modified, once a
+  // per-interval observer enrols; and what the place held in the Preponed
+  // region of the slot that last modified it, once something samples the place.
+  // Made the first time one is needed and kept for the place's life, so nothing
+  // a walk of its waits reaches is ever moved.
+  struct ObserverRecord {
     Node root;
     std::unique_ptr<IntervalAccumulator> accumulator;
     std::unique_ptr<PreponedSnapshot> preponed;
-    std::unique_ptr<RareWriteState> rare;
 
-    // Whether any wait is kept here, which is then where every wait of the
-    // place is kept.
     [[nodiscard]] auto HoldsWaits() const noexcept -> bool {
       return !root.whole.Empty() || root.runs != nullptr ||
              root.children != nullptr;
     }
   };
 
-  [[nodiscard]] auto TheExtension() -> Extension&;
+  // Who observes the place, in one word, which every write asks: zero where
+  // nobody does; the head of a list where every observer is a wait a change of
+  // the whole place puts in a queue of design code with nothing asked; and the
+  // address of a record otherwise, told apart by its low bit, which no node of
+  // the list has set. What a program runs is placed in the reactive region set
+  // and told as every other wait is, so placing what the list holds asks
+  // nothing of any of it.
+  class Observers {
+   public:
+    using ReachedAloneList = IntrusiveHList<WaitMembership>;
+
+    Observers();
+    Observers(const Observers&) = delete;
+    auto operator=(const Observers&) -> Observers& = delete;
+    // Non-movable: a list's last node points at its head's address.
+    Observers(Observers&&) = delete;
+    auto operator=(Observers&&) -> Observers& = delete;
+    ~Observers();
+
+    [[nodiscard, gnu::always_inline]] auto None() const noexcept -> bool {
+      return std::bit_cast<std::uintptr_t>(word_) == 0;
+    }
+    [[nodiscard, gnu::always_inline]] auto InARecord() const noexcept -> bool {
+      return (std::bit_cast<std::uintptr_t>(word_) & kRecordMark) != 0;
+    }
+
+    // Asked only where they are in a record.
+    [[nodiscard, gnu::always_inline]] auto Record() const noexcept
+        -> ObserverRecord& {
+      return *std::bit_cast<ObserverRecord*>(
+          std::bit_cast<std::uintptr_t>(word_) - kRecordMark);
+    }
+    // Asked only where they are not.
+    [[nodiscard]] auto ReachedAlone() noexcept -> ReachedAloneList& {
+      return *std::launder(std::bit_cast<ReachedAloneList*>(&word_));
+    }
+
+    // The record, made where there is none yet, the list's waits joining it at
+    // the root of its tree. Asked only while nothing walks the list.
+    [[nodiscard]] auto EnsureRecord() -> ObserverRecord&;
+
+   private:
+    static constexpr std::uintptr_t kRecordMark = 1;
+
+    using Word = std::array<std::byte, sizeof(std::uintptr_t)>;
+    static_assert(sizeof(ReachedAloneList) == sizeof(Word));
+    static_assert(alignof(ObserverRecord) > kRecordMark);
+
+    alignas(ReachedAloneList) Word word_;
+  };
 
   // The memberships at `part` waiting for `edge`, its node made if no wait
   // has needed it yet.
@@ -364,13 +403,7 @@ class Observable {
   // 24.3.1), whose Active region's queue a change places it all into.
   static constexpr RegionSet kRegionsOfReachedAlone = kActiveRegionSet;
 
-  // What a change of the whole place puts in a queue of design code with
-  // nothing asked, where nothing else is enrolled; empty otherwise. What a
-  // program runs is placed in the reactive region set and told as every other
-  // wait is, so placing these asks nothing of any of them.
-  IntrusiveHList<WaitMembership> reached_alone_;
-  // None until a write has anything else to consult.
-  std::unique_ptr<Extension> extension_;
+  Observers observers_;
 };
 
 }  // namespace lyra::runtime

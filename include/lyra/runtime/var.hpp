@@ -31,11 +31,13 @@
 #include "lyra/runtime/value_storage_core.hpp"
 #include "lyra/runtime/waits_reached.hpp"
 #include "lyra/runtime/words_storage.hpp"
+#include "lyra/support/layout.hpp"
 #include "lyra/support/region.hpp"
 #include "lyra/value/concepts.hpp"
 #include "lyra/value/container_class.hpp"
 #include "lyra/value/container_lease.hpp"
 #include "lyra/value/formation.hpp"
+#include "lyra/value/frame_bound.hpp"
 #include "lyra/value/integral.hpp"
 #include "lyra/value/kept_copy.hpp"
 #include "lyra/value/small_box.hpp"
@@ -78,6 +80,15 @@ concept BitAddressed = value::IntegralValue<T> || value::HeldAsWords<T>;
 // A bit-addressed value that is one word in each plane it carries.
 template <class T>
 concept HeldInOneWord = value::IntegralValue<T> && T::kWords == 1;
+
+// A value whose own bytes, kept inline by whatever holds it, are all there is
+// of it, so comparing two reads nothing beyond where each lies. A string, an
+// aggregate laid out by its type and an integral value held as words can lie
+// elsewhere and be any size.
+template <class T>
+concept ComparedInPlace =
+    std::is_trivially_copyable_v<T> &&
+    value::LiesInline(support::Layout{.size = sizeof(T), .align = alignof(T)});
 
 // The bits of `storage` at `reached` kept as they stand before a write that
 // reaches them, every bit of it where none are named.
@@ -307,11 +318,40 @@ class Var;
 template <class HeldAs>
 class Cell;
 
-// What every variable is whatever it holds: the waits enrolled on it, and
-// whether a procedural continuous assignment holds any of it. A write that
+// The procedural continuous assignments a variable has been put under (LRM
+// 10.6), as a write that knows neither the variable's type nor how it holds its
+// value asks them: whether they override the write, and, of one that writes
+// part of the variable, to take it where it lands.
+class VariableTakeovers {
+ public:
+  VariableTakeovers();
+  VariableTakeovers(const VariableTakeovers&) = delete;
+  auto operator=(const VariableTakeovers&) -> VariableTakeovers& = delete;
+  VariableTakeovers(VariableTakeovers&&) = delete;
+  auto operator=(VariableTakeovers&&) -> VariableTakeovers& = delete;
+  virtual ~VariableTakeovers();
+
+  [[nodiscard]] virtual auto OverridesWrites() const -> bool = 0;
+
+  // A write of part of the variable while they override its writes: `write`
+  // lands it in the part where it lies, and the variable then shows each
+  // takeover over what it holds again, telling whoever waits on it what moved.
+  // A takeover may hold some of a part and not the rest (LRM 10.6.2), so the
+  // write shows wherever none holds.
+  virtual void WritePart(OwnedCall write) = 0;
+};
+
+// What every variable is whatever it holds: who is told of its changes, and,
+// apart from them, what else decides the value it shows. A write that
 // knows the variable only as this -- one through a reference to a part of it,
 // which knows the part's type and not the variable's -- asks it everything it
 // needs.
+//
+// The two are kept apart because each is asked at its own moment. Whether a
+// write reaches the value shown comes before the value is compared: what a
+// continuous driver gives beneath a takeover is kept, and shown once released,
+// though it equals what the variable shows (LRM 10.6.2). Who is told matters
+// only where the value shown changes (LRM 4.3).
 class VariableCell : public Observable {
  public:
   VariableCell(const VariableCell&) = delete;
@@ -319,12 +359,17 @@ class VariableCell : public Observable {
   VariableCell(VariableCell&&) = delete;
   auto operator=(VariableCell&&) -> VariableCell& = delete;
 
-  // Written here rather than in the library's own source because a write of
-  // the cell itself asks it where it has anything else to consult, and for a
-  // variable nothing samples or takes over it is a null test.
+  // Whether a write has nothing to do but store: no takeover was ever begun
+  // over the variable and no change of it is anyone's to be told. Forced
+  // inline, since every write opened on a variable stands on it.
+  [[nodiscard, gnu::always_inline]] auto Quiet() const noexcept -> bool {
+    return !EverTakenOver() && Unobserved();
+  }
+
+  // Written here rather than in the library's own source because writes ask
+  // it, and for a variable nothing ever took over it is a null test.
   [[nodiscard]] auto OverridesWrites() const -> bool {
-    const RareWriteState* const rare = Rare();
-    return rare != nullptr && rare->OverridesWrites();
+    return EverTakenOver() && takeovers_->OverridesWrites();
   }
   // A write of part of the variable, asked only where one overrides it.
   void WritePart(OwnedCall write);
@@ -341,48 +386,57 @@ class VariableCell : public Observable {
  protected:
   VariableCell();
   ~VariableCell();
+
+  // Whether a takeover was ever begun over the variable, in effect or not.
+  [[nodiscard, gnu::always_inline]] auto EverTakenOver() const noexcept
+      -> bool {
+    return takeovers_ != nullptr;
+  }
+  // Those begun over it, asked only where one was.
+  [[nodiscard]] auto TakeoversBegun() const -> VariableTakeovers& {
+    return *takeovers_;
+  }
+  // Has the variable keep `takeovers`, made as the first begins, for its life:
+  // the evaluation of one that ended goes on until it learns that it did, by a
+  // generation no later takeover may carry again.
+  void KeepTakeovers(std::unique_ptr<VariableTakeovers> takeovers);
+
+ private:
+  std::unique_ptr<VariableTakeovers> takeovers_;
 };
 
-// What a taken-over variable keeps, over how the variable holds its value: the
-// procedural continuous assignments it has been put under (LRM 10.6), made
-// the first time one is.
+// The takeovers of a variable, over how it holds its value.
 template <class HeldAs>
-class CellRareState final : public RareWriteState {
+class CellTakeovers final : public VariableTakeovers {
  public:
   using Owned = typename HeldAs::Owned;
 
-  explicit CellRareState(Cell<HeldAs>& cell) : cell_(&cell) {
+  CellTakeovers(Cell<HeldAs>& cell, TakePositionsOf<Owned> take_positions)
+      : cell_(&cell), takeovers_(take_positions) {
   }
-  CellRareState(const CellRareState&) = delete;
-  auto operator=(const CellRareState&) -> CellRareState& = delete;
-  CellRareState(CellRareState&&) = delete;
-  auto operator=(CellRareState&&) -> CellRareState& = delete;
-  ~CellRareState() override;
+  CellTakeovers(const CellTakeovers&) = delete;
+  auto operator=(const CellTakeovers&) -> CellTakeovers& = delete;
+  CellTakeovers(CellTakeovers&&) = delete;
+  auto operator=(CellTakeovers&&) -> CellTakeovers& = delete;
+  ~CellTakeovers() override;
 
   [[nodiscard]] auto OverridesWrites() const -> bool override {
-    return takeovers_ != nullptr && takeovers_->OverridesWrites();
+    return takeovers_.OverridesWrites();
   }
 
   void WritePart(OwnedCall write) override;
 
-  [[nodiscard]] auto Takeovers(TakePositionsOf<Owned> take_positions)
-      -> runtime::Takeovers<Owned>& {
-    if (takeovers_ == nullptr) {
-      takeovers_ = std::make_unique<runtime::Takeovers<Owned>>(take_positions);
-    }
-    return *takeovers_;
-  }
-  [[nodiscard]] auto ExistingTakeovers() const -> runtime::Takeovers<Owned>* {
-    return takeovers_.get();
+  [[nodiscard]] auto AsTyped() -> Takeovers<Owned>& {
+    return takeovers_;
   }
 
  private:
   Cell<HeldAs>* cell_;
-  std::unique_ptr<runtime::Takeovers<Owned>> takeovers_;
+  Takeovers<Owned> takeovers_;
 };
 
 template <class HeldAs>
-CellRareState<HeldAs>::~CellRareState() = default;
+CellTakeovers<HeldAs>::~CellTakeovers() = default;
 
 // Writes the whole of the value of `type` at `at` by `overwrite`, which assigns
 // it a value it does not equal, and answers whether it then holds another value
@@ -587,9 +641,7 @@ class Cell : public VariableCell {
   // the assignment. None where nothing drives the cell continuously, or
   // nothing covers it.
   [[nodiscard]] auto OverriddenWriteStorage() const -> Owned* {
-    const CellRareState<HeldAs>* rare = ExistingRareState();
-    Takeovers<Owned>* takeovers =
-        rare == nullptr ? nullptr : rare->ExistingTakeovers();
+    Takeovers<Owned>* const takeovers = ExistingTakeovers();
     return takeovers == nullptr ? nullptr : takeovers->Beneath();
   }
 
@@ -643,15 +695,13 @@ class Cell : public VariableCell {
   }
 
  private:
-  // What the cell keeps only once it is taken over reads and writes the
-  // storage it keeps that for.
-  friend class CellRareState<HeldAs>;
+  // The takeovers over the cell read and write the storage they are over.
+  friend class CellTakeovers<HeldAs>;
 
   // What the takeovers over the cell show, which reaches its storage whatever
-  // overrides a write. Only a cell taken over shows one, and such a cell
-  // keeps its takeovers where every write consults them.
+  // overrides a write.
   void Store(const Owned& new_val) {
-    StoreExtended(
+    StoreShown(
         [&] { return storage_.IsBitIdentical(new_val); },
         [&] { storage_.Assign(new_val); });
   }
@@ -659,51 +709,45 @@ class Cell : public VariableCell {
   // A write arriving from outside the cell, over however the value is held:
   // `already_held` answers whether the cell holds the same bits, `overwrite`
   // replaces what it holds, and `overridden` lands the write aside where a
-  // procedural continuous assignment overrides it (LRM 10.6). Whether one
-  // does is asked only of a cell that consults anything beyond the reactions
-  // its writes wake, so the write nearly every cell takes pays one null test
-  // before its compare, and is small enough to be made where it is written.
+  // procedural continuous assignment overrides it (LRM 10.6). Whether one was
+  // ever begun is all nearly every cell is asked of that, so its write is
+  // small enough to be made where it is written.
   template <class AlreadyHeld, class Overwrite, class Overridden>
   void WriteBy(
       AlreadyHeld already_held, Overwrite overwrite, Overridden overridden) {
-    if (this->Extended()) [[unlikely]] {
-      WriteExtended(already_held, overwrite, overridden);
+    if (this->EverTakenOver()) [[unlikely]] {
+      WriteAskingTakeovers(already_held, overwrite, overridden);
       return;
     }
-    this->StoreReachedAlone(already_held, overwrite, [&] {
-      return OverwriteHeld(storage_, overwrite);
-    });
+    StoreShown(already_held, overwrite);
   }
   template <class AlreadyHeld, class Overwrite, class Overridden>
-  [[gnu::noinline]] void WriteExtended(
+  [[gnu::noinline]] void WriteAskingTakeovers(
       AlreadyHeld already_held, Overwrite overwrite, Overridden overridden) {
     if (OverridesWrites()) {
       overridden();
       return;
     }
-    StoreExtended(already_held, overwrite);
+    StoreShown(already_held, overwrite);
   }
 
-  // The store of a write that consults more than the reactions it wakes with
-  // nothing asked: waits told what it did, the originals a per-interval
-  // observer keeps, the parts a sampled value records, or the takeovers over
-  // the cell. The
-  // value arriving is compared with the one it would replace before anything
-  // is written, so telling whoever waits keeps no copy of the old value,
-  // except the old words a packed value's moved bits are found from and the
-  // old value where a wait watches a part inside it or where what is held need
-  // not become the value arriving. Never folded into the stores that consult
-  // nothing, which stay the size of the write and its compare.
+  // Has the cell show another value, telling whoever is told of a change.
   template <class AlreadyHeld, class Overwrite>
-  [[gnu::noinline]] void StoreExtended(
+  [[gnu::always_inline]] void StoreShown(
       AlreadyHeld already_held, Overwrite overwrite) {
-    if (!this->HasEnrolled() && !this->Sampled()) {
-      overwrite();
-      return;
-    }
-    if (already_held()) {
-      return;
-    }
+    this->template StoreWhole<ComparedInPlace<Owned>>(
+        already_held, overwrite,
+        [&] { return OverwriteHeld(storage_, overwrite); },
+        [&] { ReplaceAndTell(overwrite); });
+  }
+
+  // The store of a value known to differ, where telling takes more than
+  // placing waits in a queue. No copy of the value replaced is kept, except the
+  // old words a packed value's moved bits are found from and the old value
+  // where a wait watches a part inside it or where what is held need not become
+  // the value arriving.
+  template <class Overwrite>
+  [[gnu::noinline]] void ReplaceAndTell(Overwrite overwrite) {
     if (IntrusiveHList<WaitMembership>* const waits =
             this->WaitsAllReadingTheWhole()) {
       if (OverwriteHeld(storage_, overwrite)) {
@@ -739,17 +783,14 @@ class Cell : public VariableCell {
       std::int64_t level, std::int64_t generation, const Owned& evaluated)
       -> bool;
 
-  // What only a taken-over cell keeps, made the first time it is asked for.
-  // This cell is the only thing that makes it, so it is always over the
-  // cell's own storage.
-  [[nodiscard]] auto RareState() -> CellRareState<HeldAs>& {
-    if (Rare() == nullptr) {
-      InstallRare(std::make_unique<CellRareState<HeldAs>>(*this));
+  // The takeovers over the cell, none where none was ever begun. This cell is
+  // the only thing that makes them, so they are always over its own storage.
+  [[nodiscard]] auto ExistingTakeovers() const -> Takeovers<Owned>* {
+    if (!this->EverTakenOver()) {
+      return nullptr;
     }
-    return static_cast<CellRareState<HeldAs>&>(*Rare());
-  }
-  [[nodiscard]] auto ExistingRareState() const -> CellRareState<HeldAs>* {
-    return static_cast<CellRareState<HeldAs>*>(Rare());
+    return &static_cast<CellTakeovers<HeldAs>&>(this->TakeoversBegun())
+                .AsTyped();
   }
 
   // Comes last, so that a value whose size the library is told follows it.
@@ -1188,7 +1229,7 @@ struct ErasedReference {
               return object->Quiet();
             },
             [] [[gnu::always_inline]] (const HeldByNet& net) {
-              return net.holding->reports_to->Quiet();
+              return net.holding->reports_to->Unobserved();
             }},
         holder);
   }
@@ -1368,10 +1409,12 @@ class LeasedReference {
 // it, and one that leaves the bits as `identical` finds them is no change.
 // Otherwise `announce` announces the modification, answering whether the open
 // interval accumulated it, and `replace` writes it, handing the change to the
-// function it is given, which tells whoever waits through `lent`.
+// function it is given, which tells whoever waits through `lent`. A value
+// `kComparedInPlace` says lies where it is held is compared before
+// whoever waits is looked up, as a write of the variable by name compares it.
 template <
-    class Overridden, class Assign, class Identical, class Announce,
-    class Replace>
+    bool kComparedInPlace, class Overridden, class Assign, class Identical,
+    class Announce, class Replace>
 [[gnu::noinline]] void SetThroughConsulting(
     const ErasedReference& lent, Overridden overridden, Assign assign,
     Identical identical, Announce announce, Replace replace) {
@@ -1379,12 +1422,19 @@ template <
     overridden();
     return;
   }
+  if constexpr (kComparedInPlace) {
+    if (identical()) {
+      return;
+    }
+  }
   if (!lent.Watched()) {
     assign();
     return;
   }
-  if (identical()) {
-    return;
+  if constexpr (!kComparedInPlace) {
+    if (identical()) {
+      return;
+    }
   }
   const bool accumulated = announce();
   replace([&](const Change& change) {
@@ -1396,8 +1446,8 @@ template <
 // consult is written as `assign` writes it, and every other as the write above
 // says. Only that first test stands where the write is made.
 template <
-    class Overridden, class Assign, class Identical, class Announce,
-    class Replace>
+    bool kComparedInPlace, class Overridden, class Assign, class Identical,
+    class Announce, class Replace>
 [[gnu::always_inline]] void SetThrough(
     const ErasedReference& lent, Overridden overridden, Assign assign,
     Identical identical, Announce announce, Replace replace) {
@@ -1405,7 +1455,8 @@ template <
     assign();
     return;
   }
-  SetThroughConsulting(lent, overridden, assign, identical, announce, replace);
+  SetThroughConsulting<kComparedInPlace>(
+      lent, overridden, assign, identical, announce, replace);
 }
 
 // A write of a whole value laid out by `type` -- the bytes of an integral
@@ -1525,7 +1576,7 @@ class VariableRef {
   // p`.
   void Set(const T& new_val) const {
     const auto assign = [&] { StoreInto(Storage(), new_val); };
-    SetThrough(
+    SetThrough<ComparedInPlace<T>>(
         erased_, [&] { ApplyOverriddenWrite(new_val); }, assign,
         [&] { return Storage().IsBitIdentical(new_val); },
         [&] { return BeforeModifyWhole(); },
@@ -1776,7 +1827,7 @@ void Cell<HeldAs>::Set(const Owned& new_val) {
 
 template <class HeldAs>
 void Cell<HeldAs>::ApplyOverriddenWrite(const Owned& written) {
-  Takeovers<Owned>& takeovers = *ExistingRareState()->ExistingTakeovers();
+  Takeovers<Owned>& takeovers = *ExistingTakeovers();
   if (Owned* beneath = takeovers.Beneath();
       beneath != nullptr && beneath != &written) {
     *beneath = written;
@@ -1790,7 +1841,7 @@ void Cell<HeldAs>::ApplyOverriddenWrite(const Owned& written) {
 // the cell takes that as any overridden write, from what it held before, so
 // what its waits are told is measured against that.
 template <class HeldAs>
-void CellRareState<HeldAs>::WritePart(OwnedCall write) {
+void CellTakeovers<HeldAs>::WritePart(OwnedCall write) {
   HeldAs& held = cell_->Held();
   const auto before =
       value::SmallBox<Owned>::BuiltBy([&] { return held.AsOwned(); });
@@ -1807,10 +1858,12 @@ auto Cell<HeldAs>::BeginTakeover(
     base::SourceLocation at, TakePositionsOf<Owned> take_positions)
     -> std::int64_t {
   const base::SourceLocationScope bound(at);
-  return std::int64_t{
-      RareState()
-          .Takeovers(take_positions)
-          .Begin(TakeoverLevelOf(level), PositionsNamed(first, count))};
+  if (!this->EverTakenOver()) {
+    this->KeepTakeovers(
+        std::make_unique<CellTakeovers<HeldAs>>(*this, take_positions));
+  }
+  return std::int64_t{ExistingTakeovers()->Begin(
+      TakeoverLevelOf(level), PositionsNamed(first, count))};
 }
 
 template <class HeldAs>
@@ -1837,9 +1890,7 @@ template <class HeldAs>
 auto Cell<HeldAs>::RecordTakeover(
     std::int64_t level, std::int64_t generation, const Owned& evaluated)
     -> bool {
-  const CellRareState<HeldAs>* rare = ExistingRareState();
-  Takeovers<Owned>* takeovers =
-      rare == nullptr ? nullptr : rare->ExistingTakeovers();
+  Takeovers<Owned>* const takeovers = ExistingTakeovers();
   if (takeovers == nullptr) {
     return false;
   }
@@ -1873,9 +1924,7 @@ void Cell<HeldAs>::EndTakeover(
   const base::SourceLocationScope bound(at);
   // Ending a level nothing occupies is what a `release` on an untaken variable
   // does, and the language gives it no effect (LRM 10.6.2).
-  const CellRareState<HeldAs>* rare = ExistingRareState();
-  Takeovers<Owned>* takeovers =
-      rare == nullptr ? nullptr : rare->ExistingTakeovers();
+  Takeovers<Owned>* const takeovers = ExistingTakeovers();
   if (takeovers == nullptr ||
       !takeovers->End(TakeoverLevelOf(level), PositionsNamed(first, count))) {
     return;
@@ -1894,15 +1943,13 @@ void Cell<HeldAs>::EndTakeover(
 
 template <class HeldAs>
 auto Cell<HeldAs>::TakenOver() const -> bool {
-  const CellRareState<HeldAs>* rare = ExistingRareState();
-  const Takeovers<Owned>* takeovers =
-      rare == nullptr ? nullptr : rare->ExistingTakeovers();
+  const Takeovers<Owned>* const takeovers = ExistingTakeovers();
   return takeovers != nullptr && takeovers->Holds();
 }
 
 template <class HeldAs>
 void Cell<HeldAs>::Reevaluate() {
-  Takeovers<Owned>& takeovers = *ExistingRareState()->ExistingTakeovers();
+  Takeovers<Owned>& takeovers = *ExistingTakeovers();
   // Each position takes what the highest takeover holding it holds there, and
   // where none does, what the continuous driver produced, or what it has.
   const Owned* beneath = takeovers.Beneath();

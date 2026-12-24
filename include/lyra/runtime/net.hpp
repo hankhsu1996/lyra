@@ -61,36 +61,33 @@ template <BitAddressed T>
 // arrives at a net's install as the machine integer every runtime scalar is.
 [[nodiscard]] auto NetFillOf(std::int64_t fill) -> value::FourStateBit;
 
-// Replaces the whole of the value `net` shows, which `shown` holds, by what
-// the one driver deciding it gives, as a whole write of a variable is taken
-// (LRM 4.3): what it showed is kept first where a sampled read reads it (LRM
-// 16.5.1); a net no wait is enrolled on has no one to tell, so nothing is
-// compared; a value it already shows moves nothing; and otherwise whoever
-// waits is told what moved (LRM 9.4.2). `already_shown` answers whether the
-// net shows the same bits, and `overwrite` replaces what it shows.
-template <class HeldAs, class AlreadyShown, class Overwrite>
-void ShowDriverValue(
+// Replaces the whole of the value `net` shows, which `shown` holds, by one
+// known to differ, which `overwrite` writes: what the net showed is kept first
+// where a sampled read reads it (LRM 16.5.1), and whoever waits is told what
+// moved (LRM 9.4.2).
+template <class HeldAs, class Overwrite>
+[[gnu::noinline]] void ReplaceShownAndTell(
     RuntimeEffects& runtime, Observable& net, HeldAs& shown,
-    AlreadyShown already_shown, Overwrite overwrite) {
-  if (!net.Extended()) {
-    net.StoreReachedAlone(already_shown, overwrite, [&] {
-      return OverwriteHeld(shown, overwrite);
-    });
-    return;
-  }
+    Overwrite overwrite) {
   net.BeforeModifyPreponed(PartPath{});
-  if (!net.HasEnrolled()) {
-    overwrite();
-    return;
-  }
-  if (already_shown()) {
-    return;
-  }
   ReplaceHeld(
       shown, net.WatchedInside(PartPath{}), overwrite,
       [&](const Change& change) {
         runtime.WakeParkedOn(net, PartPath{}, change);
       });
+}
+
+// Has `net` show a value of its whole, as a whole write of a variable is taken
+// (LRM 4.3): a value it already shows moves nothing.
+// `already_shown` answers whether the net shows the same bits, and `overwrite`
+// replaces what it shows, which `shown` holds.
+template <class HeldAs, class AlreadyShown, class Overwrite>
+void ShowNetValue(
+    RuntimeEffects& runtime, Observable& net, HeldAs& shown,
+    AlreadyShown already_shown, Overwrite overwrite) {
+  net.StoreWhole<ComparedInPlace<typename HeldAs::Owned>>(
+      already_shown, overwrite, [&] { return OverwriteHeld(shown, overwrite); },
+      [&] { ReplaceShownAndTell(runtime, net, shown, overwrite); });
 }
 
 // Where a write of the one driver of a net of a nettype with no resolution
@@ -446,7 +443,7 @@ class NetShowing {
   // as a whole write of a variable takes one, whoever waits on the net told
   // what moved (LRM 4.3).
   void TakeIntoOwn(RuntimeEffects& runtime, const void* bytes) {
-    ShowDriverValue(
+    ShowNetValue(
         runtime, *holding_.reports_to, *own_value_,
         [&] { return own_value_->IsBitIdenticalTo(bytes); },
         [&] { own_value_->AssignBytes(bytes); });
@@ -2138,7 +2135,7 @@ class UnresolvedNet : public Observable {
               Reresolve(runtime);
             },
             [&](const Showing<T>& to) {
-              ShowDriverValue(
+              ShowNetValue(
                   runtime, *this, *to.shown,
                   [&] { return to.shown->IsBitIdenticalTo(bytes); },
                   [&] { to.shown->AssignBytes(bytes); });
@@ -2162,15 +2159,9 @@ class UnresolvedNet : public Observable {
     if (takeovers_ != nullptr) {
       takeovers_->Overlay(*shown);
     }
-    if (held_.IsBitIdentical(*shown)) {
-      return;
-    }
-    this->BeforeModifyPreponed(PartPath{});
-    ReplaceHeld(
-        held_, this->WatchedInside(PartPath{}), [&] { held_.Assign(*shown); },
-        [&](const Change& change) {
-          runtime.WakeParkedOn(*this, PartPath{}, change);
-        });
+    ShowNetValue(
+        runtime, *this, held_, [&] { return held_.IsBitIdentical(*shown); },
+        [&] { held_.Assign(*shown); });
   }
 
   // Whether a procedural continuous assignment in force covers any of the net
@@ -2211,7 +2202,7 @@ class UnresolvedNet : public Observable {
               Reresolve(runtime);
             },
             [&](const Showing<T>& to) {
-              ShowDriverValue(
+              ShowNetValue(
                   runtime, *this, *to.shown,
                   [&] { return to.shown->IsBitIdentical(value); },
                   [&] { to.shown->Assign(value); });
@@ -2234,7 +2225,7 @@ class UnresolvedNet : public Observable {
               Reresolve(runtime);
             },
             [&](const Showing<T>& to) {
-              ShowDriverValue(
+              ShowNetValue(
                   runtime, *this, *to.shown,
                   [&] { return to.shown->IsBitIdenticalTo(bytes); },
                   [&] { to.shown->AssignBytes(bytes); });

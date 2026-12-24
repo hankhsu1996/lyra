@@ -22,11 +22,18 @@
 
 namespace lyra::runtime {
 
+VariableTakeovers::VariableTakeovers() = default;
+VariableTakeovers::~VariableTakeovers() = default;
+
 VariableCell::VariableCell() = default;
 VariableCell::~VariableCell() = default;
 
+void VariableCell::KeepTakeovers(std::unique_ptr<VariableTakeovers> takeovers) {
+  takeovers_ = std::move(takeovers);
+}
+
 void VariableCell::WritePart(OwnedCall write) {
-  Rare()->WritePart(std::move(write));
+  takeovers_->WritePart(std::move(write));
 }
 
 auto VariableCell::Watched() const -> bool {

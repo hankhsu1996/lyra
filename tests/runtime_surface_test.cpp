@@ -218,28 +218,26 @@ auto IsTheDesignsOwn(std::string_view mangled, std::string_view demangled)
 // type its design shaped therefore carries these; each is a few comparisons.
 // The list is what makes that a decision rather than a drift: an entry is added
 // only with the reason it has to be read where it is used.
-constexpr std::array<std::string_view, 15> kFoldedByTheWritePath = {
-    // Asked by every store of a cell or a net as it opens, whether the write
-    // has anything to consult beyond the reactions it wakes with nothing
-    // asked; where it has not, which is nearly every write, the second is all
-    // the write asks before its compare.
-    "lyra::runtime::Observable::Extended() const",
-    "lyra::runtime::Observable::HasReachedAlone() const",
+constexpr std::array<std::string_view, 14> kFoldedByTheWritePath = {
+    // Asked by every store of a cell or a net some change of is told, whether
+    // telling it takes more than placing waits in a queue; where it does not,
+    // which is nearly every write, it is all the write asks beside its compare.
+    "lyra::runtime::Observable::HasObserverRecord() const",
+    // Asked by every write of a net, and by every store of a value that is
+    // compared only once someone would be told, whether any wait is enrolled;
+    // and what that question reads of a place with an observer record, the
+    // waits on the whole of it kept apart by the edge each waits for.
+    "lyra::runtime::Observable::HasEnrolled() const",
+    "lyra::runtime::Observable::ObserverRecord::HoldsWaits() const",
     "lyra::runtime::IntrusiveHList<lyra::runtime::WaitMembership>::Empty() "
     "const",
-    // Asked by every write of a net, and by every store of a cell with
-    // anything else to consult, whether any wait is enrolled; and what that
-    // question reads of such a place, the waits on the whole of it kept apart
-    // by the edge each waits for.
-    "lyra::runtime::Observable::HasEnrolled() const",
-    "lyra::runtime::Observable::Extension::HoldsWaits() const",
     "lyra::runtime::EdgeLists::Empty() const",
     "lyra::runtime::EdgeLists::WaitsForAnEdge() const",
     // Whether a procedural continuous assignment overrides a cell's writes,
-    // which a store of a cell with anything else to consult asks, and what
-    // that question reads.
+    // which a store of a cell one was ever begun over asks, and what the
+    // takeovers of such a cell are reached through.
     "lyra::runtime::VariableCell::OverridesWrites() const",
-    "lyra::runtime::Observable::Rare() const",
+    "lyra::runtime::VariableCell::TakeoversBegun() const",
     // Asked by every give of a net's driver, whether the net has a name to
     // resolve under; a net with none, which is most of them, lays what it was
     // given over every position it has.

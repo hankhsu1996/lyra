@@ -65,10 +65,10 @@ extern template union NoDestructor<Var<value::ShortReal>>;
 extern template union NoDestructor<Var<value::UnmanagedRef>>;
 extern template union NoDestructor<Var<value::ObjectRef>>;
 
-extern template class CellRareState<ValueStorageCore<value::String>>;
-extern template class CellRareState<ValueStorageCore<value::Real>>;
-extern template class CellRareState<ValueStorageCore<value::ShortReal>>;
-extern template class CellRareState<ValueStorageCore<value::ObjectRef>>;
+extern template class CellTakeovers<ValueStorageCore<value::String>>;
+extern template class CellTakeovers<ValueStorageCore<value::Real>>;
+extern template class CellTakeovers<ValueStorageCore<value::ShortReal>>;
+extern template class CellTakeovers<ValueStorageCore<value::ObjectRef>>;
 
 extern template class VariableRef<value::String>;
 extern template class VariableRef<value::Real>;

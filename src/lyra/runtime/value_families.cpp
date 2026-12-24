@@ -26,10 +26,10 @@ template union NoDestructor<Var<value::ShortReal>>;
 template union NoDestructor<Var<value::UnmanagedRef>>;
 template union NoDestructor<Var<value::ObjectRef>>;
 
-template class CellRareState<ValueStorageCore<value::String>>;
-template class CellRareState<ValueStorageCore<value::Real>>;
-template class CellRareState<ValueStorageCore<value::ShortReal>>;
-template class CellRareState<ValueStorageCore<value::ObjectRef>>;
+template class CellTakeovers<ValueStorageCore<value::String>>;
+template class CellTakeovers<ValueStorageCore<value::Real>>;
+template class CellTakeovers<ValueStorageCore<value::ShortReal>>;
+template class CellTakeovers<ValueStorageCore<value::ObjectRef>>;
 
 template class ScopedMutation<VariableRef<value::String>>;
 template class ScopedMutation<VariableRef<value::Real>>;
