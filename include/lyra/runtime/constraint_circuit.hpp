@@ -3,7 +3,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <span>
 #include <unordered_map>
 #include <utility>
 #include <variant>
@@ -65,8 +64,6 @@ class ConstraintCircuit {
   // Arithmetic over the bits of values, each the width of its operands unless
   // it says otherwise, wrapping as SystemVerilog's two-state arithmetic does
   // (LRM 11.4). A signed operation reads its operands as two's complement.
-  [[nodiscard]] static auto Constant(const std::vector<bool>& bits)
-      -> CircuitBits;
   [[nodiscard]] static auto Resize(
       const CircuitBits& value, std::size_t width, bool sign_extend)
       -> CircuitBits;
@@ -87,7 +84,7 @@ class ConstraintCircuit {
   [[nodiscard]] auto Mul(const CircuitBits& a, const CircuitBits& b)
       -> CircuitBits;
   // A quotient or a remainder; division by zero answers zero for both, which a
-  // two-state solver has to pick some value for where LRM 11.4.2 answers x.
+  // two-state solver has to pick some value for where LRM 11.4.3 answers x.
   [[nodiscard]] auto Div(
       const CircuitBits& a, const CircuitBits& b, bool is_signed)
       -> CircuitBits;
@@ -109,9 +106,7 @@ class ConstraintCircuit {
       const CircuitBits& a, const CircuitBits& b, bool is_signed)
       -> CircuitLiteral;
 
-  [[nodiscard]] auto ReduceAnd(const CircuitBits& a) -> CircuitLiteral;
   [[nodiscard]] auto ReduceOr(const CircuitBits& a) -> CircuitLiteral;
-  [[nodiscard]] auto ReduceXor(const CircuitBits& a) -> CircuitLiteral;
 
   [[nodiscard]] auto Select(
       CircuitLiteral condition, const CircuitBits& then_bits,
@@ -140,10 +135,6 @@ class ConstraintCircuit {
   // neither of its halves alone relates the two.
   [[nodiscard]] auto ConjunctsOf(CircuitLiteral condition) const
       -> std::vector<CircuitLiteral>;
-
-  // The inputs `roots` read, as input positions in increasing order.
-  [[nodiscard]] auto Support(std::span<const CircuitLiteral> roots) const
-      -> std::vector<std::uint32_t>;
 
   // The value of each of `bits` where input `i` holds `inputs[i]`, which costs
   // the gates they read.

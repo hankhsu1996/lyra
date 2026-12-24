@@ -1,25 +1,23 @@
 #include "lyra/runtime/constraint_sampler.hpp"
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <list>
+#include <map>
 #include <memory>
-#include <mutex>
+#include <numeric>
 #include <optional>
 #include <span>
-#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
 
-#include "lyra/base/hash.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/runtime/constraint_bdd.hpp"
 #include "lyra/runtime/constraint_circuit.hpp"
 #include "lyra/runtime/constraint_sat.hpp"
 #include "lyra/runtime/decision_order.hpp"
+#include "lyra/runtime/equivalence_classes.hpp"
 #include "lyra/runtime/independent_draw.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/natural.hpp"
@@ -41,309 +39,239 @@ constexpr std::size_t kMostAnswersListed = 1024;
 // e^65.
 constexpr int kMostDrawsChecked = 1 << 16U;
 
-// How many bytes the distributions kept and the conditions keying them hold
-// together, past which the one drawn from longest ago is let go.
-constexpr std::size_t kKeptBytes = std::size_t{64} << 20U;
-
-// Every value the condition makes true, as a diagram of them.
+// Every value the condition makes true, as a diagram of them, and the level of
+// each input drawn.
 struct DiagramOfAnswers {
   ConstraintBdd diagram;
+  std::vector<std::uint32_t> level_of_input;
 };
-// Every value of the drawn bits the condition reads that it makes true,
-// listed. Those bits are the first levels, since a condition numbers the inputs
-// it reads before the others; a drawn bit after them takes either value.
+// Every value the condition makes true, listed, in the inputs' order.
 struct ListOfAnswers {
-  std::uint32_t levels;
   std::vector<std::vector<bool>> answers;
 };
 // A diagram holding every value the condition makes true and others besides,
 // each value drawn from it kept only where the whole condition holds.
 struct DiagramCoveringAnswers {
   ConstraintBdd diagram;
-};
-using Answers =
-    std::variant<DiagramOfAnswers, ListOfAnswers, DiagramCoveringAnswers>;
-
-// How a condition's drawn bits are drawn uniformly: some of them from
-// `answers`, and the rest computed from those.
-struct Distribution {
-  // Which bits those are, and each of the condition's drawn bits, in the order
-  // of its inputs, as what they make it.
-  IndependentDraw draw;
-  // Where each input left to draw lies among the levels of the answers.
   std::vector<std::uint32_t> level_of_input;
-  Answers answers;
+  std::size_t node_budget;
+};
+// Some of the inputs drawn, by their places among them, with what the condition
+// asks of them, which asks nothing of the others.
+struct PartOfAnswers {
+  ConstraintSampler sampler;
+  std::vector<std::size_t> places;
+};
+struct AnswersInParts {
+  std::vector<PartOfAnswers> parts;
+};
+using Answers = std::variant<
+    DiagramOfAnswers, ListOfAnswers, DiagramCoveringAnswers, AnswersInParts>;
+
+// The conjuncts of a condition that read some input in common, directly or
+// through others, and the places of the drawn inputs they read.
+struct TiedConjuncts {
+  CircuitLiteral condition = kTrueLiteral;
+  std::vector<std::uint32_t> inputs;
+  std::vector<std::size_t> places;
 };
 
-auto HeldBytes(const Distribution& distribution) -> std::size_t {
-  const IndependentDraw& draw = distribution.draw;
-  const std::size_t words = draw.order.size() + draw.inputs.size() +
-                            draw.asked.size() +
-                            distribution.level_of_input.size();
-  return draw.circuit.HeldBytes() + (words * sizeof(std::uint32_t)) +
-         std::visit(
-             Overloaded{
-                 [](const DiagramOfAnswers& of) {
-                   return of.diagram.HeldBytes();
-                 },
-                 [](const ListOfAnswers& of) {
-                   std::size_t bytes = 0;
-                   for (const std::vector<bool>& answer : of.answers) {
-                     bytes += (answer.size() / 8) + sizeof(std::vector<bool>);
-                   }
-                   return bytes;
-                 },
-                 [](const DiagramCoveringAnswers& of) {
-                   return of.diagram.HeldBytes();
-                 }},
-             distribution.answers);
+// `draw`'s condition as conditions no two of which read an input in common, the
+// drawn inputs it does not read being one more.
+auto Split(IndependentDraw& draw) -> std::vector<TiedConjuncts> {
+  const std::vector<CircuitLiteral> conjuncts =
+      draw.circuit.ConjunctsOf(draw.condition);
+  // A gate is tied to what it reads, so conjuncts meeting at one are tied to
+  // each other, and each node is walked from once.
+  const std::uint32_t nodes = draw.circuit.NodeCount();
+  EquivalenceClasses tied(nodes);
+  std::vector<bool> is_read(nodes, false);
+  std::vector<std::uint32_t> walk;
+  walk.reserve(conjuncts.size());
+  for (const CircuitLiteral conjunct : conjuncts) {
+    walk.push_back(conjunct.Node());
+  }
+  while (!walk.empty()) {
+    const std::uint32_t node = walk.back();
+    walk.pop_back();
+    if (is_read[node] || CircuitLiteral::Of(node).IsConstant()) {
+      continue;
+    }
+    is_read[node] = true;
+    if (!draw.circuit.IsInput(node)) {
+      const auto [left, right] = draw.circuit.FaninOf(node);
+      for (const std::uint32_t read : {left.Node(), right.Node()}) {
+        tied.Join(node, read);
+        walk.push_back(read);
+      }
+    }
+  }
+  // The part a node is in, none for one no conjunct reads.
+  const auto part_of = [&](std::uint32_t node) -> std::optional<std::uint32_t> {
+    if (!is_read[node]) {
+      return std::nullopt;
+    }
+    return tied.LeaderOf(node);
+  };
+  std::map<std::optional<std::uint32_t>, TiedConjuncts> parts;
+  for (const CircuitLiteral conjunct : conjuncts) {
+    TiedConjuncts& part = parts[part_of(conjunct.Node())];
+    part.condition = draw.circuit.And(part.condition, conjunct);
+  }
+  for (std::size_t place = 0; place < draw.inputs.size(); ++place) {
+    const std::uint32_t input = draw.inputs[place];
+    TiedConjuncts& part = parts[part_of(draw.circuit.InputNode(input))];
+    part.inputs.push_back(input);
+    part.places.push_back(place);
+  }
+  std::vector<TiedConjuncts> out;
+  out.reserve(parts.size());
+  for (auto& [leader, part] : parts) {
+    out.push_back(std::move(part));
+  }
+  return out;
 }
 
-auto DiagramOf(const NumberedCondition& condition, std::size_t node_budget)
-    -> ConstraintBdd {
+// How what `draw` leaves to draw is drawn: by its diagram where that is exact;
+// else in parts where it falls into some; else by every value listed where
+// there are few; else by checking draws from a diagram that covers them.
+auto AnswersOf(IndependentDraw& draw, std::size_t node_budget) -> Answers {
+  NumberedDraw numbered = ScheduledConditionOf(
+      draw.circuit, draw.condition, draw.inputs, draw.order);
   if constexpr (kKeepsStatistics) {
     ++TheKeptWork().Randomizing().diagrams_built;
   }
-  return ConstraintBdd::Build(condition, node_budget);
+  ConstraintBdd diagram = ConstraintBdd::Build(numbered.condition, node_budget);
+  if (diagram.Exact() || diagram.Empty()) {
+    return DiagramOfAnswers{
+        .diagram = std::move(diagram),
+        .level_of_input = std::move(numbered.level_of_drawn)};
+  }
+  if (std::vector<TiedConjuncts> parts = Split(draw); parts.size() > 1) {
+    AnswersInParts in_parts;
+    in_parts.parts.reserve(parts.size());
+    for (TiedConjuncts& part : parts) {
+      in_parts.parts.push_back(
+          {.sampler = ConstraintSampler(
+               draw.circuit, part.condition, part.inputs, node_budget),
+           .places = std::move(part.places)});
+    }
+    return in_parts;
+  }
+  ConstraintSat sat(draw.circuit);
+  sat.Require(draw.condition);
+  if (auto listed = std::move(sat).Answers(draw.inputs, kMostAnswersListed)) {
+    return ListOfAnswers{.answers = *std::move(listed)};
+  }
+  return DiagramCoveringAnswers{
+      .diagram = std::move(diagram),
+      .level_of_input = std::move(numbered.level_of_drawn),
+      .node_budget = node_budget};
 }
 
-// Every value `condition` makes true listed, or none where there are many.
-auto ListedAnswersOf(const NumberedCondition& condition)
-    -> std::optional<ListOfAnswers> {
-  ConstraintCircuit circuit;
-  const CircuitLiteral instantiated = Instantiate(condition, circuit);
-  std::vector<std::uint32_t> read_drawn;
-  for (std::uint32_t v = 0; v < condition.read; ++v) {
-    if (condition.drawn[v]) {
-      read_drawn.push_back(v);
-    }
+// A draw from `diagram`, each input's bit in the inputs' order.
+auto DrawnFrom(
+    const ConstraintBdd& diagram, std::span<const std::uint32_t> level_of_input,
+    DrawRng& rng) -> std::vector<bool> {
+  const std::vector<bool> decided = diagram.Draw(rng);
+  std::vector<bool> bits;
+  bits.reserve(level_of_input.size());
+  for (const std::uint32_t level : level_of_input) {
+    bits.push_back(decided[level]);
   }
-  ConstraintSat sat(circuit);
-  sat.Require(instantiated);
-  std::optional<std::vector<std::vector<bool>>> answers =
-      std::move(sat).Answers(read_drawn, kMostAnswersListed);
-  if (!answers.has_value()) {
-    return std::nullopt;
-  }
-  return ListOfAnswers{
-      .levels =
-          static_cast<std::uint32_t>(std::ranges::count(condition.drawn, true)),
-      .answers = *std::move(answers)};
-}
-
-// How `condition` is drawn from: by the diagram of what computing leaves of it
-// where that is exact; else by every value of that listed where there are few;
-// else by checking draws from a diagram that covers them.
-auto DistributionOf(const NumberedCondition& condition, std::size_t node_budget)
-    -> Distribution {
-  ConstraintCircuit circuit;
-  const CircuitLiteral instantiated = Instantiate(condition, circuit);
-  std::vector<std::uint32_t> drawn;
-  for (std::uint32_t v = 0; v < condition.drawn.size(); ++v) {
-    if (condition.drawn[v]) {
-      drawn.push_back(v);
-    }
-  }
-  // Taken from the condition as it was stated: with an input computed, a part
-  // that read it reads everything it is computed from, and which inputs the
-  // parts tie closely no longer shows.
-  std::vector<std::uint32_t> order = DecisionOrderOf(circuit, instantiated);
-  IndependentDraw left = IndependentDrawOf(circuit, instantiated, drawn, order);
-  NumberedDraw left_numbered = ScheduledConditionOf(
-      left.circuit, left.condition, left.inputs, left.order);
-  ConstraintBdd left_diagram = DiagramOf(left_numbered.condition, node_budget);
-  if (left_diagram.Exact() || left_diagram.Empty()) {
-    return {
-        .draw = std::move(left),
-        .level_of_input = std::move(left_numbered.level_of_drawn),
-        .answers = DiagramOfAnswers{.diagram = std::move(left_diagram)}};
-  }
-  if (auto listed = ListedAnswersOf(left_numbered.condition)) {
-    return {
-        .draw = std::move(left),
-        .level_of_input = std::move(left_numbered.level_of_drawn),
-        .answers = *std::move(listed)};
-  }
-  return {
-      .draw = std::move(left),
-      .level_of_input = std::move(left_numbered.level_of_drawn),
-      .answers = DiagramCoveringAnswers{.diagram = std::move(left_diagram)}};
-}
-
-struct DistributionKey {
-  NumberedCondition condition;
-  std::size_t node_budget;
-
-  auto operator==(const DistributionKey&) const -> bool = default;
-};
-
-struct DistributionKeyHash {
-  auto operator()(const DistributionKey& key) const -> std::size_t {
-    std::size_t seed = NumberedCondition::Hash{}(key.condition);
-    base::HashCombine(seed, key.node_budget);
-    return seed;
-  }
-};
-
-// The distributions built so far, by the condition they draw from, kept for
-// the next draw of the same condition. Whether one is kept never changes what
-// a draw returns, since building it again gives the same distribution.
-class DistributionStore {
- public:
-  auto FindOrBuild(const DistributionKey& key)
-      -> std::shared_ptr<const Distribution> {
-    {
-      const std::scoped_lock lock(mutex_);
-      if (const auto it = entries_.find(key); it != entries_.end()) {
-        recency_.splice(recency_.begin(), recency_, it->second.recency);
-        return it->second.distribution;
-      }
-    }
-    auto distribution = std::make_shared<const Distribution>(
-        DistributionOf(key.condition, key.node_budget));
-    const std::scoped_lock lock(mutex_);
-    if (const auto it = entries_.find(key); it != entries_.end()) {
-      return it->second.distribution;
-    }
-    const std::size_t bytes =
-        ((key.condition.words.size() + key.condition.conjuncts.size()) *
-         sizeof(std::uint32_t)) +
-        HeldBytes(*distribution);
-    const auto kept = entries_
-                          .emplace(
-                              key,
-                              Entry{
-                                  .distribution = distribution,
-                                  .bytes = bytes,
-                                  .recency = {}})
-                          .first;
-    recency_.push_front(&kept->first);
-    kept->second.recency = recency_.begin();
-    kept_ += bytes;
-    while (kept_ > kKeptBytes && recency_.size() > 1) {
-      const auto oldest = entries_.find(*recency_.back());
-      kept_ -= oldest->second.bytes;
-      recency_.pop_back();
-      entries_.erase(oldest);
-    }
-    return distribution;
-  }
-
- private:
-  struct Entry {
-    std::shared_ptr<const Distribution> distribution;
-    std::size_t bytes;
-    std::list<const DistributionKey*>::iterator recency;
-  };
-
-  std::mutex mutex_;
-  std::unordered_map<DistributionKey, Entry, DistributionKeyHash> entries_;
-  // The keys of `entries_`, the one drawn from last first.
-  std::list<const DistributionKey*> recency_;
-  std::size_t kept_ = 0;
-};
-
-auto Distributions() -> DistributionStore& {
-  static DistributionStore& store = *new DistributionStore();
-  return store;
+  return bits;
 }
 
 }  // namespace
 
+struct ConstraintSampler::Distribution {
+  // Which inputs are drawn, and each input asked for as what they make it.
+  IndependentDraw draw;
+  Answers answers;
+};
+
 ConstraintSampler::ConstraintSampler(
-    const ConstraintCircuit& circuit, std::size_t node_budget)
-    : circuit_(&circuit), node_budget_(node_budget) {
+    const ConstraintCircuit& circuit, CircuitLiteral condition,
+    std::span<const std::uint32_t> inputs, std::size_t node_budget) {
+  // Taken from the condition as it was stated: with an input computed, a part
+  // that read it reads everything it is computed from, and which inputs the
+  // parts tie closely no longer shows.
+  const std::vector<std::uint32_t> order = DecisionOrderOf(circuit, condition);
+  IndependentDraw draw = IndependentDrawOf(circuit, condition, inputs, order);
+  Answers answers = AnswersOf(draw, node_budget);
+  distribution_ = std::make_unique<const Distribution>(
+      Distribution{.draw = std::move(draw), .answers = std::move(answers)});
 }
 
-auto ConstraintSampler::Draw(
-    CircuitLiteral condition, std::span<const std::uint32_t> inputs,
-    DrawRng& rng) const -> std::optional<std::vector<bool>> {
-  if (condition == kFalseLiteral) {
-    return std::nullopt;
-  }
-  NumberedDraw numbered = CanonicalConditionOf(*circuit_, condition, inputs);
-  const std::shared_ptr<const Distribution> distribution =
-      Distributions().FindOrBuild(
-          DistributionKey{
-              .condition = std::move(numbered.condition),
-              .node_budget = node_budget_});
-  const IndependentDraw& draw = distribution->draw;
-  const std::vector<std::uint32_t>& level_of_input =
-      distribution->level_of_input;
-  // The value of each input asked for where the levels of the answers are
-  // decided so, those not drawn computed from those that are.
-  const auto asked_where = [&](const std::vector<bool>& decided) {
-    std::vector<bool> value(draw.circuit.InputCount(), false);
-    for (std::size_t i = 0; i < draw.inputs.size(); ++i) {
-      value[draw.inputs[i]] = decided[level_of_input[i]];
-    }
-    const std::vector<bool> asked = draw.circuit.Evaluate(draw.asked, value);
-    std::vector<bool> out;
-    out.reserve(inputs.size());
-    for (const std::uint32_t level : numbered.level_of_drawn) {
-      out.push_back(asked[level]);
-    }
-    return out;
-  };
-  return std::visit(
+ConstraintSampler::ConstraintSampler(ConstraintSampler&&) noexcept = default;
+auto ConstraintSampler::operator=(ConstraintSampler&&) noexcept
+    -> ConstraintSampler& = default;
+ConstraintSampler::~ConstraintSampler() = default;
+
+auto ConstraintSampler::Draw(DrawRng& rng) const
+    -> std::optional<std::vector<bool>> {
+  const IndependentDraw& draw = distribution_->draw;
+  const std::optional<std::vector<bool>> drawn = std::visit(
       Overloaded{
           [&](const DiagramOfAnswers& of) -> std::optional<std::vector<bool>> {
             if (of.diagram.Empty()) {
               return std::nullopt;
             }
-            return asked_where(of.diagram.Draw(rng));
+            return DrawnFrom(of.diagram, of.level_of_input, rng);
           },
           [&](const ListOfAnswers& of) -> std::optional<std::vector<bool>> {
             if (of.answers.empty()) {
               return std::nullopt;
             }
-            const std::vector<bool>& answer =
-                of.answers[DrawBelow(rng, of.answers.size())];
-            std::vector<bool> decided(answer);
-            decided.resize(of.levels);
-            for (std::size_t level = answer.size(); level < of.levels;
-                 ++level) {
-              decided[level] = DrawBelow(rng, 2) != 0;
-            }
-            return asked_where(decided);
+            return of.answers[DrawBelow(rng, of.answers.size())];
           },
           [&](const DiagramCoveringAnswers& of)
               -> std::optional<std::vector<bool>> {
             ConstraintSat sat(draw.circuit);
             sat.Require(draw.condition);
-            std::vector<CircuitLiteral> drawn_bits(draw.inputs.size());
-            for (int drawn = 0; drawn < kMostDrawsChecked; ++drawn) {
-              const std::vector<bool> decided = of.diagram.Draw(rng);
-              for (std::size_t i = 0; i < draw.inputs.size(); ++i) {
+            CircuitBits held(draw.inputs.size());
+            for (int checked = 0; checked < kMostDrawsChecked; ++checked) {
+              std::vector<bool> bits =
+                  DrawnFrom(of.diagram, of.level_of_input, rng);
+              for (std::size_t i = 0; i < held.size(); ++i) {
                 const CircuitLiteral input =
                     CircuitLiteral::Of(draw.circuit.InputNode(draw.inputs[i]));
-                drawn_bits[i] =
-                    decided[level_of_input[i]] ? input : input.Negated();
+                held[i] = bits[i] ? input : input.Negated();
               }
-              if (sat.Satisfiable(drawn_bits)) {
-                return asked_where(decided);
+              if (sat.Satisfiable(held)) {
+                return bits;
               }
             }
             throw SimulationError::LimitOfTheTool(
                 "'randomize' cannot draw uniformly among the values its "
                 "constraints allow within '+{}{}'",
-                RandomizeSettings::kNodeBudgetOption, node_budget_);
+                RandomizeSettings::kNodeBudgetOption, of.node_budget);
+          },
+          [&](const AnswersInParts& of) -> std::optional<std::vector<bool>> {
+            std::vector<bool> bits(draw.inputs.size(), false);
+            for (const PartOfAnswers& part : of.parts) {
+              const auto value = part.sampler.Draw(rng);
+              if (!value.has_value()) {
+                return std::nullopt;
+              }
+              for (std::size_t i = 0; i < part.places.size(); ++i) {
+                bits[part.places[i]] = (*value)[i];
+              }
+            }
+            return bits;
           }},
-      distribution->answers);
+      distribution_->answers);
+  if (!drawn.has_value()) {
+    return std::nullopt;
+  }
+  std::vector<bool> inputs(draw.circuit.InputCount(), false);
+  for (std::size_t i = 0; i < draw.inputs.size(); ++i) {
+    inputs[draw.inputs[i]] = (*drawn)[i];
+  }
+  return draw.circuit.Evaluate(draw.asked, inputs);
 }
 
-auto ConstraintSampler::Count(
-    CircuitLiteral condition, std::span<const std::uint32_t> inputs) const
-    -> std::optional<Natural> {
-  if (condition == kFalseLiteral) {
-    return Natural{};
-  }
-  const std::shared_ptr<const Distribution> distribution =
-      Distributions().FindOrBuild(
-          DistributionKey{
-              .condition =
-                  CanonicalConditionOf(*circuit_, condition, inputs).condition,
-              .node_budget = node_budget_});
+auto ConstraintSampler::Count() const -> std::optional<Natural> {
   // Each answer of the inputs left to draw is one answer of those asked about,
   // the rest being computed from them.
   return std::visit(
@@ -352,18 +280,58 @@ auto ConstraintSampler::Count(
             return of.diagram.Count();
           },
           [](const ListOfAnswers& of) -> std::optional<Natural> {
-            if (of.answers.empty()) {
-              return Natural{};
-            }
-            // Each bit the condition does not read takes either value.
-            return Natural{of.answers.size()}.ShiftedLeft(
-                of.levels -
-                static_cast<std::uint32_t>(of.answers.front().size()));
+            return Natural{of.answers.size()};
           },
           [](const DiagramCoveringAnswers&) -> std::optional<Natural> {
             return std::nullopt;
+          },
+          [](const AnswersInParts& of) -> std::optional<Natural> {
+            Natural product{1};
+            for (const PartOfAnswers& part : of.parts) {
+              const std::optional<Natural> count = part.sampler.Count();
+              if (!count.has_value()) {
+                return std::nullopt;
+              }
+              product = product * *count;
+            }
+            return product;
           }},
-      distribution->answers);
+      distribution_->answers);
+}
+
+auto ConstraintSampler::HeldBytes() const -> std::size_t {
+  const auto diagram_bytes = [](const auto& of) {
+    return of.diagram.HeldBytes() +
+           (of.level_of_input.size() * sizeof(std::uint32_t));
+  };
+  const IndependentDraw& draw = distribution_->draw;
+  const std::size_t words =
+      draw.order.size() + draw.inputs.size() + draw.asked.size();
+  return sizeof(Distribution) + draw.circuit.HeldBytes() +
+         (words * sizeof(std::uint32_t)) +
+         std::visit(
+             Overloaded{
+                 [&](const DiagramOfAnswers& of) { return diagram_bytes(of); },
+                 [](const ListOfAnswers& of) {
+                   return std::accumulate(
+                       of.answers.begin(), of.answers.end(), std::size_t{0},
+                       [](std::size_t bytes, const std::vector<bool>& answer) {
+                         return bytes + (answer.size() / 8) +
+                                sizeof(std::vector<bool>);
+                       });
+                 },
+                 [&](const DiagramCoveringAnswers& of) {
+                   return diagram_bytes(of);
+                 },
+                 [](const AnswersInParts& of) {
+                   std::size_t bytes = 0;
+                   for (const PartOfAnswers& part : of.parts) {
+                     bytes += part.sampler.HeldBytes() +
+                              (part.places.size() * sizeof(std::size_t));
+                   }
+                   return bytes;
+                 }},
+             distribution_->answers);
 }
 
 }  // namespace lyra::runtime

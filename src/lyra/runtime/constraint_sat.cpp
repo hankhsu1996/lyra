@@ -1,6 +1,7 @@
 #include "lyra/runtime/constraint_sat.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cadical.hpp>
 #include <cstddef>
 #include <cstdint>
@@ -51,7 +52,7 @@ ConstraintSat::ConstraintSat(const ConstraintCircuit& circuit)
 ConstraintSat::~ConstraintSat() = default;
 
 void ConstraintSat::Require(CircuitLiteral condition) {
-  unloaded_.push_back(condition);
+  required_.push_back(condition);
 }
 
 auto ConstraintSat::LoadedSolver() -> CaDiCaL::Solver& {
@@ -70,13 +71,12 @@ auto ConstraintSat::LoadedSolver() -> CaDiCaL::Solver& {
     variable_of_.emplace(kFalseLiteral.Node(), constant);
     kept_.resize(static_cast<std::size_t>(constant) + 1);
   }
-  for (const CircuitLiteral condition : unloaded_) {
-    const int literal = Encode(condition);
+  for (; told_ < required_.size(); ++told_) {
+    const int literal = Encode(required_[told_]);
     solver_->add(literal);
     solver_->add(0);
     kept_valid_ &= KeptHolding(literal);
   }
-  unloaded_.clear();
   return *solver_;
 }
 
@@ -171,6 +171,43 @@ auto ConstraintSat::Satisfiable(std::span<const CircuitLiteral> also) -> bool {
   return true;
 }
 
+auto ConstraintSat::JustificationOf(CaDiCaL::Solver& solver) const
+    -> std::vector<bool> {
+  std::vector<bool> justifies(circuit_->NodeCount(), false);
+  for (const CircuitLiteral condition : required_) {
+    justifies[condition.Node()] = true;
+  }
+  const auto holds = [&](CircuitLiteral literal) {
+    return (solver.val(variable_of_.at(literal.Node())) > 0) !=
+           literal.IsNegated();
+  };
+  // A gate is made after its inputs, so by the time a node is met backwards
+  // every gate that could need it was. A true gate needs both its inputs, and a
+  // false one a single false input: one needed anyway where there is one, else
+  // the one made first, which tends to read less.
+  for (std::uint32_t node = circuit_->NodeCount(); node-- > 1;) {
+    if (!justifies[node] || circuit_->IsInput(node)) {
+      continue;
+    }
+    const auto [left, right] = circuit_->FaninOf(node);
+    if (holds(CircuitLiteral::Of(node))) {
+      justifies[left.Node()] = true;
+      justifies[right.Node()] = true;
+      continue;
+    }
+    const bool left_is_enough = !holds(left);
+    const bool right_is_enough = !holds(right);
+    if ((left_is_enough && justifies[left.Node()]) ||
+        (right_is_enough && justifies[right.Node()])) {
+      continue;
+    }
+    const bool take_left =
+        left_is_enough && (!right_is_enough || left.Node() < right.Node());
+    justifies[(take_left ? left : right).Node()] = true;
+  }
+  return justifies;
+}
+
 auto ConstraintSat::Answers(
     std::span<const std::uint32_t> inputs,
     std::size_t limit) && -> std::optional<std::vector<std::vector<bool>>> {
@@ -184,6 +221,20 @@ auto ConstraintSat::Answers(
   while (Solvable(solver)) {
     if (answers.size() == limit) {
       return std::nullopt;
+    }
+    // The inputs that justify nothing take any values together, so there are at
+    // least two to their number of values, which passes `limit` once they are
+    // as many as the bits it is written in. Looking walks the circuit, so it is
+    // done each time the values found have doubled: few times where all are
+    // listed, and at most twice as late as looking at each would be.
+    if (std::has_single_bit(answers.size() + 1)) {
+      const std::vector<bool> justifies = JustificationOf(solver);
+      const auto free = std::ranges::count_if(inputs, [&](std::uint32_t input) {
+        return !justifies[circuit_->InputNode(input)];
+      });
+      if (std::cmp_greater_equal(free, std::bit_width(limit))) {
+        return std::nullopt;
+      }
     }
     std::vector<bool> found;
     found.reserve(variables.size());

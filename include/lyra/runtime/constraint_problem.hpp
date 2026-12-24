@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
+#include <map>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -15,8 +16,9 @@
 
 #include "lyra/base/diag_message.hpp"
 #include "lyra/base/source_location.hpp"
-#include "lyra/runtime/constraint_circuit.hpp"
+#include "lyra/runtime/constraint_answers.hpp"
 #include "lyra/runtime/constraint_cycle.hpp"
+#include "lyra/runtime/constraint_term.hpp"
 #include "lyra/runtime/natural.hpp"
 #include "lyra/runtime/object_ref.hpp"
 #include "lyra/runtime/randomization.hpp"
@@ -115,14 +117,15 @@ using ConstraintPrimary = std::variant<
     BitsOfStorage, SizeOfArray, ElementsOfArray, EveryPartOfVariable,
     PartPlacedByCall, NoPart>;
 
-// What stating one value of the description gave (LRM 18.5.12): its bits, a
-// constant's or ones the solver decides, or an evaluation error, as the call
-// reports it and where the design wrote what failed.
+// What stating one value of the description gave (LRM 18.5.12): the operation
+// it is over what the call chooses, a constant where it chooses none of it, or
+// an evaluation error, as the call reports it and where the design wrote what
+// failed.
 struct EvaluationError {
   base::DiagMessage message;
   base::SourceLocation at;
 };
-using StatedTerm = std::variant<CircuitBits, EvaluationError>;
+using StatedTerm = std::variant<TermId, EvaluationError>;
 
 // One question a `randomize()` asks (LRM 18.6.1, 18.12): which values the
 // variables it may choose take so that every constraint in force holds. Code
@@ -130,8 +133,8 @@ using StatedTerm = std::variant<CircuitBits, EvaluationError>;
 // constraints read, each operation over them, each constraint -- and then asks
 // for an answer and lands it, as a program using a constraint library would.
 //
-// Every value of the description is a term: a variable's bits, a constant's,
-// or an operation's over terms, numbered in the order made. Stating is the
+// Every value of the description is a term: a variable, a constant, or an
+// operation over terms, numbered in the order made. Stating is the
 // evaluation, before anything is solved, of every value the call does not
 // choose (LRM 18.5.12), so a term may instead be an evaluation error; an
 // operation over one is that error, except where Figure 18-3 lets a logical
@@ -299,7 +302,7 @@ class ConstraintProblem final : public GcObject {
   void EnterIteration(const ErasedReference& array);
   void LeaveIteration();
   // The constraints stated between these two are of the answers that give
-  // `term` the value of `value`, a term none of whose bits the call chooses, so
+  // `term` the value of `value`, a term reading nothing the call chooses, so
   // a comparison of `term` among them is one of that value. What such a
   // constraint reads at a position no such answer takes is then none of what it
   // evaluates (LRM 18.5.12).
@@ -330,7 +333,7 @@ class ConstraintProblem final : public GcObject {
   [[nodiscard]] auto ComputationUnknown(
       std::int64_t computation, std::int64_t width) -> std::int64_t;
   // Whether `term` has a value that reads none not known yet.
-  [[nodiscard]] auto Known(std::int64_t term) const -> bool;
+  [[nodiscard]] auto Known(std::int64_t term) -> bool;
   // What a name gives where which part it names follows from `why`, a term
   // that is not known: the error `why` is, or, where it waits for a value, an
   // unknown one `width` bits wide waiting for the same. Until then the name may
@@ -400,9 +403,13 @@ class ConstraintProblem final : public GcObject {
   // A term at another width, extended by its sign or by zeros where wider.
   [[nodiscard]] auto Resize(
       std::int64_t a, std::int64_t width, bool sign_extend) -> std::int64_t;
-  // `width` bits of a term from bit `offset` up.
+  // `width` bits of a term from the bit the term `position` gives, a 64-bit
+  // signed number, up; a bit outside the term reads as zero (LRM 11.5.1, in two
+  // states). At a held position it is those bits alone, so it is held where
+  // they are.
   [[nodiscard]] auto Slice(
-      std::int64_t a, std::int64_t offset, std::int64_t width) -> std::int64_t;
+      std::int64_t a, std::int64_t position, std::int64_t width)
+      -> std::int64_t;
   // A term's bits cut into blocks of `block` from bit 0 up, the last short
   // where the width is no multiple of it, and the blocks put in reverse order,
   // each keeping its bits: the stream `{<<block{a}}` makes. A slice size of
@@ -410,11 +417,12 @@ class ConstraintProblem final : public GcObject {
   [[nodiscard]] auto ReverseBlocks(std::int64_t a, std::int64_t block)
       -> std::int64_t;
 
-  // Whether the call chooses some bit of `term`, and the value of a term it
-  // chooses none of, its bits above 64 dropped. A select at a position such a
-  // term gives names the one part at that value, and one at a position the
-  // call chooses stands for whichever part the answer reaches; so does one at
-  // a position with no value, where each part is then that position's outcome.
+  // Whether the text of `term` reads what the call chooses (LRM 18.5.12), and
+  // the value of a term that reads none, its bits above 64 dropped. A select at
+  // a position such a term gives names the one part at that value, and one at a
+  // position the call chooses stands for whichever part the answer reaches; so
+  // does one at a position with no value, where each part is then that
+  // position's outcome.
   [[nodiscard]] auto Chooses(std::int64_t term) const -> bool;
   [[nodiscard]] auto HeldValue(std::int64_t term) const -> std::int64_t;
 
@@ -582,24 +590,30 @@ class ConstraintProblem final : public GcObject {
   void Commit();
 
  private:
+  // Bits of a variable that are chosen together: `width` of them from bit
+  // `first` up, whose value is `leaf`.
+  struct ChosenPart {
+    LeafId leaf;
+    std::uint32_t first = 0;
+    std::uint32_t width = 0;
+  };
   struct Variable {
     ErasedReference lent;
     const value::ValueType* type;
-    std::uint32_t term;
-    std::vector<std::uint32_t> inputs;
-    bool random;
+    // What a constraint naming it reads.
+    std::int64_t term;
+    // What the call chooses of it, the least significant first: nothing where
+    // it is held. A bit in none of them holds what it holds now and is not
+    // written.
+    std::vector<ChosenPart> parts;
     ConstraintCycle* cycle;
     // The values its enumeration names, in declared order, where its type is
     // one: all it takes where it is chosen. A member holding x or z, which no
     // constraint gives a variable (LRM 18.3), is none.
-    std::optional<std::vector<std::optional<std::vector<bool>>>> members;
+    std::optional<std::vector<std::optional<TermValue>>> members;
     // The array whose size this variable is, which is resized rather than
     // written; none for a variable that is storage.
     std::optional<std::size_t> size_of;
-    // Which of its bits the call chooses, least significant first, where the
-    // call names only some of them; none where it chooses every bit. A bit not
-    // chosen holds what it holds now and is not written.
-    std::optional<std::vector<bool>> chosen = std::nullopt;
     // The part of a random variable it is, which a step holds it by; none for
     // a variable the source does not declare random and the call does not
     // list.
@@ -622,8 +636,10 @@ class ConstraintProblem final : public GcObject {
     bool read_closed = false;
     // Whether the description reads a position past what the array holds.
     bool read_past_storage = false;
-    // Whether a `foreach` or a reduction over it waits for its size.
-    bool iterated = false;
+    // Whether what is stated waits for its size to be chosen: a `foreach` or a
+    // reduction over it, a position given by it, or a guard only its elements
+    // may decide.
+    bool awaited = false;
     // Whether the objects its elements name wait for its size to join.
     bool joins_later = false;
   };
@@ -643,20 +659,34 @@ class ConstraintProblem final : public GcObject {
     std::vector<StatedItem> items;
     std::optional<std::int64_t> default_weight;
   };
-  // That a constraint is a distribution, by its place in `distributions_`,
-  // whose item is picked by weight where `guard` holds: where its subject is
-  // one of the values each item names, in the order of the items, and where it
-  // is none that any names.
+  // The bounds of the values an item names, and whether its weight is each
+  // one's rather than all of theirs together.
+  struct WeighedRange {
+    TermId low;
+    TermId high;
+    bool per_value;
+  };
+  // Values of a distribution's subject weighed together: where the subject is
+  // one of them, what they weigh, and the range they are, but for those no item
+  // names.
+  struct WeighedItem {
+    TermId member;
+    TermId weight;
+    std::optional<WeighedRange> range;
+  };
+  // That a constraint is a distribution, the one of this place in the order
+  // stated, whose item is picked by weight where `guard` holds.
   struct Weighing {
-    std::size_t distribution = 0;
-    CircuitLiteral guard = kTrueLiteral;
-    CircuitBits members;
-    CircuitLiteral unnamed = kTrueLiteral;
+    std::size_t distribution;
+    TermId subject;
+    bool is_signed;
+    TermId guard;
+    std::vector<WeighedItem> items;
   };
   // What a constraint asks of an answer: a condition it meets, and, of a
   // distribution, how its subject is weighed.
   struct Constraint {
-    CircuitLiteral condition;
+    TermId condition;
     std::optional<Weighing> weighing = std::nullopt;
   };
   // What an answer meets where it can, what its own text names, and where a
@@ -665,12 +695,12 @@ class ConstraintProblem final : public GcObject {
   struct Soft {
     Constraint asks;
     std::vector<ConstraintPrimary> named;
-    CircuitLiteral dropped = kFalseLiteral;
+    TermId dropped;
   };
   // What every answer meets, and whether the program's constraints state it,
   // rather than the problem keeping a variable to what it may take: an
-  // enumeration's members, a size's bound, a bit held, a cycle's position. Only
-  // a size one the program states reads is constrained (LRM 18.4).
+  // enumeration's members, a size's bound. Only a size one the program states
+  // names is constrained (LRM 18.4).
   struct Hard {
     Constraint asks;
     bool from_program = false;
@@ -680,111 +710,130 @@ class ConstraintProblem final : public GcObject {
   // taken in: where one drops it, it asks nothing and weighs nothing.
   [[nodiscard]] auto Asked(const Soft& soft) -> Constraint;
 
-  // The random variables, by their index, that `term` reads, those settling a
-  // bit the problem defines among them, and those that each value it reads that
-  // is not known yet waits for.
-  [[nodiscard]] auto RandomVariablesRead(std::int64_t term) const
+  // What a value nothing holds stands for: a part of the variable at an index;
+  // a value not known until the variables `awaits` are held, which `unnamed`
+  // says is what a name gives whose part is not known yet; or one nothing
+  // constrains.
+  struct PartOfVariable {
+    std::size_t variable;
+  };
+  struct AwaitedValue {
+    std::unordered_set<std::size_t> awaits;
+    bool unnamed;
+  };
+  struct UnconstrainedValue {};
+  using LeafMeaning =
+      std::variant<PartOfVariable, AwaitedValue, UnconstrainedValue>;
+  [[nodiscard]] auto MakeLeaf(std::uint32_t width, LeafMeaning meaning)
+      -> LeafId;
+  // What `leaf` awaits, or none where it is no value awaited.
+  [[nodiscard]] auto AwaitedAt(LeafId leaf) const -> const AwaitedValue*;
+
+  // The random variables, by their index, that `term` reads, and those that
+  // each value it reads that is not known yet waits for.
+  [[nodiscard]] auto RandomVariablesRead(std::int64_t term)
       -> std::unordered_set<std::size_t>;
-  [[nodiscard]] auto AwaitedBy(std::int64_t term) const
+  [[nodiscard]] auto AwaitedBy(std::int64_t term)
       -> std::unordered_set<std::size_t>;
-  // A value `width` bits wide not known until the variables `awaits` are held,
-  // which `unnamed` says is what a name gives whose part is not known.
-  [[nodiscard]] auto AwaitedValue(
-      std::unordered_set<std::size_t> awaits, std::int64_t width, bool unnamed)
-      -> std::int64_t;
-  // Where the subject of `stated` is one of the values `item` names.
-  [[nodiscard]] auto MemberOf(
-      const StatedDistribution& stated, const StatedItem& item)
-      -> CircuitLiteral;
   // What the distribution `distribution` asks of an answer under `guard`: that
   // its subject be a value something of nonzero weight names (LRM 18.5.3).
   // None where something it reads has no value, and it is not stated.
   [[nodiscard]] auto ConstraintOf(std::int64_t distribution, std::int64_t guard)
       -> std::optional<Constraint>;
-  // Every bit `weighing` reads apart from its subject: whether it is asked for,
-  // and the bounds and the weights of its items.
-  [[nodiscard]] auto ReadToWeigh(const Weighing& weighing) const -> CircuitBits;
+  // The numbers `weighing` weighs by, in the order of its items: the bounds of
+  // each, where it has some, and its weight.
+  [[nodiscard]] static auto NumbersOf(const Weighing& weighing)
+      -> std::vector<TermId>;
+  // Every term `constraint` states: its condition, and, of a distribution, its
+  // subject and all that weighing it reads.
+  [[nodiscard]] static auto TermsOf(const Constraint& constraint)
+      -> std::vector<TermId>;
+  // Replaces every value `by` names in every term of the description.
+  void Substitute(const LeafTerms& by);
 
   // Random variables that constraints tie together, by their index, which are
   // drawn apart from every other: what every answer meets, the distributions
   // among that, and the soft constraints on them, the highest ranked first.
+  // What is chosen of them is a constant to all of it.
   struct TiedVariables {
-    CircuitLiteral condition = kTrueLiteral;
+    std::vector<TermId> conditions;
     std::vector<Weighing> weighings;
     std::vector<Constraint> soft;
     std::vector<std::size_t> variables;
   };
-  // A distribution whose item is not picked yet: the inputs its subject is made
-  // of, and those weighing it reads, each in increasing order; and where each
-  // of its items of nonzero weight that can still be picked is picked.
-  struct WaitingDistribution {
-    Weighing weighing;
-    std::vector<std::uint32_t> subject;
-    std::vector<std::uint32_t> read;
-    CircuitBits items;
-  };
-  // What an answer is held to so far.
-  class PartialAnswer;
-  // Draws `tied`, whose inputs are chosen in the order `height` gives; false
-  // where nothing meets its constraints. `read_by_program` says which inputs a
-  // constraint the program states reads, a soft one only where it is kept.
+  // Draws `tied`, whose parts are chosen in the order `height` gives; false
+  // where nothing meets its constraints. `named` says which values the
+  // constraints of the program name, a soft one's only where it is kept.
   [[nodiscard]] auto SolveTied(
-      const TiedVariables& tied, std::span<const std::size_t> height,
-      std::vector<bool>& read_by_program) -> bool;
+      TiedVariables tied, std::span<const std::size_t> height,
+      std::vector<bool>& named) -> bool;
+  // Takes `chosen` as part of the answer, a constant to what is asked next.
+  void Choose(TiedVariables& tied, const LeafTerms& chosen);
   // Picks an item of each of `due`, the distributions of what is drawn with the
-  // inputs `set`. Whether one is asked for, its bounds and its weights are
+  // values `set`. Whether one is asked for, its bounds and its weights are
   // known before its item is picked; where they differ among the answers left,
   // they are held to what a uniform draw of the set gives them, and what they
-  // are computed from is left to be drawn. False where nothing meets the
-  // constraints.
+  // are computed from is left to be drawn. What is picked and held is added to
+  // `conditions`. False where nothing meets the constraints.
   [[nodiscard]] auto WeighAll(
-      PartialAnswer& answer, std::vector<WaitingDistribution> due,
-      std::span<const std::uint32_t> set) -> bool;
+      std::vector<TermId>& conditions, std::vector<Weighing> due,
+      std::span<const LeafId> set) -> bool;
   // Whether the numbers of `due[at]` -- whether it is asked for, its bounds,
   // its weights -- can come to something that leaves another of `due` asked for
   // and without an item it could otherwise pick, one its weights then no longer
   // speak of.
   [[nodiscard]] auto TakesAnItem(
-      PartialAnswer& answer, std::span<WaitingDistribution> due, std::size_t at)
-      -> bool;
+      std::span<const TermId> conditions, std::span<const Weighing> due,
+      std::size_t at) -> bool;
   // Where `weighing` is asked for and its subject is a value an item of nonzero
-  // weight names, a condition for each item.
-  [[nodiscard]] auto ItemsOf(const Weighing& weighing) -> CircuitBits;
+  // weight names, a condition for each item `conditions` leave possible.
+  [[nodiscard]] auto ItemsLeft(
+      std::span<const TermId> conditions, const Weighing& weighing)
+      -> std::vector<TermId>;
   // What the numbers of `weighing` can come to among the answers left, a
   // condition for each: that it is not asked for, and each value its bounds and
   // weights take together where it is. None where those values are too many to
   // ask about one at a time.
   [[nodiscard]] auto WaysToSettle(
-      PartialAnswer& answer, const Weighing& weighing)
-      -> std::optional<CircuitBits>;
-  // What `TakesAnItem` answers, by counting rather than by listing: whether the
-  // numbers of `due[at]` can come to fewer things beside some item of another
-  // of `due` than beside that one being asked for. True too where a count does
-  // not fit the budget, so one that cannot be told is settled after those that
-  // take none.
+      std::span<const TermId> conditions, const Weighing& weighing)
+      -> std::optional<std::vector<TermId>>;
+  // The same question as whether an item is taken, answered by counting rather
+  // than by listing: whether the numbers of `due[at]` can come to fewer things
+  // beside some item of another of `due`, of those `items` leaves each, than
+  // beside that one being asked for. True too where a count does not fit the
+  // budget, so one that cannot be told is settled after those that take none.
   [[nodiscard]] auto LeavesFewerValues(
-      const PartialAnswer& answer, std::span<const WaitingDistribution> due,
-      std::size_t at) -> bool;
+      std::span<const TermId> conditions, std::span<const Weighing> due,
+      std::span<const std::vector<TermId>> items, std::size_t at) -> bool;
+  // What each of `numbers` is where every answer left gives it one value, or
+  // none where they differ. Where no answer is left, any value is one.
+  [[nodiscard]] auto KnownValues(
+      std::span<const TermId> conditions, std::span<const TermId> numbers)
+      -> std::optional<std::vector<TermValue>>;
   // Where the subject of a distribution is a value one of its items names, or
   // one no item names, and how much that weighs.
   struct WeightedValues {
-    CircuitLiteral member;
+    TermId member;
     Natural weight;
   };
   // What `weighing` picks among: what has a weight, and nothing where the
   // distribution is not asked for. None while any of that differs among the
   // answers left.
-  [[nodiscard]] auto Candidates(PartialAnswer& answer, const Weighing& weighing)
+  [[nodiscard]] auto Candidates(
+      std::span<const TermId> conditions, const Weighing& weighing)
       -> std::optional<std::vector<WeightedValues>>;
   // Picks one of `candidates` by weight among those the constraints leave some
   // value of, and holds the subject to its values (LRM 18.5.3).
-  void Pick(PartialAnswer& answer, std::vector<WeightedValues> candidates);
-  // Puts a uniform draw of `inputs` among what `answer` leaves them into
-  // `answer_`, and holds the answer to none of it; false where nothing meets
-  // the constraints.
-  [[nodiscard]] auto DrawInputs(
-      const PartialAnswer& answer, std::span<const std::uint32_t> inputs)
-      -> bool;
+  void Pick(
+      std::vector<TermId>& conditions, std::vector<WeightedValues> candidates);
+  // A uniform draw of the values `leaves` take together where `conditions`
+  // hold; none where nothing makes them hold.
+  [[nodiscard]] auto Draw(
+      std::span<const TermId> conditions, std::span<const LeafId> leaves)
+      -> std::optional<LeafTerms>;
+  // The words of `term` where what it reads is what `chosen` says.
+  [[nodiscard]] auto ValueWith(TermId term, const LeafTerms& chosen)
+      -> TermValue;
 
   // How many bits this statement leaves for the call to choose.
   [[nodiscard]] auto BitsLeftOpen() const -> std::uint64_t;
@@ -800,10 +849,12 @@ class ConstraintProblem final : public GcObject {
   void MakeSizeVariable(const ErasedReference& whole, std::size_t a);
   // The generator every draw of the call takes from.
   [[nodiscard]] auto CallGenerator() -> DrawRng&;
-  // `variable` holding the value whose bits are `bits`, low bit first.
-  [[nodiscard]] auto Pin(
-      const Variable& variable, const std::vector<bool>& bits)
-      -> CircuitLiteral;
+  // What is chosen of `variable`, the least significant first.
+  [[nodiscard]] static auto LeavesOf(const Variable& variable)
+      -> std::vector<LeafId>;
+  // Parts each variable an ordering names bits of where those bits end, so that
+  // what an ordering names is whole parts (LRM 18.5.9).
+  void PartAtOrderings();
   // Forgets everything stated, keeping which objects the call has joined and
   // what its steps hold.
   void Restart();
@@ -828,9 +879,10 @@ class ConstraintProblem final : public GcObject {
   [[nodiscard]] auto Awaited() const -> std::unordered_set<std::size_t>;
   [[nodiscard]] auto AwaitedByTheUnstated() const
       -> std::unordered_set<std::size_t>;
-  // By input, whether a hard constraint ties it, directly or through others, to
-  // a value not known yet.
-  [[nodiscard]] auto TiedToPending() const -> std::vector<bool>;
+  // Which group each value nothing holds is in, joined wherever a hard
+  // constraint reads two of them, `read` giving what each of those reads.
+  [[nodiscard]] auto GroupsTiedByHard(std::span<const std::vector<LeafId>> read)
+      const -> std::vector<std::uint32_t>;
   // After the last solve, an answer whose size passes what its array holds:
   // what was drawn is held, the array grown to the size, and its new
   // elements chosen in a statement of their own.
@@ -844,10 +896,10 @@ class ConstraintProblem final : public GcObject {
   // Whether the array `inner` is the array `outer` or lies within it.
   [[nodiscard]] auto LiesWithin(std::size_t inner, std::size_t outer) const
       -> bool;
-  // The inputs of what the array `array` holds that the call chooses: its
-  // elements, and the size and the elements of each array within it.
-  [[nodiscard]] auto HeldInputs(std::size_t array) const
-      -> std::vector<std::uint32_t>;
+  // What the call chooses of what the array `array` holds: its elements, and
+  // the size and the elements of each array within it.
+  [[nodiscard]] auto LeavesHeldBy(std::size_t array) const
+      -> std::vector<LeafId>;
   // The size of an array at a position of an array around it whose size is
   // open is pinned to its length where the answer does not hold that
   // position: the array is then no part of the answer (LRM 18.4), so nothing
@@ -866,83 +918,88 @@ class ConstraintProblem final : public GcObject {
   // does with the description: the next step states it again from the roots
   // the call walks, or the call is over.
   void ResizeArrays(std::vector<std::pair<std::size_t, std::uint64_t>> counts);
-  // Which group each input of the circuit is in, joined wherever a hard or
+  // What every constraint the description states reads, by its place in
+  // `hard_` and `soft_`, each value once and in increasing order.
+  struct LeavesOfConstraints {
+    std::vector<std::vector<LeafId>> hard;
+    std::vector<std::vector<LeafId>> soft;
+  };
+  [[nodiscard]] auto EveryLeafRead() -> LeavesOfConstraints;
+  // Which group each value nothing holds is in, joined wherever a hard or
   // soft constraint or an ordering reads two of them, so that independent
   // groups are drawn apart: a uniform draw over a product is a uniform draw
   // of each factor.
-  [[nodiscard]] auto Groups() -> std::vector<std::uint32_t>;
-  // How late each input is chosen (LRM 18.5.9): its height is the longest run
-  // of orderings from it to one nothing is ordered after, so an input no
+  [[nodiscard]] auto Groups(const LeavesOfConstraints& read) const
+      -> std::vector<std::uint32_t>;
+  // How late each part is chosen (LRM 18.5.9): its height is the longest run
+  // of orderings from it to one nothing is ordered after, so a part no
   // ordering names is chosen with the last set. A size is ordered before the
   // elements its array holds (LRM 18.4), and a variable a computation reads
   // before what reads its value (LRM 18.5.11), so each is chosen in a set above
-  // the last whether or not what follows it is stated yet. A bit the problem
-  // defines stands where the last of what settles it does. A circle of
+  // the last whether or not what follows it is stated yet. A circle of
   // orderings is an error of the call.
   [[nodiscard]] auto Heights() const -> std::vector<std::size_t>;
-  // An order between two sets of inputs: `first` is chosen before `after`, and
+  // An order between two sets of parts: `first` is chosen before `after`, and
   // at least `steps` steps before it.
   struct Precedence {
-    std::vector<std::uint32_t> first;
-    std::vector<std::uint32_t> after;
+    std::vector<LeafId> first;
+    std::vector<LeafId> after;
     std::size_t steps = 0;
   };
   // The orderings in force, which take no step: those the description states,
   // in the order it states them, then a size before the elements its array
   // holds.
   [[nodiscard]] auto Orderings() const -> std::vector<Precedence>;
-  // The inputs `constraint` reads, each once: those its condition reads, and,
-  // of a distribution, its subject and all that weighing it reads.
-  [[nodiscard]] auto InputsRead(const Constraint& constraint) const
-      -> std::vector<std::uint32_t>;
-  // What every constraint the description states reads, by its place in
-  // `hard_` and `soft_`.
-  struct ConstraintInputs {
-    std::vector<std::vector<std::uint32_t>> hard;
-    std::vector<std::vector<std::uint32_t>> soft;
-  };
-  [[nodiscard]] auto EveryInputRead() -> ConstraintInputs;
   // The orderings in force and those a computation sets: each other random
   // variable of a constraint reading a value not known yet is chosen a step
   // after the variables the value waits for (LRM 18.5.11).
-  [[nodiscard]] auto Precedences(const ConstraintInputs& read) const
+  [[nodiscard]] auto Precedences(const LeavesOfConstraints& read) const
       -> std::vector<Precedence>;
-  // How many steps each input waits behind the variables chosen first. A
+  // How many steps each part waits behind the variables chosen first. A
   // circle through a computed value is an error of the call; a circle of
   // orderings alone keeps every depth and is reported by the heights.
   [[nodiscard]] auto Depths(std::span<const Precedence> precedences) const
       -> std::vector<std::size_t>;
-  // The value drawn for `variable`, its bits least significant first, and
-  // the count a size's bits give.
-  [[nodiscard]] auto DrawnBits(const Variable& variable) const
-      -> std::vector<bool>;
-  [[nodiscard]] auto DrawnCount(const Variable& variable) const -> std::size_t;
-  // A one-bit term the problem defines as `condition`, an input of its own
-  // tied to it by a hard constraint the program does not state, so that what
-  // reads it reads no variable the condition does: which constraints read a
-  // size is then whether the program's text does (LRM 18.4).
-  [[nodiscard]] auto Defined(CircuitLiteral condition) -> std::int64_t;
+  // The value drawn for `variable`, what it holds among it, and the count
+  // drawn for a size.
+  [[nodiscard]] auto DrawnValue(const Variable& variable) -> TermValue;
+  [[nodiscard]] auto DrawnCount(const Variable& variable) -> std::size_t;
+  // Writes what was drawn of `variable` into its storage, as an assignment is
+  // written.
+  void WriteDrawn(const Variable& variable);
   // Begins a new permutation of each `randc` variable whose constraints are not
   // those of the last call (LRM 18.4.2). What a call's constraints are is asked
   // of the first statement that could choose anything, once for each variable:
   // a later one reads what the call has chosen since, which no call shares.
   void RestartChangedCycles();
-  // Chooses each `randc` variable's next value before anything else (LRM
-  // 18.4.2), pinning it in `condition`; false where one has none left.
-  [[nodiscard]] auto ChooseCycles(CircuitLiteral& condition) -> bool;
+  // Chooses the next value of each `randc` variable of `tied` before anything
+  // else (LRM 18.4.2); false where one has none left.
+  [[nodiscard]] auto ChooseCycles(TiedVariables& tied) -> bool;
   [[nodiscard]] auto Stated(std::int64_t term) const -> const StatedTerm&;
-  [[nodiscard]] auto Bits(std::int64_t term) const -> const CircuitBits&;
+  // What `term` is, which is no evaluation error, and one bit saying whether it
+  // is not zero.
+  [[nodiscard]] auto Value(std::int64_t term) const -> TermId;
+  [[nodiscard]] auto Truth(std::int64_t term) -> TermId;
   [[nodiscard]] auto Make(StatedTerm stated) -> std::int64_t;
-  [[nodiscard]] auto Truth(std::int64_t term) -> CircuitLiteral;
+  // `op` over two terms, of one width unless it is a shift.
+  [[nodiscard]] auto Operation(
+      BinaryOperator op, std::int64_t a, std::int64_t b) -> std::int64_t;
+  // One bit: whether `a` is below `b`.
+  [[nodiscard]] auto Below(TermId a, TermId b, bool is_signed) -> TermId;
+  [[nodiscard]] auto SizeOf(const RandomArray& array) const -> TermId;
   // The first of `terms` that is an evaluation error, which an operation over
   // them is; none where each has a value.
   [[nodiscard]] auto Unevaluated(std::initializer_list<std::int64_t> terms)
       const -> std::optional<std::int64_t>;
   [[nodiscard]] auto Unevaluated(std::span<const std::int64_t> terms) const
       -> std::optional<std::int64_t>;
-  // Whether `term` is a truth the description holds false.
-  [[nodiscard]] auto HeldFalse(std::int64_t term) -> bool;
-  [[nodiscard]] auto HeldTrue(std::int64_t term) -> bool;
+  // The first of `terms` that is an evaluation error, where the value of
+  // another could decide the operation over them all the same. An element has
+  // its value once the size of its array is chosen (LRM 18.5.7.1), so where
+  // there is an error the sizes the others read elements by are awaited, and
+  // the operation is stated again with them held.
+  [[nodiscard]] auto UnevaluatedUnlessDecided(
+      std::initializer_list<std::int64_t> terms) -> std::optional<std::int64_t>;
   // A constraint reading `term`, which is an evaluation error, is not stated:
   // the call fails where the error stands in its last statement.
   void Unstated(std::int64_t term);
@@ -959,10 +1016,9 @@ class ConstraintProblem final : public GcObject {
   // a step can still place it, and the description is then stated again.
   [[nodiscard]] auto Unplaced(std::int64_t primary, std::string_view construct)
       -> bool;
-  // The inputs of the bits `primary` names that the call chooses, least
-  // significant first.
-  [[nodiscard]] auto InputsOf(const ConstraintPrimary& primary) const
-      -> std::vector<std::uint32_t>;
+  // What the call chooses of what `primary` names.
+  [[nodiscard]] auto LeavesOf(const ConstraintPrimary& primary) const
+      -> std::vector<LeafId>;
   // Whether two primaries share a part: bits of one storage that meet, the
   // size of one array or the elements it holds, an element or an array's size
   // one names and the other holds, or anything of a declared variable every
@@ -977,8 +1033,6 @@ class ConstraintProblem final : public GcObject {
   // an array within it holds.
   [[nodiscard]] auto HoldsElement(const void* array, const void* storage) const
       -> bool;
-  [[nodiscard]] auto SameWidth(std::int64_t a, std::int64_t b) const
-      -> const CircuitBits&;
 
   // What a counting run keeps of the call, which lasts as long as the problem
   // does: made before everything else the problem holds and ended after it, so
@@ -1007,10 +1061,16 @@ class ConstraintProblem final : public GcObject {
   // any: one for each variable it names, few enough to be looked through one
   // by one.
   std::optional<std::vector<RandomPart>> listed_;
-  ConstraintCircuit circuit_;
-  std::vector<StatedTerm> terms_;
+  ConstraintTerms terms_;
+  // What each value nothing holds stands for.
+  std::vector<LeafMeaning> meanings_;
+  // What the description has stated, in the order stated.
+  std::vector<StatedTerm> stated_;
   std::vector<Variable> variables_;
   std::unordered_map<const void*, std::size_t> variable_at_;
+  // Which bits the call names of each variable it names only some of, by the
+  // variable's index, until the others are held.
+  std::map<std::size_t, std::vector<bool>> named_bits_;
   std::unordered_map<const void*, value::Enumeration> members_;
   std::vector<Hard> hard_;
   // In the order stated, which is their priority, the last the highest (LRM
@@ -1018,7 +1078,7 @@ class ConstraintProblem final : public GcObject {
   std::vector<Soft> soft_;
   std::vector<ConstraintPrimary> primaries_;
   // Each ordering, as the primaries it names: what is chosen first, and what
-  // after it. They are read as inputs when the call solves, since a variable a
+  // after it. They are read as parts when the call solves, since a variable a
   // primary names may be declared after the ordering is stated.
   std::vector<std::pair<ConstraintPrimary, ConstraintPrimary>> order_;
   // The first ordering or disable stated that names a part the call places.
@@ -1045,30 +1105,9 @@ class ConstraintProblem final : public GcObject {
   // The term standing for `term` in what is being stated: the value assumed of
   // it, or itself where none is.
   [[nodiscard]] auto AsAssumed(std::int64_t term) const -> std::int64_t;
-  // The bit saying an open size holds a position, by array and position.
-  std::unordered_map<
-      std::size_t, std::unordered_map<std::int64_t, std::int64_t>>
-      holds_;
-  // A bit the problem defines, and the inputs of random variables that settle
-  // it: it has no value of its own to choose, so what reads it reads those
-  // variables, and it is settled once the last of them is chosen.
-  struct DefinedBit {
-    std::uint32_t input;
-    std::vector<std::uint32_t> settled_by;
-  };
-  std::vector<DefinedBit> defined_;
   // The random variables each computation of this statement reads, by their
   // index.
   std::vector<std::unordered_set<std::size_t>> computations_;
-  // A value not known yet: the inputs standing for its bits, the variables it
-  // waits for, by their index, and whether it is what a name gives whose part
-  // is not known yet.
-  struct PendingValue {
-    std::vector<std::uint32_t> inputs;
-    std::unordered_set<std::size_t> awaits;
-    bool unnamed;
-  };
-  std::vector<PendingValue> pending_;
   // The random variables, by their index, that the position of a name the call
   // places reads.
   std::unordered_set<std::size_t> placing_;
@@ -1096,8 +1135,8 @@ class ConstraintProblem final : public GcObject {
   std::unordered_set<const ConstraintCycle*> compared_cycles_;
   std::size_t prepared_ = 0;
   bool failed_ = false;
-  // The value drawn for each input of the circuit, once solved.
-  std::vector<bool> answer_;
+  // The value drawn for each part of a variable, once solved.
+  LeafTerms answer_;
   // The value each `randc` variable took, which landing takes from its cycle.
   std::vector<std::pair<ConstraintCycle*, std::uint64_t>> cycled_;
   RandomWalk walk_;

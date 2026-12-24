@@ -544,8 +544,8 @@ auto lyra_rt_constraint_resize(
     const void* problem, std::int64_t a, std::int64_t bits, bool sign_extend)
     -> std::int64_t;
 auto lyra_rt_constraint_slice(
-    const void* problem, std::int64_t a, std::int64_t offset, std::int64_t bits)
-    -> std::int64_t;
+    const void* problem, std::int64_t a, std::int64_t position,
+    std::int64_t bits) -> std::int64_t;
 auto lyra_rt_constraint_reverse_blocks(
     const void* problem, std::int64_t a, std::int64_t block) -> std::int64_t;
 auto lyra_rt_constraint_chooses(const void* problem, std::int64_t term) -> bool;

@@ -137,7 +137,7 @@ auto PowerTerm(
   for (std::int64_t k = 0; k < exponent_width; ++k) {
     const mir::ExprId bit = w.Term(
         BuiltinFn::kConstraintSlice,
-        {w.ReadTerm(bits), w.Machine(k), w.Machine(1)});
+        {w.ReadTerm(bits), NumberTerm(w, k), w.Machine(1)});
     const mir::ExprId times = w.Term(
         BuiltinFn::kConstraintMultiply,
         {w.ReadTerm(result), w.ReadTerm(square)});
@@ -183,7 +183,7 @@ auto PowerOfTerm(
   };
   const mir::ExprId odd = w.Term(
       BuiltinFn::kConstraintSlice,
-      {w.ReadTerm(held_exponent), w.Machine(0), w.Machine(1)});
+      {w.ReadTerm(held_exponent), NumberTerm(w, 0), w.Machine(1)});
   const mir::ExprId of_minus_one =
       w.Term(BuiltinFn::kConstraintSelect, {odd, at_width(-1), at_width(1)});
   const mir::ExprId other_than_one =

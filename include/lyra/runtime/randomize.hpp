@@ -430,7 +430,7 @@ template <value::LyraValue T>
     const value::ObjectRef& p, std::int64_t a, std::int64_t width,
     bool sign_extend) -> std::int64_t;
 [[nodiscard]] auto ConstraintSlice(
-    const value::ObjectRef& p, std::int64_t a, std::int64_t offset,
+    const value::ObjectRef& p, std::int64_t a, std::int64_t position,
     std::int64_t width) -> std::int64_t;
 [[nodiscard]] auto ConstraintReverseBlocks(
     const value::ObjectRef& p, std::int64_t a, std::int64_t block)

@@ -3,6 +3,7 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include "lyra/runtime/rng.hpp"
@@ -17,8 +18,9 @@ class Natural {
  public:
   Natural() = default;
   explicit Natural(std::uint64_t value);
-  // The number whose bits these are, least significant first.
-  [[nodiscard]] static auto FromBits(const std::vector<bool>& bits) -> Natural;
+  // The number whose words these are, least significant first.
+  [[nodiscard]] static auto FromWords(std::span<const std::uint64_t> words)
+      -> Natural;
 
   [[nodiscard]] auto IsZero() const -> bool {
     return words_.empty();

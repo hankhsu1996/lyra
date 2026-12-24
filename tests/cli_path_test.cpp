@@ -6109,14 +6109,112 @@ TEST(LyraRun, TheRunSaysWhatEachRandomizeCallTookWhenAsked) {
     } else if (expected.line == 32 || expected.line == 19) {
       EXPECT_EQ(at->value("diagrams_built", -1), 0) << at->dump(2);
     }
-    // Which item of a distribution can still be had, and whether a soft
-    // constraint can be kept, is the solver's to say: one solver for all that
-    // is asked of variables tied together, however much that is.
+    // Which soft constraints are kept, and which items of a distribution can
+    // still be had, is the solver's to say: one solver for the soft constraints
+    // and one for each of the two distributions, however many items it has.
     if (expected.line == 34) {
-      EXPECT_EQ(at->value("sat_solvers_built", -1), 1) << at->dump(2);
-      EXPECT_GE(at->value("sat_questions", -1), 1) << at->dump(2);
+      EXPECT_EQ(at->value("sat_solvers_built", -1), 3) << at->dump(2);
+      EXPECT_GE(at->value("sat_questions", -1), 3) << at->dump(2);
     }
   }
+}
+
+// Where the diagram of a call's constraints does not fit the budget and they
+// allow far more values than could be listed, the call finds that out from a
+// few answers of the solver, and not by listing a thousand of them first.
+TEST(LyraRun, ACallWithManyAnswersListsNone) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path dir = *tmp_or;
+  WriteFile(
+      dir / "many.sv",
+      "class Pair;\n"
+      "  rand bit [31:0] a, b;\n"
+      "  constraint c { a < b; }\n"
+      "endclass\n"
+      "module Test;\n"
+      "  initial begin\n"
+      "    automatic Pair p = new;\n"
+      "    if (!p.randomize() || p.a >= p.b) $fatal(1, \"unordered\");\n"
+      "  end\n"
+      "endmodule\n");
+  const std::filesystem::path file = dir / "many.json";
+  const auto ran = RunLyraFrom(
+      lyra, dir,
+      std::format(
+          "run --backend {} --runtime-statistics --top Test many.sv -- "
+          "+lyra+randomize+nodes=8 +lyra+stats={}",
+          backend, file.string()));
+  ASSERT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+  const nlohmann::json stats = ReadJson(file);
+  const nlohmann::json& calls = stats["randomize_calls"];
+  ASSERT_EQ(calls.size(), 1U) << stats.dump(2);
+  // Each value drawn is asked about too, and one in two is ordered.
+  EXPECT_GE(calls.front().value("sat_questions", -1), 1) << calls.dump(2);
+  EXPECT_LT(calls.front().value("sat_questions", -1), 100) << calls.dump(2);
+}
+
+// A call whose variables fall into groups nothing ties together costs their
+// sum, so four times the groups take four times the memory, and what is worked
+// out for one group is not laid out over all of them: its answer, and how long
+// each array of it may be.
+TEST(LyraRun, ACallOfManyGroupsCostsTheirSum) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path dir = *tmp_or;
+  const auto allocated_for = [&](std::string_view members) -> std::int64_t {
+    WriteFile(
+        dir / "groups.sv",
+        std::format(
+            "class Groups;\n"
+            "{}"
+            "endclass\n"
+            "module Test;\n"
+            "  initial begin\n"
+            "    automatic Groups g = new;\n"
+            "    if (!g.randomize()) $fatal(1, \"no answer\");\n"
+            "  end\n"
+            "endmodule\n",
+            members));
+    const std::filesystem::path file = dir / "groups.json";
+    const auto ran = RunLyraFrom(
+        lyra, dir,
+        std::format(
+            "run --backend {} --runtime-statistics --top Test groups.sv -- "
+            "+lyra+stats={}",
+            backend, file.string()));
+    EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+    const nlohmann::json stats = ReadJson(file);
+    return stats["randomize_calls"][0].value(
+        "bytes_allocated", std::int64_t{-1});
+  };
+  const auto pairs = [](int groups) {
+    return std::format(
+        "  rand bit [7:0] a[{0}], b[{0}];\n"
+        "  constraint c {{ foreach (a[i]) b[i] == a[i] + 8'd1; }}\n",
+        groups);
+  };
+  const auto sized = [](int groups) {
+    return std::format(
+        "  rand bit [7:0] q[{}][];\n"
+        "  constraint c {{\n"
+        "    foreach (q[i]) {{ q[i].size() inside {{[1:4]}}; q[i][0] == 1; }}\n"
+        "  }}\n",
+        groups);
+  };
+  const std::int64_t few_pairs = allocated_for(pairs(500));
+  const std::int64_t few_sized = allocated_for(sized(50));
+  ASSERT_GT(few_pairs, 0);
+  ASSERT_GT(few_sized, 0);
+  // A table that doubles as it fills may stand at either side of a doubling.
+  EXPECT_LT(allocated_for(pairs(2000)), 5 * few_pairs);
+  EXPECT_LT(allocated_for(sized(200)), 5 * few_sized);
 }
 
 // Each tick of a clocking event wakes a scope once for everything it evaluates

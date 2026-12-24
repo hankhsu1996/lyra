@@ -19,11 +19,9 @@ namespace lyra::runtime {
 // being one part.
 struct NumberedCondition {
   // Whether the draw decides each input, in the inputs' order; one it does
-  // not is summed out of the diagram.
+  // not is summed out of the diagram. The drawn bits the condition does not
+  // read come after those it reads.
   std::vector<bool> drawn;
-  // How many of the inputs the condition reads; those after them are drawn
-  // bits it does not read.
-  std::uint32_t read = 0;
   // The two inputs of each gate in turn, each a literal over the numbering: 0
   // for false, then the inputs and the gates, doubled and plus one where
   // negated.
@@ -37,28 +35,14 @@ struct NumberedCondition {
     const std::size_t gate = node - 1 - drawn.size();
     return {words[2 * gate], words[(2 * gate) + 1]};
   }
-
-  auto operator==(const NumberedCondition&) const -> bool = default;
-
-  struct Hash {
-    auto operator()(const NumberedCondition& condition) const -> std::size_t;
-  };
 };
 
-// A draw's condition in canonical form, and where each bit the draw asked for
-// lies among the drawn bits of it, in the order the draw asked.
+// A draw's condition, and where each bit the draw asked for lies among the
+// drawn bits of it, in the order the draw asked.
 struct NumberedDraw {
   NumberedCondition condition;
   std::vector<std::uint32_t> level_of_drawn;
 };
-
-// `condition` as a draw of `drawn` sees it, its inputs and conjuncts as walks
-// from it meet them. Two conditions that state the same thing about the drawn
-// bits the same way are equal so, whatever else the circuits around them hold,
-// which is what tells a condition met before.
-[[nodiscard]] auto CanonicalConditionOf(
-    const ConstraintCircuit& circuit, CircuitLiteral condition,
-    std::span<const std::uint32_t> drawn) -> NumberedDraw;
 
 // `condition` as a draw of `drawn` sees it, laid out for building its diagram:
 // its inputs as `order` lists them, which holds every one it reads, and its
@@ -67,12 +51,6 @@ struct NumberedDraw {
     const ConstraintCircuit& circuit, CircuitLiteral condition,
     std::span<const std::uint32_t> drawn, std::span<const std::uint32_t> order)
     -> NumberedDraw;
-
-// `condition` built in `circuit`, which holds nothing yet: its inputs become
-// the circuit's, in their order.
-[[nodiscard]] auto Instantiate(
-    const NumberedCondition& condition, ConstraintCircuit& circuit)
-    -> CircuitLiteral;
 
 // Every value of the drawn bits of a condition that some value of its other
 // inputs makes true, as a reduced ordered binary decision diagram deciding

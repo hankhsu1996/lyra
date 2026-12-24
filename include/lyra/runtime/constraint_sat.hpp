@@ -44,6 +44,8 @@ class ConstraintSat {
   // everything required true gives them, in increasing order; none where there
   // are more than `limit`. Each value found is ruled out before the solver is
   // asked again, by a clause over `inputs` alone, which uses the instance up.
+  // Where bits of one found can take any values together, it alone shows how
+  // many there are at least, so passing `limit` is often known after a few.
   [[nodiscard]] auto Answers(
       std::span<const std::uint32_t> inputs,
       std::size_t limit) && -> std::optional<std::vector<std::vector<bool>>>;
@@ -60,11 +62,17 @@ class ConstraintSat {
   // Keeps the assignment the solver just found, in place of the oldest where
   // as many are kept as a word has bits.
   void KeepFound(CaDiCaL::Solver& solver);
+  // Nodes whose values in the assignment the solver just found are enough by
+  // themselves to make everything required true, by node: whatever the others
+  // hold, it stays true.
+  [[nodiscard]] auto JustificationOf(CaDiCaL::Solver& solver) const
+      -> std::vector<bool>;
 
   const ConstraintCircuit* circuit_;
   std::unique_ptr<CaDiCaL::Solver> solver_;
-  // What is required and the solver is not told yet.
-  std::vector<CircuitLiteral> unloaded_;
+  // What is required, and how many of these the solver was told.
+  std::vector<CircuitLiteral> required_;
+  std::size_t told_ = 0;
   // The solver's variable for each node of the circuit it holds.
   std::unordered_map<std::uint32_t, int> variable_of_;
   // The last assignments found, one to a bit of each word: what each gives a

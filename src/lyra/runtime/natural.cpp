@@ -5,6 +5,7 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -25,14 +26,9 @@ Natural::Natural(std::uint64_t value) {
   }
 }
 
-auto Natural::FromBits(const std::vector<bool>& bits) -> Natural {
+auto Natural::FromWords(std::span<const std::uint64_t> words) -> Natural {
   Natural out;
-  out.words_.assign((bits.size() + kWordBits - 1) / kWordBits, 0);
-  for (std::size_t i = 0; i < bits.size(); ++i) {
-    if (bits[i]) {
-      out.words_[i / kWordBits] |= std::uint64_t{1} << (i % kWordBits);
-    }
-  }
+  out.words_.assign(words.begin(), words.end());
   out.Trim();
   return out;
 }

@@ -16,6 +16,11 @@ module Top;
   logic [7:0] lanes[4];
   int words[3];
 
+  class Item;
+    int x;
+  endclass
+  Item none;
+
   initial begin
     int answered;
     vector = 8'hA4;
@@ -51,6 +56,18 @@ module Top;
     if (answered !== 1) $fatal(1, "an element answered %0d", answered);
     if (words[0] !== 1 || words[1] !== 9 || words[2] !== 3)
       $fatal(1, "an element left %p", words);
+
+    // What the select leaves out is state, so a guard reading only that is
+    // evaluated before anything is chosen and may keep a constraint that cannot
+    // be evaluated from being stated (LRM 18.5.12).
+    vector = 8'h30;
+    answered = std::randomize(vector[0], vector[2]) with {
+      if (vector[7:4] == 4'h2 && none.x == 1) vector[2] == 1'b0;
+      else vector[2] == 1'b1;
+      vector[3:0] == 4'b0101;
+    };
+    if (answered !== 1) $fatal(1, "a held part in a guard answered %0d", answered);
+    if (vector !== 8'h35) $fatal(1, "a held part in a guard left %h", vector);
 
     $display("All checks passed");
   end

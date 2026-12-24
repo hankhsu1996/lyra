@@ -778,9 +778,9 @@ auto ConstraintResize(
   return ProblemOf(p).Resize(a, width, sign_extend);
 }
 auto ConstraintSlice(
-    const value::ObjectRef& p, std::int64_t a, std::int64_t offset,
+    const value::ObjectRef& p, std::int64_t a, std::int64_t position,
     std::int64_t width) -> std::int64_t {
-  return ProblemOf(p).Slice(a, offset, width);
+  return ProblemOf(p).Slice(a, position, width);
 }
 auto ConstraintReverseBlocks(
     const value::ObjectRef& p, std::int64_t a, std::int64_t block)

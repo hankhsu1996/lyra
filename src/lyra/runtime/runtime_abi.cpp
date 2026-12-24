@@ -2899,10 +2899,10 @@ auto lyra_rt_constraint_resize(
 }
 
 auto lyra_rt_constraint_slice(
-    const void* problem, std::int64_t a, std::int64_t offset, std::int64_t bits)
-    -> std::int64_t {
+    const void* problem, std::int64_t a, std::int64_t position,
+    std::int64_t bits) -> std::int64_t {
   return lyra::runtime::ConstraintSlice(
-      Read<ObjectRef>(problem), a, offset, bits);
+      Read<ObjectRef>(problem), a, position, bits);
 }
 
 auto lyra_rt_constraint_reverse_blocks(

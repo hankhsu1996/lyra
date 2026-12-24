@@ -1,7 +1,9 @@
 #include "lyra/runtime/natural.hpp"
 
+#include <array>
 #include <cstdint>
 #include <gtest/gtest.h>
+#include <span>
 #include <vector>
 
 #include "lyra/runtime/rng.hpp"
@@ -41,7 +43,13 @@ TEST(NaturalTest, LowBitsComeOffAcrossAWord) {
   const std::vector<bool> more = n.TakeLowBits(68);
   EXPECT_TRUE(more[67]);
   EXPECT_TRUE(n.IsZero());
-  EXPECT_EQ(Natural::FromBits(more), PowerOfTwo(67));
+}
+
+// Words above the highest one set are no part of the number.
+TEST(NaturalTest, WordsClearAtTheTopMakeTheSameNumber) {
+  const std::array<std::uint64_t, 3> words{5, 8, 0};
+  EXPECT_EQ(Natural::FromWords(words), PowerOfTwo(67) + Natural{5});
+  EXPECT_TRUE(Natural::FromWords(std::span(words).last(1)).IsZero());
 }
 
 // A draw below a bound past one word stays below it and reaches both halves

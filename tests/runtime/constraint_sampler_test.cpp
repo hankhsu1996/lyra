@@ -4,11 +4,14 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <gtest/gtest.h>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "lyra/runtime/constraint_bdd.hpp"
@@ -29,9 +32,11 @@ using lyra::runtime::ConstraintCircuit;
 using lyra::runtime::ConstraintSampler;
 using lyra::runtime::ConstraintSat;
 using lyra::runtime::DecisionOrderOf;
+using lyra::runtime::DrawBelow;
 using lyra::runtime::DrawRng;
 using lyra::runtime::IndependentDrawOf;
 using lyra::runtime::kFalseLiteral;
+using lyra::runtime::kTrueLiteral;
 using lyra::runtime::Natural;
 using lyra::runtime::RandomSeed;
 using lyra::runtime::ScheduledConditionOf;
@@ -45,11 +50,11 @@ auto Inputs(ConstraintCircuit& c, std::size_t width) -> CircuitBits {
 }
 
 auto ConstantOf(std::uint64_t value, std::size_t width) -> CircuitBits {
-  std::vector<bool> bits;
+  CircuitBits bits;
   for (std::size_t i = 0; i < width; ++i) {
-    bits.push_back(((value >> i) & 1U) != 0);
+    bits.push_back(((value >> i) & 1U) != 0 ? kTrueLiteral : kFalseLiteral);
   }
-  return ConstraintCircuit::Constant(bits);
+  return bits;
 }
 
 auto ValueOf(
@@ -79,7 +84,7 @@ auto SignedOf(std::uint64_t value, std::size_t width) -> std::int64_t {
 }
 
 // The arithmetic a circuit states agrees with the machine's at every pair of
-// four-bit values, signed and unsigned (LRM 11.4.2, 11.4.4, 11.4.10).
+// four-bit values, signed and unsigned (LRM 11.4.3, 11.4.4, 11.4.10).
 TEST(ConstraintCircuitTest, ArithmeticAgreesWithTheMachineAtEveryValue) {
   constexpr std::size_t kWidth = 4;
   constexpr std::uint64_t kMask = (1U << kWidth) - 1;
@@ -340,13 +345,12 @@ TEST(ConstraintSamplerTest, EveryDrawIsUniform) {
       ConstraintCircuit c;
       const CircuitLiteral condition = shape.build(c);
       const std::vector<std::uint32_t> inputs = AllInputs(c);
-      ConstraintSampler sampler(c, budget);
+      const ConstraintSampler sampler(c, condition, inputs, budget);
       DrawRng rng{RandomSeed{1}};
       std::map<std::vector<bool>, int> seen;
       const int draws = static_cast<int>(shape.solutions) * 300;
       for (int i = 0; i < draws; ++i) {
-        const std::optional<std::vector<bool>> value =
-            sampler.Draw(condition, inputs, rng);
+        const std::optional<std::vector<bool>> value = sampler.Draw(rng);
         ASSERT_TRUE(value.has_value());
         ASSERT_TRUE(c.Evaluate({condition}, *value).front());
         ++seen[*value];
@@ -357,43 +361,26 @@ TEST(ConstraintSamplerTest, EveryDrawIsUniform) {
   }
 }
 
-// What a draw returns follows from the condition and the generator alone
-// (LRM 18.14): the first draws of a condition, which build what they draw from,
-// return what later draws return once that is kept and other conditions have
-// been drawn beside it. The condition is one no other test draws, so the first
-// sequence is the one that builds.
-TEST(ConstraintSamplerTest, ADrawDependsOnlyOnTheSeed) {
-  for (const std::size_t budget : {kRoomy, kCramped}) {
-    SCOPED_TRACE("budget " + std::to_string(budget));
-    const auto sequence = [&](bool drawn_before) {
-      ConstraintCircuit c;
-      const CircuitLiteral other = kShapes[2].build(c);
-      const CircuitBits x = Inputs(c, 6);
-      const CircuitBits y = Inputs(c, 6);
-      // 2560 pairs of 4096, too many to list where the budget is cramped.
-      const CircuitLiteral condition =
-          c.Less(c.Add(x, y), ConstantOf(40, 6), false);
-      const std::vector<std::uint32_t> inputs = AllInputs(c);
-      const std::vector<std::uint32_t> other_inputs(
-          inputs.begin(), inputs.begin() + 10);
-      const std::vector<std::uint32_t> drawn_inputs(
-          inputs.begin() + 10, inputs.end());
-      ConstraintSampler sampler(c, budget);
-      if (drawn_before) {
-        DrawRng warm{RandomSeed{77}};
-        for (int i = 0; i < 50; ++i) {
-          EXPECT_TRUE(sampler.Draw(other, other_inputs, warm).has_value());
-        }
-      }
-      DrawRng rng{RandomSeed{3}};
-      std::vector<std::vector<bool>> values;
-      for (int i = 0; i < 50; ++i) {
-        values.push_back(*sampler.Draw(condition, drawn_inputs, rng));
-      }
-      return values;
-    };
-    const std::vector<std::vector<bool>> first = sequence(false);
-    EXPECT_EQ(first, sequence(true));
+// Values nothing ties together are drawn apart, so what no diagram of the
+// budget holds is drawn however rare a value of all of them together is: six
+// products each below 4 of 512, one assignment in a hundred billion of which
+// holds all six, and each held by more pairs than are listed.
+TEST(ConstraintSamplerTest, WhatNothingTiesTogetherIsDrawnApart) {
+  constexpr std::size_t kWidth = 9;
+  ConstraintCircuit c;
+  CircuitLiteral condition = kTrueLiteral;
+  for (int i = 0; i < 6; ++i) {
+    const CircuitBits x = Inputs(c, kWidth);
+    const CircuitBits y = Inputs(c, kWidth);
+    condition =
+        c.And(condition, c.Less(c.Mul(x, y), ConstantOf(4, kWidth), false));
+  }
+  const ConstraintSampler sampler(c, condition, AllInputs(c), kCramped);
+  DrawRng rng{RandomSeed{3}};
+  for (int i = 0; i < 20; ++i) {
+    const auto value = sampler.Draw(rng);
+    ASSERT_TRUE(value.has_value());
+    EXPECT_TRUE(c.Evaluate({condition}, *value).front());
   }
 }
 
@@ -409,12 +396,12 @@ TEST(ConstraintSamplerTest, AProjectedDrawWeighsEachValueOfWhatIsDrawn) {
   const std::array<std::uint32_t, 1> s_input{0};
   for (const std::size_t budget : {kRoomy, kCramped}) {
     SCOPED_TRACE("budget " + std::to_string(budget));
-    ConstraintSampler sampler(c, budget);
+    const ConstraintSampler sampler(c, condition, s_input, budget);
     DrawRng rng{RandomSeed{5}};
     int ones = 0;
     constexpr int kDraws = 4000;
     for (int i = 0; i < kDraws; ++i) {
-      const auto value = sampler.Draw(condition, s_input, rng);
+      const auto value = sampler.Draw(rng);
       ASSERT_TRUE(value.has_value());
       ones += (*value)[0] ? 1 : 0;
     }
@@ -439,12 +426,12 @@ TEST(ConstraintSamplerTest, AProjectedDrawWeighsABitTheRestComputes) {
   for (const std::size_t budget : {kRoomy, kCramped}) {
     SCOPED_TRACE("budget " + std::to_string(budget));
     for (const CircuitLiteral condition : conditions) {
-      ConstraintSampler sampler(c, budget);
+      const ConstraintSampler sampler(c, condition, s_input, budget);
       DrawRng rng{RandomSeed{5}};
       int ones = 0;
       constexpr int kDraws = 4000;
       for (int i = 0; i < kDraws; ++i) {
-        const auto value = sampler.Draw(condition, s_input, rng);
+        const auto value = sampler.Draw(rng);
         ASSERT_TRUE(value.has_value());
         ones += (*value)[0] ? 1 : 0;
       }
@@ -484,7 +471,7 @@ TEST(ConstraintSamplerTest, TiedWideValuesFitABudgetOfTheirWidth) {
       },
       // The low half of the bits tied in pairs, the high half in threes.
       [](ConstraintCircuit& c, const CircuitBits& x, const CircuitBits& y) {
-        CircuitLiteral all = lyra::runtime::kTrueLiteral;
+        CircuitLiteral all = kTrueLiteral;
         for (std::size_t i = 0; i < x.size(); ++i) {
           const CircuitLiteral both = c.And(x[i], y[i]);
           all = c.And(
@@ -564,10 +551,10 @@ TEST(ConstraintSamplerTest, TiedWideValuesFitABudgetOfTheirWidth) {
                   .condition,
               width * 1024)
               .Exact());
-      ConstraintSampler sampler(c, width * 128);
+      const ConstraintSampler sampler(c, condition, inputs, width * 128);
       DrawRng rng{RandomSeed{9}};
       for (int i = 0; i < 20; ++i) {
-        const auto value = sampler.Draw(condition, inputs, rng);
+        const auto value = sampler.Draw(rng);
         ASSERT_TRUE(value.has_value());
         EXPECT_TRUE(c.Evaluate({condition}, *value).front());
       }
@@ -585,9 +572,9 @@ TEST(ConstraintSamplerTest, ARunOfSumsLeavesOneValueToDraw) {
   for (std::size_t i = 0; i < kLength; ++i) {
     run.push_back(Inputs(c, kWidth));
     // A bit wider, so the sum holds only where it does not pass the greatest.
-    run.back().push_back(lyra::runtime::kFalseLiteral);
+    run.back().push_back(kFalseLiteral);
   }
-  CircuitLiteral condition = lyra::runtime::kTrueLiteral;
+  CircuitLiteral condition = kTrueLiteral;
   for (std::size_t i = 1; i < kLength; ++i) {
     condition = c.And(
         condition,
@@ -647,11 +634,10 @@ TEST(ConstraintSamplerTest, WhatAProductGuardsIsDrawn) {
       c.And(
           c.Or(large.Negated(), c.Equal(guarded, ConstantOf(5, kWidth))),
           c.Or(large, c.Less(guarded, ConstantOf(3, kWidth), false))));
-  const std::vector<std::uint32_t> inputs = AllInputs(c);
-  ConstraintSampler sampler(c, 1U << 12U);
+  const ConstraintSampler sampler(c, condition, AllInputs(c), 1U << 12U);
   DrawRng rng{RandomSeed{9}};
   for (int i = 0; i < 20; ++i) {
-    const auto value = sampler.Draw(condition, inputs, rng);
+    const auto value = sampler.Draw(rng);
     ASSERT_TRUE(value.has_value());
     EXPECT_TRUE(c.Evaluate({condition}, *value).front());
   }
@@ -671,9 +657,9 @@ TEST(ConstraintSamplerTest, AContradictionOnlyEqualValuesShowHasNoDraw) {
       c.And(
           c.Equal(c.Xor(x, other), y).Negated(),
           c.Mul(x, same).back().Negated()));
-  ConstraintSampler sampler(c, 1U << 14U);
+  const ConstraintSampler sampler(c, condition, AllInputs(c), 1U << 14U);
   DrawRng rng{RandomSeed{9}};
-  EXPECT_FALSE(sampler.Draw(condition, AllInputs(c), rng).has_value());
+  EXPECT_FALSE(sampler.Draw(rng).has_value());
 }
 
 // A count is of the values of the inputs asked about that the rest can
@@ -691,19 +677,20 @@ TEST(ConstraintSamplerTest, ACountIsOfTheValuesTheRestCanComplete) {
       c.Equal(c.Add(x, y), ConstantOf(40, 6)));
   // 2560 of the 4096 pairs.
   const CircuitLiteral many = c.Less(c.Add(x, y), ConstantOf(40, 6), false);
+  const CircuitLiteral of_x_alone = c.Less(x, ConstantOf(40, 6), false);
   for (const std::size_t budget : {kRoomy, kCramped}) {
     SCOPED_TRACE("budget " + std::to_string(budget));
-    const ConstraintSampler sampler(c, budget);
-    EXPECT_EQ(sampler.Count(few, inputs), Natural{40});
-    EXPECT_EQ(sampler.Count(few, x_inputs), Natural{40});
+    EXPECT_EQ(ConstraintSampler(c, few, inputs, budget).Count(), Natural{40});
+    EXPECT_EQ(ConstraintSampler(c, few, x_inputs, budget).Count(), Natural{40});
     // An input the condition does not read takes either value.
     EXPECT_EQ(
-        sampler.Count(c.Less(x, ConstantOf(40, 6), false), inputs),
+        ConstraintSampler(c, of_x_alone, inputs, budget).Count(),
         Natural{40}.ShiftedLeft(6));
-    EXPECT_EQ(sampler.Count(kFalseLiteral, inputs), Natural{});
+    EXPECT_EQ(
+        ConstraintSampler(c, kFalseLiteral, inputs, budget).Count(), Natural{});
   }
-  EXPECT_EQ(ConstraintSampler(c, kRoomy).Count(many, inputs), Natural{2560});
-  EXPECT_EQ(ConstraintSampler(c, kCramped).Count(many, inputs), std::nullopt);
+  EXPECT_EQ(ConstraintSampler(c, many, inputs, kRoomy).Count(), Natural{2560});
+  EXPECT_EQ(ConstraintSampler(c, many, inputs, kCramped).Count(), std::nullopt);
 }
 
 // Nothing satisfies a contradiction, whether its diagram fits or not.
@@ -715,8 +702,8 @@ TEST(ConstraintSamplerTest, AContradictionHasNoDraw) {
   const std::vector<std::uint32_t> inputs = AllInputs(c);
   DrawRng rng{RandomSeed{2}};
   for (const std::size_t budget : {kRoomy, kCramped}) {
-    ConstraintSampler sampler(c, budget);
-    EXPECT_FALSE(sampler.Draw(condition, inputs, rng).has_value());
+    const ConstraintSampler sampler(c, condition, inputs, budget);
+    EXPECT_FALSE(sampler.Draw(rng).has_value());
   }
 }
 
@@ -749,6 +736,96 @@ TEST(ConstraintSatTest, ARequirementStaysAndAQuestionDoesNot) {
   EXPECT_FALSE(may(is(y, 38)));
   sat.Require(is(y, 38));
   EXPECT_FALSE(sat.Satisfiable({}));
+}
+
+// Every value the requirements allow is listed where there are no more than
+// the limit, and none where there are more. At most one bit of the first
+// condition is set, so from the value of none set each bit can change alone
+// and no two together: many bits that can change are not many values.
+TEST(ConstraintSatTest, EveryAnswerIsListedUpToTheLimit) {
+  constexpr std::size_t kWidth = 24;
+  ConstraintCircuit c;
+  const CircuitBits x = Inputs(c, kWidth);
+  CircuitLiteral at_most_one = kFalseLiteral.Negated();
+  for (std::size_t i = 0; i < kWidth; ++i) {
+    for (std::size_t j = 0; j < i; ++j) {
+      at_most_one = c.And(at_most_one, c.And(x[i], x[j]).Negated());
+    }
+  }
+  const CircuitLiteral low = c.Less(x, ConstantOf(kWidth + 1, kWidth), false);
+  const std::vector<std::uint32_t> inputs = AllInputs(c);
+  for (const CircuitLiteral condition : {at_most_one, low}) {
+    const auto answers = [&](std::size_t limit) {
+      ConstraintSat sat(c);
+      sat.Require(condition);
+      return std::move(sat).Answers(inputs, limit);
+    };
+    const auto all = answers(kWidth + 1);
+    ASSERT_TRUE(all.has_value());
+    EXPECT_EQ(all->size(), kWidth + 1);
+    for (const std::vector<bool>& answer : *all) {
+      EXPECT_TRUE(c.Evaluate({condition}, answer).front());
+    }
+    EXPECT_FALSE(answers(kWidth).has_value());
+  }
+  // Nothing required leaves every bit free.
+  EXPECT_FALSE(ConstraintSat(c).Answers(inputs, 1024).has_value());
+}
+
+// The same of conditions of any shape, held against trying every value: gates
+// over random earlier wires, two of them required, and the values asked for of
+// the first six inputs alone, which the other two may complete either way.
+TEST(ConstraintSatTest, TheAnswersOfARandomConditionAreThoseTryingEachFinds) {
+  constexpr std::size_t kAsked = 6;
+  constexpr std::size_t kInputs = 8;
+  DrawRng rng{RandomSeed{11}};
+  std::size_t satisfiable = 0;
+  for (int round = 0; round < 400; ++round) {
+    SCOPED_TRACE(round);
+    ConstraintCircuit c;
+    CircuitBits wires = Inputs(c, kInputs);
+    const auto any_wire = [&] {
+      const CircuitLiteral wire = wires[DrawBelow(rng, wires.size())];
+      return DrawBelow(rng, 2) != 0 ? wire.Negated() : wire;
+    };
+    const std::uint64_t gates = 4 + DrawBelow(rng, 24);
+    for (std::uint64_t gate = 0; gate < gates; ++gate) {
+      const CircuitLiteral left = any_wire();
+      wires.push_back(c.And(left, any_wire()));
+    }
+    const CircuitBits required{any_wire(), any_wire()};
+
+    std::set<std::vector<bool>> expected;
+    for (std::uint64_t value = 0; value < (1U << kInputs); ++value) {
+      std::vector<bool> inputs;
+      for (std::size_t i = 0; i < kInputs; ++i) {
+        inputs.push_back(((value >> i) & 1U) != 0);
+      }
+      const std::vector<bool> held = c.Evaluate(required, inputs);
+      if (std::ranges::all_of(held, std::identity{})) {
+        inputs.resize(kAsked);
+        expected.insert(inputs);
+      }
+    }
+    satisfiable += expected.empty() ? 0 : 1;
+
+    std::vector<std::uint32_t> asked = AllInputs(c);
+    asked.resize(kAsked);
+    const auto answers = [&](std::size_t limit) {
+      ConstraintSat sat(c);
+      for (const CircuitLiteral condition : required) {
+        sat.Require(condition);
+      }
+      return std::move(sat).Answers(asked, limit);
+    };
+    const auto all = answers(expected.size());
+    ASSERT_TRUE(all.has_value());
+    EXPECT_TRUE(std::ranges::equal(*all, expected));
+    if (!expected.empty()) {
+      EXPECT_FALSE(answers(expected.size() - 1).has_value());
+    }
+  }
+  EXPECT_GT(satisfiable, 200U);
 }
 
 }  // namespace

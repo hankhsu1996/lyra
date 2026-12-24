@@ -293,6 +293,36 @@ auto CrossingsOf(
   return out;
 }
 
+// A point on a line of nodes: a place in it, and how far on toward the next, in
+// parts of which there are as many as the line has places.
+struct Destination {
+  std::uint32_t place;
+  std::uint32_t part;
+};
+
+// The nodes of `line` from the least destination to the greatest, those of one
+// destination kept in the order they stand. Both fields are below the line's
+// size, so counting by the part and then by the place sorts in steps that
+// follow that size alone.
+auto SortedByDestination(
+    std::span<const std::uint32_t> line, std::span<const Destination> toward)
+    -> std::vector<std::uint32_t> {
+  const auto sorted_by = [&](std::span<const std::uint32_t> nodes,
+                             std::uint32_t Destination::* field) {
+    std::vector<std::uint32_t> starts(nodes.size() + 1, 0);
+    for (const std::uint32_t node : nodes) {
+      ++starts[toward[node].*field + 1];
+    }
+    std::partial_sum(starts.begin(), starts.end(), starts.begin());
+    std::vector<std::uint32_t> sorted(nodes.size());
+    for (const std::uint32_t node : nodes) {
+      sorted[starts[toward[node].*field]++] = node;
+    }
+    return sorted;
+  };
+  return sorted_by(sorted_by(line, &Destination::part), &Destination::place);
+}
+
 // `order` with the inputs moved toward what reads them: every node of the
 // network laid in one line, each gate drawn toward the middle of itself and
 // what it reads and each node toward the middle of the gates it is in, while
@@ -337,15 +367,19 @@ auto PulledTogether(
         ++pulls[of];
       }
     }
-    std::vector<double> toward(line.size());
+    std::vector<Destination> toward(line.size());
     for (std::size_t node = 0; node < line.size(); ++node) {
-      toward[node] = pulls[node] == 0
-                         ? 3.0 * place[node]
-                         : static_cast<double>(pull[node]) / pulls[node];
+      if (pulls[node] == 0) {
+        toward[node] = {.place = place[node], .part = 0};
+        continue;
+      }
+      const std::uint64_t whole = 3 * std::uint64_t{pulls[node]};
+      toward[node] = {
+          .place = static_cast<std::uint32_t>(pull[node] / whole),
+          .part = static_cast<std::uint32_t>(
+              pull[node] % whole * line.size() / whole)};
     }
-    std::vector<std::uint32_t> moved = line;
-    std::ranges::stable_sort(
-        moved, {}, [&](std::uint32_t node) { return toward[node]; });
+    std::vector<std::uint32_t> moved = SortedByDestination(line, toward);
     std::vector<std::uint32_t> moved_place = places_of(moved);
     const std::uint64_t moved_span = span_of(moved_place);
     if (moved_span >= span) {

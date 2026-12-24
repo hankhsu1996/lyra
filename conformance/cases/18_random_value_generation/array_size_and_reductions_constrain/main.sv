@@ -2,10 +2,11 @@
 // names it, before its elements are, and the array is resized to it (LRM
 // 18.4, 18.5.7.1); a size may be named in `solve ... before`, every size the
 // constraints allow leaves its elements an answer, and a soft constraint on a
-// size holds where the hard ones allow it (LRM 18.5.13). A reduction of an array
-// -- sum(), xor(), with or without a `with` clause naming the element and its
-// index -- is an expression over its elements a constraint can hold (LRM
-// 18.5.7.2). Where an element is itself an array, the clause reaches its
+// size holds where the hard ones allow it (LRM 18.5.13), at the value a `randc`
+// variable it reads takes, which is chosen first (LRM 18.4.2). A reduction of
+// an array -- sum(), xor(), with or without a `with` clause naming the element
+// and its index -- is an expression over its elements a constraint can hold
+// (LRM 18.5.7.2). Where an element is itself an array, the clause reaches its
 // elements through `item` as through the array, each a random variable (LRM
 // 7.12.4, 18.4), and a function the clause calls on one of them reads it as
 // chosen (LRM 18.5.11).
@@ -52,12 +53,56 @@ module Top;
     endfunction
   endclass
 
+  // The size follows a cyclic variable, which is chosen before it, through one
+  // that equals it.
+  class SizedByCycle;
+    randc bit [1:0] turn;
+    rand bit [1:0] same;
+    rand bit [7:0] data[];
+    constraint c {
+      same == turn;
+      soft data.size() == same + 1;
+      data.size() < 9;
+    }
+  endclass
+
+  // A turn that allows one size alone is still one of the cycle.
+  class SizeLeavesTheCycle;
+    randc bit [1:0] turn;
+    rand bit [7:0] data[];
+    constraint c {
+      data.size() < 4;
+      turn == 0 -> data.size() == 0;
+      foreach (data[i]) data[i] == i;
+    }
+  endclass
+
   int calls;
   int violations;
 
   initial begin
     Arrays a;
+    SizedByCycle s;
+    SizeLeavesTheCycle l;
     a = new;
+    s = new;
+    l = new;
+    repeat (8) begin
+      if (s.randomize() !== 1) $fatal(1, "a size beside a cycle has no answer");
+      if (s.data.size() !== s.turn + 1)
+        $fatal(1, "a size was %0d in turn %0d", s.data.size(), s.turn);
+    end
+    repeat (20) begin
+      bit [3:0] turns;
+      turns = 0;
+      repeat (4) begin
+        if (l.randomize() !== 1) $fatal(1, "a size a cycle limits has no answer");
+        if (l.turn == 0 && l.data.size() !== 0)
+          $fatal(1, "a size was %0d in turn 0", l.data.size());
+        turns[l.turn] = 1;
+      end
+      if (turns !== 4'b1111) $fatal(1, "a cycle beside a size repeated a value");
+    end
     calls = -1;
     violations = -1;
 

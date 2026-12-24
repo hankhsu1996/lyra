@@ -12,7 +12,6 @@
 #include <utility>
 #include <vector>
 
-#include "lyra/base/hash.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/runtime/constraint_circuit.hpp"
@@ -82,7 +81,6 @@ auto Numbered(
   for (const std::uint32_t input : read) {
     place(input);
   }
-  out.condition.read = static_cast<std::uint32_t>(read.size());
   // Then the drawn bits it does not read, as the draw lists them.
   for (const std::uint32_t input : drawn) {
     if (number[circuit.InputNode(input)] == 0) {
@@ -113,20 +111,6 @@ auto Numbered(
 
 }  // namespace
 
-auto CanonicalConditionOf(
-    const ConstraintCircuit& circuit, CircuitLiteral condition,
-    std::span<const std::uint32_t> drawn) -> NumberedDraw {
-  const std::vector<CircuitLiteral> conjuncts = circuit.ConjunctsOf(condition);
-  const std::vector<std::uint32_t> finished = FinishedFrom(circuit, conjuncts);
-  std::vector<std::uint32_t> read;
-  for (const std::uint32_t node : finished) {
-    if (circuit.IsInput(node)) {
-      read.push_back(circuit.InputIndex(node));
-    }
-  }
-  return Numbered(circuit, conjuncts, finished, read, drawn);
-}
-
 auto ScheduledConditionOf(
     const ConstraintCircuit& circuit, CircuitLiteral condition,
     std::span<const std::uint32_t> drawn, std::span<const std::uint32_t> order)
@@ -145,44 +129,6 @@ auto ScheduledConditionOf(
     }
   }
   return Numbered(circuit, conjuncts, finished, read, drawn);
-}
-
-auto NumberedCondition::Hash::operator()(
-    const NumberedCondition& condition) const -> std::size_t {
-  std::size_t seed = 0;
-  base::HashField(seed, condition.drawn);
-  for (const std::uint32_t word : condition.words) {
-    base::HashCombine(seed, word);
-  }
-  for (const std::uint32_t conjunct : condition.conjuncts) {
-    base::HashCombine(seed, conjunct);
-  }
-  return seed;
-}
-
-auto Instantiate(const NumberedCondition& condition, ConstraintCircuit& circuit)
-    -> CircuitLiteral {
-  const auto nodes = static_cast<std::uint32_t>(
-      1 + condition.drawn.size() + (condition.words.size() / 2));
-  std::vector<CircuitLiteral> of{kFalseLiteral};
-  of.reserve(nodes);
-  for (std::size_t v = 0; v < condition.drawn.size(); ++v) {
-    of.push_back(circuit.Input());
-  }
-  const auto read = [&](std::uint32_t word) {
-    const CircuitLiteral f = of[word >> 1U];
-    return (word & 1U) != 0 ? f.Negated() : f;
-  };
-  for (auto node = static_cast<std::uint32_t>(of.size()); node < nodes;
-       ++node) {
-    const auto [left, right] = condition.FaninOf(node);
-    of.push_back(circuit.And(read(left), read(right)));
-  }
-  CircuitLiteral whole = kTrueLiteral;
-  for (const std::uint32_t conjunct : condition.conjuncts) {
-    whole = circuit.And(whole, read(conjunct));
-  }
-  return whole;
 }
 
 namespace {

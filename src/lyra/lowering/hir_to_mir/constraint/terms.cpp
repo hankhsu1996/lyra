@@ -283,10 +283,8 @@ auto ReachedPositionedTerm(
 auto PartTerm(
     const ConstraintWriter& w, mir::ExprId whole, mir::ExprId position,
     std::int64_t width) -> mir::ExprId {
-  const mir::ExprId shifted = w.Term(
-      BuiltinFn::kConstraintShiftRight, {whole, position, w.Bool(false)});
   return w.Term(
-      BuiltinFn::kConstraintResize, {shifted, w.Machine(width), w.Bool(false)});
+      BuiltinFn::kConstraintSlice, {whole, position, w.Machine(width)});
 }
 
 // Positions as the solver reads them: terms of the problem.

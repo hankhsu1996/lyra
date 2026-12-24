@@ -108,6 +108,15 @@ auto BitAt(ConstraintProblem& problem, T& storage, std::int64_t position)
   return placed;
 }
 
+// `width` bits of the term `a` from bit `first` up.
+auto BitsFrom(
+    ConstraintProblem& problem, std::int64_t a, std::int64_t first,
+    std::int64_t width) -> std::int64_t {
+  const auto position = BitVector<64>::FromInt(first);
+  return problem.Slice(
+      a, problem.Constant(&position, TypeOf<BitVector<64>>()), width);
+}
+
 // The guard of a constraint under no condition.
 auto Always(ConstraintProblem& problem) -> std::int64_t {
   BitVector<1> on = BitVector<1>::FromInt(1);
@@ -257,20 +266,21 @@ TEST(ConstraintProblemTest, FewAnswersADiagramCannotHoldAreDrawnUniformly) {
 // LRM 18.5.9 asks for a uniform draw, which the run cannot make where the
 // answers are too many to list and too few among what it can count to be
 // found by drawing; the call stops as a limit of the tool rather than drawing
-// from another distribution. (x & y) == 0 over 64 bits holds for 3^64 pairs of
-// 4^64, about one in a hundred million, and gives neither value from the other.
+// from another distribution. Of the pairs of 32 bits, one in four billion or so
+// multiplies to 36, billions of them, and every bit of both is tied to the
+// rest.
 TEST(ConstraintProblemTest, ACallTheRunCannotDrawUniformlyStops) {
   DrawRng rng{RandomSeed{42}};
-  BitVector<64> x = BitVector<64>::FromInt(0);
-  BitVector<64> y = BitVector<64>::FromInt(0);
-  BitVector<64> zero = BitVector<64>::FromInt(0);
+  BitVector<32> x = BitVector<32>::FromInt(0);
+  BitVector<32> y = BitVector<32>::FromInt(0);
+  BitVector<32> product = BitVector<32>::FromInt(36);
   ConstraintProblem problem(
       ARunOfFourNodes(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
   const std::int64_t tx = TermOf(problem, x, kRand);
   const std::int64_t ty = TermOf(problem, y, kRand);
   problem.Require(problem.Equal(
-      problem.BitwiseAnd(tx, ty),
-      problem.Constant(&zero, TypeOf<BitVector<64>>())));
+      problem.Multiply(tx, ty),
+      problem.Constant(&product, TypeOf<BitVector<32>>())));
   try {
     std::ignore = problem.Solve();
     ADD_FAILURE() << "the call drew without stopping";
@@ -586,7 +596,7 @@ TEST(ConstraintProblemTest, AnOrderingOfBitsChoosesOnlyThoseBitsFirst) {
     const std::int64_t d_zero = problem.Equal(td, tz);
     for (const std::int64_t bit : {0, 1}) {
       problem.Require(problem.LogicalOr(
-          problem.LogicalNot(problem.Slice(tv, bit, 1)), d_zero));
+          problem.LogicalNot(BitsFrom(problem, tv, bit, 1)), d_zero));
     }
     problem.SolveBefore(Bits(problem, v, 0, 1), Whole(problem, d));
     ASSERT_TRUE(problem.Solve());
@@ -597,6 +607,56 @@ TEST(ConstraintProblemTest, AnOrderingOfBitsChoosesOnlyThoseBitsFirst) {
   EXPECT_GT(low_set, 900);
   EXPECT_LT(low_set, 1100);
   EXPECT_LT(high_alone, 40);
+}
+
+// Two orderings that name two bits of one variable choose those two first and
+// leave the bit between them with the last set, whether they are stated before
+// the constraint reading the variable whole or after it, since LRM 18.5.9 gives
+// an ordering the same force wherever it is written. Under `v == 0 || d == 0`
+// each named bit is set half the time, and the bit between almost never where
+// neither is.
+TEST(ConstraintProblemTest, OrderingsOfTwoBitsHoldWhereverTheyAreStated) {
+  constexpr int kDraws = 2000;
+  for (const bool orderings_first : {true, false}) {
+    DrawRng rng{RandomSeed{44}};
+    int low_set = 0;
+    int both_set = 0;
+    int between_alone = 0;
+    for (int i = 0; i < kDraws; ++i) {
+      BitVector<3> v = BitVector<3>::FromInt(0);
+      BitVector<8> d = BitVector<8>::FromInt(0);
+      BitVector<3> no_bits = BitVector<3>::FromInt(0);
+      BitVector<8> zero = BitVector<8>::FromInt(0);
+      ConstraintProblem problem(
+          TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
+      const std::int64_t tv = TermOf(problem, v, kRand);
+      const std::int64_t td = TermOf(problem, d, kRand);
+      const auto order = [&] {
+        problem.SolveBefore(Bits(problem, v, 0, 1), Whole(problem, d));
+        problem.SolveBefore(Bits(problem, v, 2, 1), Whole(problem, d));
+      };
+      if (orderings_first) {
+        order();
+      }
+      problem.Require(problem.LogicalOr(
+          problem.Equal(tv, problem.Constant(&no_bits, TypeOf<BitVector<3>>())),
+          problem.Equal(td, problem.Constant(&zero, TypeOf<BitVector<8>>()))));
+      if (!orderings_first) {
+        order();
+      }
+      ASSERT_TRUE(problem.Solve());
+      problem.Commit();
+      EXPECT_TRUE(v.ToInt64() == 0 || d.ToInt64() == 0);
+      low_set += static_cast<int>((v.ToInt64() & 1) != 0);
+      both_set += static_cast<int>((v.ToInt64() & 5) == 5);
+      between_alone += static_cast<int>(v.ToInt64() == 2);
+    }
+    EXPECT_GT(low_set, 900) << orderings_first;
+    EXPECT_LT(low_set, 1100) << orderings_first;
+    EXPECT_GT(both_set, 400) << orderings_first;
+    EXPECT_LT(both_set, 600) << orderings_first;
+    EXPECT_LT(between_alone, 20) << orderings_first;
+  }
 }
 
 // LRM 18.5.9: a variable ordered only before one that is chosen late is
@@ -626,7 +686,7 @@ TEST(ConstraintProblemTest, APartlyOrderedVariableIsChosenAsLateAsItCanBe) {
     problem.Require(problem.LogicalOr(problem.LogicalNot(ta), d_zero));
     problem.Require(problem.LogicalOr(problem.LogicalNot(tc), d_zero));
     problem.Require(problem.Equal(tb, ta));
-    problem.Require(problem.Equal(te, problem.Slice(td, 0, 1)));
+    problem.Require(problem.Equal(te, BitsFrom(problem, td, 0, 1)));
     problem.SolveBefore(Whole(problem, c), Whole(problem, d));
     problem.SolveBefore(Whole(problem, d), Whole(problem, e));
     problem.SolveBefore(Whole(problem, a), Whole(problem, b));
@@ -733,7 +793,7 @@ TEST(ConstraintProblemTest, APositionReadFromBitsAListingHoldsIsHeld) {
     problem.HoldWhatIsNotChosen();
     const std::int64_t tk = problem.Named(Lent(k), &k, TypeOf<BitVector<4>>());
     problem.SolveBefore(
-        BitAt(problem, v, problem.Slice(tk, from_chosen ? 0 : 2, 2)),
+        BitAt(problem, v, BitsFrom(problem, tk, from_chosen ? 0 : 2, 2)),
         Whole(problem, d));
     if (from_chosen) {
       EXPECT_THROW(std::ignore = problem.Solve(), lyra::SimulationError);

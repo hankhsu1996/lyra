@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <span>
 #include <unordered_map>
 #include <utility>
 #include <variant>
@@ -84,15 +83,6 @@ auto ConstraintCircuit::Ite(
     return then_bit;
   }
   return Or(And(condition, then_bit), And(condition.Negated(), else_bit));
-}
-
-auto ConstraintCircuit::Constant(const std::vector<bool>& bits) -> CircuitBits {
-  CircuitBits out;
-  out.reserve(bits.size());
-  for (const bool bit : bits) {
-    out.push_back(bit ? kTrueLiteral : kFalseLiteral);
-  }
-  return out;
 }
 
 auto ConstraintCircuit::Resize(
@@ -242,7 +232,7 @@ auto DivideAndRemainder(
   const CircuitBits a_magnitude = c.Select(a_negative, c.Neg(a), a);
   const CircuitBits b_magnitude = c.Select(b_negative, c.Neg(b), b);
   const DivRem magnitude = UnsignedDivRem(c, a_magnitude, b_magnitude);
-  // LRM 11.4.2: a quotient truncates toward zero, and a remainder takes the
+  // LRM 11.4.3: a quotient truncates toward zero, and a remainder takes the
   // sign of the first operand.
   const CircuitBits quotient = c.Select(
       c.Xor(a_negative, b_negative), c.Neg(magnitude.quotient),
@@ -335,26 +325,10 @@ auto ConstraintCircuit::Less(
   return less;
 }
 
-auto ConstraintCircuit::ReduceAnd(const CircuitBits& a) -> CircuitLiteral {
-  CircuitLiteral out = kTrueLiteral;
-  for (const CircuitLiteral bit : a) {
-    out = And(out, bit);
-  }
-  return out;
-}
-
 auto ConstraintCircuit::ReduceOr(const CircuitBits& a) -> CircuitLiteral {
   CircuitLiteral out = kFalseLiteral;
   for (const CircuitLiteral bit : a) {
     out = Or(out, bit);
-  }
-  return out;
-}
-
-auto ConstraintCircuit::ReduceXor(const CircuitBits& a) -> CircuitLiteral {
-  CircuitLiteral out = kFalseLiteral;
-  for (const CircuitLiteral bit : a) {
-    out = Xor(out, bit);
   }
   return out;
 }
@@ -466,35 +440,6 @@ auto ConstraintCircuit::ConjunctsOf(CircuitLiteral condition) const
     walk.push_back(gate->left);
   }
   return conjuncts;
-}
-
-auto ConstraintCircuit::Support(std::span<const CircuitLiteral> roots) const
-    -> std::vector<std::uint32_t> {
-  std::vector<bool> seen(nodes_.size(), false);
-  std::vector<std::uint32_t> stack;
-  std::vector<std::uint32_t> inputs;
-  for (const CircuitLiteral root : roots) {
-    stack.push_back(root.Node());
-  }
-  while (!stack.empty()) {
-    const std::uint32_t node = stack.back();
-    stack.pop_back();
-    if (node == 0 || seen[node]) {
-      continue;
-    }
-    seen[node] = true;
-    std::visit(
-        Overloaded{
-            [](const ConstantNode&) {},
-            [&](const PrimaryInput& input) { inputs.push_back(input.index); },
-            [&](const AndGate& gate) {
-              stack.push_back(gate.left.Node());
-              stack.push_back(gate.right.Node());
-            }},
-        nodes_[node]);
-  }
-  std::ranges::sort(inputs);
-  return inputs;
 }
 
 auto ConstraintCircuit::Evaluate(
