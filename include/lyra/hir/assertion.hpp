@@ -366,9 +366,9 @@ struct PropertyAbort {
 // An instance of a named property (LRM 16.12), entering its instantiation as
 // a sequence instance does. A recursive property's own instances enter the
 // instantiation they stand within, or where they stand under another clock, the
-// one of that clock (LRM 16.12.17); its Restriction 4 keeps the actuals
-// substituted along a recursion to finitely many, so the instantiations a
-// recursion enters are finitely many too.
+// one of that clock (LRM 16.12.17). So a recursion enters finitely many
+// instantiations, and one whose actuals never come round to an earlier step's
+// has no spelling here.
 struct PropertyInstance {
   PropertyInstantiationId instantiation;
   std::vector<LocalArgument> arguments;
