@@ -1,0 +1,2536 @@
+{
+ "base": "96aa6f7a33b475d87a486dd4cd2e5d6c85b7c71e",
+ "note_version": 1,
+ "results": {
+  "base": [
+   {
+    "backend": "llvm",
+    "case": "VeeR-EH1:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 161903338739.0,
+    "measure": "build",
+    "stages": {
+     "declare units": 495568390,
+     "emit LLVM IR": 9963603502,
+     "front end": 940073738,
+     "generate object": 104938357931,
+     "lower to HIR": 2772407039,
+     "lower to LIR": 6355324354,
+     "lower to MIR": 16131683794,
+     "rest": 20306319991
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "VeeR-EH1:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 2317910762.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "VeeR-EL2:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 186915130741.0,
+    "measure": "build",
+    "stages": {
+     "declare units": 1005345339,
+     "emit LLVM IR": 11427751961,
+     "front end": 1588888360,
+     "generate object": 118904400877,
+     "lower to HIR": 4489313398,
+     "lower to LIR": 7528281266,
+     "lower to MIR": 18393188528,
+     "rest": 23577961012
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "VeeR-EL2:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 6422545539.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "XuanTie-E902:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 79153739625.0,
+    "measure": "build",
+    "stages": {
+     "declare units": 849377701,
+     "emit LLVM IR": 5651493817,
+     "front end": 893267253,
+     "generate object": 43424269688,
+     "lower to HIR": 3001867681,
+     "lower to LIR": 3875667417,
+     "lower to MIR": 9492532078,
+     "rest": 11965263990
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "XuanTie-E902:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 4463510233.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "associative-array-int-key",
+    "family": "memory",
+    "instructions_per_unit": 2307699.5,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "associative-array-int-key",
+    "family": "memory",
+    "instructions_per_unit": 2317994.128205128,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "associative-array-string-key",
+    "family": "memory",
+    "instructions_per_unit": 4950505.666666667,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "associative-array-string-key",
+    "family": "memory",
+    "instructions_per_unit": 4984372.466666667,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "bounded-sum",
+    "family": "randomize",
+    "instructions_per_unit": 644952.7333333333,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 144,
+     "build diagrams": 0,
+     "solve besides": 237996,
+     "state constraints, and rest": 400417,
+     "write back": 6396
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "bounded-sum",
+    "family": "randomize",
+    "instructions_per_unit": 649620.1219512195,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 143,
+     "build diagrams": 0,
+     "solve besides": 246558,
+     "state constraints, and rest": 396874,
+     "write back": 6046
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "byte-array-16",
+    "family": "randomize",
+    "instructions_per_unit": 1243959.21875,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 2304,
+     "build diagrams": 0,
+     "solve besides": 546582,
+     "state constraints, and rest": 667560,
+     "write back": 27514
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "byte-array-16",
+    "family": "randomize",
+    "instructions_per_unit": 1273483.0566037735,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 2288,
+     "build diagrams": 0,
+     "solve besides": 552276,
+     "state constraints, and rest": 691935,
+     "write back": 26984
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "byte-array-64",
+    "family": "randomize",
+    "instructions_per_unit": 5419947.785714285,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 9216,
+     "build diagrams": 0,
+     "solve besides": 2681776,
+     "state constraints, and rest": 2619169,
+     "write back": 109786
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "byte-array-64",
+    "family": "randomize",
+    "instructions_per_unit": 5541212.961538462,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 9152,
+     "build diagrams": 0,
+     "solve besides": 2708102,
+     "state constraints, and rest": 2716287,
+     "write back": 107672
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "call-chain",
+    "family": "control-flow",
+    "instructions_per_unit": 69.99977728453794,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "call-chain",
+    "family": "control-flow",
+    "instructions_per_unit": 67.99973711117339,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "chained-array",
+    "family": "randomize",
+    "instructions_per_unit": 109852119.0,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 288,
+     "build diagrams": 2311168,
+     "solve besides": 101928492,
+     "state constraints, and rest": 5447300,
+     "write back": 164872
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "chained-array",
+    "family": "randomize",
+    "instructions_per_unit": 100286251.5,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 286,
+     "build diagrams": 2299606,
+     "solve besides": 92351886,
+     "state constraints, and rest": 5472739,
+     "write back": 161734
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "change-sub-dense",
+    "family": "scheduling",
+    "instructions_per_unit": 70452.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "change-sub-dense",
+    "family": "scheduling",
+    "instructions_per_unit": 67442.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "clock-pipeline",
+    "family": "scheduling",
+    "instructions_per_unit": 8672.330775134305,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "clock-pipeline",
+    "family": "scheduling",
+    "instructions_per_unit": 8344.371582507021,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "comb-reached-1-percent",
+    "family": "scheduling",
+    "instructions_per_unit": 6284.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "comb-reached-1-percent",
+    "family": "scheduling",
+    "instructions_per_unit": 6762.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "comb-reached-10-percent",
+    "family": "scheduling",
+    "instructions_per_unit": 40394.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "comb-reached-10-percent",
+    "family": "scheduling",
+    "instructions_per_unit": 45581.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "comb-reached-all",
+    "family": "scheduling",
+    "instructions_per_unit": 382256.70603015076,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "comb-reached-all",
+    "family": "scheduling",
+    "instructions_per_unit": 434509.70820668695,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "compute-block",
+    "family": "representative",
+    "instructions_per_unit": 190649.690515807,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "compute-block",
+    "family": "representative",
+    "instructions_per_unit": 152628.79270072991,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "concurrent-assertions",
+    "family": "scheduling",
+    "instructions_per_unit": 107701.90757470466,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "concurrent-assertions",
+    "family": "scheduling",
+    "instructions_per_unit": 107166.49931034482,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "delta-converge",
+    "family": "scheduling",
+    "instructions_per_unit": 35071.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "delta-converge",
+    "family": "scheduling",
+    "instructions_per_unit": 38877.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "dynamic-array-compare-early-mismatch",
+    "family": "memory",
+    "instructions_per_unit": 536.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "dynamic-array-compare-early-mismatch",
+    "family": "memory",
+    "instructions_per_unit": 469.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "dynamic-array-copy",
+    "family": "memory",
+    "instructions_per_unit": 48100.501369863014,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "dynamic-array-copy",
+    "family": "memory",
+    "instructions_per_unit": 10726.529838155346,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "dynamic-array-copy-string",
+    "family": "memory",
+    "instructions_per_unit": 2988306.272727273,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "dynamic-array-copy-string",
+    "family": "memory",
+    "instructions_per_unit": 2918708.606557377,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "dynamic-array-index",
+    "family": "memory",
+    "instructions_per_unit": 684064.8515625,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "dynamic-array-index",
+    "family": "memory",
+    "instructions_per_unit": 315426.1130136986,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "dynamic-array-resize",
+    "family": "memory",
+    "instructions_per_unit": 29796.01738617946,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "dynamic-array-resize",
+    "family": "memory",
+    "instructions_per_unit": 10984.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "edge-sub-dense",
+    "family": "scheduling",
+    "instructions_per_unit": 51204.99501402306,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "edge-sub-dense",
+    "family": "scheduling",
+    "instructions_per_unit": 45410.00412314459,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "fanout-comb",
+    "family": "scheduling",
+    "instructions_per_unit": 52373.032695652175,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "fanout-comb",
+    "family": "scheduling",
+    "instructions_per_unit": 62471.51595214357,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "fanout-nested",
+    "family": "scheduling",
+    "instructions_per_unit": 52692.93330622204,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "fanout-nested",
+    "family": "scheduling",
+    "instructions_per_unit": 61191.55768179333,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "free-fields",
+    "family": "randomize",
+    "instructions_per_unit": 84882.23950795949,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 632,
+     "build diagrams": 0,
+     "solve besides": 48947,
+     "state constraints, and rest": 27639,
+     "write back": 7665
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "free-fields",
+    "family": "randomize",
+    "instructions_per_unit": 84109.29331416247,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 628,
+     "build diagrams": 0,
+     "solve besides": 48427,
+     "state constraints, and rest": 27593,
+     "write back": 7462
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "generate-expand",
+    "family": "compile",
+    "instructions_per_unit": 1521451.578125,
+    "measure": "build",
+    "stages": {},
+    "status": "error"
+   },
+   {
+    "backend": "llvm",
+    "case": "generate-expand",
+    "family": "compile",
+    "instructions_per_unit": 1510677.359375,
+    "measure": "build",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "implied-fields",
+    "family": "randomize",
+    "instructions_per_unit": 310736.689453125,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 288,
+     "build diagrams": 0,
+     "solve besides": 100157,
+     "state constraints, and rest": 202626,
+     "write back": 7665
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "implied-fields",
+    "family": "randomize",
+    "instructions_per_unit": 322417.97040169133,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 286,
+     "build diagrams": 0,
+     "solve besides": 100373,
+     "state constraints, and rest": 214297,
+     "write back": 7462
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "inline-and-soft",
+    "family": "randomize",
+    "instructions_per_unit": 1174116.6811594204,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 38285,
+     "build diagrams": 573988,
+     "solve besides": 358716,
+     "state constraints, and rest": 195449,
+     "write back": 7679
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "inline-and-soft",
+    "family": "randomize",
+    "instructions_per_unit": 1185147.1614906832,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 38997,
+     "build diagrams": 573842,
+     "solve besides": 358351,
+     "state constraints, and rest": 206482,
+     "write back": 7476
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "level-wait",
+    "family": "scheduling",
+    "instructions_per_unit": 5602.799329025845,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "level-wait",
+    "family": "scheduling",
+    "instructions_per_unit": 5710.6971191709845,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "loop-bounded-by-a-parameter",
+    "family": "control-flow",
+    "instructions_per_unit": 15816.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "loop-bounded-by-a-parameter",
+    "family": "control-flow",
+    "instructions_per_unit": 3458.033226869977,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "loop-tight",
+    "family": "control-flow",
+    "instructions_per_unit": 250033.11138310895,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "loop-tight",
+    "family": "control-flow",
+    "instructions_per_unit": 250034.02911392404,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "many-continuous-assignments",
+    "family": "scheduling",
+    "instructions_per_unit": 979054.8848920864,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "many-continuous-assignments",
+    "family": "scheduling",
+    "instructions_per_unit": 1251388.0408163266,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "module-count",
+    "family": "compile",
+    "instructions_per_unit": 1482268.796875,
+    "measure": "build",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "module-count",
+    "family": "compile",
+    "instructions_per_unit": 1478450.765625,
+    "measure": "build",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "module-instances-1",
+    "family": "scheduling",
+    "instructions_per_unit": 7047.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "module-instances-1",
+    "family": "scheduling",
+    "instructions_per_unit": 7541.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "module-instances-1000",
+    "family": "scheduling",
+    "instructions_per_unit": 4677230.5,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "module-instances-1000",
+    "family": "scheduling",
+    "instructions_per_unit": 5169187.875,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "names-among-5",
+    "family": "lookup",
+    "instructions_per_unit": 13954.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "names-among-5",
+    "family": "lookup",
+    "instructions_per_unit": 14092.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "names-among-512",
+    "family": "lookup",
+    "instructions_per_unit": 14206.013677339135,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "names-among-512",
+    "family": "lookup",
+    "instructions_per_unit": 14295.011789816039,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "nba-heavy",
+    "family": "scheduling",
+    "instructions_per_unit": 14713.998830018385,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "nba-heavy",
+    "family": "scheduling",
+    "instructions_per_unit": 13274.9943600188,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "packed-array-read",
+    "family": "memory",
+    "instructions_per_unit": 81950.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "packed-array-read",
+    "family": "memory",
+    "instructions_per_unit": 66590.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "packed-array-write",
+    "family": "memory",
+    "instructions_per_unit": 240675.10970464136,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "packed-array-write",
+    "family": "memory",
+    "instructions_per_unit": 334365.11753731343,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "packed-bit-transpose",
+    "family": "memory",
+    "instructions_per_unit": 8626.592098238121,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "packed-bit-transpose",
+    "family": "memory",
+    "instructions_per_unit": 853.474965414494,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "packed-bitwise",
+    "family": "arithmetic",
+    "instructions_per_unit": 1138.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "packed-bitwise",
+    "family": "arithmetic",
+    "instructions_per_unit": 734.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "packed-slice-read",
+    "family": "memory",
+    "instructions_per_unit": 73757.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "packed-slice-read",
+    "family": "memory",
+    "instructions_per_unit": 75806.0050667895,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "packed-slice-write",
+    "family": "memory",
+    "instructions_per_unit": 233506.10143042912,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "packed-slice-write",
+    "family": "memory",
+    "instructions_per_unit": 334365.1168831169,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "partial-wait",
+    "family": "scheduling",
+    "instructions_per_unit": 4685.999095589258,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "partial-wait",
+    "family": "scheduling",
+    "instructions_per_unit": 4571.014394378688,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "port-chain",
+    "family": "scheduling",
+    "instructions_per_unit": 59231.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "port-chain",
+    "family": "scheduling",
+    "instructions_per_unit": 63101.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "queue-index",
+    "family": "memory",
+    "instructions_per_unit": 239650.10358056266,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "queue-index",
+    "family": "memory",
+    "instructions_per_unit": 175139.07829977627,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "queue-insert-delete",
+    "family": "memory",
+    "instructions_per_unit": 9649.74122530001,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "queue-insert-delete",
+    "family": "memory",
+    "instructions_per_unit": 7814.259477923501,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "queue-push-pop",
+    "family": "memory",
+    "instructions_per_unit": 247426.09289617487,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "queue-push-pop",
+    "family": "memory",
+    "instructions_per_unit": 194153.26338797814,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "queue-push-pop-string",
+    "family": "memory",
+    "instructions_per_unit": 1153657.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "queue-push-pop-string",
+    "family": "memory",
+    "instructions_per_unit": 1086012.3483870968,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "ranged-fields",
+    "family": "randomize",
+    "instructions_per_unit": 182027.22654155496,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 636,
+     "build diagrams": 0,
+     "solve besides": 88495,
+     "state constraints, and rest": 85231,
+     "write back": 7665
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "ranged-fields",
+    "family": "randomize",
+    "instructions_per_unit": 184536.57205882354,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 632,
+     "build diagrams": 0,
+     "solve besides": 88552,
+     "state constraints, and rest": 87891,
+     "write back": 7462
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "scalar-arith",
+    "family": "arithmetic",
+    "instructions_per_unit": 85.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "scalar-arith",
+    "family": "arithmetic",
+    "instructions_per_unit": 74.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "sized-array",
+    "family": "randomize",
+    "instructions_per_unit": 2091944.1463414633,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 1577,
+     "build diagrams": 476235,
+     "solve besides": 1226874,
+     "state constraints, and rest": 370396,
+     "write back": 16862
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "sized-array",
+    "family": "randomize",
+    "instructions_per_unit": 2093700.6341463414,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 1564,
+     "build diagrams": 476190,
+     "solve besides": 1221090,
+     "state constraints, and rest": 378319,
+     "write back": 16537
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "sliced-net",
+    "family": "scheduling",
+    "instructions_per_unit": 4802.4415420023015,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "sliced-net",
+    "family": "scheduling",
+    "instructions_per_unit": 4976.4390243902435,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "sparse-wakeup",
+    "family": "scheduling",
+    "instructions_per_unit": 3858.9148015614833,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "sparse-wakeup",
+    "family": "scheduling",
+    "instructions_per_unit": 3933.9017675380487,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "unpacked-array-compare",
+    "family": "memory",
+    "instructions_per_unit": 70742.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "unpacked-array-compare",
+    "family": "memory",
+    "instructions_per_unit": 23427.009579288027,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "unpacked-array-read",
+    "family": "memory",
+    "instructions_per_unit": 1376290.9452054794,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "unpacked-array-read",
+    "family": "memory",
+    "instructions_per_unit": 1081378.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "unpacked-array-write",
+    "family": "memory",
+    "instructions_per_unit": 2752548.375,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "unpacked-array-write",
+    "family": "memory",
+    "instructions_per_unit": 2621475.9104477614,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "weighted-fields",
+    "family": "randomize",
+    "instructions_per_unit": 1566692.1518987343,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 955154,
+     "build diagrams": 0,
+     "solve besides": 281662,
+     "state constraints, and rest": 322211,
+     "write back": 7665
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "weighted-fields",
+    "family": "randomize",
+    "instructions_per_unit": 1604119.0952380951,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 973648,
+     "build diagrams": 0,
+     "solve besides": 285108,
+     "state constraints, and rest": 337901,
+     "write back": 7462
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "wide-arith",
+    "family": "arithmetic",
+    "instructions_per_unit": 822.273152993731,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "wide-arith",
+    "family": "arithmetic",
+    "instructions_per_unit": 943.0898310282113,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   }
+  ],
+  "head": [
+   {
+    "backend": "llvm",
+    "case": "VeeR-EH1:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 161904497132.0,
+    "measure": "build",
+    "stages": {
+     "declare units": 495389858,
+     "emit LLVM IR": 9964318080,
+     "front end": 940120932,
+     "generate object": 104939100559,
+     "lower to HIR": 2771691522,
+     "lower to LIR": 6355639579,
+     "lower to MIR": 16130733154,
+     "rest": 20307503448
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "VeeR-EH1:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 2258066419.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "VeeR-EL2:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 186947834952.0,
+    "measure": "build",
+    "stages": {
+     "declare units": 1004873556,
+     "emit LLVM IR": 11424685691,
+     "front end": 1588885424,
+     "generate object": 118942179857,
+     "lower to HIR": 4487756828,
+     "lower to LIR": 7529061384,
+     "lower to MIR": 18392110463,
+     "rest": 23578281749
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "VeeR-EL2:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 6424116598.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "XuanTie-E902:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 79150666506.0,
+    "measure": "build",
+    "stages": {
+     "declare units": 849372049,
+     "emit LLVM IR": 5649715201,
+     "front end": 893262702,
+     "generate object": 43419444092,
+     "lower to HIR": 3001698680,
+     "lower to LIR": 3875268271,
+     "lower to MIR": 9489426787,
+     "rest": 11972478724
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "XuanTie-E902:default:hello",
+    "family": "designs",
+    "instructions_per_unit": 4448690443.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "associative-array-int-key",
+    "family": "memory",
+    "instructions_per_unit": 2293343.5,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "associative-array-int-key",
+    "family": "memory",
+    "instructions_per_unit": 2302615.128205128,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "associative-array-string-key",
+    "family": "memory",
+    "instructions_per_unit": 4933691.733333333,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "associative-array-string-key",
+    "family": "memory",
+    "instructions_per_unit": 4970390.333333333,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "bounded-sum",
+    "family": "randomize",
+    "instructions_per_unit": 644942.8555555556,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 144,
+     "build diagrams": 0,
+     "solve besides": 237997,
+     "state constraints, and rest": 400406,
+     "write back": 6396
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "bounded-sum",
+    "family": "randomize",
+    "instructions_per_unit": 649611.2829268293,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 143,
+     "build diagrams": 0,
+     "solve besides": 246559,
+     "state constraints, and rest": 396864,
+     "write back": 6046
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "byte-array-16",
+    "family": "randomize",
+    "instructions_per_unit": 1243987.65625,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 2304,
+     "build diagrams": 0,
+     "solve besides": 546621,
+     "state constraints, and rest": 667549,
+     "write back": 27514
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "byte-array-16",
+    "family": "randomize",
+    "instructions_per_unit": 1273481.9811320754,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 2288,
+     "build diagrams": 0,
+     "solve besides": 552268,
+     "state constraints, and rest": 691942,
+     "write back": 26984
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "byte-array-64",
+    "family": "randomize",
+    "instructions_per_unit": 5420034.357142857,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 9216,
+     "build diagrams": 0,
+     "solve besides": 2681875,
+     "state constraints, and rest": 2619158,
+     "write back": 109786
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "byte-array-64",
+    "family": "randomize",
+    "instructions_per_unit": 5541132.269230769,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 9152,
+     "build diagrams": 0,
+     "solve besides": 2708014,
+     "state constraints, and rest": 2716294,
+     "write back": 107672
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "call-chain",
+    "family": "control-flow",
+    "instructions_per_unit": 65.99975960870762,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "call-chain",
+    "family": "control-flow",
+    "instructions_per_unit": 63.999719244942455,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "chained-array",
+    "family": "randomize",
+    "instructions_per_unit": 109851805.0,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 288,
+     "build diagrams": 2310860,
+     "solve besides": 101928492,
+     "state constraints, and rest": 5447294,
+     "write back": 164872
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "chained-array",
+    "family": "randomize",
+    "instructions_per_unit": 100286068.5,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 286,
+     "build diagrams": 2299432,
+     "solve besides": 92351886,
+     "state constraints, and rest": 5472731,
+     "write back": 161734
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "change-sub-dense",
+    "family": "scheduling",
+    "instructions_per_unit": 71388.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "change-sub-dense",
+    "family": "scheduling",
+    "instructions_per_unit": 68370.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "clock-pipeline",
+    "family": "scheduling",
+    "instructions_per_unit": 8700.912407265285,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "clock-pipeline",
+    "family": "scheduling",
+    "instructions_per_unit": 8382.952370034964,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "comb-reached-1-percent",
+    "family": "scheduling",
+    "instructions_per_unit": 6297.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "comb-reached-1-percent",
+    "family": "scheduling",
+    "instructions_per_unit": 6775.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "comb-reached-10-percent",
+    "family": "scheduling",
+    "instructions_per_unit": 40443.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "comb-reached-10-percent",
+    "family": "scheduling",
+    "instructions_per_unit": 45720.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "comb-reached-all",
+    "family": "scheduling",
+    "instructions_per_unit": 382665.6859296482,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "comb-reached-all",
+    "family": "scheduling",
+    "instructions_per_unit": 435908.6838905775,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "compute-block",
+    "family": "representative",
+    "instructions_per_unit": 182966.29783693844,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "compute-block",
+    "family": "representative",
+    "instructions_per_unit": 141357.7722627737,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "concurrent-assertions",
+    "family": "scheduling",
+    "instructions_per_unit": 108468.13759555247,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "concurrent-assertions",
+    "family": "scheduling",
+    "instructions_per_unit": 108729.49931034482,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "delta-converge",
+    "family": "scheduling",
+    "instructions_per_unit": 34617.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "delta-converge",
+    "family": "scheduling",
+    "instructions_per_unit": 38623.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "dynamic-array-compare-early-mismatch",
+    "family": "memory",
+    "instructions_per_unit": 530.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "dynamic-array-compare-early-mismatch",
+    "family": "memory",
+    "instructions_per_unit": 464.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "dynamic-array-copy",
+    "family": "memory",
+    "instructions_per_unit": 48090.501369863014,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "dynamic-array-copy",
+    "family": "memory",
+    "instructions_per_unit": 10701.529838155346,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "dynamic-array-copy-string",
+    "family": "memory",
+    "instructions_per_unit": 2988002.8181818184,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "dynamic-array-copy-string",
+    "family": "memory",
+    "instructions_per_unit": 2909838.950819672,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "dynamic-array-index",
+    "family": "memory",
+    "instructions_per_unit": 655386.8515625,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "dynamic-array-index",
+    "family": "memory",
+    "instructions_per_unit": 278556.1746575342,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "dynamic-array-resize",
+    "family": "memory",
+    "instructions_per_unit": 29786.019448946514,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "dynamic-array-resize",
+    "family": "memory",
+    "instructions_per_unit": 10979.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "edge-sub-dense",
+    "family": "scheduling",
+    "instructions_per_unit": 51347.99501402306,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "edge-sub-dense",
+    "family": "scheduling",
+    "instructions_per_unit": 45931.00412314459,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "fanout-comb",
+    "family": "scheduling",
+    "instructions_per_unit": 52212.964173913046,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "fanout-comb",
+    "family": "scheduling",
+    "instructions_per_unit": 62741.82901296112,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "fanout-nested",
+    "family": "scheduling",
+    "instructions_per_unit": 52468.86295241968,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "fanout-nested",
+    "family": "scheduling",
+    "instructions_per_unit": 61461.87315472936,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "free-fields",
+    "family": "randomize",
+    "instructions_per_unit": 84874.98625180898,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 632,
+     "build diagrams": 0,
+     "solve besides": 48943,
+     "state constraints, and rest": 27635,
+     "write back": 7665
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "free-fields",
+    "family": "randomize",
+    "instructions_per_unit": 84103.03810208483,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 628,
+     "build diagrams": 0,
+     "solve besides": 48423,
+     "state constraints, and rest": 27590,
+     "write back": 7462
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "generate-expand",
+    "family": "compile",
+    "instructions_per_unit": 1519605.140625,
+    "measure": "build",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "generate-expand",
+    "family": "compile",
+    "instructions_per_unit": 1513753.34375,
+    "measure": "build",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "implied-fields",
+    "family": "randomize",
+    "instructions_per_unit": 310744.658203125,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 288,
+     "build diagrams": 0,
+     "solve besides": 100169,
+     "state constraints, and rest": 202622,
+     "write back": 7665
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "implied-fields",
+    "family": "randomize",
+    "instructions_per_unit": 322426.9661733615,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 286,
+     "build diagrams": 0,
+     "solve besides": 100385,
+     "state constraints, and rest": 214294,
+     "write back": 7462
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "inline-and-soft",
+    "family": "randomize",
+    "instructions_per_unit": 1174164.0144927537,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 38339,
+     "build diagrams": 573988,
+     "solve besides": 358715,
+     "state constraints, and rest": 195443,
+     "write back": 7679
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "inline-and-soft",
+    "family": "randomize",
+    "instructions_per_unit": 1185194.4782608696,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 39051,
+     "build diagrams": 573842,
+     "solve besides": 358350,
+     "state constraints, and rest": 206476,
+     "write back": 7476
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "level-wait",
+    "family": "scheduling",
+    "instructions_per_unit": 5584.3003230616305,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "level-wait",
+    "family": "scheduling",
+    "instructions_per_unit": 5693.200538860104,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "loop-bounded-by-a-parameter",
+    "family": "control-flow",
+    "instructions_per_unit": 15800.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "loop-bounded-by-a-parameter",
+    "family": "control-flow",
+    "instructions_per_unit": 3446.033226869977,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "loop-tight",
+    "family": "control-flow",
+    "instructions_per_unit": 210026.1064871481,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "loop-tight",
+    "family": "control-flow",
+    "instructions_per_unit": 210028.03544303798,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "many-continuous-assignments",
+    "family": "scheduling",
+    "instructions_per_unit": 973941.8848920864,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "many-continuous-assignments",
+    "family": "scheduling",
+    "instructions_per_unit": 1250874.8979591837,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "module-count",
+    "family": "compile",
+    "instructions_per_unit": 1475381.578125,
+    "measure": "build",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "module-count",
+    "family": "compile",
+    "instructions_per_unit": 1477553.796875,
+    "measure": "build",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "module-instances-1",
+    "family": "scheduling",
+    "instructions_per_unit": 7072.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "module-instances-1",
+    "family": "scheduling",
+    "instructions_per_unit": 7563.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "module-instances-1000",
+    "family": "scheduling",
+    "instructions_per_unit": 4691237.75,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "module-instances-1000",
+    "family": "scheduling",
+    "instructions_per_unit": 5192188.625,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "names-among-5",
+    "family": "lookup",
+    "instructions_per_unit": 13954.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "names-among-5",
+    "family": "lookup",
+    "instructions_per_unit": 14096.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "names-among-512",
+    "family": "lookup",
+    "instructions_per_unit": 14206.012226712257,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "names-among-512",
+    "family": "lookup",
+    "instructions_per_unit": 14295.01321272487,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "nba-heavy",
+    "family": "scheduling",
+    "instructions_per_unit": 14759.998830018385,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "nba-heavy",
+    "family": "scheduling",
+    "instructions_per_unit": 13379.9943600188,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "packed-array-read",
+    "family": "memory",
+    "instructions_per_unit": 75800.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "packed-array-read",
+    "family": "memory",
+    "instructions_per_unit": 62488.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "packed-array-write",
+    "family": "memory",
+    "instructions_per_unit": 236572.09001406468,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "packed-array-write",
+    "family": "memory",
+    "instructions_per_unit": 329239.1436567164,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "packed-bit-transpose",
+    "family": "memory",
+    "instructions_per_unit": 8613.592098238121,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "packed-bit-transpose",
+    "family": "memory",
+    "instructions_per_unit": 855.474965414494,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "packed-bitwise",
+    "family": "arithmetic",
+    "instructions_per_unit": 1133.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "packed-bitwise",
+    "family": "arithmetic",
+    "instructions_per_unit": 724.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "packed-slice-read",
+    "family": "memory",
+    "instructions_per_unit": 67606.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "packed-slice-read",
+    "family": "memory",
+    "instructions_per_unit": 71704.0050667895,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "packed-slice-write",
+    "family": "memory",
+    "instructions_per_unit": 229403.0832249675,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "packed-slice-write",
+    "family": "memory",
+    "instructions_per_unit": 329239.14285714284,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "partial-wait",
+    "family": "scheduling",
+    "instructions_per_unit": 4698.999095589258,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "partial-wait",
+    "family": "scheduling",
+    "instructions_per_unit": 4585.014394378688,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "port-chain",
+    "family": "scheduling",
+    "instructions_per_unit": 59001.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "port-chain",
+    "family": "scheduling",
+    "instructions_per_unit": 63071.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "queue-index",
+    "family": "memory",
+    "instructions_per_unit": 238619.10997442456,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "queue-index",
+    "family": "memory",
+    "instructions_per_unit": 165916.06263982103,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "queue-insert-delete",
+    "family": "memory",
+    "instructions_per_unit": 9642.74122530001,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "queue-insert-delete",
+    "family": "memory",
+    "instructions_per_unit": 7800.259477923501,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "queue-push-pop",
+    "family": "memory",
+    "instructions_per_unit": 240248.0737704918,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "queue-push-pop",
+    "family": "memory",
+    "instructions_per_unit": 185949.2786885246,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "queue-push-pop-string",
+    "family": "memory",
+    "instructions_per_unit": 1142380.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "queue-push-pop-string",
+    "family": "memory",
+    "instructions_per_unit": 1074736.3483870968,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "ranged-fields",
+    "family": "randomize",
+    "instructions_per_unit": 182026.24262734584,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 636,
+     "build diagrams": 0,
+     "solve besides": 88498,
+     "state constraints, and rest": 85227,
+     "write back": 7665
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "ranged-fields",
+    "family": "randomize",
+    "instructions_per_unit": 184536.55147058822,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 632,
+     "build diagrams": 0,
+     "solve besides": 88555,
+     "state constraints, and rest": 87888,
+     "write back": 7462
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "scalar-arith",
+    "family": "arithmetic",
+    "instructions_per_unit": 75.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "scalar-arith",
+    "family": "arithmetic",
+    "instructions_per_unit": 64.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "sized-array",
+    "family": "randomize",
+    "instructions_per_unit": 2091962.7073170731,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 1577,
+     "build diagrams": 476236,
+     "solve besides": 1226888,
+     "state constraints, and rest": 370401,
+     "write back": 16862
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "sized-array",
+    "family": "randomize",
+    "instructions_per_unit": 2093704.1463414633,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 1564,
+     "build diagrams": 476189,
+     "solve besides": 1221104,
+     "state constraints, and rest": 378310,
+     "write back": 16537
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "sliced-net",
+    "family": "scheduling",
+    "instructions_per_unit": 4814.4415420023015,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "sliced-net",
+    "family": "scheduling",
+    "instructions_per_unit": 4985.4390243902435,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "sparse-wakeup",
+    "family": "scheduling",
+    "instructions_per_unit": 3869.414573845153,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "sparse-wakeup",
+    "family": "scheduling",
+    "instructions_per_unit": 3938.9018644779785,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "unpacked-array-compare",
+    "family": "memory",
+    "instructions_per_unit": 70736.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "unpacked-array-compare",
+    "family": "memory",
+    "instructions_per_unit": 23406.01488673139,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "unpacked-array-read",
+    "family": "memory",
+    "instructions_per_unit": 1245212.9452054794,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "unpacked-array-read",
+    "family": "memory",
+    "instructions_per_unit": 950300.0,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "unpacked-array-write",
+    "family": "memory",
+    "instructions_per_unit": 2523166.15625,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "unpacked-array-write",
+    "family": "memory",
+    "instructions_per_unit": 2490397.2985074627,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "weighted-fields",
+    "family": "randomize",
+    "instructions_per_unit": 1566869.8987341772,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 955351,
+     "build diagrams": 0,
+     "solve besides": 281661,
+     "state constraints, and rest": 322193,
+     "write back": 7665
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "weighted-fields",
+    "family": "randomize",
+    "instructions_per_unit": 1604189.650793651,
+    "measure": "run",
+    "stages": {
+     "ask the SAT solver": 973737,
+     "build diagrams": 0,
+     "solve besides": 285107,
+     "state constraints, and rest": 337883,
+     "write back": 7462
+    },
+    "status": "ok"
+   },
+   {
+    "backend": "cpp",
+    "case": "wide-arith",
+    "family": "arithmetic",
+    "instructions_per_unit": 810.1522815801115,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   },
+   {
+    "backend": "llvm",
+    "case": "wide-arith",
+    "family": "arithmetic",
+    "instructions_per_unit": 930.9061984519731,
+    "measure": "run",
+    "stages": {},
+    "status": "ok"
+   }
+  ]
+ }
+}
