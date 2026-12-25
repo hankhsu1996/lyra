@@ -1252,6 +1252,13 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .takes_the_runtime_handle = true,
           .takes_the_location = false,
           .callables = {kStartedStatic}};
+    case BuiltinFn::kSubmitNbaOnceDue:
+      return {
+          .name = "submit_nba_once_due",
+          .declaration = Method{"SubmitNbaOnceDue"},
+          .takes_the_runtime_handle = true,
+          .takes_the_location = false,
+          .callables = {kStartedStatic, kEffectFnOnceStatic}};
     case BuiltinFn::kRunObserving:
       return {
           .name = "run_observing",
@@ -1259,12 +1266,6 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .takes_the_runtime_handle = true,
           .takes_the_location = false,
           .callables = {kStartedStatic}};
-    case BuiltinFn::kResumeInNbaRegion:
-      return {
-          .name = "resume_in_nba_region",
-          .declaration = RuntimeFunction("ResumeInNbaRegion"),
-          .builds_wait = LibraryDecl::kNbaRegionWait,
-          .takes_the_location = false};
     case BuiltinFn::kResumeInRegionAfter:
       return {
           .name = "resume_in_region_after",

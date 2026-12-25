@@ -237,7 +237,7 @@ constexpr std::array<std::string_view, 14> kFoldedByTheWritePath = {
     // which a store of a cell one was ever begun over asks, and what the
     // takeovers of such a cell are reached through.
     "lyra::runtime::VariableCell::OverridesWrites() const",
-    "lyra::runtime::VariableCell::TakeoversBegun() const",
+    "lyra::runtime::Observable::TakeoversBegun() const",
     // Asked by every give of a net's driver, whether the net has a name to
     // resolve under; a net with none, which is most of them, lays what it was
     // given over every position it has.

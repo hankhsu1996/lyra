@@ -5044,6 +5044,18 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
       "    #0;\n"
       "  end\n"
       "endmodule\n");
+  // `a` changes 100 times once the force of it has ended, and each is told.
+  WriteFile(
+      dir / "forced.sv",
+      "module Test;\n"
+      "  logic a = 0, b;\n"
+      "  always_comb b = ~a;\n"
+      "  initial begin\n"
+      "    #1 force a = 1;\n"
+      "    #1 release a;\n"
+      "    repeat (100) #1 a = ~a;\n"
+      "  end\n"
+      "endmodule\n");
   // A change of a clock is an event only for the waits on the edge it is (LRM
   // 9.4.2), so it reaches those and no other: `a` has waits on both of its
   // edges, `b` only on its rise.
@@ -5110,6 +5122,14 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   ASSERT_TRUE(chain.contains("work")) << chain.dump(2);
   EXPECT_EQ(chain["work"].value("Active executions run again", -1), 0)
       << chain.dump(2);
+
+  const std::filesystem::path forced_file = dir / "forced.json";
+  const auto forced = run("forced.sv", forced_file.string());
+  ASSERT_THAT(forced, ExitedWithCode(0))
+      << forced.stdout_text << forced.stderr_text;
+  const nlohmann::json forced_stats = ReadJson(forced_file);
+  EXPECT_GE(forced_stats["work"].value("changes told", 0), 100)
+      << forced_stats.dump(2);
 
   const std::filesystem::path ordered_file = dir / "ordered.json";
   const auto ordered = run("ordered.sv", ordered_file.string());

@@ -869,17 +869,17 @@ auto lyra_rt_region_effects_after_real(
 // it held (LRM 14.16.2).
 auto lyra_rt_pass_end_effects(void* runtime) -> void*;
 
-// The NBA commit of an effect carrying an event control (LRM 9.4.5, 15.5.1),
-// which cannot name its slot where the statement is reached. What crosses is
-// the execution that waits for the event and then makes the commit in whichever
-// slot it landed in: an execution the building body made in its own frame,
-// taken the way a fork branch is. It runs apart from every lineage, being an
-// update the standard makes no process of.
-void lyra_rt_run_detached(void* runtime, void* carrier);
+// What a statement leaves going that the standard makes no process of, run
+// apart from every lineage (LRM 9.6.1, 9.6.3): an execution the building body
+// made in its own frame, taken the way a fork branch is.
+void lyra_rt_run_detached(void* runtime, void* started);
 
-// The wait for the region that update is due in, which the carrier stops at
-// once the event has named the slot (LRM 4.4.2.4).
-auto lyra_rt_resume_in_nba_region(void* out) -> void*;
+// An update carrying an event control (LRM 9.4.5, 15.5.1), which cannot name
+// its slot where the statement is reached: `update`, the closure of it in a
+// box, lands in the NBA region of the slot `due` ends in, in the order the
+// statements ran (LRM 4.6). `due` is an execution as above, waiting out the
+// control.
+void lyra_rt_submit_nba_once_due(void* runtime, void* due, void* update);
 
 // The wait for `region` itself of the slot `duration` steps of the waiting
 // scope's time unit away: where a synchronous drive stops once its clocking
@@ -3058,7 +3058,6 @@ void lyra_rt_trigger_destroy(void* object);
 void lyra_rt_observation_destroy(void* object);
 void lyra_rt_access_report_destroy(void* object);
 void lyra_rt_delay_wait_destroy(void* object);
-void lyra_rt_nba_region_wait_destroy(void* object);
 void lyra_rt_named_region_wait_destroy(void* object);
 void lyra_rt_join_wait_destroy(void* object);
 void lyra_rt_wait_fork_wait_destroy(void* object);

@@ -7,8 +7,8 @@ pulls executions from time-slot region queues and runs each; it runs until it st
 whichever queue its own wait chose. Deferred effects (`<=` writes, `$strobe` prints) are not yields:
 the execution makes a closure of its inputs in the run's storage for effects, keeps it in the region
 it is due in, and continues running. The engine invokes those closures when their owning region
-runs, and where the slot to run in is not yet knowable, what is handed over is an execution that
-finds it.
+runs, in the order the statements making them ran, and where the slot to run in is not yet knowable,
+an execution that finds it is handed over with the closure.
 
 This doc covers the engine and what an execution waits for: the process model, what a wait watches
 and what a write tells it, region structure, deferred work, how a run ends, what a run counts of its
@@ -334,58 +334,69 @@ the union, and a character's write reports the string. A written path is therefo
 watched path it can change, and the walk reaches every wait the write can affect.
 
 Nearly every wait puts something in a queue whenever the whole variable changes, with nothing asked
--- a reaction, or the update of what an object's carried drives give -- so where those are every
-wait a place has, all placed into one queue, the place keeps them in a list of their own and nothing
-more. A write that changes the value then overwrites it where it is and walks that list, placing
-each that is not already queued and asking nothing, as an async runtime's change notification
-compares and writes in place and notifies with no value.
+-- a reaction, or the update of what an object's carried drives give -- so a place keeps those, all
+placed into one queue, in a list of their own, whatever else observes it. A write that changes the
+value walks that list, placing each that is not already queued and asking nothing, and where the
+list is all the place has, it overwrites the value where it is, as an async runtime's change
+notification compares and writes in place and notifies with no value. So an observer of a rarer kind
+costs what telling it takes, and adds nothing to what each wait of the list costs.
 
 **A whole write asks three questions, each of the one thing that answers it: whether something else
 decides the value the variable shows, whether that value changes, and who is told that it did.** The
 first comes first, because what a continuous driver gives beneath a takeover is kept, and shown once
 released, though it equals what the variable shows (LRM 10.6.2), so a compare made before it would
 lose the value ([`net_resolution.md`](net_resolution.md)). The order of the other two is a cost and
-never a result. What observes a variable and what decides its value are therefore kept apart:
-beginning or ending a takeover never changes how waits are kept, and a further kind of observer
-changes nothing in a force, a release or a driver's write. _Serves LRM 4.3, whose update event is a
-change of the value a variable shows, whichever source gave it._
+never a result. Beginning or ending a takeover never changes which waits are told, and a further
+kind of observer changes nothing in a force, a release or a driver's write. _Serves LRM 4.3, whose
+update event is a change of the value a variable shows, whichever source gave it._
 
-Whether anything at all observes the place is one word beside the value, so every write asks that
-before it compares, however it reaches the place -- a whole write, a write into a part in progress,
-a write through a reference. Where nothing does, the write is the steps to its part and the store:
-it keeps nothing and tells nothing, as a borrow guard whose flag says no borrow is out is a test and
-a store (Rust's `RefCell::borrow_mut`), and as LLVM tests `HasValueHandle` before it tells any
-handle of a value. Where something does, who exactly is told may lie elsewhere, and most writes of a
-large design give a variable the value it already holds, so what reads less comes first: a value
-that lies in the variable at a bounded size is compared, and an equal write ends having read the
-variable alone; a value held as words of a run-time width, or laid out by its type, whose compare
-costs its size, is compared only once someone is known to be told. A write of a part asks what
-observes the variable as it opens, since what a sampled read or a per-interval observer is answered
-from has to be kept before the part is modified. The test stands where the write is made, so each
-target has the library's answer to it written there rather than called: the C++ backend by the
-library's own templates, the execution backend by the library's entries, which an optimized build
-with the library's bodies in reach inlines.
+**A place with nothing attached to it is its value and one word, and a write of it is a store.**
+Whatever makes a write more than that -- a wait, a sampled read, a takeover -- is reached through
+the word, so every write asks the word before anything else, however it reaches the place -- a whole
+write, a write into a part in progress, a write through a reference -- and what is rare takes
+nothing from a place without it. Where the word is zero the write is the steps to its part and the
+store: it keeps nothing and tells nothing, as a borrow guard whose flag says no borrow is out is a
+test and a store (Rust's `RefCell::borrow_mut`), and as LLVM tests `HasValueHandle` before it tells
+any handle of a value. The low bits of the word say what the rest of it is, as Rust's `Once` and
+`RwLock` keep their state in the low bits of the pointer to their waiters: the head of the list
+above, or a record of everything attached, and whether a takeover was ever begun, which a write asks
+before it compares. That bit is set once and never cleared, since whether one overrides a write now
+is the takeovers' own to answer, in one place. Where something is attached, who exactly is told may
+lie elsewhere, and most writes of a large design give a variable the value it already holds, so what
+reads less comes first: a value that lies in the variable at a bounded size is compared, and an
+equal write ends having read the variable alone; a value held as words of a run-time width, or laid
+out by its type, whose compare costs its size, is compared only once someone is known to be told. A
+write of a part asks what observes the variable as it opens, since what a sampled read or a
+per-interval observer is answered from has to be kept before the part is modified. The test stands
+where the write is made, so each target has the library's answer to it written there rather than
+called: the C++ backend by the library's own templates, the execution backend by the library's
+entries, which an optimized build with the library's bodies in reach inlines.
 
 The update stands first in the list, as it runs first, so the walk places it ahead in the queue,
 then links the reactions it wakes onto the back one after another and closes the queue once, at its
 end; a kernel's wait queue keeps its priority entries at the head for the same single walk. The
-tree, the originals a per-interval observer is told from and what a sampled read answers from are
-made together the first time any of them is needed, and the waits on the list then join the tree at
-its root, ahead of whatever enrols after them. A part keeps its waits apart by what each waits for
--- any change of the part, or a posedge, a negedge or either edge of its least significant bit (LRM
-9.4.2) -- as a signal keeps an event for each, and a change visits the waits for an edge only where
-that bit made it. An edge wait is enrolled on the part its control names, and the rule that it reads
-that part's least significant bit is applied once per part, as a change is told to it. Where a
-select reaches below what it selects within, that bit lies outside the storage, where no write moves
-it (LRM 11.5.1), so the wait is enrolled on none of the part, which is settled with the part's other
-numbers. A write tells part by part -- each part holding the one written, that part, its ranges, the
-parts inside it -- and each wait keeps when it enrolled, so the waits a change visits at one part
-are told in that order whatever each waits for, the update of what an object's drives give ahead of
-them all. The order across parts is the tool's to choose (LRM 4.7). So a change costs a constant at
-each part that holds waits and one for each wait it visits: whether a wait for an edge is visited is
-a test of the one bit, a part holding no wait of its own is passed over, and the enrolments are
-compared only while two kinds at the part still have waits to visit, as a merge of sorted runs
-copies the rest of the last one.
+record -- that list, the tree of every other wait, the originals a per-interval observer is told
+from, what a sampled read answers from and a variable's takeovers -- is made the first time anything
+but the list is needed, and kept for the place's life. A part keeps its waits apart by what each
+waits for -- any change of the part, or a posedge, a negedge or either edge of its least significant
+bit (LRM 9.4.2) -- as a signal keeps an event for each, and a change visits the waits for an edge
+only where that bit made it. An edge wait is enrolled on the part its control names, and the rule
+that it reads that part's least significant bit is applied once per part, as a change is told to it.
+Where a select reaches below what it selects within, that bit lies outside the storage, where no
+write moves it (LRM 11.5.1), so the wait is enrolled on none of the part, which is settled with the
+part's other numbers. A write tells the list first and then part by part -- each part holding the
+one written, that part, its ranges, the parts inside it -- one kind of wait after another. So a
+change costs a constant at each part that holds waits and one for each wait it visits: whether a
+wait for an edge is visited is a test of the one bit, and a part holding no wait of its own is
+passed over.
+
+**The order one change's waits are told in is promised in two things only, and nothing may rely on
+more.** The standard leaves it to the tool (LRM 4.7), and an order across kinds would have every
+change compare its waits for the sake of no reader. Executions stopped at one event control are told
+in the order they stopped there, and the drives of one clocking block rely on that to land in order
+([verification_constructs.md](verification_constructs.md)); and the update of what an object's
+drives give runs ahead of what the change wakes, since it is part of the change. What has to happen
+in the order of the source keeps that order itself, as an effect keeps its turn (below).
 
 What the write compares, and where it can say only that a part may have changed, is
 [`storage.md`](storage.md) invariant 13; a write of bits of a packed value tells each wait which of
@@ -507,20 +518,20 @@ samples, as its event is processed (LRM 14.13), and how a covergroup is sampled 
 19.3). It is held beside the region set, chosen where the execution is started and passed on to
 nothing it starts, and read by the one verb that wakes; an asynchronous runtime holds the same
 choice in the same place, as the dispatcher of a coroutine's context, one of which resumes a
-coroutine in whatever resumed it. The executions an occurrence wakes there run, of those waiting on
-one part, in the order their waits enrolled on it, which stopping at a wait again never changes, and
-a wait first made from inside the occurrence enrols behind every one already there, so executions
-that began to wait in some order keep that order across every occurrence they wait out; the
-placements they then make into one region of one slot run in the order made. A clocking block's
-drives rely on exactly this to land, of those maturing together, in the order they were made (LRM
-14.16.2; [verification_constructs.md](verification_constructs.md)). Running it only once the waits
-have all been asked is what an event library does when it copies its listeners before calling them:
-no code of the design runs while the list it was reached through is walked. What follows a place it
-does not show -- a driver giving a net the whole of an object the net does not show, or the storage
-standing for a place while a procedural continuous assignment covers part of it -- writes there too,
-before any execution the occurrence woke: its write is an update of its own, so a wait the
-occurrence reached judges the occurrence by what it left, an `iff` included (LRM 9.4.2.3), and
-everything run at it reads what follows from it.
+coroutine in whatever resumed it. The executions an occurrence wakes there run, of those stopped at
+one event control, in the order they stopped there, which stopping at it again never changes, and a
+wait first made from inside the occurrence enrols behind every one already there, so they keep that
+order across every occurrence they wait out; the placements they then make into one region of one
+slot run in the order made. A clocking block's drives rely on exactly this to land, of those
+maturing together, in the order they were made (LRM 14.16.2;
+[verification_constructs.md](verification_constructs.md)). Running it only once the waits have all
+been asked is what an event library does when it copies its listeners before calling them: no code
+of the design runs while the list it was reached through is walked. What follows a place it does not
+show -- a driver giving a net the whole of an object the net does not show, or the storage standing
+for a place while a procedural continuous assignment covers part of it -- writes there too, before
+any execution the occurrence woke: its write is an update of its own, so a wait the occurrence
+reached judges the occurrence by what it left, an `iff` included (LRM 9.4.2.3), and everything run
+at it reads what follows from it.
 
 ## Deferred work is a closure submit, not a suspension
 
@@ -544,21 +555,38 @@ queue, so commit order is the region's, not a function of which signal a write t
 **An effect lasts exactly as long as its region holds it, and is made where its region's keeper
 says.** Every execution schedules an update of its own (LRM 4.9.4), from the statement until the
 region runs it, and every effect a region holds -- the program's and the library's own alike -- ends
-there. So the region holds its effects in the order they were made and runs them in it, ending each
-once it has run or, never run, once the region's effects end. Each is made in bytes the run keeps
-for its effects, which go back once it has ended, so what is held follows how many effects are
-pending at once and never how many times they are due at, as SystemC's kernel keeps its timed events
-on one free list. A pass owns what it runs alone; what is submitted meanwhile goes to the region it
-is due in, never into the pass. A later slot's effects become the current slot's, and a region's
-become those of a pass of it, by joining two orders, with nothing moved. An effect keeps the
-procedure whose operation made it, a timer the one that owns it, and what is owed at the end of the
-run the one that asked for it, and whatever runs one of these publishes that procedure for the
-extent of what it runs, so a report made while no process runs names the instance a report of that
-procedure names (LRM 20.10), a process that has ended included. Each keeps it as that one word,
-since an effect is made on the nonblocking path. The scheduler keeps no place in the source: a
-nonblocking update and a `$strobe` body are closures of the program, whose own calls hand theirs,
-and an effect the library itself defers and that can report keeps its place in its own capture and
-binds it when it runs.
+there. The region ends each once it has run or, never run, once the region's effects end. Each is
+made in bytes the run keeps for its effects, which go back once it has ended, so what is held
+follows how many effects are pending at once and never how many times they are due at, as SystemC's
+kernel keeps its timed events on one free list. A pass owns what it runs alone; what is submitted
+meanwhile goes to the region it is due in, never into the pass. A later slot's effects become the
+current slot's, and a region's become those of a pass of it, by joining two orders, with nothing
+moved. An effect keeps the procedure whose operation made it, a timer the one that owns it, and what
+is owed at the end of the run the one that asked for it, and whatever runs one of these publishes
+that procedure for the extent of what it runs, so a report made while no process runs names the
+instance a report of that procedure names (LRM 20.10), a process that has ended included. Each keeps
+it as that one word, since an effect is made on the nonblocking path. The scheduler keeps no place
+in the source: a nonblocking update and a `$strobe` body are closures of the program, whose own
+calls hand theirs, and an effect the library itself defers and that can report keeps its place in
+its own capture and binds it when it runs.
+
+### Effects land in the order their statements ran
+
+**Updates that land together land in the order the statements making them ran, whatever decided when
+each lands** (LRM 4.6, 10.4.2). A control only says which slot an update lands in (LRM 9.4.5), so
+`a <= @(posedge clk) 1; a <= #5 2;` leaves 2 wherever the edge comes at the time the delay names,
+and which of the two joined the region first says nothing. An effect therefore takes its turn where
+it is made and keeps it, and a region runs its effects by turn, as the JDK's scheduled executor
+gives each task a sequence number to break ties among those due at one time.
+
+Nearly every effect joins its region in its turn already -- one due in the current slot joins as it
+is made, and a later slot's effects became that slot's as they were made -- and only one due on an
+event, which joins once the event comes, can join out of turn. So the count of turns moves on only
+for an effect due on an event, every other takes the turn the count stands at, and effects of one
+turn run in the order they joined: an effect that waits for nothing pays a copy of the count. A pass
+that finds its effects out of turn merges the runs they lie in, each already in order, so what that
+costs follows how many there are and how mixed they came, and a pass whose effects came in turn
+costs nothing.
 
 ### A deferred body runs on no thread
 
@@ -578,11 +606,11 @@ by entering it until the effect running it returns. A nonblocking update applies
 evaluated and takes none of this, so no effect grows.
 
 What is handed over to run where no thread runs it -- this body, and the executions of no lineage
-below, an update waiting on an event and a deferred or concurrent assertion's action -- draws from a
-generator made from the giver's state and how many it has handed over since it was last seeded,
-without stepping it: handing work over is neither a draw nor a thread creation, so it moves nothing
-the giver draws (LRM 18.14), and it depends on the giver alone, never on the order other threads ran
-in (LRM 18.14.2).
+below, the wait of an update due on an event and a deferred or concurrent assertion's action --
+draws from a generator made from the giver's state and how many it has handed over since it was last
+seeded, without stepping it: handing work over is neither a draw nor a thread creation, so it moves
+nothing the giver draws (LRM 18.14), and it depends on the giver alone, never on the order other
+threads ran in (LRM 18.14.2).
 
 ### Once the Postponed region is reached
 
@@ -610,22 +638,22 @@ then, whatever the variable names by the time the effect runs. One statement's w
 one of these, however many places it writes -- a destructuring left-hand side (LRM 11.4.12) included
 -- which is what makes a control it carries read once rather than once per write.
 
-### An effect due on an event is an execution of no lineage
+### An effect due on an event is waited out by an execution of no lineage
 
-**Where the placement is not yet knowable, what is handed over is an execution rather than a
-closure.** An effect due on an event (LRM 9.4.5, 15.5.1) has a region but no slot: which slot it
-lands in is whichever one the event happens in, and nothing where the statement stands can say. So
-the process freezes what the effect writes and where, as it does for every nonblocking update (LRM
-10.4.2), into an execution that waits for the event and then places itself in the NBA region of the
-slot it lands in, and writes when it resumes there. The execution is run up to its wait as the
-statement is reached, before the process carries on: the control is executed by the statement, so a
-change the process makes straight after it is an event for the wait, and a run-time error evaluating
-the control before the wait begins is the statement's, raised in the process. Once it waits, an
-error is its own. A repeat count (`repeat (n) @(ev)`) is read once at the statement and is a loop
-around the wait. Two updates of one variable from one procedure land in the order the statements
-ran, since their executions began to wait, woke and placed themselves in that order. A `disable`
-that reaches the process does not cancel a pending update -- LRM 9.6.2 leaves the outcome open, and
-this is the answer an update carrying a delay already gives.
+**Where the slot is not yet knowable, an execution waits it out and the effect is handed over with
+it.** An effect due on an event (LRM 9.4.5, 15.5.1) has a region but no slot: which slot it lands in
+is whichever one the event happens in, and nothing where the statement stands can say. The effect
+itself is the same closure as under any other control, made where the statement stands, with what it
+writes and where frozen there (LRM 10.4.2), and it takes its turn there. Beside it the statement
+makes an execution whose whole body is the control, and hands both over in one submit; once the
+execution has waited the control out, the effect joins the NBA region of the slot it finds itself
+in, in its turn. The execution is run up to its wait as the statement is reached, before the process
+carries on: the control is executed by the statement, so a change the process makes straight after
+it is an event for the wait, and a run-time error evaluating the control before the wait begins is
+the statement's, raised in the process. Once it waits, an error is its own. A repeat count
+(`repeat (n) @(ev)`) is read once at the statement and is a loop around the wait. A `disable` that
+reaches the process does not cancel a pending update -- LRM 9.6.2 leaves the outcome open, and this
+is the answer an update carrying a delay already gives.
 
 That execution belongs to no lineage. The standard makes no process of a pending update, so nothing
 that names processes may find it: `wait fork` does not wait for it and `disable fork` does not reach
@@ -1009,11 +1037,11 @@ places what an occurrence wakes may keep the queue it places in. Time moves only
 later slot that holds something (LRM 4.5): a slot whose every event was taken back -- the delay of a
 process stopped or killed before its time came -- is passed over, and the time it named never
 becomes the time. Moving there hands that slot's events to the current slot, empty by then, region
-by region, in the order they were placed -- which is the order its nonblocking writes are performed
-in (LRM 4.6) -- each region's a list joined to a list. The later slot, empty then, is kept to be the
-slot of the next time named, as an allocator's recycler keeps freed nodes, so a clock that names a
-new time on every edge makes no slot and allocates nothing. This is how SystemC's kernel and an
-async runtime such as Tokio hold what runs now apart from their timed events.
+by region, in the order they were placed, each region's a list joined to a list. The later slot,
+empty then, is kept to be the slot of the next time named, as an allocator's recycler keeps freed
+nodes, so a clock that names a new time on every edge makes no slot and allocates nothing. This is
+how SystemC's kernel and an async runtime such as Tokio hold what runs now apart from their timed
+events.
 
 The later slots are found by their time, and a clock names a new time on every edge while a timeout
 names one it most often never reaches, so finding a time's slot, reaching the earliest and letting

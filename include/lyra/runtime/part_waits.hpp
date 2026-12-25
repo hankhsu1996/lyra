@@ -51,11 +51,10 @@ struct ByEdge {
 };
 
 // The waits enrolled at one part of a place, each kind in a list of its own
-// where any wait of that kind is kept. A change visits the ones it does in the
-// order they were enrolled, whatever each waits for. It names the lists and
-// holds none, since where they are kept depends on the part: together for a
-// part a node stands for, and by kind for a single position, whose waits are
-// nearly always of one kind.
+// where any wait of that kind is kept. It names the lists and holds none, since
+// where they are kept depends on the part: together for a part a node stands
+// for, and by kind for a single position, whose waits are nearly always of one
+// kind.
 class PartWaits {
  public:
   // Each list, none where no list of its kind is kept.
@@ -70,24 +69,25 @@ class PartWaits {
   }
 
   // Visits each wait for any change, and each wait for an edge `visits`
-  // answers true of, in the order the waits were enrolled; `visits` is asked
-  // only of an edge some wait here waits for. `fn` may unlink the wait it is
-  // handed, but no other.
+  // answers true of, the waits of one kind in the order they were enrolled;
+  // `visits` is asked only of an edge some wait here waits for. `fn` may unlink
+  // the wait it is handed, but no other, and changes nothing `visits` reads.
   template <class Visits, class Fn>
   void ForEach(Visits visits, Fn fn) const {
-    const auto visited =
-        [&](support::EventEdge edge) -> IntrusiveHList<WaitMembership>* {
+    const auto visit_kind = [&](support::EventEdge edge) {
       IntrusiveHList<WaitMembership>* const waits = lists_.For(edge);
-      return waits != nullptr && !waits->Empty() && visits(edge) ? waits
-                                                                 : nullptr;
+      if (waits != nullptr && !waits->Empty() &&
+          (!support::IsAnEdge(edge) || visits(edge))) {
+        waits->ForEach(fn);
+      }
     };
-    IntrusiveHList<WaitMembership>::ForEachInOrder(
-        std::array{
-            lists_.any_change, visited(support::EventEdge::kPosedge),
-            visited(support::EventEdge::kNegedge),
-            visited(support::EventEdge::kBothEdges)},
-        [](const WaitMembership& membership) { return membership.enrolled_as; },
-        fn);
+    // Each named where it is called rather than looped over, so which list it
+    // is and which edge it asks of are settled as this is compiled: every
+    // change that tells a part runs this.
+    visit_kind(support::EventEdge::kAnyChange);
+    visit_kind(support::EventEdge::kPosedge);
+    visit_kind(support::EventEdge::kNegedge);
+    visit_kind(support::EventEdge::kBothEdges);
   }
 
   // Visits each list holding a wait, whatever the waits in it wait for.

@@ -191,8 +191,8 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_region_effects_after_real", &lyra_rt_region_effects_after_real);
   add("lyra_rt_pass_end_effects", &lyra_rt_pass_end_effects);
   add("lyra_rt_run_detached", &lyra_rt_run_detached);
+  add("lyra_rt_submit_nba_once_due", &lyra_rt_submit_nba_once_due);
   add("lyra_rt_run_observing", &lyra_rt_run_observing);
-  add("lyra_rt_resume_in_nba_region", &lyra_rt_resume_in_nba_region);
   add("lyra_rt_resume_in_region_after", &lyra_rt_resume_in_region_after);
   add("lyra_rt_resume_in_region_after_real",
       &lyra_rt_resume_in_region_after_real);
@@ -960,7 +960,6 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_observation_destroy", &lyra_rt_observation_destroy);
   add("lyra_rt_access_report_destroy", &lyra_rt_access_report_destroy);
   add("lyra_rt_delay_wait_destroy", &lyra_rt_delay_wait_destroy);
-  add("lyra_rt_nba_region_wait_destroy", &lyra_rt_nba_region_wait_destroy);
   add("lyra_rt_named_region_wait_destroy", &lyra_rt_named_region_wait_destroy);
   add("lyra_rt_join_wait_destroy", &lyra_rt_join_wait_destroy);
   add("lyra_rt_wait_fork_wait_destroy", &lyra_rt_wait_fork_wait_destroy);

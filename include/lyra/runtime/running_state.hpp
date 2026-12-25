@@ -360,10 +360,10 @@ struct RunningState {
   }
 
   // The generator of work handed over now to run where no thread runs it -- a
-  // `$strobe`'s arguments, an update waiting on an event, an assertion's
-  // action. It depends only on what runs and how many it has handed over, so
-  // the order other threads run in does not move it (LRM 18.14.2), and handing
-  // it over moves nothing what runs draws next (LRM 18.14).
+  // `$strobe`'s arguments, the wait of an update due on an event, an
+  // assertion's action. It depends only on what runs and how many it has handed
+  // over, so the order other threads run in does not move it (LRM 18.14.2), and
+  // handing it over moves nothing what runs draws next (LRM 18.14).
   [[nodiscard]] auto HandOff() -> DrawRng {
     return generator.Get().HandOff();
   }

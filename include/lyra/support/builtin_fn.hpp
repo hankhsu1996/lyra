@@ -680,16 +680,18 @@ enum class BuiltinFn : std::uint16_t {
   // held: a clocking block puts there onto an output's signal the one value
   // the pass's drives of it left (LRM 14.16.2).
   kPassEndEffects,
-  // LRM 9.4.5, 15.5.1: an effect whose control is an event cannot say, where
-  // the statement is reached, which slot it lands in, so it is carried by an
-  // execution that waits for the event and then applies it. `RunDetached` takes
-  // that execution as a coroutine and runs it apart from every lineage -- the
-  // standard makes no process of the update, so `wait fork` does not wait for
-  // it and `disable fork` does not reach it -- and `ResumeInNbaRegion` is the
-  // wait it stops at to reach the region the update is due in (LRM 4.4.2.4)
-  // once the event has named the slot.
+  // What a statement leaves going that the standard makes no process of, taken
+  // as a coroutine and run apart from every lineage, so `wait fork` does not
+  // wait for it and `disable fork` does not reach it (LRM 9.6.1, 9.6.3): the
+  // evaluation of a procedural continuous assignment (LRM 10.6).
   kRunDetached,
-  kResumeInNbaRegion,
+  // LRM 9.4.5, 15.5.1: an update whose control is an event cannot say, where
+  // the statement is reached, which slot it lands in. It crosses as a closure,
+  // made there as any other update's is, beside a coroutine that ends once the
+  // event has named the slot, run apart from every lineage as above. The update
+  // lands in the NBA region of that slot, in the order the statements ran (LRM
+  // 4.6, 10.4.2).
+  kSubmitNbaOnceDue,
   // The wait for a region the standard names itself, of the slot a delay
   // names, whichever region set the waiting thread runs in, the region an
   // operand as above: a synchronous drive is carried by an execution that

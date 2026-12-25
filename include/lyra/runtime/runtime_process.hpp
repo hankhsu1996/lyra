@@ -635,9 +635,9 @@ class CoroutineProcess final : public RuntimeProcess {
   // how the process was created: a dynamically created one takes it out of the
   // process that created it, and a static process out of the initialization
   // RNG of its context's instance. One handed over to run where no thread runs
-  // it -- an assertion's action, an update waiting on an event -- takes the one
-  // what handed it over derives for it, and an action the end of the run
-  // starts, which nothing hands over, the next of that RNG.
+  // it -- an assertion's action, the wait of an update due on an event -- takes
+  // the one what handed it over derives for it, and an action the end of the
+  // run starts, which nothing hands over, the next of that RNG.
   [[nodiscard]] static auto Create(
       ExecutionContext context, Coroutine<void> coroutine, DrawRng generator)
       -> std::shared_ptr<CoroutineProcess>;

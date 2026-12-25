@@ -6,6 +6,7 @@
 #include <utility>
 #include <variant>
 
+#include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/timing.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
@@ -15,6 +16,7 @@
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/callable_bounds.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -27,13 +29,15 @@ auto KeepInDueRegion(
     const std::optional<hir::DelayControl>& delay, mir::Expr closure)
     -> diag::Result<mir::Expr>;
 
-// The effect is due in a slot nothing here can compute, so what is handed over
-// is an execution that finds it. Appends to `carrier`'s body the waiting for
-// the event and the arrival in the region the effect is due in; the caller
-// appends the effect itself after them.
-auto AppendArrivalAtDueRegion(
-    ProcessLowerer& process, WalkFrame outer_frame, ClosureBuilder& carrier,
-    const hir::DelayOrEventControl& control) -> diag::Result<void>;
+// The effect is due in the slot an occurrence of `event` falls in, the first
+// one or, where the source repeats it, the one `repeat_count` counts to, which
+// nothing here can compute (LRM 9.4.5). The closure is kept as it is made and
+// handed over beside an execution that waits the control out. A count is read
+// once, here, and one of none makes the effect due in this slot.
+auto SubmitOnceDue(
+    ProcessLowerer& process, WalkFrame frame, const hir::EventControl& event,
+    std::optional<hir::ExprId> repeat_count, mir::Expr closure)
+    -> diag::Result<mir::Expr>;
 
 // The instance a synchronous drive reaches through a virtual interface, where
 // its landing is made on the one its target is reached on (LRM 14.16, 25.9):
@@ -48,27 +52,23 @@ struct DriveInstance {
     const hir::AssignExpr& assign)
     -> diag::Result<std::optional<DriveInstance>>;
 
-// How an execution carrying an effect whose slot `control` finds is run, and
-// whether it goes on to its thread's NBA region once the slot is named. Either
-// way it is of no lineage, since the standard makes no process of the effect
-// and nothing that names processes may find it (LRM 9.6.1, 9.6.3). A
-// nonblocking update's carrier runs apart and lands in its thread's NBA region
-// (LRM 4.4.2.4, 9.4.5). A synchronous drive's runs inside each occurrence it
-// waits for, where the runtime runs what an occurrence woke in the order it
-// began to wait, so drives of one block maturing together land in the order
-// they were made, and its landing has already returned in the Re-NBA region
-// it lands in (LRM 14.16, 14.16.2).
-struct Carrier {
-  support::BuiltinFn run;
-  bool arrives_in_nba_region;
-};
-[[nodiscard]] auto CarrierOf(const hir::DelayOrEventControl& control)
-    -> Carrier;
+// The wait for `drive` to land, in `carrier`'s body: the scope declaring its
+// block lands it, on the instance its target is reached on, waiting for the
+// occurrence its count of cycles names and then for the output's skew, and
+// returns in the Re-NBA region the drive writes in (LRM 14.16). The count and
+// the instance are read in `outer_frame`, where the statement is reached, as
+// every operand of a deferred effect is.
+[[nodiscard]] auto BuildDriveLandingStmt(
+    ProcessLowerer& process, const WalkFrame& outer_frame,
+    ClosureBuilder& carrier, const hir::ClockingDriveControl& drive)
+    -> diag::Result<mir::Stmt>;
 
-// Takes `started`, the coroutine a carrier's body answers once called, on as an
-// execution of no lineage, run by the entry `run`.
-auto RunCarrier(
-    ProcessLowerer& process, WalkFrame frame, support::BuiltinFn run,
+// Takes `started`, the coroutine a body answers once called, on as an execution
+// of no lineage, run by the entry `run`: the standard makes no process of what
+// it carries out, so nothing that names processes may find it (LRM 9.6.1,
+// 9.6.3).
+auto RunWithoutLineage(
+    ProcessLowerer& process, const WalkFrame& frame, support::BuiltinFn run,
     mir::Expr started) -> mir::Expr;
 
 // The two halves a deferred effect is written as, which the standard's own
@@ -91,6 +91,14 @@ concept DeferredEffectPlan = requires(
 // these, so a control it carries is read once however many places it writes.
 // Where the body runs as a function call, the statement first asks whether the
 // thread calling it may schedule past the call's return (LRM 13.4.4).
+//
+// A control says when the effect is due and nothing of what it is (LRM 9.4.5),
+// so the closure is the same under each and only who keeps it until then
+// differs. A synchronous drive is no such control but an operation of its
+// block (LRM 14.16): an execution carries it, run inside each occurrence it
+// waits for, where the runtime runs what an occurrence woke in the order it
+// began to wait, so drives of one block maturing together land in the order
+// they were made (LRM 14.16.2).
 template <typename Capture, typename Apply>
   requires DeferredEffectPlan<Capture, Apply>
 auto BuildDeferredEffect(
@@ -98,36 +106,54 @@ auto BuildDeferredEffect(
     const std::optional<hir::DelayOrEventControl>& control, Capture capture,
     Apply apply) -> diag::Result<mir::Expr> {
   AppendScheduleAfterReturnRequirement(process.Owner(), frame);
-  // An event control and a synchronous drive's control are the forms whose
-  // slot is not knowable here, so they need an execution of their own to find
-  // it, which takes the closure over; a delay, or no control, makes the closure
-  // where the region's effects say and is done.
-  const auto* delay =
-      control.has_value() ? std::get_if<hir::DelayControl>(&*control) : nullptr;
-  if (control.has_value() && delay == nullptr) {
-    ClosureBuilder carrier(
-        process.Owner().Unit(), frame, support::ClosureKind::kFnOnce);
-    auto captured = capture(carrier);
+  const auto effect = [&]() -> diag::Result<mir::Expr> {
+    ClosureBuilder closure(
+        process.Owner().Unit(), frame, support::ClosureKind::kFn);
+    auto captured = capture(closure);
     if (!captured) return std::unexpected(std::move(captured.error()));
-    auto arrival = AppendArrivalAtDueRegion(process, frame, carrier, *control);
-    if (!arrival) return std::unexpected(std::move(arrival.error()));
-    // The steps the update runs are the closure's own, so they append to its
-    // body: a name the enclosing body declared is not one this body can reach.
-    apply(carrier.Body(), *captured);
-    return RunCarrier(
-        process, frame, CarrierOf(*control).run, carrier.BuildCallOnce());
-  }
-
-  ClosureBuilder closure(
-      process.Owner().Unit(), frame, support::ClosureKind::kFn);
-  auto captured = capture(closure);
-  if (!captured) return std::unexpected(std::move(captured.error()));
-  apply(closure.Body(), *captured);
-  return KeepInDueRegion(
-      process, frame,
-      delay != nullptr ? std::optional<hir::DelayControl>{*delay}
-                       : std::nullopt,
-      closure.BuildVoid());
+    apply(closure.Body(), *captured);
+    return closure.BuildVoid();
+  };
+  const auto keep_in_region = [&](const std::optional<hir::DelayControl>& delay)
+      -> diag::Result<mir::Expr> {
+    auto closure = effect();
+    if (!closure) return std::unexpected(std::move(closure.error()));
+    return KeepInDueRegion(process, frame, delay, *std::move(closure));
+  };
+  const auto submit_once_due =
+      [&](const hir::EventControl& event,
+          std::optional<hir::ExprId> repeat_count) -> diag::Result<mir::Expr> {
+    auto closure = effect();
+    if (!closure) return std::unexpected(std::move(closure.error()));
+    return SubmitOnceDue(
+        process, frame, event, repeat_count, *std::move(closure));
+  };
+  if (!control.has_value()) return keep_in_region(std::nullopt);
+  return std::visit(
+      Overloaded{
+          [&](const hir::DelayControl& delay) { return keep_in_region(delay); },
+          [&](const hir::EventControl& event) {
+            return submit_once_due(event, std::nullopt);
+          },
+          [&](const hir::RepeatedEventControl& repeated) {
+            return submit_once_due(repeated.event, repeated.count);
+          },
+          [&](const hir::ClockingDriveControl& drive)
+              -> diag::Result<mir::Expr> {
+            ClosureBuilder carrier(
+                process.Owner().Unit(), frame, support::ClosureKind::kFnOnce);
+            auto captured = capture(carrier);
+            if (!captured) return std::unexpected(std::move(captured.error()));
+            auto landing =
+                BuildDriveLandingStmt(process, frame, carrier, drive);
+            if (!landing) return std::unexpected(std::move(landing.error()));
+            carrier.Body().AppendStmt(*std::move(landing));
+            apply(carrier.Body(), *captured);
+            return RunWithoutLineage(
+                process, frame, support::BuiltinFn::kRunObserving,
+                carrier.BuildCallOnce());
+          }},
+      *control);
 }
 
 }  // namespace lyra::lowering::hir_to_mir

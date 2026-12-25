@@ -1183,8 +1183,8 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kRegionEffectsAfterReal:
     case support::BuiltinFn::kPassEndEffects:
     case support::BuiltinFn::kRunDetached:
+    case support::BuiltinFn::kSubmitNbaOnceDue:
     case support::BuiltinFn::kRunObserving:
-    case support::BuiltinFn::kResumeInNbaRegion:
     case support::BuiltinFn::kResumeInRegionAfter:
     case support::BuiltinFn::kResumeInRegionAfterReal:
     case support::BuiltinFn::kPostponedEffects:

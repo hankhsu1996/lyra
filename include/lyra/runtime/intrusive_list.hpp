@@ -1,10 +1,7 @@
 #pragma once
 
-#include <array>
 #include <bit>
-#include <cstddef>
 #include <cstdint>
-#include <span>
 
 namespace lyra::runtime {
 
@@ -354,55 +351,6 @@ class IntrusiveHList {
       link = next;
     }
     return nullptr;
-  }
-
-  // Visits each node of every list `lists` names, each list holding its nodes
-  // in the order `rank` puts them, in that order across all of them, as a
-  // merge of sorted runs does; a list named by null is passed over. `fn` may
-  // unlink the one it is handed -- every walk has already stepped past it --
-  // but must not unlink any other.
-  template <std::size_t N, class Rank, class Fn>
-  static void ForEachInOrder(
-      const std::array<IntrusiveHList*, N>& lists, Rank rank, Fn fn) {
-    // Where the walk of each list stands: the next node it visits, none once
-    // it has visited the last.
-    struct Walk {
-      Link* at = nullptr;
-      const Link* end = nullptr;
-    };
-    std::array<Walk, N> walks{};
-    std::size_t live = 0;
-    for (IntrusiveHList* list : lists) {
-      if (list != nullptr && !list->Empty()) {
-        walks[live] = Walk{.at = list->first_, .end = list->End()};
-        ++live;
-      }
-    }
-    // Only a choice between walks needs a comparison, so once one walk is left
-    // it is visited through, as a merge copies the rest of its last run.
-    while (live > 1) {
-      Walk* first = walks.data();
-      for (Walk& each : std::span(walks).subspan(1, live - 1)) {
-        if (rank(NodeOf(*each.at)) < rank(NodeOf(*first->at))) {
-          first = &each;
-        }
-      }
-      Link* const link = first->at;
-      if (link->next == first->end) {
-        --live;
-        *first = walks[live];
-      } else {
-        first->at = link->next;
-      }
-      fn(NodeOf(*link));
-    }
-    for (const Walk& rest : std::span(walks).first(live)) {
-      for (Link* link = rest.at; link != rest.end;) {
-        Link* const next = link->next;
-        fn(NodeOf(*link));
-        link = next;
-      }
-    }
   }
 
  private:

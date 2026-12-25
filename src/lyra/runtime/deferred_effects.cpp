@@ -1,11 +1,14 @@
 #include "lyra/runtime/deferred_effects.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <new>
+#include <utility>
 
 #include "lyra/runtime/closure.hpp"
 #include "lyra/runtime/effect_storage.hpp"
@@ -90,6 +93,7 @@ auto DeferredEffects::Allocate(std::size_t size, std::size_t alignment)
   std::construct_at(
       PlaceOf(made), detail::EffectPlace{
                          .next = nullptr,
+                         .turn = storage_->Turn(),
                          .made_by = ProcedureMakingEffects(),
                          .bytes = static_cast<std::uint32_t>(bytes),
                          .alignment = static_cast<std::uint32_t>(aligned)});
@@ -104,6 +108,74 @@ void DeferredEffects::Commit(void* made) {
     last_->next = place;
   }
   last_ = place;
+}
+
+void DeferredEffects::CommitInTurn(void* made, std::uint64_t turn) {
+  PlaceOf(made)->turn = turn;
+  in_turn_ = in_turn_ && (last_ == nullptr || last_->turn <= turn);
+  Commit(made);
+}
+
+namespace {
+
+// The effects from `earlier` and from `later`, each in the order of their
+// turns, as one such order; of two of one turn, `earlier`'s comes first.
+auto MergedByTurn(
+    detail::EffectPlace* earlier, detail::EffectPlace* later) noexcept
+    -> detail::EffectPlace* {
+  detail::EffectPlace* first = nullptr;
+  detail::EffectPlace** end = &first;
+  while (earlier != nullptr && later != nullptr) {
+    detail::EffectPlace*& next = earlier->turn <= later->turn ? earlier : later;
+    *end = next;
+    end = &next->next;
+    next = next->next;
+  }
+  *end = earlier != nullptr ? earlier : later;
+  return first;
+}
+
+// The effects from `first` on that already stand in the order of their turns,
+// cut off from the rest, which `first` is left at.
+auto TakeAscending(detail::EffectPlace*& first) noexcept
+    -> detail::EffectPlace* {
+  detail::EffectPlace* const run = first;
+  detail::EffectPlace* last = run;
+  while (last->next != nullptr && last->turn <= last->next->turn) {
+    last = last->next;
+  }
+  first = std::exchange(last->next, nullptr);
+  return run;
+}
+
+}  // namespace
+
+// A natural merge sort from the bottom up. `merged` holds, at each position,
+// none or what two to that power of the ascending runs merged into, earlier
+// ones at higher positions, so each run joins as a carry does in a binary
+// count and every effect is merged once for each position it climbs. An
+// effect takes more than one byte, so the positions a run's address space
+// could fill are fewer than an address has bits.
+void DeferredEffects::PutInTurn() noexcept {
+  std::array<detail::EffectPlace*, std::numeric_limits<std::uintptr_t>::digits>
+      merged{};
+  while (first_ != nullptr) {
+    detail::EffectPlace* run = TakeAscending(first_);
+    for (detail::EffectPlace*& held : merged) {
+      if (held == nullptr) {
+        held = run;
+        break;
+      }
+      run = MergedByTurn(std::exchange(held, nullptr), run);
+    }
+  }
+  for (detail::EffectPlace* const held : merged) {
+    first_ = MergedByTurn(held, first_);
+  }
+  while (last_->next != nullptr) {
+    last_ = last_->next;
+  }
+  in_turn_ = true;
 }
 
 auto DeferredEffects::Take(void* made) -> OwnedEffect {
