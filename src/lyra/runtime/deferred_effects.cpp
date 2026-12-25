@@ -97,6 +97,10 @@ auto DeferredEffects::Allocate(std::size_t size, std::size_t alignment)
   return made;
 }
 
+void DeferredEffects::Commit(void* made) {
+  Keep(made, storage_->Turn());
+}
+
 void DeferredEffects::Keep(void* made, std::uint64_t turn) {
   detail::EffectPlace* const place = PlaceOf(made);
   AppendRun({.turn = turn, .first = place, .last = place});

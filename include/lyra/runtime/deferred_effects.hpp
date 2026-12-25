@@ -132,9 +132,7 @@ class DeferredEffects {
   // holding a closure called at the effect signature -- in the turn of an
   // effect that joins its region as it is made. Only a failed allocation can
   // raise.
-  void Commit(void* made) {
-    Keep(made, storage_->Turn());
-  }
+  void Commit(void* made);
 
   // The effect made at `made`, never to be committed: whoever holds what this
   // answers ends it and gives its bytes back.
