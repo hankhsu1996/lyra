@@ -20,19 +20,10 @@ struct StructuralDataObjectIdTag {
 };
 using StructuralDataObjectId = base::Id<StructuralDataObjectIdTag>;
 
-// What a data object read and written through a reference stands for, and so
-// who may write through it. A `ref` port's internal name stands for the
-// connected variable and a `const ref` port's does without being written
-// through (LRM 23.3.3.2). A variable one continuous assignment drives stands
-// for what that assignment gives it, and nothing else may assign it (LRM
-// 10.3.2): a value of its own, or, where the assignment gives the whole of
-// another object of its type unchanged, that object. An input port declared as
-// a variable is one, its connection being that assignment (LRM 23.3.3).
-enum class ReferenceBinding : std::uint8_t {
-  kRef,
-  kConstRef,
-  kContinuousAssignment
-};
+// Whether the variable a port's internal name stands for may be written through
+// that name: a `ref` port's may, and a `const ref` port's may not (LRM
+// 23.3.3.2).
+enum class ReferenceBinding : std::uint8_t { kRef, kConstRef };
 
 // A variable (LRM 6.5): it owns mutable storage written by procedural
 // assignments or a single continuous driver, with an optional LRM 10.5
@@ -41,6 +32,16 @@ struct StructuralVariableDecl {
   std::optional<ExprId> initializer;
 
   auto operator==(const StructuralVariableDecl&) const -> bool = default;
+};
+
+// A variable one continuous assignment gives the whole of its value and nothing
+// else may assign (LRM 10.3.2): an input port declared as a variable, whose
+// connection is that assignment (LRM 23.3.3), or a variable the declaring
+// unit's text assigns the whole of another object of its type, unchanged. It
+// holds a value of its own, which may be kept in one place with that of the
+// object it is given, since the two are the same value (LRM 4.8).
+struct StructuralDrivenVariableDecl {
+  auto operator==(const StructuralDrivenVariableDecl&) const -> bool = default;
 };
 
 // A net (LRM 6.5): its value is the resolution of its contributions, not a
@@ -71,11 +72,11 @@ struct StructuralNetDecl {
          one.charge_strength == other.charge_strength;
 }
 
-// A data object read and written through a reference bound during
-// elaboration: a `ref` port's internal name, which owns no cell and stands for
-// the storage the instantiating scope binds it to (LRM 23.3.3.2), or a
-// variable one continuous assignment drives, bound to what that assignment
-// gives it.
+// A `ref` port's internal name, which holds no value and stands for the
+// variable the instantiating scope binds it to during elaboration
+// (LRM 23.3.3.2). An assignment to it is an assignment to that variable, a
+// continuous one included, so nothing the module does to the name changes what
+// the name is.
 struct StructuralReferenceDecl {
   ReferenceBinding binding;
 
@@ -135,9 +136,10 @@ struct StructuralLocalparamDecl {
 // block is constructed with, a parameter, and a local parameter. Peer kinds
 // sharing only identity and value type; each kind carries its own payload.
 using StructuralDataObjectKind = std::variant<
-    StructuralVariableDecl, StructuralNetDecl, StructuralReferenceDecl,
-    StructuralGenvarDecl, StructuralConstructionValueDecl,
-    StructuralParameterDecl, StructuralLocalparamDecl>;
+    StructuralVariableDecl, StructuralDrivenVariableDecl, StructuralNetDecl,
+    StructuralReferenceDecl, StructuralGenvarDecl,
+    StructuralConstructionValueDecl, StructuralParameterDecl,
+    StructuralLocalparamDecl>;
 
 struct StructuralDataObjectDecl {
   std::string name;

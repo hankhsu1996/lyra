@@ -1170,16 +1170,24 @@ class UnitLowerer {
     return *objects;
   }
 
-  // Whether `declared` is read and written through a reference, and under
-  // which binding: a declaration a `ref` or `const ref` port reaches (LRM
-  // 23.3.3.2), or a variable one continuous assignment drives (LRM 10.3.2).
-  // The unit's ports and its continuous assignments decide it, so this is
-  // answered once they are read, before any declaration is given storage.
+  // The binding under which `declared` stands for the variable connected to it,
+  // where a `ref` or `const ref` port reaches it (LRM 23.3.3.2). The unit's
+  // ports decide it, so this is answered once they are read, before any
+  // declaration is given storage.
   [[nodiscard]] auto ReferenceBindingOf(const slang::ast::Symbol& declared)
       const -> std::optional<hir::ReferenceBinding> {
     const auto it = reference_bindings_.find(&declared);
     return it == reference_bindings_.end() ? std::nullopt
                                            : std::optional{it->second};
+  }
+
+  // Whether `declared` is a variable one continuous assignment gives the whole
+  // of its value (LRM 10.3.2), an input port's connection among them (LRM
+  // 23.3.3). The unit's ports and its continuous assignments decide it, so this
+  // is answered once both are read, before any declaration is given storage.
+  [[nodiscard]] auto IsDrivenVariable(const slang::ast::Symbol& declared) const
+      -> bool {
+    return driven_variables_.contains(&declared);
   }
 
   // Mints a class of this unit into the unit's class registry: allocates the
@@ -2130,12 +2138,12 @@ class UnitLowerer {
   auto PublishSignature(const BlockClassConsumer* block_classes)
       -> diag::Result<void>;
 
-  // Binds, as standing for what its continuous assignment gives it, each
-  // variable of this unit whose one continuous assignment in this unit's text
-  // gives it the whole of another object of its type, unchanged and with no
-  // delay: an `assign` naming it whole, or the output port of an instance the
-  // unit makes connected to it (LRM 10.3.2, 23.3.3).
-  void BindVariablesAssignedWhole();
+  // Records as a driven variable each variable of this unit whose one
+  // continuous assignment in this unit's text gives it the whole of another
+  // object of its type, unchanged and with no delay: an `assign` naming it
+  // whole, or the output port of an instance the unit makes connected to it
+  // (LRM 10.3.2, 23.3.3). Run once the unit's ports are read.
+  void FindVariablesAssignedWhole();
 
   // Derives what this unit publishes about each class of the source language it
   // declares: the properties another unit may name, in the order that fixes
@@ -2404,12 +2412,13 @@ class UnitLowerer {
   // What each of this unit's interface ports stands for.
   std::unordered_map<const slang::ast::Symbol*, hir::TypeId>
       interface_port_types_;
-  // The declarations of this unit read and written through a reference, under
-  // the binding each is given: a port's direction states it for a declaration
-  // the port reaches, and the one continuous assignment driving a variable for
-  // that variable.
+  // The declarations of this unit standing for the variable a port connects
+  // them to, under the binding the port's direction gives each.
   std::unordered_map<const slang::ast::Symbol*, hir::ReferenceBinding>
       reference_bindings_;
+  // The variables of this unit one continuous assignment gives the whole of
+  // their value.
+  std::unordered_set<const slang::ast::Symbol*> driven_variables_;
   // The records of the structural scopes declared or lowered now: the one a
   // walk is in last, each scope enclosing it before it.
   std::deque<DeclaredScope> declared_scopes_;

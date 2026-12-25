@@ -181,6 +181,9 @@ constexpr void ForEachDeclaredObjectClass(const Visit& visit) {
   visit(
       LibraryDecl::kReferenceWrapper,
       BuiltIn<ErasedReference, VariableRef<value::String>>{});
+  visit(
+      LibraryDecl::kDrivenVariable,
+      BuiltIn<ErasedReference, VariableRef<value::String>>{});
   visit(LibraryDecl::kAnyReference, BuiltIn<AnyReference>{});
   visit(LibraryDecl::kOpenWrite, BuiltIn<OpenWrite>{});
   visit(LibraryDecl::kDesignation, BuiltIn<ErasedDesignation>{});

@@ -1518,6 +1518,7 @@ void ReachFromDataObjects(ArenaReaches& reaches, const StructuralScope& scope) {
                 from_variable(*decl.initializer, OperandSlot::kOperand);
               }
             },
+            [](const StructuralDrivenVariableDecl&) {},
             [](const StructuralNetDecl&) {},
             [](const StructuralReferenceDecl&) {},
             [](const StructuralGenvarDecl&) {},
@@ -1658,6 +1659,7 @@ auto ValuesHandedTo(const StructuralScope& scope) -> std::size_t {
             [&](const StructuralConstructionValueDecl&) { ++handed; },
             [&](const StructuralParameterDecl&) { ++handed; },
             [](const StructuralVariableDecl&) {},
+            [](const StructuralDrivenVariableDecl&) {},
             [](const StructuralNetDecl&) {},
             [](const StructuralReferenceDecl&) {},
             [](const StructuralGenvarDecl&) {},

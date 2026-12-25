@@ -555,14 +555,14 @@ auto UnitLowerer::PublishSignature(const BlockClassConsumer* block_classes)
           "a port naming this part of an internal name is not yet supported");
     }
 
-    // A port's direction is what makes its declaration a reference, so the
-    // answer is taken here and read back wherever that declaration is asked
-    // what it holds. A `ref` port's stands for the connected variable (LRM
-    // 23.3.3.2). An input port's variable is assigned by its connection and
-    // by nothing else (LRM 23.3.3.2), so it stands for what the connection
-    // drives it with; that holds where the port stands for the whole of one
-    // variable, written as a plain name or as a port expression naming it
-    // (LRM 23.2.2.1), and a net is driven rather than assigned (LRM 6.5).
+    // A port's direction decides what its declaration holds, so the answer is
+    // taken here and read back wherever that declaration is asked. A `ref`
+    // port's stands for the connected variable (LRM 23.3.3.2). An input port's
+    // variable is assigned by its connection and by nothing else (LRM
+    // 23.3.3.2), which gives it its value whole where the port stands for the
+    // whole of one variable, written as a plain name or as a port expression
+    // naming it (LRM 23.2.2.1), and a net is driven rather than assigned (LRM
+    // 6.5).
     switch (direction) {
       case support::PortDirection::kRef:
         reference_bindings_.emplace(peeled->base, hir::ReferenceBinding::kRef);
@@ -574,8 +574,7 @@ auto UnitLowerer::PublishSignature(const BlockClassConsumer* block_classes)
       case support::PortDirection::kInput:
         if (peeled->steps.empty() &&
             peeled->base->kind == slang::ast::SymbolKind::Variable) {
-          reference_bindings_.emplace(
-              peeled->base, hir::ReferenceBinding::kContinuousAssignment);
+          driven_variables_.insert(peeled->base);
         }
         break;
       case support::PortDirection::kOutput:
@@ -594,10 +593,8 @@ auto UnitLowerer::PublishSignature(const BlockClassConsumer* block_classes)
   };
 
   // The ports and the continuous assignments are read before the members are
-  // given their storage, because a `ref` port is what makes the declaration it
-  // reaches a reference, and the one assignment driving a variable what makes
-  // it stand for what that assignment gives.
-  BindVariablesAssignedWhole();
+  // given their storage, which both decide. The ports come first, since a `ref`
+  // port's name is no variable an assignment gives a value of its own.
   for (const auto* member : body->getPortList()) {
     if (const auto* port = member->as_if<slang::ast::PortSymbol>()) {
       auto part = publish_part(*port);
@@ -637,6 +634,7 @@ auto UnitLowerer::PublishSignature(const BlockClassConsumer* block_classes)
                 hir::InterfacePortPart{.member = member_of(*member)}}},
             .default_value = std::nullopt});
   }
+  FindVariablesAssignedWhole();
 
   if (auto r = PublishScopeClasses(*scope_, importer, element, block_classes);
       !r) {
@@ -1047,20 +1045,22 @@ auto UnitLowerer::PublishScopeClass(const slang::ast::Scope& scope)
 // (LRM 10.3.4), a port of another type converts what it carries, and what a
 // program instance evaluates -- its own assignments, and its outputs' drives --
 // updates its target in the reactive region set, after what it reads may have
-// moved again (LRM 24.3.2), so none of those does.
-void UnitLowerer::BindVariablesAssignedWhole() {
+// moved again (LRM 24.3.2), so none of those does. An assignment to a `ref`
+// port's name is one to the variable connected to it (LRM 23.3.3.2), which
+// another unit declares.
+void UnitLowerer::FindVariablesAssignedWhole() {
   if (hir::IsProgram(unit_.definition)) return;
-  const auto bind = [&](const slang::ast::Expression& target,
-                        const slang::ast::Type& given) {
+  const auto record = [&](const slang::ast::Expression& target,
+                          const slang::ast::Type& given) {
     const auto* named = target.as_if<slang::ast::NamedValueExpression>();
     if (named == nullptr ||
         named->symbol.kind != slang::ast::SymbolKind::Variable ||
         !Holds(*named->symbol.getParentScope()) ||
+        ReferenceBindingOf(named->symbol).has_value() ||
         !target.type->isMatching(given)) {
       return;
     }
-    reference_bindings_.emplace(
-        &named->symbol, hir::ReferenceBinding::kContinuousAssignment);
+    driven_variables_.insert(&named->symbol);
   };
   // A constant has no storage to show.
   const auto names_whole = [](const slang::ast::Expression& source) {
@@ -1085,7 +1085,7 @@ void UnitLowerer::BindVariablesAssignedWhole() {
         if (assignment != nullptr && assign->getDelay() == nullptr &&
             !strength0.has_value() && !strength1.has_value() &&
             names_whole(assignment->right())) {
-          bind(assignment->left(), *assignment->right().type);
+          record(assignment->left(), *assignment->right().type);
         }
         continue;
       }
@@ -1112,7 +1112,7 @@ void UnitLowerer::BindVariablesAssignedWhole() {
         if (assignment != nullptr &&
             assignment->right().kind ==
                 slang::ast::ExpressionKind::EmptyArgument) {
-          bind(assignment->left(), port->getType());
+          record(assignment->left(), port->getType());
         }
       }
     }
@@ -1123,6 +1123,9 @@ auto UnitLowerer::DeclarationStorage(const slang::ast::ValueSymbol& value)
     -> diag::Result<hir::PublishedStorage> {
   if (const auto binding = ReferenceBindingOf(value)) {
     return hir::PublishedStorage{hir::ReferenceStorage{.binding = *binding}};
+  }
+  if (IsDrivenVariable(value)) {
+    return hir::PublishedStorage{hir::DrivenVariableStorage{}};
   }
   if (const auto* net = value.as_if<slang::ast::NetSymbol>()) {
     auto declared = NetDeclarationOf(*net);

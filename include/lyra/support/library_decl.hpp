@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -304,11 +305,16 @@ enum class LibraryDecl : std::uint8_t {
   // A reference to storage of the design, read and written through the
   // accesses that storage has: bound once as it is created, as a `ref` formal
   // is (LRM 13.5.2), or held as a member and bound after its object is built,
-  // as a port is (LRM 23.3.3), as C++'s `std::reference_wrapper` is beside its
-  // `T&`. A reference to a variable of a type known only where the program runs
-  // (LRM 15.4.9) names no value type.
+  // as a `ref` port is (LRM 23.3.3.2), as C++'s `std::reference_wrapper` is
+  // beside its `T&`. A reference to a variable of a type known only where the
+  // program runs (LRM 15.4.9) names no value type.
   kVariableReference,
   kReferenceWrapper,
+  // A variable one continuous assignment gives the whole of its value (LRM
+  // 10.3.2), an input port's connection among those assignments (LRM 23.3.3).
+  // It has a value of its own, unlike a reference, and names that value or the
+  // one place it is kept in with others holding the same value.
+  kDrivenVariable,
   kAnyReference,
   // A write in progress into what one of those stands for (LRM 11.5.1), named
   // with what it reports to; a place designated within one, named with that
@@ -484,10 +490,11 @@ using NetDriving = std::variant<DrivenByPositions, DrivenWhole>;
 // storage it is or reaches, writes that storage too, or rebinds it -- as a
 // C++ member function is `const` or not, a Rust method takes `&self` or
 // `&mut self`, and `*r = v` writes what `r` refers to while `r = s` writes
-// `r`. Only a reference held as a member is rebound. A call writing the
-// storage a reference reaches asks that the reference may write, and one
-// writing storage itself that the place it lies in may be written; rebinding
-// writes neither, so a reference that may not write through is rebound too.
+// `r`. Only a reference held as a member and a driven variable are rebound. A
+// call writing the storage a reference reaches asks that the reference may
+// write, and one writing storage itself that the place it lies in may be
+// written; rebinding writes neither, so a reference that may not write through
+// is rebound too.
 enum class ReceiverUse : std::uint8_t {
   kReadsStorage,
   kWritesStorage,
@@ -571,7 +578,8 @@ struct LibraryDeclData {
   bool value_type_told_where_built;
   // The declaration one is below MIR, where that is another's: the same
   // object of the library's, read and written alike, of which MIR tells apart
-  // only when it may be bound. Below MIR it defines the accesses of both.
+  // only how it may be bound. Below MIR it defines the accesses of every
+  // declaration it stands for.
   std::optional<LibraryDecl> executed_as;
 };
 
@@ -638,6 +646,14 @@ constexpr auto IsRebinding(BuiltinFn entry) -> bool {
     }
   });
   return rebinding;
+}
+
+// Whether a value of `decl` may be bound again after it is created.
+constexpr auto MayBeRebound(LibraryDecl decl) -> bool {
+  return std::ranges::any_of(
+      DeclarationOf(decl).accesses, [](const LibraryAccess& access) {
+        return access.use == ReceiverUse::kRebinds;
+      });
 }
 
 // The accesses of `shared` followed by those of `own`, so a declaration whose
@@ -805,9 +821,9 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           kWrites(BuiltinFn::kOpenForWrite),
       });
   // A reference reaches what the storage it names has, lends a part of it
-  // (LRM 13.5.2) and is told a continuous assignment drives it (LRM 10.3); one
-  // held as a member is bound as well (LRM 23.3.3). A part it lends is lent
-  // by a reference that may write it no more than the one lending it may.
+  // (LRM 13.5.2) and is told a continuous assignment drives it (LRM 10.3). A
+  // part it lends is lent by a reference that may write it no more than the one
+  // lending it may.
   static constexpr auto kReferenceAccesses = JoinedAccesses(
       kStorageAccesses, std::to_array<LibraryAccess>({
                             kWrites(BuiltinFn::kSet),
@@ -822,15 +838,27 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
                             kReads(BuiltinFn::kQueueReferElementLeased),
                             kReads(BuiltinFn::kAssocReferElementLeased),
                         }));
-  static constexpr auto kReferenceWrapperAccesses = JoinedAccesses(
+  // A driven variable names another place whenever its value comes to be kept
+  // there, and a reference held as a member may be bound to one, so each can be
+  // readied for what must not see the value move.
+  static constexpr auto kRebindableAccesses = JoinedAccesses(
       kReferenceAccesses, std::to_array<LibraryAccess>({
-                              kRebinds(BuiltinFn::kBindOwnValue),
                               kRebinds(BuiltinFn::kUnshare),
                               kRebinds(BuiltinFn::kPin),
-                              kRebinds(BuiltinFn::kBindAlias),
-                              kRebinds(BuiltinFn::kBindReference),
-                              kRebinds(BuiltinFn::kDriveFrom),
                           }));
+  // A reference held as a member is bound to what it stands for, and has no
+  // value a drive could keep elsewhere: an assignment to it is one to that
+  // (LRM 23.3.3.2). A driven variable is bound to its own value and driven.
+  static constexpr auto kReferenceWrapperAccesses = JoinedAccesses(
+      kRebindableAccesses, std::to_array<LibraryAccess>({
+                               kRebinds(BuiltinFn::kBindAlias),
+                               kRebinds(BuiltinFn::kBindReference),
+                           }));
+  static constexpr auto kDrivenVariableAccesses = JoinedAccesses(
+      kRebindableAccesses, std::to_array<LibraryAccess>({
+                               kRebinds(BuiltinFn::kBindOwnValue),
+                               kRebinds(BuiltinFn::kDriveFrom),
+                           }));
   static constexpr auto kAnyReferenceAccesses =
       std::to_array<LibraryAccess>({kWrites(BuiltinFn::kReceiveAny)});
   // A write designates the whole it was opened on, and steps from what it
@@ -2080,6 +2108,22 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
         return declaration;
       }();
       return &kReferenceWrapper;
+    }
+    // It names where its value lies as a reference names what it refers to, so
+    // below MIR it is one.
+    case LibraryDecl::kDrivenVariable: {
+      static constexpr LibraryDeclData kDrivenVariable = [] {
+        LibraryDeclData declaration = kHandle(
+            "driven variable", "ref", kWordsNeedingNoEnd(72),
+            "lyra::runtime::VariableRef", kRefersToAValue,
+            kDrivenVariableAccesses, LifetimeCategory::kPointer,
+            OwnObjectMember{});
+        declaration.dereference = DereferenceReaches::kStorage;
+        declaration.borrows = true;
+        declaration.executed_as = LibraryDecl::kVariableReference;
+        return declaration;
+      }();
+      return &kDrivenVariable;
     }
     case LibraryDecl::kAnyReference: {
       static constexpr LibraryDeclData kAnyReference = [] {

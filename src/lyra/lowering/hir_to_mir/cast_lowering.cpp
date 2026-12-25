@@ -393,12 +393,14 @@ auto BuildValueConversion(
             // LRM 13.5.2: a `ref` formal binds an actual of an equivalent
             // type, and a `const ref` one takes it read-only, so what the
             // actual refers to is the formal's referent as it is -- a
-            // reference held as a member lending the one it holds.
+            // reference held as a member, or a driven variable, lending the
+            // one it holds.
             if (to.IsDeclaredBy(support::LibraryDecl::kVariableReference)) {
-              const mir::Type& from = unit.types.Get(operand_expr.type);
-              if (!from.IsDeclaredBy(
-                      support::LibraryDecl::kVariableReference) &&
-                  !from.IsDeclaredBy(support::LibraryDecl::kReferenceWrapper)) {
+              const auto* from =
+                  unit.types.Get(operand_expr.type).As<mir::LibraryType>();
+              if (from == nullptr ||
+                  support::ExecutedDeclaration(from->decl) !=
+                      support::LibraryDecl::kVariableReference) {
                 return none(t);
               }
               return mir::MakeSameRepresentationCast(

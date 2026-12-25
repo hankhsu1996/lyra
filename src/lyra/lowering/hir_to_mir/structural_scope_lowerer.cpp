@@ -172,6 +172,7 @@ auto ConstructionValuesOf(
                           unit_lowerer.TranslateType(decl.type))});
             },
             [](const hir::StructuralVariableDecl&) {},
+            [](const hir::StructuralDrivenVariableDecl&) {},
             [](const hir::StructuralNetDecl&) {},
             [](const hir::StructuralReferenceDecl&) {},
             [](const hir::StructuralGenvarDecl&) {},
@@ -2694,20 +2695,6 @@ struct DeclaredDataObject {
   std::optional<hir::ProceduralScopeId> lexical_scope;
 };
 
-// Whether a data object bound as `binding` names the variable connected to
-// it, as a `ref` port's internal name does; a variable a continuous assignment
-// drives is a variable of its own, which stands for what the assignment gives.
-auto NamesConnectedVariable(hir::ReferenceBinding binding) -> bool {
-  switch (binding) {
-    case hir::ReferenceBinding::kRef:
-    case hir::ReferenceBinding::kConstRef:
-      return true;
-    case hir::ReferenceBinding::kContinuousAssignment:
-      return false;
-  }
-  throw InternalError("NamesConnectedVariable: unknown binding");
-}
-
 // Refuses a described data object whose declaration is of nothing a reader by
 // name describes, which no front end hands on.
 [[noreturn]] void RefuseUndescribed() {
@@ -2716,20 +2703,20 @@ auto NamesConnectedVariable(hir::ReferenceBinding binding) -> bool {
       "name describes -- please report this as a bug");
 }
 
-// What the declaration `decl`, of `net_type`, a port's internal name where
-// `binding` says how, states, refused where it states no type a reader by name
-// describes.
+// What the declaration `decl`, of `net_type`, a `ref` port's internal name
+// where `reference` says so, states, refused where it states no type a reader
+// by name describes.
 auto DeclaredDescribed(
     const hir::StructuralDataObjectDecl& decl,
-    std::optional<support::NetType> net_type,
-    std::optional<hir::ReferenceBinding> binding) -> DeclaredDataObject {
+    std::optional<support::NetType> net_type, bool reference)
+    -> DeclaredDataObject {
   if (!decl.typespec.has_value()) {
     RefuseUndescribed();
   }
   return DeclaredDataObject{
       .identifier = decl.name,
       .net_type = net_type,
-      .reference = binding.transform(NamesConnectedVariable).value_or(false),
+      .reference = reference,
       .typespec = *decl.typespec,
       .lexical_scope = decl.lexical_scope};
 }
@@ -2741,25 +2728,28 @@ auto DeclaredStructuralDataObject(const hir::StructuralDataObjectDecl& decl)
   return std::visit(
       Overloaded{
           [&](const hir::StructuralVariableDecl&) {
-            return DeclaredDescribed(decl, std::nullopt, std::nullopt);
+            return DeclaredDescribed(decl, std::nullopt, false);
           },
-          [&](const hir::StructuralReferenceDecl& reference) {
-            return DeclaredDescribed(decl, std::nullopt, reference.binding);
+          [&](const hir::StructuralDrivenVariableDecl&) {
+            return DeclaredDescribed(decl, std::nullopt, false);
+          },
+          [&](const hir::StructuralReferenceDecl&) {
+            return DeclaredDescribed(decl, std::nullopt, true);
           },
           [&](const hir::StructuralNetDecl& net) {
-            return DeclaredDescribed(decl, net.net_type, std::nullopt);
+            return DeclaredDescribed(decl, net.net_type, false);
           },
           [](const hir::StructuralGenvarDecl&) -> DeclaredDataObject {
             RefuseUndescribed();
           },
           [&](const hir::StructuralConstructionValueDecl&) {
-            return DeclaredDescribed(decl, std::nullopt, std::nullopt);
+            return DeclaredDescribed(decl, std::nullopt, false);
           },
           [&](const hir::StructuralParameterDecl&) {
-            return DeclaredDescribed(decl, std::nullopt, std::nullopt);
+            return DeclaredDescribed(decl, std::nullopt, false);
           },
           [&](const hir::StructuralLocalparamDecl&) {
-            return DeclaredDescribed(decl, std::nullopt, std::nullopt);
+            return DeclaredDescribed(decl, std::nullopt, false);
           }},
       decl.kind);
 }
@@ -3473,8 +3463,7 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
   for (const hir::StructuralDataObjectId id :
        hir_scope.structural_data_objects.Ids()) {
     const auto& d = hir_scope.structural_data_objects.Get(id);
-    const auto* reference = std::get_if<hir::StructuralReferenceDecl>(&d.kind);
-    if (reference == nullptr || NamesConnectedVariable(reference->binding)) {
+    if (!std::holds_alternative<hir::StructuralDrivenVariableDecl>(d.kind)) {
       continue;
     }
     own_values_.emplace(

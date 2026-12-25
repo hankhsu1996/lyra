@@ -316,6 +316,7 @@ class Writer {
       std::visit(
           Overloaded{
               [&](const VariableStorage&) { Mark('v'); },
+              [&](const DrivenVariableStorage&) { Mark('d'); },
               [&](const NetStorage& s) {
                 Mark('n');
                 Kind(s.declaration.net_type);

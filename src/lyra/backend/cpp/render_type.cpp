@@ -180,7 +180,7 @@ auto ObjectQualifierOf(const mir::LibraryType& type)
     -> std::optional<support::Mutability> {
   if (!support::ParamOf(type.decl, support::LibraryParam::kMutability)
            .has_value() ||
-      type.Defines(support::BuiltinFn::kBindOwnValue)) {
+      support::MayBeRebound(type.decl)) {
     return std::nullopt;
   }
   return type.MutabilityArg();

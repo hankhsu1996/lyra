@@ -1022,6 +1022,8 @@ auto StructuralScopeLowerer::PopulateVariableMember(
   hir::StructuralDataObjectKind kind = hir::StructuralVariableDecl{};
   if (const auto binding = owner_->ReferenceBindingOf(var)) {
     kind = hir::StructuralReferenceDecl{.binding = *binding};
+  } else if (owner_->IsDrivenVariable(var)) {
+    kind = hir::StructuralDrivenVariableDecl{};
   } else if (const auto* init = var.getInitializer(); init != nullptr) {
     auto init_or = LowerExpr(*init, frame);
     if (!init_or) return std::unexpected(std::move(init_or.error()));

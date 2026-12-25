@@ -162,8 +162,11 @@ auto main(int argc, char** argv) -> int {
                  "<programs at once>\n";
     return 2;
   }
+  // Each Lyra runs in a directory of its own, where a relative path to the
+  // files it is told of would name nothing.
   std::string error;
-  const std::unique_ptr<Runfiles> runfiles{Runfiles::Create(args[0], &error)};
+  const std::unique_ptr<Runfiles> runfiles{
+      Runfiles::Create(std::filesystem::absolute(args[0]).string(), &error)};
   if (!runfiles) {
     std::cerr << "error: failed to create runfiles: " << error << "\n";
     return 2;

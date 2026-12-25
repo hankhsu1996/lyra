@@ -153,8 +153,6 @@ auto ReferenceBindingLabel(ReferenceBinding binding) -> std::string_view {
       return " ref";
     case ReferenceBinding::kConstRef:
       return " const ref";
-    case ReferenceBinding::kContinuousAssignment:
-      return " assigned";
   }
   throw InternalError("ReferenceBindingLabel: unknown hir::ReferenceBinding");
 }
@@ -363,6 +361,7 @@ auto FormatPublishedStorage(const PublishedStorage& storage) -> std::string {
   return std::visit(
       Overloaded{
           [](const VariableStorage&) { return std::string{}; },
+          [](const DrivenVariableStorage&) { return std::string{" driven"}; },
           [](const NetStorage&) { return std::string{" net"}; },
           [](const ReferenceStorage& reference) {
             return std::string{ReferenceBindingLabel(reference.binding)};
@@ -391,6 +390,9 @@ auto FormatStructuralDataObject(const StructuralDataObjectDecl& decl)
             return var.initializer.has_value()
                        ? std::format(" init=Expr[{}]", var.initializer->value)
                        : std::string{};
+          },
+          [](const StructuralDrivenVariableDecl&) {
+            return std::string{" driven"};
           },
           [](const StructuralNetDecl& net) {
             return std::format(

@@ -972,6 +972,7 @@ SubroutineStatics::SubroutineStatics(const hir::StructuralScope& scope)
     return std::visit(
         Overloaded{
             [](const hir::StructuralVariableDecl&) { return true; },
+            [](const hir::StructuralDrivenVariableDecl&) { return false; },
             [](const hir::StructuralNetDecl&) { return false; },
             [](const hir::StructuralReferenceDecl&) { return false; },
             [](const hir::StructuralGenvarDecl&) { return false; },

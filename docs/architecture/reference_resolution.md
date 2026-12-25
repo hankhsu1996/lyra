@@ -111,24 +111,27 @@ both accessing the target's value and observing its changes.
    and nothing of it is compiled beyond that. An input port of a variable kind (LRM 23.3.3.2) is a
    member of its unit in every instance, and so is a variable whose one continuous driver in its own
    unit's text gives it a whole object -- `assign b = a`, or an output port's actual; each has a
-   value of its own, its declared storage, which the member names from construction on. A connection
-   or assignment that gives the whole of an object of the type, unchanged, with no delay, and that a
-   design instance evaluates, is carried by the run: at the drivers' turn at time zero the own value
-   takes the object's value, so the first value is a change as any driver's is. From then on the
-   member names either the own value or one place the variable is kept in with others that hold the
-   same value, by the one rule [`scheduling.md`](scheduling.md) states: it is kept apart while
-   something acts on it, and the objects it was kept with, and the object its connection gives it,
-   are never touched by that. A move holds the value the variable showed, so no read, wait or
-   sampled read sees one. A reference bound to such a variable for longer than the statement binding
-   it -- a `ref` argument of a call, which may run for any length of time, or one a covergroup keeps
-   (LRM 13.5.2, 19.3) -- is a copy that nothing moves, so binding one pins the member: it names its
-   own value for the rest of the run, which the run writes at each change of the object, and
-   whatever the variable is connected to in turn stays as it is. Pinning costs one call where the
-   reference is bound, and leaves every read of the variable as it was. Every other connection --
-   one that computes, or one a program instance evaluates -- writes the own value through the member
-   as any continuous assignment writes a variable, and where nothing is connected the own value
-   holds the data type's default or, under a pull, the value the pull places on each bit (LRM 22.9).
-   Each connection draws its seed where it is registered, whichever way it is carried (LRM 18.14.1).
+   value of its own, its declared storage, which the member names from construction on. A `ref`
+   port's name is none of these whatever its unit assigns it: it holds no value and stands for the
+   connected variable (LRM 23.3.3.2), so an assignment to it, from the port's own unit or by a name
+   from another, writes that variable as any computed assignment does. A connection or assignment
+   that gives the whole of an object of the type, unchanged, with no delay, and that a design
+   instance evaluates, is carried by the run: at the drivers' turn at time zero the own value takes
+   the object's value, so the first value is a change as any driver's is. From then on the member
+   names either the own value or one place the variable is kept in with others that hold the same
+   value, by the one rule [`scheduling.md`](scheduling.md) states: it is kept apart while something
+   acts on it, and the objects it was kept with, and the object its connection gives it, are never
+   touched by that. A move holds the value the variable showed, so no read, wait or sampled read
+   sees one. A reference bound to such a variable for longer than the statement binding it -- a
+   `ref` argument of a call, which may run for any length of time, or one a covergroup keeps (LRM
+   13.5.2, 19.3) -- is a copy that nothing moves, so binding one pins the member: it names its own
+   value for the rest of the run, which the run writes at each change of the object, and whatever
+   the variable is connected to in turn stays as it is. Pinning costs one call where the reference
+   is bound, and leaves every read of the variable as it was. Every other connection -- one that
+   computes, or one a program instance evaluates -- writes the own value through the member as any
+   continuous assignment writes a variable, and where nothing is connected the own value holds the
+   data type's default or, under a pull, the value the pull places on each bit (LRM 22.9). Each
+   connection draws its seed where it is registered, whichever way it is carried (LRM 18.14.1).
    Every variable's storage exists from the moment its scope is built, so binding is free of order.
    Nets are no exception to linkage: joining two of them into one resolution leaves both nets'
    storage and addressing exactly as they were.

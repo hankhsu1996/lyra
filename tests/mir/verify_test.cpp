@@ -772,20 +772,22 @@ TEST(MirVerifyTest, AMemberFunctionIsEnteredOnTheObjectAPointerReaches) {
       call_on(false), "on what reaches an object rather than on the object");
 }
 
-// A reference is never re-seated by a store, and only a reference held as a
-// member is bound after it is created, so a store into either kind and a
-// binding of a reference bound as it was created are refused.
-TEST(MirVerifyTest, OnlyABindingOfAMemberMakesAReferenceNameOtherStorage) {
-  const auto binding = [](bool through_store, bool of_member) {
+// No store re-seats a reference, and what is bound after it is created is bound
+// only as its type defines: a reference held as a member to what it stands
+// for, and a driven variable to its own value. A reference bound as it was
+// created is bound no other way, and a reference held as a member takes no
+// drive, having no value for one to give.
+TEST(MirVerifyTest, OnlyABindingItsTypeDefinesMakesAReferenceNameOtherStorage) {
+  using support::BuiltinFn;
+  using support::LibraryDecl;
+  // `by` the operation given, or by a store where none is.
+  const auto binding = [](LibraryDecl of, std::optional<BuiltinFn> by) {
     return UnitWithBody([=](CompilationUnit& u, Builder body) {
       const TypeId reference_type = VariableReferenceTo(
-          u.types, support::LibraryDecl::kVariableReference,
-          u.builtins.int_type, support::Mutability::kMutable);
-      const TypeId target_type =
-          of_member ? VariableReferenceTo(
-                          u.types, support::LibraryDecl::kReferenceWrapper,
-                          u.builtins.int_type, support::Mutability::kMutable)
-                    : reference_type;
+          u.types, LibraryDecl::kVariableReference, u.builtins.int_type,
+          support::Mutability::kMutable);
+      const TypeId target_type = VariableReferenceTo(
+          u.types, of, u.builtins.int_type, support::Mutability::kMutable);
       // The reference's own storage, which a store or a binding writes.
       const TypeId to_target = u.types.Intern(
           Type{PointerType{
@@ -799,22 +801,43 @@ TEST(MirVerifyTest, OnlyABindingOfAMemberMakesAReferenceNameOtherStorage) {
       const ExprId bound = body.Add(
           Expr{
               .data = NullLiteral{},
-              .type = through_store ? target_type : reference_type});
-      const ExprId operation =
-          through_store
-              ? body.Add(MakeAssignExpr(u.builtins, target, bound))
-              : body.Add(MakeCallExpr(
-                    Direct{.target = support::BuiltinFn::kBindAlias},
-                    {body.Read(target), bound}, u.builtins.void_type));
-      body.AppendStmt(ExprStmt{.expr = operation});
+              .type = by.has_value() ? reference_type : target_type});
+      if (!by.has_value()) {
+        body.AppendStmt(
+            ExprStmt{
+                .expr = body.Add(MakeAssignExpr(u.builtins, target, bound))});
+        return;
+      }
+      std::vector<ExprId> arguments{body.Read(target), bound};
+      if (support::RuntimeEntryOf(*by).takes_the_location) {
+        arguments.push_back(body.Add(
+            Expr{.data = NullLiteral{}, .type = u.builtins.source_location}));
+      }
+      body.AppendStmt(
+          ExprStmt{
+              .expr = body.Add(MakeCallExpr(
+                  Direct{.target = *by}, std::move(arguments),
+                  u.builtins.void_type))});
     });
   };
 
-  EXPECT_NO_THROW(Verify(binding(false, true)));
-  ExpectRefused(binding(true, true), "stores into a reference");
-  ExpectRefused(
-      binding(false, false),
-      "binds something other than a reference held as a member");
+  EXPECT_NO_THROW(
+      Verify(binding(LibraryDecl::kReferenceWrapper, BuiltinFn::kBindAlias)));
+  EXPECT_NO_THROW(
+      Verify(binding(LibraryDecl::kDrivenVariable, BuiltinFn::kBindOwnValue)));
+  for (const LibraryDecl stored :
+       {LibraryDecl::kReferenceWrapper, LibraryDecl::kDrivenVariable}) {
+    ExpectRefused(binding(stored, std::nullopt), "stores into a reference");
+  }
+  for (const auto& [of, by] :
+       {std::pair{LibraryDecl::kVariableReference, BuiltinFn::kBindAlias},
+        std::pair{LibraryDecl::kReferenceWrapper, BuiltinFn::kDriveFrom},
+        std::pair{LibraryDecl::kReferenceWrapper, BuiltinFn::kBindOwnValue},
+        std::pair{LibraryDecl::kDrivenVariable, BuiltinFn::kBindAlias},
+        std::pair{LibraryDecl::kDrivenVariable, BuiltinFn::kBindReference}}) {
+    ExpectRefused(
+        binding(of, by), "binds what is of a type defining no such binding");
+  }
 }
 
 // A local referring to storage it does not own refers to what its declaration
