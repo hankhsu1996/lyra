@@ -489,16 +489,16 @@ auto UnitLowerer::MemberCellType(
                                          : support::LibraryDecl::kUnresolvedNet,
                 value_type);
           },
+          // Mutable because an assignment computing its value writes it.
+          [&](const hir::DrivenVariableStorage&) {
+            return mir::VariableReferenceTo(
+                unit_.types, support::LibraryDecl::kDrivenVariable, value_type,
+                support::Mutability::kMutable);
+          },
           [&](const hir::ReferenceStorage& reference) {
-            // A `ref` port's member is bound by its connection after the
-            // object is built (LRM 23.3.3.2). The member of a variable a
-            // continuous assignment drives is bound to its own value as the
-            // object is built (LRM 10.3.2); it is mutable because an assignment
-            // computing its value writes through it.
             const auto mutability = [&] {
               switch (reference.binding) {
                 case hir::ReferenceBinding::kRef:
-                case hir::ReferenceBinding::kContinuousAssignment:
                   return support::Mutability::kMutable;
                 case hir::ReferenceBinding::kConstRef:
                   return support::Mutability::kReadOnly;

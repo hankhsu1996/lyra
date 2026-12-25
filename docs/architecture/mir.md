@@ -140,19 +140,19 @@ what the construct means.
   of its own. The verification holds a writing operation to what rustc's borrow check holds a
   mutable use to: made on a reference, that reference may write (a `const ref` formal may not, LRM
   13.5.2); made on storage itself, the place it lies in may be written; a part a reference lends may
-  be written no more than the lender may; and rebinding a reference held as a member writes the
-  object its handle owns, neither what it refers to nor where the handle lies, so one that may not
-  write through is rebound too. An argument is read by the role its parameter plays, never by its
-  position, and the verification refuses a type named with arguments its declaration does not take.
-  A structure of the library whose members MIR reaches -- a dynamic array's core, a queue's core and
-  the recycler its elements' storage comes from, an associative array's core, a structure a unit
-  states constants of -- stays the library's. MIR names each member by its position, as it names a
-  record's, and reads the member's type and place off that declaration, which lays it out, as rustc
-  projects a field of an `Adt` another crate defines. A rule the language gives containers --
-  iterating by key or by position, leasing an element a call binds, what a queue's bound admits --
-  is MIR's to state, and it reads the element type and the index type as the arguments the
-  declaration names them, and a queue's bound off the queue; a rule naming one container asks
-  whether a type is declared by that declaration.
+  be written no more than the lender may; and rebinding a reference held as a member, or a driven
+  variable, writes the object its handle owns, neither what it refers to nor where the handle lies,
+  so one that may not write through is rebound too. An argument is read by the role its parameter
+  plays, never by its position, and the verification refuses a type named with arguments its
+  declaration does not take. A structure of the library whose members MIR reaches -- a dynamic
+  array's core, a queue's core and the recycler its elements' storage comes from, an associative
+  array's core, a structure a unit states constants of -- stays the library's. MIR names each member
+  by its position, as it names a record's, and reads the member's type and place off that
+  declaration, which lays it out, as rustc projects a field of an `Adt` another crate defines. A
+  rule the language gives containers -- iterating by key or by position, leasing an element a call
+  binds, what a queue's bound admits -- is MIR's to state, and it reads the element type and the
+  index type as the arguments the declaration names them, and a queue's bound off the queue; a rule
+  naming one container asks whether a type is declared by that declaration.
 
 ### Records, packed aggregates and enumerations
 
@@ -379,19 +379,20 @@ what the construct means.
 - Capability wrappers: types of the library's that represent a storage place instead of being a
   value -- an observable cell; a reference to a cell, which reads and writes through the cell's
   protocol and is either bound once as it is created (a `ref` formal, as C++'s `T&`) or held as a
-  member, bound as or after its object is built and again whenever the run comes to keep its value
-  elsewhere (a `ref` port, or a variable one continuous assignment drives, as
-  `std::reference_wrapper`); a net, resolving what its drivers give or holding what its one driver
-  gives; and a net's driver, naming the contribution it gives. Each is a type the library declares,
-  named with the value type it represents, and the wrapper and that storage are distinct places
-  (invariant 14). The capability the wrapper carries -- notifying waiters on change, aliasing
-  another place, resolving contributions -- is a fact of its declaration alone, stated there as the
-  operations it defines, what its dereference reaches and how a net of it is driven, as rustc reads
-  a `Box` off its definition; naming the type states it, and nothing beside the type restates it. A
-  write in progress into what a wrapper or an object holds names no place: it is an object of the
-  library's the writer holds, named with what it reports to -- a reference that may write the
-  storage, or the one driver of a net -- which it tells that it was written when it ends, and the
-  place designated within it borrows that write, its dereference being where the write lands.
+  member and bound after its object is built (a `ref` port, as `std::reference_wrapper`); a variable
+  one continuous assignment drives, which has a value of its own, takes a drive, and is bound again
+  whenever the run comes to keep that value elsewhere; a net, resolving what its drivers give or
+  holding what its one driver gives; and a net's driver, naming the contribution it gives. Each is a
+  type the library declares, named with the value type it represents, and the wrapper and that
+  storage are distinct places (invariant 14). The capability the wrapper carries -- notifying
+  waiters on change, aliasing another place, resolving contributions -- is a fact of its declaration
+  alone, stated there as the operations it defines, what its dereference reaches and how a net of it
+  is driven, as rustc reads a `Box` off its definition; naming the type states it, and nothing
+  beside the type restates it. A write in progress into what a wrapper or an object holds names no
+  place: it is an object of the library's the writer holds, named with what it reports to -- a
+  reference that may write the storage, or the one driver of a net -- which it tells that it was
+  written when it ends, and the place designated within it borrows that write, its dereference being
+  where the write lands.
 
 ### Callables, calls and runtime effects
 
@@ -1204,14 +1205,14 @@ change, the premise is named too.
   alike; a class handle as one of another class, the same object whatever class it is seen as (LRM
   8.15, 8.26.5); a real as the machine float of its width and back; a reference owning nothing as
   the borrowed pointer it holds and back; a reference at the same referent made read-only; and a
-  reference held as a member read as the reference it holds. They are the pairs every target writes
-  in its own conversion syntax, so a backend translates each and refuses none. A conversion that
-  reshapes a value -- integral resize, real to and from integral, packed to and from string -- is a
-  library call, and so is one only the value answers: whether a handle's object is of a class, which
-  `$cast` asks of the object ([object_model.md](object_model.md) invariant 10), whether a value is a
-  member of an enumeration, which a cast toward one asks of the type, and a closure made one of no
-  known type. One that allocates or hands owned storage over is a node of its own, as a box handed
-  on is a move.
+  reference held as a member, or a driven variable, read as the reference it holds. They are the
+  pairs every target writes in its own conversion syntax, so a backend translates each and refuses
+  none. A conversion that reshapes a value -- integral resize, real to and from integral, packed to
+  and from string -- is a library call, and so is one only the value answers: whether a handle's
+  object is of a class, which `$cast` asks of the object ([object_model.md](object_model.md)
+  invariant 10), whether a value is a member of an enumeration, which a cast toward one asks of the
+  type, and a closure made one of no known type. One that allocates or hands owned storage over is a
+  node of its own, as a box handed on is a move.
 - **A backend that recovers a semantic fact MIR does not state by inferring it** from a node's body
   contents or any side signal, instead of reading it from an explicit node or reference. It fails
   invariant 10: if two backends could infer a fact differently, it is not yet in MIR. A node's own

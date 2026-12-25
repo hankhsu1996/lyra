@@ -147,8 +147,9 @@ ways.
    to one target type only where a value of either is held and operated on alike, and whatever tells
    them apart MIR states in its nodes rather than in the value: an enumeration and its base type,
    whose names MIR asks of a member table it states at the use; handles of two classes, whose class
-   a dispatch or a cast states; a reference and a reference wrapper, whose rebinding is a call of
-   its own. Whatever a target builds once for the one type is then right for both.
+   a dispatch or a cast states; a reference, a reference wrapper and a driven variable, each of
+   whose bindings is a call of its own. Whatever a target builds once for the one type is then right
+   for both.
 
    A target also needs types for what MIR states as **structure** rather than as a value -- an
    extent whose exit is an effect, the root a managed object is emitted over -- and no MIR type

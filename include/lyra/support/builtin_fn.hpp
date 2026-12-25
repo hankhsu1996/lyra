@@ -572,10 +572,9 @@ enum class BuiltinFn : std::uint16_t {
   // named by the member it was bound into where it was, so a wait follows the
   // name wherever its value is kept.
   kReportsTo,
-  // Binding a member that stands for a variable a continuous assignment drives
-  // to the variable its declaration makes (LRM 10.3.2): the value it holds of
-  // its own, which it names wherever it is not kept in one place with what the
-  // assignment gives it.
+  // Binding a variable a continuous assignment drives (LRM 10.3.2) to the value
+  // it holds of its own, which it names wherever it is not kept in one place
+  // with what the assignment gives it.
   kBindOwnValue,
   // Readying what a reference names for a write that is not its continuous
   // assignment's, one from foreign code (LRM 38.34): it is kept in its own

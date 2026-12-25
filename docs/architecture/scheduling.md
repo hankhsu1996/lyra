@@ -989,17 +989,19 @@ Once the simulation is over no region runs again (LRM 9.2.3), so an update queue
 procedure's write never runs. What a program instance evaluates updates in the reactive set, so it
 is never carried.
 
-Every continuously driven name is an object with a value of its own, and keeping several in one
-place is a saving on top that no other part of the engine knows of. **Two names are kept in one
-place exactly while nothing but their drives writes them and nothing acts in the middle of their
-change; a name for which that ends costs itself, and not the names it was kept with.** While it
-holds, the names take the same value at the same point, so no observer tells which of them it reads.
-Three things end it: a procedural continuous assignment in force (LRM 10.6.2), a write from foreign
-code (LRM 38.34), and a waiter run at the occurrence -- a covergroup's sampling event (LRM 19.3), a
-value-change callback (LRM 38.36.1) -- which would see another name changed before the drive giving
-it had run. Whatever is about to do one of these has the name kept in its own value first, which
-takes what the name showed, with no event; after that each means on this object what it means on
-any.
+Every net and variable a continuous assignment drives is an object with a value of its own, and
+keeping several in one place is a saving on top that no other part of the engine knows of. A `ref`
+port's name is no such object: it stands for the connected variable (LRM 23.3.3.2), which its own
+unit reads knowing nothing of the drive, so an assignment to the name is evaluated and writes that
+variable, and is never carried. **Two names are kept in one place exactly while nothing but their
+drives writes them and nothing acts in the middle of their change; a name for which that ends costs
+itself, and not the names it was kept with.** While it holds, the names take the same value at the
+same point, so no observer tells which of them it reads. Three things end it: a procedural
+continuous assignment in force (LRM 10.6.2), a write from foreign code (LRM 38.34), and a waiter run
+at the occurrence -- a covergroup's sampling event (LRM 19.3), a value-change callback (LRM 38.36.1)
+-- which would see another name changed before the drive giving it had run. Whatever is about to do
+one of these has the name kept in its own value first, which takes what the name showed, with no
+event; after that each means on this object what it means on any.
 
 The names one object is given to are kept in the object's own storage where the object is itself a
 name one design driver alone writes and nothing acts on. That driver writes once per evaluation and

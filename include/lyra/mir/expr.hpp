@@ -93,8 +93,8 @@ struct UnaryExpr {
 // and its base's; a real as the machine float of its width, and a reference
 // owning nothing as the pointer it holds, and back, each the same bits (LRM
 // 6.12, 6.14); a reference at the same referent read-only; and a reference
-// held as a member read as the reference it holds. The verification refuses
-// every other.
+// held as a member, or a driven variable, read as the reference it holds. The
+// verification refuses every other.
 struct CastExpr {
   ExprId operand;
 };

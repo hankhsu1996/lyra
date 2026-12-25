@@ -46,6 +46,13 @@ int look(void) {
   ExpectSame(
       deep == NULL ? NULL : vpi_handle(vpiActual, deep), Named("Top.a"),
       "a reference bound to a reference names other than the variable");
+  vpiHandle assigned = Named("Top.u2.r");
+  if (assigned != NULL && vpi_get(vpiType, assigned) != vpiRefObj)
+    Differ("the name of a port the module assigns is no reference object");
+  ExpectSame(
+      assigned == NULL ? NULL : vpi_handle(vpiActual, assigned),
+      Named("Top.driven"),
+      "an assigned port's actual object is not the variable");
   s_vpi_value one = {.format = vpiScalarVal, .value.scalar = vpi1};
   if (bit != NULL) vpi_put_value(bit, &one, NULL, vpiNoDelay);
   if (vpi_chk_error(NULL) != 0) Differ("a write through the reference failed");

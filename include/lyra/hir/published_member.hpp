@@ -24,6 +24,13 @@ struct VariableStorage {
   auto operator==(const VariableStorage&) const -> bool = default;
 };
 
+// A member that is a variable one continuous assignment gives the whole of its
+// value (LRM 10.3.2, 23.3.3), which may be kept in one place with the object it
+// is given.
+struct DrivenVariableStorage {
+  auto operator==(const DrivenVariableStorage&) const -> bool = default;
+};
+
 // A member whose value is the resolution of its drivers rather than anything
 // written to it (LRM 6.6), so a referrer reads and waits on it and never
 // stores through it. What its declaration states of how it resolves is
@@ -36,11 +43,9 @@ struct NetStorage {
   auto operator==(const NetStorage&) const -> bool = default;
 };
 
-// A member that is a reference bound during elaboration, where the binding
-// decides what it stands for and whether writing through it is permitted: a
-// `ref` port's internal name, holding no cell of its own (LRM 23.3.3.2), or a
-// variable one continuous assignment drives, standing for what that assignment
-// gives it (LRM 10.3.2).
+// A member that is a `ref` port's internal name, holding no value of its own
+// and bound during elaboration to the variable it stands for (LRM 23.3.3.2),
+// where the binding says whether writing through it is permitted.
 struct ReferenceStorage {
   ReferenceBinding binding{};
 
@@ -60,7 +65,8 @@ struct BorrowedObjectStorage {
 // signature states it and a referrer never reads that declaration to learn it
 // -- which is what the external name exists to prevent.
 using PublishedStorage = std::variant<
-    VariableStorage, NetStorage, ReferenceStorage, BorrowedObjectStorage>;
+    VariableStorage, DrivenVariableStorage, NetStorage, ReferenceStorage,
+    BorrowedObjectStorage>;
 
 // One declaration a scope exposes to another unit by name.
 //
@@ -85,6 +91,9 @@ struct PublishedMember {
       Overloaded{
           [](const StructuralVariableDecl&) -> PublishedStorage {
             return VariableStorage{};
+          },
+          [](const StructuralDrivenVariableDecl&) -> PublishedStorage {
+            return DrivenVariableStorage{};
           },
           [](const StructuralNetDecl& net) -> PublishedStorage {
             return NetStorage{.declaration = net};

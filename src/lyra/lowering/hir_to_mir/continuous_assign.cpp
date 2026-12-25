@@ -305,8 +305,8 @@ void AppendDrivesContinuously(
 }
 
 // Whether `source` names the whole of an object a drive can give unchanged: a
-// variable, a net, or a variable read through the member standing for it, of
-// the type the drive writes. Any other source is evaluated and given.
+// variable, however it is held or named, or a net, of the type the drive
+// writes. Any other source is evaluated and given.
 auto NamesTheWholeOfAnObject(
     const UnitLowerer& owner, const hir::StructuralScope& scope,
     const hir::Expr& source, hir::TypeId written_type) -> bool {
@@ -315,6 +315,7 @@ auto NamesTheWholeOfAnObject(
   return std::visit(
       Overloaded{
           [](const hir::VariableStorage&) { return true; },
+          [](const hir::DrivenVariableStorage&) { return true; },
           [](const hir::NetStorage&) { return true; },
           [](const hir::ReferenceStorage&) { return true; },
           [](const hir::BorrowedObjectStorage&) { return false; }},
@@ -366,8 +367,10 @@ auto GivesItsSourceAsItIs(const ContinuousDrive& drive) -> bool {
 
 // Attaches `drive` in `resolve_frame`'s body as the one statement it is, where
 // it gives the whole of `named` the whole of an object of `named`'s type as
-// that object holds it, and `named` is read through a member standing for it --
-// a net, or a variable -- and answers whether it did. The run then carries it
+// that object holds it, and `named` is a net or a driven variable, which holds
+// a value the object's can be kept with, and answers whether it did. A `ref`
+// port's name holds none, so an assignment to it is evaluated and written to
+// the variable it stands for (LRM 23.3.3.2). The run then carries the drive
 // (LRM 23.3.3 has a port connection be a continuous assignment), and only the
 // built design says which of the names so joined may be kept in one place (LRM
 // 4.8 leaves open when the target of an assignment sees the update). A net

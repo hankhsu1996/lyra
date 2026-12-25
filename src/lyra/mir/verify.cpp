@@ -594,10 +594,12 @@ auto FirstOperand(const CallExpr& call) -> std::optional<ExprId> {
   return call.arguments.front();
 }
 
-// A reference is bound once, as it is created, and never re-seated; a
-// reference held as a member is bound after its object is built, and again,
-// only by the operations that bind one. So no store names a reference of
-// either kind, and a binding names only a reference held as a member. A local
+// A reference is bound once, as it is created, and never re-seated; one held as
+// a member, and a driven variable, are bound after their object is built, and
+// again, only by the operations the type of each defines for it. So no store
+// names any of them, and a binding names only what defines that binding: a
+// drive, say, never the name of a `ref` port, which has no value of its own to
+// be driven (LRM 23.3.3.2). A local
 // referring to storage it does not own is bound by its declaration alone, so
 // what it refers to is what its initializer reached; the one exception is a
 // loop's cursor, which a `for`'s step advances, as an iterator is advanced
@@ -637,7 +639,7 @@ void VerifyReferenceBindings(
   const std::optional<ExprId> bound = FirstOperand(*call);
   if (!bound.has_value() ||
       !unit.types.Get(block.exprs.Get(*bound).type).Defines(*entry)) {
-    refuse("binds something other than a reference held as a member");
+    refuse("binds what is of a type defining no such binding");
   }
 }
 
@@ -1488,9 +1490,10 @@ auto HoldsAs(const UnmanagedRefType& reference, const PointerType& pointer)
 // back, which is the IEEE value it is (LRM 6.12) -- how a real crosses to a
 // foreign call (LRM 35.5.6); a reference at the same referent made read-only,
 // as clang states a qualification conversion (LRM 13.5.2); a reference
-// held as a member read as the reference it holds, at the same referent and
-// never more writable; and a pointer to the library's record of a location as
-// the location, the one word holding its address. A value moved between
+// held as a member, or a driven variable, read as the reference it holds, at
+// the same referent and never more writable; and a pointer to the library's
+// record of a location as the location, the one word holding its address. A
+// value moved between
 // representations, and a handle asked whether its object is of a class, is a
 // call.
 auto CastReadsAsAnother(const TypePool& types, TypeId from, TypeId to) -> bool {
@@ -1540,9 +1543,9 @@ auto CastReadsAsAnother(const TypePool& types, TypeId from, TypeId to) -> bool {
       destination.Is<MachineFunctionType>()) {
     return CodeReadsAsAnother(types, from, to);
   }
-  // A reference reads as one that may write through it no more, and a
-  // reference held as a member as one bound once that may write no more than
-  // it.
+  // A reference reads as one that may write through it no more, and one a
+  // member holds, which may be bound again, as one bound once that may write no
+  // more than it.
   if (!destination.IsDeclaredBy(support::LibraryDecl::kVariableReference)) {
     return false;
   }
@@ -1558,7 +1561,7 @@ auto CastReadsAsAnother(const TypePool& types, TypeId from, TypeId to) -> bool {
   if (from_ref->decl == support::LibraryDecl::kVariableReference) {
     return to_read_only;
   }
-  return from_ref->decl == support::LibraryDecl::kReferenceWrapper &&
+  return support::MayBeRebound(from_ref->decl) &&
          (to_read_only ||
           from_ref->MutabilityArg() == support::Mutability::kMutable);
 }
