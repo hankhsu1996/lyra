@@ -565,11 +565,11 @@ class TellingAnOccurrence {
 
 // What an occurrence woke to run at it runs in the order it was woken, which is
 // the order its waits were reached in, and what waits again while running
-// waits behind every wait already reached; so executions that began to wait on
-// one event in some order run in that order at each occurrence they wait out.
-// A clocking block's drives land in the order they were made by this (LRM
-// 14.16.2). The callbacks of foreign code an occurrence made due run in that
-// order too, from the place the first of them was reached.
+// waits behind every wait already reached; so executions stopped at one event
+// control run, at each occurrence they wait out, in the order they stopped
+// there. A clocking block's drives land in the order they were made by this
+// (LRM 14.16.2). The callbacks of foreign code an occurrence made due run in
+// that order too, from the place the first of them was reached.
 void RuntimeEffects::RunWokenAtTheOccurrence() {
   Runtime& rt = AsRuntime(*this);
   if (rt.occurrences_being_told_ != 0 || rt.woken_at_the_occurrence_.empty()) {
@@ -662,11 +662,6 @@ auto MaybeAffected(
   };
 }
 
-// Visits every wait of `enrolled`.
-auto Every(IntrusiveHList<WaitMembership>& enrolled) {
-  return [&enrolled](auto fn) { enrolled.ForEach(fn); };
-}
-
 // A write the open interval accumulated reaches a per-interval observer only
 // as the interval's net change, when the interval ends.
 auto ToldOfWrite(bool accumulated) {
@@ -684,19 +679,18 @@ void RuntimeEffects::TellChange(
       *this, MaybeAffected(enrolled, lowest, change), ToldOfWrite(accumulated));
 }
 
-void RuntimeEffects::TellChange(
-    IntrusiveHList<WaitMembership>& enrolled, bool accumulated) {
-  TellEach(*this, Every(enrolled), ToldOfWrite(accumulated));
+void RuntimeEffects::WakeParkedOn(IntrusiveHList<WaitMembership>& enrolled) {
+  if constexpr (kKeepsStatistics) {
+    ++TheKeptWork().counts.changes_told;
+  }
+  WakeEach(enrolled);
 }
 
 // What being reached alone places in a queue is placed in the walk itself,
 // which then runs nothing of the design and places nothing at the occurrence,
 // so it needs no extent of telling. The first wait that asks for more is told
 // with every one after it as any occurrence tells them.
-void RuntimeEffects::WakeParkedOn(IntrusiveHList<WaitMembership>& enrolled) {
-  if constexpr (kKeepsStatistics) {
-    ++TheKeptWork().counts.changes_told;
-  }
+void RuntimeEffects::WakeEach(IntrusiveHList<WaitMembership>& enrolled) {
   WaitMembership* const rest =
       enrolled.ForEachWhile([this](WaitMembership& membership) {
         const std::optional<QueuedByReaching> queued =
@@ -756,14 +750,13 @@ void RuntimeEffects::WakeParkedOn(
     bool accumulated) {
   if (written.IsWhole() && !change.ReachesNothing()) {
     if (!place.HasObserverRecord()) {
-      if (!place.Unobserved()) {
+      if (!place.Quiet()) {
         place.WakeReachedAlone();
       }
       return;
     }
-    if (IntrusiveHList<WaitMembership>* const waits =
-            place.WaitsAllReadingTheWhole()) {
-      WakeParkedOn(*waits);
+    if (place.EveryWaitReadsTheWhole()) {
+      place.WakeEveryWait(*this);
       return;
     }
   }
@@ -788,11 +781,6 @@ void RuntimeEffects::TellOneOccurrence(base::FunctionRef<void()> tell) {
 void RuntimeEffects::TellIntervalChange(
     const PartWaits& enrolled, std::int64_t lowest, const Change& change) {
   TellEach(*this, MaybeAffected(enrolled, lowest, change), ToldPerInterval);
-}
-
-void RuntimeEffects::TellIntervalChange(
-    IntrusiveHList<WaitMembership>& enrolled) {
-  TellEach(*this, Every(enrolled), ToldPerInterval);
 }
 
 // What runs on no thread -- a deferred effect, a timer -- or nothing at all
@@ -970,6 +958,24 @@ auto RuntimeEffects::Spawn(Coroutine<void> coroutine)
 void RuntimeEffects::RunDetached(Coroutine<void> coroutine) {
   StartDetached(
       std::move(coroutine), AsRuntime(*this).RunningContext().WithoutLineage());
+}
+
+namespace {
+
+auto LandOnceDue(
+    RuntimeEffects* effects, Coroutine<void> due,
+    OwnedClosure<support::EffectSignature> update, std::uint64_t turn)
+    -> Coroutine<void> {
+  co_await std::move(due);
+  effects->NbaEffects()->EmplaceInTurn(turn, std::move(update));
+}
+
+}  // namespace
+
+void RuntimeEffects::SubmitNbaOnceDue(
+    Coroutine<void> due, OwnedClosure<support::EffectSignature> update) {
+  RunDetached(LandOnceDue(
+      this, std::move(due), std::move(update), StorageForEffects().TakeTurn()));
 }
 
 void RuntimeEffects::RunObserving(Coroutine<void> coroutine) {

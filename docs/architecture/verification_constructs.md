@@ -76,11 +76,11 @@ the landing is made on, so one evaluation serves both. The execution calls the d
 landing of the output, a task taking the count: it waits for the occurrence the drive matures at --
 `n` on, or the next where `n` is none and its time step has had no occurrence yet -- and from that
 occurrence for the skew, returning in the Re-NBA region of the slot the skew names, a skew of none
-being that occurrence's own slot. Executions waiting on one event are woken in the order they began
-to wait, so drives of one block maturing together land in the order they were made. `##n` is the
-same count over the block's event (LRM 14.11). Drives of different blocks on one edge maturing at
-one occurrence land in the order the blocks' clocking events wake them, which LRM 14.16.2 leaves
-unordered.
+being that occurrence's own slot. Executions stopped at one event control are woken in the order
+they stopped there, so drives of one block maturing together land in the order they were made. `##n`
+is the same count over the block's event (LRM 14.11). Drives of different blocks on one edge
+maturing at one occurrence land in the order the blocks' clocking events wake them, which LRM
+14.16.2 leaves unordered.
 
 **An output onto nets drives them from its variable, and an output onto a variable takes the last
 value of each pass.** A net output's driver is the continuous assignment LRM 14.16 names, driving
@@ -628,8 +628,10 @@ draw reads which completion a solver happened to find.
   variable.** It fails the requirement that both backends translate one MIR without deciding
   anything: a backend meeting the node would decide how the construct is carried out.
 - **A drive carried as a nonblocking assignment behind `repeat (n) @(clock)`.** It fails LRM 14.16's
-  order of landing: its carrier is woken into Active after processes the same occurrence woke, so a
-  drive made later in a cycle could land before one made earlier.
+  time of landing: the update would land in the NBA region of its thread's region set at the
+  occurrence itself, where a drive lands in the Re-NBA region after its output's skew, and a drive
+  of no cycles made in the time step of an occurrence matures at that one, which an event control
+  reached after it has missed.
 - **A runtime clocking type holding the occurrence count and the pending drives.** It fails the
   engine's additivity, which gains no per-construct branch ([scheduling.md](scheduling.md)), and it
   restates what an event and the wake order at one occurrence already decide.

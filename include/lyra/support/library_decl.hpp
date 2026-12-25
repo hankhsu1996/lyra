@@ -97,16 +97,14 @@ enum class LibraryDecl : std::uint8_t {
   // static process states into one what it writes.
   kAccessReport,
   // The wait each construct a body stops at builds, which the body holds and
-  // stops at: a delay (LRM 9.4.1), the NBA region an event-controlled update
-  // waits for (LRM 9.4.5), a region a construct names itself, a fork's join
-  // (LRM 9.3.2), `wait fork` (LRM 9.6.1), the waits woken by what happens on
-  // storage -- one a change decides, the per-interval observer of an implicit
-  // list, a continuous process's sensitivity, a `wait` condition, and an event
-  // control its process decides (LRM 9.4.2, 9.4.3, 9.2.2.2.1, 4.9) -- awaiting
-  // another process (LRM 9.7), a DPI import task's foreign call (LRM 35.5.2),
-  // and an expect statement's property evaluation (LRM 16.17).
+  // stops at: a delay (LRM 9.4.1), a region a construct names itself, a fork's
+  // join (LRM 9.3.2), `wait fork` (LRM 9.6.1), the waits woken by what happens
+  // on storage -- one a change decides, the per-interval observer of an
+  // implicit list, a continuous process's sensitivity, a `wait` condition, and
+  // an event control its process decides (LRM 9.4.2, 9.4.3, 9.2.2.2.1, 4.9) --
+  // awaiting another process (LRM 9.7), a DPI import task's foreign call (LRM
+  // 35.5.2), and an expect statement's property evaluation (LRM 16.17).
   kDelayWait,
-  kNbaRegionWait,
   kNamedRegionWait,
   kJoinWait,
   kWaitForkWait,
@@ -1391,12 +1389,6 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       static constexpr LibraryDeclData kDelayWait =
           kWait("delay wait", "delay_wait", 40, "lyra::runtime::DelayAwaiter");
       return &kDelayWait;
-    }
-    case LibraryDecl::kNbaRegionWait: {
-      static constexpr LibraryDeclData kNbaRegionWait = kWait(
-          "NBA region wait", "nba_region_wait", 24,
-          "lyra::runtime::NbaRegionAwaiter");
-      return &kNbaRegionWait;
     }
     case LibraryDecl::kNamedRegionWait: {
       static constexpr LibraryDeclData kNamedRegionWait = kWait(

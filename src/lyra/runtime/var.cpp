@@ -2,7 +2,6 @@
 
 #include <bit>
 #include <cstdint>
-#include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -28,12 +27,8 @@ VariableTakeovers::~VariableTakeovers() = default;
 VariableCell::VariableCell() = default;
 VariableCell::~VariableCell() = default;
 
-void VariableCell::KeepTakeovers(std::unique_ptr<VariableTakeovers> takeovers) {
-  takeovers_ = std::move(takeovers);
-}
-
 void VariableCell::WritePart(OwnedCall write) {
-  takeovers_->WritePart(std::move(write));
+  TakeoversBegun().WritePart(std::move(write));
 }
 
 auto VariableCell::Watched() const -> bool {

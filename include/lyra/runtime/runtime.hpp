@@ -207,8 +207,8 @@ class Runtime final : public RuntimeEffects {
   // finish number, where `task` names the one that was called.
   void ReportSimulationControl(std::string_view task, int finish_number);
 
-  // Keeps `process`, which no process started: a procedure, or the carrier of
-  // an update. It is kept for as long as it or anything it started runs.
+  // Keeps `process`, which no process started: a procedure, or an execution of
+  // no lineage. It is kept for as long as it or anything it started runs.
   // Public because the free registration functions live outside this class.
   void AdoptProcess(std::shared_ptr<RuntimeProcess> process);
 

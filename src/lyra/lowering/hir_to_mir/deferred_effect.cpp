@@ -124,108 +124,40 @@ auto BuildLandingCallee(
       landing);
 }
 
-// The wait an event control is, built into the carrier's body. A repeat count
-// is how many occurrences of that event the effect waits out; LRM 9.4.5 reads
-// it once where the statement is reached, so it is lowered in the outer frame
-// and carried in, and a count of none reaches the effect straight away.
-auto BuildDueSlotWaitStmt(
-    ProcessLowerer& process, WalkFrame outer_frame, ClosureBuilder& carrier,
-    const hir::DelayOrEventControl& control) -> diag::Result<mir::Stmt> {
+// The wait for `event`, or for as many occurrences of it as `repeat_count`
+// says, built into `due`'s body. LRM 9.4.5 reads the count once where the
+// statement is reached, so it is lowered in the outer frame and carried in.
+auto BuildDueWaitStmt(
+    ProcessLowerer& process, const WalkFrame& outer_frame, ClosureBuilder& due,
+    const hir::EventControl& event, std::optional<hir::ExprId> repeat_count)
+    -> diag::Result<mir::Stmt> {
+  const WalkFrame due_frame = due.Frame();
+  mir::Builder body = due.Body();
+  if (!repeat_count.has_value()) {
+    return BuildEventWaitStmt(process, due_frame, body, event);
+  }
   UnitLowerer& unit_lowerer = process.Owner();
-  const WalkFrame carrier_frame = carrier.Frame();
-  mir::Builder body = carrier.Body();
-  return std::visit(
-      Overloaded{
-          [&](const hir::EventControl& ec) -> diag::Result<mir::Stmt> {
-            return BuildEventWaitStmt(process, carrier_frame, body, ec);
-          },
-          [&](const hir::RepeatedEventControl& r) -> diag::Result<mir::Stmt> {
-            auto count_or = process.LowerExpr(
-                process.HirBody().exprs.Get(r.count), outer_frame);
-            if (!count_or) return std::unexpected(std::move(count_or.error()));
-            const mir::ExprId trip_count = SnapshotValueIntoClosure(
-                unit_lowerer, outer_frame, carrier,
-                BuildRepeatTripCount(
-                    unit_lowerer.Unit(), outer_frame,
-                    outer_frame.Builder().Add(*std::move(count_or))));
-            mir::Block loop_body;
-            mir::Builder loop_body_builder = body.Into(loop_body);
-            const WalkFrame loop_frame = carrier_frame.WithBlock(&loop_body);
-            auto wait_or = BuildEventWaitStmt(
-                process, loop_frame, loop_body_builder, r.event);
-            if (!wait_or) return std::unexpected(std::move(wait_or.error()));
-            loop_body_builder.AppendStmt(*std::move(wait_or));
-            return BuildRepeatLoopStmt(
-                unit_lowerer.Unit(), carrier_frame, trip_count,
-                carrier_frame.bindings->DeclareAnonymous(
-                    unit_lowerer.Unit().builtins.machine_int64),
-                body.AddScope(std::move(loop_body)));
-          },
-          // LRM 14.16: the drive is landed by the scope declaring its block,
-          // on the instance its target is reached on, which waits for the
-          // drive to mature at the occurrence its count of cycles names and
-          // then for the output's skew, and returns in the Re-NBA region the
-          // drive lands in. The count and the instance are read where the
-          // statement is reached, as every operand of a deferred effect is.
-          [&](const hir::ClockingDriveControl& d) -> diag::Result<mir::Stmt> {
-            mir::CompilationUnit& unit = unit_lowerer.Unit();
-            mir::Builder outer = outer_frame.Builder();
-            mir::ExprId count = mir::BuildIntLiteral(unit, outer, 0);
-            if (d.cycles.has_value()) {
-              auto cycles = process.LowerExpr(
-                  process.HirBody().exprs.Get(*d.cycles), outer_frame);
-              if (!cycles) return std::unexpected(std::move(cycles.error()));
-              count = outer.Add(*std::move(cycles));
-            }
-            const mir::ExprId cycles = SnapshotValueIntoClosure(
-                unit_lowerer, outer_frame, carrier,
-                ConvertToType(unit, outer, count, unit.builtins.int_type));
-            const mir::Callee callee =
-                BuildLandingCallee(process, outer_frame, carrier, d.landing);
-            const mir::ExprId landed = body.Add(
-                mir::Expr{
-                    .data =
-                        mir::CallExpr{.callee = callee, .arguments = {cycles}},
-                    .type = SubroutineCallType(
-                        unit, hir::SubroutineKind::kTask,
-                        CompletionPayloadType(unit, {}))});
-            return BuildAwaitStmt(unit_lowerer, body, landed);
-          },
-          [](const hir::DelayControl&) -> diag::Result<mir::Stmt> {
-            throw InternalError(
-                "BuildDueSlotWaitStmt: a delay names the slot outright, so "
-                "nothing has to wait to find out which one it is");
-          }},
-      control);
+  mir::CompilationUnit& unit = unit_lowerer.Unit();
+  auto count = process.LowerExpr(
+      process.HirBody().exprs.Get(*repeat_count), outer_frame);
+  if (!count) return std::unexpected(std::move(count.error()));
+  const mir::ExprId trip_count = SnapshotValueIntoClosure(
+      unit_lowerer, outer_frame, due,
+      BuildRepeatTripCount(
+          unit, outer_frame, outer_frame.Builder().Add(*std::move(count))));
+  mir::Block each;
+  mir::Builder each_block = body.Into(each);
+  auto wait = BuildEventWaitStmt(
+      process, due_frame.WithBlock(&each), each_block, event);
+  if (!wait) return std::unexpected(std::move(wait.error()));
+  each_block.AppendStmt(*std::move(wait));
+  return BuildRepeatLoopStmt(
+      unit, due_frame, trip_count,
+      due_frame.bindings->DeclareAnonymous(unit.builtins.machine_int64),
+      body.AddScope(std::move(each)));
 }
 
 }  // namespace
-
-auto CarrierOf(const hir::DelayOrEventControl& control) -> Carrier {
-  return std::visit(
-      Overloaded{
-          [](const hir::EventControl&) {
-            return Carrier{
-                .run = support::BuiltinFn::kRunDetached,
-                .arrives_in_nba_region = true};
-          },
-          [](const hir::RepeatedEventControl&) {
-            return Carrier{
-                .run = support::BuiltinFn::kRunDetached,
-                .arrives_in_nba_region = true};
-          },
-          [](const hir::ClockingDriveControl&) {
-            return Carrier{
-                .run = support::BuiltinFn::kRunObserving,
-                .arrives_in_nba_region = false};
-          },
-          [](const hir::DelayControl&) -> Carrier {
-            throw InternalError(
-                "CarrierOf: a delay names the slot outright, so no execution "
-                "carries the effect");
-          }},
-      control);
-}
 
 auto KeepInDueRegion(
     ProcessLowerer& process, WalkFrame frame,
@@ -243,31 +175,54 @@ auto KeepInDueRegion(
       process.Owner().Unit(), frame, *std::move(effects), std::move(closure));
 }
 
-auto AppendArrivalAtDueRegion(
-    ProcessLowerer& process, WalkFrame outer_frame, ClosureBuilder& carrier,
-    const hir::DelayOrEventControl& control) -> diag::Result<void> {
+auto SubmitOnceDue(
+    ProcessLowerer& process, WalkFrame frame, const hir::EventControl& event,
+    std::optional<hir::ExprId> repeat_count, mir::Expr closure)
+    -> diag::Result<mir::Expr> {
+  mir::CompilationUnit& unit = process.Owner().Unit();
+  mir::Builder block = frame.Builder();
+  const mir::ExprId update = BuildKeptClosure(unit, block, std::move(closure));
+  ClosureBuilder due(unit, frame, support::ClosureKind::kFnOnce);
+  auto wait = BuildDueWaitStmt(process, frame, due, event, repeat_count);
+  if (!wait) return std::unexpected(std::move(wait.error()));
+  due.Body().AppendStmt(*std::move(wait));
+  const mir::ExprId started = block.Add(due.BuildCallOnce());
+  return mir::MakeCallExpr(
+      mir::Direct{
+          .target = support::BuiltinFn::kSubmitNbaOnceDue,
+          .receiver = block.Add(BuildCurrentRuntimeCallExpr(unit))},
+      {started, update}, unit.builtins.void_type);
+}
+
+auto BuildDriveLandingStmt(
+    ProcessLowerer& process, const WalkFrame& outer_frame,
+    ClosureBuilder& carrier, const hir::ClockingDriveControl& drive)
+    -> diag::Result<mir::Stmt> {
   UnitLowerer& unit_lowerer = process.Owner();
   mir::CompilationUnit& unit = unit_lowerer.Unit();
+  mir::Builder outer = outer_frame.Builder();
   mir::Builder body = carrier.Body();
-
-  auto wait_or = BuildDueSlotWaitStmt(process, outer_frame, carrier, control);
-  if (!wait_or) return std::unexpected(std::move(wait_or.error()));
-  body.AppendStmt(*std::move(wait_or));
-
-  // The event has named the slot, and a nonblocking update lands in its
-  // thread's NBA region of it, so the carrier goes there before applying it
-  // (LRM 4.4.2.4). A synchronous drive's landing has already returned in the
-  // Re-NBA region it lands in (LRM 14.16).
-  if (CarrierOf(control).arrives_in_nba_region) {
-    const mir::ExprId region_wait_id = body.Add(
-        mir::MakeCallExpr(
-            mir::Direct{.target = support::BuiltinFn::kResumeInNbaRegion}, {},
-            mir::WaitBuiltBy(
-                unit.types, support::BuiltinFn::kResumeInNbaRegion)));
-    body.AppendStmt(
-        BuildStopStmt(unit_lowerer, carrier.Frame(), region_wait_id));
+  mir::ExprId count = mir::BuildIntLiteral(unit, outer, 0);
+  if (drive.cycles.has_value()) {
+    auto cycles = process.LowerExpr(
+        process.HirBody().exprs.Get(*drive.cycles), outer_frame);
+    if (!cycles) return std::unexpected(std::move(cycles.error()));
+    count = outer.Add(*std::move(cycles));
   }
-  return {};
+  const mir::ExprId cycles = SnapshotValueIntoClosure(
+      unit_lowerer, outer_frame, carrier,
+      ConvertToType(unit, outer, count, unit.builtins.int_type));
+  const mir::ExprId landed = body.Add(
+      mir::Expr{
+          .data =
+              mir::CallExpr{
+                  .callee = BuildLandingCallee(
+                      process, outer_frame, carrier, drive.landing),
+                  .arguments = {cycles}},
+          .type = SubroutineCallType(
+              unit, hir::SubroutineKind::kTask,
+              CompletionPayloadType(unit, {}))});
+  return BuildAwaitStmt(unit_lowerer, body, landed);
 }
 
 auto DriveInstanceOf(
@@ -294,19 +249,17 @@ auto DriveInstanceOf(
       .object = EvaluatedOnce(frame, *object)};
 }
 
-auto RunCarrier(
-    ProcessLowerer& process, WalkFrame frame, support::BuiltinFn run,
+auto RunWithoutLineage(
+    ProcessLowerer& process, const WalkFrame& frame, support::BuiltinFn run,
     mir::Expr started) -> mir::Expr {
+  mir::CompilationUnit& unit = process.Owner().Unit();
   mir::Builder block = frame.Builder();
   const mir::ExprId started_id = block.Add(std::move(started));
-  const mir::ExprId runtime_id =
-      block.Add(BuildCurrentRuntimeCallExpr(process.Owner().Unit()));
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee = mir::Direct{.target = run, .receiver = runtime_id},
-              .arguments = {started_id}},
-      .type = process.Owner().Unit().builtins.void_type};
+  return mir::MakeCallExpr(
+      mir::Direct{
+          .target = run,
+          .receiver = block.Add(BuildCurrentRuntimeCallExpr(unit))},
+      {started_id}, unit.builtins.void_type);
 }
 
 }  // namespace lyra::lowering::hir_to_mir

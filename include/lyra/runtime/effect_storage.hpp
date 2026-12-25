@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace lyra::runtime {
@@ -14,6 +15,13 @@ namespace lyra::runtime {
 // large each is, never how many times they are due at. Blocks stay until the
 // run ends, so what is held once a burst is over is what the burst needed. One
 // thread uses it, the one running the scheduler.
+//
+// Every effect of the run is made here, so this also says in which order they
+// were made, by a turn each takes. Effects that join their region as they are
+// made join in that order anyway, so they only have to come after an effect
+// that took its turn before them and joins later: they share one turn until
+// such an effect takes the next, and between two of a turn the order they
+// joined in stands.
 class EffectStorage {
  public:
   EffectStorage() = default;
@@ -25,6 +33,18 @@ class EffectStorage {
 
   // `size` bytes at a multiple of `alignment`, which is a power of two.
   [[nodiscard]] auto Allocate(std::size_t size, std::size_t alignment) -> void*;
+
+  // The turn of an effect that joins its region as it is made.
+  [[nodiscard]] auto Turn() const noexcept -> std::uint64_t {
+    return turn_;
+  }
+  // A turn of its own, for an effect made now that joins its region later:
+  // past every turn handed out before, and before every one handed out after.
+  [[nodiscard]] auto TakeTurn() noexcept -> std::uint64_t {
+    const std::uint64_t taken = turn_ + 1;
+    turn_ = taken + 1;
+    return taken;
+  }
 
   // Gives back what `Allocate(size, alignment)` handed out at `start`.
   void Release(void* start, std::size_t size, std::size_t alignment) noexcept;
@@ -54,6 +74,7 @@ class EffectStorage {
 
   std::array<FreeNode*, kClassCount> free_{};
   std::vector<void*> blocks_;
+  std::uint64_t turn_ = 0;
 };
 
 }  // namespace lyra::runtime

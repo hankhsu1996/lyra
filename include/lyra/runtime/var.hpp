@@ -341,17 +341,16 @@ class VariableTakeovers {
   virtual void WritePart(OwnedCall write) = 0;
 };
 
-// What every variable is whatever it holds: who is told of its changes, and,
-// apart from them, what else decides the value it shows. A write that
-// knows the variable only as this -- one through a reference to a part of it,
-// which knows the part's type and not the variable's -- asks it everything it
-// needs.
+// What every variable is whatever it holds: who is told of its changes, and
+// what else decides the value it shows. A write that knows the variable only as
+// this -- one through a reference to a part of it, which knows the part's type
+// and not the variable's -- asks it everything it needs.
 //
-// The two are kept apart because each is asked at its own moment. Whether a
-// write reaches the value shown comes before the value is compared: what a
-// continuous driver gives beneath a takeover is kept, and shown once released,
-// though it equals what the variable shows (LRM 10.6.2). Who is told matters
-// only where the value shown changes (LRM 4.3).
+// One word says whether there is either. Where there is, each is asked at its
+// own moment: whether a write reaches the value shown comes before the value is
+// compared, since what a continuous driver gives beneath a takeover is kept,
+// and shown once released, though it equals what the variable shows (LRM
+// 10.6.2); who is told matters only where the value shown changes (LRM 4.3).
 class VariableCell : public Observable {
  public:
   VariableCell(const VariableCell&) = delete;
@@ -359,17 +358,10 @@ class VariableCell : public Observable {
   VariableCell(VariableCell&&) = delete;
   auto operator=(VariableCell&&) -> VariableCell& = delete;
 
-  // Whether a write has nothing to do but store: no takeover was ever begun
-  // over the variable and no change of it is anyone's to be told. Forced
-  // inline, since every write opened on a variable stands on it.
-  [[nodiscard, gnu::always_inline]] auto Quiet() const noexcept -> bool {
-    return !EverTakenOver() && Unobserved();
-  }
-
   // Written here rather than in the library's own source because writes ask
-  // it, and for a variable nothing ever took over it is a null test.
+  // it, and for a variable nothing ever took over it is a test of one bit.
   [[nodiscard]] auto OverridesWrites() const -> bool {
-    return EverTakenOver() && takeovers_->OverridesWrites();
+    return EverTakenOver() && TakeoversBegun().OverridesWrites();
   }
   // A write of part of the variable, asked only where one overrides it.
   void WritePart(OwnedCall write);
@@ -386,23 +378,6 @@ class VariableCell : public Observable {
  protected:
   VariableCell();
   ~VariableCell();
-
-  // Whether a takeover was ever begun over the variable, in effect or not.
-  [[nodiscard, gnu::always_inline]] auto EverTakenOver() const noexcept
-      -> bool {
-    return takeovers_ != nullptr;
-  }
-  // Those begun over it, asked only where one was.
-  [[nodiscard]] auto TakeoversBegun() const -> VariableTakeovers& {
-    return *takeovers_;
-  }
-  // Has the variable keep `takeovers`, made as the first begins, for its life:
-  // the evaluation of one that ended goes on until it learns that it did, by a
-  // generation no later takeover may carry again.
-  void KeepTakeovers(std::unique_ptr<VariableTakeovers> takeovers);
-
- private:
-  std::unique_ptr<VariableTakeovers> takeovers_;
 };
 
 // The takeovers of a variable, over how it holds its value.
@@ -701,7 +676,7 @@ class Cell : public VariableCell {
   // What the takeovers over the cell show, which reaches its storage whatever
   // overrides a write.
   void Store(const Owned& new_val) {
-    StoreShown(
+    ShowObserved(
         [&] { return storage_.IsBitIdentical(new_val); },
         [&] { storage_.Assign(new_val); });
   }
@@ -709,17 +684,22 @@ class Cell : public VariableCell {
   // A write arriving from outside the cell, over however the value is held:
   // `already_held` answers whether the cell holds the same bits, `overwrite`
   // replaces what it holds, and `overridden` lands the write aside where a
-  // procedural continuous assignment overrides it (LRM 10.6). Whether one was
-  // ever begun is all nearly every cell is asked of that, so its write is
-  // small enough to be made where it is written.
+  // procedural continuous assignment overrides it (LRM 10.6). A cell that is
+  // quiet is asked nothing else, and whether one was ever begun is all nearly
+  // every other is asked of that, so the write is small enough to be made where
+  // it is written.
   template <class AlreadyHeld, class Overwrite, class Overridden>
   void WriteBy(
       AlreadyHeld already_held, Overwrite overwrite, Overridden overridden) {
+    if (this->Quiet()) {
+      overwrite();
+      return;
+    }
     if (this->EverTakenOver()) [[unlikely]] {
       WriteAskingTakeovers(already_held, overwrite, overridden);
       return;
     }
-    StoreShown(already_held, overwrite);
+    ShowObserved(already_held, overwrite);
   }
   template <class AlreadyHeld, class Overwrite, class Overridden>
   [[gnu::noinline]] void WriteAskingTakeovers(
@@ -728,14 +708,15 @@ class Cell : public VariableCell {
       overridden();
       return;
     }
-    StoreShown(already_held, overwrite);
+    ShowObserved(already_held, overwrite);
   }
 
-  // Has the cell show another value, telling whoever is told of a change.
+  // Has a cell something observes show another value, telling whoever is told
+  // of a change.
   template <class AlreadyHeld, class Overwrite>
-  [[gnu::always_inline]] void StoreShown(
+  [[gnu::always_inline]] void ShowObserved(
       AlreadyHeld already_held, Overwrite overwrite) {
-    this->template StoreWhole<ComparedInPlace<Owned>>(
+    this->template StoreObserved<ComparedInPlace<Owned>>(
         already_held, overwrite,
         [&] { return OverwriteHeld(storage_, overwrite); },
         [&] { ReplaceAndTell(overwrite); });
@@ -748,10 +729,9 @@ class Cell : public VariableCell {
   // the value arriving.
   template <class Overwrite>
   [[gnu::noinline]] void ReplaceAndTell(Overwrite overwrite) {
-    if (IntrusiveHList<WaitMembership>* const waits =
-            this->WaitsAllReadingTheWhole()) {
+    if (this->EveryWaitReadsTheWhole()) {
       if (OverwriteHeld(storage_, overwrite)) {
-        current_runtime().WakeParkedOn(*waits);
+        this->WakeEveryWait(current_runtime());
       }
       return;
     }
@@ -1229,7 +1209,7 @@ struct ErasedReference {
               return object->Quiet();
             },
             [] [[gnu::always_inline]] (const HeldByNet& net) {
-              return net.holding->reports_to->Unobserved();
+              return net.holding->reports_to->Quiet();
             }},
         holder);
   }

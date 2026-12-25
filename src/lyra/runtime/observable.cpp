@@ -35,6 +35,7 @@
 #include "lyra/runtime/scope_exit.hpp"
 #include "lyra/runtime/time_slot.hpp"
 #include "lyra/runtime/trigger.hpp"
+#include "lyra/runtime/var.hpp"
 #include "lyra/runtime/wait.hpp"
 #include "lyra/support/event_edge.hpp"
 #include "lyra/value/integral_words.hpp"
@@ -281,14 +282,6 @@ auto Only(std::uint32_t step) -> PositionRun {
   return {.first = step, .count = 1};
 }
 
-// What the next wait to enrol is enrolled as. A run is the thread running it,
-// and each count this hands out is above the ones it handed out before, until
-// it wraps.
-auto NextEnrolment() -> std::uint32_t {
-  thread_local std::uint32_t enrolled = 0;
-  return ++enrolled;
-}
-
 }  // namespace
 
 Observable::Observers::Observers() : word_{} {
@@ -299,34 +292,47 @@ Observable::Observers::~Observers() {
   if (InARecord()) {
     const std::unique_ptr<ObserverRecord> ends(&Record());
   } else {
-    std::destroy_at(&ReachedAlone());
+    std::destroy_at(&OnlyReachedAlone());
   }
 }
 
 auto Observable::Observers::EnsureRecord() -> ObserverRecord& {
   if (!InARecord()) {
     auto record = std::make_unique<ObserverRecord>();
-    record->root.whole.For(support::EventEdge::kAnyChange)
-        .Append(ReachedAlone());
-    std::destroy_at(&ReachedAlone());
+    record->reached_alone.Append(OnlyReachedAlone());
+    std::destroy_at(&OnlyReachedAlone());
     word_ = std::bit_cast<Word>(
         std::bit_cast<std::uintptr_t>(record.release()) | kRecordMark);
   }
   return Record();
 }
 
+void Observable::Observers::KeepTakeovers(
+    std::unique_ptr<VariableTakeovers> takeovers) {
+  EnsureRecord().takeovers = std::move(takeovers);
+  word_ = std::bit_cast<Word>(
+      std::bit_cast<std::uintptr_t>(word_) | kTakenOverMark);
+}
+
 Observable::Observable() = default;
 Observable::~Observable() = default;
 
-// The updates are enrolled ahead of every reaction, so the walk queues them
-// first, each ahead of what the queue holds, and what is left once it meets a
-// reaction is reactions, pushed onto the queue's back one after another.
+void Observable::KeepTakeovers(std::unique_ptr<VariableTakeovers> takeovers) {
+  observers_.KeepTakeovers(std::move(takeovers));
+}
+
 void Observable::WakeReachedAlone() {
   if constexpr (kKeepsStatistics) {
     ++TheKeptWork().counts.changes_told;
   }
+  PlaceEach(observers_.OnlyReachedAlone());
+}
+
+// The updates are enrolled ahead of every reaction, so the walk queues them
+// first, each ahead of what the queue holds, and what is left once it meets a
+// reaction is reactions, pushed onto the queue's back one after another.
+void Observable::PlaceEach(IntrusiveHList<WaitMembership>& enrolled) {
   RuntimeEffects& effects = current_runtime();
-  IntrusiveHList<WaitMembership>& enrolled = observers_.ReachedAlone();
   WaitMembership* const first_reaction =
       enrolled.ForEachWhile([&](WaitMembership& membership) {
         auto* const update = membership.observer.GetIf<Fanout>();
@@ -393,21 +399,23 @@ void Observable::TellNode(Node& node, const Change& change, const Tell& tell) {
   }
 }
 
-// Tells the waits on the part at `at`, on each part holding it, and on each
-// part inside it, `change` being what happened to the part. Each part holding
-// it is told which of its elements or members that was, and each part inside
-// it what the change says became of that part, a part it shows unchanged and
-// everything inside that part passed over. `tell` tells the memberships of one
-// part what can be said of what moved there, and what is reached alone, which
-// reads the whole place, that it changed.
+// Tells the waits reached alone, where there are any and the change reached
+// anything, and then those of the tree on the part at `at`, on each part
+// holding it, and on each part inside it, `change` being what happened to the
+// part. Each part holding it is told which of its elements or members that was,
+// and each part inside it what the change says became of that part, a part it
+// shows unchanged and everything inside that part passed over. `tell` tells the
+// list of what is reached alone, which asks nothing of the change, and the
+// memberships of one part what can be said of what moved there.
 template <class Tell>
 void Observable::TellAround(
     const PartPath& at, const Change& change, const Tell& tell) {
   const auto steps = at.Steps();
+  if (IntrusiveHList<WaitMembership>& alone = observers_.ReachedAlone();
+      !alone.Empty() && (!steps.empty() || !change.ReachesNothing())) {
+    tell(alone);
+  }
   if (!observers_.InARecord()) {
-    if (!steps.empty() || !change.ReachesNothing()) {
-      tell(observers_.ReachedAlone());
-    }
     return;
   }
   Node* node = &observers_.Record().root;
@@ -466,9 +474,7 @@ void Observable::TellChange(
     RuntimeEffects& effects, const PartPath& written, const Change& change,
     bool accumulated) {
   const auto tell = Overloaded{
-      [&](IntrusiveHList<WaitMembership>& enrolled) {
-        effects.TellChange(enrolled, accumulated);
-      },
+      [](IntrusiveHList<WaitMembership>& alone) { PlaceEach(alone); },
       [&](const PartWaits& enrolled, std::int64_t lowest, const Change& there) {
         effects.TellChange(enrolled, lowest, there, accumulated);
       }};
@@ -481,14 +487,23 @@ void Observable::TellChange(
   TellAround(written, change, tell);
 }
 
-auto Observable::WaitsAllReadingTheWhole() noexcept
-    -> IntrusiveHList<WaitMembership>* {
-  Node& root = observers_.Record().root;
-  if (root.children != nullptr || root.runs != nullptr ||
-      root.whole.WaitsForAnEdge() || KeepsOriginals()) {
-    return nullptr;
+auto Observable::EveryWaitReadsTheWhole() const noexcept -> bool {
+  const Node& root = observers_.Record().root;
+  return root.children == nullptr && root.runs == nullptr &&
+         !root.whole.WaitsForAnEdge() && !KeepsOriginals();
+}
+
+void Observable::WakeEveryWait(RuntimeEffects& effects) {
+  if constexpr (kKeepsStatistics) {
+    ++TheKeptWork().counts.changes_told;
   }
-  return &root.whole.For(support::EventEdge::kAnyChange);
+  ObserverRecord& record = observers_.Record();
+  if (!record.reached_alone.Empty()) {
+    PlaceEach(record.reached_alone);
+  }
+  if (!record.root.whole.Empty()) {
+    effects.WakeEach(record.root.whole.For(support::EventEdge::kAnyChange));
+  }
 }
 
 void Observable::TellIntervalChange(
@@ -496,9 +511,8 @@ void Observable::TellIntervalChange(
   TellAround(
       at, change,
       Overloaded{
-          [&](IntrusiveHList<WaitMembership>& enrolled) {
-            effects.TellIntervalChange(enrolled);
-          },
+          // Each write of the interval told these as it landed.
+          [](IntrusiveHList<WaitMembership>&) {},
           [&](const PartWaits& enrolled, std::int64_t lowest,
               const Change& there) {
             effects.TellIntervalChange(enrolled, lowest, there);
@@ -507,12 +521,9 @@ void Observable::TellIntervalChange(
 
 void Observable::Enrol(const VariablePart& part, WaitMembership& membership) {
   const std::optional<QueuedByReaching> queued = membership.WokenByReaching();
-  // The names a change gives are given before what else it wakes runs, so an
-  // update is told ahead of every other wait, enrolled as less than any count
-  // handed out.
+  // The names a change gives are given before what else it wakes runs.
   const bool is_an_update =
       queued.has_value() && std::holds_alternative<Fanout*>(*queued);
-  membership.enrolled_as = is_an_update ? 0 : NextEnrolment();
   // An update is of the design's own drives, so it runs where design code does.
   const auto runs_in = Overloaded{
       [](const Reaction* reaction) { return reaction->Regions(); },
@@ -523,10 +534,9 @@ void Observable::Enrol(const VariablePart& part, WaitMembership& membership) {
       std::visit(runs_in, *queued) == kRegionsOfReachedAlone;
   // Nothing walks what is reached alone while a wait enrols, since walking it
   // runs nothing that could enrol one, so it may move into a record here.
-  const bool needs_the_record = observers_.InARecord() || !reached_alone;
   IntrusiveHList<WaitMembership>& waits =
-      needs_the_record ? EnrolledAt(part, membership.edge)
-                       : observers_.ReachedAlone();
+      reached_alone ? observers_.ReachedAlone()
+                    : EnrolledAt(part, membership.edge);
   if (ToldPerInterval(membership)) {
     ObserverRecord& record = observers_.EnsureRecord();
     if (record.accumulator == nullptr) {
@@ -534,8 +544,7 @@ void Observable::Enrol(const VariablePart& part, WaitMembership& membership) {
       record.accumulator->place = this;
     }
   }
-  // A list holds its waits by what each was enrolled as.
-  if (membership.enrolled_as == 0) {
+  if (is_an_update) {
     waits.PushFront(membership);
   } else {
     waits.PushBack(membership);
@@ -792,9 +801,9 @@ void Observable::ForEachEnrolled(
     }
   };
   const PartPath whole{};
+  observers_.ReachedAlone().ForEach(
+      visit_at(VariablePart{.path = whole, .run = std::nullopt}));
   if (!observers_.InARecord()) {
-    observers_.ReachedAlone().ForEach(
-        visit_at(VariablePart{.path = whole, .run = std::nullopt}));
     return;
   }
   Node& root = observers_.Record().root;
@@ -811,30 +820,29 @@ void Observable::ForEachWaitListReachedBy(
   const Change change = written.run.has_value() && !written.path.IsInexact()
                             ? Change::Elements(written.run)
                             : Change::Whole();
+  const auto visit_list = [&](IntrusiveHList<WaitMembership>& waits) {
+    visit(&waits);
+  };
   TellAround(
       written.path, change,
       Overloaded{
-          [&](IntrusiveHList<WaitMembership>& enrolled) {
-            if (!enrolled.Empty()) {
-              visit(&enrolled);
-            }
-          },
+          visit_list,
           [&](const PartWaits& enrolled, std::int64_t, const Change&) {
-            enrolled.ForEachList(
-                [&](IntrusiveHList<WaitMembership>& waits) { visit(&waits); });
+            enrolled.ForEachList(visit_list);
           }});
 }
 
 void Observable::ForEachWaitList(base::FunctionRef<void(WaitsReached)> visit) {
-  if (!observers_.InARecord()) {
-    if (!observers_.None()) {
-      visit(&observers_.ReachedAlone());
-    }
-    return;
-  }
   const auto visit_list = [&](IntrusiveHList<WaitMembership>& waits) {
     visit(&waits);
   };
+  if (IntrusiveHList<WaitMembership>& alone = observers_.ReachedAlone();
+      !alone.Empty()) {
+    visit_list(alone);
+  }
+  if (!observers_.InARecord()) {
+    return;
+  }
   const auto visit_node = [&](const auto& self, Node& node) -> void {
     node.whole.Waits().ForEachList(visit_list);
     if (node.runs != nullptr) {

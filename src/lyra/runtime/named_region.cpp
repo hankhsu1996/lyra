@@ -1,4 +1,4 @@
-#include "lyra/runtime/nba_region.hpp"
+#include "lyra/runtime/named_region.hpp"
 
 #include <cstdint>
 
@@ -8,20 +8,10 @@
 
 namespace lyra::runtime {
 
-NbaRegionAwaiter::~NbaRegionAwaiter() = default;
-
-void NbaRegionAwaiter::Stop(Stopping& stopping) {
-  stopping.LaterInThisTimeStep(RegionInSet::kNba);
-}
-
 NamedRegionAwaiter::~NamedRegionAwaiter() = default;
 
 void NamedRegionAwaiter::Stop(Stopping& stopping) {
   stopping.InRegion(region_, when_);
-}
-
-auto ResumeInNbaRegion() -> NbaRegionAwaiter {
-  return NbaRegionAwaiter{};
 }
 
 auto ResumeInRegionAfter(

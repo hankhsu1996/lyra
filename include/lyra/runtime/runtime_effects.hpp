@@ -138,13 +138,17 @@ class RuntimeEffects {
   // run at the occurrence runs once every membership has been asked, so no
   // code of the design runs while the list is walked.
   void WakeParkedOn(IntrusiveHList<WaitMembership>& enrolled);
+  // The same of waits that are some of those one occurrence reaches, which
+  // whoever tells it counts.
+  void WakeEach(IntrusiveHList<WaitMembership>& enrolled);
 
-  // The same for a write to the part of `place` at `written`, `change` being
-  // what the write did to that part: the waits on the part, on each part
-  // holding it and on each part inside it are asked, and no other wait of the
-  // place is visited. `accumulated` says whether the open interval
-  // accumulated the write, in which case a per-interval observer is told only
-  // the interval's net change when it ends (LRM 9.2.2.2).
+  // As for an occurrence reaching the waits of one list, for a write to the
+  // part of `place` at `written`, `change` being what the write did to that
+  // part: the waits on the part, on each part holding it and on each part
+  // inside it are asked, and no other wait of the place is visited.
+  // `accumulated` says whether the open interval accumulated the write, in
+  // which case a per-interval observer is told only the interval's net change
+  // when it ends (LRM 9.2.2.2).
   void WakeParkedOn(
       Observable& place, const PartPath& written, const Change& change,
       bool accumulated);
@@ -172,9 +176,6 @@ class RuntimeEffects {
   void TellChange(
       const PartWaits& enrolled, std::int64_t lowest, const Change& change,
       bool accumulated);
-  // The same of waits each reading the whole place for any change of it, each
-  // of which the change reached.
-  void TellChange(IntrusiveHList<WaitMembership>& enrolled, bool accumulated);
 
   // Tells the waits on `enrolled` the net change an interval left
   // there. Each write of it told every other wait as it landed, so only a
@@ -183,8 +184,6 @@ class RuntimeEffects {
   // and a change it makes while running is no event for it (LRM 9.4.2).
   void TellIntervalChange(
       const PartWaits& enrolled, std::int64_t lowest, const Change& change);
-  // The same of waits each reading the whole place for any change of it.
-  void TellIntervalChange(IntrusiveHList<WaitMembership>& enrolled);
 
   // `accumulator` keeps the originals of the parts of its place the open
   // interval modified, and their net change is told when the interval ends.
@@ -406,9 +405,8 @@ class RuntimeEffects {
   auto Spawn(Coroutine<void> coroutine) -> std::shared_ptr<RuntimeProcess>;
 
   // Takes `coroutine` on as an execution of no lineage and runs it up to its
-  // first wait: a deferred effect the standard makes no process of, so nothing
-  // that names processes finds it (LRM 9.4.5 and 15.5.1 against 9.6.1, 9.6.3),
-  // whose control the statement reaching it executes.
+  // first wait: what a statement leaves going that the standard makes no
+  // process of, so nothing that names processes finds it (LRM 9.6.1, 9.6.3).
   void RunDetached(Coroutine<void> coroutine);
 
   // The same for an execution that observes what it waits for: each time it
@@ -416,6 +414,16 @@ class RuntimeEffects {
   // execution that made it occur had called it -- a covergroup sampled on its
   // clocking event (LRM 19.3).
   void RunObserving(Coroutine<void> coroutine);
+
+  // Has `update`, which the statement running now makes, land in the NBA region
+  // of the time slot `due` ends in, in the turn the statement runs in: a
+  // control says when an update is due and nothing of its order, so of the
+  // updates landing together an earlier statement's lands first, whichever came
+  // due first (LRM 4.6, 9.4.5, 10.4.2). `due` waits out the control the
+  // statement executes, as an execution of no lineage, since the standard makes
+  // no process of the update (LRM 9.6.1, 9.6.3).
+  void SubmitNbaOnceDue(
+      Coroutine<void> due, OwnedClosure<support::EffectSignature> update);
 
   // Holds `closure` until the simulation has ended, and runs it after the final
   // procedures (LRM 9.2.3): what writes the coverage database (LRM 19.9).

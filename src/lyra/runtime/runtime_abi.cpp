@@ -45,7 +45,7 @@
 #include "lyra/runtime/hierarchy_segment.hpp"
 #include "lyra/runtime/host_command.hpp"
 #include "lyra/runtime/loop_blocks.hpp"
-#include "lyra/runtime/nba_region.hpp"
+#include "lyra/runtime/named_region.hpp"
 #include "lyra/runtime/net.hpp"
 #include "lyra/runtime/object_change.hpp"
 #include "lyra/runtime/object_layout.hpp"
@@ -2022,7 +2022,6 @@ using lyra::runtime::MakeForeignExecution;
 using lyra::runtime::MakeSharedCell;
 using lyra::runtime::MemberDriveFrom;
 using lyra::runtime::NamedRegionAwaiter;
-using lyra::runtime::NbaRegionAwaiter;
 using lyra::runtime::NetOf;
 using lyra::runtime::NetReportsTo;
 using lyra::runtime::NumberAt;
@@ -2077,7 +2076,6 @@ using lyra::runtime::RefSampledGet;
 using lyra::runtime::RefSet;
 using lyra::runtime::ResolvedNet;
 using lyra::runtime::ResolvedNetDriverAt;
-using lyra::runtime::ResumeInNbaRegion;
 using lyra::runtime::ResumeInRegionAfter;
 using lyra::runtime::ResumeInRegionAfterReal;
 using lyra::runtime::RunDesignRoot;
@@ -3305,9 +3303,15 @@ void lyra_rt_deferred_effects_commit(void* effects, void* made) {
   static_cast<DeferredEffects*>(effects)->Commit(made);
 }
 
-void lyra_rt_run_detached(void* runtime, void* carrier) {
+void lyra_rt_run_detached(void* runtime, void* started) {
   static_cast<RuntimeEffects*>(runtime)->RunDetached(
-      lyra::runtime::AdoptExecution(carrier));
+      lyra::runtime::AdoptExecution(started));
+}
+
+void lyra_rt_submit_nba_once_due(void* runtime, void* due, void* update) {
+  static_cast<RuntimeEffects*>(runtime)->SubmitNbaOnceDue(
+      lyra::runtime::AdoptExecution(due),
+      AdoptClosure<lyra::support::EffectSignature>(update));
 }
 
 void lyra_rt_run_observing(void* runtime, void* started) {
@@ -3755,11 +3759,6 @@ void lyra_rt_access_report_clear(void* report) noexcept {
 void lyra_rt_store_observation(
     void* observations, std::int64_t index, const void* observation) {
   StoreObservation(observations, index, Read<Observation>(observation));
-}
-
-auto lyra_rt_resume_in_nba_region(void* out) -> void* {
-  BuildWait<NbaRegionAwaiter>(out, [] { return ResumeInNbaRegion(); });
-  return out;
 }
 
 auto lyra_rt_resume_in_region_after(
@@ -8104,9 +8103,6 @@ void lyra_rt_access_report_destroy(void* object) {
 }
 void lyra_rt_delay_wait_destroy(void* object) {
   std::destroy_at(static_cast<DelayAwaiter*>(object));
-}
-void lyra_rt_nba_region_wait_destroy(void* object) {
-  std::destroy_at(static_cast<NbaRegionAwaiter*>(object));
 }
 void lyra_rt_named_region_wait_destroy(void* object) {
   std::destroy_at(static_cast<NamedRegionAwaiter*>(object));

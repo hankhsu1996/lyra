@@ -6,6 +6,7 @@
 #include <iterator>
 #include <memory>
 #include <new>
+#include <ranges>
 
 #include "lyra/runtime/closure.hpp"
 #include "lyra/runtime/effect_storage.hpp"
@@ -97,13 +98,34 @@ auto DeferredEffects::Allocate(std::size_t size, std::size_t alignment)
 }
 
 void DeferredEffects::Commit(void* made) {
-  detail::EffectPlace* place = PlaceOf(made);
-  if (last_ == nullptr) {
-    first_ = place;
-  } else {
-    last_->next = place;
+  Keep(made, storage_->Turn());
+}
+
+void DeferredEffects::Keep(void* made, std::uint64_t turn) {
+  detail::EffectPlace* const place = PlaceOf(made);
+  AppendRun({.turn = turn, .first = place, .last = place});
+}
+
+void DeferredEffects::KeepLatestRun() {
+  earlier_.push_back(latest_);
+}
+
+void DeferredEffects::AppendEarlier(DeferredEffects& other) {
+  for (const detail::EffectRun& run : other.earlier_) {
+    AppendRun(run);
   }
-  last_ = place;
+  other.earlier_.clear();
+}
+
+void DeferredEffects::JoinRunsInTurn() {
+  KeepLatestRun();
+  std::ranges::stable_sort(earlier_, {}, &detail::EffectRun::turn);
+  latest_ = earlier_.front();
+  for (const detail::EffectRun& run : earlier_ | std::views::drop(1)) {
+    latest_.Append(run);
+  }
+  latest_.turn = earlier_.back().turn;
+  earlier_.clear();
 }
 
 auto DeferredEffects::Take(void* made) -> OwnedEffect {
@@ -111,13 +133,14 @@ auto DeferredEffects::Take(void* made) -> OwnedEffect {
 }
 
 auto DeferredEffects::PopFront() noexcept -> detail::EffectPlace* {
-  detail::EffectPlace* place = first_;
+  detail::EffectPlace* place = latest_.first;
   if (place == nullptr) {
     return nullptr;
   }
-  first_ = place->next;
-  if (first_ == nullptr) {
-    last_ = nullptr;
+  latest_.first = place->next;
+  if (latest_.first == nullptr && !earlier_.empty()) {
+    latest_ = earlier_.back();
+    earlier_.pop_back();
   }
   return place;
 }

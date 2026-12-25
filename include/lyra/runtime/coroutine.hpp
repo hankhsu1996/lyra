@@ -354,19 +354,16 @@ class Coroutine {
 
   // This task enabled from the frame whose activation is `caller`. Starting it
   // is a symmetric transfer to its handle; it carries the enabling frame as its
-  // continuation and runs in that frame's thread (LRM 9.5).
-  class EnableAwaiter {
+  // continuation and runs in that frame's thread (LRM 9.5). A task enabled here
+  // was just called, and a task stops before its first statement, so it has
+  // always yet to start and the enabling frame always stops.
+  class EnableAwaiter : public std::suspend_always {
    public:
     EnableAwaiter(
         std::coroutine_handle<promise_type> called, Activation& caller)
         : called_(called), caller_(&caller) {
     }
 
-    // A task enabled here was just called, and a task stops before its first
-    // statement, so it has always yet to start.
-    [[nodiscard]] static auto await_ready() noexcept -> bool {
-      return false;
-    }
     auto await_suspend(std::coroutine_handle<> enabling)
         -> std::coroutine_handle<promise_type> {
       Activation& called = called_.promise().activation;

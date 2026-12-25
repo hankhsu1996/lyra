@@ -92,10 +92,8 @@ class Stopping {
 
   // Later in the time step it stopped in, in `region` of its region set: a
   // continuous process whose operand changed while it executed is evaluated
-  // again in the Active or Reactive region (LRM 4.5, 4.9.1), a `#0` delay
-  // resumes in the Inactive or Re-Inactive region (LRM 4.4.2.3, 4.4.2.7), a
-  // nonblocking assignment's carrier in the NBA or Re-NBA region
-  // (LRM 4.4.2.4, 4.4.2.8).
+  // again in the Active or Reactive region (LRM 4.5, 4.9.1), and a `#0` delay
+  // resumes in the Inactive or Re-Inactive region (LRM 4.4.2.3, 4.4.2.7).
   void LaterInThisTimeStep(RegionInSet region);
 
   // At the time step `when`, in the Active or Reactive region of its region
@@ -307,13 +305,6 @@ struct WaitMembership : IntrusiveListNode<WaitMembership> {
   Observer observer;
 
   DecidingAndThrough deciding_and_through;
-
-  // When it was enrolled, as a count no earlier enrolment reached, and zero for
-  // the update of the drives the run carries, which goes ahead of every other:
-  // a part's waits, kept apart by edge, are told in this order. The order is
-  // the tool's (LRM 4.7), so a count that wraps in a run long enough to enrol
-  // four billion waits only tells some of them in another order.
-  std::uint32_t enrolled_as = 0;
 
   // The edge of the least significant bit of the part it is enrolled on that
   // the wait is for (LRM 9.4.2), or any change of the part. A part keeps its

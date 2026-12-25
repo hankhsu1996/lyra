@@ -22,7 +22,7 @@
 #include "lyra/runtime/hierarchy_segment.hpp"
 #include "lyra/runtime/loop_blocks.hpp"
 #include "lyra/runtime/mem_file.hpp"
-#include "lyra/runtime/nba_region.hpp"
+#include "lyra/runtime/named_region.hpp"
 #include "lyra/runtime/net.hpp"
 #include "lyra/runtime/object_change.hpp"
 #include "lyra/runtime/observation.hpp"
@@ -106,7 +106,6 @@ constexpr void ForEachDeclaredObjectClass(const Visit& visit) {
   visit(LibraryDecl::kObservation, BuiltIn<Observation>{});
   visit(LibraryDecl::kAccessReport, BuiltIn<AccessReport>{});
   visit(LibraryDecl::kDelayWait, BuiltIn<DelayAwaiter>{});
-  visit(LibraryDecl::kNbaRegionWait, BuiltIn<NbaRegionAwaiter>{});
   visit(LibraryDecl::kNamedRegionWait, BuiltIn<NamedRegionAwaiter>{});
   visit(LibraryDecl::kJoinWait, BuiltIn<JoinAwaiter>{});
   visit(LibraryDecl::kWaitForkWait, BuiltIn<WaitForkAwaiter>{});

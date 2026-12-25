@@ -24,6 +24,7 @@
 namespace lyra::runtime {
 
 class RuntimeEffects;
+class VariableTakeovers;
 
 // A place where something happens that activations wait for: an observable cell
 // or a net taking a new value (LRM 4.3 calls that an update event), a named
@@ -37,38 +38,36 @@ class RuntimeEffects;
 // A wait is enrolled at the part of the place it watches (LRM 9.2.2.2.1 has a
 // procedure's list hold parts of a variable, and 9.2.2.2 has two procedures
 // assign two of them). The place keeps those waits as a tree shaped like its
-// parts: the waits on the whole are at the root, and the waits on a part are
-// at the node the part's path leads to, each node made when a wait first
-// needs it. A node holds the waits on all of the value there and, apart, the
-// waits on each run of its positions some wait reads -- bits of a packed value,
-// elements of an array read as a slice (LRM 7.4.5) -- since such a run is a
-// part as much as a member is. A write tells the waits at the node it wrote,
-// at every node above it and at every node below it, and visits no other; at
-// each, it visits the runs holding a position it moved and no other run, and
-// in each part it reaches, a wait for an edge the part's least significant bit
-// did not make is not visited either. Its cost so follows the parts it changed
-// and the waits on them, however many other waits the place has.
+// parts: the waits on the whole are at the root, but for those kept in a list
+// of their own (below), and the waits on a part are at the node the part's path
+// leads to, each node made when a wait first needs it. A node holds the waits
+// on all of the value there and, apart, the waits on each run of its positions
+// some wait reads -- bits of a packed value, elements of an array read as a
+// slice (LRM 7.4.5) -- since such a run is a part as much as a member is. A
+// write tells the waits at the node it wrote, at every node above it and at
+// every node below it, and visits no other; at each, it visits the runs holding
+// a position it moved and no other run, and in each part it reaches, a wait for
+// an edge the part's least significant bit did not make is not visited either.
+// Its cost so follows the parts it changed and the waits on them, however many
+// other waits the place has.
 //
-// A write tells part by part -- each part holding the one written, that part,
-// its runs, the parts inside it -- and the waits on one part in the order they
-// were enrolled, whatever each waits for, but for the update of the drives the
-// run carries, which is told first, since giving the names its source is given
-// to is part of the change; the order across parts is the tool's to choose
-// (LRM 4.7).
+// The order in which the waits one change reaches are told is the tool's to
+// choose (LRM 4.7). What is promised is that executions stopped at one event
+// control are told in the order they stopped there, and that the update of the
+// drives the run carries runs ahead of what the change wakes, since giving the
+// names its source is given to is part of the change.
 //
 // Nearly every wait puts something in a queue whenever the whole place
 // changes, with nothing asked: a reaction, or the update of a drive the run
-// carries (LRM 10.3.2). Where those are every wait the place has, all placed
-// into one queue, a write that changes it only places each, the lot at once.
-// The place then keeps them in a list of their own and nothing more, which such
-// a write walks asking nothing; the tree, the originals a per-interval observer
-// is told from and the copy a sampled read answers from are one record, made
-// the first time any of them is needed. The waits of that list then join the
-// tree at its root, ahead of whatever enrols after them, so they keep their
-// place before it.
+// carries (LRM 10.3.2). Those are kept in a list of their own, whatever else
+// observes the place, which a change walks placing each and asking nothing.
 //
-// A place says nothing of what else decides its value: only who is told once
-// the value it shows has changed.
+// A place nothing observes is a value and one word, and a write of it asks that
+// word alone. Whatever makes a write more than a store is reached through the
+// word: that list, or a record holding it with everything rarer -- the tree of
+// the other waits, the originals a per-interval observer is told from, the copy
+// a sampled read answers from, and the procedural continuous assignments a
+// variable was put under (LRM 10.6).
 //
 // Deriving from this has to leave the derived cell's own address equal to the
 // address of what waits on it: generated code hands a cell's address across a C
@@ -85,21 +84,18 @@ class Observable {
   auto operator=(Observable&&) -> Observable& = delete;
   ~Observable();
 
-  // Whether telling a change takes more than placing waits in a queue with
-  // nothing asked. Written here, and not in the library's own source, because
-  // every store that changes a place asks it and the library's own writes fold
-  // it.
+  // Whether the place keeps anything beside the list of waits a change places
+  // in a queue with nothing asked, so that telling one may take more than
+  // walking that list. Written here, and not in the library's own source,
+  // because every store that changes a place asks it and the library's own
+  // writes fold it.
   [[nodiscard]] auto HasObserverRecord() const noexcept -> bool {
     return observers_.InARecord();
   }
 
   // Tells the waits of a place that has some and no record that the whole place
-  // changed, which places each that is not already queued in the one queue
-  // they are all placed into, an update at its front and the rest at its back,
-  // where the queue is asked of the runtime once for them all. Placing
-  // one asks nothing more and runs nothing of the design, so no wait enrols
-  // here or leaves while it goes. Never folded into a write, which then stays
-  // small enough to be made where it is written and ends in a jump here.
+  // changed. Never folded into a write, which then stays small enough to be
+  // made where it is written and ends in a jump here.
   [[gnu::noinline]] void WakeReachedAlone();
 
   // Has the whole place hold another value, telling whoever is told of a
@@ -108,13 +104,6 @@ class Observable {
   // differ and answers whether the place then holds others. Where telling takes
   // more than placing waits in a queue, `replace_and_tell` does both, of a
   // value known to differ.
-  //
-  // Most writes of a large design give a place the value it holds, so of the
-  // two questions -- whether that is so, and who is told -- the one that reads
-  // less comes first. Where the place has observers, a value
-  // `kComparedInPlace` says lies in it is compared before the record of them is
-  // read, so an equal write reads the place alone; any other is compared only
-  // once someone would be told.
   //
   // The compare and the overwrite are made where the value is, and the walk
   // that places waits is handed the place alone, last, so the call is a jump. A
@@ -128,10 +117,26 @@ class Observable {
   [[gnu::always_inline]] void StoreWhole(
       AlreadyHeld already_held, Overwrite overwrite, Changes changes,
       ReplaceAndTell replace_and_tell) {
-    if (Unobserved()) {
+    if (Quiet()) {
       overwrite();
       return;
     }
+    StoreObserved<kComparedInPlace>(
+        already_held, overwrite, changes, replace_and_tell);
+  }
+
+  // The same of a place something observes. Most writes of a large design give
+  // a place the value it holds, so of the two questions -- whether that is so,
+  // and who is told -- the one that reads less comes first: a value
+  // `kComparedInPlace` says lies in the place is compared before the record of
+  // its observers is read, so an equal write reads the place alone; any other
+  // is compared only once someone would be told.
+  template <
+      bool kComparedInPlace, class AlreadyHeld, class Overwrite, class Changes,
+      class ReplaceAndTell>
+  [[gnu::always_inline]] void StoreObserved(
+      AlreadyHeld already_held, Overwrite overwrite, Changes changes,
+      ReplaceAndTell replace_and_tell) {
     if constexpr (!kComparedInPlace) {
       if (!HasEnrolled() && !Sampled()) {
         overwrite();
@@ -155,11 +160,12 @@ class Observable {
                                   : !observers_.None();
   }
 
-  // Whether no change of the place is anyone's to be told. Read off the one
-  // word a write asks, so a "no" may be a place whose every observer has left,
-  // which the write that follows finds out exactly. Forced inline, since every
-  // write of every place stands on it.
-  [[nodiscard, gnu::always_inline]] auto Unobserved() const noexcept -> bool {
+  // Whether a write of the place has nothing to do but store: no change of it
+  // is anyone's to be told, and it was never put under a procedural continuous
+  // assignment. Read off the one word a write asks, so a "no" may be a place
+  // whose every observer has left, which the write that follows finds out
+  // exactly. Forced inline, since every write of every place stands on it.
+  [[nodiscard, gnu::always_inline]] auto Quiet() const noexcept -> bool {
     return observers_.None();
   }
 
@@ -190,15 +196,14 @@ class Observable {
       RuntimeEffects& effects, const PartPath& written, const Change& change,
       bool accumulated);
 
-  // The waits a write of the whole place reaches, where they are every wait
-  // the place has -- none is enrolled at a part of it -- each reads the whole
-  // place and the place keeps no originals, so a change of the whole reaches
-  // every one of them whatever the change was, and a write telling them keeps
-  // nothing. None otherwise. Asked only of a place with a record, so it is
-  // defined in this class's own source file rather than compiled again by every
-  // unit whose writes reach it.
-  [[nodiscard]] auto WaitsAllReadingTheWhole() noexcept
-      -> IntrusiveHList<WaitMembership>*;
+  // Whether a change of the whole place reaches every wait it has whatever the
+  // change was -- none is enrolled at a part of it or on an edge -- and the
+  // place keeps no originals, so a write telling them keeps nothing. Asked only
+  // of a place with a record, so it is defined in this class's own source file
+  // rather than compiled again by every unit whose writes reach it.
+  [[nodiscard]] auto EveryWaitReadsTheWhole() const noexcept -> bool;
+  // Tells the waits of such a place that the whole of it changed.
+  void WakeEveryWait(RuntimeEffects& effects);
 
   // Tells the waits on the part at `at`, on each part holding it and on each
   // part inside it that an interval left the part changed, `change`
@@ -300,6 +305,22 @@ class Observable {
   // Visits each list holding a wait enrolled on this place or any part of it.
   void ForEachWaitList(base::FunctionRef<void(WaitsReached)> visit);
 
+ protected:
+  // Whether a takeover was ever begun over the place, in effect or not, which
+  // the word a write asks says by itself.
+  [[nodiscard, gnu::always_inline]] auto EverTakenOver() const noexcept
+      -> bool {
+    return observers_.EverTakenOver();
+  }
+  // Those begun over it, asked only where one was.
+  [[nodiscard]] auto TakeoversBegun() const -> VariableTakeovers& {
+    return *observers_.Record().takeovers;
+  }
+  // Has the place keep `takeovers`, made as the first begins, for its life: the
+  // evaluation of one that ended goes on until it learns that it did, by a
+  // generation no later takeover may carry again.
+  void KeepTakeovers(std::unique_ptr<VariableTakeovers> takeovers);
+
  private:
   struct Runs;
   struct Children;
@@ -313,21 +334,24 @@ class Observable {
     std::unique_ptr<Children> children;
   };
 
-  // Who observes the place and what telling them takes, where that is more than
-  // placing waits in a queue with nothing asked: every wait, as the tree of the
-  // place's parts; the originals of what an interval modified, once a
-  // per-interval observer enrols; and what the place held in the Preponed
-  // region of the slot that last modified it, once something samples the place.
+  // Everything a write of the place may have to consult, where that is more
+  // than waits a change places in a queue with nothing asked: those waits;
+  // every other, as the tree of the place's parts; the originals of what an
+  // interval modified, once a per-interval observer enrols; what the place held
+  // in the Preponed region of the slot that last modified it, once something
+  // samples the place; and the takeovers of a variable, once one was begun.
   // Made the first time one is needed and kept for the place's life, so nothing
   // a walk of its waits reaches is ever moved.
   struct ObserverRecord {
+    IntrusiveHList<WaitMembership> reached_alone;
     Node root;
     std::unique_ptr<IntervalAccumulator> accumulator;
     std::unique_ptr<PreponedSnapshot> preponed;
+    std::unique_ptr<VariableTakeovers> takeovers;
 
     [[nodiscard]] auto HoldsWaits() const noexcept -> bool {
-      return !root.whole.Empty() || root.runs != nullptr ||
-             root.children != nullptr;
+      return !reached_alone.Empty() || !root.whole.Empty() ||
+             root.runs != nullptr || root.children != nullptr;
     }
   };
 
@@ -338,6 +362,11 @@ class Observable {
   // the list has set. What a program runs is placed in the reactive region set
   // and told as every other wait is, so placing what the list holds asks
   // nothing of any of it.
+  //
+  // The next bit says a takeover was ever begun over the place, which a write
+  // asks before it compares, so a write giving a place the value it holds
+  // reads the place alone. It is never cleared: whether one overrides a write
+  // now is the takeovers' own to answer.
   class Observers {
    public:
     using ReachedAloneList = IntrusiveHList<WaitMembership>;
@@ -356,28 +385,40 @@ class Observable {
     [[nodiscard, gnu::always_inline]] auto InARecord() const noexcept -> bool {
       return (std::bit_cast<std::uintptr_t>(word_) & kRecordMark) != 0;
     }
+    [[nodiscard, gnu::always_inline]] auto EverTakenOver() const noexcept
+        -> bool {
+      return (std::bit_cast<std::uintptr_t>(word_) & kTakenOverMark) != 0;
+    }
 
     // Asked only where they are in a record.
     [[nodiscard, gnu::always_inline]] auto Record() const noexcept
         -> ObserverRecord& {
       return *std::bit_cast<ObserverRecord*>(
-          std::bit_cast<std::uintptr_t>(word_) - kRecordMark);
+          std::bit_cast<std::uintptr_t>(word_) & ~kMarks);
     }
     // Asked only where they are not.
-    [[nodiscard]] auto ReachedAlone() noexcept -> ReachedAloneList& {
+    [[nodiscard]] auto OnlyReachedAlone() noexcept -> ReachedAloneList& {
       return *std::launder(std::bit_cast<ReachedAloneList*>(&word_));
     }
+    // The same waits, wherever they are kept.
+    [[nodiscard]] auto ReachedAlone() noexcept -> ReachedAloneList& {
+      return InARecord() ? Record().reached_alone : OnlyReachedAlone();
+    }
 
-    // The record, made where there is none yet, the list's waits joining it at
-    // the root of its tree. Asked only while nothing walks the list.
+    // The record, made where there is none yet, the list moving into it. Asked
+    // only while nothing walks the list.
     [[nodiscard]] auto EnsureRecord() -> ObserverRecord&;
+
+    void KeepTakeovers(std::unique_ptr<VariableTakeovers> takeovers);
 
    private:
     static constexpr std::uintptr_t kRecordMark = 1;
+    static constexpr std::uintptr_t kTakenOverMark = 2;
+    static constexpr std::uintptr_t kMarks = kRecordMark | kTakenOverMark;
 
     using Word = std::array<std::byte, sizeof(std::uintptr_t)>;
     static_assert(sizeof(ReachedAloneList) == sizeof(Word));
-    static_assert(alignof(ObserverRecord) > kRecordMark);
+    static_assert(alignof(ObserverRecord) > kMarks);
 
     alignas(ReachedAloneList) Word word_;
   };
@@ -387,6 +428,13 @@ class Observable {
   [[nodiscard]] auto EnrolledAt(
       const VariablePart& part, support::EventEdge edge)
       -> IntrusiveHList<WaitMembership>&;
+
+  // Places each wait of `enrolled` that is not already queued in the one queue
+  // they are all placed into, an update at its front and the rest at its back,
+  // the queue asked of the runtime once for them all. Placing one asks nothing
+  // more and runs nothing of the design, so no wait enrols here or leaves while
+  // it goes.
+  static void PlaceEach(IntrusiveHList<WaitMembership>& enrolled);
 
   template <class Tell>
   void TellAround(const PartPath& at, const Change& change, const Tell& tell);

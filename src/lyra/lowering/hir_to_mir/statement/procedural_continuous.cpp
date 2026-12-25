@@ -243,7 +243,7 @@ auto LowerProceduralContinuousAssignStmt(
 
   wrapper_builder.AppendStmt(
       mir::ExprStmt{
-          .expr = wrapper_builder.Add(RunCarrier(
+          .expr = wrapper_builder.Add(RunWithoutLineage(
               process, outer, support::BuiltinFn::kRunDetached,
               closure.BuildCallOnce()))});
 

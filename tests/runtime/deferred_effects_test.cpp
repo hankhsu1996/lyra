@@ -1,6 +1,7 @@
 #include "lyra/runtime/deferred_effects.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <gtest/gtest.h>
 #include <memory>
 #include <utility>
@@ -87,15 +88,17 @@ TEST(DeferredEffectsTest, RunsInTheOrderKeptAndEndsEachOnce) {
 }
 
 // An effect never run -- the run ended first -- is ended all the same, when
-// the effects holding it end.
+// the effects holding it end, whichever turn it was to run in.
 TEST(DeferredEffectsTest, EndsWhatWasNeverRun) {
   auto log = std::make_shared<Log>();
   EffectStorage storage;
   {
     DeferredEffects effects(storage);
     KeepProgramEffect(effects, log, 1);
+    const std::uint64_t turn = storage.TakeTurn();
     effects.Emplace([log] { log->push_back(2); });
-    EXPECT_EQ(log.use_count(), 3);
+    effects.EmplaceInTurn(turn, [log] { log->push_back(3); });
+    EXPECT_EQ(log.use_count(), 4);
   }
   EXPECT_TRUE(log->empty());
   EXPECT_EQ(log.use_count(), 1);
@@ -138,6 +141,52 @@ TEST(DeferredEffectsTest, AppendsBehindWhatItHolds) {
     EXPECT_EQ(log->at(at), static_cast<int>(at) + 1);
   }
   EXPECT_EQ(log.use_count(), 1);
+}
+
+// LRM 4.6: an effect kept long after its turn was taken runs where that turn
+// puts it, in whatever order such effects come and whichever effects they join,
+// and between two effects that share a turn the one kept first runs first. The
+// ids are the order the turns were taken in.
+TEST(DeferredEffectsTest, RunsEachInItsTurnHoweverLateItCame) {
+  constexpr int kLate = 1000;
+  // Each way the late ones come: as they went, reversed, and in strides that
+  // leave many short ascending runs.
+  for (const int stride : {1, kLate - 1, 7, 389}) {
+    auto log = std::make_shared<Log>();
+    EffectStorage storage;
+    DeferredEffects pass(storage);
+    DeferredEffects region(storage);
+    std::vector<std::uint64_t> turns;
+    int id = 0;
+    std::vector<int> ids;
+    for (int late = 0; late < kLate; ++late) {
+      KeepProgramEffect(region, log, id++);
+      KeepProgramEffect(region, log, id++);
+      turns.push_back(storage.TakeTurn());
+      ids.push_back(id++);
+    }
+    for (int at = 0; at < kLate; ++at) {
+      const auto late = static_cast<std::size_t>((at * stride) % kLate);
+      DeferredEffects& kept_in = at % 2 == 0 ? pass : region;
+      kept_in.EmplaceInTurn(
+          turns.at(late), [log, runs = ids.at(late)] { log->push_back(runs); });
+    }
+    KeepProgramEffect(region, log, id++);
+    pass.Append(region);
+    KeepProgramEffect(pass, log, id++);
+    RunAll(pass);
+    ASSERT_EQ(log->size(), static_cast<std::size_t>(id));
+    for (int at = 0; at < id; ++at) {
+      ASSERT_EQ(log->at(static_cast<std::size_t>(at)), at);
+    }
+    EXPECT_EQ(log.use_count(), 1);
+
+    // What was put in order goes on taking effects behind it.
+    KeepProgramEffect(pass, log, id);
+    RunAll(pass);
+    EXPECT_EQ(log->back(), id);
+    EXPECT_TRUE(pass.Empty());
+  }
 }
 
 // An effect's bytes go back once it has ended, so the next effect of its size

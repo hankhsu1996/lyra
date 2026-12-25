@@ -160,12 +160,12 @@ the awaiter consumes, not of the scheduler.
    identity, completes with a typed payload, and resumes the enabler. A fork branch has its own
    process identity, is owned by the spawning process's lineage, completes `Void`, and is waited for
    by its fork's join. A deferred effect is a closure submitted to a region, not an activation. An
-   execution of no lineage -- the carrier of an update due on an event, an assertion's action -- is
-   a process in every respect but lineage: owned by the run, completes `Void`, observed by the
-   engine, and reached by nothing that names processes. A deferred effect may start one, which is
-   how deferred work that can wait enters this model. _Consequence: each kind reuses the activation
-   core but binds its own ownership / continuation / completion; a deferred effect itself never
-   enters the activation/completion model, and what it starts does so as an execution._
+   execution of no lineage -- the wait of an update due on an event, an assertion's action -- is a
+   process in every respect but lineage: owned by the run, completes `Void`, observed by the engine,
+   and reached by nothing that names processes. A deferred effect may start one, which is how
+   deferred work that can wait enters this model. _Consequence: each kind reuses the activation core
+   but binds its own ownership / continuation / completion; a deferred effect itself never enters
+   the activation/completion model, and what it starts does so as an execution._
 
 7. **An activation's disposition is authoritative, and suspension saves the disposition it
    replaces.** A non-terminal activation is `Executing`, `Runnable` (entitled to run; the region it
