@@ -583,10 +583,10 @@ Nearly every effect joins its region in its turn already -- one due in the curre
 is made, and a later slot's effects became that slot's as they were made -- and only one due on an
 event, which joins once the event comes, can join out of turn. So the count of turns moves on only
 for an effect due on an event, every other takes the turn the count stands at, and effects of one
-turn run in the order they joined: an effect that waits for nothing pays a copy of the count. A pass
-that finds its effects out of turn merges the runs they lie in, each already in order, so what that
-costs follows how many there are and how mixed they came, and a pass whose effects came in turn
-costs nothing.
+turn run in the order they joined. A region keeps the turn once for each run of effects that joined
+one after another in it, so an effect holds nothing for its turn, and one that waits for nothing
+pays a comparison with the run it joins. A pass that finds more than one run puts the runs in order,
+so what the order costs, in time and in bytes, follows how many effects came due on events.
 
 ### A deferred body runs on no thread
 

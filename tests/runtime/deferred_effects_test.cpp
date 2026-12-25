@@ -88,15 +88,17 @@ TEST(DeferredEffectsTest, RunsInTheOrderKeptAndEndsEachOnce) {
 }
 
 // An effect never run -- the run ended first -- is ended all the same, when
-// the effects holding it end.
+// the effects holding it end, whichever turn it was to run in.
 TEST(DeferredEffectsTest, EndsWhatWasNeverRun) {
   auto log = std::make_shared<Log>();
   EffectStorage storage;
   {
     DeferredEffects effects(storage);
     KeepProgramEffect(effects, log, 1);
+    const std::uint64_t turn = storage.TakeTurn();
     effects.Emplace([log] { log->push_back(2); });
-    EXPECT_EQ(log.use_count(), 3);
+    effects.EmplaceInTurn(turn, [log] { log->push_back(3); });
+    EXPECT_EQ(log.use_count(), 4);
   }
   EXPECT_TRUE(log->empty());
   EXPECT_EQ(log.use_count(), 1);
