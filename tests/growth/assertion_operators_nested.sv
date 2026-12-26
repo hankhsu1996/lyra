@@ -4,11 +4,14 @@
 // is in progress in it and asks who still is, whatever that is made of, so a
 // step adds its operators and nothing that follows how many stand around or
 // inside them. What stands inside begins at the tick the operator around it
-// does.
+// does. The condition of an abort is tested between ticks too, so each has a
+// closure that reads it for the process waiting on it.
 // @each-adds: bytes,
+// @each-adds: mir.closures 1, lir.closures 1, mir.captures 2, lir.captures 2,
+// @each-adds: lir.functions 1, mir.types 3, lir.types 3,
 // @each-adds: mir.fields 2, lir.members 2,
 // @each-adds: mir.constants 2, lir.constants 2, mir.static data 7,
-// @each-adds: mir.statements 108,
+// @each-adds: mir.statements 133,
 // @each-adds: mir.nesting depth 2, deepest nesting along cpp,
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
