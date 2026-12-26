@@ -22,6 +22,7 @@
 #include "lyra/runtime/natural.hpp"
 #include "lyra/runtime/randomize_work.hpp"
 #include "lyra/runtime/rng.hpp"
+#include "lyra/runtime/value_set.hpp"
 #include "tests/base/written_at.hpp"
 #include "tests/framework/chi_squared.hpp"
 
@@ -42,6 +43,7 @@ using lyra::runtime::RandomizeWork;
 using lyra::runtime::RandomSeed;
 using lyra::runtime::TermId;
 using lyra::runtime::TermValue;
+using lyra::runtime::ValueSet;
 using lyra::runtime::ValuesToDraw;
 using lyra::runtime::ValuesUpTo;
 using lyra::test::Cell;
@@ -555,6 +557,280 @@ TEST(ConstraintAnswersTest, ARemainderOfWideVariablesInSmallRangesIsCounted) {
     const std::int32_t by = signed_word((*drawn)[2]);
     ASSERT_NE(by, 0);
     EXPECT_EQ((signed_word((*drawn)[0]) - signed_word((*drawn)[1])) % by, 0);
+  }
+}
+
+// A divisor of `width` bits made from `amount`, which is of three bits, and
+// `told`, of the width and one of a few numbers.
+using DivisorMaker = std::function<TermId(
+    ConstraintTerms& terms, TermId amount, TermId told, std::uint32_t width)>;
+
+// Every way a divisor comes to have at most one bit set, and some ways it may
+// come to have more, by what each is.
+auto DivisorForms() -> std::map<std::string, DivisorMaker> {
+  using Terms = ConstraintTerms;
+  using Width = std::uint32_t;
+  const auto one_at = [](Terms& terms, TermId amount, Width width) {
+    return terms.Binary(
+        BinaryOperator::kShiftLeft, terms.Number(1, width), amount);
+  };
+  const auto is_odd = [](Terms& terms, TermId amount) {
+    return terms.Slice(amount, 0, 1);
+  };
+  return {
+      {"a number", [](Terms& terms, TermId, TermId,
+                      Width width) { return terms.Number(4, width); }},
+      {"the least signed number",
+       [](Terms& terms, TermId, TermId, Width width) {
+         return terms.Number(std::uint64_t{1} << (width - 1), width);
+       }},
+      {"zero", [](Terms& terms, TermId, TermId,
+                  Width width) { return terms.Number(0, width); }},
+      {"one shifted, past the width too",
+       [=](Terms& terms, TermId amount, TermId, Width width) {
+         return one_at(terms, amount, width);
+       }},
+      {"the least signed number shifted down",
+       [](Terms& terms, TermId amount, TermId, Width width) {
+         return terms.Binary(
+             BinaryOperator::kShiftRight,
+             terms.Number(std::uint64_t{1} << (width - 1), width), amount);
+       }},
+      {"one of two numbers",
+       [=](Terms& terms, TermId amount, TermId, Width width) {
+         return terms.Select(
+             is_odd(terms, amount), terms.Number(2, width),
+             terms.Number(8, width));
+       }},
+      {"two to a power",
+       [](Terms& terms, TermId amount, TermId, Width width) {
+         TermId power = terms.Number(1, width);
+         for (Width bit = 0; bit < 3; ++bit) {
+           power = terms.Select(
+               terms.Slice(amount, bit, 1),
+               terms.Binary(
+                   BinaryOperator::kMultiply, power,
+                   terms.Binary(
+                       BinaryOperator::kShiftLeft, terms.Number(1, width),
+                       terms.Number(std::uint64_t{1} << bit, 3))),
+               power);
+         }
+         return power;
+       }},
+      {"a product, past the width too",
+       [=](Terms& terms, TermId amount, TermId told, Width width) {
+         return terms.Binary(
+             BinaryOperator::kMultiply, one_at(terms, amount, width), told);
+       }},
+      {"a value another condition tells",
+       [](Terms&, TermId, TermId told, Width) { return told; }},
+      {"narrower, extended",
+       [=](Terms& terms, TermId amount, TermId, Width width) {
+         return terms.ZeroExtend(one_at(terms, amount, width - 2), width);
+       }},
+      {"above a part that is zero",
+       [=](Terms& terms, TermId amount, TermId, Width width) {
+         return terms.Concatenate(
+             one_at(terms, amount, width - 2), terms.Number(0, 2));
+       }},
+      {"part of a wider one",
+       [=](Terms& terms, TermId amount, TermId, Width width) {
+         return terms.Slice(one_at(terms, amount, width + 4), 2, width);
+       }},
+      {"some bit of any value",
+       [=](Terms& terms, TermId amount, TermId told, Width width) {
+         return terms.Binary(
+             BinaryOperator::kAnd, one_at(terms, amount, width),
+             terms.Not(told));
+       }},
+      {"extended by a sign it never reaches",
+       [=](Terms& terms, TermId amount, TermId, Width width) {
+         return terms.SignExtend(
+             one_at(terms, is_odd(terms, amount), width - 1), width);
+       }},
+      {"extended by a sign it may reach",
+       [=](Terms& terms, TermId amount, TermId, Width width) {
+         return terms.SignExtend(one_at(terms, amount, width - 2), width);
+       }},
+      {"shifted down beside its sign",
+       [](Terms& terms, TermId amount, TermId, Width width) {
+         return terms.Binary(
+             BinaryOperator::kShiftRightSigned,
+             terms.Number(std::uint64_t{1} << (width - 1), width), amount);
+       }},
+      {"no power of two", [](Terms& terms, TermId, TermId,
+                             Width width) { return terms.Number(6, width); }},
+      {"two bits shifted",
+       [](Terms& terms, TermId amount, TermId, Width width) {
+         return terms.Binary(
+             BinaryOperator::kShiftLeft, terms.Number(3, width), amount);
+       }},
+      {"one of two numbers, one no power of two",
+       [=](Terms& terms, TermId amount, TermId, Width width) {
+         return terms.Select(
+             is_odd(terms, amount), terms.Number(2, width),
+             terms.Number(6, width));
+       }}};
+}
+
+constexpr std::array kDivisions{
+    BinaryOperator::kDivide, BinaryOperator::kDivideSigned,
+    BinaryOperator::kRemainder, BinaryOperator::kRemainderSigned};
+
+// A quotient and a remainder are what working them out for each value gives,
+// whatever the divisor is made of, zero and the least signed number included:
+// where another condition tells the divisor to be a power of two or zero, where
+// it tells it may be something else, and where it divides by the divisor to
+// tell it.
+TEST(ConstraintAnswersTest, ADivisionIsAnsweredAsTryingEachValueDoes) {
+  constexpr std::uint32_t kWidth = 4;
+  constexpr std::uint32_t kAmountWidth = 3;
+  constexpr std::uint64_t kValues = 1U << kWidth;
+  constexpr std::uint64_t kAmounts = 1U << kAmountWidth;
+  for (const auto& [form, make] : DivisorForms()) {
+    for (const BinaryOperator op : kDivisions) {
+      for (int telling = 0; telling < 3; ++telling) {
+        SCOPED_TRACE(
+            form + ", operator " + std::to_string(static_cast<int>(op)) +
+            ", told in way " + std::to_string(telling));
+        ConstraintTerms terms;
+        const LeafId a_leaf = terms.Leaf(kWidth);
+        const LeafId amount_leaf = terms.Leaf(kAmountWidth);
+        const LeafId told_leaf = terms.Leaf(kWidth);
+        const TermId a = terms.TermOf(a_leaf);
+        const TermId amount = terms.TermOf(amount_leaf);
+        const TermId told = terms.TermOf(told_leaf);
+        const auto is = [&](std::uint64_t number) {
+          return terms.Equal(told, terms.Number(number, kWidth));
+        };
+        TermId tells = terms.Or(terms.Or(is(0), is(2)), is(8));
+        if (telling == 1) {
+          tells = terms.Or(tells, is(6));
+        } else if (telling == 2) {
+          tells = terms.Not(terms.AnyBit(terms.Binary(
+              BinaryOperator::kRemainder, terms.Number(8, kWidth), told)));
+        }
+        const std::array conditions{tells};
+        const std::array asked{
+            a, amount, told,
+            terms.Binary(op, a, make(terms, amount, told, kWidth))};
+
+        std::set<std::vector<TermValue>> values;
+        std::uint64_t largest = 0;
+        for (std::uint64_t at = 0; at < kValues * kValues * kAmounts; ++at) {
+          std::vector<TermId> settled{tells};
+          settled.insert(settled.end(), asked.begin(), asked.end());
+          std::vector<TermId*> places;
+          for (TermId& term : settled) {
+            places.push_back(&term);
+          }
+          terms.Substitute(
+              places,
+              {{a_leaf, terms.Number(at % kValues, kWidth)},
+               {told_leaf, terms.Number((at / kValues) % kValues, kWidth)},
+               {amount_leaf,
+                terms.Number(at / (kValues * kValues), kAmountWidth)}});
+          if (!terms.IsHeld(settled.front(), true)) {
+            continue;
+          }
+          std::vector<TermValue> each;
+          for (const TermId term : std::span(settled).subspan(1)) {
+            const auto words = terms.ConstantOf(term).value();
+            each.emplace_back(words.begin(), words.end());
+          }
+          largest = std::max(largest, each.back().front());
+          values.insert(std::move(each));
+        }
+
+        RandomizeWork work = EndlessWork(kRoomy);
+        const auto listed =
+            ValuesUpTo(terms, conditions, asked, values.size(), work);
+        ASSERT_TRUE(listed.has_value());
+        EXPECT_EQ(
+            std::set<std::vector<TermValue>>(listed->begin(), listed->end()),
+            values);
+        EXPECT_EQ(
+            CountValues(terms, conditions, asked, work),
+            Natural{values.size()});
+        EXPECT_EQ(
+            LargestOfEach(terms, conditions, std::span(asked).last(1), work),
+            std::optional(std::vector{largest}));
+      }
+    }
+  }
+}
+
+// A division by what is a power of two wherever it is not zero takes about the
+// work that the mask or the shift it comes to takes, at any width, whether the
+// text of the divisor says so or another condition does.
+TEST(ConstraintAnswersTest, ADivisionByAPowerOfTwoTakesTheWorkOfAMask) {
+  const std::map<std::string, DivisorMaker> forms = DivisorForms();
+  // What it takes to find that `answer` may be zero and may not, where `a` lies
+  // in a small range, and to draw values that make it zero.
+  const auto spent = [](std::uint32_t width, const auto& answer) {
+    ConstraintTerms terms;
+    const TermId a = terms.TermOf(terms.Leaf(width));
+    const TermId amount = terms.TermOf(terms.Leaf(3));
+    const TermId told = terms.TermOf(terms.Leaf(8));
+    const auto number = [&](std::uint64_t value) {
+      return terms.Number(value, width);
+    };
+    std::vector<TermId> conditions{
+        terms.Not(terms.Binary(BinaryOperator::kLess, a, number(0x1234'5000))),
+        terms.Binary(BinaryOperator::kLess, a, number(0x1234'6000)),
+        terms.IsAmong(
+            told, ValueSet(
+                      {{.low = 1, .high = 2},
+                       {.low = 4, .high = 4},
+                       {.low = 8, .high = 8}}))};
+    const TermId is_zero = terms.Not(
+        terms.AnyBit(answer(terms, a, amount, terms.ZeroExtend(told, width))));
+    RandomizeWork work = EndlessWork(kRoomy);
+    EXPECT_EQ(
+        PossibleAmong(
+            terms, conditions, std::array{is_zero, terms.Not(is_zero)}, work),
+        (std::vector{true, true}));
+    conditions.push_back(is_zero);
+    DrawRng rng{RandomSeed{19}};
+    EXPECT_TRUE(
+        DrawUniformly(terms, conditions, std::array{a, amount, told}, work, rng)
+            .has_value());
+    return work.Spent();
+  };
+  for (const std::uint32_t width : {32U, 64U, 128U}) {
+    const auto one_at = [&](ConstraintTerms& terms, TermId amount) {
+      return terms.Binary(
+          BinaryOperator::kShiftLeft, terms.Number(1, width), amount);
+    };
+    const std::size_t of_mask =
+        spent(width, [&](auto& terms, TermId a, TermId amount, TermId) {
+          return terms.Binary(
+              BinaryOperator::kAnd, a,
+              terms.Binary(
+                  BinaryOperator::kSubtract, one_at(terms, amount),
+                  terms.Number(1, width)));
+        });
+    for (const std::string form :
+         {"a number", "one of two numbers", "one shifted, past the width too",
+          "two to a power", "a value another condition tells"}) {
+      for (const BinaryOperator op : kDivisions) {
+        SCOPED_TRACE(
+            form + ", operator " + std::to_string(static_cast<int>(op)) +
+            ", width " + std::to_string(width));
+        const auto divided = [&](auto& terms, TermId a, TermId amount,
+                                 TermId told) {
+          const TermId answer =
+              terms.Binary(op, a, forms.at(form)(terms, amount, told, width));
+          return op == BinaryOperator::kRemainder ||
+                         op == BinaryOperator::kRemainderSigned
+                     ? answer
+                     : terms.Binary(
+                           BinaryOperator::kAnd, answer,
+                           terms.Number(1, width));
+        };
+        EXPECT_LT(spent(width, divided), 8 * of_mask);
+      }
+    }
   }
 }
 
