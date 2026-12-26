@@ -10,7 +10,6 @@
 
 #include <optional>
 #include <span>
-#include <string>
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
@@ -74,8 +73,7 @@ auto LowerForeignImportCall(
 // discard. Returns nullopt for every other import call, which the expression
 // form lowers.
 auto LowerForeignImportCallStmtForm(
-    ProcessLowerer& lowerer, WalkFrame frame,
-    const std::optional<std::string>& label, const hir::CallExpr& c,
+    ProcessLowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
     const hir::ForeignImportRef& ref) -> std::optional<diag::Result<mir::Stmt>>;
 
 // The C-ABI adaptation of one exported subroutine (LRM 35.5): the body of the

@@ -140,19 +140,14 @@ auto DefaultValueWithBounds(
           // members at their declared initial values (LRM 7.2.2), a union's
           // first member at its default (LRM Table 7-1).
           [&](const mir::RecordType& s) -> Answer {
-            return mir::Expr{
-                .data =
-                    mir::CallExpr{
-                        .callee =
-                            mir::Direct{
-                                .target =
-                                    mir::CallableTarget{
-                                        .callable = mir::RecordMethodOf(
-                                            unit, s.declaration,
-                                            support::DefaultItem::
-                                                kDeclaredDefault)}},
-                        .arguments = {}},
-                .type = type};
+            return mir::MakeCallExpr(
+                mir::Direct{
+                    .target =
+                        mir::CallableTarget{
+                            .callable = mir::RecordMethodOf(
+                                unit, s.declaration,
+                                support::DefaultItem::kDeclaredDefault)}},
+                {}, type);
           },
           // What a declaration holds for an object whose class this unit does
           // not declare is a handle to it, and a handle starts out null; the
@@ -163,10 +158,7 @@ auto DefaultValueWithBounds(
               return holds_no_declared_value(
                   "an object of another unit's class");
             }
-            return mir::Expr{
-                .data =
-                    mir::CallExpr{.callee = mir::Construct{}, .arguments = {}},
-                .type = type};
+            return mir::MakeCallExpr(mir::Construct{}, {}, type);
           },
           [&](const mir::PointerType&) -> Answer {
             return mir::Expr{.data = mir::NullLiteral{}, .type = type};
@@ -194,26 +186,19 @@ auto DefaultValueWithBounds(
             // A container's default is its type's own body for the default
             // trait, told the bounds it is held to.
             if (support::IsLaidOutByItsType(t.decl)) {
-              return mir::Expr{
-                  .data =
-                      mir::CallExpr{
-                          .callee =
-                              mir::Direct{
-                                  .target =
-                                      mir::TypeOperationTarget{
-                                          .type = type,
-                                          .answers = support::DefaultItem::
-                                              kDeclaredDefault}},
-                          .arguments = {bounds}},
-                  .type = type};
+              return mir::MakeCallExpr(
+                  mir::Direct{
+                      .target =
+                          mir::TypeOperationTarget{
+                              .type = type,
+                              .answers =
+                                  support::DefaultItem::kDeclaredDefault}},
+                  {bounds}, type);
             }
-            return mir::Expr{
-                .data =
-                    mir::CallExpr{
-                        .callee = mir::BuiltinCalleeAnswering(
-                            *declaration.default_value, std::nullopt, type),
-                        .arguments = {}},
-                .type = type};
+            return mir::MakeCallExpr(
+                mir::BuiltinCalleeAnswering(
+                    *declaration.default_value, std::nullopt, type),
+                {}, type);
           },
           // LRM 6.14: a chandle is always initialized to null, and so is a
           // virtual interface (LRM 25.9).

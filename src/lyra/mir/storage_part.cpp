@@ -27,18 +27,13 @@
 
 namespace lyra::mir {
 
-auto SelectionOf(const CallExpr& call)
-    -> std::optional<support::PartSelection> {
-  const std::optional<support::BuiltinFn> fn = DirectBuiltinFn(call);
-  if (!fn.has_value()) {
-    return std::nullopt;
-  }
-  return support::RuntimeEntryOf(*fn).selects;
-}
-
 auto SelectedFrom(const Block& block, ExprId target) -> std::optional<ExprId> {
   const auto* part = std::get_if<CallExpr>(&block.exprs.Get(target).data);
-  if (part == nullptr || !SelectionOf(*part).has_value()) {
+  if (part == nullptr) {
+    return std::nullopt;
+  }
+  const std::optional<support::BuiltinFn> fn = DirectBuiltinFn(*part);
+  if (!fn.has_value() || !support::RuntimeEntryOf(*fn).selects_a_part) {
     return std::nullopt;
   }
   return CalleeReceiver(part->callee);
@@ -138,8 +133,7 @@ auto KindDesignated(
     return PlaceKind::kOrdinary;
   }
   const Type& designated = unit.types.Get(block.exprs.Get(*within).type);
-  if (designated.DereferenceReaches() !=
-      support::DereferenceReaches::kLanding) {
+  if (!designated.DereferencesToLanding()) {
     throw InternalError(
         "mir: a step within a write is taken on no designation -- please "
         "report this as a bug");
@@ -208,7 +202,7 @@ auto KindOfPlace(const CompilationUnit& unit, const Block& block, ExprId place)
   if (const auto* deref = std::get_if<DerefExpr>(&data)) {
     const mir::Type& pointer =
         unit.types.Get(block.exprs.Get(deref->pointer).type);
-    if (pointer.DereferenceReaches() == support::DereferenceReaches::kLanding) {
+    if (pointer.DereferencesToLanding()) {
       return KindDesignated(unit, block, deref->pointer);
     }
     const std::optional<ExprId> whole = WholeAnsweredInto(block, *deref);

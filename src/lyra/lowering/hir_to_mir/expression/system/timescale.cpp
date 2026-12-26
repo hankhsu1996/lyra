@@ -21,6 +21,7 @@
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
+#include "lyra/mir/expr_builders.hpp"
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
@@ -39,8 +40,6 @@ auto LowerTimeFormatSystemSubroutineCall(
   }
 
   const auto& unit = process.Owner().Unit();
-  const mir::ExprId runtime_id =
-      body.Add(BuildCurrentRuntimeCallExpr(process.Owner().Unit()));
   // Every argument but the suffix is a number the runtime keeps as its own
   // setting (LRM 20.4.3).
   constexpr std::size_t kSuffixPosition = 2;
@@ -57,12 +56,9 @@ auto LowerTimeFormatSystemSubroutineCall(
   const support::BuiltinFn builtin = args.empty()
                                          ? support::BuiltinFn::kResetTimeFormat
                                          : support::BuiltinFn::kSetTimeFormat;
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee = mir::Direct{.target = builtin, .receiver = runtime_id},
-              .arguments = std::move(call_args)},
-      .type = unit.builtins.void_type};
+  return mir::MakeRuntimeCall(
+      unit, body, mir::Direct{.target = builtin}, std::move(call_args),
+      unit.builtins.void_type);
 }
 
 namespace {

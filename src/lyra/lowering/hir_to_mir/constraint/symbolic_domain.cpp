@@ -78,7 +78,7 @@ auto Unselected(const ConstraintWriter& w, mir::ExprId condition, bool truth)
 auto TermUnlessDecided(
     const ConstraintWriter& w, mir::ExprId decided, mir::ExprId decider,
     const PartForm& form) -> diag::Result<mir::ExprId> {
-  const mir::LocalId result = w.Bind(w.Unit().builtins.machine_int64, decider);
+  const mir::LocalId result = w.Bind(decider);
   if (auto r = WhereHolds(w, decided, StatesNothing(), Assigning(result, form));
       !r) {
     return std::unexpected(std::move(r.error()));
@@ -108,7 +108,7 @@ auto SelectionTerm(
   }
   auto condition = arms.front().predicate.evaluate(w.Frame());
   if (!condition) return condition;
-  const mir::LocalId held = w.Bind(w.Unit().builtins.machine_int64, *condition);
+  const mir::LocalId held = w.Bind(*condition);
   auto selected = TermUnlessDecided(
       w, Unselected(w, w.ReadTerm(held), true), w.ReadTerm(held),
       [&](const ConstraintWriter& at) {
@@ -130,10 +130,9 @@ auto SelectionTerm(
 auto PowerTerm(
     const ConstraintWriter& w, mir::ExprId base, mir::ExprId exponent,
     std::int64_t width, std::int64_t exponent_width) -> mir::ExprId {
-  const mir::LocalId result =
-      w.Bind(w.Unit().builtins.machine_int64, NumberTermOfWidth(w, 1, width));
-  mir::LocalId square = w.Bind(w.Unit().builtins.machine_int64, base);
-  const mir::LocalId bits = w.Bind(w.Unit().builtins.machine_int64, exponent);
+  const mir::LocalId result = w.Bind(NumberTermOfWidth(w, 1, width));
+  mir::LocalId square = w.Bind(base);
+  const mir::LocalId bits = w.Bind(exponent);
   for (std::int64_t k = 0; k < exponent_width; ++k) {
     const mir::ExprId bit = w.Term(
         BuiltinFn::kConstraintSlice,
@@ -144,11 +143,9 @@ auto PowerTerm(
     w.AssignTerm(
         result,
         w.Term(BuiltinFn::kConstraintSelect, {bit, times, w.ReadTerm(result)}));
-    square = w.Bind(
-        w.Unit().builtins.machine_int64,
-        w.Term(
-            BuiltinFn::kConstraintMultiply,
-            {w.ReadTerm(square), w.ReadTerm(square)}));
+    square = w.Bind(w.Term(
+        BuiltinFn::kConstraintMultiply,
+        {w.ReadTerm(square), w.ReadTerm(square)}));
   }
   return w.ReadTerm(result);
 }
@@ -164,10 +161,8 @@ auto PowerOfTerm(
     -> mir::ExprId {
   const std::int64_t width = WidthOfType(w, base.type);
   const std::int64_t exponent_width = WidthOfType(w, exponent.type);
-  const mir::LocalId held_base =
-      w.Bind(w.Unit().builtins.machine_int64, base.term);
-  const mir::LocalId held_exponent =
-      w.Bind(w.Unit().builtins.machine_int64, exponent.term);
+  const mir::LocalId held_base = w.Bind(base.term);
+  const mir::LocalId held_exponent = w.Bind(exponent.term);
   const mir::ExprId squared = PowerTerm(
       w, w.ReadTerm(held_base), w.ReadTerm(held_exponent), width,
       exponent_width);
@@ -212,10 +207,9 @@ auto HeldAs(const ConstraintWriter& w, mir::ExprId term, bool truth)
 auto SearchTerms(
     const ConstraintWriter& w, SettledBy rule, std::span<const Predicate> terms)
     -> diag::Result<SearchedTerms> {
-  const mir::TypeId term_type = w.Unit().builtins.machine_int64;
   auto first = terms.front().evaluate(w.Frame());
   if (!first) return std::unexpected(std::move(first.error()));
-  SearchedTerms searched{.answer = w.Bind(term_type, *first), .operands = {}};
+  SearchedTerms searched{.answer = w.Bind(*first), .operands = {}};
   searched.operands.push_back(searched.answer);
   for (const Predicate& term : terms.subspan(1)) {
     const mir::LocalId so_far = searched.answer;
@@ -240,10 +234,10 @@ auto SearchTerms(
         w, decided, w.ReadTerm(so_far),
         [&](const ConstraintWriter& at) { return term.evaluate(at.Frame()); });
     if (!next) return std::unexpected(std::move(next.error()));
-    const mir::LocalId operand = w.Bind(term_type, *next);
+    const mir::LocalId operand = w.Bind(*next);
     searched.operands.push_back(operand);
-    searched.answer = w.Bind(
-        term_type, w.Term(combine, {w.ReadTerm(so_far), w.ReadTerm(operand)}));
+    searched.answer =
+        w.Bind(w.Term(combine, {w.ReadTerm(so_far), w.ReadTerm(operand)}));
   }
   return searched;
 }
@@ -437,8 +431,7 @@ auto SymbolicDomain::Block(
 
 auto SymbolicDomain::Held(Operand operand) const -> Operand {
   const ConstraintWriter w = writer_->At(frame_);
-  const mir::LocalId held =
-      w.Bind(w.Unit().builtins.machine_int64, operand.term);
+  const mir::LocalId held = w.Bind(operand.term);
   return Operand{.term = w.ReadTerm(held), .type = operand.type};
 }
 
@@ -553,27 +546,24 @@ auto SymbolicDomain::ReplicateBits(Operand run, mir::TypeId type) const
   // The copies are joined by doubling, so a replication costs terms in the
   // logarithm of its count rather than one per copy.
   const ConstraintWriter w = writer_->At(frame_);
-  const mir::TypeId machine = w.Unit().builtins.machine_int64;
   std::int64_t copies = WidthOfType(w, type) / WidthOfType(w, run.type);
-  mir::LocalId doubled = w.Bind(machine, run.term);
+  mir::LocalId doubled = w.Bind(run.term);
   std::optional<mir::LocalId> joined;
   for (;;) {
     if ((copies & 1) != 0) {
       joined = w.Bind(
-          machine, joined.has_value()
-                       ? w.Term(
-                             BuiltinFn::kConstraintConcatenate,
-                             {w.ReadTerm(*joined), w.ReadTerm(doubled)})
-                       : w.ReadTerm(doubled));
+          joined.has_value() ? w.Term(
+                                   BuiltinFn::kConstraintConcatenate,
+                                   {w.ReadTerm(*joined), w.ReadTerm(doubled)})
+                             : w.ReadTerm(doubled));
     }
     copies >>= 1;
     if (copies == 0) {
       break;
     }
-    doubled = w.Bind(
-        machine, w.Term(
-                     BuiltinFn::kConstraintConcatenate,
-                     {w.ReadTerm(doubled), w.ReadTerm(doubled)}));
+    doubled = w.Bind(w.Term(
+        BuiltinFn::kConstraintConcatenate,
+        {w.ReadTerm(doubled), w.ReadTerm(doubled)}));
   }
   return Value{.term = w.ReadTerm(*joined), .type = type};
 }

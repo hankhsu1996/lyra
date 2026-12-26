@@ -13,7 +13,6 @@
 #include "lyra/hir/published_scope_ref.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/lowering/hir_to_mir/class_definition.hpp"
-#include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/statement/loops.hpp"
@@ -50,15 +49,10 @@ auto ReachLoopBlock(
     mir::ExprId position) -> mir::ExprId {
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
   return block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee =
-                      mir::Direct{
-                          .target = support::BuiltinFn::kLoopBlocksAt,
-                          .receiver = blocks},
-                  .arguments = {position}},
-          .type = unit.builtins.scope_ptr});
+      mir::MakeCallExpr(
+          mir::Direct{
+              .target = support::BuiltinFn::kLoopBlocksAt, .receiver = blocks},
+          {position}, unit.builtins.scope_ptr));
 }
 
 // The field of the scope class `scope_class` records, on the object `object`
@@ -197,14 +191,13 @@ void ForEachScopeOfClass(
   const mir::TypeId machine = unit.builtins.machine_int64;
   const auto asked = [&](mir::Builder at, support::BuiltinFn entry,
                          std::vector<mir::ExprId> rest, mir::TypeId type) {
-    std::vector<mir::ExprId> arguments{
-        at.Add(BuildCurrentRuntimeCallExpr(unit)),
-        BuildDefinitionRead(
-            unit, at, unit_lowerer.ScopeClassIdentity(scope_class))};
+    std::vector<mir::ExprId> arguments{BuildDefinitionRead(
+        unit, at, unit_lowerer.ScopeClassIdentity(scope_class))};
     arguments.insert(arguments.end(), rest.begin(), rest.end());
     return at.Add(
-        mir::MakeCallExpr(
-            mir::Direct{.target = entry}, std::move(arguments), type));
+        mir::MakeRuntimeCall(
+            unit, at, mir::Direct{.target = entry}, std::move(arguments),
+            type));
   };
   const mir::ExprId count =
       asked(block, support::BuiltinFn::kScopesOfClassCount, {}, machine);

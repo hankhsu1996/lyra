@@ -2,7 +2,6 @@
 
 #include <cstdint>
 #include <expected>
-#include <optional>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -30,6 +29,7 @@
 #include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/value_operations.hpp"
@@ -295,7 +295,7 @@ auto PatternPredicate(
         CollectPatternTests(lowerer, whole, pattern, keyword, tests);
         const mir::TypeId boolean = unit.builtins.machine_bool;
         const mir::LocalId matched =
-            steps.DeclareLocal(boolean, BuildMachineBool(unit, body, true));
+            DeclareLocal(steps.Frame(), BuildMachineBool(unit, body, true));
         auto assigned =
             AssignAllHoldInOrder(unit, steps.Frame(), matched, tests);
         if (!assigned) return std::unexpected(std::move(assigned.error()));

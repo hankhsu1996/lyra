@@ -12,12 +12,15 @@
 #include "lyra/base/component_index.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/lir/compilation_unit.hpp"
+#include "lyra/lir/constant.hpp"
 #include "lyra/lir/function.hpp"
+#include "lyra/lir/member_ref.hpp"
 #include "lyra/lir/operator.hpp"
 #include "lyra/lir/symbol_name.hpp"
 #include "lyra/lir/type.hpp"
 #include "lyra/lir/type_id.hpp"
 #include "lyra/lir/value_step.hpp"
+#include "lyra/lowering/mir_to_lir/cfg.hpp"
 #include "lyra/lowering/mir_to_lir/unit_lowerer.hpp"
 #include "lyra/support/linkage.hpp"
 
@@ -35,32 +38,28 @@ constexpr std::array kEveryStep{
 class StepBody {
  public:
   StepBody(
-      std::string name, std::span<const lir::TypeId> params,
-      lir::TypeId result_type, bool answers) {
-    fn_.name = std::move(name);
+      std::span<const lir::TypeId> params, lir::TypeId result_type,
+      bool answers) {
     fn_.result_type = result_type;
-    fn_.linkage = support::Linkage::kInternal;
     for (const lir::TypeId param : params) {
-      fn_.params.push_back(fn_.values.Add(
-          lir::Local{
-              .name = {}, .type = param, .kind = lir::LocalKind::kParam}));
+      fn_.AddArg({}, param);
     }
     if (answers) {
-      fn_.return_place = fn_.values.Add(
-          lir::Local{
+      fn_.return_place = fn_.locals.Add(
+          lir::LocalDecl{
               .name = {}, .type = result_type, .kind = lir::LocalKind::kPlace});
     }
     current_ = NewBlock();
   }
 
-  [[nodiscard]] auto Param(std::size_t i) const -> lir::ValueId {
-    return fn_.params.at(i);
+  [[nodiscard]] auto Param(std::size_t i) const -> lir::LocalId {
+    return fn_.Arg(i);
   }
 
   // The whole value the parameter at `i` points at.
   [[nodiscard]] auto Pointed(std::size_t i) const -> lir::Place {
     return lir::Place{
-        .base = lir::Use{.value = fn_.params.at(i)},
+        .base = lir::Use{.value = fn_.Arg(i)},
         .chain = {lir::DerefProjection{}}};
   }
 
@@ -88,8 +87,9 @@ class StepBody {
   }
 
   auto Emit(lir::TypeId type, lir::Rvalue value) -> lir::Operand {
-    const lir::ValueId made = fn_.values.Add(
-        lir::Local{.name = {}, .type = type, .kind = lir::LocalKind::kTemp});
+    const lir::LocalId made = fn_.locals.Add(
+        lir::LocalDecl{
+            .name = {}, .type = type, .kind = lir::LocalKind::kValue});
     Statement(
         lir::AssignInstr{
             .destination = lir::Transient{.value = made},
@@ -102,8 +102,7 @@ class StepBody {
   }
 
   void Statement(lir::InstrData data) {
-    blocks_[current_.value].instrs.push_back(
-        lir::Instr{.data = std::move(data)});
+    cfg_.Push(current_, lir::Instr{.data = std::move(data)});
   }
 
   void Into(lir::Place place, lir::Rvalue value) {
@@ -112,18 +111,17 @@ class StepBody {
             .destination = std::move(place), .value = std::move(value)});
   }
 
-  auto Slot(lir::TypeId type) -> lir::ValueId {
-    const lir::ValueId slot = fn_.values.Add(
-        lir::Local{.name = {}, .type = type, .kind = lir::LocalKind::kPlace});
+  auto Slot(lir::TypeId type) -> lir::LocalId {
+    const lir::LocalId slot = fn_.locals.Add(
+        lir::LocalDecl{
+            .name = {}, .type = type, .kind = lir::LocalKind::kPlace});
     Statement(
         lir::StorageInstr{.op = lir::StorageInstr::Op::kLive, .of = slot});
     return slot;
   }
 
   auto NewBlock() -> lir::BlockId {
-    const lir::BlockId id{static_cast<std::uint32_t>(blocks_.size())};
-    blocks_.emplace_back();
-    return id;
+    return cfg_.StartNewBlock();
   }
 
   void SetCurrent(lir::BlockId block) {
@@ -131,35 +129,18 @@ class StepBody {
   }
 
   void Terminate(lir::TerminatorData data) {
-    blocks_[current_.value].terminator =
-        lir::Terminator{.data = std::move(data)};
+    cfg_.Terminate(current_, lir::Terminator{.data = std::move(data)});
   }
 
   auto Finish() && -> lir::Function {
     Terminate(lir::ReturnTerm{});
-    fn_.blocks.reserve(blocks_.size());
-    for (OpenBlock& block : blocks_) {
-      if (!block.terminator.has_value()) {
-        throw InternalError(
-            "mir_to_lir: a step's body leaves a block with no way out -- "
-            "please report this as a bug");
-      }
-      fn_.blocks.push_back(
-          lir::BasicBlock{
-              .instrs = std::move(block.instrs),
-              .terminator = *std::move(block.terminator)});
-    }
+    fn_.blocks = std::move(cfg_).Finish();
     return std::move(fn_);
   }
 
  private:
-  struct OpenBlock {
-    std::vector<lir::Instr> instrs;
-    std::optional<lir::Terminator> terminator;
-  };
-
   lir::Function fn_;
-  std::vector<OpenBlock> blocks_;
+  Cfg cfg_;
   lir::BlockId current_{};
 };
 
@@ -209,8 +190,11 @@ void UnitLowerer::StateTypeSteps() {
             std::pair{type, step}, TypeOperationFunction(type, step));
         continue;
       }
-      const lir::FunctionId function =
-          out_.functions.Declare(lir::FunctionAttributes{});
+      const lir::FunctionId function = out_.functions.Declare(
+          lir::FunctionDecl{
+              .name = lir::ValueStepSymbol(
+                  out_.body_name, lir::SymbolPartOf(out_, type), step),
+              .linkage = support::Linkage::kInternal});
       out_.type_steps.emplace(std::pair{type, step}, function);
       stated.emplace_back(type, step);
     }
@@ -269,9 +253,7 @@ auto UnitLowerer::BuildStepFunction(lir::TypeId type, support::ValueStep step)
       params = {written};
       break;
   }
-  StepBody body(
-      lir::ValueStepSymbol(out_.body_name, lir::SymbolPartOf(out_, type), step),
-      params, answers ? type : void_type, answers);
+  StepBody body(params, answers ? type : void_type, answers);
   // A copy, since building the body interns types, which may move what the
   // pool holds.
   const lir::Type stated = out_.types.Get(type);
@@ -365,9 +347,9 @@ auto UnitLowerer::BuildStepFunction(lir::TypeId type, support::ValueStep step)
             .width = lir::MachineIntWidth::k64,
             .signedness = lir::Signedness::kUnsigned}});
     const auto constant = [&](std::uint64_t value) -> lir::Operand {
-      return lir::IntConst{
-          .value =
-              lir::IntegralConstant{.value_words = {value}, .state_words = {}},
+      return lir::ConstOperand{
+          .value = {lir::ConstantInt{
+              .value = static_cast<std::int64_t>(value)}},
           .type = position};
     };
     const lir::Place counter{
@@ -418,10 +400,14 @@ auto UnitLowerer::BuildStepFunction(lir::TypeId type, support::ValueStep step)
     if (step == support::ValueStep::kAssign) {
       const lir::BlockId replace = body.NewBlock();
       const lir::BlockId done = body.NewBlock();
+      // The one written is compared as an address it is only read through, as
+      // C++ converts it to compare the two.
+      const lir::Operand written_at = body.Emit(
+          read, lir::CastInstr{.operand = lir::Use{.value = body.Param(0)}});
       const lir::Operand same = body.Emit(
           MachineBoolType(), lir::BinaryInstr{
                                  .op = lir::BinaryOp::kEquality,
-                                 .lhs = lir::Use{.value = body.Param(0)},
+                                 .lhs = written_at,
                                  .rhs = lir::Use{.value = body.Param(1)}});
       body.Terminate(
           lir::CondBranchTerm{
@@ -520,9 +506,9 @@ void UnitLowerer::StateClassSteps() {
     };
     const lir::TypeId object = pointer_to(type);
     const auto stated = [&](std::string name, lir::Function fn) {
-      fn.name = std::move(name);
-      fn.linkage = cls.linkage;
-      out_.functions.Add(lir::FunctionAttributes{}, std::move(fn));
+      out_.functions.Add(
+          lir::FunctionDecl{.name = std::move(name), .linkage = cls.linkage},
+          std::move(fn));
     };
     // The parts the class places in the object the function is handed: what it
     // extends, and then its own members.
@@ -547,7 +533,7 @@ void UnitLowerer::StateClassSteps() {
     // initializer then holds what that answers in its stead, before anything
     // reaches the object.
     {
-      StepBody body({}, std::array{object}, void_type, false);
+      StepBody body(std::array{object}, void_type, false);
       const std::vector<lir::Place> held = parts(body);
       for (const lir::Place& part : held) {
         body.Statement(lir::BeginStorageInstr{.place = part});
@@ -573,7 +559,7 @@ void UnitLowerer::StateClassSteps() {
     }
     // Ending them ends the last begun first, as a C++ class ends its members.
     {
-      StepBody body({}, std::array{object}, void_type, false);
+      StepBody body(std::array{object}, void_type, false);
       std::vector<lir::Place> held = parts(body);
       for (lir::Place& part : std::views::reverse(held)) {
         body.Statement(lir::EndStorageInstr{.place = std::move(part)});
@@ -586,7 +572,7 @@ void UnitLowerer::StateClassSteps() {
     // from then on, before any constructor runs (LRM 8.17 NOTE 2), as the
     // JVM's `new` gives an object all its fields and its class.
     {
-      StepBody body({}, {}, object, true);
+      StepBody body({}, object, true);
       const lir::Operand made = body.Emit(
           object, lir::CallInstr{
                       .target =
@@ -606,7 +592,7 @@ void UnitLowerer::StateClassSteps() {
     // Ending one whole ends its parts and gives its storage back, which is
     // what the class's definition holds as how its objects end.
     {
-      StepBody body({}, std::array{object}, void_type, false);
+      StepBody body(std::array{object}, void_type, false);
       body.Statement(lir::EndStorageInstr{.place = body.Pointed(0)});
       body.Emit(
           void_type,

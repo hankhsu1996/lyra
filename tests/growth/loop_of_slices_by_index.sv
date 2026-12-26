@@ -1,6 +1,6 @@
 // A generate loop whose blocks each select a part of one value by the index
 // their construction is handed (LRM 27.4), then sum the indices of that part's
-// elements and ask where its range starts (LRM 7.4.6, 7.12.4, 20.7). The front
+// elements and ask where its range starts (LRM 7.4.5, 7.12.4, 20.7). The front
 // end types each block's part with the indices it selects, so the blocks differ
 // in those numbers and in nothing they state: they are one body, and each block
 // is handed its two numbers in its construction table. N is how many blocks the

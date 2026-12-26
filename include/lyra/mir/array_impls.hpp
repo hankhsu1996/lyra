@@ -13,7 +13,7 @@ namespace lyra::mir {
 // Each kind of array's impls: its own methods, as a Rust type's inherent impl
 // names its items, and the language traits it implements. A method is what the
 // source reaches through the array itself -- by its name, by a select or a
-// stream's window of it, by an assignment into it, or as a step of one of
+// stream's range of it, by an assignment into it, or as a step of one of
 // those -- and a language trait what a construct asks of an array handed to it
 // as an operand. A method the library's traits require of a type is an item of
 // that trait, never one of these.

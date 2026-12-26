@@ -7,9 +7,7 @@ AST-to-HIR makes of the front end's system names, and the format kinds, are the 
 `tools/policy/check_architecture.py` lists as standing under A020. And MIR's consumers still ask its
 node, callee and type sets whether a value is one alternative (`std::get_if`,
 `std::holds_alternative`, a type's `Is<>`) where the answer is a question over the whole set, which
-no rule checks. And every statement still carries the source's own label beside the one a `break`
-names, which the C++ backend writes out and the LLVM backend drops. The rules below bind every layer
-regardless.
+no rule checks. The rules below bind every layer regardless.
 
 ## Purpose
 
@@ -520,10 +518,9 @@ what the construct means.
     value lies in, as a field is, and a step taken on bits is a step further along the same place,
     so nested selects are read or written once; bits lie at no address of their own, so a reference
     bound to them binds the value a read of them makes, as a C++ reference to a bit-field binds a
-    temporary. A window of several elements is no place: it is read as a value of its own and
-    written by its array's own operation on the place the array lies in. A string's character is no
-    place either: a read is a call on the string read, a write a mutating call on the string's
-    place.
+    temporary. A slice of an array is no place: it is read as a value of its own and written by its
+    array's own operation on the place the array lies in. A string's character is no place either: a
+    read is a call on the string read, a write a mutating call on the string's place.
   - What an operation takes each operand as is fixed by the operation. A place stands where a value
     is wanted only under a read or a move; a write's target, what a borrow or an address-of takes
     and the object a field is reached on are the storage itself; the object a call is entered on is
@@ -1471,43 +1468,44 @@ written and its coercion, and that the owning value is the value updated. The de
 the owner outward, so no consumer walks a target back to find its owner. The owner is a place; the
 descent is a run of steps on it -- a field step where the part means the same for reading and
 writing, the write form of an element where it does not, a slice step for bits of a packed value,
-one for each part they are reached through -- and what it ends in may be no place: a window is
-written by its array's own operation, a queue's own slice write between the two positions it clamps
-(LRM 7.10.1), or the write of the elements a `with` range names, which grows a dynamic array or a
-queue to reach them and leaves the rest of the array as it is when the write lands (LRM 11.4.14.4),
-each taken on the place the value lies in. Where the owner is a capability wrapper, the write is
-opened on it, the whole of the wrapper's contents is designated within it, and each step into a part
-a write lands on (an element, or a component, a tagged union's member among them) is taken within
-the write in progress rather than on the storage. So the write hears what forming each part did --
-an element made by being written, an index naming none -- and keeps only what it lands on
-([storage.md](storage.md) invariant 13). It lands where what those steps designate is dereferenced;
-where the descent ends in bits, they are a slice step of the last designation, so storing them tells
-the write which bits moved; and where it ends in a window, the window's write is taken on the last
-designation, and the operation declares which of its operands bound the run it writes, so the write
-keeps what the run may change before it and is told what changed after. A union's member is no
-storage of its own, so the change the write reports is to the union, whose bits every member reads.
-The write and a place designated within it are two types: the write is held by the writer, ended
-with the full-expression or the evaluation whose local holds it, which is when it reports, and names
-no place itself, while a designation borrows the write and lives at least as long as anything
-written through it, since a backend may judge at its end what the write landed on. Whether a part is
-storage of its own is the language's fact about the type it is part of ([storage.md](storage.md)),
-and the place states it as its kind (invariant 16), so no layer below works it out. A construct that
-binds the designated part rather than writing it -- an output pack component, a nonblocking update
--- binds the same statement of owner and descent; it is owner-relative, so it names no interior
-pointer and aliases nothing the owner does not already own. A position or a count a deferred write
-freezes is one the program computed, a `with` range's count among them; a window's count is its
-type's and a constant position has no moment of evaluation, so the deferred body states each again,
-as a C++ lambda captures no variable usable in constant expressions. A reference actual binds the
-part for as long as the callee holds it, and each write through it is a write of the owner at the
-moment it lands (LRM 13.5.2, 4.3), which no write ended with the caller's full-expression can be; so
-a reference is formed over the owner and each step into a part is taken on the reference, answering
-a reference to that part that belongs to the same owner. What such a reference reaches through that
-the program can let go of while the callee runs -- the object a property lies in, an element of a
-queue or an associative array, a dynamic array's elements -- the binding leases, by a call answering
-the reference together with the lease; that answer is a value the call's full-expression makes, so
-it is held to that full-expression's end, or by a local of the frame where a closure built before
-the call captures the reference, and the callee is handed the reference it carries, which owns
-nothing (LRM 13.5.2, 8.29; [lifetime.md](lifetime.md) owns the lease).
+one for each part they are reached through -- and what it ends in may be no place: a slice of an
+array is written by that array's own operation, a queue's own slice write between the two positions
+it clamps (LRM 7.10.1), or the write of the elements a `with` range names, which grows a dynamic
+array or a queue to reach them and leaves the rest of the array as it is when the write lands (LRM
+11.4.14.4), each taken on the place the value lies in. Where the owner is a capability wrapper, the
+write is opened on it, the whole of the wrapper's contents is designated within it, and each step
+into a part a write lands on (an element, or a component, a tagged union's member among them) is
+taken within the write in progress rather than on the storage. So the write hears what forming each
+part did -- an element made by being written, an index naming none -- and keeps only what it lands
+on ([storage.md](storage.md) invariant 13). It lands where what those steps designate is
+dereferenced; where the descent ends in bits, they are a slice step of the last designation, so
+storing them tells the write which bits moved; and where it ends in a slice of an array, that
+slice's write is taken on the last designation, and the operation declares which of its operands
+bound the run it writes, so the write keeps what the run may change before it and is told what
+changed after. A union's member is no storage of its own, so the change the write reports is to the
+union, whose bits every member reads. The write and a place designated within it are two types: the
+write is held by the writer, ended with the full-expression or the evaluation whose local holds it,
+which is when it reports, and names no place itself, while a designation borrows the write and lives
+at least as long as anything written through it, since a backend may judge at its end what the write
+landed on. Whether a part is storage of its own is the language's fact about the type it is part of
+([storage.md](storage.md)), and the place states it as its kind (invariant 16), so no layer below
+works it out. A construct that binds the designated part rather than writing it -- an output pack
+component, a nonblocking update -- binds the same statement of owner and descent; it is
+owner-relative, so it names no interior pointer and aliases nothing the owner does not already own.
+A position or a count a deferred write freezes is one the program computed, a `with` range's count
+among them; a slice's count is its type's and a constant position has no moment of evaluation, so
+the deferred body states each again, as a C++ lambda captures no variable usable in constant
+expressions. A reference actual binds the part for as long as the callee holds it, and each write
+through it is a write of the owner at the moment it lands (LRM 13.5.2, 4.3), which no write ended
+with the caller's full-expression can be; so a reference is formed over the owner and each step into
+a part is taken on the reference, answering a reference to that part that belongs to the same owner.
+What such a reference reaches through that the program can let go of while the callee runs -- the
+object a property lies in, an element of a queue or an associative array, a dynamic array's elements
+-- the binding leases, by a call answering the reference together with the lease; that answer is a
+value the call's full-expression makes, so it is held to that full-expression's end, or by a local
+of the frame where a closure built before the call captures the reference, and the callee is handed
+the reference it carries, which owns nothing (LRM 13.5.2, 8.29; [lifetime.md](lifetime.md) owns the
+lease).
 
 Where the owner is a property of an object (LRM 8.4), the object is what hears the write (LRM
 9.4.2), and it is reached once, as the source reaches it once. A write is a write-in-progress value
@@ -1535,9 +1533,9 @@ Current implementation: the rewrites are named `InstSimplify` and `LoopIdiomReco
 the built unit), the conversion into the legalized phase `ExpandWideIntegrals`,
 `ElaborateHandleDerefs`, `StateCallerLocations`, `OrderEvaluation` and `BoundFrames`, and
 `SplitReactions` (optional, on the legalized unit). `--mir-enable-passes=-<name>` skips an optional
-one, `--mir-enable-passes=none` every one, and `--mir-verify-each` asks for every check, each
-rewrite being a span of `--time-trace`. The runtime library's entries are the closed enumeration
-`support::BuiltinFn`, each with one row of `support::RuntimeEntry`.
+one, `--mir-enable-passes=none` every one, and `--mir-verify-each` asks for every check, LIR's
+included, each rewrite being a span of `--time-trace`. The runtime library's entries are the closed
+enumeration `support::BuiltinFn`, each with one row of `support::RuntimeEntry`.
 `tools/policy/check_architecture.py` holds part of invariant 19: A013 that some `switch` names an
 enumeration's alternatives, A020 against a `default:` arm, A021 against a visit arm naming no
 alternative, and A016 both consumers to every node alternative. No rule finds a consumer comparing

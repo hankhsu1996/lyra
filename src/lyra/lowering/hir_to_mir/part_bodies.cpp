@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
+#include "lyra/base/overloaded.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/bitstream.hpp"
@@ -67,10 +68,23 @@ auto TakesAWrittenValue(const hir::Type& type) -> bool {
   return HoldsReadValue(type) && !NamesAnObject(type);
 }
 
-// Whether `step` reaches a member of a union, tagged or not.
-auto IsUnionMemberStep(const DescentStep& step) -> bool {
-  return std::holds_alternative<StepToUnionMember>(step.to) ||
-         std::holds_alternative<StepToTaggedMember>(step.to);
+// The key `step` names an entry of an associative array by, none where it
+// reaches another part.
+auto KeyOf(const DescentStep& step) -> std::optional<mir::ExprId> {
+  using Key = std::optional<mir::ExprId>;
+  return VisitKind(
+      step,
+      Overloaded{
+          [](const StepToAssocElement& entry) -> Key { return entry.key; },
+          [](const StepToElement&) -> Key { return std::nullopt; },
+          [](const StepToComponent&) -> Key { return std::nullopt; },
+          [](const StepToTaggedMember&) -> Key { return std::nullopt; },
+          [](const StepToBits&) -> Key { return std::nullopt; },
+          [](const StepToSlice&) -> Key { return std::nullopt; },
+          [](const StepToQueueSlice&) -> Key { return std::nullopt; },
+          [](const StepToArrayRange&) -> Key { return std::nullopt; },
+          [](const StepToCharacter&) -> Key { return std::nullopt; },
+          [](const StepToUnionMember&) -> Key { return std::nullopt; }});
 }
 
 // The call of `entry` on `receiver`, answering `result`.
@@ -421,9 +435,8 @@ auto PartBodyBuilder::Settle() -> mir::CallableCode {
                     const mir::ExprId settler = params.sink.PlaceIn(block);
                     // An entry of an associative array is named by its key,
                     // which a wildcard index keeps none of (LRM 7.8.1).
-                    if (const auto* entry =
-                            std::get_if<StepToAssocElement>(&step.to);
-                        entry != nullptr &&
+                    if (const std::optional<mir::ExprId> key = KeyOf(step);
+                        key.has_value() &&
                         !owner_->Hir()
                              .types
                              .Get(declared.As<hir::AssociativeArrayType>()
@@ -433,7 +446,7 @@ auto PartBodyBuilder::Settle() -> mir::CallableCode {
                           block,
                           CallOn(
                               block, support::BuiltinFn::kSettleKey, settler,
-                              {params.depth.ReadIn(block), entry->key},
+                              {params.depth.ReadIn(block), *key},
                               unit.builtins.void_type));
                     }
                     const std::expected<StepPosition, UnnumberedPart> moved =
@@ -474,7 +487,7 @@ auto PartBodyBuilder::Settle() -> mir::CallableCode {
 // in the order it keeps them (LRM 37.17 detail 9, 7.9.4); a part holding no
 // value a format reads hands nothing. A step is taken as the design's own read
 // of the part takes it -- an element it does not hold reads as its type's
-// default and creates nothing (LRM 7.4.6, 7.8.6), and a member of a tagged
+// default and creates nothing (LRM 7.4.5, 7.8.6), and a member of a tagged
 // union is checked against the tag (LRM 7.3.2) -- and the part is handed on as
 // a reference to where it lies.
 auto PartBodyBuilder::Read() -> mir::CallableCode {
@@ -567,10 +580,9 @@ auto PartBodyBuilder::Read() -> mir::CallableCode {
                 // its value is read, checked against the tag where there is
                 // one, and the reference formed over that.
                 const mir::ExprId lies_at =
-                    IsUnionMemberStep(step)
-                        ? MaterializedTemporary(
-                              at, PathValue(unit, block, path))
-                        : PathAsPlace(unit, block, path);
+                    MayBeLent(path) ? PathAsPlace(unit, block, path)
+                                    : MaterializedTemporary(
+                                          at, PathValue(unit, block, path));
                 const mir::ExprId borrowed = block.Add(
                     mir::Expr{
                         .data = mir::BorrowExpr{.operand = lies_at},
@@ -629,7 +641,7 @@ auto PartBodyBuilder::Write() -> mir::CallableCode {
                         .owner = part->PlaceIn(block), .descent = {step}};
                     const mir::CallableId deeper =
                         PartBodyOf(*owner_, part_type, PartBody::kWrite);
-                    if (!IsUnionMemberStep(step)) {
+                    if (MayBeLent(path)) {
                       CallPartBody(
                           block, deeper, PathReference(unit, block, path),
                           params);

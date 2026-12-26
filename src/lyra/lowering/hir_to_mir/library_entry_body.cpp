@@ -54,15 +54,11 @@ auto EntryBody(
     }
   }
   const mir::ExprId call = body.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee =
-                      mir::Direct{
-                          .target = mir::CallableTarget{.callable = callable},
-                          .receiver = BuildObjectDeref(unit, body, self)},
-                  .arguments = std::move(args)},
-          .type = code.result_type});
+      mir::MakeCallExpr(
+          mir::Direct{
+              .target = mir::CallableTarget{.callable = callable},
+              .receiver = BuildObjectDeref(unit, body, self)},
+          std::move(args), code.result_type));
   CompleteWith(unit, body, call, code.result_type);
   return code;
 }

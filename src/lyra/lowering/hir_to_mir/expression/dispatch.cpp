@@ -546,8 +546,7 @@ auto LowerAsPlaceAt(L& lowerer, const hir::Expr& expr, WalkFrame frame)
   // A read answering with the Preponed value is what makes its storage one the
   // scope samples, so the two are decided here together.
   if (frame.reads_as_of == ReadsAsOf::kPreponed && keeps_sampled_value &&
-      lowerer.Owner().Unit().types.Get(raw_or->type).DereferenceReaches() ==
-          support::DereferenceReaches::kStorage) {
+      lowerer.Owner().Unit().types.Get(raw_or->type).DereferencesToStorage()) {
     if (auto required = RequireSampledRead(lowerer, frame, expr); !required) {
       return std::unexpected(std::move(required.error()));
     }

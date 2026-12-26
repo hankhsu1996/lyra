@@ -19,6 +19,7 @@
 #include "lyra/lowering/hir_to_mir/expression/view_names.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/real_literal.hpp"
+#include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/static_cell_binding.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
@@ -81,13 +82,7 @@ auto BuildStringLiteral(
         mir::BuildIntegralLiteral(
             unit, block, type, StringBytesToConstant(text, ty.Integral())));
   }
-  const mir::ExprId lit = block.Add(
-      mir::Expr{
-          .data = mir::StringLiteral{.value = std::string(text)},
-          .type = type});
-  return mir::Expr{
-      .data = mir::CallExpr{.callee = mir::Construct{}, .arguments = {lit}},
-      .type = type};
+  return block.Get(BuildStringValueExpr(unit, block, std::string(text)));
 }
 
 namespace {

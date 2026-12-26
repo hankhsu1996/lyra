@@ -2,7 +2,6 @@
 
 #include <cstdint>
 #include <optional>
-#include <string>
 #include <variant>
 #include <vector>
 
@@ -490,7 +489,6 @@ using StmtData = std::variant<
     ConstraintStmt>;
 
 struct Stmt {
-  std::optional<std::string> label;
   StmtData data;
   source::SpanId span;
 

@@ -301,6 +301,22 @@ template <typename Into>
     std::optional<ExprId> receiver, std::optional<CallPart> part,
     std::vector<TypeId> type_arguments, std::vector<ExprId> arguments,
     TypeId result_type) -> Expr;
+
+// Hands `callee`, called with `arguments`, the running simulation where the
+// entry it names is declared to take it, and leaves the call as it is where it
+// is not: right after the object the entry acts on, or, for an entry acting on
+// none, first -- as the object itself of one that is the simulation's own
+// method.
+void HandRuntime(
+    const CompilationUnit& unit, Builder block, Direct& callee,
+    std::vector<ExprId>& arguments);
+
+// A call of the library entry `callee` names, answering `type`, with
+// `arguments` everything the entry takes but the running simulation.
+[[nodiscard]] auto MakeRuntimeCall(
+    const CompilationUnit& unit, Builder block, Direct callee,
+    std::vector<ExprId> arguments, TypeId type) -> Expr;
+
 // `operand` held to `type`, which lays a value out as the operand's own type
 // does -- an enumeration and its base (LRM 6.19.3, 6.24.1), a reference or a
 // pointer and one to the same referent read-only (LRM 13.5.2, Annex H.8.7) --

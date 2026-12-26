@@ -131,7 +131,7 @@ void DistributeSlice(
       frame,
       ConvertToType(unit, block, block.AsValue(unit.types, value), type));
   for (AccessPath& place : SelectedParts(unit, block, slice, type)) {
-    const mir::TypeId bits = place.descent.back().part_type;
+    const mir::TypeId bits = PathValueType(unit, block.Body(), place);
     sink(
         Share{
             .place = std::move(place),
@@ -225,8 +225,7 @@ auto LowerSelectOfJoin(L& lowerer, const hir::Expr& expr, WalkFrame frame)
       .form =
           LvalueSlice{
               .join = std::get<LvalueJoin>(std::move(base->form)),
-              .start =
-                  EvaluatedOnce(frame, std::get<StepToBits>(step->to).start)},
+              .start = EvaluatedOnce(frame, AsStepToBits(*step).start)},
       .type = type,
       .source_type = expr.type,
       .span = expr.span};

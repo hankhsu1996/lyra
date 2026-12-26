@@ -17,7 +17,6 @@
 #include "lyra/hir/expr.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
-#include "lyra/lowering/hir_to_mir/expression/selects.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/expr_id.hpp"
@@ -66,16 +65,15 @@ struct LvalueSlice {
 // elements a `with` range names are filled. The range is evaluated when the
 // array's turn comes, after the shares before it are handed on, so that a
 // write made at once reads what the stream unpacked into the operands before
-// it; `window` evaluates it then, as a select of the array where it is
-// located.
+// it; `range` evaluates it then, as a select of the array where it is located.
 //
 //   {>> {len, payload with [0 +: len]}} = v;
-struct WindowedPlace {
+struct ArrayRangeTarget {
   AccessPath array;
   mir::TypeId element;
-  std::function<diag::Result<StreamWindow>(
+  std::function<diag::Result<StepToArrayRange>(
       const WalkFrame& at, const AccessPath& array)>
-      window;
+      range;
 };
 
 struct StreamTargetOperand;
@@ -109,7 +107,7 @@ struct StreamVariable {
 };
 
 struct StreamTargetOperand {
-  std::variant<StreamVariable, WindowedPlace, StreamTarget> form;
+  std::variant<StreamVariable, ArrayRangeTarget, StreamTarget> form;
   source::SpanId span;
 };
 
@@ -150,7 +148,7 @@ void ForEachPlace(StreamTarget& stream, Visit visit) {
             [&](StreamVariable& variable) {
               ForEachPlace(variable.target, visit);
             },
-            [&](WindowedPlace& windowed) { visit(windowed.array); },
+            [&](ArrayRangeTarget& ranged) { visit(ranged.array); },
             [&](StreamTarget& nested) { ForEachPlace(nested, visit); }},
         operand.form);
   }
@@ -164,7 +162,7 @@ void ForEachPlace(const StreamTarget& stream, Visit visit) {
             [&](const StreamVariable& variable) {
               ForEachPlace(variable.target, visit);
             },
-            [&](const WindowedPlace& windowed) { visit(windowed.array); },
+            [&](const ArrayRangeTarget& ranged) { visit(ranged.array); },
             [&](const StreamTarget& nested) { ForEachPlace(nested, visit); }},
         operand.form);
   }

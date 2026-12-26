@@ -48,7 +48,6 @@ auto ProcessLowerer::LowerForeachStmt(
   const hir::StmtId body_id = body.stmts.Add(*std::move(body_stmt));
 
   return hir::Stmt{
-      .label = std::nullopt,
       .data =
           hir::ForeachStmt{
               .array = array_id,

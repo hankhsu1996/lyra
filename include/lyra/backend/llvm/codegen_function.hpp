@@ -26,7 +26,6 @@
 #include "lyra/source/span_id.hpp"
 #include "lyra/support/integral_operation.hpp"
 #include "lyra/support/library_decl.hpp"
-#include "lyra/support/runtime_object.hpp"
 #include "lyra/support/value_domain.hpp"
 
 namespace llvm {
@@ -88,7 +87,7 @@ class CodeGenFunction {
   // still to be defined, as rustc's `LocalRef::PendingOperand`; or storage
   // lying at `address` that holds a value of `type`, as rustc's `PlaceRef`.
   struct PendingOperand {
-    lir::ValueId value;
+    lir::LocalId value;
   };
   struct PlaceRef {
     llvm::Value* address = nullptr;
@@ -117,15 +116,17 @@ class CodeGenFunction {
   // reuses it rather than growing the stack on each turn.
   auto FrameStorage(llvm::Type* type) -> llvm::Value*;
   // Frame storage of the size and alignment `layout` states.
-  auto LaidOutStorage(support::ObjectLayout layout) -> llvm::Value*;
-  // Frame storage for one runtime object, sized and aligned as the library
-  // states that object.
-  auto ObjectStorage(support::RuntimeObject object) -> llvm::Value*;
+  auto LaidOutStorage(support::Layout layout) -> llvm::Value*;
   // Where a value of `type` an instruction makes is built: storage for a value
   // lying in storage, as clang builds a class-type result through `sret`, and
   // nothing for any other value, which the instruction answers as itself. LIR
   // states where each is ended.
   auto StorageFor(lir::TypeId type) -> llvm::Value*;
+  // Frame storage for a local of `type`: the bytes of a value of it, or, of a
+  // type that is storage rather than a value, those a complete object of it
+  // takes, as a C++ local of class type takes its class's size. Fails where the
+  // library gives a variable of the type no storage.
+  auto LocalStorage(lir::TypeId type) -> diag::Result<llvm::Value*>;
   // Leaves what was computed where `destination` says, as rustc's
   // `store_return`: a pending transient becomes that value, and a value not
   // built in storage is stored into its place.
@@ -418,16 +419,6 @@ class CodeGenFunction {
   // The body a table of bodies holds at `slot`.
   auto BodyAt(llvm::Value* table, std::uint64_t slot) -> llvm::Value*;
 
-  // The body's variables, laid out as one record in its own frame the way a C++
-  // compiler lays out locals: each variable's storage at its own offset, sized
-  // and aligned as the library states that storage. A variable is its offset,
-  // and beginning one builds it in place there and answers where it lies.
-  auto Variables() -> diag::Result<const PlacedMembers*>;
-  auto LowerVariableStorage() -> diag::Result<llvm::Value*>;
-  auto LowerBeginVariable(const lir::BeginVariableInstr& begun)
-      -> diag::Result<llvm::Value*>;
-  auto LowerEndVariable(const lir::EndVariableInstr& ended)
-      -> diag::Result<llvm::Value*>;
   auto LowerOperand(const lir::Operand& operand) -> diag::Result<llvm::Value*>;
 
   // Whether this body's call protocol is the coroutine one. Such a body is
@@ -470,11 +461,7 @@ class CodeGenFunction {
   // reference value, and each further step walks one projection.
   auto ResolvePlaceAddress(const lir::Place& place, PlaceAccess access)
       -> diag::Result<llvm::Value*>;
-  auto LowerIntConst(const lir::IntConst& constant)
-      -> diag::Result<llvm::Value*>;
-  auto LowerStrConst(const lir::StrConst& constant) -> llvm::Value*;
-  auto LowerFloatConst(const lir::FloatConst& constant) -> llvm::Value*;
-  auto LowerNullConst(const lir::NullConst& constant) -> llvm::Value*;
+  auto LowerConstOperand(const lir::ConstOperand& constant) -> llvm::Value*;
   auto LowerTerminatorInto(const lir::Terminator& terminator)
       -> diag::Result<void>;
 
@@ -528,7 +515,7 @@ class CodeGenFunction {
   // Where the call being lowered goes on from, while that call is one that can
   // depart; nothing while what is lowered continues in place.
   std::optional<InvokeDest> invoke_dest_;
-  std::unordered_map<lir::ValueId, llvm::Value*> values_;
+  std::unordered_map<lir::LocalId, llvm::Value*> values_;
   std::vector<llvm::BasicBlock*> blocks_;
   // The landing pad each cleanup block is entered through, by block, made the
   // first time a call unwinds there.
@@ -538,8 +525,6 @@ class CodeGenFunction {
   // Where frame storage is allocated: the end of the code the body opens with,
   // ahead of its first statement.
   llvm::Instruction* frame_storage_point_ = nullptr;
-  // Where the body's variables sit, laid out once for the whole body.
-  std::optional<PlacedMembers> variables_;
   // A coroutine body's ramp state: the coroutine identity (which names the
   // frame to release and the promise it holds), its handle, and that promise,
   // plus the blocks every suspension and return funnels through. The frame's

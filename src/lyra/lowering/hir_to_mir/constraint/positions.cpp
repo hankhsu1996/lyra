@@ -98,8 +98,7 @@ auto PositionVisited(
         "is a wildcard");
   }
   return VisitedPosition{
-      .local = w.Bind(
-          *type, block.Add(BuildDefaultValueExpr(w.Unit(), block, *type))),
+      .local = w.Bind(block.Add(BuildDefaultValueExpr(w.Unit(), block, *type))),
       .type = *type};
 }
 
@@ -169,14 +168,12 @@ auto AtEachSingularElement(
         return elements(at, [&](const WalkedElement& e) {
           const ConstraintWriter& in = *e.writer;
           mir::Builder block = in.Block();
-          return in.Bind(
-              in.Unit().builtins.machine_int64,
-              both(
-                  in, HoldsTerm(
-                          in, sized,
-                          BuildToInt64Call(
-                              in.Unit(), block,
-                              block.ReadLocal(e.index, e.index_type)))));
+          return in.Bind(both(
+              in, HoldsTerm(
+                      in, sized,
+                      BuildToInt64Call(
+                          in.Unit(), block,
+                          block.ReadLocal(e.index, e.index_type)))));
         });
       },
       [&](const ConstraintWriter& at) {
@@ -252,7 +249,7 @@ auto TermAtHeldPosition(
   // The position is evaluated once, ahead of the branch on whether the size is
   // open, since either arm reads it.
   const mir::TypeId position_type = w.Block().Get(position).type;
-  const mir::LocalId held_position = w.Bind(position_type, position);
+  const mir::LocalId held_position = w.Bind(position);
   const auto at_position = [&](const ConstraintWriter& at,
                                const PartStatement& held,
                                const PartStatement& not_held) {
@@ -282,14 +279,13 @@ auto TermAtHeldPosition(
       auto term = WithBound(
           at, element.select, AbsentElement(at, element, array), form);
       if (!term) return std::unexpected(std::move(term.error()));
-      return at.Bind(at.Unit().builtins.machine_int64, *term);
+      return at.Bind(*term);
     };
     const PartStatement held =
         [&](const ConstraintWriter& at) -> diag::Result<void> {
       auto present = form(at);
       if (!present) return std::unexpected(std::move(present.error()));
-      const mir::LocalId element_term =
-          at.Bind(at.Unit().builtins.machine_int64, *present);
+      const mir::LocalId element_term = at.Bind(*present);
       auto past = absent(at);
       if (!past) return std::unexpected(std::move(past.error()));
       auto count = BoundPosition(at, element);
@@ -325,7 +321,7 @@ auto IndexTerm(
       [&](const ConstraintWriter& at) -> diag::Result<mir::LocalId> {
         auto index = TermOf(at, element.index.expr);
         if (!index) return std::unexpected(std::move(index.error()));
-        return at.Bind(at.Unit().builtins.machine_int64, *index);
+        return at.Bind(*index);
       });
 }
 
@@ -489,17 +485,16 @@ auto AtEachEntryAndAbsent(
                 .descent = {}},
             key->type, unit.builtins.int_type)));
   };
-  const mir::LocalId absent =
-      w.Bind(MirTypeOf(w, element.select), AbsentElement(w, element, array));
-  const mir::LocalId held = w.Bind(flag, finds(w, BuiltinFn::kAssocFirst));
-  const mir::LocalId more = w.Bind(flag, w.Bool(false));
+  const mir::LocalId absent = w.Bind(AbsentElement(w, element, array));
+  const mir::LocalId held = w.Bind(finds(w, BuiltinFn::kAssocFirst));
+  const mir::LocalId more = w.Bind(w.Bool(false));
 
   mir::Block pass;
   const ConstraintWriter in = w.At(w.Frame().WithBlock(&pass));
   const auto read = [&](const ConstraintWriter& at, mir::LocalId local) {
     return at.Block().ReadLocal(local, flag);
   };
-  const mir::LocalId reached = in.Bind(flag, in.Bool(true));
+  const mir::LocalId reached = in.Bind(in.Bool(true));
   auto fits = WhereHolds(
       in, read(in, held),
       [&](const ConstraintWriter& at) -> diag::Result<void> {
@@ -554,8 +549,8 @@ auto AtEachElement(
     return Unsupported(span, "an array whose index is a wildcard");
   }
   const mir::TypeId index_type = *held_index;
-  const mir::LocalId index_local = w.Bind(
-      index_type, block.Add(BuildDefaultValueExpr(unit, block, index_type)));
+  const mir::LocalId index_local =
+      w.Bind(block.Add(BuildDefaultValueExpr(unit, block, index_type)));
 
   mir::Block pass;
   const ConstraintWriter in_pass = w.At(w.Frame().WithBlock(&pass));

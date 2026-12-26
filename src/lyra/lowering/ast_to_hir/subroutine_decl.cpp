@@ -782,9 +782,7 @@ auto LowerEvaluatorDecl(
   }
   const hir::StmtId root_stmt = body.stmts.Add(
       hir::Stmt{
-          .label = std::nullopt,
-          .data = hir::ReturnStmt{.value = returned},
-          .span = declared_at});
+          .data = hir::ReturnStmt{.value = returned}, .span = declared_at});
   body.root_scope = frame.SealScope(std::move(root));
   return hir::SubroutineDecl{
       .name = std::move(name),

@@ -6,9 +6,6 @@
 // through that variable's own storage, which the scope and every branch share
 // (LRM 6.21).
 
-#include <optional>
-#include <string>
-
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
@@ -18,15 +15,13 @@
 namespace lyra::lowering::hir_to_mir {
 
 auto LowerForkStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::ForkStmt& f) -> diag::Result<mir::Stmt>;
-
-auto LowerWaitForkStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label)
+    ProcessLowerer& process, WalkFrame frame, const hir::ForkStmt& f)
     -> diag::Result<mir::Stmt>;
 
-auto LowerDisableForkStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label)
+auto LowerWaitForkStmt(ProcessLowerer& process, WalkFrame frame)
+    -> diag::Result<mir::Stmt>;
+
+auto LowerDisableForkStmt(ProcessLowerer& process, WalkFrame frame)
     -> diag::Result<mir::Stmt>;
 
 }  // namespace lyra::lowering::hir_to_mir

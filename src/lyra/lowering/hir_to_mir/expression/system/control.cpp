@@ -1,7 +1,6 @@
 #include "lyra/lowering/hir_to_mir/expression/system/control.hpp"
 
 #include <expected>
-#include <initializer_list>
 #include <utility>
 #include <vector>
 
@@ -11,7 +10,6 @@
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
-#include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -28,20 +26,14 @@ namespace {
 // The finish number a call that gives none takes (LRM 20.2).
 constexpr int kDefaultFinishNumber = 1;
 
-// A call to `entry` on the runtime handle, carrying `more`.
+// A call of `entry` on the run, with `operands`.
 auto ControlCall(
     const ProcessLowerer& process, mir::Builder block, support::BuiltinFn entry,
-    std::initializer_list<mir::ExprId> more) -> mir::Expr {
+    std::vector<mir::ExprId> operands) -> mir::Expr {
   const auto& unit = process.Owner().Unit();
-  std::vector<mir::ExprId> arguments = {
-      block.Add(BuildCurrentRuntimeCallExpr(process.Owner().Unit()))};
-  arguments.insert(arguments.end(), more);
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee = mir::Direct{.target = entry},
-              .arguments = std::move(arguments)},
-      .type = unit.builtins.void_type};
+  return mir::MakeRuntimeCall(
+      unit, block, mir::Direct{.target = entry}, std::move(operands),
+      unit.builtins.void_type);
 }
 
 }  // namespace

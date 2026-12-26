@@ -1,7 +1,6 @@
 #pragma once
 
 #include <functional>
-#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -64,8 +63,7 @@ void AppendRandomWalk(
 // What a constraint block states (LRM 18.5), in the body of the method it is.
 [[nodiscard]] auto LowerConstraintStmt(
     ProcessLowerer& lowerer, const WalkFrame& frame,
-    std::optional<std::string> label, const hir::ConstraintStmt& stmt)
-    -> diag::Result<mir::Stmt>;
+    const hir::ConstraintStmt& stmt) -> diag::Result<mir::Stmt>;
 
 // A call of `randomize()` (LRM 18.6.1, 18.7, 18.11, 18.12): the steps of the
 // call, in a block answering its result.

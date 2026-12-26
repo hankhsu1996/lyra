@@ -2,7 +2,6 @@
 
 #include <optional>
 #include <span>
-#include <string>
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
@@ -60,8 +59,8 @@ struct MemoryIndices {
 // input read with no writeback. The memory's indices and the digit radix ride
 // as ordinary operands.
 auto LowerMemFileSystemSubroutineCallStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::CallExpr& call, const support::MemFileSystemSubroutineInfo& info)
+    ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
+    const support::MemFileSystemSubroutineInfo& info)
     -> diag::Result<mir::Stmt>;
 
 }  // namespace lyra::lowering::hir_to_mir

@@ -170,12 +170,7 @@ class LocationRewriter {
         mir::StmtData{mir::LocalDeclStmt{
             .target = locals_.Add(mir::LocalDecl{.type = scope}),
             .init = block.Add(
-                mir::Expr{
-                    .data =
-                        mir::CallExpr{
-                            .callee = mir::Construct{},
-                            .arguments = {location}},
-                    .type = scope})}});
+                mir::MakeCallExpr(mir::Construct{}, {location}, scope))}});
     const mir::ExprId store =
         block.Add(mir::Expr{.data = Carried(block, expr), .type = expr.type});
     return mir::Expr{

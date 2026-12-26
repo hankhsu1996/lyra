@@ -81,13 +81,10 @@ auto BuildFunctionCall(
   mir::Builder block = frame.Builder();
   arguments.push_back(BuildReportHandedOn(unit, frame));
   const mir::ExprId call = block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee = std::move(callee),
-                  .arguments = std::move(arguments)},
-          .type = SubroutineCallType(
-              unit, hir::SubroutineKind::kFunction, PayloadOf(unit, result))});
+      mir::MakeCallExpr(
+          std::move(callee), std::move(arguments),
+          SubroutineCallType(
+              unit, hir::SubroutineKind::kFunction, PayloadOf(unit, result))));
   if (!result.has_value()) return call;
   return block.AsValue(
       unit.types,

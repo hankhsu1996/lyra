@@ -266,6 +266,54 @@ auto Type::DereferenceReaches() const
   return support::DeclarationOf(library->decl).dereference;
 }
 
+auto Type::DereferencesToStorage() const -> bool {
+  const std::optional<support::DereferenceReaches> reaches =
+      DereferenceReaches();
+  if (!reaches.has_value()) {
+    return false;
+  }
+  switch (*reaches) {
+    case support::DereferenceReaches::kStorage:
+      return true;
+    case support::DereferenceReaches::kLanding:
+    case support::DereferenceReaches::kWrittenObject:
+      return false;
+  }
+  throw InternalError("mir: a pointer reaches through no known dereference");
+}
+
+auto Type::DereferencesToLanding() const -> bool {
+  const std::optional<support::DereferenceReaches> reaches =
+      DereferenceReaches();
+  if (!reaches.has_value()) {
+    return false;
+  }
+  switch (*reaches) {
+    case support::DereferenceReaches::kLanding:
+      return true;
+    case support::DereferenceReaches::kStorage:
+    case support::DereferenceReaches::kWrittenObject:
+      return false;
+  }
+  throw InternalError("mir: a pointer reaches through no known dereference");
+}
+
+auto Type::DereferencesToWrittenObject() const -> bool {
+  const std::optional<support::DereferenceReaches> reaches =
+      DereferenceReaches();
+  if (!reaches.has_value()) {
+    return false;
+  }
+  switch (*reaches) {
+    case support::DereferenceReaches::kWrittenObject:
+      return true;
+    case support::DereferenceReaches::kStorage:
+    case support::DereferenceReaches::kLanding:
+      return false;
+  }
+  throw InternalError("mir: a pointer reaches through no known dereference");
+}
+
 auto Type::DereferenceTakesStorage() const -> bool {
   if (OwnsPointee()) {
     return true;

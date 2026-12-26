@@ -1,8 +1,5 @@
 #pragma once
 
-#include <optional>
-#include <string>
-
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -23,7 +20,6 @@ template <ExprLowerer Lowerer>
 // `$stacktrace` called as a task (LRM 20.17.2): the same text, written to
 // standard output as a line, as `$display` writes one.
 [[nodiscard]] auto LowerStacktraceSystemSubroutineCallStmt(
-    const ProcessLowerer& process, const WalkFrame& frame,
-    std::optional<std::string> label) -> mir::Stmt;
+    const ProcessLowerer& process, const WalkFrame& frame) -> mir::Stmt;
 
 }  // namespace lyra::lowering::hir_to_mir

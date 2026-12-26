@@ -5,9 +5,6 @@
 // `unique0 case` / `priority case` (LRM 12.5); `case ... inside` (LRM 12.5.4);
 // pattern-matching `case` (LRM 12.6.1); and `randcase` (LRM 18.16).
 
-#include <optional>
-#include <string>
-
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
@@ -16,20 +13,19 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-auto LowerIfStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::IfStmt& i) -> diag::Result<mir::Stmt>;
+auto LowerIfStmt(ProcessLowerer& process, WalkFrame frame, const hir::IfStmt& i)
+    -> diag::Result<mir::Stmt>;
 
 auto LowerCaseStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::CaseStmt& c) -> diag::Result<mir::Stmt>;
+    ProcessLowerer& process, WalkFrame frame, const hir::CaseStmt& c)
+    -> diag::Result<mir::Stmt>;
 
 auto LowerPatternCaseStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::PatternCaseStmt& c) -> diag::Result<mir::Stmt>;
+    ProcessLowerer& process, WalkFrame frame, const hir::PatternCaseStmt& c)
+    -> diag::Result<mir::Stmt>;
 
 auto LowerRandCaseStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::RandCaseStmt& r) -> diag::Result<mir::Stmt>;
+    ProcessLowerer& process, WalkFrame frame, const hir::RandCaseStmt& r)
+    -> diag::Result<mir::Stmt>;
 
 }  // namespace lyra::lowering::hir_to_mir

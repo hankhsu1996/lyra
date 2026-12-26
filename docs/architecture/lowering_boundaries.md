@@ -118,7 +118,7 @@ belongs to whichever layer already held what the property was computed from.
     the array's type, so the closure numbers the clause's index from the position, and an index
     locator's positions are renumbered at the call by the answered queue's own `map`. An ordering
     changes a slice or a member of an untagged union, each a view of storage rather than storage of
-    its own, in a copy written back once it has run (LRM 7.3, 7.4.6). A clause runs the program's
+    its own, in a copy written back once it has run (LRM 7.3, 7.4.5). A clause runs the program's
     code while the method reads the array, so where the program can let go of the storage the array
     lies in -- an element of an array sized while the program runs, a member of a tagged union, a
     property of an object, a part of any -- a call with a clause keeps it for the call: an ordering

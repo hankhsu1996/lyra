@@ -145,12 +145,12 @@ auto BuildMergingSelection(
   BlockBuilder steps(frame);
   mir::Builder body = steps.Body();
   const mir::TypeId boolean = unit.builtins.machine_bool;
-  const mir::LocalId answer = steps.DeclareLocal(
-      result_type, body.Add(BuildDefaultValueExpr(unit, body, result_type)));
+  const mir::LocalId answer = DeclareLocal(
+      steps.Frame(), body.Add(BuildDefaultValueExpr(unit, body, result_type)));
   const mir::LocalId answered =
-      steps.DeclareLocal(boolean, BuildMachineBool(unit, body, false));
+      DeclareLocal(steps.Frame(), BuildMachineBool(unit, body, false));
   const mir::LocalId ended =
-      steps.DeclareLocal(boolean, BuildMachineBool(unit, body, false));
+      DeclareLocal(steps.Frame(), BuildMachineBool(unit, body, false));
 
   // `value`, evaluated into `block`, becomes the answer or is combined into it.
   const auto contribute = [&](mir::Builder block,
@@ -346,7 +346,8 @@ auto BuildSearchSteps(
 
   auto first_or = terms.front().evaluate(steps.Frame());
   if (!first_or) return std::unexpected(std::move(first_or.error()));
-  const mir::LocalId answer = steps.DeclareLocal(type, truth(body, *first_or));
+  const mir::LocalId answer =
+      DeclareLocal(steps.Frame(), truth(body, *first_or));
   for (const Predicate& term : terms.subspan(1)) {
     mir::Block step;
     mir::Builder step_builder = body.Into(step);

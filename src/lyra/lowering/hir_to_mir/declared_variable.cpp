@@ -23,12 +23,7 @@ auto DeclareVariable(
   block.AppendStmt(
       mir::LocalDeclStmt{
           .target = local,
-          .init = block.Add(
-              mir::Expr{
-                  .data =
-                      mir::CallExpr{
-                          .callee = mir::Construct{}, .arguments = {}},
-                  .type = held_as})});
+          .init = block.Add(mir::MakeCallExpr(mir::Construct{}, {}, held_as))});
   return DeclaredVariable{.local = local, .type = held_as};
 }
 
@@ -37,11 +32,9 @@ auto InitializeVariable(
     const DeclaredVariable& variable, mir::ExprId value) -> mir::Stmt {
   if (!unit.types.Get(variable.type).Defines(support::BuiltinFn::kInitialize)) {
     return mir::Stmt{
-        .label = std::nullopt,
         .data = mir::LocalDeclStmt{.target = variable.local, .init = value}};
   }
   return mir::Stmt{
-      .label = std::nullopt,
       .data = mir::ExprStmt{
           .expr = block.Add(
               mir::MakeCapabilityInstallCallExpr(

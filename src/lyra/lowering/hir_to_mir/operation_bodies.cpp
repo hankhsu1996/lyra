@@ -32,15 +32,9 @@ auto OwnOperationCall(
   mir::PassedOperands passed = mir::PassedAsDeclared(
       unit, block, *declared, receiver, std::move(operands));
   return block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee =
-                      mir::Direct{
-                          .target = std::move(target),
-                          .receiver = passed.receiver},
-                  .arguments = std::move(passed.arguments)},
-          .type = result});
+      mir::MakeCallExpr(
+          mir::Direct{.target = std::move(target), .receiver = passed.receiver},
+          std::move(passed.arguments), result));
 }
 
 }  // namespace lyra::lowering::hir_to_mir

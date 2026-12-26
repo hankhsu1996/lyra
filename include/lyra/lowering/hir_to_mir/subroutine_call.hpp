@@ -4,7 +4,6 @@
 #include <functional>
 #include <optional>
 #include <span>
-#include <string>
 #include <vector>
 
 #include "lyra/base/arena.hpp"
@@ -165,8 +164,7 @@ auto LowerSubroutineCall(
 // function settling no value standing anywhere else one may -- a loop's step
 // (LRM 12.7.1).
 auto LowerSubroutineCallStmtForm(
-    ProcessLowerer& lowerer, WalkFrame frame,
-    const std::optional<std::string>& label, const hir::CallExpr& call,
+    ProcessLowerer& lowerer, WalkFrame frame, const hir::CallExpr& call,
     mir::TypeId result_type) -> std::optional<diag::Result<mir::Stmt>>;
 
 // How a call names the body it enters, and what leads the arguments the source

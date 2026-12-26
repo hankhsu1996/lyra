@@ -56,12 +56,9 @@ auto BuildFileIoCall(
   mir::Builder block = frame.Builder();
   const mir::ExprId files =
       block.Add(BuildFilesCallExpr(process.Owner(), block));
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee = mir::Direct{.target = builtin_fn, .receiver = files},
-              .arguments = std::move(operands)},
-      .type = result_type};
+  return mir::MakeCallExpr(
+      mir::Direct{.target = builtin_fn, .receiver = files}, std::move(operands),
+      result_type);
 }
 
 // Every operand of the calls built here is a machine integer (LRM 21.3).

@@ -161,7 +161,6 @@ auto LowerClockingDrive(
                   .rhs = frame.Exprs().Add(*std::move(value))},
           .span = frame.InternSpan(span)});
   return hir::Stmt{
-      .label = std::nullopt,
       .data = hir::ExprStmt{.expr = assignment},
       .span = frame.InternSpan(span)};
 }

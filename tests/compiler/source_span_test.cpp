@@ -28,6 +28,7 @@
 #include "lyra/diag/sink.hpp"
 #include "lyra/lir/compilation_unit.hpp"
 #include "lyra/lir/function.hpp"
+#include "lyra/lir/function_id.hpp"
 #include "lyra/mir_transform/pass.hpp"
 #include "lyra/source/source_manager.hpp"
 #include "lyra/source/span_id.hpp"
@@ -147,10 +148,11 @@ class LoweredDesign {
             lyra::diag::DiagnosticSink&)
             -> std::optional<std::vector<LoweredFunction>> {
           std::vector<LoweredFunction> functions;
-          for (const lyra::lir::Function& function : unit.functions) {
+          for (const lyra::lir::FunctionId id : unit.functions.Ids()) {
+            const lyra::lir::Function& function = unit.functions.Get(id);
             functions.push_back(
                 LoweredFunction{
-                    .name = function.name,
+                    .name = unit.functions.Declaration(id).name,
                     .line = LineOf(positions, function.span),
                     .from = LoweredFromOf(function, positions)});
           }
@@ -194,17 +196,18 @@ class LoweredDesign {
         from.at_no_line.push_back(std::move(what));
       }
     };
-    for (std::size_t b = 0; b < function.blocks.size(); ++b) {
-      const lyra::lir::BasicBlock& block = function.blocks[b];
+    for (const lyra::lir::BlockId id : function.blocks.Ids()) {
+      const lyra::lir::BasicBlock& block = function.blocks.Get(id);
       for (std::size_t i = 0; i < block.instrs.size(); ++i) {
         record(
-            block.instrs[i].span, std::format(
-                                      "block {} instruction {} (kind {})", b, i,
-                                      block.instrs[i].data.index()));
+            block.instrs[i].span,
+            std::format(
+                "block {} instruction {} (kind {})", id.value, i,
+                block.instrs[i].data.index()));
       }
       record(
           block.terminator.span, std::format(
-                                     "block {} terminator (kind {})", b,
+                                     "block {} terminator (kind {})", id.value,
                                      block.terminator.data.index()));
     }
     return from;

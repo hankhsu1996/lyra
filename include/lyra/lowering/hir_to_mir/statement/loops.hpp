@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
-#include <string>
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/stmt.hpp"
@@ -91,23 +90,23 @@ auto BuildRepeatLoopStmt(
     std::optional<mir::LabelId> break_label = std::nullopt) -> mir::Stmt;
 
 auto LowerForStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::ForStmt& f) -> diag::Result<mir::Stmt>;
+    ProcessLowerer& process, WalkFrame frame, const hir::ForStmt& f)
+    -> diag::Result<mir::Stmt>;
 
 auto LowerWhileStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::WhileStmt& w) -> diag::Result<mir::Stmt>;
+    ProcessLowerer& process, WalkFrame frame, const hir::WhileStmt& w)
+    -> diag::Result<mir::Stmt>;
 
 auto LowerDoWhileStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::DoWhileStmt& d) -> diag::Result<mir::Stmt>;
+    ProcessLowerer& process, WalkFrame frame, const hir::DoWhileStmt& d)
+    -> diag::Result<mir::Stmt>;
 
 auto LowerRepeatStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::RepeatStmt& r) -> diag::Result<mir::Stmt>;
+    ProcessLowerer& process, WalkFrame frame, const hir::RepeatStmt& r)
+    -> diag::Result<mir::Stmt>;
 
 auto LowerForeverStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::ForeverStmt& f) -> diag::Result<mir::Stmt>;
+    ProcessLowerer& process, WalkFrame frame, const hir::ForeverStmt& f)
+    -> diag::Result<mir::Stmt>;
 
 }  // namespace lyra::lowering::hir_to_mir

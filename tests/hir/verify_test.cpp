@@ -173,14 +173,10 @@ auto UnitWithProcess(const Fill& fill, source::SpanId statement = kStatement)
   std::vector<StmtId> statements;
   for (const ExprId expr : fill(unit, body)) {
     statements.push_back(body.stmts.Add(
-        Stmt{
-            .label = std::nullopt,
-            .data = ExprStmt{.expr = expr},
-            .span = statement}));
+        Stmt{.data = ExprStmt{.expr = expr}, .span = statement}));
   }
   process.root_stmt = body.stmts.Add(
       Stmt{
-          .label = std::nullopt,
           .data = BlockStmt{.statements = std::move(statements), .scope = {}},
           .span = kBlock});
   unit.root_scope.processes.Add(std::move(process));

@@ -1115,8 +1115,7 @@ class BodyTemporaries {
         holds,
         rebuild.Add(
             mir::MakeStringLiteral(
-                unit_->builtins.machine_c_string,
-                MismatchMessage(AccessOf(from, id, checked)))),
+                *unit_, MismatchMessage(AccessOf(from, id, checked)))),
         unit_->builtins.void_type);
     const ForEvaluationOrder& ordering = std::get<ForEvaluationOrder>(given_);
     auto& check = std::get<mir::CallExpr>(assertion.data);

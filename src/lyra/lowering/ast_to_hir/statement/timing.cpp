@@ -432,15 +432,10 @@ auto LowerIntraAssignmentStmt(
                     .rhs = rhs},
             .span = span});
     return body.stmts.Add(
-        hir::Stmt{
-            .label = std::nullopt,
-            .data = hir::ExprStmt{.expr = assign},
-            .span = span});
+        hir::Stmt{.data = hir::ExprStmt{.expr = assign}, .span = span});
   };
   const auto plain = [&](hir::StmtData data) -> hir::StmtId {
-    return body.stmts.Add(
-        hir::Stmt{
-            .label = std::nullopt, .data = std::move(data), .span = span});
+    return body.stmts.Add(hir::Stmt{.data = std::move(data), .span = span});
   };
 
   std::vector<hir::StmtId> statements;
@@ -498,7 +493,6 @@ auto LowerIntraAssignmentStmt(
       *std::move(control));
 
   return hir::Stmt{
-      .label = std::nullopt,
       .data =
           hir::BlockStmt{
               .statements = std::move(statements),
@@ -518,7 +512,6 @@ auto LowerTimedStmt(
   auto timing = LowerTimingControl(proc, frame, ts.timing, ts.stmt, span);
   if (!timing) return std::unexpected(std::move(timing.error()));
   return hir::Stmt{
-      .label = std::nullopt,
       .data = hir::TimedStmt{.timing = *std::move(timing), .stmt = inner_id},
       .span = frame.InternSpan(span)};
 }
@@ -533,7 +526,6 @@ auto LowerEventTriggerStmt(
   auto timing_or = LowerTriggerTiming(proc, frame, et, span);
   if (!timing_or) return std::unexpected(std::move(timing_or.error()));
   return hir::Stmt{
-      .label = std::nullopt,
       .data =
           hir::EventTriggerStmt{
               .event = frame.Exprs().Add(*std::move(expr_or)),
@@ -560,7 +552,6 @@ auto LowerWaitStmt(
       proc, frame, w.cond, cond_id, support::EventEdge::kAnyChange);
   if (!cells) return std::unexpected(std::move(cells.error()));
   return hir::Stmt{
-      .label = std::nullopt,
       .data =
           hir::WaitStmt{
               .cond = cond_id, .body = body_id, .cells = *std::move(cells)},

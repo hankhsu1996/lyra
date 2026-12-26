@@ -247,7 +247,6 @@ auto LowerForkStmt(
   }
 
   return hir::Stmt{
-      .label = std::nullopt,
       .data =
           hir::ForkStmt{
               .mode = mode,
@@ -284,7 +283,6 @@ auto LowerStatementListStmt(
   }
 
   return hir::Stmt{
-      .label = std::nullopt,
       .data = hir::BlockStmt{.statements = std::move(kids), .scope = scope},
       .span = frame.InternSpan(span)};
 }
@@ -317,7 +315,6 @@ auto LowerBlockStmt(
   }
 
   return hir::Stmt{
-      .label = std::nullopt,
       .data =
           hir::BlockStmt{.statements = std::move(kids), .scope = scope.Seal()},
       .span = frame.InternSpan(span)};

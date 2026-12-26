@@ -81,14 +81,10 @@ auto UncheckedElement(
   std::optional<mir::Expr> typed =
       ContainerOperationCall(unit, block, item, array, {index}, reference);
   const mir::ExprId reached = block.Add(
-      typed.has_value()
-          ? *std::move(typed)
-          : mir::Expr{
-                .data =
-                    mir::CallExpr{
-                        .callee = mir::Direct{.target = fn, .receiver = array},
-                        .arguments = {index}},
-                .type = reference});
+      typed.has_value() ? *std::move(typed)
+                        : mir::MakeCallExpr(
+                              mir::Direct{.target = fn, .receiver = array},
+                              {index}, reference));
   return block.Add(mir::MakeDerefExpr(reached, element));
 }
 
@@ -537,17 +533,17 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
     return block.ReadLocal(written, text);
   }
 
-  // LRM 7.10.1: the window a queue's slice between two positions names: from
+  // LRM 7.10.1: the elements a queue's slice between two positions names: from
   // the first held to 0 up to the last held to the queue's last, none where
   // either holds x or z or the first lies past the last.
-  struct QueueWindow {
+  struct SlicedElements {
     mir::LocalId first;
     mir::LocalId count;
   };
-  auto WindowOf(
+  auto SlicedElementsOf(
       mir::CallableCode& code, mir::Builder block, mir::LocalId queue,
       support::Mutability taken_as, mir::LocalId lowest, mir::LocalId highest)
-      -> QueueWindow {
+      -> SlicedElements {
     const mir::TypeId position_type = mir::PositionType(Unit().types);
     const auto bound = [&](mir::LocalId reference) {
       return block.AsValue(
@@ -607,12 +603,12 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         Declaration(support::BuiltinFn::kQueueSlice),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          const QueueWindow window = WindowOf(
+          const SlicedElements sliced = SlicedElementsOf(
               code, block, p[0], support::Mutability::kReadOnly, p[1], p[2]);
           const mir::LocalId made = QueueFilled(
               code, block, Unbounded(),
               BuildToInt64Call(
-                  Unit(), block, block.ReadLocal(window.count, position_type)),
+                  Unit(), block, block.ReadLocal(sliced.count, position_type)),
               [&](mir::Builder body, mir::LocalId index) {
                 const mir::LocalId at = Declared(
                     code, body, Unit().builtins.machine_int64,
@@ -620,7 +616,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                         Unit(), body, mir::BinaryOp::kAdd,
                         BuildToInt64Call(
                             Unit(), body,
-                            body.ReadLocal(window.first, position_type)),
+                            body.ReadLocal(sliced.first, position_type)),
                         CountNow(body, index)));
                 return body.AsValue(
                     Unit().types, GetUnchecked(body, Read(body, p[0]), at));
@@ -641,13 +637,13 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
         Declaration(support::BuiltinFn::kAssignQueueSlice),
         [&](mir::CallableCode& code, mir::Builder block,
             const std::vector<mir::LocalId>& p) {
-          const QueueWindow window = WindowOf(
+          const SlicedElements sliced = SlicedElementsOf(
               code, block, p[0], support::Mutability::kMutable, p[1], p[2]);
           const mir::TypeId machine = Unit().builtins.machine_int64;
           const mir::LocalId named = Declared(
               code, block, machine,
               BuildToInt64Call(
-                  Unit(), block, block.ReadLocal(window.count, position_type)));
+                  Unit(), block, block.ReadLocal(sliced.count, position_type)));
           const mir::LocalId given = Declared(
               code, block, machine,
               ElementCount(Unit(), block, WholeType(), Read(block, p[3])));
@@ -669,18 +665,12 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                   mir::MakeAssertExpr(
                       BuildMachineBool(Unit(), unequal_builder, false),
                       unequal_builder.Add(
-                          mir::Expr{
-                              .data =
-                                  mir::CallExpr{
-                                      .callee =
-                                          mir::Direct{
-                                              .target = support::BuiltinFn::
-                                                  kStringCStr,
-                                              .receiver =
-                                                  unequal_builder.LocalPlace(
-                                                      joined, text)},
-                                      .arguments = {}},
-                              .type = Unit().builtins.machine_c_string}),
+                          mir::MakeCallExpr(
+                              mir::Direct{
+                                  .target = support::BuiltinFn::kStringCStr,
+                                  .receiver =
+                                      unequal_builder.LocalPlace(joined, text)},
+                              {}, Unit().builtins.machine_c_string)),
                       Unit().builtins.void_type)));
           block.AppendIfThen(
               mir::BuildMachineIntComparison(
@@ -695,7 +685,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                 const mir::LocalId target = Declared(
                     code, body, position_type,
                     PositionSum(
-                        body, body.ReadLocal(window.first, position_type),
+                        body, body.ReadLocal(sliced.first, position_type),
                         PositionOf(body, index)));
                 WrittenWhereItDiffers(
                     code, body, p[0], target,
@@ -1328,11 +1318,13 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
       -> mir::LocalId {
     const mir::LocalId order = PositionsBelow(code, block, count);
     Statement(
-        block, Core(
-                   block, support::BuiltinFn::kShufflePositions,
-                   block.LocalPlace(order, WholeType()),
-                   {block.Add(BuildCurrentRuntimeCallExpr(Unit()))},
-                   Unit().builtins.void_type));
+        block, block.Add(
+                   mir::MakeRuntimeCall(
+                       Unit(), block,
+                       mir::Direct{
+                           .target = support::BuiltinFn::kShufflePositions,
+                           .receiver = block.LocalPlace(order, WholeType())},
+                       {}, Unit().builtins.void_type)));
     return order;
   }
 
@@ -1600,7 +1592,7 @@ class ArrayBodies : public ArrayMethodBodies<ArrayBodies> {
                     [&] {
                       return LentStep(
                           Unit(), body,
-                          DescentStep{
+                          LendableStep{
                               .to =
                                   StepToElement{
                                       .position = PositionOf(body, index)},
@@ -4656,20 +4648,15 @@ auto BuildDynamicArrayNew(
   if (source.has_value()) {
     arguments.push_back(mir::Borrow(unit, block, *source));
   }
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee =
-                  mir::Direct{
-                      .target =
-                          mir::TypeOperationTarget{
-                              .type = type,
-                              .answers =
-                                  source.has_value()
-                                      ? support::BuiltinFn::kDynamicArrayNewCopy
-                                      : support::BuiltinFn::kDynamicArrayNew}},
-              .arguments = std::move(arguments)},
-      .type = type};
+  return mir::MakeCallExpr(
+      mir::Direct{
+          .target =
+              mir::TypeOperationTarget{
+                  .type = type,
+                  .answers = source.has_value()
+                                 ? support::BuiltinFn::kDynamicArrayNewCopy
+                                 : support::BuiltinFn::kDynamicArrayNew}},
+      std::move(arguments), type);
 }
 
 namespace {
@@ -4747,13 +4734,9 @@ auto BuildContainerFromList(
     at.AppendStmt(
         mir::ExprStmt{
             .expr = at.Add(
-                mir::Expr{
-                    .data =
-                        mir::CallExpr{
-                            .callee =
-                                mir::Direct{.target = fn, .receiver = array},
-                            .arguments = std::move(arguments)},
-                    .type = nothing})});
+                mir::MakeCallExpr(
+                    mir::Direct{.target = fn, .receiver = array},
+                    std::move(arguments), nothing))});
   };
   // A dynamic array is made holding every element at once, each then written
   // where it lies.
@@ -4835,19 +4818,13 @@ auto ContainerOperationCall(
   }
   mir::PassedOperands passed =
       mir::PassedAsDeclared(unit, block, *declared, receiver, operands);
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee =
-                  mir::Direct{
-                      .target =
-                          mir::TypeOperationTarget{
-                              .type = type,
-                              .answers = method,
-                              .arguments = type_arguments},
-                      .receiver = passed.receiver},
-              .arguments = std::move(passed.arguments)},
-      .type = result_type};
+  return mir::MakeCallExpr(
+      mir::Direct{
+          .target =
+              mir::TypeOperationTarget{
+                  .type = type, .answers = method, .arguments = type_arguments},
+          .receiver = passed.receiver},
+      std::move(passed.arguments), result_type);
 }
 
 auto BuildArrayOperationBody(
@@ -4874,12 +4851,9 @@ void AppendRandomWalkStep(
   if (const std::optional<mir::DirectTarget> own =
           OwnOperationTarget(unit, type, support::BuiltinFn::kWalkRandom)) {
     statement(
-        mir::Expr{
-            .data =
-                mir::CallExpr{
-                    .callee = mir::Direct{.target = *own, .receiver = part()},
-                    .arguments = {problem()}},
-            .type = unit.builtins.void_type});
+        mir::MakeCallExpr(
+            mir::Direct{.target = *own, .receiver = part()}, {problem()},
+            unit.builtins.void_type));
     return;
   }
   // A structure some member of which is random walks itself, so one here has

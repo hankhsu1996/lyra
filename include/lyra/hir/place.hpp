@@ -15,7 +15,7 @@ namespace lyra::hir {
 
 // What one select takes of the value it selects from: an element or a bit at
 // an index (LRM 7.4.5, 11.5.1), the elements or bits a part-select's bounds
-// take (LRM 7.4.6, 11.5.1), a member of a structure or union (LRM 7.2, 7.3), or
+// take (LRM 7.4.5, 11.5.1), a member of a structure or union (LRM 7.2, 7.3), or
 // a property of the object a class handle leads to (LRM 8.4). A position is the
 // expression the source wrote, never its value, since naming a part evaluates
 // nothing.

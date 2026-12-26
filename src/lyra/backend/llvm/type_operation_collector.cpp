@@ -51,7 +51,7 @@ auto TypeOperationCollector::CollectUsed() -> std::vector<lir::TypeOperation> {
   std::vector<lir::FunctionId> waiting;
   for (const lir::FunctionId id : unread_) {
     if (unit_->functions.IsDefined(id)) {
-      VisitFunction(unit_->functions.Get(id));
+      VisitFunction(id);
     } else {
       waiting.push_back(id);
     }
@@ -298,13 +298,8 @@ void TypeOperationCollector::VisitRvalue(
                     [](const IntegralOperator&) {}},
                 *form);
           },
-          [&](const lir::BeginVariableInstr& begun) {
-            VisitAbi(ArrangeVariableBuild(
-                *unit_, fn.variables.at(begun.position.value)));
-          },
           [](const lir::AggregateInstr&) {}, [](const lir::UnaryInstr&) {},
-          [](const lir::CastInstr&) {}, [](const lir::VariableStorageInstr&) {},
-          [](const lir::UseInstr&) {}},
+          [](const lir::CastInstr&) {}, [](const lir::UseInstr&) {}},
       value);
 }
 
@@ -324,8 +319,7 @@ void TypeOperationCollector::VisitStore(
     const lir::TypeId written = lir::OperandType(fn, store.value);
     const lir::TypeId base = lir::OperandType(fn, store.place.base);
     if (const lir::Type& designated = unit_->types.Get(base);
-        designated.DereferenceReaches() ==
-        support::DereferenceReaches::kLanding) {
+        designated.DereferencesToLanding()) {
       auto entry = lowering.DesignatedBitsCallOf(
           base, *designated.FindValueType(), start, written);
       if (entry) {
@@ -365,8 +359,10 @@ void TypeOperationCollector::VisitBeginStorage(
   }
 }
 
-void TypeOperationCollector::VisitFunction(const lir::Function& fn) {
-  const auto in_function = diag::FailureContext::InFunction(fn.name, fn.span);
+void TypeOperationCollector::VisitFunction(lir::FunctionId id) {
+  const lir::Function& fn = unit_->functions.Get(id);
+  const auto in_function = diag::FailureContext::InFunction(
+      unit_->functions.Declaration(id).name, fn.span);
   const TargetLowering lowering(*unit_, fn);
   const auto visit_destination = [&](const lir::Destination& destination) {
     if (const auto* place = std::get_if<lir::Place>(&destination)) {
@@ -406,7 +402,6 @@ void TypeOperationCollector::VisitFunction(const lir::Function& fn) {
                     lir::PlaceType(*unit_, fn, replaced.place));
               },
               [](const lir::StorageInstr&) {},
-              [](const lir::EndVariableInstr&) {},
               [](const lir::SetObjectClassInstr&) {}},
           instr.data);
     }

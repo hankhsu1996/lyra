@@ -47,7 +47,6 @@ auto LowerForLoopStmt(
   const hir::StmtId body_id =
       frame.current_procedural_body->stmts.Add(*std::move(body_stmt));
   return hir::Stmt{
-      .label = std::nullopt,
       .data =
           hir::ForStmt{
               .init = std::move(hir_init),
@@ -69,7 +68,6 @@ auto LowerWhileLoopStmt(
   const hir::StmtId body_id =
       frame.current_procedural_body->stmts.Add(*std::move(body_or));
   return hir::Stmt{
-      .label = std::nullopt,
       .data = hir::WhileStmt{.condition = cond_id, .body = body_id},
       .span = frame.InternSpan(span)};
 }
@@ -86,7 +84,6 @@ auto LowerRepeatLoopStmt(
   const hir::StmtId body_id =
       frame.current_procedural_body->stmts.Add(*std::move(body_or));
   return hir::Stmt{
-      .label = std::nullopt,
       .data = hir::RepeatStmt{.count = count_id, .body = body_id},
       .span = frame.InternSpan(span)};
 }
@@ -103,7 +100,6 @@ auto LowerDoWhileLoopStmt(
   if (!cond_or) return std::unexpected(std::move(cond_or.error()));
   const hir::ExprId cond_id = frame.Exprs().Add(*std::move(cond_or));
   return hir::Stmt{
-      .label = std::nullopt,
       .data = hir::DoWhileStmt{.condition = cond_id, .body = body_id},
       .span = frame.InternSpan(span)};
 }
@@ -117,7 +113,6 @@ auto LowerForeverLoopStmt(
   const hir::StmtId body_id =
       frame.current_procedural_body->stmts.Add(*std::move(body_or));
   return hir::Stmt{
-      .label = std::nullopt,
       .data = hir::ForeverStmt{.body = body_id},
       .span = frame.InternSpan(span)};
 }

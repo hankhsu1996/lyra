@@ -10,7 +10,6 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -301,39 +300,25 @@ auto ToScalarRepresentation(
       switch (hold) {
         case ForeignHold::kForTheCall:
           return block.Add(
-              mir::Expr{
-                  .data =
-                      mir::CallExpr{
-                          .callee =
-                              mir::Direct{
-                                  .target = support::BuiltinFn::kStringCStr,
-                                  .receiver = sv},
-                          .arguments = {}},
-                  .type = scalar});
+              mir::MakeCallExpr(
+                  mir::Direct{
+                      .target = support::BuiltinFn::kStringCStr,
+                      .receiver = sv},
+                  {}, scalar));
         case ForeignHold::kUntilTheImportReturns:
           return block.Add(
-              mir::Expr{
-                  .data =
-                      mir::CallExpr{
-                          .callee =
-                              mir::Direct{
-                                  .target = support::BuiltinFn::
-                                      kHandStringToForeignCaller},
-                          .arguments =
-                              {block.Add(BuildCurrentRuntimeCallExpr(unit)),
-                               value()}},
-                  .type = scalar});
+              mir::MakeRuntimeCall(
+                  unit, block,
+                  mir::Direct{
+                      .target = support::BuiltinFn::kHandStringToForeignCaller},
+                  {value()}, scalar));
       }
       throw InternalError("ToScalarRepresentation: unknown ForeignHold");
     case support::DpiScalarAbi::kLogicScalar:
       return block.Add(
-          mir::Expr{
-              .data =
-                  mir::CallExpr{
-                      .callee =
-                          mir::Direct{.target = support::BuiltinFn::kToSvLogic},
-                      .arguments = {value()}},
-              .type = scalar});
+          mir::MakeCallExpr(
+              mir::Direct{.target = support::BuiltinFn::kToSvLogic}, {value()},
+              scalar));
     case support::DpiScalarAbi::kVoid:
       throw InternalError("ToScalarRepresentation: void presents no argument");
   }
@@ -370,10 +355,7 @@ auto FromScalarRepresentation(
           std::nullopt, {machine_int}, type);
     }
     case support::DpiScalarAbi::kString:
-      return mir::Expr{
-          .data =
-              mir::CallExpr{.callee = mir::Construct{}, .arguments = {scalar}},
-          .type = type};
+      return mir::MakeCallExpr(mir::Construct{}, {scalar}, type);
     case support::DpiScalarAbi::kReal:
     case support::DpiScalarAbi::kShortReal:
     case support::DpiScalarAbi::kChandle:
@@ -575,14 +557,10 @@ void Convert(
               block.AppendStmt(
                   mir::ExprStmt{
                       .expr = block.Add(
-                          mir::Expr{
-                              .data =
-                                  mir::CallExpr{
-                                      .callee = mir::Direct{.target = into},
-                                      .arguments =
-                                          {groups, block.AsValue(
-                                                       unit.types, sv(block))}},
-                              .type = unit.builtins.void_type})});
+                          mir::MakeCallExpr(
+                              mir::Direct{.target = into},
+                              {groups, block.AsValue(unit.types, sv(block))},
+                              unit.builtins.void_type))});
             };
             const auto read = [&]() {
               const support::BuiltinFn from =
@@ -592,15 +570,10 @@ void Convert(
               Store(
                   unit, block, sv(block),
                   block.Add(
-                      mir::Expr{
-                          .data =
-                              mir::CallExpr{
-                                  .callee =
-                                      mir::Direct{
-                                          .target = from,
-                                          .type_arguments = {sv_type}},
-                                  .arguments = {groups}},
-                          .type = sv_type}));
+                      mir::MakeCallExpr(
+                          mir::Direct{
+                              .target = from, .type_arguments = {sv_type}},
+                          {groups}, sv_type)));
             };
             std::visit(
                 Overloaded{
@@ -840,21 +813,16 @@ auto DeclareOpenArrayStorage(
             unit.builtins.machine_int64));
   };
   const mir::LocalId storage = DeclareLocal(
-      frame,
-      block.Add(
-          mir::Expr{
-              .data =
-                  mir::CallExpr{
-                      .callee = mir::Construct{},
-                      .arguments =
-                          {mir::BuildDimensionRanges(unit, block, ranges),
-                           layout_of(support::BuiltinFn::kSizeOf),
-                           layout_of(support::BuiltinFn::kAlignOf),
-                           mir::BuildMachineIntLiteral(
-                               unit, block, packed.width),
-                           BuildMachineBool(unit, block, packed.four_state),
-                           BuildMachineBool(unit, block, packed.canonical)}},
-              .type = storage_type}));
+      frame, block.Add(
+                 mir::MakeCallExpr(
+                     mir::Construct{},
+                     {mir::BuildDimensionRanges(unit, block, ranges),
+                      layout_of(support::BuiltinFn::kSizeOf),
+                      layout_of(support::BuiltinFn::kAlignOf),
+                      mir::BuildMachineIntLiteral(unit, block, packed.width),
+                      BuildMachineBool(unit, block, packed.four_state),
+                      BuildMachineBool(unit, block, packed.canonical)},
+                     storage_type)));
   const PlaceIn storage_place = [storage, storage_type](mir::Builder in) {
     return in.LocalPlace(storage, storage_type);
   };
@@ -1041,14 +1009,10 @@ auto ForeignBoundaryReturnType(
 auto MakeImportCall(
     mir::CompilationUnit& unit, const hir::ForeignImportDecl& import,
     mir::CallableId callable, std::vector<mir::ExprId> arguments) -> mir::Expr {
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee =
-                  mir::Direct{
-                      .target = mir::CallableTarget{.callable = callable}},
-              .arguments = std::move(arguments)},
-      .type = ForeignBoundaryReturnType(unit, import.ret_abi, import.is_task)};
+  return mir::MakeCallExpr(
+      mir::Direct{.target = mir::CallableTarget{.callable = callable}},
+      std::move(arguments),
+      ForeignBoundaryReturnType(unit, import.ret_abi, import.is_task));
 }
 
 // The function import call the boundary needs no statements for: every actual
@@ -1264,18 +1228,13 @@ auto PopulateForeignImportBoundary(
                   unit_lowerer, cframe, param, handle, sv_local, crossing_type,
                   hir_exprs.Get(actual).type);
               call_args[i] = body.Add(
-                  mir::Expr{
-                      .data =
-                          mir::CallExpr{
-                              .callee =
-                                  mir::Direct{
-                                      .target = support::BuiltinFn::
-                                          kDpiOpenArrayHandle,
-                                      .receiver = body.LocalPlace(
-                                          crossing.storage.storage,
-                                          crossing.storage.storage_type)},
-                              .arguments = {}},
-                      .type = formal});
+                  mir::MakeCallExpr(
+                      mir::Direct{
+                          .target = support::BuiltinFn::kDpiOpenArrayHandle,
+                          .receiver = body.LocalPlace(
+                              crossing.storage.storage,
+                              crossing.storage.storage_type)},
+                      {}, formal));
               // The foreign side writes elements but never the shape (Annex
               // H.12), so the actual is read back at the shape it crossed at.
               read_back = [=, &unit, &param, crossing = std::move(crossing)](
@@ -1634,22 +1593,16 @@ auto LowerForeignImportTask(
   mir::Builder body = stop_frame.Builder();
   const mir::ExprId fiber_id =
       BuildKeptClosure(unit, body, fiber_body.BuildVoid());
-  const mir::ExprId runtime_id =
-      body.Add(BuildCurrentRuntimeCallExpr(unit_lowerer.Unit()));
   // A foreign task may consume simulation time (LRM 35.5.1.1), so its call is
   // a wait like a delay's: the runtime makes the call as this execution stops
   // at it, on a stack of its own, and the execution carries on at once where
   // the call returned without consuming time.
   const mir::ExprId call_id = body.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee =
-                      mir::Direct{
-                          .target = support::BuiltinFn::kForeignTaskCall},
-                  .arguments = {runtime_id, fiber_id}},
-          .type = mir::WaitBuiltBy(
-              unit.types, support::BuiltinFn::kForeignTaskCall)});
+      mir::MakeRuntimeCall(
+          unit, body,
+          mir::Direct{.target = support::BuiltinFn::kForeignTaskCall},
+          {fiber_id},
+          mir::WaitBuiltBy(unit.types, support::BuiltinFn::kForeignTaskCall)));
   body.AppendStmt(BuildStopStmt(unit_lowerer, stop_frame, call_id));
   if (import.is_context) {
     auto closed = CloseDpiScopeExtent(
@@ -1750,8 +1703,7 @@ template auto LowerForeignImportCall(
     mir::TypeId result_type) -> diag::Result<mir::Expr>;
 
 auto LowerForeignImportCallStmtForm(
-    ProcessLowerer& lowerer, WalkFrame frame,
-    const std::optional<std::string>& label, const hir::CallExpr& c,
+    ProcessLowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
     const hir::ForeignImportRef& ref)
     -> std::optional<diag::Result<mir::Stmt>> {
   const hir::ForeignImportDecl& import =
@@ -1773,9 +1725,7 @@ auto LowerForeignImportCallStmtForm(
   if (!crossed) {
     return diag::Result<mir::Stmt>{std::unexpected(std::move(crossed.error()))};
   }
-  mir::Stmt stmt = steps.BuildStatement();
-  stmt.label = label;
-  return diag::Result<mir::Stmt>{std::move(stmt)};
+  return diag::Result<mir::Stmt>{steps.BuildStatement()};
 }
 
 // Closes, in `block`, the region a foreign caller's call into the design runs
@@ -1819,17 +1769,11 @@ void ReturnTheFallbackAnswer(
     block.AppendStmt(
         mir::ReturnStmt{
             .value = block.Add(
-                mir::Expr{
-                    .data =
-                        mir::CallExpr{
-                            .callee =
-                                mir::Direct{
-                                    .target = support::BuiltinFn::
-                                        kExportedTaskReturnValue},
-                            .arguments = {block.Add(
-                                BuildCurrentRuntimeCallExpr(unit))}},
-                    .type =
-                        ForeignBoundaryReturnType(unit, ret_abi, is_task)})});
+                mir::MakeRuntimeCall(
+                    unit, block,
+                    mir::Direct{
+                        .target = support::BuiltinFn::kExportedTaskReturnValue},
+                    {}, ForeignBoundaryReturnType(unit, ret_abi, is_task)))});
     return;
   }
   const mir::TypeId scalar = ScalarRepresentationType(unit, ret_abi);
@@ -1859,7 +1803,7 @@ void ReturnTheFallbackAnswer(
             mir::Expr{
                 .data = mir::FloatingLiteral{.value = 0.0}, .type = scalar});
       case support::DpiScalarAbi::kString:
-        return block.Add(mir::MakeStringLiteral(scalar, ""));
+        return block.Add(mir::MakeStringLiteral(unit, ""));
       case support::DpiScalarAbi::kChandle:
         return block.Add(mir::Expr{.data = mir::NullLiteral{}, .type = scalar});
     }
@@ -2108,10 +2052,10 @@ auto SynthesizeForeignExportEntry(
           unit, is_task ? hir::SubroutineKind::kTask
                         : hir::SubroutineKind::kFunction)) {
     call_args.push_back(body_builder.Add(
-        mir::MakeCallExpr(
+        mir::MakeRuntimeCall(
+            unit, body_builder,
             mir::Direct{.target = support::BuiltinFn::kEvaluationInProgress},
-            {body_builder.Add(BuildCurrentRuntimeCallExpr(module.Unit()))},
-            *report)));
+            {}, *report)));
   }
 
   // The completion payload the writeback loop below destructures is the
@@ -2123,35 +2067,27 @@ auto SynthesizeForeignExportEntry(
           ? unit.types.Get(method_result_type).Get<mir::CoroutineType>().payload
           : method_result_type;
   const mir::ExprId method_call = body_builder.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee = mir::Direct{.target = target, .receiver = receiver},
-                  .arguments = std::move(call_args)},
-          .type = method_result_type});
+      mir::MakeCallExpr(
+          mir::Direct{.target = target, .receiver = receiver},
+          std::move(call_args), method_result_type));
 
   // The foreign caller is synchronous C and cannot await the task body, so the
   // entry point drives the coroutine to completion here; a function call
   // already yields its payload.
   const mir::ExprId completion_source =
-      is_task ? body_builder.Add(
-                    mir::Expr{
-                        .data =
-                            mir::CallExpr{
-                                .callee =
-                                    mir::Direct{
-                                        .target = support::BuiltinFn::
-                                            kRunExportedTaskToCompletion},
-                                .arguments = {method_call}},
-                        .type = payload_type})
-              : method_call;
+      is_task
+          ? body_builder.Add(
+                mir::MakeCallExpr(
+                    mir::Direct{
+                        .target =
+                            support::BuiltinFn::kRunExportedTaskToCompletion},
+                    {method_call}, payload_type))
+          : method_call;
 
   // Bind the completion value to a local every component projects out of. A
   // completion is a product at every count, so it binds the same way whether or
   // not anything is projected back out of it.
-  const mir::LocalId completion = bindings.DeclareAnonymous(payload_type);
-  body_builder.AppendStmt(
-      mir::LocalDeclStmt{.target = completion, .init = completion_source});
+  const mir::LocalId completion = DeclareLocal(body_frame, completion_source);
   const auto component_place = [&](std::size_t k) -> PlaceIn {
     const base::ComponentIndex position{static_cast<std::uint32_t>(k)};
     const mir::TypeId sv_type = components[k].sv_type;
@@ -2273,28 +2209,17 @@ void PublishForeignScopeName(
       mir::LocalDeclStmt{
           .target = scope,
           .init = body_builder.Add(
-              mir::Expr{
-                  .data =
-                      mir::CallExpr{
-                          .callee =
-                              mir::Direct{
-                                  .target =
-                                      support::BuiltinFn::kCurrentExportScope},
-                          .arguments = {}},
-                  .type = unit.builtins.scope_ptr})});
+              mir::MakeCallExpr(
+                  mir::Direct{
+                      .target = support::BuiltinFn::kCurrentExportScope},
+                  {}, unit.builtins.scope_ptr))});
 
-  const mir::ExprId name = body_builder.Add(
-      mir::MakeStringLiteral(
-          unit.builtins.machine_c_string, linkage.foreign_name));
+  const mir::ExprId name =
+      body_builder.Add(mir::MakeStringLiteral(unit, linkage.foreign_name));
   const mir::ExprId entry = body_builder.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee =
-                      mir::Direct{
-                          .target = support::BuiltinFn::kFindExportEntry},
-                  .arguments = {name}},
-          .type = mir::ErasedFunction(unit.types)});
+      mir::MakeCallExpr(
+          mir::Direct{.target = support::BuiltinFn::kFindExportEntry}, {name},
+          mir::ErasedFunction(unit.types)));
 
   const mir::ExprId restored = body_builder.Add(
       mir::Expr{
@@ -2311,12 +2236,9 @@ void PublishForeignScopeName(
         body_builder.ReadLocal(param, code.locals.Get(param).type));
   }
   const mir::ExprId call = body_builder.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee = mir::Indirect{.code = restored},
-                  .arguments = std::move(call_args)},
-          .type = prototype.result});
+      mir::MakeCallExpr(
+          mir::Indirect{.code = restored}, std::move(call_args),
+          prototype.result));
   if (unit.types.Get(prototype.result).Is<mir::VoidType>()) {
     body_builder.AppendStmt(mir::ExprStmt{.expr = call});
     body_builder.AppendStmt(mir::ReturnStmt{.value = std::nullopt});

@@ -2,9 +2,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <gtest/gtest.h>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -14,43 +16,55 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/lir/compilation_unit.hpp"
+#include "lyra/lir/constant.hpp"
 #include "lyra/lir/constant_id.hpp"
 #include "lyra/lir/function.hpp"
+#include "lyra/lir/operator.hpp"
 #include "lyra/lir/record_id.hpp"
+#include "lyra/lir/referent.hpp"
 #include "lyra/lir/type.hpp"
 #include "lyra/lir/type_id.hpp"
 #include "lyra/source/span_id.hpp"
+#include "lyra/support/library_decl.hpp"
 #include "lyra/support/linkage.hpp"
 #include "lyra/support/value_operation.hpp"
 
 namespace lyra::lir {
 namespace {
 
-// A unit holding one body, which takes a machine integer and has two slots of
-// a pair of them, and runs `instr` before it returns.
+// A unit holding one body, which takes a machine integer and where a pair of
+// them lies, has two slots of such a pair, and runs `instr` before it returns.
 struct PairBody {
   CompilationUnit unit;
   TypeId integer;
   TypeId pair;
   Function fn;
-  ValueId x;
-  ValueId slot;
-  ValueId other;
+  LocalId x;
+  LocalId at;
+  LocalId slot;
+  LocalId other;
 
   PairBody() {
     integer = unit.types.Intern(
         Type{MachineIntType{
             .width = MachineIntWidth::k32, .signedness = Signedness::kSigned}});
     pair = unit.types.Intern(Type{TupleType{.elements = {integer, integer}}});
-    fn.name = "f";
     fn.result_type = unit.types.Intern(Type{VoidType{}});
-    x = fn.values.Add(
-        Local{.name = "x", .type = integer, .kind = LocalKind::kParam});
-    fn.params.push_back(x);
-    slot = fn.values.Add(
-        Local{.name = "slot", .type = pair, .kind = LocalKind::kPlace});
-    other = fn.values.Add(
-        Local{.name = "other", .type = pair, .kind = LocalKind::kPlace});
+    x = fn.AddArg("x", integer);
+    at = fn.AddArg("at", AddressOf(pair));
+    slot = fn.locals.Add(
+        LocalDecl{.name = "slot", .type = pair, .kind = LocalKind::kPlace});
+    other = fn.locals.Add(
+        LocalDecl{.name = "other", .type = pair, .kind = LocalKind::kPlace});
+  }
+
+  // The type of an address a value of `pointee` is written through.
+  [[nodiscard]] auto AddressOf(TypeId pointee) const -> TypeId {
+    return unit.types.Intern(
+        Type{PointerType{
+            .pointee = pointee,
+            .ownership = PointerOwnership::kBorrowed,
+            .mutability = support::Mutability::kMutable}});
   }
 
   // A record of the aggregate `kind` declares, holding two machine integers.
@@ -69,32 +83,30 @@ struct PairBody {
   // A machine integer the unit lays out as data.
   auto IntegerConstant() -> Operand {
     unit.constants = base::Translation<ConstantId, ConstantDecl>(
-        1, {ConstantDecl{
-               .type = integer,
-               .value = lir::Constant{ConstantIntegral{
-                   .value = IntegralConstant{
-                       .value_words = {1}, .state_words = {}}}}}});
+        1,
+        {ConstantDecl{
+            .type = integer, .value = lir::Constant{ConstantInt{.value = 1}}}});
     return ConstantRef{.constant = ConstantId{.value = 0}, .type = integer};
   }
 
   // A value of `type` the body defines once.
   auto Transient(TypeId type) -> Destination {
     return lir::Transient{
-        .value = fn.values.Add(
-            Local{.name = "t", .type = type, .kind = LocalKind::kTemp})};
+        .value = fn.locals.Add(
+            LocalDecl{.name = "t", .type = type, .kind = LocalKind::kValue})};
   }
 
   void VerifyRunning(Instr instr) {
-    fn.blocks.push_back(
+    fn.blocks.Add(
         BasicBlock{
             .instrs = {std::move(instr)},
             .terminator = Terminator{.data = ReturnTerm{}}});
-    unit.functions.Add(FunctionAttributes{}, std::move(fn));
+    unit.functions.Add(FunctionDecl{.name = "f"}, std::move(fn));
     Verify(unit);
   }
 };
 
-auto PlaceOf(ValueId local) -> Place {
+auto PlaceOf(LocalId local) -> Place {
   return Place{.base = Use{.value = local}, .chain = {}};
 }
 
@@ -235,16 +247,8 @@ TEST(LirVerifyTest, AValueIsBuiltPartByPartInStorageHoldingNothingYet) {
 // is initialized there or in any part of it; a value is built there anew only
 // by ending the one it holds in the same statement.
 TEST(LirVerifyTest, AValueIsBuiltWhereAParameterPointsOnlyInPlaceOfOne) {
-  const auto pointed = [](PairBody& body) {
-    const TypeId to_pair = body.unit.types.Intern(
-        Type{PointerType{
-            .pointee = body.pair,
-            .ownership = PointerOwnership::kBorrowed,
-            .mutability = support::Mutability::kMutable}});
-    const ValueId at = body.fn.values.Add(
-        Local{.name = "at", .type = to_pair, .kind = LocalKind::kParam});
-    body.fn.params.push_back(at);
-    return Place{.base = Use{.value = at}, .chain = {DerefProjection{}}};
+  const auto pointed = [](const PairBody& body) {
+    return Place{.base = Use{.value = body.at}, .chain = {DerefProjection{}}};
   };
 
   PairBody initialized;
@@ -285,22 +289,19 @@ TEST(LirVerifyTest, AValueIsBuiltWhereAParameterPointsOnlyInPlaceOfOne) {
 // nothing yet and the tag names one of the type's own members; tagging a union
 // already there would overwrite the member it holds without ending it.
 TEST(LirVerifyTest, AUnionIsTaggedOnlyInEmptyStorageWithAMemberItHas) {
-  // A body tagging a union, at `member`, in a slot or where a parameter points.
+  // A body tagging a union, at `member`, in a slot or where an address points.
   const auto tagging = [](std::uint32_t member, bool in_a_slot,
                           const std::string& because) {
     PairBody body;
     const TypeId union_type = body.RecordOfTwo(RecordKind::kTaggedUnion);
-    Place place = PlaceOf(body.fn.values.Add(
-        Local{.name = "u", .type = union_type, .kind = LocalKind::kPlace}));
+    Place place = PlaceOf(body.fn.locals.Add(
+        LocalDecl{.name = "u", .type = union_type, .kind = LocalKind::kPlace}));
     if (!in_a_slot) {
-      const TypeId to_union = body.unit.types.Intern(
-          Type{PointerType{
-              .pointee = union_type,
-              .ownership = PointerOwnership::kBorrowed,
-              .mutability = support::Mutability::kMutable}});
-      const ValueId at = body.fn.values.Add(
-          Local{.name = "at", .type = to_union, .kind = LocalKind::kParam});
-      body.fn.params.push_back(at);
+      const LocalId at = body.fn.locals.Add(
+          LocalDecl{
+              .name = "to_union",
+              .type = body.AddressOf(union_type),
+              .kind = LocalKind::kValue});
       place = Place{.base = Use{.value = at}, .chain = {DerefProjection{}}};
     }
     const Instr tag{
@@ -323,8 +324,8 @@ TEST(LirVerifyTest, AUnionIsTaggedOnlyInEmptyStorageWithAMemberItHas) {
 TEST(LirVerifyTest, ATagIsReadOnlyOfATaggedUnion) {
   PairBody body;
   const TypeId structure = body.RecordOfTwo(RecordKind::kStruct);
-  const ValueId held = body.fn.values.Add(
-      Local{.name = "s", .type = structure, .kind = LocalKind::kPlace});
+  const LocalId held = body.fn.locals.Add(
+      LocalDecl{.name = "s", .type = structure, .kind = LocalKind::kPlace});
   ExpectRefused(
       body,
       Instr{
@@ -333,6 +334,198 @@ TEST(LirVerifyTest, ATagIsReadOnlyOfATaggedUnion) {
                   .destination = body.Transient(body.integer),
                   .value = DiscriminantInstr{.place = PlaceOf(held)}}},
       "no tagged union");
+}
+
+// An operator computes over two values of one type, which is the type of what
+// it answers unless it compares: two machine integers of one width and
+// different signedness are one type below this layer, so nothing after it tells
+// which of the two an ordering or a shift was meant at. An address is the
+// exception, moved by a count of any machine integer type.
+TEST(LirVerifyTest, AnOperatorComputesOverValuesOfOneType) {
+  const auto computing = [](BinaryOp op, auto&& types_of,
+                            const std::string& because) {
+    PairBody body;
+    const TypeId other = body.unit.types.Intern(
+        Type{MachineIntType{
+            .width = MachineIntWidth::k32,
+            .signedness = Signedness::kUnsigned}});
+    const auto [lhs, rhs, answered] = types_of(body, other);
+    const auto value_of = [&](TypeId type) {
+      return Use{
+          .value = body.fn.locals.Add(
+              LocalDecl{.name = "v", .type = type, .kind = LocalKind::kValue})};
+    };
+    const Instr computed{
+        .data = AssignInstr{
+            .destination = body.Transient(answered),
+            .value = BinaryInstr{
+                .op = op, .lhs = value_of(lhs), .rhs = value_of(rhs)}}};
+    if (because.empty()) {
+      EXPECT_NO_THROW(body.VerifyRunning(computed));
+    } else {
+      ExpectRefused(body, computed, because);
+    }
+  };
+  computing(
+      BinaryOp::kAdd,
+      [](PairBody& body, TypeId) {
+        return std::tuple{body.integer, body.integer, body.integer};
+      },
+      "");
+  computing(
+      BinaryOp::kShr,
+      [](PairBody& body, TypeId other) {
+        return std::tuple{body.integer, other, body.integer};
+      },
+      "values of two types");
+  computing(
+      BinaryOp::kLessThan,
+      [](PairBody& body, TypeId other) {
+        return std::tuple{
+            body.integer, other,
+            body.unit.types.Intern(Type{MachineBoolType{}})};
+      },
+      "values of two types");
+  computing(
+      BinaryOp::kAdd,
+      [](PairBody& body, TypeId other) {
+        return std::tuple{body.integer, body.integer, other};
+      },
+      "another type than the values it computes over");
+  computing(
+      BinaryOp::kAdd,
+      [](PairBody& body, TypeId other) {
+        const TypeId address = body.AddressOf(body.integer);
+        return std::tuple{address, other, address};
+      },
+      "");
+}
+
+// A switch transfers on a machine integer, and names each value once: which of
+// two targets a value named twice goes to is stated nowhere.
+TEST(LirVerifyTest, ASwitchNamesEachValueOnce) {
+  const auto switching = [](std::int64_t second, bool on_an_integer,
+                            const std::string& because) {
+    PairBody body;
+    constexpr BlockId kDone{.value = 1};
+    body.fn.blocks.Add(
+        BasicBlock{
+            .instrs = {},
+            .terminator = Terminator{
+                .data = SwitchTerm{
+                    .discriminant =
+                        Use{.value = on_an_integer ? body.x : body.at},
+                    .targets =
+                        {SwitchTarget{.value = 1, .target = kDone},
+                         SwitchTarget{.value = second, .target = kDone}},
+                    .otherwise = kDone}}});
+    body.fn.blocks.Add(
+        BasicBlock{
+            .instrs = {}, .terminator = Terminator{.data = ReturnTerm{}}});
+    body.unit.functions.Add(FunctionDecl{.name = "f"}, std::move(body.fn));
+    if (because.empty()) {
+      EXPECT_NO_THROW(Verify(body.unit));
+      return;
+    }
+    try {
+      Verify(body.unit);
+      ADD_FAILURE() << "the verifier accepted it";
+    } catch (const InternalError& error) {
+      EXPECT_NE(std::string(error.what()).find(because), std::string::npos)
+          << error.what();
+    }
+  };
+  switching(2, true, "");
+  switching(1, true, "names the value 1 twice");
+  switching(2, false, "something other than a machine integer");
+}
+
+// A branch goes one of two ways, so a value of more than two says nothing of
+// which.
+TEST(LirVerifyTest, ABranchIsTakenOnAMachineBoolean) {
+  const auto branching = [](Type type, const std::string& because) {
+    PairBody body;
+    constexpr BlockId kDone{.value = 1};
+    body.fn.blocks.Add(
+        BasicBlock{
+            .instrs = {},
+            .terminator = Terminator{
+                .data = CondBranchTerm{
+                    .condition =
+                        ConstOperand{
+                            .value = {ConstantInt{.value = 1}},
+                            .type = body.unit.types.Intern(std::move(type))},
+                    .if_true = kDone,
+                    .if_false = kDone}}});
+    body.fn.blocks.Add(
+        BasicBlock{
+            .instrs = {}, .terminator = Terminator{.data = ReturnTerm{}}});
+    body.unit.functions.Add(FunctionDecl{.name = "f"}, std::move(body.fn));
+    if (because.empty()) {
+      EXPECT_NO_THROW(Verify(body.unit));
+      return;
+    }
+    try {
+      Verify(body.unit);
+      ADD_FAILURE() << "the verifier accepted it";
+    } catch (const InternalError& error) {
+      EXPECT_NE(std::string(error.what()).find(because), std::string::npos)
+          << error.what();
+    }
+  };
+  branching(Type{MachineBoolType{}}, "");
+  branching(
+      Type{MachineIntType{
+          .width = MachineIntWidth::k32, .signedness = Signedness::kSigned}},
+      "something other than a machine boolean");
+}
+
+// A constant is laid out by the type it is stated at, so one of another kind
+// would be data that means something else, whether it is an operand, a part of
+// a structure or data of the unit.
+TEST(LirVerifyTest, AConstantIsStatedAtATypeItIsAValueOf) {
+  const auto stating = [](auto&& type_of, Constant value,
+                          const std::string& because) {
+    for (const bool as_an_operand : {true, false}) {
+      PairBody body;
+      const TypeId type = type_of(body);
+      Instr instr{.data = BeginStorageInstr{.place = PlaceOf(body.other)}};
+      if (as_an_operand) {
+        instr.data = AssignInstr{
+            .destination = body.Transient(type),
+            .value = UseInstr{
+                .operand = ConstOperand{.value = value, .type = type}}};
+      } else {
+        body.unit.constants = base::Translation<ConstantId, ConstantDecl>(
+            1, {ConstantDecl{.type = type, .value = value}});
+      }
+      if (because.empty()) {
+        EXPECT_NO_THROW(body.VerifyRunning(std::move(instr)));
+      } else {
+        ExpectRefused(body, std::move(instr), because);
+      }
+    }
+  };
+  const auto integer = [](PairBody& body) { return body.integer; };
+  const auto pair = [](PairBody& body) { return body.pair; };
+  const auto text = [](PairBody& body) {
+    return body.unit.types.Intern(Type{MachineCStringType{}});
+  };
+  const auto string = [](PairBody& body) {
+    return body.unit.types.Intern(
+        Type{LibraryType{.decl = support::LibraryDecl::kString, .args = {}}});
+  };
+  const Constant one{ConstantInt{.value = 1}};
+  const Constant characters{ConstantPointer{.to = TextReferent{.text = "a"}}};
+  stating(integer, one, "");
+  stating(text, characters, "");
+  stating(string, characters, "an address");
+  stating(integer, characters, "an address");
+  stating(integer, {ConstantFloating{.value = 1.0}}, "a floating-point value");
+  stating(integer, {ConstantNull{}}, "a null");
+  stating(pair, {ConstantRecord{.parts = {one, one}}}, "");
+  stating(pair, {ConstantRecord{.parts = {one}}}, "another shape");
+  stating(pair, {ConstantRecord{.parts = {one, characters}}}, "an address");
 }
 
 // A call of a function of the unit states what the function takes and answers,
@@ -345,12 +538,10 @@ TEST(LirVerifyTest, ACallStatesWhatTheFunctionItEntersTakesAndAnswers) {
                           const std::string& because) {
     PairBody body;
     Function callee;
-    callee.name = "callee";
     callee.result_type = body.pair;
-    callee.params.push_back(callee.values.Add(
-        Local{.name = "p", .type = body.integer, .kind = LocalKind::kParam}));
+    callee.AddArg("p", body.integer);
     const FunctionId called = body.unit.functions.Add(
-        FunctionAttributes{.can_unwind = false}, std::move(callee));
+        FunctionDecl{.name = "callee", .can_unwind = false}, std::move(callee));
     const Instr call{
         .data = AssignInstr{
             .destination = body.Transient(answered_of(body)),
@@ -391,18 +582,17 @@ TEST(LirVerifyTest, OnlyAReceiverMeetsAnAddressOfAnotherClass) {
     PairBody body;
     const auto [first, second, first_handed, second_handed] = types_of(body);
     Function callee;
-    callee.name = "callee";
     callee.result_type = body.unit.types.Intern(Type{VoidType{}});
-    callee.params.push_back(callee.values.Add(
-        Local{.name = "a", .type = first, .kind = LocalKind::kParam}));
-    callee.params.push_back(callee.values.Add(
-        Local{.name = "b", .type = second, .kind = LocalKind::kParam}));
+    callee.AddArg("a", first);
+    callee.AddArg("b", second);
     const FunctionId called = body.unit.functions.Add(
-        FunctionAttributes{.can_unwind = false}, std::move(callee));
-    const ValueId one = body.fn.values.Add(
-        Local{.name = "p", .type = first_handed, .kind = LocalKind::kParam});
-    const ValueId other = body.fn.values.Add(
-        Local{.name = "q", .type = second_handed, .kind = LocalKind::kParam});
+        FunctionDecl{.name = "callee", .can_unwind = false}, std::move(callee));
+    const LocalId one = body.fn.locals.Add(
+        LocalDecl{
+            .name = "p", .type = first_handed, .kind = LocalKind::kValue});
+    const LocalId other = body.fn.locals.Add(
+        LocalDecl{
+            .name = "q", .type = second_handed, .kind = LocalKind::kValue});
     const Instr call{
         .data = AssignInstr{
             .destination = body.Transient(body.fn.result_type),
@@ -489,8 +679,16 @@ constexpr auto TerminatorOf(BlockId id) -> source::SpanId {
       .owner = {.value = 0}, .local_id = {.value = (2 * id.value) + 2}};
 }
 
-// A unit holding a body of `blocks`, declared as `caller` says, and a callee
-// with no body of its own declared as `callee_attributes` says, whose function
+// Whether a function is declared to be unwound out of.
+enum class Unwinds : std::uint8_t { kNever, kMayUnwind };
+
+auto Declared(std::string name, Unwinds unwinds) -> FunctionDecl {
+  return FunctionDecl{
+      .name = std::move(name), .can_unwind = unwinds == Unwinds::kMayUnwind};
+}
+
+// A unit holding a body of `blocks`, which unwinds as `caller` says, and a
+// callee whose own body holds nothing, which unwinds as it is made to and which
 // the body's calls name.
 struct UnwindingBody {
   CompilationUnit unit;
@@ -498,12 +696,15 @@ struct UnwindingBody {
   FunctionId callee;
   Function body;
 
-  explicit UnwindingBody(FunctionAttributes callee_attributes) {
+  explicit UnwindingBody(Unwinds callee_unwinds) {
     void_type = unit.types.Intern(Type{VoidType{}});
-    Function declared;
-    declared.name = "callee";
-    declared.result_type = void_type;
-    callee = unit.functions.Add(callee_attributes, std::move(declared));
+    Function empty;
+    empty.result_type = void_type;
+    empty.blocks.Add(
+        BasicBlock{
+            .instrs = {}, .terminator = Terminator{.data = ReturnTerm{}}});
+    callee = unit.functions.Add(
+        Declared("callee", callee_unwinds), std::move(empty));
   }
 
   [[nodiscard]] auto Call() const -> CallInstr {
@@ -513,8 +714,9 @@ struct UnwindingBody {
   // A value answering nothing the body defines once.
   auto Transient() -> Destination {
     return lir::Transient{
-        .value = body.values.Add(
-            Local{.name = "t", .type = void_type, .kind = LocalKind::kTemp})};
+        .value = body.locals.Add(
+            LocalDecl{
+                .name = "t", .type = void_type, .kind = LocalKind::kValue})};
   }
 
   // A call as an instruction, answering nothing.
@@ -539,8 +741,7 @@ struct UnwindingBody {
         .is_cleanup = false};
   }
 
-  void Verify(FunctionAttributes caller, std::vector<BasicBlock> blocks) {
-    body.name = "f";
+  void Verify(Unwinds caller, std::vector<BasicBlock> blocks) {
     body.span = kDeclared;
     body.result_type = void_type;
     for (std::uint32_t at = 0; at < blocks.size(); ++at) {
@@ -549,17 +750,17 @@ struct UnwindingBody {
         instr.span = InstructionsOf(BlockId{at});
       }
       block.terminator.span = TerminatorOf(BlockId{at});
+      body.blocks.Add(std::move(block));
     }
-    body.blocks = std::move(blocks);
-    unit.functions.Add(caller, std::move(body));
+    unit.functions.Add(Declared("f", caller), std::move(body));
     lir::Verify(unit);
+    lir::VerifyStorage(unit);
   }
 };
 
 void ExpectRefusedUnwinding(
-    UnwindingBody& unwinding, FunctionAttributes caller,
-    std::vector<BasicBlock> blocks, std::string_view because,
-    source::SpanId where) {
+    UnwindingBody& unwinding, Unwinds caller, std::vector<BasicBlock> blocks,
+    std::string_view because, source::SpanId where) {
   try {
     unwinding.Verify(caller, std::move(blocks));
     FAIL() << "the verifier accepted it";
@@ -591,25 +792,24 @@ auto Resuming() -> BasicBlock {
 // is unwinding passing through a body that owes nothing.
 TEST(LirVerifyTest, AFunctionDeclaredNotToUnwindLetsNoUnwindingOut) {
   {
-    UnwindingBody unwinding(FunctionAttributes{.can_unwind = true});
+    UnwindingBody unwinding(Unwinds::kMayUnwind);
     EXPECT_NO_THROW(unwinding.Verify(
-        FunctionAttributes{.can_unwind = true},
-        {Returning({unwinding.CallInstruction()})}));
+        Unwinds::kMayUnwind, {Returning({unwinding.CallInstruction()})}));
   }
   {
-    UnwindingBody unwinding(FunctionAttributes{.can_unwind = true});
+    UnwindingBody unwinding(Unwinds::kMayUnwind);
     std::vector<BasicBlock> blocks{Returning({unwinding.CallInstruction()})};
     ExpectRefusedUnwinding(
-        unwinding, FunctionAttributes{.can_unwind = false}, std::move(blocks),
-        "declared not to unwind", InstructionsOf(BlockId{0}));
+        unwinding, Unwinds::kNever, std::move(blocks), "declared not to unwind",
+        InstructionsOf(BlockId{0}));
   }
   {
-    UnwindingBody unwinding(FunctionAttributes{.can_unwind = true});
+    UnwindingBody unwinding(Unwinds::kMayUnwind);
     std::vector<BasicBlock> blocks{
         unwinding.Invoking(BlockId{1}, BlockId{2}), Returning({}), Resuming()};
     ExpectRefusedUnwinding(
-        unwinding, FunctionAttributes{.can_unwind = false}, std::move(blocks),
-        "declared not to unwind", TerminatorOf(BlockId{2}));
+        unwinding, Unwinds::kNever, std::move(blocks), "declared not to unwind",
+        TerminatorOf(BlockId{2}));
   }
 }
 
@@ -619,18 +819,18 @@ TEST(LirVerifyTest, AFunctionDeclaredNotToUnwindLetsNoUnwindingOut) {
 // can be unwound out of.
 TEST(LirVerifyTest, ACleanupLeavesOnlyByRunningToItsEnd) {
   {
-    UnwindingBody unwinding(FunctionAttributes{.can_unwind = true});
+    UnwindingBody unwinding(Unwinds::kMayUnwind);
     Instr call = unwinding.CallInstruction();
     std::vector<BasicBlock> blocks{BasicBlock{
         .instrs = {std::move(call)},
         .terminator = Terminator{.data = UnwindResumeTerm{}},
         .is_cleanup = true}};
     ExpectRefusedUnwinding(
-        unwinding, FunctionAttributes{.can_unwind = true}, std::move(blocks),
+        unwinding, Unwinds::kMayUnwind, std::move(blocks),
         "reached only by unwinding calls", InstructionsOf(BlockId{0}));
   }
   {
-    UnwindingBody unwinding(FunctionAttributes{.can_unwind = true});
+    UnwindingBody unwinding(Unwinds::kMayUnwind);
     std::vector<BasicBlock> blocks{
         BasicBlock{
             .instrs = {},
@@ -638,16 +838,16 @@ TEST(LirVerifyTest, ACleanupLeavesOnlyByRunningToItsEnd) {
             .is_cleanup = false},
         Resuming()};
     ExpectRefusedUnwinding(
-        unwinding, FunctionAttributes{.can_unwind = true}, std::move(blocks),
+        unwinding, Unwinds::kMayUnwind, std::move(blocks),
         "control passes between", TerminatorOf(BlockId{0}));
   }
   {
-    UnwindingBody unwinding(FunctionAttributes{.can_unwind = false});
+    UnwindingBody unwinding(Unwinds::kNever);
     std::vector<BasicBlock> blocks{
         unwinding.Invoking(BlockId{1}, BlockId{2}), Returning({}), Resuming()};
     ExpectRefusedUnwinding(
-        unwinding, FunctionAttributes{.can_unwind = true}, std::move(blocks),
-        "its callee cannot", TerminatorOf(BlockId{0}));
+        unwinding, Unwinds::kMayUnwind, std::move(blocks), "its callee cannot",
+        TerminatorOf(BlockId{0}));
   }
 }
 
@@ -655,14 +855,13 @@ TEST(LirVerifyTest, ACleanupLeavesOnlyByRunningToItsEnd) {
 // an ordinary block, while what is not taken goes on in a block reached only by
 // unwinding.
 TEST(LirVerifyTest, UnwindingIsTakenOnlyOnAWayOutByUnwinding) {
-  const FunctionAttributes may_unwind{.can_unwind = true};
   // Block 0 calls, returning to 1 and unwinding to `unwind`; block 2 is the
   // taking point, marked as `taken_in_cleanup` says; block 3 goes on
   // unwinding out of the body.
   const auto verifying = [&](bool taken_in_cleanup, BlockId unwind,
                              BlockId then, BlockId otherwise,
                              std::string_view because) {
-    UnwindingBody unwinding(may_unwind);
+    UnwindingBody unwinding(Unwinds::kMayUnwind);
     std::vector<BasicBlock> blocks;
     blocks.push_back(unwinding.Invoking(BlockId{1}, unwind));
     blocks.push_back(Returning({}));
@@ -679,10 +878,10 @@ TEST(LirVerifyTest, UnwindingIsTakenOnlyOnAWayOutByUnwinding) {
             .is_cleanup = taken_in_cleanup});
     blocks.push_back(Resuming());
     if (because.empty()) {
-      EXPECT_NO_THROW(unwinding.Verify(may_unwind, std::move(blocks)));
+      EXPECT_NO_THROW(unwinding.Verify(Unwinds::kMayUnwind, std::move(blocks)));
     } else {
       ExpectRefusedUnwinding(
-          unwinding, may_unwind, std::move(blocks), because,
+          unwinding, Unwinds::kMayUnwind, std::move(blocks), because,
           TerminatorOf(BlockId{2}));
     }
   };
@@ -692,6 +891,193 @@ TEST(LirVerifyTest, UnwindingIsTakenOnlyOnAWayOutByUnwinding) {
       true, BlockId{2}, BlockId{1}, BlockId{1}, "what is not taken goes on");
   verifying(
       false, BlockId{3}, BlockId{1}, BlockId{3}, "taken somewhere other than");
+}
+
+auto GoingTo(BlockId target, std::vector<Instr> instrs) -> BasicBlock {
+  return BasicBlock{
+      .instrs = std::move(instrs),
+      .terminator = Terminator{.data = BranchTerm{.target = target}},
+      .is_cleanup = false};
+}
+
+auto InUse(LocalId local) -> Instr {
+  return Instr{
+      .data = StorageInstr{.op = StorageInstr::Op::kLive, .of = local}};
+}
+
+auto OutOfUse(LocalId local) -> Instr {
+  return Instr{
+      .data = StorageInstr{.op = StorageInstr::Op::kDead, .of = local}};
+}
+
+auto Begun(LocalId local) -> Instr {
+  return Instr{.data = BeginStorageInstr{.place = PlaceOf(local)}};
+}
+
+auto Ended(LocalId local) -> Instr {
+  return Instr{.data = EndStorageInstr{.place = PlaceOf(local)}};
+}
+
+// What follows runs on each way control can take, so each case is a graph: the
+// blocks a body with one variable has, in order, given that variable.
+using BlocksOver =
+    std::function<std::vector<BasicBlock>(UnwindingBody&, LocalId)>;
+
+auto OneVariable(UnwindingBody& body) -> LocalId {
+  return body.body.locals.Add(
+      LocalDecl{
+          .name = "v", .type = body.void_type, .kind = LocalKind::kPlace});
+}
+
+// A block testing a constant and going to one of two others.
+auto Choosing(
+    const UnwindingBody& body, BlockId if_true, BlockId if_false,
+    std::vector<Instr> instrs) -> BasicBlock {
+  return BasicBlock{
+      .instrs = std::move(instrs),
+      .terminator =
+          Terminator{
+              .data =
+                  CondBranchTerm{
+                      .condition =
+                          ConstOperand{
+                              .value = {ConstantInt{.value = 1}},
+                              .type = body.unit.types.Intern(
+                                  Type{MachineBoolType{}})},
+                      .if_true = if_true,
+                      .if_false = if_false}},
+      .is_cleanup = false};
+}
+
+// A variable begun where its declaration is reached and ended on every way out
+// of its block (LRM 6.21) passes, whichever way control goes: round a loop
+// declaring it, over one arm of a branch declaring it, or out by unwinding,
+// where its bytes end with the frame and nothing says so.
+TEST(LirVerifyTest, AVariableEndedOnEveryWayOutPasses) {
+  const std::vector<std::pair<std::string_view, BlocksOver>> bodies{
+      {"a loop",
+       [](UnwindingBody& body, LocalId v) {
+         return std::vector<BasicBlock>{
+             GoingTo(BlockId{1}, {}),
+             Choosing(
+                 body, BlockId{1}, BlockId{2},
+                 {InUse(v), Begun(v), Ended(v), OutOfUse(v)}),
+             Returning({})};
+       }},
+      {"one arm",
+       [](UnwindingBody& body, LocalId v) {
+         return std::vector<BasicBlock>{
+             Choosing(body, BlockId{1}, BlockId{2}, {}),
+             GoingTo(BlockId{2}, {InUse(v), Begun(v), Ended(v), OutOfUse(v)}),
+             Returning({})};
+       }},
+      {"unwinding", [](UnwindingBody& body, LocalId v) {
+         BasicBlock calling = body.Invoking(BlockId{1}, BlockId{2});
+         calling.instrs = {InUse(v), Begun(v)};
+         BasicBlock cleanup = Resuming();
+         cleanup.instrs = {Ended(v)};
+         return std::vector<BasicBlock>{
+             std::move(calling), Returning({Ended(v), OutOfUse(v)}),
+             std::move(cleanup)};
+       }}};
+  for (const auto& [what, blocks] : bodies) {
+    UnwindingBody body(Unwinds::kMayUnwind);
+    const LocalId v = OneVariable(body);
+    std::vector<BasicBlock> built = blocks(body, v);
+    EXPECT_NO_THROW(body.Verify(Unwinds::kMayUnwind, std::move(built))) << what;
+  }
+}
+
+// One way through a body that breaks the pairing is refused, whatever the
+// others do, and is reported where it breaks.
+TEST(LirVerifyTest, AWayThatBreaksAVariablesPairingIsRefused) {
+  struct Refused {
+    BlocksOver blocks;
+    std::string_view because;
+    source::SpanId where;
+  };
+  const std::vector<Refused> bodies{
+      // Left by a return with the variable still there.
+      {.blocks =
+           [](UnwindingBody&, LocalId v) {
+             return std::vector<BasicBlock>{Returning({InUse(v), Begun(v)})};
+           },
+       .because = "leaves the body",
+       .where = TerminatorOf(BlockId{0})},
+      // Left by unwinding with the variable still there.
+      {.blocks =
+           [](UnwindingBody& body, LocalId v) {
+             BasicBlock calling = body.Invoking(BlockId{1}, BlockId{2});
+             calling.instrs = {InUse(v), Begun(v)};
+             return std::vector<BasicBlock>{
+                 std::move(calling), Returning({Ended(v)}), Resuming()};
+           },
+       .because = "leaves the body",
+       .where = TerminatorOf(BlockId{2})},
+      // Left by a call with nothing on the way out to end the variable.
+      {.blocks =
+           [](UnwindingBody& body, LocalId v) {
+             return std::vector<BasicBlock>{Returning(
+                 {InUse(v), Begun(v), body.CallInstruction(), Ended(v)})};
+           },
+       .because = "leaves the body",
+       .where = InstructionsOf(BlockId{0})},
+      // Ended on one arm of a branch and not on the other.
+      {.blocks =
+           [](UnwindingBody& body, LocalId v) {
+             return std::vector<BasicBlock>{
+                 Choosing(body, BlockId{1}, BlockId{2}, {InUse(v), Begun(v)}),
+                 GoingTo(BlockId{2}, {Ended(v)}), Returning({})};
+           },
+       .because = "one way to a block and not on another",
+       .where = TerminatorOf(BlockId{1})},
+      {.blocks =
+           [](UnwindingBody&, LocalId v) {
+             return std::vector<BasicBlock>{
+                 Returning({InUse(v), Begun(v), Ended(v), Ended(v)})};
+           },
+       .because = "that has not begun",
+       .where = InstructionsOf(BlockId{0})},
+      {.blocks =
+           [](UnwindingBody&, LocalId v) {
+             return std::vector<BasicBlock>{
+                 Returning({InUse(v), Begun(v), Begun(v), Ended(v)})};
+           },
+       .because = "begun while it is there",
+       .where = InstructionsOf(BlockId{0})},
+      // Named after its end, and after its bytes went out of use on one of two
+      // ways to where it is named.
+      {.blocks =
+           [](UnwindingBody& body, LocalId v) {
+             return std::vector<BasicBlock>{Returning(
+                 {InUse(v), Begun(v), Ended(v),
+                  Instr{
+                      .data = AssignInstr{
+                          .destination = body.Transient(),
+                          .value = LoadInstr{.place = PlaceOf(v)}}}})};
+           },
+       .because = "that has not begun",
+       .where = InstructionsOf(BlockId{0})},
+      {.blocks =
+           [](UnwindingBody& body, LocalId v) {
+             return std::vector<BasicBlock>{
+                 Choosing(body, BlockId{1}, BlockId{2}, {InUse(v)}),
+                 GoingTo(BlockId{2}, {OutOfUse(v)}),
+                 Returning({Instr{
+                     .data = AssignInstr{
+                         .destination = body.Transient(),
+                         .value = LoadInstr{.place = PlaceOf(v)}}}})};
+           },
+       .because = "no storage in use",
+       .where = InstructionsOf(BlockId{2})}};
+  for (const Refused& refused : bodies) {
+    UnwindingBody body(Unwinds::kMayUnwind);
+    const LocalId v = OneVariable(body);
+    std::vector<BasicBlock> built = refused.blocks(body, v);
+    ExpectRefusedUnwinding(
+        body, Unwinds::kMayUnwind, std::move(built), refused.because,
+        refused.where);
+  }
 }
 
 // A type's default is reached through what the type is told to the library by,
@@ -707,12 +1093,11 @@ TEST(LirVerifyTest, ATypesDefaultAnswersAValueOfThatType) {
       Type{MachineIntType{
           .width = MachineIntWidth::k64, .signedness = Signedness::kSigned}});
   Function fn;
-  fn.name = "default";
   fn.result_type = other;
-  fn.blocks.push_back(
+  fn.blocks.Add(
       BasicBlock{.instrs = {}, .terminator = Terminator{.data = ReturnTerm{}}});
   const FunctionId function =
-      unit.functions.Add(FunctionAttributes{}, std::move(fn));
+      unit.functions.Add(FunctionDecl{.name = "default"}, std::move(fn));
   unit.type_operations.emplace(
       TypeOperation{.type = integer, .answers = default_value}, function);
   try {
@@ -725,10 +1110,26 @@ TEST(LirVerifyTest, ATypesDefaultAnswersAValueOfThatType) {
   }
 }
 
+// An argument is known by where it stands among a body's locals, so none comes
+// after a local of the body's own, and a position past the last names none.
+TEST(LirFunctionTest, ArgumentsLeadTheLocals) {
+  Function fn;
+  const LocalId first = fn.AddArg("a", TypeId{0});
+  const LocalId second = fn.AddArg("b", TypeId{1});
+  const LocalId own = fn.locals.Add(
+      LocalDecl{.name = "t", .type = TypeId{0}, .kind = LocalKind::kValue});
+  EXPECT_EQ(fn.Arg(0), first);
+  EXPECT_EQ(fn.Arg(1), second);
+  EXPECT_TRUE(fn.IsArg(second));
+  EXPECT_FALSE(fn.IsArg(own));
+  EXPECT_THROW(std::ignore = fn.Arg(2), InternalError);
+  EXPECT_THROW(fn.AddArg("late", TypeId{0}), InternalError);
+}
+
 // A unit leaves here complete, so a call naming a function reaches a body.
 TEST(LirVerifyTest, EveryFunctionDeclaredIsDefined) {
   CompilationUnit unit;
-  unit.functions.Declare(FunctionAttributes{});
+  unit.functions.Declare(FunctionDecl{.name = "f"});
   try {
     Verify(unit);
     FAIL() << "a declared function with no body passed";

@@ -6,7 +6,6 @@
 // statement, and whether an arm carries anything to run.
 
 #include <optional>
-#include <string>
 
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/procedural_body.hpp"
@@ -37,11 +36,11 @@ void AppendDefaultReport(
     -> bool;
 
 auto LowerAssertStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::AssertStmt& a) -> diag::Result<mir::Stmt>;
+    ProcessLowerer& process, WalkFrame frame, const hir::AssertStmt& a)
+    -> diag::Result<mir::Stmt>;
 
 auto LowerCoverStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::CoverStmt& c) -> diag::Result<mir::Stmt>;
+    ProcessLowerer& process, WalkFrame frame, const hir::CoverStmt& c)
+    -> diag::Result<mir::Stmt>;
 
 }  // namespace lyra::lowering::hir_to_mir

@@ -1,6 +1,5 @@
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 
-#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -20,7 +19,6 @@
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
-#include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type.hpp"
 #include "lyra/source/span_id.hpp"
@@ -30,28 +28,16 @@
 
 namespace lyra::lowering::hir_to_mir {
 
-auto BuildCurrentRuntimeCallExpr(const mir::CompilationUnit& unit)
-    -> mir::Expr {
-  return mir::MakeCurrentRuntimeCallExpr(unit.builtins.effects);
-}
-
 void AppendRuntimeEffectStmt(
     const UnitLowerer& unit_lowerer, mir::Builder block,
     support::BuiltinFn entry, std::vector<mir::ExprId> operands) {
-  std::vector<mir::ExprId> arguments;
-  arguments.reserve(operands.size() + 1);
-  arguments.push_back(
-      block.Add(BuildCurrentRuntimeCallExpr(unit_lowerer.Unit())));
-  arguments.insert(arguments.end(), operands.begin(), operands.end());
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
   block.AppendStmt(
       mir::ExprStmt{
           .expr = block.Add(
-              mir::Expr{
-                  .data =
-                      mir::CallExpr{
-                          .callee = mir::Direct{.target = entry},
-                          .arguments = std::move(arguments)},
-                  .type = unit_lowerer.Unit().builtins.void_type})});
+              mir::MakeRuntimeCall(
+                  unit, block, mir::Direct{.target = entry},
+                  std::move(operands), unit.builtins.void_type))});
 }
 
 namespace {
@@ -90,8 +76,8 @@ void WrapInNamespaceStaticInitExtent(
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Block extent;
   mir::Builder extent_builder(extent, source::SpanId{});
-  const mir::ExprId name = extent_builder.Add(
-      mir::MakeStringLiteral(unit.builtins.machine_c_string, unit.name));
+  const mir::ExprId name =
+      extent_builder.Add(mir::MakeStringLiteral(unit, unit.name));
   AppendRuntimeEffectStmt(
       unit_lowerer, extent_builder,
       support::BuiltinFn::kEnterNamespaceStaticInit, {name});
@@ -112,29 +98,21 @@ void RunDeferredBodyOnNoThread(
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder outer = outer_frame.Builder();
   const mir::ExprId taken = outer.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee =
-                      mir::Direct{
-                          .target = support::BuiltinFn::kTakeNoThreadContext},
-                  .arguments = {outer.Add(BuildCurrentRuntimeCallExpr(unit))}},
-          .type = unit.builtins.no_thread_context});
+      mir::MakeRuntimeCall(
+          unit, outer,
+          mir::Direct{.target = support::BuiltinFn::kTakeNoThreadContext}, {},
+          unit.builtins.no_thread_context));
   const mir::ExprId in_body =
       SnapshotValueIntoClosure(unit_lowerer, outer_frame, closure, taken);
   mir::Builder body = closure.Body();
   body.AppendStmt(
       mir::ExprStmt{
           .expr = body.Add(
-              mir::Expr{
-                  .data =
-                      mir::CallExpr{
-                          .callee =
-                              mir::Direct{
-                                  .target = support::BuiltinFn::kEnterNoThread,
-                                  .receiver = in_body},
-                          .arguments = {}},
-                  .type = unit.builtins.void_type})});
+              mir::MakeCallExpr(
+                  mir::Direct{
+                      .target = support::BuiltinFn::kEnterNoThread,
+                      .receiver = in_body},
+                  {}, unit.builtins.void_type))});
 }
 
 auto BuildParkStmt(
@@ -142,7 +120,6 @@ auto BuildParkStmt(
     -> mir::Stmt {
   const mir::CompilationUnit& unit = unit_lowerer.Unit();
   return mir::Stmt{
-      .label = std::nullopt,
       .data = mir::ExprStmt{
           .expr = block.Add(
               mir::Expr{
@@ -168,7 +145,6 @@ auto BuildAwaitStmt(
                             .types.Get(block.Get(execution).type)
                             .Get<mir::CoroutineType>();
   return mir::Stmt{
-      .label = std::nullopt,
       .data = mir::ExprStmt{
           .expr = block.Add(
               mir::Expr{
@@ -179,45 +155,28 @@ auto BuildAwaitStmt(
 auto BuildStringValueExpr(
     const mir::CompilationUnit& unit, mir::Builder block, std::string text)
     -> mir::ExprId {
-  const mir::TypeId string_type = unit.builtins.string;
-  const mir::ExprId literal = block.Add(
-      mir::Expr{
-          .data = mir::StringLiteral{.value = std::move(text)},
-          .type = string_type});
+  const mir::ExprId literal =
+      block.Add(mir::MakeStringLiteral(unit, std::move(text)));
   return block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{.callee = mir::Construct{}, .arguments = {literal}},
-          .type = string_type});
+      mir::MakeCallExpr(mir::Construct{}, {literal}, unit.builtins.string));
 }
 
 auto BuildTextExpr(
     const mir::CompilationUnit& unit, mir::Builder block, std::string text)
     -> mir::Expr {
   const mir::ExprId length = mir::BuildMachineCount(unit, block, text.size());
-  const mir::ExprId literal = block.Add(
-      mir::MakeStringLiteral(unit.builtins.machine_c_string, std::move(text)));
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee = mir::Construct{}, .arguments = {literal, length}},
-      .type = unit.builtins.byte_string};
+  const mir::ExprId literal =
+      block.Add(mir::MakeStringLiteral(unit, std::move(text)));
+  return mir::MakeCallExpr(
+      mir::Construct{}, {literal, length}, unit.builtins.byte_string);
 }
 
 auto BuildFilesCallExpr(const UnitLowerer& unit_lowerer, mir::Builder block)
     -> mir::Expr {
-  const auto& builtins = unit_lowerer.Unit().builtins;
-  const mir::ExprId runtime_id =
-      block.Add(BuildCurrentRuntimeCallExpr(unit_lowerer.Unit()));
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee =
-                  mir::Direct{
-                      .target = support::BuiltinFn::kFiles,
-                      .receiver = runtime_id},
-              .arguments = {}},
-      .type = builtins.files};
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  return mir::MakeRuntimeCall(
+      unit, block, mir::Direct{.target = support::BuiltinFn::kFiles}, {},
+      unit.builtins.files);
 }
 
 auto BuildStdoutLineCallExpr(
@@ -228,60 +187,26 @@ auto BuildStdoutLineCallExpr(
       mir::BuildMachineIntLiteral(unit, block, support::kStdoutFd);
   const mir::ExprId files_id =
       block.Add(BuildFilesCallExpr(unit_lowerer, block));
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee =
-                  mir::Direct{
-                      .target = support::BuiltinFn::kWriteln,
-                      .receiver = files_id},
-              .arguments =
-                  {fd_id, ConvertToType(
-                              unit, block, text, unit.builtins.byte_string)}},
-      .type = unit.builtins.void_type};
+  return mir::MakeCallExpr(
+      mir::Direct{.target = support::BuiltinFn::kWriteln, .receiver = files_id},
+      {fd_id, ConvertToType(unit, block, text, unit.builtins.byte_string)},
+      unit.builtins.void_type);
 }
-
-namespace {
-
-// `current_runtime().<keeper>(arguments...)`, answering the keeper of deferred
-// effects `keeper_type` points to.
-auto BuildKeeperCallExpr(
-    const UnitLowerer& unit_lowerer, mir::Builder block,
-    support::BuiltinFn keeper, std::vector<mir::ExprId> arguments,
-    mir::TypeId keeper_type) -> mir::Expr {
-  const mir::ExprId runtime_id =
-      block.Add(BuildCurrentRuntimeCallExpr(unit_lowerer.Unit()));
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee = mir::Direct{.target = keeper, .receiver = runtime_id},
-              .arguments = std::move(arguments)},
-      .type = keeper_type};
-}
-
-}  // namespace
 
 auto BuildRegionEffectsCallExpr(
     const UnitLowerer& unit_lowerer, mir::Builder block,
     support::BuiltinFn entry, std::vector<mir::ExprId> arguments) -> mir::Expr {
-  return BuildKeeperCallExpr(
-      unit_lowerer, block, entry, std::move(arguments),
-      unit_lowerer.Unit().builtins.deferred_effects_ptr);
+  const mir::CompilationUnit& unit = unit_lowerer.Unit();
+  return mir::MakeRuntimeCall(
+      unit, block, mir::Direct{.target = entry}, std::move(arguments),
+      unit.builtins.deferred_effects_ptr);
 }
 
 auto BuildDiagnosticCallExpr(
     const mir::CompilationUnit& unit, mir::Builder block) -> mir::Expr {
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee =
-                  mir::Direct{
-                      .target = support::BuiltinFn::kDiagnostic,
-                      .receiver = block.Add(
-                          mir::MakeCurrentRuntimeCallExpr(
-                              unit.builtins.effects))},
-              .arguments = {}},
-      .type = unit.builtins.diagnostic};
+  return mir::MakeRuntimeCall(
+      unit, block, mir::Direct{.target = support::BuiltinFn::kDiagnostic}, {},
+      unit.builtins.diagnostic);
 }
 
 auto BuildNameBelowInstanceExpr(
@@ -299,15 +224,11 @@ auto BuildNameBelowInstanceExpr(
   const mir::ExprId below_id =
       BuildStringValueExpr(unit, block, std::move(below));
   return block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee =
-                      mir::Direct{
-                          .target = support::BuiltinFn::kHierarchicalPathOf,
-                          .receiver = BuildObjectDeref(unit, block, instance)},
-                  .arguments = {below_id}},
-          .type = unit.builtins.string});
+      mir::MakeCallExpr(
+          mir::Direct{
+              .target = support::BuiltinFn::kHierarchicalPathOf,
+              .receiver = BuildObjectDeref(unit, block, instance)},
+          {below_id}, unit.builtins.string));
 }
 
 auto BuildHierarchicalNameExpr(
@@ -339,27 +260,17 @@ auto BuildReportCallExpr(
     return BuildToolReportCallExpr(unit, entries, diagnostic_id, text_id);
   }
   const mir::ExprId scope_id = BuildHierarchicalNameExpr(unit, frame);
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee =
-                  mir::Direct{
-                      .target = entries.design, .receiver = diagnostic_id},
-              .arguments = {text_id, scope_id}},
-      .type = unit.builtins.void_type};
+  return mir::MakeCallExpr(
+      mir::Direct{.target = entries.design, .receiver = diagnostic_id},
+      {text_id, scope_id}, unit.builtins.void_type);
 }
 
 auto BuildToolReportCallExpr(
     const mir::CompilationUnit& unit, support::ReportEntries entries,
     mir::ExprId diagnostic_id, mir::ExprId text_id) -> mir::Expr {
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee =
-                  mir::Direct{
-                      .target = entries.tool, .receiver = diagnostic_id},
-              .arguments = {text_id}},
-      .type = unit.builtins.void_type};
+  return mir::MakeCallExpr(
+      mir::Direct{.target = entries.tool, .receiver = diagnostic_id}, {text_id},
+      unit.builtins.void_type);
 }
 
 void AppendSeverityTaskStmt(
@@ -393,16 +304,9 @@ void AppendToolReportStmt(
 auto BuildTimeFormatExpr(const mir::CompilationUnit& unit, mir::Builder block)
     -> mir::ExprId {
   return block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee =
-                      mir::Direct{
-                          .target = support::BuiltinFn::kTimeFormat,
-                          .receiver =
-                              block.Add(BuildCurrentRuntimeCallExpr(unit))},
-                  .arguments = {}},
-          .type = unit.builtins.time_format});
+      mir::MakeRuntimeCall(
+          unit, block, mir::Direct{.target = support::BuiltinFn::kTimeFormat},
+          {}, unit.builtins.time_format));
 }
 
 auto BuildFormatCallExpr(
@@ -419,12 +323,9 @@ auto BuildFormatCallExpr(
     }
     std::unreachable();
   }();
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee = mir::Direct{.target = entry},
-              .arguments = {items_array, BuildTimeFormatExpr(unit, block)}},
-      .type = type};
+  return mir::MakeCallExpr(
+      mir::Direct{.target = entry},
+      {items_array, BuildTimeFormatExpr(unit, block)}, type);
 }
 
 auto ReadDelayAmount(

@@ -48,7 +48,7 @@ auto CountsOf(const CompilationUnit& unit) -> std::vector<statistics::Count> {
   }
   std::uint64_t cannot_unwind = 0;
   for (const FunctionId id : functions.Ids()) {
-    cannot_unwind += functions.Attributes(id).can_unwind ? 0 : 1;
+    cannot_unwind += functions.Declaration(id).can_unwind ? 0 : 1;
   }
 
   return {

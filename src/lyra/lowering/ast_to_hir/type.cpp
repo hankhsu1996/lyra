@@ -704,9 +704,8 @@ auto SynthesizeDefaultConstructor(
   hir::ProceduralBody body;
   // A default constructor runs nothing of its own; the class's field
   // initializers are composed into it afterwards.
-  const hir::StmtId root_stmt = body.stmts.Add(
-      hir::Stmt{
-          .label = std::nullopt, .data = hir::EmptyStmt{}, .span = class_at});
+  const hir::StmtId root_stmt =
+      body.stmts.Add(hir::Stmt{.data = hir::EmptyStmt{}, .span = class_at});
   body.root_scope = class_frame.SealScope(
       OpenProceduralScope{
           class_frame.ProceduralScopes().Declare(),
@@ -864,7 +863,6 @@ auto LowerConstraintBlockDecl(
     if (!constraints) return std::unexpected(std::move(constraints.error()));
     root_stmt = body.stmts.Add(
         hir::Stmt{
-            .label = std::nullopt,
             .data =
                 hir::ConstraintStmt{
                     .constraints =

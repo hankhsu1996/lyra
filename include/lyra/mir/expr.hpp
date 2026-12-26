@@ -935,7 +935,7 @@ struct CompilationUnit;
 
 // `callee(arguments...)`, answering `type`.
 [[nodiscard]] inline auto MakeCallExpr(
-    Direct callee, std::vector<ExprId> arguments, TypeId type) -> Expr {
+    Callee callee, std::vector<ExprId> arguments, TypeId type) -> Expr {
   return Expr{
       .data =
           CallExpr{

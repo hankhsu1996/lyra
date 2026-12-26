@@ -321,9 +321,9 @@ auto KeptForTheCall(
     const mir::CompilationUnit& unit, const WalkFrame& frame, AccessPath path)
     -> ChangedObject {
   const std::size_t lent = LendableSteps(path);
-  const std::span<const DescentStep> steps = path.descent.Steps();
+  const std::vector<DescentStep> steps = path.descent.Steps();
   AccessPath prefix{.owner = path.owner, .descent = {}};
-  for (const DescentStep& step : steps.first(lent)) {
+  for (const DescentStep& step : std::span(steps).first(lent)) {
     prefix.descent.Append(step);
   }
   AccessPath bound{
@@ -334,7 +334,7 @@ auto KeptForTheCall(
                        return MaterializedTemporary(frame, leased);
                      })),
       .descent = {}};
-  for (const DescentStep& step : steps.subspan(lent)) {
+  for (const DescentStep& step : std::span(steps).subspan(lent)) {
     bound.descent.Append(step);
   }
   if (bound.descent.empty()) {
@@ -359,7 +359,7 @@ auto LowerArrayIteratorMethod(
 
   // The array where it lies, or held as the value a computation yields for
   // the call. An ordering changes a view of storage in a copy written back once
-  // it has run (LRM 7.3, 7.4.6). A `with` clause runs the program's code while
+  // it has run (LRM 7.3, 7.4.5). A `with` clause runs the program's code while
   // the method reads the array, so one lying where the program can let go of
   // it is kept for the call: an ordering, which changes it, binds as much of
   // the way to it as a `ref` argument may be bound, leasing what lies there --

@@ -63,8 +63,6 @@ auto RuntimeOpName(RuntimeOp op) -> std::string_view {
       return "end_library_part";
     case RuntimeOp::kToBool:
       return "to_bool";
-    case RuntimeOp::kDefault:
-      return "default";
     case RuntimeOp::kRepeat:
       return "repeat";
     case RuntimeOp::kSettleDeparture:
@@ -319,7 +317,6 @@ auto OperandReadingsOf(RuntimeOp op) -> support::OperandReadings {
     case RuntimeOp::kBeginLibraryPart:
     case RuntimeOp::kEndLibraryPart:
     case RuntimeOp::kToBool:
-    case RuntimeOp::kDefault:
     case RuntimeOp::kSettleDeparture:
     case RuntimeOp::kReturnVoid:
     case RuntimeOp::kFinalSuspend:
@@ -361,7 +358,6 @@ auto AnswerToldOf(RuntimeOp op) -> support::AnswerTold {
     case RuntimeOp::kBeginLibraryPart:
     case RuntimeOp::kEndLibraryPart:
     case RuntimeOp::kToBool:
-    case RuntimeOp::kDefault:
     case RuntimeOp::kSettleDeparture:
     case RuntimeOp::kReturnVoid:
     case RuntimeOp::kFinalSuspend:

@@ -202,7 +202,7 @@ auto CodeGenValueTypes::OpenThunkBody(
 auto CodeGenValueTypes::ParamReferent(
     lir::FunctionId method, std::size_t index) const -> lir::TypeId {
   const lir::Function& fn = unit_->functions.Get(method);
-  return unit_->types.Get(fn.values.Get(fn.params.at(index)).type)
+  return unit_->types.Get(fn.locals.Get(fn.Arg(index)).type)
       .Get<lir::PointerType>()
       .pointee;
 }
@@ -1133,7 +1133,7 @@ auto CodeGenValueTypes::GetAddrOfElementType(lir::TypeId element)
   out.Place(ElementType::TypeStatedAt(), *type);
   out.Place(
       ElementType::BuildDefaultStatedAt(),
-      unit_->functions.Get(*builder).params.empty()
+      unit_->functions.Get(*builder).arg_count == 0
           ? owner_->UnitFunction(*builder)
           : UnboundedDefaultBody(name, *builder));
   out.Place(ElementType::ScratchStatedAt(), scratch);

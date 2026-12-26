@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <expected>
 #include <optional>
-#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -15,7 +14,6 @@
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/call_operands.hpp"
 #include "lyra/lowering/hir_to_mir/expression/system/operand.hpp"
-#include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/statement/blocks.hpp"
 #include "lyra/lowering/hir_to_mir/unit_object_access.hpp"
@@ -131,8 +129,7 @@ auto ReadArguments(
 }  // namespace
 
 auto LowerAssertionControlSystemSubroutineCallStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::CallExpr& call,
+    ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
     const support::AssertionControlSystemSubroutineInfo& info)
     -> diag::Result<mir::Stmt> {
   const mir::CompilationUnit& unit = process.Owner().Unit();
@@ -150,16 +147,9 @@ auto LowerAssertionControlSystemSubroutineCallStmt(
     block.AppendStmt(
         mir::ExprStmt{
             .expr = block.Add(
-                mir::Expr{
-                    .data =
-                        mir::CallExpr{
-                            .callee =
-                                mir::Direct{
-                                    .target = entry,
-                                    .receiver = block.Add(
-                                        BuildCurrentRuntimeCallExpr(unit))},
-                            .arguments = std::move(arguments)},
-                    .type = unit.builtins.void_type})});
+                mir::MakeRuntimeCall(
+                    unit, block, mir::Direct{.target = entry},
+                    std::move(arguments), unit.builtins.void_type))});
   };
 
   if (!applied->named.has_value()) {
@@ -208,9 +198,7 @@ auto LowerAssertionControlSystemSubroutineCallStmt(
             }},
         std::get<hir::ScopeArgumentRef>(primary.data).scope);
   }
-  mir::Stmt stmt = steps.BuildStatement();
-  stmt.label = std::move(label);
-  return stmt;
+  return steps.BuildStatement();
 }
 
 }  // namespace lyra::lowering::hir_to_mir

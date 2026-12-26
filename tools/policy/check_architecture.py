@@ -1644,7 +1644,6 @@ HIR_TEXT_FIELDS = {
     ("scope_class.hpp", "ScopeClassKey", "class_path"): SPELLING,
     ("signature_reads.hpp", "UnitSignatureRead", "unit_name"): SPELLING,
     ("signature_reads.hpp", "ValuesRead", "lowering"): SPELLING,
-    ("stmt.hpp", "Stmt", "label"): SPELLING,
     ("structural_data_object.hpp", "StructuralDataObjectDecl", "name"):
         SPELLING,
     ("structural_scope.hpp", "GenerateBlockName", "name"): SPELLING,

@@ -1,8 +1,5 @@
 #pragma once
 
-#include <optional>
-#include <string>
-
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
@@ -33,8 +30,8 @@ auto LowerSFormatSystemSubroutineCall(
 // call result, so a plain `AssignExpr` covers LRM 13.5 lvalue-binding order;
 // `$sformatf` in statement position is an ordinary discard.
 auto LowerSFormatSystemSubroutineCallStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::CallExpr& call, const support::SFormatSystemSubroutineInfo& info)
+    ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
+    const support::SFormatSystemSubroutineInfo& info)
     -> diag::Result<mir::Stmt>;
 
 }  // namespace lyra::lowering::hir_to_mir

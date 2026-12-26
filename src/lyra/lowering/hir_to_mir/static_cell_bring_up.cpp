@@ -28,15 +28,16 @@ namespace lyra::lowering::hir_to_mir {
 
 namespace {
 
-// Calls `fn` on the library object lying at `object`.
+// Calls `fn` on the library object lying at `object`, with `arguments`
+// everything it takes but the running simulation.
 void CallOn(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId object,
     support::BuiltinFn fn, std::vector<mir::ExprId> arguments) {
   block.AppendStmt(
       mir::ExprStmt{
           .expr = block.Add(
-              mir::MakeCallExpr(
-                  mir::Direct{.target = fn, .receiver = object},
+              mir::MakeRuntimeCall(
+                  unit, block, mir::Direct{.target = fn, .receiver = object},
                   std::move(arguments), unit.builtins.void_type))});
 }
 
@@ -122,7 +123,6 @@ void RegisterAssertionControl(
     const StaticCellBinding& binding, const AssertionControlCell& control) {
   mir::CompilationUnit& unit = process.Owner().Unit();
   mir::Builder block = resolve_frame.Builder();
-  const mir::ExprId runtime = block.Add(BuildCurrentRuntimeCallExpr(unit));
   std::visit(
       Overloaded{
           [&](const InstanceFieldHome&) {
@@ -130,25 +130,24 @@ void RegisterAssertionControl(
                 block.Read(block.Add(MakeSelfRefExpr(resolve_frame)));
             CallOnCell(
                 unit, resolve_frame, binding,
-                support::BuiltinFn::kAssertionControlRegisterIn,
-                {runtime, instance});
+                support::BuiltinFn::kAssertionControlRegisterIn, {instance});
           },
           // One a class, a run-time class or the program holds stands on no
           // instance.
           [&](const ClassCellHome&) {
             CallOnCell(
                 unit, resolve_frame, binding,
-                support::BuiltinFn::kAssertionControlRegister, {runtime});
+                support::BuiltinFn::kAssertionControlRegister, {});
           },
           [&](const UnitCellHome&) {
             CallOnCell(
                 unit, resolve_frame, binding,
-                support::BuiltinFn::kAssertionControlRegister, {runtime});
+                support::BuiltinFn::kAssertionControlRegister, {});
           },
           [&](const RunTimeClassStaticsHome&) {
             CallOnCell(
                 unit, resolve_frame, binding,
-                support::BuiltinFn::kAssertionControlRegister, {runtime});
+                support::BuiltinFn::kAssertionControlRegister, {});
           }},
       binding.home);
   for (const hir::ProceduralScopeId scope : control.within) {
@@ -158,8 +157,7 @@ void RegisterAssertionControl(
     CallOnCell(
         unit, resolve_frame, binding,
         support::BuiltinFn::kAssertionControlRegisterWithin,
-        {block.Add(BuildCurrentRuntimeCallExpr(unit)),
-         CancellationTarget(process, resolve_frame, *target)});
+        {CancellationTarget(process, resolve_frame, *target)});
   }
 }
 

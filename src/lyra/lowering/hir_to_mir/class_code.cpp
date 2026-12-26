@@ -418,19 +418,14 @@ auto EntryThrough(
     }
   }
   const mir::ExprId call = block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee =
-                      mir::Virtual{
-                          .receiver = BuildObjectDeref(
-                              unit, block,
-                              ObjectAs(
-                                  block, handed,
-                                  unit_lowerer.SelfPointerTo(published))),
-                          .slot = mir::VirtualSlot{.introduced_by = slot}},
-                  .arguments = std::move(arguments)},
-          .type = entry.result_type});
+      mir::MakeCallExpr(
+          mir::Virtual{
+              .receiver = BuildObjectDeref(
+                  unit, block,
+                  ObjectAs(
+                      block, handed, unit_lowerer.SelfPointerTo(published))),
+              .slot = mir::VirtualSlot{.introduced_by = slot}},
+          std::move(arguments), entry.result_type));
   CompleteWith(unit, block, call, entry.result_type);
   switch (form) {
     // What a covergroup's construction is entered with is no call's to name.

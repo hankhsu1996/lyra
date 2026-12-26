@@ -1782,7 +1782,7 @@ end
 $sampled(v[8:5])[8];                              // v[8]
 ```
 
-A slice of an unpacked array is an unpacked array and a part-select of a vector is a vector (7.4.6,
+A slice of an unpacked array is an unpacked array and a part-select of a vector is a vector (7.4.5,
 11.5.1), and the standard fixes their size and leaves their range unsaid. Of a conditional operator
 whose operands are arrays of equivalent types with different ranges (6.22.2), and of any other
 operator, it fixes a width or an element count and no range. Yet an index into such a value names an

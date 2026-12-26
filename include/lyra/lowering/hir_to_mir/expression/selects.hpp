@@ -86,19 +86,14 @@ template <ExprLowerer Lowerer>
     const UnitLowerer& unit_lowerer, const hir::Type& aggregate)
     -> std::vector<hir::TypeId>;
 
-// LRM 11.4.14.4: the elements a `with` names of an array of `array_type`:
-// where the first of them lies in the array's own numbering, and how many
-// there are, as a machine count, each evaluated once however often it is read.
+// The step to the elements a `with` names of an array of `array_type` (LRM
+// 11.4.14.4), what it is handed evaluated once however often it is read.
 // `frame` is where the range is evaluated, as a select of the array, so a `$`
 // in it names a queue's last element.
-struct StreamWindow {
-  mir::ExprId start;
-  mir::ExprId count;
-};
 template <ExprLowerer Lowerer>
-[[nodiscard]] auto LowerStreamWindow(
+[[nodiscard]] auto LowerArrayRangeStep(
     Lowerer& lowerer, const WalkFrame& frame, hir::TypeId array_type,
-    const hir::StreamRange& range) -> diag::Result<StreamWindow>;
+    const hir::StreamRange& range) -> diag::Result<StepToArrayRange>;
 
 // The elements `operand`'s `with` names of the array it streams, as a dynamic
 // array of them, an element outside the array being the element default (LRM
@@ -256,7 +251,7 @@ struct ChangedObject {
 
 // The object a method changes that lies at `object`: changed where it lies,
 // and where that is a view of storage -- a member of an untagged union, a run
-// of elements (LRM 7.3, 7.4.6) -- in a copy read out of it and written back
+// of elements (LRM 7.3, 7.4.5) -- in a copy read out of it and written back
 // there once the method has run, since the method reads what it changes.
 [[nodiscard]] auto ChangedAt(
     const mir::CompilationUnit& unit, const WalkFrame& frame, AccessPath object)

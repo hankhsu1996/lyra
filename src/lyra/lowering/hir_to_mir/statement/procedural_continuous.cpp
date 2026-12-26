@@ -3,8 +3,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <optional>
-#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -135,7 +133,7 @@ auto DrivenValue(
 }
 
 auto LowerProceduralContinuousAssignStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
+    ProcessLowerer& process, WalkFrame frame,
     const hir::ProceduralContinuousAssignStmt& pca) -> diag::Result<mir::Stmt> {
   const hir::ProceduralBody& hir_proc = process.HirBody();
   UnitLowerer& unit_lowerer = process.Owner();
@@ -191,12 +189,11 @@ auto LowerProceduralContinuousAssignStmt(
         driving.ReadLocal(generations[i], builtins.machine_int64);
     const mir::ExprId value =
         DrivenValue(unit, pass.Frame(), share.place, share.value);
-    owned.push_back(pass.DeclareLocal(
-        builtins.machine_bool,
-        driving.Add(
-            mir::MakeDriveTakeoverCallExpr(
-                TakeoverHolder(share.place), level, generation, value,
-                builtins.machine_bool))));
+    owned.push_back(DeclareLocal(
+        pass.Frame(), driving.Add(
+                          mir::MakeDriveTakeoverCallExpr(
+                              TakeoverHolder(share.place), level, generation,
+                              value, builtins.machine_bool))));
   }
   const auto read_owned = [&](mir::LocalId local) {
     return driving.ReadLocal(local, builtins.machine_bool);
@@ -248,12 +245,11 @@ auto LowerProceduralContinuousAssignStmt(
               closure.BuildCallOnce()))});
 
   const mir::BlockId scope_id = frame.Builder().AddScope(std::move(wrapper));
-  return mir::Stmt{
-      .label = std::move(label), .data = mir::BlockStmt{.scope = scope_id}};
+  return mir::Stmt{.data = mir::BlockStmt{.scope = scope_id}};
 }
 
 auto LowerProceduralContinuousEndStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
+    ProcessLowerer& process, WalkFrame frame,
     const hir::ProceduralContinuousEndStmt& pce) -> diag::Result<mir::Stmt> {
   const hir::ProceduralBody& hir_proc = process.HirBody();
   mir::CompilationUnit& unit = process.Owner().Unit();
@@ -272,9 +268,7 @@ auto LowerProceduralContinuousEndStmt(
                     part.holder, LevelOperand(unit, block, pce.level),
                     part.first, part.count, unit.builtins.void_type))});
   }
-  mir::Stmt stmt = steps.BuildStatement();
-  stmt.label = std::move(label);
-  return stmt;
+  return steps.BuildStatement();
 }
 
 }  // namespace lyra::lowering::hir_to_mir

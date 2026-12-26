@@ -4,7 +4,6 @@
 
 #include "lyra/base/internal_error.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
-#include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -18,20 +17,14 @@ template <ExprLowerer Lowerer>
 auto LowerTimeSystemSubroutineCall(
     const Lowerer& lowerer, const WalkFrame& frame,
     const support::TimeSystemSubroutineInfo& info) -> diag::Result<mir::Expr> {
-  const auto& builtins = lowerer.Owner().Unit().builtins;
+  const mir::CompilationUnit& unit = lowerer.Owner().Unit();
+  const auto& builtins = unit.builtins;
   mir::Builder body = frame.Builder();
-  const mir::ExprId runtime_id =
-      body.Add(BuildCurrentRuntimeCallExpr(lowerer.Owner().Unit()));
   const mir::ExprId unit_power_id = mir::BuildMachineIntLiteral(
-      lowerer.Owner().Unit(), body,
-      static_cast<std::int64_t>(lowerer.Resolution().unit_power));
+      unit, body, static_cast<std::int64_t>(lowerer.Resolution().unit_power));
   const auto call = [&](support::BuiltinFn entry, mir::TypeId result) {
-    return mir::Expr{
-        .data =
-            mir::CallExpr{
-                .callee = mir::Direct{.target = entry},
-                .arguments = {runtime_id, unit_power_id}},
-        .type = result};
+    return mir::MakeRuntimeCall(
+        unit, body, mir::Direct{.target = entry}, {unit_power_id}, result);
   };
   switch (info.kind) {
     case support::TimeKind::kTime:

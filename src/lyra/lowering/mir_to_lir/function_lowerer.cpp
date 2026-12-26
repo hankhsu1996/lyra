@@ -22,10 +22,12 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/lir/compilation_unit.hpp"
+#include "lyra/lir/constant.hpp"
 #include "lyra/lir/function.hpp"
-#include "lyra/lir/integral_constant.hpp"
+#include "lyra/lir/member_ref.hpp"
 #include "lyra/lir/operator.hpp"
 #include "lyra/lir/place_query.hpp"
+#include "lyra/lir/referent.hpp"
 #include "lyra/lir/type_id.hpp"
 #include "lyra/lir/value_step.hpp"
 #include "lyra/lowering/mir_to_lir/unit_lowerer.hpp"
@@ -87,7 +89,7 @@ auto ComponentPartOf(const mir::Direct& direct)
 
 // The place a place local names: its own storage, with nothing projected off
 // it.
-auto LocalPlace(lir::ValueId local) -> lir::Place {
+auto LocalPlace(lir::LocalId local) -> lir::Place {
   return lir::Place{.base = lir::Use{.value = local}, .chain = {}};
 }
 
@@ -148,10 +150,10 @@ auto TranslateUnaryOp(mir::UnaryOp op) -> lir::UnaryOp {
   throw InternalError("TranslateUnaryOp: unknown MIR UnaryOp");
 }
 
-// What a dump of this function shows beside one of its values. A local the
+// What a dump of this function shows beside one of its locals. A local the
 // source declared shows the identifier the design wrote; one the lowering added
-// shows nothing, and the value's own number is what a reader has. It is a
-// label: nothing resolves a name to a value at this layer, and no symbol is
+// shows nothing, and the local's own number is what a reader has. It is a
+// label: nothing resolves a name to a local at this layer, and no symbol is
 // composed from it.
 auto LocalLabel(const mir::CallableCode& code, mir::LocalId local)
     -> std::string {
@@ -241,35 +243,25 @@ auto FunctionLowerer::LowerCallTarget(
 }
 
 FunctionLowerer::FunctionLowerer(
-    UnitLowerer& unit, const mir::CallableCode& code, std::string name)
+    UnitLowerer& unit, const mir::CallableCode& code)
     : unit_(&unit),
       code_(&code),
       closure_(nullptr),
-      name_(std::move(name)),
       span_(code.span),
-      variable_slot_(code.locals.size(), std::nullopt),
       locals_(code.locals.size(), std::nullopt) {
 }
 
-FunctionLowerer::FunctionLowerer(
-    UnitLowerer& unit, mir::ClosureId closure, std::string name)
+FunctionLowerer::FunctionLowerer(UnitLowerer& unit, mir::ClosureId closure)
     : unit_(&unit),
       code_(&unit.Mir().callables.Get(unit.Mir().BodyOf(closure)).code),
       closure_(&unit.Mir().GetClosure(closure)),
-      name_(std::move(name)),
       span_(code_->span),
-      variable_slot_(code_->locals.size(), std::nullopt),
       locals_(code_->locals.size(), std::nullopt) {
 }
 
-auto FunctionLowerer::TakeParam(mir::LocalId param) -> lir::ValueId {
+auto FunctionLowerer::TakeParam(mir::LocalId param) -> lir::LocalId {
   const lir::TypeId type = unit_->TranslateType(code_->locals.Get(param).type);
-  const lir::ValueId value = fn_.values.Add(
-      lir::Local{
-          .name = LocalLabel(*code_, param),
-          .type = type,
-          .kind = lir::LocalKind::kParam});
-  fn_.params.push_back(value);
+  const lir::LocalId value = fn_.AddArg(LocalLabel(*code_, param), type);
   // A move-only argument is handed over rather than lent, so the body owns it
   // from here.
   if (lir::IsMoveOnly(unit_->Lir(), type) && NeedsEnd(type)) {
@@ -278,18 +270,12 @@ auto FunctionLowerer::TakeParam(mir::LocalId param) -> lir::ValueId {
   return value;
 }
 
-void FunctionLowerer::BindParam(mir::LocalId param, lir::ValueId argument) {
-  // A parameter is a declared local whose first write is the incoming
-  // argument, so it binds exactly as any declaration does: a parameter MIR
-  // declared a cell begins there, and any other is a frame slot. An argument
-  // the caller only lends is copied into a slot owning its value, which the
-  // body may then write (LRM 13.5.1) and ends on its way out.
-  if (variable_slot_[param.value].has_value()) {
-    InitializeCell(BeginVariable(param), lir::Use{.value = argument});
-    return;
-  }
-  const lir::TypeId type = fn_.values.Get(argument).type;
-  const lir::ValueId slot = OpenLocalSlot(param, type);
+void FunctionLowerer::BindParam(mir::LocalId param, lir::LocalId argument) {
+  // A parameter is a declared local whose first write is the incoming argument.
+  // An argument the caller only lends is copied into a slot owning its value,
+  // which the body may then write (LRM 13.5.1) and ends on its way out.
+  const lir::TypeId type = fn_.locals.Get(argument).type;
+  const lir::LocalId slot = OpenLocalSlot(param, type);
   AssignFrom(LocalPlace(slot), lir::Use{.value = argument});
   if (NeedsEnd(type)) {
     OpenScope(EndValueAt{.place = LocalPlace(slot)});
@@ -307,13 +293,12 @@ auto FunctionLowerer::EmitInitialSuspend() -> diag::Result<void> {
   return {};
 }
 
-auto FunctionLowerer::Run() -> diag::Result<lir::Function> {
-  fn_.name = std::move(name_);
+auto FunctionLowerer::Run(
+    const std::string& name) && -> diag::Result<lir::Function> {
   fn_.span = code_->span;
-  const auto in_function =
-      diag::FailureContext::InFunction(fn_.name, code_->span);
+  const auto in_function = diag::FailureContext::InFunction(name, code_->span);
   const profiling::TimeTraceScope traced(
-      "lower function", [&] { return fn_.name; });
+      "lower function", [&] { return name; });
   return diag::WithFallbackSpan(Lower(), code_->span);
 }
 
@@ -332,36 +317,13 @@ auto FunctionLowerer::Lower() -> diag::Result<lir::Function> {
   const bool answers_nothing = fn_.result_type == nothing;
   const lir::TypeId answered = unit_->TranslateType(
       is_coroutine ? coroutine->payload : code_->result_type);
-  if (answered != nothing) {
-    fn_.return_place = fn_.values.Add(
-        lir::Local{
-            .name = "return",
-            .type = answered,
-            .kind = lir::LocalKind::kPlace});
-  }
-
-  // The body's variables, in declaration order: each cell MIR declared, which
-  // is a variable the source declared. Whether a local reports its writes is a
-  // fact of its type, so nothing about what the body does with one is read
-  // here. Any other local is a slot of the frame, which a reference can bind
-  // and which the target keeps across a suspension.
-  for (const mir::LocalId local : code_->locals.Ids()) {
-    const mir::TypeId declared = code_->locals.Get(local).type;
-    if (!unit_->Mir().types.Get(declared).IsDeclaredBy(
-            support::LibraryDecl::kCell)) {
-      continue;
-    }
-    variable_slot_[local.value] =
-        static_cast<std::uint32_t>(fn_.variables.size());
-    fn_.variables.push_back(unit_->TranslateType(declared));
-  }
 
   // The entry block exists first, so the arguments are taken there, ahead of
   // the body. A closure invoke's receiver names the storage its captures live
   // in, and leads the per-invocation parameters in the signature; a body that
   // takes its closure over owns the box as it owns any argument handed over.
-  SetCurrent(NewOrdinaryBlock());
-  std::vector<std::pair<mir::LocalId, lir::ValueId>> taken;
+  SetCurrent(cfg_.StartNewBlock());
+  std::vector<std::pair<mir::LocalId, lir::LocalId>> taken;
   if (closure_ != nullptr) {
     if (!code_->receiver.has_value()) {
       throw InternalError(
@@ -373,10 +335,16 @@ auto FunctionLowerer::Lower() -> diag::Result<lir::Function> {
   for (const mir::LocalId param : code_->params) {
     taken.emplace_back(param, TakeParam(param));
   }
+  if (answered != nothing) {
+    fn_.return_place = fn_.locals.Add(
+        lir::LocalDecl{
+            .name = "return",
+            .type = answered,
+            .kind = lir::LocalKind::kPlace});
+  }
 
-  // Everything from here runs as a stretch of the body: the storage its
-  // variables live in belongs to whoever drives it, and so does each
-  // parameter's binding.
+  // Everything from here runs as a stretch of the body, which belongs to
+  // whoever drives it, each parameter's binding included.
   std::optional<Region> top;
   if (is_coroutine) {
     auto suspended = EmitInitialSuspend();
@@ -388,11 +356,10 @@ auto FunctionLowerer::Lower() -> diag::Result<lir::Function> {
     // region of its own, as a C++ coroutine's body stands in a `try` whose
     // handler hands what escaped to its promise.
     top = Region{
-        .handler = NewCleanupBlock(),
+        .handler = cfg_.StartNewCleanupBlock(),
         .caught = NewPlaceLocal(unit_->ControlEffectType())};
     OpenScope(*top);
   }
-  ReserveVariableStorage();
   for (const auto& [param, argument] : taken) {
     BindParam(param, argument);
   }
@@ -413,25 +380,12 @@ auto FunctionLowerer::Lower() -> diag::Result<lir::Function> {
     }
   }
 
-  // A block the lowering left open either falls off the end of a void or
-  // coroutine body -- an implicit return -- or is a join control never reaches.
-  // A value-returning body reaches its returns explicitly, so its open blocks
-  // are the latter.
-  const bool falls_through_to_return = is_coroutine || answers_nothing;
-  fn_.blocks.reserve(blocks_.size());
-  for (OpenBlock& block : blocks_) {
-    if (!block.terminator.has_value()) {
-      block.terminator = lir::Terminator{
-          .data = falls_through_to_return
-                      ? lir::TerminatorData{lir::ReturnTerm{}}
-                      : lir::TerminatorData{lir::UnreachableTerm{}}};
-    }
-    fn_.blocks.push_back(
-        lir::BasicBlock{
-            .instrs = std::move(block.instrs),
-            .terminator = *std::move(block.terminator),
-            .is_cleanup = block.is_cleanup});
+  // Falling off the end of a body that answers nothing, or of a coroutine's,
+  // returns. A body that answers a value states each of its returns.
+  if ((is_coroutine || answers_nothing) && !Terminated()) {
+    Terminate(lir::ReturnTerm{});
   }
+  fn_.blocks = std::move(cfg_).Finish();
   return std::move(fn_);
 }
 
@@ -441,7 +395,7 @@ auto FunctionLowerer::ConstructorOf(mir::ClassId cls) -> EnteredConstructor {
       .callee = unit_->ConstructionCallTargetOf(cls)};
 }
 
-auto FunctionLowerer::UnwindDestinationHere(std::optional<lir::ValueId> unmade)
+auto FunctionLowerer::UnwindDestinationHere(std::optional<lir::LocalId> unmade)
     -> diag::Result<std::optional<lir::BlockId>> {
   diag::Result<CleanupNodeId> owed = UnwindNodeAt(scopes_.size());
   if (!owed) {
@@ -538,7 +492,7 @@ auto FunctionLowerer::NodeFor(CleanupId cleanup, CleanupNodeId next)
   }
   const lir::BlockId saved = current_;
   const lir::BlockId entry =
-      cleanups_.Unwinding(next) ? NewCleanupBlock() : NewBlock();
+      cleanups_.Unwinding(next) ? cfg_.StartNewCleanupBlock() : NewBlock();
   SetCurrent(entry);
   auto ran = RunCleanup(owed);
   if (!ran) {
@@ -546,9 +500,7 @@ auto FunctionLowerer::NodeFor(CleanupId cleanup, CleanupNodeId next)
   }
   // A cleanup whose code is empty runs nothing, so a way out reaching it goes
   // straight on, as rustc removes a landing pad that does nothing.
-  if (current_ == entry && blocks_.size() == entry.value + 1 &&
-      blocks_[entry.value].instrs.empty()) {
-    blocks_.pop_back();
+  if (current_ == entry && cfg_.TakeBackIfEmpty(entry)) {
     SetCurrent(saved);
     return next;
   }
@@ -596,7 +548,7 @@ auto FunctionLowerer::AbandonBlock() -> lir::BlockId {
   if (abandon_block_.has_value()) {
     return *abandon_block_;
   }
-  const lir::BlockId block = NewOrdinaryBlock();
+  const lir::BlockId block = cfg_.StartNewBlock();
   abandon_block_ = block;
   const lir::BlockId saved = current_;
   SetCurrent(block);
@@ -609,7 +561,7 @@ auto FunctionLowerer::ReturnBlock() -> lir::BlockId {
   if (return_block_.has_value()) {
     return *return_block_;
   }
-  const lir::BlockId block = NewOrdinaryBlock();
+  const lir::BlockId block = cfg_.StartNewBlock();
   return_block_ = block;
   const lir::BlockId saved = current_;
   SetCurrent(block);
@@ -622,7 +574,7 @@ auto FunctionLowerer::UnwindResumeBlock() -> lir::BlockId {
   if (unwind_resume_block_.has_value()) {
     return *unwind_resume_block_;
   }
-  const lir::BlockId block = NewCleanupBlock();
+  const lir::BlockId block = cfg_.StartNewCleanupBlock();
   unwind_resume_block_ = block;
   const lir::BlockId saved = current_;
   SetCurrent(block);
@@ -639,7 +591,7 @@ auto FunctionLowerer::OpenHandler(const Region& region) -> diag::Result<void> {
     return std::unexpected(outside.error());
   }
   SetCurrent(region.handler);
-  const lir::BlockId then = NewOrdinaryBlock();
+  const lir::BlockId then = cfg_.StartNewBlock();
   Terminate(
       lir::ReceiveDepartureTerm{
           .departure =
@@ -670,7 +622,7 @@ auto FunctionLowerer::EmitCoroutineHandler(const Region& top)
 
 void FunctionLowerer::EmitInvoke(
     lir::CallInstr call, lir::Destination destination, lir::BlockId unwind) {
-  const std::optional<lir::ValueId> owner =
+  const std::optional<lir::LocalId> owner =
       OwningTransient(destination, lir::CallMakesValue(call.target));
   const lir::BlockId returned = NewBlock();
   Terminate(
@@ -688,22 +640,8 @@ void FunctionLowerer::EmitInvoke(
 }
 
 auto FunctionLowerer::NewBlock() -> lir::BlockId {
-  return blocks_[current_.value].is_cleanup ? NewCleanupBlock()
-                                            : NewOrdinaryBlock();
-}
-
-auto FunctionLowerer::NewCleanupBlock() -> lir::BlockId {
-  const lir::BlockId id{static_cast<std::uint32_t>(blocks_.size())};
-  blocks_.emplace_back(
-      OpenBlock{.id = id, .instrs = {}, .terminator = {}, .is_cleanup = true});
-  return id;
-}
-
-auto FunctionLowerer::NewOrdinaryBlock() -> lir::BlockId {
-  const lir::BlockId id{static_cast<std::uint32_t>(blocks_.size())};
-  blocks_.emplace_back(
-      OpenBlock{.id = id, .instrs = {}, .terminator = {}, .is_cleanup = false});
-  return id;
+  return cfg_.IsCleanup(current_) ? cfg_.StartNewCleanupBlock()
+                                  : cfg_.StartNewBlock();
 }
 
 void FunctionLowerer::SetCurrent(lir::BlockId id) {
@@ -711,70 +649,62 @@ void FunctionLowerer::SetCurrent(lir::BlockId id) {
 }
 
 void FunctionLowerer::Terminate(lir::TerminatorData data) {
-  std::optional<lir::Terminator>& terminator =
-      blocks_[current_.value].terminator;
-  if (terminator.has_value()) {
-    throw InternalError("mir_to_lir: block terminated twice");
-  }
-  terminator = lir::Terminator{.data = data, .span = span_};
+  cfg_.Terminate(
+      current_, lir::Terminator{.data = std::move(data), .span = span_});
 }
 
 auto FunctionLowerer::Terminated() const -> bool {
-  return blocks_[current_.value].terminator.has_value();
+  return cfg_.IsTerminated(current_);
 }
 
 auto FunctionLowerer::OwningTransient(
     const lir::Destination& destination, bool makes_value) const
-    -> std::optional<lir::ValueId> {
+    -> std::optional<lir::LocalId> {
   return std::visit(
       Overloaded{
-          [&](const lir::Transient& defined) -> std::optional<lir::ValueId> {
-            if (!makes_value || !NeedsEnd(fn_.values.Get(defined.value).type)) {
+          [&](const lir::Transient& defined) -> std::optional<lir::LocalId> {
+            if (!makes_value || !NeedsEnd(fn_.locals.Get(defined.value).type)) {
               return std::nullopt;
             }
             return defined.value;
           },
-          [](const lir::Place&) -> std::optional<lir::ValueId> {
+          [](const lir::Place&) -> std::optional<lir::LocalId> {
             return std::nullopt;
           }},
       destination);
 }
 
 void FunctionLowerer::Assign(lir::Destination destination, lir::Rvalue value) {
-  const std::optional<lir::ValueId> owner =
+  const std::optional<lir::LocalId> owner =
       OwningTransient(destination, lir::MakesValue(value));
-  blocks_[current_.value].instrs.push_back(
-      lir::Instr{
-          .data =
-              lir::AssignInstr{
-                  .destination = std::move(destination),
-                  .value = std::move(value)},
-          .span = span_});
+  EmitStatement(
+      lir::AssignInstr{
+          .destination = std::move(destination), .value = std::move(value)});
   if (owner.has_value()) {
     OpenScope(EndValue{.value = *owner});
   }
 }
 
-auto FunctionLowerer::NewTransient(lir::TypeId type) -> lir::ValueId {
-  return fn_.values.Add(
-      lir::Local{.name = {}, .type = type, .kind = lir::LocalKind::kTemp});
+auto FunctionLowerer::NewTransient(lir::TypeId type) -> lir::LocalId {
+  return fn_.locals.Add(
+      lir::LocalDecl{.name = {}, .type = type, .kind = lir::LocalKind::kValue});
 }
 
 auto FunctionLowerer::Emit(lir::TypeId type, lir::Rvalue value)
     -> lir::Operand {
-  const lir::ValueId result = NewTransient(type);
+  const lir::LocalId result = NewTransient(type);
   Assign(lir::Transient{.value = result}, std::move(value));
   return lir::Use{.value = result};
 }
 
 auto FunctionLowerer::VoidValue() -> lir::Operand {
-  return lir::VoidConst{
+  return lir::ConstOperand{
+      .value = {lir::ConstantRecord{}},
       .type = unit_->TranslateType(unit_->Mir().builtins.void_type)};
 }
 
 void FunctionLowerer::EmitStatement(lir::InstrData statement) {
-  blocks_[current_.value].instrs.push_back(
-      lir::Instr{.data = std::move(statement), .span = span_});
+  cfg_.Push(current_, lir::Instr{.data = std::move(statement), .span = span_});
 }
 
 void FunctionLowerer::EmitValueEnd(lir::Operand value) {
@@ -784,7 +714,7 @@ void FunctionLowerer::EmitValueEnd(lir::Operand value) {
           .target = lir::EndValueTarget{}, .args = {std::move(value)}});
 }
 
-void FunctionLowerer::MarkStorage(lir::StorageInstr::Op op, lir::ValueId of) {
+void FunctionLowerer::MarkStorage(lir::StorageInstr::Op op, lir::LocalId of) {
   EmitStatement(lir::StorageInstr{.op = op, .of = of});
 }
 
@@ -794,7 +724,7 @@ auto FunctionLowerer::NeedsEnd(lir::TypeId type) const -> bool {
 
 void FunctionLowerer::EmitCleanup(const EndValue& end) {
   EmitValueEnd(lir::Use{.value = end.value});
-  if (fn_.values.Get(end.value).HasBytesOfTheBody()) {
+  if (!fn_.IsArg(end.value)) {
     MarkStorage(lir::StorageInstr::Op::kDead, end.value);
   }
 }
@@ -807,10 +737,8 @@ void FunctionLowerer::EmitCleanup(const StorageDead& dead) {
   MarkStorage(lir::StorageInstr::Op::kDead, dead.slot);
 }
 
-void FunctionLowerer::EmitCleanup(const EndVariable& end) {
-  EmitStatement(
-      lir::EndVariableInstr{
-          .variables = *variables_, .position = end.position});
+void FunctionLowerer::EmitCleanup(const EndStorage& end) {
+  EmitStatement(lir::EndStorageInstr{.place = end.place});
 }
 
 void FunctionLowerer::EmitCleanup(const ReleaseStorage& release) {
@@ -866,7 +794,7 @@ void FunctionLowerer::AssignFrom(
 }
 
 void FunctionLowerer::OpenScope(Cleanup cleanup) {
-  if (const std::optional<lir::ValueId> owed = OwedValueOf(cleanup)) {
+  if (const std::optional<lir::LocalId> owed = OwedValueOf(cleanup)) {
     owed_end_.insert_or_assign(*owed, scopes_.size());
   }
   scopes_.push_back(
@@ -885,7 +813,7 @@ void FunctionLowerer::OpenScope(Region region) {
 void FunctionLowerer::PopScopesTo(std::size_t depth) {
   while (scopes_.size() > depth) {
     if (const Cleanup* owed = OwedAt(scopes_.size() - 1)) {
-      if (const std::optional<lir::ValueId> value = OwedValueOf(*owed)) {
+      if (const std::optional<lir::LocalId> value = OwedValueOf(*owed)) {
         owed_end_.erase(*value);
       }
     }
@@ -914,14 +842,11 @@ auto FunctionLowerer::OwedEndAt(const lir::Operand& value) const
 
 auto FunctionLowerer::OwedEndOfLocal(mir::LocalId local) const
     -> std::optional<std::size_t> {
-  if (!locals_[local.value].has_value()) {
+  const std::optional<lir::LocalId> slot = locals_[local.value];
+  if (!slot.has_value()) {
     return std::nullopt;
   }
-  const auto* binding = std::get_if<PlaceBinding>(&*locals_[local.value]);
-  if (binding == nullptr) {
-    return std::nullopt;
-  }
-  const auto owed = owed_end_.find(binding->slot);
+  const auto owed = owed_end_.find(*slot);
   if (owed == owed_end_.end() ||
       !std::holds_alternative<EndValueAt>(*OwedAt(owed->second))) {
     return std::nullopt;
@@ -950,7 +875,7 @@ auto FunctionLowerer::LendOrHandOn(lir::Operand value) -> lir::Operand {
 }
 
 void FunctionLowerer::PassEndAt(std::size_t index) {
-  if (const std::optional<lir::ValueId> owed = OwedValueOf(*OwedAt(index))) {
+  if (const std::optional<lir::LocalId> owed = OwedValueOf(*OwedAt(index))) {
     owed_end_.erase(*owed);
   }
   scopes_[index].entry = PassedOn{};
@@ -979,53 +904,57 @@ void FunctionLowerer::OweOnlyStorageAt(std::size_t index) {
 }
 
 void FunctionLowerer::OweOnlyBytesAt(std::size_t index) {
-  const lir::ValueId bytes = std::get<EndValue>(*OwedAt(index)).value;
+  const lir::LocalId bytes = std::get<EndValue>(*OwedAt(index)).value;
   PassEndAt(index);
-  if (fn_.values.Get(bytes).HasBytesOfTheBody()) {
+  if (!fn_.IsArg(bytes)) {
     scopes_[index].entry =
         Owed{.cleanup = cleanups_.Add(StorageDead{.slot = bytes})};
   }
 }
 
-auto FunctionLowerer::NewPlaceLocal(lir::TypeId type) -> lir::ValueId {
-  return fn_.values.Add(
-      lir::Local{.name = {}, .type = type, .kind = lir::LocalKind::kPlace});
+auto FunctionLowerer::NewPlaceLocal(lir::TypeId type) -> lir::LocalId {
+  return fn_.locals.Add(
+      lir::LocalDecl{.name = {}, .type = type, .kind = lir::LocalKind::kPlace});
 }
 
-auto FunctionLowerer::NewLiveSlot(lir::TypeId type) -> lir::ValueId {
-  const lir::ValueId slot = NewPlaceLocal(type);
+auto FunctionLowerer::NewLiveSlot(lir::TypeId type) -> lir::LocalId {
+  const lir::LocalId slot = NewPlaceLocal(type);
   MarkStorage(lir::StorageInstr::Op::kLive, slot);
   OpenScope(StorageDead{.slot = slot});
   return slot;
 }
 
 auto FunctionLowerer::OpenLocalSlot(mir::LocalId local, lir::TypeId type)
-    -> lir::ValueId {
-  const lir::ValueId slot = NewLiveSlot(type);
-  locals_[local.value] = PlaceBinding{.slot = slot};
+    -> lir::LocalId {
+  const lir::LocalId slot = NewLiveSlot(type);
+  locals_[local.value] = slot;
   return slot;
 }
 
 auto FunctionLowerer::DeclareLocal(
     const mir::Block& block, mir::LocalId local,
     std::optional<mir::ExprId> init) -> diag::Result<void> {
-  // A cell MIR declared begins where its declaration is reached, so each entry
-  // to the declaration is a fresh variable in the one storage, and takes what
-  // it holds from the initialization that follows.
-  if (variable_slot_[local.value].has_value()) {
-    BeginVariable(local);
+  const mir::TypeId declared = code_->locals.Get(local).type;
+  const lir::TypeId type = unit_->TranslateType(declared);
+  const lir::LocalId slot = OpenLocalSlot(local, type);
+  // A cell begins where its declaration is reached, so each entry to the
+  // declaration is a fresh one (LRM 6.21), and takes what it holds from the
+  // initialization that follows. Its end is owed before that initial value is
+  // made, so a way out taken while making it ends the cell too.
+  if (unit_->Mir().types.Get(declared).IsDeclaredBy(
+          support::LibraryDecl::kCell)) {
+    EmitStatement(lir::BeginStorageInstr{.place = LocalPlace(slot)});
+    OpenScope(EndStorage{.place = LocalPlace(slot)});
     return {};
   }
-  // The initial value is made where the local lies, as rustc's
-  // `expr_into_dest` builds a `let`'s initializer into its place, so a value
-  // that never moves -- a closure -- is a local like any other.
-  const lir::TypeId type = unit_->TranslateType(code_->locals.Get(local).type);
-  const lir::ValueId slot = OpenLocalSlot(local, type);
   // A local declared with no value is machine data the code writes before it
   // reads, as a C variable declared without an initializer is.
   if (!init.has_value()) {
     return {};
   }
+  // The initial value is made where the local lies, as rustc's
+  // `expr_into_dest` builds a `let`'s initializer into its place, so a value
+  // that never moves -- a closure -- is a local like any other.
   const std::size_t depth = scopes_.size();
   auto made = LowerExprInto(block, *init, LocalPlace(slot));
   if (!made) {
@@ -1058,7 +987,7 @@ auto FunctionLowerer::Store(
   if (lir::IsPlaceLocal(fn_, place.base) && place.chain.empty() &&
       !mir::HasQueueDimension(unit_->Mir().types, stored)) {
     const lir::TypeId type =
-        fn_.values.Get(std::get<lir::Use>(place.base).value).type;
+        fn_.locals.Get(std::get<lir::Use>(place.base).value).type;
     if (NeedsEnd(type)) {
       if (IsConsumedByCopy(value)) {
         value = Emit(type, ConsumeIntoTransient(std::move(value)));
@@ -1071,37 +1000,6 @@ auto FunctionLowerer::Store(
   EmitStatement(
       lir::StoreInstr{.place = std::move(place), .value = std::move(value)});
   return VoidValue();
-}
-
-void FunctionLowerer::ReserveVariableStorage() {
-  if (fn_.variables.empty()) {
-    return;
-  }
-  // The storage is the body's own and the body never reads through it; it only
-  // names it when reaching, beginning and ending a variable in it.
-  const lir::TypeId storage =
-      AddressType(unit_->Types().Intern(lir::Type{lir::VoidType{}}));
-  variables_ = Emit(storage, lir::VariableStorageInstr{});
-}
-
-auto FunctionLowerer::BeginVariable(mir::LocalId local) -> lir::Operand {
-  const lir::VariablePosition position{*variable_slot_[local.value]};
-  const lir::TypeId address =
-      AddressType(unit_->TranslateType(code_->locals.Get(local).type));
-  const lir::Operand cell = Emit(
-      address,
-      lir::BeginVariableInstr{.variables = *variables_, .position = position});
-  locals_[local.value] = CellBinding{.cell = cell};
-  OpenScope(EndVariable{.position = position});
-  return cell;
-}
-
-void FunctionLowerer::InitializeCell(lir::Operand cell, lir::Operand value) {
-  Emit(
-      unit_->Types().Intern(lir::Type{lir::VoidType{}}),
-      lir::CallInstr{
-          .target = lir::BuiltinTarget{.fn = support::BuiltinFn::kInitialize},
-          .args = {std::move(cell), std::move(value)}});
 }
 
 auto FunctionLowerer::StorageAt(lir::Operand address) -> lir::Place {
@@ -1599,7 +1497,7 @@ auto FunctionLowerer::CurrentRuntime() -> lir::Operand {
 }
 
 auto FunctionLowerer::OwedValueOf(const Cleanup& cleanup)
-    -> std::optional<lir::ValueId> {
+    -> std::optional<lir::LocalId> {
   if (const auto* end = std::get_if<EndValue>(&cleanup)) {
     return end->value;
   }
@@ -1632,7 +1530,7 @@ auto FunctionLowerer::RunCleanup(const Cleanup& cleanup) -> diag::Result<void> {
             EmitCleanup(dead);
             return {};
           },
-          [&](const EndVariable& end) -> diag::Result<void> {
+          [&](const EndStorage& end) -> diag::Result<void> {
             EmitCleanup(end);
             return {};
           },
@@ -1662,7 +1560,7 @@ auto FunctionLowerer::RunCleanupsDownTo(std::size_t depth)
 auto FunctionLowerer::LowerCleanupInto(const RunFinally& cleanup)
     -> diag::Result<void> {
   std::vector<StackedScope> outside = std::exchange(scopes_, {});
-  std::unordered_map<lir::ValueId, std::size_t> outside_ends =
+  std::unordered_map<lir::LocalId, std::size_t> outside_ends =
       std::exchange(owed_end_, {});
   std::vector<BreakableScope> outside_breaks =
       std::exchange(breakable_scopes_, {});
@@ -1742,15 +1640,15 @@ auto FunctionLowerer::LowerFinallyInto(
 
 auto FunctionLowerer::LowerTryInto(
     const mir::Block& block, const mir::TryStmt& stmt) -> diag::Result<void> {
-  const lir::BlockId handler_id = NewCleanupBlock();
+  const lir::BlockId handler_id = cfg_.StartNewCleanupBlock();
   const lir::BlockId merge_id = NewBlock();
 
   // The effect is received where unwinding is taken and read by the handler's
   // statements, which may stand in other blocks, so it is frame storage rather
   // than a value in flight.
-  const lir::ValueId caught =
+  const lir::LocalId caught =
       NewPlaceLocal(unit_->TranslateType(code_->locals.Get(stmt.caught).type));
-  locals_[stmt.caught.value] = PlaceBinding{.slot = caught};
+  locals_[stmt.caught.value] = caught;
   const Region region{.handler = handler_id, .caught = caught};
 
   OpenScope(region);
@@ -1888,40 +1786,13 @@ auto FunctionLowerer::ElementPlace(
   if (!place) {
     return std::unexpected(std::move(place.error()));
   }
-  auto step = PartStep(block, element);
-  if (!step) {
-    return std::unexpected(std::move(step.error()));
+  auto coordinates = LowerEachExpr(block, element.arguments);
+  if (!coordinates) {
+    return std::unexpected(std::move(coordinates.error()));
   }
-  place->chain.push_back(*std::move(step));
+  place->chain.emplace_back(
+      lir::ElementProjection{.coordinates = *std::move(coordinates)});
   return place;
-}
-
-auto FunctionLowerer::PartStep(
-    const mir::Block& block, const mir::CallExpr& part)
-    -> diag::Result<lir::Projection> {
-  const std::optional<support::PartSelection> selects = mir::SelectionOf(part);
-  if (!selects.has_value()) {
-    throw InternalError(
-        "mir_to_lir: a step into a part is made by a call that reaches one -- "
-        "please report this as a bug");
-  }
-  switch (*selects) {
-    case support::PartSelection::kElement: {
-      auto coordinates = LowerEachExpr(block, part.arguments);
-      if (!coordinates) {
-        return std::unexpected(std::move(coordinates.error()));
-      }
-      return lir::Projection{
-          lir::ElementProjection{.coordinates = *std::move(coordinates)}};
-    }
-    case support::PartSelection::kComponent:
-    case support::PartSelection::kSlice:
-      throw InternalError(
-          "mir_to_lir: a component is a field step and a slice is several "
-          "elements, so neither is a step a reference into the whole takes -- "
-          "please report this as a bug");
-  }
-  throw InternalError("mir_to_lir: unknown part selection");
 }
 
 auto FunctionLowerer::PlaceHolding(const mir::Block& block, mir::ExprId id)
@@ -1939,8 +1810,8 @@ auto FunctionLowerer::PlaceHolding(const mir::Block& block, mir::ExprId id)
 }
 
 auto FunctionLowerer::HeldInSlot(lir::Operand value, lir::TypeId type)
-    -> lir::ValueId {
-  const lir::ValueId slot = NewLiveSlot(type);
+    -> lir::LocalId {
+  const lir::LocalId slot = NewLiveSlot(type);
   AssignFrom(LocalPlace(slot), std::move(value));
   if (NeedsEnd(type)) {
     OpenScope(EndValueAt{.place = LocalPlace(slot)});
@@ -1980,15 +1851,12 @@ auto FunctionLowerer::WrapperContentsPlace(
     const mir::Block& block, mir::ExprId wrapper) -> diag::Result<lir::Place> {
   const mir::Type& wrapper_ty =
       unit_->Mir().types.Get(block.exprs.Get(wrapper).type);
-  const std::optional<support::DereferenceReaches> reaches =
-      wrapper_ty.DereferenceReaches();
   // A wrapper that is itself storage -- a variable's cell, a net of either
   // kind -- is storage the chain has already reached, so naming what it
   // represents extends that chain by one step. Everything else here refers to
   // storage elsewhere: a pointer, a reference, the driver handle a net issued
   // are values, and a value opens a chain rather than continuing one.
-  if (reaches == support::DereferenceReaches::kStorage &&
-      wrapper_ty.IsAddressOnly()) {
+  if (wrapper_ty.DereferencesToStorage() && wrapper_ty.IsAddressOnly()) {
     auto place = LowerPlace(block, wrapper);
     if (!place) {
       return std::unexpected(std::move(place.error()));
@@ -2001,6 +1869,8 @@ auto FunctionLowerer::WrapperContentsPlace(
   if (!handle) {
     return std::unexpected(std::move(handle.error()));
   }
+  const std::optional<support::DereferenceReaches> reaches =
+      wrapper_ty.DereferenceReaches();
   if (!reaches.has_value()) {
     return StorageAt(*std::move(handle));
   }
@@ -2101,8 +1971,10 @@ auto FunctionLowerer::ReferencePlace(
   // through which it is only read.
   const auto at_address = [&](lir::TypeId address) -> lir::Place {
     return StorageAt(
-        lir::AddressConst{
-            .to = unit_->ReferentOf(target, type), .type = address});
+        lir::ConstOperand{
+            .value = {lir::ConstantPointer{
+                .to = unit_->ReferentOf(target, type)}},
+            .type = address});
   };
   const auto read_only_address = [&]() -> lir::TypeId {
     return unit_->Types().Intern(
@@ -2114,23 +1986,13 @@ auto FunctionLowerer::ReferencePlace(
   return std::visit(
       Overloaded{
           [&](const mir::LocalRef& ref) -> diag::Result<lir::Place> {
-            const std::optional<LocalBinding>& binding = locals_[ref.var.value];
-            if (!binding.has_value()) {
+            const std::optional<lir::LocalId> slot = locals_[ref.var.value];
+            if (!slot.has_value()) {
               return Unsupported(
                   "a reference to a local variable that has no storage at "
                   "this point");
             }
-            return std::visit(
-                Overloaded{
-                    [&](const PlaceBinding& place) -> diag::Result<lir::Place> {
-                      return LocalPlace(place.slot);
-                    },
-                    // A cell is named as the cell, whose own operations read
-                    // and write it, as a design variable's cell is.
-                    [&](const CellBinding& cell) -> diag::Result<lir::Place> {
-                      return StorageAt(cell.cell);
-                    }},
-                *binding);
+            return LocalPlace(*slot);
           },
           // A variable of a unit's namespace is one cell for the whole program
           // that no instance holds, so it is reached by the symbol it links
@@ -2955,7 +2817,7 @@ auto FunctionLowerer::AwaitResume(
 auto FunctionLowerer::EmitCallTo(
     lir::CallTarget target, std::vector<lir::Operand> args,
     lir::TypeId result_type) -> diag::Result<lir::Operand> {
-  const lir::ValueId result = NewTransient(result_type);
+  const lir::LocalId result = NewTransient(result_type);
   auto called = CallInto(
       std::move(target), std::move(args), lir::Transient{.value = result});
   if (!called) {
@@ -2972,11 +2834,8 @@ auto FunctionLowerer::CallInto(
   // read does.
   if (const auto* place = std::get_if<lir::Place>(&destination);
       place != nullptr && !lir::CallMakesValue(target)) {
-    const lir::ValueId answer = fn_.values.Add(
-        lir::Local{
-            .name = {},
-            .type = lir::PlaceType(unit_->Lir(), fn_, *place),
-            .kind = lir::LocalKind::kTemp});
+    const lir::LocalId answer =
+        NewTransient(lir::PlaceType(unit_->Lir(), fn_, *place));
     auto called = CallInto(
         std::move(target), std::move(args), lir::Transient{.value = answer});
     if (!called) {
@@ -3058,9 +2917,9 @@ auto FunctionLowerer::LowerAssign(
 
 auto FunctionLowerer::SliceReceiverPlace(
     const mir::Block& block, mir::ExprId receiver) -> diag::Result<lir::Place> {
-  if (unit_->Mir()
-          .types.Get(block.exprs.Get(receiver).type)
-          .DereferenceReaches() != support::DereferenceReaches::kLanding) {
+  if (!unit_->Mir()
+           .types.Get(block.exprs.Get(receiver).type)
+           .DereferencesToLanding()) {
     return PlaceHolding(block, receiver);
   }
   auto designation = WrapperOperand(block, receiver);
@@ -3113,9 +2972,8 @@ auto FunctionLowerer::LowerRunWrittenOnDesignation(
   const lir::TypeId machine =
       unit_->TranslateType(unit_->Mir().builtins.machine_int64);
   const auto count_of = [&](std::uint64_t count) -> lir::Operand {
-    return lir::IntConst{
-        .value =
-            lir::IntegralConstant{.value_words = {count}, .state_words = {}},
+    return lir::ConstOperand{
+        .value = {lir::ConstantInt{.value = static_cast<std::int64_t>(count)}},
         .type = machine};
   };
   const lir::Operand count = std::visit(
@@ -3153,7 +3011,7 @@ auto FunctionLowerer::LowerRunWrittenOnDesignation(
   }
   // The write is told the positions the run write answers it changed, read
   // out of that answer.
-  const lir::ValueId held = HeldInSlot(*changed, changed_type);
+  const lir::LocalId held = HeldInSlot(*changed, changed_type);
   const lir::TypeId position =
       unit_->TranslateType(mir::PositionType(unit_->Mir().types));
   const auto bound = [&](std::uint32_t at) {
@@ -3207,7 +3065,7 @@ auto FunctionLowerer::LowerMutatingCall(
   // run write, which is called on the designation as that type's operation.
   if (unit_->Mir()
           .types.Get(block.exprs.Get(*receiver).type)
-          .DereferenceReaches() == support::DereferenceReaches::kLanding) {
+          .DereferencesToLanding()) {
     throw InternalError(
         "mir_to_lir: what a write in progress designates is changed only by "
         "its type's own run write -- please report this as a bug");
@@ -3227,7 +3085,7 @@ auto FunctionLowerer::LowerMutatingCall(
 auto FunctionLowerer::LowerAsTemp(
     const mir::Block& block, mir::ExprId id, lir::TypeId type)
     -> diag::Result<lir::Operand> {
-  const lir::ValueId slot = NewLiveSlot(type);
+  const lir::LocalId slot = NewLiveSlot(type);
   if (auto made = LowerExprInto(block, id, LocalPlace(slot)); !made) {
     return std::unexpected(std::move(made.error()));
   }
@@ -3409,31 +3267,27 @@ auto FunctionLowerer::LowerExpr(const mir::Block& block, mir::ExprId id)
         "mir_to_lir: a place stands as a value outside a read -- please "
         "report this as a bug");
   };
+  const auto constant = [&](lir::Constant value) -> Lowered {
+    return lir::Operand{lir::ConstOperand{
+        .value = std::move(value), .type = unit_->TranslateType(type)}};
+  };
   Lowered lowered = std::visit(
       Overloaded{
           [&](const mir::StringLiteral& lit) -> Lowered {
-            return lir::Operand{lir::StrConst{
-                .value = lit.value, .type = unit_->TranslateType(type)}};
+            return constant({lir::ConstantPointer{
+                .to = lir::TextReferent{.text = lit.value}}});
           },
           [&](const mir::FloatingLiteral& lit) -> Lowered {
-            return lir::Operand{lir::FloatConst{
-                .value = lit.value, .type = unit_->TranslateType(type)}};
+            return constant({lir::ConstantFloating{.value = lit.value}});
           },
           [&](const mir::NullLiteral&) -> Lowered {
-            return lir::Operand{
-                lir::NullConst{.type = unit_->TranslateType(type)}};
+            return constant({lir::ConstantNull{}});
           },
           [&](const mir::MachineBoolLiteral& lit) -> Lowered {
-            return lir::Operand{lir::BoolConst{
-                .value = lit.value, .type = unit_->TranslateType(type)}};
+            return constant({lir::ConstantInt{.value = lit.value ? 1 : 0}});
           },
           [&](const mir::MachineIntLiteral& lit) -> Lowered {
-            return lir::Operand{lir::IntConst{
-                .value =
-                    lir::IntegralConstant{
-                        .value_words = {static_cast<std::uint64_t>(lit.value)},
-                        .state_words = {}},
-                .type = unit_->TranslateType(type)}};
+            return constant({lir::ConstantInt{.value = lit.value}});
           },
           [&](const mir::ReferenceExpr& reference) -> Lowered {
             if (mir::IsPlace(expr.data)) {
@@ -3442,7 +3296,7 @@ auto FunctionLowerer::LowerExpr(const mir::Block& block, mir::ExprId id)
             return ReferenceValue(reference.target, type);
           },
           [&](const mir::CallExpr& call) -> Lowered {
-            const lir::ValueId result =
+            const lir::LocalId result =
                 NewTransient(unit_->TranslateType(type));
             auto called = LowerCallInto(
                 block, call, type, lir::Transient{.value = result});

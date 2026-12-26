@@ -180,9 +180,7 @@ auto CallableBindings::ReceiverThroughShare() -> BodyBindingRef {
   // Ahead of every statement already lowered, any of which may be the first to
   // reach the object.
   const mir::StmtId declared = entry.Body().stmts.Add(
-      mir::Stmt{
-          .label = std::nullopt,
-          .data = mir::LocalDeclStmt{.target = self, .init = address}});
+      mir::Stmt{.data = mir::LocalDeclStmt{.target = self, .init = address}});
   entry.Body().root_stmts.insert(entry.Body().root_stmts.begin(), declared);
   const BodyBindingRef result{.ref = self};
   available_.insert_or_assign(ReceiverOrigin{}, result);

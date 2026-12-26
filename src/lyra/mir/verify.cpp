@@ -1003,22 +1003,6 @@ auto ReadsAnOrdinal(support::OperandReading reading) -> bool {
   throw InternalError("mir verify: unknown operand reading");
 }
 
-// Whether an entry reaching a part names where the part starts by an ordinal:
-// a slice of elements does (LRM 7.4.6), which is what its first operand is.
-auto StartsAtAnOrdinal(std::optional<support::PartSelection> selects) -> bool {
-  if (!selects.has_value()) {
-    return false;
-  }
-  switch (*selects) {
-    case support::PartSelection::kSlice:
-      return true;
-    case support::PartSelection::kElement:
-    case support::PartSelection::kComponent:
-      return false;
-  }
-  throw InternalError("mir verify: unknown part selection");
-}
-
 // An ordinal is written in whatever type the source gave it, and the layer
 // that still knows which declaration numbers the parts turns it into a
 // position (LRM 7.4.5, 11.5.1). One left in its own type would have every
@@ -1067,9 +1051,7 @@ void VerifyOrdinals(
   const support::RuntimeEntry declared = support::RuntimeEntryOf(*entry);
   const std::size_t leading = CalleeReceiver(call->callee).has_value() ? 1 : 0;
   for (std::size_t i = 0; i < call->arguments.size(); ++i) {
-    const bool ordinal = ReadsAnOrdinal(declared.operands.At(leading + i)) ||
-                         (i == 0 && StartsAtAnOrdinal(declared.selects));
-    if (ordinal &&
+    if (ReadsAnOrdinal(declared.operands.At(leading + i)) &&
         !IsPositionType(unit.types, block.exprs.Get(call->arguments[i]).type)) {
       throw InternalError(
           std::format(
@@ -1087,8 +1069,7 @@ auto ValueNamedBy(const TypePool& types, TypeId operand) -> const Type& {
   const Type* reached = &types.Get(operand);
   for (;;) {
     const bool names_another =
-        reached->Borrows() ||
-        reached->DereferenceReaches() == support::DereferenceReaches::kLanding;
+        reached->Borrows() || reached->DereferencesToLanding();
     if (names_another) {
       reached = &types.Get(reached->ValueType());
     } else if (const auto* pointer = reached->As<PointerType>()) {
@@ -1152,7 +1133,9 @@ auto ReachesReadOnly(const Type& pointer) -> bool {
 // integral value, which would cross with nothing telling the entry how to read
 // its bits; and an entry reaching by a key is called on a container reached by
 // keys, one reaching by a position on something that numbers its parts; an
-// entry answering a reference is typed as that reference; and no call names an
+// entry answering a reference is typed as that reference; the running
+// simulation is handed to an entry that takes it, right after the object the
+// entry acts on or as its first operand, and to no other; and no call names an
 // allocation function or the reserved placement form, which only a
 // new-expression reaches, or a constructor, which only a construction reaches.
 void VerifyEntryDeclarations(
@@ -1237,6 +1220,27 @@ void VerifyEntryDeclarations(
   // declaration, which the folder and each target read.
   if (declared.integral.has_value()) {
     return;
+  }
+  const auto is_the_run = [&](ExprId operand) {
+    return block.exprs.Get(operand).type == unit.builtins.effects;
+  };
+  const bool on_the_run = receiver.has_value() && is_the_run(*receiver);
+  const bool acts_on_an_operand =
+      !receiver.has_value() && declared.acts_on_object_as.has_value();
+  const bool own_method_of_the_run =
+      std::holds_alternative<support::Method>(declared.declaration) &&
+      !acts_on_an_operand && (!receiver.has_value() || on_the_run);
+  const std::size_t takes_it_at = acts_on_an_operand ? 1 : 0;
+  const bool handed_where_taken =
+      own_method_of_the_run ? on_the_run
+                            : call->arguments.size() > takes_it_at &&
+                                  is_the_run(call->arguments[takes_it_at]);
+  if (declared.takes_the_runtime_handle && !handed_where_taken) {
+    refuse("does not hand the running simulation where the entry takes it");
+  }
+  if (!declared.takes_the_runtime_handle &&
+      (on_the_run || std::ranges::any_of(call->arguments, is_the_run))) {
+    refuse("hands the running simulation to an entry that does not take it");
   }
   const std::size_t leading = receiver.has_value() ? 1 : 0;
   for (std::size_t i = 0; i < call->arguments.size(); ++i) {
@@ -1402,8 +1406,7 @@ void VerifyWritesLandInWritableStorage(
       // opened on the wrapper, which is what tells whoever waits on it and
       // keeps what an interval needs of it (LRM 4.3, 9.2.2.2); a
       // write landing in it any other way would do neither.
-      if (through.DereferenceReaches() ==
-          support::DereferenceReaches::kStorage) {
+      if (through.DereferencesToStorage()) {
         throw InternalError(
             std::format(
                 "mir verify: {} writes into what a capability wrapper holds "
@@ -1774,6 +1777,25 @@ void VerifyValuesMeetTheirTypes(
   }
 }
 
+// Whether `data`, where it is a literal, is a value of `type`: a target spells
+// a literal from the type alone, so at any other type it would spell a value
+// the literal is not. A null is of whatever its type has for one.
+auto LiteralMeetsItsType(const Type& type, const ExprData& data) -> bool {
+  if (std::holds_alternative<MachineIntLiteral>(data)) {
+    return type.Is<MachineIntType>();
+  }
+  if (std::holds_alternative<MachineBoolLiteral>(data)) {
+    return type.Is<MachineBoolType>();
+  }
+  if (std::holds_alternative<StringLiteral>(data)) {
+    return type.Is<MachineCStringType>();
+  }
+  if (std::holds_alternative<FloatingLiteral>(data)) {
+    return type.Is<RealType>() || type.Is<MachineFloatType>();
+  }
+  return true;
+}
+
 // What an expression hands over: what an assignment writes and its target,
 // what a whole write through a wrapper writes and what the wrapper holds, an
 // arm of a choice, the value a block ends with, a local, code or a constant
@@ -1787,6 +1809,13 @@ void VerifyValuesMeetTheirTypes(
                           TypeId handed) {
     RefuseValueOfType(unit, what, expected, handed, describe);
   };
+  if (!LiteralMeetsItsType(unit.types.Get(expr.type), expr.data)) {
+    throw InternalError(
+        std::format(
+            "mir verify: {} states a literal at a type it is no value of: {} "
+            "at type {} -- please report this as a bug",
+            describe(), Describe(expr.data), DumpType(unit, expr.type)));
+  }
   const auto* call = std::get_if<CallExpr>(&expr.data);
   if (const auto* write = std::get_if<AssignExpr>(&expr.data);
       write != nullptr &&

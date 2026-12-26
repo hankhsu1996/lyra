@@ -2,7 +2,6 @@
 
 #include <expected>
 #include <optional>
-#include <string>
 #include <utility>
 #include <vector>
 
@@ -17,6 +16,7 @@
 #include "lyra/lowering/hir_to_mir/static_cell_binding.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
+#include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/stmt.hpp"
 #include "lyra/mir/type_builders.hpp"
 #include "lyra/support/builtin_fn.hpp"
@@ -64,8 +64,8 @@ auto DispatchForJoinMode(hir::JoinMode mode) -> JoinDispatch {
 // `join_none` can be written, the block first asks whether the thread calling
 // it may schedule past the call's return (LRM 13.4.4).
 auto LowerForkStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::ForkStmt& f) -> diag::Result<mir::Stmt> {
+    ProcessLowerer& process, WalkFrame frame, const hir::ForkStmt& f)
+    -> diag::Result<mir::Stmt> {
   const hir::ProceduralBody& hir_proc = process.HirBody();
   mir::Block fork_block;
   mir::Builder fork_block_builder(fork_block, frame.span);
@@ -104,9 +104,6 @@ auto LowerForkStmt(
   }
 
   const auto& builtins = process.Owner().Unit().builtins;
-  const mir::ExprId runtime_id = fork_block_builder.Add(
-      BuildCurrentRuntimeCallExpr(process.Owner().Unit()));
-
   std::vector<mir::ExprId> branches;
   branches.reserve(f.branches.size());
   for (const hir::StmtId branch_hir_id : f.branches) {
@@ -134,15 +131,12 @@ auto LowerForkStmt(
 
   const JoinDispatch dispatch = DispatchForJoinMode(f.mode);
   const mir::ExprId call_id = fork_block_builder.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee = mir::Direct{.target = dispatch.callee},
-                  .arguments = {runtime_id, branches_id}},
-          .type = dispatch.parent_waits
-                      ? mir::WaitBuiltBy(
-                            process.Owner().Unit().types, dispatch.callee)
-                      : builtins.void_type});
+      mir::MakeRuntimeCall(
+          process.Owner().Unit(), fork_block_builder,
+          mir::Direct{.target = dispatch.callee}, {branches_id},
+          dispatch.parent_waits
+              ? mir::WaitBuiltBy(process.Owner().Unit().types, dispatch.callee)
+              : builtins.void_type));
 
   if (dispatch.parent_waits) {
     fork_block_builder.AppendStmt(
@@ -156,36 +150,26 @@ auto LowerForkStmt(
   // extent binds runs, and it resumes after it (LRM 9.6.2).
   if (disable_target.has_value()) {
     return mir::Stmt{
-        .label = std::move(label),
         .data = BuildTargetExtent(
             process, frame, std::move(fork_block), *disable_target)};
   }
   const mir::BlockId scope_id = frame.Builder().AddScope(std::move(fork_block));
-  return mir::Stmt{
-      .label = std::move(label), .data = mir::BlockStmt{.scope = scope_id}};
+  return mir::Stmt{.data = mir::BlockStmt{.scope = scope_id}};
 }
 
 // LRM 9.6.1 `wait fork`: wait for the executing process's immediate children to
 // terminate. The wait is built by a single runtime call taking only the runtime
 // handle; the child set is resolved at runtime from the executing process, so
 // MIR carries no operand. The same shape as `join`, and for the same reason.
-auto LowerWaitForkStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label)
+auto LowerWaitForkStmt(ProcessLowerer& process, WalkFrame frame)
     -> diag::Result<mir::Stmt> {
   mir::Builder block = frame.Builder();
   const mir::CompilationUnit& unit = process.Owner().Unit();
-  const mir::ExprId runtime_id = block.Add(BuildCurrentRuntimeCallExpr(unit));
   const mir::ExprId wait_id = block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee =
-                      mir::Direct{.target = support::BuiltinFn::kWaitFork},
-                  .arguments = {runtime_id}},
-          .type = mir::WaitBuiltBy(unit.types, support::BuiltinFn::kWaitFork)});
-  mir::Stmt waited = BuildStopStmt(process.Owner(), frame, wait_id);
-  waited.label = std::move(label);
-  return waited;
+      mir::MakeRuntimeCall(
+          unit, block, mir::Direct{.target = support::BuiltinFn::kWaitFork}, {},
+          mir::WaitBuiltBy(unit.types, support::BuiltinFn::kWaitFork)));
+  return BuildStopStmt(process.Owner(), frame, wait_id);
 }
 
 // LRM 9.6.3 `disable fork` terminates every descendant of the executing
@@ -193,23 +177,15 @@ auto LowerWaitForkStmt(
 // the descendant set is resolved at runtime, so MIR carries no operand. The
 // caller does not block, so the call is not awaited -- the same shape as
 // `join_none`.
-auto LowerDisableForkStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label)
+auto LowerDisableForkStmt(ProcessLowerer& process, WalkFrame frame)
     -> diag::Result<mir::Stmt> {
   mir::Builder block = frame.Builder();
-  const auto& builtins = process.Owner().Unit().builtins;
-  const mir::ExprId runtime_id =
-      block.Add(BuildCurrentRuntimeCallExpr(process.Owner().Unit()));
+  const mir::CompilationUnit& unit = process.Owner().Unit();
   const mir::ExprId call_id = block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee =
-                      mir::Direct{.target = support::BuiltinFn::kDisableFork},
-                  .arguments = {runtime_id}},
-          .type = builtins.void_type});
-  return mir::Stmt{
-      .label = std::move(label), .data = mir::ExprStmt{.expr = call_id}};
+      mir::MakeRuntimeCall(
+          unit, block, mir::Direct{.target = support::BuiltinFn::kDisableFork},
+          {}, unit.builtins.void_type));
+  return mir::Stmt{.data = mir::ExprStmt{.expr = call_id}};
 }
 
 }  // namespace lyra::lowering::hir_to_mir

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <cstdint>
+#include <cstddef>
 #include <optional>
 #include <span>
 #include <string>
@@ -12,6 +12,7 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/lir/function.hpp"
 #include "lyra/lir/type_id.hpp"
+#include "lyra/lowering/mir_to_lir/cfg.hpp"
 #include "lyra/lowering/mir_to_lir/cleanups.hpp"
 #include "lyra/lowering/mir_to_lir/unit_lowerer.hpp"
 #include "lyra/mir/callable_code.hpp"
@@ -34,13 +35,14 @@ namespace lyra::lowering::mir_to_lir {
 // addressed.
 class FunctionLowerer {
  public:
-  FunctionLowerer(
-      UnitLowerer& unit, const mir::CallableCode& code, std::string name);
+  FunctionLowerer(UnitLowerer& unit, const mir::CallableCode& code);
   // Lowers a closure's invoke. Its signature leads with the receiver naming the
   // storage the captures live in, and the body reads each of them as a member
   // of it.
-  FunctionLowerer(UnitLowerer& unit, mir::ClosureId closure, std::string name);
-  auto Run() -> diag::Result<lir::Function>;
+  FunctionLowerer(UnitLowerer& unit, mir::ClosureId closure);
+  // Lowers the body, which a failure in it is reported as standing in the
+  // function `name`.
+  auto Run(const std::string& name) && -> diag::Result<lir::Function>;
 
  private:
   // The function, its signature and its body, built once what the work is on
@@ -74,7 +76,7 @@ class FunctionLowerer {
   // hands what escaped to its promise.
   struct Region {
     lir::BlockId handler{};
-    lir::ValueId caught{};
+    lir::LocalId caught{};
   };
   struct NoWayOut {};
   using ScopeEntry = std::variant<Owed, PassedOn, Region, NoWayOut>;
@@ -95,22 +97,6 @@ class FunctionLowerer {
     std::optional<CleanupNodeId> unwind_node;
     std::vector<ExitNode> exit_nodes;
   };
-
-  // Where a source local's storage is. A cell MIR declared lies among the
-  // body's variables, and the binding names it by its address there, taken
-  // where its declaration begins it. Any other local is a slot of the body's
-  // own frame.
-  //
-  // Nothing about what the body does with the local is consulted. The two
-  // follow from the declared type alone, so a local's storage is settled where
-  // the declaration is read.
-  struct PlaceBinding {
-    lir::ValueId slot;
-  };
-  struct CellBinding {
-    lir::Operand cell;
-  };
-  using LocalBinding = std::variant<PlaceBinding, CellBinding>;
 
   // What entering one class's constructor takes: the type the object it runs on
   // is opened as, and the callee. Both are answered from the class's identity
@@ -220,14 +206,14 @@ class FunctionLowerer {
   void EmitValueEnd(lir::Operand value);
   // States that the bytes the frame keeps for `of` come into use, or go out
   // of it.
-  void MarkStorage(lir::StorageInstr::Op op, lir::ValueId of);
+  void MarkStorage(lir::StorageInstr::Op op, lir::LocalId of);
   // Runs one kind of cleanup where the code stands: a value's end and its bytes
   // going out of use, the end of what a place holds, a slot's bytes going out
-  // of use, a variable's end, or storage given back.
+  // of use, the end of the storage at a place, or storage given back.
   void EmitCleanup(const EndValue& end);
   void EmitCleanup(const EndValueAt& end);
   void EmitCleanup(const StorageDead& dead);
-  void EmitCleanup(const EndVariable& end);
+  void EmitCleanup(const EndStorage& end);
   void EmitCleanup(const ReleaseStorage& release);
   auto LowerIfInto(const mir::Block& block, const mir::IfStmt& stmt)
       -> diag::Result<void>;
@@ -261,7 +247,7 @@ class FunctionLowerer {
   // The value or slot whose end `cleanup` is, by which it is found, and nothing
   // for any other cleanup.
   [[nodiscard]] static auto OwedValueOf(const Cleanup& cleanup)
-      -> std::optional<lir::ValueId>;
+      -> std::optional<lir::LocalId>;
   // The cleanup the scope at `index` still owes, or nothing where it is a
   // boundary or its cleanup's end was handed on.
   [[nodiscard]] auto OwedAt(std::size_t index) const -> const Cleanup*;
@@ -328,7 +314,7 @@ class FunctionLowerer {
   // one scope share a landing pad. `unmade` is the value the call would have
   // made, where it makes one whose bytes a frame keeps; their going out of use
   // is that call's own, ahead of what the scopes owe.
-  auto UnwindDestinationHere(std::optional<lir::ValueId> unmade)
+  auto UnwindDestinationHere(std::optional<lir::LocalId> unmade)
       -> diag::Result<std::optional<lir::BlockId>>;
   // The node unwinding from where `depth` scopes are open enters: what they
   // owe, ending at the innermost region's taking point, or past every scope
@@ -455,9 +441,6 @@ class FunctionLowerer {
   // coordinates.
   auto ElementPlace(const mir::Block& block, const mir::CallExpr& element)
       -> diag::Result<lir::Place>;
-  // The step a call reaching a part takes into the value it is taken on.
-  auto PartStep(const mir::Block& block, const mir::CallExpr& part)
-      -> diag::Result<lir::Projection>;
   // The place bits of `receiver` are a step of: the value a write in progress
   // designates, through the designation, which hears which bits a store moves;
   // and otherwise the place `receiver` names, or holds its value in.
@@ -470,7 +453,7 @@ class FunctionLowerer {
   auto PlaceHolding(const mir::Block& block, mir::ExprId id)
       -> diag::Result<lir::Place>;
   // A slot of this frame holding `value` for the rest of the full-expression.
-  auto HeldInSlot(lir::Operand value, lir::TypeId type) -> lir::ValueId;
+  auto HeldInSlot(lir::Operand value, lir::TypeId type) -> lir::LocalId;
   // The step `field` takes off the place of its receiver: a member an object
   // or a closure declares, or a component where its product's type lays it.
   auto FieldStep(const mir::FieldRef& field) -> lir::Projection;
@@ -657,47 +640,33 @@ class FunctionLowerer {
   // nothing where the value goes into storage, whose holder owns it.
   [[nodiscard]] auto OwningTransient(
       const lir::Destination& destination, bool makes_value) const
-      -> std::optional<lir::ValueId>;
-  auto NewTransient(lir::TypeId type) -> lir::ValueId;
+      -> std::optional<lir::LocalId>;
+  auto NewTransient(lir::TypeId type) -> lir::LocalId;
   // `value` computed into a new transient of `type`, as rustc's `as_temp`.
   auto Emit(lir::TypeId type, lir::Rvalue value) -> lir::Operand;
   // A step that yields nothing: a write, a frame's bytes coming into or going
-  // out of use, a variable ending, or a handler's extent beginning or ending.
+  // out of use, storage beginning or ending, or an object given its class.
   void EmitStatement(lir::InstrData statement);
   // What a step yielding nothing stands as where a value is wanted.
   auto VoidValue() -> lir::Operand;
-  auto NewPlaceLocal(lir::TypeId type) -> lir::ValueId;
+  auto NewPlaceLocal(lir::TypeId type) -> lir::LocalId;
   // A new frame slot of `type`, its bytes in use from here, not yet holding a
   // value.
-  auto NewLiveSlot(lir::TypeId type) -> lir::ValueId;
-  // The frame slot a local that is no cell becomes, in use from here and not
-  // yet holding a value.
-  auto OpenLocalSlot(mir::LocalId local, lir::TypeId type) -> lir::ValueId;
+  auto NewLiveSlot(lir::TypeId type) -> lir::LocalId;
+  // The frame slot a local becomes, in use from here and not yet holding
+  // anything.
+  auto OpenLocalSlot(mir::LocalId local, lir::TypeId type) -> lir::LocalId;
   auto Load(lir::Place place, lir::TypeId type) -> lir::Operand;
   // Assigns `value`, a value of `stored`, to the one `place` holds.
   auto Store(lir::Place place, lir::Operand value, mir::TypeId stored)
       -> lir::Operand;
 
-  // Reserves the storage this body's variables live in. Runs once, before
-  // anything the body does, because a declaration reached many times is one
-  // storage, and only the variable in it begins afresh.
-  void ReserveVariableStorage();
-  // Begins the variable `local` in its piece of that storage, binds the local
-  // to it, and owes its end where the scope declaring it is left -- before its
-  // initial value is made, so a way out taken while making it ends it too.
-  // Returns the variable's cell.
-  auto BeginVariable(mir::LocalId local) -> lir::Operand;
-  // Installs a cell's representation and initial contents, the one write it
-  // takes before it will accept a store.
-  void InitializeCell(lir::Operand cell, lir::Operand value);
   // The place an address opens to, which is storage, reached through whatever
   // protocol that storage has rather than by loading it.
   [[nodiscard]] static auto StorageAt(lir::Operand address) -> lir::Place;
   // A block of the kind the current one is: code lowered on a way out by
   // unwinding -- a cleanup's own branches and loops -- stays on that way out.
   auto NewBlock() -> lir::BlockId;
-  auto NewCleanupBlock() -> lir::BlockId;
-  auto NewOrdinaryBlock() -> lir::BlockId;
   void SetCurrent(lir::BlockId id);
   void Terminate(lir::TerminatorData data);
   [[nodiscard]] auto Terminated() const -> bool;
@@ -705,10 +674,9 @@ class FunctionLowerer {
   // Takes one parameter of the body's signature, a closure invoke's receiver
   // included: the argument it is handed. One handed over rather than lent is
   // the body's from here, and ends on every way out of the body.
-  auto TakeParam(mir::LocalId param) -> lir::ValueId;
-  // Binds a taken parameter's local to its argument, which needs the storage
-  // the body's variables live in.
-  void BindParam(mir::LocalId param, lir::ValueId argument);
+  auto TakeParam(mir::LocalId param) -> lir::LocalId;
+  // Binds a taken parameter's local to its argument.
+  void BindParam(mir::LocalId param, lir::LocalId argument);
   // A coroutine body stops before its first statement, so that whoever drives
   // it runs every stretch of it, the first included. Ended there, it ends what
   // it was handed and nothing else, since nothing else is open yet.
@@ -717,21 +685,8 @@ class FunctionLowerer {
   UnitLowerer* unit_;
   const mir::CallableCode* code_;
   const mir::ClosureDecl* closure_;
-  std::string name_;
   lir::Function fn_;
-  // A block while it is being built, which is before its exit is decided. The
-  // lowering reaches a block's instructions well before it knows how control
-  // leaves it -- and for a block control never reaches, only the end of the
-  // body settles it -- so what it accumulates is not yet a basic block and does
-  // not claim to be one.
-  struct OpenBlock {
-    lir::BlockId id;
-    std::vector<lir::Instr> instrs;
-    std::optional<lir::Terminator> terminator;
-    bool is_cleanup = false;
-  };
-
-  std::vector<OpenBlock> blocks_;
+  Cfg cfg_;
   lir::BlockId current_{};
   // The piece of source the innermost node being lowered names, which every
   // instruction and terminator emitted meanwhile is lowered from: the body's
@@ -741,17 +696,12 @@ class FunctionLowerer {
   std::vector<StackedScope> scopes_;
   CleanupTree cleanups_;
   // Which scope owes the end of a value or of what a slot holds.
-  std::unordered_map<lir::ValueId, std::size_t> owed_end_;
+  std::unordered_map<lir::LocalId, std::size_t> owed_end_;
   std::optional<lir::BlockId> unwind_resume_block_;
   std::optional<lir::BlockId> abandon_block_;
   std::optional<lir::BlockId> return_block_;
-  // Which of the body's variables each local is, where its declared type gives
-  // it one, and what each local has resolved to so far.
-  std::vector<std::optional<std::uint32_t>> variable_slot_;
-  std::vector<std::optional<LocalBinding>> locals_;
-  // The storage this body's variables live in, reserved at entry for the
-  // whole body. Absent where the body declares nothing that needs one.
-  std::optional<lir::Operand> variables_;
+  // The frame slot each local lies in, from where its declaration is reached.
+  std::vector<std::optional<lir::LocalId>> locals_;
 };
 
 }  // namespace lyra::lowering::mir_to_lir

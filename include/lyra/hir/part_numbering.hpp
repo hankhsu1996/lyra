@@ -159,8 +159,8 @@ enum class PartKind : std::uint8_t {
   kUnionMember,
   kCharacter,
   kBits,
-  kWindow,
-  kQueueWindow,
+  kSlice,
+  kQueueSlice,
 };
 
 // A select as the rule takes it: the kind of part it reaches, the part's type,
@@ -223,7 +223,7 @@ auto NumberedSelectOf(
             return numbered(
                 unit.types.Get(select.part_type).IsIntegral()
                     ? PartKind::kBits
-                    : PartKind::kWindow,
+                    : PartKind::kSlice,
                 position);
           },
           [&](const MemberPartSelect& member) -> Numbered {
@@ -262,7 +262,7 @@ auto NumberedSelectOf(
           [&](const UnnumberedPartSelect&) -> Numbered {
             return numbered(
                 type.Is<AssociativeArrayType>() ? PartKind::kAssocElement
-                                                : PartKind::kQueueWindow,
+                                                : PartKind::kQueueSlice,
                 zero);
           }},
       select.select);
@@ -281,8 +281,8 @@ inline auto HoldsStorageOfItsOwn(PartKind kind) -> bool {
     case PartKind::kUnionMember:
     case PartKind::kCharacter:
     case PartKind::kBits:
-    case PartKind::kWindow:
-    case PartKind::kQueueWindow:
+    case PartKind::kSlice:
+    case PartKind::kQueueSlice:
       return false;
   }
   std::unreachable();
@@ -304,18 +304,18 @@ inline auto PathStepOf(PartKind kind) -> std::optional<support::PartStep> {
       return support::PartStep::kCharacter;
     case PartKind::kUnionMember:
     case PartKind::kBits:
-    case PartKind::kWindow:
-    case PartKind::kQueueWindow:
+    case PartKind::kSlice:
+    case PartKind::kQueueSlice:
       return std::nullopt;
   }
   std::unreachable();
 }
 
-// Whether a part of `kind` is a slice of an array, a run of the array's
-// elements (LRM 7.4.5).
-inline auto IsWindowOfElements(PartKind kind) -> bool {
+// Whether a part of `kind` is a slice of a fixed-size or dynamic array, as many
+// of its elements in a row as the part's type holds (LRM 7.4.5).
+inline auto IsSliceOfFixedCount(PartKind kind) -> bool {
   switch (kind) {
-    case PartKind::kWindow:
+    case PartKind::kSlice:
       return true;
     case PartKind::kElement:
     case PartKind::kAssocElement:
@@ -324,7 +324,7 @@ inline auto IsWindowOfElements(PartKind kind) -> bool {
     case PartKind::kUnionMember:
     case PartKind::kCharacter:
     case PartKind::kBits:
-    case PartKind::kQueueWindow:
+    case PartKind::kQueueSlice:
       return false;
   }
   std::unreachable();
@@ -341,8 +341,8 @@ inline auto IsBitsOfAPackedValue(PartKind kind) -> bool {
     case PartKind::kTaggedMember:
     case PartKind::kUnionMember:
     case PartKind::kCharacter:
-    case PartKind::kWindow:
-    case PartKind::kQueueWindow:
+    case PartKind::kSlice:
+    case PartKind::kQueueSlice:
       return false;
   }
   std::unreachable();
@@ -350,7 +350,7 @@ inline auto IsBitsOfAPackedValue(PartKind kind) -> bool {
 
 // Whether each of `numbered`, taken from a value of type `root`, selects a
 // part that type states, so a write along them is told as the part it
-// reaches: an element or a window of a fixed-size array, a member of a
+// reaches: an element or a slice of a fixed-size array, a member of a
 // structure, bits of a packed value.
 template <typename Number>
 auto TypeStatesEachPart(
@@ -362,7 +362,7 @@ auto TypeStatesEachPart(
     bool stated = false;
     switch (select.kind) {
       case PartKind::kElement:
-      case PartKind::kWindow:
+      case PartKind::kSlice:
         stated = fixed_array;
         break;
       case PartKind::kComponent:
@@ -373,7 +373,7 @@ auto TypeStatesEachPart(
       case PartKind::kUnionMember:
       case PartKind::kTaggedMember:
       case PartKind::kAssocElement:
-      case PartKind::kQueueWindow:
+      case PartKind::kQueueSlice:
         stated = false;
         break;
     }
@@ -520,12 +520,12 @@ auto ComputePartPositions(
   if (rest.empty()) {
     return finish(false);
   }
-  // A window ending the path is those elements of the array the steps reach
+  // A slice ending the path is those elements of the array the steps reach
   // that lie within it (LRM 7.4.5, 11.5.1). An array whose size the program
   // changes may hold an element past where it now ends by the time a write
   // reaches it, so only a fixed-size one is cut short, and another only to
   // the positions a number holds.
-  if (rest.size() == 1 && IsWindowOfElements(rest.front().kind)) {
+  if (rest.size() == 1 && IsSliceOfFixedCount(rest.front().kind)) {
     const Number& first = rest.front().number;
     const Number end = arithmetic.Add(
         first, constant(

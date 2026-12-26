@@ -298,24 +298,17 @@ auto PopulateNamespaceOwnStorage(
 // references; the call it adds here names no declaration the target did not
 // publish.
 void GuardNamespaceInitialization(
-    const UnitLowerer& unit_lowerer, mir::CompilationUnit& unit,
-    mir::CallableCode& code, std::span<const std::string> reads) {
+    mir::CompilationUnit& unit, mir::CallableCode& code,
+    std::span<const std::string> reads) {
   mir::Block outer;
   mir::Builder outer_builder(outer, source::SpanId{});
-  const mir::ExprId runtime =
-      outer_builder.Add(BuildCurrentRuntimeCallExpr(unit_lowerer.Unit()));
-  const mir::ExprId name = outer_builder.Add(
-      mir::MakeStringLiteral(unit.builtins.machine_c_string, unit.name));
+  const mir::ExprId name =
+      outer_builder.Add(mir::MakeStringLiteral(unit, unit.name));
   const mir::ExprId claimed = outer_builder.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee =
-                      mir::Direct{
-                          .target =
-                              support::BuiltinFn::kClaimNamespaceInitialize},
-                  .arguments = {runtime, name}},
-          .type = unit.builtins.machine_int64});
+      mir::MakeRuntimeCall(
+          unit, outer_builder,
+          mir::Direct{.target = support::BuiltinFn::kClaimNamespaceInitialize},
+          {name}, unit.builtins.machine_int64));
   const mir::ExprId took_it = outer_builder.Add(
       mir::MakeBinary(
           unit, outer, mir::BinaryOp::kInequality, claimed,
@@ -328,18 +321,14 @@ void GuardNamespaceInitialization(
     bring_up_builder.AppendStmt(
         mir::ExprStmt{
             .expr = bring_up_builder.Add(
-                mir::Expr{
-                    .data =
-                        mir::CallExpr{
-                            .callee =
-                                mir::Direct{
-                                    .target =
-                                        mir::ExternalBringUpTarget{
-                                            .unit_name = read,
-                                            .entry = mir::BringUpEntry::
-                                                kInitializeStorage}},
-                            .arguments = {}},
-                    .type = unit.builtins.void_type})});
+                mir::MakeCallExpr(
+                    mir::Direct{
+                        .target =
+                            mir::ExternalBringUpTarget{
+                                .unit_name = read,
+                                .entry =
+                                    mir::BringUpEntry::kInitializeStorage}},
+                    {}, unit.builtins.void_type))});
   }
   const mir::BlockId initializers =
       bring_up_builder.AddScope(std::move(code.Body()));
@@ -373,7 +362,7 @@ void PublishNamespaceStorageBringUp(
     std::optional<mir::ScopeDeclarations> described, source::SpanId span) {
   const std::vector<std::string> reads = UnitsReadBy(unit, value_code.Body());
   WrapInNamespaceStaticInitExtent(unit_lowerer, value_code.Body());
-  GuardNamespaceInitialization(unit_lowerer, unit, value_code, reads);
+  GuardNamespaceInitialization(unit, value_code, reads);
 
   const mir::CallableId install_storage = unit.TakeNamespaceCallable();
   const mir::CallableId initialize_storage = unit.TakeNamespaceCallable();

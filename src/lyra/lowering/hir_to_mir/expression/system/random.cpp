@@ -20,14 +20,13 @@
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
 #include "lyra/lowering/hir_to_mir/lvalue.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"  // IWYU pragma: keep
-#include "lyra/lowering/hir_to_mir/runtime_call.hpp"
+#include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/structural_scope_lowerer.hpp"  // IWYU pragma: keep
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/expr.hpp"
 #include "lyra/mir/expr_builders.hpp"
 #include "lyra/mir/local.hpp"
-#include "lyra/mir/stmt.hpp"
 #include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -94,8 +93,6 @@ auto LowerRandomSystemSubroutineCall(
   mir::Builder body = frame.Builder();
 
   std::vector<mir::ExprId> arguments;
-  arguments.push_back(
-      body.Add(BuildCurrentRuntimeCallExpr(lowerer.Owner().Unit())));
   for (const hir::ExprId operand : operands) {
     auto lowered = lowerer.LowerExpr(lowerer.HirExprs().Get(operand), frame);
     if (!lowered) {
@@ -111,14 +108,10 @@ auto LowerRandomSystemSubroutineCall(
     arguments.push_back(mir::BuildMachineIntLiteral(unit, body, 0));
   }
 
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee =
-                  mir::Direct{
-                      .target = ProcessDrawEntry(info.kind, operands.size())},
-              .arguments = std::move(arguments)},
-      .type = unit.builtins.int_unsigned};
+  return mir::MakeRuntimeCall(
+      unit, body,
+      mir::Direct{.target = ProcessDrawEntry(info.kind, operands.size())},
+      std::move(arguments), unit.builtins.int_unsigned);
 }
 
 template <ExprLowerer Lowerer>
@@ -135,14 +128,9 @@ auto LowerDistributionSystemSubroutineCall(
   // LRM 20.14.1 makes `$random`'s seed optional, and a call that omits one
   // names no variable to advance, so the stream it advances is the run's.
   if (operands.empty()) {
-    mir::Builder block = frame.Builder();
-    return mir::Expr{
-        .data =
-            mir::CallExpr{
-                .callee = mir::Direct{.target = support::BuiltinFn::kRandom},
-                .arguments = {block.Add(
-                    BuildCurrentRuntimeCallExpr(unit_lowerer.Unit()))}},
-        .type = int_type};
+    return mir::MakeRuntimeCall(
+        unit, frame.Builder(),
+        mir::Direct{.target = support::BuiltinFn::kRandom}, {}, int_type);
   }
 
   // Binding the completion, writing the seed back, and yielding the value are
@@ -200,15 +188,10 @@ auto LowerDistributionSystemSubroutineCall(
   const mir::TypeId payload_type =
       CompletionPayloadType(unit, {int_type, int_type});
   const mir::ExprId draw_call = body.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee = mir::Direct{.target = DistributionEntry(info.kind)},
-                  .arguments = std::move(arguments)},
-          .type = payload_type});
-  const mir::LocalId completion =
-      steps.Bindings().DeclareAnonymous(payload_type);
-  body.AppendStmt(mir::LocalDeclStmt{.target = completion, .init = draw_call});
+      mir::MakeCallExpr(
+          mir::Direct{.target = DistributionEntry(info.kind)},
+          std::move(arguments), payload_type));
+  const mir::LocalId completion = DeclareLocal(step_frame, draw_call);
 
   const mir::ExprId advanced = ConvertToType(
       unit, body,

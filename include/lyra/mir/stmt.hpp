@@ -2,7 +2,6 @@
 
 #include <cstdint>
 #include <optional>
-#include <string>
 #include <variant>
 #include <vector>
 
@@ -171,7 +170,6 @@ using StmtData = std::variant<
     ContinueStmt, ReturnStmt>;
 
 struct Stmt {
-  std::optional<std::string> label;
   StmtData data;
   // The piece of source the statement was lowered from, as an expression's is.
   source::SpanId span{};

@@ -1,5 +1,5 @@
 // An ordering method reorders the elements of an unpacked array (LRM 7.12.2),
-// and a slice of one is an unpacked array (LRM 7.4.6), so ordering a slice
+// and a slice of one is an unpacked array (LRM 7.4.5), so ordering a slice
 // reorders the elements it names where they lie and leaves the others as they
 // were, with a `with` clause and without, by `sort`, `rsort` and `reverse`,
 // in a fixed-size array, a dynamic array, a dynamic array's element and a

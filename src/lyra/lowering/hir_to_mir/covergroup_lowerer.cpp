@@ -538,15 +538,10 @@ auto NewLibraryObject(
 // the final procedures (LRM 19.3, 19.9).
 void HandToRuntime(
     const Writer& e, support::BuiltinFn entry, mir::ExprId closure) {
-  const mir::ExprId runtime =
-      e.Block().Add(BuildCurrentRuntimeCallExpr(e.Lowering().Unit()));
   e.Do(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee = mir::Direct{.target = entry, .receiver = runtime},
-                  .arguments = {closure}},
-          .type = e.Unit().builtins.void_type});
+      mir::MakeRuntimeCall(
+          e.Unit(), e.Block(), mir::Direct{.target = entry}, {closure},
+          e.Unit().builtins.void_type));
 }
 
 }  // namespace
@@ -1285,9 +1280,7 @@ class ClassWriter {
                     const mir::TypeId tuple_type =
                         at.Block().Get(candidate).type;
                     const mir::LocalId tuple =
-                        at.Frame().bindings->DeclareAnonymous(tuple_type);
-                    at.Block().AppendStmt(
-                        mir::LocalDeclStmt{.target = tuple, .init = candidate});
+                        DeclareLocal(at.Frame(), candidate);
                     std::function<diag::Result<void>(
                         const Writer&, std::size_t)>
                         over = [&](const Writer& in,
@@ -1356,10 +1349,7 @@ class ClassWriter {
                   [&](const Writer& at,
                       mir::ExprId value) -> diag::Result<void> {
                     const mir::TypeId tuple_type = at.Block().Get(value).type;
-                    const mir::LocalId tuple =
-                        at.Frame().bindings->DeclareAnonymous(tuple_type);
-                    at.Block().AppendStmt(
-                        mir::LocalDeclStmt{.target = tuple, .init = value});
+                    const mir::LocalId tuple = DeclareLocal(at.Frame(), value);
                     const std::span<const mir::TypeId> fields =
                         mir::RecordElements(
                             Unit(),
@@ -1972,12 +1962,9 @@ class ClassWriter {
     ProcessLowerer lowerer = Lowerer();
     const Writer e(*u_, library_, lowerer, *decl_, function.Frame());
     const mir::TypeId type = TypeRecordType(*u_, library_);
-    const mir::LocalId found = function.Bindings().DeclareAnonymous(type);
-    e.Block().AppendStmt(
-        mir::LocalDeclStmt{
-            .target = found,
-            .init = e.Call(
-                std::nullopt, e.Members().registry.type_named, {TypeName(e)})});
+    const mir::LocalId found = DeclareLocal(
+        e.Frame(),
+        e.Call(std::nullopt, e.Members().registry.type_named, {TypeName(e)}));
     const AccessPath declared = e.LibraryProperty(
         e.Block().ReadLocal(found, type), e.Members().group_type.declared);
     const mir::ExprId undeclared = BuildConditionNot(

@@ -31,9 +31,10 @@ struct StepToBits {
   std::optional<mir::TagInBits> required_tag = std::nullopt;
 };
 
-// Elements of a fixed-size or dynamic array in a row (LRM 7.4.6), as many as
-// the part's type holds: where they start in the array's own numbering.
-struct StepToWindow {
+// A slice of a fixed-size or dynamic array (LRM 7.4.5): elements in a row, as
+// many as the part's type holds, by where they start in the array's own
+// numbering.
+struct StepToSlice {
   mir::ExprId start;
 };
 
@@ -58,11 +59,10 @@ struct StepToCharacter {
   mir::ExprId position;
 };
 
-// The elements of a queue between two positions the running program can move
-// (LRM 7.10.1). A read of them builds a queue of its own and a write is the
-// queue's own slice write, so no step lands a write in them and no reference
-// names them (LRM 13.5.2).
-struct StepToQueueWindow {
+// A slice of a queue: its elements between two positions the running program
+// can move (LRM 7.10.1). A read of them builds a queue of its own and a write
+// is the queue's own slice write.
+struct StepToQueueSlice {
   mir::ExprId lowest;
   mir::ExprId highest;
 };
@@ -73,7 +73,7 @@ struct StepToQueueWindow {
 // holds no element at reads as the element default; a write grows an array
 // whose size changes to reach them and writes only those a fixed-size array
 // holds. A read builds the dynamic array and a write is the array's own range
-// write, so no step lands a write in them and no reference names them.
+// write.
 struct StepToArrayRange {
   mir::ExprId start;
   mir::ExprId count;
@@ -106,39 +106,74 @@ struct StepToTaggedMember {
   base::ComponentIndex position;
 };
 
+// What a step reaches where the part is storage a value of its type is laid out
+// in: an element of an array, an entry of an associative array, a component of
+// a product, or a member of a tagged union, laid out at the union's start under
+// its tag (LRM 7.2, 7.3.2, 7.4). Each is one place, so a write lands on it and
+// a write in progress may designate it.
+using StorageStepKind = std::variant<
+    StepToElement, StepToAssocElement, StepToComponent, StepToTaggedMember>;
+
+// What a step reaches where the part lies within a value and is no storage of
+// its own: bits, a slice or an array range, which are no one place; a
+// character, inside the string's own value; a member of an untagged union, a
+// view of the union's storage (LRM 6.16, 7.3, 7.4.1, 7.4.5). Each is read as a
+// value, and written by an operation on the storage around it.
+using ValueStepKind = std::variant<
+    StepToBits, StepToSlice, StepToQueueSlice, StepToArrayRange,
+    StepToCharacter, StepToUnionMember>;
+
 // One step of a descent into a value: which kind of part it reaches, and the
 // part's type.
 //
 // The kind follows from the type of the value the step descends into, and this
-// is the layer that holds that type, so it is settled here. Which library
-// entry takes a step of a kind for each thing a path is taken for -- a read, a
-// write, a reference -- is a fact of the kind, stated once where steps are
-// realized.
+// is the layer that holds that type, so it is settled here.
 struct DescentStep {
-  std::variant<
-      StepToBits, StepToWindow, StepToElement, StepToAssocElement,
-      StepToCharacter, StepToQueueWindow, StepToArrayRange, StepToComponent,
-      StepToUnionMember, StepToTaggedMember>
-      to;
+  std::variant<StorageStepKind, ValueStepKind> to;
   mir::TypeId part_type;
+};
+
+// A step to a part that is storage of its own.
+struct StorageStep {
+  StorageStepKind to;
+  mir::TypeId part_type;
+};
+
+// A step to a part a reference may name (LRM 13.5.2): an element of an unpacked
+// array, or a member of an unpacked structure. A member of a tagged union is
+// not among them, though it is storage of its own.
+struct LendableStep {
+  std::variant<StepToElement, StepToAssocElement, StepToComponent> to;
+  mir::TypeId part_type;
+};
+
+// `step` as one step of a whole descent.
+[[nodiscard]] auto AsDescentStep(const StorageStep& step) -> DescentStep;
+
+// What `visitor` answers for the kind of part `step` reaches, whichever group
+// the kind is in.
+template <typename Step, typename Visitor>
+auto VisitKind(Step& step, Visitor visitor) {
+  return std::visit(
+      [&](auto& group) { return std::visit(visitor, group); }, step.to);
+}
+
+// The steps within the value a storage holds. The first reaches a part that is
+// no storage of its own, and decides how a write lands on whatever is named
+// below it; what lies below, such as an element of a member of an untagged
+// union, is within the value whatever kind of part it is.
+struct StepsWithinValue {
+  ValueStepKind first;
+  mir::TypeId first_type;
+  std::vector<DescentStep> below;
 };
 
 // The steps that reach a part from what owns it, in the two halves a part of a
 // variable has: first the steps to the storage the part's value is laid out
-// in, by its own type -- an element of an array, an entry of an associative
-// array, a member of an unpacked structure, each of which a reference may also
-// name (LRM 7.2, 7.4, 13.5.2), or a member of a tagged union, laid out at the
-// union's start under its tag, which no reference names (LRM 7.3.2) -- and then
-// the steps within the value that storage holds: bits of a packed value, a
-// window of elements, a character of a string, a member of an untagged union
-// and whatever lies below one (LRM 7.3, 7.4.1, 6.16). A part is the storage the
-// first half reaches and the positions the second names in it, as clang's
-// lvalue is an address and the bit-field range within what it addresses.
-//
-// Where the first half ends is decided once, as each step is added, by what the
-// step reaches; a step within a value is never followed by one to storage,
-// since nothing within a value is laid out apart from it. So a consumer reads
-// the half it is about and works out neither.
+// in, and then the steps within the value that storage holds. A part is the
+// storage the first half reaches and the positions the second names in it, as
+// clang's lvalue is an address and the bit-field range within what it
+// addresses.
 class Descent {
  public:
   Descent() = default;
@@ -146,80 +181,84 @@ class Descent {
   Descent(std::initializer_list<DescentStep> steps);
 
   // The same steps one deeper.
-  void Append(DescentStep step);
+  void Append(const DescentStep& step);
 
   // Every step, in order.
-  [[nodiscard]] auto Steps() const -> std::span<const DescentStep> {
-    return steps_;
-  }
+  [[nodiscard]] auto Steps() const -> std::vector<DescentStep>;
   // The steps to the storage the part's value is laid out in.
-  [[nodiscard]] auto ToStorage() const -> std::span<const DescentStep> {
-    return std::span(steps_).first(storage_steps_);
+  [[nodiscard]] auto ToStorage() const -> std::span<const StorageStep> {
+    return to_storage_;
   }
-  // The steps within the value that storage holds.
-  [[nodiscard]] auto WithinValue() const -> std::span<const DescentStep> {
-    return std::span(steps_).subspan(storage_steps_);
+  // The steps within the value that storage holds, none where the part is the
+  // storage itself.
+  [[nodiscard]] auto WithinValue() const
+      -> const std::optional<StepsWithinValue>& {
+    return within_value_;
   }
 
   [[nodiscard]] auto empty() const -> bool {
-    return steps_.empty();
+    return to_storage_.empty() && !within_value_.has_value();
   }
-  [[nodiscard]] auto size() const -> std::size_t {
-    return steps_.size();
-  }
-  [[nodiscard]] auto back() const -> const DescentStep& {
-    return steps_.back();
-  }
-  [[nodiscard]] auto operator[](std::size_t at) const -> const DescentStep& {
-    return steps_[at];
-  }
-  [[nodiscard]] auto begin() const {
-    return steps_.cbegin();
-  }
-  [[nodiscard]] auto end() const {
-    return steps_.cend();
-  }
+  // The type of the part the last step reaches, none where there is no step.
+  [[nodiscard]] auto PartType() const -> std::optional<mir::TypeId>;
 
   // Each value the program computes that the steps are handed, as `visit` may
-  // replace it; which half a step is in follows from what it reaches, never
-  // from those values, so replacing them moves nothing between the halves.
+  // replace it.
   template <typename Visit>
   void ForEachOperand(Visit visit);
 
  private:
-  std::vector<DescentStep> steps_;
-  std::size_t storage_steps_ = 0;
+  std::vector<StorageStep> to_storage_;
+  std::optional<StepsWithinValue> within_value_;
 };
 
-// Each value the program computes that `step` is handed -- a start, a
-// coordinate, a bound -- as `visit` may replace it. A deferred write freezes
-// these where the statement is reached (LRM 10.4.2).
+// Each value the program computes that a step reaching `kind` is handed -- a
+// start, a coordinate, a bound -- as `visit` may replace it. A deferred write
+// freezes these where the statement is reached (LRM 10.4.2).
 template <typename Visit>
-void ForEachOperand(DescentStep& step, Visit visit) {
+void ForEachOperand(StorageStepKind& kind, Visit visit) {
+  std::visit(
+      Overloaded{
+          [&](StepToElement& element) { visit(element.position); },
+          [&](StepToAssocElement& element) { visit(element.key); },
+          [](StepToComponent&) {}, [](StepToTaggedMember&) {}},
+      kind);
+}
+
+template <typename Visit>
+void ForEachOperand(ValueStepKind& kind, Visit visit) {
   std::visit(
       Overloaded{
           [&](StepToBits& bits) { visit(bits.start); },
-          [&](StepToWindow& window) { visit(window.start); },
-          [&](StepToElement& element) { visit(element.position); },
-          [&](StepToAssocElement& element) { visit(element.key); },
-          [&](StepToCharacter& character) { visit(character.position); },
-          [&](StepToQueueWindow& window) {
-            visit(window.lowest);
-            visit(window.highest);
+          [&](StepToSlice& slice) { visit(slice.start); },
+          [&](StepToQueueSlice& slice) {
+            visit(slice.lowest);
+            visit(slice.highest);
           },
           [&](StepToArrayRange& range) {
             visit(range.start);
             visit(range.count);
           },
-          [](StepToComponent&) {}, [](StepToUnionMember&) {},
-          [](StepToTaggedMember&) {}},
-      step.to);
+          [&](StepToCharacter& character) { visit(character.position); },
+          [](StepToUnionMember&) {}},
+      kind);
+}
+
+template <typename Visit>
+void ForEachOperand(DescentStep& step, Visit visit) {
+  std::visit([&](auto& group) { ForEachOperand(group, visit); }, step.to);
 }
 
 template <typename Visit>
 void Descent::ForEachOperand(Visit visit) {
-  for (DescentStep& step : steps_) {
-    hir_to_mir::ForEachOperand(step, visit);
+  for (StorageStep& step : to_storage_) {
+    hir_to_mir::ForEachOperand(step.to, visit);
+  }
+  if (within_value_.has_value()) {
+    hir_to_mir::ForEachOperand(within_value_->first, visit);
+    for (DescentStep& step : within_value_->below) {
+      hir_to_mir::ForEachOperand(step, visit);
+    }
   }
 }
 
@@ -286,7 +325,8 @@ struct AccessPath {
 // belongs to. The source's selects reach a path only through this, so the path
 // gains exactly one step per level of the source's own nesting and the owner
 // is whatever the peel reached that was not a descent.
-[[nodiscard]] auto DescendInto(AccessPath base, DescentStep step) -> AccessPath;
+[[nodiscard]] auto DescendInto(AccessPath base, const DescentStep& step)
+    -> AccessPath;
 
 // The type of the value a further step would descend into: the part the descent
 // has reached so far, or what the owner's place holds where it has reached
@@ -316,9 +356,8 @@ struct AccessPath {
 // then one step per part, each taken on the reference before it. What a
 // reference to a part belongs to travels with it, so a write through it is a
 // write of the owner at the moment it lands, however long the reference is
-// held. Only a part with storage identity is lent (LRM 13.5.2), so the path
-// takes no step within the value its storage holds and none to a tagged
-// union's member.
+// held. Only a part with storage identity is lent (LRM 13.5.2), so every step
+// of the path is a lendable one.
 [[nodiscard]] auto PathReference(
     const mir::CompilationUnit& unit, mir::Builder block,
     const AccessPath& path) -> mir::ExprId;
@@ -347,20 +386,21 @@ using HoldLease = std::function<mir::ExprId(mir::ExprId leased)>;
     const mir::CompilationUnit& unit, mir::Builder block,
     const AccessPath& path, const HoldLease& hold) -> mir::ExprId;
 
-// What the read form of an element step answers on `receiver`, whose
+// What reading `element`, of type `element_type`, answers on `receiver`, whose
 // dereference is the element -- where the array's own body says it lies, or
 // a reference to it: what a block of steps yields where the element is reached
 // after the block, the receiver outliving it.
 [[nodiscard]] auto ElementReference(
     const mir::CompilationUnit& unit, mir::Builder block,
-    const DescentStep& step, mir::ExprId receiver) -> mir::Expr;
+    const StepToElement& element, mir::TypeId element_type,
+    mir::ExprId receiver) -> mir::Expr;
 
 // A reference to the part `step` reaches in what the reference `reference`
 // names, formed as a reference to a part of a variable is (LRM 13.5.2): the
 // part's storage, written through the whole's holder.
 [[nodiscard]] auto LentStep(
     const mir::CompilationUnit& unit, mir::Builder block,
-    const DescentStep& step, mir::ExprId reference) -> mir::ExprId;
+    const LendableStep& step, mir::ExprId reference) -> mir::ExprId;
 
 // The part `step` reaches in what `receiver` names, taken for a read, at the
 // part's type: the part itself where it is storage of its own -- a field, or
@@ -474,10 +514,13 @@ struct SettledPath {
 // which LRM 13.5.2 does not list among what may be passed by reference.
 [[nodiscard]] auto LendableSteps(const AccessPath& path) -> std::size_t;
 
+// Whether a reference a call binds may name the part `path` reaches: every step
+// of it is one such a reference may take (LRM 13.5.2).
+[[nodiscard]] auto MayBeLent(const AccessPath& path) -> bool;
+
 // Whether an operation may change the part `path` names where it lies: it
-// takes no step within the value its storage holds -- a window of elements, a
-// member of an untagged union -- each a view a write of positions changes
-// (LRM 7.3, 7.4.6).
+// takes no step within the value its storage holds -- a slice, a member of an
+// untagged union -- each a view a write of positions changes (LRM 7.3, 7.4.5).
 [[nodiscard]] auto ChangedInPlace(const AccessPath& path) -> bool;
 
 // The storage of the untagged union `receiver` is, or names: the one component
@@ -600,6 +643,10 @@ struct StepPosition {
     const mir::CompilationUnit& unit, mir::Builder block,
     const DescentStep& step) -> std::optional<mir::ExprId>;
 
+// The bits `step` reaches, where what it is taken on is a packed value, every
+// part of which is bits of it (LRM 7.4.1).
+[[nodiscard]] auto AsStepToBits(const DescentStep& step) -> const StepToBits&;
+
 // Whether a write to the part `path` names lands on bits of a character of a
 // string, and so reads the character before putting it back.
 [[nodiscard]] auto WritesBitsOfACharacter(const AccessPath& path) -> bool;
@@ -608,8 +655,8 @@ struct StepPosition {
 // with nothing left to decide that yields nothing: replacing the whole of what
 // a capability wrapper holds acts on the wrapper, a call taking the wrapper as
 // its destination; a write through a character of a string is the string's
-// own put; a window of elements is written by its container's own window write,
-// taken on the place the array lies in or on its designation within a write;
+// own put; a slice is written by its container's own slice write, taken on the
+// place the array lies in or on its designation within a write;
 // every other write, bits of a value included, is a store into the place the
 // path designates.
 [[nodiscard]] auto BuildStoreExpr(

@@ -9,7 +9,6 @@
 #include <iterator>
 #include <optional>
 #include <span>
-#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -335,8 +334,7 @@ auto LowerMatchItemInto(
   const auto* call = std::get_if<hir::CallExpr>(
       &hir::IgnoreStaticMemberBase(body.exprs, item.expr).data);
   if (call == nullptr) {
-    auto made = LowerExprStmt(
-        action, frame, std::nullopt, hir::ExprStmt{.expr = item.expr});
+    auto made = LowerExprStmt(action, frame, hir::ExprStmt{.expr = item.expr});
     if (!made) return std::unexpected(std::move(made.error()));
     frame.Builder().AppendStmt(*std::move(made));
     return {};
@@ -358,7 +356,7 @@ auto LowerMatchItemInto(
                 .WithRunsAsFunctionCall(false)
                 .WithReadsAsOf(ReadsAsOf::kNow)
                 .WithArgumentsEvaluatedEarlier(&arguments),
-            std::nullopt, hir::ExprStmt{.expr = item.expr});
+            hir::ExprStmt{.expr = item.expr});
         if (!made) return std::unexpected(std::move(made.error()));
         execution.Body().AppendStmt(*std::move(made));
         AppendActionRun(
@@ -636,10 +634,9 @@ auto RunAtTraceEnd(
   block.AppendStmt(
       mir::ExprStmt{
           .expr = block.Add(
-              mir::MakeCallExpr(
-                  mir::Direct{
-                      .target = support::BuiltinFn::kSubmitAtTraceEnd,
-                      .receiver = block.Add(BuildCurrentRuntimeCallExpr(unit))},
+              mir::MakeRuntimeCall(
+                  unit, block,
+                  mir::Direct{.target = support::BuiltinFn::kSubmitAtTraceEnd},
                   {kept}, unit.builtins.void_type))});
   return {};
 }
@@ -820,11 +817,9 @@ auto CheckAtEachTick(
 auto TimeNow(const mir::CompilationUnit& unit, mir::Builder block)
     -> mir::ExprId {
   return block.Add(
-      mir::MakeCallExpr(
-          mir::Direct{
-              .target = support::BuiltinFn::kNow,
-              .receiver = block.Add(BuildCurrentRuntimeCallExpr(unit))},
-          {}, unit.builtins.machine_word));
+      mir::MakeRuntimeCall(
+          unit, block, mir::Direct{.target = support::BuiltinFn::kNow}, {},
+          unit.builtins.machine_word));
 }
 
 // What a clock's cell has of a tick: that the property is yet to be taken
@@ -1620,9 +1615,8 @@ auto LowerProceduralConcurrentAssertion(
 }
 
 auto LowerExpectStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::ExpectStmt& expect, source::SpanId span)
-    -> diag::Result<mir::Stmt> {
+    ProcessLowerer& process, WalkFrame frame, const hir::ExpectStmt& expect,
+    source::SpanId span) -> diag::Result<mir::Stmt> {
   mir::CompilationUnit& unit = process.Owner().Unit();
   // The process goes on whichever way the property is answered (LRM 16.17), so
   // every outcome is told of. An expect reads the process's automatic variables
@@ -1679,12 +1673,11 @@ auto LowerExpectStmt(
       .local = DeclareLocal(
           inner,
           scope_builder.Add(
-              mir::MakeCallExpr(
+              mir::MakeRuntimeCall(
+                  unit, scope_builder,
                   mir::Direct{
                       .target = support::BuiltinFn::kWaitOnPropertyEvaluation},
-                  {scope_builder.Add(
-                       BuildCurrentRuntimeCallExpr(process.Owner().Unit())),
-                   *clocks, MachineIntArray(unit, scope_builder, clock_of_leaf),
+                  {*clocks, MachineIntArray(unit, scope_builder, clock_of_leaf),
                    *between_ticks},
                   wait_type))),
       .type = wait_type};
@@ -1726,13 +1719,12 @@ auto LowerExpectStmt(
           .else_scope = std::nullopt});
 
   return mir::Stmt{
-      .label = std::move(label),
       .data =
           mir::BlockStmt{.scope = frame.Builder().AddScope(std::move(scope))}};
 }
 
 auto LowerProceduralConcurrentAssertionStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
+    ProcessLowerer& process, WalkFrame frame,
     const hir::ConcurrentAssertion& assertion) -> diag::Result<mir::Stmt> {
   mir::CompilationUnit& unit = process.Owner().Unit();
   const hir::ProceduralBody& body = process.HirBody();
@@ -1784,7 +1776,6 @@ auto LowerProceduralConcurrentAssertionStmt(
               unit, scope_frame, std::move(keeper), instance.BuildVoid()))});
 
   return mir::Stmt{
-      .label = std::move(label),
       .data =
           mir::BlockStmt{.scope = frame.Builder().AddScope(std::move(scope))}};
 }

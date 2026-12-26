@@ -178,7 +178,7 @@ auto KeepSkewedSample(
       unit, block, mir::BinaryOp::kEquality,
       BuildDelayTicks(
           unit, block, block.Add(*std::move(amount)), lowerer.Resolution()),
-      mir::BuildMachineIntLiteral(unit, block, 0));
+      mir::BuildMachineWord(unit, block, 0));
   const mir::ExprId region = mir::BuildMachineIntConditional(
       unit, block, no_step,
       RegionOperand(unit, block, support::Region::kObserved),
@@ -259,7 +259,6 @@ auto BuildPassCommitStmt(
   if (!applied) return std::unexpected(std::move(applied.error()));
   body.AppendStmt(*std::move(applied));
   return mir::Stmt{
-      .label = std::nullopt,
       .data = mir::BlockStmt{
           .scope = outer_frame.Builder().AddScope(std::move(steps))}};
 }
@@ -520,11 +519,9 @@ auto LowerClockingLanding(
             *amount,
             {.integral = support::BuiltinFn::kResumeInRegionAfter,
              .real = support::BuiltinFn::kResumeInRegionAfterReal});
-        arguments.insert(
-            arguments.begin(), body.Add(BuildCurrentRuntimeCallExpr(unit)));
         const mir::ExprId resumed = body.Add(
-            mir::MakeCallExpr(
-                mir::Direct{.target = entry}, std::move(arguments),
+            mir::MakeRuntimeCall(
+                unit, body, mir::Direct{.target = entry}, std::move(arguments),
                 mir::WaitBuiltBy(unit.types, entry)));
         body.AppendStmt(BuildStopStmt(unit_lowerer, frame, resumed));
         if (commit.has_value()) {

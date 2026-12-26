@@ -1427,9 +1427,6 @@ class MirDumper {
 
   void DumpStmt(const Block& enclosing, StmtId id) {
     const auto& stmt = enclosing.stmts.Get(id);
-    if (stmt.label.has_value()) {
-      Line(std::format("label: \"{}\"", *stmt.label));
-    }
     std::visit(
         Overloaded{
             [&](const EmptyStmt&) {

@@ -7,7 +7,6 @@
 #include <expected>
 #include <optional>
 #include <span>
-#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -426,19 +425,18 @@ auto BuildAbsentElementExpr(
 }
 
 auto LowerForeachStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::ForeachStmt& f) -> diag::Result<mir::Stmt> {
+    ProcessLowerer& process, WalkFrame frame, const hir::ForeachStmt& f)
+    -> diag::Result<mir::Stmt> {
   const auto pass = [&](const WalkFrame& at, BreakTarget& leaves) {
     return LowerStmtIntoChildScope(
         process, at.WithBreakLeaving(leaves), f.body);
   };
   return LowerForeachLoops(
-      process, std::move(frame), std::move(label), f.array, f.loop_vars, pass);
+      process, std::move(frame), f.array, f.loop_vars, pass);
 }
 
 auto LowerForeachLoops(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    hir::ExprId array_id,
+    ProcessLowerer& process, WalkFrame frame, hir::ExprId array_id,
     std::span<const std::optional<hir::ProceduralVarId>> loop_vars_listed,
     const ForeachPass& pass) -> diag::Result<mir::Stmt> {
   UnitLowerer& unit_lowerer = process.Owner();
@@ -531,8 +529,7 @@ auto LowerForeachLoops(
   }
 
   const mir::BlockId scope = frame.Builder().AddScope(std::move(wrapper));
-  return mir::Stmt{
-      .label = std::move(label), .data = mir::BlockStmt{.scope = scope}};
+  return mir::Stmt{.data = mir::BlockStmt{.scope = scope}};
 }
 
 }  // namespace lyra::lowering::hir_to_mir

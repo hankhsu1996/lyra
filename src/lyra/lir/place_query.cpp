@@ -74,7 +74,7 @@ auto DeclaredMembers(const CompilationUnit& unit, TypeId type)
 
 auto IsPlaceLocal(const Function& fn, const Operand& operand) -> bool {
   const auto* use = std::get_if<Use>(&operand);
-  return use != nullptr && fn.values.Get(use->value).NamesStorage();
+  return use != nullptr && fn.locals.Get(use->value).NamesStorage();
 }
 
 auto CallMakesValue(const CallTarget& target) -> bool {
@@ -119,8 +119,6 @@ auto MakesValue(const Rvalue& value) -> bool {
           [](const BinaryInstr&) { return true; },
           [](const UnaryInstr&) { return true; },
           [](const AddrOfInstr&) { return true; },
-          [](const VariableStorageInstr&) { return true; },
-          [](const BeginVariableInstr&) { return true; },
           // A value moved in is one the destination owns from there on, as one
           // made there would be.
           [](const UseInstr&) { return true; }},
@@ -216,7 +214,7 @@ auto DestinationType(
   return std::visit(
       Overloaded{
           [&](const Transient& defined) {
-            return fn.values.Get(defined.value).type;
+            return fn.locals.Get(defined.value).type;
           },
           [&](const Place& place) { return PlaceType(unit, fn, place); }},
       destination);

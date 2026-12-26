@@ -2212,8 +2212,8 @@ class WriteBracket {
     Outcome outcome = Outcome::kUndecided;
     // The part of the storage the steps taken so far reached.
     PartPath reached{};
-    // The elements of that part a step or a window's write changed before the
-    // write landed anything -- the one a step made, or the window one moved
+    // The elements of that part a step or a slice's write changed before the
+    // write landed anything -- the one a step made, or those the slice moved
     // -- none where no element in particular was.
     std::optional<PositionRun> moved;
     // A copy of the storage for an overridden write to land in, where the

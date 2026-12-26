@@ -25,13 +25,18 @@ class Type;
 //   destructor is;
 // - glue: a function of the unit, built from the type's parts, as rustc's
 //   drop glue and clone shims are;
-// - virtual: the definition the value opens with, which a value whose type is
-//   known only where the program runs is ended through, as a virtual
-//   destructor is;
-// - box: what an owning pointer points at, ended as its type says where the
-//   pointer ends, and the storage then given back, as rustc's drop
+// - virtual: the definition the object an owning pointer reaches opens with,
+//   since only the class it was created as knows how to end it, as a virtual
+//   destructor does;
+// - erased closure: the vtable a closure of no known type opens with, as
+//   `std::function`'s own manager is asked;
+// - coroutine: the destroy function an execution's frame opens with;
+// - box: the value an owning pointer points at, ended as its type says where
+//   the pointer ends, and its storage then given back, as rustc's drop
 //   elaboration writes a `Box`'s drop out where it is dropped rather than
 //   calling a function per pointee;
+// - cell box: the same for a variable's cell, which ends as the storage it is
+//   rather than as a value;
 // - deleted: no such step, for a value that has none: an owning pointer and an
 //   object whose declaration states no copy are never copied, and a closure and
 //   an object whose declaration states no move are ended where they lie and
@@ -42,10 +47,14 @@ struct LibraryStep {
 };
 struct GlueStep {};
 struct VirtualStep {};
+struct ErasedClosureStep {};
+struct CoroutineStep {};
 struct BoxStep {};
+struct CellBoxStep {};
 struct DeletedStep {};
 using StepKind = std::variant<
-    TrivialStep, LibraryStep, GlueStep, VirtualStep, BoxStep, DeletedStep>;
+    TrivialStep, LibraryStep, GlueStep, VirtualStep, ErasedClosureStep,
+    CoroutineStep, BoxStep, CellBoxStep, DeletedStep>;
 
 // Whether a value of `type` is a scalar the IR lays out -- an integral value, a
 // real, a reference owning nothing -- held as its own bytes, which every

@@ -3708,6 +3708,10 @@ TEST(LyraRun, AMemberTheTagDoesNotNameIsReportedAsTheAccessItIs) {
       "  typedef union tagged { over_t ov; int other; } around_over_t;\n"
       "  typedef union tagged { int none; int numbers[$]; int keyed[int]; } "
       "box_t;\n"
+      "  typedef union { bits_t pk; struct packed { logic [2:0] pre; bits_t "
+      "pk; "
+      "} in; bits_t many[2]; } over_bits_t;\n"
+      "  over_bits_t q;\n"
       "  own_t u = tagged s \"x\";\n"
       "  over_t o;\n"
       "  bits_t p = tagged b 8'h0;\n"
@@ -3723,6 +3727,7 @@ TEST(LyraRun, AMemberTheTagDoesNotNameIsReportedAsTheAccessItIs) {
       "  initial begin\n"
       "    void'($value$plusargs(\"at=%d\", at));\n"
       "    o.held = tagged w 6'h2a;\n"
+      "    q.pk = tagged b 8'h0;\n"
       "    case (at)\n"
       "      1: x = u.i;\n"
       "      2: u.i = 1;\n"
@@ -3744,6 +3749,14 @@ TEST(LyraRun, AMemberTheTagDoesNotNameIsReportedAsTheAccessItIs) {
       "      18: {>> {b.numbers with [retag() +: 1]}} = 32'h5;\n"
       "      19: begin b = tagged keyed '{1: 1, 2: 2}; "
       "foreach (b.keyed[k]) b = tagged none 0; end\n"
+      "      20: y = q.pk.a;\n"
+      "      21: q.pk.a = 8'h1;\n"
+      "      22: q.pk.a += 1;\n"
+      "      23: begin q.pk = tagged a 8'h0; q.pk.a <= 8'h1; "
+      "q.pk = tagged b 8'h0; end\n"
+      "      24: q.pk.a[3:0] = 4'h1;\n"
+      "      25: begin q.in.pk = tagged b 8'h0; q.in.pk.a = 8'h1; end\n"
+      "      26: begin q.many[1] = tagged b 8'h0; q.many[1].a = 8'h1; end\n"
       "    endcase\n"
       "  end\n"
       "endmodule\n");
@@ -3752,17 +3765,19 @@ TEST(LyraRun, AMemberTheTagDoesNotNameIsReportedAsTheAccessItIs) {
   const std::string write =
       "error: write to a tagged union member inconsistent with the current "
       "tag";
-  for (const auto& [at, line, reported] :
-       {std::tuple{1, 24, read}, std::tuple{2, 25, write},
-        std::tuple{3, 26, write}, std::tuple{4, 27, read},
-        std::tuple{5, 28, write}, std::tuple{6, 29, read},
-        std::tuple{7, 30, read}, std::tuple{8, 31, write},
-        std::tuple{9, 32, read}, std::tuple{10, 33, read},
-        std::tuple{11, 34, write}, std::tuple{12, 35, write},
-        std::tuple{13, 36, read}, std::tuple{14, 37, write},
-        std::tuple{15, 38, write}, std::tuple{16, 39, write},
-        std::tuple{17, 40, read}, std::tuple{18, 41, write},
-        std::tuple{19, 42, read}}) {
+  // Each access stands on a line of its own, in order, after this one.
+  constexpr int kCaseLine = 26;
+  for (const auto& [at, reported] :
+       {std::pair{1, read},   std::pair{2, write},  std::pair{3, write},
+        std::pair{4, read},   std::pair{5, write},  std::pair{6, read},
+        std::pair{7, read},   std::pair{8, write},  std::pair{9, read},
+        std::pair{10, read},  std::pair{11, write}, std::pair{12, write},
+        std::pair{13, read},  std::pair{14, write}, std::pair{15, write},
+        std::pair{16, write}, std::pair{17, read},  std::pair{18, write},
+        std::pair{19, read},  std::pair{20, read},  std::pair{21, write},
+        std::pair{22, read},  std::pair{23, write}, std::pair{24, write},
+        std::pair{25, write}, std::pair{26, write}}) {
+    const int line = kCaseLine + at;
     const auto run = RunLyraFrom(
         lyra, *tmp_or,
         std::format(

@@ -849,15 +849,9 @@ class RunBuilder {
       return into(mir::MakeAssignExpr(unit_->builtins, target, value));
     }
     return into(
-        mir::Expr{
-            .data =
-                mir::CallExpr{
-                    .callee =
-                        mir::Direct{
-                            .target = support::BuiltinFn::kSet,
-                            .receiver = target},
-                    .arguments = {value}},
-            .type = unit_->builtins.void_type});
+        mir::MakeCallExpr(
+            mir::Direct{.target = support::BuiltinFn::kSet, .receiver = target},
+            {value}, unit_->builtins.void_type));
   }
 
   const mir::CompilationUnit* unit_;

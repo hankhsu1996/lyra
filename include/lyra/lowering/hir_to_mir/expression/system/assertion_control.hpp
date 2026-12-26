@@ -1,8 +1,5 @@
 #pragma once
 
-#include <optional>
-#include <string>
-
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
@@ -19,8 +16,7 @@ namespace lyra::lowering::hir_to_mir {
 // applies nothing. Its integer arguments are evaluated once, as the statement
 // is reached.
 auto LowerAssertionControlSystemSubroutineCallStmt(
-    ProcessLowerer& process, WalkFrame frame, std::optional<std::string> label,
-    const hir::CallExpr& call,
+    ProcessLowerer& process, WalkFrame frame, const hir::CallExpr& call,
     const support::AssertionControlSystemSubroutineInfo& info)
     -> diag::Result<mir::Stmt>;
 

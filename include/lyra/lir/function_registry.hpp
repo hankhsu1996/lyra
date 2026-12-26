@@ -2,33 +2,39 @@
 
 #include <cstddef>
 #include <format>
+#include <string>
 #include <utility>
-#include <vector>
 
 #include "lyra/base/id_range.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/registry.hpp"
+#include "lyra/base/segmented_vector.hpp"
 #include "lyra/lir/function.hpp"
 #include "lyra/lir/function_id.hpp"
+#include "lyra/support/linkage.hpp"
 
 namespace lyra::lir {
 
 // What a function is said to be where it is declared, before its body exists,
-// so a call lowered first already knows it: whether a call of it can be
-// unwound out of, as LLVM's `nounwind` is an attribute of a function's
-// declaration and rustc's `FnAbi::can_unwind` is a fact of a callee apart
-// from its body.
-struct FunctionAttributes {
+// so what names it first already knows it, as an LLVM function's declaration
+// carries its name, its linkage and `nounwind`, and rustc answers a callee's
+// symbol and `FnAbi::can_unwind` apart from its body. `name` is unique across
+// the unit, being the symbol the function is emitted and linked under.
+struct FunctionDecl {
+  std::string name;
+  support::Linkage linkage = support::Linkage::kExternal;
+  // Whether a call of it can be unwound out of.
   bool can_unwind = true;
 };
 
-// The functions of a unit, each declared with its attributes and defined later
-// by its body, as an LLVM module holds a function with its attributes whether
-// or not it has a body yet.
+// The functions of a unit, each declared and defined later by its body, as an
+// LLVM module holds a function whether or not it has a body yet. Neither a
+// declaration nor a body moves while the registry grows, so a reference to one
+// stays good while more are declared.
 class FunctionRegistry {
  public:
-  auto Declare(FunctionAttributes attributes) -> FunctionId {
-    attributes_.push_back(attributes);
+  auto Declare(FunctionDecl declaration) -> FunctionId {
+    declarations_.push_back(std::move(declaration));
     return functions_.Declare();
   }
 
@@ -38,21 +44,21 @@ class FunctionRegistry {
 
   // Declares a function and defines it in one step, for one nothing names
   // before its body exists.
-  auto Add(FunctionAttributes attributes, Function function) -> FunctionId {
-    const FunctionId id = Declare(attributes);
+  auto Add(FunctionDecl declaration, Function function) -> FunctionId {
+    const FunctionId id = Declare(std::move(declaration));
     Define(id, std::move(function));
     return id;
   }
 
-  [[nodiscard]] auto Attributes(FunctionId id) const -> FunctionAttributes {
-    if (id.value >= attributes_.size()) {
+  [[nodiscard]] auto Declaration(FunctionId id) const -> const FunctionDecl& {
+    if (id.value >= declarations_.size()) {
       throw InternalError(
           std::format(
               "lir: function {} is out of range; the unit declares {} -- "
               "please report this as a bug",
-              id.value, attributes_.size()));
+              id.value, declarations_.size()));
     }
-    return attributes_[id.value];
+    return declarations_[id.value];
   }
 
   [[nodiscard]] auto Get(FunctionId id) const -> const Function& {
@@ -83,7 +89,7 @@ class FunctionRegistry {
 
  private:
   base::Registry<Function, FunctionId> functions_;
-  std::vector<FunctionAttributes> attributes_;
+  base::SegmentedVector<FunctionDecl> declarations_;
 };
 
 }  // namespace lyra::lir

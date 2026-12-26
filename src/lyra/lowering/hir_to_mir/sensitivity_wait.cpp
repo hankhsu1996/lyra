@@ -144,12 +144,9 @@ auto BuildReportCall(
   const mir::ExprId object = BuildObjectDeref(
       unit, block, block.LocalPlace(report, unit.builtins.access_report_ptr));
   return block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee = mir::Direct{.target = entry, .receiver = object},
-                  .arguments = std::move(arguments)},
-          .type = type});
+      mir::MakeRuntimeCall(
+          unit, block, mir::Direct{.target = entry, .receiver = object},
+          std::move(arguments), type));
 }
 
 auto DeclareReport(
@@ -252,18 +249,13 @@ auto ConstructTrigger(
     mir::LocalId observation, const PartOperands& operands,
     support::EventEdge edge) -> mir::ExprId {
   return block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee = mir::Construct{},
-                  .arguments =
-                      {place,
-                       block.ReadLocal(observation, unit.builtins.observation),
-                       operands.steps, operands.first, operands.count,
-                       mir::BuildMachineIntLiteral(
-                           unit, block,
-                           std::int64_t{std::to_underlying(edge)})}},
-          .type = unit.builtins.trigger});
+      mir::MakeCallExpr(
+          mir::Construct{},
+          {place, block.ReadLocal(observation, unit.builtins.observation),
+           operands.steps, operands.first, operands.count,
+           mir::BuildMachineIntLiteral(
+               unit, block, std::int64_t{std::to_underlying(edge)})},
+          unit.builtins.trigger));
 }
 
 // The cell `cell` names as a report is told of it and a wait enrols on it --
@@ -496,9 +488,7 @@ auto ClosureFrameWithin(
     const mir::ExprId held = SnapshotValueIntoClosure(
         unit_lowerer, outer, closure,
         outer.Builder().ReadLocal(report, pointer));
-    const mir::LocalId own = inner.bindings->DeclareAnonymous(pointer);
-    closure.Body().AppendStmt(mir::LocalDeclStmt{.target = own, .init = held});
-    return own;
+    return DeclareLocal(inner, held);
   };
   return std::visit(
       Overloaded{

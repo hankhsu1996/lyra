@@ -406,8 +406,8 @@ auto LowerHirAssignExpr(
   // write would answer differently where the write is dropped.
   const auto [target, stored] =
       StoreOf(lowerer.Owner(), steps.Frame(), a, *std::move(target_or), rhs_id);
-  const mir::LocalId value = steps.DeclareLocal(
-      result_type, ConvertToType(unit, body, stored, result_type));
+  const mir::LocalId value = DeclareLocal(
+      steps.Frame(), ConvertToType(unit, body, stored, result_type));
   const auto read_value = [&] { return body.ReadLocal(value, result_type); };
   body.AppendStmt(
       mir::ExprStmt{
@@ -464,15 +464,15 @@ auto LowerHirIncDecExpr(
   // 11.4.2), and the target is reached once for the read and the write.
   const ReadThenWritten reached = ReadModifyWrite(
       lowerer.Owner().Unit(), steps.Frame(), *std::move(target_or));
-  const mir::LocalId before = steps.DeclareLocal(
-      result_type, ConvertToType(unit, body, reached.incoming, result_type));
+  const mir::LocalId before = DeclareLocal(
+      steps.Frame(), ConvertToType(unit, body, reached.incoming, result_type));
   const auto read = [&](mir::LocalId local) {
     return body.ReadLocal(local, result_type);
   };
   const mir::ExprId lhs = read(before);
   const mir::ExprId rhs = One(unit, body, result_type);
-  const mir::LocalId after = steps.DeclareLocal(
-      result_type,
+  const mir::LocalId after = DeclareLocal(
+      steps.Frame(),
       body.Add(BuildMirBinaryExpr(
           unit, body, StepOperator(inc.op), lhs, rhs, result_type)));
   body.AppendStmt(

@@ -319,23 +319,17 @@ class ArrayMethodBodies : public OperationBodies {
       return ElementValueOf(at, entry);
     }
     return at.Add(
-        mir::Expr{
-            .data =
-                mir::CallExpr{
-                    .callee =
-                        mir::Direct{
-                            .target =
-                                mir::CallableTarget{.callable = key->body},
-                            .receiver = Referent(
-                                at, key->parameter, key->closure,
-                                support::Mutability::kMutable)},
-                    .arguments =
-                        {mir::Borrow(
-                             Unit(), at,
-                             static_cast<Bodies&>(*this).EntryElement(
-                                 at, entry)),
-                         IndexOfEntry(at, entry)}},
-            .type = key->answer});
+        mir::MakeCallExpr(
+            mir::Direct{
+                .target = mir::CallableTarget{.callable = key->body},
+                .receiver = Referent(
+                    at, key->parameter, key->closure,
+                    support::Mutability::kMutable)},
+            {mir::Borrow(
+                 Unit(), at,
+                 static_cast<Bodies&>(*this).EntryElement(at, entry)),
+             IndexOfEntry(at, entry)},
+            key->answer));
   }
   auto KeyTypeOf(const std::optional<KeyClosure>& key) -> mir::TypeId {
     if (!key.has_value()) {

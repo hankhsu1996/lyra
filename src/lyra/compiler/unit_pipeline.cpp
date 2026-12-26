@@ -145,6 +145,9 @@ auto LowerUnitToExecutable(
   }
   lir::CompilationUnit executable = std::move(lowerer).Finish();
   lir::Verify(executable);
+  if (mir_transform::VerifiesEachStep(passes.verifier)) {
+    lir::VerifyStorage(executable);
+  }
   if (statistics::Enabled()) {
     statistics::RecordCounts(
         executable.body_name, "lir", lir::CountsOf(executable));

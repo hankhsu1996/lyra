@@ -1,6 +1,6 @@
 // A method that reads an array changes nothing it reads. Where the array is an
 // element an associative array does not hold, or one past a queue's last, the
-// read answers the element type's default and makes no entry (LRM 7.4.6,
+// read answers the element type's default and makes no entry (LRM 7.4.5,
 // 7.8.6), so the method reads an empty array, with a `with` clause and
 // without. A net of an unpacked array type is read as the value it resolves
 // to (LRM 6.6).

@@ -80,13 +80,10 @@ auto BuildFixedArrayConstructionCall(
             "again do not fill an array of {} -- please report this as a bug",
             repeat_unit.size(), element_count));
   }
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee = mir::Construct{},
-              .arguments = {BuildElementList(
-                  unit, block, array_type, std::move(repeat_unit))}},
-      .type = array_type};
+  return mir::MakeCallExpr(
+      mir::Construct{},
+      {BuildElementList(unit, block, array_type, std::move(repeat_unit))},
+      array_type);
 }
 
 auto BuildSequenceConstructionCall(
@@ -99,9 +96,7 @@ auto BuildSequenceConstructionCall(
       mir::Expr{
           .data = mir::CompositeExpr{.parts = std::move(elements)},
           .type = list_type});
-  return mir::Expr{
-      .data = mir::CallExpr{.callee = mir::Construct{}, .arguments = {list_id}},
-      .type = sequence_type};
+  return mir::MakeCallExpr(mir::Construct{}, {list_id}, sequence_type);
 }
 
 auto BuildArrayFromArray(
@@ -122,35 +117,27 @@ auto BuildArrayFromArray(
         "BuildArrayFromArray: what is made from an array's elements is no "
         "array whose elements a position names -- please report this as a bug");
   }();
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee =
-                  mir::Direct{
-                      .target =
-                          mir::TypeOperationTarget{
-                              .type = destination,
-                              .answers = from_array,
-                              .arguments = {block.Get(source).type}}},
-              .arguments = {mir::Borrow(unit, block, source)}},
-      .type = destination};
+  return mir::MakeCallExpr(
+      mir::Direct{
+          .target =
+              mir::TypeOperationTarget{
+                  .type = destination,
+                  .answers = from_array,
+                  .arguments = {block.Get(source).type}}},
+      {mir::Borrow(unit, block, source)}, destination);
 }
 
 auto BuildCopyWithBounds(
     const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId source,
     mir::ExprId bounds) -> mir::Expr {
   const mir::TypeId type = block.Get(source).type;
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee =
-                  mir::Direct{
-                      .target =
-                          mir::TypeOperationTarget{
-                              .type = type,
-                              .answers = support::BuiltinFn::kCopyWithBounds}},
-              .arguments = {mir::Borrow(unit, block, source), bounds}},
-      .type = type};
+  return mir::MakeCallExpr(
+      mir::Direct{
+          .target =
+              mir::TypeOperationTarget{
+                  .type = type,
+                  .answers = support::BuiltinFn::kCopyWithBounds}},
+      {mir::Borrow(unit, block, source), bounds}, type);
 }
 
 auto BuildAssociativeConstruction(

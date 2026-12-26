@@ -26,6 +26,7 @@
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
+#include "lyra/lowering/hir_to_mir/snapshot_local.hpp"
 #include "lyra/lowering/hir_to_mir/value_operations.hpp"
 #include "lyra/mir/binary_op.hpp"
 #include "lyra/mir/builder.hpp"
@@ -169,27 +170,18 @@ auto LowerScanSystemSubroutineCall(
   }
   const mir::TypeId raw_source_type = raw_source_or->type;
   const mir::LocalId source_var =
-      steps.Bindings().DeclareAnonymous(raw_source_type);
-  body.AppendStmt(
-      mir::LocalDeclStmt{
-          .target = source_var, .init = body.Add(*std::move(raw_source_or))});
+      DeclareLocal(step_frame, body.Add(*std::move(raw_source_or)));
 
   auto format_or = LowerFormatArgument(process, step_frame, operands[1]);
   if (!format_or) return std::unexpected(std::move(format_or.error()));
   const mir::TypeId format_type = format_or->type;
   const mir::LocalId format_var =
-      steps.Bindings().DeclareAnonymous(format_type);
-  body.AppendStmt(
-      mir::LocalDeclStmt{
-          .target = format_var, .init = body.Add(*std::move(format_or))});
+      DeclareLocal(step_frame, body.Add(*std::move(format_or)));
 
   // The answer until a conversion settles it (LRM 21.3.4.3).
-  const mir::LocalId count_var = steps.Bindings().DeclareAnonymous(integer_t);
-  body.AppendStmt(
-      mir::LocalDeclStmt{
-          .target = count_var,
-          .init = mir::BuildIntegerLiteral(
-              unit, body, static_cast<std::int64_t>(-1))});
+  const mir::LocalId count_var = DeclareLocal(
+      step_frame,
+      mir::BuildIntegerLiteral(unit, body, static_cast<std::int64_t>(-1)));
 
   // The format is always an operand the rule covers. The source is one only
   // where the call names it, which `$fscanf` does not: its source is the file.
@@ -259,18 +251,11 @@ auto LowerScanSystemSubroutineCall(
   const mir::TypeId payload_type = CompletionPayloadType(
       unit, ScanCompletionComponents(integer_t, target_types));
   const mir::ExprId parse_call_id = scan_body_builder.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee = parse_fn,
-                  .arguments =
-                      {source_id, format_id, path_id, time_format_id,
-                       time_unit_power}},
-          .type = payload_type});
-  const mir::LocalId completion =
-      steps.Bindings().DeclareAnonymous(payload_type);
-  scan_body_builder.AppendStmt(
-      mir::LocalDeclStmt{.target = completion, .init = parse_call_id});
+      mir::MakeCallExpr(
+          parse_fn,
+          {source_id, format_id, path_id, time_format_id, time_unit_power},
+          payload_type));
+  const mir::LocalId completion = DeclareLocal(scan_frame, parse_call_id);
 
   const mir::ExprId count_target =
       scan_body_builder.LocalPlace(count_var, integer_t);

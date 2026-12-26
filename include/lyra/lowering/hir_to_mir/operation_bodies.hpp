@@ -398,12 +398,9 @@ class OperationBodies {
       mir::Builder block, support::BuiltinFn fn, mir::ExprId array,
       std::vector<mir::ExprId> arguments, mir::TypeId result) -> mir::ExprId {
     return block.Add(
-        mir::Expr{
-            .data =
-                mir::CallExpr{
-                    .callee = mir::Direct{.target = fn, .receiver = array},
-                    .arguments = std::move(arguments)},
-            .type = result});
+        mir::MakeCallExpr(
+            mir::Direct{.target = fn, .receiver = array}, std::move(arguments),
+            result));
   }
   static void Statement(mir::Builder block, mir::ExprId expr) {
     block.AppendStmt(mir::ExprStmt{.expr = expr});
@@ -448,16 +445,10 @@ class OperationBodies {
       mir::Builder block, support::BuiltinFn fn, mir::ExprId receiver,
       mir::ExprId k, mir::TypeId type) -> mir::ExprId {
     return block.Add(
-        mir::Expr{
-            .data =
-                mir::CallExpr{
-                    .callee =
-                        mir::Direct{
-                            .target = fn,
-                            .receiver = receiver,
-                            .type_arguments = {type}},
-                    .arguments = {k}},
-            .type = type});
+        mir::MakeCallExpr(
+            mir::Direct{
+                .target = fn, .receiver = receiver, .type_arguments = {type}},
+            {k}, type));
   }
 
   // Member `i` of the value the parameter `local` refers to, where it lies:
@@ -851,21 +842,16 @@ class OperationBodies {
       mir::CallableCode& code, mir::Builder block, mir::LocalId first,
       mir::LocalId count) -> HeldRun {
     const mir::TypeId number = Unit().builtins.machine_int64;
-    const mir::LocalId held_first = code.AddLocal(number);
-    block.AppendStmt(
-        mir::LocalDeclStmt{
-            .target = held_first,
-            .init =
-                block.AsValue(Unit().types, Referent(block, first, number))});
-    const mir::LocalId end = code.AddLocal(number);
+    const mir::LocalId held_first = Declared(
+        code, block, number,
+        block.AsValue(Unit().types, Referent(block, first, number)));
     const mir::ExprId first_now = block.ReadLocal(held_first, number);
     const mir::ExprId count_now =
         block.AsValue(Unit().types, Referent(block, count, number));
-    block.AppendStmt(
-        mir::LocalDeclStmt{
-            .target = end,
-            .init = mir::BuildMachineIntBinary(
-                Unit(), block, mir::BinaryOp::kAdd, first_now, count_now)});
+    const mir::LocalId end = Declared(
+        code, block, number,
+        mir::BuildMachineIntBinary(
+            Unit(), block, mir::BinaryOp::kAdd, first_now, count_now));
     return {.first = held_first, .end = end};
   }
 

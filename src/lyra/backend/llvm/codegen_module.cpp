@@ -80,7 +80,7 @@ CodeGenModule::CodeGenModule(
       value_types_(*this, types_, unit),
       functions_(unit.functions.size()) {
   for (const lir::FunctionId id : unit.functions.Ids()) {
-    const lir::Function& fn = unit.functions.Get(id);
+    const lir::FunctionDecl& fn = unit.functions.Declaration(id);
     if (fn.linkage == support::Linkage::kInternal) {
       deferred_functions_.emplace(fn.name, id);
     }
@@ -112,7 +112,8 @@ auto CodeGenModule::Run(diag::DiagnosticSink& sink)
   // A function another artifact may call is generated whoever calls it here;
   // one of this artifact's alone, only once something refers to it.
   for (const lir::FunctionId id : unit_->functions.Ids()) {
-    if (unit_->functions.Get(id).linkage != support::Linkage::kInternal) {
+    if (unit_->functions.Declaration(id).linkage !=
+        support::Linkage::kInternal) {
       EmitFunction(id, sink);
     }
   }
@@ -221,18 +222,19 @@ auto CodeGenModule::GetOrCreateLLVMFunction(
 }
 
 auto CodeGenModule::DeclareCallable(lir::FunctionId id) -> llvm::Function* {
+  const lir::FunctionDecl& decl = unit_->functions.Declaration(id);
   const lir::Function& fn = unit_->functions.Get(id);
   std::vector<lir::TypeId> params;
-  params.reserve(fn.params.size());
-  for (const lir::ValueId param : fn.params) {
-    params.push_back(fn.values.Get(param).type);
+  params.reserve(fn.arg_count);
+  for (const lir::LocalId arg : fn.Args()) {
+    params.push_back(fn.locals.Get(arg).type);
   }
   llvm::Function* const declared =
-      DeclareFunction(fn.name, ArrangeFunction(params, fn.result_type));
-  declared->setLinkage(LinkageOf(fn.linkage));
+      DeclareFunction(decl.name, ArrangeFunction(params, fn.result_type));
+  declared->setLinkage(LinkageOf(decl.linkage));
   // A function no call can be unwound out of is `nounwind`, as clang marks a
   // `noexcept` one.
-  if (!unit_->functions.Attributes(id).can_unwind) {
+  if (!decl.can_unwind) {
     declared->addFnAttr(llvm::Attribute::NoUnwind);
   }
   return declared;
@@ -241,8 +243,9 @@ auto CodeGenModule::DeclareCallable(lir::FunctionId id) -> llvm::Function* {
 auto CodeGenModule::UnitFunction(lir::FunctionId function) -> llvm::Function* {
   llvm::Function*& declared = functions_.at(function.value);
   if (declared == nullptr) {
-    const lir::Function& fn = unit_->functions.Get(function);
-    const auto in_function = diag::FailureContext::InFunction(fn.name, fn.span);
+    const auto in_function = diag::FailureContext::InFunction(
+        unit_->functions.Declaration(function).name,
+        unit_->functions.Get(function).span);
     declared = DeclareCallable(function);
   }
   return declared;
@@ -250,12 +253,12 @@ auto CodeGenModule::UnitFunction(lir::FunctionId function) -> llvm::Function* {
 
 void CodeGenModule::EmitFunction(
     lir::FunctionId id, diag::DiagnosticSink& sink) {
-  const lir::Function& fn = unit_->functions.Get(id);
-  const auto in_function = diag::FailureContext::InFunction(fn.name, fn.span);
-  const profiling::TimeTraceScope traced(
-      "emit function", [&] { return fn.name; });
+  const std::string& name = unit_->functions.Declaration(id).name;
+  const source::SpanId span = unit_->functions.Get(id).span;
+  const auto in_function = diag::FailureContext::InFunction(name, span);
+  const profiling::TimeTraceScope traced("emit function", [&] { return name; });
   if (auto generated =
-          diag::WithFallbackSpan(CodeGenFunction(*this, id).Run(), fn.span);
+          diag::WithFallbackSpan(CodeGenFunction(*this, id).Run(), span);
       !generated) {
     sink.Report(std::move(generated.error()));
   }
@@ -512,6 +515,16 @@ auto CodeGenModule::EmitDeleteCall(
 auto CodeGenModule::EmitStep(
     llvm::IRBuilderBase& builder, lir::TypeId type, support::ValueStep step,
     std::span<llvm::Value* const> args) -> diag::Result<void> {
+  // What an owning pointer being ended reaches. Only its end goes through what
+  // it points at: it relocates as its bytes and is never copied.
+  const auto reached = [&]() -> llvm::Value* {
+    if (step != support::ValueStep::kEnd) {
+      throw InternalError(
+          "llvm codegen: an owning pointer is asked through what it points at "
+          "for a step other than its end -- please report this as a bug");
+    }
+    return builder.CreateLoad(types_.Ptr(), args[0]);
+  };
   return std::visit(
       Overloaded{
           // A value that is its bytes is copied as them, as clang copies a
@@ -539,62 +552,52 @@ auto CodeGenModule::EmitStep(
                 UnitFunction(lir::StepFunctionOf(*unit_, type, step)), args);
             return {};
           },
-          // What only the definition a value opens with knows how to end is
-          // ended through it: an object as the class it was created as, a
-          // closure of no known type by the entry that reads its vtable,
-          // and an execution's frame by the destroy function it opens with.
           [&](const lir::VirtualStep&) -> diag::Result<void> {
-            if (step != support::ValueStep::kEnd) {
-              throw InternalError(
-                  "llvm codegen: a value ended through its definition is "
-                  "asked for another step -- please report this as a bug");
-            }
-            llvm::Value* const held = builder.CreateLoad(types_.Ptr(), args[0]);
-            if (unit_->types.Get(type).Is<lir::CoroutineType>()) {
-              builder.CreateCall(
-                  llvm::Intrinsic::getOrInsertDeclaration(
-                      &Module(), llvm::Intrinsic::coro_destroy),
-                  {held});
-              return {};
-            }
-            if (unit_->types.Get(*unit_->types.Get(type).Pointee())
-                    .Is<lir::ErasedCallableType>()) {
-              llvm::Type* const box = types_.Ptr();
-              llvm::Type* const result = types_.Void();
-              builder.CreateCall(
-                  RuntimeFunction(
-                      RuntimeSymbol(RuntimeOp::kClosureBoxEnd),
-                      CallArranger::Arrange(
-                          {CallArranger::Direct(box)},
-                          ReturnDirect{.type = result})),
-                  {held});
-              return {};
-            }
-            EndObject(builder, held);
+            EndObject(builder, reached());
             return {};
           },
-          // An owning pointer ends what it points at -- a variable's cell
-          // with its storage, a value as its type ends one -- and gives the
-          // storage back, as clang writes a `delete` out where it is.
+          [&](const lir::ErasedClosureStep&) -> diag::Result<void> {
+            llvm::Type* const box = types_.Ptr();
+            llvm::Type* const result = types_.Void();
+            builder.CreateCall(
+                RuntimeFunction(
+                    RuntimeSymbol(RuntimeOp::kClosureBoxEnd),
+                    CallArranger::Arrange(
+                        {CallArranger::Direct(box)},
+                        ReturnDirect{.type = result})),
+                {reached()});
+            return {};
+          },
+          [&](const lir::CoroutineStep&) -> diag::Result<void> {
+            builder.CreateCall(
+                llvm::Intrinsic::getOrInsertDeclaration(
+                    &Module(), llvm::Intrinsic::coro_destroy),
+                {reached()});
+            return {};
+          },
+          // Ending what the pointer owns and giving its storage back is
+          // written out here, as clang writes a `delete` out where it is.
           [&](const lir::BoxStep&) -> diag::Result<void> {
-            if (step != support::ValueStep::kEnd) {
-              throw InternalError(
-                  "llvm codegen: an owning pointer is asked through what it "
-                  "points at for a step other than its end -- please report "
-                  "this as a bug");
-            }
-            llvm::Value* const held = builder.CreateLoad(types_.Ptr(), args[0]);
             const lir::TypeId pointee = *unit_->types.Get(type).Pointee();
-            const std::array<llvm::Value*, 1> at{held};
+            const std::array<llvm::Value*, 1> at{reached()};
             auto ended =
-                unit_->types.Get(pointee).IsDeclaredBy(
-                    support::LibraryDecl::kCell)
-                    ? EndStorageAt(builder, pointee, CellStorage(pointee), held)
-                    : EmitStep(builder, pointee, support::ValueStep::kEnd, at);
+                EmitStep(builder, pointee, support::ValueStep::kEnd, at);
             if (!ended) {
               return ended;
             }
-            return EmitDeleteCall(builder, pointee, held);
+            return EmitDeleteCall(builder, pointee, at[0]);
+          },
+          [&](const lir::CellBoxStep&) -> diag::Result<void> {
+            const lir::TypeId cell = *unit_->types.Get(type).Pointee();
+            llvm::Value* const at = reached();
+            auto ended = CellStorage(cell).and_then(
+                [&](const support::DeclaredMemberStorage& storage) {
+                  return EndStorageAt(builder, cell, storage, at);
+                });
+            if (!ended) {
+              return ended;
+            }
+            return EmitDeleteCall(builder, cell, at);
           },
           [&](const lir::LibraryStep& library) -> diag::Result<void> {
             return EmitLibraryStep(builder, type, library.object, step, args);
@@ -881,10 +884,15 @@ auto CodeGenModule::ValueData(lir::TypeId type, const lir::Constant& value)
             words.StoreTo(bytes.data());
             return llvm::ConstantDataArray::get(*context_, bytes);
           },
-          // A real as the bits of the IEEE 754 value of its width, which is
-          // what a value of it holds.
+          // A machine float is the target's own floating-point constant, and a
+          // real the bits of the IEEE 754 value of its width, which is what a
+          // value of it holds.
           [&](const lir::ConstantFloating& c) -> llvm::Constant* {
-            switch (unit_->types.Get(type).Get<lir::RealType>().width) {
+            const lir::Type& stated = unit_->types.Get(type);
+            if (stated.Is<lir::MachineFloatType>()) {
+              return llvm::ConstantFP::get(types_.Map(type), c.value);
+            }
+            switch (stated.Get<lir::RealType>().width) {
               case support::FloatWidth::k32:
                 return Int(
                     std::bit_cast<std::uint32_t>(static_cast<float>(c.value)),
@@ -906,7 +914,15 @@ auto CodeGenModule::ValueData(lir::TypeId type, const lir::Constant& value)
           },
           [&](const lir::ConstantArray& c) { return ArrayData(type, c); },
           [&](const lir::ConstantSpan& c) { return SpanData(c); },
+          // A handle naming nothing is every byte of it zero, as an address
+          // naming nothing is.
           [&](const lir::ConstantNull&) -> llvm::Constant* {
+            if (types_.HasAggregateEvaluationKind(type)) {
+              return llvm::ConstantAggregateZero::get(
+                  llvm::ArrayType::get(
+                      llvm::Type::getInt8Ty(*context_),
+                      types_.LayoutOf(type).layout.size));
+            }
             return llvm::ConstantPointerNull::get(types_.Ptr());
           },
           [&](const lir::ConstantPointer& c) { return AddressOf(c.to); }},
@@ -1026,11 +1042,7 @@ namespace {
 auto LibraryClassPart(support::LibraryDecl decl) -> PlacedMembers {
   const support::ObjectLayout layout = runtime::LibraryPartLayoutOf(decl);
   return PlacedMembers{
-      .types = {},
-      .storage = {},
-      .offsets = {},
-      .end = layout.layout.size,
-      .layout = layout.layout};
+      .offsets = {}, .end = layout.layout.size, .layout = layout.layout};
 }
 
 }  // namespace
@@ -1040,13 +1052,9 @@ auto CodeGenModule::PlaceMembers(
     const PlacedMembers& after, std::string_view what)
     -> diag::Result<PlacedMembers> {
   PlacedMembers placed{
-      .types = {},
-      .storage = {},
       .offsets = {},
       .end = after.end,
       .layout = {.size = 0, .align = after.layout.align}};
-  placed.types.reserve(members.size());
-  placed.storage.reserve(members.size());
   placed.offsets.reserve(members.size());
   for (const lir::TypeId type : members) {
     const std::optional<support::DeclaredMemberStorage> storage =
@@ -1060,8 +1068,6 @@ auto CodeGenModule::PlaceMembers(
     const support::ObjectLayout layout = MemberLayout(type, *storage);
     const std::uint64_t offset =
         value::AlignTo(placed.end, layout.layout.align);
-    placed.types.push_back(type);
-    placed.storage.push_back(*storage);
     placed.offsets.push_back(offset);
     placed.end = offset + layout.layout.size;
     placed.layout.align = std::max(placed.layout.align, layout.layout.align);
@@ -1101,12 +1107,7 @@ auto CodeGenModule::LayOutCaptures(lir::ClosureId id)
   const support::Layout part = runtime::ClosurePart();
   return PlaceMembers(
       types, MemberSlotRole::kSnapshot,
-      PlacedMembers{
-          .types = {},
-          .storage = {},
-          .offsets = {},
-          .end = part.size,
-          .layout = part},
+      PlacedMembers{.offsets = {}, .end = part.size, .layout = part},
       "a capture");
 }
 
@@ -1159,7 +1160,10 @@ auto CodeGenModule::AllocationLayoutOf(lir::TypeId type)
   // A variable's cell takes what a body's variable of it does, and a value no
   // declaration lays out what its type lays it out in.
   if (unit_->types.Get(type).IsDeclaredBy(support::LibraryDecl::kCell)) {
-    return MemberLayout(type, CellStorage(type)).layout;
+    return CellStorage(type).transform(
+        [&](const support::DeclaredMemberStorage& storage) {
+          return MemberLayout(type, storage).layout;
+        });
   }
   const std::optional<lir::TypeDeclaration> declaration =
       unit_->types.Get(type).Declaration();
@@ -1230,13 +1234,14 @@ auto CodeGenModule::MemberLayout(
 }
 
 auto CodeGenModule::CellStorage(lir::TypeId cell) const
-    -> support::DeclaredMemberStorage {
+    -> diag::Result<support::DeclaredMemberStorage> {
   const std::optional<support::DeclaredMemberStorage> storage =
       VariableStorageOf(*unit_, cell);
   if (!storage) {
-    throw InternalError(
-        "llvm codegen: a cell is asked of a type held as none -- please "
-        "report this as a bug");
+    return diag::Fail(
+        diag::DiagCode::kUnsupportedTypeKind,
+        "a variable of type '{}' is not yet supported with '--backend llvm'",
+        unit_->types.Get(cell).KindName());
   }
   return *storage;
 }
@@ -1244,16 +1249,11 @@ auto CodeGenModule::CellStorage(lir::TypeId cell) const
 auto CodeGenModule::BuildCell(
     llvm::IRBuilderBase& builder, lir::TypeId cell, llvm::Value* storage)
     -> diag::Result<void> {
-  return BuildMemberStorage(builder, cell, CellStorage(cell), storage);
-}
-
-auto CodeGenModule::BeginMember(
-    llvm::IRBuilderBase& builder, llvm::Value* value,
-    const PlacedMembers& placed, std::size_t i) -> diag::Result<void> {
-  return BeginStorageAt(
-      builder, placed.types[i], placed.storage[i],
-      builder.CreateConstInBoundsGEP1_64(
-          builder.getInt8Ty(), value, placed.offsets[i]));
+  auto held = CellStorage(cell);
+  if (!held) {
+    return std::unexpected(std::move(held.error()));
+  }
+  return BuildMemberStorage(builder, cell, *held, storage);
 }
 
 // Storage holding a value as its own bytes begins with every byte zero, as
@@ -1294,15 +1294,6 @@ auto CodeGenModule::BuildMemberStorage(
       RuntimeFunction(RuntimeSymbol(storage, RuntimeOp::kConstruct), abi),
       *args);
   return {};
-}
-
-auto CodeGenModule::EndMember(
-    llvm::IRBuilderBase& builder, llvm::Value* value,
-    const PlacedMembers& placed, std::size_t i) -> diag::Result<void> {
-  return EndStorageAt(
-      builder, placed.types[i], placed.storage[i],
-      builder.CreateConstInBoundsGEP1_64(
-          builder.getInt8Ty(), value, placed.offsets[i]));
 }
 
 // Storage holding a value as its own bytes ends as the value does; any other
@@ -1492,7 +1483,7 @@ auto CodeGenModule::EmitClosureVTable(lir::ClosureId id) -> diag::Result<void> {
   const lir::Function& invoke = unit_->functions.Get(closure.invoke);
   const auto takes_closure_over = [&] {
     const auto* receiver =
-        unit_->types.Get(invoke.values.Get(invoke.params.front()).type)
+        unit_->types.Get(invoke.locals.Get(invoke.Arg(0)).type)
             .As<lir::PointerType>();
     if (receiver == nullptr) {
       return false;
@@ -1526,7 +1517,8 @@ auto CodeGenModule::EmitClosureVTable(lir::ClosureId id) -> diag::Result<void> {
   }
   // The vtable is named wherever the invoke is, and nowhere else.
   DefineConstant(
-      symbol, std::move(out).Build(), LinkageOf(invoke.linkage),
+      symbol, std::move(out).Build(),
+      LinkageOf(unit_->functions.Declaration(closure.invoke).linkage),
       llvm::Align(alignof(CalledVTable)));
   return {};
 }

@@ -35,8 +35,7 @@ auto ObjectReachedThrough(const TypePool& types, TypeId reaches) -> TypeId {
   if (const auto* pointer = type.As<PointerType>()) {
     return pointer->pointee;
   }
-  if (type.DereferenceReaches() ==
-      support::DereferenceReaches::kWrittenObject) {
+  if (type.DereferencesToWrittenObject()) {
     return type.ValueType();
   }
   throw InternalError(

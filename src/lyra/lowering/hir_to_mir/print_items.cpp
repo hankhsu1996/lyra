@@ -270,22 +270,14 @@ auto CallUnformattedForm(
   mir::Builder block = frame.Builder();
   const mir::TypeId form_type = UnformattedFormType(owner, type);
   const mir::TypeId result_type = UnformattedFormResultType(unit, form_type);
-  const mir::LocalId result = frame.bindings->DeclareAnonymous(result_type);
-  block.AppendStmt(
-      mir::LocalDeclStmt{
-          .target = result,
-          .init = block.Add(
-              mir::Expr{
-                  .data =
-                      mir::CallExpr{
-                          .callee =
-                              mir::Direct{
-                                  .target =
-                                      mir::CallableTarget{
-                                          .callable =
-                                              UnformattedFormOf(owner, type)}},
-                          .arguments = {value}},
-                  .type = result_type})});
+  const mir::LocalId result = DeclareLocal(
+      frame, block.Add(
+                 mir::MakeCallExpr(
+                     mir::Direct{
+                         .target =
+                             mir::CallableTarget{
+                                 .callable = UnformattedFormOf(owner, type)}},
+                     {value}, result_type)));
   return UnformattedFormResult{
       .result = result, .result_type = result_type, .form_type = form_type};
 }
@@ -314,18 +306,11 @@ auto BuildUnformattedFormCode(UnitLowerer& owner, hir::TypeId type)
   frame.bindings = &bindings;
   frame.current_block = &code.Body();
   mir::Builder block = frame.Builder();
-  const mir::LocalId form = bindings.DeclareAnonymous(form_type);
-  block.AppendStmt(
-      mir::LocalDeclStmt{
-          .target = form,
-          .init = mir::BuildIntegralLiteral(
-              unit, block, form_type, mir::IntegralConstant{})});
+  const mir::LocalId form = DeclareLocal(
+      frame, mir::BuildIntegralLiteral(
+                 unit, block, form_type, mir::IntegralConstant{}));
   const mir::LocalId every_member_read =
-      bindings.DeclareAnonymous(unit.builtins.machine_bool);
-  block.AppendStmt(
-      mir::LocalDeclStmt{
-          .target = every_member_read,
-          .init = BuildMachineBool(unit, block, false)});
+      DeclareLocal(frame, BuildMachineBool(unit, block, false));
 
   const hir::Type& t = owner.Hir().types.Get(type);
   const UnformattedMembers members = *UnformattedMembersOf(owner, type);
@@ -546,32 +531,23 @@ auto BuildRuntimeFormatOperand(
   auto lowered_or = LowerFormatOperand(lowerer, frame, hir_arg);
   if (!lowered_or) return std::unexpected(std::move(lowered_or.error()));
   const mir::TypeId value_type = lowered_or->type;
-  const mir::LocalId value = frame.bindings->DeclareAnonymous(value_type);
-  block.AppendStmt(
-      mir::LocalDeclStmt{
-          .target = value, .init = block.Add(*std::move(lowered_or))});
+  const mir::LocalId value =
+      DeclareLocal(frame, block.Add(*std::move(lowered_or)));
   const auto read_value = [&] { return block.ReadLocal(value, value_type); };
 
   const auto make_arg = [&](mir::Callee callee,
                             std::vector<mir::ExprId> parts) {
     return block.Add(
-        mir::Expr{
-            .data =
-                mir::CallExpr{
-                    .callee = std::move(callee), .arguments = std::move(parts)},
-            .type = unit.builtins.format_arg});
+        mir::MakeCallExpr(
+            std::move(callee), std::move(parts), unit.builtins.format_arg));
   };
 
   // The text is named too, so the two halves of an operand that reads only as
   // its pattern are one object rather than two renderings of one value.
   const auto bind_text = [&] {
-    const mir::LocalId text =
-        frame.bindings->DeclareAnonymous(unit.builtins.string);
-    block.AppendStmt(
-        mir::LocalDeclStmt{
-            .target = text,
-            .init = BuildAssignmentPatternText(
-                lowerer.Owner(), frame, read_value(), source.type)});
+    const mir::LocalId text = DeclareLocal(
+        frame, BuildAssignmentPatternText(
+                   lowerer.Owner(), frame, read_value(), source.type));
     return block.ReadLocal(text, unit.builtins.string);
   };
 
@@ -579,11 +555,7 @@ auto BuildRuntimeFormatOperand(
   // pattern under %p (LRM 21.2.1.6, 21.2.1.7).
   if (IsArrayOfBytes(unit, value_type)) {
     const mir::LocalId characters =
-        frame.bindings->DeclareAnonymous(unit.builtins.bit_vec);
-    block.AppendStmt(
-        mir::LocalDeclStmt{
-            .target = characters,
-            .init = CharactersOf(unit, block, read_value())});
+        DeclareLocal(frame, CharactersOf(unit, block, read_value()));
     return make_arg(
         mir::Direct{.target = support::BuiltinFn::kCharactersFormatArgMake},
         {mir::Borrow(
@@ -722,11 +694,8 @@ auto BuildFormatSpecExpr(
        FormatSpecFields(spec, is_time ? time_unit_power : 0)) {
     args.push_back(mir::BuildMachineIntLiteral(unit, block, field));
   }
-  return mir::Expr{
-      .data =
-          mir::CallExpr{
-              .callee = mir::Construct{}, .arguments = std::move(args)},
-      .type = unit.builtins.format_spec};
+  return mir::MakeCallExpr(
+      mir::Construct{}, std::move(args), unit.builtins.format_spec);
 }
 
 auto BuildPrintItemExpr(
@@ -739,28 +708,18 @@ auto BuildPrintItemExpr(
           [&](const RuntimePrintLiteral& lit) -> mir::Expr {
             const mir::ExprId length =
                 mir::BuildMachineCount(unit, block, lit.text.size());
-            const mir::ExprId text = block.Add(
-                mir::MakeStringLiteral(
-                    unit.builtins.machine_c_string, lit.text));
-            return mir::Expr{
-                .data =
-                    mir::CallExpr{
-                        .callee =
-                            mir::Direct{
-                                .target =
-                                    support::BuiltinFn::kTextPrintItemMake},
-                        .arguments = {text, length}},
-                .type = unit.builtins.print_item};
+            const mir::ExprId text =
+                block.Add(mir::MakeStringLiteral(unit, lit.text));
+            return mir::MakeCallExpr(
+                mir::Direct{.target = support::BuiltinFn::kTextPrintItemMake},
+                {text, length}, unit.builtins.print_item);
           },
           [&](const RuntimePrintValue& v) -> mir::Expr {
             const mir::ExprId spec = block.Add(
                 BuildFormatSpecExpr(unit, block, v.spec, time_unit_power));
-            return mir::Expr{
-                .data =
-                    mir::CallExpr{
-                        .callee = mir::Construct{},
-                        .arguments = {mir::Borrow(unit, block, v.value), spec}},
-                .type = unit.builtins.print_item};
+            return mir::MakeCallExpr(
+                mir::Construct{}, {mir::Borrow(unit, block, v.value), spec},
+                unit.builtins.print_item);
           }},
       item);
 }
@@ -905,14 +864,11 @@ auto BuildRuntimeFormatCallExpr(
     std::unreachable();
   }();
   const mir::ExprId formatted = body.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee = mir::Direct{.target = entry},
-                  .arguments =
-                      {format_id, operands_array, path_id, binding_id,
-                       time_format_id, time_unit_power}},
-          .type = type});
+      mir::MakeCallExpr(
+          mir::Direct{.target = entry},
+          {format_id, operands_array, path_id, binding_id, time_format_id,
+           time_unit_power},
+          type));
   return steps.Build(formatted);
 }
 

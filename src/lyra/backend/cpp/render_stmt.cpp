@@ -246,10 +246,6 @@ void RenderStmtInPlace(
   const diag::ApplySpanId from = view.WritingFrom(stmt.span);
   const TargetText::ApplySourceLine at(
       out, SourceLineAt(view.Report(), stmt.span));
-  if (stmt.label.has_value()) {
-    Write(out, *stmt.label, ":\n");
-    out.OpenLine();
-  }
   std::visit(
       Overloaded{
           [&](const mir::EmptyStmt&) { out += ";\n"; },

@@ -246,12 +246,10 @@ auto StepOf(const CompilationUnit& unit, TypeId type, support::ValueStep step)
           },
           // An owning pointer is the address it holds, which relocates as its
           // bytes and is never copied; ending it ends what it points at and
-          // gives the storage back. What it points at is ended through the
-          // definition that value opens with where only that definition knows
-          // it -- an object of whatever class it was created as, a closure of
-          // no known type, a coroutine's frame, which opens with how it is
-          // destroyed -- and otherwise as its type says, where the pointer
-          // ends.
+          // gives the storage back. An object of whatever class it was created
+          // as, a closure of no known type and a coroutine's frame each open
+          // with what ends them; a variable's cell ends as storage, and
+          // anything else as its type says, where the pointer ends.
           [&](const OwnedStorageAddress&) -> StepKind {
             switch (step) {
               case support::ValueStep::kRelocate:
@@ -263,13 +261,18 @@ auto StepOf(const CompilationUnit& unit, TypeId type, support::ValueStep step)
                 break;
             }
             if (stated.Is<CoroutineType>()) {
-              return VirtualStep{};
+              return CoroutineStep{};
             }
             const Type& pointee = unit.types.Get(*stated.Pointee());
+            if (pointee.Is<ErasedCallableType>()) {
+              return ErasedClosureStep{};
+            }
             if (pointee.Is<ObjectType>() ||
-                pointee.LibraryClassOf().has_value() ||
-                pointee.Is<ErasedCallableType>()) {
+                pointee.LibraryClassOf().has_value()) {
               return VirtualStep{};
+            }
+            if (pointee.IsDeclaredBy(support::LibraryDecl::kCell)) {
+              return CellBoxStep{};
             }
             return BoxStep{};
           },

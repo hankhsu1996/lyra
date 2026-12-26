@@ -127,7 +127,6 @@ auto AssertStmtOf(
     std::optional<hir::ActionStatement> fail_stmt,
     hir::ControlledAssertionId control, source::SpanId span) -> hir::Stmt {
   return hir::Stmt{
-      .label = std::nullopt,
       .data =
           hir::AssertStmt{
               .directive = directive,
@@ -1739,7 +1738,6 @@ auto LowerExpectStmt(
   if (!fail_or) return std::unexpected(std::move(fail_or.error()));
 
   return hir::Stmt{
-      .label = std::nullopt,
       .data =
           hir::ExpectStmt{
               .spec = std::move(property_or->spec),
@@ -1881,7 +1879,6 @@ auto LowerImmediateAssertionStmt(
           frame.InternSpan(span));
     case slang::ast::AssertionKind::CoverProperty:
       return hir::Stmt{
-          .label = std::nullopt,
           .data =
               hir::CoverStmt{
                   .timing = timing,
@@ -1988,7 +1985,6 @@ auto LowerConcurrentAssertionStmt(
   return std::visit(
       [&](auto form) {
         return hir::Stmt{
-            .label = std::nullopt,
             .data = hir::StmtData{std::move(form)},
             .span = frame.InternSpan(span)};
       },

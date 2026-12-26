@@ -14,6 +14,10 @@ namespace lyra::mir_transform {
 // that changes what a correct program costs and nothing a later stage reads.
 [[nodiscard]] auto OptionalPasses() -> std::vector<std::string>;
 
+// Whether a build asks for every check, on each step rather than on what
+// leaves the last: a run asking to find a defect.
+[[nodiscard]] auto VerifiesEachStep(VerifierKind verifier) -> bool;
+
 // MIR rewritten into MIR, one unit at a time, from the phase HIR-to-MIR builds
 // it in to the one every backend reads. Each rewrite keeps what the program
 // does and says it only in MIR's own vocabulary, so both backends translate the
