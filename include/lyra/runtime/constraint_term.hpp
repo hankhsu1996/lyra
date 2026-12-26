@@ -292,6 +292,13 @@ class ConstraintTerms {
   [[nodiscard]] auto Size() const -> std::size_t {
     return list_.terms.size();
   }
+  // About how many bytes it holds beside itself.
+  [[nodiscard]] auto HeldBytes() const -> std::size_t {
+    return (list_.terms.size() * (sizeof(WideTerm) + sizeof(TermRecord))) +
+           (list_.words.size() * sizeof(std::uint64_t)) +
+           (leaves_.size() * sizeof(TermId)) +
+           (table_.size() * sizeof(std::uint32_t));
+  }
   // How many terms every reading of what others read has visited so far: what
   // restating them has cost, the same on every run.
   [[nodiscard]] auto Visited() const -> std::size_t {

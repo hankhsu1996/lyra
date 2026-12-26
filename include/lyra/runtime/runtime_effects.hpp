@@ -53,6 +53,7 @@ class Scope;
 class Timer;
 class ValueDumps;
 class VpiCallbacks;
+class RandomizeDescriptions;
 class RandomizeSettings;
 class RegionQueue;
 class RuntimeEffects;
@@ -76,6 +77,8 @@ class RuntimeEffects {
   auto Dumps() -> ValueDumps&;
   // LRM 18.6: how the run's `randomize()` calls draw.
   auto Randomize() -> RandomizeSettings&;
+  // What those calls have stated, kept for the calls that state it again.
+  auto Descriptions() -> RandomizeDescriptions&;
 
   // LRM 4.4: place `scheduled` in `region` of the time slot at `when`, to be
   // run when that region runs. Naming the placement is the whole of what a

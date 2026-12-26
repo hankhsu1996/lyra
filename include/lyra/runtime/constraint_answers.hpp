@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
@@ -12,6 +13,8 @@
 #include "lyra/runtime/rng.hpp"
 
 namespace lyra::runtime {
+
+class CountedSolutions;
 
 // The questions a call asks of its constraints, each of some conditions over
 // whole values. An answer follows from the text of the question alone -- the
@@ -31,14 +34,26 @@ struct DrawnValues {
   bool uniform;
 };
 
-// A value of each of `asked`, among the values they take together where every
-// one of `conditions` holds, uniform among those (LRM 18.5.9) wherever the
-// budget of the question finds how; none where nothing makes the conditions
-// hold.
-[[nodiscard]] auto DrawValues(
-    ConstraintTerms& terms, std::span<const TermId> conditions,
-    std::span<const TermId> asked, RandomizeWork& work, DrawRng& rng)
-    -> std::optional<DrawnValues>;
+// The values some terms take together where some conditions hold, to draw from.
+// It is never changed, so any number of draws may read it at once.
+class ValuesToDraw {
+ public:
+  // The values `asked` take together where every one of `conditions` holds,
+  // each as likely to be drawn as another (LRM 18.5.9) wherever the budget of
+  // the question finds how.
+  ValuesToDraw(
+      ConstraintTerms& terms, std::span<const TermId> conditions,
+      std::span<const TermId> asked, RandomizeWork& work);
+
+  // One of them; none where nothing makes the conditions hold.
+  [[nodiscard]] auto Draw(DrawRng& rng, RandomizeWork& work) const
+      -> std::optional<DrawnValues>;
+  // About how many bytes it holds, which others asking the same share.
+  [[nodiscard]] auto HeldBytes() const -> std::size_t;
+
+ private:
+  std::shared_ptr<const CountedSolutions> solutions_;
+};
 
 // How many values `asked` take together where every one of `conditions` holds;
 // none where they cannot be counted within the budget of the question.

@@ -835,8 +835,8 @@ cc_test(
 )
 
 cc_test(
-    name = "runtime_constraint_problem_test",
-    srcs = ["runtime/constraint_problem_test.cpp"],
+    name = "runtime_randomize_call_test",
+    srcs = ["runtime/randomize_call_test.cpp"],
     copts = LYRA_COPTS,
     deps = [
         ":written_at",

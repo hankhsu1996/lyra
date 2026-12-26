@@ -30,7 +30,6 @@
 #include "lyra/runtime/cancellation.hpp"
 #include "lyra/runtime/class_object.hpp"
 #include "lyra/runtime/closure.hpp"
-#include "lyra/runtime/constraint_problem.hpp"
 #include "lyra/runtime/construction_table.hpp"
 #include "lyra/runtime/coroutine.hpp"
 #include "lyra/runtime/delay.hpp"

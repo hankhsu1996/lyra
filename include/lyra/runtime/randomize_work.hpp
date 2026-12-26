@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 
 namespace lyra::runtime {
 
@@ -50,6 +51,9 @@ class RandomizeWork {
   // shrinks in few large steps, so that calls asking the same question mostly
   // plan the same for it and one answer serves them.
   [[nodiscard]] auto NextQuestion() const -> QuestionBudget {
+    if (planned_.has_value()) {
+      return *planned_;
+    }
     constexpr std::size_t kStep = 8;
     // How much of its work a question may need for each node of its diagrams.
     constexpr std::size_t kWorkToANode = 16;
@@ -62,6 +66,16 @@ class RandomizeWork {
     return {
         .nodes = std::min(most_of_one_.nodes, work / kWorkToANode),
         .work = work};
+  }
+
+  // Work of its own that may do as much as is left of this, and every question
+  // of which plans on `planned`, however much of it was done before, so what it
+  // finds follows from what is asked and `planned`.
+  [[nodiscard]] auto EachPlanning(const QuestionBudget& planned) const
+      -> RandomizeWork {
+    RandomizeWork work(most_of_one_, Left());
+    work.planned_ = planned;
+    return work;
   }
 
   // Does `visits` of work, stopping the simulation where fewer are left.
@@ -78,6 +92,8 @@ class RandomizeWork {
   QuestionBudget most_of_one_;
   std::size_t limit_;
   std::size_t spent_ = 0;
+  // What every question plans on, where that is fixed.
+  std::optional<QuestionBudget> planned_;
 };
 
 }  // namespace lyra::runtime

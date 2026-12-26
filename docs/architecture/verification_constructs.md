@@ -248,18 +248,20 @@ that randomizes under constraints makes the description at run time, by code, fr
 which is the part the standard forces; clang and rustc have no construct for one, since a solver is
 a library.
 
-- **A problem is a runtime object made by each call.** A variable enters it through a reference to
-  its storage, so a random variable is the storage it names and an object reached twice is one
-  variable; a value a constraint reads that names no storage enters as a constant; each operation is
-  a call answering a term, and each constraint a requirement or a preference on one. A random
-  variable is walked by its own type's code: the call begins a walk on the variable's reference, an
-  array type's body names the array to the problem -- one whose size the program chooses before its
-  elements (LRM 18.4), with its type's own body making it a count long -- then enters each element
-  at its position, or each entry of an associative array at its index, by a reference formed from
-  the array's as a write through it would form one, and a structure type's body enters each member
-  its type declares random, except, in a walk that reaches only the objects handles name, a member
-  that can hold no handle. So the runtime is handed references, positions and indices and never a
-  type to walk, and a write the solver makes is told at the element it wrote.
+- **A call is a runtime object the code describes its problem to.** A variable enters it through a
+  reference to its storage, so a random variable is the storage it names and an object reached twice
+  is one variable; a value a constraint reads that names no storage enters as a constant; each
+  operation is a call answering a term, and each constraint a requirement or a preference on one.
+  The call alone holds what is of the run -- storage, objects, arrays to resize, cycles, the
+  generator -- and what it is told of the problem names none of it (below). A random variable is
+  walked by its own type's code: the call begins a walk on the variable's reference, an array type's
+  body names the array to the problem -- one whose size the program chooses before its elements (LRM
+  18.4), with its type's own body making it a count long -- then enters each element at its
+  position, or each entry of an associative array at its index, by a reference formed from the
+  array's as a write through it would form one, and a structure type's body enters each member its
+  type declares random, except, in a walk that reaches only the objects handles name, a member that
+  can hold no handle. So the runtime is handed references, positions and indices and never a type to
+  walk, and a write the solver makes is told at the element it wrote.
 - **An expression in a constraint means what it means anywhere else (LRM 18.3), so it has one
   lowering, and the constraint carries out the operations that lowering states.** Which operations
   an operator, a conditional, a conversion, a concatenation, a replication, a streaming
@@ -522,20 +524,40 @@ a library.
   that part is declared: a member of an unpacked structure by its own qualifier (LRM 18.4), and
   anything else a select reaches, an element, a bit or a member of a packed structure, as the part
   around it.
-- **A call's constraints have one statement, their terms**, and everything the standard asks of them
-  -- which variables are tied together, what an ordering names, what a function waits for, whether a
-  cycle's constraints changed -- is read off the terms, at the cost of the terms that say it.
-  Variables no constraint ties together are solved apart, so a call of many such groups costs their
-  sum. What is chosen is put into the terms as constants before anything more is asked, and a
-  variable an ordering cuts is stated as its parts joined, so whatever is chosen at once is a whole
-  value. That a value is one of some numbers, as `inside` a list and a variable of an enumerated
-  type both say, is one term however many the numbers are, as a constraint library's domain
-  constraint takes its set whole, so solving with it costs the ranges the numbers fall into. A list
-  is walked where the constraint is stated and each element named to one membership, which keeps the
-  numbers as a set and states a comparison only for an element no number stands for: one the call
-  chooses, one that not every answer holds, or one wider than a word. Comparisons of one value the
-  source joins by `||` are gathered into the same term, as clang's optimizer reads a run of them as
-  one set of cases.
+- **What the standard asks of a group's constraints is read off one statement of them, their terms**
+  -- which of its variables the values held leave tied together, what an ordering names, what a
+  function waits for, whether a cycle's constraints changed -- at the cost of the terms that say it.
+  Which groups there are is read before that, off the text the call told (below). Variables no
+  constraint ties together are solved apart, so a call of many such groups costs their sum. What is
+  chosen is put into the terms as constants before anything more is asked, and a variable an
+  ordering cuts is stated as its parts joined, so whatever is chosen at once is a whole value. That
+  a value is one of some numbers, as `inside` a list and a variable of an enumerated type both say,
+  is one term however many the numbers are, as a constraint library's domain constraint takes its
+  set whole, so solving with it costs the ranges the numbers fall into. A list is walked where the
+  constraint is stated and each element named to one membership, which keeps the numbers as a set
+  and states a comparison only for an element no number stands for: one the call chooses, one that
+  not every answer holds, or one wider than a word. Comparisons of one value the source joins by
+  `||` are gathered into the same term, as clang's optimizer reads a run of them as one set of
+  cases.
+- **What is described is a text apart from the values it reads, and what follows from the two is
+  worked out once for the whole run.** A program calls `randomize()` many times over the same few
+  constraints, and what those constraints allow follows from what the call was told and from nothing
+  else. So the code runs on every call, since only running it says what is in force, and each thing
+  it tells is compared with what an earlier call told at the same place. A variable, an array or a
+  term is named by the place it was told at, as LLVM compares two functions by numbering their
+  values in the order it meets them, so two handles naming one object and two naming two are two
+  texts, and two objects of one shape are one. A value the call does not choose is an input of the
+  text and not part of it, so a value never met before does not make the description new: a question
+  the code asks while describing, and each group of variables the text ties together, is answered by
+  the values of just the inputs it reads, compared whole. Only an answer the code acts on leads to
+  another text, by what the code tells next. A group whose inputs are new is stated by itself and
+  worked out, and the others are not touched; what is kept is what a draw reads -- its counts, or,
+  where a cycle, a distribution, an ordering or a later step makes what is solved follow from what
+  has been drawn, the stated group, which each draw works on a copy of. A problem is made from a
+  text and its inputs alone, and what is worked out of it is kept beside how much work its questions
+  planned on, so nothing kept can depend on which call asked first. What is kept has a bound in
+  bytes, past which the run begins again with none (as RE2 resets the cache of its automaton), and a
+  statement under way keeps what it began on.
 - **What a group's constraints allow is asked as questions**: a value drawn uniformly, how many
   values there are, every value where they are few, which conditions can hold, which soft ones are
   kept, the largest each size can be. A question is the text of some conditions, their variables

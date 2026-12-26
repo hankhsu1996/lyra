@@ -196,6 +196,10 @@ auto RuntimeEffects::Randomize() -> RandomizeSettings& {
   return AsRuntime(*this).randomize_settings_;
 }
 
+auto RuntimeEffects::Descriptions() -> RandomizeDescriptions& {
+  return *AsRuntime(*this).randomize_descriptions_;
+}
+
 auto RuntimeEffects::CommandLine() -> runtime::CommandLine& {
   return AsRuntime(*this).command_line_;
 }

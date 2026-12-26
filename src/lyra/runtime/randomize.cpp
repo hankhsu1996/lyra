@@ -17,10 +17,10 @@
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/class_object.hpp"
 #include "lyra/runtime/constraint_cycle.hpp"
-#include "lyra/runtime/constraint_problem.hpp"
 #include "lyra/runtime/object_change.hpp"
 #include "lyra/runtime/object_ref.hpp"
 #include "lyra/runtime/randomization.hpp"
+#include "lyra/runtime/randomize_call.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/var.hpp"
@@ -39,15 +39,14 @@ namespace lyra::runtime {
 
 namespace {
 
-auto ProblemOf(const value::ObjectRef& handle) -> ConstraintProblem& {
-  auto* problem = handle.Get<ConstraintProblem>();
-  if (problem == nullptr ||
-      problem->definition != &ConstraintProblem::kDefinition) {
+auto CallOf(const value::ObjectRef& handle) -> RandomizeCall& {
+  auto* call = handle.Get<RandomizeCall>();
+  if (call == nullptr || call->definition != &RandomizeCall::kDefinition) {
     throw InternalError(
-        "randomize: a call's problem names no problem -- please report this "
-        "as a bug");
+        "randomize: a handle names no call of `randomize()` -- please report "
+        "this as a bug");
   }
-  return *problem;
+  return *call;
 }
 
 // The modes of whatever owns the storage `variable` names: the object for a
@@ -87,7 +86,7 @@ auto VariablePathOf(const ErasedReference& declared) -> RandomVariablePath {
 auto Begin(
     ClassObject* object, bool listed, RuntimeEffects& runtime,
     base::SourceLocation at) -> value::ObjectRef {
-  auto made = std::make_unique<ConstraintProblem>(
+  auto made = std::make_unique<RandomizeCall>(
       runtime, object->Generator(), SelfHandle(object), listed, at);
   value::ObjectRef handle = AdoptObject(made.release());
   // `pre_randomize()` runs on the object before its random handles are asked
@@ -112,7 +111,7 @@ auto RandomizeObjectListed(
 
 auto RandomizeScope(RuntimeEffects& runtime, base::SourceLocation at)
     -> value::ObjectRef {
-  auto made = std::make_unique<ConstraintProblem>(
+  auto made = std::make_unique<RandomizeCall>(
       runtime, runtime.Running().generator.Get(), value::ObjectRef{}, true, at);
   return AdoptObject(made.release());
 }
@@ -125,7 +124,7 @@ auto RandomizeScope(RuntimeEffects& runtime, base::SourceLocation at)
 // the object's own handles reach nothing, and the call names the ones it
 // lists. The list grows as it is walked, so it is walked by position.
 void RandomizeReachObjects(const value::ObjectRef& problem) {
-  ConstraintProblem& p = ProblemOf(problem);
+  RandomizeCall& p = CallOf(problem);
   if (GcObject* object = ObjectRootOf(p.Object());
       object != nullptr && !p.Lists()) {
     ObjectRandObjects(*object, problem, p.WrittenAt());
@@ -134,18 +133,18 @@ void RandomizeReachObjects(const value::ObjectRef& problem) {
   while (position < p.Nested().size()) {
     const value::ObjectRef reached = p.Nested()[position];
     GcObject& nested = *ObjectRootOf(reached);
-    if (position == p.Prepared()) {
+    if (position == p.PreRandomized()) {
       ObjectPreRandomize(&nested);
-      p.MarkPrepared();
+      p.MarkPreRandomized();
     }
-    const ConstraintProblem::StatingScope stating(p, reached);
+    const RandomizeCall::StatingScope stating(p, reached);
     ObjectRandObjects(nested, problem, p.WrittenAt());
     ++position;
   }
 }
 
 void RandomizeConstrain(const value::ObjectRef& problem) {
-  ConstraintProblem& p = ProblemOf(problem);
+  RandomizeCall& p = CallOf(problem);
   // What the call lists is every variable it names, so what it chooses of
   // each is settled here.
   p.HoldWhatIsNotChosen();
@@ -157,7 +156,7 @@ void RandomizeConstrain(const value::ObjectRef& problem) {
     ObjectRandVariables(*object, problem, p.WrittenAt());
   }
   for (const value::ObjectRef& nested : p.Nested()) {
-    const ConstraintProblem::StatingScope stating(p, nested);
+    const RandomizeCall::StatingScope stating(p, nested);
     ObjectRandVariables(*ObjectRootOf(nested), problem, p.WrittenAt());
   }
   for (GcObject* constraining : p.ConstrainingOrder()) {
@@ -166,7 +165,7 @@ void RandomizeConstrain(const value::ObjectRef& problem) {
 }
 
 auto RandomizeFinish(const value::ObjectRef& problem) -> value::Int {
-  ConstraintProblem& p = ProblemOf(problem);
+  RandomizeCall& p = CallOf(problem);
   if (p.Failed()) {
     p.Abandon();
     return value::Int::FromInt(0);
@@ -252,7 +251,7 @@ auto CycleOf(
 void BeginWalk(
     const value::ObjectRef& problem, const ErasedReference& whole,
     WalkPurpose purpose, support::RandomQualifier declared) {
-  ConstraintProblem& p = ProblemOf(problem);
+  RandomizeCall& p = CallOf(problem);
   RandomizationModes& modes = ModesOf(whole);
   RandomVariablePath path = VariablePathOf(whole);
   const bool listed = p.ListsPart(&modes, path);
@@ -292,7 +291,7 @@ auto PartOf(RandomWalk& walk) -> RandomPart {
 // lies within a part the call lists where the part around it does, or where
 // it is one the call lists itself.
 void EnterPart(
-    ConstraintProblem& p, RandomVariablePath::Step step,
+    RandomizeCall& p, RandomVariablePath::Step step,
     support::RandomQualifier qualifier, const value::Enumeration* members,
     std::optional<std::int64_t> within) {
   RandomWalk& walk = p.Walk();
@@ -314,8 +313,8 @@ void EnterPart(
 // Whether the call chooses the part `part` of the walk `walk`: as it lists,
 // or as the part's declaration and its owner's mode say.
 auto ChosenPart(
-    const ConstraintProblem& p, const RandomWalk& walk,
-    const DeclaredPart& part) -> bool {
+    const RandomizeCall& p, const RandomWalk& walk, const DeclaredPart& part)
+    -> bool {
   return p.Chosen(
       part.qualifier, walk.modes->RandEnabled(part.path), part.listed);
 }
@@ -350,7 +349,7 @@ void RandomWalkMode(
 }
 
 void RandomizeListPart(const value::ObjectRef& problem) {
-  ConstraintProblem& p = ProblemOf(problem);
+  RandomizeCall& p = CallOf(problem);
   p.ListPart(PartOf(p.Walk()));
 }
 
@@ -359,7 +358,7 @@ namespace {
 // The array the storage `array` names, which the walk is at (LRM 18.4): its
 // elements lie within the arrays around it. The problem keeps whether the
 // call chooses them.
-auto EnterArrayPart(ConstraintProblem& p, const ErasedReference& array)
+auto EnterArrayPart(RandomizeCall& p, const ErasedReference& array)
     -> WalkedPart& {
   RandomWalk& walk = p.Walk();
   WalkedPart& at = PartAt(walk);
@@ -378,7 +377,7 @@ auto EnterArrayPart(ConstraintProblem& p, const ErasedReference& array)
 
 void RandomWalkArray(
     const value::ObjectRef& problem, const ErasedReference& array) {
-  EnterArrayPart(ProblemOf(problem), array);
+  EnterArrayPart(CallOf(problem), array);
 }
 
 // One whose size the program chooses is declared before its elements, as the
@@ -388,7 +387,7 @@ void RandomWalkArray(
 void RandomWalkResizableArray(
     const value::ObjectRef& problem, const ErasedReference& array,
     const ArrayResizer& resize) {
-  ConstraintProblem& p = ProblemOf(problem);
+  RandomizeCall& p = CallOf(problem);
   RandomWalk& walk = p.Walk();
   WalkedPart& at = EnterArrayPart(p, array);
   const RandomPart part = PartOf(walk);
@@ -410,7 +409,7 @@ void RandomWalkResizableArray(
 // An element is declared as its array is, and is of the enumeration its array
 // is of.
 void RandomWalkEnter(const value::ObjectRef& problem, std::int64_t position) {
-  ConstraintProblem& p = ProblemOf(problem);
+  RandomizeCall& p = CallOf(problem);
   const WalkedPart& at = PartAt(p.Walk());
   EnterPart(
       p,
@@ -423,7 +422,7 @@ void RandomWalkEnter(const value::ObjectRef& problem, std::int64_t position) {
 void RandomWalkEnterEntry(
     const value::ObjectRef& problem, const void* index,
     const value::ValueType* index_type, std::int64_t kind) {
-  ConstraintProblem& p = ProblemOf(problem);
+  RandomizeCall& p = CallOf(problem);
   std::optional<std::vector<std::uint64_t>> key = value::AssociativeIndexKey(
       static_cast<value::IndexKind>(kind), *index_type, index);
   if (!key.has_value()) {
@@ -442,7 +441,7 @@ void RandomWalkEnterEntry(
 // and is of the enumeration its own type is of, which the walk is told next.
 void RandomWalkEnterMember(
     const value::ObjectRef& problem, std::int64_t member, bool cyclic) {
-  ConstraintProblem& p = ProblemOf(problem);
+  RandomizeCall& p = CallOf(problem);
   const WalkedPart& at = PartAt(p.Walk());
   EnterPart(
       p,
@@ -454,7 +453,7 @@ void RandomWalkEnterMember(
 
 void RandomWalkMembers(
     const value::ObjectRef& problem, const value::Enumeration& members) {
-  PartAt(ProblemOf(problem).Walk()).part.members = &members;
+  PartAt(CallOf(problem).Walk()).part.members = &members;
 }
 
 // A walk reaching the objects handles name has nothing to do in a part that
@@ -469,11 +468,11 @@ auto RandomWalkVisitsValues(const value::ObjectRef& problem) -> bool {
                 "randomize: a walk for a part's mode enters a structure's "
                 "members -- please report this as a bug");
           }},
-      ProblemOf(problem).Walk().purpose);
+      CallOf(problem).Walk().purpose);
 }
 
 void RandomWalkLeave(const value::ObjectRef& problem) {
-  RandomWalk& walk = ProblemOf(problem).Walk();
+  RandomWalk& walk = CallOf(problem).Walk();
   PartAt(walk);
   walk.parts.pop_back();
 }
@@ -483,7 +482,7 @@ void RandomWalkLeave(const value::ObjectRef& problem) {
 void RandomWalkLeaf(
     const value::ObjectRef& problem, const ErasedReference& lent,
     const value::ValueType* type) {
-  ConstraintProblem& p = ProblemOf(problem);
+  RandomizeCall& p = CallOf(problem);
   RandomWalk& walk = p.Walk();
   const DeclaredPart& part = PartAt(walk).part;
   void* const storage = lent.storage;
@@ -543,130 +542,130 @@ void RandomWalkLeaf(
 }
 
 void RandomWalkEnd(const value::ObjectRef& problem) {
-  ProblemOf(problem).Walk().parts.clear();
+  CallOf(problem).Walk().parts.clear();
 }
 
 void ConstraintMembersOf(
     const value::ObjectRef& problem, const ErasedReference& variable,
     const value::Enumeration& members) {
-  ProblemOf(problem).Members(variable, members);
+  CallOf(problem).Members(variable, members);
 }
 
 auto ConstraintArraySize(
     const value::ObjectRef& problem, const ErasedReference& array,
     std::int64_t count) -> std::int64_t {
-  return ProblemOf(problem).ArraySize(array, static_cast<std::size_t>(count));
+  return CallOf(problem).ArraySize(array, static_cast<std::size_t>(count));
 }
 
 auto ConstraintSizeOpen(
     const value::ObjectRef& problem, const ErasedReference& array) -> bool {
-  return ProblemOf(problem).SizeOpen(array);
+  return CallOf(problem).SizeOpen(array);
 }
 
 auto ConstraintHolds(
     const value::ObjectRef& problem, const ErasedReference& array,
     std::int64_t position) -> std::int64_t {
-  return ProblemOf(problem).Holds(array, position);
+  return CallOf(problem).Holds(array, position);
 }
 
 auto ConstraintPastStorage(
     const value::ObjectRef& problem, const ErasedReference& array)
     -> std::int64_t {
-  return ProblemOf(problem).PastStorage(array);
+  return CallOf(problem).PastStorage(array);
 }
 
 auto ConstraintUnknown(const value::ObjectRef& p, std::int64_t like)
     -> std::int64_t {
-  return ProblemOf(p).Unknown(like);
+  return CallOf(p).Unknown(like);
 }
 
 void ConstraintIterate(
     const value::ObjectRef& problem, const ErasedReference& array) {
-  ProblemOf(problem).Iterate(array);
+  CallOf(problem).Iterate(array);
 }
 
 void ConstraintEnterIteration(
     const value::ObjectRef& problem, const ErasedReference& array) {
-  ProblemOf(problem).EnterIteration(array);
+  CallOf(problem).EnterIteration(array);
 }
 
 void ConstraintLeaveIteration(const value::ObjectRef& problem) {
-  ProblemOf(problem).LeaveIteration();
+  CallOf(problem).LeaveIteration();
 }
 
 void ConstraintEnterAssumption(
     const value::ObjectRef& problem, std::int64_t term, std::int64_t value) {
-  ProblemOf(problem).EnterAssumption(term, value);
+  CallOf(problem).EnterAssumption(term, value);
 }
 
 void ConstraintLeaveAssumption(const value::ObjectRef& problem) {
-  ProblemOf(problem).LeaveAssumption();
+  CallOf(problem).LeaveAssumption();
 }
 
 auto ConstraintPastEndFails(
     const value::ObjectRef& problem, const ErasedReference& array) -> bool {
-  return ProblemOf(problem).PastEndFails(array);
+  return CallOf(problem).PastEndFails(array);
 }
 
 auto ConstraintNoObject(const value::ObjectRef& p, base::SourceLocation at)
     -> std::int64_t {
-  return ProblemOf(p).NoObject(at);
+  return CallOf(p).NoObject(at);
 }
 
 auto ConstraintNoElement(const value::ObjectRef& p, base::SourceLocation at)
     -> std::int64_t {
-  return ProblemOf(p).NoElement(at);
+  return CallOf(p).NoElement(at);
 }
 
 auto ConstraintWrongTag(const value::ObjectRef& p, base::SourceLocation at)
     -> std::int64_t {
-  return ProblemOf(p).WrongTag(at);
+  return CallOf(p).WrongTag(at);
 }
 
 auto RandomizeNextStep(const value::ObjectRef& problem) -> bool {
-  return ProblemOf(problem).NextStep();
+  return CallOf(problem).NextStep();
 }
 
 auto ConstraintComputation(const value::ObjectRef& p) -> std::int64_t {
-  return ProblemOf(p).Computation();
+  return CallOf(p).Computation();
 }
 
 void ConstraintComputationReads(
     const value::ObjectRef& p, std::int64_t computation, std::int64_t term) {
-  ProblemOf(p).ComputationReads(computation, term);
+  CallOf(p).ComputationReads(computation, term);
 }
 
 auto ConstraintComputationReady(
     const value::ObjectRef& p, std::int64_t computation) -> bool {
-  return ProblemOf(p).ComputationReady(computation);
+  return CallOf(p).ComputationReady(computation);
 }
 
 auto ConstraintComputationUnknown(
     const value::ObjectRef& p, std::int64_t computation, std::int64_t width)
     -> std::int64_t {
-  return ProblemOf(p).ComputationUnknown(computation, width);
+  return CallOf(p).ComputationUnknown(computation, width);
 }
 
 auto ConstraintKnown(const value::ObjectRef& p, std::int64_t term) -> bool {
-  return ProblemOf(p).Known(term);
+  return CallOf(p).Known(term);
 }
 
 auto ConstraintUnnamedPart(
     const value::ObjectRef& p, std::int64_t why, std::int64_t width)
     -> std::int64_t {
-  return ProblemOf(p).UnnamedPart(why, width);
+  return CallOf(p).UnnamedPart(why, width);
 }
 
 auto ConstraintVariableErased(
     const value::ObjectRef& problem, const ErasedReference& variable,
     const void* value, const value::ValueType& type) -> std::int64_t {
-  return ProblemOf(problem).Named(variable, value, type);
+  return CallOf(problem).Named(variable, value, type);
 }
 
 auto ConstraintConstantErased(
     const value::ObjectRef& problem, const void* value,
     const value::ValueType& type) -> std::int64_t {
-  return ProblemOf(problem).Constant(value, type);
+  return CallOf(problem).Constant(value, type);
 }
 
 auto ConstraintBlockEnabled(GcObject* self, const value::String& name) -> bool {
@@ -679,245 +678,245 @@ auto StaticConstraintBlockEnabled(const value::String& key) -> bool {
 
 auto ConstraintNegate(const value::ObjectRef& p, std::int64_t a)
     -> std::int64_t {
-  return ProblemOf(p).Negate(a);
+  return CallOf(p).Negate(a);
 }
 auto ConstraintBitwiseNot(const value::ObjectRef& p, std::int64_t a)
     -> std::int64_t {
-  return ProblemOf(p).BitwiseNot(a);
+  return CallOf(p).BitwiseNot(a);
 }
 auto ConstraintReduceAnd(const value::ObjectRef& p, std::int64_t a)
     -> std::int64_t {
-  return ProblemOf(p).ReduceAnd(a);
+  return CallOf(p).ReduceAnd(a);
 }
 auto ConstraintReduceOr(const value::ObjectRef& p, std::int64_t a)
     -> std::int64_t {
-  return ProblemOf(p).ReduceOr(a);
+  return CallOf(p).ReduceOr(a);
 }
 auto ConstraintReduceXor(const value::ObjectRef& p, std::int64_t a)
     -> std::int64_t {
-  return ProblemOf(p).ReduceXor(a);
+  return CallOf(p).ReduceXor(a);
 }
 auto ConstraintLogicalNot(const value::ObjectRef& p, std::int64_t a)
     -> std::int64_t {
-  return ProblemOf(p).LogicalNot(a);
+  return CallOf(p).LogicalNot(a);
 }
 auto ConstraintAdd(const value::ObjectRef& p, std::int64_t a, std::int64_t b)
     -> std::int64_t {
-  return ProblemOf(p).Add(a, b);
+  return CallOf(p).Add(a, b);
 }
 auto ConstraintSubtract(
     const value::ObjectRef& p, std::int64_t a, std::int64_t b) -> std::int64_t {
-  return ProblemOf(p).Subtract(a, b);
+  return CallOf(p).Subtract(a, b);
 }
 auto ConstraintMultiply(
     const value::ObjectRef& p, std::int64_t a, std::int64_t b) -> std::int64_t {
-  return ProblemOf(p).Multiply(a, b);
+  return CallOf(p).Multiply(a, b);
 }
 auto ConstraintDivide(
     const value::ObjectRef& p, std::int64_t a, std::int64_t b, bool is_signed)
     -> std::int64_t {
-  return ProblemOf(p).Divide(a, b, is_signed);
+  return CallOf(p).Divide(a, b, is_signed);
 }
 auto ConstraintRemainder(
     const value::ObjectRef& p, std::int64_t a, std::int64_t b, bool is_signed)
     -> std::int64_t {
-  return ProblemOf(p).Remainder(a, b, is_signed);
+  return CallOf(p).Remainder(a, b, is_signed);
 }
 auto ConstraintBitwiseAnd(
     const value::ObjectRef& p, std::int64_t a, std::int64_t b) -> std::int64_t {
-  return ProblemOf(p).BitwiseAnd(a, b);
+  return CallOf(p).BitwiseAnd(a, b);
 }
 auto ConstraintBitwiseOr(
     const value::ObjectRef& p, std::int64_t a, std::int64_t b) -> std::int64_t {
-  return ProblemOf(p).BitwiseOr(a, b);
+  return CallOf(p).BitwiseOr(a, b);
 }
 auto ConstraintBitwiseXor(
     const value::ObjectRef& p, std::int64_t a, std::int64_t b) -> std::int64_t {
-  return ProblemOf(p).BitwiseXor(a, b);
+  return CallOf(p).BitwiseXor(a, b);
 }
 auto ConstraintShiftLeft(
     const value::ObjectRef& p, std::int64_t a, std::int64_t amount)
     -> std::int64_t {
-  return ProblemOf(p).ShiftLeft(a, amount);
+  return CallOf(p).ShiftLeft(a, amount);
 }
 auto ConstraintShiftRight(
     const value::ObjectRef& p, std::int64_t a, std::int64_t amount,
     bool arithmetic) -> std::int64_t {
-  return ProblemOf(p).ShiftRight(a, amount, arithmetic);
+  return CallOf(p).ShiftRight(a, amount, arithmetic);
 }
 auto ConstraintEqual(const value::ObjectRef& p, std::int64_t a, std::int64_t b)
     -> std::int64_t {
-  return ProblemOf(p).Equal(a, b);
+  return CallOf(p).Equal(a, b);
 }
 auto ConstraintLess(
     const value::ObjectRef& p, std::int64_t a, std::int64_t b, bool is_signed)
     -> std::int64_t {
-  return ProblemOf(p).Less(a, b, is_signed);
+  return CallOf(p).Less(a, b, is_signed);
 }
 auto ConstraintLogicalAnd(
     const value::ObjectRef& p, std::int64_t a, std::int64_t b) -> std::int64_t {
-  return ProblemOf(p).LogicalAnd(a, b);
+  return CallOf(p).LogicalAnd(a, b);
 }
 auto ConstraintLogicalOr(
     const value::ObjectRef& p, std::int64_t a, std::int64_t b) -> std::int64_t {
-  return ProblemOf(p).LogicalOr(a, b);
+  return CallOf(p).LogicalOr(a, b);
 }
 auto ConstraintConcatenate(
     const value::ObjectRef& p, std::int64_t high, std::int64_t low)
     -> std::int64_t {
-  return ProblemOf(p).Concatenate(high, low);
+  return CallOf(p).Concatenate(high, low);
 }
 auto ConstraintSelect(
     const value::ObjectRef& p, std::int64_t condition, std::int64_t then_term,
     std::int64_t else_term) -> std::int64_t {
-  return ProblemOf(p).Select(condition, then_term, else_term);
+  return CallOf(p).Select(condition, then_term, else_term);
 }
 auto ConstraintResize(
     const value::ObjectRef& p, std::int64_t a, std::int64_t width,
     bool sign_extend) -> std::int64_t {
-  return ProblemOf(p).Resize(a, width, sign_extend);
+  return CallOf(p).Resize(a, width, sign_extend);
 }
 auto ConstraintSlice(
     const value::ObjectRef& p, std::int64_t a, std::int64_t position,
     std::int64_t width) -> std::int64_t {
-  return ProblemOf(p).Slice(a, position, width);
+  return CallOf(p).Slice(a, position, width);
 }
 auto ConstraintReverseBlocks(
     const value::ObjectRef& p, std::int64_t a, std::int64_t block)
     -> std::int64_t {
-  return ProblemOf(p).ReverseBlocks(a, block);
+  return CallOf(p).ReverseBlocks(a, block);
 }
 auto ConstraintMembership(const value::ObjectRef& p, std::int64_t of)
     -> std::int64_t {
-  return ProblemOf(p).Membership(of);
+  return CallOf(p).Membership(of);
 }
 void ConstraintMembershipValue(
     const value::ObjectRef& p, std::int64_t membership, std::int64_t value,
     std::int64_t present) {
-  ProblemOf(p).MembershipValue(membership, value, present);
+  CallOf(p).MembershipValue(membership, value, present);
 }
 auto ConstraintMembershipHolds(
     const value::ObjectRef& p, std::int64_t membership) -> std::int64_t {
-  return ProblemOf(p).MembershipHolds(membership);
+  return CallOf(p).MembershipHolds(membership);
 }
 auto ConstraintChooses(const value::ObjectRef& p, std::int64_t term) -> bool {
-  return ProblemOf(p).Chooses(term);
+  return CallOf(p).Chooses(term);
 }
 auto ConstraintHeldValue(const value::ObjectRef& p, std::int64_t term)
     -> std::int64_t {
-  return ProblemOf(p).HeldValue(term);
+  return CallOf(p).HeldValue(term);
 }
 
 auto ConstraintPrimaryBitsErased(
     const value::ObjectRef& p, std::int64_t first, std::int64_t count,
     const ErasedReference& declared, const ErasedReference& storage)
     -> std::int64_t {
-  return ProblemOf(p).PrimaryBits(first, count, declared, storage);
+  return CallOf(p).PrimaryBits(first, count, declared, storage);
 }
 auto ConstraintPrimarySizeErased(
     const value::ObjectRef& p, const ErasedReference& declared,
     const ErasedReference& array) -> std::int64_t {
-  return ProblemOf(p).PrimarySize(declared, array);
+  return CallOf(p).PrimarySize(declared, array);
 }
 auto ConstraintPrimaryElementsErased(
     const value::ObjectRef& p, const ErasedReference& declared,
     const ErasedReference& array) -> std::int64_t {
-  return ProblemOf(p).PrimaryElements(declared, array);
+  return CallOf(p).PrimaryElements(declared, array);
 }
 auto ConstraintPrimaryEveryPartErased(
     const value::ObjectRef& p, const ErasedReference& declared)
     -> std::int64_t {
-  return ProblemOf(p).PrimaryEveryPart(declared);
+  return CallOf(p).PrimaryEveryPart(declared);
 }
 auto ConstraintPrimaryNoPart(const value::ObjectRef& p) -> std::int64_t {
-  return ProblemOf(p).PrimaryNoPart();
+  return CallOf(p).PrimaryNoPart();
 }
 auto ConstraintPrimaryPlacedBy(const value::ObjectRef& p, std::int64_t position)
     -> std::int64_t {
-  return ProblemOf(p).PrimaryPlacedBy(position);
+  return CallOf(p).PrimaryPlacedBy(position);
 }
 void ConstraintPrimaryMayBe(
     const value::ObjectRef& p, std::int64_t placed, std::int64_t part) {
-  ProblemOf(p).PrimaryMayBe(placed, part);
+  CallOf(p).PrimaryMayBe(placed, part);
 }
 
 auto ConstraintAdmits(const value::ObjectRef& p, std::int64_t guard) -> bool {
-  return ProblemOf(p).Admits(guard);
+  return CallOf(p).Admits(guard);
 }
 auto ConstraintHeldAs(const value::ObjectRef& p, std::int64_t term, bool truth)
     -> bool {
-  return ProblemOf(p).HeldAs(term, truth);
+  return CallOf(p).HeldAs(term, truth);
 }
 auto ConstraintUnselected(
     const value::ObjectRef& p, std::int64_t condition, bool truth) -> bool {
-  return ProblemOf(p).Unselected(condition, truth);
+  return CallOf(p).Unselected(condition, truth);
 }
 void ConstraintRequire(const value::ObjectRef& p, std::int64_t condition) {
-  ProblemOf(p).Require(condition);
+  CallOf(p).Require(condition);
 }
 void ConstraintPrefer(
     const value::ObjectRef& p, std::int64_t condition,
     std::span<const std::int64_t> named) {
-  ProblemOf(p).Prefer(condition, named);
+  CallOf(p).Prefer(condition, named);
 }
 void ConstraintDisableSoft(
     const value::ObjectRef& p, std::int64_t target, std::int64_t guard) {
-  ProblemOf(p).DisableSoft(target, guard);
+  CallOf(p).DisableSoft(target, guard);
 }
 void ConstraintSolveBefore(
     const value::ObjectRef& p, std::int64_t before, std::int64_t after) {
-  ProblemOf(p).SolveBefore(before, after);
+  CallOf(p).SolveBefore(before, after);
 }
 auto ConstraintDistribution(
     const value::ObjectRef& p, std::int64_t subject, bool is_signed)
     -> std::int64_t {
-  return ProblemOf(p).Distribution(subject, is_signed);
+  return CallOf(p).Distribution(subject, is_signed);
 }
 void ConstraintDistributionItem(
     const value::ObjectRef& p, std::int64_t distribution, std::int64_t low,
     std::int64_t high, std::int64_t weight, bool per_value) {
-  ProblemOf(p).DistributionItem(distribution, low, high, weight, per_value);
+  CallOf(p).DistributionItem(distribution, low, high, weight, per_value);
 }
 void ConstraintDistributionDefault(
     const value::ObjectRef& p, std::int64_t distribution, std::int64_t weight) {
-  ProblemOf(p).DistributionDefault(distribution, weight);
+  CallOf(p).DistributionDefault(distribution, weight);
 }
 void ConstraintDistributionRequire(
     const value::ObjectRef& p, std::int64_t distribution, std::int64_t guard) {
-  ProblemOf(p).DistributionRequire(distribution, guard);
+  CallOf(p).DistributionRequire(distribution, guard);
 }
 void ConstraintDistributionPrefer(
     const value::ObjectRef& p, std::int64_t distribution, std::int64_t guard,
     std::span<const std::int64_t> named) {
-  ProblemOf(p).DistributionPrefer(distribution, guard, named);
+  CallOf(p).DistributionPrefer(distribution, guard, named);
 }
 auto ConstraintUniqueSet(const value::ObjectRef& p) -> std::int64_t {
-  return ProblemOf(p).UniqueSet();
+  return CallOf(p).UniqueSet();
 }
 void ConstraintUniqueMember(
     const value::ObjectRef& p, std::int64_t set, std::int64_t term,
     std::int64_t present) {
-  ProblemOf(p).UniqueMember(set, term, present);
+  CallOf(p).UniqueMember(set, term, present);
 }
 void ConstraintUniqueRequire(
     const value::ObjectRef& p, std::int64_t set, std::int64_t guard) {
-  ProblemOf(p).UniqueRequire(set, guard);
+  CallOf(p).UniqueRequire(set, guard);
 }
 
 auto RandModeBegin(RuntimeEffects& runtime, base::SourceLocation at)
     -> value::ObjectRef {
-  auto made = std::make_unique<ConstraintProblem>(
+  auto made = std::make_unique<RandomizeCall>(
       runtime, runtime.Running().generator.Get(), at);
   return AdoptObject(made.release());
 }
 
 void RandModeSet(const value::ObjectRef& problem, bool on) {
-  RandomWalk& walk = ProblemOf(problem).Walk();
+  RandomWalk& walk = CallOf(problem).Walk();
   walk.modes->SetRand(PartAt(walk).part.path, on);
 }
 
 auto RandModeGet(const value::ObjectRef& problem) -> value::Int {
-  RandomWalk& walk = ProblemOf(problem).Walk();
+  RandomWalk& walk = CallOf(problem).Walk();
   return value::Int::FromInt(
       walk.modes->RandEnabled(PartAt(walk).part.path) ? 1 : 0);
 }

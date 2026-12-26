@@ -129,10 +129,12 @@ using NumbersOfABranch =
 
 struct Branch {
   NumbersOfABranch numbers;
-  // How many numbers it stands for, and what each leaves where the value is the
-  // first of them.
+  // How many numbers it stands for.
   Natural times;
-  Natural each;
+  // How many solutions there are in this branch and those before it, which a
+  // draw finds its branch by.
+  Natural up_to;
+  // What is left where the value is the first of its numbers.
   ProductOfParts rest;
 };
 // One value fixed to each number it may be.
@@ -327,7 +329,7 @@ auto BytesOf(const DrawableComponent& component) -> std::size_t {
                    std::size_t bytes = 0;
                    for (const Branch& branch : of.branches) {
                      bytes += sizeof(Branch) + branch.times.HeldBytes() +
-                              branch.each.HeldBytes() + BytesOf(branch.rest);
+                              branch.up_to.HeldBytes() + BytesOf(branch.rest);
                    }
                    return bytes;
                  }},
@@ -354,10 +356,12 @@ auto DrawNumber(const ValueSet& set, DrawRng& rng) -> std::uint64_t {
 // Follows what a count found down to one solution.
 class SolutionDraw {
  public:
+  // `asked` is about how many values are drawn.
   SolutionDraw(
       std::span<const DrawableComponent> components, DrawRng& rng,
-      RandomizeWork& work)
+      RandomizeWork& work, std::size_t asked)
       : components_(components), rng_(&rng), work_(&work) {
+    drawn_.reserve(asked);
   }
 
   // Whether there is one.
@@ -465,13 +469,9 @@ class SolutionDraw {
   }
 
   auto Draw(const DrawableComponent& component, const FixedValue& of) -> bool {
-    Natural rank = Natural::DrawBelow(*rng_, *component.count);
-    auto branch = of.branches.begin();
-    for (Natural weight = branch->times * branch->each; !(rank < weight);
-         weight = branch->times * branch->each) {
-      rank = rank - weight;
-      ++branch;
-    }
+    const auto branch = std::ranges::upper_bound(
+        of.branches, Natural::DrawBelow(*rng_, *component.count), {},
+        &Branch::up_to);
     const std::size_t first = drawn_.size();
     if (!Draw(branch->rest)) {
       return false;
@@ -598,7 +598,7 @@ class SolutionCounter {
     if (counted->count.IsZero()) {
       FailSolutionLost();
     }
-    SolutionDraw draw(components_, rng, *work_);
+    SolutionDraw draw(components_, rng, *work_, leaves.size());
     if (!draw.Draw(counted->product)) {
       FailSolutionLost();
     }
@@ -1796,7 +1796,7 @@ class SolutionCounter {
     ChecksMade checks;
     const auto check_one = [&] {
       spent_ += draws.CostOfADraw();
-      SolutionDraw draw(components_, rng, *work_);
+      SolutionDraw draw(components_, rng, *work_, component.leaves.size());
       if (!draw.Draw(covering->product)) {
         FailSolutionLost();
       }
@@ -2003,7 +2003,7 @@ class SolutionCounter {
       out.push_back(
           {.numbers = numbers,
            .times = std::move(times),
-           .each = Natural{},
+           .up_to = Natural{},
            .rest = {}});
     };
     const std::optional<Sort>& sort = key.sort_of[place];
@@ -2104,9 +2104,9 @@ class SolutionCounter {
       std::erase_if(counted->product.fixed, [&](const auto& drawn) {
         return drawn.first == fixed.leaf;
       });
-      branch.each = std::move(counted->count);
+      count = count + (branch.times * counted->count);
+      branch.up_to = count;
       branch.rest = std::move(counted->product);
-      count = count + (branch.times * branch.each);
       fixed.branches.push_back(std::move(branch));
     }
     return DrawableComponent{
@@ -2270,7 +2270,7 @@ auto CountedSolutions::Draw(DrawRng& rng, RandomizeWork& work) const
   if (!product.has_value()) {
     return std::nullopt;
   }
-  SolutionDraw draw(components, rng, work);
+  SolutionDraw draw(components, rng, work, asked.size());
   if (!draw.Draw(*product)) {
     return std::nullopt;
   }

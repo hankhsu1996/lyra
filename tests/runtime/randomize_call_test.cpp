@@ -1,4 +1,4 @@
-#include "lyra/runtime/constraint_problem.hpp"
+#include "lyra/runtime/randomize_call.hpp"
 
 #include <array>
 #include <bit>
@@ -9,11 +9,16 @@
 #include <limits>
 #include <optional>
 #include <tuple>
+#include <vector>
 
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/constraint_cycle.hpp"
+#include "lyra/runtime/constraint_problem.hpp"
 #include "lyra/runtime/randomization.hpp"
+#include "lyra/runtime/randomize_descriptions.hpp"
+#include "lyra/runtime/randomize_text.hpp"
+#include "lyra/runtime/randomize_work.hpp"
 #include "lyra/runtime/rng.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/var.hpp"
@@ -29,21 +34,33 @@ namespace {
 
 using lyra::test::kWrittenAt;
 
+using lyra::runtime::BitRun;
 using lyra::runtime::ConstraintProblem;
 using lyra::runtime::DrawRng;
 using lyra::runtime::ErasedReference;
+using lyra::runtime::RandomizeCall;
+using lyra::runtime::RandomizeWork;
 using lyra::runtime::RandomPart;
 using lyra::runtime::RandomSeed;
 using lyra::runtime::RandomVariablePath;
+using lyra::runtime::StatedTexts;
+using lyra::runtime::TellChosenBits;
+using lyra::runtime::TellHeld;
+using lyra::runtime::Told;
 using lyra::value::BitVector;
 using lyra::value::IntegralValueType;
 
 constexpr auto kRand = lyra::support::RandomQualifier::kRand;
 
-// The run the problems are made in, at the budget a run has by default.
+// The run the calls are made in, at the budget a run has by default.
 auto TheRun() -> lyra::runtime::Runtime& {
   static lyra::runtime::Runtime run;
   return run;
+}
+
+// Whether what is stated of the call has an answer, with no step to take first.
+auto Answers(RandomizeCall& problem) -> bool {
+  return !problem.NextStep() && !problem.Failed();
 }
 
 template <typename T>
@@ -71,8 +88,7 @@ auto PartOf(T& storage) -> RandomPart {
 // constraint naming it reads it.
 template <typename T>
 auto TermOf(
-    ConstraintProblem& problem, T& storage,
-    lyra::support::RandomQualifier declared,
+    RandomizeCall& problem, T& storage, lyra::support::RandomQualifier declared,
     lyra::runtime::ConstraintCycle* cycle = nullptr) -> std::int64_t {
   problem.Declare(
       Lent(storage), PartOf(storage), &storage, TypeOf<T>(),
@@ -83,21 +99,21 @@ auto TermOf(
 // The primary naming every bit of the variable `storage` is, and the one
 // naming `count` bits of it from bit `first`.
 template <typename T>
-auto Whole(ConstraintProblem& problem, T& storage) -> std::int64_t {
+auto Whole(RandomizeCall& problem, T& storage) -> std::int64_t {
   return problem.PrimaryBits(
       0, static_cast<std::int64_t>(T::kWidth), Lent(storage), Lent(storage));
 }
 template <typename T>
 auto Bits(
-    ConstraintProblem& problem, T& storage, std::int64_t first,
-    std::int64_t count) -> std::int64_t {
+    RandomizeCall& problem, T& storage, std::int64_t first, std::int64_t count)
+    -> std::int64_t {
   return problem.PrimaryBits(first, count, Lent(storage), Lent(storage));
 }
 
 // The bit of `storage` reached at `position`, which holds zero where the call
 // does not choose it, and places the bit where the call does.
 template <class T>
-auto BitAt(ConstraintProblem& problem, T& storage, std::int64_t position)
+auto BitAt(RandomizeCall& problem, T& storage, std::int64_t position)
     -> std::int64_t {
   const std::int64_t bit = Bits(problem, storage, 0, 1);
   if (!problem.Chooses(position)) {
@@ -110,7 +126,7 @@ auto BitAt(ConstraintProblem& problem, T& storage, std::int64_t position)
 
 // `width` bits of the term `a` from bit `first` up.
 auto BitsFrom(
-    ConstraintProblem& problem, std::int64_t a, std::int64_t first,
+    RandomizeCall& problem, std::int64_t a, std::int64_t first,
     std::int64_t width) -> std::int64_t {
   const auto position = BitVector<64>::FromInt(first);
   return problem.Slice(
@@ -118,20 +134,20 @@ auto BitsFrom(
 }
 
 // The guard of a constraint under no condition.
-auto Always(ConstraintProblem& problem) -> std::int64_t {
+auto Always(RandomizeCall& problem) -> std::int64_t {
   BitVector<1> on = BitVector<1>::FromInt(1);
   return problem.Constant(&on, TypeOf<BitVector<1>>());
 }
 
 // LRM 18.6.1: an answer lands in every variable chosen and makes every
 // constraint true; a variable held reads as the constant it holds.
-TEST(ConstraintProblemTest, AnAnswerMeetsEveryConstraintAndLands) {
+TEST(RandomizeCallTest, AnAnswerMeetsEveryConstraintAndLands) {
   DrawRng rng{RandomSeed{3}};
   for (int round = 0; round < 200; ++round) {
     BitVector<8> x = BitVector<8>::FromInt(0);
     BitVector<8> y = BitVector<8>::FromInt(0);
     BitVector<8> held = BitVector<8>::FromInt(40);
-    ConstraintProblem problem(
+    RandomizeCall problem(
         TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
     const std::int64_t tx = TermOf(problem, x, kRand);
     const std::int64_t ty = TermOf(problem, y, kRand);
@@ -140,7 +156,7 @@ TEST(ConstraintProblemTest, AnAnswerMeetsEveryConstraintAndLands) {
     // x < y, and x + y == held.
     problem.Require(problem.Less(tx, ty, false));
     problem.Require(problem.Equal(problem.Add(tx, ty), th));
-    ASSERT_TRUE(problem.Solve());
+    ASSERT_TRUE(Answers(problem));
     problem.Commit();
     EXPECT_LT(x.ToInt64(), y.ToInt64());
     EXPECT_EQ((x.ToInt64() + y.ToInt64()) % 256, 40);
@@ -150,48 +166,48 @@ TEST(ConstraintProblemTest, AnAnswerMeetsEveryConstraintAndLands) {
 
 // LRM 18.6.3: where nothing meets the constraints, randomize() fails and every
 // variable keeps what it held.
-TEST(ConstraintProblemTest, AnInfeasibleProblemChangesNothing) {
+TEST(RandomizeCallTest, AnInfeasibleProblemChangesNothing) {
   DrawRng rng{RandomSeed{4}};
   BitVector<8> x = BitVector<8>::FromInt(17);
-  ConstraintProblem problem(
+  RandomizeCall problem(
       TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
   const std::int64_t tx = TermOf(problem, x, kRand);
   BitVector<8> five = BitVector<8>::FromInt(5);
   const std::int64_t t5 = problem.Constant(&five, TypeOf<BitVector<8>>());
   problem.Require(problem.Less(tx, t5, false));
   problem.Require(problem.Less(t5, tx, false));
-  EXPECT_FALSE(problem.Solve());
+  EXPECT_FALSE(Answers(problem));
   EXPECT_EQ(x.ToInt64(), 17);
 }
 
 // LRM 18.14: what one call draws does not move what the object's next call
 // draws. A call that draws one easy value and one that draws many leave the
 // generator they were handed in the same state.
-TEST(ConstraintProblemTest, ACallAdvancesTheGeneratorTheSameWhateverItDraws) {
+TEST(RandomizeCallTest, ACallAdvancesTheGeneratorTheSameWhateverItDraws) {
   DrawRng easy_rng{RandomSeed{30}};
   DrawRng hard_rng{RandomSeed{30}};
   {
     BitVector<8> x = BitVector<8>::FromInt(0);
     BitVector<8> two = BitVector<8>::FromInt(2);
-    ConstraintProblem problem(
+    RandomizeCall problem(
         TheRun(), easy_rng, lyra::value::ObjectRef{}, false, kWrittenAt);
     const std::int64_t tx = TermOf(problem, x, kRand);
     problem.Require(problem.Less(
         tx, problem.Constant(&two, TypeOf<BitVector<8>>()), false));
-    ASSERT_TRUE(problem.Solve());
+    ASSERT_TRUE(Answers(problem));
   }
   {
     BitVector<32> a = BitVector<32>::FromInt(0);
     BitVector<32> b = BitVector<32>::FromInt(0);
     BitVector<32> c = BitVector<32>::FromInt(0);
-    ConstraintProblem problem(
+    RandomizeCall problem(
         TheRun(), hard_rng, lyra::value::ObjectRef{}, false, kWrittenAt);
     const std::int64_t ta = TermOf(problem, a, kRand);
     const std::int64_t tb = TermOf(problem, b, kRand);
     const std::int64_t tc = TermOf(problem, c, kRand);
     problem.Require(problem.Less(ta, tb, false));
     problem.Require(problem.Less(tb, tc, false));
-    ASSERT_TRUE(problem.Solve());
+    ASSERT_TRUE(Answers(problem));
   }
   EXPECT_EQ(easy_rng.StateText(), hard_rng.StateText());
 }
@@ -207,19 +223,19 @@ auto ARunOfFourNodes() -> lyra::runtime::Runtime& {
 // many answers to list, is drawn uniformly. Of the 32,640 pairs with x < y
 // over 8 bits, x = k holds 255 - k of them, so x averages about 84.7, where
 // drawing x first and then y above it would average 127.
-TEST(ConstraintProblemTest, ManyAnswersADiagramCannotHoldAreDrawnUniformly) {
+TEST(RandomizeCallTest, ManyAnswersADiagramCannotHoldAreDrawnUniformly) {
   DrawRng rng{RandomSeed{40}};
   constexpr int kDraws = 2000;
   std::int64_t total = 0;
   for (int round = 0; round < kDraws; ++round) {
     BitVector<8> x = BitVector<8>::FromInt(0);
     BitVector<8> y = BitVector<8>::FromInt(0);
-    ConstraintProblem problem(
+    RandomizeCall problem(
         ARunOfFourNodes(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
     const std::int64_t tx = TermOf(problem, x, kRand);
     const std::int64_t ty = TermOf(problem, y, kRand);
     problem.Require(problem.Less(tx, ty, false));
-    ASSERT_TRUE(problem.Solve());
+    ASSERT_TRUE(Answers(problem));
     problem.Commit();
     ASSERT_LT(x.ToInt64(), y.ToInt64());
     total += x.ToInt64();
@@ -234,7 +250,7 @@ TEST(ConstraintProblemTest, ManyAnswersADiagramCannotHoldAreDrawnUniformly) {
 // answers, is drawn uniformly among them. a * b == 36 over 8 bits holds for
 // 384 pairs: 128 with a odd, 128 with a twice an odd number, 128 with a four
 // times one.
-TEST(ConstraintProblemTest, FewAnswersADiagramCannotHoldAreDrawnUniformly) {
+TEST(RandomizeCallTest, FewAnswersADiagramCannotHoldAreDrawnUniformly) {
   DrawRng rng{RandomSeed{41}};
   constexpr int kDraws = 1500;
   std::array<int, 3> by_twos{};
@@ -242,14 +258,14 @@ TEST(ConstraintProblemTest, FewAnswersADiagramCannotHoldAreDrawnUniformly) {
     BitVector<8> a = BitVector<8>::FromInt(0);
     BitVector<8> b = BitVector<8>::FromInt(0);
     BitVector<8> product = BitVector<8>::FromInt(36);
-    ConstraintProblem problem(
+    RandomizeCall problem(
         ARunOfFourNodes(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
     const std::int64_t ta = TermOf(problem, a, kRand);
     const std::int64_t tb = TermOf(problem, b, kRand);
     problem.Require(problem.Equal(
         problem.Multiply(ta, tb),
         problem.Constant(&product, TypeOf<BitVector<8>>())));
-    ASSERT_TRUE(problem.Solve());
+    ASSERT_TRUE(Answers(problem));
     problem.Commit();
     ASSERT_EQ((a.ToInt64() * b.ToInt64()) % 256, 36);
     ++by_twos.at(
@@ -269,7 +285,7 @@ TEST(ConstraintProblemTest, FewAnswersADiagramCannotHoldAreDrawnUniformly) {
 // in four billion or so multiplies to 36, billions of them, and every bit of
 // both is tied to the rest, so they are too many to list, too tied to count and
 // too rare to be found by drawing.
-TEST(ConstraintProblemTest, ACallTheRunCannotDrawUniformlyGivesASolution) {
+TEST(RandomizeCallTest, ACallTheRunCannotDrawUniformlyGivesASolution) {
   lyra::runtime::Runtime uniform_only{lyra::runtime::RuntimeOptions{
       .command_line = {
           "program", "+lyra+randomize+nodes=4", "+lyra+randomize+uniform"}}};
@@ -279,7 +295,7 @@ TEST(ConstraintProblemTest, ACallTheRunCannotDrawUniformlyGivesASolution) {
     BitVector<32> x = BitVector<32>::FromInt(0);
     BitVector<32> y = BitVector<32>::FromInt(0);
     BitVector<32> product = BitVector<32>::FromInt(36);
-    ConstraintProblem problem(
+    RandomizeCall problem(
         *run, rng, lyra::value::ObjectRef{}, false, kWrittenAt);
     const std::int64_t tx = TermOf(problem, x, kRand);
     const std::int64_t ty = TermOf(problem, y, kRand);
@@ -287,13 +303,13 @@ TEST(ConstraintProblemTest, ACallTheRunCannotDrawUniformlyGivesASolution) {
         problem.Multiply(tx, ty),
         problem.Constant(&product, TypeOf<BitVector<32>>())));
     if (run != &uniform_only) {
-      ASSERT_TRUE(problem.Solve());
+      ASSERT_TRUE(Answers(problem));
       problem.Commit();
       EXPECT_EQ((x.ToInt64() * y.ToInt64()) & 0xFFFFFFFF, 36);
       continue;
     }
     try {
-      std::ignore = problem.Solve();
+      std::ignore = Answers(problem);
       ADD_FAILURE() << "the call drew without stopping";
     } catch (const lyra::SimulationError& error) {
       EXPECT_EQ(error.CausedBy(), lyra::SimulationError::Cause::kTheTool);
@@ -303,7 +319,7 @@ TEST(ConstraintProblemTest, ACallTheRunCannotDrawUniformlyGivesASolution) {
 
 // LRM 18.5.9: `s -> d == 0` unordered makes s = 1 one draw in about 257; with
 // `solve s before d` s is 1 half the time.
-TEST(ConstraintProblemTest, AnOrderingWeighsTheEarlierVariableOnItsOwn) {
+TEST(RandomizeCallTest, AnOrderingWeighsTheEarlierVariableOnItsOwn) {
   DrawRng rng{RandomSeed{8}};
   int unordered_ones = 0;
   int ordered_ones = 0;
@@ -313,7 +329,7 @@ TEST(ConstraintProblemTest, AnOrderingWeighsTheEarlierVariableOnItsOwn) {
       BitVector<1> s = BitVector<1>::FromInt(0);
       BitVector<8> d = BitVector<8>::FromInt(0);
       BitVector<8> zero = BitVector<8>::FromInt(0);
-      ConstraintProblem problem(
+      RandomizeCall problem(
           TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
       const std::int64_t ts = TermOf(problem, s, kRand);
       const std::int64_t td = TermOf(problem, d, kRand);
@@ -323,7 +339,7 @@ TEST(ConstraintProblemTest, AnOrderingWeighsTheEarlierVariableOnItsOwn) {
       if (ordered) {
         problem.SolveBefore(Whole(problem, s), Whole(problem, d));
       }
-      ASSERT_TRUE(problem.Solve());
+      ASSERT_TRUE(Answers(problem));
       problem.Commit();
       (ordered ? ordered_ones : unordered_ones) +=
           static_cast<int>(s.ToInt64());
@@ -336,12 +352,12 @@ TEST(ConstraintProblemTest, AnOrderingWeighsTheEarlierVariableOnItsOwn) {
 
 // LRM 18.5.13: a soft constraint holds wherever the hard ones allow it, and
 // of two that conflict the later one wins.
-TEST(ConstraintProblemTest, ALaterSoftConstraintWinsAConflict) {
+TEST(RandomizeCallTest, ALaterSoftConstraintWinsAConflict) {
   DrawRng rng{RandomSeed{6}};
   BitVector<8> x = BitVector<8>::FromInt(0);
   BitVector<8> three = BitVector<8>::FromInt(3);
   BitVector<8> nine = BitVector<8>::FromInt(9);
-  ConstraintProblem problem(
+  RandomizeCall problem(
       TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
   const std::int64_t tx = TermOf(problem, x, kRand);
   const std::array named{Whole(problem, x)};
@@ -351,7 +367,7 @@ TEST(ConstraintProblemTest, ALaterSoftConstraintWinsAConflict) {
   problem.Prefer(
       problem.Equal(tx, problem.Constant(&nine, TypeOf<BitVector<8>>())),
       named);
-  ASSERT_TRUE(problem.Solve());
+  ASSERT_TRUE(Answers(problem));
   problem.Commit();
   EXPECT_EQ(x.ToInt64(), 9);
 }
@@ -359,19 +375,19 @@ TEST(ConstraintProblemTest, ALaterSoftConstraintWinsAConflict) {
 // LRM 18.4.2: a randc variable takes every value of its range once before
 // any value repeats, and a value the constraints rule out at one call is
 // taken at a later one.
-TEST(ConstraintProblemTest, ACyclicVariableTakesEachValueOncePerCycle) {
+TEST(RandomizeCallTest, ACyclicVariableTakesEachValueOncePerCycle) {
   DrawRng rng{RandomSeed{12}};
   lyra::runtime::ConstraintCycle cycle(3, std::nullopt);
   for (int round = 0; round < 5; ++round) {
     std::array<int, 8> seen{};
     for (int call = 0; call < 8; ++call) {
       BitVector<3> y = BitVector<3>::FromInt(0);
-      ConstraintProblem problem(
+      RandomizeCall problem(
           TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
       const std::int64_t term =
           TermOf(problem, y, lyra::support::RandomQualifier::kRandc, &cycle);
       ASSERT_GE(term, 0);
-      ASSERT_TRUE(problem.Solve());
+      ASSERT_TRUE(Answers(problem));
       problem.Commit();
       ++seen.at(static_cast<std::size_t>(y.ToInt64()));
     }
@@ -381,12 +397,64 @@ TEST(ConstraintProblemTest, ACyclicVariableTakesEachValueOncePerCycle) {
   }
 }
 
+// LRM 18.4.2: the permutation is computed anew whenever the constraints on the
+// variable change, also at a call that then fails for a constraint on nothing
+// it chooses.
+TEST(RandomizeCallTest, AFailedCallsConstraintsChangeACycle) {
+  DrawRng rng{RandomSeed{50}};
+  lyra::runtime::ConstraintCycle cycle(3, std::nullopt);
+  BitVector<3> y = BitVector<3>::FromInt(0);
+  {
+    RandomizeCall problem(
+        TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
+    std::ignore =
+        TermOf(problem, y, lyra::support::RandomQualifier::kRandc, &cycle);
+    ASSERT_TRUE(Answers(problem));
+    problem.Commit();
+  }
+  ASSERT_EQ(cycle.Taken().size(), 1);
+  BitVector<3> four = BitVector<3>::FromInt(4);
+  BitVector<1> off = BitVector<1>::FromInt(0);
+  RandomizeCall problem(
+      TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
+  const std::int64_t term =
+      TermOf(problem, y, lyra::support::RandomQualifier::kRandc, &cycle);
+  problem.Require(problem.Less(
+      term, problem.Constant(&four, TypeOf<BitVector<3>>()), false));
+  problem.Require(problem.Constant(&off, TypeOf<BitVector<1>>()));
+  EXPECT_FALSE(Answers(problem));
+  EXPECT_TRUE(cycle.Taken().empty());
+}
+
+// An ordering of the bits of another variable (LRM 18.5.9) is no constraint on
+// a cyclic one, though a constraint on that one reads the bits.
+TEST(RandomizeCallTest, AnOrderingOfAnotherVariableLeavesACycle) {
+  DrawRng rng{RandomSeed{51}};
+  lyra::runtime::ConstraintCycle cycle(3, std::nullopt);
+  for (const std::size_t taken : {1, 2}) {
+    BitVector<3> x = BitVector<3>::FromInt(0);
+    BitVector<3> y = BitVector<3>::FromInt(0);
+    RandomizeCall problem(
+        TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
+    const std::int64_t tx = TermOf(problem, x, kRand);
+    const std::int64_t ty =
+        TermOf(problem, y, lyra::support::RandomQualifier::kRandc, &cycle);
+    problem.Require(problem.LogicalNot(problem.Equal(tx, ty)));
+    if (taken == 2) {
+      problem.SolveBefore(Bits(problem, x, 0, 1), Bits(problem, x, 1, 2));
+    }
+    ASSERT_TRUE(Answers(problem));
+    problem.Commit();
+    EXPECT_EQ(cycle.Taken().size(), taken);
+  }
+}
+
 // LRM 18.5.3: a distribution draws only values of nonzero weight, an item
 // whose weight is shared (`:/`) weighing its weight together and one whose
 // weight is each value's (`:=`) weighing it once per value.
-TEST(ConstraintProblemTest, ADistributionDrawsByWeight) {
+TEST(RandomizeCallTest, ADistributionDrawsByWeight) {
   DrawRng rng{RandomSeed{21}};
-  const auto constant = [](ConstraintProblem& problem, std::int64_t value) {
+  const auto constant = [](RandomizeCall& problem, std::int64_t value) {
     BitVector<4> bits = BitVector<4>::FromInt(value);
     return problem.Constant(&bits, TypeOf<BitVector<4>>());
   };
@@ -395,7 +463,7 @@ TEST(ConstraintProblemTest, ADistributionDrawsByWeight) {
   for (int i = 0; i < kDraws; ++i) {
     BitVector<4> v = BitVector<4>::FromInt(9);
     BitVector<1> on = BitVector<1>::FromInt(1);
-    ConstraintProblem problem(
+    RandomizeCall problem(
         TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
     const std::int64_t tv = TermOf(problem, v, kRand);
     const std::int64_t guard = problem.Constant(&on, TypeOf<BitVector<1>>());
@@ -410,7 +478,7 @@ TEST(ConstraintProblemTest, ADistributionDrawsByWeight) {
         dist, constant(problem, 15), constant(problem, 15),
         constant(problem, 0), true);
     problem.DistributionRequire(dist, guard);
-    ASSERT_TRUE(problem.Solve());
+    ASSERT_TRUE(Answers(problem));
     problem.Commit();
     ++seen.at(static_cast<std::size_t>(v.ToInt64()));
   }
@@ -424,9 +492,9 @@ TEST(ConstraintProblemTest, ADistributionDrawsByWeight) {
 // LRM 18.5.3: x is low nine times in ten where c holds, though two weights of
 // y drawn beside it leave x only its high values where their sum is large,
 // which no one bit of either weight says.
-TEST(ConstraintProblemTest, ADistributionIsWeighedBeforeWeightsTakeItsItem) {
+TEST(RandomizeCallTest, ADistributionIsWeighedBeforeWeightsTakeItsItem) {
   DrawRng rng{RandomSeed{22}};
-  const auto constant = [](ConstraintProblem& problem, std::int64_t value) {
+  const auto constant = [](RandomizeCall& problem, std::int64_t value) {
     BitVector<5> bits = BitVector<5>::FromInt(value);
     return problem.Constant(&bits, TypeOf<BitVector<5>>());
   };
@@ -439,7 +507,7 @@ TEST(ConstraintProblemTest, ADistributionIsWeighedBeforeWeightsTakeItsItem) {
     BitVector<5> v = BitVector<5>::FromInt(0);
     BitVector<5> w = BitVector<5>::FromInt(0);
     BitVector<1> c = BitVector<1>::FromInt(0);
-    ConstraintProblem problem(
+    RandomizeCall problem(
         TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
     const std::int64_t tx = TermOf(problem, x, kRand);
     const std::int64_t ty = TermOf(problem, y, kRand);
@@ -468,7 +536,7 @@ TEST(ConstraintProblemTest, ADistributionIsWeighedBeforeWeightsTakeItsItem) {
     };
     low_and_high(ty, tw, tv, Always(problem));
     low_and_high(tx, constant(problem, 9), constant(problem, 1), tc);
-    ASSERT_TRUE(problem.Solve());
+    ASSERT_TRUE(Answers(problem));
     problem.Commit();
     if (c.ToInt64() == 1) {
       ++asked;
@@ -482,12 +550,12 @@ TEST(ConstraintProblemTest, ADistributionIsWeighedBeforeWeightsTakeItsItem) {
 
 // LRM 18.5.12: a distribution any part of which has no value is not evaluated,
 // so the call fails.
-TEST(ConstraintProblemTest, ADistributionWithAPartThatHasNoValueFails) {
+TEST(RandomizeCallTest, ADistributionWithAPartThatHasNoValueFails) {
   DrawRng rng{RandomSeed{23}};
   for (const int missing : {0, 1, 2, 3}) {
     BitVector<4> v = BitVector<4>::FromInt(9);
     BitVector<4> one = BitVector<4>::FromInt(1);
-    ConstraintProblem problem(
+    RandomizeCall problem(
         TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
     const std::int64_t tv = TermOf(problem, v, kRand);
     const auto part = [&](int which) {
@@ -504,13 +572,13 @@ TEST(ConstraintProblemTest, ADistributionWithAPartThatHasNoValueFails) {
 }
 
 // LRM 18.5.4: the members of a uniqueness constraint differ pairwise.
-TEST(ConstraintProblemTest, AUniqueSetDiffersPairwise) {
+TEST(RandomizeCallTest, AUniqueSetDiffersPairwise) {
   DrawRng rng{RandomSeed{22}};
   for (int i = 0; i < 50; ++i) {
     std::array<BitVector<2>, 3> values{};
     BitVector<2> three = BitVector<2>::FromInt(3);
     BitVector<1> on = BitVector<1>::FromInt(1);
-    ConstraintProblem problem(
+    RandomizeCall problem(
         TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
     const std::int64_t set = problem.UniqueSet();
     const std::int64_t limit = problem.Constant(&three, TypeOf<BitVector<2>>());
@@ -520,7 +588,7 @@ TEST(ConstraintProblemTest, AUniqueSetDiffersPairwise) {
       problem.Require(problem.Less(term, limit, false));
     }
     problem.UniqueRequire(set, problem.Constant(&on, TypeOf<BitVector<1>>()));
-    ASSERT_TRUE(problem.Solve());
+    ASSERT_TRUE(Answers(problem));
     problem.Commit();
     EXPECT_NE(values[0].ToInt64(), values[1].ToInt64());
     EXPECT_NE(values[0].ToInt64(), values[2].ToInt64());
@@ -531,7 +599,7 @@ TEST(ConstraintProblemTest, AUniqueSetDiffersPairwise) {
 // LRM 11.4.13: a value is in a list where it equals one of what the list holds,
 // a number, a random variable, or an element only some answers hold; 18.5.12:
 // a list with an entry that has no value leaves whether it does with none.
-TEST(ConstraintProblemTest, AMembershipIsOfEveryValueNamed) {
+TEST(RandomizeCallTest, AMembershipIsOfEveryValueNamed) {
   DrawRng rng{RandomSeed{24}};
   std::array<bool, 8> chosen{};
   const auto draw = [&]<std::size_t kWidth>(bool with_error) {
@@ -539,7 +607,7 @@ TEST(ConstraintProblemTest, AMembershipIsOfEveryValueNamed) {
     Bits x = Bits::FromInt(0);
     Bits other = Bits::FromInt(0);
     BitVector<1> held = BitVector<1>::FromInt(0);
-    ConstraintProblem problem(
+    RandomizeCall problem(
         TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
     const auto number = [&](std::int64_t value) {
       const Bits bits = Bits::FromInt(value);
@@ -586,12 +654,12 @@ TEST(ConstraintProblemTest, AMembershipIsOfEveryValueNamed) {
 
 // LRM 18.5.11: a variable a function is handed is chosen first and held after;
 // LRM 18.6.3: a call that then fails leaves it as it was.
-TEST(ConstraintProblemTest, WhatIsChosenFirstIsHeldThenPutBack) {
+TEST(RandomizeCallTest, WhatIsChosenFirstIsHeldThenPutBack) {
   DrawRng rng{RandomSeed{23}};
   BitVector<8> x = BitVector<8>::FromInt(0);
   BitVector<8> y = BitVector<8>::FromInt(0);
   BitVector<8> seven = BitVector<8>::FromInt(7);
-  ConstraintProblem problem(
+  RandomizeCall problem(
       TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
   const std::int64_t first_y = TermOf(problem, y, kRand);
   const std::int64_t first_x = TermOf(problem, x, kRand);
@@ -607,19 +675,19 @@ TEST(ConstraintProblemTest, WhatIsChosenFirstIsHeldThenPutBack) {
   const std::int64_t tx = TermOf(problem, x, kRand);
   problem.Require(problem.Less(ty, tx, false));
   problem.Require(problem.Less(tx, ty, false));
-  EXPECT_FALSE(problem.Solve());
+  EXPECT_FALSE(Answers(problem));
   problem.Abandon();
   EXPECT_EQ(y.ToInt64(), 0);
 }
 
 // LRM 18.5.7.1 with 18.5.13: a size a `foreach` waits for is chosen first
 // under the soft constraints that reach it.
-TEST(ConstraintProblemTest, ASizeChosenFirstKeepsItsSoftConstraints) {
+TEST(RandomizeCallTest, ASizeChosenFirstKeepsItsSoftConstraints) {
   DrawRng rng{RandomSeed{31}};
   int whole = 0;
   BitVector<32> three = BitVector<32>::FromInt(3);
   for (int n = 0; n < 20; ++n) {
-    ConstraintProblem problem(
+    RandomizeCall problem(
         TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
     std::size_t chosen = 0;
     const std::int64_t array = problem.DeclareArray(
@@ -647,7 +715,7 @@ TEST(ConstraintProblemTest, ASizeChosenFirstKeepsItsSoftConstraints) {
 // `v[0] -> d == 0` and `v[1] -> d == 0`, `solve v[0] before d` sets v[0] half
 // the time, and v[1] almost never while v[0] is clear, where ordering the
 // whole of v would set v[1] alone a quarter of the time.
-TEST(ConstraintProblemTest, AnOrderingOfBitsChoosesOnlyThoseBitsFirst) {
+TEST(RandomizeCallTest, AnOrderingOfBitsChoosesOnlyThoseBitsFirst) {
   DrawRng rng{RandomSeed{41}};
   int low_set = 0;
   int high_alone = 0;
@@ -656,7 +724,7 @@ TEST(ConstraintProblemTest, AnOrderingOfBitsChoosesOnlyThoseBitsFirst) {
     BitVector<2> v = BitVector<2>::FromInt(0);
     BitVector<8> d = BitVector<8>::FromInt(0);
     BitVector<8> zero = BitVector<8>::FromInt(0);
-    ConstraintProblem problem(
+    RandomizeCall problem(
         TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
     const std::int64_t tv = TermOf(problem, v, kRand);
     const std::int64_t td = TermOf(problem, d, kRand);
@@ -667,7 +735,7 @@ TEST(ConstraintProblemTest, AnOrderingOfBitsChoosesOnlyThoseBitsFirst) {
           problem.LogicalNot(BitsFrom(problem, tv, bit, 1)), d_zero));
     }
     problem.SolveBefore(Bits(problem, v, 0, 1), Whole(problem, d));
-    ASSERT_TRUE(problem.Solve());
+    ASSERT_TRUE(Answers(problem));
     problem.Commit();
     low_set += static_cast<int>(v.ToInt64() & 1);
     high_alone += static_cast<int>(v.ToInt64() == 2);
@@ -683,7 +751,7 @@ TEST(ConstraintProblemTest, AnOrderingOfBitsChoosesOnlyThoseBitsFirst) {
 // an ordering the same force wherever it is written. Under `v == 0 || d == 0`
 // each named bit is set half the time, and the bit between almost never where
 // neither is.
-TEST(ConstraintProblemTest, OrderingsOfTwoBitsHoldWhereverTheyAreStated) {
+TEST(RandomizeCallTest, OrderingsOfTwoBitsHoldWhereverTheyAreStated) {
   constexpr int kDraws = 2000;
   for (const bool orderings_first : {true, false}) {
     DrawRng rng{RandomSeed{44}};
@@ -695,7 +763,7 @@ TEST(ConstraintProblemTest, OrderingsOfTwoBitsHoldWhereverTheyAreStated) {
       BitVector<8> d = BitVector<8>::FromInt(0);
       BitVector<3> no_bits = BitVector<3>::FromInt(0);
       BitVector<8> zero = BitVector<8>::FromInt(0);
-      ConstraintProblem problem(
+      RandomizeCall problem(
           TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
       const std::int64_t tv = TermOf(problem, v, kRand);
       const std::int64_t td = TermOf(problem, d, kRand);
@@ -712,7 +780,7 @@ TEST(ConstraintProblemTest, OrderingsOfTwoBitsHoldWhereverTheyAreStated) {
       if (!orderings_first) {
         order();
       }
-      ASSERT_TRUE(problem.Solve());
+      ASSERT_TRUE(Answers(problem));
       problem.Commit();
       EXPECT_TRUE(v.ToInt64() == 0 || d.ToInt64() == 0);
       low_set += static_cast<int>((v.ToInt64() & 1) != 0);
@@ -731,7 +799,7 @@ TEST(ConstraintProblemTest, OrderingsOfTwoBitsHoldWhereverTheyAreStated) {
 // chosen with the latest set that keeps its ordering. With `c` before `d`
 // before `e`, and `a` before `b`, `a` is chosen with `d`, not first beside
 // `c`, which would set it half the time.
-TEST(ConstraintProblemTest, APartlyOrderedVariableIsChosenAsLateAsItCanBe) {
+TEST(RandomizeCallTest, APartlyOrderedVariableIsChosenAsLateAsItCanBe) {
   DrawRng rng{RandomSeed{42}};
   int a_set = 0;
   constexpr int kDraws = 2000;
@@ -742,7 +810,7 @@ TEST(ConstraintProblemTest, APartlyOrderedVariableIsChosenAsLateAsItCanBe) {
     BitVector<8> d = BitVector<8>::FromInt(0);
     BitVector<1> e = BitVector<1>::FromInt(0);
     BitVector<8> zero = BitVector<8>::FromInt(0);
-    ConstraintProblem problem(
+    RandomizeCall problem(
         TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
     const std::int64_t ta = TermOf(problem, a, kRand);
     const std::int64_t tb = TermOf(problem, b, kRand);
@@ -758,7 +826,7 @@ TEST(ConstraintProblemTest, APartlyOrderedVariableIsChosenAsLateAsItCanBe) {
     problem.SolveBefore(Whole(problem, c), Whole(problem, d));
     problem.SolveBefore(Whole(problem, d), Whole(problem, e));
     problem.SolveBefore(Whole(problem, a), Whole(problem, b));
-    ASSERT_TRUE(problem.Solve());
+    ASSERT_TRUE(Answers(problem));
     problem.Commit();
     a_set += static_cast<int>(a.ToInt64());
   }
@@ -772,30 +840,69 @@ TEST(ConstraintProblemTest, APartlyOrderedVariableIsChosenAsLateAsItCanBe) {
 // LRM 18.5.9: orderings in force that lead from a bit back to itself are an
 // error of the program, whether they name two variables each before the
 // other or two parts of one variable that share a bit.
-TEST(ConstraintProblemTest, ACircleOfOrderingsIsAnError) {
+TEST(RandomizeCallTest, ACircleOfOrderingsIsAnError) {
   DrawRng rng{RandomSeed{43}};
   {
     BitVector<4> x = BitVector<4>::FromInt(0);
     BitVector<4> y = BitVector<4>::FromInt(0);
-    ConstraintProblem problem(
+    RandomizeCall problem(
         TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
     const std::int64_t tx = TermOf(problem, x, kRand);
     const std::int64_t ty = TermOf(problem, y, kRand);
     problem.Require(problem.Less(tx, ty, false));
     problem.SolveBefore(Whole(problem, x), Whole(problem, y));
     problem.SolveBefore(Whole(problem, y), Whole(problem, x));
-    EXPECT_THROW(std::ignore = problem.Solve(), lyra::SimulationError);
+    EXPECT_THROW(std::ignore = Answers(problem), lyra::SimulationError);
   }
   {
     BitVector<4> v = BitVector<4>::FromInt(0);
     BitVector<4> limit = BitVector<4>::FromInt(15);
-    ConstraintProblem problem(
+    RandomizeCall problem(
         TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
     const std::int64_t tv = TermOf(problem, v, kRand);
     problem.Require(problem.Less(
         tv, problem.Constant(&limit, TypeOf<BitVector<4>>()), false));
     problem.SolveBefore(Bits(problem, v, 2, 2), Bits(problem, v, 1, 2));
-    EXPECT_THROW(std::ignore = problem.Solve(), lyra::SimulationError);
+    EXPECT_THROW(std::ignore = Answers(problem), lyra::SimulationError);
+  }
+}
+
+// The same where other constraints of the call, which share no variable with
+// the orderings, have no answer: nothing the call draws decides whether the
+// program is in error. It is so wherever those constraints are stated, and
+// where a function waits for a variable of the circle (LRM 18.5.11).
+TEST(RandomizeCallTest, ACircleOfOrderingsIsAnErrorBesideNoAnswer) {
+  DrawRng rng{RandomSeed{49}};
+  for (const bool awaited : {false, true}) {
+    for (const bool circle_first : {false, true}) {
+      BitVector<4> x = BitVector<4>::FromInt(0);
+      BitVector<4> y = BitVector<4>::FromInt(0);
+      BitVector<4> z = BitVector<4>::FromInt(0);
+      BitVector<4> five = BitVector<4>::FromInt(5);
+      RandomizeCall problem(
+          TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
+      const auto circle = [&] {
+        const std::int64_t tx = TermOf(problem, x, kRand);
+        std::ignore = TermOf(problem, y, kRand);
+        problem.SolveBefore(Whole(problem, x), Whole(problem, y));
+        problem.SolveBefore(Whole(problem, y), Whole(problem, x));
+        if (awaited) {
+          problem.ComputationReads(problem.Computation(), tx);
+        }
+      };
+      if (circle_first) {
+        circle();
+      }
+      const std::int64_t tz = TermOf(problem, z, kRand);
+      const std::int64_t t5 = problem.Constant(&five, TypeOf<BitVector<4>>());
+      problem.Require(problem.Less(tz, t5, false));
+      problem.Require(problem.Less(t5, tz, false));
+      if (!circle_first) {
+        circle();
+      }
+      EXPECT_THROW(std::ignore = Answers(problem), lyra::SimulationError)
+          << "awaited " << awaited << ", circle first " << circle_first;
+    }
   }
 }
 
@@ -804,13 +911,13 @@ TEST(ConstraintProblemTest, ACircleOfOrderingsIsAnError) {
 // fails the call. A position the call chooses first -- a variable a function
 // is handed (LRM 18.5.11) -- is held by the time the description is stated
 // again, and the ordering then names the bits it reaches.
-TEST(ConstraintProblemTest, AnOrderingOfAPartTheCallPlacesIsAnError) {
+TEST(RandomizeCallTest, AnOrderingOfAPartTheCallPlacesIsAnError) {
   DrawRng rng{RandomSeed{44}};
   {
     BitVector<4> v = BitVector<4>::FromInt(0);
     BitVector<2> k = BitVector<2>::FromInt(0);
     BitVector<4> d = BitVector<4>::FromInt(0);
-    ConstraintProblem problem(
+    RandomizeCall problem(
         TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
     const std::int64_t tk = TermOf(problem, k, kRand);
     std::ignore = TermOf(problem, v, kRand);
@@ -822,7 +929,7 @@ TEST(ConstraintProblemTest, AnOrderingOfAPartTheCallPlacesIsAnError) {
     BitVector<4> v = BitVector<4>::FromInt(0);
     BitVector<2> k = BitVector<2>::FromInt(0);
     BitVector<4> d = BitVector<4>::FromInt(0);
-    ConstraintProblem problem(
+    RandomizeCall problem(
         TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
     const auto state = [&] {
       const std::int64_t tk = TermOf(problem, k, kRand);
@@ -843,13 +950,13 @@ TEST(ConstraintProblemTest, AnOrderingOfAPartTheCallPlacesIsAnError) {
 // it holds, so a position read from such bits is held, and an ordering naming
 // the part it reaches orders those bits; one read from a chosen bit is a
 // position the call places.
-TEST(ConstraintProblemTest, APositionReadFromBitsAListingHoldsIsHeld) {
+TEST(RandomizeCallTest, APositionReadFromBitsAListingHoldsIsHeld) {
   DrawRng rng{RandomSeed{48}};
   for (const bool from_chosen : {false, true}) {
     BitVector<4> v = BitVector<4>::FromInt(0);
     BitVector<4> k = BitVector<4>::FromInt(8);
     BitVector<4> d = BitVector<4>::FromInt(0);
-    ConstraintProblem problem(
+    RandomizeCall problem(
         TheRun(), rng, lyra::value::ObjectRef{}, true, kWrittenAt);
     problem.Declare(
         Lent(k), PartOf(k), &k, TypeOf<BitVector<4>>(), true, nullptr, nullptr,
@@ -864,23 +971,23 @@ TEST(ConstraintProblemTest, APositionReadFromBitsAListingHoldsIsHeld) {
         BitAt(problem, v, BitsFrom(problem, tk, from_chosen ? 0 : 2, 2)),
         Whole(problem, d));
     if (from_chosen) {
-      EXPECT_THROW(std::ignore = problem.Solve(), lyra::SimulationError);
+      EXPECT_THROW(std::ignore = Answers(problem), lyra::SimulationError);
     } else {
-      EXPECT_TRUE(problem.Solve());
+      EXPECT_TRUE(Answers(problem));
     }
   }
 }
 
 // LRM 18.5.13.2: a disable naming a whole variable drops each soft constraint
 // naming any part of it.
-TEST(ConstraintProblemTest, ADisableOfAWholeVariableDropsWhatNamesAPart) {
+TEST(RandomizeCallTest, ADisableOfAWholeVariableDropsWhatNamesAPart) {
   DrawRng rng{RandomSeed{47}};
   int threes = 0;
   constexpr int kDraws = 200;
   for (int i = 0; i < kDraws; ++i) {
     BitVector<8> x = BitVector<8>::FromInt(0);
     BitVector<8> three = BitVector<8>::FromInt(3);
-    ConstraintProblem problem(
+    RandomizeCall problem(
         TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
     const std::int64_t tx = TermOf(problem, x, kRand);
     const std::array named{Bits(problem, x, 0, 2)};
@@ -888,7 +995,7 @@ TEST(ConstraintProblemTest, ADisableOfAWholeVariableDropsWhatNamesAPart) {
         problem.Equal(tx, problem.Constant(&three, TypeOf<BitVector<8>>())),
         named);
     problem.DisableSoft(problem.PrimaryEveryPart(Lent(x)), Always(problem));
-    ASSERT_TRUE(problem.Solve());
+    ASSERT_TRUE(Answers(problem));
     problem.Commit();
     threes += static_cast<int>(x.ToInt64() == 3);
   }
@@ -899,13 +1006,13 @@ TEST(ConstraintProblemTest, ADisableOfAWholeVariableDropsWhatNamesAPart) {
 // names the variable, and not one only the condition it is under names. Of
 // `p -> soft (x == 3)` and `soft (!p || x == 9)`, `disable soft p` drops the
 // second alone.
-TEST(ConstraintProblemTest, ADisableDropsOnlyWhatNamesTheVariableDirectly) {
+TEST(RandomizeCallTest, ADisableDropsOnlyWhatNamesTheVariableDirectly) {
   DrawRng rng{RandomSeed{45}};
   BitVector<1> p = BitVector<1>::FromInt(0);
   BitVector<8> x = BitVector<8>::FromInt(0);
   BitVector<8> three = BitVector<8>::FromInt(3);
   BitVector<8> nine = BitVector<8>::FromInt(9);
-  ConstraintProblem problem(
+  RandomizeCall problem(
       TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
   const std::int64_t tp = TermOf(problem, p, kRand);
   const std::int64_t tx = TermOf(problem, x, kRand);
@@ -923,7 +1030,7 @@ TEST(ConstraintProblemTest, ADisableDropsOnlyWhatNamesTheVariableDirectly) {
           problem.Equal(tx, problem.Constant(&nine, TypeOf<BitVector<8>>()))),
       second);
   problem.DisableSoft(Whole(problem, p), Always(problem));
-  ASSERT_TRUE(problem.Solve());
+  ASSERT_TRUE(Answers(problem));
   problem.Commit();
   EXPECT_EQ(x.ToInt64(), 3);
 }
@@ -931,9 +1038,9 @@ TEST(ConstraintProblemTest, ADisableDropsOnlyWhatNamesTheVariableDirectly) {
 // LRM 18.5.13.1: a soft distribution ranks among the soft constraints where it
 // was stated, so a later soft constraint outranks it; and a disable drops it
 // as any other (LRM 18.5.13.2).
-TEST(ConstraintProblemTest, ASoftDistributionRanksWhereItWasStated) {
+TEST(RandomizeCallTest, ASoftDistributionRanksWhereItWasStated) {
   DrawRng rng{RandomSeed{46}};
-  const auto constant = [](ConstraintProblem& problem, std::int64_t value) {
+  const auto constant = [](RandomizeCall& problem, std::int64_t value) {
     BitVector<4> bits = BitVector<4>::FromInt(value);
     return problem.Constant(&bits, TypeOf<BitVector<4>>());
   };
@@ -943,7 +1050,7 @@ TEST(ConstraintProblemTest, ASoftDistributionRanksWhereItWasStated) {
     for (const bool disabled : {false, true}) {
       BitVector<4> y = BitVector<4>::FromInt(0);
       BitVector<1> on = BitVector<1>::FromInt(1);
-      ConstraintProblem problem(
+      RandomizeCall problem(
           TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
       const std::int64_t ty = TermOf(problem, y, kRand);
       const std::array named{Whole(problem, y)};
@@ -958,7 +1065,7 @@ TEST(ConstraintProblemTest, ASoftDistributionRanksWhereItWasStated) {
       } else {
         problem.Prefer(problem.Equal(ty, constant(problem, 3)), named);
       }
-      ASSERT_TRUE(problem.Solve());
+      ASSERT_TRUE(Answers(problem));
       problem.Commit();
       if (!disabled) {
         EXPECT_EQ(y.ToInt64(), 3);
@@ -969,6 +1076,79 @@ TEST(ConstraintProblemTest, ASoftDistributionRanksWhereItWasStated) {
   }
   // Uniform over sixteen values: about 20 of 320, never all of them.
   EXPECT_LT(fives, 60);
+}
+
+// LRM 18.14: what a seed gives follows from the call alone, also where what the
+// run keeps of its calls has grown past what it may hold and is let go, once
+// while this call is still being stated.
+TEST(RandomizeCallTest, ACallOutlivesWhatTheRunLetsGo) {
+  lyra::runtime::Runtime run;
+  using Drawn = std::tuple<std::int64_t, std::int64_t>;
+  const auto draw = [&](const std::function<void()>& meanwhile) -> Drawn {
+    DrawRng rng{RandomSeed{47}};
+    BitVector<8> x = BitVector<8>::FromInt(0);
+    BitVector<8> y = BitVector<8>::FromInt(0);
+    BitVector<8> held = BitVector<8>::FromInt(40);
+    RandomizeCall problem(
+        run, rng, lyra::value::ObjectRef{}, false, kWrittenAt);
+    const std::int64_t tx = TermOf(problem, x, kRand);
+    const std::int64_t ty = TermOf(problem, y, kRand);
+    problem.Require(problem.Less(tx, ty, false));
+    meanwhile();
+    const std::int64_t th =
+        problem.Named(Lent(held), &held, TypeOf<BitVector<8>>());
+    problem.Require(problem.Equal(problem.Add(tx, ty), th));
+    EXPECT_TRUE(Answers(problem));
+    problem.Commit();
+    EXPECT_LT(x.ToInt64(), y.ToInt64());
+    EXPECT_EQ((x.ToInt64() + y.ToInt64()) % 256, 40);
+    return {x.ToInt64(), y.ToInt64()};
+  };
+  // Calls no two of which state one thing, the bits of a call's number being
+  // which operations it begins with, that together state far more than is kept.
+  const auto state_much = [&] {
+    constexpr std::uint32_t kNumberBits = 12;
+    constexpr int kLength = 256;
+    DrawRng rng{RandomSeed{48}};
+    for (std::uint32_t number = 0; number < 1U << kNumberBits; ++number) {
+      BitVector<8> x = BitVector<8>::FromInt(0);
+      RandomizeCall problem(
+          run, rng, lyra::value::ObjectRef{}, false, kWrittenAt);
+      std::int64_t term = TermOf(problem, x, kRand);
+      for (std::uint32_t bit = 0; bit < kNumberBits; ++bit) {
+        term = ((number >> bit) & 1U) != 0 ? problem.Negate(term)
+                                           : problem.BitwiseNot(term);
+      }
+      for (int i = 0; i < kLength; ++i) {
+        term = problem.BitwiseNot(term);
+      }
+    }
+  };
+  const auto nothing = [] {};
+  const Drawn first = draw(nothing);
+  EXPECT_EQ(draw(nothing), first);
+  EXPECT_EQ(draw(state_much), first);
+  EXPECT_EQ(draw(nothing), first);
+}
+
+// What the run keeps is bounded by what it counts, so the words of a number
+// and the bits a thing told lists are counted where they are kept.
+TEST(RandomizeCallTest, WhatIsKeptIsCountedWithTheNumbersItHolds) {
+  constexpr std::size_t kWords = 1U << 14U;
+  constexpr std::size_t kBytes = kWords * sizeof(std::uint64_t);
+  constexpr std::uint32_t kWidth = kWords * 64;
+  const std::array<Told, 1> text{TellHeld{.width = kWidth}};
+  const std::vector<std::uint64_t> held(kWords, 1);
+  const RandomizeWork work({.nodes = 1, .work = 1}, 1);
+  EXPECT_GE(ConstraintProblem(text, held, work).HeldBytes(), kBytes);
+
+  const Told listed = TellChosenBits{
+      .variable = {},
+      .width = kWidth,
+      .chosen = std::vector<BitRun>(kWords, BitRun{.first = 0, .width = 1})};
+  StatedTexts texts;
+  std::ignore = texts.Follow(texts.Start(), listed);
+  EXPECT_GE(texts.HeldBytes(), kWords * sizeof(BitRun));
 }
 
 }  // namespace

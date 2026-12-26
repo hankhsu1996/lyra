@@ -32,7 +32,6 @@ using lyra::runtime::ConstraintTerms;
 using lyra::runtime::CountValues;
 using lyra::runtime::DrawBelow;
 using lyra::runtime::DrawRng;
-using lyra::runtime::DrawValues;
 using lyra::runtime::KeptAmong;
 using lyra::runtime::LargestOfEach;
 using lyra::runtime::LeafId;
@@ -43,6 +42,7 @@ using lyra::runtime::RandomizeWork;
 using lyra::runtime::RandomSeed;
 using lyra::runtime::TermId;
 using lyra::runtime::TermValue;
+using lyra::runtime::ValuesToDraw;
 using lyra::runtime::ValuesUpTo;
 using lyra::test::Cell;
 using lyra::test::ChiSquaredDeviate;
@@ -66,7 +66,7 @@ auto DrawUniformly(
     ConstraintTerms& terms, std::span<const TermId> conditions,
     std::span<const TermId> asked, RandomizeWork& work, DrawRng& rng)
     -> std::optional<std::vector<TermValue>> {
-  auto drawn = DrawValues(terms, conditions, asked, work, rng);
+  auto drawn = ValuesToDraw(terms, conditions, asked, work).Draw(rng, work);
   if (!drawn.has_value()) {
     return std::nullopt;
   }
@@ -879,7 +879,8 @@ TEST(ConstraintAnswersTest, SolutionsNoBudgetCountsAreAllGiven) {
   std::vector<Cell> first_cell(
       kSymbols, {.expected = double{kDraws} / kSymbols});
   for (int i = 0; i < kDraws; ++i) {
-    const auto drawn = DrawValues(terms, conditions, asked, work, rng);
+    const auto drawn =
+        ValuesToDraw(terms, conditions, asked, work).Draw(rng, work);
     ASSERT_TRUE(drawn.has_value());
     EXPECT_FALSE(drawn->uniform);
     const auto symbol = [&](std::size_t row, std::size_t column) {
@@ -974,7 +975,9 @@ TEST(ConstraintAnswersTest, ManyHardQuestionsAreAllAnswered) {
   DrawRng rng{RandomSeed{17}};
   for (int square = 0; square < kSquares; ++square) {
     SCOPED_TRACE("square " + std::to_string(square));
-    EXPECT_TRUE(DrawValues(terms, conditions, cells, work, rng).has_value());
+    EXPECT_TRUE(ValuesToDraw(terms, conditions, cells, work)
+                    .Draw(rng, work)
+                    .has_value());
   }
 }
 

@@ -822,7 +822,8 @@ def enumerators(body: str) -> list[str]:
 
 def leading_comment(text: str, start: int) -> str:
     """The contiguous `//` block immediately above the declaration."""
-    lines = text[:start].splitlines()
+    # Whole lines only: what indents the declaration is no line above it.
+    lines = text[:text.rfind("\n", 0, start) + 1].splitlines()
     block = []
     for line in reversed(lines):
         stripped = line.strip()
@@ -2510,6 +2511,12 @@ def run_self_tests() -> bool:
         NOT_A_DISPATCH_SET_MARKER
         not in leading_comment(declared, found["Direction"].start()),
         "A013 exemption does not leak to the next declaration")
+    within = ("  // An ordered scale, so not a dispatch set.\n"
+              "  enum class Reach { kNone, kAlone, kWhole };\n")
+    ok &= expect(
+        NOT_A_DISPATCH_SET_MARKER
+        in leading_comment(within, within.index("enum class")),
+        "A013 exemption marker read above an indented declaration")
     ok &= expect(switches_on("case hir::Direction::kInput:", "Direction"),
                  "A013 qualified switch counts")
     ok &= expect(switches_on("case Direction::kInput:", "Direction"),
