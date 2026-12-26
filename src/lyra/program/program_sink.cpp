@@ -116,9 +116,11 @@ void BindEngineEntries(const auto& add) {
       &lyra_rt_enter_namespace_static_init);
   add("lyra_rt_leave_static_init", &lyra_rt_leave_static_init);
   add("lyra_rt_enter_dpi_scope", &lyra_rt_enter_dpi_scope);
+  add("lyra_rt_enter_namespace_dpi_scope", &lyra_rt_enter_namespace_dpi_scope);
   add("lyra_rt_leave_dpi_scope", &lyra_rt_leave_dpi_scope);
   add("lyra_rt_exported_task_return_value",
       &lyra_rt_exported_task_return_value);
+  add("lyra_rt_import_task_returned", &lyra_rt_import_task_returned);
   add("lyra_rt_context_import_task_returned",
       &lyra_rt_context_import_task_returned);
   add("lyra_rt_context_import_function_returned",
@@ -947,7 +949,9 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_write_canonical_logic_vec", &lyra_rt_write_canonical_logic_vec);
   add("lyra_rt_to_sv_logic", &lyra_rt_to_sv_logic);
   add("lyra_rt_dpi_open_array_make", &lyra_rt_dpi_open_array_make);
-  add("lyra_rt_dpi_open_array_data", &lyra_rt_dpi_open_array_data);
+  add("lyra_rt_dpi_open_array_append_subarray",
+      &lyra_rt_dpi_open_array_append_subarray);
+  add("lyra_rt_dpi_open_array_allocate", &lyra_rt_dpi_open_array_allocate);
   add("lyra_rt_dpi_open_array_handle", &lyra_rt_dpi_open_array_handle);
   add("lyra_rt_source_location_scope_make",
       &lyra_rt_source_location_scope_make);

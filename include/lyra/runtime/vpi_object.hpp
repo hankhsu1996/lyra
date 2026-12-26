@@ -30,6 +30,7 @@
 #include "lyra/abi/records.hpp"
 #include "lyra/base/time.hpp"
 #include "lyra/runtime/reflection.hpp"
+#include "lyra/runtime/scope_holder.hpp"
 #include "lyra/support/data_object.hpp"
 #include "vpi_user.h"
 
@@ -39,18 +40,6 @@ class NameLookup;
 class RuntimeEffects;
 class Scope;
 struct NamePart;
-
-// A package or the compilation unit's scope (LRM 37.10): one object of the
-// run, stated by what its unit hands the library.
-struct NamespaceObject {
-  const abi::ScopeDeclarations* scope_declarations = nullptr;
-
-  auto operator==(const NamespaceObject&) const -> bool = default;
-};
-
-// What holds a declaration the run makes no object of its own for: the
-// nearest constructed scope or namespace around it.
-using ScopeHolder = std::variant<Scope*, NamespaceObject>;
 
 // The instances an instance array declares, or the blocks a loop generate
 // builds (LRM 37.11, 37.85), in the scope that declares them.
@@ -260,15 +249,9 @@ using VpiAnswer = std::expected<T, std::string>;
     -> std::unexpected<std::string>;
 [[nodiscard]] auto VpiNotAProperty() -> std::unexpected<std::string>;
 
-// What `holder` states of itself, and the text every full name of what it
-// declares in `enclosing` -- none for what is written in no block -- begins
-// with (LRM 37.10): its own full name and each named block around the
-// declaration.
-[[nodiscard]] auto ScopeDeclarationsOf(const ScopeHolder& holder)
-    -> const abi::ScopeDeclarations&;
-// The object whose storage `holder`'s data objects are: the scope, none for a
-// namespace, whose unit holds them.
-[[nodiscard]] auto InstanceOf(const ScopeHolder& holder) -> GcObject*;
+// The text every full name of what `holder` declares in `enclosing` -- none
+// for what is written in no block -- begins with (LRM 37.10): its own full name
+// and each named block around the declaration.
 [[nodiscard]] auto DeclarationPrefix(
     const ScopeHolder& holder, const abi::LexicalScopeRecord* enclosing)
     -> std::string;

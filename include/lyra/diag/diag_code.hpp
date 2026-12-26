@@ -29,7 +29,6 @@ enum class DiagCode : std::uint32_t {
   kUnsupportedAssignmentPatternKind,
   kUnsupportedSubroutineArgument,
   kUnsupportedClassFeature,
-  kUnsupportedDpi,
   kUnsupportedConversionForm,
   kUnsupportedAssignmentPatternText,
 

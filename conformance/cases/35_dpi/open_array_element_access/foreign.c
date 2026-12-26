@@ -37,9 +37,6 @@ int32_t element_at(const svOpenArrayHandle h, int32_t index) {
    a row read as a column changes the total. */
 int32_t trace(const svOpenArrayHandle h) {
   int32_t total = 0;
-  if (svDimensions(h) != 2) {
-    return -1;
-  }
   for (int i = svLow(h, 1); i <= svHigh(h, 1); i++) {
     for (int j = svLow(h, 2); j <= svHigh(h, 2); j++) {
       svBitVecVal element = 0;

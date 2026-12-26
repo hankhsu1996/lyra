@@ -605,24 +605,25 @@ what the construct means.
   storage does. One question about each type decides where the walk goes on: whether a value of it
   is a pointer, referring into what it is built from and so not outliving that, as a Rust type with
   a lifetime parameter and a class clang knows as `[[gsl::Pointer]]` are, a fact of the type apart
-  from whether ending one does anything. An entry of the library states, for each closure or started
-  body it is handed, what that must outlive: the call, the entry's answer, the object the entry is
-  entered on, or the whole run. A call's answer depends on every one its entry asks to outlive the
-  answer, as clang reads a parameter marked `lifetimebound`. Each holder compares what the walk
-  found with how long it holds: a local depends on no value its initializer makes, since it lives to
-  the end of its block, and storage on no value the assignment writing it makes; what a block
-  expression yields depends on nothing the block ends; a closure the object an entry is entered on
-  keeps -- the step and the attempt a property's wait is bound to -- depends on nothing that ends
-  before that object, as clang checks an argument marked `lifetime_capture_by(this)`; and a closure
-  the runtime keeps for the whole run -- a deferred effect, a started body -- depends only on what
-  lives for the whole run, as rustc proves a callee's `F: 'static` at the call, following a
-  reference read out of a capture back to what the closure was made with. The rewrite and the unit's
-  verification read that one walk, and the verification refuses what breaks one of these where a
-  build asks for every check -- among them a local depending on a value made only once a choice is
-  made, which no step can make before the choice. What is wanted afterwards is owned by where it
-  went, a variable, a callee, or a deferred effect's closure. Every copy, transfer and end follows
-  from these by one rule, which the lowering to LIR and the C++ target both apply
-  ([lifetime.md](lifetime.md) owns when each ends).
+  from whether ending one does anything. An unmanaged reference is none, whatever made it: what it
+  names lives for its own reasons, as what a Rust `*const T` names does. An entry of the library
+  states, for each closure or started body it is handed, what that must outlive: the call, the
+  entry's answer, the object the entry is entered on, or the whole run. A call's answer depends on
+  every one its entry asks to outlive the answer, as clang reads a parameter marked `lifetimebound`.
+  Each holder compares what the walk found with how long it holds: a local depends on no value its
+  initializer makes, since it lives to the end of its block, and storage on no value the assignment
+  writing it makes; what a block expression yields depends on nothing the block ends; a closure the
+  object an entry is entered on keeps -- the step and the attempt a property's wait is bound to --
+  depends on nothing that ends before that object, as clang checks an argument marked
+  `lifetime_capture_by(this)`; and a closure the runtime keeps for the whole run -- a deferred
+  effect, a started body -- depends only on what lives for the whole run, as rustc proves a callee's
+  `F: 'static` at the call, following a reference read out of a capture back to what the closure was
+  made with. The rewrite and the unit's verification read that one walk, and the verification
+  refuses what breaks one of these where a build asks for every check -- among them a local
+  depending on a value made only once a choice is made, which no step can make before the choice.
+  What is wanted afterwards is owned by where it went, a variable, a callee, or a deferred effect's
+  closure. Every copy, transfer and end follows from these by one rule, which the lowering to LIR
+  and the C++ target both apply ([lifetime.md](lifetime.md) owns when each ends).
 
 ### Linkage and constants
 

@@ -385,8 +385,10 @@ void PublishNamespaceStorageBringUp(
       .activate = activate,
       .scope_declarations = std::move(described)};
   if (registers) {
+    DefineNamespaceDeclarations(unit);
     mir::Builder install(install_code.Body(), span);
-    const mir::ExprId info = ScopeDeclarationsAddress(unit, install);
+    const mir::ExprId info =
+        BuildNamespaceDeclarationsRead(unit, install, unit.name);
     install.AppendStmt(
         mir::ExprStmt{
             .expr = install.Add(BuildBuiltinMethodCall(
@@ -1276,7 +1278,8 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
         .data_objects = {},
         .type_parameters = {},
         .def_params = {},
-        .param_assigns = {}};
+        .param_assigns = {},
+        .exports = {}};
     DescribeScope(StructuralScopeLowerer(*this, scope), declared, *described);
     LocateDisableTargets(declared, *described, package_scopes);
   }
@@ -1400,23 +1403,28 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
   }
   if (Reported()) return std::nullopt;
 
-  // Each exported package subroutine (LRM 26.3, 35.7) is receiver-less: its
-  // C entry point has no calling instance to recover, and enters the body this
-  // unit's namespace already holds.
+  // The namespace is the scope of each export it declares (LRM 35.5.3, Annex
+  // H.9.2), so it answers the name with the entry, as an instance does. The C
+  // symbol belongs to no scope (LRM 35.4).
   for (const hir::ForeignExportDecl& export_decl : scope.foreign_exports) {
+    if (!described.has_value()) {
+      throw InternalError(
+          "hir_to_mir: a unit that is no object of the run exports a "
+          "subroutine -- please report this as a bug");
+    }
     const mir::CallableId callable_id =
         subroutine_callables.Get(export_decl.subroutine);
     const mir::TypeId result_type =
         unit_.callables.Get(callable_id).code.result_type;
-    // A package subroutine has no receiver and a package has one form, so the
-    // entry calls the body this unit's own namespace holds, naming the position
-    // it already has in hand.
     ForeignExportEntry entry = SynthesizeForeignExportEntry(
         *this, namespace_frame, mir::CallableTarget{.callable = callable_id},
         result_type, export_decl);
-    // A name a namespace owns needs no entry beside its callable: that callable
-    // is the program-global symbol and carries the prototype it publishes.
-    unit_.AddForeignCallable(std::move(entry.linkage), std::move(entry.code));
+    PublishForeignScopeName(*this, entry);
+    const mir::CallableId entry_id =
+        unit_.AddNamespaceCallable(std::move(entry.code));
+    described->exports.push_back(
+        mir::NamedCallable{
+            .name = std::move(entry.linkage.foreign_name), .body = entry_id});
   }
 
   PublishNamespaceStorageBringUp(

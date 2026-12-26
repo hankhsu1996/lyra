@@ -196,10 +196,11 @@ struct RootedTree {
 // A package and the compilation unit's scope are each also one object of the
 // run beside the instance tree (LRM 37.10), and state of themselves what a
 // class of the design hierarchy states of its instances: the definition they
-// are, the scopes they declare, and the data objects they declare, with the
-// bodies of the namespace reading, writing, forcing, releasing and
-// subscribing to them, which the install body hands the library. Absent for a
-// unit that is no such object: a class lowered alone, or a text of the tool's.
+// are, the scopes they declare, the data objects they declare, with the bodies
+// of the namespace reading, writing, forcing, releasing and subscribing to
+// them, and the entries of the DPI-C exports they declare (LRM 35.5.3), which
+// the install body hands the library. Absent for a unit that is no such object:
+// a class lowered alone, or a text of the tool's.
 struct BroughtUpNamespace {
   CallableId install_storage;
   CallableId initialize_storage;
@@ -365,8 +366,9 @@ struct CompilationUnit {
   // constant, so the table fills behind it.
   base::Interner<StaticDataKey, StaticDataId, StaticDataKeyHash> static_data;
   // The value of each static datum this unit defines: the record of what each
-  // function it defines accesses, the definition of each class it defines, and
-  // the typespec of each typedef it declares.
+  // function it defines accesses, the definition of each class it defines, the
+  // typespec of each typedef it declares, and, where it is a package or the
+  // compilation unit's scope, what that states of itself.
   // A record of where a piece of source lies is defined by a unit of its own,
   // made beside the code naming it, never by the unit holding that code.
   StaticDataDefinitions static_data_definitions;
@@ -375,19 +377,14 @@ struct CompilationUnit {
   // 23.11) -- so it is no static datum of the body but a member of the object.
   // Absent where the body names no such text.
   std::optional<SuppliedPositions> supplied_positions;
-  // The foreign names this unit declares on a scope (LRM 35.5.3), each named
-  // once and in declaration order. A name is program-global and lives in its
-  // own name space, and a scope's entry is compiled once per body of its unit,
-  // so none of those entries is the symbol -- this is what the unit
-  // states of the name itself: the prototype a foreign source compiles against
-  // and the definition it links to. What a unit's own namespace owns is not
-  // among these: its callable is the symbol and already says so.
-  //
-  // Being on this list rather than in the pool above is the whole statement of
-  // which of the two a name is. A definition here names only the name and the
-  // prototype, so every unit declaring such a scope writes the same one and the
-  // party assembling the program keeps one; a definition up there calls that
-  // unit's own subroutine and no other artifact can write it.
+  // The foreign names the exports of this unit's scopes are called by (LRM
+  // 35.5.3), each named once and in declaration order: the prototype a foreign
+  // source compiles against and the definition it links to. A name is
+  // program-global and lives in its own name space, and any number of scopes
+  // may export under it (LRM 35.4), so no scope's entry is the symbol. A
+  // definition here names only the name and the prototype, so every unit
+  // declaring such a scope writes the same one and the party assembling the
+  // program keeps one.
   std::vector<ForeignScopeEntry> foreign_scope_entries;
   // Every structure and union this unit names, declared where its type is
   // translated and defined once every type is, since its members' types may
@@ -567,13 +564,13 @@ struct CompilationUnit {
     return id;
   }
 
-  // A callable of the unit's namespace reached under the C linkage `linkage`
-  // (LRM 35.4): an import, whose code is its prototype, or the entry point of
-  // an export.
-  auto AddForeignCallable(ForeignLinkage linkage, CallableCode code)
+  // The function a DPI-C import declares (LRM 35.4), which the unit's namespace
+  // holds and foreign code defines under the C linkage `linkage`, so all the
+  // unit states of it is its prototype.
+  auto AddForeignCallable(ForeignLinkage linkage, CallableCode prototype)
       -> CallableId {
     const CallableId id = TakeOfNamespace(std::move(linkage), std::nullopt);
-    StateCallable(id, std::move(code));
+    StateCallable(id, std::move(prototype));
     return id;
   }
 
@@ -915,6 +912,13 @@ struct CompilationUnit {
 [[nodiscard]] inline auto IsDefinedElsewhere(
     const CompilationUnit& unit, const TypedefTypespec& of) -> bool {
   return of.declaration.unit_name != unit.name;
+}
+
+// Whether another unit is this namespace, and so defines what the namespace
+// states of itself, which this unit only names.
+[[nodiscard]] inline auto IsDefinedElsewhere(
+    const CompilationUnit& unit, const NamespaceDeclarations& of) -> bool {
+  return of.unit_name != unit.name;
 }
 
 // The part `callable` takes in its class's dispatch, whether or not its code is

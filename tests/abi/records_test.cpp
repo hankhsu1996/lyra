@@ -45,8 +45,8 @@ TEST(RecordsTest, AMemberIsFoundWhereItLiesAmongItsRecordsMembers) {
   EXPECT_EQ(PositionOf(&Outer::after), 2U);
   EXPECT_EQ(PositionOf(&Inner::first), 0U);
   EXPECT_EQ(PositionOf(&Inner::second), 1U);
-  EXPECT_EQ(PositionOf(&ScopeInfo::resolve), 3U);
-  EXPECT_EQ(PositionOf(&ScopeInfo::initialize), 4U);
+  EXPECT_EQ(PositionOf(&ScopeInfo::resolve), 2U);
+  EXPECT_EQ(PositionOf(&ScopeInfo::initialize), 3U);
 }
 
 }  // namespace

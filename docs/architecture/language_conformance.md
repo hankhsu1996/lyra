@@ -2297,21 +2297,49 @@ Lyra takes the jump as the last statement the block executes, so the block ends 
 samples. Only a `disable` is named as leaving a block without ending it, and a jump out of a block
 completes the block for every other purpose.
 
-#### What `svDimensions` counts for a formal whose only open dimension is packed
+#### What a `disable` inside an exported function does to the import that called it
 
 ```systemverilog
-import "DPI-C" function int dimensions_of(input logic [] v);
-// int dimensions_of(const svOpenArrayHandle h) { return svDimensions(h); }
+import "DPI-C" context function int ask();   // calls answer()
+export "DPI-C" function answer;
+function int answer();
+  disable holder;
+  return 1;
+endfunction
+initial begin : holder
+  void'(ask());
+  $display("ran on");
+end
 ```
 
-Annex H.12.2: the query functions "use the same semantics" as the array queries (20.7), and "If the
-dimension is 0, then the query refers to the packed part (which is one-dimensional) of an array, and
-dimensions > 0 refer to the unpacked part". `$dimensions` counts every dimension, packed and
-unpacked, which is 1 here; numbered as the functions number them, the formal has no unpacked
-dimension, which is 0.
+9.6.2: "In cases where a disable statement within a function disables a block or a task that called
+the function, the behavior is undefined." 35.9 has an imported function, too, return due to a
+disable, having called `svAckDisabledState` first, and has an import enter the disabled state only
+as an exported subroutine it called returns. An imported function calls no exported task (35.8), so
+only a function running under it can have disabled it.
 
-Lyra answers the number of unpacked dimensions, 0 here, so that `svDimensions` is the highest
-dimension the other functions take for that handle.
+Lyra carries the disable out as one a task makes. `answer` runs no further, the import is in the
+disabled state and owes the acknowledgment, and `holder` ends where the import's call returns. The
+reading that gives 9.6.2's case no meaning would leave 35.9's rule for functions nothing to apply
+to.
+
+#### What the C queries answer of a dimension whose arrays differ in size
+
+```systemverilog
+import "DPI-C" function int high_of(input int v[][]);
+// int high_of(const svOpenArrayHandle h) { return svHigh(h, 2); }
+int rows[][] = '{'{1}, '{2, 3, 4}};
+```
+
+Each subarray is sized on its own (LRM 7.5), and an unsized dimension takes an actual of any size
+(35.5.6.1). The queries of Annex H.12.2 take a dimension and no index, and "use the same semantics"
+as the array queries, where asking a dimension past the first for a range "shall be an error if the
+dimension indicated by n is a variable-sized dimension" (20.7.1). The annex does not say what the C
+function answers.
+
+Lyra answers the longest subarray's, 2 here, so a loop from the low bound to the high one reaches
+every element, and an access past the end of a shorter subarray answers as any index outside the
+array does.
 
 #### What the C queries answer of a dimension an open array does not have
 

@@ -4664,11 +4664,151 @@ TEST(LyraBuild, ForeignCodeHandedOverCompiledJoinsTheProgram) {
       << ran.stdout_text;
 }
 
-// What the program could not take as it was named is refused before anything
-// is built: a file the linker would not read as code of its own -- one it
-// would read as a script, or an archive whose members lie elsewhere -- two
-// inputs known by one name, a library the switches name that is not there, and
-// a bootstrap file that is not one.
+// The switches of LRM Annex J find a library by a path that a root completes
+// where it is relative (J.3): the working directory before any `-sv_root`, and
+// after one the last given, which a bootstrap file's entries take too, wherever
+// the file lies. An absolute path takes no root. A bootstrap file may hold no
+// entry, or several among comments and blanks (J.4.1). What the files name is
+// loaded before what `-sv_lib` names, even where `-sv_lib` comes first on the
+// command line, and a library named both ways is loaded once, at the earlier
+// place (J.4), which shows in whose definition of a name several of them define
+// the program takes.
+TEST(LyraBuild, SharedLibrariesAreFoundAndOrderedAsTheirSwitchesSay) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  WriteFile(
+      *tmp_or / "test.sv",
+      "module Test;\n"
+      "  import \"DPI-C\" function int from_a();\n"
+      "  import \"DPI-C\" function int from_b();\n"
+      "  import \"DPI-C\" function int from_c();\n"
+      "  import \"DPI-C\" function int from_d();\n"
+      "  import \"DPI-C\" function int in_all();\n"
+      "  import \"DPI-C\" function int in_all_but_b();\n"
+      "  import \"DPI-C\" function int in_a_and_d();\n"
+      "  initial begin\n"
+      "    $display(\"found %0d %0d %0d %0d\", from_a(), from_b(), from_c(),\n"
+      "             from_d());\n"
+      "    $display(\"first %0d %0d %0d\", in_all(), in_all_but_b(),\n"
+      "             in_a_and_d());\n"
+      "  end\n"
+      "endmodule\n");
+  // Each library answers its own number, and each file of a library's name
+  // that no switch names answers 9.
+  const auto made = RunShellScript(
+      R"sh(set -e
+cd "$0"
+mkdir -p first second apart lists
+library() {
+  file=$1 number=$2
+  shift 2
+  for name in "$@"; do
+    printf 'int %s(void) { return %s; }\n' "$name" "$number"
+  done > source.c
+  cc -shared -fPIC source.c -o "$file.so"
+}
+library a 1 from_a in_all in_all_but_b in_a_and_d
+library first/b 2 from_b in_all
+library second/c 3 from_c in_all in_all_but_b
+library apart/d 4 from_d in_all in_all_but_b in_a_and_d
+library first/a 9 from_a
+library first/c 9 from_c
+library lists/b 9 from_b
+library b 9 from_b
+printf '#!SV_LIBRARIES\n' > lists/none
+printf '#!SV_LIBRARIES\n   # b alone\n   b   \n' > lists/one
+printf '#!SV_LIBRARIES\n c\n %s/apart/d\n c\n' "$0" > lists/two
+)sh",
+      std::vector<std::string>{tmp_or->string()});
+  ASSERT_THAT(made, ExitedWithCode(0)) << made.stdout_text << made.stderr_text;
+
+  const auto lists = *tmp_or / "lists";
+  const auto run = RunChildProcess(
+      lyra,
+      std::vector<std::string>{
+          "run",
+          "--backend",
+          "llvm",
+          "--top",
+          "Test",
+          "-sv_lib",
+          "a",
+          "-sv_root",
+          "first",
+          "-sv_liblist",
+          (lists / "none").string(),
+          "-sv_liblist",
+          (lists / "one").string(),
+          "-sv_root",
+          "second",
+          "-sv_lib",
+          "c",
+          "-sv_lib",
+          (*tmp_or / "apart" / "d").string(),
+          "-sv_liblist",
+          (lists / "two").string(),
+          "test.sv"},
+      std::nullopt, *tmp_or);
+  ASSERT_THAT(run, ExitedWithCode(0)) << run.stdout_text << run.stderr_text;
+  EXPECT_NE(run.stdout_text.find("found 1 2 3 4\n"), std::string::npos)
+      << run.stdout_text;
+  EXPECT_NE(run.stdout_text.find("first 2 3 4\n"), std::string::npos)
+      << run.stdout_text;
+}
+
+// A program takes the first file of a library's soname that lies beside the
+// libraries it was given, in their order. Where that file is a link to the
+// library named, another file of the soname, lying beside the library itself,
+// is never reached, so it is no reason to refuse the library.
+TEST(LyraBuild, ALibraryFoundThroughAnEarlierLinkIsTheOneLoaded) {
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  WriteFile(
+      *tmp_or / "test.sv",
+      "module Test;\n"
+      "  import \"DPI-C\" function int which();\n"
+      "  initial $display(\"loaded %0d\", which());\n"
+      "endmodule\n");
+  const auto made = RunShellScript(
+      R"sh(set -e
+cd "$0"
+mkdir -p ahead kept
+printf 'int which(void) { return 1; }\n' > named.c
+printf 'int which(void) { return 2; }\n' > behind.c
+printf 'int unrelated(void) { return 0; }\n' > ahead.c
+cc -shared -fPIC -Wl,-soname,libahead.so ahead.c -o ahead/libahead.so
+cc -shared -fPIC -Wl,-soname,libkept.so.1 named.c -o kept/libkept.so
+cc -shared -fPIC -Wl,-soname,libkept.so.1 behind.c -o kept/libkept.so.1
+ln -s ../kept/libkept.so ahead/libkept.so.1
+)sh",
+      std::vector<std::string>{tmp_or->string()});
+  ASSERT_THAT(made, ExitedWithCode(0)) << made.stdout_text << made.stderr_text;
+
+  const auto run = RunChildProcess(
+      lyra,
+      std::vector<std::string>{
+          "run", "--backend", "llvm", "--top", "Test", "-sv_lib",
+          "ahead/libahead", "-sv_lib", "kept/libkept", "test.sv"},
+      std::nullopt, *tmp_or);
+  EXPECT_THAT(run, ExitedWithCode(0)) << run.stdout_text << run.stderr_text;
+  EXPECT_NE(run.stdout_text.find("loaded 1\n"), std::string::npos)
+      << run.stdout_text;
+}
+
+// What the program could not take as it was named is refused before the
+// program is linked: a file the linker would not read as code of its own --
+// one it would read as a script, or an archive whose members lie elsewhere --
+// two inputs known by one name, a library another file would be loaded in
+// place of, whether that one lies beside a library named earlier, beside the
+// library itself or beside one named later, a library that lies beside no file
+// of the name it is looked for by, so that only another of that name could be
+// found, a library recorded by a path that is another file's or whose directory
+// the loader reads as something else, a library the switches name that is not
+// there, and a bootstrap file that is not one.
 TEST(LyraBuild, ForeignCodeThatCannotBeTakenAsNamedIsRefused) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
@@ -4684,7 +4824,25 @@ TEST(LyraBuild, ForeignCodeThatCannotBeTakenAsNamedIsRefused) {
 cd "$0"
 echo 'INPUT(object.o)' > script.ld
 ar rcsT libthin.a archive.o
-mkdir -p wrong
+mkdir -p beside stale early later wrong
+cc -shared -fPIC -Wl,-soname,libearly.so.1 object.c -o early/libearly.so
+cc -shared -fPIC -Wl,-soname,liblater.so object.c -o later/liblater.so
+cp plain/libplain.so later/libearly.so.1
+cc -shared -fPIC -Wl,-soname,libbeside.so object.c -o beside/libbeside.so
+cp plain/libplain.so beside/libshared.so.1
+cc -shared -fPIC -Wl,-soname,libstale.so.1 object.c -o stale/libstale.so
+cp plain/libplain.so stale/libstale.so.1
+mkdir -p split:here '$LIB' '${ORIGIN}' '$LIBRARY'
+cc -shared -fPIC -Wl,-soname,libbraced.so object.c -o '${ORIGIN}/libbraced.so'
+cc -shared -fPIC -Wl,-soname,libsplit.so object.c -o split:here/libsplit.so
+cc -shared -fPIC -Wl,-soname,libtoken.so object.c -o '$LIB/libtoken.so'
+cp plain/libplain.so '$LIB/libbare.so'
+cc -shared -fPIC -Wl,-soname,beside/libpath.so object.c -o beside/libpath.so
+cc -shared -fPIC -Wl,-soname,"$0/plain/libplain.so" object.c -o beside/libfar.so
+cc -shared -fPIC -Wl,-soname,"$0/split:here/libself.so" object.c \
+    -o split:here/libself.so
+cp shared/libshared.so.1 '$LIBRARY/libshared.so.1'
+ln -s libshared.so.1 '$LIBRARY/libshared.so'
 printf 'SV_LIBRARIES\n  libplain\n' > wrong/no_header
 printf '#!SV_LIBRARIES\nlibplain\n' > wrong/no_blank
 )sh",
@@ -4697,6 +4855,25 @@ printf '#!SV_LIBRARIES\nlibplain\n' > wrong/no_blank
       {{"--dpi-link", "libthin.a"}, "libthin.a' is a thin archive"},
       {{"--dpi-link", "plain/libplain.so", "--dpi-link", "shared/libplain.so"},
        "two DPI-C link inputs are both known as 'libplain.so'"},
+      {{"-sv_lib", "beside/libbeside", "-sv_lib", "shared/libshared"},
+       "beside/libshared.so.1' in place of the shared library"},
+      {{"-sv_lib", "stale/libstale"},
+       "stale/libstale.so.1' in place of the shared library"},
+      {{"-sv_lib", "early/libearly", "-sv_lib", "later/liblater"},
+       "later/libearly.so.1' in place of the shared library"},
+      {{"-sv_lib", "early/libearly"},
+       "early/libearly.so', which it looks for as 'libearly.so.1'"},
+      {{"-sv_lib", "split:here/libsplit"},
+       "split:here/libsplit.so', since the path of its directory holds ':'"},
+      {{"-sv_lib", "$LIB/libtoken"},
+       "$LIB/libtoken.so', since the path of its directory holds '$LIB'"},
+      {{"-sv_lib", "$LIB/libbare"},
+       "$LIB/libbare.so', since the path of its directory holds '$LIB'"},
+      {{"-sv_lib", "${ORIGIN}/libbraced"},
+       "libbraced.so', since the path of its directory holds '${ORIGIN}'"},
+      {{"-sv_lib", "beside/libpath"},
+       "beside/libpath.so', which it opens as 'beside/libpath.so'"},
+      {{"-sv_lib", "beside/libfar"}, "beside/libfar.so', which it opens as '"},
       {{"-sv_lib", "plain/libabsent"}, "'-sv_lib plain/libabsent' names no"},
       {{"-sv_liblist", "wrong/no_header"}, "wrong/no_header' is no bootstrap"},
       {{"-sv_liblist", "wrong/no_blank"},
@@ -4719,6 +4896,32 @@ printf '#!SV_LIBRARIES\nlibplain\n' > wrong/no_blank
     EXPECT_NE(refused.stderr_text.find(refusal), std::string::npos)
         << refused.stderr_text;
   }
+
+  // A library whose soname is its own path is opened there, and no directory is
+  // searched for it. A longer word than the loader's own after a '$' is part
+  // of a name.
+  const auto by_path = RunChildProcess(
+      lyra,
+      std::vector<std::string>{
+          "run", "--backend", "llvm", "--top", "Test", "--dpi-link",
+          "libarchive.a", "-sv_lib", "split:here/libself", "-sv_lib",
+          "$LIBRARY/libshared", "-sv_lib", "plain/libplain", src.string()},
+      std::nullopt, *tmp_or);
+  EXPECT_THAT(by_path, ExitedWithCode(0))
+      << by_path.stdout_text << by_path.stderr_text;
+  EXPECT_NE(by_path.stdout_text.find("foreign 21 22 23 24"), std::string::npos)
+      << by_path.stdout_text;
+
+  // An emitted project holds a copy of the library itself under the name the
+  // loader looks for, so no file beside the original stands in its way.
+  const auto emitted = RunChildProcess(
+      lyra,
+      std::vector<std::string>{
+          "emit", "cpp", "--top", "Test", "-o", (*tmp_or / "project").string(),
+          "-sv_lib", "stale/libstale", src.string()},
+      std::nullopt, *tmp_or);
+  EXPECT_THAT(emitted, ExitedWithCode(0))
+      << emitted.stdout_text << emitted.stderr_text;
 }
 
 // A program built to check its memory ends at the first read of storage that
@@ -6148,12 +6351,11 @@ TEST(LyraBuild, ABuildThatIsEndedLeavesNothingItStarted) {
 // disabled state (LRM 35.9 item d); a call breaking either is an error the
 // simulator reports, and the call runs nothing of the design. The thread is put
 // in that state by a disable the export makes of the procedure the import call
-// stands in. A call from a plain import is made
-// to an export of a package, whose name reaches its subroutine directly, and to
-// one of a module, whose name resolves the instance first; the foreign caller
-// catches everything around each, so a report that left by unwinding through
-// it would land there instead. The corpus cannot state this: the report ends
-// the run in failure, and a case passes only on a zero exit status.
+// stands in. A call from a plain import is made to an export of a package and
+// to one of a module; the foreign caller catches everything around each, so a
+// report that left by unwinding through it would land there instead. The corpus
+// cannot state this: the report ends the run in failure, and a case passes only
+// on a zero exit status.
 TEST(LyraRun, CallingInWhereNoExportMayBeReachedIsReportedAndRunsNothing) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();

@@ -201,6 +201,11 @@ auto TypedefTypespecSymbol(
     std::string_view unit_name, const support::DefPath& typedef_path)
     -> std::string;
 
+// The static datum holding what the package or the compilation unit's scope
+// `unit_name` states of itself (LRM 37.10), named by the namespace alone, so
+// every unit naming the namespace reaches the one it defines.
+auto NamespaceDeclarationsSymbol(std::string_view unit_name) -> std::string;
+
 // What a type contributes to a symbol: what it is -- its kind, what fixes it,
 // and the types it is made of, each in turn -- and a declaration it names by
 // the symbol that declaration is defined under. Two types compose the same part

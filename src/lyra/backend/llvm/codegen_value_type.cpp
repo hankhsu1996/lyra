@@ -100,7 +100,7 @@ auto CodeGenValueTypes::DeclareBody(
       llvm::GlobalValue::InternalLinkage,
       std::format("lyra.type{}.type.{}", KeyOf(type), witness),
       owner_->Module());
-  MarkBoolsAsCpp(body);
+  AddAttributes(body, UnsignedExtensions(body->getFunctionType()));
   return body;
 }
 

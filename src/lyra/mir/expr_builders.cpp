@@ -112,6 +112,10 @@ auto StaticDataTypeOf(const CompilationUnit& unit, const StaticDataKey& key)
           },
           [&](const TypedefTypespec&) {
             return LibraryTypeOf(unit.types, support::LibraryDecl::kTypespec);
+          },
+          [&](const NamespaceDeclarations&) {
+            return LibraryTypeOf(
+                unit.types, support::LibraryDecl::kScopeDeclarations);
           }},
       key);
 }
@@ -148,7 +152,7 @@ auto SourceLocationPieces(const CompilationUnit& unit)
         Overloaded{
             [&](const SourceLocation& at) { pieces.push_back(at.piece); },
             [](const CallableAccesses&) {}, [](const ClassDefinition&) {},
-            [](const TypedefTypespec&) {}},
+            [](const TypedefTypespec&) {}, [](const NamespaceDeclarations&) {}},
         unit.static_data.Get(id));
   }
   return pieces;

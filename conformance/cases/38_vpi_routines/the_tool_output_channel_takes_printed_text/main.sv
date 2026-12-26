@@ -3,13 +3,14 @@
 // (38.41). That channel is descriptor 1 (38.24), so `vpi_mcd_printf` names it
 // beside a file's channel to write both at once (38.28), and `vpi_flush` and
 // `vpi_mcd_flush` of it answer 0 for success (38.5, 38.25). What reached the
-// file is read back once it is closed.
+// file is read back once it is closed. None of these routines needs its caller
+// to be a context import (Annex H.9.5).
 module Top;
-  import "DPI-C" context function int print(string text);
-  import "DPI-C" context function int print_from_a_list(string text);
-  import "DPI-C" context function int print_to(int mcd, string text);
-  import "DPI-C" context function int flush_tool_output();
-  import "DPI-C" context function int flush_channel(int mcd);
+  import "DPI-C" function int print(string text);
+  import "DPI-C" function int print_from_a_list(string text);
+  import "DPI-C" function int print_to(int mcd, string text);
+  import "DPI-C" function int flush_tool_output();
+  import "DPI-C" function int flush_channel(int mcd);
 
   string file_name = "tool_output_beside.txt";
 

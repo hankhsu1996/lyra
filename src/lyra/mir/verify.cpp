@@ -3571,13 +3571,15 @@ void VerifyCallerLocationsStated(
   const auto* datum =
       named == nullptr ? nullptr : std::get_if<StaticDataRef>(&named->target);
   const bool names_a_location =
-      datum != nullptr && std::visit(
-                              Overloaded{
-                                  [](const SourceLocation&) { return true; },
-                                  [](const CallableAccesses&) { return false; },
-                                  [](const ClassDefinition&) { return false; },
-                                  [](const TypedefTypespec&) { return false; }},
-                              unit.static_data.Get(datum->data));
+      datum != nullptr &&
+      std::visit(
+          Overloaded{
+              [](const SourceLocation&) { return true; },
+              [](const CallableAccesses&) { return false; },
+              [](const ClassDefinition&) { return false; },
+              [](const TypedefTypespec&) { return false; },
+              [](const NamespaceDeclarations&) { return false; }},
+          unit.static_data.Get(datum->data));
   if (names_a_location && code.caller_location.has_value()) {
     refuse(
         "states a location of its own, though it reports where it was called");
@@ -4392,6 +4394,9 @@ void VerifyStaticDataDefined(
             },
             [&](const TypedefTypespec& of) {
               return !IsDefinedElsewhere(unit, of);
+            },
+            [&](const NamespaceDeclarations& of) {
+              return !IsDefinedElsewhere(unit, of);
             }},
         key);
   };
@@ -4631,6 +4636,9 @@ auto InternalNamedBy(const CompilationUnit& unit, const ReferenceTarget& target)
                     },
                     [&](const ClassDefinition& of) { return of_class(of.cls); },
                     [](const TypedefTypespec&) -> Named {
+                      return std::nullopt;
+                    },
+                    [](const NamespaceDeclarations&) -> Named {
                       return std::nullopt;
                     }},
                 unit.static_data.Get(r.data));

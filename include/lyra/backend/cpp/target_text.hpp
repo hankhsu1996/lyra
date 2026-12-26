@@ -11,6 +11,8 @@
 #include <utility>
 #include <variant>
 
+#include "lyra/support/library_decl.hpp"
+
 namespace lyra::backend::cpp {
 
 // A class some text names without needing it complete, declared together with
@@ -23,13 +25,17 @@ struct ForwardClass {
   auto operator<=>(const ForwardClass&) const = default;
 };
 
-// The typespec of a typedef (LRM 37.25), which only the bodies building the
-// scope declaring the typedef define, so no header every body writes alike can
-// declare it: `extern const Typespec sv_typespec_t6_pair_t;`.
-struct ForwardTypespec {
-  std::string cpp_typespec;
+// A constant of the runtime library's type `type` that the text names by
+// itself, `extern const Typespec sv_typespec_t6_pair_t;`: the typespec of a
+// typedef (LRM 37.25), which only the bodies building the scope declaring the
+// typedef define, so no header every body writes alike can declare it, or what
+// a namespace states of itself (LRM 37.10), of which all a call of its
+// `context` import reads is the address.
+struct ForwardConstant {
+  support::LibraryDecl type;
+  std::string cpp_constant;
 
-  auto operator<=>(const ForwardTypespec&) const = default;
+  auto operator<=>(const ForwardConstant&) const = default;
 };
 
 // What some text names that the file holding the text declares itself, in the
@@ -38,7 +44,7 @@ struct ForwardTypespec {
 // file declaring it forward and the file defining it name the same entity.
 struct ForwardDeclaration {
   std::string cpp_namespace;
-  std::variant<ForwardClass, ForwardTypespec> declared;
+  std::variant<ForwardClass, ForwardConstant> declared;
 
   auto operator<=>(const ForwardDeclaration&) const = default;
 };

@@ -203,8 +203,8 @@ auto DefaultEvaluatorOf(
 // to a one-dimensional packed array, and that is how the foreign side sees it
 // (LRM 35.5.6) -- a packed array, a packed structure or union, a tagged one
 // with its tag above its members, and `integer` and `time`.
-auto RepresentationOf(const slang::ast::Type& type, source::SpanId span)
-    -> diag::Result<support::DpiRepresentation> {
+auto RepresentationOf(const slang::ast::Type& type)
+    -> support::DpiRepresentation {
   const auto& t = type.getCanonicalType();
   const auto scalar = [](support::DpiScalarAbi abi) {
     return support::DpiRepresentation{.dimensions = {}, .element = abi};
@@ -224,13 +224,12 @@ auto RepresentationOf(const slang::ast::Type& type, source::SpanId span)
     throw InternalError("RepresentationOf: unknown floating type");
   }
   if (t.isEnum()) {
-    return RepresentationOf(t.as<slang::ast::EnumType>().baseType, span);
+    return RepresentationOf(t.as<slang::ast::EnumType>().baseType);
   }
   if (const auto* fixed = t.as_if<slang::ast::FixedSizeUnpackedArrayType>()) {
-    auto element = RepresentationOf(fixed->elementType, span);
-    if (!element) return element;
-    element->dimensions.insert(
-        element->dimensions.begin(),
+    auto element = RepresentationOf(fixed->elementType);
+    element.dimensions.insert(
+        element.dimensions.begin(),
         support::DpiRange{
             .left = fixed->range.left, .right = fixed->range.right});
     return element;
@@ -242,17 +241,15 @@ auto RepresentationOf(const slang::ast::Type& type, source::SpanId span)
         .members = {}};
     for (const auto& field :
          MembersOfType<slang::ast::FieldSymbol>(*structure)) {
-      auto member = RepresentationOf(field.getType(), span);
-      if (!member) return member;
-      c_struct.members.push_back(*std::move(member));
+      c_struct.members.push_back(RepresentationOf(field.getType()));
     }
     return support::DpiRepresentation{
         .dimensions = {}, .element = std::move(c_struct)};
   }
   if (!t.isIntegral()) {
-    return diag::Fail(
-        span, diag::DiagCode::kUnsupportedDpi,
-        "passing an unpacked union through DPI-C is not yet supported");
+    throw InternalError(
+        "RepresentationOf: LRM 35.5.6 permits no other type of a formal, and "
+        "the front end refuses one -- please report this as a bug");
   }
   if (t.isScalar()) {
     return scalar(
@@ -260,15 +257,24 @@ auto RepresentationOf(const slang::ast::Type& type, source::SpanId span)
                         : support::DpiScalarAbi::kBitScalar);
   }
   if (t.isPredefinedInteger()) {
+    const bool is_signed = t.isSigned();
     switch (t.as<slang::ast::PredefinedIntegerType>().integerKind) {
       case slang::ast::PredefinedIntegerType::Byte:
-        return scalar(support::DpiScalarAbi::kByte);
+        return scalar(
+            is_signed ? support::DpiScalarAbi::kByte
+                      : support::DpiScalarAbi::kByteUnsigned);
       case slang::ast::PredefinedIntegerType::ShortInt:
-        return scalar(support::DpiScalarAbi::kShortInt);
+        return scalar(
+            is_signed ? support::DpiScalarAbi::kShortInt
+                      : support::DpiScalarAbi::kShortIntUnsigned);
       case slang::ast::PredefinedIntegerType::Int:
-        return scalar(support::DpiScalarAbi::kInt);
+        return scalar(
+            is_signed ? support::DpiScalarAbi::kInt
+                      : support::DpiScalarAbi::kIntUnsigned);
       case slang::ast::PredefinedIntegerType::LongInt:
-        return scalar(support::DpiScalarAbi::kLongInt);
+        return scalar(
+            is_signed ? support::DpiScalarAbi::kLongInt
+                      : support::DpiScalarAbi::kLongIntUnsigned);
       case slang::ast::PredefinedIntegerType::Integer:
       case slang::ast::PredefinedIntegerType::Time:
         break;
@@ -325,9 +331,9 @@ auto OpenArrayShapeOf(const slang::ast::Type& type)
 // What one element of an open array is presented to C as: what an individual
 // value of its type is (LRM Annex H.7.3), which for a packed element whose
 // dimension is unsized is canonical form of the actual's width.
-auto OpenArrayElementOf(const OpenArrayShape& shape, source::SpanId span)
-    -> diag::Result<support::DpiRepresentation> {
-  if (!shape.packed_unsized) return RepresentationOf(*shape.element, span);
+auto OpenArrayElementOf(const OpenArrayShape& shape)
+    -> support::DpiRepresentation {
+  if (!shape.packed_unsized) return RepresentationOf(*shape.element);
   return support::DpiRepresentation{
       .dimensions = {},
       .element = support::DpiCanonical{
@@ -337,19 +343,19 @@ auto OpenArrayElementOf(const OpenArrayShape& shape, source::SpanId span)
 // Classifies a DPI-C function result. LRM 35.5.5 restricts a result to a small
 // value, a C scalar; the front end refuses a subroutine that returns anything
 // else.
-auto ClassifyDpiScalarResult(const slang::ast::Type& type, source::SpanId span)
-    -> diag::Result<support::DpiScalarAbi> {
-  auto rep = RepresentationOf(type, span);
-  if (!rep) return std::unexpected(std::move(rep.error()));
+auto ClassifyDpiScalarResult(const slang::ast::Type& type)
+    -> support::DpiScalarAbi {
   if (const std::optional<support::DpiScalarAbi> scalar =
-          support::CScalarOf(*rep)) {
+          support::CScalarOf(RepresentationOf(type))) {
     return *scalar;
   }
   throw InternalError("a DPI-C result reached lowering that is no small value");
 }
 
 // The direction of a DPI-C formal argument (LRM 35.5.1.2). `ref` is illegal in
-// import declarations (LRM 35.5.4), so only input / output / inout arrive here.
+// an import declaration (LRM 35.5.4), whose restrictions on arguments an
+// exported subroutine is held to (LRM 35.7), so only input / output / inout
+// arrive here.
 auto ClassifyDpiDirection(const slang::ast::FormalArgumentSymbol& formal)
     -> support::DpiDirection {
   switch (formal.direction) {
@@ -361,9 +367,9 @@ auto ClassifyDpiDirection(const slang::ast::FormalArgumentSymbol& formal)
       return support::DpiDirection::kInout;
     case slang::ast::ArgumentDirection::Ref:
       throw InternalError(
-          "ClassifyDpiDirection: a DPI import declares no ref argument, and "
-          "the front end refuses one, so reaching this means an import was "
-          "accepted that the language forbids");
+          "ClassifyDpiDirection: no subroutine imported or exported through "
+          "DPI-C declares a ref argument, and the front end refuses one -- "
+          "please report this as a bug");
   }
   throw InternalError("ClassifyDpiDirection: unknown ArgumentDirection");
 }
@@ -956,23 +962,20 @@ auto ClassifyDpiParams(
     auto param_type = unit_lowerer.InternType(crossing, floc);
     if (!param_type) return std::unexpected(std::move(param_type.error()));
     if (open.has_value()) {
-      auto element = OpenArrayElementOf(*open, unit_lowerer.InternSpan(floc));
-      if (!element) return std::unexpected(std::move(element.error()));
       abi_params.push_back(
           hir::DpiParamAbi{
               .sv_type = *param_type,
-              .representation = *std::move(element),
+              .representation = OpenArrayElementOf(*open),
               .passing = support::DpiByHandle{.unpacked = open->unpacked},
               .direction = direction});
       continue;
     }
-    auto rep = RepresentationOf(crossing, unit_lowerer.InternSpan(floc));
-    if (!rep) return std::unexpected(std::move(rep.error()));
-    const bool small = support::CScalarOf(*rep).has_value();
+    auto rep = RepresentationOf(crossing);
+    const bool small = support::CScalarOf(rep).has_value();
     abi_params.push_back(
         hir::DpiParamAbi{
             .sv_type = *param_type,
-            .representation = *std::move(rep),
+            .representation = std::move(rep),
             .passing = small && direction == support::DpiDirection::kInput
                            ? support::DpiPassing{support::DpiByValue{}}
                            : support::DpiPassing{support::DpiByReference{}},
@@ -997,9 +1000,6 @@ auto LowerForeignImport(
     -> diag::Result<hir::ForeignImportDecl> {
   const auto loc = frontend::PointSpanOf(sym.location);
   const bool is_task = sym.subroutineKind == slang::ast::SubroutineKind::Task;
-  auto ret_abi = ClassifyDpiScalarResult(
-      sym.getReturnType(), unit_lowerer.InternSpan(loc));
-  if (!ret_abi) return std::unexpected(std::move(ret_abi.error()));
   auto ret_type = unit_lowerer.InternType(sym.getReturnType(), loc);
   if (!ret_type) return std::unexpected(std::move(ret_type.error()));
 
@@ -1012,7 +1012,7 @@ auto LowerForeignImport(
       .is_pure = sym.flags.has(slang::ast::MethodFlags::Pure),
       .is_task = is_task,
       .is_context = sym.flags.has(slang::ast::MethodFlags::DPIContext),
-      .ret_abi = *ret_abi,
+      .ret_abi = ClassifyDpiScalarResult(sym.getReturnType()),
       .ret_sv_type = *ret_type,
       .params = std::move(*abi_params)};
 }
@@ -1022,9 +1022,6 @@ auto LowerForeignExport(
     hir::StructuralSubroutineId subroutine, std::string_view foreign_name)
     -> diag::Result<hir::ForeignExportDecl> {
   const auto loc = frontend::PointSpanOf(sym.location);
-  auto ret_abi = ClassifyDpiScalarResult(
-      sym.getReturnType(), unit_lowerer.InternSpan(loc));
-  if (!ret_abi) return std::unexpected(std::move(ret_abi.error()));
   auto ret_type = unit_lowerer.InternType(sym.getReturnType(), loc);
   if (!ret_type) return std::unexpected(std::move(ret_type.error()));
 
@@ -1034,7 +1031,7 @@ auto LowerForeignExport(
   return hir::ForeignExportDecl{
       .subroutine = subroutine,
       .foreign_name = std::string{foreign_name},
-      .ret_abi = *ret_abi,
+      .ret_abi = ClassifyDpiScalarResult(sym.getReturnType()),
       .ret_sv_type = *ret_type,
       .params = std::move(*abi_params)};
 }

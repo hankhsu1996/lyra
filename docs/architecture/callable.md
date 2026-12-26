@@ -149,23 +149,23 @@ merely moved.
 10. **Every callable carries its signature; a body is what a definition adds.** A declaration this
     program does not define simply has no body -- a DPI-C import, whose definition the user's
     foreign code provides, and a pure virtual method, which a deriving class supplies. An absent
-    body is distinct from a present empty one, which is a definition that does nothing. Foreign
-    linkage -- a fixed symbol name and the machine signature that name publishes -- is an
-    independent axis over that: bodyless plus foreign is an import, bodied plus foreign is the entry
-    point an export publishes, and pure-virtualness is bodyless plus a dispatch role. The whole
-    variety falls out of independent facts on one declaration, and nothing tags a combination the
-    structure already states.
+    body is distinct from a present empty one, which is a definition that does nothing. Which party
+    supplies the body follows from what the declaration states: foreign linkage, a fixed symbol name
+    and the machine signature that name publishes, makes it an import, and a dispatch role makes it
+    pure virtual. The whole variety falls out of independent facts on one declaration, and nothing
+    tags a combination the structure already states.
 
 11. **A callable's identity is its entry in its unit's one table, and its owner is whoever declares
-    it.** The owners are the unit's namespace (a package or `$unit` subroutine, a DPI-C import or
-    export, a body synthesized for what a type decides about a value of it), a class (a method, a
-    process, a lifecycle body), a class's construction, a closure, and a record (an operation on its
-    whole value). A computation a type owns -- an assignment pattern's `%p` text (LRM 21.2.1.6) --
-    takes the value and no object, so the namespace owns it in every context; what encloses the site
-    needing it decides nothing. Being reachable by an identifier is a relation the owner holds over
-    the entry, stated only where the source declared a name, so a synthesized body takes no part in
-    it, needs no minted name, and is unreachable from outside its unit because nothing published it.
-    A call inside the unit names the entry; a call from another unit names what that unit published.
+    it.** The owners are the unit's namespace (a package or `$unit` subroutine, the entry of a DPI-C
+    export of one, a DPI-C import, a body synthesized for what a type decides about a value of it),
+    a class (a method, a process, a lifecycle body), a class's construction, a closure, and a record
+    (an operation on its whole value). A computation a type owns -- an assignment pattern's `%p`
+    text (LRM 21.2.1.6) -- takes the value and no object, so the namespace owns it in every context;
+    what encloses the site needing it decides nothing. Being reachable by an identifier is a
+    relation the owner holds over the entry, stated only where the source declared a name, so a
+    synthesized body takes no part in it, needs no minted name, and is unreachable from outside its
+    unit because nothing published it. A call inside the unit names the entry; a call from another
+    unit names what that unit published.
 
 12. **A formal's default is evaluated by its callee.** A default "is evaluated in the scope
     containing the subroutine declaration each time a call using the default is made" and may read
@@ -219,7 +219,8 @@ merely moved.
   function of each node's kind and type ([backend_contract.md](backend_contract.md)): the
   snapshot-versus-alias of each bound field from its type, the call protocol from the result type,
   how a body is handed its object from its receiver's type. The parameter-versus-capture realization
-  of a bound receiver and the symbol a foreign name is defined under are backend choices.
+  of a bound receiver is a backend choice, while the symbol a foreign name is defined under is that
+  name (LRM 35.4).
 
 ## Forbidden Shapes
 
@@ -353,12 +354,14 @@ by the run until the import call that let the foreign caller in returns, as the 
 Interface keeps a local reference; an `inout` is written back only where its bits changed, since
 SystemVerilog writes an address into an `inout` string only to effect a change (LRM Annex H.8.10).
 
-An export is an ordinary callable plus an entry point with the foreign linkage. A scope publishes an
-entry taking the scope it runs against ahead of the C formals, and the symbol resolves the scope the
-foreign side established (LRM 35.5.3) and calls that entry; a package's export needs no scope, so
-its namespace defines the symbol directly. Each unit declaring such a scope defines the symbol, and
-the link keeps one ([emission_model.md](emission_model.md) invariant 12). The headers, linking, open
-arrays, the context extent and VPI are [foreign_interface.md](foreign_interface.md)'s.
+An export is an ordinary callable plus an entry its scope publishes under the C name. Any number of
+scopes may export under one name (LRM 35.4), a package among them, so the symbol of that name is
+none of their entries: it resolves the entry in the scope the foreign side established (LRM 35.5.3)
+and calls it. An entry takes the instance it runs against ahead of the C formals, which an entry of
+a package or the compilation unit's scope is handed as null, having none. Each unit declaring such a
+scope defines the symbol, and the link keeps one ([emission_model.md](emission_model.md) invariant
+12). The headers, linking, open arrays, the context extent and VPI are
+[foreign_interface.md](foreign_interface.md)'s.
 
 **An `extern forkjoin` call** behaves as a `fork ... join` of every definition (LRM 25.7.4), whose
 number is known only once the design is built, so its body is one branch that starts a `join_none`

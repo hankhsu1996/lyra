@@ -282,11 +282,9 @@ auto RenderSection(
   return out + "\n";
 }
 
-// Everything the unit states about the foreign name space. A name the unit
-// supplies a body for is an entry point the C side calls; one the foreign
-// program defines is what the C side must define. An entry that sits on a
-// scope is compiled once per body of the scope's unit, so it is not among the
-// unit's callables and is walked separately.
+// Everything the unit states about the foreign name space: the imports its
+// namespace declares, which the C side must define, and the names its scopes
+// export under, which the C side calls.
 auto SurfaceOf(const mir::CompilationUnit& unit) -> ForeignSurface {
   ForeignSurface surface;
   for (const mir::CallableId id : unit.NamespaceCallables()) {
@@ -296,30 +294,8 @@ auto SurfaceOf(const mir::CompilationUnit& unit) -> ForeignSurface {
         AlreadyStated(surface, owner.foreign->foreign_name)) {
       continue;
     }
-    ForeignEntry entry =
-        EntryOfCallable(callable.code, owner.foreign->foreign_name);
-    std::vector<ForeignEntry>& side = std::visit(
-        Overloaded{
-            [&](mir::DefinedHere) -> std::vector<ForeignEntry>& {
-              return surface.exports;
-            },
-            [&](mir::DefinedByForeignCode) -> std::vector<ForeignEntry>& {
-              return surface.imports;
-            },
-            [](mir::LeftAbstract) -> std::vector<ForeignEntry>& {
-              throw InternalError(
-                  "dpi: a callable of a unit's namespace is left abstract, "
-                  "which only a class's can be -- please report this as a bug");
-            },
-            [](mir::DefinedByAnotherUnit) -> std::vector<ForeignEntry>& {
-              throw InternalError(
-                  "dpi: a foreign function is declared as another unit's, "
-                  "while "
-                  "only a unit's own callables are foreign -- please report "
-                  "this as a bug");
-            }},
-        mir::FormOf(callable));
-    side.push_back(std::move(entry));
+    surface.imports.push_back(
+        EntryOfCallable(callable.code, owner.foreign->foreign_name));
   }
   for (const mir::ForeignScopeEntry& entry : unit.foreign_scope_entries) {
     if (AlreadyStated(surface, entry.linkage.foreign_name)) {

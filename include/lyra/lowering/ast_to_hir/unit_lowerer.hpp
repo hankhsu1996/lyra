@@ -1535,8 +1535,8 @@ class UnitLowerer {
 
   // The instantiated scope of this unit a DPI-C import declaration sits in,
   // which a `context` import observes for the duration of its foreign call
-  // (LRM 35.5.3); nothing for one a package or `$unit` declares, since no
-  // object of a namespace is built.
+  // (LRM 35.5.3); nothing for one a package or `$unit` declares, whose scope is
+  // that namespace.
   [[nodiscard]] auto LookupForeignImportScope(
       const slang::ast::SubroutineSymbol& sym) const
       -> std::optional<ScopeFrameId>;

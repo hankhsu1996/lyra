@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "lyra/abi/records.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/application_routine_calls.hpp"
 #include "lyra/value/string.hpp"
@@ -12,19 +13,26 @@ class RuntimeEffects;
 class Scope;
 
 // The two ends of the extent a `context` DPI import's call runs inside (LRM
-// 35.5.3). Entering makes `decl_scope` -- the instantiated scope of the import
-// declaration -- what the foreign side reports, and leaving reports whatever
-// was reported before it. The standard's subject is the import call chain: a
-// context is created when SystemVerilog calls the import and ends when the
-// chain unwinds back to it, so what stands for the chain here is the extent the
-// generated body brackets its call with.
+// 35.5.3). Entering makes the scope of the import declaration what the foreign
+// side reports -- `decl_scope` where the run constructed it, or the package or
+// compilation unit stating `declarations` of itself (LRM Annex H.9.2) -- and
+// leaving reports whatever was reported before it. `is_task` says whether the
+// import is a task, which decides whether the foreign side may call an exported
+// one (LRM 35.8). The standard's subject is the import call chain: a context is
+// created when SystemVerilog calls the import and ends when the chain unwinds
+// back to it, so what stands for the chain here is the extent the generated
+// body brackets its call with.
 //
 // The chain is state of whatever is running, so two foreign calls suspended on
 // different processes never share one, and a call made before any process
 // exists -- a variable declaration assignment runs first (LRM 10.5, 26.2) --
 // still has one to enter.
 void EnterDpiScope(
-    RuntimeEffects& effects, Scope* decl_scope, base::SourceLocation at);
+    RuntimeEffects& effects, Scope* decl_scope, bool is_task,
+    base::SourceLocation at);
+void EnterNamespaceDpiScope(
+    RuntimeEffects& effects, const abi::ScopeDeclarations* declarations,
+    bool is_task, base::SourceLocation at);
 void LeaveDpiScope(RuntimeEffects& effects);
 
 // The same chain read from the other side of the boundary, where the caller is
@@ -45,9 +53,10 @@ auto ReplaceDpiScope(CurrentDpiHandle handle) -> CurrentDpiHandle;
 // call of a `context` import. Where an export is reached from anywhere else,
 // this raises that as an error of the design, which the region of the function
 // foreign code called settles as it settles any error below it -- reported, the
-// run ended and the execution stopped -- so nothing of the design runs. A
-// non-context import has no boundary where control coming back is checked, so
-// the statements after its call run until the execution next suspends.
+// run ended and the execution stopped -- so nothing of the design runs. The
+// call of a non-context imported function has no boundary where control coming
+// back is checked, so the statements after it run until the execution next
+// suspends; an imported task's call is checked there, whatever the import.
 void RequireAContextImportCall(RuntimeEffects& effects);
 
 // Where the design wrote the context import call foreign code is running under,
@@ -83,16 +92,19 @@ void RequireAContextImportCall(RuntimeEffects& effects);
 // function to before it returns.
 void AcknowledgeStop(RuntimeEffects& effects);
 
-// The foreign call of a `context` import has returned, `at` being where the
-// design wrote the call: what the foreign side left for its return is settled
-// here, while the call is still the innermost. First LRM 35.9's protocol: an
-// imported task that returns while its execution must stop returns 1 (item b),
-// and an imported function in that state calls `svAckDisabledState` before
-// returning (item c). Neither leaves by an effect -- each holds only once the
-// execution is disabled, so what is left is to report and end the
-// run, and the execution departs, as it already must, here. Then a simulation
-// control task foreign code asked for through `vpi_control` runs, as LRM 38.4
-// says, upon the return.
+// The foreign call of an import has returned, `at` being where the design wrote
+// the call: what the foreign side left for its return is settled here, while
+// the call is still the innermost. First LRM 35.9's protocol: an imported task,
+// a `context` one or not, returns 1 where a disable ends its execution and 0
+// otherwise (item b), and an imported function whose execution is disabled
+// calls `svAckDisabledState` before returning (item c). A breach is reported
+// and ends the run rather than leaving by an effect, since a task returns on a
+// stack of its own; the execution leaves where control comes back to the
+// design. Then a simulation control task foreign code asked for through
+// `vpi_control` runs, as LRM 38.4 says, upon the return, which only a `context`
+// import's code may ask for (LRM 35.5.3).
+void ImportTaskReturned(
+    RuntimeEffects& effects, std::int32_t returned, base::SourceLocation at);
 void ContextImportTaskReturned(
     RuntimeEffects& effects, std::int32_t returned, base::SourceLocation at);
 void ContextImportFunctionReturned(
@@ -103,14 +115,18 @@ void ContextImportFunctionReturned(
 // now, as LRM 38.4 says, upon the return.
 void CallbackReturned(RuntimeEffects& effects);
 
-// LRM 35.9 item d: no exported subroutine is called at all once the execution
-// is in the disabled state, which is checked where such a call arrives. The
-// same check first holds the call to LRM 35.5.3, which lets an export be called
-// only from inside a `context` import's call; that breach has no such call to
-// be placed at, so it is raised as the run's own, and the region of the
-// function foreign code called settles it. Item d is reported at the call
-// foreign code is running under.
-void CheckExportReachable(RuntimeEffects& effects);
+// Whether foreign code may call an exported subroutine, a task where `is_task`,
+// where such a call arrives. LRM 35.5.3 lets an export be called only from
+// inside a `context` import's call; that breach has no such call to be placed
+// at, so it is raised as the run's own, and the region of the function foreign
+// code called settles it. An imported function never calls an exported task
+// (LRM 35.8), and no exported subroutine is called at all once the execution is
+// in the disabled state (LRM 35.9 item d); a breach of either is reported at
+// the call foreign code is running under and ends the run as those above do.
+// The call asked about is the innermost `context` import's. A call of any other
+// import inside it is not known here, and what an export called from one does
+// is unpredictable (LRM 35.5.3).
+void CheckExportReachable(RuntimeEffects& effects, bool is_task);
 
 // `vpi_control` asks for `control` once the application routine foreign code
 // is running in returns -- a context import's call or a callback's (LRM 38.4)

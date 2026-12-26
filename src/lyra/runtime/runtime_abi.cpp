@@ -4289,9 +4289,18 @@ void lyra_rt_leave_static_init(void* runtime) noexcept {
 }
 
 void lyra_rt_enter_dpi_scope(
-    void* runtime, void* decl_scope, const void* location) {
+    void* runtime, void* decl_scope, bool is_task, const void* location) {
   EnterDpiScope(
       *static_cast<RuntimeEffects*>(runtime), static_cast<Scope*>(decl_scope),
+      is_task, SourceLocationAt(location));
+}
+
+void lyra_rt_enter_namespace_dpi_scope(
+    void* runtime, const void* declarations, bool is_task,
+    const void* location) {
+  EnterNamespaceDpiScope(
+      *static_cast<RuntimeEffects*>(runtime),
+      static_cast<const ScopeDeclarations*>(declarations), is_task,
       SourceLocationAt(location));
 }
 
@@ -4301,6 +4310,13 @@ void lyra_rt_leave_dpi_scope(void* runtime) noexcept {
 
 auto lyra_rt_exported_task_return_value(void* runtime) -> std::int32_t {
   return ExportedTaskReturnValue(*static_cast<RuntimeEffects*>(runtime));
+}
+
+void lyra_rt_import_task_returned(
+    void* runtime, std::int32_t returned, const void* location) {
+  ImportTaskReturned(
+      *static_cast<RuntimeEffects*>(runtime), returned,
+      SourceLocationAt(location));
 }
 
 void lyra_rt_context_import_task_returned(
@@ -4316,8 +4332,8 @@ void lyra_rt_context_import_function_returned(
       *static_cast<RuntimeEffects*>(runtime), SourceLocationAt(location));
 }
 
-void lyra_rt_check_export_reachable(void* runtime) {
-  CheckExportReachable(*static_cast<RuntimeEffects*>(runtime));
+void lyra_rt_check_export_reachable(void* runtime, bool is_task) {
+  CheckExportReachable(*static_cast<RuntimeEffects*>(runtime), is_task);
 }
 
 void lyra_rt_before_foreign_code_runs(void* runtime) noexcept {
@@ -4350,10 +4366,8 @@ auto lyra_rt_current_export_scope() -> void* {
   return CurrentExportScope();
 }
 
-auto lyra_rt_find_export_entry(void* scope, const void* subroutine)
-    -> LyraMethodEntry {
-  return FindExportEntry(
-      static_cast<Scope*>(scope), static_cast<const char*>(subroutine));
+auto lyra_rt_find_export_entry(const void* subroutine) -> LyraMethodEntry {
+  return FindExportEntry(static_cast<const char*>(subroutine));
 }
 
 auto lyra_rt_foreign_task_call(void* runtime, void* closure, void* out)
@@ -7039,8 +7053,13 @@ auto lyra_rt_dpi_open_array_make(
       element_align, packed_width, four_state, canonical);
 }
 
-auto lyra_rt_dpi_open_array_data(void* array) noexcept -> void* {
-  return static_cast<DpiOpenArray*>(array)->Data();
+void lyra_rt_dpi_open_array_append_subarray(
+    void* array, std::int64_t dimension, std::int64_t count) {
+  static_cast<DpiOpenArray*>(array)->AppendSubarray(dimension, count);
+}
+
+auto lyra_rt_dpi_open_array_allocate(void* array) -> void* {
+  return static_cast<DpiOpenArray*>(array)->Allocate();
 }
 
 auto lyra_rt_dpi_open_array_handle(void* array) -> void* {

@@ -1396,6 +1396,17 @@ inline void WriteOne(TargetText& out, const ScopedVariableName& variable) {
                 .scope = NamespaceVariableOf{.ns = scope()},
                 .identifier = MintedPathName{
                     .what = "typespec", .steps = of.declaration.path.data}};
+          },
+          [&](const mir::NamespaceDeclarations& of) {
+            const auto scope = [&]() -> NamespaceQualifier {
+              if (mir::IsDefinedElsewhere(unit, of)) {
+                return CppUnitScope(of.unit_name);
+              }
+              return EnclosingNamespace{};
+            };
+            return ScopedVariableName{
+                .scope = NamespaceVariableOf{.ns = scope()},
+                .identifier = MintedWord{.word = "declarations"}};
           }},
       key);
 }
@@ -1422,8 +1433,21 @@ inline void WriteOne(TargetText& out, const ScopedVariableName& variable) {
     -> ForwardDeclaration {
   return ForwardDeclaration{
       .cpp_namespace = TextOf(UnitNamespaceOf(of.declaration.unit_name)),
-      .declared = ForwardTypespec{
-          .cpp_typespec = TextOf(CppStaticDatumOf(unit, of).identifier)}};
+      .declared = ForwardConstant{
+          .type = support::LibraryDecl::kTypespec,
+          .cpp_constant = TextOf(CppStaticDatumOf(unit, of).identifier)}};
+}
+
+// The forward declaration of what the namespace `of` names states of itself, in
+// the namespace of the unit it is.
+[[nodiscard]] inline auto CppForwardDeclarationOf(
+    const mir::CompilationUnit& unit, const mir::NamespaceDeclarations& of)
+    -> ForwardDeclaration {
+  return ForwardDeclaration{
+      .cpp_namespace = TextOf(UnitNamespaceOf(of.unit_name)),
+      .declared = ForwardConstant{
+          .type = support::LibraryDecl::kScopeDeclarations,
+          .cpp_constant = TextOf(CppStaticDatumOf(unit, of).identifier)}};
 }
 
 }  // namespace lyra::backend::cpp

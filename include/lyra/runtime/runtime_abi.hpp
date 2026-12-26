@@ -284,25 +284,30 @@ void lyra_rt_enter_namespace_static_init(void* runtime, const char* name);
 void lyra_rt_leave_static_init(void* runtime) noexcept;
 
 void lyra_rt_enter_dpi_scope(
-    void* runtime, void* decl_scope, const void* location);
+    void* runtime, void* decl_scope, bool is_task, const void* location);
+void lyra_rt_enter_namespace_dpi_scope(
+    void* runtime, const void* declarations, bool is_task,
+    const void* location);
 void lyra_rt_leave_dpi_scope(void* runtime) noexcept;
 
 // The DPI-C disable protocol (LRM 35.9). The int an exported task's entry hands
-// its foreign caller, and the three checks the clause makes the simulator's,
-// two of them where a `context` import's call returns, which also runs what
-// foreign code asked for through `vpi_control` (LRM 38.4). None of them raises
-// for a breach of the protocol: each holds only once the execution is
-// disabled, so what it does is report and end the run. The one at an
-// export's entry also holds the call to LRM 35.5.3, which lets an
-// export be called only from inside a `context` import's call; that breach
-// finds the execution told nothing, so it is raised, and the region of the
-// function foreign code called settles it.
+// its foreign caller, and the checks the clause makes the simulator's: where an
+// import's call returns, which for a `context` import also runs what foreign
+// code asked for through `vpi_control` (LRM 38.4), and where an export is
+// entered. None of them raises for a breach of the protocol: it is reported and
+// ends the run. The one at an export's entry also holds the call to LRM 35.8,
+// which never lets an imported function call an exported task, and to LRM
+// 35.5.3, which lets an export be called only from inside a `context` import's;
+// that breach finds the execution told nothing, so it is raised, and the region
+// of the function foreign code called settles it.
 auto lyra_rt_exported_task_return_value(void* runtime) -> std::int32_t;
+void lyra_rt_import_task_returned(
+    void* runtime, std::int32_t returned, const void* location);
 void lyra_rt_context_import_task_returned(
     void* runtime, std::int32_t returned, const void* location);
 void lyra_rt_context_import_function_returned(
     void* runtime, const void* location);
-void lyra_rt_check_export_reachable(void* runtime);
+void lyra_rt_check_export_reachable(void* runtime, bool is_task);
 void lyra_rt_before_foreign_code_runs(void* runtime) noexcept;
 
 // A string an export hands to its foreign caller (LRM Annex H.8.10), kept by
@@ -321,14 +326,14 @@ void lyra_rt_register_namespace(void* runtime, const void* scope_declarations);
 auto lyra_rt_design_root(void* runtime) -> void*;
 
 // What one program-global export symbol resolves against (LRM 35.4, 35.5.3):
-// the scope the foreign call chain currently holds, and the entry that scope
-// publishes under the exported name. The symbol takes only the C arguments its
-// prototype states, so it recovers both from the run rather than from its
-// caller. The entry answers as a code address with its prototype erased, which
-// the call site restores to the one it was compiled against.
+// the instance the foreign call chain has current, null where a package or
+// compilation unit is, and the entry the current scope publishes under the
+// exported name. The symbol takes only the C arguments its prototype states, so
+// it recovers both from the run rather than from its caller. The entry answers
+// as a code address with its prototype erased, which the call site restores to
+// the one it was compiled against.
 auto lyra_rt_current_export_scope() -> void*;
-auto lyra_rt_find_export_entry(void* scope, const void* subroutine)
-    -> LyraMethodEntry;
+auto lyra_rt_find_export_entry(const void* subroutine) -> LyraMethodEntry;
 
 // The two directions of a DPI-C task across the boundary. Going out, the call
 // is a wait, built in storage the caller gives like every wait below, and made
@@ -2625,7 +2630,9 @@ auto lyra_rt_dpi_open_array_make(
     void* ranges, std::uint64_t ranges_count, std::int64_t element_size,
     std::int64_t element_align, std::int64_t packed_width, bool four_state,
     bool canonical, void* out) -> void*;
-auto lyra_rt_dpi_open_array_data(void* array) noexcept -> void*;
+void lyra_rt_dpi_open_array_append_subarray(
+    void* array, std::int64_t dimension, std::int64_t count);
+auto lyra_rt_dpi_open_array_allocate(void* array) -> void*;
 auto lyra_rt_dpi_open_array_handle(void* array) -> void*;
 
 // Binds `location` as the place whatever is reported is reported at where the

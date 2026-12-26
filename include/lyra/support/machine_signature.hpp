@@ -13,7 +13,9 @@ namespace lyra::support {
 // runtime library, which is compiled before the program and so takes and
 // answers machine values only. It is coarse enough that two sides disagreeing
 // is a defect rather than a spelling difference: signedness is no part of it,
-// since how the bits are read is the operation's own business at either end.
+// since how the bits are read is the operation's own business at either end,
+// and an integer narrower than an `int`, whose sign a caller would extend, is
+// always unsigned.
 enum class MachineKind : std::uint8_t {
   kVoid,
   kAddress,
@@ -47,6 +49,10 @@ constexpr auto MachineKindOf() -> MachineKind {
         "a function of the library takes or answers a type no generated code "
         "could");
     if constexpr (sizeof(T) == 1) {
+      static_assert(
+          !std::is_signed_v<T>,
+          "a function of the library takes or answers a narrow integer whose "
+          "sign its caller would have to extend");
       return MachineKind::kInt8;
     } else if constexpr (sizeof(T) == 4) {
       return MachineKind::kInt32;

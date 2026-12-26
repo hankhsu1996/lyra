@@ -67,8 +67,8 @@ namespace {
 // hierarchy is built of, exporting one task as `bump` (LRM 35.5):
 //
 //   const array<ScopeCallable, 1> exports = {{{"bump", &Mid::bump_entry}}};
-//   const ScopeInfo info = {{&definition, ConstantSpan(&declared)},
-//                           ConstantSpan(&exports), ...};
+//   const ScopeInfo info = {
+//       {&definition, ..., ConstantSpan(&exports)}, ...};
 //   const array<InterfaceRow, 0> rows = {};
 //   const ObjectDefinition Mid::definition =
 //       {nullptr, &info, nullptr, &Mid::end, ConstantSpan(&rows),
@@ -574,7 +574,8 @@ auto DescribedPortRecords(
 // address of the record of its definition, and a view of the addresses of the
 // records of the scopes it declares, of each family, of the data objects it
 // declares, of the ports connecting them, of its type parameters, of its
-// defparams and of the parameters its instantiations assign.
+// defparams and of the parameters its instantiations assign, and the name and
+// the entry of each export it declares.
 auto ScopeDeclarationsRecord(
     const mir::CompilationUnit& unit,
     const mir::ScopeDeclarations& scope_declarations)
@@ -660,13 +661,24 @@ auto ScopeDeclarationsRecord(
               [&](const mir::DescribedParamAssign& assign) {
                 return ParamAssignRecordConstant(unit, assign);
               }))));
+  record.Set(
+      &ScopeDeclarations::exports,
+      Table<abi::ScopeCallable>(
+          unit, scope_declarations.exports.size(), [&](std::size_t i) {
+            using abi::ScopeCallable;
+            const mir::NamedCallable& exported = scope_declarations.exports[i];
+            mir::LibraryRecordBuilder<ScopeCallable> callable(unit);
+            callable.Set(&ScopeCallable::name, Name(exported.name));
+            callable.Set(&ScopeCallable::entry, Function(unit, exported.body));
+            return std::move(callable).Build();
+          }));
   return record;
 }
 
 // What a class of the design hierarchy states of its instances, as a constant
-// of the unit, and its address: what they state of themselves, the bodies its
-// exports name, what the body it gives each method its scope's published class
-// introduces accesses, then the body of each of its phases.
+// of the unit, and its address: what they state of themselves, what the body it
+// gives each method its scope's published class introduces accesses, then the
+// body of each of its phases.
 auto ScopeInfoAddress(
     const mir::CompilationUnit& unit, mir::ClassId id, const mir::Class& cls,
     const LibraryBodies& bodies) -> mir::ConstantValue {
@@ -675,16 +687,6 @@ auto ScopeInfoAddress(
   info.Set(
       &ScopeInfo::scope_declarations,
       ScopeDeclarationsRecord(unit, *cls.scope_declarations).Build());
-  info.Set(
-      &ScopeInfo::exports,
-      Table<abi::ScopeCallable>(unit, cls.exports.size(), [&](std::size_t i) {
-        using abi::ScopeCallable;
-        const mir::NamedCallable& exported = cls.exports[i];
-        mir::LibraryRecordBuilder<ScopeCallable> callable(unit);
-        callable.Set(&ScopeCallable::name, Name(exported.name));
-        callable.Set(&ScopeCallable::entry, Function(unit, exported.body));
-        return std::move(callable).Build();
-      }));
   std::vector<std::optional<mir::CallableId>> published;
   if (const std::optional<mir::ClassId> scope_class = mir::DeclaredBase(cls)) {
     for (const mir::CallableId method :
@@ -1312,19 +1314,27 @@ auto DefinitionRecordConstant(
   return std::move(record).Intern();
 }
 
-//   {&definition, {&run, &step}}
-auto ScopeDeclarationsAddress(
-    const mir::CompilationUnit& unit, mir::Builder block) -> mir::ExprId {
+void DefineNamespaceDeclarations(mir::CompilationUnit& unit) {
   const mir::BroughtUpNamespace* brought_up = mir::BroughtUpNamespaceOf(unit);
   if (brought_up == nullptr || !brought_up->scope_declarations.has_value()) {
     throw InternalError(
         "hir_to_mir: a unit that is no object of the run is asked what it "
         "states of itself -- please report this as a bug");
   }
-  const mir::ScopeDeclarations& scope_declarations =
-      *brought_up->scope_declarations;
-  return mir::BuildConstantAddress(
-      unit, ScopeDeclarationsRecord(unit, scope_declarations).Intern(), block);
+  unit.DefineStaticData(
+      mir::NamespaceDeclarations{.unit_name = unit.name},
+      ScopeDeclarationsRecord(unit, *brought_up->scope_declarations).Build());
+}
+
+auto BuildNamespaceDeclarationsRead(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    std::string namespace_name) -> mir::ExprId {
+  return mir::BuildDataAddress(
+      unit,
+      mir::StaticDataAddress(
+          unit,
+          mir::NamespaceDeclarations{.unit_name = std::move(namespace_name)}),
+      block);
 }
 
 //   {"u", kModuleArray, 0}

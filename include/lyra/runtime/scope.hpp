@@ -80,8 +80,7 @@ class Scope : public GcObject {
       -> lyra::value::String;
 
   // What this scope's class states of its instances: what they state of
-  // themselves, the DPI-C exports an instance answers, and what it does in each
-  // phase.
+  // themselves, and what an instance does in each phase.
   [[nodiscard]] auto Info() const -> const abi::ScopeInfo& {
     return *RequireScopeClass(definition)->scope;
   }

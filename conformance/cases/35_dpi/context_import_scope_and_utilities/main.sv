@@ -11,8 +11,8 @@
 // time unit and precision and the current time scaled to either the scope's
 // unit or the simulation's, as an integer or, where the time value asks for
 // one, as a real (LRM Annex H.13).
-// A name reaches a module, program, interface or generate scope and nothing
-// else, so a named block is not found by its name (LRM Annex H.9).
+// A name reaches a module, program, interface or generate scope. A named block
+// is none of them, so it is not found by its name (LRM Annex H.9.3).
 `timescale 1ns / 1ps
 module Top;
   import "DPI-C" context function string scope_name();

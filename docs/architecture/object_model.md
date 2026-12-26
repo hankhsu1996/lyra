@@ -220,11 +220,12 @@ reference -- destroys a distinction a consumer has to read.
    make an explicit dependency; nothing is declared to the library at run time. It states what the
    class extends, the interfaces it implements and its tables, the entry ending an object of it,
    what an instance of the design hierarchy does in each elaboration phase, what `randomize()` asks
-   of an object, the shallow copy of an object, the DPI-C exports an instance answers, and, for a
-   class that is a type of instances, the body answering which run-time class an object is of and
-   the bodies linking and initializing a run-time class (invariant 14). Whoever holds an object
-   without knowing its class -- a handle's last owner, a scope's parent, the solver, the library --
-   calls what the definition names, so no class has a host-language virtual function.
+   of an object, the shallow copy of an object, what a scope states of itself, including the DPI-C
+   exports it answers, and, for a class that is a type of instances, the body answering which
+   run-time class an object is of and the bodies linking and initializing a run-time class
+   (invariant 14). Whoever holds an object without knowing its class -- a handle's last owner, a
+   scope's parent, the solver, the library -- calls what the definition names, so no class has a
+   host-language virtual function.
 
    A shallow copy (LRM 8.12) is of the class the copied object is, which only the object knows, so
    the definition names it as it names what `randomize()` asks. Each class states it in MIR as two

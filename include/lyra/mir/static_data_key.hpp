@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <string>
 #include <variant>
 
 #include "lyra/base/hash.hpp"
@@ -50,6 +51,17 @@ struct TypedefTypespec {
   auto operator==(const TypedefTypespec&) const -> bool = default;
 };
 
+// What the package or the compilation unit's scope `unit_name` states of itself
+// (LRM 37.10), which the run knows that object by: its unit hands the run this
+// one as the design brings it up, and a call of a `context` import it declares,
+// in whatever unit, enters this one (LRM 35.5.3). The unit that is the
+// namespace defines it.
+struct NamespaceDeclarations {
+  std::string unit_name;
+
+  auto operator==(const NamespaceDeclarations&) const -> bool = default;
+};
+
 // A static datum: a read-only object of a library record that lasts the whole
 // run, named by the entity requiring it and the role it plays for that entity,
 // as an ABI names a class's type information by the class. The key alone names
@@ -58,7 +70,8 @@ struct TypedefTypespec {
 // the key says who defines it and what library record it is. Code declares it
 // as a C++ object is declared `extern`.
 using StaticDataKey = std::variant<
-    SourceLocation, CallableAccesses, ClassDefinition, TypedefTypespec>;
+    SourceLocation, CallableAccesses, ClassDefinition, TypedefTypespec,
+    NamespaceDeclarations>;
 
 struct StaticDataKeyHash {
   auto operator()(const StaticDataKey& key) const -> std::size_t {
@@ -79,6 +92,9 @@ struct StaticDataKeyHash {
             [&](const TypedefTypespec& of) {
               base::HashField(seed, of.declaration.unit_name);
               base::HashField(seed, of.declaration.path);
+            },
+            [&](const NamespaceDeclarations& of) {
+              base::HashField(seed, of.unit_name);
             }},
         key);
     return seed;

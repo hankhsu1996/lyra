@@ -1007,11 +1007,9 @@ void UnitLowerer::DeclareConditionalGenerate(
 
 // A DPI-C import declares no body and takes no subroutine id; the unit interns
 // its record on first sight from either side. What it does record here is the
-// scope it is declared in, which a `context` import observes during its
-// foreign call (LRM 35.5.3) -- and only an instantiated scope is one. A
-// namespace is never instantiated, so its declarations name none and a call to
-// one observes no scope, whether it is made from inside the namespace or from
-// a unit that imported the name.
+// instantiated scope it is declared in, which a `context` import observes
+// during its foreign call (LRM 35.5.3). One a namespace declares observes the
+// namespace, which a call names by itself, so nothing is recorded for it.
 //
 // Every other subroutine is one a caller enables on the scope (LRM 13.3, 23.6,
 // 25.7) or on the namespace (LRM 26.3), and so one the scope publishes, along

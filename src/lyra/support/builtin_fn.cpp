@@ -3331,6 +3331,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "enter_dpi_scope",
           .declaration = RuntimeFunction("EnterDpiScope"),
           .takes_the_runtime_handle = true};
+    case BuiltinFn::kEnterNamespaceDpiScope:
+      return {
+          .name = "enter_namespace_dpi_scope",
+          .declaration = RuntimeFunction("EnterNamespaceDpiScope"),
+          .takes_the_runtime_handle = true};
     case BuiltinFn::kLeaveDpiScope:
       return {
           .name = "leave_dpi_scope",
@@ -3344,6 +3349,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = RuntimeFunction("ExportedTaskReturnValue"),
           .takes_the_runtime_handle = true,
           .takes_the_location = false};
+    case BuiltinFn::kImportTaskReturned:
+      return {
+          .name = "import_task_returned",
+          .declaration = RuntimeFunction("ImportTaskReturned"),
+          .takes_the_runtime_handle = true};
     case BuiltinFn::kContextImportTaskReturned:
       return {
           .name = "context_import_task_returned",
@@ -3460,12 +3470,16 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = ValueFunction("WriteCanonicalLogicVec"),
           .takes_the_location = false,
           .operands = {kMachine, kBits}};
-    case BuiltinFn::kDpiOpenArrayData:
+    case BuiltinFn::kDpiOpenArrayAppendSubarray:
       return {
-          .name = "dpi_open_array_data",
-          .declaration = Method{"Data"},
-          .takes_the_location = false,
-          .can_unwind = false};
+          .name = "dpi_open_array_append_subarray",
+          .declaration = Method{"AppendSubarray"},
+          .takes_the_location = false};
+    case BuiltinFn::kDpiOpenArrayAllocate:
+      return {
+          .name = "dpi_open_array_allocate",
+          .declaration = Method{"Allocate"},
+          .takes_the_location = false};
     case BuiltinFn::kDpiOpenArrayHandle:
       return {
           .name = "dpi_open_array_handle",

@@ -32,17 +32,16 @@ namespace lyra::mir {
 // declares is read off these, never a list stored beside them.
 
 // A callable of the unit's namespace: a package's subroutine (LRM 26.3), a
-// DPI-C import or export (LRM 35.4), or a body the compiler synthesizes for
-// what a type decides about a value of it (LRM 6.19.5, 21.2.1.6).
+// DPI-C import (LRM 35.4), the entry of a DPI-C export the namespace declares,
+// or a body the compiler synthesizes for what a type decides about a value of
+// it (LRM 6.19.5, 21.2.1.6).
 //
-// `foreign`, when present, is the C linkage the callable is reached under. It
-// is orthogonal to the body: bodyless plus foreign is an import the user's C
-// defines, bodied plus foreign is the entry point of an export the user's C
-// calls. A foreign name is program-global and belongs to no class (LRM 35.4,
-// 35.7), which is why only the namespace states one. `defining_unit`, where
-// present, names the unit whose namespace a subroutine of another unit is a
-// callable of; such a callable's code states nothing, its signature being that
-// unit's too.
+// `foreign`, when present, is the C linkage of an import, whose body the user's
+// C defines. A foreign name is program-global and belongs to no class (LRM
+// 35.4, 35.7), which is why only the namespace states one. `defining_unit`,
+// where present, names the unit whose namespace a subroutine of another unit is
+// a callable of; such a callable's code states nothing, its signature being
+// that unit's too.
 struct DeclaredByNamespace {
   CallableOrdinal ordinal;
   std::optional<ForeignLinkage> foreign;
@@ -202,6 +201,8 @@ using CallableForm = std::variant<
 struct NamedCallable {
   std::string name;
   CallableId body;
+
+  auto operator==(const NamedCallable&) const -> bool = default;
 };
 
 // The identifier `body` answers to among `named`, or nothing where nothing
@@ -217,20 +218,18 @@ struct NamedCallable {
   return std::nullopt;
 }
 
-// What a unit states about one foreign name whose entries sit on scopes (LRM
+// What a unit states about one foreign name a scope of it exports under (LRM
 // 35.5.3): the prototype the name publishes, and the definition this unit
 // writes for the program-global symbol.
 //
 // The definition is not one of the unit's own callables and is kept apart from
-// them for the reason that decides everything else about it. The subroutine
-// behind the name exists once per elaborated scope while the name is one symbol
-// (LRM 35.4), so the symbol resolves an instance at call time instead of being
-// one -- and a body doing that names the linkage name and the prototype and
-// nothing the unit owns. Every unit declaring such a scope therefore writes the
-// same text, and what reaches one definition is a merge rule rather than an
-// owner. A name a unit's own namespace owns is the opposite on both counts: its
-// definition calls that unit's subroutine, only that unit can write it, and it
-// is a callable of the unit like any other.
+// them for the reason that decides everything else about it. A subroutine
+// stands behind the name in every scope exporting under it while the name is
+// one symbol (LRM 35.4), so the symbol resolves the scope at call time instead
+// of being one of them -- and a body doing that names the linkage name and the
+// prototype and nothing the unit owns. Every unit declaring such a scope
+// therefore writes the same text, and what reaches one definition is a merge
+// rule rather than an owner.
 struct ForeignScopeEntry {
   ForeignLinkage linkage;
   TypeId signature;

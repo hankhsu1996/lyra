@@ -20,15 +20,23 @@
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/runtime_process.hpp"
-#include "lyra/runtime/scope.hpp"
+#include "lyra/runtime/scope_holder.hpp"
 #include "lyra/runtime/vpi_time.hpp"
 #include "svdpi.h"
 
 namespace lyra::runtime {
 
 void EnterDpiScope(
-    RuntimeEffects& effects, Scope* decl_scope, base::SourceLocation at) {
-  effects.Running().application_calls.EnterImport(decl_scope, at);
+    RuntimeEffects& effects, Scope* decl_scope, bool is_task,
+    base::SourceLocation at) {
+  effects.Running().application_calls.EnterImport(decl_scope, is_task, at);
+}
+
+void EnterNamespaceDpiScope(
+    RuntimeEffects& effects, const abi::ScopeDeclarations* declarations,
+    bool is_task, base::SourceLocation at) {
+  effects.Running().application_calls.EnterImport(
+      NamespaceObject{.scope_declarations = declarations}, is_task, at);
 }
 
 void LeaveDpiScope(RuntimeEffects& effects) {
@@ -44,7 +52,7 @@ void LeaveDpiScope(RuntimeEffects& effects) {
 auto CurrentDpiScope() -> CurrentDpiHandle {
   RunningState* running = AmbientRunContext::Current().Effects().TryRunning();
   if (running == nullptr) {
-    return static_cast<Scope*>(nullptr);
+    return NoDpiScope{};
   }
   return running->application_calls.Current();
 }
@@ -52,7 +60,7 @@ auto CurrentDpiScope() -> CurrentDpiHandle {
 auto ReplaceDpiScope(CurrentDpiHandle handle) -> CurrentDpiHandle {
   RunningState* running = AmbientRunContext::Current().Effects().TryRunning();
   if (running == nullptr) {
-    return static_cast<Scope*>(nullptr);
+    return NoDpiScope{};
   }
   return running->application_calls.Replace(handle);
 }
@@ -111,18 +119,41 @@ void ActOnRequestedControl(RuntimeEffects& effects, base::SourceLocation at) {
   throw InternalError("a requested control names no task");
 }
 
+// LRM 35.9: a breach of the disable protocol is a fatal error, reported at the
+// import call written at `at`. The execution is recorded as having ended the
+// run, since a disable by itself would have it go on past the disabled block,
+// and an execution nothing disabled would not leave at all.
+void FailOnProtocolBreach(
+    RuntimeEffects& effects, base::SourceLocation at,
+    const base::DiagMessage& breach) {
+  const base::SourceLocationScope bound(at);
+  effects.ReportDesignFailure(breach);
+  RecordRunningEndedTheRun(effects);
+}
+
 }  // namespace
+
+void ImportTaskReturned(
+    RuntimeEffects& effects, std::int32_t returned, base::SourceLocation at) {
+  // LRM 35.9 item b.
+  const bool disabled = RunningIsDisabled(effects);
+  if (returned == (disabled ? 1 : 0)) {
+    return;
+  }
+  FailOnProtocolBreach(
+      effects, at,
+      disabled ? base::DiagMessage(
+                     "an imported task returned while its execution thread was "
+                     "in the disabled state without returning 1")
+               : base::DiagMessage(
+                     "an imported task returned {} while its execution thread "
+                     "was not in the disabled state",
+                     returned));
+}
 
 void ContextImportTaskReturned(
     RuntimeEffects& effects, std::int32_t returned, base::SourceLocation at) {
-  if (RunningIsDisabled(effects) && returned != 1) {
-    // LRM 35.9 item b.
-    const base::SourceLocationScope bound(at);
-    effects.ReportDesignFailure(
-        base::DiagMessage(
-            "an imported task returned while its execution thread was in the "
-            "disabled state without returning 1"));
-  }
+  ImportTaskReturned(effects, returned, at);
   ActOnRequestedControl(effects, at);
 }
 
@@ -133,8 +164,8 @@ void ContextImportFunctionReturned(
       (running == nullptr ||
        !running->application_calls.InnermostAcknowledgedStop())) {
     // LRM 35.9 item c.
-    const base::SourceLocationScope bound(at);
-    effects.ReportDesignFailure(
+    FailOnProtocolBreach(
+        effects, at,
         base::DiagMessage(
             "an imported function returned while its execution thread was in "
             "the disabled state without calling 'svAckDisabledState'"));
@@ -152,14 +183,23 @@ auto RequestControl(RuntimeEffects& effects, ForeignControl control) -> bool {
          running->application_calls.RequestControl(control);
 }
 
-void CheckExportReachable(RuntimeEffects& effects) {
+void CheckExportReachable(RuntimeEffects& effects, bool is_task) {
   RequireAContextImportCall(effects);
+  if (is_task &&
+      !effects.Running().application_calls.InsideAnImportedTasksCall()) {
+    // LRM 35.8.
+    FailOnProtocolBreach(
+        effects, ImportCallWrittenAt(effects),
+        base::DiagMessage(
+            "foreign code called an exported task from an imported function"));
+    return;
+  }
   if (!RunningIsDisabled(effects)) {
     return;
   }
   // LRM 35.9 item d.
-  const base::SourceLocationScope bound(ImportCallWrittenAt(effects));
-  effects.ReportDesignFailure(
+  FailOnProtocolBreach(
+      effects, ImportCallWrittenAt(effects),
       base::DiagMessage(
           "foreign code called an exported subroutine after its execution "
           "thread entered the disabled state"));
@@ -201,13 +241,14 @@ auto Handles() -> lyra::runtime::DpiScopeHandles& {
   return lyra::runtime::AmbientRunContext::Current().ScopeHandles();
 }
 
-// What foreign code is given for the handle an import call has current: a
+// What foreign code is given for the handle an import call has current: none, a
 // scope, which it may pass back from then on, or the address it set, which
 // stays no scope.
 auto HandOut(const lyra::runtime::CurrentDpiHandle& handle) -> void* {
   return std::visit(
       lyra::Overloaded{
-          [](lyra::runtime::Scope* scope) -> void* {
+          [](const lyra::runtime::NoDpiScope&) -> void* { return nullptr; },
+          [](const lyra::runtime::ScopeHolder& scope) -> void* {
             return Handles().Issue(scope);
           },
           [](const lyra::runtime::UnissuedHandle& unissued) {
@@ -221,34 +262,26 @@ auto Effects() -> lyra::runtime::RuntimeEffects& {
   return lyra::runtime::AmbientRunContext::Current().Effects();
 }
 
-// Resolves a time-query scope handle: a null handle is legal (the query is at
-// the simulation level), a non-null one must have been handed out. Returns
-// false for any other, which the query reports as an error.
-auto ResolveTimeScope(svScope scope, const lyra::runtime::Scope** resolved)
-    -> bool {
+// The unit and the precision a time query about `scope` answers with: those of
+// the definition it is, or the simulation's for a null handle (LRM Annex H.13).
+// None for an address that is no handle, which the query reports as an error.
+auto TimeResolutionAsked(svScope scope) -> std::optional<lyra::TimeResolution> {
   if (scope == nullptr) {
-    *resolved = nullptr;
-    return true;
+    return lyra::runtime::TimeResolutionOf(Effects(), nullptr);
   }
-  const auto* handle = static_cast<const lyra::runtime::Scope*>(scope);
-  if (!Handles().IsIssued(handle)) {
-    return false;
+  const lyra::runtime::ScopeHolder* named = Handles().Find(scope);
+  if (named == nullptr) {
+    return std::nullopt;
   }
-  *resolved = handle;
-  return true;
-}
-
-// The definition of the scope a time query names, none where it names none.
-auto DefinitionOf(const lyra::runtime::Scope* scope)
-    -> const lyra::abi::DefinitionRecord* {
-  return scope == nullptr ? nullptr : &scope->Definition();
+  return lyra::runtime::TimeResolutionOf(
+      Effects(), lyra::runtime::ScopeDeclarationsOf(*named).definition);
 }
 
 }  // namespace
 
 // The Annex H context, caller, time and disable surface, linked into the
 // simulation binary and resolved against the user's C by name. An `svScope` is
-// a `runtime::Scope*` the C layer handed out. The current scope, and the
+// a handle the C layer handed out for a scope. The current scope, and the
 // caller's place, are those of the innermost entry of the running import call
 // chain; the handles handed out answer the name and user-data queries; a time
 // query reports the scope's unit or precision, or the simulation time unit for
@@ -267,33 +300,30 @@ auto svGetScope() -> svScope {
 // Whether the address is a scope is decided here, where it arrives, because
 // only a scope this run handed out is one (LRM Annex H.9.3).
 auto svSetScope(const svScope scope) -> svScope {
-  auto* given = static_cast<lyra::runtime::Scope*>(scope);
-  const lyra::runtime::CurrentDpiHandle installed =
-      given == nullptr || Handles().IsIssued(given)
-          ? lyra::runtime::CurrentDpiHandle{given}
-          : lyra::runtime::CurrentDpiHandle{
-                lyra::runtime::UnissuedHandle{.address = scope}};
-  return HandOut(lyra::runtime::ReplaceDpiScope(installed));
+  const auto given = [&]() -> lyra::runtime::CurrentDpiHandle {
+    if (scope == nullptr) return lyra::runtime::NoDpiScope{};
+    if (const auto* named = Handles().Find(scope)) return *named;
+    return lyra::runtime::UnissuedHandle{.address = scope};
+  };
+  return HandOut(lyra::runtime::ReplaceDpiScope(given()));
 }
 
 auto svGetNameFromScope(const svScope scope) -> const char* {
-  return Handles().NameOf(static_cast<const lyra::runtime::Scope*>(scope));
+  return Handles().NameOf(scope);
 }
 
 auto svGetScopeFromName(const char* scopeName) -> svScope {
-  return scopeName == nullptr
-             ? nullptr
-             : Handles().Issue(Handles().ScopeOfName(scopeName));
+  if (scopeName == nullptr) return nullptr;
+  const auto named = Handles().ScopeOfName(scopeName);
+  return named.has_value() ? Handles().Issue(*named) : nullptr;
 }
 
 auto svPutUserData(const svScope scope, void* userKey, void* userData) -> int {
-  return Handles().PutUserData(
-      static_cast<const lyra::runtime::Scope*>(scope), userKey, userData);
+  return Handles().PutUserData(scope, userKey, userData);
 }
 
 auto svGetUserData(const svScope scope, void* userKey) -> void* {
-  return Handles().GetUserData(
-      static_cast<const lyra::runtime::Scope*>(scope), userKey);
+  return Handles().GetUserData(scope, userKey);
 }
 
 // Where the design wrote the context import call running now, which the call
@@ -318,31 +348,28 @@ auto svGetTime(const svScope scope, svTimeVal* time) -> int {
   if (time == nullptr) {
     return -1;
   }
-  const lyra::runtime::Scope* resolved = nullptr;
-  if (!ResolveTimeScope(scope, &resolved)) {
+  const auto resolution = TimeResolutionAsked(scope);
+  if (!resolution.has_value()) {
     return -1;
   }
-  // An svTimeVal is an s_vpi_time (LRM H.13).
-  return lyra::runtime::FillTime(
-             Effects(),
-             lyra::runtime::TimeResolutionOf(Effects(), DefinitionOf(resolved))
-                 .unit_power,
-             *time)
-             ? 0
-             : -1;
+  // An svTimeVal is an s_vpi_time (LRM Annex H.13).
+  return lyra::runtime::FillTime(Effects(), resolution->unit_power, *time) ? 0
+                                                                           : -1;
 }
 
 auto svGetTimeUnit(const svScope scope, std::int32_t* time_unit) -> int {
   if (time_unit == nullptr) {
     return -1;
   }
-  const lyra::runtime::Scope* resolved = nullptr;
-  if (!ResolveTimeScope(scope, &resolved)) {
+  const std::optional<std::int32_t> power =
+      TimeResolutionAsked(scope).transform(
+          [](const lyra::TimeResolution& asked) -> std::int32_t {
+            return asked.unit_power;
+          });
+  if (!power.has_value()) {
     return -1;
   }
-  *time_unit =
-      lyra::runtime::TimeResolutionOf(Effects(), DefinitionOf(resolved))
-          .unit_power;
+  *time_unit = *power;
   return 0;
 }
 
@@ -351,13 +378,15 @@ auto svGetTimePrecision(const svScope scope, std::int32_t* time_precision)
   if (time_precision == nullptr) {
     return -1;
   }
-  const lyra::runtime::Scope* resolved = nullptr;
-  if (!ResolveTimeScope(scope, &resolved)) {
+  const std::optional<std::int32_t> power =
+      TimeResolutionAsked(scope).transform(
+          [](const lyra::TimeResolution& asked) -> std::int32_t {
+            return asked.precision_power;
+          });
+  if (!power.has_value()) {
     return -1;
   }
-  *time_precision =
-      lyra::runtime::TimeResolutionOf(Effects(), DefinitionOf(resolved))
-          .precision_power;
+  *time_precision = *power;
   return 0;
 }
 

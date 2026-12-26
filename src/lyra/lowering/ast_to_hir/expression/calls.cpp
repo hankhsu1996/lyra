@@ -426,13 +426,38 @@ auto BuiltinCall(
       .arguments = {operands.begin() + 1, operands.end()}};
 }
 
-// The object of the scope declaring `sym`, as a call reaches it from `origin`,
-// where its name started, and the class that scope was published as.
+// The object of the scope declaring a subroutine, as a call reaches it, and the
+// class that scope was published as.
 struct ObjectOfScope {
-  hir::RoutedObjectRef receiver;
+  hir::UnitObjectReceiver receiver;
   hir::ScopeClassId scope_class;
 };
 
+// That object where a virtual interface holds it: the scope declaring `sym` of
+// the instance `held` evaluates to, or of an interface that instance
+// instantiates (LRM 25.9). The front end carries the virtual interface where a
+// method call carries its handle and resolves the name in the interface
+// declaring the subroutine.
+template <ExprLowerer Lowerer>
+auto ObjectHeld(
+    Lowerer& lowerer, const WalkFrame& frame,
+    const slang::ast::Expression& held,
+    const slang::ast::VirtualInterfaceType& handle_type,
+    const slang::ast::SubroutineSymbol& sym, source::Span span)
+    -> diag::Result<ObjectOfScope> {
+  auto handle = lowerer.LowerExpr(held, frame);
+  if (!handle) return std::unexpected(std::move(handle.error()));
+  auto descent = DescendThroughHandle(
+      lowerer.Owner(), frame, frame.Exprs().Add(*std::move(handle)),
+      handle_type, *sym.getParentScope(), span);
+  if (!descent) return std::unexpected(std::move(descent.error()));
+  return ObjectOfScope{
+      .receiver = std::move(descent->instance),
+      .scope_class = descent->place.scope_class};
+}
+
+// That object where a route from `origin`, where the call's name started,
+// reaches it.
 auto ObjectDeclaring(
     UnitLowerer& unit_lowerer, const WalkFrame& frame, RouteOrigin origin,
     const slang::ast::SubroutineSymbol& sym, source::Span span)
@@ -481,7 +506,6 @@ auto LowerObjectSubroutineCall(
   auto on = ObjectDeclaring(unit_lowerer, frame, std::move(origin), sym, span);
   if (!on) return std::unexpected(std::move(on.error()));
   const hir::ScopeClassId scope_class = on->scope_class;
-  const hir::RoutedObjectRef receiver = on->receiver;
   const hir::ScopeClassSignature& published =
       unit_lowerer.Unit().scope_classes.Signature(scope_class);
   const auto callable = published.callables.IdOf(std::string{sym.name});
@@ -498,7 +522,7 @@ auto LowerObjectSubroutineCall(
           hir::CallExpr{
               .callee =
                   hir::PublishedScopeMethodRef{
-                      .receiver = receiver,
+                      .receiver = std::move(on->receiver),
                       .scope_class = scope_class,
                       .callable = *callable},
               .arguments =
@@ -510,20 +534,23 @@ auto LowerObjectSubroutineCall(
 // What the import `sym` states of the scope declaring it for one call: how the
 // call reaches it, where the import observes it (LRM 35.5.3) or a default it
 // evaluates is left to it (LRM 13.5.3), with what evaluates each default left
-// to it, named as that scope names its subroutines (LRM 35.5.4). Nothing where
-// the call needs neither.
+// to it, named as that scope names its subroutines (LRM 35.5.4). `held` is that
+// scope's object where the call names it through a virtual interface, whose use
+// alone needs it to hold an instance (LRM 25.9). Nothing where the call needs
+// none of these.
 auto ReachImportScope(
     UnitLowerer& unit_lowerer, const WalkFrame& frame,
     const slang::ast::CallExpression& call,
-    const slang::ast::SubroutineSymbol& sym,
+    const slang::ast::SubroutineSymbol& sym, std::optional<ObjectOfScope> held,
     std::span<const std::size_t> omitted, source::Span span)
     -> diag::Result<std::optional<hir::ImportDeclaringScope>> {
   const auto formals = sym.getArguments();
   const auto evaluator_name = [&](std::size_t position) {
     return ArgumentDefaultName(sym.name, formals[position]->name);
   };
+  const bool observes = sym.flags.has(slang::ast::MethodFlags::DPIContext);
   if (const auto* unit = DeclaringNamespaceUnit(sym)) {
-    if (omitted.empty()) return std::nullopt;
+    if (!observes && omitted.empty()) return std::nullopt;
     const hir::NamespaceId owner = unit_lowerer.NamespaceOf(*unit);
     const hir::NamespaceDeclaration& declared =
         unit_lowerer.Unit().namespaces.Declaration(owner);
@@ -543,35 +570,38 @@ auto ReachImportScope(
     }
     return hir::ImportDeclaringScope{std::move(space)};
   }
-  const bool observes = sym.flags.has(slang::ast::MethodFlags::DPIContext);
-  RouteOrigin start = unit_lowerer.StartOf(frame, sym, call.hierRef);
-  const auto declaring_frame = NamesOwnDeclaration(start)
-                                   ? unit_lowerer.LookupForeignImportScope(sym)
+  if (!held.has_value()) {
+    RouteOrigin start = unit_lowerer.StartOf(frame, sym, call.hierRef);
+    const auto declaring_frame =
+        NamesOwnDeclaration(start) ? unit_lowerer.LookupForeignImportScope(sym)
                                    : std::nullopt;
-  const std::optional<hir::StructuralHops> hops =
-      declaring_frame.has_value() ? frame.HopsTo(*declaring_frame)
-                                  : std::nullopt;
-  if (hops.has_value() && (hops->value == 0 || omitted.empty())) {
-    hir::OwnDeclaringScope own{
-        .hops = *hops,
-        .defaults = std::vector<std::optional<hir::StructuralSubroutineId>>(
-            formals.size())};
-    for (const std::size_t position : omitted) {
-      own.defaults[position] =
-          unit_lowerer.EvaluatorOf(*formals[position]->getDefaultValue());
+    const std::optional<hir::StructuralHops> hops =
+        declaring_frame.has_value() ? frame.HopsTo(*declaring_frame)
+                                    : std::nullopt;
+    if (hops.has_value() && (hops->value == 0 || omitted.empty())) {
+      hir::OwnDeclaringScope own{
+          .hops = *hops,
+          .defaults = std::vector<std::optional<hir::StructuralSubroutineId>>(
+              formals.size())};
+      for (const std::size_t position : omitted) {
+        own.defaults[position] =
+            unit_lowerer.EvaluatorOf(*formals[position]->getDefaultValue());
+      }
+      return hir::ImportDeclaringScope{std::move(own)};
     }
-    return hir::ImportDeclaringScope{std::move(own)};
+    if (!observes && omitted.empty()) return std::nullopt;
+    auto routed =
+        ObjectDeclaring(unit_lowerer, frame, std::move(start), sym, span);
+    if (!routed) return std::unexpected(std::move(routed.error()));
+    held = *std::move(routed);
   }
-  if (!observes && omitted.empty()) return std::nullopt;
-  auto on = ObjectDeclaring(unit_lowerer, frame, std::move(start), sym, span);
-  if (!on) return std::unexpected(std::move(on.error()));
   hir::PublishedDeclaringScope published{
-      .receiver = on->receiver,
-      .scope_class = on->scope_class,
+      .receiver = std::move(held->receiver),
+      .scope_class = held->scope_class,
       .defaults =
           std::vector<std::optional<hir::PublishedCallableId>>(formals.size())};
   const hir::ScopeClassSignature& signature =
-      unit_lowerer.Unit().scope_classes.Signature(on->scope_class);
+      unit_lowerer.Unit().scope_classes.Signature(published.scope_class);
   for (const std::size_t position : omitted) {
     const auto callable = signature.callables.IdOf(evaluator_name(position));
     if (!callable.has_value()) {
@@ -584,32 +614,51 @@ auto ReachImportScope(
   return hir::ImportDeclaringScope{std::move(published)};
 }
 
+// A DPI-C import is a bodyless external callable whose symbol is
+// program-global (LRM 35.4), so this unit reaches it through its own record
+// and never across a unit boundary -- which is why a declaration in a package,
+// at `$unit` scope or in another instance resolves here exactly as one written
+// in this unit's own scope does. `held` is the object of the scope declaring
+// it where the call names it through a virtual interface.
+auto LowerForeignImportCall(
+    UnitLowerer& unit_lowerer, WalkFrame frame,
+    const slang::ast::CallExpression& call,
+    const slang::ast::SubroutineSymbol& sym, std::optional<ObjectOfScope> held,
+    WrittenActuals actuals, source::Span span) -> diag::Result<hir::Expr> {
+  auto import_id = unit_lowerer.EnsureForeignImport(sym);
+  if (!import_id) return std::unexpected(std::move(import_id.error()));
+  auto scope = ReachImportScope(
+      unit_lowerer, frame, call, sym, std::move(held), actuals.omitted, span);
+  if (!scope) return std::unexpected(std::move(scope.error()));
+  auto arguments = std::move(actuals).Omitting(sym, unit_lowerer, frame, span);
+  if (!arguments) return std::unexpected(std::move(arguments.error()));
+  auto result_type = unit_lowerer.InternExpressionType(call, span);
+  if (!result_type) return std::unexpected(std::move(result_type.error()));
+  return hir::Expr{
+      .type = *result_type,
+      .data =
+          hir::CallExpr{
+              .callee =
+                  hir::ForeignImportRef{
+                      .id = *import_id, .declaring_scope = *std::move(scope)},
+              .arguments = *std::move(arguments)},
+      .span = frame.InternSpan(span)};
+}
+
 // A subroutine of the interface instance a virtual interface holds, or of an
-// interface that instance instantiates (LRM 25.9). The front end carries the
-// virtual interface where a method call carries its handle and resolves the
-// name in the interface declaring the subroutine, so the call is made on that
-// instance and what it passes and awaits is counted out of what its interface
-// published.
-template <ExprLowerer Lowerer>
+// interface that instance instantiates (LRM 25.9), which the call is made on:
+// what it passes and awaits is counted out of what that interface published.
 auto LowerHeldInterfaceCall(
-    Lowerer& lowerer, WalkFrame frame, const slang::ast::Expression& held,
-    const slang::ast::VirtualInterfaceType& handle_type,
+    UnitLowerer& unit_lowerer, WalkFrame frame, ObjectOfScope held,
     const slang::ast::SubroutineSymbol& sym, WrittenActuals actuals,
     source::Span span) -> diag::Result<hir::Expr> {
-  auto& unit_lowerer = lowerer.Owner();
-  auto handle = lowerer.LowerExpr(held, frame);
-  if (!handle) return std::unexpected(std::move(handle.error()));
-  auto descent = DescendThroughHandle(
-      unit_lowerer, frame, frame.Exprs().Add(*std::move(handle)), handle_type,
-      *sym.getParentScope(), span);
-  if (!descent) return std::unexpected(std::move(descent.error()));
   const hir::ScopeClassSignature& published =
-      unit_lowerer.Unit().scope_classes.Signature(descent->place.scope_class);
+      unit_lowerer.Unit().scope_classes.Signature(held.scope_class);
   const auto callable = published.callables.IdOf(std::string{sym.name});
   if (!callable.has_value()) {
     throw InternalError(
         "LowerHeldInterfaceCall: a scope publishes every subroutine it "
-        "declares, and this one is not among them");
+        "declares with a body, and this one is not among them");
   }
   const hir::SubroutinePrototype& prototype =
       published.callables.Get(*callable).prototype;
@@ -619,8 +668,8 @@ auto LowerHeldInterfaceCall(
           hir::CallExpr{
               .callee =
                   hir::PublishedScopeMethodRef{
-                      .receiver = std::move(descent->instance),
-                      .scope_class = descent->place.scope_class,
+                      .receiver = std::move(held.receiver),
+                      .scope_class = held.scope_class,
                       .callable = *callable},
               .arguments =
                   std::move(actuals).Through(prototype.interface, frame, span)},
@@ -1159,8 +1208,16 @@ auto LowerSubroutineCall(
     if (const auto* handle_type =
             this_class->type->getCanonicalType()
                 .as_if<slang::ast::VirtualInterfaceType>()) {
+      auto held =
+          ObjectHeld(lowerer, frame, *this_class, *handle_type, *sym, span);
+      if (!held) return std::unexpected(std::move(held.error()));
+      if (sym->flags.has(slang::ast::MethodFlags::DPIImport)) {
+        return LowerForeignImportCall(
+            unit_lowerer, frame, call, *sym, *std::move(held),
+            std::move(actuals), span);
+      }
       return LowerHeldInterfaceCall(
-          lowerer, frame, *this_class, *handle_type, *sym, std::move(actuals),
+          unit_lowerer, frame, *std::move(held), *sym, std::move(actuals),
           span);
     }
   }
@@ -1200,35 +1257,10 @@ auto LowerSubroutineCall(
     };
   }
 
-  // A DPI-C import is a bodyless external callable whose symbol is
-  // program-global (LRM 35.4), so this unit reaches it through its own record
-  // and never across a unit boundary -- which is why a declaration in a
-  // package or at `$unit` scope resolves here exactly as one written in this
-  // unit's own scope does, rather than through the cross-unit boundary.
   if (sym->flags.has(slang::ast::MethodFlags::DPIImport)) {
-    auto import_id = unit_lowerer.EnsureForeignImport(*sym);
-    if (!import_id) return std::unexpected(std::move(import_id.error()));
-    auto scope = ReachImportScope(
-        unit_lowerer, frame, call, *sym, actuals.omitted, span);
-    if (!scope) return std::unexpected(std::move(scope.error()));
-    auto arguments =
-        std::move(actuals).Omitting(*sym, unit_lowerer, frame, span);
-    if (!arguments) return std::unexpected(std::move(arguments.error()));
-    auto import_result_type = unit_lowerer.InternExpressionType(call, span);
-    if (!import_result_type) {
-      return std::unexpected(std::move(import_result_type.error()));
-    }
-    return hir::Expr{
-        .type = *import_result_type,
-        .data =
-            hir::CallExpr{
-                .callee =
-                    hir::ForeignImportRef{
-                        .id = *import_id, .declaring_scope = *std::move(scope)},
-                .arguments = *std::move(arguments),
-            },
-        .span = frame.InternSpan(span),
-    };
+    return LowerForeignImportCall(
+        unit_lowerer, frame, call, *sym, std::nullopt, std::move(actuals),
+        span);
   }
 
   // A subroutine declared in a package or the `$unit` scope (LRM 26.3 /

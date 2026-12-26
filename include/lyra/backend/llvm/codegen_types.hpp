@@ -7,9 +7,11 @@
 #include <variant>
 #include <vector>
 
+#include <llvm/IR/Attributes.h>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Type.h>
 
+#include "lyra/backend/llvm/machine_signature.hpp"
 #include "lyra/lir/type_id.hpp"
 #include "lyra/support/layout.hpp"
 #include "lyra/support/runtime_object.hpp"
@@ -88,6 +90,14 @@ class CodeGenTypes {
   // `CGFunctionInfo`: each thing the arrangement hands over, in the order it
   // is handed, and what comes back.
   auto GetFunctionType(const LlvmFnAbi& abi) -> llvm::FunctionType*;
+  // The attributes that callee is declared with, and that each call of it has:
+  // LLVM reads them off the call where it goes through a pointer. They are one
+  // for one with the parameters of the type above, as clang's
+  // `ConstructAttributeList` answers them from a `CGFunctionInfo`.
+  auto AttributesOf(const LlvmFnAbi& abi) -> llvm::AttributeList;
+  // How a value of `type` narrower than an `int` is extended as it crosses a
+  // call: by its sign where the type is a signed machine integer.
+  [[nodiscard]] auto ExtensionOf(lir::TypeId type) const -> ArgExtension;
 
   // The storage a value an owner holds occupies. A product's -- a tuple, or
   // a structure -- is composed from its components'; an array's is its
@@ -149,6 +159,10 @@ class CodeGenTypes {
   auto Void() const -> llvm::Type*;
 
  private:
+  // Each parameter a callee a call crosses to as `abi` arranges has, in order,
+  // which its type and its attributes are both read off.
+  [[nodiscard]] auto ParamsOf(const LlvmFnAbi& abi) const
+      -> std::vector<MachineParam>;
   // The storage machine data the design does not hold takes where it lies: a
   // machine number or boolean, an address, or a structure of such data laid
   // out as C does.

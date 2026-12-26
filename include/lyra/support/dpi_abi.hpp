@@ -14,18 +14,22 @@ namespace lyra::support {
 
 // The C type a scalar SV value is presented as at the DPI-C boundary (LRM
 // 35.5.6, Table H.1): `void` for a result that is none, `svBit` / `svLogic`
-// for a 1-bit value, the C integer of a predefined integer type, `double` and
-// `float`, `const char*`, and `void*`. The SV type is classified once at
-// AST-to-HIR, where the front end's types are available; every layer below
-// reads the category.
+// for a 1-bit value, the C integer of a predefined integer type, unsigned where
+// the type is (Annex H.7.4), `double` and `float`, `const char*`, and `void*`.
+// The SV type is classified once at AST-to-HIR, where the front end's types are
+// available; every layer below reads the category.
 enum class DpiScalarAbi : std::uint8_t {
   kVoid,
   kBitScalar,
   kLogicScalar,
   kByte,
+  kByteUnsigned,
   kShortInt,
+  kShortIntUnsigned,
   kInt,
+  kIntUnsigned,
   kLongInt,
+  kLongIntUnsigned,
   kReal,
   kShortReal,
   kString,
@@ -175,12 +179,20 @@ enum class DpiDirection : std::uint8_t {
       return "logic";
     case DpiScalarAbi::kByte:
       return "byte";
+    case DpiScalarAbi::kByteUnsigned:
+      return "byte unsigned";
     case DpiScalarAbi::kShortInt:
       return "shortint";
+    case DpiScalarAbi::kShortIntUnsigned:
+      return "shortint unsigned";
     case DpiScalarAbi::kInt:
       return "int";
+    case DpiScalarAbi::kIntUnsigned:
+      return "int unsigned";
     case DpiScalarAbi::kLongInt:
       return "longint";
+    case DpiScalarAbi::kLongIntUnsigned:
+      return "longint unsigned";
     case DpiScalarAbi::kReal:
       return "real";
     case DpiScalarAbi::kShortReal:

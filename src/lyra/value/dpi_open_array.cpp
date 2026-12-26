@@ -106,20 +106,56 @@ DpiOpenArray::DpiOpenArray(
     std::span<const std::int64_t> ranges, std::int64_t element_size,
     std::int64_t element_align, std::int64_t packed_width, bool four_state,
     bool canonical)
-    : dims_(UnpackedRangesOf(ranges)),
-      stride_(AlignTo(
+    : stride_(AlignTo(
           static_cast<std::size_t>(element_size),
           static_cast<std::size_t>(element_align))),
       packed_width_(static_cast<std::uint32_t>(packed_width)),
       four_state_(four_state),
       canonical_(canonical) {
+  for (const UnpackedRange& range : UnpackedRangesOf(ranges)) {
+    dims_.push_back(Dimension{.range = range, .starts = {}});
+  }
+}
+
+auto DpiOpenArray::Dimension::Start(std::size_t subarray) const -> std::size_t {
+  return starts.empty() ? subarray * range.Count() : starts[subarray];
+}
+
+auto DpiOpenArray::Dimension::HasOneSize() const -> bool {
+  return starts.empty() || starts.back() == (starts.size() - 1) * range.Count();
+}
+
+void DpiOpenArray::AppendSubarray(std::int64_t dimension, std::int64_t count) {
+  auto& [range, starts] = dims_[static_cast<std::size_t>(dimension) - 1];
+  if (starts.empty()) {
+    starts.push_back(0);
+  }
+  starts.push_back(starts.back() + static_cast<std::size_t>(count));
+  range.right = std::max(range.right, count - 1);
+}
+
+auto DpiOpenArray::Allocate() -> void* {
   storage_.resize(
-      (SizeOfArray() + sizeof(std::max_align_t) - 1) /
+      ((Elements() * stride_) + sizeof(std::max_align_t) - 1) /
       sizeof(std::max_align_t));
+  return storage_.data();
+}
+
+auto DpiOpenArray::Elements() const -> std::size_t {
+  std::size_t count = 1;
+  for (const Dimension& dimension : dims_) {
+    count = dimension.starts.empty() ? count * dimension.range.Count()
+                                     : dimension.starts.back();
+  }
+  return count;
+}
+
+auto DpiOpenArray::IsOneCArray() const -> bool {
+  return std::ranges::all_of(dims_, &Dimension::HasOneSize);
 }
 
 auto DpiOpenArray::Data() noexcept -> void* {
-  return storage_.data();
+  return IsOneCArray() ? storage_.data() : nullptr;
 }
 
 auto DpiOpenArray::Range(int dimension) const -> UnpackedRange {
@@ -132,7 +168,7 @@ auto DpiOpenArray::Range(int dimension) const -> UnpackedRange {
   if (dimension < 1 || static_cast<std::size_t>(dimension) > dims_.size()) {
     return kEmptyRange;
   }
-  return dims_[static_cast<std::size_t>(dimension) - 1];
+  return dims_[static_cast<std::size_t>(dimension) - 1].range;
 }
 
 auto DpiOpenArray::PositionOf(std::span<const int> indices) const
@@ -142,12 +178,15 @@ auto DpiOpenArray::PositionOf(std::span<const int> indices) const
   }
   std::size_t position = 0;
   for (std::size_t d = 0; d < dims_.size(); ++d) {
-    const UnpackedRange& range = dims_[d];
-    const std::int64_t offset = std::int64_t{indices[d]} - range.Low();
-    if (offset < 0 || static_cast<std::size_t>(offset) >= range.Count()) {
+    const Dimension& dimension = dims_[d];
+    const std::int64_t offset =
+        std::int64_t{indices[d]} - dimension.range.Low();
+    const std::size_t start = dimension.Start(position);
+    const std::size_t count = dimension.Start(position + 1) - start;
+    if (offset < 0 || static_cast<std::size_t>(offset) >= count) {
       return std::nullopt;
     }
-    position = (position * range.Count()) + static_cast<std::size_t>(offset);
+    position = start + static_cast<std::size_t>(offset);
   }
   return position;
 }
@@ -159,7 +198,7 @@ auto DpiOpenArray::At(std::size_t position) -> std::byte* {
 }
 
 auto DpiOpenArray::SizeOfArray() const -> std::size_t {
-  return ElementsSpanned(dims_) * stride_;
+  return IsOneCArray() ? Elements() * stride_ : 0;
 }
 
 auto DpiOpenArray::ElementAddress(std::span<const int> indices) -> void* {
@@ -486,6 +525,10 @@ void svPutLogicArrElem2(
 void svPutLogicArrElem3(
     const svOpenArrayHandle d, svLogic value, int indx1, int indx2, int indx3) {
   PutLogic(d, std::array{indx1, indx2, indx3}, value);
+}
+
+auto LyraSvUnpackedDimensions(svOpenArrayHandle h) -> int {
+  return h == nullptr ? 0 : Array(h)->UnpackedDimensions();
 }
 
 auto LyraSvElementAddress(svOpenArrayHandle h, const int* indices, int count)

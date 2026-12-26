@@ -209,10 +209,10 @@ struct OwnDeclaringScope {
   auto operator==(const OwnDeclaringScope&) const -> bool = default;
 };
 
-// Another instance's object, which elaboration bound, whose subroutines its
-// unit published as the class `scope_class`.
+// Another instance's object, whose subroutines its unit published as the class
+// `scope_class`.
 struct PublishedDeclaringScope {
-  RoutedObjectRef receiver;
+  UnitObjectReceiver receiver;
   ScopeClassId scope_class;
   std::vector<std::optional<PublishedCallableId>> defaults;
 
@@ -220,7 +220,7 @@ struct PublishedDeclaringScope {
 };
 
 // A namespace -- a package or `$unit` scope -- which is never instantiated, so
-// no object stands for it, and whose evaluators a call names by their
+// a call reaches it by its name alone, and names its evaluators by their
 // positions in what it declares.
 struct NamespaceDeclaringScope {
   NamespaceId owner;
@@ -241,8 +241,10 @@ using ImportDeclaringScope = std::variant<
 // Declaring an import is defining a subroutine of its scope (LRM 35.5.4), so
 // that scope is the one thing about it that is not global: a `context` import
 // observes it for the duration of its foreign call (LRM 35.5.3), and it
-// evaluates the defaults the call leaves to it. `declaring_scope` is absent
-// where the call needs neither of it.
+// evaluates the defaults the call leaves to it. A call made through a virtual
+// interface uses the scope whatever the import is, since using one that holds
+// null is an error (LRM 25.9). `declaring_scope` is absent where the call needs
+// none of these of it.
 struct ForeignImportRef {
   ForeignImportId id{};
   std::optional<ImportDeclaringScope> declaring_scope;

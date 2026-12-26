@@ -2129,9 +2129,9 @@ NAMES_THE_BUILD = (
     "compiler, the working directory, whether messages are in color")
 ASKED_BY_EVERY_BUILD = (
     "asks what only the link or the written project reads -- where the "
-    "runtime lies, what kind of file a handed-over object is -- again in "
-    "every build, taken or not, and the link names each such file by its "
-    "bytes")
+    "runtime lies, what kind of file a handed-over object is, whether the "
+    "loader would find another file for a library -- again in every build, "
+    "taken or not, and the link names each such file by its bytes")
 COPIED_INTO_A_PROJECT = (
     "copies what a written project holds -- the runtime, foreign code -- "
     "into it; a written project is no kept result")
@@ -2188,6 +2188,7 @@ READS_AROUND_THE_RECORDER = {
     ("src/lyra/driver/dpi_boundary.cpp", "is_regular_file"):
         ASKED_BY_EVERY_BUILD,
     ("src/lyra/driver/dpi_boundary.cpp", "equivalent"): ASKED_BY_EVERY_BUILD,
+    ("src/lyra/driver/dpi_boundary.cpp", "exists"): ASKED_BY_EVERY_BUILD,
     ("src/lyra/driver/runtime_export.cpp", "Create"): ASKED_BY_EVERY_BUILD,
     ("src/lyra/driver/runtime_export.cpp", "Rlocation"): ASKED_BY_EVERY_BUILD,
     ("src/lyra/driver/runtime_export.cpp", "exists"): ASKED_BY_EVERY_BUILD,

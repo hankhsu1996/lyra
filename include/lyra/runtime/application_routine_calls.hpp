@@ -9,11 +9,14 @@
 #include <vector>
 
 #include "lyra/base/source_location.hpp"
+#include "lyra/runtime/scope_holder.hpp"
 #include "lyra/value/string.hpp"
 
 namespace lyra::runtime {
 
-class Scope;
+// No scope at all: what foreign code running in no `context` import's call has,
+// and what a null handle given to `svSetScope` leaves.
+struct NoDpiScope {};
 
 // An address foreign code gave `svSetScope` that no DPI function returned, so
 // no scope (LRM Annex H.9.3). It is kept so that `svGetScope` reports what was
@@ -22,9 +25,9 @@ struct UnissuedHandle {
   void* address;
 };
 
-// What an import call has current: a scope -- null where the import's
-// declaration sits in no instance -- or an address that is none.
-using CurrentDpiHandle = std::variant<Scope*, UnissuedHandle>;
+// What an import call has current: the scope declaring the import until foreign
+// code sets another, which may be none or an address that is none.
+using CurrentDpiHandle = std::variant<NoDpiScope, ScopeHolder, UnissuedHandle>;
 
 // A simulation control task foreign code asked for through `vpi_control`
 // (LRM 38.4), with the diagnostic level the task is handed (LRM 20.2).
@@ -43,7 +46,9 @@ struct ForeignControl {
 // run as the call returns (LRM 38.4), since the standard places it upon the
 // return of the application routine, whichever kind that is. Only an import's
 // entry carries the rest: the handle the call has current, which an export the
-// foreign side calls back resolves against; whether the foreign frame has
+// foreign side calls back resolves against; whether the import is a task,
+// whose foreign code alone may call an exported task (LRM 35.8), whatever the
+// calls enclosing this one are; whether the foreign frame has
 // acknowledged that this execution must stop (LRM 35.9 item c); and where the
 // design wrote the call, which is where what foreign code does wrong under it
 // is reported and what it is told when it asks for its caller (LRM Annex
@@ -65,11 +70,13 @@ struct ForeignControl {
 // subroutine runs (LRM 35.5.3).
 class ApplicationRoutineCalls {
  public:
-  void EnterImport(Scope* scope, base::SourceLocation written_at) {
+  void EnterImport(
+      const ScopeHolder& scope, bool is_task, base::SourceLocation written_at) {
     calls_.push_back(
         Call{
             .kind = ImportCall{
                 .current = scope,
+                .is_task = is_task,
                 .kept_from = kept_.size(),
                 .written_at = written_at}});
   }
@@ -90,6 +97,12 @@ class ApplicationRoutineCalls {
   [[nodiscard]] auto InsideAnImportCall() const -> bool {
     return InnermostImport() != nullptr;
   }
+  // Whether that import is a task, the only kind that may call an exported task
+  // (LRM 35.8).
+  [[nodiscard]] auto InsideAnImportedTasksCall() const -> bool {
+    const ImportCall* import = InnermostImport();
+    return import != nullptr && import->is_task;
+  }
   // Whether the innermost call is a callback's.
   [[nodiscard]] auto InsideACallbackCall() const -> bool {
     return !calls_.empty() &&
@@ -107,7 +120,7 @@ class ApplicationRoutineCalls {
   [[nodiscard]] auto Current() const -> CurrentDpiHandle {
     const ImportCall* import = InnermostImport();
     if (import == nullptr) {
-      return static_cast<Scope*>(nullptr);
+      return NoDpiScope{};
     }
     return import->current;
   }
@@ -119,7 +132,7 @@ class ApplicationRoutineCalls {
   auto Replace(CurrentDpiHandle handle) -> CurrentDpiHandle {
     ImportCall* import = InnermostImport();
     if (import == nullptr) {
-      return static_cast<Scope*>(nullptr);
+      return NoDpiScope{};
     }
     return std::exchange(import->current, handle);
   }
@@ -174,6 +187,7 @@ class ApplicationRoutineCalls {
  private:
   struct ImportCall {
     CurrentDpiHandle current;
+    bool is_task;
     bool acknowledged_stop = false;
     // How many strings were kept when the call was entered, which is how many
     // are left once it is left.

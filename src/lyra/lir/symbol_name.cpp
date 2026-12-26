@@ -267,6 +267,12 @@ auto TypedefTypespecSymbol(
        SymbolPart::Name("typespec")});
 }
 
+auto NamespaceDeclarationsSymbol(std::string_view unit_name) -> std::string {
+  return SymbolName(
+      SymbolCategory::kStaticData,
+      {SymbolPart::Name(unit_name), SymbolPart::Name("declarations")});
+}
+
 namespace {
 
 // `type` spelled onto `out`: a letter for its kind, then each fact that fixes

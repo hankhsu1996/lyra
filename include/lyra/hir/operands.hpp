@@ -214,6 +214,18 @@ void ReachInstanceAccess(
   }
 }
 
+// What reaching another unit's object evaluates: nothing where a route does,
+// and what the access does where a virtual interface holds it.
+void ReachUnitObject(const UnitObjectReceiver& receiver, const auto& reach) {
+  std::visit(
+      Overloaded{
+          [](const RoutedObjectRef&) {},
+          [&](const InterfaceInstanceAccessExpr& access) {
+            ReachInstanceAccess(access, reach);
+          }},
+      receiver);
+}
+
 // The expressions a callee holds: the object a call is made on, where the
 // callee names it by an expression, and the expression an array method
 // evaluates at each entry (LRM 7.12).
@@ -245,15 +257,20 @@ void ReachCallee(const SubroutineRef& callee, const auto& reach) {
           [&](const ValueChangeRef& ref) {
             ReachEventControl(ref.clock.control, OperandSlot::kHistory, reach);
           },
-          [](const ForeignImportRef&) {}, [](const NamespaceSubroutineRef&) {},
-          [&](const PublishedScopeMethodRef& ref) {
+          [&](const ForeignImportRef& ref) {
+            if (!ref.declaring_scope.has_value()) return;
             std::visit(
                 Overloaded{
-                    [](const RoutedObjectRef&) {},
-                    [&](const InterfaceInstanceAccessExpr& access) {
-                      ReachInstanceAccess(access, reach);
-                    }},
-                ref.receiver);
+                    [](const OwnDeclaringScope&) {},
+                    [&](const PublishedDeclaringScope& scope) {
+                      ReachUnitObject(scope.receiver, reach);
+                    },
+                    [](const NamespaceDeclaringScope&) {}},
+                *ref.declaring_scope);
+          },
+          [](const NamespaceSubroutineRef&) {},
+          [&](const PublishedScopeMethodRef& ref) {
+            ReachUnitObject(ref.receiver, reach);
           }},
       callee);
 }

@@ -9,6 +9,7 @@
 #include <variant>
 #include <vector>
 
+#include <llvm/IR/Attributes.h>
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DerivedTypes.h>
@@ -1638,7 +1639,10 @@ auto CodeGenFunction::ResolveCall(
     return std::unexpected(std::move(callee.error()));
   }
   return ResolvedCall{
-      .callee = *callee, .args = *std::move(args), .return_slot = slot};
+      .callee = *callee,
+      .args = *std::move(args),
+      .attributes = module_->Types().AttributesOf(*abi),
+      .return_slot = slot};
 }
 
 auto CodeGenFunction::LowerOperandRefs(std::span<const lir::Operand> operands)
@@ -1671,13 +1675,17 @@ auto CodeGenFunction::LowerIntegralCall(
 }
 
 auto CodeGenFunction::EmitCallOrInvoke(
-    llvm::FunctionCallee callee, std::span<llvm::Value* const> args)
-    -> llvm::Value* {
+    llvm::FunctionCallee callee, std::span<llvm::Value* const> args,
+    llvm::AttributeList attributes) -> llvm::Value* {
+  llvm::CallBase* call = nullptr;
   if (invoke_dest_.has_value()) {
-    return builder_.CreateInvoke(
+    call = builder_.CreateInvoke(
         callee, invoke_dest_->normal, invoke_dest_->unwind, args);
+  } else {
+    call = builder_.CreateCall(callee, args);
   }
-  return builder_.CreateCall(callee, args);
+  call->setAttributes(attributes);
+  return call;
 }
 
 auto CodeGenFunction::LowerAwaitResume(
@@ -1705,12 +1713,12 @@ auto CodeGenFunction::LowerAwaitResume(
         builder_.getInt8Ty(), at, promise.offsets.back());
   }
   const std::array<llvm::Value*, 1> args{*execution};
+  const LlvmFnAbi abi = CallArranger::Arrange(
+      Addresses(1), ReturnDirect{.type = builder_.getVoidTy()});
   llvm::Value* const resumed = EmitCallOrInvoke(
       module_->RuntimeFunction(
-          RuntimeSymbol(lir::CoroutineTarget::Op::kAwaitResume),
-          CallArranger::Arrange(
-              Addresses(1), ReturnDirect{.type = builder_.getVoidTy()})),
-      args);
+          RuntimeSymbol(lir::CoroutineTarget::Op::kAwaitResume), abi),
+      args, module_->Types().AttributesOf(abi));
   return answer != nullptr ? answer : resumed;
 }
 
@@ -1791,8 +1799,8 @@ auto CodeGenFunction::LowerOrdinaryCall(
     if (!resolved) {
       return std::unexpected(std::move(resolved.error()));
     }
-    llvm::Value* const answered =
-        EmitCallOrInvoke(resolved->callee, resolved->args);
+    llvm::Value* const answered = EmitCallOrInvoke(
+        resolved->callee, resolved->args, resolved->attributes);
     return resolved->return_slot != nullptr ? resolved->return_slot : answered;
   };
   return std::visit(

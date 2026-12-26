@@ -10,11 +10,8 @@
 #include <sanitizer/common_interface_defs.h>
 #include <utility>
 
-#include "lyra/base/simulation_error.hpp"
-#include "lyra/base/source_location.hpp"
-#include "lyra/runtime/ambient_run_context.hpp"
+#include "lyra/base/internal_error.hpp"
 #include "lyra/runtime/closure.hpp"
-#include "lyra/runtime/dpi_context.hpp"
 #include "lyra/runtime/owned_call.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/runtime_process.hpp"
@@ -266,13 +263,9 @@ auto ForeignExecutionIsRunning() -> bool {
 
 void YieldForeignExecution() {
   if (RunningFiberSlot() == nullptr) {
-    // LRM 35.5.3.
-    const base::SourceLocationScope bound(
-        ImportCallWrittenAt(AmbientRunContext::Current().Effects()));
-    throw SimulationError(
-        "an exported task suspended outside a foreign call, and a task that "
-        "consumes simulation time is callable only from a foreign call the "
-        "simulation made");
+    throw InternalError(
+        "YieldForeignExecution: an exported task runs under an imported task's "
+        "call, which has a stack of its own (LRM 35.8)");
   }
   RunningFiberSlot()->Yield();
 }
@@ -295,13 +288,9 @@ void DriveOnForeignStack(Activation& frame) {
 
 auto CurrentForeignThread() -> CoroutineThread& {
   if (ForeignThreadSlot() == nullptr) {
-    // LRM 35.5.3.
-    const base::SourceLocationScope bound(
-        ImportCallWrittenAt(AmbientRunContext::Current().Effects()));
-    throw SimulationError(
-        "a DPI export was reached from outside a foreign call, and an exported "
-        "subroutine runs as the process that entered the foreign call, so "
-        "there must be one");
+    throw InternalError(
+        "CurrentForeignThread: an exported task runs under an imported task's "
+        "call, which a thread entered (LRM 35.8)");
   }
   return *ForeignThreadSlot();
 }

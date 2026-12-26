@@ -860,6 +860,9 @@ void WriteOne(TargetText& out, const CppStaticDatumRef& datum) {
           },
           [&](const mir::TypedefTypespec& of) {
             out.DeclareForward(CppForwardDeclarationOf(*datum.unit, of));
+          },
+          [&](const mir::NamespaceDeclarations& of) {
+            out.DeclareForward(CppForwardDeclarationOf(*datum.unit, of));
           }},
       datum.key);
   Write(out, CppStaticDatumOf(*datum.unit, datum.key));

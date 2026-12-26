@@ -8,6 +8,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <variant>
@@ -200,6 +201,128 @@ auto DpiInputPath(const DpiLinkInput& input) -> const std::filesystem::path& {
       input);
 }
 
+// Whether the dynamic loader looks for `library` along the program's run path.
+// It opens any other by the path the program records for it: the soname where
+// that holds a '/', and the library's own path where it declares none.
+auto IsLookedForAlongTheRunPath(const DpiSharedLibrary& library) -> bool {
+  return library.soname && !library.soname->contains('/');
+}
+
+// What the dynamic loader reads in `directory` as something other than part of
+// a name, if anything: a token it puts a value of its own in place of, and, in
+// a run path, the ':' that ends one directory. A token is '$' and a whole word,
+// braced or not, so '$LIBRARY' holds none (ld.so(8)).
+auto ReadOtherwiseByTheLoader(const std::string& directory, bool in_run_path)
+    -> std::optional<std::string> {
+  constexpr std::string_view kWordCharacters =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_";
+  for (std::size_t at = directory.find('$'); at != std::string::npos;
+       at = directory.find('$', at + 1)) {
+    const std::string_view rest = std::string_view(directory).substr(at + 1);
+    for (const std::string_view word : {"ORIGIN", "LIB", "PLATFORM"}) {
+      const std::string braced = std::format("{{{}}}", word);
+      if (rest.starts_with(braced)) return "$" + braced;
+      if (rest.substr(0, rest.find_first_not_of(kWordCharacters)) == word) {
+        return std::format("${}", word);
+      }
+    }
+  }
+  if (in_run_path && directory.contains(':')) return ":";
+  return std::nullopt;
+}
+
+// Refuses `library` where what the program records of it names another file to
+// the dynamic loader, or none (LRM J.4).
+auto CheckLibraryIsRecordedAsItself(const DpiSharedLibrary& library)
+    -> diag::Result<void> {
+  const bool looked_for = IsLookedForAlongTheRunPath(library);
+  const std::filesystem::path found_at =
+      looked_for ? library.path
+                 : std::filesystem::path(
+                       library.soname.value_or(library.path.string()));
+  std::error_code absent;
+  if (!found_at.is_absolute() ||
+      !std::filesystem::equivalent(found_at, library.path, absent)) {
+    return std::unexpected(
+        diag::Make(
+            diag::DiagCode::kHostInvalidCliArgs,
+            "the program would not load the shared library '{}', which it "
+            "opens as '{}'",
+            library.path.string(), found_at.string())
+            .WithNote("link the library with a soname that holds no '/'"));
+  }
+  if (const auto otherwise = ReadOtherwiseByTheLoader(
+          found_at.parent_path().string(), looked_for)) {
+    return std::unexpected(
+        diag::Make(
+            diag::DiagCode::kHostInvalidCliArgs,
+            "the program would not find the shared library '{}', since the "
+            "path of its directory holds '{}'",
+            library.path.string(), *otherwise)
+            .WithNote("move the library to a directory whose path does not"));
+  }
+  return {};
+}
+
+// The dynamic loader looks for a library along the program's run path, the
+// directory of each library looked for so in the order they were given, and
+// takes the first file of its soname; past the run path it goes on to the
+// system's own directories. The directories of `LD_LIBRARY_PATH` come before
+// all of them, which is whoever runs the program asking for other files.
+// Refuses an input whose first file along the run path is another, or that has
+// none there, since the program would run with that other file or with whatever
+// the system holds under the name in place of the library named (LRM J.4).
+auto CheckEachLibraryIsFoundFirst(std::span<const DpiLinkInput> inputs)
+    -> diag::Result<void> {
+  std::vector<const DpiSharedLibrary*> looked_for;
+  for (const DpiLinkInput& input : inputs) {
+    const auto* library = std::get_if<DpiSharedLibrary>(&input);
+    if (library == nullptr) continue;
+    if (auto recorded = CheckLibraryIsRecordedAsItself(*library); !recorded) {
+      return recorded;
+    }
+    if (IsLookedForAlongTheRunPath(*library)) {
+      looked_for.push_back(library);
+    }
+  }
+  for (const DpiSharedLibrary* library : looked_for) {
+    std::error_code absent;
+    const auto holder =
+        std::ranges::find_if(looked_for, [&](const DpiSharedLibrary* beside) {
+          return std::filesystem::exists(
+              beside->path.parent_path() / *library->soname, absent);
+        });
+    if (holder == looked_for.end()) {
+      return std::unexpected(
+          diag::Make(
+              diag::DiagCode::kHostInvalidCliArgs,
+              "the program would not find the shared library '{}', which it "
+              "looks for as '{}'",
+              library->path.string(), *library->soname)
+              .WithNote(
+                  "a program looks for '{}' beside each shared library named "
+                  "for it; make a link of that name to '{}' beside it",
+                  *library->soname, library->path.string()));
+    }
+    const std::filesystem::path found =
+        (*holder)->path.parent_path() / *library->soname;
+    if (!std::filesystem::equivalent(found, library->path, absent)) {
+      return std::unexpected(
+          diag::Make(
+              diag::DiagCode::kHostInvalidCliArgs,
+              "the program would load '{}' in place of the shared library "
+              "'{}', since both are known as '{}'",
+              found.string(), library->path.string(), *library->soname)
+              .WithNote(
+                  "a program takes the first '{}' that lies beside a shared "
+                  "library named for it, in the order they are named; make "
+                  "that one '{}' or a link to it",
+                  *library->soname, library->path.string()));
+    }
+  }
+  return {};
+}
+
 }  // namespace
 
 auto GatheredNameOf(const DpiLinkInput& input) -> std::string {
@@ -347,6 +470,9 @@ auto CompileDpiLink(
     const std::filesystem::path& header_dir,
     const std::filesystem::path& work_dir)
     -> diag::Result<std::vector<DpiLinked>> {
+  if (auto found = CheckEachLibraryIsFoundFirst(inputs); !found) {
+    return std::unexpected(std::move(found.error()));
+  }
   std::error_code created;
   std::filesystem::create_directories(work_dir, created);
   if (created) {
@@ -445,7 +571,7 @@ auto DpiLinkArguments(std::span<const DpiLinked> linked)
                                     library.path.string(), "-Wl,--pop-state"});
               // Passed whole, since a driver splits a -Wl, list at its
               // commas and a directory may hold one.
-              if (library.soname) {
+              if (IsLookedForAlongTheRunPath(library)) {
                 arguments.insert(
                     arguments.end(), {"-Xlinker", "-rpath", "-Xlinker",
                                       library.path.parent_path().string()});

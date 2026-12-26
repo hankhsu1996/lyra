@@ -1,5 +1,5 @@
-/* One entry point for a name two scopes each export. Which subroutine answers
-   is decided by the call chain's scope, never by anything written here. */
+/* One entry point for a name every scope exports. Which subroutine answers is
+   decided by the call chain's scope, never by anything written here. */
 #include <svdpi.h>
 
 /* The exported subroutines called from here, declared as the design

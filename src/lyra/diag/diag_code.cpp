@@ -82,10 +82,6 @@ constexpr std::array kEntries{
             .kind = DiagKind::kUnsupported,
             .name = "unsupported_class_feature"}},
     std::pair{
-        DiagCode::kUnsupportedDpi,
-        DiagCodeInfo{
-            .kind = DiagKind::kUnsupported, .name = "unsupported_dpi"}},
-    std::pair{
         DiagCode::kUnsupportedConversionForm,
         DiagCodeInfo{
             .kind = DiagKind::kUnsupported,

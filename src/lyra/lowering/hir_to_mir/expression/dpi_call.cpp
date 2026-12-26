@@ -1,10 +1,12 @@
 #include "lyra/lowering/hir_to_mir/expression/dpi_call.hpp"
 
 #include <algorithm>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <format>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -31,6 +33,7 @@
 #include "lyra/lowering/hir_to_mir/callable_bindings.hpp"
 #include "lyra/lowering/hir_to_mir/callee_interface.hpp"
 #include "lyra/lowering/hir_to_mir/cast_lowering.hpp"
+#include "lyra/lowering/hir_to_mir/class_definition.hpp"
 #include "lyra/lowering/hir_to_mir/closure_builder.hpp"
 #include "lyra/lowering/hir_to_mir/condition.hpp"
 #include "lyra/lowering/hir_to_mir/container_bodies.hpp"
@@ -67,8 +70,9 @@ namespace lyra::lowering::hir_to_mir {
 namespace {
 
 // The C type a scalar is presented as (LRM Annex H.7.4, Table H.1): an
-// integer of the C width the SV type names, a machine float, a C string, or an
-// untyped pointer. A 1-bit `svBit` or `svLogic` is an unsigned char.
+// integer of the C width and signedness the SV type names, a machine float, a
+// C string, or an untyped pointer. A 1-bit `svBit` or `svLogic` is an unsigned
+// char.
 auto ScalarRepresentationType(
     mir::CompilationUnit& unit, support::DpiScalarAbi abi) -> mir::TypeId {
   const auto machine_int = [&](mir::MachineIntWidth width,
@@ -79,15 +83,22 @@ auto ScalarRepresentationType(
   switch (abi) {
     case support::DpiScalarAbi::kBitScalar:
     case support::DpiScalarAbi::kLogicScalar:
+    case support::DpiScalarAbi::kByteUnsigned:
       return machine_int(mir::MachineIntWidth::k8, mir::Signedness::kUnsigned);
     case support::DpiScalarAbi::kByte:
       return machine_int(mir::MachineIntWidth::k8, mir::Signedness::kSigned);
     case support::DpiScalarAbi::kShortInt:
       return machine_int(mir::MachineIntWidth::k16, mir::Signedness::kSigned);
+    case support::DpiScalarAbi::kShortIntUnsigned:
+      return machine_int(mir::MachineIntWidth::k16, mir::Signedness::kUnsigned);
     case support::DpiScalarAbi::kInt:
       return machine_int(mir::MachineIntWidth::k32, mir::Signedness::kSigned);
+    case support::DpiScalarAbi::kIntUnsigned:
+      return machine_int(mir::MachineIntWidth::k32, mir::Signedness::kUnsigned);
     case support::DpiScalarAbi::kLongInt:
       return machine_int(mir::MachineIntWidth::k64, mir::Signedness::kSigned);
+    case support::DpiScalarAbi::kLongIntUnsigned:
+      return machine_int(mir::MachineIntWidth::k64, mir::Signedness::kUnsigned);
     case support::DpiScalarAbi::kReal:
       return unit.types.Intern(
           mir::Type{mir::MachineFloatType{.width = support::FloatWidth::k64}});
@@ -267,9 +278,13 @@ auto ToScalarRepresentation(
   switch (abi) {
     case support::DpiScalarAbi::kBitScalar:
     case support::DpiScalarAbi::kByte:
+    case support::DpiScalarAbi::kByteUnsigned:
     case support::DpiScalarAbi::kShortInt:
+    case support::DpiScalarAbi::kShortIntUnsigned:
     case support::DpiScalarAbi::kInt:
-    case support::DpiScalarAbi::kLongInt: {
+    case support::DpiScalarAbi::kIntUnsigned:
+    case support::DpiScalarAbi::kLongInt:
+    case support::DpiScalarAbi::kLongIntUnsigned: {
       const mir::ExprId machine_int = BuildToInt64Call(unit, block, value());
       return block.Add(
           mir::Expr{
@@ -337,9 +352,13 @@ auto FromScalarRepresentation(
   switch (abi) {
     case support::DpiScalarAbi::kBitScalar:
     case support::DpiScalarAbi::kByte:
+    case support::DpiScalarAbi::kByteUnsigned:
     case support::DpiScalarAbi::kShortInt:
+    case support::DpiScalarAbi::kShortIntUnsigned:
     case support::DpiScalarAbi::kInt:
-    case support::DpiScalarAbi::kLongInt: {
+    case support::DpiScalarAbi::kIntUnsigned:
+    case support::DpiScalarAbi::kLongInt:
+    case support::DpiScalarAbi::kLongIntUnsigned: {
       // The conversion takes the widest machine integer, so widening here
       // keeps one runtime entry serving every C width.
       const mir::ExprId machine_int = block.Add(
@@ -660,10 +679,141 @@ auto PackedPartOf(
       element);
 }
 
+// `pointer` at the type a formal is declared with, where the two name the
+// same storage as another pointee or a read-only one.
+auto AtFormalType(mir::Builder block, mir::ExprId pointer, mir::TypeId formal)
+    -> mir::ExprId {
+  if (block.Get(pointer).type == formal) return pointer;
+  return block.Add(
+      mir::Expr{.data = mir::CastExpr{.operand = pointer}, .type = formal});
+}
+
+// One unpacked dimension of the actual an open array formal takes (LRM
+// 35.5.6.1), outermost first: the array it indexes and that array's element,
+// and the range it reports (Annex H.7.6) -- the formal's where the formal sizes
+// it, the actual's where the actual's type does, and none where each array the
+// dimension indexes has the size the program last gave it.
+struct OpenDimension {
+  mir::TypeId array;
+  mir::TypeId element;
+  std::optional<support::DpiRange> range;
+};
+
+// The range the dimension is declared with. One no declaration sizes runs from
+// 0 upward (LRM 20.7). It is stated empty here, and each of its arrays then
+// states its own size.
+auto StatedRange(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    const OpenDimension& dimension) -> mir::DimensionRange {
+  const auto bound = [&](std::int64_t at) {
+    return mir::BuildMachineIntLiteral(unit, block, at);
+  };
+  if (!dimension.range.has_value()) {
+    return mir::DimensionRange{
+        .left = bound(0),
+        .right = bound(-1),
+        .direction = support::RangeDirection::kAscending};
+  }
+  return mir::DimensionRange{
+      .left = bound(dimension.range->left),
+      .right = bound(dimension.range->right),
+      .direction = dimension.range->Direction()};
+}
+
+// A loop over the elements of the array at `sv`, which `dimension` indexes, in
+// natural order; `each(body, element)` states its body, `element` the place of
+// each in turn, reached to be used as `access` says.
+template <typename Each>
+void ForEachElement(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    const OpenDimension& dimension, const PlaceIn& sv,
+    support::Mutability access, Each each) {
+  const mir::TypeId machine = unit.builtins.machine_int64;
+  mir::Builder block = frame.Builder();
+  const std::optional<mir::LocalId> counted =
+      dimension.range.has_value()
+          ? std::nullopt
+          : std::optional{DeclareLocal(
+                frame, ElementCount(unit, block, dimension.array, sv(block)))};
+  const auto extent = [&unit, machine, dimension, counted](mir::Builder in) {
+    return counted.has_value() ? in.ReadLocal(*counted, machine)
+                               : mir::BuildMachineIntLiteral(
+                                     unit, in, dimension.range->Extent());
+  };
+  const bool descends = dimension.range.has_value() &&
+                        support::IsDescending(dimension.range->Direction());
+  ForEachPosition(
+      unit, frame, extent(block), [&](const WalkFrame& body, mir::LocalId at) {
+        each(
+            body, [&unit, sv, at, machine, descends, extent, access,
+                   element = dimension.element](mir::Builder in) {
+              return UncheckedElement(
+                  unit, in, sv(in),
+                  PositionOfIndex(
+                      unit, in, descends, in.ReadLocal(at, machine),
+                      extent(in)),
+                  element, access);
+            });
+      });
+}
+
+// Gives `storage`, an open array's, the size of each array the program sizes
+// while it runs, those of the actual at `sv` in natural order, from dimension
+// `d` down. An array of such arrays holds arrays of any sizes (LRM 7.5), while
+// one under a dimension the formal sizes has to hold as many elements as the
+// formal declares.
+void StateSubarrays(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    const PlaceIn& storage, std::span<const OpenDimension> dimensions,
+    std::size_t d, const PlaceIn& sv) {
+  const auto sized_at_run_time = [&](const OpenDimension& dimension) {
+    return unit.types.Get(dimension.array).IsRunTimeSizedArray();
+  };
+  if (std::ranges::none_of(dimensions.subspan(d), sized_at_run_time)) return;
+  const OpenDimension& dimension = dimensions[d];
+  mir::Builder block = frame.Builder();
+  if (sized_at_run_time(dimension)) {
+    const mir::ExprId count =
+        ElementCount(unit, block, dimension.array, sv(block));
+    if (dimension.range.has_value()) {
+      mir::AppendRunTimeCheck(
+          unit, block,
+          mir::BuildMachineIntComparison(
+              unit, block, mir::BinaryOp::kEquality, count,
+              mir::BuildMachineIntLiteral(
+                  unit, block, dimension.range->Extent())),
+          base::DiagMessage(
+              "an array passed to a DPI-C import holds another number of "
+              "elements than its formal declares")
+              .TakeText());
+    } else {
+      block.AppendStmt(
+          mir::ExprStmt{
+              .expr = block.Add(
+                  mir::MakeBuiltinCall(
+                      unit, block.Body(),
+                      support::BuiltinFn::kDpiOpenArrayAppendSubarray,
+                      storage(block),
+                      {mir::BuildMachineIntLiteral(
+                           unit, block, static_cast<std::int64_t>(d) + 1),
+                       count},
+                      unit.builtins.void_type))});
+    }
+  }
+  if (std::ranges::none_of(dimensions.subspan(d + 1), sized_at_run_time)) {
+    return;
+  }
+  ForEachElement(
+      unit, frame, dimension, sv, support::Mutability::kReadOnly,
+      [&](const WalkFrame& body, const PlaceIn& element) {
+        StateSubarrays(unit, body, storage, dimensions, d + 1, element);
+      });
+}
+
 // Storage for the elements of an open array's actual, each of the C type
 // `element`, which the call frame holds for one foreign call: under the
-// unpacked dimensions `ranges` states, built clear, and the address of its
-// first element, where the call converts the actual in and back out.
+// dimensions of the actual at `sv`, built clear, and the address of its first
+// element, where the call converts the actual in and back out.
 struct OpenArrayStorage {
   mir::LocalId storage;
   mir::TypeId storage_type;
@@ -673,9 +823,14 @@ struct OpenArrayStorage {
 
 auto DeclareOpenArrayStorage(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
-    mir::TypeId element, mir::ExprId ranges, PackedPart packed)
-    -> OpenArrayStorage {
+    mir::TypeId element, std::span<const OpenDimension> dimensions,
+    PackedPart packed, const PlaceIn& sv) -> OpenArrayStorage {
   mir::Builder block = frame.Builder();
+  std::vector<mir::DimensionRange> ranges;
+  ranges.reserve(dimensions.size());
+  for (const OpenDimension& dimension : dimensions) {
+    ranges.push_back(StatedRange(unit, block, dimension));
+  }
   const mir::TypeId storage_type = mir::LibraryTypeOf(
       unit.types, support::LibraryDecl::kDpiOpenArray, element);
   const auto layout_of = [&](support::BuiltinFn fn) {
@@ -692,100 +847,31 @@ auto DeclareOpenArrayStorage(
                   mir::CallExpr{
                       .callee = mir::Construct{},
                       .arguments =
-                          {ranges, layout_of(support::BuiltinFn::kSizeOf),
+                          {mir::BuildDimensionRanges(unit, block, ranges),
+                           layout_of(support::BuiltinFn::kSizeOf),
                            layout_of(support::BuiltinFn::kAlignOf),
                            mir::BuildMachineIntLiteral(
                                unit, block, packed.width),
                            BuildMachineBool(unit, block, packed.four_state),
                            BuildMachineBool(unit, block, packed.canonical)}},
               .type = storage_type}));
+  const PlaceIn storage_place = [storage, storage_type](mir::Builder in) {
+    return in.LocalPlace(storage, storage_type);
+  };
+  StateSubarrays(unit, frame, storage_place, dimensions, 0, sv);
   const mir::TypeId data_type = mir::BorrowedPointerTo(
       unit.types, element, support::Mutability::kMutable);
   const mir::LocalId data = DeclareLocal(
       frame,
       block.Add(
-          mir::Expr{
-              .data =
-                  mir::CallExpr{
-                      .callee =
-                          mir::Direct{
-                              .target = support::BuiltinFn::kDpiOpenArrayData,
-                              .receiver =
-                                  block.LocalPlace(storage, storage_type)},
-                      .arguments = {}},
-              .type = data_type}));
+          mir::MakeBuiltinCall(
+              unit, block.Body(), support::BuiltinFn::kDpiOpenArrayAllocate,
+              storage_place(block), {}, data_type)));
   return OpenArrayStorage{
       .storage = storage,
       .storage_type = storage_type,
       .data = data,
       .data_type = data_type};
-}
-
-// `pointer` at the type a formal is declared with, where the two name the
-// same storage as another pointee or a read-only one.
-auto AtFormalType(mir::Builder block, mir::ExprId pointer, mir::TypeId formal)
-    -> mir::ExprId {
-  if (block.Get(pointer).type == formal) return pointer;
-  return block.Add(
-      mir::Expr{.data = mir::CastExpr{.operand = pointer}, .type = formal});
-}
-
-// One unpacked dimension of the actual an open array formal takes (LRM
-// 35.5.6.1), outermost first: the array it indexes and that array's element,
-// the range it reports (Annex H.7.6) -- the formal's where the formal sizes
-// it, the actual's where the actual's type does -- and, where the program
-// fixes its size while it runs, a local holding that size as the call finds
-// it along element 0 of every dimension above.
-struct OpenDimension {
-  mir::TypeId array;
-  mir::TypeId element;
-  std::optional<support::DpiRange> range;
-  std::optional<mir::LocalId> measured;
-};
-
-// How many elements the dimension holds as the open array reports it.
-auto ReportedExtent(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    const OpenDimension& dimension) -> mir::ExprId {
-  if (dimension.range.has_value()) {
-    return mir::BuildMachineIntLiteral(unit, block, dimension.range->Extent());
-  }
-  return block.ReadLocal(*dimension.measured, unit.builtins.machine_int64);
-}
-
-// The range the dimension reports (LRM 20.7, Annex H.7.6): the declared one
-// where a declaration sizes it, and otherwise from 0 upward over the elements
-// it holds, which an array sized at run time runs at every size, none included.
-auto ReportedRange(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    const OpenDimension& dimension) -> mir::DimensionRange {
-  if (dimension.range.has_value()) {
-    return mir::DimensionRange{
-        .left = mir::BuildMachineIntLiteral(unit, block, dimension.range->left),
-        .right =
-            mir::BuildMachineIntLiteral(unit, block, dimension.range->right),
-        .direction = dimension.range->Direction()};
-  }
-  return mir::DimensionRange{
-      .left = mir::BuildMachineIntLiteral(unit, block, 0),
-      .right = mir::BuildMachineIntBinary(
-          unit, block, mir::BinaryOp::kSub,
-          ReportedExtent(unit, block, dimension),
-          mir::BuildMachineIntLiteral(unit, block, 1)),
-      .direction = support::RangeDirection::kAscending};
-}
-
-// How many elements the actual's array at this dimension holds along element 0
-// of every dimension above.
-auto ActualExtent(
-    const mir::CompilationUnit& unit, mir::Builder block,
-    const OpenDimension& dimension) -> mir::ExprId {
-  if (dimension.measured.has_value()) {
-    return block.ReadLocal(*dimension.measured, unit.builtins.machine_int64);
-  }
-  return mir::BuildMachineCount(
-      unit, block,
-      unit.types.Get(dimension.array).Get<mir::UnpackedArrayType>().count);
 }
 
 // The elements of an actual crossing to an open array formal (LRM Annex
@@ -800,11 +886,7 @@ struct OpenArrayCrossing {
 
 // Walks the actual held at `sv`, from dimension `d` down, converting each
 // element and its place in `crossing`'s storage, whose position the local
-// `position` counts. Toward the representation, an array whose size the
-// program fixes while it runs is held to the extent the open array reports
-// first, which an array of such arrays meets only where each is as long as the
-// first (LRM 7.7), and a formal sizing the dimension only where the actual
-// holds as many.
+// `position` counts.
 void WalkOpenArray(
     const Conversion& conversion, const WalkFrame& frame,
     const OpenArrayCrossing& crossing, const support::DpiElement& element,
@@ -837,60 +919,20 @@ void WalkOpenArray(
             mir::BuildMachineIntLiteral(unit, block, 1)));
     return;
   }
-  const OpenDimension& dimension = crossing.dimensions[d];
-  const bool held_to_extent =
-      dimension.measured.has_value() && (d > 0 || dimension.range.has_value());
-  // Only an actual crossing into the representation is held to the extent;
-  // the way back writes the shape it crossed at.
-  const bool crossing_in = std::visit(
-      Overloaded{
-          [](const IntoRepresentation&) { return true; },
-          [](const BackToValue&) { return false; }},
-      conversion.toward);
-  if (crossing_in && held_to_extent) {
-    mir::AppendRunTimeCheck(
-        unit, block,
-        mir::BuildMachineIntComparison(
-            unit, block, mir::BinaryOp::kEquality,
-            ElementCount(unit, block, dimension.array, sv(block)),
-            ReportedExtent(unit, block, dimension)),
-        dimension.range.has_value()
-            ? base::DiagMessage(
-                  "an array passed to a DPI-C import holds another number "
-                  "of elements than its formal declares")
-                  .TakeText()
-            : base::DiagMessage(
-                  "an array passed to an open array of a DPI-C import "
-                  "holds arrays of different sizes in one dimension")
-                  .TakeText());
-  }
-  const bool descends = dimension.range.has_value() &&
-                        support::IsDescending(dimension.range->Direction());
-  const support::Mutability access = SvAccess(conversion.toward);
-  ForEachPosition(
-      unit, frame, ReportedExtent(unit, block, dimension),
-      [&](const WalkFrame& body, mir::LocalId at) {
+  ForEachElement(
+      unit, frame, crossing.dimensions[d], sv, SvAccess(conversion.toward),
+      [&](const WalkFrame& body, const PlaceIn& below) {
         WalkOpenArray(
-            conversion, body, crossing, element, d + 1,
-            [&unit, sv, at, machine, descends, dimension,
-             access](mir::Builder in) {
-              return UncheckedElement(
-                  unit, in, sv(in),
-                  PositionOfIndex(
-                      unit, in, descends, in.ReadLocal(at, machine),
-                      ReportedExtent(unit, in, dimension)),
-                  dimension.element, access);
-            },
-            position);
+            conversion, body, crossing, element, d + 1, below, position);
       });
 }
 
 // Builds the crossing of the actual held in the local `actual`, of
 // `actual_type`, to an open array formal: the dimensions it reports, the
 // storage, and the actual converted into it. Each unsized dimension reports
-// the actual's own range -- the one its type declares, and for a dynamic
-// array or a queue `[0:size-1]` at the call (LRM 20.7) -- and a sized one the
-// formal's (Annex H.7.6).
+// the actual's own range -- the one its type declares, and for dynamic arrays
+// or queues the one their sizes at the call give (LRM 20.7) -- and a sized one
+// the formal's (Annex H.7.6).
 auto CrossToOpenArray(
     UnitLowerer& unit_lowerer, const WalkFrame& frame,
     const hir::DpiParamAbi& param, const support::DpiByHandle& handle,
@@ -898,7 +940,6 @@ auto CrossToOpenArray(
     -> OpenArrayCrossing {
   mir::CompilationUnit& unit = unit_lowerer.Unit();
   const hir::TypePool& hir_types = unit_lowerer.Hir().types;
-  const mir::TypeId machine = unit.builtins.machine_int64;
   mir::Builder block = frame.Builder();
 
   std::vector<OpenDimension> dimensions;
@@ -906,8 +947,7 @@ auto CrossToOpenArray(
   mir::TypeId cursor = actual_type;
   for (const std::optional<support::DpiRange>& declared : handle.unpacked) {
     const mir::Type& layer = unit.types.Get(cursor);
-    OpenDimension dimension{
-        .array = cursor, .element = {}, .range = declared, .measured = {}};
+    OpenDimension dimension{.array = cursor, .element = {}, .range = declared};
     if (const auto* fixed =
             hir_types.Get(hir_cursor).As<hir::UnpackedArrayType>()) {
       dimension.element = layer.Get<mir::UnpackedArrayType>().element_type;
@@ -924,39 +964,6 @@ auto CrossToOpenArray(
       } else {
         hir_cursor = run_time_sized.Get<hir::QueueType>().element_type;
       }
-      // Reached only where element 0 of every dimension above exists, so
-      // every dimension below an empty one holds none.
-      if (dimensions.empty()) {
-        dimension.measured = DeclareLocal(
-            frame,
-            ElementCount(
-                unit, block, cursor, block.LocalPlace(actual, actual_type)));
-      } else {
-        dimension.measured =
-            DeclareLocal(frame, mir::BuildMachineIntLiteral(unit, block, 0));
-        mir::ExprId above = mir::BuildMachineIntLiteral(unit, block, 1);
-        for (const OpenDimension& outer : dimensions) {
-          above = mir::BuildMachineIntBinary(
-              unit, block, mir::BinaryOp::kMul, above,
-              ActualExtent(unit, block, outer));
-        }
-        mir::Block first;
-        mir::Builder in = block.Into(first);
-        mir::ExprId path = in.LocalPlace(actual, actual_type);
-        for (const OpenDimension& outer : dimensions) {
-          path = UncheckedElement(
-              unit, in, path, mir::BuildMachineIntLiteral(unit, in, 0),
-              outer.element, support::Mutability::kReadOnly);
-        }
-        Store(
-            unit, in, in.LocalPlace(*dimension.measured, machine),
-            ElementCount(unit, in, cursor, path));
-        block.AppendIfThen(
-            mir::BuildMachineIntComparison(
-                unit, block, mir::BinaryOp::kGreaterThan, above,
-                mir::BuildMachineIntLiteral(unit, block, 0)),
-            std::move(first));
-      }
     } else {
       throw InternalError(
           "CrossToOpenArray: the actual of an open-array formal has fewer "
@@ -965,12 +972,6 @@ auto CrossToOpenArray(
     }
     cursor = dimension.element;
     dimensions.push_back(dimension);
-  }
-
-  std::vector<mir::DimensionRange> ranges;
-  ranges.reserve(dimensions.size());
-  for (const OpenDimension& dimension : dimensions) {
-    ranges.push_back(ReportedRange(unit, block, dimension));
   }
 
   // An element whose formal leaves its packed dimension unsized takes the
@@ -982,10 +983,13 @@ auto CrossToOpenArray(
                               : std::nullopt;
   const mir::TypeId element =
       RepresentationType(unit_lowerer, param.representation, actual_width);
+  const PlaceIn sv = [actual, actual_type](mir::Builder in) {
+    return in.LocalPlace(actual, actual_type);
+  };
   OpenArrayCrossing crossing{
       .storage = DeclareOpenArrayStorage(
-          unit, frame, element, mir::BuildDimensionRanges(unit, block, ranges),
-          PackedPartOf(param.representation.element, sv_element)),
+          unit, frame, element, dimensions,
+          PackedPartOf(param.representation.element, sv_element), sv),
       .element = element,
       .sv_element = cursor,
       .dimensions = std::move(dimensions)};
@@ -993,10 +997,7 @@ auto CrossToOpenArray(
       Conversion{
           .unit_lowerer = &unit_lowerer,
           .toward = IntoRepresentation{.hold = ForeignHold::kForTheCall}},
-      frame, crossing, param.representation.element, 0,
-      [actual, actual_type](mir::Builder in) {
-        return in.LocalPlace(actual, actual_type);
-      },
+      frame, crossing, param.representation.element, 0, sv,
       DeclareLocal(frame, mir::BuildMachineIntLiteral(unit, block, 0)));
   return crossing;
 }
@@ -1091,15 +1092,14 @@ auto LowerForeignImportDirect(
       unit, block, call_id, import.ret_abi, result_type);
 }
 
-// Populates `closure`'s body with the DPI import boundary: each actual in the
-// C representation of its formal -- passed by value, or held where the foreign
-// call reaches it by pointer or by handle -- then the foreign call, then each
-// writeback direction's representation converted back into its actual. A
-// valued call captures its result in a temp, returned so the caller converts
-// it after the writebacks; a void call (including a task, whose foreign
-// symbol's disable-ack `int` is discarded) is a bare statement and returns no
-// temp. Shared by the function and task import lowerings, which differ only in
-// what they wrap the finished boundary in.
+// Appends the DPI import boundary to the block `cframe` is lowering: each
+// actual in the C representation of its formal -- passed by value, or held
+// where the foreign call reaches it by pointer or by handle -- then the foreign
+// call, then each writeback direction's representation converted back into its
+// actual. Answers the local holding what the foreign side returned, which a
+// function's value is converted from after the writebacks, or nothing where it
+// returned nothing. Shared by the function and task import lowerings, which
+// differ only in what they wrap the finished boundary in.
 template <ExprLowerer Lowerer>
 auto PopulateForeignImportBoundary(
     Lowerer& lowerer, const WalkFrame& cframe, const hir::CallExpr& c,
@@ -1314,10 +1314,7 @@ auto PopulateForeignImportBoundary(
   // what the protocol asks of it.
   std::optional<mir::LocalId> ret_temp;
   if (call_type != unit.builtins.void_type) {
-    ret_temp = cframe.bindings->DeclareAnonymous(call_type);
-    body.AppendStmt(
-        mir::LocalDeclStmt{
-            .target = *ret_temp, .init = body.Add(std::move(foreign_call))});
+    ret_temp = DeclareLocal(cframe, body.Add(std::move(foreign_call)));
   } else {
     body.AppendStmt(mir::ExprStmt{.expr = body.Add(std::move(foreign_call))});
   }
@@ -1333,54 +1330,135 @@ auto PopulateForeignImportBoundary(
 
   // What the foreign frame left for its return is settled where it has just
   // returned and its evidence is still in hand: LRM 35.9 items b and c, and a
-  // control task it asked for through VPI (LRM 38.4). Only a `context` import
-  // may reach an exported subroutine or VPI (LRM 35.5.3), and a plain one that
-  // reaches an export is refused there, so a plain import's boundary has
-  // nothing to settle.
-  if (import.is_context) {
-    if (import.is_task) {
-      AppendRuntimeEffectStmt(
-          unit_lowerer, body, support::BuiltinFn::kContextImportTaskReturned,
-          {body.ReadLocal(*ret_temp, call_type)});
-    } else {
-      AppendRuntimeEffectStmt(
-          unit_lowerer, body,
-          support::BuiltinFn::kContextImportFunctionReturned, {});
-    }
+  // control task it asked for through VPI (LRM 38.4). Every imported task's
+  // return says whether a disable ended it (item b). Only a `context` import
+  // may reach an exported subroutine or ask for a control task (LRM 35.5.3),
+  // and a plain one that reaches an export is refused there. The VPI routines
+  // a plain import may call (Annex H.9.5) leave nothing for its return, so a
+  // plain function's boundary has nothing to settle.
+  if (import.is_task) {
+    AppendRuntimeEffectStmt(
+        unit_lowerer, body,
+        import.is_context ? support::BuiltinFn::kContextImportTaskReturned
+                          : support::BuiltinFn::kImportTaskReturned,
+        {body.ReadLocal(*ret_temp, call_type)});
+  } else if (import.is_context) {
+    AppendRuntimeEffectStmt(
+        unit_lowerer, body, support::BuiltinFn::kContextImportFunctionReturned,
+        {});
   }
 
   return ret_temp;
 }
 
-// The scope a `context` import makes current (LRM 35.5.3): the instantiated
-// scope of its own declaration, as the call reaches it. A declaration in a
-// namespace that is never instantiated -- a package or `$unit` scope -- has
-// none, and enters a null one rather than leaving the call to report an
-// enclosing chain entry that is not its declaration's.
+// How a call reaches the scope declaring the import where it names it through a
+// virtual interface (LRM 25.9), and null where it does not.
+[[nodiscard]] auto DeclaringScopeHeld(const hir::ForeignImportRef& ref)
+    -> const hir::InterfaceInstanceAccessExpr* {
+  if (!ref.declaring_scope.has_value()) return nullptr;
+  const auto* published =
+      std::get_if<hir::PublishedDeclaringScope>(&*ref.declaring_scope);
+  return published == nullptr ? nullptr
+                              : std::get_if<hir::InterfaceInstanceAccessExpr>(
+                                    &published->receiver);
+}
+
+// Evaluates, in the block `frame` is lowering, the virtual interface a call
+// names its import through, where it does, and answers the frame to lower the
+// rest of the call through: the scope is reached for the extent and for each
+// default left to it, and each names the one value, as the source evaluates
+// the virtual interface once. Using one that holds null is an error whatever
+// the import is (LRM 25.9), so a call that reaches the scope for nothing else
+// is checked here. `bound` holds what the frame answered names, and outlives
+// it.
 template <ExprLowerer Lowerer>
-auto BuildDeclaringScopeExpr(
+auto BindDeclaringScope(
     Lowerer& lowerer, const WalkFrame& frame,
+    const hir::ForeignImportDecl& import, const hir::ForeignImportRef& ref,
+    std::vector<BoundExpr>& bound) -> diag::Result<WalkFrame> {
+  const hir::InterfaceInstanceAccessExpr* held = DeclaringScopeHeld(ref);
+  if (held == nullptr) return frame;
+  if constexpr (std::same_as<Lowerer, ProcessLowerer>) {
+    auto saved = lowerer.SaveValues(std::span(&held->handle, 1), frame);
+    if (!saved) return std::unexpected(std::move(saved.error()));
+    bound = *std::move(saved);
+    std::ranges::copy(frame.bound_exprs, std::back_inserter(bound));
+    const WalkFrame rest = frame.WithBoundExprs(bound);
+    if (!import.is_context) {
+      auto object = HeldInterfaceObject(lowerer, rest, *held);
+      if (!object) return std::unexpected(std::move(object.error()));
+      rest.Builder().AppendStmt(mir::ExprStmt{.expr = *object});
+    }
+    return rest;
+  } else {
+    throw InternalError(
+        "BindDeclaringScope: only a procedural statement names a component "
+        "through a virtual interface (LRM 25.9) -- please report this as a "
+        "bug");
+  }
+}
+
+// Makes the scope declaring a `context` import current (LRM 35.5.3), as the
+// call reaches it: the instance where the declaration is an instance's, and the
+// package or `$unit` scope itself where it stands in one (LRM Annex H.9.2),
+// which the run knows by what it states of itself, having no object.
+template <ExprLowerer Lowerer>
+auto EnterDeclaringScope(
+    Lowerer& lowerer, const WalkFrame& frame, bool is_task,
     const std::optional<hir::ImportDeclaringScope>& declaring_scope)
-    -> diag::Result<mir::ExprId> {
-  mir::CompilationUnit& unit = lowerer.Owner().Unit();
+    -> diag::Result<void> {
+  if (!declaring_scope.has_value()) {
+    throw InternalError(
+        "EnterDeclaringScope: a call of a `context` import names no scope "
+        "declaring it -- please report this as a bug");
+  }
+  UnitLowerer& unit_lowerer = lowerer.Owner();
+  mir::CompilationUnit& unit = unit_lowerer.Unit();
   mir::Builder block = frame.Builder();
-  const auto none = [&] {
-    return block.Add(
-        mir::Expr{.data = mir::NullLiteral{}, .type = unit.builtins.scope_ptr});
+  const auto enter = [&](support::BuiltinFn entry,
+                         mir::ExprId scope) -> diag::Result<void> {
+    AppendRuntimeEffectStmt(
+        unit_lowerer, block, entry,
+        {scope, BuildMachineBool(unit, block, is_task)});
+    return {};
   };
-  if (!declaring_scope.has_value()) return none();
   return std::visit(
       Overloaded{
-          [&](const hir::OwnDeclaringScope& own) -> diag::Result<mir::ExprId> {
-            return BuildEnclosingScopeReceiver(
-                frame, unit, mir::EnclosingHops{.value = own.hops.value});
+          [&](const hir::OwnDeclaringScope& own) {
+            return enter(
+                support::BuiltinFn::kEnterDpiScope,
+                BuildEnclosingScopeReceiver(
+                    frame, unit, mir::EnclosingHops{.value = own.hops.value}));
           },
-          [&](const hir::PublishedDeclaringScope& published)
-              -> diag::Result<mir::ExprId> {
-            return ScopeAtRouteEnd(lowerer, frame, published.receiver.id);
+          [&](const hir::PublishedDeclaringScope& published) {
+            return std::visit(
+                Overloaded{
+                    [&](const hir::RoutedObjectRef& routed) {
+                      return enter(
+                          support::BuiltinFn::kEnterDpiScope,
+                          ScopeAtRouteEnd(lowerer, frame, routed.id));
+                    },
+                    [&](const hir::InterfaceInstanceAccessExpr& held)
+                        -> diag::Result<void> {
+                      auto object = HeldInterfaceObject(lowerer, frame, held);
+                      if (!object) {
+                        return std::unexpected(std::move(object.error()));
+                      }
+                      return enter(
+                          support::BuiltinFn::kEnterDpiScope,
+                          ObjectAs(block, *object, unit.builtins.scope_ptr));
+                    }},
+                published.receiver);
           },
-          [&](const hir::NamespaceDeclaringScope&)
-              -> diag::Result<mir::ExprId> { return none(); }},
+          [&](const hir::NamespaceDeclaringScope& space) {
+            return enter(
+                support::BuiltinFn::kEnterNamespaceDpiScope,
+                BuildNamespaceDeclarationsRead(
+                    unit, block,
+                    unit_lowerer.Hir()
+                        .namespaces.KeyOf(space.owner)
+                        .unit_name));
+          }},
       *declaring_scope);
 }
 
@@ -1392,24 +1470,21 @@ auto BuildDeclaringScopeExpr(
 //
 // Only a `context` import may reach an exported subroutine (LRM 35.5.3), so it
 // is the only one whose execution the standard lets be told to stop while the
-// foreign side holds it; a plain import that reaches one anyway is refused
-// there, and its execution leaves at its next suspension. The extent is
-// therefore also where that is answered for: the
-// foreign frame's own obligation is checked where it returns, and this
+// foreign side holds it. The extent is therefore also where that is answered
+// for: the foreign frame's own obligation is checked where it returns, and this
 // execution leaves if it has been told to, which is the point it regains
 // control at when the foreign side consumed no simulation time and suspended
 // nothing.
 template <ExprLowerer Lowerer>
 auto CloseDpiScopeExtent(
     Lowerer& lowerer, const WalkFrame& frame, mir::Block&& boundary,
+    bool is_task,
     const std::optional<hir::ImportDeclaringScope>& declaring_scope)
     -> diag::Result<void> {
   UnitLowerer& unit_lowerer = lowerer.Owner();
   mir::Builder block = frame.Builder();
-  auto entered = BuildDeclaringScopeExpr(lowerer, frame, declaring_scope);
-  if (!entered) return std::unexpected(std::move(entered.error()));
-  AppendRuntimeEffectStmt(
-      unit_lowerer, block, support::BuiltinFn::kEnterDpiScope, {*entered});
+  auto entered = EnterDeclaringScope(lowerer, frame, is_task, declaring_scope);
+  if (!entered) return entered;
 
   mir::Block cleanup;
   AppendRuntimeEffectStmt(
@@ -1423,35 +1498,39 @@ auto CloseDpiScopeExtent(
 }
 
 // Whether crossing the boundary takes statements rather than one expression.
-// Two things ask for them. An actual not passed by value is held in storage
-// of its own, made before the call and read back after it. And a context
-// import (LRM 35.5.3) may call back into SystemVerilog, so the scope the
-// callback resolves against is pushed before the call and popped after. A
-// default the call leaves to the scope is evaluated from what the call holds
-// for the formals before it. None of that fits in an expression, while a call
-// with no actual and no callback to arrange is one.
+// Four things ask for them. An actual not passed by value is held in storage
+// of its own, made before the call and read back after it. A context import
+// (LRM 35.5.3) may call back into SystemVerilog, so the scope the callback
+// resolves against is pushed before the call and popped after. A default the
+// call leaves to the scope is evaluated from what the call holds for the
+// formals before it. And a virtual interface the call is made through is
+// evaluated and checked ahead of the call (LRM 25.9). None of that fits in an
+// expression, while a call asking for none of it is one.
 //
-// Settled from the declaration, before the first actual is lowered, because an
-// expression belongs to the block it was lowered into and cannot move after.
+// Settled before the first actual is lowered, because an expression belongs to
+// the block it was lowered into and cannot move after.
 [[nodiscard]] auto BoundaryTakesStatements(
-    const hir::ForeignImportDecl& import, bool omits_any) -> bool {
-  return import.is_context || omits_any ||
+    const hir::ForeignImportDecl& import, const hir::ForeignImportRef& ref,
+    bool omits_any) -> bool {
+  return import.is_context || omits_any || DeclaringScopeHeld(ref) != nullptr ||
          !std::ranges::all_of(import.params, PassedByValue);
 }
 
-// The function import call whose boundary takes statements and whose foreign
-// side hands a value back: the steps convert, call, and convert the result,
-// and the block expression yields it.
+// Fills `steps` with a function import call whose boundary takes statements:
+// convert, call, convert the result. Answers the result, which lies in that
+// block, or nothing where the function returns none.
 template <ExprLowerer Lowerer>
-auto LowerForeignImportSequenced(
-    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
+auto PopulateForeignImportSteps(
+    Lowerer& lowerer, BlockBuilder& steps, const hir::CallExpr& c,
     const hir::ForeignImportDecl& import, const hir::ForeignImportRef& ref,
-    mir::TypeId result_type) -> diag::Result<mir::Expr> {
+    mir::TypeId result_type) -> diag::Result<std::optional<mir::ExprId>> {
   auto& unit_lowerer = lowerer.Owner();
   auto& unit = unit_lowerer.Unit();
 
-  BlockBuilder steps(frame);
-  const WalkFrame& cframe = steps.Frame();
+  std::vector<BoundExpr> bound;
+  auto reached = BindDeclaringScope(lowerer, steps.Frame(), import, ref, bound);
+  if (!reached) return std::unexpected(std::move(reached.error()));
+  const WalkFrame& cframe = *reached;
 
   // LRM 35.5.3 instruments a call only where the import is `context`, so a
   // plain import's boundary is the sequence itself and stands inside no extent.
@@ -1463,31 +1542,49 @@ auto LowerForeignImportSequenced(
       PopulateForeignImportBoundary(lowerer, bframe, c, import, ref);
   if (!ret_temp) return std::unexpected(std::move(ret_temp.error()));
 
-  if (!ret_temp->has_value()) {
-    throw InternalError(
-        "LowerForeignImportSequenced: a boundary that returns nothing has no "
-        "expression to stand as -- please report this as a bug");
+  std::optional<mir::ExprId> result;
+  if (ret_temp->has_value()) {
+    mir::Builder body = bframe.Builder();
+    const mir::ExprId returned = body.LocalPlace(
+        **ret_temp, ScalarRepresentationType(unit, import.ret_abi));
+    result = body.Add(FromScalarRepresentation(
+        unit, body, returned, import.ret_abi, result_type));
+    if (import.is_context) {
+      // The value is settled inside the extent and read after it, so the
+      // binding holding it is declared ahead of the extent.
+      const mir::LocalId kept = DeclareLocal(
+          cframe, steps.Body().Add(
+                      BuildDefaultValueExpr(unit, steps.Body(), result_type)));
+      Store(unit, body, body.LocalPlace(kept, result_type), *result);
+      result = steps.Body().LocalPlace(kept, result_type);
+    }
   }
-  mir::Builder body = bframe.Builder();
-  const mir::ExprId ret_ref = body.LocalPlace(
-      **ret_temp, ScalarRepresentationType(unit, import.ret_abi));
-  const mir::ExprId result_id = body.Add(FromScalarRepresentation(
-      unit, body, ret_ref, import.ret_abi, result_type));
-  if (!import.is_context) return steps.Build(result_id);
+  if (import.is_context) {
+    auto closed = CloseDpiScopeExtent(
+        lowerer, cframe, std::move(extent_body), false, ref.declaring_scope);
+    if (!closed) return std::unexpected(std::move(closed.error()));
+  }
+  return result;
+}
 
-  // The value is settled inside the extent and read after it, so the binding
-  // holding it is declared ahead of the extent rather than within it.
-  const mir::LocalId result = cframe.bindings->DeclareAnonymous(result_type);
-  steps.Body().AppendStmt(
-      mir::LocalDeclStmt{
-          .target = result,
-          .init = steps.Body().Add(
-              BuildDefaultValueExpr(unit, steps.Body(), result_type))});
-  Store(unit, body, body.LocalPlace(result, result_type), result_id);
-  auto closed = CloseDpiScopeExtent(
-      lowerer, cframe, std::move(extent_body), ref.declaring_scope);
-  if (!closed) return std::unexpected(std::move(closed.error()));
-  return steps.Build(steps.Body().LocalPlace(result, result_type));
+// That call as an expression. One returning nothing yields the empty product,
+// as a call of any subroutine completing with no value does, since a place that
+// takes an expression, the step of a `for` loop (LRM 12.7.1), takes a call of
+// a void function too.
+template <ExprLowerer Lowerer>
+auto LowerForeignImportSequenced(
+    Lowerer& lowerer, WalkFrame frame, const hir::CallExpr& c,
+    const hir::ForeignImportDecl& import, const hir::ForeignImportRef& ref,
+    mir::TypeId result_type) -> diag::Result<mir::Expr> {
+  BlockBuilder steps(frame);
+  auto result =
+      PopulateForeignImportSteps(lowerer, steps, c, import, ref, result_type);
+  if (!result) return std::unexpected(std::move(result.error()));
+  if (result->has_value()) return steps.Build(**result);
+  return steps.Build(steps.Body().Add(
+      mir::Expr{
+          .data = mir::CompositeExpr{.parts = {}},
+          .type = CompletionPayloadType(lowerer.Owner().Unit(), {})}));
 }
 
 // The task import call (LRM 35.5.2): a task has no SV return, so the call
@@ -1514,6 +1611,11 @@ auto LowerForeignImportTask(
   auto& unit = unit_lowerer.Unit();
   ClosureBuilder outer(unit, frame, support::ClosureKind::kFnOnce);
 
+  std::vector<BoundExpr> bound;
+  auto reached = BindDeclaringScope(lowerer, outer.Frame(), import, ref, bound);
+  if (!reached) return std::unexpected(std::move(reached.error()));
+  const WalkFrame& cframe = *reached;
+
   // What hands control to the foreign side here is the stop at the call's
   // wait, not the call inside the fiber: the scope has to be current before
   // the native stack is entered and still current when the fiber resumes, so
@@ -1522,7 +1624,7 @@ auto LowerForeignImportTask(
   // it captures resolve against one arena.
   mir::Block extent_body;
   const WalkFrame stop_frame =
-      import.is_context ? outer.Frame().WithBlock(&extent_body) : outer.Frame();
+      import.is_context ? cframe.WithBlock(&extent_body) : cframe;
 
   ClosureBuilder fiber_body(unit, stop_frame, support::ClosureKind::kFn);
   auto ret_temp = PopulateForeignImportBoundary(
@@ -1551,8 +1653,13 @@ auto LowerForeignImportTask(
   body.AppendStmt(BuildStopStmt(unit_lowerer, stop_frame, call_id));
   if (import.is_context) {
     auto closed = CloseDpiScopeExtent(
-        lowerer, outer.Frame(), std::move(extent_body), ref.declaring_scope);
+        lowerer, cframe, std::move(extent_body), true, ref.declaring_scope);
     if (!closed) return std::unexpected(std::move(closed.error()));
+  } else {
+    // No exported subroutine ran inside a plain task's call, and what the task
+    // returned may still have ended the run (LRM 35.9 item b).
+    AppendRuntimeEffectStmt(
+        unit_lowerer, body, support::BuiltinFn::kTakeDepartureIfDue, {});
   }
   return outer.BuildCallOnce();
 }
@@ -1626,7 +1733,7 @@ auto LowerForeignImportCall(
     return LowerForeignImportTask(lowerer, frame, c, import, ref);
   }
   if (BoundaryTakesStatements(
-          import, OmitsAny(lowerer.HirExprs(), RequiredOperands(c)))) {
+          import, ref, OmitsAny(lowerer.HirExprs(), RequiredOperands(c)))) {
     return LowerForeignImportSequenced(
         lowerer, frame, c, import, ref, result_type);
   }
@@ -1655,28 +1762,16 @@ auto LowerForeignImportCallStmtForm(
   // consumes. A boundary taking no statements is the foreign call itself.
   if (import.is_task || ReturnsValue(import) ||
       !BoundaryTakesStatements(
-          import, OmitsAny(lowerer.HirExprs(), RequiredOperands(c)))) {
+          import, ref, OmitsAny(lowerer.HirExprs(), RequiredOperands(c)))) {
     return std::nullopt;
   }
 
   BlockBuilder steps(frame);
-  const WalkFrame& cframe = steps.Frame();
-
-  mir::Block extent_body;
-  const WalkFrame bframe =
-      import.is_context ? cframe.WithBlock(&extent_body) : cframe;
-
-  auto crossed = PopulateForeignImportBoundary(lowerer, bframe, c, import, ref);
+  auto crossed = PopulateForeignImportSteps(
+      lowerer, steps, c, import, ref,
+      lowerer.Owner().Unit().builtins.void_type);
   if (!crossed) {
     return diag::Result<mir::Stmt>{std::unexpected(std::move(crossed.error()))};
-  }
-  if (import.is_context) {
-    auto closed = CloseDpiScopeExtent(
-        lowerer, cframe, std::move(extent_body), ref.declaring_scope);
-    if (!closed) {
-      return diag::Result<mir::Stmt>{
-          std::unexpected(std::move(closed.error()))};
-    }
   }
   mir::Stmt stmt = steps.BuildStatement();
   stmt.label = label;
@@ -1691,8 +1786,9 @@ auto LowerForeignImportCallStmtForm(
 // it is received -- and consumes it. Only the release of the whole stack once
 // the run is over, which receiving raises again, passes through it. Whether a
 // departure is due is answered again where control comes back to the design --
-// at once at a `context` import's boundary, and after a plain import at the
-// execution's next suspension -- so landing it here loses nothing.
+// at once at the boundary of a `context` import or of any imported task, and
+// after a plain function at the execution's next suspension -- so landing it
+// here loses nothing.
 void CloseForeignCallerRegion(
     mir::CompilationUnit& unit, CallableBindings& bindings, mir::Builder block,
     mir::Block&& body) {
@@ -1707,7 +1803,7 @@ void CloseForeignCallerRegion(
 
 // Appends the return a foreign caller reaches where the call's region landed
 // a departure or an error instead of answering. An exported name states it
-// from the kind of subroutine it is and what its result crosses as, so its
+// from whether it is a task and what its result crosses as, so its
 // symbol and its entry answer alike. A task always returns the protocol's int
 // (LRM 35.8), which the runtime answers -- and never hands back where the
 // execution ended the run -- so a task's two ways out meet here, and a
@@ -1716,33 +1812,25 @@ void CloseForeignCallerRegion(
 // zero of its result's C type, which needs no SystemVerilog type to state and,
 // for a string, no storage to keep.
 void ReturnTheFallbackAnswer(
-    UnitLowerer& module, mir::Builder block, hir::SubroutineKind kind,
+    UnitLowerer& module, mir::Builder block, bool is_task,
     support::DpiScalarAbi ret_abi) {
   mir::CompilationUnit& unit = module.Unit();
-  switch (kind) {
-    case hir::SubroutineKind::kTask:
-      block.AppendStmt(
-          mir::ReturnStmt{
-              .value = block.Add(
-                  mir::Expr{
-                      .data =
-                          mir::CallExpr{
-                              .callee =
-                                  mir::Direct{
-                                      .target = support::BuiltinFn::
-                                          kExportedTaskReturnValue},
-                              .arguments = {block.Add(
-                                  BuildCurrentRuntimeCallExpr(module.Unit()))}},
-                      .type =
-                          ForeignBoundaryReturnType(unit, ret_abi, true)})});
-      return;
-    case hir::SubroutineKind::kFunction:
-      break;
-    case hir::SubroutineKind::kConstraintBlock:
-    case hir::SubroutineKind::kStaticConstraintBlock:
-      throw InternalError(
-          "ReturnTheFallbackAnswer: only a task or a function is exported to "
-          "C -- please report this as a bug");
+  if (is_task) {
+    block.AppendStmt(
+        mir::ReturnStmt{
+            .value = block.Add(
+                mir::Expr{
+                    .data =
+                        mir::CallExpr{
+                            .callee =
+                                mir::Direct{
+                                    .target = support::BuiltinFn::
+                                        kExportedTaskReturnValue},
+                            .arguments = {block.Add(
+                                BuildCurrentRuntimeCallExpr(unit))}},
+                    .type =
+                        ForeignBoundaryReturnType(unit, ret_abi, is_task)})});
+    return;
   }
   const mir::TypeId scalar = ScalarRepresentationType(unit, ret_abi);
   const auto zero = [&]() -> std::optional<mir::ExprId> {
@@ -1752,9 +1840,13 @@ void ReturnTheFallbackAnswer(
       case support::DpiScalarAbi::kBitScalar:
       case support::DpiScalarAbi::kLogicScalar:
       case support::DpiScalarAbi::kByte:
+      case support::DpiScalarAbi::kByteUnsigned:
       case support::DpiScalarAbi::kShortInt:
+      case support::DpiScalarAbi::kShortIntUnsigned:
       case support::DpiScalarAbi::kInt:
+      case support::DpiScalarAbi::kIntUnsigned:
       case support::DpiScalarAbi::kLongInt:
+      case support::DpiScalarAbi::kLongIntUnsigned:
         return block.Add(
             mir::Expr{
                 .data =
@@ -1776,26 +1868,22 @@ void ReturnTheFallbackAnswer(
   block.AppendStmt(mir::ReturnStmt{.value = zero()});
 }
 
-// Closes an export entry around the boundary `body`: the checks of LRM 35.5.3
-// and of LRM 35.9 item d on where the call came from, then the departure an
+// Closes an export entry around the boundary `body`: the checks of LRM 35.5.3,
+// 35.8 and 35.9 item d on where the call came from, then the departure an
 // execution that must stop owes before any statement of the body runs -- the
 // foreign side may call in again after a disable or after the run ended, and
 // nothing of the design runs then -- all inside the region that lands whatever
 // no region of the body claimed, then the fallback answer. The body is paired
 // with what every way back to the foreign caller owes: what the design wrote
 // to standard output reaches it before the foreign frame runs again (LRM 35).
-// The entry is that region whether or not a symbol stands in front of it:
-// where the name belongs to a scope, one does, and where it belongs to a
-// namespace, the entry is the symbol and the foreign caller's frame is
-// directly above it.
 void CloseForeignExportEntry(
     UnitLowerer& module, CallableBindings& bindings, mir::Builder entry,
-    mir::Block&& body, hir::SubroutineKind kind,
-    support::DpiScalarAbi ret_abi) {
+    mir::Block&& body, bool is_task, support::DpiScalarAbi ret_abi) {
   mir::Block ran;
   mir::Builder ran_builder = entry.Into(ran);
   AppendRuntimeEffectStmt(
-      module, ran_builder, support::BuiltinFn::kCheckExportReachable, {});
+      module, ran_builder, support::BuiltinFn::kCheckExportReachable,
+      {BuildMachineBool(module.Unit(), ran_builder, is_task)});
   AppendRuntimeEffectStmt(
       module, ran_builder, support::BuiltinFn::kTakeDepartureIfDue, {});
   mir::Block back_to_the_caller;
@@ -1804,7 +1892,7 @@ void CloseForeignExportEntry(
       support::BuiltinFn::kBeforeForeignCodeRuns, {});
   ran_builder.AppendFinally(std::move(body), std::move(back_to_the_caller));
   CloseForeignCallerRegion(module.Unit(), bindings, entry, std::move(ran));
-  ReturnTheFallbackAnswer(module, entry, kind, ret_abi);
+  ReturnTheFallbackAnswer(module, entry, is_task, ret_abi);
 }
 
 auto SynthesizeForeignExportEntry(
@@ -1816,32 +1904,6 @@ auto SynthesizeForeignExportEntry(
   // An exported task lowers to a coroutine -- the result type is the call
   // protocol -- while a function's result is its payload directly.
   const bool is_task = unit.types.Get(result_type).Is<mir::CoroutineType>();
-  const hir::SubroutineKind kind =
-      is_task ? hir::SubroutineKind::kTask : hir::SubroutineKind::kFunction;
-
-  // A subroutine of a scope is compiled once per body of the scope's unit
-  // while its DPI-C name is one program-global symbol, so its entry is reached
-  // through the scope rather than being the symbol: the entry leads with the
-  // scope it runs against, and the symbol resolves it against the scope in
-  // effect. A package subroutine has no receiver and a package has one form, so
-  // its entry is the symbol and publishes the prototype directly.
-  const auto refuse = [](std::string_view declarer) -> bool {
-    throw InternalError(
-        std::format(
-            "SynthesizeForeignExportEntry: an exported subroutine is a "
-            "callable {} declares -- please report this as a bug",
-            declarer));
-  };
-  const bool through_scope = std::visit(
-      Overloaded{
-          [](const mir::DeclaredByClass&) { return true; },
-          [](const mir::DeclaredByNamespace&) { return false; },
-          [&](const mir::ConstructsClass&) {
-            return refuse("a class's construction");
-          },
-          [&](const mir::DeclaredByClosure&) { return refuse("a closure"); },
-          [&](const mir::DeclaredByRecord&) { return refuse("a record"); }},
-      unit.OwnerOf(target.callable));
 
   // The entry publishes the same signature an import of the same shape would,
   // and then defines it -- which is the whole difference between the two
@@ -1851,8 +1913,8 @@ auto SynthesizeForeignExportEntry(
   const std::vector<mir::LocalId> params = code.params;
 
   // The prototype the program-global symbol publishes, which is the entry's own
-  // formals and result. An entry reached through a scope leads with that scope,
-  // which the symbol supplies and the prototype never mentions, so this is read
+  // formals and result. The entry leads with the scope it was found in, which
+  // the symbol supplies and the prototype never mentions, so this is read
   // before the scope joins the formals.
   const mir::TypeId signature = mir::FunctionTypeOf(unit.types, code);
 
@@ -1868,39 +1930,56 @@ auto SynthesizeForeignExportEntry(
   mir::Block body;
   mir::Builder body_builder = entry.Into(body);
 
-  std::optional<mir::LocalId> scope_param;
-  if (through_scope) {
-    scope_param = bindings.DeclareAnonymous(unit.builtins.scope_ptr);
-    code.params.insert(code.params.begin(), *scope_param);
-  }
+  const mir::LocalId scope_param =
+      bindings.DeclareAnonymous(unit.builtins.scope_ptr);
+  code.params.insert(code.params.begin(), scope_param);
 
   const WalkFrame body_frame =
       context_frame.WithBlock(&body).WithBindings(&bindings);
 
-  // A subroutine of a scope (LRM 8.6) dispatches on a `self`, narrowed from the
-  // generic scope this entry was reached on -- valid because the lookup that
-  // found the entry found it on that very scope -- and bound as a body local
-  // first so the whole body (recovery, conversion, call, writeback) is MIR a
-  // backend renders mechanically. A package subroutine (LRM 26.3) takes nothing
-  // ahead of the formals the source wrote.
-  std::optional<mir::ExprId> receiver;
-  if (scope_param.has_value()) {
-    const mir::TypeId self_type =
-        context_frame.current_class.cls->self_pointer_type;
-    const mir::LocalId self_local =
-        bindings.Declare(ReceiverOrigin{}, self_type);
-    const mir::ExprId narrowed = body_builder.Add(
-        mir::Expr{
-            .data =
-                mir::CastExpr{
-                    .operand = body_builder.ReadLocal(
-                        *scope_param, unit.builtins.scope_ptr)},
-            .type = self_type});
-    body_builder.AppendStmt(
-        mir::LocalDeclStmt{.target = self_local, .init = narrowed});
-    receiver = BuildObjectDeref(
-        unit, body_builder, body_builder.LocalPlace(self_local, self_type));
-  }
+  // A subroutine of an instance (LRM 8.6) dispatches on a `self`, narrowed from
+  // the generic scope this entry was reached on -- valid because the lookup
+  // that found the entry found it on that very scope -- and bound as a body
+  // local first so the whole body (recovery, conversion, call, writeback) is
+  // MIR a backend renders mechanically. A subroutine of a namespace (LRM 26.3)
+  // runs against no instance, so its entry hands the scope on to nothing.
+  using Receiver = std::optional<mir::ExprId>;
+  const auto refuse = [](std::string_view declarer) -> Receiver {
+    throw InternalError(
+        std::format(
+            "SynthesizeForeignExportEntry: an exported subroutine is a "
+            "callable {} declares -- please report this as a bug",
+            declarer));
+  };
+  const Receiver receiver = std::visit(
+      Overloaded{
+          [&](const mir::DeclaredByClass&) -> Receiver {
+            const mir::TypeId self_type =
+                context_frame.current_class.cls->self_pointer_type;
+            const mir::LocalId self_local =
+                bindings.Declare(ReceiverOrigin{}, self_type);
+            const mir::ExprId narrowed = body_builder.Add(
+                mir::Expr{
+                    .data =
+                        mir::CastExpr{
+                            .operand = body_builder.ReadLocal(
+                                scope_param, unit.builtins.scope_ptr)},
+                    .type = self_type});
+            body_builder.AppendStmt(
+                mir::LocalDeclStmt{.target = self_local, .init = narrowed});
+            return BuildObjectDeref(
+                unit, body_builder,
+                body_builder.LocalPlace(self_local, self_type));
+          },
+          [](const mir::DeclaredByNamespace&) -> Receiver {
+            return std::nullopt;
+          },
+          [&](const mir::ConstructsClass&) {
+            return refuse("a class's construction");
+          },
+          [&](const mir::DeclaredByClosure&) { return refuse("a closure"); },
+          [&](const mir::DeclaredByRecord&) { return refuse("a record"); }},
+      unit.OwnerOf(target.callable));
 
   // Where formal `i`'s C representation lies, and its type: a formal passed
   // by value is the representation, and one passed by reference points at the
@@ -2025,7 +2104,9 @@ auto SynthesizeForeignExportEntry(
   // (LRM 35.5.3), so an evaluation of a waited expression that called into it
   // is what the function reports into; with none in progress, it reports
   // nowhere and runs.
-  if (const std::optional<mir::TypeId> report = ReportParamTypeOf(unit, kind)) {
+  if (const std::optional<mir::TypeId> report = ReportParamTypeOf(
+          unit, is_task ? hir::SubroutineKind::kTask
+                        : hir::SubroutineKind::kFunction)) {
     call_args.push_back(body_builder.Add(
         mir::MakeCallExpr(
             mir::Direct{.target = support::BuiltinFn::kEvaluationInProgress},
@@ -2136,7 +2217,7 @@ auto SynthesizeForeignExportEntry(
   }
 
   CloseForeignExportEntry(
-      module, bindings, entry, std::move(body), kind, export_decl.ret_abi);
+      module, bindings, entry, std::move(body), is_task, export_decl.ret_abi);
 
   // The entry's identity is its linkage name: it is a program-global symbol in
   // the DPI name space, not an SV declaration the source can call (LRM 35.4,
@@ -2145,7 +2226,7 @@ auto SynthesizeForeignExportEntry(
       .code = std::move(code),
       .linkage = mir::ForeignLinkage{.foreign_name = export_decl.foreign_name},
       .signature = signature,
-      .kind = kind,
+      .is_task = is_task,
       .ret_abi = export_decl.ret_abi};
 }
 
@@ -2202,8 +2283,6 @@ void PublishForeignScopeName(
                           .arguments = {}},
                   .type = unit.builtins.scope_ptr})});
 
-  const mir::ExprId scope_ref =
-      body_builder.ReadLocal(scope, unit.builtins.scope_ptr);
   const mir::ExprId name = body_builder.Add(
       mir::MakeStringLiteral(
           unit.builtins.machine_c_string, linkage.foreign_name));
@@ -2214,7 +2293,7 @@ void PublishForeignScopeName(
                   .callee =
                       mir::Direct{
                           .target = support::BuiltinFn::kFindExportEntry},
-                  .arguments = {scope_ref, name}},
+                  .arguments = {name}},
           .type = mir::ErasedFunction(unit.types)});
 
   const mir::ExprId restored = body_builder.Add(
@@ -2245,7 +2324,7 @@ void PublishForeignScopeName(
     body_builder.AppendStmt(mir::ReturnStmt{.value = call});
   }
   CloseForeignCallerRegion(unit, bindings, entry_at, std::move(body));
-  ReturnTheFallbackAnswer(module, entry_at, exported.kind, exported.ret_abi);
+  ReturnTheFallbackAnswer(module, entry_at, exported.is_task, exported.ret_abi);
 
   unit.foreign_scope_entries.push_back(
       mir::ForeignScopeEntry{

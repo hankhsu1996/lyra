@@ -58,9 +58,11 @@ module Top;
     if (from_static_local != "Top")
       $fatal(1, "from a subroutine's static local the scope was '%s'",
              from_static_local);
-    // A package is never instantiated, so what its own declaration observes is
-    // whatever a call from a package procedure observes -- the point being that
-    // the two agree, which is what makes the answer the declaration's.
+    // What a package's own declaration observes is what a call from a package
+    // procedure observes, since the answer is the declaration's. A package is a
+    // scope an import may be declared in (LRM Annex H.9.2), so it is a scope.
+    if (P::from_package_init == "<no scope>")
+      $fatal(1, "in a package the initializer saw no scope");
     if (P::from_package_init != P::from_package_task)
       $fatal(
           1, "in a package the initializer saw '%s' and a task saw '%s'",

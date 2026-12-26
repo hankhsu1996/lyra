@@ -388,8 +388,9 @@ stands. No door's extent spans a suspension, so nothing has to clear a binding.
 **What the library keeps past a door keeps its place as a value** and binds it when it runs: a
 `randomize()` problem, a dump opened at the end of a time step, a `context` import's call. A thread
 of the library's own, such as the one writing a dump's file, works under the place of what it works
-for. A plain import states no extent (LRM 35.5.3), so what its foreign code does wrong is the run's
-own and is placed at no statement of the design's.
+for. A plain import states no extent (LRM 35.5.3), so what its foreign code does wrong while it runs
+is the run's own and is placed at no statement of the design's; what its task returns is checked
+once the call is over (LRM 35.9 item b), at the call.
 
 **A report made under no binding is the tool's failure.** Every way into the library that can fail
 the design binds a place, so a failure of the design raised with none bound is an internal error of
