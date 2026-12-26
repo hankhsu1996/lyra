@@ -69,11 +69,15 @@ auto ElaboratedScopeRecordConstant(
     const mir::CompilationUnit& unit, support::ElaboratedScopeKind kind,
     const std::string& name, bool implicitly_named) -> mir::ConstantId;
 
-// The address, as a value of `block`, of what the package or the compilation
-// unit's scope `unit` is states of itself, as the unit holds it, held as a
-// constant of the unit.
-auto ScopeDeclarationsAddress(
-    const mir::CompilationUnit& unit, mir::Builder block) -> mir::ExprId;
+// Defines the one record of what the package or the compilation unit's scope
+// `unit` is states of itself, as the unit holds it.
+void DefineNamespaceDeclarations(mir::CompilationUnit& unit);
+
+// The address, as a value of `block`, of that record for the package or the
+// compilation unit's scope `namespace_name`, which `unit` may only name.
+auto BuildNamespaceDeclarationsRead(
+    const mir::CompilationUnit& unit, mir::Builder block,
+    std::string namespace_name) -> mir::ExprId;
 
 // The type of the entry that makes a block of a block body (LRM 27), answering
 // an owning pointer to the block as the base every scope extends. It takes

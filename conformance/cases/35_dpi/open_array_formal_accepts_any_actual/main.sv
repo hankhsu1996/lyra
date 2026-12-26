@@ -61,8 +61,9 @@ module Top;
     if (numbers_weight !== 146)
       $fatal(1, "weighing numbers gave %0d, expected 146", numbers_weight);
 
-    if (few_shape[0] !== 1)
-      $fatal(1, "few[0:3] reported %0d dimensions, expected 1", few_shape[0]);
+    // A byte is a packed array of one dimension (LRM 20.7), which counts too.
+    if (few_shape[0] !== 2)
+      $fatal(1, "few[0:3] reported %0d dimensions, expected 2", few_shape[0]);
     if (few_shape[1] !== 0)
       $fatal(1, "the left bound of few[0:3] was %0d, expected 0",
              few_shape[1]);
@@ -80,8 +81,8 @@ module Top;
       $fatal(1, "the increment of few[0:3] was %0d, expected -1",
              few_shape[6]);
 
-    if (many_shape[0] !== 1)
-      $fatal(1, "many[3:1] reported %0d dimensions, expected 1",
+    if (many_shape[0] !== 2)
+      $fatal(1, "many[3:1] reported %0d dimensions, expected 2",
              many_shape[0]);
     if (many_shape[1] !== 3)
       $fatal(1, "the left bound of many[3:1] was %0d, expected 3",

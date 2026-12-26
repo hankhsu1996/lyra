@@ -1,11 +1,9 @@
 # Foreign Interface
 
-The compiler does not yet carry an unpacked union across the DPI-C boundary; the rules below for the
-C layout bind it regardless. Through VPI the runtime names no entry of an associative array keyed by
-a class handle or a `chandle` and lists no entry of one with a wildcard index, and it accepts and
-never calls a signal callback registered once the last time slot has run, or an end-of-simulation
-callback registered from inside one; the rules below for names, iterations and refused callbacks
-bind each regardless.
+Through VPI the runtime names no entry of an associative array keyed by a class handle or a
+`chandle` and lists no entry of one with a wildcard index, and it accepts and never calls a signal
+callback registered once the last time slot has run, or an end-of-simulation callback registered
+from inside one; the rules below for names, iterations and refused callbacks bind each regardless.
 
 Foreign code is C, written against the standard's headers, compiled apart from the design and linked
 into the program that runs it. Through DPI-C (LRM 35, Annex H) the design calls it and it calls the
@@ -104,9 +102,16 @@ the program starts, and an export it calls needs nothing more.
   into one directory.
 - **The program is linked against the very file it was handed**, by its path, never found by a
   search across directories, where one input's directory could shadow another. A library declaring
-  no soname is recorded by that path; one declaring a soname is recorded by it, with its own
-  directory on the program's run path, so the loader finds it under its ordinary rules. What a
-  library itself depends on is its provider's (LRM J.4).
+  no soname is recorded by that path, and one declaring a soname by it. The loader opens what is
+  recorded with a `/` in it as the path it is, and searches for anything else along the program's
+  run path, which holds the directory of every library searched for in the order they were given,
+  taking the first file of that name and going on to the system's directories where there is none.
+  So a library is refused unless the file the loader arrives at is the library itself, since the
+  program would load another in its place, or none; a directory whose path holds what the loader
+  reads as something else, a `:` in a run path or a token such as `$ORIGIN`, is one it does not
+  arrive at. `LD_LIBRARY_PATH` comes ahead of the run path and is whoever runs the program asking
+  for other files. A bundled project has no such question, since each library is copied there under
+  its soname. What a library itself depends on is its provider's (LRM J.4).
 - **A library is kept as a dependency whether or not the link sees it referred to**, so which
   libraries a program loads does not change with the host linker's default.
 - **The order is the standard's**: each bootstrap file's entries, then each `-sv_lib`, every file
@@ -194,7 +199,7 @@ library surface of Annex H.12.
 **An element is represented as an individual value of its type is** (Annex H.7.3), whatever the
 type: a scalar and a basic integer as the C type Table H.1 gives it, a packed value as its canonical
 groups, an enumeration as its base type. What a value crosses as is therefore answered once, by its
-type, and the array is one C array of that.
+type, and an array whose subarrays have one size is one C array of that.
 
 **The formal's open shape lives on how the formal crosses, not in the type system.** LRM 35.6.1.1
 has the unsized ranges determined at the call, so the formal's unsized shape is the type of no value
@@ -224,17 +229,21 @@ ways. The call knows which kind each dimension is and states the direction, so t
 works it out from the bounds and no pair of bounds stands for an empty dimension. A memory task's
 dimensions (LRM 21.4.3) are told the same way.
 
-**An actual whose sizes the program fixes while it runs is held to that one shape.** A C array has
-one extent per dimension, so an array of arrays whose subarrays differ in size, or a dimension
-holding another number of elements than the formal declares, stops the run with an error rather than
-handing the foreign side a shape the actual does not have. The foreign side cannot change an extent
-(Annex H.12), so a formal that is written back gives the actual its value at the shape it crossed
-at.
+**An actual whose subarrays differ in size crosses as it is.** An array of dynamic arrays or queues
+holds subarrays each sized on its own (LRM 7.5), and an unsized dimension takes any (LRM 35.5.6.1),
+so the handle holds the size of each array the program sized, and an access is checked against, and
+reaches, the subarray its outer indices name. The queries take a dimension and no index, so they
+answer one range for it, the longest subarray's. A dimension the formal does size has to hold that
+many elements, and stops the run with an error where it does not. The foreign side cannot change an
+extent (Annex H.12), so a formal that is written back gives the actual its value at the sizes it
+crossed at.
 
-**Every element has an address, and so has the whole array.** Annex H.12.4 requires one for an
-element of a type compatible with C, and leaves a scalar or packed element's to the tool, since a
-tool may hold those in a form of its own. Here no element is held in such a form, so nothing is left
-to refuse, and only an index outside the array answers NULL.
+**Every element has an address, and so has the whole array where the subarrays of each dimension
+have one size.** Where they differ the array has no C layout, so its address and its size are 0
+(Annex H.12.4). The clause requires an address for an element of a type compatible with C, and
+leaves a scalar or packed element's to the tool, since a tool may hold those in a form of its own.
+Here no element is held in such a form, so nothing is left to refuse for an element, and only an
+index outside the array answers NULL for one.
 
 **The canonical and scalar accessors copy an element's bits, converting where it is not held as
 canonical groups** (Annex H.12.5, H.12.6). The standard states them for packed and scalar elements
@@ -267,9 +276,23 @@ in force while it runs and a resume installs it.
 the boundary the call sits in, and for a task import the await of the stack the call runs on, since
 the scope has to be current before that stack is entered and still current when it resumes. A value
 settled inside the extent and read after it lands in a binding declared ahead of it. A plain import
-carries no extent at all, since LRM 35.5.3 instruments only a `context` one. What a context import a
-package or `$unit` declares observes is the standard's silence, ruled under "What the standard
-leaves to the tool" below.
+carries no extent at all, since LRM 35.5.3 instruments only a `context` one.
+
+**A package and the compilation unit's scope are DPI scopes as an instance is.** Annex H.9.2 lists
+both among the places a DPI declaration stands, and has the context of a subroutine be its fully
+qualified name without its own, so a context import one declares observes that scope and reaches the
+exports beside it. Neither is an object, so the run knows one by the record of what it states of
+itself. The unit compiled for the package or compilation unit defines that record, any other names
+it, and it holds the exports as an instance's record holds the instance's. What an export's symbol
+resolves is therefore one question for every kind of scope, and any number of them may export under
+one C name (LRM 35.4). An export of a scope other than the import's own is reached only after
+`svSetScope` names that scope (LRM 35.5.3).
+
+**A scope's handle is the address of an entry the run keeps for that scope, made the first time
+foreign code is handed it.** `svScope` is one pointer to data foreign code may write, while a
+package and the compilation unit are known by a description nothing writes, so no address of the
+scope itself serves every kind. Only an address the run handed out is a scope, so one it did not is
+reported where an export is reached under it.
 
 ## A foreign call that can wait runs on a stack of its own
 
@@ -476,19 +499,17 @@ accepted to wait silently.
 
 ## What the standard leaves to the tool
 
-- **A namespace's context import.** LRM 35.5.3 defines a context import's scope as the instance its
-  declaration is in, and says nothing of a package's or `$unit`'s. A namespace is never
-  instantiated, so such an import observes no scope wherever it is called from: `svGetScope` answers
-  null, an export a package declares runs, and one a module declares finds no scope and is reported
-  where it looks up its entry.
+- **A namespace's scope by name.** Annex H.9.3 has `svGetScopeFromName` take the name of a module,
+  program, interface or generate scope and says nothing of a package's. Lyra finds a package by its
+  name, with or without the `::` that ends it, where no instance has that name.
 - **Names and scopes.** A scope the source did not name answers no name and no full name, but a
   scope named inside one answers, as its full name, what `%m` prints inside it, though no
   hierarchical name reaches it (LRM 9.3.4, 37.10 detail 5). `vpiInternalScope` from an instance or a
   generate scope answers every scope directly inside it, each element of an array or a loop on its
-  own and no array itself. A package is reached by its name alone where no top-level instance has
-  that name. The built-in package `std` is no object, its classes being Lyra's own definitions. A
-  compilation unit's scope answers `wire` as its net type and no default lifetime, and one that
-  declares nothing is no object.
+  own and no array itself. A package is reached by its name as `svGetScopeFromName` reaches it. The
+  built-in package `std` is no object, its classes being Lyra's own definitions. A compilation
+  unit's scope answers `wire` as its net type and no default lifetime, and one that declares nothing
+  is no object.
 - **Definitions.** The delay mode and decay time directives are informative (Annex E), so a
   definition answers no delay mode and an undefined decay time. Lyra reads no configuration (LRM
   33.4), so a definition answers none, the cell its text lies in as its cell (a module declared
@@ -541,8 +562,8 @@ accepted to wait silently.
   that both backends realize one MIR, since only one target has destructors to run at scope exit.
 - **The import call chain kept on the process.** It fails a context import reached from code running
   on no thread, which every static initialization is.
-- **A VPI handle that is a constructed scope's address, as `svScope` is.** It fails reaching what
-  the run made no object for -- a task, a block, an instance array.
+- **A VPI handle that is a constructed scope's address.** It fails reaching what the run made no
+  object for -- a task, a block, an instance array.
 - **A variable's handle holding the address of the part it reaches.** It fails LRM 37.17 detail 27:
   an element of a dynamic array moves as the array is resized, and the handle names whatever the
   array holds there when it is used.

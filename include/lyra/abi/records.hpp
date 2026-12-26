@@ -410,11 +410,14 @@ struct DescribedPort {
 // definition it comes from, the scopes it declares, the data objects it
 // declares, in the order it declares them, the ports connecting them, in the
 // order the declaration gives the ports (LRM 21.7.4.2), its type parameters,
-// its defparams, and the parameters its instantiations assign (LRM 37.28). A
-// class of the hierarchy states it of its instances; a package and the
-// compilation unit's scope, each one object of the run, state it once, as a
-// constant handed to the library as its storage is installed, and have no
-// ports, defparams or instantiations.
+// its defparams, the parameters its instantiations assign (LRM 37.28), and the
+// entry of each DPI-C export it declares. An export's name is the
+// program-global C identifier the foreign side calls (LRM 35.4), so the foreign
+// side has no type to reach the body through and finds it in the current scope
+// by that name (LRM 35.5.3). A class of the hierarchy states it of its
+// instances; a package and the compilation unit's scope, each one object of the
+// run, state it once, handed to the library as its storage is installed, and
+// have no ports, defparams or instantiations.
 struct ScopeDeclarations {
   const DefinitionRecord* definition = nullptr;
   value::ConstantSpan<const ElaboratedScopeRecord*> elaborated;
@@ -424,19 +427,17 @@ struct ScopeDeclarations {
   value::ConstantSpan<const TypeParameterRecord*> type_parameters;
   value::ConstantSpan<const DefParamRecord*> def_params;
   value::ConstantSpan<const ParamAssignRecord*> param_assigns;
+  value::ConstantSpan<ScopeCallable> exports;
 };
 
 // What a class of the design hierarchy tells the library about its instances:
-// what they state of themselves, the DPI-C exports an instance answers, and
-// what an instance does in each phase the library drives it through. A DPI-C
-// export's name is the program-global C identifier the foreign side calls
-// (LRM 35.4), so the foreign side has no type to reach the body through and
-// finds it by that name. The phases are listed in the order they run -- every
-// route and alias is bound, then every cell takes the value its declaration
-// gives it (LRM 10.5), then every process is created (LRM 9.2); each is
-// entered on the instance, as every entry of a class's definition is. What a
-// unit publishes of its object has none of this, since no instance is built of
-// it.
+// what they state of themselves, and what an instance does in each phase the
+// library drives it through. The phases are listed in the order they run --
+// every route and alias is bound, then every cell takes the value its
+// declaration gives it (LRM 10.5), then every process is created (LRM 9.2);
+// each is entered on the instance, as every entry of a class's definition is.
+// What a unit publishes of its object has none of this, since no instance is
+// built of it.
 //
 // The summary of what each method the scope's published class introduces
 // accesses is listed at the method's position there, as the body the
@@ -448,7 +449,6 @@ struct ScopeDeclarations {
 // definer binds -- states nothing.
 struct ScopeInfo {
   ScopeDeclarations scope_declarations;
-  value::ConstantSpan<ScopeCallable> exports;
   value::ConstantSpan<const AccessSummary*> published_summaries;
   ScopePhase resolve = nullptr;
   ScopePhase initialize = nullptr;
@@ -863,7 +863,7 @@ constexpr void ForEachField(const StorageLocation& record, const Visit& visit) {
 template <typename Visit>
 constexpr void ForEachField(
     const ScopeDeclarations& record, const Visit& visit) {
-  const auto& [definition, elaborated, lexical, data_objects, ports, type_parameters, def_params, param_assigns] =
+  const auto& [definition, elaborated, lexical, data_objects, ports, type_parameters, def_params, param_assigns, exports] =
       record;
   visit(definition);
   visit(elaborated);
@@ -873,6 +873,7 @@ constexpr void ForEachField(
   visit(type_parameters);
   visit(def_params);
   visit(param_assigns);
+  visit(exports);
 }
 
 template <typename Visit>
@@ -1092,10 +1093,9 @@ constexpr void ForEachField(
 
 template <typename Visit>
 constexpr void ForEachField(const ScopeInfo& record, const Visit& visit) {
-  const auto& [scope_declarations, exports, published_summaries, resolve, initialize, create_processes] =
+  const auto& [scope_declarations, published_summaries, resolve, initialize, create_processes] =
       record;
   visit(scope_declarations);
-  visit(exports);
   visit(published_summaries);
   visit(resolve);
   visit(initialize);

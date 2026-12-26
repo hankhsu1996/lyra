@@ -10,6 +10,7 @@
 #include <vector>
 
 #include <llvm/ADT/STLFunctionalExtras.h>
+#include <llvm/IR/Attributes.h>
 #include <llvm/IR/IRBuilder.h>
 
 #include "lyra/backend/llvm/codegen_module.hpp"
@@ -64,6 +65,7 @@ class CodeGenFunction {
   struct ResolvedCall {
     llvm::FunctionCallee callee;
     std::vector<llvm::Value*> args;
+    llvm::AttributeList attributes;
     // The storage the callee builds its return value in, handed to it last,
     // or nothing where its convention returns the value directly.
     llvm::Value* return_slot;
@@ -198,10 +200,12 @@ class CodeGenFunction {
   };
   // The call on `callee`, made the way the place it is emitted at asks: naming
   // where a departure lands where the call being lowered names one, and
-  // continuing in place everywhere else. What it answers is the call.
+  // continuing in place everywhere else. What it answers is the call. The call
+  // has the `attributes` its callee is declared with, which nothing else tells
+  // LLVM where the callee is a value.
   auto EmitCallOrInvoke(
-      llvm::FunctionCallee callee, std::span<llvm::Value* const> args)
-      -> llvm::Value*;
+      llvm::FunctionCallee callee, std::span<llvm::Value* const> args,
+      llvm::AttributeList attributes) -> llvm::Value*;
 
   // What emits the operations over integral values (LRM 11.4): an emitter of
   // its own built over this one, as clang keeps scalar expressions apart from

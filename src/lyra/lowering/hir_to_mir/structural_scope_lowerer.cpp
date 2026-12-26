@@ -3276,7 +3276,8 @@ auto StructuralScopeLowerer::DeclareShape() -> diag::Result<mir::ClassId> {
       .data_objects = {},
       .type_parameters = {},
       .def_params = {},
-      .param_assigns = {}};
+      .param_assigns = {},
+      .exports = {}};
 
   AttachRuntimeScopeCtorPrefix(unit_lowerer.Unit(), shape);
   // What construction supplies is what distinguishes one built scope from
@@ -4715,12 +4716,9 @@ void StructuralScopeLowerer::PopulateBodies() {
         subroutine_callables[export_decl.subroutine.value];
     const mir::TypeId method_result_type =
         unit_lowerer.Unit().callables.Get(method_id).code.result_type;
-    // The subroutine is compiled once per body of this scope's unit while
-    // the DPI-C name is one program-global symbol, so the scope publishes the
-    // entry and the symbol resolves against whichever scope the foreign call
-    // chain established. So the entry is the scope's own: it takes the scope
-    // as its first argument and is reached only as a code address, while the
-    // symbol dispatching to it stays the unit's.
+    // The entry is the scope's own: it takes the scope as its first argument
+    // and is reached only as a code address, while the symbol dispatching to it
+    // stays the unit's.
     ForeignExportEntry entry = SynthesizeForeignExportEntry(
         unit_lowerer, ctor_frame, mir::CallableTarget{.callable = method_id},
         method_result_type, export_decl);
@@ -4783,6 +4781,7 @@ void StructuralScopeLowerer::PopulateBodies() {
   DescribeScope(*this, DeclaredScopeRecords(), *mir_class.scope_declarations);
   LocateDisableTargets(
       DeclaredScopeRecords(), *mir_class.scope_declarations, scopes_);
+  mir_class.scope_declarations->exports = std::move(exports);
 
   unit_lowerer.Unit().AddClassConstructor(class_id_, std::move(ctor_code));
 
@@ -4795,7 +4794,6 @@ void StructuralScopeLowerer::PopulateBodies() {
             design_root_->supplied,
             ObjectEntryTypes(unit_lowerer, design_root_->object_entries))};
   }
-  mir_class.exports = std::move(exports);
   unit.DefineClass(class_id_, std::move(mir_class));
 }
 

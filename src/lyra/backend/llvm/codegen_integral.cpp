@@ -21,6 +21,7 @@
 #include "lyra/backend/llvm/codegen_function.hpp"
 #include "lyra/backend/llvm/codegen_module.hpp"
 #include "lyra/backend/llvm/integral_planes.hpp"
+#include "lyra/backend/llvm/machine_signature.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/lir/operator.hpp"
@@ -213,10 +214,12 @@ auto CodeGenFunction::IntegralEmitter::ResolveEntryCall(
   llvm::Type* const answered = shapes.answer.has_value()
                                    ? module_->Types().Void()
                                    : module_->Types().Map(answer_type);
+  llvm::FunctionType* const type =
+      llvm::FunctionType::get(answered, parameters, false);
   return ResolvedCall{
-      .callee = llvm::FunctionCallee(
-          llvm::FunctionType::get(answered, parameters, false), EntryOf(op)),
+      .callee = llvm::FunctionCallee(type, EntryOf(op)),
       .args = std::move(args),
+      .attributes = UnsignedExtensions(type),
       .return_slot = shapes.answer.has_value() ? out : nullptr};
 }
 
@@ -250,7 +253,7 @@ auto CodeGenFunction::IntegralEmitter::Lower(
   const ResolvedCall entry =
       ResolveEntryCall(op, operands, shapes, answer_type, out);
   llvm::Value* const answered =
-      function_->EmitCallOrInvoke(entry.callee, entry.args);
+      function_->EmitCallOrInvoke(entry.callee, entry.args, entry.attributes);
   return entry.return_slot != nullptr ? entry.return_slot : answered;
 }
 

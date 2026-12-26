@@ -16,7 +16,6 @@
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/foreign_export.hpp"
 #include "lyra/hir/foreign_import.hpp"
-#include "lyra/hir/subroutine_kind.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
@@ -69,60 +68,54 @@ auto LowerForeignImportCall(
     const hir::ForeignImportRef& ref, mir::TypeId result_type)
     -> diag::Result<mir::Expr>;
 
-// The one import call above that is not an expression: a function whose
+// The import call above that a statement makes as statements: a function whose
 // boundary needs body locals and whose foreign side returns nothing. Crossing
-// the boundary is the whole of what it does, so it lowers to a sequence of
-// statements with no value for an enclosing expression to have wanted. Returns
-// nullopt for every other import call, which the expression form lowers.
+// the boundary is the whole of what the statement does, and no value is left to
+// discard. Returns nullopt for every other import call, which the expression
+// form lowers.
 auto LowerForeignImportCallStmtForm(
     ProcessLowerer& lowerer, WalkFrame frame,
     const std::optional<std::string>& label, const hir::CallExpr& c,
     const hir::ForeignImportRef& ref) -> std::optional<diag::Result<mir::Stmt>>;
 
-// The C-ABI adaptation of one exported subroutine (LRM 35.5): the entry's own
-// body, the program-global name the foreign side reaches it by, and the
-// prototype that name publishes. Kept as those facts rather than a finished
-// declaration because a subroutine of a scope is published as an entry the
-// scope holds and a package's as a linked symbol of the package's own
-// namespace, and which of the two applies is the caller's own situation rather
-// than something to restate here.
+// The C-ABI adaptation of one exported subroutine (LRM 35.5): the body of the
+// entry its scope answers the name with, the program-global name the foreign
+// side reaches it by, and the prototype that name publishes. Kept as those
+// facts rather than a finished declaration because an instance's class declares
+// its entry and a namespace declares its own.
 struct ForeignExportEntry {
   mir::CallableCode code;
   mir::ForeignLinkage linkage;
   mir::TypeId signature;
   // What the name answers a foreign caller where the call reached nothing of
-  // the design: the kind of subroutine it is, and what its result crosses as.
-  hir::SubroutineKind kind = hir::SubroutineKind::kFunction;
+  // the design: whether it is a task, and what its result crosses as.
+  bool is_task = false;
   support::DpiScalarAbi ret_abi = support::DpiScalarAbi::kVoid;
 };
 
 // Builds that adaptation: what the C caller lent converts to the exported
-// subroutine's SV arguments, the subroutine is called through the context the
-// entry recovers, and the result and each written formal convert back.
-// `target` is the callable the body
-// calls -- a subroutine a scope's class declares dispatches on a `self`, which
-// the entry takes as its own first parameter; one a package's namespace
-// declares is a free function taking the run's effects -- so who declares it
-// also fixes what that context is.
-// `context_frame` supplies the enclosing class for a receiver (a bare frame
-// otherwise); `result_type` is the exported subroutine's result type the
-// writeback destructures.
+// subroutine's SV arguments, the subroutine is called, and the result and each
+// written formal convert back. The entry takes the scope it was found in ahead
+// of the C formals. `target` is the callable the body calls: one an instance's
+// class declares dispatches on that scope, and one a namespace declares runs
+// against no instance. `context_frame` supplies the enclosing class for a
+// receiver (a bare frame otherwise); `result_type` is the exported subroutine's
+// result type the writeback destructures.
 auto SynthesizeForeignExportEntry(
     UnitLowerer& module, const WalkFrame& context_frame,
     mir::CallableTarget target, mir::TypeId result_type,
     const hir::ForeignExportDecl& export_decl) -> ForeignExportEntry;
 
-// Records what `unit` states of one exported name whose entries sit on scopes
-// (LRM 35.5.3): its prototype, and the program-global symbol a foreign source
-// calls. Those entries are compiled once per body of the scope's unit, so
-// the symbol cannot call any one of them -- it resolves the entry against the
-// scope the foreign call chain established, restores it to the prototype it was
-// generated with, and calls it, inside the same region an entry stands in. The
-// body is a function of the name -- its prototype, and what it answers where
-// the call reached nothing -- alone, which is why every unit declaring a scope
-// that exports the name can define it identically and leave keeping one to
-// whoever assembles the program (LRM 35.4). States nothing where the unit
-// already states that name.
+// Records what `unit` states of one exported name (LRM 35.5.3): its prototype,
+// and the program-global symbol a foreign source calls. Any number of scopes
+// may export under one name (LRM 35.4), so the symbol cannot call any one of
+// their entries -- it resolves the entry in the scope the foreign call chain
+// established, restores it to the prototype it was generated with, and calls
+// it, inside the same region an entry stands in. The body is a function of the
+// name -- its prototype, and what it answers where the call reached nothing --
+// alone, which is why every unit declaring a scope that exports the name can
+// define it identically and leave keeping one to whoever assembles the program
+// (LRM 35.4). States nothing where the unit already states that name.
 void PublishForeignScopeName(
     UnitLowerer& module, const ForeignExportEntry& exported);
 

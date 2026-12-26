@@ -32,7 +32,7 @@ module Top;
   end
 
   final begin
-    if (walked !== 9) $fatal(1, "walk reported %0d, expected 9", walked);
+    if (walked !== 24) $fatal(1, "walk matched %0d elements, expected 24", walked);
     foreach (bytes[i, j, k, l])
       if (i == 1 && k == 1 && l == 1) begin
         if (bytes[i][j][k][l] !== 8'bxxxx_0000)

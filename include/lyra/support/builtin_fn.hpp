@@ -1689,12 +1689,15 @@ enum class BuiltinFn : std::uint16_t {
   kEnterNamespaceStaticInit,
   kLeaveStaticInit,
   // The extent a `context` DPI import's foreign call runs inside (LRM 35.5.3):
-  // entered before the call so the foreign side reports the instantiated scope
-  // of the import declaration, and left on every way out of it so what was
-  // reported before is reported again. A declaration in a namespace is never
-  // instantiated and names no scope, which it enters as a null one rather than
-  // leaving the chain to report an enclosing entry that is not its own.
+  // entered before the call so the foreign side reports the scope of the import
+  // declaration, and left on every way out of it so what was reported before is
+  // reported again. An instance is entered as the object it is; a package or
+  // compilation unit is a scope as well (LRM Annex H.9.2) and no object, so it
+  // is entered by the record of what it states of itself, and the two are
+  // distinct callees as they are above. Either is told whether the import is a
+  // task, whose foreign code alone may call an exported task (LRM 35.8).
   kEnterDpiScope,
+  kEnterNamespaceDpiScope,
   kLeaveDpiScope,
   // The DPI-C disable protocol (LRM 35.9), which is what a boundary states
   // instead of letting a departure cross a frame this compiler did not emit.
@@ -1706,21 +1709,23 @@ enum class BuiltinFn : std::uint16_t {
   // releases it, so foreign code calling in for ever cannot keep the run from
   // ending (LRM 20.2).
   //
-  // Where a `context` import's foreign call returns, what the foreign side left
-  // for that return is settled: the clause's checks of what an imported task
-  // returned and whether an imported function acknowledged, and a control task
-  // foreign code asked for through `vpi_control`, which runs upon the return
-  // (LRM 38.4), ending the run there, so the execution leaves through the gate
-  // after the call. Where
-  // an exported subroutine is reached, whether it may be reached at all once
-  // the state was entered. No check leaves by an effect, because each holds
-  // only once the execution is disabled, so the departure is already due where
-  // control comes back. Outside that state the last also holds the
-  // call to LRM 35.5.3, which lets an export be called only from inside a
-  // `context` import's call; that breach finds the execution told nothing, so
-  // it is raised, and the region of the function foreign code called settles
-  // it.
+  // Where an import's foreign call returns, what the foreign side left for that
+  // return is settled: the clause's checks of what an imported task returned,
+  // whether or not a disable was active, and whether an imported function
+  // acknowledged one; and a control task foreign code asked for through
+  // `vpi_control`, which only a `context` import may (LRM 35.5.3) and which
+  // runs upon the return (LRM 38.4). A breach found here ends the run, so the
+  // execution leaves where control comes back and the check leaves by no
+  // effect.
+  //
+  // Where an exported subroutine is reached, whether it may be reached at all
+  // once the state was entered. It also takes whether the subroutine is a task,
+  // which an imported function never calls (LRM 35.8), and holds the call to
+  // LRM 35.5.3, which lets an export be called only from inside a `context`
+  // import's call; that breach finds the execution told nothing, so it is
+  // raised, and the region of the function foreign code called settles it.
   kExportedTaskReturnValue,
+  kImportTaskReturned,
   kContextImportTaskReturned,
   kContextImportFunctionReturned,
   kCheckExportReachable,
@@ -1796,9 +1801,12 @@ enum class BuiltinFn : std::uint16_t {
   kWriteCanonicalBitVec,
   kWriteCanonicalLogicVec,
   // The storage an open array's actual is presented to C in (Annex H.12),
-  // each taking it as its receiver: where its first element lies, a pointer
-  // to the storage's type argument, and the handle the foreign side receives.
-  kDpiOpenArrayData,
+  // each taking it as its receiver: the size of the next array of a dimension
+  // whose arrays the program sizes while it runs (LRM 7.5), the elements that
+  // shape has, answered as a pointer to the storage's type argument where the
+  // first lies, and the handle the foreign side receives.
+  kDpiOpenArrayAppendSubarray,
+  kDpiOpenArrayAllocate,
   kDpiOpenArrayHandle,
   // The wait for a DPI-C import task's foreign call (LRM 35.5.2), made as the
   // import's caller stops at it, on a fiber whose native stack can be parked
@@ -1817,11 +1825,12 @@ enum class BuiltinFn : std::uint16_t {
   // caller supplies, it is that storage the value lands in rather than the
   // call's own answer.
   kRunExportedTaskToCompletion,
-  // The scope a subroutine exported to foreign code runs against, and the entry
-  // that scope publishes for a given foreign name (LRM 35.5.3). A
-  // program-global export symbol reaches its subroutine through these: the
-  // foreign call chain establishes the scope, and the scope names the entry.
-  // Free functions over the run.
+  // The instance a subroutine exported to foreign code runs against, null for a
+  // subroutine of a package or compilation unit, and the entry the current
+  // scope publishes for a given foreign name (LRM 35.5.3). A program-global
+  // export symbol reaches its subroutine through these: the foreign call chain
+  // establishes the scope, and the scope names the entry. Free functions over
+  // the run.
   kCurrentExportScope,
   kFindExportEntry,
   // A value converted into the destination's declared representation, which

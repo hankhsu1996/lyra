@@ -239,7 +239,8 @@ class Names {
                         NameCallable(of.callable);
                       },
                       [](const ClassDefinition&) {},
-                      [](const TypedefTypespec&) {}},
+                      [](const TypedefTypespec&) {},
+                      [](const NamespaceDeclarations&) {}},
                   unit_->static_data.Get(data.data));
             },
             [&](const StaticPropertyRef& property) {

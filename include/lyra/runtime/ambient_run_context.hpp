@@ -69,23 +69,22 @@ class AmbientRunContext {
   std::unique_ptr<VariablesByStorage> stored_variables_;
 };
 
-// The scope a module-scoped exported subroutine runs against: the current DPI
-// scope of the process whose foreign call is executing (LRM 35.5.3). It is the
-// instance the foreign call chain established -- the calling context import's
-// scope, or one svSetScope redirected to -- and is the exported method's
-// receiver. Throws where no context import's call is running, or where one is
-// and no scope is current -- an import declared in a package with no
-// svSetScope -- both of which LRM 35.5.3 makes an error. It also throws where
-// svSetScope was given a handle the simulation never handed out, which is no
-// scope and cannot be read as one.
+// The instance an exported subroutine foreign code calls runs against: the
+// scope the running foreign call has current (LRM 35.5.3), which is the scope
+// declaring the calling `context` import or one `svSetScope` redirected to.
+// Null where that scope is a package or a compilation unit, whose subroutines
+// run against no instance. Raises where no `context` import's call is running
+// and where the call has no scope current.
 auto CurrentExportScope() -> Scope*;
 
-// The entry `scope` publishes for the exported subroutine of this name, with
-// its prototype erased. Throws when the scope publishes none: LRM 35.5.3 lets
+// The entry the scope the running foreign call has current publishes for the
+// exported subroutine of this name, with its prototype erased. LRM 35.5.3 lets
 // an export be called directly only from an import declared in the same scope,
-// and lets svSetScope redirect only to a scope that declares it, and both are
-// obligations on the foreign side that nothing on this side can establish.
-auto FindExportEntry(Scope* scope, const char* subroutine) -> abi::ErasedEntry;
+// and lets `svSetScope` redirect only to a scope that declares it. Both are
+// obligations on the foreign side that nothing on this side can establish, so
+// this raises where the scope publishes no such entry, where no `context`
+// import's call is running, and where `svSetScope` left the call no scope.
+auto FindExportEntry(const char* subroutine) -> abi::ErasedEntry;
 
 // Runs an exported SV task's body to completion and hands back its completion
 // payload. A foreign C caller of an exported task (LRM 35.8) is not a

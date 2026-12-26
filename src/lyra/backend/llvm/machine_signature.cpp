@@ -1,6 +1,8 @@
 #include "lyra/backend/llvm/machine_signature.hpp"
 
+#include <array>
 #include <optional>
+#include <vector>
 
 #include <llvm/IR/Attributes.h>
 #include <llvm/IR/DerivedTypes.h>
@@ -65,15 +67,40 @@ auto MachineKindOf(llvm::Type* type) -> std::optional<support::MachineKind> {
   return std::nullopt;
 }
 
-void MarkBoolsAsCpp(llvm::Function* function) {
-  for (unsigned i = 0; i < function->arg_size(); ++i) {
-    if (function->getArg(i)->getType()->isIntegerTy(1)) {
-      function->addParamAttr(i, llvm::Attribute::ZExt);
-    }
+auto ExtensionAttributes(llvm::Type* type, ArgExtension extension)
+    -> llvm::AttributeSet {
+  constexpr unsigned kIntWidth = 32;
+  llvm::LLVMContext& context = type->getContext();
+  if (!type->isIntegerTy() || type->getIntegerBitWidth() >= kIntWidth) {
+    return {};
   }
-  if (function->getReturnType()->isIntegerTy(1)) {
-    function->addRetAttr(llvm::Attribute::ZExt);
+  switch (extension) {
+    case ArgExtension::kZero:
+      return llvm::AttributeSet::get(
+          context, {llvm::Attribute::get(context, llvm::Attribute::ZExt)});
+    case ArgExtension::kSign:
+      return llvm::AttributeSet::get(
+          context, {llvm::Attribute::get(context, llvm::Attribute::SExt)});
   }
+  throw InternalError("llvm codegen: unknown argument extension");
+}
+
+auto UnsignedExtensions(llvm::FunctionType* type) -> llvm::AttributeList {
+  std::vector<llvm::AttributeSet> params;
+  params.reserve(type->getNumParams());
+  for (llvm::Type* const param : type->params()) {
+    params.push_back(ExtensionAttributes(param, ArgExtension::kZero));
+  }
+  return llvm::AttributeList::get(
+      type->getContext(), llvm::AttributeSet{},
+      ExtensionAttributes(type->getReturnType(), ArgExtension::kZero), params);
+}
+
+void AddAttributes(llvm::Function* function, llvm::AttributeList attributes) {
+  const std::array<llvm::AttributeList, 2> both{
+      function->getAttributes(), attributes};
+  function->setAttributes(
+      llvm::AttributeList::get(function->getContext(), both));
 }
 
 }  // namespace lyra::backend::llvm_backend

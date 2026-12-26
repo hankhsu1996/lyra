@@ -147,7 +147,7 @@ class CodeGenModule {
   // A function something outside this module defines -- an entry the runtime
   // publishes, a body of another artifact, a function of the host -- declared
   // under `name` at `type`, as clang's `CodeGenModule::CreateRuntimeFunction`
-  // declares one.
+  // declares one. Its narrow integers are unsigned.
   auto CreateRuntimeFunction(llvm::FunctionType* type, std::string_view name)
       -> llvm::FunctionCallee;
   // The library entry `symbol`, declared at the type a call crossing to it as
@@ -350,10 +350,14 @@ class CodeGenModule {
   // refers to, and of each one those bodies refer to in their turn, as clang's
   // `CodeGenModule::EmitDeferred` does.
   void EmitDeferred(diag::DiagnosticSink& sink);
-  // The type of a function taking `params` and answering `result`, as this
+  // The function linked under `name`, declared as a call crossing to it as
+  // `abi` arranges finds it.
+  auto DeclareFunction(std::string_view name, const LlvmFnAbi& abi)
+      -> llvm::Function*;
+  // How a function taking `params` and answering `result` is called, as this
   // module declares a function of its own and one another module emits.
-  auto FunctionTypeOf(std::span<const lir::TypeId> params, lir::TypeId result)
-      -> llvm::FunctionType*;
+  auto ArrangeFunction(std::span<const lir::TypeId> params, lir::TypeId result)
+      -> LlvmFnAbi;
   // The function another module emits under `symbol`, declared at
   // `prototype`, the type that module published it with.
   auto ExternalFunction(const std::string& symbol, lir::TypeId prototype)

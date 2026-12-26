@@ -167,19 +167,17 @@ auto LinkageOf(support::Linkage linkage) -> llvm::GlobalValue::LinkageTypes {
   throw InternalError("llvm codegen: unknown linkage");
 }
 
-auto CodeGenModule::FunctionTypeOf(
-    std::span<const lir::TypeId> params, lir::TypeId result)
-    -> llvm::FunctionType* {
+auto CodeGenModule::ArrangeFunction(
+    std::span<const lir::TypeId> params, lir::TypeId result) -> LlvmFnAbi {
   std::vector<LlvmArgAbi> arranged;
   arranged.reserve(params.size());
   for (const lir::TypeId param : params) {
-    arranged.push_back(CallArranger::Direct(types_.Map(param)));
+    arranged.push_back(CallArranger::DirectValue(types_, param));
   }
   // A body answers as every call of it is arranged to, the shape every
   // runtime entry making a value has.
-  return types_.GetFunctionType(
-      CallArranger::Arrange(
-          std::move(arranged), CallArranger::ReturnOfValue(types_, result)));
+  return CallArranger::Arrange(
+      std::move(arranged), CallArranger::ReturnOfValue(types_, result));
 }
 
 auto CodeGenModule::ExternalFunction(
@@ -191,8 +189,16 @@ auto CodeGenModule::ExternalFunction(
         "llvm codegen: another module's function is declared at a type that "
         "is no function's -- please report this as a bug");
   }
-  return GetOrCreateLLVMFunction(
-      symbol, FunctionTypeOf(function->params, function->result));
+  return DeclareFunction(
+      symbol, ArrangeFunction(function->params, function->result));
+}
+
+auto CodeGenModule::DeclareFunction(std::string_view name, const LlvmFnAbi& abi)
+    -> llvm::Function* {
+  llvm::Function* const declared =
+      GetOrCreateLLVMFunction(name, types_.GetFunctionType(abi));
+  AddAttributes(declared, types_.AttributesOf(abi));
+  return declared;
 }
 
 auto CodeGenModule::GetOrCreateLLVMFunction(
@@ -222,9 +228,8 @@ auto CodeGenModule::DeclareCallable(lir::FunctionId id) -> llvm::Function* {
     params.push_back(fn.values.Get(param).type);
   }
   llvm::Function* const declared =
-      GetOrCreateLLVMFunction(fn.name, FunctionTypeOf(params, fn.result_type));
+      DeclareFunction(fn.name, ArrangeFunction(params, fn.result_type));
   declared->setLinkage(LinkageOf(fn.linkage));
-  MarkBoolsAsCpp(declared);
   // A function no call can be unwound out of is `nounwind`, as clang marks a
   // `noexcept` one.
   if (!unit_->functions.Attributes(id).can_unwind) {
@@ -290,13 +295,13 @@ auto CodeGenModule::EmitSharedStorageConstruction() -> diag::Result<void> {
 auto CodeGenModule::CreateRuntimeFunction(
     llvm::FunctionType* type, std::string_view name) -> llvm::FunctionCallee {
   llvm::Function* const entry = GetOrCreateLLVMFunction(name, type);
-  MarkBoolsAsCpp(entry);
+  AddAttributes(entry, UnsignedExtensions(type));
   return entry;
 }
 
 auto CodeGenModule::RuntimeFunction(
     std::string_view symbol, const LlvmFnAbi& abi) -> llvm::FunctionCallee {
-  return CreateRuntimeFunction(types_.GetFunctionType(abi), symbol);
+  return DeclareFunction(symbol, abi);
 }
 
 auto CodeGenModule::WidthArg(const value::IntegralShape& shape)

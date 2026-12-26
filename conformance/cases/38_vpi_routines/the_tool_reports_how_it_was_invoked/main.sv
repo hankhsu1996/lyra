@@ -4,12 +4,13 @@
 // invocation options, each option as given -- the first being the tool's own
 // name -- and the product and version strings. That is as true of a call made
 // while static variables are initialized, before any procedure starts (LRM
-// 10.5), as of a call made from a procedure, so both positions are asked.
+// 10.5), as of a call made from a procedure, so both positions are asked. The
+// routine does not need its caller to be a context import (Annex H.9.5).
 module Top;
-  import "DPI-C" context function int count_of_options();
-  import "DPI-C" context function int option_is_given(string option);
-  import "DPI-C" context function int first_option_is_named();
-  import "DPI-C" context function int tool_is_named();
+  import "DPI-C" function int count_of_options();
+  import "DPI-C" function int option_is_given(string option);
+  import "DPI-C" function int first_option_is_named();
+  import "DPI-C" function int tool_is_named();
 
   int options_at_init = count_of_options();
 

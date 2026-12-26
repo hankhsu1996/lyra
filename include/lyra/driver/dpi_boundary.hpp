@@ -55,8 +55,8 @@ struct DpiCompiledCode {
 
 // Foreign code handed over as a shared library (LRM Annex J), which the
 // program is linked against and which the dynamic loader loads with it. The
-// loader finds it by its soname where it declares one, and otherwise by the
-// name the link was handed.
+// loader finds it by its soname where it declares one, a path where that holds
+// a '/', and otherwise by the name the link was handed.
 struct DpiSharedLibrary {
   std::filesystem::path path;
   std::optional<std::string> soname;
@@ -128,7 +128,8 @@ auto ForeignCompileFlags(
 // compiler links its own runtime for, and with a source under `root_dir` named
 // in what it compiles to by its path from there, as the design's own sources
 // are. As many compile at once as `width` allows, and every one that fails is
-// reported.
+// reported. A shared library is linked where it lies, so one the loader would
+// find another file for is refused.
 auto CompileDpiLink(
     std::span<const DpiLinkInput> inputs, const std::filesystem::path& cxx,
     const CodeGenOptions& options, std::size_t width,
@@ -140,8 +141,8 @@ auto CompileDpiLink(
 // The words that hand `linked` to the host driver's link of a program built
 // in place, in order. A shared library is kept as a dependency of the program
 // whether or not the link sees a reference to it, so which libraries a program
-// loads does not depend on the host linker's default, and one found by its
-// soname is looked for in its own directory when the program runs.
+// loads does not depend on the host linker's default, and one the loader
+// searches for is looked for in its own directory when the program runs.
 auto DpiLinkArguments(std::span<const DpiLinked> linked)
     -> std::vector<std::string>;
 

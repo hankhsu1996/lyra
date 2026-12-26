@@ -174,17 +174,18 @@ auto CaptureOf(const Block& block, ExprId place)
 // what it is taken on; a borrow and an address refer into what they are taken
 // of; a cast, a composite, a tagged value, a closure, a box and a closure made
 // one of no known type refer into what they are made of, as a Rust `Box<T>`
-// carries `T`'s lifetimes and its unsizing keeps them; a reference to an
-// object that lives for the whole run reaches nothing that ends, and one to an
-// object that lives while it is referenced, and a dereference of one, reach
-// the object and what keeps the reference; a dereference reaches what any
-// other reference refers to or what an owner keeps; a call answering a value
-// that holds a reference anywhere in it refers into what it is entered on, as
-// Rust's elision ties a method's answer to `&self`, or into its arguments
-// where it is entered on nothing; and a call's answer refers into every
-// operand its entry asks to outlive the answer, as clang reads a parameter
-// marked `[[clang::lifetimebound]]`, whatever the answer's type. A value read
-// out of a place is taken as it lies there, so what it keeps is that place's.
+// carries `T`'s lifetimes and its unsizing keeps them; an unmanaged reference
+// refers into nothing, however it was made; a reference to an object that lives
+// for the whole run reaches nothing that ends, and one to an object that lives
+// while it is referenced, and a dereference of one, reach the object and what
+// keeps the reference; a dereference reaches what any other reference refers
+// to or what an owner keeps; a call answering a value that holds a reference
+// anywhere in it refers into what it is entered on, as Rust's elision ties a
+// method's answer to `&self`, or into its arguments where it is entered on
+// nothing; and a call's answer refers into every operand its entry asks to
+// outlive the answer, as clang reads a parameter marked
+// `[[clang::lifetimebound]]`, whatever the answer's type. A value read out of
+// a place is taken as it lies there, so what it keeps is that place's.
 // A value holding a reference anywhere in it -- a component, an element, a
 // capture, what a box holds -- read out of a local whose declaration
 // `declared` answers is followed into what initialized it; one read out of

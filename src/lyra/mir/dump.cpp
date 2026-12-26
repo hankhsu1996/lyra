@@ -178,6 +178,9 @@ class MirDumper {
                 return std::format(
                     "typespec of {}::{}", of.declaration.unit_name,
                     support::DisplayOf(of.declaration.path));
+              },
+              [](const NamespaceDeclarations& of) {
+                return std::format("scope declarations of {}", of.unit_name);
               }},
           key);
       const auto defined = unit.static_data_definitions.find(id);
@@ -1201,13 +1204,20 @@ class MirDumper {
               }},
           assign.assigned);
     }
+    std::string exports;
+    for (const NamedCallable& exported : declarations.exports) {
+      if (!exports.empty()) exports += ", ";
+      exports +=
+          std::format("{}=Callable[{}]", exported.name, exported.body.value);
+    }
     Line(
         std::format(
             "ScopeDeclarations: definition=Constant[{}] elaborated=[{}] "
             "lexical=[{}] data_objects=[{}] type_parameters=[{}] "
-            "def_params=[{}] param_assigns=[{}]",
+            "def_params=[{}] param_assigns=[{}] exports=[{}]",
             declarations.definition.value, listed(declarations.elaborated),
-            lexical, data_objects, type_parameters, def_params, param_assigns));
+            lexical, data_objects, type_parameters, def_params, param_assigns,
+            exports));
   }
 
   void DumpFieldList(

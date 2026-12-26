@@ -893,16 +893,15 @@ auto RenderUnitClosures(
   return text;
 }
 
-// A DPI-C function is written inside the unit's namespace like the others. Its
+// A DPI-C import is declared inside the unit's namespace like the others. Its
 // symbol is still global (LRM 35.4, 35.7), since `extern "C"` ignores the
-// namespace, and inside it an export's entry point can name the unit's classes
-// the way every other body does.
+// namespace.
 auto RenderUnitCallables(
     const mir::CompilationUnit& unit, UnitRenderReport& report)
     -> UnitCallables {
   UnitCallables text;
   // All are declared before any class, because a class's body may call one,
-  // and defined after the classes, because an export's entry point uses them.
+  // and defined after the classes, because a body may use one whole.
   // An import has no body here; the user's C code defines it.
   for (const mir::CallableId id : unit.NamespaceCallables()) {
     const mir::CallableDecl& callable = unit.callables.Get(id);
@@ -1016,20 +1015,21 @@ auto RenderUnitStaticVariables(const mir::CompilationUnit& unit) -> UnitText {
   return text;
 }
 
-auto RenderUnitTypedefTypespecs(
+auto RenderUnitDescriptions(
     const mir::CompilationUnit& unit, UnitRenderReport& report) -> TargetText {
   TargetText text;
   for (const auto& [id, value] : unit.static_data_definitions) {
     const mir::StaticDataKey& key = unit.static_data.Get(id);
+    const auto define = [&] {
+      RenderVarDefinition(unit, report, key, value, WrittenIn::kCodeFile, text);
+    };
     std::visit(
         Overloaded{
             [](const mir::SourceLocation&) {},
             [](const mir::CallableAccesses&) {},
             [](const mir::ClassDefinition&) {},
-            [&](const mir::TypedefTypespec&) {
-              RenderVarDefinition(
-                  unit, report, key, value, WrittenIn::kCodeFile, text);
-            }},
+            [&](const mir::TypedefTypespec&) { define(); },
+            [&](const mir::NamespaceDeclarations&) { define(); }},
         key);
   }
   return text;

@@ -729,7 +729,14 @@ class RetainedWalk {
                 Retains(in, *box.initializer, chosen);
               }
             },
-            [&](const CastExpr& cast) { Retains(in, cast.operand, chosen); },
+            // An address made an unmanaged reference is one from there on: what
+            // it names lives for its own reasons, as nothing lends a Rust
+            // `*const T` a lifetime.
+            [&](const CastExpr& cast) {
+              if (!unit_->types.Get(expr.type).Is<UnmanagedRefType>()) {
+                Retains(in, cast.operand, chosen);
+              }
+            },
             [&](const CompositeExpr& composite) {
               each(composite.parts, itself);
             },

@@ -41,8 +41,8 @@ module Top;
       $fatal(1, "weight_of_three was %0d, expected 20", weight_of_three);
     if (weight_of_two !== 2)
       $fatal(1, "weight_of_two was %0d, expected 2", weight_of_two);
-    if (shape[0] !== 1)
-      $fatal(1, "dimension count was %0d, expected 1", shape[0]);
+    if (shape[0] !== 2)
+      $fatal(1, "dimension count was %0d, expected 2", shape[0]);
     if (shape[1] !== 0)
       $fatal(1, "left bound was %0d, expected 0", shape[1]);
     if (shape[2] !== 2)

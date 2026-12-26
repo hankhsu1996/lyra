@@ -12,29 +12,28 @@
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/lir/function.hpp"
-#include "lyra/lir/type.hpp"
 
 namespace lyra::backend::llvm_backend {
 
 namespace {
 
-// The machine type an operand this target states on its own account crosses
-// at.
-auto MachineTypeOf(CodeGenTypes& types, const StatedOperand& operand)
-    -> llvm::Type* {
+// How an operand of a call crosses, apart from what crosses with it.
+auto DirectOperand(CodeGenTypes& types, const StatedOperand& operand)
+    -> LlvmArgAbi {
   return std::visit(
       Overloaded{
-          [&](const ValueOperand& value) -> llvm::Type* {
-            return types.Map(value.type);
+          [&](const ValueOperand& value) {
+            return CallArranger::DirectValue(types, value.type);
           },
-          [&](const MachineOperand& machine) -> llvm::Type* {
+          [&](const MachineOperand& machine) {
             switch (machine.kind) {
               case MachineOperandKind::kAddress:
-                return types.Ptr();
+                return CallArranger::Direct(types.Ptr());
               case MachineOperandKind::kCount:
-                return llvm::Type::getInt64Ty(types.Ptr()->getContext());
+                return CallArranger::Direct(
+                    llvm::Type::getInt64Ty(types.Ptr()->getContext()));
               case MachineOperandKind::kSpan:
-                return types.Span();
+                return CallArranger::Direct(types.Span());
             }
             throw InternalError("llvm codegen: unknown machine operand");
           }},
@@ -48,10 +47,9 @@ auto AtMachineTypes(CodeGenModule& module, FnAbi abi, ReturnInfo ret)
   std::vector<LlvmArgAbi> args;
   args.reserve(abi.args.size());
   for (const ArgAbi& arg : abi.args) {
-    args.push_back(
-        LlvmArgAbi{
-            .type = MachineTypeOf(module.Types(), arg.operand),
-            .mode = arg.mode});
+    LlvmArgAbi value = DirectOperand(module.Types(), arg.operand);
+    value.mode = arg.mode;
+    args.push_back(value);
   }
   return LlvmFnAbi{
       .implicit_arg = abi.implicit_arg,
@@ -70,12 +68,21 @@ auto CallArranger::Direct(llvm::Type* type) -> LlvmArgAbi {
   return LlvmArgAbi{.type = type, .mode = PassDirect{}};
 }
 
+auto CallArranger::DirectValue(CodeGenTypes& types, lir::TypeId type)
+    -> LlvmArgAbi {
+  return LlvmArgAbi{
+      .type = types.Map(type),
+      .extension = types.ExtensionOf(type),
+      .mode = PassDirect{}};
+}
+
 auto CallArranger::ReturnOfValue(CodeGenTypes& types, lir::TypeId type)
     -> ReturnInfo {
   if (types.HasAggregateEvaluationKind(type)) {
     return ReturnIndirect{.returned = types.Ptr()};
   }
-  return ReturnDirect{.type = types.Map(type)};
+  return ReturnDirect{
+      .type = types.Map(type), .extension = types.ExtensionOf(type)};
 }
 
 auto CallArranger::Arrange(std::vector<LlvmArgAbi> args, ReturnInfo ret)
@@ -94,7 +101,9 @@ auto CallArranger::ReturnOf(
   if (lowering_->AnswersInStorage(call, result_type)) {
     return ReturnIndirect{.returned = module_->Types().Ptr()};
   }
-  return ReturnDirect{.type = module_->Types().Map(result_type)};
+  return ReturnDirect{
+      .type = module_->Types().Map(result_type),
+      .extension = module_->Types().ExtensionOf(result_type)};
 }
 
 auto CallArranger::LlvmFnAbiOf(

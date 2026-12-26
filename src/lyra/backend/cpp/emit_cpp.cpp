@@ -109,7 +109,8 @@ auto RenderNamedConstants(
 // Each place in the source the unit's code names, declared for the body's
 // namespace, since the body's data file defines it there: `extern const T
 // sv_data_0_3;`. A datum of a callable or a class is declared with the
-// callable or the class, and a typedef's typespec by each text naming it.
+// callable or the class, and a typedef's typespec and what a namespace states
+// of itself by each text naming it.
 auto RenderStaticDataDeclarations(const mir::CompilationUnit& unit)
     -> TargetText {
   TargetText text;
@@ -120,7 +121,8 @@ auto RenderStaticDataDeclarations(const mir::CompilationUnit& unit)
             [&](const mir::SourceLocation&) { RenderVarDecl(unit, key, text); },
             [](const mir::CallableAccesses&) {},
             [](const mir::ClassDefinition&) {},
-            [](const mir::TypedefTypespec&) {}},
+            [](const mir::TypedefTypespec&) {},
+            [](const mir::NamespaceDeclarations&) {}},
         key);
   }
   return text;
@@ -140,7 +142,7 @@ void WriteRequiredIncludes(
 // Declares, into `file`, each thing `text` named that it needs only declared,
 // in the namespace of the unit declaring it: a class with the definition its
 // objects carry, `namespace sv_unit_P { class sv_class_c1_D; extern const
-// ObjectDefinition sv_definition_sv_class_c1_D; }`, and a typedef's typespec,
+// ObjectDefinition sv_definition_sv_class_c1_D; }`, and a constant by itself,
 // `namespace sv_unit_P { extern const Typespec sv_typespec_t6_pair_t; }`. Each
 // is spelled as that unit spells it, so the file reads nothing of that unit to
 // name it.
@@ -173,9 +175,8 @@ void WriteForwardDeclarations(
               write_constant(
                   support::LibraryDecl::kObjectDefinition, cls.cpp_definition);
             },
-            [&](const ForwardTypespec& typespec) {
-              write_constant(
-                  support::LibraryDecl::kTypespec, typespec.cpp_typespec);
+            [&](const ForwardConstant& constant) {
+              write_constant(constant.type, constant.cpp_constant);
             }},
         declared.declared);
   }
@@ -328,7 +329,7 @@ auto RenderUnitFiles(
   UnitRecords records = RenderUnitRecords(unit, report);
   const UnitCallables callables = RenderUnitCallables(unit, report);
   const UnitText variables = RenderUnitStaticVariables(unit);
-  const TargetText typedefs = RenderUnitTypedefTypespecs(unit, report);
+  const TargetText described = RenderUnitDescriptions(unit, report);
   const TargetText internal_forwards =
       RenderUnitInternalForwardDeclarations(unit);
   UnitClasses classes = RenderUnitClasses(unit, report);
@@ -426,7 +427,7 @@ auto RenderUnitFiles(
   AppendSection(realized, closures.definitions);
   AppendSection(realized, classes.definitions);
   AppendSection(realized, classes.object_definitions);
-  AppendSection(realized, typedefs);
+  AppendSection(realized, described);
   AppendSectionInUnnamedNamespace(
       realized, classes.internal_object_definitions);
   AppendSection(realized, callables.of_unit.code);

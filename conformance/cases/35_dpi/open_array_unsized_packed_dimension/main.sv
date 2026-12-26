@@ -1,13 +1,12 @@
 // The unsized dimension of an open array may be the packed one, and then the
 // formal has no unpacked dimension at all: the actual supplies the width, and
 // the queries at dimension 0 describe the packed part (LRM 35.5.6.1, Annex
-// H.12.2). How many dimensions svDimensions counts for such a formal is not
-// read here, since one clause numbers the packed part 0 and another gives the
-// queries the meaning of $dimensions, which counts it. What they describe is
-// not the range as written but the linearized, normalized one -- a packed
-// array of range [L:R] is normalized to
+// H.12.2), which is the one dimension svDimensions counts, as $dimensions does
+// (LRM 20.7). What they describe is not the range as written but the
+// linearized, normalized one -- a packed array of range [L:R] is normalized to
 // [abs(L-R):0], so an actual declared in ascending order reports a descending
-// range of the same width (LRM Annex H.7.5, H.7.6). Such a formal may be an
+// range of the same width (LRM Annex H.7.5, H.7.6), and one of several packed
+// dimensions reports the one range of all its bits. Such a formal may be an
 // output or an inout too (LRM 35.5.6.1). Foreign code that writes neither
 // leaves an inout actual as it was, while an output's value is undetermined
 // (Annex H.6.3), so of an output only what the queries describe is asked.
@@ -19,10 +18,12 @@ module Top;
   logic [11:0] narrow;
   logic [3:0] tiny;
   logic [0:7] ascending;
+  logic [2:3][1:3][2:0] cube;
 
   int narrow_shape[7];
   int tiny_shape[7];
   int ascending_shape[7];
+  int cube_shape[7];
   logic [7:0] left;
   bit [3:0] kept;
   int left_size = -1;
@@ -36,6 +37,7 @@ module Top;
       narrow_shape[i] = packed_query(narrow, i);
       tiny_shape[i] = packed_query(tiny, i);
       ascending_shape[i] = packed_query(ascending, i);
+      cube_shape[i] = packed_query(cube, i);
     end
     left_size = packed_leave(left);
     kept = 4'b0011;
@@ -43,6 +45,9 @@ module Top;
   end
 
   final begin
+    if (narrow_shape[0] !== 1)
+      $fatal(1, "logic [11:0] reported %0d dimensions, expected 1",
+             narrow_shape[0]);
     if (narrow_shape[1] !== 11)
       $fatal(1, "the left bound of logic [11:0] was %0d, expected 11",
              narrow_shape[1]);
@@ -82,6 +87,14 @@ module Top;
     if (ascending_shape[6] !== 1)
       $fatal(1, "the increment of logic [0:7] was %0d, expected 1",
              ascending_shape[6]);
+
+    // Three packed dimensions of 2, 3 and 3 are one of 18.
+    if (cube_shape[0] !== 1)
+      $fatal(1, "three packed dimensions counted as %0d, expected 1",
+             cube_shape[0]);
+    if (cube_shape[1] !== 17 || cube_shape[2] !== 0)
+      $fatal(1, "18 bits in three dimensions reported [%0d:%0d], not [17:0]",
+             cube_shape[1], cube_shape[2]);
 
     if (left_size !== 8)
       $fatal(1, "the size of an output logic [7:0] was %0d, expected 8",

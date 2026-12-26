@@ -15,10 +15,9 @@ namespace lyra::runtime {
 // The execution vehicle that carries an activation's thread across a suspension
 // when the scheduler cannot re-enter the activation's coroutine directly: its
 // continuation is buried under a native call stack the runtime does not own (a
-// DPI foreign task, LRM 35.5.2). Resuming re-enters that native stack on its
+// DPI foreign task, LRM 35.5.1.1). Resuming re-enters that native stack on its
 // own stack and lets it run on to its next suspension or its return, so the
 // scheduler drives this vehicle instead of the coroutine handle.
-
 class ForeignExecution {
  public:
   ForeignExecution() = default;

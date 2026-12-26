@@ -9,11 +9,13 @@
 #include <variant>
 #include <vector>
 
+#include <llvm/IR/Attributes.h>
 #include <llvm/IR/LLVMContext.h>
 
 #include "lyra/backend/llvm/codegen_module.hpp"
 #include "lyra/backend/llvm/constant_record.hpp"
 #include "lyra/backend/llvm/llvm_fn_abi.hpp"
+#include "lyra/backend/llvm/machine_signature.hpp"
 #include "lyra/backend/llvm/type_realization.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
@@ -130,45 +132,63 @@ auto CodeGenTypes::Map(lir::TypeId id) -> llvm::Type* {
   return mapped;
 }
 
+auto CodeGenTypes::ExtensionOf(lir::TypeId type) const -> ArgExtension {
+  const auto* integer = unit_->types.Get(type).As<lir::MachineIntType>();
+  if (integer == nullptr) {
+    return ArgExtension::kZero;
+  }
+  switch (integer->signedness) {
+    case lir::Signedness::kSigned:
+      return ArgExtension::kSign;
+    case lir::Signedness::kUnsigned:
+      return ArgExtension::kZero;
+  }
+  throw InternalError("llvm codegen: unknown signedness");
+}
+
 namespace {
 
-// The types an argument of `type` is handed over as, appended to `params`: a
-// structure's field types one after another, each expanded in turn, and any
-// other type as itself -- what each call hands over once it expands its
-// arguments, as clang's `ABIArgInfo::Expand` expands a structure.
-void AppendExpandedTypes(llvm::Type* type, std::vector<llvm::Type*>& params) {
-  auto* structure = llvm::dyn_cast<llvm::StructType>(type);
+// What an argument is handed over as, appended to `params`: a structure's
+// fields one after another, each expanded in turn, and any other as itself --
+// what each call hands over once it expands its arguments, as clang's
+// `ABIArgInfo::Expand` expands a structure.
+void AppendExpanded(MachineParam argument, std::vector<MachineParam>& params) {
+  auto* structure = llvm::dyn_cast<llvm::StructType>(argument.type);
   if (structure == nullptr) {
-    params.push_back(type);
+    params.push_back(argument);
     return;
   }
   for (llvm::Type* field : structure->elements()) {
-    AppendExpandedTypes(field, params);
+    AppendExpanded(
+        MachineParam{.type = field, .extension = ArgExtension::kZero}, params);
   }
 }
 
 }  // namespace
 
-auto CodeGenTypes::GetFunctionType(const LlvmFnAbi& abi)
-    -> llvm::FunctionType* {
+auto CodeGenTypes::ParamsOf(const LlvmFnAbi& abi) const
+    -> std::vector<MachineParam> {
   // What an entry is told of a type crosses as machine values of its own: a
   // width as a count, a signedness and a state domain as a flag each, and the
   // constant of a type, of its operations or of what a net asks of it,
   // and the function taking some of a value's positions, as its address.
-  llvm::Type* const count = llvm::Type::getInt64Ty(*ctx_);
-  llvm::Type* const flag = llvm::Type::getInt1Ty(*ctx_);
-  std::vector<llvm::Type*> params;
+  const MachineParam count{
+      .type = llvm::Type::getInt64Ty(*ctx_), .extension = ArgExtension::kZero};
+  const MachineParam flag{
+      .type = llvm::Type::getInt1Ty(*ctx_), .extension = ArgExtension::kZero};
+  const MachineParam address{.type = ptr_ty_, .extension = ArgExtension::kZero};
+  std::vector<MachineParam> params;
   const auto type_arg = [&](const TypeArg& told) {
     std::visit(
         Overloaded{
-            [&](const TypeConstantArg&) { params.push_back(ptr_ty_); },
+            [&](const TypeConstantArg&) { params.push_back(address); },
             [&](const TypeExtentArg&) {
               params.push_back(count);
               params.push_back(flag);
             },
-            [&](const ElementTypeArg&) { params.push_back(ptr_ty_); },
-            [&](const TakePositionsArg&) { params.push_back(ptr_ty_); },
-            [&](const OperationsArg&) { params.push_back(ptr_ty_); }},
+            [&](const ElementTypeArg&) { params.push_back(address); },
+            [&](const TakePositionsArg&) { params.push_back(address); },
+            [&](const OperationsArg&) { params.push_back(address); }},
         told);
   };
   std::visit(
@@ -176,8 +196,8 @@ auto CodeGenTypes::GetFunctionType(const LlvmFnAbi& abi)
           [](const NoImplicitArg&) {},
           [&](const WidthMetadataArg&) { params.push_back(count); },
           [&](const TypeAndNetWitnessesArg&) {
-            params.push_back(ptr_ty_);
-            params.push_back(ptr_ty_);
+            params.push_back(address);
+            params.push_back(address);
           },
           [&](const TypeMetadataArg& held) {
             for (const TypeArg& told : held.args) {
@@ -192,7 +212,10 @@ auto CodeGenTypes::GetFunctionType(const LlvmFnAbi& abi)
     if (i == abi.args.size()) {
       break;
     }
-    AppendExpandedTypes(abi.args[i].type, params);
+    AppendExpanded(
+        MachineParam{
+            .type = abi.args[i].type, .extension = abi.args[i].extension},
+        params);
     std::visit(
         Overloaded{
             [](const PassDirect&) {},
@@ -205,7 +228,7 @@ auto CodeGenTypes::GetFunctionType(const LlvmFnAbi& abi)
               params.push_back(flag);
               params.push_back(flag);
             },
-            [&](const PassWithType&) { params.push_back(ptr_ty_); },
+            [&](const PassWithType&) { params.push_back(address); },
             [&](const PassWithWidth&) { params.push_back(count); },
             [&](const PassWithCount&) { params.push_back(count); }},
         abi.args[i].mode);
@@ -213,16 +236,45 @@ auto CodeGenTypes::GetFunctionType(const LlvmFnAbi& abi)
   for (const TypeArg& told : abi.type_args) {
     type_arg(told);
   }
-  return std::visit(
+  // Storage the caller gives for the answer is handed last.
+  std::visit(
       Overloaded{
-          [&](const ReturnDirect& direct) {
-            return llvm::FunctionType::get(direct.type, params, false);
+          [](const ReturnDirect&) {},
+          [&](const ReturnIndirect&) { params.push_back(address); }},
+      abi.ret);
+  return params;
+}
+
+auto CodeGenTypes::GetFunctionType(const LlvmFnAbi& abi)
+    -> llvm::FunctionType* {
+  std::vector<llvm::Type*> params;
+  for (const MachineParam& param : ParamsOf(abi)) {
+    params.push_back(param.type);
+  }
+  llvm::Type* const returned = std::visit(
+      Overloaded{
+          [](const ReturnDirect& direct) { return direct.type; },
+          [](const ReturnIndirect& indirect) { return indirect.returned; }},
+      abi.ret);
+  return llvm::FunctionType::get(returned, params, false);
+}
+
+auto CodeGenTypes::AttributesOf(const LlvmFnAbi& abi) -> llvm::AttributeList {
+  std::vector<llvm::AttributeSet> params;
+  for (const MachineParam& param : ParamsOf(abi)) {
+    params.push_back(ExtensionAttributes(param.type, param.extension));
+  }
+  const llvm::AttributeSet returned = std::visit(
+      Overloaded{
+          [](const ReturnDirect& direct) {
+            return ExtensionAttributes(direct.type, direct.extension);
           },
-          [&](const ReturnIndirect& indirect) {
-            params.push_back(ptr_ty_);
-            return llvm::FunctionType::get(indirect.returned, params, false);
+          [](const ReturnIndirect& indirect) {
+            return ExtensionAttributes(indirect.returned, ArgExtension::kZero);
           }},
       abi.ret);
+  return llvm::AttributeList::get(
+      *ctx_, llvm::AttributeSet{}, returned, params);
 }
 
 auto CodeGenTypes::RequiredIntegralShapeOf(lir::TypeId type) const

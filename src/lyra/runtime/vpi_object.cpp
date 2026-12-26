@@ -17,6 +17,7 @@
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/scope.hpp"
+#include "lyra/runtime/scope_holder.hpp"
 #include "lyra/runtime/vpi_callbacks.hpp"
 #include "lyra/runtime/vpi_parameter.hpp"
 #include "lyra/runtime/vpi_time.hpp"
@@ -33,27 +34,6 @@ auto VpiNotYet(std::string_view what) -> std::unexpected<std::string> {
 
 auto VpiNotAProperty() -> std::unexpected<std::string> {
   return std::unexpected<std::string>("the object has no such property");
-}
-
-auto ScopeDeclarationsOf(const ScopeHolder& holder)
-    -> const abi::ScopeDeclarations& {
-  return std::visit(
-      Overloaded{
-          [](Scope* scope) -> const abi::ScopeDeclarations& {
-            return scope->Declarations();
-          },
-          [](const NamespaceObject& ns) -> const abi::ScopeDeclarations& {
-            return *ns.scope_declarations;
-          }},
-      holder);
-}
-
-auto InstanceOf(const ScopeHolder& holder) -> GcObject* {
-  return std::visit(
-      Overloaded{
-          [](Scope* scope) -> GcObject* { return scope; },
-          [](const NamespaceObject&) -> GcObject* { return nullptr; }},
-      holder);
 }
 
 namespace {
@@ -617,11 +597,7 @@ auto NamedWithin(
       name.beginning);
 }
 
-auto NamespaceFullName(const NamespaceObject& ns) -> std::string {
-  return std::string(ns.scope_declarations->definition->name) + "::";
-}
-
-auto HolderFullName(const ScopeHolder& holder) -> std::string {
+auto HolderNamePrefix(const ScopeHolder& holder) -> std::string {
   return std::visit(
       Overloaded{
           [](Scope* scope) {
@@ -639,7 +615,7 @@ auto HolderFullName(const ScopeHolder& holder) -> std::string {
 auto LexicalScopeFullName(const LexicalScope& scope)
     -> std::optional<std::string> {
   if (!scope.declaration->Named()) return std::nullopt;
-  std::string full = HolderFullName(scope.holder);
+  std::string full = HolderNamePrefix(scope.holder);
   const char* separator = "";
   for (const abi::LexicalScopeRecord* named :
        NamedEnclosingScopes(scope.declaration)) {
@@ -916,7 +892,7 @@ auto ObjectStringProperty(
               case vpiName:
                 return std::string(array.declaration->name);
               case vpiFullName:
-                return HolderFullName(array.holder) + array.declaration->name;
+                return HolderNamePrefix(array.holder) + array.declaration->name;
               default:
                 return VpiNotAProperty();
             }
@@ -958,7 +934,7 @@ auto ObjectStringProperty(
 auto DeclarationPrefix(
     const ScopeHolder& holder, const abi::LexicalScopeRecord* enclosing)
     -> std::string {
-  std::string prefix = HolderFullName(holder);
+  std::string prefix = HolderNamePrefix(holder);
   if (enclosing == nullptr) return prefix;
   for (const abi::LexicalScopeRecord* named : NamedEnclosingScopes(enclosing)) {
     prefix.append(named->name).append(".");

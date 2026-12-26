@@ -1474,8 +1474,10 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kEnterNamespaceStaticInit:
     case support::BuiltinFn::kLeaveStaticInit:
     case support::BuiltinFn::kEnterDpiScope:
+    case support::BuiltinFn::kEnterNamespaceDpiScope:
     case support::BuiltinFn::kLeaveDpiScope:
     case support::BuiltinFn::kExportedTaskReturnValue:
+    case support::BuiltinFn::kImportTaskReturned:
     case support::BuiltinFn::kContextImportTaskReturned:
     case support::BuiltinFn::kContextImportFunctionReturned:
     case support::BuiltinFn::kCheckExportReachable:
@@ -1688,7 +1690,8 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kToSvLogic:
     case support::BuiltinFn::kWriteCanonicalBitVec:
     case support::BuiltinFn::kWriteCanonicalLogicVec:
-    case support::BuiltinFn::kDpiOpenArrayData:
+    case support::BuiltinFn::kDpiOpenArrayAppendSubarray:
+    case support::BuiltinFn::kDpiOpenArrayAllocate:
     case support::BuiltinFn::kDpiOpenArrayHandle:
     // A memory task's words (LRM 21.4, 21.5): what moves between the file and
     // the memory, the same for every memory, a word crossing with its type.

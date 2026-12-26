@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "lyra/backend/llvm/fn_abi.hpp"
+#include "lyra/backend/llvm/machine_signature.hpp"
 #include "lyra/backend/llvm/target_lowering.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/lir/function.hpp"
@@ -19,10 +20,11 @@ namespace lyra::backend::llvm_backend {
 class CodeGenModule;
 class CodeGenTypes;
 
-// One argument of a call at machine types: the type its value crosses at, and
-// what crosses with it.
+// One argument of a call at machine types: the type its value crosses at, how
+// an integer narrower than an `int` is extended, and what crosses with it.
 struct LlvmArgAbi {
   llvm::Type* type;
+  ArgExtension extension = ArgExtension::kZero;
   PassMode mode;
 };
 
@@ -33,6 +35,7 @@ struct LlvmArgAbi {
 // where the entry answers one beside the value it lays out.
 struct ReturnDirect {
   llvm::Type* type;
+  ArgExtension extension = ArgExtension::kZero;
 };
 struct ReturnIndirect {
   llvm::Type* returned;
@@ -41,8 +44,9 @@ using ReturnInfo = std::variant<ReturnDirect, ReturnIndirect>;
 
 // How one call crosses to its callee at machine types, the role of clang's
 // `CGFunctionInfo`: an `FnAbi` with the machine type of each argument and how
-// the answer comes back. The machine type a callee is declared at is a function
-// of this and of nothing else.
+// the answer comes back. The machine type a callee is declared at, and the
+// attributes it and each call of it have, are functions of this and of nothing
+// else.
 struct LlvmFnAbi {
   ImplicitArg implicit_arg;
   std::optional<NamedPartArg> named_part;
@@ -74,6 +78,9 @@ class CallArranger {
   // An argument that is the machine value of `type` it is: an address this
   // target computed, or a count it states.
   [[nodiscard]] static auto Direct(llvm::Type* type) -> LlvmArgAbi;
+  // An argument that is a value of `type`, handed over with nothing beside it.
+  [[nodiscard]] static auto DirectValue(CodeGenTypes& types, lir::TypeId type)
+      -> LlvmArgAbi;
   // How a callee making a value of `type` hands it back, the one return
   // arrangement its declaration, its body and every call of it read, as
   // clang's `CGFunctionInfo` is: built in storage the caller gives where the

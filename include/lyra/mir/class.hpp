@@ -194,8 +194,9 @@ struct LexicalScope {
 // the record of the definition it comes from, the record of each scope it
 // declares that the run builds, a constant of the unit, each scope it builds
 // nothing for, each data object it declares, each type parameter, each
-// defparam, and each parameter its instantiations assign, each in the order
-// it lists them.
+// defparam, each parameter its instantiations assign, and each DPI-C export it
+// declares -- the C identifier the foreign side calls it by and the body it
+// reaches (LRM 35.5.3) -- each in the order it lists them.
 struct ScopeDeclarations {
   ConstantId definition;
   std::vector<ConstantId> elaborated;
@@ -204,6 +205,7 @@ struct ScopeDeclarations {
   std::vector<DescribedTypeParameter> type_parameters;
   std::vector<DescribedDefParam> def_params;
   std::vector<DescribedParamAssign> param_assigns;
+  std::vector<NamedCallable> exports;
 
   auto operator==(const ScopeDeclarations&) const -> bool = default;
 };
@@ -394,10 +396,6 @@ struct Class {
   // no property and has only the first.
   std::optional<CallableId> link;
   std::optional<CallableId> initialize;
-  // The DPI-C exports an instance of the class answers (LRM 35.5.3): the C
-  // identifier the foreign side calls each by, and the body it reaches. Only a
-  // class an instance of the design hierarchy is built of has any.
-  std::vector<NamedCallable> exports;
 
   // The callable this class answers the library's `callback` with, or nothing
   // where the class gives it none of its own.

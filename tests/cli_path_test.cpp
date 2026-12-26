@@ -1566,30 +1566,16 @@ TEST(LyraRun, AForeignReadAfterItsCallerWasDisabledRunsNothing) {
       << backend << ": " << run.stdout_text;
 }
 
-// An open array presents its actual as a C array, one extent per dimension
-// (LRM Annex H.7.3, H.7.6), so an actual whose sizes the program fixes while it
-// runs fails the design at the call where it has no such shape: subarrays of
-// different sizes, or another number of elements than a sized dimension of the
-// formal declares.
-TEST(LyraRun, AnActualWithNoOneShapeFailsTheOpenArrayCall) {
+// A dimension of an open array the formal sizes takes an actual of that many
+// elements (LRM 7.6, 35.5.6.1), so an actual whose size the program fixes while
+// it runs fails the design at the call where it holds another number.
+TEST(LyraRun, AnActualOfAnotherSizeFailsTheOpenArrayCall) {
   const std::string& backend = ThePathName();
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
   auto tmp_or = MakeScratchDir();
   ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
 
-  WriteFile(
-      *tmp_or / "ragged.sv",
-      "module Test;\n"
-      "  import \"DPI-C\" function int count(input int a[][]);\n"
-      "  int rows[][];\n"
-      "  initial begin\n"
-      "    rows = new[2];\n"
-      "    rows[0] = new[2];\n"
-      "    rows[1] = new[1];\n"
-      "    $display(\"%0d\", count(rows));\n"
-      "  end\n"
-      "endmodule\n");
   WriteFile(
       *tmp_or / "short.sv",
       "module Test;\n"
@@ -1605,24 +1591,293 @@ TEST(LyraRun, AnActualWithNoOneShapeFailsTheOpenArrayCall) {
       *tmp_or / "foreign.c",
       "#include <svdpi.h>\n"
       "int count(const svOpenArrayHandle a) { return svSize(a, 1); }\n");
-  for (const auto& [file, said] :
-       {std::pair{
-            "ragged.sv",
-            "ragged.sv:8:21: error: an array passed to an open array of a "
-            "DPI-C import holds arrays of different sizes in one dimension"},
-        std::pair{
-            "short.sv",
-            "short.sv:7:21: error: an array passed to a DPI-C import holds "
-            "another number of elements than its formal declares"}}) {
+  const auto run = RunLyraFrom(
+      lyra, *tmp_or,
+      std::format(
+          "run --backend {} --dpi-link foreign.c --top Test short.sv",
+          backend));
+  EXPECT_THAT(run, ExitedWithCode(Ne(0)))
+      << backend << ": " << run.stdout_text << run.stderr_text;
+  EXPECT_NE(
+      run.stderr_text.find(
+          "short.sv:7:21: error: an array passed to a DPI-C import holds "
+          "another number of elements than its formal declares"),
+      std::string::npos)
+      << backend << ": " << run.stderr_text;
+}
+
+// A narrow integer crosses as the C type its signedness selects (LRM Annex
+// H.7.4), and C code reads the whole register it arrives in, so each side has
+// to extend it as that type is extended. Optimized foreign code is what relies
+// on that: unoptimized code extends again whatever it receives.
+TEST(LyraRun, ANarrowIntegerKeepsItsValueInOptimizedForeignCode) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "narrow.sv",
+      "module Test;\n"
+      "  import \"DPI-C\" function int from_byte(input byte v);\n"
+      "  import \"DPI-C\" function int from_ubyte(input byte unsigned v);\n"
+      "  import \"DPI-C\" function int from_short(input shortint v);\n"
+      "  import \"DPI-C\" function int from_ushort(\n"
+      "      input shortint unsigned v);\n"
+      "  import \"DPI-C\" context function int from_exports(\n"
+      "      input int which, input int v);\n"
+      "  export \"DPI-C\" function to_byte;\n"
+      "  export \"DPI-C\" function to_ubyte;\n"
+      "  export \"DPI-C\" function to_short;\n"
+      "  export \"DPI-C\" function to_ushort;\n"
+      "  function byte to_byte(input int v);\n"
+      "    return byte'(v);\n"
+      "  endfunction\n"
+      "  function byte unsigned to_ubyte(input int v);\n"
+      "    return v[7:0];\n"
+      "  endfunction\n"
+      "  function shortint to_short(input int v);\n"
+      "    return shortint'(v);\n"
+      "  endfunction\n"
+      "  function shortint unsigned to_ushort(input int v);\n"
+      "    return v[15:0];\n"
+      "  endfunction\n"
+      "  int v = -5;\n"
+      "  initial begin\n"
+      "    $display(\"in %0d %0d %0d %0d\", from_byte(byte'(v)),\n"
+      "             from_ubyte(v[7:0]), from_short(shortint'(v)),\n"
+      "             from_ushort(v[15:0]));\n"
+      "    $display(\"out %0d %0d %0d %0d\", from_exports(0, v),\n"
+      "             from_exports(1, v), from_exports(2, v),\n"
+      "             from_exports(3, v));\n"
+      "  end\n"
+      "endmodule\n");
+  WriteFile(
+      *tmp_or / "foreign.c",
+      "int from_byte(signed char v) { return v; }\n"
+      "int from_ubyte(unsigned char v) { return v; }\n"
+      "int from_short(short v) { return v; }\n"
+      "int from_ushort(unsigned short v) { return v; }\n"
+      "signed char to_byte(int v);\n"
+      "unsigned char to_ubyte(int v);\n"
+      "short to_short(int v);\n"
+      "unsigned short to_ushort(int v);\n"
+      "int from_exports(int which, int v) {\n"
+      "  switch (which) {\n"
+      "    case 0: return to_byte(v);\n"
+      "    case 1: return to_ubyte(v);\n"
+      "    case 2: return to_short(v);\n"
+      "    default: return to_ushort(v);\n"
+      "  }\n"
+      "}\n");
+  const auto run = RunLyraFrom(
+      lyra, *tmp_or,
+      std::format(
+          "run --backend {} -O2 --dpi-link foreign.c --top Test narrow.sv",
+          backend));
+  ASSERT_THAT(run, ExitedWithCode(0))
+      << backend << ": " << run.stdout_text << run.stderr_text;
+  EXPECT_NE(run.stdout_text.find("in -5 251 -5 65531\n"), std::string::npos)
+      << backend << ": " << run.stdout_text;
+  EXPECT_NE(run.stdout_text.find("out -5 251 -5 65531\n"), std::string::npos)
+      << backend << ": " << run.stdout_text;
+}
+
+// An imported task returns 1 where a disable ended its execution and 0 where
+// none did, whether or not it may call back into the design, and an imported
+// function a disable ended calls `svAckDisabledState` before it returns, and
+// neither calls an exported subroutine once it is disabled; the simulator
+// checks each (LRM 35.9 items b, c and d). An import that breaks one fails the
+// design at the call, and nothing after the call runs, within the disabled
+// block or past it.
+TEST(LyraRun, AnImportThatBreaksTheDisableProtocolFailsAtItsCall) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  struct Breach {
+    std::string_view import;
+    std::string_view foreign;
+    std::string_view report;
+  };
+  constexpr std::string_view kNotDisabled =
+      "an imported task returned 1 while its execution thread was not in the "
+      "disabled state";
+  for (const Breach& breach :
+       {Breach{
+            .import = "task act()",
+            .foreign = "int act(void) { return 1; }\n",
+            .report = kNotDisabled},
+        Breach{
+            .import = "context task act()",
+            .foreign = "int act(void) { return 1; }\n",
+            .report = kNotDisabled},
+        Breach{
+            .import = "context task act()",
+            .foreign = "void stop(void);\n"
+                       "int act(void) { stop(); return 0; }\n",
+            .report = "an imported task returned while its execution thread "
+                      "was in the disabled state without returning 1"},
+        Breach{
+            .import = "context function void act()",
+            .foreign = "void stop(void);\n"
+                       "void act(void) { stop(); }\n",
+            .report =
+                "an imported function returned while its execution thread was "
+                "in the disabled state without calling "
+                "'svAckDisabledState'"},
+        Breach{
+            .import = "context task act()",
+            .foreign = "void stop(void);\n"
+                       "int act(void) { stop(); stop(); return 1; }\n",
+            .report = "foreign code called an exported subroutine after its "
+                      "execution thread entered the disabled state"}}) {
+    SCOPED_TRACE(breach.report);
+    WriteFile(*tmp_or / "foreign.c", breach.foreign);
+    WriteFile(
+        *tmp_or / "returns.sv", std::format(
+                                    "module Test;\n"
+                                    "  import \"DPI-C\" {};\n"
+                                    "  export \"DPI-C\" function stop;\n"
+                                    "  initial begin\n"
+                                    "    begin : blk\n"
+                                    "      act();\n"
+                                    "      $display(\"after the call\");\n"
+                                    "    end\n"
+                                    "    $display(\"after the block\");\n"
+                                    "  end\n"
+                                    "  function void stop();\n"
+                                    "    disable blk;\n"
+                                    "  endfunction\n"
+                                    "endmodule\n",
+                                    breach.import));
     const auto run = RunLyraFrom(
         lyra, *tmp_or,
         std::format(
-            "run --backend {} --dpi-link foreign.c --top Test {}", backend,
-            file));
+            "run --backend {} --dpi-link foreign.c --top Test returns.sv",
+            backend));
     EXPECT_THAT(run, ExitedWithCode(Ne(0)))
         << backend << ": " << run.stdout_text << run.stderr_text;
-    EXPECT_NE(run.stderr_text.find(said), std::string::npos)
+    EXPECT_NE(
+        run.stderr_text.find(
+            std::format("returns.sv:6:7: error: {}", breach.report)),
+        std::string::npos)
         << backend << ": " << run.stderr_text;
+    EXPECT_EQ(run.stdout_text.find("after the"), std::string::npos)
+        << backend << ": " << run.stdout_text;
+  }
+}
+
+// An imported function may not call an exported task (LRM 35.8), though it was
+// itself called under an imported task, whose foreign code may. The call fails
+// the design where the function is called, the task does not start, and nothing
+// after the call runs.
+TEST(LyraRun, AnExportedTaskCalledFromAnImportedFunctionFailsAtItsCall) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "foreign.c",
+      "int nap(void);\n"
+      "int inner(void);\n"
+      "int outer(void) { return inner(); }\n"
+      "void act(void) { nap(); }\n");
+  for (const std::string_view start : {"act()", "outer()"}) {
+    SCOPED_TRACE(start);
+    WriteFile(
+        *tmp_or / "task.sv",
+        std::format(
+            "module Test;\n"
+            "  import \"DPI-C\" context function void act();\n"
+            "  import \"DPI-C\" context task outer();\n"
+            "  export \"DPI-C\" task nap;\n"
+            "  export \"DPI-C\" task inner;\n"
+            "  task nap();\n"
+            "    $display(\"in the task\");\n"
+            "  endtask\n"
+            "  task inner();\n"
+            "    act();\n"
+            "    $display(\"after the call\");\n"
+            "  endtask\n"
+            "  initial begin\n"
+            "    {};\n"
+            "    $display(\"after the call\");\n"
+            "  end\n"
+            "endmodule\n",
+            start));
+    const auto run = RunLyraFrom(
+        lyra, *tmp_or,
+        std::format(
+            "run --backend {} --dpi-link foreign.c --top Test task.sv",
+            backend));
+    EXPECT_THAT(run, ExitedWithCode(Ne(0)))
+        << backend << ": " << run.stdout_text << run.stderr_text;
+    EXPECT_NE(
+        run.stderr_text.find(
+            std::format(
+                "task.sv:{}:5: error: foreign code called an exported task "
+                "from an imported function",
+                start == "act()" ? 14 : 10)),
+        std::string::npos)
+        << backend << ": " << run.stderr_text;
+    EXPECT_EQ(run.stdout_text.find("the"), std::string::npos)
+        << backend << ": " << run.stdout_text;
+  }
+}
+
+// A virtual interface holding null fails the design at any use (LRM 25.9), a
+// call of an import its interface declares included, in the scope of which the
+// import would run and its defaults would be evaluated.
+TEST(LyraRun, AnImportCalledThroughANullVirtualInterfaceFailsAtItsCall) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+
+  WriteFile(
+      *tmp_or / "foreign.c",
+      "int act(void) { return 0; }\n"
+      "void take(int v) {}\n");
+  for (const std::string_view import :
+       {"import \"DPI-C\" context function int act()",
+        "import \"DPI-C\" context task act()", "import \"DPI-C\" task act()",
+        "import \"DPI-C\" take = function void act(input int v = base)"}) {
+    SCOPED_TRACE(import);
+    WriteFile(
+        *tmp_or / "held.sv", std::format(
+                                 "interface Bus;\n"
+                                 "  int base;\n"
+                                 "  {};\n"
+                                 "endinterface\n"
+                                 "module Test;\n"
+                                 "  virtual Bus held;\n"
+                                 "  initial begin\n"
+                                 "    held.act();\n"
+                                 "    $display(\"after the call\");\n"
+                                 "  end\n"
+                                 "endmodule\n",
+                                 import));
+    const auto run = RunLyraFrom(
+        lyra, *tmp_or,
+        std::format(
+            "run --backend {} --dpi-link foreign.c --top Test held.sv",
+            backend));
+    EXPECT_THAT(run, ExitedWithCode(Ne(0)))
+        << backend << ": " << run.stdout_text << run.stderr_text;
+    EXPECT_NE(
+        run.stderr_text.find(
+            "held.sv:8:5: error: use of a null virtual interface"),
+        std::string::npos)
+        << backend << ": " << run.stderr_text;
+    EXPECT_EQ(run.stdout_text.find("after"), std::string::npos)
+        << backend << ": " << run.stdout_text;
   }
 }
 
@@ -8115,18 +8370,6 @@ TEST(LyraRun, AFailureOfForeignCodeIsPlacedAtTheImportCall) {
       "    talk();\n"
       "  end\n"
       "endmodule\n";
-  constexpr std::string_view kATaskFromAFunction =
-      "module Test;\n"
-      "  import \"DPI-C\" context function void talk();\n"
-      "  export \"DPI-C\" task speak;\n"
-      "  task speak();\n"
-      "    #1;\n"
-      "  endtask\n"
-      "  initial begin\n"
-      "    #1;\n"
-      "    talk();\n"
-      "  end\n"
-      "endmodule\n";
   constexpr std::string_view kInAPackage =
       "package P;\n"
       "  import \"DPI-C\" context function void talk();\n"
@@ -8138,6 +8381,18 @@ TEST(LyraRun, AFailureOfForeignCodeIsPlacedAtTheImportCall) {
       "  initial begin\n"
       "    #1;\n"
       "    P::talk();\n"
+      "  end\n"
+      "endmodule\n";
+  constexpr std::string_view kOutsideAPackage =
+      "package P;\n"
+      "  export \"DPI-C\" function speak;\n"
+      "  function void speak();\n"
+      "  endfunction\n"
+      "endpackage\n"
+      "module Test;\n"
+      "  import \"DPI-C\" context function void talk();\n"
+      "  initial begin\n"
+      "    talk();\n"
       "  end\n"
       "endmodule\n";
   for (const Failure& failure :
@@ -8154,15 +8409,22 @@ TEST(LyraRun, AFailureOfForeignCodeIsPlacedAtTheImportCall) {
                 "test.sv:11:5: error: DPI export 'speak' was entered under "
                 "scope 'Test.u', which declares no such export"},
         Failure{
-            .design = kInAPackage,
-            .scope_set = "",
-            .report = "test.sv:10:5: error: a DPI export was reached without a "
+            .design = kInAModule,
+            .scope_set = "svSetScope(0);\n",
+            .report = "test.sv:11:5: error: a DPI export was reached without a "
                       "scope"},
         Failure{
-            .design = kATaskFromAFunction,
+            .design = kInAPackage,
             .scope_set = "",
-            .report = "test.sv:9:5: error: a DPI export was reached from "
-                      "outside a foreign call"}}) {
+            .report =
+                "test.sv:10:5: error: DPI export 'speak' was entered under "
+                "scope 'P::', which declares no such export"},
+        Failure{
+            .design = kOutsideAPackage,
+            .scope_set = "",
+            .report =
+                "test.sv:9:5: error: DPI export 'speak' was entered under "
+                "scope 'Test', which declares no such export"}}) {
     SCOPED_TRACE(failure.report);
     const auto src = *tmp_or / "test.sv";
     std::ofstream(src) << failure.design;

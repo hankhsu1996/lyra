@@ -168,23 +168,26 @@ to return; the run does not go on past its own end, so nothing asks them to coop
 That narrower question answers the exported task's int and `svIsDisabledState`, and decides the
 foreign programmer's obligations LRM 35.9 has the simulator check: what an imported task returned,
 whether an imported function acknowledged, and whether an exported subroutine was reached once the
-state was entered. A breach of any is reported and ends the run, and the departure, already due, is
-taken at the boundary where control comes back. An exported subroutine reached from outside the call
-of a `context` import is the error LRM 35.5.3 makes it, raised inside the entry's own region, which
-reports it and stops the execution for it.
+state was entered. An imported task owes the first in either state, 1 where its execution is
+disabled and 0 otherwise, so the return of a plain one is checked as a `context` one's is. A breach
+of any is reported and ends the run, as an exported task called from an imported function's foreign
+code does (LRM 35.8), and the departure is taken at the boundary where control comes back. An
+exported subroutine reached from outside the call of a `context` import is the error LRM 35.5.3
+makes it, raised inside the entry's own region, which reports it and stops the execution for it.
 
 **The boundary is where the execution leaves.** Whether a departure is due is derived rather than
 stored (invariant 5), so the execution derives it again at the first frame of its own that it
 reaches, which is the call that entered the foreign code. That call is the one place a body states
 the question for itself: every other point at which an execution regains control is a resumption,
 which each target already gates its own way, and a foreign call that consumed no simulation time
-suspended nothing there was a resumption to hang it on. Only a `context` import may reach an export
-(LRM 35.5.3), so only its boundary carries this; a plain import's boundary carries nothing, as the
-standard keeps a non-context call free of it. A `$finish` or `$stop` foreign code asks for through
-`vpi_control` is carried out at the same boundary, upon the import's return (LRM 38.4). Terminating
-an execution that holds an unreturned foreign call is a request and not a settlement: it is handed
-control once more, leaves at its own gate once its foreign frames return of their own accord, and is
-settled only then ([`activation.md`](activation.md) invariant 8).
+suspended nothing there was a resumption to hang it on. Two boundaries carry this: a `context`
+import's, since only it may reach an export (LRM 35.5.3), and every imported task's, since what it
+returned may itself end the run (LRM 35.9 item b). A plain function's boundary carries nothing, as
+the standard keeps a non-context call free of it. A `$finish` or `$stop` foreign code asks for
+through `vpi_control` is carried out at the same boundary, upon the import's return (LRM 38.4).
+Terminating an execution that holds an unreturned foreign call is a request and not a settlement: it
+is handed control once more, leaves at its own gate once its foreign frames return of their own
+accord, and is settled only then ([`activation.md`](activation.md) invariant 8).
 
 ## What each layer states
 

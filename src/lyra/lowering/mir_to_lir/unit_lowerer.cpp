@@ -265,9 +265,7 @@ void UnitLowerer::Populate() {
     }
   }
 
-  // The symbol a name declared on a scope is reached by (LRM 35.5.3). What
-  // the unit's own namespace owns is the other of the two, and goes with the
-  // bodies below.
+  // The symbol each name a scope exports under is called by (LRM 35.5.3).
   for (const mir::ForeignScopeEntry& shared : mir_->foreign_scope_entries) {
     auto fn =
         FunctionLowerer(*this, shared.definition, shared.linkage.foreign_name)
@@ -689,6 +687,9 @@ auto UnitLowerer::StaticDataSymbolOf(mir::StaticDataId data) const
           [](const mir::TypedefTypespec& of) {
             return lir::TypedefTypespecSymbol(
                 of.declaration.unit_name, of.declaration.path);
+          },
+          [](const mir::NamespaceDeclarations& of) {
+            return lir::NamespaceDeclarationsSymbol(of.unit_name);
           }},
       mir_->static_data.Get(data));
 }
@@ -851,7 +852,10 @@ auto UnitLowerer::ReferentOf(
                     [&](const mir::ClassDefinition& of) -> lir::Referent {
                       return lir::DefinitionReferent{.cls = LirClass(of.cls)};
                     },
-                    [&](const mir::TypedefTypespec&) { return by_symbol(); }},
+                    [&](const mir::TypedefTypespec&) { return by_symbol(); },
+                    [&](const mir::NamespaceDeclarations&) {
+                      return by_symbol();
+                    }},
                 mir_->static_data.Get(r.data));
           },
           [&](const mir::StaticVariableRef& r) -> lir::Referent {

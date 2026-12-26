@@ -586,6 +586,20 @@ auto FormatInstanceMethodCallee(const InstanceMethodCallee& callee)
       callee);
 }
 
+auto FormatUnitObjectReceiver(const UnitObjectReceiver& receiver)
+    -> std::string {
+  return std::visit(
+      Overloaded{
+          [](const RoutedObjectRef& r) -> std::string {
+            return std::format("RoutedObjectRef[{}]", r.id.value);
+          },
+          [](const InterfaceInstanceAccessExpr& r) -> std::string {
+            return std::format(
+                "held=Expr[{}] steps={}", r.handle.value, r.steps.size());
+          }},
+      receiver);
+}
+
 auto FormatReadOfAnotherUnit(const ReadOfAnotherUnit& read) -> std::string {
   return std::visit(
       Overloaded{
@@ -1470,9 +1484,9 @@ class HirDumper {
                                 },
                                 [&](const PublishedDeclaringScope& published) {
                                   return std::format(
-                                      "declaring_scope=RoutedObjectRef[{}] "
-                                      "defaults={}",
-                                      published.receiver.id.value,
+                                      "declaring_scope={} defaults={}",
+                                      FormatUnitObjectReceiver(
+                                          published.receiver),
                                       omitted(published.defaults));
                                 },
                                 [&](const NamespaceDeclaringScope& space) {
@@ -1495,22 +1509,11 @@ class HirDumper {
                   unit_->scope_classes.Signature(e.scope_class);
               const SubroutinePrototype& callable =
                   published.callables.Get(e.callable).prototype;
-              const std::string receiver = std::visit(
-                  Overloaded{
-                      [](const RoutedObjectRef& r) -> std::string {
-                        return std::format("RoutedObjectRef[{}]", r.id.value);
-                      },
-                      [](const InterfaceInstanceAccessExpr& r) -> std::string {
-                        return std::format(
-                            "held=Expr[{}] steps={}", r.handle.value,
-                            r.steps.size());
-                      }},
-                  e.receiver);
               return std::format(
                   "PublishedScopeMethod {} \"{}::{}\" recv={}",
                   SubroutineKindName(callable.interface.kind),
                   support::DisplayOf(published.class_path), callable.name,
-                  receiver);
+                  FormatUnitObjectReceiver(e.receiver));
             },
         },
         callee);

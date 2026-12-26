@@ -1,7 +1,7 @@
 /*
  * The open-array entries of Annex H.12.3 that take any number of indices, as
  * C declares and reads a variable argument list. An array has as many indices
- * as it has unpacked dimensions (H.12.2), so each reads that many and hands
+ * as it has unpacked dimensions (H.12.3), so each reads that many and hands
  * them to the runtime, which does the rest.
  */
 
@@ -10,10 +10,11 @@
 
 #include "svdpi.h"
 
-/* What each entry hands its `count` indices to. Declared here because no
- * header can serve both sides: the runtime's own C++ spells a declaration in a
- * form C cannot read. The runtime's definition is the same prototype, spelled
- * again there. */
+/* How many indices an element of `h` has, and what each entry hands its `count`
+ * indices to. Declared here because no header can serve both sides: the
+ * runtime's own C++ spells a declaration in a form C cannot read. The runtime's
+ * definition is the same prototype, spelled again there. */
+int LyraSvUnpackedDimensions(svOpenArrayHandle h);
 void* LyraSvElementAddress(svOpenArrayHandle h, const int* indices, int count);
 void LyraSvGetBitVecVal(
     svOpenArrayHandle s, const int* indices, int count, svBitVecVal* d);
@@ -34,7 +35,7 @@ void LyraSvPutLogic(
  * `rest`, one per unpacked dimension; the caller frees them. Null where they
  * could not be kept, which then names no element. */
 static int* Indices(const svOpenArrayHandle h, int first, va_list rest) {
-  const int count = svDimensions(h);
+  const int count = LyraSvUnpackedDimensions(h);
   int* indices = malloc(sizeof(int) * (size_t)(count > 0 ? count : 1));
   if (indices == NULL) {
     return NULL;
@@ -53,7 +54,7 @@ void* svGetArrElemPtr(const svOpenArrayHandle h, int indx1, ...) {
   va_end(ap);
   void* address = NULL;
   if (indices != NULL) {
-    address = LyraSvElementAddress(h, indices, svDimensions(h));
+    address = LyraSvElementAddress(h, indices, LyraSvUnpackedDimensions(h));
   }
   free(indices);
   return address;
@@ -66,7 +67,7 @@ void svGetBitArrElemVecVal(
   int* indices = Indices(s, indx1, ap);
   va_end(ap);
   if (indices != NULL) {
-    LyraSvGetBitVecVal(s, indices, svDimensions(s), d);
+    LyraSvGetBitVecVal(s, indices, LyraSvUnpackedDimensions(s), d);
   }
   free(indices);
 }
@@ -78,7 +79,7 @@ void svGetLogicArrElemVecVal(
   int* indices = Indices(s, indx1, ap);
   va_end(ap);
   if (indices != NULL) {
-    LyraSvGetLogicVecVal(s, indices, svDimensions(s), d);
+    LyraSvGetLogicVecVal(s, indices, LyraSvUnpackedDimensions(s), d);
   }
   free(indices);
 }
@@ -90,7 +91,7 @@ void svPutBitArrElemVecVal(
   int* indices = Indices(d, indx1, ap);
   va_end(ap);
   if (indices != NULL) {
-    LyraSvPutBitVecVal(d, indices, svDimensions(d), s);
+    LyraSvPutBitVecVal(d, indices, LyraSvUnpackedDimensions(d), s);
   }
   free(indices);
 }
@@ -102,7 +103,7 @@ void svPutLogicArrElemVecVal(
   int* indices = Indices(d, indx1, ap);
   va_end(ap);
   if (indices != NULL) {
-    LyraSvPutLogicVecVal(d, indices, svDimensions(d), s);
+    LyraSvPutLogicVecVal(d, indices, LyraSvUnpackedDimensions(d), s);
   }
   free(indices);
 }
@@ -114,7 +115,7 @@ svBit svGetBitArrElem(const svOpenArrayHandle s, int indx1, ...) {
   va_end(ap);
   svBit value = 0;
   if (indices != NULL) {
-    value = LyraSvGetBit(s, indices, svDimensions(s));
+    value = LyraSvGetBit(s, indices, LyraSvUnpackedDimensions(s));
   }
   free(indices);
   return value;
@@ -127,7 +128,7 @@ svLogic svGetLogicArrElem(const svOpenArrayHandle s, int indx1, ...) {
   va_end(ap);
   svLogic value = 0;
   if (indices != NULL) {
-    value = LyraSvGetLogic(s, indices, svDimensions(s));
+    value = LyraSvGetLogic(s, indices, LyraSvUnpackedDimensions(s));
   }
   free(indices);
   return value;
@@ -139,7 +140,7 @@ void svPutBitArrElem(const svOpenArrayHandle d, svBit value, int indx1, ...) {
   int* indices = Indices(d, indx1, ap);
   va_end(ap);
   if (indices != NULL) {
-    LyraSvPutBit(d, indices, svDimensions(d), value);
+    LyraSvPutBit(d, indices, LyraSvUnpackedDimensions(d), value);
   }
   free(indices);
 }
@@ -151,7 +152,7 @@ void svPutLogicArrElem(
   int* indices = Indices(d, indx1, ap);
   va_end(ap);
   if (indices != NULL) {
-    LyraSvPutLogic(d, indices, svDimensions(d), value);
+    LyraSvPutLogic(d, indices, LyraSvUnpackedDimensions(d), value);
   }
   free(indices);
 }

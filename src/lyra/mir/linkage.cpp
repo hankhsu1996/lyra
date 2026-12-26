@@ -94,7 +94,11 @@ auto LinkageOf(const CompilationUnit& unit, const StaticDataKey& key)
           [&](const ClassDefinition& of) { return LinkageOf(unit, of.cls); },
           // Every body building the scope declaring the typedef defines it
           // alike, as each defines a record of the unit's.
-          [](const TypedefTypespec&) { return support::Linkage::kShared; }},
+          [](const TypedefTypespec&) { return support::Linkage::kShared; },
+          // A namespace is not instantiated, so its unit has one body.
+          [](const NamespaceDeclarations&) {
+            return support::Linkage::kExternal;
+          }},
       key);
 }
 

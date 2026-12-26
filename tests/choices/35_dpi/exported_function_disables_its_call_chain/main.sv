@@ -1,13 +1,15 @@
 // @reports-none: error
 //
-// An exported function may disable a block its own foreign caller is running
-// inside (LRM 9.6.2), which puts that imported subroutine in the disabled state
-// (LRM 35.9). It has no return value to carry the state, so the foreign side
-// reads it with svIsDisabledState and acknowledges with svAckDisabledState
-// before returning, which is what the protocol asks of an imported function.
-// Control comes back to SystemVerilog at the import call, and the disabled
-// block ends there -- so the call's own assignment and everything after it in
-// the block are not reached.
+// What a disable statement within a function does to a block that called the
+// function is undefined (LRM 9.6.2), while the disable protocol asks an
+// imported function to acknowledge the disabled state (LRM 35.9 item c), which
+// only an exported function it called can have put it in. Lyra carries such a
+// disable out as one a task makes. The imported function is in the disabled
+// state, reads it with svIsDisabledState and acknowledges with
+// svAckDisabledState before returning. Control comes back to SystemVerilog at
+// the import call, and the disabled block ends there, so the call's own
+// assignment and everything after it in the block are not reached. This case
+// holds Lyra to that.
 module Top;
   import "DPI-C" context function int ask(input int seed);
   import "DPI-C" function int queried_state();

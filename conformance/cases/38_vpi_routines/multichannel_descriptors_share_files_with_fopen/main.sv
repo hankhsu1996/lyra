@@ -8,15 +8,15 @@
 // `vpi_mcd_name` answers the name a channel or a file descriptor was opened
 // under (38.26). `vpi_mcd_close` closes every channel it names, and a file
 // descriptor `$fopen` opened, for the design too (38.24). What reached each
-// file is read back once every one is closed.
+// file is read back once every one is closed. None of these routines needs its
+// caller to be a context import (Annex H.9.5).
 module Top;
-  import "DPI-C" context function int open_channel(string name);
-  import "DPI-C" context function int write_channel(int mcd, string text);
-  import "DPI-C" context function int write_channel_from_a_list(int mcd,
-                                                                string text);
-  import "DPI-C" context function int ends_with_name(int cd, string name);
-  import "DPI-C" context function int close_channel(int mcd);
-  import "DPI-C" context function int flush_channel(int mcd);
+  import "DPI-C" function int open_channel(string name);
+  import "DPI-C" function int write_channel(int mcd, string text);
+  import "DPI-C" function int write_channel_from_a_list(int mcd, string text);
+  import "DPI-C" function int ends_with_name(int cd, string name);
+  import "DPI-C" function int close_channel(int mcd);
+  import "DPI-C" function int flush_channel(int mcd);
 
   string first_file = "mcd_first.txt";
   string second_file = "mcd_second.txt";

@@ -2,10 +2,9 @@
    dimension as variable arguments (LRM Annex H.12.3, H.12.5, H.12.6). */
 #include <svdpi.h>
 
-/* The dimension count, plus five where every element reads back as the value
-   its indices give it. */
+/* How many elements read back as the value their indices give them. */
 int walk(const svOpenArrayHandle h) {
-  int matched = 1;
+  int matched = 0;
   for (int i = svLow(h, 1); i <= svHigh(h, 1); i++) {
     for (int j = svLow(h, 2); j <= svHigh(h, 2); j++) {
       for (int k = svLow(h, 3); k <= svHigh(h, 3); k++) {
@@ -13,14 +12,12 @@ int walk(const svOpenArrayHandle h) {
           const int expected = (i * 1000) + (j * 100) + (k * 10) + l;
           svBitVecVal element = 0;
           svGetBitArrElemVecVal(&element, h, i, j, k, l);
-          if ((int)element != expected) {
-            matched = 0;
-          }
+          matched += (int)element == expected ? 1 : 0;
         }
       }
     }
   }
-  return svDimensions(h) + (matched != 0 ? 5 : 0);
+  return matched;
 }
 
 /* An element with no unknown bit is advanced; one with an unknown bit is left
