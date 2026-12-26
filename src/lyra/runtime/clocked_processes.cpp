@@ -203,6 +203,9 @@ auto ClockedEdge::RunQueued(RuntimeEffects& effects) -> bool {
   Runtime& runtime = AsRuntime(effects);
   Reaction* evaluating = nullptr;
   next_to_look_at_ = not_idle_.Front();
+  // Nothing asks how much the slot has run until this turn is over, so its
+  // processes are counted together.
+  std::uint64_t ran_uncounted = 0;
   auto run_each = [&] {
     while (ClockedProcess* const process = next_to_look_at_) {
       next_to_look_at_ = not_idle_.Next(*process);
@@ -220,6 +223,7 @@ auto ClockedEdge::RunQueued(RuntimeEffects& effects) -> bool {
       const bool watches = process->WatchesFromThisRun();
       {
         const CountedRun counted(reaction);
+        ++ran_uncounted;
         runtime.RunExecution(reaction, evaluating);
       }
       // An error ends the process and leaves this turn, so one that comes here
@@ -235,6 +239,7 @@ auto ClockedEdge::RunQueued(RuntimeEffects& effects) -> bool {
   const base::FunctionRef<void()> run(run_each);
   while (true) {
     const std::expected<void, Unwound> ran = CatchUnwind(run);
+    runtime.CountProcesses(std::exchange(ran_uncounted, 0));
     if (ran.has_value()) {
       return false;
     }
@@ -318,6 +323,7 @@ void ClockedEdge::RunLate(Runtime& runtime, ClockedProcess& process) {
         runtime.EffectsAt(runtime.Now(), kActiveRegionSet.nba),
         held_[edge - first_held_], *storage_);
     const CountedRun counted(reaction);
+    runtime.CountProcesses(1);
     reaction.RunQueued(runtime);
     if (reaction.HasEnded()) {
       return;

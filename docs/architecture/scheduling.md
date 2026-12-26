@@ -764,32 +764,44 @@ drives LRM 14.16.2 settles as one.
 
 Beyond whether its evaluation is a call of a reaction's pass alone, its rank, and whether that call
 left anything to let go of, nothing is asked of an execution as the engine runs it. A slot counts
-the executions it runs, and from the execution that passes a bound far beyond what a settling slot
-reaches -- or from the next one once the run has been asked to end, or from the first of a pass
-among the slot's last before the bound on its passes -- each execution it runs is checked until time
-moves on. A checked execution meets the run's state, so none resumes once the run has stopped; a
-region run until empty leaves one it ran already in the pass for the next, still the slot's to
-whoever asks what it holds, so processes that keep waking each other, or themselves, move such a
-slot from pass to pass as a chain through the moved regions does; and the bound on a slot's passes
-is what stops a design whose time never advances, its last passes noting which procedures they ran,
-as a limit of the tool (under How a run ends). Under each procedure it names, the report names what
-wakes it that a procedure named writes, placed at the writer: read once the slot is given up, from
-the writes the definitions of the procedures named state for the order of a pass (below) and the
-waits those writes reach, as rustc names each step of a query cycle only once it has found one, from
-links it keeps anyway. A step is what the text states, so a write on a branch the slot never took is
-named as well, and a write of a thread a procedure started -- a fork's, a procedural continuous
-assignment's -- is that procedure's, ended or not. A writer is named as waking itself only as a
-continuous process, which a change it makes as it executes runs again (LRM 4.9.1), never as a
-procedure, whose timing control measures afresh from such a change (LRM 9.4.2). A process is found
-waiting only where it waits as the slot is given up, so a coroutine woken and not yet run is found
-nowhere. A write through a handle or by foreign code wakes no one there, since no definition states
-it, and neither does a nonblocking one, whose update lands in a region of its own and not in the
-pass that wrote it. A procedure is told apart there by the identity the run gave it as it made it,
-which a thread it forks and an action its assertion decides carry, so two procedures one macro use
-wrote at one position are counted as two, as a task runtime numbers each task it spawns. A corner of
-the run is noticed by that one count, which the corner sets where it arises, rather than by a test
-of every execution, as SystemC's kernel stops at once by emptying its runnable queue rather than by
-asking each process it pops.
+its events, and from the first of its last ones before the limit below -- or from the next execution
+once the run has been asked to end -- each execution is checked until time moves on. A checked
+execution meets the run's state, so none resumes once the run has stopped, and then the limit.
+
+**A slot is stopped by how many events it has held, and never by the shape of them.** A slot runs
+until it is empty (LRM 4.5), and one that never will be is a hang the standard carries on for ever
+(LRM 9.2.2.1, 12.7.6). No tool can tell that slot from one with much left to do: two processes
+handing each other a million items and two waking each other for ever go through the same regions in
+the same order. So the limit is on the work, as rustc's and clang's limits on evaluating a constant
+are on the steps taken: ten million events, some seconds of a user's time, unless the run's command
+line says `+lyra+event+limit=<count>`, 0 setting none. An event is a process run or an update
+scheduled (LRM 4.3), and each pass of a region counts as one, since foreign code alone can keep a
+slot going with no process run. The updates count because they are what memory goes to: a clock of
+no period piles them up, a `#0` always running ahead of them (LRM 4.4.2.3). What one execution
+schedules is finite however much it is, so updates only bring the slot to its last ten thousand
+process runs and passes, and a single loop clearing a large memory never has it stopped. Passing the
+limit is a limit of the tool (under How a run ends), and the report says how to raise it, since the
+design may be right.
+
+Those last runs note which procedures ran, and the report names the ones that ran most. Under each
+procedure it names, the report names what wakes it that a procedure named writes, placed at the
+writer: read once the slot is given up, from the writes the definitions of the procedures named
+state for the order of a pass (below) and the waits those writes reach, as rustc names each step of
+a query cycle only once it has found one, from links it keeps anyway. A step is what the text
+states, so a write on a branch the slot never took is named as well, and a write of a thread a
+procedure started -- a fork's, a procedural continuous assignment's -- is that procedure's, ended or
+not. A writer is named as waking itself only as a continuous process, which a change it makes as it
+executes runs again (LRM 4.9.1), never as a procedure, whose timing control measures afresh from
+such a change (LRM 9.4.2). A process is found waiting only where it waits as the slot is given up,
+so a coroutine woken and not yet run is found nowhere. A write through a handle or by foreign code
+wakes no one there, since no definition states it, and neither does a nonblocking one, whose update
+lands in a region of its own and not in the pass that wrote it. A procedure is told apart there by
+the identity the run gave it as it made it, which a thread it forks and an action its assertion
+decides carry, so two procedures one macro use wrote at one position are counted as two, as a task
+runtime numbers each task it spawns. A corner of the run is noticed by the one count of a slot's
+events, which the corner sets where it arises, rather than by a test of every execution, as
+SystemC's kernel stops at once by emptying its runnable queue rather than by asking each process it
+pops.
 
 ```mermaid
 flowchart TB
@@ -1068,8 +1080,7 @@ where a name is kept invisible: what waits on the object and what waits on any o
 woken together whether the name shares the object's storage, shares another value or holds its own,
 so a process waiting on both runs once a change, and reads every name at the value that woke it. A
 reactive system runs its derived values before its effects for the same reason. A loop of drives
-that settles nowhere is found as any loop in a time slot is: an update met a second time in a pass
-of a slot being checked waits for the next pass, and may then run behind what it woke.
+that settles nowhere is found as any loop in a time slot is, by how many events the slot has held.
 
 Once the simulation is over no region runs again (LRM 9.2.3), so an update queued by a final
 procedure's write never runs. What a program instance evaluates updates in the reactive set, so it
@@ -1239,7 +1250,7 @@ was asked for and run, as `atexit` holds a function.
 Of the endings the run reaches itself, the one that runs none of them is the tool being unable to
 carry the run on -- an internal error of Lyra's, an exception nothing handles, or a limit of the
 tool: an operation the design asks that Lyra does not yet carry out, a bound of its own such as a
-constraint solver's memory, or a time slot that meets the bound on its passes, which the standard
+constraint solver's memory, or a time slot that meets the limit on its events, which the standard
 would carry on for ever. None is an ending the language defines (LRM 9.2.3 runs a `final` procedure
 at an explicit or implicit `$finish`): a `final` procedure is design code, and the state it would
 read is known to be wrong or never reached; so is what writes the coverage database. The run reports

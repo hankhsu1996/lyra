@@ -332,9 +332,9 @@ leave       = prev->next = next; next->prev = prev     // the node alone, never 
 ```
 
 Moving a region's whole set of executions to another queue -- a later slot's onto the current one as
-time reaches it, and those a pass ran already back onto their region once the pass ends -- relinks
-one list onto another, and a bulk termination can wake activations as it goes even where a later
-step releases one of them, since a queued activation leaves its queue with its frame.
+time reaches it, and a region's onto the pass that runs them as a whole -- relinks one list onto
+another, and a bulk termination can wake activations as it goes even where a later step releases one
+of them, since a queued activation leaves its queue with its frame.
 
 A static process whose body stops only at the head of its loop runs as a reaction, which is no
 activation. It needs a lasting identity and an evaluation the scheduler can queue, and no

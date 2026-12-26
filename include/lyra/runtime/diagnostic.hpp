@@ -55,20 +55,10 @@ void PrintReport(
     std::span<const std::string_view> notes);
 
 // The option of a run's command line, `+lyra+warning+repeat+limit=<count>`,
-// saying how many times each warning of the tool's is written.
+// saying how many times each warning of the tool's is written. Where it is not
+// given, or gives 0, every warning is written, as the standard asks of each.
 inline constexpr std::string_view kWarningRepeatLimitOption =
     "lyra+warning+repeat+limit=";
-
-// What that option asks, the last one given deciding. None is given, or 0, and
-// every warning is written, as the standard asks of each. `unread` holds what
-// was given where it is no count, which leaves every warning written.
-struct WarningRepeatLimit {
-  std::optional<std::uint64_t> shown;
-  std::optional<std::string> unread;
-};
-
-[[nodiscard]] auto ReadWarningRepeatLimit(std::span<const std::string> plusargs)
-    -> WarningRepeatLimit;
 
 // The reports of a run, and who makes each. The design's own code makes one by
 // calling a severity task, and every call prints its report (LRM 20.10). The
@@ -102,10 +92,9 @@ class DiagnosticDispatcher {
   // design wrote to standard output over first, so a report follows what was
   // printed before it wherever the two streams meet. Each warning of the
   // tool's is written at most `warning_repeat_limit` times, every time where
-  // none is given.
+  // that is 0.
   explicit DiagnosticDispatcher(
-      FileTable& files,
-      std::optional<std::uint64_t> warning_repeat_limit = std::nullopt);
+      FileTable& files, std::uint64_t warning_repeat_limit = 0);
 
   // The run has to exist before it can be asked where it is, so the source is
   // installed rather than taken at construction.
@@ -209,7 +198,7 @@ class DiagnosticDispatcher {
   FileTable* files_;
   ContextSource context_;
   bool reported_fatal_ = false;
-  std::optional<std::uint64_t> warning_repeat_limit_;
+  std::uint64_t warning_repeat_limit_;
   // How many times each warning of the tool's was made, by its first line as
   // the reader saw it: its place, its word and its text. Two places in one
   // text, each compiled into a unit of its own, are one place, so a line is

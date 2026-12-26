@@ -18,7 +18,6 @@
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/file_table.hpp"
-#include "lyra/runtime/plusargs.hpp"
 #include "lyra/runtime/scope.hpp"
 #include "lyra/value/string.hpp"
 
@@ -65,27 +64,8 @@ auto Counted(std::uint64_t count, std::string_view noun) -> std::string {
 
 }  // namespace
 
-auto ReadWarningRepeatLimit(std::span<const std::string> plusargs)
-    -> WarningRepeatLimit {
-  WarningRepeatLimit read;
-  for (const std::string& argument : plusargs) {
-    const std::string_view text(argument);
-    if (!text.starts_with(kWarningRepeatLimitOption)) {
-      continue;
-    }
-    const std::string_view given =
-        text.substr(kWarningRepeatLimitOption.size());
-    const std::optional<std::uint64_t> count = CountOf(given);
-    read = {
-        .shown = count == 0 ? std::nullopt : count,
-        .unread = count.has_value() ? std::nullopt
-                                    : std::optional{std::string(given)}};
-  }
-  return read;
-}
-
 DiagnosticDispatcher::DiagnosticDispatcher(
-    FileTable& files, std::optional<std::uint64_t> warning_repeat_limit)
+    FileTable& files, std::uint64_t warning_repeat_limit)
     : files_(&files), warning_repeat_limit_(warning_repeat_limit) {
 }
 
@@ -232,12 +212,11 @@ void DiagnosticDispatcher::EmitUnderProcedure(
   const std::string_view word = ToolSeverityText(severity);
   const std::optional<ContextNote> context_note =
       context_ ? std::optional{ContextNoteOf(context)} : std::nullopt;
-  if (!warning_repeat_limit_.has_value() || severity != Severity::kWarning ||
-      !at.IsValid()) {
+  const std::uint64_t limit = warning_repeat_limit_;
+  if (limit == 0 || severity != Severity::kWarning || !at.IsValid()) {
     Emit(severity, word, place, body, context_note, notes);
     return;
   }
-  const std::uint64_t limit = *warning_repeat_limit_;
   base::StringOutputStream first_line;
   PrintReport(first_line, place, word, body, std::nullopt, {});
   const std::uint64_t made = ++warnings_made_[std::move(first_line).Text()];

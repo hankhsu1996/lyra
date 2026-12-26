@@ -215,7 +215,11 @@ Runtime::Runtime() : Runtime(RuntimeOptions{}) {
 
 Runtime::Runtime(RuntimeOptions options)
     : command_line_(std::move(options.command_line)),
-      warning_repeat_limit_(ReadWarningRepeatLimit(command_line_.Plusargs())),
+      warning_repeat_limit_given_(
+          ReadCountOption(command_line_.Plusargs(), kWarningRepeatLimitOption)),
+      event_limit_given_(
+          ReadCountOption(command_line_.Plusargs(), kEventLimitOption)),
+      event_limit_(EventLimitOf(event_limit_given_)),
       dumps_(command_line_.Plusargs()),
       randomize_settings_(command_line_.Plusargs()),
       randomize_descriptions_(std::make_unique<RandomizeDescriptions>()),
@@ -223,6 +227,7 @@ Runtime::Runtime(RuntimeOptions options)
       order_(optimizations_.Enabled(RunOptimization::kOrderWakeups)),
       clocked_(optimizations_.Enabled(RunOptimization::kSkipIdleProcesses)) {
   diagnostic_.SetContextSource([this] { return ReportContext(); });
+  BeginCountingEvents();
 }
 
 Runtime::~Runtime() = default;
@@ -311,7 +316,9 @@ auto Runtime::Run() -> int {
             word));
   }
   for (const auto& [option, unread] :
-       {std::pair{kWarningRepeatLimitOption, warning_repeat_limit_.unread},
+       {std::pair{
+            kWarningRepeatLimitOption, warning_repeat_limit_given_.unread},
+        std::pair{kEventLimitOption, event_limit_given_.unread},
         std::pair{
             RandomizeSettings::kNodeBudgetOption,
             randomize_settings_.UnreadNodeBudget()}}) {
@@ -525,15 +532,25 @@ auto Runtime::ReportContext() const noexcept -> DiagnosticDispatcher::Context {
       .written_at = procedure.written_at};
 }
 
-void Runtime::ReportUnsettledSlot(const SlotPasses& passes) {
-  // The standard carries such a slot on for ever, calling it a deadlock and a
-  // hang rather than an error (LRM 9.2.2.1, 12.7.6), so stopping it is the
-  // tool's limit and no end of the simulation.
-  slot_given_up_ = true;
+auto Runtime::TakeEventOrGiveUpSlot() -> bool {
+  if (events_left_once_checked_ == 0) {
+    slot_given_up_ = true;
+    ReportUnsettledSlot();
+    return false;
+  }
+  --events_left_once_checked_;
+  return true;
+}
+
+void Runtime::ReportUnsettledSlot() {
+  // The standard carries a slot that never empties on for ever, calling it a
+  // deadlock and a hang rather than an error (LRM 9.2.2.1, 12.7.6), so stopping
+  // it is the tool's limit and no end of the simulation.
   ReportToolLimit(
       static_cast<base::SourceLocation>(base::kNoSourceLocation),
       base::DiagMessage(
-          "the design keeps scheduling work and time never advances"));
+          "the time step has not ended after {} event{}", event_limit_,
+          event_limit_ == 1 ? "" : "s"));
 
   // Each procedure once, in the order they first ran, with how many times it
   // ran. The run's own work -- a connection's update, which only follows what
@@ -544,7 +561,8 @@ void Runtime::ReportUnsettledSlot(const SlotPasses& passes) {
   };
   std::vector<Counted> counted;
   std::map<ProcedureId, std::size_t> index_of;
-  for (const ProcedureRef ran : passes.ran) {
+  std::size_t all_runs = 0;
+  for (const ProcedureRef ran : noted_runs_.ran) {
     const ProcedureContext procedure = ProcedureOf(ran);
     if (procedure.id == kNoProcedure.id) {
       continue;
@@ -554,6 +572,7 @@ void Runtime::ReportUnsettledSlot(const SlotPasses& passes) {
       counted.push_back(Counted{.procedure = procedure, .runs = 0});
     }
     ++counted.at(at->second).runs;
+    ++all_runs;
   }
   // What keeps a slot going is what comes back most often, so that is named
   // first.
@@ -591,9 +610,9 @@ void Runtime::ReportUnsettledSlot(const SlotPasses& passes) {
   for (const Counted& one : shown) {
     diagnostic_.Line(
         std::format(
-            "{}note: this process{} ran {} in the last {} passes",
+            "{}note: this process{} ran {} in the last {} process run{}",
             placed_at(one.procedure), in_scope(one.procedure), Times(one.runs),
-            kNotedRegionPasses));
+            all_runs, all_runs == 1 ? "" : "s"));
     for (const ReactionOrder::Wake& wake : wakes) {
       const auto name = storage_names.find(wake.storage);
       if (wake.woken != one.procedure.id || name == storage_names.end()) {
@@ -619,13 +638,18 @@ void Runtime::ReportUnsettledSlot(const SlotPasses& passes) {
   // The usual cause is two `always_comb` procedures each assigning a default
   // and then a value, each reading the other's output: every write is a
   // change, so each wakes the other however the execution ends.
-  if (passes.ran_per_change_combinational_logic) {
+  if (noted_runs_.ran_per_change_combinational_logic) {
     diagnostic_.Line(
         "note: an 'always_comb' or 'always_latch' is triggered by each change "
         "of what it reads, a value written and written back included; to "
         "trigger one only by the net change an execution of another leaves, "
         "build with '--coalesce-comb-updates'");
   }
+  diagnostic_.Line(
+      std::format(
+          "note: if this time step would end, raise the limit with "
+          "'+{}<count>'; 0 removes it",
+          kEventLimitOption));
 }
 
 void Runtime::WriteStatistics() {
@@ -994,7 +1018,7 @@ auto Runtime::AdvanceToNextSlot() -> bool {
     event_queue_.Current()[support::Region::kObserved].EffectsToKeep().Emplace(
         [this] { pass_.at_end.Append(observed_effects_due_); });
   }
-  executions_before_checking_ = kExecutionsBeforeChecking;
+  BeginCountingEvents();
   clocked_.Settle(*this);
   if (order_.RankIfStale(reactions_)) [[unlikely]] {
     clocked_.TakeRanks();
@@ -1066,7 +1090,6 @@ void Runtime::ExecuteTimeSlot() {
   }
   using support::Region;
   TimeSlot& slot = event_queue_.Current();
-  SlotPasses passes;
   // LRM 4.5 executes one region at a time: Preponed, then Pre-Active, each
   // until it is empty, and what is placed in Pre-Active while it runs runs
   // there too (LRM 38.36.2); then the active region set until it is empty,
@@ -1101,16 +1124,13 @@ void Runtime::ExecuteTimeSlot() {
       if (!region.has_value()) {
         break;
       }
-      if (++passes.count > kMaxRegionPassesPerSlot) [[unlikely]] {
-        ReportUnsettledSlot(passes);
+      if (!CountEventToCheck() || TakeEventOrGiveUpSlot()) [[likely]] {
+        RunRegion(*region, runs.First());
+      }
+      if (slot_given_up_) [[unlikely]] {
         phase_ = Phase::kRunningRegions;
         return;
       }
-      RunRegion(
-          *region, runs.First(),
-          passes.count > kMaxRegionPassesPerSlot - kNotedRegionPasses
-              ? &passes
-              : nullptr);
     }
   }
   phase_ = Phase::kRunningRegions;
@@ -1125,8 +1145,7 @@ void Runtime::ExecuteTimeSlot() {
   }
 }
 
-void Runtime::RunRegion(
-    support::Region region, support::Region executed, SlotPasses* noting) {
+void Runtime::RunRegion(support::Region region, support::Region executed) {
   RegionQueue& queue = event_queue_.Current()[region];
   if constexpr (kKeepsStatistics) {
     TheKeptWork().PassBegins(region, executed);
@@ -1155,11 +1174,11 @@ void Runtime::RunRegion(
     FireTimers(region);
   }
   if (!runs_from->Empty()) {
-    RunExecutions(region, *runs_from, noting);
+    RunExecutions(region, *runs_from);
   }
   // What was kept for the end of this pass runs once everything the pass ran
   // has, in the order it was kept, before anything the pass left in the slot.
-  while (!pass_.at_end.Empty()) {
+  while (!slot_given_up_ && !pass_.at_end.Empty()) {
     pass_.effects.Append(pass_.at_end);
     RunEffects(region);
   }
@@ -1235,11 +1254,7 @@ void Runtime::MarkReactionOrderStale() noexcept {
 // taken, so where the order ranks nothing that costs one test of each
 // execution taken.
 void Runtime::RunExecutions(
-    support::Region region, IntrusiveList<Schedulable>& runs_from,
-    SlotPasses* noting) {
-  if (noting != nullptr) {
-    executions_before_checking_ = 1;
-  }
+    support::Region region, IntrusiveList<Schedulable>& runs_from) {
   Reaction* evaluating = nullptr;
   const auto run_one = [&](Schedulable& scheduled) {
     if constexpr (kKeepsStatistics) {
@@ -1256,46 +1271,39 @@ void Runtime::RunExecutions(
   };
   // Whether a checked execution runs. Where an ending stops the design no
   // process resumes after it. Deferred effects the slot already holds still
-  // run, and the final procedures are called through their own path. Nothing
-  // else is asked of what runs: an execution that stopped to wait arranged its
-  // own way back before it gave up control, and one that ended already woke
-  // what awaits it and its parent's `wait fork` (LRM 9.3.2, 9.7, 9.6.1).
+  // run, and the final procedures are called through their own path. Where the
+  // slot is at its limit nothing more of it runs at all. Nothing else is asked
+  // of what runs: an execution that stopped to wait arranged its own way back
+  // before it gave up control, and one that ended already woke what awaits it
+  // and its parent's `wait fork` (LRM 9.3.2, 9.7, 9.6.1).
   const auto runs_checked = [&](Schedulable& scheduled) -> bool {
     running_.store(nullptr, std::memory_order_release);
-    if (!ran_in_pass_.insert(&scheduled).second) {
-      scheduled.Queue(pass_.held_for_next_pass);
-      if (last_update_placed_ == &scheduled) {
-        last_update_placed_ = nullptr;
-      }
+    if (!std::holds_alternative<Running>(state_) || !TakeEventOrGiveUpSlot()) {
       return false;
     }
-    if (noting != nullptr) {
-      // A procedure is noted as it runs, since its run may be the one that
-      // keeps the slot going.
-      const ExecutionContext context = scheduled.Context();
-      noting->ran.push_back(context.procedure);
-      noting->ran_per_change_combinational_logic |=
-          context.RunsCombinationalLogicPerChange();
-      switch (scheduled.Kind()) {
-        case SchedulableKind::kClockedEdge: {
-          auto note = [&](const ClockedProcess& process) {
-            noting->ran.push_back(process.reaction->Context().procedure);
-          };
-          static_cast<ClockedEdge&>(scheduled).ForEachToRun(
-              base::FunctionRef<void(ClockedProcess&)>(note));
-          break;
-        }
-        case SchedulableKind::kActivation:
-        case SchedulableKind::kReaction:
-        case SchedulableKind::kCarriedDrives:
-        case SchedulableKind::kFanout:
-          break;
+    // A procedure is noted as it runs, since its run may be the one that keeps
+    // the slot going.
+    const ExecutionContext context = scheduled.Context();
+    noted_runs_.ran.push_back(context.procedure);
+    noted_runs_.ran_per_change_combinational_logic |=
+        context.RunsCombinationalLogicPerChange();
+    switch (scheduled.Kind()) {
+      case SchedulableKind::kClockedEdge: {
+        auto note = [&](const ClockedProcess& process) {
+          noted_runs_.ran.push_back(process.reaction->Context().procedure);
+        };
+        static_cast<ClockedEdge&>(scheduled).ForEachToRun(
+            base::FunctionRef<void(ClockedProcess&)>(note));
+        break;
       }
+      case SchedulableKind::kActivation:
+      case SchedulableKind::kReaction:
+      case SchedulableKind::kCarriedDrives:
+      case SchedulableKind::kFanout:
+        break;
     }
-    return std::holds_alternative<Running>(state_);
+    return true;
   };
-  // Once the count reaches zero it is held at one, so every execution after
-  // it in the slot is checked, by the same test that counts.
   auto run_executions = [&] {
     while (true) {
       Schedulable* scheduled = runs_from.PopFront();
@@ -1311,11 +1319,11 @@ void Runtime::RunExecutions(
         }
         continue;
       }
-      if (--executions_before_checking_ == 0) [[unlikely]] {
-        executions_before_checking_ = 1;
-        if (!runs_checked(*scheduled)) {
-          continue;
+      if (CountEventToCheck() && !runs_checked(*scheduled)) [[unlikely]] {
+        if (slot_given_up_) {
+          return;
         }
+        continue;
       }
       run_one(*scheduled);
     }
@@ -1332,10 +1340,6 @@ void Runtime::RunExecutions(
       ResumeUnwind(ran.error());
     }
     LandEvaluation(evaluating, ran.error());
-  }
-  if (!ran_in_pass_.empty()) {
-    event_queue_.Current()[region].PlaceAll(pass_.held_for_next_pass);
-    ran_in_pass_.clear();
   }
 }
 

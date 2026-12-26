@@ -272,13 +272,16 @@ void RuntimeEffects::RunExecutionAtTheOccurrence(Schedulable& woken) {
 
 auto RuntimeEffects::EffectsAt(SimTime when, support::Region region)
     -> DeferredEffects& {
-  return AsRuntime(*this).SlotAt(when)[region].EffectsToKeep();
+  Runtime& runtime = AsRuntime(*this);
+  runtime.CountUpdate();
+  return runtime.SlotAt(when)[region].EffectsToKeep();
 }
 
 auto RuntimeEffects::NbaEffects() -> DeferredEffects* {
   // An update with no delay lands now, in the slot running now.
-  return &AsRuntime(*this)
-              .event_queue_.Current()[RunningNbaRegion(*this)]
+  Runtime& runtime = AsRuntime(*this);
+  runtime.CountUpdate();
+  return &runtime.event_queue_.Current()[RunningNbaRegion(*this)]
               .EffectsToKeep();
 }
 
