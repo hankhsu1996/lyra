@@ -107,6 +107,19 @@ module Top;
     endfunction
   endclass
 
+  // A long table the call does not choose.
+  class Long;
+    int entry[20000];
+    rand bit [14:0] at;
+    constraint c {
+      at < 20000;
+      entry[at] == 77;
+    }
+    function new();
+      foreach (entry[n]) entry[n] = n % 1000;
+    endfunction
+  endclass
+
   // A key the array does not hold, read past its default.
   class Defaulted;
     int md[int];
@@ -305,6 +318,7 @@ module Top;
     PastRow past_row;
     Sized sized;
     State state;
+    Long long_table;
     Defaulted defaulted;
     Ends ends;
     ByMethod by_method;
@@ -333,6 +347,12 @@ module Top;
     positions = new;
     forms = new;
     held = new;
+    long_table = new;
+
+    answered = long_table.randomize();
+    if (answered !== 1) $fatal(1, "a long table's call answered %0d", answered);
+    if (long_table.at >= 20000 || long_table.entry[long_table.at] !== 77)
+      $fatal(1, "a long table's index is %0d", long_table.at);
 
     for (int n = 0; n < 20; n++) begin
       fixed.a = '{default: 0};

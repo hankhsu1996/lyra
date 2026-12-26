@@ -81,6 +81,10 @@ note: in 'Test' at time 0
   time. The limit reaches nothing else: an error, a warning about no place, a design's own severity
   task and a line saying what the run did are written every time, and what the run does and how it
   ends are what they are without it.
+- **A warning about how the tool carries out a statement, and not about what one execution met, is
+  told once for its place.** The standard asks for no such report, and the second would tell the
+  reader nothing the first did not: that a `randomize` cannot give its solutions equal chances holds
+  of the call however often it runs.
 - **A report carries no classification nothing reads.** A field beside the code and its kind is
   added together with what reads it, since one nobody reads is an answer nothing keeps true.
 

@@ -2,12 +2,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
 
 #include "lyra/runtime/constraint_circuit.hpp"
 #include "lyra/runtime/natural.hpp"
+#include "lyra/runtime/randomize_work.hpp"
 #include "lyra/runtime/rng.hpp"
 
 namespace lyra::runtime {
@@ -19,11 +21,9 @@ namespace lyra::runtime {
 // being one part.
 struct NumberedCondition {
   // Whether the draw decides each input, in the inputs' order; one it does
-  // not is summed out of the diagram.
+  // not is summed out of the diagram. The drawn bits the condition does not
+  // read come after those it reads.
   std::vector<bool> drawn;
-  // How many of the inputs the condition reads; those after them are drawn
-  // bits it does not read.
-  std::uint32_t read = 0;
   // The two inputs of each gate in turn, each a literal over the numbering: 0
   // for false, then the inputs and the gates, doubled and plus one where
   // negated.
@@ -37,28 +37,14 @@ struct NumberedCondition {
     const std::size_t gate = node - 1 - drawn.size();
     return {words[2 * gate], words[(2 * gate) + 1]};
   }
-
-  auto operator==(const NumberedCondition&) const -> bool = default;
-
-  struct Hash {
-    auto operator()(const NumberedCondition& condition) const -> std::size_t;
-  };
 };
 
-// A draw's condition in canonical form, and where each bit the draw asked for
-// lies among the drawn bits of it, in the order the draw asked.
+// A draw's condition, and where each bit the draw asked for lies among the
+// drawn bits of it, in the order the draw asked.
 struct NumberedDraw {
   NumberedCondition condition;
   std::vector<std::uint32_t> level_of_drawn;
 };
-
-// `condition` as a draw of `drawn` sees it, its inputs and conjuncts as walks
-// from it meet them. Two conditions that state the same thing about the drawn
-// bits the same way are equal so, whatever else the circuits around them hold,
-// which is what tells a condition met before.
-[[nodiscard]] auto CanonicalConditionOf(
-    const ConstraintCircuit& circuit, CircuitLiteral condition,
-    std::span<const std::uint32_t> drawn) -> NumberedDraw;
 
 // `condition` as a draw of `drawn` sees it, laid out for building its diagram:
 // its inputs as `order` lists them, which holds every one it reads, and its
@@ -67,12 +53,6 @@ struct NumberedDraw {
     const ConstraintCircuit& circuit, CircuitLiteral condition,
     std::span<const std::uint32_t> drawn, std::span<const std::uint32_t> order)
     -> NumberedDraw;
-
-// `condition` built in `circuit`, which holds nothing yet: its inputs become
-// the circuit's, in their order.
-[[nodiscard]] auto Instantiate(
-    const NumberedCondition& condition, ConstraintCircuit& circuit)
-    -> CircuitLiteral;
 
 // Every value of the drawn bits of a condition that some value of its other
 // inputs makes true, as a reduced ordered binary decision diagram deciding
@@ -94,15 +74,24 @@ struct NumberedDraw {
 class ConstraintBdd {
  public:
   // The diagram of `condition`, built by a decision-diagram package (CUDD;
-  // Somenzi) that stops an operation once about `node_budget` nodes are live
-  // while it is built. The conjuncts are joined one at a time, as the condition
-  // lists them, and one whose own diagram or whose joining passes the budget,
-  // or whose joining grows the diagram by more than its own diagram and its
-  // share of the budget left, is left out, so what is left out is a property
-  // of the condition and the budget alone.
+  // Somenzi) that may make `node_budget` nodes in all, those an operation makes
+  // and the result no longer holds among them, since what a build costs follows
+  // those. Each is spent from `work`. The conjuncts are joined one at a time,
+  // as the condition lists them, and one that takes more than half of what may
+  // still be made is left out, so what is left out is a property of the
+  // condition and the budget alone.
   [[nodiscard]] static auto Build(
-      const NumberedCondition& condition, std::size_t node_budget)
-      -> ConstraintBdd;
+      const NumberedCondition& condition, std::size_t node_budget,
+      RandomizeWork& work) -> ConstraintBdd {
+    return *BuildOf(condition, node_budget, PartPastBudget::kIsLeftOut, work);
+  }
+  // The diagram of every conjunct of `condition`, or none, as soon as anything
+  // would be left out of it.
+  [[nodiscard]] static auto BuildWhole(
+      const NumberedCondition& condition, std::size_t node_budget,
+      RandomizeWork& work) -> std::optional<ConstraintBdd> {
+    return BuildOf(condition, node_budget, PartPastBudget::kEndsTheBuild, work);
+  }
 
   // Whether the diagram holds exactly the values the condition makes true,
   // rather than more.
@@ -120,6 +109,14 @@ class ConstraintBdd {
   [[nodiscard]] auto Draw(DrawRng& rng) const -> std::vector<bool>;
 
  private:
+  // What becomes of a build some part of whose condition passes the budget.
+  enum class PartPastBudget : std::uint8_t { kIsLeftOut, kEndsTheBuild };
+
+  // None only where a part past the budget ends the build.
+  [[nodiscard]] static auto BuildOf(
+      const NumberedCondition& condition, std::size_t node_budget,
+      PartPastBudget part, RandomizeWork& work) -> std::optional<ConstraintBdd>;
+
   // A decision on drawn bit `level`; nodes 0 and 1 are false and true, at the
   // level past the last.
   struct Node {

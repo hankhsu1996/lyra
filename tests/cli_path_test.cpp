@@ -6109,14 +6109,219 @@ TEST(LyraRun, TheRunSaysWhatEachRandomizeCallTookWhenAsked) {
     } else if (expected.line == 32 || expected.line == 19) {
       EXPECT_EQ(at->value("diagrams_built", -1), 0) << at->dump(2);
     }
-    // Which item of a distribution can still be had, and whether a soft
-    // constraint can be kept, is the solver's to say: one solver for all that
-    // is asked of variables tied together, however much that is.
+    // Which soft constraints are kept, and which items of a distribution can
+    // still be had, a few numbers tried settle here, so no solver is asked.
     if (expected.line == 34) {
-      EXPECT_EQ(at->value("sat_solvers_built", -1), 1) << at->dump(2);
-      EXPECT_GE(at->value("sat_questions", -1), 1) << at->dump(2);
+      EXPECT_EQ(at->value("sat_solvers_built", -1), 0) << at->dump(2);
+      EXPECT_EQ(at->value("sat_questions", -1), 0) << at->dump(2);
     }
   }
+}
+
+// A call that has done all the work it may stops the run and names what raises
+// the limit. It never returns, since 0 would say that no solution exists (LRM
+// 18.6.3): the two values here are the factors of the number, in either order.
+TEST(LyraRun, ACallPastItsWorkStopsAndNeverSaysNoSolution) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  WriteFile(
+      *tmp_or / "factors.sv",
+      "class Factors;\n"
+      "  rand bit [31:0] a, b;\n"
+      "  constraint c {\n"
+      "    64'(a) * 64'(b) == 64'd2654435761 * 64'd2147483647;\n"
+      "  }\n"
+      "endclass\n"
+      "module Test;\n"
+      "  initial begin\n"
+      "    automatic Factors f = new;\n"
+      "    $display(\"returned %0d\", f.randomize());\n"
+      "  end\n"
+      "endmodule\n");
+  const auto ran = RunLyraFrom(
+      lyra, *tmp_or,
+      std::format(
+          "run --backend {} --no-color --top Test factors.sv", backend));
+  EXPECT_THAT(ran, ExitedWithCode(1)) << ran.stdout_text << ran.stderr_text;
+  EXPECT_NE(
+      ran.stderr_text.find(
+          "factors.sv:10:30: error: 'randomize' needs more work to solve its "
+          "constraints than '+lyra+randomize+nodes="),
+      std::string::npos)
+      << ran.stderr_text;
+  EXPECT_EQ(ran.stdout_text.find("returned"), std::string::npos)
+      << ran.stdout_text;
+}
+
+// Where the solutions are too many to choose among alike, a call gives values
+// that meet every constraint and says so once for its place in the source. A
+// run that asks for nothing but an equal chance stops there instead.
+TEST(LyraRun, ACallThatCannotChooseAlikeSaysSoOnce) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  WriteFile(
+      *tmp_or / "square.sv",
+      "class Square;\n"
+      "  rand bit [2:0] cell_[6][6];\n"
+      "  constraint c {\n"
+      "    foreach (cell_[i, j]) cell_[i][j] < 6;\n"
+      "    foreach (cell_[i, j])\n"
+      "      foreach (cell_[k, l])\n"
+      "        (i * 6 + j < k * 6 + l && (i == k || j == l)) ->\n"
+      "            cell_[i][j] != cell_[k][l];\n"
+      "  }\n"
+      "endclass\n"
+      "module Test;\n"
+      "  initial begin\n"
+      "    automatic Square s = new;\n"
+      "    repeat (2) begin\n"
+      "      if (!s.randomize()) $fatal(1, \"no solution\");\n"
+      "      for (int i = 0; i < 6; i++) begin\n"
+      "        automatic bit [7:0] row = 0, column = 0;\n"
+      "        for (int j = 0; j < 6; j++) begin\n"
+      "          row[s.cell_[i][j]] = 1;\n"
+      "          column[s.cell_[j][i]] = 1;\n"
+      "        end\n"
+      "        if (row != 8'h3f || column != 8'h3f) $fatal(1, \"broken\");\n"
+      "      end\n"
+      "      $display(\"met\");\n"
+      "    end\n"
+      "  end\n"
+      "endmodule\n");
+  const auto run_with = [&](std::string_view options) {
+    return RunLyraFrom(
+        lyra, *tmp_or,
+        std::format(
+            "run --backend {} --no-color --top Test square.sv{}", backend,
+            options));
+  };
+  const auto ran = run_with("");
+  EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+  EXPECT_EQ(CountOccurrences(ran.stdout_text, "met\n"), 2U) << ran.stdout_text;
+  EXPECT_EQ(
+      CountOccurrences(
+          ran.stderr_text,
+          "square.sv:15:12: warning: 'randomize' cannot give every solution of "
+          "its constraints an equal chance"),
+      1U)
+      << ran.stderr_text;
+  const auto stopped = run_with(" -- +lyra+randomize+uniform");
+  EXPECT_THAT(stopped, ExitedWithCode(1))
+      << stopped.stdout_text << stopped.stderr_text;
+  EXPECT_NE(
+      stopped.stderr_text.find(
+          "square.sv:15:12: error: 'randomize' cannot give every solution of "
+          "its constraints an equal chance"),
+      std::string::npos)
+      << stopped.stderr_text;
+  EXPECT_EQ(stopped.stdout_text.find("met"), std::string::npos)
+      << stopped.stdout_text;
+}
+
+// Values that need only differ from each other are counted by which of them are
+// equal, so no diagram is tried, which would have to tell apart every set of
+// numbers already taken.
+TEST(LyraRun, ValuesThatOnlyDifferBuildNoDiagram) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path dir = *tmp_or;
+  WriteFile(
+      dir / "differ.sv",
+      "class Names;\n"
+      "  rand bit [4:0] name[6];\n"
+      "  constraint c {\n"
+      "    unique {name};\n"
+      "    name[0] inside {[8:15]};\n"
+      "    foreach (name[i]) !(name[i] inside {0, 2, 3});\n"
+      "  }\n"
+      "endclass\n"
+      "module Test;\n"
+      "  initial begin\n"
+      "    automatic Names n = new;\n"
+      "    if (!n.randomize()) $fatal(1, \"none\");\n"
+      "  end\n"
+      "endmodule\n");
+  const std::filesystem::path file = dir / "differ.json";
+  const auto ran = RunLyraFrom(
+      lyra, dir,
+      std::format(
+          "run --backend {} --runtime-statistics --top Test differ.sv -- "
+          "+lyra+stats={}",
+          backend, file.string()));
+  ASSERT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+  const nlohmann::json stats = ReadJson(file);
+  const nlohmann::json& calls = stats["randomize_calls"];
+  ASSERT_EQ(calls.size(), 1U) << stats.dump(2);
+  EXPECT_EQ(calls.front().value("diagrams_built", -1), 0) << calls.dump(2);
+}
+
+// A call whose variables fall into groups nothing ties together costs their
+// sum, so four times the groups take four times the memory, and what is worked
+// out for one group is not laid out over all of them: its answer, and how long
+// each array of it may be.
+TEST(LyraRun, ACallOfManyGroupsCostsTheirSum) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const std::filesystem::path dir = *tmp_or;
+  const auto allocated_for = [&](std::string_view members) -> std::int64_t {
+    WriteFile(
+        dir / "groups.sv",
+        std::format(
+            "class Groups;\n"
+            "{}"
+            "endclass\n"
+            "module Test;\n"
+            "  initial begin\n"
+            "    automatic Groups g = new;\n"
+            "    if (!g.randomize()) $fatal(1, \"no answer\");\n"
+            "  end\n"
+            "endmodule\n",
+            members));
+    const std::filesystem::path file = dir / "groups.json";
+    const auto ran = RunLyraFrom(
+        lyra, dir,
+        std::format(
+            "run --backend {} --runtime-statistics --top Test groups.sv -- "
+            "+lyra+stats={}",
+            backend, file.string()));
+    EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+    const nlohmann::json stats = ReadJson(file);
+    return stats["randomize_calls"][0].value(
+        "bytes_allocated", std::int64_t{-1});
+  };
+  const auto pairs = [](int groups) {
+    return std::format(
+        "  rand bit [7:0] a[{0}], b[{0}];\n"
+        "  constraint c {{ foreach (a[i]) b[i] == a[i] + 8'd1; }}\n",
+        groups);
+  };
+  const auto sized = [](int groups) {
+    return std::format(
+        "  rand bit [7:0] q[{}][];\n"
+        "  constraint c {{\n"
+        "    foreach (q[i]) {{ q[i].size() inside {{[1:4]}}; q[i][0] == 1; }}\n"
+        "  }}\n",
+        groups);
+  };
+  const std::int64_t few_pairs = allocated_for(pairs(500));
+  const std::int64_t few_sized = allocated_for(sized(50));
+  ASSERT_GT(few_pairs, 0);
+  ASSERT_GT(few_sized, 0);
+  // A table that doubles as it fills may stand at either side of a doubling.
+  EXPECT_LT(allocated_for(pairs(2000)), 5 * few_pairs);
+  EXPECT_LT(allocated_for(sized(200)), 5 * few_sized);
 }
 
 // Each tick of a clocking event wakes a scope once for everything it evaluates
@@ -6894,7 +7099,7 @@ TEST(LyraRun, ARunTheToolCannotCarryOnDoesNothingTheEndOwes) {
         std::format(
             "class Draw;\n"
             "  rand bit elements[];\n"
-            "  constraint c {{ elements.size() == 400_000; }}\n"
+            "  constraint c {{ elements.size() == 2_000_000; }}\n"
             "endclass\n"
             "class Holder;\n"
             "  int x;\n"
@@ -6959,7 +7164,7 @@ TEST(LyraRun, ARunTheToolCannotCarryOnDoesNothingTheEndOwes) {
         << backend << ": " << unsettled.stderr_text;
   }
   constexpr std::string_view kPastTheLimit =
-      "error: the constraints allow a random array 400000 elements long, past "
+      "error: the constraints allow a random array 2000000 elements long, past "
       "what the run can count";
   const auto past_the_limit = stopped(
       "past-a-limit",

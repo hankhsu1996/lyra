@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cudd.h>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -12,12 +13,12 @@
 #include <utility>
 #include <vector>
 
-#include "lyra/base/hash.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/runtime/constraint_circuit.hpp"
 #include "lyra/runtime/decision_order.hpp"
 #include "lyra/runtime/natural.hpp"
+#include "lyra/runtime/randomize_work.hpp"
 #include "lyra/runtime/rng.hpp"
 
 namespace lyra::runtime {
@@ -82,7 +83,6 @@ auto Numbered(
   for (const std::uint32_t input : read) {
     place(input);
   }
-  out.condition.read = static_cast<std::uint32_t>(read.size());
   // Then the drawn bits it does not read, as the draw lists them.
   for (const std::uint32_t input : drawn) {
     if (number[circuit.InputNode(input)] == 0) {
@@ -113,20 +113,6 @@ auto Numbered(
 
 }  // namespace
 
-auto CanonicalConditionOf(
-    const ConstraintCircuit& circuit, CircuitLiteral condition,
-    std::span<const std::uint32_t> drawn) -> NumberedDraw {
-  const std::vector<CircuitLiteral> conjuncts = circuit.ConjunctsOf(condition);
-  const std::vector<std::uint32_t> finished = FinishedFrom(circuit, conjuncts);
-  std::vector<std::uint32_t> read;
-  for (const std::uint32_t node : finished) {
-    if (circuit.IsInput(node)) {
-      read.push_back(circuit.InputIndex(node));
-    }
-  }
-  return Numbered(circuit, conjuncts, finished, read, drawn);
-}
-
 auto ScheduledConditionOf(
     const ConstraintCircuit& circuit, CircuitLiteral condition,
     std::span<const std::uint32_t> drawn, std::span<const std::uint32_t> order)
@@ -147,55 +133,25 @@ auto ScheduledConditionOf(
   return Numbered(circuit, conjuncts, finished, read, drawn);
 }
 
-auto NumberedCondition::Hash::operator()(
-    const NumberedCondition& condition) const -> std::size_t {
-  std::size_t seed = 0;
-  base::HashField(seed, condition.drawn);
-  for (const std::uint32_t word : condition.words) {
-    base::HashCombine(seed, word);
-  }
-  for (const std::uint32_t conjunct : condition.conjuncts) {
-    base::HashCombine(seed, conjunct);
-  }
-  return seed;
-}
-
-auto Instantiate(const NumberedCondition& condition, ConstraintCircuit& circuit)
-    -> CircuitLiteral {
-  const auto nodes = static_cast<std::uint32_t>(
-      1 + condition.drawn.size() + (condition.words.size() / 2));
-  std::vector<CircuitLiteral> of{kFalseLiteral};
-  of.reserve(nodes);
-  for (std::size_t v = 0; v < condition.drawn.size(); ++v) {
-    of.push_back(circuit.Input());
-  }
-  const auto read = [&](std::uint32_t word) {
-    const CircuitLiteral f = of[word >> 1U];
-    return (word & 1U) != 0 ? f.Negated() : f;
-  };
-  for (auto node = static_cast<std::uint32_t>(of.size()); node < nodes;
-       ++node) {
-    const auto [left, right] = condition.FaninOf(node);
-    of.push_back(circuit.And(read(left), read(right)));
-  }
-  CircuitLiteral whole = kTrueLiteral;
-  for (const std::uint32_t conjunct : condition.conjuncts) {
-    whole = circuit.And(whole, read(conjunct));
-  }
-  return whole;
-}
-
 namespace {
 
 // How many entries the package's table of computed results starts with; it
 // grows as the build finds it useful.
 constexpr unsigned int kFirstCacheSlots = 1024;
-// What the package may hold for each node the budget allows: the node, its
-// share of the unique table, and the computed results kept beside it.
-constexpr std::size_t kBytesPerBudgetedNode = 256;
+// More than the package ever holds for each node a build may make -- the node,
+// its share of the unique table, and the computed results kept beside it -- and
+// for each variable, and for the whole.
+constexpr std::size_t kBytesToANode = 256;
+constexpr std::size_t kBytesToAVariable = std::size_t{1} << 12U;
+constexpr std::size_t kBytesToAManager = std::size_t{1} << 20U;
 
 // A manager of its own, so how the diagram grows follows from the condition
 // alone: no node another diagram left, and no reordering of the levels.
+//
+// It keeps every node made. Which nodes a table of computed results still
+// answers for depends on where in memory they lie, so nodes let go would be
+// made again in some runs and not in others, while with all of them kept the
+// ones there are follow from the operations done.
 class Manager {
  public:
   Manager(std::uint32_t variables, std::size_t node_budget)
@@ -205,6 +161,7 @@ class Manager {
           "'randomize' ran out of memory solving its constraints");
     }
     Cudd_AutodynDisable(dd_);
+    Cudd_DisableGarbageCollection(dd_);
     Cudd_RegisterOutOfMemoryCallback(dd_, Cudd_OutOfMemSilent);
   }
   Manager(const Manager&) = delete;
@@ -223,16 +180,18 @@ class Manager {
   // otherwise, so it is told to answer nothing instead, before its first
   // allocation; the failure then stops the simulation as any other would.
   //
-  // Its tables start small and grow with the diagram, toward a memory target
-  // set by the budget rather than by what the machine allows, so a condition
-  // of a few nodes costs a few nodes' work to build.
+  // Its tables start small and grow with the diagram, so a condition of a few
+  // nodes costs a few nodes' work to build. The memory it may take is set by
+  // the budget rather than by what the machine allows, and past what the budget
+  // needs, since reaching it would have it let nodes go.
   static auto Init(std::uint32_t variables, std::size_t node_budget)
       -> DdManager* {
     static std::once_flag silenced;
     std::call_once(silenced, [] { MMoutOfMemory = Cudd_OutOfMemSilent; });
     return Cudd_Init(
         variables, 0, CUDD_UNIQUE_SLOTS, kFirstCacheSlots,
-        node_budget * kBytesPerBudgetedNode);
+        kBytesToAManager + (variables * kBytesToAVariable) +
+            (node_budget * kBytesToANode));
   }
 
   DdManager* dd_;
@@ -256,9 +215,10 @@ void CheckStoppedAtLimit(DdManager* dd) {
 
 }  // namespace
 
-auto ConstraintBdd::Build(
-    const NumberedCondition& condition, std::size_t node_budget)
-    -> ConstraintBdd {
+auto ConstraintBdd::BuildOf(
+    const NumberedCondition& condition, std::size_t node_budget,
+    PartPastBudget part, RandomizeWork& work) -> std::optional<ConstraintBdd> {
+  const bool whole_only = part == PartPastBudget::kEndsTheBuild;
   // The package swaps one process-wide allocation hook in and out around its
   // allocations, whichever manager makes them, so two builds never run at
   // once.
@@ -269,8 +229,7 @@ auto ConstraintBdd::Build(
   DdManager* const dd = manager.Get();
   const auto is_gate = [&](std::uint32_t node) { return node > variables; };
 
-  // Each numbered node's function, referenced while some later gate still
-  // reads it, or none where it did not fit the budget.
+  // Each numbered node's function, or none where it did not fit the budget.
   std::vector<DdNode*> of(
       1 + variables + (condition.words.size() / 2), nullptr);
   of[0] = Cudd_ReadLogicZero(dd);
@@ -279,6 +238,7 @@ auto ConstraintBdd::Build(
   }
   // Whether a node's function fit the budget.
   std::vector<bool> fits(of.size(), true);
+  // How many gates and conjuncts still to be built read each node.
   std::vector<std::uint32_t> readers(of.size(), 0);
   for (auto node = 1 + variables; node < of.size(); ++node) {
     const auto [left, right] = condition.FaninOf(node);
@@ -292,60 +252,52 @@ auto ConstraintBdd::Build(
     DdNode* const f = of[word >> 1U];
     return (word & 1U) != 0 ? Cudd_Not(f) : f;
   };
-  const auto release = [&](std::uint32_t word) {
-    const std::uint32_t node = word >> 1U;
-    if (is_gate(node) && --readers[node] == 0 && of[node] != nullptr) {
-      Cudd_RecursiveDeref(dd, of[node]);
-      of[node] = nullptr;
-    }
+  // The nodes made are counted from here, so the variables' own are not among
+  // them.
+  const std::size_t of_variables = Cudd_ReadKeys(dd);
+  const auto made = [&]() -> std::size_t {
+    return Cudd_ReadKeys(dd) - of_variables;
   };
-  // Live nodes are counted from here, so the variables' own nodes are not
-  // charged to the condition.
-  const std::int64_t baseline = Cudd_ReadNodeCount(dd);
-  const auto room = [&]() -> std::optional<unsigned int> {
-    const std::int64_t live = Cudd_ReadNodeCount(dd) - baseline;
-    if (live >= static_cast<std::int64_t>(node_budget)) {
-      return std::nullopt;
+  // How many may be made before what is being built is taken not to fit.
+  std::size_t most_made = node_budget;
+  // What `operation` gives, handed how many nodes it may add, or none where it
+  // would make more. The package's own limit is on the nodes in use, so those
+  // it made and no longer uses are allowed for. A termination callback could
+  // count the nodes made, but the package also asks one after so many misses of
+  // a cache keyed by address, so where it stopped would differ between runs,
+  // and with it what a call draws.
+  const auto within_limit = [&](const auto& operation) -> DdNode* {
+    if (made() >= most_made) {
+      return nullptr;
     }
-    return static_cast<unsigned int>(
-        static_cast<std::int64_t>(node_budget) - live);
-  };
-  // `a` and `b` together, or none where that passes the budget.
-  const auto conjoin = [&](DdNode* a, DdNode* b) -> DdNode* {
-    const std::optional<unsigned int> limit = room();
-    DdNode* const f =
-        limit.has_value() ? Cudd_bddAndLimit(dd, a, b, *limit) : nullptr;
+    constexpr std::size_t kMost = std::numeric_limits<unsigned int>::max() / 4;
+    DdNode* const f = operation(
+        static_cast<unsigned int>(
+            std::min(kMost, most_made - made() + Cudd_ReadDead(dd))));
     if (f == nullptr) {
       CheckStoppedAtLimit(dd);
       Cudd_ClearErrorCode(dd);
       return nullptr;
     }
     Cudd_Ref(f);
-    return f;
+    // The package looks at the limit only as it makes nodes, some at a time.
+    return made() > most_made ? nullptr : f;
   };
-
-  // `f` with the variables of `indices` summed out, or none where that passes
-  // the budget.
+  const auto conjoin = [&](DdNode* a, DdNode* b) -> DdNode* {
+    return within_limit(
+        [&](unsigned int limit) { return Cudd_bddAndLimit(dd, a, b, limit); });
+  };
+  // `f` with the variables of `indices` summed out.
   const auto sum_out = [&](DdNode* f, std::vector<int> indices) -> DdNode* {
-    DdNode* const cube = Cudd_IndicesToCube(
-        dd, indices.data(), static_cast<int>(indices.size()));
-    DdNode* summed = nullptr;
-    if (cube != nullptr) {
-      Cudd_Ref(cube);
-      const std::optional<unsigned int> limit = room();
-      summed = limit.has_value()
-                   ? Cudd_bddExistAbstractLimit(dd, f, cube, *limit)
-                   : nullptr;
-      if (summed != nullptr) {
-        Cudd_Ref(summed);
+    return within_limit([&](unsigned int limit) -> DdNode* {
+      DdNode* const cube = Cudd_IndicesToCube(
+          dd, indices.data(), static_cast<int>(indices.size()));
+      if (cube == nullptr) {
+        return nullptr;
       }
-      Cudd_RecursiveDeref(dd, cube);
-    }
-    if (summed == nullptr) {
-      CheckStoppedAtLimit(dd);
-      Cudd_ClearErrorCode(dd);
-    }
-    return summed;
+      Cudd_Ref(cube);
+      return Cudd_bddExistAbstractLimit(dd, f, cube, limit);
+    });
   };
 
   // How many of the conjuncts, each an OR of parts, have each node as a part.
@@ -369,11 +321,9 @@ auto ConstraintBdd::Build(
     }
   }
 
-  // The conjuncts joined one at a time, each built just before it is joined
-  // and let go once joined, so the budget holds what is joined so far and the
-  // one conjunct being added rather than every conjunct at once. A gate that
-  // reads one that did not fit does not fit either; a conjunct that does not
-  // fit, or whose joining passes the budget, is left out, so what is built
+  // The conjuncts joined one at a time, each built just before it is joined. A
+  // gate that reads one that did not fit does not fit either; a conjunct that
+  // does not fit, or whose joining does not, is left out, so what is built
   // holds every value the condition does.
   //
   // A part of several conjuncts that does not fit is a variable of its own
@@ -387,6 +337,18 @@ auto ConstraintBdd::Build(
     int variable;
   };
   std::vector<Cutpoint> cutpoints;
+  // Where a conjunct may be left out, each may take half of what may still be
+  // made: one conjunct entangled with what is joined would otherwise take what
+  // every conjunct after it needs, and each conjunct left out divides how often
+  // a draw holds (as image computation bounds each cluster of a partitioned
+  // relation; Ranjan et al., IWLS 1995). So may what reads a cutpoint, whose
+  // part has taken all its conjunct was allowed.
+  const auto allow_half = [&] {
+    if (!whole_only) {
+      const std::size_t so_far = std::min(made(), node_budget);
+      most_made = so_far + ((node_budget - so_far + 1) / 2);
+    }
+  };
   std::vector<bool> visited(of.size(), false);
   std::vector<std::uint32_t> cone;
   const auto build_cone = [&](std::uint32_t top) {
@@ -425,45 +387,28 @@ auto ConstraintBdd::Build(
           cutpoints.push_back(
               {.node = node,
                .variable = static_cast<int>(Cudd_NodeReadIndex(variable))});
+          allow_half();
         }
       }
-      release(left);
-      release(right);
+      --readers[left >> 1U];
+      --readers[right >> 1U];
     }
   };
-  // A conjunct whose joining grows the diagram by more than its own diagram
-  // and its share of the budget left is left out as well: one conjunct
-  // entangled with what is joined would otherwise spend the budget every
-  // conjunct after it needs, and each conjunct left out divides how often a
-  // draw holds (as image computation bounds each cluster of a partitioned
-  // relation; Ranjan et al., IWLS 1995).
   DdNode* whole = Cudd_ReadOne(dd);
-  Cudd_Ref(whole);
-  std::int64_t whole_size = Cudd_DagSize(whole);
-  const std::vector<std::uint32_t>& conjuncts = condition.conjuncts;
-  for (std::size_t at = 0; at < conjuncts.size(); ++at) {
-    const std::uint32_t word = conjuncts[at];
+  for (const std::uint32_t word : condition.conjuncts) {
+    allow_half();
     build_cone(word >> 1U);
-    const std::optional<unsigned int> unspent = room();
-    DdNode* joined = fits[word >> 1U] ? conjoin(whole, read(word)) : nullptr;
-    std::int64_t joined_size = 0;
-    if (joined != nullptr) {
-      const auto share = static_cast<std::int64_t>(
-          unspent.value_or(0) / (conjuncts.size() - at));
-      joined_size = Cudd_DagSize(joined);
-      if (joined_size - whole_size >
-          std::max<std::int64_t>(Cudd_DagSize(read(word)), share)) {
-        Cudd_RecursiveDeref(dd, joined);
-        joined = nullptr;
-      }
+    DdNode* const joined =
+        fits[word >> 1U] ? conjoin(whole, read(word)) : nullptr;
+    if (whole_only && (joined == nullptr || !exact)) {
+      work.Spend(made());
+      return std::nullopt;
     }
-    release(word);
+    --readers[word >> 1U];
     if (joined == nullptr) {
       exact = false;
     } else {
-      Cudd_RecursiveDeref(dd, whole);
       whole = joined;
-      whole_size = joined_size;
     }
     std::erase_if(cutpoints, [&](const Cutpoint& cut) {
       if (readers[cut.node] != 0) {
@@ -473,12 +418,11 @@ auto ConstraintBdd::Build(
       if (summed == nullptr) {
         return false;
       }
-      Cudd_RecursiveDeref(dd, whole);
       whole = summed;
-      whole_size = Cudd_DagSize(whole);
       return true;
     });
   }
+  most_made = node_budget;
 
   // The other inputs summed out: true wherever some value of them makes the
   // condition true. What is left decides drawn bits alone, each at its level
@@ -498,11 +442,13 @@ auto ConstraintBdd::Build(
     }
   }
   DdNode* projected = sum_out(whole, std::move(others));
-  Cudd_RecursiveDeref(dd, whole);
+  work.Spend(made());
   if (projected == nullptr) {
+    if (whole_only) {
+      return std::nullopt;
+    }
     exact = false;
     projected = Cudd_ReadOne(dd);
-    Cudd_Ref(projected);
   }
 
   // The diagram copied out with each negated edge carried down to the
@@ -569,7 +515,6 @@ auto ConstraintBdd::Build(
         static_cast<std::uint32_t>(out.nodes_.size() - 1));
   }
   out.root_ = copy_of(Cudd_Regular(projected), Cudd_IsComplement(projected));
-  Cudd_RecursiveDeref(dd, projected);
   return out;
 }
 

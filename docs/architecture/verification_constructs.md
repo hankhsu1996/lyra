@@ -373,13 +373,24 @@ a library.
   -- is never a value the call chooses (LRM 18.4), so it reads them as they are; an operation over
   integral values, `$clog2` say, reads the bits of the value it is handed, which a random variable
   may be, so that value is read as an argument is.
-- **A term is bits or an evaluation error**, and the operators combine them as Figure 18-3 combines
-  a guard's values (LRM 18.5.12): `&&`, `||`, `->` and `?:` whose deciding operand holds a value
-  never look at the operand it makes irrelevant, and any other operator with an operand that is no
-  bits is no bits either. At a position the description holds, a member read or a method called
-  through a null handle, a member of a tagged union its tag does not name, and an element at a
-  position a random array does not hold -- where the call does not choose the array's size, or
-  inside a `foreach` over it -- is an evaluation error, placed where the source reads it.
+- **What a constraint states is a term over whole values, or an evaluation error**, and the
+  operators combine them as Figure 18-3 combines a guard's values (LRM 18.5.12): `&&`, `||`, `->`
+  and `?:` whose deciding operand holds a value never look at the operand it makes irrelevant, and
+  any other operator with an operand that is an error is that error. A term holds a value where the
+  values its text names are held, or a held operand decides it, and is random otherwise. Arithmetic
+  over a random variable is never worked out to tell, since the standard asks whether an expression
+  "includes random variables": `x & 0` is random, and beside an error it fails the call. A part of a
+  value joined from others reads only those it lies in, so a variable chosen in part is as held as
+  the part named. A select is stated as the part it names, from a position held or chosen, and never
+  as a shift, which is arithmetic over the whole value: `v[7:4]` reads those four bits, `v >> 4`
+  reads `v`. At a position the description holds, a member read or a method called through a null
+  handle, a member of a tagged union its tag does not name, and an element at a position a random
+  array does not hold -- where the call does not choose the array's size, or inside a `foreach` over
+  it -- is an evaluation error, placed where the source reads it. An element's value is read once
+  the array's size is chosen (LRM 18.4), so where one operand of a deciding operator is an error and
+  another reads an element of an array whose size is open, the size is chosen in a step first, as a
+  `foreach`'s is, and the operator is asked then; a size the text names itself is a random variable
+  like any other.
 - **A value a constraint reads before anything is solved is evaluated where the description is
   stated, and an evaluation that meets an error stops there**, as a Rust expression with `?` does:
   what consumes the value -- an operator, an index, a function's argument, the object a method acts
@@ -452,33 +463,39 @@ a library.
   while a value not known yet bears on its size. While a part of the description is not stated at
   all -- a name whose part is not known, an iteration waiting for a size -- it may turn out to bear
   on any variable, so the step holds only what that part waits for and what an order puts before it,
-  since what is held cannot be chosen again; a build tool that learns an edge as it runs holds back
-  only the edge that names what is missing (Ninja's `dyndep`), because there every other edge is
-  known not to change. Those splits are the only places a call that has an answer may fail: what is
-  stated once they are held may not hold. A size is otherwise solved with the elements and
-  everything else, drawn before the elements it holds (LRM 18.4): a constraint reading an element at
-  a position, past the elements the array holds now, in `inside` or `unique`, or at a position the
-  call chooses, is one the size's draw meets, and an element at a position the answer's size does
-  not hold reads what a read past the elements gives (the rulings are in `language_conformance.md`).
-  Where the description reads past the elements the array holds now, the array is first grown to the
-  largest size the hard constraints allow, and where the answer's size passes what it holds, what
-  was drawn is held and the array grown to it, its new elements free; a size past what the run can
-  count fails the run. An array of handles whose size the call chooses has its size chosen in a step
-  before the objects its elements name join, since those are fixed before anything is solved (LRM
-  18.6.2). Each soft constraint is kept or dropped again in every statement, against what is held.
-  An error met in a statement fails the call only where it stands in the last one, since one met
-  before what it reads is chosen is not met at the values the constraint reads (LRM 18.5.11). A hard
-  constraint whose expression is a conjunction is stated as each of its operands, so a size and a
-  constraint over the elements joined by `&&` are two constraints, except where the description
-  holds one operand false: then the conjunction is false whatever the others give, as `&&` is. A
-  size no hard constraint the program states and no soft constraint the answer keeps reads keeps the
-  length the array had (LRM 18.4). What an array holds is its elements and, for each array within
-  it, that array's size and elements, so its size is drawn before all of them; an array within it at
-  a position the answer's size does not hold is no part of the answer, so its size keeps the length
-  it had there. A call that fails puts back everything a step held and every array it grew, and runs
-  no `post_randomize` (LRM 18.6.3). Resizing an array moves the arrays within it, so an array within
-  another is resized first, and what a failed call puts back within an array whose size it chooses
-  is a copy of the outermost such array, taken before the call first changes it.
+  a `randc` variable tied to it included (LRM 18.4.2), since what is held weighs what is drawn after
+  it; a build tool that learns an edge as it runs holds back only the edge that names what is
+  missing (Ninja's `dyndep`), because there every other edge is known not to change. Those splits
+  are the only places a call that has an answer may fail: what is stated once they are held may not
+  hold. What a step holds only because an order the program writes puts it first is state to no
+  constraint, and an ordering leaves the solution space as it is (LRM 18.5.9), so where a later
+  statement finds no answer beside it, it alone is opened again and drawn with the rest. A size is
+  otherwise solved with the elements and everything else, drawn before the elements it holds (LRM
+  18.4): a constraint reading an element at a position, past the elements the array holds now, in
+  `inside` or `unique`, or at a position the call chooses, is one the size's draw meets, and an
+  element at a position the answer's size does not hold reads what a read past the elements gives
+  (the rulings are in `language_conformance.md`). Where the description reads past the elements the
+  array holds now, the array is first grown to the largest size the hard constraints tied to it
+  allow, and where the answer's size passes what it holds, what was drawn is held and the array
+  grown to it, its new elements free; a size past what the run can count fails the run. An array of
+  handles whose size the call chooses has its size chosen in a step before the objects its elements
+  name join, since those are fixed before anything is solved (LRM 18.6.2). Each soft constraint is
+  kept or dropped again in every statement, against what is held. An error met in a statement fails
+  the call only where it stands in the last one, since one met before what it reads is chosen is not
+  met at the values the constraint reads (LRM 18.5.11). A hard constraint whose expression is a
+  conjunction is stated as each of its operands, so a size and a constraint over the elements joined
+  by `&&` are two constraints, except where the description holds one operand false: then the
+  conjunction is false whatever the others give, as `&&` is. A size no hard constraint the program
+  states and no soft constraint the answer keeps reads keeps the length the array had (LRM 18.4).
+  What an array holds is its elements and, for each array within it, that array's size and elements,
+  so its size is drawn before all of them; an array within it at a position the answer's size does
+  not hold is no part of the answer, so its size keeps the length it had there. A call that fails
+  puts back everything a step held and every array it grew, and runs no `post_randomize` (LRM
+  18.6.3); the cycle of a `randc` variable a step held has given the value all the same, or every
+  later call would be given it again and fail again (LRM 18.4.2). Resizing an array moves the arrays
+  within it, so an array within another is resized first, and what a failed call puts back within an
+  array whose size it chooses is a copy of the outermost such array, taken before the call first
+  changes it.
 - **A call that lists what it chooses** chooses each listed variable as it would be were it declared
   random with its mode on (LRM 18.11): a structure as its members declared random, at any depth, the
   same walk a class's declaration takes, begun on the variable the class declares and entered to the
@@ -502,49 +519,122 @@ a library.
   that part is declared: a member of an unpacked structure by its own qualifier (LRM 18.4), and
   anything else a select reaches, an element, a bit or a member of a packed structure, as the part
   around it.
-- **The solver builds an and-inverter circuit of the terms**, and draws variables no constraint ties
-  together apart. What a group is held to only grows as it is solved -- its hard constraints, each
-  soft one that can still be kept, each item picked, each value drawn -- so one satisfiability
-  solver is told each part once and answers every question of what the group can still hold, and
-  such a question costs its search and not another statement of the group. A group is drawn set by
-  set where orderings name some of its bits (below), and every set uniformly among the values the
-  rest can complete (LRM 18.5.9). How a set is drawn is decided by its condition and the run's node
-  budget alone, never by the generator, so what a call draws follows from the problem and the
-  object's generator alone, never from what any call drew or built before (LRM 18.14). A bit the
-  others give is not drawn. What the condition forces is followed through its gates, bits are chosen
-  freely one at a time, those that depend on least first, and whatever the chosen ones give -- a
-  gate's value, an operand of a sum from the sum and the other operand -- is computed from them, so
-  each answer of the chosen bits is one answer of the whole and a uniform draw of the first is one
-  of the second (Yuan et al., ICCAD 2002; Soos and Meel, ICCAD 2022). A bit the set draws is
-  computed only from bits it draws too, since a draw weighs the values of those bits however many
-  ways the others complete them. The condition is then restated over the chosen bits from its own
-  gates, so whatever it still asks of them is asked. What is left is split into its conjuncts and
-  built as a decision diagram. The diagram is narrow where few gates are read across any one place
-  in its input order, and no one rule finds such an order for every way constraints tie values
-  together, so two are laid out and the one read across least at its widest is taken. Each comes of
-  walks from the conjuncts in turn, the deeper operand first (Malik et al., ICCAD 1988) and each
-  conjunct's new inputs set among those of its own already placed (Fujii, Ootomo and Hori, ICCAD
-  1993), turned round where it is read across less that way, with what is read together then pulled
-  together (FORCE; Aloul, Markov and Sakallah, GLSVLSI 2003); one takes next the conjunct with
-  fewest inputs left to place, the other the one with the largest share of its inputs placed. The
-  order is taken from the condition as stated, before bits are computed, because a conjunct reading
-  a computed bit reads all it is computed from, and which bits a relation ties no longer shows. The
-  conjuncts are joined in turn, each next the one reading fewest inputs none before it reads (a
-  conjunction schedule; Moon, Hachtel and Somenzi, FMCAD 2000), which keeps the conjuncts about one
-  element of an array together, and a conjunct whose diagram or whose joining passes the budget, or
-  whose joining grows the diagram by more than both its own diagram and its share of what is left,
-  is left out. A part several conjuncts share that passes the budget, as a comparison of a product
+- **A call's constraints have one statement, their terms**, and everything the standard asks of them
+  -- which variables are tied together, what an ordering names, what a function waits for, whether a
+  cycle's constraints changed -- is read off the terms, at the cost of the terms that say it.
+  Variables no constraint ties together are solved apart, so a call of many such groups costs their
+  sum. What is chosen is put into the terms as constants before anything more is asked, and a
+  variable an ordering cuts is stated as its parts joined, so whatever is chosen at once is a whole
+  value. That a value is one of some numbers, as `inside` a list and a variable of an enumerated
+  type both say, is one term however many the numbers are, as a constraint library's domain
+  constraint takes its set whole, so solving with it costs the ranges the numbers fall into. A list
+  is walked where the constraint is stated and each element named to one membership, which keeps the
+  numbers as a set and states a comparison only for an element no number stands for: one the call
+  chooses, one that not every answer holds, or one wider than a word. Comparisons of one value the
+  source joins by `||` are gathered into the same term, as clang's optimizer reads a run of them as
+  one set of cases.
+- **What a group's constraints allow is asked as questions**: a value drawn uniformly, how many
+  values there are, every value where they are few, which conditions can hold, which soft ones are
+  kept, the largest each size can be. A question is the text of some conditions, their variables
+  numbered as that text meets them, what is asked of it, and how much work may go into answering it,
+  and its answer and the work it takes follow from those alone. So what a call draws follows from
+  the problem and the object's generator, never from what any call drew before (LRM 18.14), and an
+  answer worked out once serves every later call that asks the same, the ones longest unasked being
+  let go past a bound on what is kept. Candidates asked about together, the items of a distribution
+  say, are first tried over whole values, a few numbers each, and those that does not settle are
+  asked of one satisfiability solver, told the conditions once.
+- **A uniform draw is a count followed down.** A group is drawn set by set where orderings name some
+  of it (below), and every set uniformly among the values the rest can complete (LRM 18.5.9), so
+  what is counted is always the values some variables take together, the others needing only to
+  complete them. Counting is over whole values, because a sum or an equality is one fact there and
+  many over bits. What each value may be is narrowed by what is asked of it alone and by the bounds
+  of the sums it stands in; a value the others give is taken out (a definition; Lagniez, Lonca and
+  Marquis, IJCAI 2016); and what no constraint ties together is counted apart and multiplied. What
+  is left of a part is counted by the method its form admits: one linear relation by its partial
+  sums, a condition whose decision diagram is small by the diagram, whether anything completes it by
+  a search that ends at the first answer, and any other by fixing one value to each number it may
+  be, which leaves a simpler part, and adding the counts up (search with component analysis and
+  caching; Bayardo and Pehoushek, AAAI 2000; Sang et al., SAT 2004). Numbers nothing tells apart are
+  counted once, and a part is known again under other names of its values, which is what keeps "all
+  differ" and a table read at a chosen position small (symmetric components; van Bremen et al., AAAI
+  2021). Each method is first given little work and then geometrically more, since which is cheap is
+  learned only by trying; where values are only compared, fixing goes first, because a diagram keeps
+  apart every set of numbers already taken. Everything a count does is taken from what it is given,
+  as work and never as time, so a count that is given up is given up on every machine alike. The
+  count is kept as it was found and a draw reads it down without working anything out (Sharma et
+  al., LPAR-22, 2018), so neither what a draw costs nor whether it stops depends on what was asked
+  before.
+- **What costs too much to count is drawn and checked.** The relations of a part that draws are
+  found to break most are counted, the others left out, and a draw from that count is kept only
+  where the whole part holds, which gives every solution an equal chance still. It is tried before a
+  large count is, and used at once where draws are kept often. Failing both, the part is drawn over
+  its bits.
+- **Where no way of giving every solution an equal chance is within reach, a call gives a solution
+  all the same and says so.** Counting solutions is harder than finding one, so there are
+  constraints a call solves and cannot weigh, and a testbench is served better by values that meet
+  every constraint than by a run that ends. A satisfiability solver begun afresh for the draw finds
+  one solution, its choices of the drawn bits made by the object's generator (as CMSGen does; Golia
+  et al., FMCAD 2021). Then values picked at random, as many together as can be counted, are drawn
+  again beside the others, many times over (blocked Gibbs sampling). Each step leaves equal chances
+  equal, so the more of them the closer the draw comes, though values the others tie down entirely
+  may never change. The warning names the call and is told once for each, and
+  `+lyra+randomize+uniform` stops the run there instead.
+- **Bits exist only inside an answer.** One that needs them is worked out over an and-inverter
+  circuit of the question, which nothing outside sees, so a form only one method of solving wants
+  never decides what a constraint means. A number is written there in the bits its possible values
+  need, so what a relation costs follows how far apart its numbers may lie and never the width they
+  are declared with. A bit the others give is not drawn. What the condition forces is followed
+  through its gates, bits are chosen freely one at a time, those that depend on least first, and
+  whatever the chosen ones give -- a gate's value, an operand of a sum from the sum and the other
+  operand -- is computed from them, so each answer of the chosen bits is one answer of the whole and
+  a uniform draw of the first is one of the second (Yuan et al., ICCAD 2002; Soos and Meel, ICCAD
+  2022). A bit the set draws is computed only from bits it draws too, since a draw weighs the values
+  of those bits however many ways the others complete them. The condition is then restated over the
+  chosen bits from its own gates, so whatever it still asks of them is asked. What is left is split
+  into its conjuncts and built as a decision diagram. The diagram is narrow where few gates are read
+  across any one place in its input order, and no one rule finds such an order for every way
+  constraints tie values together, so two are laid out and the one read across least at its widest
+  is taken. Each comes of walks from the conjuncts in turn, the deeper operand first (Malik et al.,
+  ICCAD 1988) and each conjunct's new inputs set among those of its own already placed (Fujii,
+  Ootomo and Hori, ICCAD 1993), turned round where it is read across less that way, with what is
+  read together then pulled together (FORCE; Aloul, Markov and Sakallah, GLSVLSI 2003); one takes
+  next the conjunct with fewest inputs left to place, the other the one with the largest share of
+  its inputs placed. The order is taken from the condition as stated, before bits are computed,
+  because a conjunct reading a computed bit reads all it is computed from, and which bits a relation
+  ties no longer shows. The conjuncts are joined in turn, each next the one reading fewest inputs
+  none before it reads (a conjunction schedule; Moon, Hachtel and Somenzi, FMCAD 2000), which keeps
+  the conjuncts about one element of an array together, and a conjunct that takes more than half of
+  the nodes the budget still allows to be made is left out, so that no one conjunct takes what those
+  after it need. The budget is of nodes made and not of nodes kept, since making them is what a
+  diagram costs. A part several conjuncts share that takes that much, as a comparison of a product
   that guards two constraints of another value, is a variable of its own instead, summed out once
-  the last of them is joined (a cutpoint; Kuehlmann and Krohm, DAC 1997), so what those conjuncts
-  ask of everything else stays in the diagram. Where every conjunct is joined as it is, the diagram
-  counts every completion and is drawn from exactly. Where one is not, every value of the drawn bits
-  the condition reads is listed by a satisfiability solver, each found ruled out before the next is
-  asked for (as UniGen does where the solutions are few), and one is chosen by index where there are
-  at most about a thousand; past that, a value drawn from the diagram is kept only where the whole
-  condition holds, which is uniform among the values it holds, and a call none of whose draws is
-  kept in tens of thousands stops as a limit of the tool, its message naming the budget the command
-  line may raise. What a condition is drawn by is kept by the condition and reused by the next call
-  stating the same one.
+  the last of them is joined (a cutpoint; Kuehlmann and Krohm, DAC 1997). What reads it may then
+  take half of what is left again, so what those conjuncts ask of everything else stays in the
+  diagram. Where every conjunct is joined as it is, the diagram counts every completion and is drawn
+  from exactly. Where one is not, a condition whose conjuncts fall into parts reading no bit in
+  common is drawn part by part, as `v & 8'hF0` and `v & 8'h0F` tie no bit of `v` to another though
+  both read all of it. Within a part, every value of the drawn bits the condition reads is listed by
+  a satisfiability solver, each found ruled out before the next is asked for (as UniGen does where
+  the solutions are few), and one is chosen by index where there are at most about a thousand. A
+  value found often settles that there are more: followed back from the condition through the gates
+  that make it hold, it leaves bits nothing needs, which can take any values together (as property
+  directed reachability widens one state found to a set; Een, Mishchenko and Brayton, FMCAD 2011),
+  and enough of those end the listing. Past that many, a value drawn from the diagram is kept only
+  where the whole condition holds, which is uniform among the values it holds. That is checked by
+  working the condition out where the draw gives every bit it reads, and by a search for the others
+  where it does not.
+- **One limit holds everything a call does.** Whether constraints have a solution, and how many, can
+  take longer than any run lasts, so a call has so much work it may do, and one that has done it
+  stops the simulation as a limit of the tool, its message naming the option that raises it. It
+  never returns 0, which would say that no solution exists (LRM 18.6.3). The work is counted in
+  steps and never timed, so a call stops at the same place on every machine (as Z3's `rlimit` and
+  cvc5's `--rlimit` do). A question may plan on a part of what is left, each way of answering it on
+  a share of that, and the last quarter of a call's work is planned on by none, so that giving up on
+  equal chances for one group leaves the work to solve it and the others. What it takes to state a
+  question over bits is work as well. A part of solving that could not be counted is not used: the
+  satisfiability solver does no simplifying in the middle of a search, which it leaves out of what
+  it reports. An answer kept from an earlier call spends what working it out did, so whether a call
+  stops never depends on what was asked before it.
 - **A `randc` variable takes the next value of a keyed permutation of its range**, or, where
   constraints reach it, a value among those they allow that the permutation has not yet taken; a new
   permutation begins when none is left, and when the constraints on it differ from the previous
@@ -581,33 +671,33 @@ a library.
   never the whole variable it lies in, which would weigh the rest of it too (LRM 18.5.9) -- or, for
   a dynamic array or a queue of integral or real values, its size and each element it holds, however
   many the call makes it hold; or, for any other name of no such bits, every part of each variable
-  it reaches: a whole array, each member of a structure. A chosen bit's height is the longest run of
-  orderings from it to a bit nothing is ordered after, and a group is drawn in sets from its highest
-  bits down, so a bit no ordering names is chosen with the last set and one ordered before others as
-  late as every ordering it is in allows. Whether an array holds a position is settled with its
-  size, and so stands where the size does. The orderings a program writes, a size before its
-  elements and what a computed value reads before what the constraint reading it chooses (above) are
-  one order, across steps as within one, so a variable ordered before an argument is held no later
-  than the argument is. An order that leads back to a bit is an error of the call that has it in
-  force, the one place which blocks are on is known (LRM 18.5.9, 18.5.11). A soft constraint is
-  handed the primaries its own expression names, apart from the condition it is under, and a disable
-  drops each of lower priority, a soft distribution included, that names a part of what the disable
-  names, wherever the condition the disable is under holds (LRM 18.5.13.2). Priority is the order
-  constraints are stated in, the later higher: within a class, as written, a soft distribution where
-  it was written; and the objects random handles reach are stated before the object holding the
-  handles, those of a later handle after an earlier's, and an object two handles reach where its
-  higher ranks it (LRM 18.5.13.1). A part reached at a position the call chooses names, in a soft
-  constraint, each part some position could reach, as rustc's borrow checker takes `a[i]` to overlap
-  every element of `a`, and collected while the description is stated, since a handle on the way
-  names an object only the running program knows. It fails an ordering or a disable naming it, since
-  it is no one variable until the answer places it, unless something else has the position chosen in
-  an earlier step. A position reading nothing but array sizes has them chosen in a step first, the
-  sizes being drawn before the elements they hold (LRM 18.4), and one a function's argument reads,
-  or one reading bits a listing leaves unchosen, is held by then, so what it reaches is ordered or
-  disabled. An array's size is ordered before each element it holds, so ordering one of its elements
-  before it leads back to that element. An ordering names what its primaries reach when the call
-  solves, so one stated before the description declares the size it names orders that size all the
-  same.
+  it reaches: a whole array, each member of a structure. A variable is parted where the bits an
+  ordering names end, and a part's height is the longest run of orderings from it to a part nothing
+  is ordered after. A group is drawn in sets from its highest parts down, so a part no ordering
+  names is chosen with the last set and one ordered before others as late as every ordering it is in
+  allows. Whether an array holds a position is settled with its size, and so stands where the size
+  does. The orderings a program writes, a size before its elements and what a computed value reads
+  before what the constraint reading it chooses (above) are one order, across steps as within one,
+  so a variable ordered before an argument is held no later than the argument is. An order that
+  leads back to a part is an error of the call that has it in force, the one place which blocks are
+  on is known (LRM 18.5.9, 18.5.11). A soft constraint is handed the primaries its own expression
+  names, apart from the condition it is under, and a disable drops each of lower priority, a soft
+  distribution included, that names a part of what the disable names, wherever the condition the
+  disable is under holds (LRM 18.5.13.2). Priority is the order constraints are stated in, the later
+  higher: within a class, as written, a soft distribution where it was written; and the objects
+  random handles reach are stated before the object holding the handles, those of a later handle
+  after an earlier's, and an object two handles reach where its higher ranks it (LRM 18.5.13.1). A
+  part reached at a position the call chooses names, in a soft constraint, each part some position
+  could reach, as rustc's borrow checker takes `a[i]` to overlap every element of `a`, and collected
+  while the description is stated, since a handle on the way names an object only the running
+  program knows. It fails an ordering or a disable naming it, since it is no one variable until the
+  answer places it, unless something else has the position chosen in an earlier step. A position
+  reading nothing but array sizes has them chosen in a step first, the sizes being drawn before the
+  elements they hold (LRM 18.4), and one a function's argument reads, or one reading bits a listing
+  leaves unchosen, is held by then, so what it reaches is ordered or disabled. An array's size is
+  ordered before each element it holds, so ordering one of its elements before it leads back to that
+  element. An ordering names what its primaries reach when the call solves, so one stated before the
+  description declares the size it names orders that size all the same.
 
 Two conditions decide the solver. A built program runs with nothing installed beside it, so the
 runtime links its solvers -- CUDD and CaDiCaL, built from source by the repository's own build
@@ -616,11 +706,11 @@ description to a solver process. And drawing uniformly among the solutions of an
 is #P-hard, so no solver meets LRM 18.5.9 for every constraint: a decision diagram meets it exactly
 where it fits (Yuan et al., ICCAD 1999), and the tools that scale past it draw from a distribution
 skewed by how the constraints are written (Kitchen, Berkeley 2010, section 1.2). Lyra draws
-uniformly wherever it draws at all, by a diagram of what fits and a check of the rest (a draw from a
-uniform generator of a superset kept only where it lies in the set is uniform over the set; Ziat and
-Pepin, arXiv 2611.34372, Prop. 2.4), and says so where it cannot rather than answering from another
-distribution. That an object's values depend on its own generator alone holds throughout, since no
-draw reads which completion a solver happened to find.
+uniformly wherever a count of what fits and a check of the rest reach (a draw from a uniform
+generator of a superset kept only where it lies in the set is uniform over the set; Ziat and Pepin,
+arXiv 2611.34372, Prop. 2.4), and a draw from any other distribution is one the user is told of.
+That an object's values depend on its own generator alone holds throughout, since no draw reads what
+a solver learned from an earlier one.
 
 ## Forbidden shapes
 
@@ -674,14 +764,12 @@ draw reads which completion a solver happened to find.
   and which blocks are on are values of the running program.
 - **An external solver process.** It fails the requirement that a built program runs with nothing
   installed beside it.
-- **Returning the assignment a solver finds, aimed by random values given it.** It fails LRM 18.14:
-  the solver's choice depends on what it learned answering earlier questions, so one object's values
+- **Values taken from a solver that has answered another question.** It fails LRM 18.14: the
+  solver's choice depends on what it learned answering earlier questions, so one object's values
   would depend on what every other object asked.
-- **A value drawn by taking each bit's two sides equally often where the diagram does not fit, or
-  from any other distribution than the uniform one.** It fails LRM 18.5.9: a bit whose two sides
-  hold different numbers of completions taken equally often weighs every completion of the smaller
-  side more, and a testbench reading such a draw sees values the standard makes rare as often as
-  common ones.
+- **A draw that is not uniform and does not say so.** It fails LRM 18.5.9, and the reader cannot
+  know it: a testbench reading a draw that takes each bit's two sides equally often, say, sees
+  values the standard makes rare as often as common ones.
 - **A decision diagram whose variables the package reorders as it builds.** It fails a draw that
   follows from the problem and the generator alone: whether a condition fits the budget would come
   to depend on what the package did before.

@@ -430,11 +430,18 @@ template <value::LyraValue T>
     const value::ObjectRef& p, std::int64_t a, std::int64_t width,
     bool sign_extend) -> std::int64_t;
 [[nodiscard]] auto ConstraintSlice(
-    const value::ObjectRef& p, std::int64_t a, std::int64_t offset,
+    const value::ObjectRef& p, std::int64_t a, std::int64_t position,
     std::int64_t width) -> std::int64_t;
 [[nodiscard]] auto ConstraintReverseBlocks(
     const value::ObjectRef& p, std::int64_t a, std::int64_t block)
     -> std::int64_t;
+[[nodiscard]] auto ConstraintMembership(
+    const value::ObjectRef& p, std::int64_t of) -> std::int64_t;
+void ConstraintMembershipValue(
+    const value::ObjectRef& p, std::int64_t membership, std::int64_t value,
+    std::int64_t present);
+[[nodiscard]] auto ConstraintMembershipHolds(
+    const value::ObjectRef& p, std::int64_t membership) -> std::int64_t;
 
 // Whether the call chooses some bit of `term`, and the value of a term it
 // chooses none of (LRM 18.4).

@@ -4,14 +4,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <span>
 #include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
-#include "lyra/base/overloaded.hpp"
 
 namespace lyra::runtime {
 
@@ -86,15 +84,6 @@ auto ConstraintCircuit::Ite(
   return Or(And(condition, then_bit), And(condition.Negated(), else_bit));
 }
 
-auto ConstraintCircuit::Constant(const std::vector<bool>& bits) -> CircuitBits {
-  CircuitBits out;
-  out.reserve(bits.size());
-  for (const bool bit : bits) {
-    out.push_back(bit ? kTrueLiteral : kFalseLiteral);
-  }
-  return out;
-}
-
 auto ConstraintCircuit::Resize(
     const CircuitBits& value, std::size_t width, bool sign_extend)
     -> CircuitBits {
@@ -143,16 +132,38 @@ auto ConstraintCircuit::Xor(const CircuitBits& a, const CircuitBits& b)
   return out;
 }
 
+namespace {
+
+// How many of the low bits of `a` write the number it is in two's complement,
+// the rest being the last of them again. Arithmetic is stated over these alone,
+// since the rest of an answer follows from the bits an operation can carry
+// into (as LLVM narrows a division to the width its operands need), so what it
+// costs is what the numbers can be and not the type they were declared in.
+auto SignificantBits(const CircuitBits& a) -> std::size_t {
+  std::size_t bits = a.size();
+  while (bits > 1 && a[bits - 2] == a.back()) {
+    --bits;
+  }
+  return bits;
+}
+
+auto SignificantBits(const CircuitBits& a, const CircuitBits& b)
+    -> std::size_t {
+  return std::max(SignificantBits(a), SignificantBits(b));
+}
+
+}  // namespace
+
 auto ConstraintCircuit::Add(const CircuitBits& a, const CircuitBits& b)
     -> CircuitBits {
-  CircuitBits out(a.size());
+  CircuitBits out(std::min(a.size(), SignificantBits(a, b) + 1));
   CircuitLiteral carry = kFalseLiteral;
-  for (std::size_t i = 0; i < a.size(); ++i) {
+  for (std::size_t i = 0; i < out.size(); ++i) {
     const CircuitLiteral half = Xor(a[i], b[i]);
     out[i] = Xor(half, carry);
     carry = Or(And(a[i], b[i]), And(half, carry));
   }
-  return out;
+  return Resize(out, a.size(), true);
 }
 
 auto ConstraintCircuit::Neg(const CircuitBits& a) -> CircuitBits {
@@ -166,20 +177,21 @@ auto ConstraintCircuit::Neg(const CircuitBits& a) -> CircuitBits {
 auto ConstraintCircuit::Sub(const CircuitBits& a, const CircuitBits& b)
     -> CircuitBits {
   // a + ~b + 1, the carry into the lowest bit standing for the one.
-  CircuitBits out(a.size());
+  CircuitBits out(std::min(a.size(), SignificantBits(a, b) + 1));
   CircuitLiteral carry = kTrueLiteral;
-  for (std::size_t i = 0; i < a.size(); ++i) {
+  for (std::size_t i = 0; i < out.size(); ++i) {
     const CircuitLiteral nb = b[i].Negated();
     const CircuitLiteral half = Xor(a[i], nb);
     out[i] = Xor(half, carry);
     carry = Or(And(a[i], nb), And(half, carry));
   }
-  return out;
+  return Resize(out, a.size(), true);
 }
 
 auto ConstraintCircuit::Mul(const CircuitBits& a, const CircuitBits& b)
     -> CircuitBits {
-  const std::size_t width = a.size();
+  const std::size_t width =
+      std::min(a.size(), SignificantBits(a) + SignificantBits(b));
   CircuitBits product(width, kFalseLiteral);
   for (std::size_t i = 0; i < width; ++i) {
     CircuitBits partial(width, kFalseLiteral);
@@ -188,7 +200,7 @@ auto ConstraintCircuit::Mul(const CircuitBits& a, const CircuitBits& b)
     }
     product = Add(product, partial);
   }
-  return product;
+  return Resize(product, a.size(), true);
 }
 
 namespace {
@@ -224,25 +236,41 @@ auto UnsignedDivRem(
 }
 
 auto DivideAndRemainder(
-    ConstraintCircuit& c, const CircuitBits& a, const CircuitBits& b,
-    bool is_signed) -> DivRem {
-  if (a.empty()) {
+    ConstraintCircuit& c, const CircuitBits& dividend,
+    const CircuitBits& divisor, bool is_signed) -> DivRem {
+  const std::size_t width = dividend.size();
+  if (width == 0) {
     return {};
   }
-  const CircuitBits zero(a.size(), kFalseLiteral);
+  // A signed quotient takes one bit more than its operands where the least
+  // number is divided by minus one. Read as unsigned, a number that may be
+  // below zero is as large as its type lets it be.
+  std::size_t bits = width;
+  if (is_signed) {
+    bits = std::min(width, SignificantBits(dividend, divisor) + 1);
+  } else if (
+      dividend.back() == kFalseLiteral && divisor.back() == kFalseLiteral) {
+    bits = SignificantBits(dividend, divisor);
+  }
+  const CircuitBits a = ConstraintCircuit::Resize(dividend, bits, false);
+  const CircuitBits b = ConstraintCircuit::Resize(divisor, bits, false);
+  const auto whole = [&](const CircuitBits& answer) {
+    return ConstraintCircuit::Resize(answer, width, is_signed);
+  };
+  const CircuitBits zero(bits, kFalseLiteral);
   const CircuitLiteral by_zero = c.Equal(b, zero);
   if (!is_signed) {
     DivRem result = UnsignedDivRem(c, a, b);
     return {
-        .quotient = c.Select(by_zero, zero, result.quotient),
-        .remainder = c.Select(by_zero, zero, result.remainder)};
+        .quotient = whole(c.Select(by_zero, zero, result.quotient)),
+        .remainder = whole(c.Select(by_zero, zero, result.remainder))};
   }
   const CircuitLiteral a_negative = a.back();
   const CircuitLiteral b_negative = b.back();
   const CircuitBits a_magnitude = c.Select(a_negative, c.Neg(a), a);
   const CircuitBits b_magnitude = c.Select(b_negative, c.Neg(b), b);
   const DivRem magnitude = UnsignedDivRem(c, a_magnitude, b_magnitude);
-  // LRM 11.4.2: a quotient truncates toward zero, and a remainder takes the
+  // LRM 11.4.3: a quotient truncates toward zero, and a remainder takes the
   // sign of the first operand.
   const CircuitBits quotient = c.Select(
       c.Xor(a_negative, b_negative), c.Neg(magnitude.quotient),
@@ -250,8 +278,8 @@ auto DivideAndRemainder(
   const CircuitBits remainder =
       c.Select(a_negative, c.Neg(magnitude.remainder), magnitude.remainder);
   return {
-      .quotient = c.Select(by_zero, zero, quotient),
-      .remainder = c.Select(by_zero, zero, remainder)};
+      .quotient = whole(c.Select(by_zero, zero, quotient)),
+      .remainder = whole(c.Select(by_zero, zero, remainder))};
 }
 
 }  // namespace
@@ -313,7 +341,8 @@ auto ConstraintCircuit::ShiftRight(
 auto ConstraintCircuit::Equal(const CircuitBits& a, const CircuitBits& b)
     -> CircuitLiteral {
   CircuitLiteral equal = kTrueLiteral;
-  for (std::size_t i = 0; i < a.size(); ++i) {
+  const std::size_t bits = SignificantBits(a, b);
+  for (std::size_t i = 0; i < bits; ++i) {
     equal = And(equal, Xor(a[i], b[i]).Negated());
   }
   return equal;
@@ -324,10 +353,12 @@ auto ConstraintCircuit::Less(
     -> CircuitLiteral {
   // From the lowest bit up: below the bits read so far a is less where this
   // bit decides it, or where the bits agree and the lower ones did. A signed
-  // comparison is the unsigned one with the sign bits read the other way.
+  // comparison is the unsigned one with the sign bits read the other way. Two
+  // numbers cut to the bits that write both keep their order either way.
   CircuitLiteral less = kFalseLiteral;
-  for (std::size_t i = 0; i < a.size(); ++i) {
-    const bool flip = is_signed && i + 1 == a.size();
+  const std::size_t bits = SignificantBits(a, b);
+  for (std::size_t i = 0; i < bits; ++i) {
+    const bool flip = is_signed && i + 1 == bits;
     const CircuitLiteral ai = flip ? a[i].Negated() : a[i];
     const CircuitLiteral bi = flip ? b[i].Negated() : b[i];
     less = Or(And(ai.Negated(), bi), And(Xor(ai, bi).Negated(), less));
@@ -335,26 +366,10 @@ auto ConstraintCircuit::Less(
   return less;
 }
 
-auto ConstraintCircuit::ReduceAnd(const CircuitBits& a) -> CircuitLiteral {
-  CircuitLiteral out = kTrueLiteral;
-  for (const CircuitLiteral bit : a) {
-    out = And(out, bit);
-  }
-  return out;
-}
-
 auto ConstraintCircuit::ReduceOr(const CircuitBits& a) -> CircuitLiteral {
   CircuitLiteral out = kFalseLiteral;
   for (const CircuitLiteral bit : a) {
     out = Or(out, bit);
-  }
-  return out;
-}
-
-auto ConstraintCircuit::ReduceXor(const CircuitBits& a) -> CircuitLiteral {
-  CircuitLiteral out = kFalseLiteral;
-  for (const CircuitLiteral bit : a) {
-    out = Xor(out, bit);
   }
   return out;
 }
@@ -468,87 +483,6 @@ auto ConstraintCircuit::ConjunctsOf(CircuitLiteral condition) const
   return conjuncts;
 }
 
-auto ConstraintCircuit::Support(std::span<const CircuitLiteral> roots) const
-    -> std::vector<std::uint32_t> {
-  std::vector<bool> seen(nodes_.size(), false);
-  std::vector<std::uint32_t> stack;
-  std::vector<std::uint32_t> inputs;
-  for (const CircuitLiteral root : roots) {
-    stack.push_back(root.Node());
-  }
-  while (!stack.empty()) {
-    const std::uint32_t node = stack.back();
-    stack.pop_back();
-    if (node == 0 || seen[node]) {
-      continue;
-    }
-    seen[node] = true;
-    std::visit(
-        Overloaded{
-            [](const ConstantNode&) {},
-            [&](const PrimaryInput& input) { inputs.push_back(input.index); },
-            [&](const AndGate& gate) {
-              stack.push_back(gate.left.Node());
-              stack.push_back(gate.right.Node());
-            }},
-        nodes_[node]);
-  }
-  std::ranges::sort(inputs);
-  return inputs;
-}
-
-auto ConstraintCircuit::Evaluate(
-    const CircuitBits& bits, const std::vector<bool>& inputs) const
-    -> std::vector<bool> {
-  std::uint32_t last = 0;
-  for (const CircuitLiteral bit : bits) {
-    last = std::max(last, bit.Node());
-  }
-  std::vector<bool> met(last + 1, false);
-  std::vector<bool> value(last + 1, false);
-  std::vector<std::uint32_t> gates;
-  const auto meet = [&](std::uint32_t node) {
-    if (met[node]) {
-      return;
-    }
-    met[node] = true;
-    std::visit(
-        Overloaded{
-            [](const ConstantNode&) {},
-            [&](const PrimaryInput& input) {
-              value[node] = inputs[input.index];
-            },
-            [&](const AndGate&) { gates.push_back(node); }},
-        nodes_[node]);
-  };
-  for (const CircuitLiteral bit : bits) {
-    meet(bit.Node());
-  }
-  std::size_t walked = 0;
-  while (walked < gates.size()) {
-    const auto [left, right] = FaninOf(gates[walked]);
-    ++walked;
-    meet(left.Node());
-    meet(right.Node());
-  }
-  const auto holds = [&](CircuitLiteral l) -> bool {
-    return value[l.Node()] != l.IsNegated();
-  };
-  // A gate is made after the nodes it reads, so in the order made each finds
-  // them settled.
-  std::ranges::sort(gates);
-  for (const std::uint32_t gate : gates) {
-    const auto [left, right] = FaninOf(gate);
-    value[gate] = holds(left) && holds(right);
-  }
-  std::vector<bool> out;
-  out.reserve(bits.size());
-  for (const CircuitLiteral bit : bits) {
-    out.push_back(holds(bit));
-  }
-  return out;
-}
-
 auto ConstraintCircuit::HeldBytes() const -> std::size_t {
   // A gate looked up is its key, its node and the links of its table.
   constexpr std::size_t kGateBytes =
@@ -556,6 +490,93 @@ auto ConstraintCircuit::HeldBytes() const -> std::size_t {
   return (nodes_.size() * sizeof(Node)) +
          (input_nodes_.size() * sizeof(std::uint32_t)) +
          (gates_.size() * kGateBytes);
+}
+
+CircuitFunction::CircuitFunction(
+    const ConstraintCircuit& circuit, const CircuitBits& bits) {
+  std::uint32_t last = 0;
+  for (const CircuitLiteral bit : bits) {
+    last = std::max(last, bit.Node());
+  }
+  std::vector<bool> met(last + 1, false);
+  std::vector<std::uint32_t> placed{0};
+  std::vector<std::uint32_t> gates;
+  std::vector<std::uint32_t> walk;
+  met[0] = true;
+  const auto meet = [&](std::uint32_t node) {
+    if (met[node]) {
+      return;
+    }
+    met[node] = true;
+    if (circuit.IsInput(node)) {
+      placed.push_back(node);
+      inputs_.push_back(circuit.InputIndex(node));
+    } else {
+      gates.push_back(node);
+      walk.push_back(node);
+    }
+  };
+  for (const CircuitLiteral bit : bits) {
+    meet(bit.Node());
+  }
+  while (!walk.empty()) {
+    const auto [left, right] = circuit.FaninOf(walk.back());
+    walk.pop_back();
+    meet(left.Node());
+    meet(right.Node());
+  }
+  // A gate is made after the nodes it reads, so in the order made each finds
+  // them settled.
+  std::ranges::sort(gates);
+  placed.insert(placed.end(), gates.begin(), gates.end());
+  std::vector<std::uint32_t> place_of(last + 1, 0);
+  std::uint32_t place = 0;
+  for (const std::uint32_t node : placed) {
+    place_of[node] = place++;
+  }
+  const auto placed_as = [&](CircuitLiteral literal) {
+    const CircuitLiteral at = CircuitLiteral::Of(place_of[literal.Node()]);
+    return literal.IsNegated() ? at.Negated() : at;
+  };
+  gates_.reserve(gates.size());
+  for (const std::uint32_t gate : gates) {
+    const auto [left, right] = circuit.FaninOf(gate);
+    gates_.emplace_back(placed_as(left), placed_as(right));
+  }
+  bits_.reserve(bits.size());
+  for (const CircuitLiteral bit : bits) {
+    bits_.push_back(placed_as(bit));
+  }
+}
+
+auto CircuitFunction::At(const std::vector<bool>& inputs) const
+    -> std::vector<bool> {
+  // A byte to a bit, which a gate reads and writes without masking.
+  std::vector<std::uint8_t> value;
+  value.reserve(1 + inputs_.size() + gates_.size());
+  value.push_back(0);
+  for (const std::uint32_t input : inputs_) {
+    value.push_back(inputs[input] ? 1 : 0);
+  }
+  const auto read = [&](CircuitLiteral literal) -> std::uint8_t {
+    return static_cast<std::uint8_t>(
+        value[literal.Node()] ^ (literal.code & 1U));
+  };
+  for (const auto& [left, right] : gates_) {
+    value.push_back(static_cast<std::uint8_t>(read(left) & read(right)));
+  }
+  std::vector<bool> out;
+  out.reserve(bits_.size());
+  for (const CircuitLiteral bit : bits_) {
+    out.push_back(read(bit) != 0);
+  }
+  return out;
+}
+
+auto CircuitFunction::HeldBytes() const -> std::size_t {
+  return (inputs_.size() * sizeof(std::uint32_t)) +
+         (gates_.size() * sizeof(gates_.front())) +
+         (bits_.size() * sizeof(CircuitLiteral));
 }
 
 }  // namespace lyra::runtime

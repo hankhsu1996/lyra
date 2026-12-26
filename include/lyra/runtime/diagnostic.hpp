@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <variant>
 
 #include "lyra/base/diag_message.hpp"
@@ -148,6 +149,13 @@ class DiagnosticDispatcher {
       Severity severity, const base::DiagMessage& message,
       std::span<const base::DiagMessage> notes = {});
 
+  // The same, only the first time it is made of the place: a report about how
+  // the tool carries an operation out, which the standard asks none of, so that
+  // one of them says all there is to say.
+  void ReportOnce(
+      Severity severity, const base::DiagMessage& message,
+      std::span<const base::DiagMessage> notes = {});
+
   // A report the run makes for no operation of the design, placed at the
   // procedure it is made under.
   void Report(
@@ -207,6 +215,8 @@ class DiagnosticDispatcher {
   // text, each compiled into a unit of its own, are one place, so a line is
   // compared by what it says. Kept only under a limit.
   std::unordered_map<std::string, std::uint64_t> warnings_made_;
+  // The reports made only once, by the same line.
+  std::unordered_set<std::string> reported_once_;
   std::uint64_t warnings_not_shown_ = 0;
   std::uint64_t places_not_shown_ = 0;
 };

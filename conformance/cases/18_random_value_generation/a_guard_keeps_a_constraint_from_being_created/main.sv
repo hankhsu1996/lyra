@@ -101,6 +101,20 @@ module Top;
     }
   endclass
 
+  // The first element is 3 and the second is chosen, so the first alone
+  // decides each guard, whatever computes from it.
+  class ResizedComputed;
+    rand bit [3:0] q[];
+    rand bit [3:0] y, z, w;
+    D a;
+    constraint c {
+      q.size() == 2;
+      if (q[0] + 4'd1 == 4'd5 && a.x == 1) y == 1; else y == 2;
+      if (a.x == 1 || q[0] * 4'd3 == 4'd9) z == 3; else z == 1;
+      if ((q[1] < 9 && q[0] > 4) && a.x == 1) w == 1; else w == 4;
+    }
+  endclass
+
   initial begin
     GuardedByState s;
     GuardedByHandle g;
@@ -112,6 +126,7 @@ module Top;
     Sorted so;
     Inline il;
     Resized rs;
+    ResizedComputed rc;
     Item absent;
     bit [3:0] v;
     int answered;
@@ -214,6 +229,17 @@ module Top;
     if (rs.y !== 2) $fatal(1, "a guard over a resized array: y is %0d", rs.y);
     if (rs.q.size() !== 1 || rs.q[0] !== 3)
       $fatal(1, "a guard over a resized array: the array is %p", rs.q);
+
+    rc = new;
+    rc.q = new[1];
+    rc.q[0] = 3;
+    rc.q[0].rand_mode(0);
+    answered = rc.randomize();
+    if (answered !== 1) $fatal(1, "a guard computing from an element: randomize answered %0d", answered);
+    if (rc.y !== 2 || rc.z !== 3 || rc.w !== 4)
+      $fatal(1, "a guard computing from an element: %0d, %0d and %0d", rc.y, rc.z, rc.w);
+    if (rc.q.size() !== 2 || rc.q[0] !== 3)
+      $fatal(1, "a guard computing from an element: the array is %p", rc.q);
 
     $display("All checks passed");
   end

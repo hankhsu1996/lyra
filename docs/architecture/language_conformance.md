@@ -1630,6 +1630,26 @@ leave it no answer. An ordering the program writes joins the same order, and one
 circle with it is an error of the call ("Circular dependencies created by the implicit variable
 ordering shall result in an error").
 
+#### Whether a cyclic variable's cycle moves on where the call fails
+
+```systemverilog
+class C;
+  randc bit [2:0] turn;
+  function int twice(bit [2:0] value); return 2 * value; endfunction
+  constraint c { twice(turn) < 7; }
+endclass
+```
+
+18.5.11 has `turn` chosen before the constraint reading the function's answer, so the call may be
+given a value that constraint cannot be met at, and fails. 18.6.3 has the random variables "retain
+their previous values", and 18.4.2 says a `randc` variable "randomly iterates over all the values in
+the range and that no value is repeated within an iteration". Neither says whether a failed call has
+moved the iteration on.
+
+Lyra counts the value as given. Were it given again until a call succeeded, a call that failed once
+here would fail from then on, and the variable would iterate over nothing. So each iteration of the
+example answers once at each of 0 to 3 and fails once at each of 4 to 7.
+
 #### Which constraints over an array's elements wait for its size
 
 ```systemverilog
@@ -1661,12 +1681,15 @@ makes its size a state variable: the size is chosen first against everything sta
 iteration would read standing for any value, and held, and the iteration is then stated over it, so
 only there may a call that has an answer fail. What is held is that size, with whatever an ordering
 puts before it; another size, and a variable ordered before something else, is chosen again with the
-elements. Until the iteration is stated it may bear on any variable, so nothing but the size and
-what comes before it is held. Every other constraint reading an element is solved with the size, so
-the call above never fails: it answers size 1. Write `solve ... before` where a further order is
-meant. Ordering an element before its array's size closes a circle through the size, which 18.5.9
-forbids ("There shall be no circular dependencies in the ordering") and 18.5.11 makes an error where
-an implicit ordering closes it, so it is an error of the call, which says the size closed it.
+elements. A variable held only because an ordering puts it before the size is a state variable to
+nothing, and an ordering "does not change the solution space" (18.5.9), so where the size held has
+an answer and that variable's value leaves it none, the variable is chosen again beside that size.
+Until the iteration is stated it may bear on any variable, so nothing but the size and what comes
+before it is held. Every other constraint reading an element is solved with the size, so the call
+above never fails: it answers size 1. Write `solve ... before` where a further order is meant.
+Ordering an element before its array's size closes a circle through the size, which 18.5.9 forbids
+("There shall be no circular dependencies in the ordering") and 18.5.11 makes an error where an
+implicit ordering closes it, so it is an error of the call, which says the size closed it.
 
 #### A position past the elements an array holds, where the call chooses its size
 

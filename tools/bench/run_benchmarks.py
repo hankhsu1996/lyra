@@ -242,7 +242,7 @@ class RandomizeStage:
 # `RANDOMIZE_REST`: stating the constraints, which is the design's own code
 # calling the library, and whatever the program does besides randomizing.
 RANDOMIZE_STAGES = (
-    RandomizeStage("build diagrams", ("lyra::runtime::ConstraintBdd::Build",)),
+    RandomizeStage("build diagrams", ("lyra::runtime::ConstraintBdd::BuildOf",)),
     RandomizeStage(
         "ask the SAT solver",
         ("lyra::runtime::ConstraintSat::ConstraintSat",

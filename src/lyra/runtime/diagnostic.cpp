@@ -149,6 +149,18 @@ void DiagnosticDispatcher::Report(
       notes);
 }
 
+void DiagnosticDispatcher::ReportOnce(
+    Severity severity, const base::DiagMessage& message,
+    std::span<const base::DiagMessage> notes) {
+  base::StringOutputStream first_line;
+  PrintReport(
+      first_line, base::BoundSourceLocation(message.Text()),
+      ToolSeverityText(severity), message.Text(), std::nullopt, {});
+  if (reported_once_.insert(std::move(first_line).Text()).second) {
+    Report(severity, message, notes);
+  }
+}
+
 void DiagnosticDispatcher::Report(
     base::NoSourceLocation no_location, Severity severity,
     const base::DiagMessage& message,
