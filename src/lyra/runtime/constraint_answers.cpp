@@ -417,21 +417,29 @@ auto AnswerTo(
 
 }  // namespace
 
-auto DrawValues(
+ValuesToDraw::ValuesToDraw(
     ConstraintTerms& terms, std::span<const TermId> conditions,
-    std::span<const TermId> asked, RandomizeWork& work, DrawRng& rng)
-    -> std::optional<DrawnValues> {
+    std::span<const TermId> asked, RandomizeWork& work) {
   const std::shared_ptr<const Answer> answer = AnswerTo(
       terms, conditions, asked, AskDistribution{.budget = work.NextQuestion()},
       work);
-  const CountedSolutions& solutions =
-      std::get<DistributionAnswer>(*answer).solutions;
-  std::optional<std::vector<TermValue>> values = solutions.Draw(rng, work);
+  // The answer is kept as long as what it says of the solutions is.
+  solutions_ = std::shared_ptr<const CountedSolutions>(
+      answer, &std::get<DistributionAnswer>(*answer).solutions);
+}
+
+auto ValuesToDraw::Draw(DrawRng& rng, RandomizeWork& work) const
+    -> std::optional<DrawnValues> {
+  std::optional<std::vector<TermValue>> values = solutions_->Draw(rng, work);
   if (!values.has_value()) {
     return std::nullopt;
   }
   return DrawnValues{
-      .values = *std::move(values), .uniform = solutions.Uniform()};
+      .values = *std::move(values), .uniform = solutions_->Uniform()};
+}
+
+auto ValuesToDraw::HeldBytes() const -> std::size_t {
+  return solutions_->HeldBytes();
 }
 
 auto CountValues(

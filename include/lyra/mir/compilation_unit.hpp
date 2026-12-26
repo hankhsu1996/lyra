@@ -267,8 +267,8 @@ struct BuiltinMirTypes {
   // What a source event is: a managed reference to the synchronization object
   // the runtime library defines (LRM 6.17), or to none.
   TypeId event;
-  // The problem a call of `randomize()` fills (LRM 18.6): a managed reference
-  // to the object the runtime library defines for it.
+  // The call of `randomize()` a constraint describes its problem to (LRM 18.6):
+  // a managed reference to the object the runtime library defines for one.
   TypeId constraint_problem;
   TypeId files;
   TypeId diagnostic;
@@ -465,7 +465,7 @@ struct CompilationUnit {
                     .pointee = LibraryTypeOf(types, support::LibraryDecl::kSynchronizationObject)}}),
             .constraint_problem = types.Intern(
                 Type{ManagedRefType{
-                    .pointee = LibraryTypeOf(types, support::LibraryDecl::kConstraintProblem)}}),
+                    .pointee = LibraryTypeOf(types, support::LibraryDecl::kRandomizeCall)}}),
             .files = LibraryTypeOf(types, support::LibraryDecl::kFileTable),
             .diagnostic = LibraryTypeOf(types, support::LibraryDecl::kDiagnosticDispatcher),
             .enumeration = LibraryTypeOf(types, support::LibraryDecl::kEnumeration),

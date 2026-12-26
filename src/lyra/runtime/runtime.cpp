@@ -39,6 +39,7 @@
 #include "lyra/runtime/name_lookup.hpp"
 #include "lyra/runtime/net.hpp"
 #include "lyra/runtime/program_threads.hpp"
+#include "lyra/runtime/randomize_descriptions.hpp"
 #include "lyra/runtime/reaction_order.hpp"
 #include "lyra/runtime/run_work.hpp"
 #include "lyra/runtime/runtime_process.hpp"
@@ -217,6 +218,7 @@ Runtime::Runtime(RuntimeOptions options)
       warning_repeat_limit_(ReadWarningRepeatLimit(command_line_.Plusargs())),
       dumps_(command_line_.Plusargs()),
       randomize_settings_(command_line_.Plusargs()),
+      randomize_descriptions_(std::make_unique<RandomizeDescriptions>()),
       optimizations_(command_line_.Plusargs()),
       order_(optimizations_.Enabled(RunOptimization::kOrderWakeups)),
       clocked_(optimizations_.Enabled(RunOptimization::kSkipIdleProcesses)) {

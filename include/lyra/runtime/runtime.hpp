@@ -71,6 +71,7 @@ namespace lyra::runtime {
 class Design;
 class NameLookup;
 class Observable;
+class RandomizeDescriptions;
 class RuntimeProcess;
 class Scope;
 class SignalWatcher;
@@ -616,6 +617,7 @@ class Runtime final : public RuntimeEffects {
   // Built from the command line's plusargs.
   ValueDumps dumps_;
   RandomizeSettings randomize_settings_;
+  std::unique_ptr<RandomizeDescriptions> randomize_descriptions_;
   CurrentRuntimeGuard current_runtime_guard_{*this};
   // The waits on objects that expired and have not been told yet. Declared
   // before everything that holds an object, so it outlives every object that

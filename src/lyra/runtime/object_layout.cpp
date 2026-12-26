@@ -16,11 +16,11 @@
 #include "lyra/runtime/class_definition.hpp"
 #include "lyra/runtime/class_object.hpp"
 #include "lyra/runtime/closure.hpp"
-#include "lyra/runtime/constraint_problem.hpp"
 #include "lyra/runtime/coroutine.hpp"
 #include "lyra/runtime/loop_blocks.hpp"
 #include "lyra/runtime/net.hpp"
 #include "lyra/runtime/object_ref.hpp"
+#include "lyra/runtime/randomize_call.hpp"
 #include "lyra/runtime/runtime_process.hpp"
 #include "lyra/runtime/sampled_history.hpp"
 #include "lyra/runtime/scope.hpp"
@@ -115,8 +115,7 @@ constexpr void ForEachExtendedClass(const Visit& visit) {
 
 // Hands `visit` each declaration of a library class, with that class:
 // those a class of the source extends, and a process, an event's object and a
-// randomization's problem, which the library alone builds (LRM 9.7, 6.17,
-// 18.6).
+// `randomize()` call, which the library alone builds (LRM 9.7, 6.17, 18.6).
 template <typename Visit>
 constexpr void ForEachLibraryClass(const Visit& visit) {
   using support::LibraryDecl;
@@ -124,7 +123,7 @@ constexpr void ForEachLibraryClass(const Visit& visit) {
   visit.template operator()<RuntimeProcess>(LibraryDecl::kProcess);
   visit.template operator()<SynchronizationObject>(
       LibraryDecl::kSynchronizationObject);
-  visit.template operator()<ConstraintProblem>(LibraryDecl::kConstraintProblem);
+  visit.template operator()<RandomizeCall>(LibraryDecl::kRandomizeCall);
 }
 
 // Every declaration stating a library class is listed with its class

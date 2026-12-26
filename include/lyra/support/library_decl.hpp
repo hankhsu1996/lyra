@@ -331,7 +331,7 @@ enum class LibraryDecl : std::uint8_t {
   kClassObject,
   kProcess,
   kSynchronizationObject,
-  kConstraintProblem,
+  kRandomizeCall,
 };
 
 // What one parameter of a declaration takes. Most take a type. A container's
@@ -2190,12 +2190,11 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           "lyra::runtime::SynchronizationObject");
       return &kSynchronizationObject;
     }
-    case LibraryDecl::kConstraintProblem: {
-      static constexpr LibraryDeclData kConstraintProblem = kObjectOfClass(
-          "constraint problem",
-          LibraryClass{.lifetime = ObjectLifetime::kManaged},
-          "lyra::runtime::ConstraintProblem");
-      return &kConstraintProblem;
+    case LibraryDecl::kRandomizeCall: {
+      static constexpr LibraryDeclData kRandomizeCall = kObjectOfClass(
+          "randomize call", LibraryClass{.lifetime = ObjectLifetime::kManaged},
+          "lyra::runtime::RandomizeCall");
+      return &kRandomizeCall;
     }
   }
   return nullptr;

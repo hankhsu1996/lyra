@@ -72,6 +72,9 @@ auto Natural::Of(std::vector<std::uint64_t> words) -> Natural {
 }
 
 auto Natural::FromWords(std::span<const std::uint64_t> words) -> Natural {
+  if (const auto word = AsOneWord(words)) {
+    return Natural{*word};
+  }
   return Of({words.begin(), words.end()});
 }
 

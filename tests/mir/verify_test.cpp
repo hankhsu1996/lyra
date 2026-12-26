@@ -2649,7 +2649,7 @@ TEST(MirVerifyTest, ACastReadsAValueAsATypeEveryTargetConvertsItTo) {
               .referent = referent(u), .mutability = mutability}});
     };
   };
-  const auto problem = handle_of(support::LibraryDecl::kConstraintProblem);
+  const auto problem = handle_of(support::LibraryDecl::kRandomizeCall);
   const auto root = handle_of(support::LibraryDecl::kObjectRoot);
 
   EXPECT_NO_THROW(Verify(casting(int_type, machine_bool)));

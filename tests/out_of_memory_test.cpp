@@ -181,14 +181,27 @@ TEST(OutOfMemory, TheCompilerSaysItInWordsWhereverItWasRefused) {
   const auto src = *tmp_or / "test.sv";
   std::ofstream(src) << kDesignToCompile;
 
-  // From where the compiler starts at all to past what building the design
-  // needs, each build with a store of its own so that it compiles everything.
-  constexpr int kLowestKib = 140'000;
   constexpr int kHighestKib = 560'000;
   constexpr int kStepKib = 9'973;
+  constexpr int kStartStepKib = 499;
+  // Below some limit, which the compiler's own size decides, the system cannot
+  // load it, or it is refused memory before its own code runs.
+  const std::vector<std::string> version = {"--version"};
+  const auto starts_under = [&](int limit) {
+    const auto ran = RunUnderAddressLimit(lyra, version, limit);
+    return ExitCodeOf(ran) == 0 ||
+           ran.stderr_text.find(kCompilerSaidInWords) != std::string::npos;
+  };
+  int lowest = kStartStepKib;
+  while (lowest < kHighestKib && !starts_under(lowest)) {
+    lowest += kStartStepKib;
+  }
+  // From just above there to past what building the design needs, each build
+  // with a store of its own so that it compiles everything.
   int refused = 0;
   int finished = 0;
-  for (int limit = kLowestKib; limit <= kHighestKib; limit += kStepKib) {
+  for (int limit = lowest + kStartStepKib; limit <= kHighestKib;
+       limit += kStepKib) {
     const auto at = *tmp_or / std::to_string(limit);
     const std::vector<std::string> build = {
         "build",

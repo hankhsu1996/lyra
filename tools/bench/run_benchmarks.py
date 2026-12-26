@@ -250,10 +250,10 @@ RANDOMIZE_STAGES = (
          "lyra::runtime::ConstraintSat::Answers",
          "lyra::runtime::ConstraintSat::~ConstraintSat")),
     RandomizeStage(
-        "solve besides", ("lyra::runtime::ConstraintProblem::NextStep",),
+        "solve besides", ("lyra::runtime::RandomizeCall::NextStep",),
         holds=("build diagrams", "ask the SAT solver")),
     RandomizeStage(
-        "write back", ("lyra::runtime::ConstraintProblem::Commit",)),
+        "write back", ("lyra::runtime::RandomizeCall::Commit",)),
 )
 RANDOMIZE_REST = "state constraints, and rest"
 # Every row a call is split into, in the order a table shows them.
