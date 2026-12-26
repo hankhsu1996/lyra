@@ -20,6 +20,7 @@
 #include "lyra/base/function_ref.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/runtime/clocked_processes.hpp"
 #include "lyra/runtime/fanout.hpp"
 #include "lyra/runtime/interval_accumulator.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
@@ -284,6 +285,9 @@ auto Only(std::uint32_t step) -> PositionRun {
 
 }  // namespace
 
+Observable::ObserverRecord::ObserverRecord() = default;
+Observable::ObserverRecord::~ObserverRecord() = default;
+
 Observable::Observers::Observers() : word_{} {
   std::construct_at(std::bit_cast<ReachedAloneList*>(&word_));
 }
@@ -298,12 +302,9 @@ Observable::Observers::~Observers() {
 
 auto Observable::Observers::EnsureRecord() -> ObserverRecord& {
   if (!InARecord()) {
-    auto record = std::make_unique<ObserverRecord>();
-    record->reached_alone.Append(OnlyReachedAlone());
-    std::destroy_at(&OnlyReachedAlone());
-    word_ = std::bit_cast<Word>(
-        std::bit_cast<std::uintptr_t>(record.release()) | kRecordMark);
+    PutIn(std::make_unique<ObserverRecord>());
   }
+  Record().stays = true;
   return Record();
 }
 
@@ -312,6 +313,20 @@ void Observable::Observers::KeepTakeovers(
   EnsureRecord().takeovers = std::move(takeovers);
   word_ = std::bit_cast<Word>(
       std::bit_cast<std::uintptr_t>(word_) | kTakenOverMark);
+}
+
+void Observable::Observers::PutIn(RecordAside record) {
+  record->reached_alone.Append(OnlyReachedAlone());
+  std::destroy_at(&OnlyReachedAlone());
+  word_ = std::bit_cast<Word>(
+      std::bit_cast<std::uintptr_t>(record.release()) | kRecordMark);
+}
+
+auto Observable::Observers::TakeOut() -> RecordAside {
+  RecordAside record(&Record());
+  std::construct_at(std::bit_cast<ReachedAloneList*>(&word_));
+  OnlyReachedAlone().Append(record->reached_alone);
+  return record;
 }
 
 Observable::Observable() = default;
@@ -521,17 +536,29 @@ void Observable::TellIntervalChange(
 
 void Observable::Enrol(const VariablePart& part, WaitMembership& membership) {
   const std::optional<QueuedByReaching> queued = membership.WokenByReaching();
-  // The names a change gives are given before what else it wakes runs.
-  const bool is_an_update =
-      queued.has_value() && std::holds_alternative<Fanout*>(*queued);
+  // The names a change gives are given before what else it wakes runs, so an
+  // update is told ahead of every wait it shares a list with. So are the
+  // processes that wait together for an edge, which only read storage and
+  // schedule updates: they then read it as it was before any process of that
+  // list writes it, where LRM 4.7 allows either.
+  const auto told_first = Overloaded{
+      [](const Reaction*) { return false; }, [](const Fanout*) { return true; },
+      [](const ClockedEdge*) { return true; }};
+  const bool goes_first = queued.has_value() && std::visit(told_first, *queued);
   // An update is of the design's own drives, so it runs where design code does.
-  const auto runs_in = Overloaded{
-      [](const Reaction* reaction) { return reaction->Regions(); },
-      [](const Fanout* fanout) { return fanout->Context().regions; }};
+  const auto listed_alone = Overloaded{
+      [](const Reaction* reaction) {
+        return reaction->Regions() == kRegionsOfReachedAlone;
+      },
+      [](const Fanout* fanout) {
+        return fanout->Context().regions == kRegionsOfReachedAlone;
+      },
+      // What is reached alone is updates and then reactions, and it is neither.
+      [](const ClockedEdge*) { return false; }};
   const bool reached_alone =
       queued.has_value() && part.path.IsWhole() && !part.run.has_value() &&
       !support::IsAnEdge(membership.edge) && !ToldPerInterval(membership) &&
-      std::visit(runs_in, *queued) == kRegionsOfReachedAlone;
+      std::visit(listed_alone, *queued);
   // Nothing walks what is reached alone while a wait enrols, since walking it
   // runs nothing that could enrol one, so it may move into a record here.
   IntrusiveHList<WaitMembership>& waits =
@@ -544,7 +571,7 @@ void Observable::Enrol(const VariablePart& part, WaitMembership& membership) {
       record.accumulator->place = this;
     }
   }
-  if (is_an_update) {
+  if (goes_first) {
     waits.PushFront(membership);
   } else {
     waits.PushBack(membership);
@@ -667,6 +694,27 @@ auto AccumulateAt(
 }
 
 }  // namespace
+
+// Processes are asked for only by an edge's turn, which nothing walking the
+// waits of a place runs.
+void Observable::TellBeforeActedOn(UsedPlace& used) {
+  if (!observers_.InARecord()) {
+    RecordAside record = used.TakeAside();
+    if (record == nullptr) {
+      record = std::make_unique<ObserverRecord>();
+    }
+    observers_.PutIn(std::move(record));
+  }
+  observers_.Record().to_tell = &used;
+}
+
+void Observable::TellUsers() {
+  UsedPlace& used = *std::exchange(observers_.Record().to_tell, nullptr);
+  if (!observers_.Record().stays) {
+    used.HoldAside(observers_.TakeOut());
+  }
+  used.TellUsers();
+}
 
 auto Observable::KeepOriginals(const PartPath& at, CopyOriginal copy) -> bool {
   RuntimeEffects& effects = current_runtime();

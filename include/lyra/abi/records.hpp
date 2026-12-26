@@ -688,10 +688,13 @@ struct WrittenPart {
 // class of the object introduces, which the object's class gives, or among the
 // methods of the interface class `interface`, which the object's class states
 // beside the table answering them. The kind is held as the number a constant
-// record writes.
+// record writes. `in_action` says the call stands in an immediate assertion's
+// action block, so an implicit list takes nothing of what the callee reads, and
+// still excludes what it writes and declares.
 struct CallSite {
   Location on;
   std::uint8_t kind = 0;
+  bool in_action = false;
   const AccessSummary* named = nullptr;
   const ObjectDefinition* interface = nullptr;
   std::uint32_t position = 0;
@@ -735,6 +738,13 @@ struct Refusal {
 // `trampoline` says into what, and the lists are empty. Every instance running
 // the body shares it, since a unit holds each distinct constant once.
 //
+// `only_accesses_storage` says that running the body does nothing beside what
+// this states and what the bodies `calls` reach do, as LLVM's `memory`
+// attribute says a function touches no memory but what it names; so the body
+// run again with none of that changed does again what it did. Unset says
+// nothing: the body may do more, or what it reads and schedules is not all
+// stated.
+//
 // A variable an activation of the body declares is not stated: no walk of the
 // constant has an activation to find it in, and the one such a body can be
 // handed from outside, a `ref` formal, is an actual the calling text states
@@ -748,6 +758,7 @@ struct AccessSummary {
   void (*observe)(void* on, void* observations) = nullptr;
   const Refusal* unreportable = nullptr;
   const Trampoline* trampoline = nullptr;
+  bool only_accesses_storage = false;
 };
 
 // What the source writes a procedure as, for a report naming it: the
@@ -1027,9 +1038,10 @@ constexpr void ForEachField(const WrittenPart& record, const Visit& visit) {
 
 template <typename Visit>
 constexpr void ForEachField(const CallSite& record, const Visit& visit) {
-  const auto& [on, kind, named, interface, position] = record;
+  const auto& [on, kind, in_action, named, interface, position] = record;
   visit(on);
   visit(kind);
+  visit(in_action);
   visit(named);
   visit(interface);
   visit(position);
@@ -1051,7 +1063,7 @@ constexpr void ForEachField(const Refusal& record, const Visit& visit) {
 
 template <typename Visit>
 constexpr void ForEachField(const AccessSummary& record, const Visit& visit) {
-  const auto& [reads, compared_reads, declared_statics, writes, calls, observe, unreportable, trampoline] =
+  const auto& [reads, compared_reads, declared_statics, writes, calls, observe, unreportable, trampoline, only_accesses_storage] =
       record;
   visit(reads);
   visit(compared_reads);
@@ -1061,6 +1073,7 @@ constexpr void ForEachField(const AccessSummary& record, const Visit& visit) {
   visit(observe);
   visit(unreportable);
   visit(trampoline);
+  visit(only_accesses_storage);
 }
 
 template <typename Visit>

@@ -37,17 +37,18 @@ loop's stop is no statement of the pass, and the evaluation stops the process at
 named once a part returns, as the loop would have at its head. A body that never stops is its setup
 alone. What a region's queue holds is an execution of either kind, or work of the run's own that
 belongs to no procedure, such as the drives the run carries taking the continuous drivers' turn at
-time zero, in one queue, so every kind keeps the order it was placed in, but for the update of what
-an object's drives give, which is placed ahead of every other kind, and the reactions a pass takes
-by rank (both below). The engine runs each through one entry -- a frame resumed, a reaction
-evaluated, the run's own work done -- except the evaluation nearly every reaction makes, a call of
-its pass and nothing else, which the engine's loop makes itself, as a kernel calls a process that
-never suspends directly and dispatches only those that do. What unwinds out of such a pass ends that
-reaction, and the region goes on, as for any evaluation. Such a process is still one (Annex P): its
-object, which `process::self()` returns and process control acts on, is made the first time the
-language asks for it, and its generator is drawn as it is created (LRM 18.14.1). The runtime holds
-one thing as running at a time -- a thread of frames, a reaction's evaluation, or code on no thread.
-The code running reads what is in force from it, and a stop parks it.
+time zero, or the turn of the processes that wait together for a clock (below), in one queue, so
+every kind keeps the order it was placed in, but for the update of what an object's drives give,
+which is placed ahead of every other kind, and the reactions a pass takes by rank (both below). The
+engine runs each through one entry -- a frame resumed, a reaction evaluated, the run's own work done
+-- except the evaluation nearly every reaction makes, a call of its pass and nothing else, which the
+engine's loop makes itself, as a kernel calls a process that never suspends directly and dispatches
+only those that do. What unwinds out of such a pass ends that reaction, and the region goes on, as
+for any evaluation. Such a process is still one (Annex P): its object, which `process::self()`
+returns and process control acts on, is made the first time the language asks for it, and its
+generator is drawn as it is created (LRM 18.14.1). The runtime holds one thing as running at a time
+-- a thread of frames, a reaction's evaluation, or code on no thread. The code running reads what is
+in force from it, and a stop parks it.
 
 Every wait is part of that state too. A body stops in exactly one way, at a wait it holds, through
 the one entry every timing control shares, which is handed the frame stopping, as a C++ awaiter is
@@ -65,18 +66,19 @@ parking, so a loop of such stops builds nothing per pass; what it watches then s
 to the next rather than for its whole life. A stop only marks the activation as parked on it; an
 occurrence while one is parked wakes it, and any other occurrence wakes nothing. A reaction's wait
 stands for its whole life and tells the reaction itself, which holds whether it is blocked there, so
-the same rule is one test of its own state. That is the C++ and Rust shape of the same thing -- an
-awaitable is a local of the coroutine, declared where its inputs are known, and a stop only awaits
-it. A wait is its construct's own awaiter, a class of the library's at a type of its own, held by
-value where the body holds it, as a C++ awaiter is a temporary of the frame at its own type and a
-Rust future a field of its task at its own; building one allocates nothing, and a frame keeps only
-as much as the constructs it stops at take. The places an awaiter enrols on point at it, so a wait
-is formed where it is held and never moves: a reaction's setup names what its stop waits on, and the
-reaction enrols itself there, holds the memberships for its whole life, and ends them with itself. A
-wait on a standing state is reached by each change on the way there and asked whether the state
-holds now: a `join` watches each branch's termination, which a killed branch reaches as surely as
-one that ran out (LRM 9.3.2), `wait fork` the process's children (LRM 9.6.1), an `await` its
-target's termination (LRM 9.7).
+the same rule is one test of its own state. A process that waits with others for a clock is reached
+through them instead (below). That is the C++ and Rust shape of the same thing -- an awaitable is a
+local of the coroutine, declared where its inputs are known, and a stop only awaits it. A wait is
+its construct's own awaiter, a class of the library's at a type of its own, held by value where the
+body holds it, as a C++ awaiter is a temporary of the frame at its own type and a Rust future a
+field of its task at its own; building one allocates nothing, and a frame keeps only as much as the
+constructs it stops at take. The places an awaiter enrols on point at it, so a wait is formed where
+it is held and never moves: a reaction's setup names what its stop waits on, and the reaction enrols
+itself there, holds the memberships for its whole life, though the one on a clock is off its list
+while the process waits with others, and ends them with itself. A wait on a standing state is
+reached by each change on the way there and asked whether the state holds now: a `join` watches each
+branch's termination, which a killed branch reaches as surely as one that ran out (LRM 9.3.2),
+`wait fork` the process's children (LRM 9.6.1), an `await` its target's termination (LRM 9.7).
 
 A procedure's timing control asks afresh at its next stop, since it waits only for what happens once
 it is reached (LRM 9.4.2); a continuous assignment or a procedural continuous assignment is
@@ -376,27 +378,31 @@ The update stands first in the list, as it runs first, so the walk places it ahe
 then links the reactions it wakes onto the back one after another and closes the queue once, at its
 end; a kernel's wait queue keeps its priority entries at the head for the same single walk. The
 record -- that list, the tree of every other wait, the originals a per-interval observer is told
-from, what a sampled read answers from and a variable's takeovers -- is made the first time anything
-but the list is needed, and kept for the place's life. A part keeps its waits apart by what each
-waits for -- any change of the part, or a posedge, a negedge or either edge of its least significant
-bit (LRM 9.4.2) -- as a signal keeps an event for each, and a change visits the waits for an edge
-only where that bit made it. An edge wait is enrolled on the part its control names, and the rule
-that it reads that part's least significant bit is applied once per part, as a change is told to it.
-Where a select reaches below what it selects within, that bit lies outside the storage, where no
-write moves it (LRM 11.5.1), so the wait is enrolled on none of the part, which is settled with the
-part's other numbers. A write tells the list first and then part by part -- each part holding the
-one written, that part, its ranges, the parts inside it -- one kind of wait after another. So a
-change costs a constant at each part that holds waits and one for each wait it visits: whether a
-wait for an edge is visited is a test of the one bit, and a part holding no wait of its own is
-passed over.
+from, what a sampled read answers from, a variable's takeovers, and who uses the place and is still
+to be told before it is acted on (below) -- is made the first time anything but the list is needed,
+and kept for the place's life. Only one made for the last of these alone is not: the place leaves it
+once they are told, so the writes after that cost what they did. A part keeps its waits apart by
+what each waits for -- any change of the part, or a posedge, a negedge or either edge of its least
+significant bit (LRM 9.4.2) -- as a signal keeps an event for each, and a change visits the waits
+for an edge only where that bit made it. An edge wait is enrolled on the part its control names, and
+the rule that it reads that part's least significant bit is applied once per part, as a change is
+told to it. Where a select reaches below what it selects within, that bit lies outside the storage,
+where no write moves it (LRM 11.5.1), so the wait is enrolled on none of the part, which is settled
+with the part's other numbers. A write tells the list first and then part by part -- each part
+holding the one written, that part, its ranges, the parts inside it -- one kind of wait after
+another. So a change costs a constant at each part that holds waits and one for each wait it visits:
+whether a wait for an edge is visited is a test of the one bit, and a part holding no wait of its
+own is passed over.
 
-**The order one change's waits are told in is promised in two things only, and nothing may rely on
+**The order one change's waits are told in is promised in three things only, and nothing may rely on
 more.** The standard leaves it to the tool (LRM 4.7), and an order across kinds would have every
 change compare its waits for the sake of no reader. Executions stopped at one event control are told
 in the order they stopped there, and the drives of one clocking block rely on that to land in order
-([verification_constructs.md](verification_constructs.md)); and the update of what an object's
-drives give runs ahead of what the change wakes, since it is part of the change. What has to happen
-in the order of the source keeps that order itself, as an effect keeps its turn (below).
+([verification_constructs.md](verification_constructs.md)); the update of what an object's drives
+give runs ahead of what the change wakes, since it is part of the change; and the turn of the
+processes that wait together for a posedge, a negedge or either edge of a part (below) is told ahead
+of the other waits for that edge of it, so they read what stood before any of those wrote. What has
+to happen in the order of the source keeps that order itself, as an effect keeps its turn (below).
 
 What the write compares, and where it can say only that a part may have changed, is
 [`storage.md`](storage.md) invariant 13; a write of bits of a packed value tells each wait which of
@@ -559,16 +565,17 @@ there. The region ends each once it has run or, never run, once the region's eff
 made in bytes the run keeps for its effects, which go back once it has ended, so what is held
 follows how many effects are pending at once and never how many times they are due at, as SystemC's
 kernel keeps its timed events on one free list. A pass owns what it runs alone; what is submitted
-meanwhile goes to the region it is due in, never into the pass. A later slot's effects become the
-current slot's, and a region's become those of a pass of it, by joining two orders, with nothing
-moved. An effect keeps the procedure whose operation made it, a timer the one that owns it, and what
-is owed at the end of the run the one that asked for it, and whatever runs one of these publishes
-that procedure for the extent of what it runs, so a report made while no process runs names the
-instance a report of that procedure names (LRM 20.10), a process that has ended included. Each keeps
-it as that one word, since an effect is made on the nonblocking path. The scheduler keeps no place
-in the source: a nonblocking update and a `$strobe` body are closures of the program, whose own
-calls hand theirs, and an effect the library itself defers and that can report keeps its place in
-its own capture and binds it when it runs.
+meanwhile goes to the region it is due in, never into the pass, whose own effect alone may hand it
+more to run in that effect's place. A later slot's effects become the current slot's, and a region's
+become those of a pass of it, by joining two orders, with nothing moved. An effect keeps the
+procedure whose operation made it, a timer the one that owns it, and what is owed at the end of the
+run the one that asked for it, and whatever runs one of these publishes that procedure for the
+extent of what it runs, so a report made while no process runs names the instance a report of that
+procedure names (LRM 20.10), a process that has ended included. Each keeps it as that one word,
+since an effect is made on the nonblocking path. The scheduler keeps no place in the source: a
+nonblocking update and a `$strobe` body are closures of the program, whose own calls hand theirs,
+and an effect the library itself defers and that can report keeps its place in its own capture and
+binds it when it runs.
 
 ### Effects land in the order their statements ran
 
@@ -766,14 +773,14 @@ assignment's -- is that procedure's, ended or not. A writer is named as waking i
 continuous process, which a change it makes as it executes runs again (LRM 4.9.1), never as a
 procedure, whose timing control measures afresh from such a change (LRM 9.4.2). A process is found
 waiting only where it waits as the slot is given up, so a coroutine woken and not yet run is found
-nowhere, and a write no definition states -- a nonblocking one, one through a handle, one by foreign
-code -- wakes no one there: stating a nonblocking write for this report alone would cost every build
-of every clocked procedure for a message a settling run never prints. A procedure is told apart
-there by the identity the run gave it as it made it, which a thread it forks and an action its
-assertion decides carry, so two procedures one macro use wrote at one position are counted as two,
-as a task runtime numbers each task it spawns. A corner of the run is noticed by that one count,
-which the corner sets where it arises, rather than by a test of every execution, as SystemC's kernel
-stops at once by emptying its runnable queue rather than by asking each process it pops.
+nowhere. A write through a handle or by foreign code wakes no one there, since no definition states
+it, and neither does a nonblocking one, whose update lands in a region of its own and not in the
+pass that wrote it. A procedure is told apart there by the identity the run gave it as it made it,
+which a thread it forks and an action its assertion decides carry, so two procedures one macro use
+wrote at one position are counted as two, as a task runtime numbers each task it spawns. A corner of
+the run is noticed by that one count, which the corner sets where it arises, rather than by a test
+of every execution, as SystemC's kernel stops at once by emptying its runnable queue rather than by
+asking each process it pops.
 
 ```mermaid
 flowchart TB
@@ -832,16 +839,17 @@ at the head of its loop, since a process the run never ranks can still wake one 
 states nothing, since it runs as the simulation ends and nothing scheduled runs after it (LRM
 9.2.3), and neither does a drive with a delay, whose writes a timer makes and no pass orders. What a
 process that has ended stated orders nothing once the run ranks again (below), though a thread it
-started may still write it, which then costs a reader of that a run more. A nonblocking write's
-target lands in the NBA region and orders nothing, so it is not stated; a write whose path is
-inexact is stated as reaching somewhere inside the part it names, which orders its readers. A write
-through a class handle or a virtual interface is stated by nothing, since which storage it reaches
-is known only as the pass runs (LRM 11.5.3). Nor is a write of a covergroup's options, which no wait
-watches (LRM 19.7): a wait on them is not yet supported. A function whose accesses cannot be stated
-yet, one reading those options say, states nothing either: it refuses a wait or an implicit list
-that asks what it reads, never a process asking what it writes. Stating a process's writes runs
-nothing of it or of what it calls, since the summaries are read and not run, so a default with an
-effect has it only when a call evaluates it (LRM 13.5.3).
+started may still write it, which then costs a reader of that a run more. A nonblocking write is
+stated as one, only of a process an edge may leave out (below), and orders nothing, since its update
+lands in the NBA region; a write whose path is inexact is stated as reaching somewhere inside the
+part it names, which orders its readers. A write through a class handle or a virtual interface is
+stated by nothing, since which storage it reaches is known only as the pass runs (LRM 11.5.3). Nor
+is a write of a covergroup's options, which no wait watches (LRM 19.7): a wait on them is not yet
+supported. A function whose accesses cannot be stated yet, one reading those options say, states
+nothing either: it refuses a wait or an implicit list that asks what it reads, never a process
+asking what it writes. Stating a process's writes runs nothing of it or of what it calls, since the
+summaries are read and not run, so a default with an effect has it only when a call evaluates it
+(LRM 13.5.3).
 
 From those hints the run finds the waits each write reaches, and so which reactions each process
 wakes, across the whole design. A hint names the storage as the writer's text names it, and the run
@@ -930,13 +938,82 @@ answer it does decide is racing, and may answer differently, as it may under any
 standard allows.
 
 `+lyra+optimize=` names what the run does to cost less, each as `+Name` to turn on or `-Name` to
-turn off, separated by commas, or `none` to turn off every one; each is on unless turned off, and
-`OrderWakeups` is the order above. A name the run does not know is warned of and ignored, since a
-program may outlive the work its runtime offers. The build takes switches of the same form for what
-it offers, `--process-hints` for what each process states (`Writes`) and `--mir-enable-passes` for
-MIR's optional rewrites, and refuses a name it does not know, since the build is the one that knows
-them. A scheduled run of the whole corpus builds with both at `none`, so the run has nothing to
-rank, and holds every case of the standard to the answer the gate's run gives.
+turn off, separated by commas, or `none` to turn off every one; each is on unless turned off.
+`OrderWakeups` is the order above, and `SkipIdleProcesses` what an edge leaves out (below). A name
+the run does not know is warned of and ignored, since a program may outlive the work its runtime
+offers. The build takes switches of the same form for what it offers, `--process-hints` for what
+each process states (`Writes`, and `Reads`, which only what an edge leaves out needs) and
+`--mir-enable-passes` for MIR's optional rewrites, and refuses a name it does not know, since the
+build is the one that knows them. A scheduled run of the whole corpus builds with both at `none`, so
+the run has nothing to rank and leaves nothing out, and holds every case of the standard to the
+answer the gate's run gives.
+
+### What an edge of a clock leaves out
+
+An edge of a clock costs what changed in what the processes on it use, and not how many processes
+there are. In a large design nearly every register holds what it held, so running each process at
+each edge is nearly all of what the run does, and nearly none of it changes anything.
+
+A process that only reads storage and schedules nonblocking updates does the same thing again where
+nothing it uses was acted on since it last ran: it reads what it read, so it schedules what it
+scheduled, onto targets holding that already (LRM 4.3, 10.4.2). What it uses is what it reads and
+what it writes, since an update repeats only while its target stands. To act on a place is to change
+its value or to end an override of it: a released variable keeps the forced value only until the
+next assignment (LRM 10.6.1, 10.6.2), so a release is news to whoever assigns it though no value
+moves. An edge therefore runs the processes something they use was acted on for, and leaves the rest
+idle.
+
+Leaving a run out has to be the same as running it at that edge, and an edge and its updates are
+regions apart (LRM 4.4.2). What comes between them, a `#0` write, foreign code in the Pre-NBA region
+or a later update, may change what the idle process read, or its target, which the update left out
+would have written over. So the run is not given up at the edge but owed until its updates would
+have landed. An edge that leaves a process idle also leaves a marker among the nonblocking updates,
+and an act on a place is told, before it takes effect, to every process using it. An idle one then
+runs, reading what it would have read at the edge, and its updates land where the marker is, ahead
+of everything scheduled after the edge (LRM 4.6). Once the updates reach the marker, nothing is owed
+for the edge. The old state is used just before it is lost, as copy-on-write does.
+
+The edge itself only queues: the processes waiting for it are one execution in the queue, placed
+once however many edges come before its turn, as a woken process is, and its turn decides who runs.
+It is told ahead of the clock's other waits for the same edge, so its processes are queued no later
+than what those run; a wait for any change of the clock may be told before it. Where a process of
+the turn raises an error that ends the run, none of the others runs after it, as in the region's own
+loop.
+
+Three layers take part. The compiler states, of each body, what it reads and writes, and whether
+running it does nothing else -- no output, no random draw, no time read, nothing the standard has
+the tool report each time, as a read of an associative array at a missing entry (LRM 7.8.6), no call
+whose own body does not say the same -- as LLVM's `memory` attribute is each function's own
+statement, read by its callers. The backends carry that as data. The run decides from it, and from
+which objects the names have come to mean, which processes wait together, once each waits where it
+always will: those whose body does nothing else and writes nothing as it runs, waiting for one edge
+of a clock they do not use. An asynchronous reset the body reads stays a wait of the process's own
+beside that, since a change of it is an act on what the process uses. Every other process waits by
+itself and runs at every edge, and saying nothing means the same as saying it does more. So does
+each of two processes that schedule updates of one part: which of them lands last is a race (LRM
+4.7), and its winner is not to turn on whose data moved. A process waits by itself again while a
+name it uses comes to mean another object, and once something holds it as a process.
+
+What this costs follows what the text states and what the run changes. The run keeps a record for
+each such process and one for each variable it uses. A variable is marked only while a process using
+it is still to be told, so a write after the one that told it costs what it would with no such
+process, as a page whose writes are tracked is protected only until its first write. An act tells
+together the processes waiting for one edge that use the place, and tells them once until one of
+them has run again. That edge then runs every one of them, so telling grows with the runs it brings
+back and with nothing else. An edge visits the processes that are not idle. A process that uses a
+place uses all of it, and a write of part of a place is an act before it is known to change
+anything, so a process may run where it need not have, which costs a run and changes no answer.
+
+Telling costs more than a small run does, and is of no use to a process every edge runs. So a
+process that edge after edge finds acted on is run at the next few with nothing told, and then told
+again: one run after the second such edge, then three, then seven each time, until an edge finds it
+idle. It runs at most about twice as often as it has to, a steady one is told once in eight runs,
+and one that is mostly idle is always told. A network driver does the same under load, with its
+interrupts masked while it polls.
+
+`+lyra+optimize=-SkipIdleProcesses` runs every process at every edge, which is how a run shows what
+is saved. Either way the run takes an order LRM 4.7 allows, so a design whose answer that order does
+not decide answers the same, and one that is racing may answer differently.
 
 ### Which region set a thread runs in
 
@@ -1185,10 +1262,11 @@ resumed and reactions evaluated -- those run again in the same execution of a re
 move of another region's events into it, and the region's own passes after that continue it), those
 it set aside to run by rank, the deferred effects it ran and the timers it fired; the executions run
 at an occurrence; the changes told, the memberships they reached, and the executions woken; how many
-reactions the last ranking ranked, and how many waits and lists of waits every ranking visited; how
-many procedures beside its reactions the run keeps a record of; and how many names' contributions
-the resolutions of physical nets folded, so connecting the design's nets before time zero is counted
-too (LRM 23.3.3.7).
+times a process that waits with others for a clock ran, the turn that runs them being one execution
+of its region; how many reactions the last ranking ranked, and how many waits and lists of waits
+every ranking visited; how many procedures beside its reactions the run keeps a record of; and how
+many names' contributions the resolutions of physical nets folded, so connecting the design's nets
+before time zero is counted too (LRM 23.3.3.7).
 
 It also charges the run's time and memory to whoever the work is for, so a person can see which part
 of a design the run went to without a sampler, which cannot charge the wakes a write starts to the

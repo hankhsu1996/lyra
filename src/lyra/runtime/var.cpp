@@ -35,6 +35,14 @@ auto VariableCell::Watched() const -> bool {
   return (HasEnrolled() || Sampled()) && !OverridesWrites();
 }
 
+auto VariableCell::BeginPartialWriteTellingUsers() -> bool {
+  if (OverridesWrites()) {
+    return false;
+  }
+  BeforeActedOn();
+  return !Watched();
+}
+
 auto VariableCell::ReportsTo() const -> WatchedPlace {
   return WatchedPlace{this};
 }
@@ -139,6 +147,20 @@ auto ErasedReference::Watched() const -> bool {
             return net.holding->reports_to->HasEnrolled();
           }},
       holder);
+}
+
+// Of what a reference is written through, only a variable is used by processes
+// that wait together for a clock: an object's property never is, and a net is
+// not written through one.
+auto ErasedReference::BeginWatchedPartialWrite() const -> bool {
+  const auto* const variable = std::get_if<HeldByVariable>(&holder);
+  return variable != nullptr && variable->cell->BeginPartialWrite();
+}
+
+void ErasedReference::BeforeActedOn() const {
+  if (const auto* const variable = std::get_if<HeldByVariable>(&holder)) {
+    variable->cell->BeforeActedOn();
+  }
 }
 
 void ErasedReference::AfterModify(

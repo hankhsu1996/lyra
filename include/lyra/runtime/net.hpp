@@ -2526,9 +2526,11 @@ class UnresolvedNetDriver {
             [](const Showing<T>& to) { return to.watched; }},
         Landing());
   }
-  // A driver's write has something to do beyond the store exactly where
-  // anything reads what it did.
-  [[nodiscard, gnu::always_inline]] auto Quiet() const -> bool {
+  // The write is about to change what the net shows, at once or once the net is
+  // resolved, so each process using the net is told. The write has something to
+  // do beyond the store exactly where anything reads what it did.
+  [[nodiscard, gnu::always_inline]] auto BeginPartialWrite() const -> bool {
+    Driven().BeforeActedOn();
     return !Watched();
   }
   // A driver's write announces nowhere, so no interval accumulated it.

@@ -64,6 +64,7 @@ auto WhenReachedOf(Observer observer, const DecidingAndThrough& how)
           },
           [](const CallbackWatch*) { return WhenReached::kRunAtTheOccurrence; },
           [](const Fanout*) { return WhenReached::kQueued; },
+          [](const ClockedEdge*) { return WhenReached::kQueued; },
           [](const ProgramThreads*) { return WhenReached::kTold; },
           [](const PropertyEvaluationAwaiter*) { return WhenReached::kTold; },
           [](const DumpWatch*) { return WhenReached::kTold; }},

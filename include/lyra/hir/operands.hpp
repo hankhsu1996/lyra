@@ -321,10 +321,10 @@ void ReachReceiver(const CovergroupReceiver& receiver, const auto& operand) {
       receiver);
 }
 
-// Calls `reach` with each expression `data` holds, all of them in the arena
-// that holds `data`, and its `ThroughPattern` or `ThroughConstraint` with each
-// pattern or constraint tree `data` holds.
-void ForEachOperand(const ExprData& data, const auto& reach) {
+// Calls `reach` with each expression `data` names itself, all of them in the
+// arena that holds `data`. What a pattern or a constraint tree `data` holds is
+// built from is that tree's.
+void ForEachExprNamed(const ExprData& data, const auto& reach) {
   const auto operand = [&](ExprId id) { reach(id, OperandSlot::kOperand); };
   const auto operands = [&](std::span<const ExprId> ids) {
     for (const ExprId id : ids) {
@@ -345,7 +345,9 @@ void ForEachOperand(const ExprData& data, const auto& reach) {
             operand(e.rhs);
           },
           [&](const ConditionalExpr& e) {
-            ReachConditions(e.conditions, reach);
+            for (const ConditionClause& clause : e.conditions) {
+              operand(clause.expr);
+            }
             operand(e.then_value);
             operand(e.else_value);
           },
@@ -469,9 +471,6 @@ void ForEachOperand(const ExprData& data, const auto& reach) {
                       operands(v.variables);
                     }},
                 e.target);
-            if (e.with.has_value()) {
-              reach.ThroughConstraint(*e.with);
-            }
           },
           [&](const RandModeSetExpr& e) {
             std::visit(
@@ -499,6 +498,20 @@ void ForEachOperand(const ExprData& data, const auto& reach) {
                 e.target);
           }},
       data);
+}
+
+// The same, and calls `ThroughPattern` or `ThroughConstraint` of `reach` with
+// each pattern or constraint tree `data` holds.
+void ForEachOperand(const ExprData& data, const auto& reach) {
+  ForEachExprNamed(data, reach);
+  if (const auto* conditional = std::get_if<ConditionalExpr>(&data)) {
+    for (const ConditionClause& clause : conditional->conditions) {
+      if (clause.pattern.has_value()) reach.ThroughPattern(*clause.pattern);
+    }
+  }
+  if (const auto* randomize = std::get_if<RandomizeExpr>(&data)) {
+    if (randomize->with.has_value()) reach.ThroughConstraint(*randomize->with);
+  }
 }
 
 // Calls `reach` with each expression `data` holds itself, and its

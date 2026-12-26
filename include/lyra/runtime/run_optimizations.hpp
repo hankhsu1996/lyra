@@ -21,10 +21,13 @@ enum class RunOptimization : std::uint8_t {
   // Takes a woken reaction after every woken one writing what it reads, so it
   // runs once its inputs have settled (`ReactionOrder`).
   kOrderWakeups,
+  // Leaves a clocked process alone at an edge where nothing it uses was acted
+  // on since it last ran (`ClockedProcesses`).
+  kSkipIdleProcesses,
 };
 
 inline constexpr std::array kEveryRunOptimization{
-    RunOptimization::kOrderWakeups};
+    RunOptimization::kOrderWakeups, RunOptimization::kSkipIdleProcesses};
 
 class RunOptimizations {
  public:

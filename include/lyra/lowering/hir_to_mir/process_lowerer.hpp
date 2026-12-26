@@ -221,9 +221,11 @@ class ProcessLowerer {
   // `summary` saying what that is, read on what a body of `form` runs on: the
   // object, and what the class declaring the body keeps for one run on none;
   // nothing for a body of a namespace unit, which has no form.
+  // `only_accesses_storage` says whether running the body does nothing beside
+  // what `summary` states and what the functions it calls do.
   [[nodiscard]] auto SummaryOf(
-      const hir::AccessSummary& summary, std::optional<CallableForm> form) const
-      -> diag::Result<mir::ConstantValue>;
+      const hir::AccessSummary& summary, std::optional<CallableForm> form,
+      bool only_accesses_storage) const -> diag::Result<mir::ConstantValue>;
 
   // Lowers a HIR subroutine declaration into its callable code. Binds each
   // formal where its lifetime puts it -- the parameter, a frame variable, its

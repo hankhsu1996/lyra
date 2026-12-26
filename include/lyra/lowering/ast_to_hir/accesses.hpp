@@ -89,17 +89,15 @@ auto AccessesOfConstruction(
 // collected from (LRM 9.2.2.2.1): what its own text reads and writes, and each
 // function call it makes, which states what that function reads, writes and
 // declares once, ahead of the first run.
-auto AccessesOfProcedure(
+auto AccessesOfImplicitListProcedure(
     ProcessLowerer& proc, WalkFrame frame,
     const slang::ast::ProceduralBlockSymbol& procedure)
     -> diag::Result<hir::AccessSummary>;
 
-// What an `initial`, a general `always` or an `always_ff` writes as its body
-// runs, for the run to order what those writes wake after it, and to name what
-// they wake once a time slot is given up: what its own text writes, and each
-// function call it makes, which states what that function writes. It states no
-// read. Where what it writes cannot be stated it is marked so.
-auto WritesOfProcedure(
+// The same of an `initial`, a general `always` or an `always_ff`, which waits
+// where its text says (LRM 9.4). It runs correctly without this, so where what
+// it accesses cannot be stated the summary says so, and nothing is refused.
+auto AccessesOfProcedure(
     ProcessLowerer& proc, WalkFrame frame,
     const slang::ast::ProceduralBlockSymbol& procedure) -> hir::AccessSummary;
 

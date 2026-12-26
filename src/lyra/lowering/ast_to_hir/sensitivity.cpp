@@ -72,27 +72,29 @@ auto IsThroughHandle(const slang::ast::MemberAccessExpression& access) -> bool {
   return value_type.isObjectHandleType() || value_type.isVoid();
 }
 
-// Every name in a node's text, in the order the text has them, each marked
-// read or written as LRM 9.2.2.2.1 and 9.4.2.2 count it: an assignment's
-// target and an output argument are written, a nonblocking assignment's as its
-// update lands (LRM 10.4.2); a compound assignment's target and an `++` / `--`
-// operand, which read the value they replace (LRM 11.4.1, 11.4.2), an `inout`
-// and a by-reference argument are both; what selects inside any name, a
-// procedural `force` target, and everything else is read. An argument a call
-// leaves to its default is the callee's code, evaluated where the callee is
-// declared (LRM 13.5.3), so it is no text of the node's and counts for neither,
-// and nor does a timing control's own expression (LRM 9.2.2.2.1 c) or what runs
-// apart from the statement: a concurrent assertion, a deferred assertion's
-// action, and the reads of an immediate assertion's action. Every name counts
-// wherever the text has it, so a branch that a value the body is built with
-// never takes still counts, and so does a select that value puts past its
-// value's end.
-class NameCollector : public slang::ast::ASTVisitor<
-                          NameCollector, slang::ast::VisitFlags::AllGood> {
+// Every name in a node's text and every call of a subroutine it makes, in the
+// order the text has them. A name is marked read or written as LRM 9.2.2.2.1
+// and 9.4.2.2 count it: an assignment's target and an output argument are
+// written, a nonblocking assignment's as its update lands (LRM 10.4.2); a
+// compound assignment's target and an `++` / `--` operand, which read the value
+// they replace (LRM 11.4.1, 11.4.2), an `inout` and a by-reference argument are
+// both; what selects inside any name, a procedural `force` target, and
+// everything else is read. An argument a call leaves to its default is the
+// callee's code, evaluated where the callee is declared (LRM 13.5.3), so it is
+// no text of the node's and counts for neither, and nor does a timing control's
+// own expression (LRM 9.2.2.2.1 c) or what runs apart from the statement: a
+// concurrent assertion, a deferred assertion's action, and the reads of an
+// immediate assertion's action. Every name counts wherever the text has it, so
+// a branch that a value the body is built with never takes still counts, and so
+// does a select that value puts past its value's end. A call is kept wherever a
+// name would count, one in an immediate assertion's action marked so.
+class TextCollector : public slang::ast::ASTVisitor<
+                          TextCollector, slang::ast::VisitFlags::AllGood> {
  public:
-  NameCollector(
-      slang::ast::EvalContext& eval_context, std::vector<NameInText>& names)
-      : eval_context_(&eval_context), names_(&names) {
+  TextCollector(
+      slang::ast::EvalContext& eval_context, std::vector<NameInText>& names,
+      std::vector<CallMade>& calls)
+      : eval_context_(&eval_context), names_(&names), calls_(&calls) {
   }
 
   template <typename T>
@@ -194,6 +196,11 @@ class NameCollector : public slang::ast::ASTVisitor<
       }
       return;
     }
+    // A target read and written is gone through twice, and what selects inside
+    // it runs once.
+    if (calls_kept_.insert(&call).second) {
+      calls_->push_back({.call = &call, .in_action = in_action_});
+    }
     const slang::ast::SubroutineSymbol* callee =
         std::get<const slang::ast::SubroutineSymbol*>(call.subroutine);
     const auto formals = callee->getArguments();
@@ -225,7 +232,7 @@ class NameCollector : public slang::ast::ASTVisitor<
         ReadAndWrite(actual);
         return;
     }
-    throw InternalError("NameCollector::BindActual: unknown ParamDirection");
+    throw InternalError("TextCollector::BindActual: unknown ParamDirection");
   }
 
   // A procedural force names the variable it overrides without driving it.
@@ -355,6 +362,8 @@ class NameCollector : public slang::ast::ASTVisitor<
 
   slang::ast::EvalContext* eval_context_;
   std::vector<NameInText>* names_;
+  std::vector<CallMade>* calls_;
+  std::unordered_set<const slang::ast::CallExpression*> calls_kept_;
   bool writing_ = false;
   bool nonblocking_ = false;
   bool in_action_ = false;
@@ -533,16 +542,17 @@ auto AccessesOf(std::span<const NameInText> names, const Keep& kept)
   return out;
 }
 
-// What the names `collect` hands a collector read and write of the state there
-// before the node they are in runs, given what that node declares, settled
-// against the scope around `containing_symbol`.
+// What the text `collect` hands a collector reads and writes of the state there
+// before the node it is in runs, given what that node declares, settled
+// against the scope around `containing_symbol`, and the calls it makes.
 template <typename Collect>
 auto AccessesCollected(
     const slang::ast::Symbol& containing_symbol,
     const NodeDeclarations& declarations, Collect collect) -> NodeAccesses {
   slang::ast::EvalContext eval_context(containing_symbol);
   std::vector<NameInText> names;
-  NameCollector collector(eval_context, names);
+  std::vector<CallMade> calls;
+  TextCollector collector(eval_context, names, calls);
   collect(collector);
   std::erase_if(names, [&](const NameInText& name) {
     return !IsStateOutside(*name.symbol, declarations);
@@ -550,7 +560,8 @@ auto AccessesCollected(
   NodeAccesses accesses{
       .reads = AccessesOf(
           names, [](const NameInText& name) { return !name.written; }),
-      .writes = {}};
+      .writes = {},
+      .calls = std::move(calls)};
   for (const support::WriteLands lands :
        {support::WriteLands::kAsTheBodyRuns,
         support::WriteLands::kInTheNbaRegion}) {
@@ -576,7 +587,7 @@ auto AccessesOfNode(
     const NodeDeclarations& declarations) -> NodeAccesses {
   return AccessesCollected(
       containing_symbol, declarations,
-      [&](NameCollector& collector) { node.visit(collector); });
+      [&](TextCollector& collector) { node.visit(collector); });
 }
 
 // The variables a statement uses only to control its `for` loops: each is
@@ -741,7 +752,7 @@ auto SensitivityAnalyzer::AnalyzeActualAccesses(
   auto [inserted_it, _] = actual_cache_.emplace(
       key, AccessesCollected(
                containing_symbol, DeclarationsOf(actual),
-               [&](NameCollector& collector) {
+               [&](TextCollector& collector) {
                  collector.BindActual(actual, direction);
                }));
   return inserted_it->second;

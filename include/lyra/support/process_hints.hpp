@@ -20,15 +20,22 @@ enum class ProcessHint : std::uint8_t {
   // orders the processes reading what it writes as it runs after it, and names
   // what its writes wake once a time slot is given up.
   kWrites,
+  // The storage a clocked process reads and schedules updates of, where running
+  // it does nothing else, which lets the run leave it alone at an edge that
+  // finds none of that changed.
+  kReads,
 };
 
-inline constexpr std::array kEveryProcessHint{ProcessHint::kWrites};
+inline constexpr std::array kEveryProcessHint{
+    ProcessHint::kWrites, ProcessHint::kReads};
 
 // What the command line names each hint.
 [[nodiscard]] inline auto NameOf(ProcessHint hint) -> std::string_view {
   switch (hint) {
     case ProcessHint::kWrites:
       return "Writes";
+    case ProcessHint::kReads:
+      return "Reads";
   }
   throw InternalError("NameOf: unknown ProcessHint");
 }

@@ -18,6 +18,7 @@
 #include "lyra/base/function_ref.hpp"
 #include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/access_report.hpp"
+#include "lyra/runtime/clocked_processes.hpp"
 #include "lyra/runtime/coroutine.hpp"
 #include "lyra/runtime/fanout.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
@@ -112,6 +113,13 @@ void ForEachStepOut(
                       [&](Reaction* waiting) { reader(*waiting); },
                       [&](WatchingAwaiter* waiting) { reader(*waiting); },
                       [&](Fanout* fanout) { update(*fanout); },
+                      [&](ClockedEdge* edge) {
+                        auto step = [&](const ClockedProcess& process) {
+                          reader(*process.reaction);
+                        };
+                        edge->ForEachProcess(
+                            base::FunctionRef<void(ClockedProcess&)>(step));
+                      },
                       [](ProgramThreads*) {}, [](PropertyEvaluationAwaiter*) {},
                       [](DumpWatch*) {}, [](CallbackWatch*) {}},
                   membership.observer.Get());

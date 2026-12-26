@@ -25,12 +25,17 @@
 // it calls in turn, one handed a variable by `const ref`, a static method, one
 // that calls itself -- and collecting the list runs none of them. The actual a
 // call is handed is the block's own text, so it is read whether or not the
-// function reads the formal bound to it. A method
-// called on a class object adds nothing but its arguments (LRM 9.2.2.2.1), so
-// what it reads moves nothing and an argument it is handed does. That holds of
-// a static method called through an object too: the clause analyzes a static
-// method as a normal function only where the class scope resolution operator
-// names it.
+// function reads the formal bound to it. A call that initializes a variable the
+// block declares (LRM 6.21) is within the block like any other: one of a block,
+// one a loop declares, one of a function the block calls. An expression used in
+// an assertion's action block contributes nothing (LRM 9.2.2.2.1), nor does what
+// a function called there reads, in turn or itself, unless the block calls that
+// function elsewhere too; and $bits evaluates nothing it is handed (LRM
+// 20.6.2), so a function named there is not called. A method called on a class
+// object adds nothing but its arguments (LRM 9.2.2.2.1), so what it reads moves
+// nothing and an argument it is handed does. That holds of a static method
+// called through an object too: the clause analyzes a static method as a normal
+// function only where the class scope resolution operator names it.
 class Shared;
   static int level = 0;
 endclass
@@ -177,6 +182,36 @@ module Top;
   always_comb from_static_method = Scaled::plus(1);
   always_comb from_recursive = countdown(3);
 
+  int initial_value;
+  int from_initializer;
+  int from_loop_variable;
+  int from_called_initializer;
+  int from_argument_declared;
+
+  function automatic int read_initial(int add);
+    return initial_value + add;
+  endfunction
+
+  function automatic int initializes();
+    automatic int first = read_initial(0);
+    return first;
+  endfunction
+
+  always_comb begin
+    automatic int first = read_initial(0);
+    from_initializer = first;
+  end
+  always_comb begin
+    from_loop_variable = 0;
+    for (int j = read_initial(0); j < 100; j += 100) from_loop_variable = j;
+  end
+  always_comb from_called_initializer = initializes();
+  always_comb begin
+    automatic int one = 1;
+    automatic int second = read_initial(one);
+    from_argument_declared = second;
+  end
+
   int unread_actual;
   int runs_unread;
   int before_unread;
@@ -188,6 +223,44 @@ module Top;
   always_comb begin
     runs_unread++;
     void'(ignores(unread_actual));
+  end
+
+  int only_in_an_action;
+  int noted;
+  int runs_action;
+  int before_action;
+  logic failing = 1'b1;
+
+  int runs_in_and_out;
+  int before_in_and_out;
+  int from_outside;
+
+  function automatic int read_in_turn();
+    return only_in_an_action;
+  endfunction
+
+  function automatic void note();
+    noted = read_in_turn();
+  endfunction
+
+  always_comb begin
+    runs_action++;
+    assert (!failing) else note();
+  end
+
+  always_comb begin
+    runs_in_and_out++;
+    assert (!failing) else void'(read_in_turn());
+    from_outside = read_in_turn();
+  end
+
+  int runs_width;
+  int before_width;
+  int width;
+
+  always_comb begin
+    runs_width++;
+    width = $bits(read_in_turn());
   end
 
   Scaled scaled = new;
@@ -243,6 +316,10 @@ module Top;
     before_loop = runs_loop;
     before_unread = runs_unread;
     before_by_handle = runs_by_handle;
+    before_action = runs_action;
+    before_in_and_out = runs_in_and_out;
+    before_width = runs_width;
+    only_in_an_action = 1;
     unread_actual = 1;
     under_if = 1'b1;
     under_case = 1'b1;
@@ -265,6 +342,7 @@ module Top;
     ref_offset = 6;
     Scaled::base = 7;
     recursion_base = 8;
+    initial_value = 12;
     before_method = runs_method;
     hidden = 9;
     #1;
@@ -313,6 +391,17 @@ module Top;
     if (runs_unread - before_unread !== 1)
       $fatal(1, "an actual a function never reads ran the block %0d times, expected 1",
              runs_unread - before_unread);
+    if (runs_action - before_action !== 0)
+      $fatal(1, "what an assertion's action calls reads ran the block %0d times, expected 0",
+             runs_action - before_action);
+    if (runs_width - before_width !== 0)
+      $fatal(1, "a function $bits does not call ran the block %0d times, expected 0",
+             runs_width - before_width);
+    if (runs_in_and_out - before_in_and_out !== 1)
+      $fatal(1, "what a function called in an action and outside it reads ran the block %0d times, expected 1",
+             runs_in_and_out - before_in_and_out);
+    if (from_outside !== 1)
+      $fatal(1, "a function called in an action and outside it left %0d, expected 1", from_outside);
     if (runs_by_handle - before_by_handle !== 0)
       $fatal(1, "a static method called through an object ran the block %0d times, expected 0",
              runs_by_handle - before_by_handle);
@@ -323,6 +412,17 @@ module Top;
       $fatal(1, "a static method left %0d, expected 8", from_static_method);
     if (from_recursive !== 8)
       $fatal(1, "a function calling itself left %0d, expected 8", from_recursive);
+    if (from_initializer !== 12)
+      $fatal(1, "a call initializing a variable left %0d, expected 12", from_initializer);
+    if (from_loop_variable !== 12)
+      $fatal(1, "a call initializing a loop's variable left %0d, expected 12",
+             from_loop_variable);
+    if (from_called_initializer !== 12)
+      $fatal(1, "a call initializing a function's variable left %0d, expected 12",
+             from_called_initializer);
+    if (from_argument_declared !== 13)
+      $fatal(1, "a call handed a variable the block declares left %0d, expected 13",
+             from_argument_declared);
     if (after_hidden - before_method !== 0)
       $fatal(1, "what a method of an object reads ran the block %0d times, expected 0",
              after_hidden - before_method);

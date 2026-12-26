@@ -92,7 +92,7 @@ auto ProcessLowerer::KindOf(
     const slang::ast::ProceduralBlockSymbol& proc, const WalkFrame& frame)
     -> diag::Result<hir::ProcessKind> {
   const auto always_comb = [&]() -> diag::Result<hir::ProcessKind> {
-    auto summary = AccessesOfProcedure(*this, frame, proc);
+    auto summary = AccessesOfImplicitListProcedure(*this, frame, proc);
     if (!summary) return std::unexpected(std::move(summary.error()));
     return hir::ProcessKind{
         hir::AlwaysCombProcess{.summary = *std::move(summary)}};
@@ -100,7 +100,7 @@ auto ProcessLowerer::KindOf(
   switch (proc.procedureKind) {
     case slang::ast::ProceduralBlockKind::Initial:
       return hir::ProcessKind{hir::InitialProcess{
-          .summary = WritesOfProcedure(*this, frame, proc)}};
+          .summary = AccessesOfProcedure(*this, frame, proc)}};
     case slang::ast::ProceduralBlockKind::Final:
       return hir::ProcessKind{hir::FinalProcess{}};
     case slang::ast::ProceduralBlockKind::Always:
@@ -109,15 +109,15 @@ auto ProcessLowerer::KindOf(
       // 16.4.3), and the front end presents it as an `always` it marks as made
       // for that assertion.
       if (proc.isFromAssertion) return always_comb();
-      return hir::ProcessKind{
-          hir::AlwaysProcess{.summary = WritesOfProcedure(*this, frame, proc)}};
+      return hir::ProcessKind{hir::AlwaysProcess{
+          .summary = AccessesOfProcedure(*this, frame, proc)}};
     case slang::ast::ProceduralBlockKind::AlwaysFF:
       return hir::ProcessKind{hir::AlwaysFfProcess{
-          .summary = WritesOfProcedure(*this, frame, proc)}};
+          .summary = AccessesOfProcedure(*this, frame, proc)}};
     case slang::ast::ProceduralBlockKind::AlwaysComb:
       return always_comb();
     case slang::ast::ProceduralBlockKind::AlwaysLatch: {
-      auto summary = AccessesOfProcedure(*this, frame, proc);
+      auto summary = AccessesOfImplicitListProcedure(*this, frame, proc);
       if (!summary) return std::unexpected(std::move(summary.error()));
       return hir::ProcessKind{
           hir::AlwaysLatchProcess{.summary = *std::move(summary)}};

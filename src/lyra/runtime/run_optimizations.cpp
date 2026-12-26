@@ -59,6 +59,8 @@ auto RunOptimizations::NameOf(RunOptimization optimization)
   switch (optimization) {
     case RunOptimization::kOrderWakeups:
       return "OrderWakeups";
+    case RunOptimization::kSkipIdleProcesses:
+      return "SkipIdleProcesses";
   }
   throw InternalError("RunOptimizations::NameOf: unknown optimization");
 }

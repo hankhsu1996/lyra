@@ -17,6 +17,7 @@ class AnalysisManager;
 }  // namespace slang::analysis
 
 namespace slang::ast {
+class CallExpression;
 class Expression;
 class ProceduralBlockSymbol;
 class Statement;
@@ -80,12 +81,21 @@ struct WriteGroup {
   std::vector<AccessedPart> parts;
 };
 
+// A call of a subroutine a node makes, and whether it stands in an immediate
+// assertion's action, which adds nothing to an implicit list (LRM 9.2.2.2.1).
+struct CallMade {
+  const slang::ast::CallExpression* call = nullptr;
+  bool in_action = false;
+};
+
 // What a node reads and what it writes, from outside itself, each stated the
 // same way because what consumes a write is a comparison against a read. The
-// writes come in one group for each way a write can land and reach.
+// writes come in one group for each way a write can land and reach. `calls` are
+// the subroutines whose own accesses come beside these, each call once.
 struct NodeAccesses {
   std::vector<AccessedPart> reads;
   std::vector<WriteGroup> writes;
+  std::vector<CallMade> calls;
 };
 
 // Every variable `function` declares that a call of it does not bring into

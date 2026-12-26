@@ -198,6 +198,7 @@ auto AccessSummaryOf(
   summary.Set(&abi::AccessSummary::observe, NullConstant());
   summary.Set(&abi::AccessSummary::unreportable, std::move(unreportable));
   summary.Set(&abi::AccessSummary::trampoline, NullConstant());
+  summary.Set(&abi::AccessSummary::only_accesses_storage, NumberConstant(0));
   return std::move(summary).Build();
 }
 

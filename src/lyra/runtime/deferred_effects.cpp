@@ -117,6 +117,23 @@ void DeferredEffects::AppendEarlier(DeferredEffects& other) {
   other.earlier_.clear();
 }
 
+// What is still to run here is one run by now, joined as the running began.
+void DeferredEffects::RunNext(DeferredEffects& other) {
+  if (other.Empty()) {
+    return;
+  }
+  if (!other.earlier_.empty()) {
+    other.JoinRunsInTurn();
+  }
+  detail::EffectRun next = other.latest_;
+  other.latest_.first = nullptr;
+  if (!Empty()) {
+    next.Append(latest_);
+    next.turn = latest_.turn;
+  }
+  latest_ = next;
+}
+
 void DeferredEffects::JoinRunsInTurn() {
   KeepLatestRun();
   std::ranges::stable_sort(earlier_, {}, &detail::EffectRun::turn);

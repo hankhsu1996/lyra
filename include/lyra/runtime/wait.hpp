@@ -125,6 +125,7 @@ class Stopping {
 };
 
 class CallbackWatch;
+class ClockedEdge;
 class DumpWatch;
 class ProgramThreads;
 class Fanout;
@@ -135,7 +136,8 @@ class WatchingAwaiter;
 // What is enrolled on a place to be told of what happens there: the awaiter of
 // a wait, told so that the execution parked on it may be woken; a static
 // process whose body stops only at the head of its loop, told directly, since
-// the wait it subscribed once is the only thing it ever waits on; the drives
+// the wait it subscribed once is the only thing it ever waits on; the edge of a
+// clock many such processes wait for together, whose turn runs them; the drives
 // that give the place to others, whose update a change queues; a program, told
 // as each of its initial procedures ends, which ends the rest of its threads
 // at once once they all have (LRM 24.3); the wait of an expect statement, told
@@ -155,7 +157,7 @@ class Observer {
  public:
   using Kind = std::variant<
       WatchingAwaiter*, Reaction*, Fanout*, ProgramThreads*,
-      PropertyEvaluationAwaiter*, DumpWatch*, CallbackWatch*>;
+      PropertyEvaluationAwaiter*, DumpWatch*, CallbackWatch*, ClockedEdge*>;
 
   Observer() = default;
 
@@ -274,12 +276,13 @@ class DecidingAndThrough {
 };
 
 // What being reached alone puts in a queue, where that is all reaching a
-// membership decides for its observer: a reaction its wait tells, or the update
-// of the drives that give an object to others, which runs ahead of every
-// reaction. Either is placed in the queue of the active region of its region
-// set, once however often it is reached before it runs, and placing it asks
-// nothing of the occurrence.
-using QueuedByReaching = std::variant<Reaction*, Fanout*>;
+// membership decides for its observer: a reaction its wait tells, the update of
+// the drives that give an object to others, which runs ahead of every reaction,
+// or the turn of the processes waiting together for an edge of a clock. Each is
+// placed in the queue of the active region of its region set, once however
+// often it is reached before it runs, and placing it asks nothing of the
+// occurrence.
+using QueuedByReaching = std::variant<Reaction*, Fanout*, ClockedEdge*>;
 
 // What an occurrence reaching a membership does with what observes there, where
 // the observer settles it as it enrols: places it in a queue, being reached
@@ -342,6 +345,7 @@ struct WaitMembership : IntrusiveListNode<WaitMembership> {
         Overloaded{
             [](Reaction* reaction) -> Queued { return reaction; },
             [](Fanout* fanout) -> Queued { return fanout; },
+            [](ClockedEdge* edge) -> Queued { return edge; },
             [](WatchingAwaiter*) -> Queued { return std::nullopt; },
             [](ProgramThreads*) -> Queued { return std::nullopt; },
             [](PropertyEvaluationAwaiter*) -> Queued { return std::nullopt; },

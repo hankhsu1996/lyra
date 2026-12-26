@@ -2612,17 +2612,19 @@ TEST(LyraRun, AReportIsPlacedAtTheStatementThatMadeIt) {
 }
 
 // A report is written each time the run makes it, as the standard asks of each:
-// a read of an associative array with no such entry (LRM 7.8.6), in a loop and
-// from two instances of one module, and with an index holding x or z at the
-// same read; an invalid '$cast' (LRM 6.24.2); a warning the tool's own library
-// text makes; a 'unique' violation in each of three time steps (LRM 12.4.2.1);
-// and every call of a severity task (LRM 20.10), the '$error' an assertion with
-// no action block calls included (LRM 16.3). A run asked to limit repeated
-// warnings writes each warning of the tool's as many times as it asked -- one
-// read's two warnings are two, one text's two instances one -- says under the
-// last one written that it is not shown again, and says at its end how many
-// were not shown; an error and a severity task are written every time all the
-// same. A run option given what is not a count is said to be ignored.
+// a read of an associative array with no such entry (LRM 7.8.6), in a loop,
+// from two instances of one module and at each edge of a clock though nothing
+// changed between them, and with an index holding x or z at the same read; a
+// bounded queue given more than it holds, at each edge (LRM 7.10.5); an invalid
+// '$cast' (LRM 6.24.2); a warning the tool's own library text makes; a 'unique'
+// violation in each of three time steps (LRM 12.4.2.1); and every call of a
+// severity task (LRM 20.10), the '$error' an assertion with no action block
+// calls included (LRM 16.3). A run asked to limit repeated warnings writes each
+// warning of the tool's as many times as it asked -- one read's two warnings
+// are two, one text's two instances one -- says under the last one written that
+// it is not shown again, and says at its end how many were not shown; an error
+// and a severity task are written every time all the same. A run option given
+// what is not a count is said to be ignored.
 TEST(LyraRun, AReportIsWrittenEachTimeUnlessARepeatLimitIsAsked) {
   const std::string& backend = ThePathName();
   const auto lyra = ResolveLyra();
@@ -2666,6 +2668,11 @@ TEST(LyraRun, AReportIsWrittenEachTimeUnlessARepeatLimitIsAsked) {
       "    repeat (3) $warning(\"each call\");\n"
       "    repeat (3) assert (x == 0);\n"
       "  end\n"
+      "  bit clk;\n"
+      "  int from [$], bounded [$:1];\n"
+      "  initial begin from = '{1, 2, 3}; repeat (12) #1 clk = ~clk; end\n"
+      "  always @(posedge clk) x <= 2 + registry[\"clocked\"];\n"
+      "  always @(posedge clk) bounded <= from;\n"
       "endmodule\n");
   const auto run_with = [&](std::string_view run_arguments) {
     return RunLyraFrom(
@@ -2678,6 +2685,8 @@ TEST(LyraRun, AReportIsWrittenEachTimeUnlessARepeatLimitIsAsked) {
       ": warning: an associative array was read at an index naming no entry";
   const std::string unknown =
       ": warning: an associative array was read at an index holding x or z";
+  const std::string dropped =
+      ": warning: a bounded queue grew past its declared bound";
   const std::string cast = ": error: the '$cast' assignment is invalid";
   const std::string bound = ": warning: a 'mailbox' bound cannot be negative";
   const std::string violation = ": warning: 'unique' violation";
@@ -2708,6 +2717,8 @@ TEST(LyraRun, AReportIsWrittenEachTimeUnlessARepeatLimitIsAsked) {
       {.line = "repeated.sv:26:7" + violation, .times = 3},
       {.line = "repeated.sv:32:16" + task, .times = 3},
       {.line = "repeated.sv:33:16" + assertion, .times = 3},
+      {.line = "repeated.sv:38:34" + missing, .times = 6},
+      {.line = "repeated.sv:39:25" + dropped, .times = 6},
       {.line = not_shown, .times = 0},
       {.line = " repeated at ", .times = 0}};
   expect_written(run_with(""), every_one);
@@ -2725,7 +2736,7 @@ TEST(LyraRun, AReportIsWrittenEachTimeUnlessARepeatLimitIsAsked) {
         << backend << ": " << said << " in: " << unread.stderr_text;
   }
 
-  // Each of the seven warnings is shown once, the note under it.
+  // Each of the nine warnings is shown once, the note under it.
   const auto limited = run_with(" -- +lyra+warning+repeat+limit=1");
   expect_written(
       limited,
@@ -2739,8 +2750,10 @@ TEST(LyraRun, AReportIsWrittenEachTimeUnlessARepeatLimitIsAsked) {
        {.line = "repeated.sv:26:7" + violation, .times = 1},
        {.line = "repeated.sv:32:16" + task, .times = 3},
        {.line = "repeated.sv:33:16" + assertion, .times = 3},
-       {.line = not_shown, .times = 7},
-       {.line = "note: 13 warnings repeated at 6 places were not shown\n",
+       {.line = "repeated.sv:38:34" + missing, .times = 1},
+       {.line = "repeated.sv:39:25" + dropped, .times = 1},
+       {.line = not_shown, .times = 9},
+       {.line = "note: 23 warnings repeated at 8 places were not shown\n",
         .times = 1}});
   const std::size_t first = limited.stderr_text.find("repeated.sv:17:24");
   ASSERT_NE(first, std::string::npos) << backend << ": " << limited.stderr_text;
@@ -5506,17 +5519,172 @@ TEST(LyraRun, TheRunCountsItsSchedulingWorkWhenAsked) {
   EXPECT_EQ(moved_work.value("Active executions run again", -1), 1)
       << moved_work.dump(2);
 
-  // Ten rises of each clock and ten falls of `a`.
-  const std::filesystem::path clocked_file = dir / "clocked.json";
-  const auto clocked = run("clocked.sv", clocked_file.string());
-  ASSERT_THAT(clocked, ExitedWithCode(0))
-      << clocked.stdout_text << clocked.stderr_text;
-  const nlohmann::json clocked_stats = ReadJson(clocked_file);
-  const nlohmann::json& clocked_work = clocked_stats["work"];
-  EXPECT_EQ(clocked_work.value("executions woken", -1), 130)
-      << clocked_work.dump(2);
-  EXPECT_EQ(clocked_work.value("memberships reached", -1), 130)
-      << clocked_work.dump(2);
+  // Ten rises of each clock and ten falls of `a`: each reaches one wait for all
+  // the processes on that edge, or, where each process waits by itself, one for
+  // each of them.
+  for (const auto& [name, plusargs, waits] :
+       {std::tuple{"together", "", 30},
+        std::tuple{"alone", "+lyra+optimize=-SkipIdleProcesses", 130}}) {
+    SCOPED_TRACE(name);
+    const std::filesystem::path clocked_file =
+        dir / std::format("clocked_{}.json", name);
+    const auto clocked = run(
+        "clocked.sv", clocked_file.string(), "--runtime-statistics", plusargs);
+    ASSERT_THAT(clocked, ExitedWithCode(0))
+        << clocked.stdout_text << clocked.stderr_text;
+    const nlohmann::json clocked_stats = ReadJson(clocked_file);
+    const nlohmann::json& clocked_work = clocked_stats["work"];
+    EXPECT_EQ(clocked_work.value("executions woken", -1), waits)
+        << clocked_work.dump(2);
+    EXPECT_EQ(clocked_work.value("memberships reached", -1), waits)
+        << clocked_work.dump(2);
+  }
+
+  // Each register runs at the first edge and at the next, its own update having
+  // changed it in between, and at none after, however many there are.
+  const auto register_runs = [&](std::string_view name, int edges,
+                                 std::string_view plusargs) {
+    WriteFile(
+        dir / std::format("idle{}.sv", edges),
+        std::format(
+            "module Test;\n"
+            "  logic clk = 0;\n"
+            "  int d = 3;\n"
+            "  int q [8];\n"
+            "  for (genvar i = 0; i < 8; i++) begin : g\n"
+            "    int r;\n"
+            "    always @(posedge clk) r <= d + i;\n"
+            "    assign q[i] = r;\n"
+            "  end\n"
+            "  initial begin\n"
+            "    repeat ({}) begin #1 clk = 1; #1 clk = 0; end\n"
+            "    foreach (q[i]) if (q[i] != i + 3) $fatal(1);\n"
+            "  end\n"
+            "endmodule\n",
+            edges));
+    const std::filesystem::path stats_file =
+        dir / std::format("idle{}_{}.json", edges, name);
+    const auto ran =
+        run(std::format("idle{}.sv", edges), stats_file.string(),
+            "--runtime-statistics", plusargs);
+    EXPECT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+    return ReadJson(stats_file)["work"].value("clocked processes run", -1);
+  };
+  EXPECT_EQ(register_runs("on", 10, ""), 8 * 2);
+  EXPECT_EQ(register_runs("on", 30, ""), 8 * 2);
+  EXPECT_EQ(register_runs("off", 30, "+lyra+optimize=-SkipIdleProcesses"), 0);
+
+  // A register whose input changes at each of the first edges runs at each of
+  // them, and at no more than twice as many, nor more than eight past the last,
+  // however many edges follow.
+  const auto runs_after_changes = [&](int changes, int edges) {
+    const std::string source = std::format("busy{}_{}.sv", changes, edges);
+    WriteFile(
+        dir / source, std::format(
+                          "module Test;\n"
+                          "  logic clk = 0;\n"
+                          "  int d = 0;\n"
+                          "  int q;\n"
+                          "  always @(posedge clk) q <= d;\n"
+                          "  initial begin\n"
+                          "    for (int i = 1; i <= {}; i++) begin\n"
+                          "      if (i <= {}) d = i;\n"
+                          "      #1 clk = 1; #1 clk = 0;\n"
+                          "      if (q != d) $fatal(1);\n"
+                          "    end\n"
+                          "  end\n"
+                          "endmodule\n",
+                          edges, changes));
+    return count_of(source, "clocked processes run");
+  };
+  for (const int changes : {2, 5, 20}) {
+    SCOPED_TRACE(changes);
+    const int runs = runs_after_changes(changes, 40);
+    EXPECT_GE(runs, changes);
+    EXPECT_LE(runs, std::min(2 * changes, changes + 8));
+    EXPECT_EQ(runs, runs_after_changes(changes, 80));
+  }
+
+  // An error ends the run, so no process of that edge runs after the one that
+  // raised it.
+  WriteFile(
+      dir / "raising.sv",
+      "module Test;\n"
+      "  logic clk = 0;\n"
+      "  int d[], a[4], b[4];\n"
+      "  always @(posedge clk) a <= d;\n"
+      "  always @(posedge clk) b <= d;\n"
+      "  initial #1 clk = 1;\n"
+      "endmodule\n");
+  for (const std::string_view plusargs :
+       {"", "+lyra+optimize=-SkipIdleProcesses"}) {
+    SCOPED_TRACE(plusargs);
+    const auto raising =
+        run("raising.sv", (dir / "raising.json").string(),
+            "--runtime-statistics", plusargs);
+    EXPECT_THAT(raising, ExitedWithCode(1));
+    EXPECT_EQ(CountOccurrences(raising.stderr_text, "error: "), 1)
+        << raising.stderr_text;
+  }
+
+  // Registers that hold what they have, each saying so in another way, all run
+  // as often: at the first edge, and at the one before which what they use
+  // changes, however many edges lie between.
+  constexpr std::array<std::string_view, 17> kForms{
+      "if (en) q <= d;",
+      "if (en) q <= d; else q <= q;",
+      "if (en) begin if (sel) q <= d; else q <= e; end",
+      "q <= en ? d : q;",
+      "q <= en ? (sel ? d : e) : q;",
+      "case ({en, sel}) 2'b11: q <= d; 2'b10: q <= e; default: ; endcase",
+      "casez ({en, sel}) 2'b0?: q <= q; default: q <= d; endcase",
+      "begin automatic logic [7:0] next = q; if (en) next = d; q <= next; end",
+      "if (en && sel) q <= d;",
+      "q <= pick(en, d, q);",
+      "q <= ({8{en}} & d) | (~{8{en}} & q);",
+      "q <= (~{8{en}} | d) & ({8{en}} | q);",
+      "for (int i = 0; i < 8; i++) if (en) q[i] <= d[i];",
+      "for (int i = 0; i < 8; i++) begin if (!en) break; q[i] <= d[i]; end",
+      "for (int i = 0; i < 8; i++) begin if (!en) continue; q[i] <= d[i]; end",
+      "begin automatic logic [7:0] sum = d + e; if (en) q <= sum - e; end",
+      "q <= mem[at];"};
+  std::string registers;
+  for (std::size_t form = 0; form < kForms.size(); ++form) {
+    registers += std::format(
+        "  if (1) begin : form{}\n"
+        "    logic [7:0] q = 5;\n"
+        "    always @(posedge clk) {}\n"
+        "    always @(negedge clk) if (q !== (en ? d : 5)) $fatal(1);\n"
+        "  end\n",
+        form, kForms.at(form));
+  }
+  const auto runs_while_holding = [&](int edges) {
+    const std::string source = std::format("hold{}.sv", edges);
+    WriteFile(
+        dir / source, std::format(
+                          "module Test;\n"
+                          "  logic clk = 0, en = 0, sel = 1;\n"
+                          "  logic [7:0] d = 9, e = 7;\n"
+                          "  logic [1:0] at = 1;\n"
+                          "  logic [7:0] mem [4] = '{{5, 5, 9, 5}};\n"
+                          "  function automatic logic [7:0] pick(\n"
+                          "      input logic take, input logic [7:0] a, b);\n"
+                          "    if (take) return a;\n"
+                          "    return b;\n"
+                          "  endfunction\n"
+                          "{}"
+                          "  initial begin\n"
+                          "    repeat ({}) begin #1 clk = 1; #1 clk = 0; end\n"
+                          "    #1 en = 1; at = 2;\n"
+                          "    #1 clk = 1; #1 clk = 0;\n"
+                          "  end\n"
+                          "endmodule\n",
+                          registers, edges));
+    return count_of(source, "clocked processes run");
+  };
+  constexpr int kRunTwiceEach = 2 * static_cast<int>(kForms.size());
+  EXPECT_EQ(runs_while_holding(20), kRunTwiceEach);
+  EXPECT_EQ(runs_while_holding(60), kRunTwiceEach);
 
   // Three waits reached by each of the ten writes.
   const std::filesystem::path bits_file = dir / "bits.json";
@@ -5793,7 +5961,7 @@ TEST(LyraRun, TheRunChargesItsTimeAndMemoryToEachProcedureWhenAsked) {
       " assert property (t || !t); end\n"
       "  logic [3:0] bus;\n"
       "  Pass p (.i(c), .o1(bus[1:0]), .o2(bus[3:2]));\n"
-      "  Pulled pu (.i());\n"
+      "  Pulled pu (.i()); Scratch sc (.clk(clk), .sum());\n"
       "endmodule\n"
       "module Pass (input logic i, output logic [1:0] o1, o2);\n"
       "  assign o1 = {i, i};\n"
@@ -5804,7 +5972,14 @@ TEST(LyraRun, TheRunChargesItsTimeAndMemoryToEachProcedureWhenAsked) {
       "  logic seen_i;\n"
       "  always @(i) seen_i = i;\n"
       "endmodule\n"
-      "`nounconnected_drive\n");
+      "`nounconnected_drive\n"
+      "module Scratch (input logic clk, output int sum);\n"
+      "  int seed = 3;\n"
+      "  always @(posedge clk) begin\n"
+      "    automatic int all [] = new [1000];\n"
+      "    sum <= all[2] + seed;\n"
+      "  end\n"
+      "endmodule\n");
 
   const std::filesystem::path file = dir / "procedures.json";
   const auto ran = RunLyraFrom(
@@ -5852,6 +6027,12 @@ TEST(LyraRun, TheRunChargesItsTimeAndMemoryToEachProcedureWhenAsked) {
   const nlohmann::json filling = entry_at("Test", 14);
   EXPECT_GE(filling.value("bytes_allocated", -1), 4000) << filling.dump(2);
   EXPECT_GE(filling.value("runs", -1), 3) << filling.dump(2);
+  // One that waits for the clock with others is charged for its own runs, each
+  // of which allocates a thousand elements, though one turn of the clock runs
+  // them all.
+  const nlohmann::json scratch = entry_at("Test.sc", 57);
+  EXPECT_GE(scratch.value("runs", -1), 1) << scratch.dump(2);
+  EXPECT_GE(scratch.value("bytes_allocated", -1), 4000) << scratch.dump(2);
   EXPECT_EQ(entry_at("Test", 18).value("runs", -1), 1);
   // The drive across each instance's output port, which converts what the
   // port holds to the connected variable's type, is a continuous assignment
@@ -5927,7 +6108,8 @@ TEST(LyraRun, TheRunChargesItsTimeAndMemoryToEachProcedureWhenAsked) {
                      {"Test", 43, "unconnected_drive", ""},
                      {"Test.p", 46, "continuous assignment", ""},
                      {"Test.p", 47, "continuous assignment", ""},
-                     {"Test.pu", 52, "always procedure", ""}}))
+                     {"Test.pu", 52, "always procedure", ""},
+                     {"Test.sc", 57, "always procedure", ""}}))
       << procedures.dump(2);
 
   // A port connection's procedure is placed at the connection the source
@@ -8772,8 +8954,8 @@ TEST(LyraCommandLine, NamesWhichOptionalWorkABuildDoes) {
        .expected = "'InstSimplify' given to '--mir-enable-passes' does not "
                    "start with '+' or '-'"},
       {.option = "--process-hints",
-       .value = "-Reads",
-       .expected = "'Reads' given to '--process-hints' names no hint a "
+       .value = "-Nothing",
+       .expected = "'Nothing' given to '--process-hints' names no hint a "
                    "process states"},
       {.option = "--process-hints",
        .value = "Writes",

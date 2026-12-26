@@ -13,6 +13,7 @@
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -25,6 +26,7 @@
 #include "lyra/runtime/assertion_control.hpp"
 #include "lyra/runtime/bound_members.hpp"
 #include "lyra/runtime/carried_drives.hpp"
+#include "lyra/runtime/clocked_processes.hpp"
 #include "lyra/runtime/closure.hpp"
 #include "lyra/runtime/command_line.hpp"
 #include "lyra/runtime/coroutine.hpp"
@@ -269,6 +271,32 @@ class Runtime final : public RuntimeEffects {
     return reactions_.Memberships(places);
   }
 
+  // The processes that wait together for an edge of a clock.
+  [[nodiscard]] auto Clocked() -> ClockedProcesses& {
+    return clocked_;
+  }
+
+  // Runs `scheduled` as one execution of its region, with nothing running
+  // around it, and ends the execution. A pass alone leaves itself published as
+  // what runs, since the next execution publishes its own, and is named by
+  // `evaluating` while it runs; what unwinds out of it leaves this too, to a
+  // handler standing around every execution of a stretch, which lands it with
+  // `LandEvaluation` and goes on past it.
+  void RunExecution(Schedulable& scheduled, Reaction*& evaluating);
+  void LandEvaluation(Reaction*& evaluating, const Unwound& unwound);
+  // Whether a process may run after what is running now, and a later slot after
+  // this one: neither does once the run has been asked to end, as it has by the
+  // time it is over.
+  [[nodiscard]] auto TimeMovesOn() const -> bool {
+    return std::holds_alternative<Running>(state_);
+  }
+
+  // Has the region running now run every effect of `effects` next, ahead of
+  // what it still holds. Asked only by an effect of that region.
+  void RunNext(DeferredEffects& effects) {
+    pass_.effects.RunNext(effects);
+  }
+
   // The evaluation of `reaction` going on, none where it does not execute.
   [[nodiscard]] auto EvaluationOf(const Reaction& reaction) const noexcept
       -> ReactionEvaluation* {
@@ -424,13 +452,8 @@ class Runtime final : public RuntimeEffects {
   using RunState = std::variant<Running, SimulationEnded, ToolStopped>;
 
   // Whether `region` of the current slot runs after what is running now, so
-  // that what is placed there is run in this slot; and whether a later slot may
-  // run, which none does once the run has been asked to end, as it has by the
-  // time it is over.
+  // that what is placed there is run in this slot.
   [[nodiscard]] auto RunsLaterInThisSlot(support::Region region) const -> bool;
-  [[nodiscard]] auto TimeMovesOn() const -> bool {
-    return std::holds_alternative<Running>(state_);
-  }
 
   // The tool cannot carry the run on, so the design's end-of-simulation
   // procedures do not run: the state they would read is already known to be
@@ -694,6 +717,7 @@ class Runtime final : public RuntimeEffects {
   // The order a pass takes the reactions woken in it in, whose lists of
   // reactions set aside outlive every reaction.
   ReactionOrder order_;
+  ClockedProcesses clocked_;
   // Every reaction of the run, released after the processes made for them
   // and before the queues above, which one still waiting sits in.
   ReactionTable reactions_;
@@ -960,6 +984,34 @@ inline void Reaction::RunPassAlone(
     case ReachSinceWaitBegan::kWhileExecuting:
       StopAtItsWait(effects);
       return;
+  }
+}
+
+// What runs is published as each execution begins and nowhere else: an
+// evaluation of a pass alone stops nowhere, so nothing it runs needs what ran
+// before it back, and the next execution publishes its own. Whatever runs
+// between two executions -- ending an interval, telling expiry, letting go of a
+// process a pass made, landing an unwind -- and whatever runs once a stretch of
+// them is left, runs with nothing published, so each clears it first. A pass
+// alone opens no interval, which is part of being one, so its end has only
+// expiry and what it made to ask about.
+[[gnu::always_inline]] inline void Runtime::RunExecution(
+    Schedulable& scheduled, Reaction*& evaluating) {
+  if (scheduled.PassesAlone()) {
+    Reaction* const reaction = &static_cast<Reaction&>(scheduled);
+    evaluation_alone_.Begin(*reaction);
+    running_.store(reaction, std::memory_order_release);
+    reaction->RunPassAlone(*this, evaluating);
+    if (evaluation_alone_.HoldsWhatItMade() || !expired_.Empty()) [[unlikely]] {
+      running_.store(nullptr, std::memory_order_release);
+      evaluation_alone_.LetGoOfWhatItMade();
+      EndEventExecution();
+    }
+  } else {
+    running_.store(nullptr, std::memory_order_release);
+    scheduled.RunQueued(*this);
+    running_.store(nullptr, std::memory_order_release);
+    EndEventExecution();
   }
 }
 

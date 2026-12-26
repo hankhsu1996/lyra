@@ -18,6 +18,7 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/access_report.hpp"
 #include "lyra/runtime/cancellation.hpp"
+#include "lyra/runtime/clocked_processes.hpp"
 #include "lyra/runtime/rng.hpp"
 #include "lyra/runtime/running_state.hpp"
 #include "lyra/runtime/runtime.hpp"
@@ -49,6 +50,15 @@ void WaitsAt(
   }
   waiting.WaitAt(construct, watched);
   runtime.MarkReactionOrderStale();
+  switch (construct) {
+    case ReactionWait::kEventControl:
+      runtime.Clocked().Consider(waiting, triggers, watched);
+      break;
+    case ReactionWait::kImplicitListPerChange:
+    case ReactionWait::kImplicitListPerInterval:
+    case ReactionWait::kContinuous:
+      break;
+  }
 }
 
 }  // namespace
@@ -525,6 +535,9 @@ auto Reaction::MakeProcess() -> std::shared_ptr<RuntimeProcess> {
         "Reaction::MakeProcess: a reaction's process is made once, and "
         "before it ends -- please report this as a bug");
   }
+  // What holds its process may stop it or ask how it stands at any time.
+  Runtime& runtime = AsRuntime(current_runtime());
+  runtime.Clocked().Release(runtime, *this);
   // The process takes over the generator, drawn from or not.
   std::shared_ptr<RuntimeProcess> made =
       RuntimeProcess::Create(*this, Generator());
@@ -581,6 +594,7 @@ void Reaction::Land(RuntimeEffects& effects, const Unwound& unwound) {
 void Reaction::ReleaseExecution(RuntimeEffects& effects) {
   Schedulable::Unlink();
   disposition_ = Disposition::kTerminal;
+  AsRuntime(effects).Clocked().Forget(*this);
   EndWait();
   // Its process, where made, is released as it ends, and nothing evaluates it
   // again to draw.

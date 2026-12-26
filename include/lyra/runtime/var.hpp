@@ -177,13 +177,13 @@ concept MutationSink = requires(
 // hold, so a write with nothing to consult keeps where the storage lies and
 // no sink at all. One more thing that takes.
 //
-// `Quiet` is whether the write has nothing to do but store: nothing reads what
-// it did and nothing holds its writes aside. It is the one question every
-// such write asks, so it is answered from what the owner holds without a
-// call; a write it answers yes to keeps nothing, tells nothing and asks
-// nothing else, and costs the steps to its part and the store. A "no" may be
-// an owner with nothing to tell after all, which the questions above answer
-// exactly.
+// `BeginPartialWrite` has whoever uses the owner told that it is about to
+// change, and answers whether the write then has nothing to do but store:
+// nothing reads what it did and nothing holds its writes aside. It is the one
+// thing every such write asks, so for an owner nobody was ever told of it is
+// answered from what the owner holds without a call; a write it answers yes to
+// keeps nothing, tells nothing and asks nothing else, and costs the steps to
+// its part and the store.
 //
 // A sink that holds the storage it names -- a view of the contents a wrapper
 // of a type the library is handed lends -- is made only once its opener has
@@ -191,7 +191,7 @@ concept MutationSink = requires(
 template <class S>
 concept SinkNamingStorageElsewhere = requires(const S& sink) {
   { sink.MutationStorage() } -> std::same_as<typename S::ValueType&>;
-  { sink.Quiet() } -> std::same_as<bool>;
+  { sink.BeginPartialWrite() } -> std::same_as<bool>;
 };
 
 // A sink whose writes a procedural continuous assignment can override (LRM
@@ -357,6 +357,16 @@ class VariableCell : public Observable {
   auto operator=(const VariableCell&) -> VariableCell& = delete;
   VariableCell(VariableCell&&) = delete;
   auto operator=(VariableCell&&) -> VariableCell& = delete;
+
+  // Begins a write of part of the variable, once and before it changes
+  // anything: each process using the variable is told, whatever the write then
+  // finds, and what is left to consult is what the write itself changes.
+  // Answers whether that is nothing, so the write only stores.
+  [[nodiscard, gnu::always_inline]] auto BeginPartialWrite() -> bool {
+    return Quiet() || (HasUsersToTell() && BeginPartialWriteTellingUsers());
+  }
+  // The same where a process using the variable is still to be told.
+  [[nodiscard]] auto BeginPartialWriteTellingUsers() -> bool;
 
   // Written here rather than in the library's own source because writes ask
   // it, and for a variable nothing ever took over it is a test of one bit.
@@ -726,9 +736,19 @@ class Cell : public VariableCell {
   // placing waits in a queue. No copy of the value replaced is kept, except the
   // old words a packed value's moved bits are found from and the old value
   // where a wait watches a part inside it or where what is held need not become
-  // the value arriving.
+  // the value arriving. Each call it makes is its last, so it saves nothing.
   template <class Overwrite>
   [[gnu::noinline]] void ReplaceAndTell(Overwrite overwrite) {
+    if (this->HasUsersToTell()) {
+      ReplaceAndTellUsersFirst(overwrite);
+      return;
+    }
+    if (!this->HasObserverRecord()) {
+      if (OverwriteHeld(storage_, overwrite) && !this->Quiet()) {
+        this->WakeReachedAlone();
+      }
+      return;
+    }
     if (this->EveryWaitReadsTheWhole()) {
       if (OverwriteHeld(storage_, overwrite)) {
         this->WakeEveryWait(current_runtime());
@@ -736,6 +756,14 @@ class Cell : public VariableCell {
       return;
     }
     StoreToldWhatChanged(overwrite);
+  }
+
+  // The same where a process using the cell is told first, which leaves none to
+  // tell.
+  template <class Overwrite>
+  [[gnu::noinline]] void ReplaceAndTellUsersFirst(Overwrite overwrite) {
+    this->BeforeActedOn();
+    ReplaceAndTell(overwrite);
   }
 
   // The same where a wait is told what changed -- one reads only some of the
@@ -1214,9 +1242,22 @@ struct ErasedReference {
         holder);
   }
 
+  // Begins a write of part of what the reference names, as what holds the
+  // storage begins one, and answers whether the write only stores.
+  [[nodiscard, gnu::always_inline]] auto BeginPartialWrite() const -> bool {
+    return Quiet() || BeginWatchedPartialWrite();
+  }
+
   // The rest are defined in the library's own source: none depends on the type
   // of the value the reference names, and none is asked by a write that has
   // nothing to do but store.
+
+  // The same of a reference that is not quiet.
+  [[nodiscard]] auto BeginWatchedPartialWrite() const -> bool;
+
+  // What holds the storage is about to be changed, so each process using it is
+  // told while it holds what it held.
+  void BeforeActedOn() const;
 
   // Whether a write through the reference is overridden rather than landing
   // where it names. Only a variable can be put under a procedural continuous
@@ -1390,8 +1431,10 @@ class LeasedReference {
 // Otherwise `announce` announces the modification, answering whether the open
 // interval accumulated it, and `replace` writes it, handing the change to the
 // function it is given, which tells whoever waits through `lent`. A value
-// `kComparedInPlace` says lies where it is held is compared before
-// whoever waits is looked up, as a write of the variable by name compares it.
+// `kComparedInPlace` says lies where it is held is compared before whoever
+// waits is looked up, as a write of the variable by name compares it. Whoever
+// uses the storage is told before it changes, and where the value is compared
+// first, only of a change.
 template <
     bool kComparedInPlace, class Overridden, class Assign, class Identical,
     class Announce, class Replace>
@@ -1407,6 +1450,7 @@ template <
       return;
     }
   }
+  lent.BeforeActedOn();
   if (!lent.Watched()) {
     assign();
     return;
@@ -1658,8 +1702,8 @@ class VariableRef {
   [[nodiscard]] auto MutationStorage() const -> T& {
     return Storage();
   }
-  [[nodiscard, gnu::always_inline]] auto Quiet() const -> bool {
-    return erased_.Quiet();
+  [[nodiscard, gnu::always_inline]] auto BeginPartialWrite() const -> bool {
+    return erased_.BeginPartialWrite();
   }
   [[nodiscard]] auto Watched() const -> bool {
     return erased_.Watched();
@@ -1905,8 +1949,11 @@ void Cell<HeldAs>::EndTakeover(
   // Ending a level nothing occupies is what a `release` on an untaken variable
   // does, and the language gives it no effect (LRM 10.6.2).
   Takeovers<Owned>* const takeovers = ExistingTakeovers();
-  if (takeovers == nullptr ||
-      !takeovers->End(TakeoverLevelOf(level), PositionsNamed(first, count))) {
+  if (takeovers == nullptr) {
+    return;
+  }
+  this->BeforeActedOn();
+  if (!takeovers->End(TakeoverLevelOf(level), PositionsNamed(first, count))) {
     return;
   }
   // A variable nothing lies beneath keeps what it has, which is the value the
@@ -1989,7 +2036,7 @@ class WriteBracket {
   [[gnu::always_inline]] explicit WriteBracket(Sink sink)
     requires SinkNamingStorageElsewhere<Sink>
   {
-    if (sink.Quiet()) [[likely]] {
+    if (sink.BeginPartialWrite()) [[likely]] {
       storage_ = &sink.MutationStorage();
       return;
     }

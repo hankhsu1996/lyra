@@ -27,6 +27,14 @@ namespace lyra::lowering::hir_to_mir {
 class StructuralScopeLowerer;
 class UnitLowerer;
 
+[[nodiscard]] auto LandsAsTheBodyRuns(const hir::WrittenPart& written) -> bool;
+
+// The writes of `summary` that land as the body runs, and the calls whose
+// functions state theirs. An update a nonblocking assignment schedules lands in
+// a region of its own (LRM 4.4.2.4), where nothing the body does is ordered.
+[[nodiscard]] auto WritesAsTheBodyRuns(const hir::AccessSummary& summary)
+    -> hir::AccessSummary;
+
 // Where what `reached` names lies, as the record the library reads a location
 // from: from the object the local `on` holds, or from an address the program
 // holds before it runs, and the steps from there -- a field stepped into, a
@@ -57,6 +65,7 @@ struct AccessSummaryParts {
   mir::ConstantValue observe = mir::NullConstant();
   mir::ConstantValue unreportable = mir::NullConstant();
   mir::ConstantValue trampoline = mir::NullConstant();
+  bool only_accesses_storage = false;
 };
 
 // What a body accesses, read without running it (LRM 9.2.2.2.1), built as the
@@ -120,8 +129,14 @@ class AccessSummaryBuilder {
 
   // A body a call enters, which the record follows without running it: a
   // function named outright, or one the class of the object it is made on
-  // gives (LRM 23.8, 25.7, 8.26).
-  void AddCall(const ResolvedCallee& entered);
+  // gives (LRM 23.8, 25.7, 8.26). `in_action` is whether the call stands in an
+  // immediate assertion's action block, whose reads no implicit list has (LRM
+  // 9.2.2.2.1).
+  void AddCall(const ResolvedCallee& entered, bool in_action);
+
+  // Running the body does nothing beside what the record states and what the
+  // bodies its calls enter do.
+  void SetOnlyAccessesStorage();
 
   // What the body reads cannot be stated, for `why`, at `at`: a report asking
   // what it reads is refused (LRM 9.4.2), and nothing else is stated.

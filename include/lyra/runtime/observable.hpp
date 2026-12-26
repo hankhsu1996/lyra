@@ -24,6 +24,7 @@
 namespace lyra::runtime {
 
 class RuntimeEffects;
+class UsedPlace;
 class VariableTakeovers;
 
 // A place where something happens that activations wait for: an observable cell
@@ -53,9 +54,11 @@ class VariableTakeovers;
 //
 // The order in which the waits one change reaches are told is the tool's to
 // choose (LRM 4.7). What is promised is that executions stopped at one event
-// control are told in the order they stopped there, and that the update of the
+// control are told in the order they stopped there, that the update of the
 // drives the run carries runs ahead of what the change wakes, since giving the
-// names its source is given to is part of the change.
+// names its source is given to is part of the change, and that the processes
+// waiting together for a posedge, a negedge or either edge of a part are told
+// ahead of every other wait for that edge of it.
 //
 // Nearly every wait puts something in a queue whenever the whole place
 // changes, with nothing asked: a reaction, or the update of a drive the run
@@ -69,11 +72,22 @@ class VariableTakeovers;
 // a sampled read answers from, and the procedural continuous assignments a
 // variable was put under (LRM 10.6).
 //
+// A process that uses the place and is to be told before it is next acted on
+// puts it in such a record too, but only until it is told: a place in one for
+// nothing else is then as it was, so what telling costs falls on the one write
+// that tells and on none after it. Linux tracks the pages a task writes the
+// same way, a page being write-protected only until its first write.
+//
 // Deriving from this has to leave the derived cell's own address equal to the
 // address of what waits on it: generated code hands a cell's address across a C
 // boundary, where the pointer carries no type to adjust by.
 class Observable {
+  struct ObserverRecord;
+
  public:
+  // A record the place is not in, held for it by whoever puts it back in one.
+  using RecordAside = std::unique_ptr<ObserverRecord>;
+
   // Defined in this class's own source file: every cell a unit holds constructs
   // and destroys one, and a definition written here would be compiled again by
   // each such unit.
@@ -138,7 +152,7 @@ class Observable {
       AlreadyHeld already_held, Overwrite overwrite, Changes changes,
       ReplaceAndTell replace_and_tell) {
     if constexpr (!kComparedInPlace) {
-      if (!HasEnrolled() && !Sampled()) {
+      if (!HasEnrolled() && !Sampled() && !HasUsersToTell()) {
         overwrite();
         return;
       }
@@ -160,11 +174,32 @@ class Observable {
                                   : !observers_.None();
   }
 
+  // Has the processes `used`, which is of this place, says are to be told told
+  // before the place is next acted on, once.
+  void TellBeforeActedOn(UsedPlace& used);
+
+  // Asked before anything is done to the place that a process using it could
+  // tell from its being left alone: its value replaced, in whole or in part, or
+  // an override of it ended, which has the next assignment decide the value
+  // though this one does not change it (LRM 10.6.1, 10.6.2). Each process using
+  // it is told while the place still holds what it held.
+  void BeforeActedOn() {
+    if (HasUsersToTell()) {
+      TellUsers();
+    }
+  }
+  // Whether a process using the place is still to be told, which is no for a
+  // place changed again before any of them ran.
+  [[nodiscard]] auto HasUsersToTell() const noexcept -> bool {
+    return observers_.InARecord() && observers_.Record().to_tell != nullptr;
+  }
+
   // Whether a write of the place has nothing to do but store: no change of it
-  // is anyone's to be told, and it was never put under a procedural continuous
-  // assignment. Read off the one word a write asks, so a "no" may be a place
-  // whose every observer has left, which the write that follows finds out
-  // exactly. Forced inline, since every write of every place stands on it.
+  // is anyone's to be told, before or after, and it was never put under a
+  // procedural continuous assignment. Read off the one word a write asks, so a
+  // "no" may be a place whose every observer has left, which the write that
+  // follows finds out exactly. Forced inline, since every write of every place
+  // stands on it.
   [[nodiscard, gnu::always_inline]] auto Quiet() const noexcept -> bool {
     return observers_.None();
   }
@@ -175,9 +210,9 @@ class Observable {
   // reads changed.
   [[nodiscard]] auto WatchedInside(const PartPath& at) const -> bool;
 
-  // Enrols `membership` at `part`, for its awaiter's whole life. A
-  // per-interval observer's membership has the place keep, from then on, the
-  // original of each part an interval modifies.
+  // Enrols `membership` at `part`, until it is unlinked. A per-interval
+  // observer's membership has the place keep, from then on, the original of
+  // each part an interval modifies.
   void Enrol(const VariablePart& part, WaitMembership& membership);
 
   // Tells the waits a write to the part at `written` reached, `change` being
@@ -228,18 +263,21 @@ class Observable {
   }
 
   // Asked by every modification of the part at `at` immediately before it
-  // changes the part, with no code run in between. Where the place is sampled,
-  // it goes on answering for what it held in the Preponed region of the
-  // current time slot. Where a per-interval observer watches, the open interval
-  // keeps the part's original, which `copy` makes, unless the original of a
-  // part holding it is kept already, and the answer is whether the interval
-  // accumulated the modification -- an interval is open and the original of
-  // the part or of a part holding it is kept. A part an inexact path reaches is
-  // never kept for an interval, since what such a path names is more than the
-  // part; it is accumulated only where a part holding it is. Where neither
-  // keeps anything, which is nearly every place, it is a test of one word.
+  // changes the part, with no code run in between. A process using the place is
+  // told first, where the write did not tell it as it opened. Where the place
+  // is sampled, it goes on answering for what it held in the Preponed region of
+  // the current time slot. Where a per-interval observer watches, the open
+  // interval keeps the part's original, which `copy` makes, unless the original
+  // of a part holding it is kept already, and the answer is whether the
+  // interval accumulated the modification -- an interval is open and the
+  // original of the part or of a part holding it is kept. A part an inexact
+  // path reaches is never kept for an interval, since what such a path names is
+  // more than the part; it is accumulated only where a part holding it is.
+  // Where neither keeps anything, which is nearly every place, it is a test of
+  // one word.
   template <class Copy>
   [[nodiscard]] auto BeforeModify(const PartPath& at, Copy copy) -> bool {
+    BeforeActedOn();
     if (!KeepsOriginals()) {
       return false;
     }
@@ -247,16 +285,18 @@ class Observable {
   }
   // The same of the bits `bits` of the integral value at `at`, whose words
   // `live` names: only the words they lie in are kept, so a write of a few bits
-  // of a wide value keeps those few. Out of line, since only a write that found
-  // the place keeping originals as it opened asks it.
+  // of a wide value keeps those few. It tells no process using the place, which
+  // the write did as it opened. Out of line, since only a write that found the
+  // place keeping originals then asks it.
   [[nodiscard]] auto BeforeModifyBits(
       const PartPath& at, value::IntegralView live, value::BitPositions bits)
       -> bool;
 
   // The same of a modification no interval accumulates -- a net moving what
   // it shows, which tells its waits as it lands -- which matters only where
-  // something samples the place.
+  // something samples the place or uses it.
   void BeforeModifyPreponed(const PartPath& at) {
+    BeforeActedOn();
     if (Sampled()) {
       KeepPreponed(at);
     }
@@ -339,15 +379,28 @@ class Observable {
   // every other, as the tree of the place's parts; the originals of what an
   // interval modified, once a per-interval observer enrols; what the place held
   // in the Preponed region of the slot that last modified it, once something
-  // samples the place; and the takeovers of a variable, once one was begun.
-  // Made the first time one is needed and kept for the place's life, so nothing
-  // a walk of its waits reaches is ever moved.
+  // samples the place; the takeovers of a variable, once one was begun; and the
+  // processes to be told before the place is next acted on, while any are. The
+  // place stays for its life in one made for any but the last, so nothing a
+  // walk of its waits reaches is ever moved. One for the last alone holds
+  // beside them only the waits a place in no record lists.
   struct ObserverRecord {
+    ObserverRecord();
+    ObserverRecord(const ObserverRecord&) = delete;
+    auto operator=(const ObserverRecord&) -> ObserverRecord& = delete;
+    ObserverRecord(ObserverRecord&&) = delete;
+    auto operator=(ObserverRecord&&) -> ObserverRecord& = delete;
+    ~ObserverRecord();
+
     IntrusiveHList<WaitMembership> reached_alone;
     Node root;
+    // Where the processes to be told are found, none where there are none.
+    UsedPlace* to_tell = nullptr;
     std::unique_ptr<IntervalAccumulator> accumulator;
     std::unique_ptr<PreponedSnapshot> preponed;
     std::unique_ptr<VariableTakeovers> takeovers;
+    // Whether the place stays in it once the processes to be told are.
+    bool stays = false;
 
     [[nodiscard]] auto HoldsWaits() const noexcept -> bool {
       return !reached_alone.Empty() || !root.whole.Empty() ||
@@ -405,11 +458,19 @@ class Observable {
       return InARecord() ? Record().reached_alone : OnlyReachedAlone();
     }
 
-    // The record, made where there is none yet, the list moving into it. Asked
-    // only while nothing walks the list.
+    // The record, which they stay in from here on, made where there is none
+    // yet, the list moving into it. Asked only while nothing walks the list.
     [[nodiscard]] auto EnsureRecord() -> ObserverRecord&;
 
     void KeepTakeovers(std::unique_ptr<VariableTakeovers> takeovers);
+
+    // Puts them, in no record, in `record`, one holding nothing, the list
+    // moving into it. Asked only while nothing walks the list, as is taking
+    // them out again.
+    void PutIn(RecordAside record);
+    // Takes them out of the record, one they do not stay in, the list moving
+    // back, which leaves the record holding nothing.
+    [[nodiscard]] auto TakeOut() -> RecordAside;
 
    private:
     static constexpr std::uintptr_t kRecordMark = 1;
@@ -442,6 +503,10 @@ class Observable {
   static void TellNode(Node& node, const Change& change, const Tell& tell);
   template <class Tell>
   static void TellInside(Node& holding, const Change& change, const Tell& tell);
+
+  // Never folded into a write, since telling runs processes and a write that
+  // tells no one would save registers for it.
+  [[gnu::noinline]] void TellUsers();
 
   [[nodiscard]] auto KeepOriginals(const PartPath& at, CopyOriginal copy)
       -> bool;

@@ -316,6 +316,7 @@ auto AccessReport::VisitedHash::operator()(
   std::size_t seed = 0;
   base::HashField(seed, visited.summary);
   base::HashField(seed, visited.on);
+  base::HashField(seed, visited.in_action);
   return seed;
 }
 
@@ -475,8 +476,13 @@ auto EnteredBy(const abi::Trampoline& trampoline, void* on)
 }  // namespace
 
 void AccessReport::ReportAccesses(const abi::AccessSummary* summary, void* on) {
+  ReportBody(summary, on, false);
+}
+
+void AccessReport::ReportBody(
+    const abi::AccessSummary* summary, void* on, bool in_action) {
   if (summary->trampoline != nullptr) {
-    ReportAccesses(EnteredBy(*summary->trampoline, on), on);
+    ReportBody(EnteredBy(*summary->trampoline, on), on, in_action);
     return;
   }
   const bool lists = CollectsAList();
@@ -496,7 +502,7 @@ void AccessReport::ReportAccesses(const abi::AccessSummary* summary, void* on) {
   // static the body declares, and a part a nonblocking assignment writes all
   // of. A write that lands as the body runs is stated written, which excludes
   // it as well where it writes all of its part.
-  if (lists) {
+  if (lists && !in_action) {
     for (const abi::StaticPrefix& read : summary->reads.Entries()) {
       tell(&AccessReport::Add, read);
     }
@@ -508,6 +514,8 @@ void AccessReport::ReportAccesses(const abi::AccessSummary* summary, void* on) {
       AddCompared(
           part.place, part.steps, part.first, part.count, observations[i]);
     }
+  }
+  if (lists) {
     for (const abi::StaticPrefix& declared :
          summary->declared_statics.Entries()) {
       tell(&AccessReport::Exclude, declared);
@@ -541,8 +549,12 @@ void AccessReport::ReportAccesses(const abi::AccessSummary* summary, void* on) {
   for (const abi::CallSite& call : summary->calls.Entries()) {
     void* const callee_on = Locate(call.on, on);
     const abi::AccessSummary* callee = CalleeOf(call, callee_on);
-    if (visited_.insert(Visited{.summary = callee, .on = callee_on}).second) {
-      ReportAccesses(callee, callee_on);
+    const Visited reached{
+        .summary = callee,
+        .on = callee_on,
+        .in_action = in_action || call.in_action};
+    if (visited_.insert(reached).second) {
+      ReportBody(callee, callee_on, reached.in_action);
     }
   }
 }
@@ -565,6 +577,70 @@ void AccessReport::ReportCellsRead(
       Add(part.place, part.steps, part.first, part.count);
     }
   }
+}
+
+auto AccessReport::UsesOf(const abi::AccessSummary* summary, void* on)
+    -> std::optional<BodyUses> {
+  BodyUses uses;
+  std::unordered_set<Visited, VisitedHash> visited;
+  std::vector<std::int64_t> steps;
+  if (!AddUses(uses, visited, steps, summary, on)) {
+    return std::nullopt;
+  }
+  std::ranges::sort(uses.places);
+  const auto repeated = std::ranges::unique(uses.places);
+  uses.places.erase(repeated.begin(), repeated.end());
+  return uses;
+}
+
+auto AccessReport::AddUses(
+    BodyUses& uses, std::unordered_set<Visited, VisitedHash>& visited,
+    std::vector<std::int64_t>& steps, const abi::AccessSummary* summary,
+    void* on) -> bool {
+  if (summary->trampoline != nullptr) {
+    return AddUses(
+        uses, visited, steps, EnteredBy(*summary->trampoline, on), on);
+  }
+  if (!summary->only_accesses_storage || summary->unreportable != nullptr) {
+    return false;
+  }
+  for (const value::ConstantSpan<abi::StaticPrefix> parts :
+       {summary->reads, summary->compared_reads}) {
+    for (const abi::StaticPrefix& read : parts.Entries()) {
+      Observable* const place = OperandsOf(read, on, steps).place.ReportedTo();
+      if (place == nullptr) {
+        return false;
+      }
+      uses.places.push_back(place);
+    }
+  }
+  for (const abi::WrittenPart& written : summary->writes.Entries()) {
+    switch (written.Lands()) {
+      case support::WriteLands::kAsTheBodyRuns:
+        return false;
+      case support::WriteLands::kInTheNbaRegion:
+        break;
+    }
+    const PrefixOperands part = OperandsOf(written.prefix, on, steps);
+    Observable* const place = part.place.ReportedTo();
+    if (place == nullptr) {
+      return false;
+    }
+    uses.places.push_back(place);
+    uses.scheduled.push_back(
+        PartOfPlace{
+            .place = place,
+            .part = PartAt(part.place, part.steps, part.first, part.count)});
+  }
+  for (const abi::CallSite& call : summary->calls.Entries()) {
+    void* const callee_on = Locate(call.on, on);
+    const abi::AccessSummary* callee = CalleeOf(call, callee_on);
+    if (visited.insert(Visited{.summary = callee, .on = callee_on}).second &&
+        !AddUses(uses, visited, steps, callee, callee_on)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 auto AccessReport::EvaluatesAsConstant() const -> std::int64_t {
