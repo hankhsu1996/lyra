@@ -14,9 +14,7 @@
 #include <variant>
 #include <vector>
 
-#include "lyra/base/diag_message.hpp"
 #include "lyra/base/source_location.hpp"
-#include "lyra/runtime/constraint_answers.hpp"
 #include "lyra/runtime/constraint_cycle.hpp"
 #include "lyra/runtime/constraint_term.hpp"
 #include "lyra/runtime/natural.hpp"
@@ -24,6 +22,7 @@
 #include "lyra/runtime/randomization.hpp"
 #include "lyra/runtime/rng.hpp"
 #include "lyra/runtime/run_work.hpp"
+#include "lyra/runtime/value_set.hpp"
 #include "lyra/runtime/var.hpp"
 #include "lyra/support/random_qualifier.hpp"
 #include "lyra/value/enumeration.hpp"
@@ -117,15 +116,30 @@ using ConstraintPrimary = std::variant<
     BitsOfStorage, SizeOfArray, ElementsOfArray, EveryPartOfVariable,
     PartPlacedByCall, NoPart>;
 
-// What stating one value of the description gave (LRM 18.5.12): the operation
-// it is over what the call chooses, a constant where it chooses none of it, or
-// an evaluation error, as the call reports it and where the design wrote what
-// failed.
+// Why a value a constraint reads has none (LRM 18.5.12): it is reached through
+// a null object handle (LRM 8.4), it is an element its random array does not
+// hold, or it is a member of a tagged union the tag does not name (LRM 7.3.2).
+enum class EvaluationErrorKind : std::uint8_t {
+  kNullObject,
+  kNoElement,
+  kWrongTag,
+};
+// An evaluation error, and where the design wrote what failed.
 struct EvaluationError {
-  base::DiagMessage message;
+  EvaluationErrorKind kind;
   base::SourceLocation at;
 };
-using StatedTerm = std::variant<TermId, EvaluationError>;
+// What a variable the call does not choose holds, of at most a word. Of the
+// elements of a list most are only gathered into a set of numbers, so one is a
+// term only once some operation reads it.
+struct HeldNumber {
+  std::uint64_t number = 0;
+  std::uint32_t width = 0;
+};
+// What stating one value of the description gave (LRM 18.5.12): the operation
+// it is over what the call chooses, a constant where it chooses none of it, or
+// an evaluation error.
+using StatedTerm = std::variant<TermId, HeldNumber, EvaluationError>;
 
 // One question a `randomize()` asks (LRM 18.6.1, 18.12): which values the
 // variables it may choose take so that every constraint in force holds. Code
@@ -160,20 +174,24 @@ using StatedTerm = std::variant<TermId, EvaluationError>;
 // iteration is stated (LRM 18.5.7.1); and an answer whose size passes what an
 // array holds holds what it drew while the array is grown to it and its new
 // elements are chosen. A step holds what the rest waits for, so no later one
-// draws it again, and nothing that a part of the description not stated yet
-// could still constrain. The call fails at the first error the last statement
-// meets, reported, or where a step finds no answer.
+// draws it again, but for what only an order put before that, which is opened
+// again where a later statement finds no answer beside it (LRM 18.5.9); and it
+// holds nothing that a part of the description not stated yet could still
+// constrain. The call fails at the first error the last statement meets,
+// reported, or where a step finds no answer with nothing left to open again.
 //
 // An answer is drawn from a generator split from the one the problem is
 // handed -- the object's own for a class's `randomize()` (LRM 18.14.3), the
 // running thread's for `std::randomize()` (LRM 18.14.2) -- uniformly among the
-// assignments making every hard constraint true (LRM 18.5.9), after keeping
-// each soft constraint that can still hold, the latest stated first (LRM
-// 18.5.13.1), and choosing the bits an ordering names before those it names
-// after them, each set as late as the orderings let it be and among the values
-// the later sets can complete (LRM 18.5.9), a size in a set above the
-// elements it holds (LRM 18.4). A distribution is one of those constraints,
-// and weighs its subject once the last of it is about to be drawn (LRM 18.5.3).
+// assignments making every hard constraint true (LRM 18.5.9), or, where that
+// takes more work than a call may do, as any one of them with a warning that
+// says so, after keeping each soft constraint that can still hold, the latest
+// stated first (LRM 18.5.13.1), and choosing the bits an ordering names before
+// those it names after them, each set as late as the orderings let it be and
+// among the values the later sets can complete (LRM 18.5.9), a size in a set
+// above the elements it holds (LRM 18.4). A distribution is one of those
+// constraints, and weighs its subject once the last of it is about to be drawn
+// (LRM 18.5.3).
 // What a step writes is put back where the call finds no answer, which leaves
 // every variable as it was (LRM 18.6.3).
 class ConstraintProblem final : public GcObject {
@@ -347,7 +365,8 @@ class ConstraintProblem final : public GcObject {
   [[nodiscard]] auto Failed() const -> bool {
     return failed_;
   }
-  // Puts back what the steps changed, for a call that fails (LRM 18.6.3).
+  // Puts back what the steps changed, for a call that fails (LRM 18.6.3), but
+  // for how far the cycles of `randc` variables have run.
   void Abandon();
   // The term for the storage `lent` names, holding `value` now: the variable
   // declared there, or, where none was, a variable not declared random (LRM
@@ -400,6 +419,14 @@ class ConstraintProblem final : public GcObject {
   [[nodiscard]] auto Select(
       std::int64_t condition, std::int64_t then_term, std::int64_t else_term)
       -> std::int64_t;
+  // Whether `of` is one of some values (LRM 11.4.13), answered as which
+  // membership it is; the values follow, each as wide as `of` and one of them
+  // where `present` holds, and once they are all named, the bit saying whether
+  // it is one. However many of them are numbers, that they are is one term.
+  [[nodiscard]] auto Membership(std::int64_t of) -> std::int64_t;
+  void MembershipValue(
+      std::int64_t membership, std::int64_t value, std::int64_t present);
+  [[nodiscard]] auto MembershipHolds(std::int64_t membership) -> std::int64_t;
   // A term at another width, extended by its sign or by zeros where wider.
   [[nodiscard]] auto Resize(
       std::int64_t a, std::int64_t width, bool sign_extend) -> std::int64_t;
@@ -424,7 +451,7 @@ class ConstraintProblem final : public GcObject {
   // does one at a position with no value, where each part is then that
   // position's outcome.
   [[nodiscard]] auto Chooses(std::int64_t term) const -> bool;
-  [[nodiscard]] auto HeldValue(std::int64_t term) const -> std::int64_t;
+  [[nodiscard]] auto HeldValue(std::int64_t term) -> std::int64_t;
 
   // A primary, answered as which one it is: the `count` bits from bit `first`
   // of the storage `storage` names, lying in the variable `declared` names;
@@ -607,17 +634,16 @@ class ConstraintProblem final : public GcObject {
     // written.
     std::vector<ChosenPart> parts;
     ConstraintCycle* cycle;
-    // The values its enumeration names, in declared order, where its type is
-    // one: all it takes where it is chosen. A member holding x or z, which no
-    // constraint gives a variable (LRM 18.3), is none.
+    // The values a cycle over an enumeration's members runs through, in
+    // declared order. A member holding x or z, which no constraint gives a
+    // variable (LRM 18.3), is none.
     std::optional<std::vector<std::optional<TermValue>>> members;
     // The array whose size this variable is, which is resized rather than
     // written; none for a variable that is storage.
     std::optional<std::size_t> size_of;
-    // The part of a random variable it is, which a step holds it by; none for
-    // a variable the source does not declare random and the call does not
-    // list.
-    std::optional<RandomPart> part = std::nullopt;
+    // The part of a random variable it is, or whose size it is, which a step
+    // holds it by.
+    RandomPart part;
   };
   // An array whose size the program chooses: its elements, and the variable
   // its size is where a constraint reads it while the call may choose it. A
@@ -826,11 +852,14 @@ class ConstraintProblem final : public GcObject {
   // value of, and holds the subject to its values (LRM 18.5.3).
   void Pick(
       std::vector<TermId>& conditions, std::vector<WeightedValues> candidates);
-  // A uniform draw of the values `leaves` take together where `conditions`
-  // hold; none where nothing makes them hold.
+  // A draw of the values `leaves` take together where `conditions` hold,
+  // uniform or reported as not; none where nothing makes them hold.
   [[nodiscard]] auto Draw(
       std::span<const TermId> conditions, std::span<const LeafId> leaves)
       -> std::optional<LeafTerms>;
+  // Says, once for the place the call is written at, that some solutions are
+  // likelier than others, or stops the call where the run allows none such.
+  void ReportUnequalChances();
   // The words of `term` where what it reads is what `chosen` says.
   [[nodiscard]] auto ValueWith(TermId term, const LeafTerms& chosen)
       -> TermValue;
@@ -838,12 +867,20 @@ class ConstraintProblem final : public GcObject {
   // How many bits this statement leaves for the call to choose.
   [[nodiscard]] auto BitsLeftOpen() const -> std::uint64_t;
 
-  // A new variable, the part `part` where it is one, answering its term.
-  auto AddVariable(
-      const ErasedReference& lent, std::optional<RandomPart> part,
-      const void* value, const value::ValueType& type, bool random,
-      ConstraintCycle* cycle, const value::Enumeration* members)
-      -> std::int64_t;
+  // What the storage `value`, of the integral type `type`, holds now, an
+  // unknown bit read as zero (LRM 18.3: constraints are two-state).
+  [[nodiscard]] auto HeldNow(const void* value, const value::ValueType& type)
+      -> TermId;
+  [[nodiscard]] auto HeldAt(const value::ConstIntegralView& view) -> TermId;
+  // Whether `of` is a value one of `members` names. A member holding x or z,
+  // which no constraint gives a variable (LRM 18.3), names none.
+  [[nodiscard]] auto IsMember(TermId of, const value::Enumeration& members)
+      -> TermId;
+  // A new variable, which the call chooses where `random` is set.
+  void AddVariable(
+      const ErasedReference& lent, const RandomPart& part, const void* value,
+      const value::ValueType& type, bool random, ConstraintCycle* cycle,
+      const value::Enumeration* members);
   // Makes the size of the array `a`, which the storage `whole` names and whose
   // size is no variable yet, one of this statement's.
   void MakeSizeVariable(const ErasedReference& whole, std::size_t a);
@@ -871,6 +908,12 @@ class ConstraintProblem final : public GcObject {
   // ordered a step after it (LRM 18.5.11).
   [[nodiscard]] auto Grow() -> bool;
   [[nodiscard]] auto ChooseAwaited() -> bool;
+  // What the steps drew only because an ordering puts it before what the
+  // description waited for is state to no constraint, and an ordering leaves
+  // the solution space as it is (LRM 18.5.9). So where a statement finds no
+  // answer beside such values, they are open again and what was waited for
+  // stays held. Whether there were any.
+  [[nodiscard]] auto ReopenDrawnAhead() -> bool;
   // The variables the rest of the description waits for, by their index: every
   // one, and those that a part of it not stated yet waits for -- a name whose
   // part is not known, a `foreach` whose array's size is open. Such a part may
@@ -976,9 +1019,13 @@ class ConstraintProblem final : public GcObject {
   // else (LRM 18.4.2); false where one has none left.
   [[nodiscard]] auto ChooseCycles(TiedVariables& tied) -> bool;
   [[nodiscard]] auto Stated(std::int64_t term) const -> const StatedTerm&;
+  [[nodiscard]] auto IsEvaluated(std::int64_t term) const -> bool;
+  // The number `term` is, where it is one of at most a word.
+  [[nodiscard]] auto NumberOf(std::int64_t term) const
+      -> std::optional<std::uint64_t>;
   // What `term` is, which is no evaluation error, and one bit saying whether it
   // is not zero.
-  [[nodiscard]] auto Value(std::int64_t term) const -> TermId;
+  [[nodiscard]] auto Value(std::int64_t term) -> TermId;
   [[nodiscard]] auto Truth(std::int64_t term) -> TermId;
   [[nodiscard]] auto Make(StatedTerm stated) -> std::int64_t;
   // `op` over two terms, of one width unless it is a shift.
@@ -986,7 +1033,7 @@ class ConstraintProblem final : public GcObject {
       BinaryOperator op, std::int64_t a, std::int64_t b) -> std::int64_t;
   // One bit: whether `a` is below `b`.
   [[nodiscard]] auto Below(TermId a, TermId b, bool is_signed) -> TermId;
-  [[nodiscard]] auto SizeOf(const RandomArray& array) const -> TermId;
+  [[nodiscard]] auto SizeOf(const RandomArray& array) -> TermId;
   // The first of `terms` that is an evaluation error, which an operation over
   // them is; none where each has a value.
   [[nodiscard]] auto Unevaluated(std::initializer_list<std::int64_t> terms)
@@ -1039,9 +1086,9 @@ class ConstraintProblem final : public GcObject {
   // that making and ending them is the call's work too. None for a
   // `rand_mode()`, which is no call of `randomize()`.
   std::optional<RandomizeCallUnderWay> under_way_;
-  // The run the call is made in, whose command line bounds how far a call
-  // counts solutions and to which a draw past that is reported.
+  // The run the call is made in, to which its warnings are reported.
   RuntimeEffects* runtime_;
+  RandomizeWork work_;
   base::SourceLocation written_at_;
   DrawRng* generator_;
   // What the call draws from: a generator split from `generator_` at the
@@ -1090,6 +1137,17 @@ class ConstraintProblem final : public GcObject {
     std::int64_t present;
   };
   std::vector<std::vector<UniqueMemberTerm>> unique_;
+  // Each membership: the term asked about, the values named so far that are
+  // numbers, whether it is one of the others, and the first term among all of
+  // these that has no value, which leaves the membership with none (LRM
+  // 18.5.12).
+  struct MembershipTerm {
+    std::int64_t of;
+    std::vector<ValueRange> numbers;
+    TermId is_other;
+    std::optional<std::int64_t> error;
+  };
+  std::vector<MembershipTerm> memberships_;
   std::vector<RandomArray> arrays_;
   std::unordered_map<const void*, std::size_t> array_at_;
   // The arrays whose elements the call chooses.
@@ -1104,7 +1162,7 @@ class ConstraintProblem final : public GcObject {
   std::vector<Assumption> assumed_;
   // The term standing for `term` in what is being stated: the value assumed of
   // it, or itself where none is.
-  [[nodiscard]] auto AsAssumed(std::int64_t term) const -> std::int64_t;
+  [[nodiscard]] auto AsAssumed(std::int64_t term) -> std::int64_t;
   // The random variables each computation of this statement reads, by their
   // index.
   std::vector<std::unordered_set<std::size_t>> computations_;
@@ -1119,6 +1177,8 @@ class ConstraintProblem final : public GcObject {
   // What the call's steps hold, from one statement to the next: values, and
   // the sizes of arrays; and the sizes found open in an earlier statement.
   std::unordered_set<RandomPart, RandomPart::Hash> held_;
+  // The held parts that nothing waited for, drawn ahead of what was.
+  std::vector<RandomPart> drawn_ahead_;
   std::unordered_set<RandomPart, RandomPart::Hash> opened_;
   // How many elements each array whose size the call may choose held before
   // the call grew it, which a size no constraint reads keeps (LRM 18.4).
@@ -1128,8 +1188,8 @@ class ConstraintProblem final : public GcObject {
   // The outermost arrays whose snapshot from before the call `undo_` holds, by
   // their storage.
   std::unordered_set<const void*> snapshotted_;
-  // The positions `randc` variables a step held took, which landing takes
-  // from their cycles.
+  // The positions `randc` variables a step held took, which the call takes from
+  // their cycles as it ends, whether it lands or fails.
   std::vector<std::pair<ConstraintCycle*, std::uint64_t>> held_cycles_;
   // The cycles whose constraints this call has compared with the last call's.
   std::unordered_set<const ConstraintCycle*> compared_cycles_;

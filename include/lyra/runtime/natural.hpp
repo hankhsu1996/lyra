@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <variant>
 #include <vector>
 
 #include "lyra/runtime/rng.hpp"
@@ -17,17 +18,29 @@ namespace lyra::runtime {
 class Natural {
  public:
   Natural() = default;
-  explicit Natural(std::uint64_t value);
+  explicit Natural(std::uint64_t value) : held_(value) {
+  }
   // The number whose words these are, least significant first.
   [[nodiscard]] static auto FromWords(std::span<const std::uint64_t> words)
       -> Natural;
 
   [[nodiscard]] auto IsZero() const -> bool {
-    return words_.empty();
+    return Words().empty();
   }
+  // The least significant first, with no zero word on top.
+  [[nodiscard]] auto Words() const -> std::span<const std::uint64_t> {
+    if (const std::uint64_t* word = std::get_if<std::uint64_t>(&held_)) {
+      return {word, *word == 0 ? std::size_t{0} : std::size_t{1}};
+    }
+    return *std::get_if<std::vector<std::uint64_t>>(&held_);
+  }
+  // How many bits write the number, none for zero.
+  [[nodiscard]] auto BitLength() const -> std::uint32_t;
   // The memory the number holds, itself included.
   [[nodiscard]] auto HeldBytes() const -> std::size_t {
-    return sizeof(Natural) + (words_.capacity() * sizeof(std::uint64_t));
+    const auto* words = std::get_if<std::vector<std::uint64_t>>(&held_);
+    return sizeof(Natural) +
+           (words == nullptr ? 0 : words->capacity() * sizeof(std::uint64_t));
   }
 
   [[nodiscard]] auto ShiftedLeft(std::uint32_t shift) const -> Natural;
@@ -47,11 +60,13 @@ class Natural {
       -> Natural;
 
  private:
-  [[nodiscard]] auto BitLength() const -> std::uint32_t;
-  void Trim();
+  // The number of `words`, whose top ones may be zero.
+  static auto Of(std::vector<std::uint64_t> words) -> Natural;
 
-  // Least significant first, with no zero word on top.
-  std::vector<std::uint64_t> words_;
+  // A number of one word is held here itself, since most counts are of few
+  // values and one is made for each value drawn. The words of a longer one,
+  // least significant first, end in one that is not zero.
+  std::variant<std::uint64_t, std::vector<std::uint64_t>> held_;
 };
 
 }  // namespace lyra::runtime

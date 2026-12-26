@@ -4,14 +4,18 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
+#include <unordered_map>
+#include <utility>
 #include <variant>
 #include <vector>
 
 #include "lyra/base/hash.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/base/overloaded.hpp"
+#include "lyra/runtime/value_set.hpp"
 #include "lyra/value/integral_words.hpp"
 
 namespace lyra::runtime {
@@ -24,6 +28,8 @@ using value::Signedness;
 
 // How many places a list's table of terms starts with, a power of two.
 constexpr std::size_t kFirstTableSize = 64;
+
+constexpr std::uint32_t kWordBits = 64;
 
 // The place a hash is looked for from in a table of `size` places, a power of
 // two. The terms of a run are alike but for numbers that follow each other, and
@@ -63,8 +69,23 @@ auto HashOf(const WideTerm& wide) -> std::size_t {
           [&](const HoldsPositionTerm& of) {
             base::HashCombine(seed, of.size.at);
             base::HashCombine(seed, of.position);
+          },
+          [&](const AmongTerm& of) {
+            base::HashCombine(seed, of.of.at);
+            base::HashCombine(seed, of.words);
+            base::HashCombine(seed, of.ranges);
           }},
       wide.term);
+  return seed;
+}
+
+auto HashOfRanges(TermId of, std::span<const std::uint64_t> bounds)
+    -> std::size_t {
+  std::size_t seed = of.at;
+  base::HashCombine(seed, bounds.size());
+  for (const std::uint64_t bound : bounds) {
+    base::HashCombine(seed, bound);
+  }
   return seed;
 }
 
@@ -207,27 +228,6 @@ void Apply(
   }
 }
 
-// Calls `visit` on each term `term` reads, in the order it names them.
-template <class Visit>
-void VisitOperands(const Term& term, const Visit& visit) {
-  std::visit(
-      Overloaded{
-          [](const ConstantTerm&) {}, [](const LeafTerm&) {},
-          [&](const UnaryTerm& of) { visit(of.a); },
-          [&](const BinaryTerm& of) {
-            visit(of.a);
-            visit(of.b);
-          },
-          [&](const SelectTerm& of) {
-            visit(of.condition);
-            visit(of.then_term);
-            visit(of.else_term);
-          },
-          [&](const SliceTerm& of) { visit(of.of); },
-          [&](const HoldsPositionTerm& of) { visit(of.size); }},
-      term);
-}
-
 [[noreturn]] void FailNoOperand() {
   throw InternalError(
       "ConstraintTerms: a term that reads no other is restated -- please "
@@ -277,7 +277,7 @@ auto ConstraintTerms::Find(std::size_t hash, const Same& same) const
   for (std::size_t at = FirstPlaceOf(hash, table_.size()); table_[at] != 0;
        at = (at + 1) & mask) {
     const TermId id{table_[at] - 1};
-    if (hashes_[id.at] == hash && same(id)) {
+    if (records_[id.at].hash == hash && same(id)) {
       return id;
     }
   }
@@ -293,20 +293,46 @@ void ConstraintTerms::Place(std::size_t hash, std::uint32_t entry) {
   table_[at] = entry;
 }
 
+ConstraintTerms::ConstraintTerms(TermList list) : list_(std::move(list)) {
+  for (std::uint32_t at = 0; at < list_.terms.size(); ++at) {
+    const TermId id{at};
+    // Entering a term may move the list, so what is entered is read first.
+    const WideTerm wide = list_[id];
+    // What names numbers is looked for by the numbers, wherever their words
+    // are.
+    if (const auto constant = list_.ConstantOf(wide)) {
+      Enter(HashOfWords(*constant, wide.width), id);
+    } else if (const auto* among = std::get_if<AmongTerm>(&wide.term)) {
+      Enter(HashOfRanges(among->of, list_.RangeWordsOf(*among)), id);
+    } else {
+      Enter(HashOf(wide), id);
+    }
+    if (std::holds_alternative<LeafTerm>(wide.term)) {
+      leaves_.push_back(id);
+    }
+  }
+}
+
 auto ConstraintTerms::Add(std::size_t hash, const WideTerm& term) -> TermId {
   const TermId id = list_.Add(term);
-  hashes_.push_back(hash);
-  finished_by_.push_back(0);
-  made_of_.push_back(id);
-  if (2 * hashes_.size() > table_.size()) {
+  Enter(hash, id);
+  return id;
+}
+
+void ConstraintTerms::Enter(std::size_t hash, TermId id) {
+  records_.push_back({.hash = hash, .finished_by = 0, .made = id});
+  if (2 * records_.size() > table_.size()) {
     table_.assign(std::max(kFirstTableSize, 2 * table_.size()), 0);
-    for (std::size_t i = 0; i < hashes_.size(); ++i) {
-      Place(hashes_[i], static_cast<std::uint32_t>(i + 1));
+    // As many terms as the table takes before it grows again.
+    const std::size_t taken = table_.size() / 2;
+    list_.terms.reserve(taken);
+    records_.reserve(taken);
+    for (std::size_t i = 0; i < records_.size(); ++i) {
+      Place(records_[i].hash, static_cast<std::uint32_t>(i + 1));
     }
   } else {
     Place(hash, id.at + 1);
   }
-  return id;
 }
 
 auto ConstraintTerms::Intern(const WideTerm& term) -> TermId {
@@ -341,15 +367,21 @@ auto ConstraintTerms::Constant(
 
 auto ConstraintTerms::Number(std::uint64_t value, std::uint32_t width)
     -> TermId {
-  std::vector<std::uint64_t> words(value::WordCountForBits(width), 0);
+  const std::span<std::uint64_t> words = ResultOf(width);
   words.front() = value & value::LowBits(width);
   return Constant(words, width);
+}
+
+auto ConstraintTerms::ResultOf(std::uint32_t width)
+    -> std::span<std::uint64_t> {
+  result_.assign(value::WordCountForBits(width), 0);
+  return result_;
 }
 
 auto ConstraintTerms::Negate(TermId a) -> TermId {
   const std::uint32_t width = WidthOf(a);
   if (const auto constant = ConstantOf(a)) {
-    std::vector<std::uint64_t> out(constant->size(), 0);
+    const std::span<std::uint64_t> out = ResultOf(width);
     value::Negate(
         IntegralView{.value = out, .unknown = {}, .width = width},
         Read(*constant, width));
@@ -363,7 +395,7 @@ auto ConstraintTerms::Negate(TermId a) -> TermId {
 auto ConstraintTerms::Not(TermId a) -> TermId {
   const std::uint32_t width = WidthOf(a);
   if (const auto constant = ConstantOf(a)) {
-    std::vector<std::uint64_t> out(constant->size(), 0);
+    const std::span<std::uint64_t> out = ResultOf(width);
     value::BitwiseNot(
         IntegralView{.value = out, .unknown = {}, .width = width},
         Read(*constant, width));
@@ -391,7 +423,7 @@ auto ConstraintTerms::SignExtend(TermId a, std::uint32_t width) -> TermId {
     return a;
   }
   if (const auto constant = ConstantOf(a)) {
-    std::vector<std::uint64_t> out(value::WordCountForBits(width), 0);
+    const std::span<std::uint64_t> out = ResultOf(width);
     value::Convert(
         IntegralView{.value = out, .unknown = {}, .width = width},
         Read(*constant, WidthOf(a), Signedness::kSigned));
@@ -413,6 +445,17 @@ auto ConstraintTerms::IsHeld(TermId id, bool truth) const -> bool {
 }
 
 auto ConstraintTerms::Binary(BinaryOperator op, TermId a, TermId b) -> TermId {
+  // Over single bits the two forms of an operation are one, stated one way, but
+  // a held operand decides only the logical one (LRM 18.5.12).
+  if (WidthOf(a) == 1 && WidthOf(b) == 1 && !ConstantOf(a).has_value() &&
+      !ConstantOf(b).has_value()) {
+    if (op == BinaryOperator::kAnd) {
+      return And(a, b);
+    }
+    if (op == BinaryOperator::kOr) {
+      return Or(a, b);
+    }
+  }
   // A held operand decides the operation, or leaves it to the other.
   if (op == BinaryOperator::kLogicalAnd || op == BinaryOperator::kLogicalOr) {
     const bool deciding = op == BinaryOperator::kLogicalOr;
@@ -429,7 +472,7 @@ auto ConstraintTerms::Binary(BinaryOperator op, TermId a, TermId b) -> TermId {
   const auto a_words = ConstantOf(a);
   const auto b_words = ConstantOf(b);
   if (a_words.has_value() && b_words.has_value()) {
-    std::vector<std::uint64_t> out(value::WordCountForBits(width), 0);
+    const std::span<std::uint64_t> out = ResultOf(width);
     Apply(
         op, *a_words, a_width, *b_words, b_width,
         IntegralView{.value = out, .unknown = {}, .width = width});
@@ -470,7 +513,7 @@ auto ConstraintTerms::Slice(TermId of, std::uint32_t first, std::uint32_t width)
     return of;
   }
   if (const auto constant = ConstantOf(of)) {
-    std::vector<std::uint64_t> out(value::WordCountForBits(width), 0);
+    const std::span<std::uint64_t> out = ResultOf(width);
     value::Extract(
         IntegralView{.value = out, .unknown = {}, .width = width},
         Read(*constant, WidthOf(of)), first);
@@ -506,36 +549,194 @@ auto ConstraintTerms::HoldsPosition(TermId size, std::uint32_t position)
        .width = 1});
 }
 
+auto ConstraintTerms::IsAmong(TermId of, const ValueSet& numbers) -> TermId {
+  const std::uint32_t width = WidthOf(of);
+  if (const auto constant = ConstantOf(of)) {
+    return Bool(numbers.Contains(constant->front()));
+  }
+  if (numbers.Single()) {
+    return Equal(of, Number(numbers.Least(), width));
+  }
+  std::vector<std::uint64_t> bounds;
+  bounds.reserve(2 * numbers.Ranges().size());
+  for (const ValueRange& range : numbers.Ranges()) {
+    bounds.push_back(range.low);
+    bounds.push_back(range.high);
+  }
+  const std::size_t hash = HashOfRanges(of, bounds);
+  if (const auto found = Find(hash, [&](TermId id) {
+        const auto* among = std::get_if<AmongTerm>(&list_[id].term);
+        return among != nullptr && among->of == of &&
+               std::ranges::equal(list_.RangeWordsOf(*among), bounds);
+      })) {
+    return *found;
+  }
+  const AmongTerm among{
+      .of = of,
+      .words = static_cast<std::uint32_t>(list_.words.size()),
+      .ranges = static_cast<std::uint32_t>(numbers.Ranges().size())};
+  list_.words.insert(list_.words.end(), bounds.begin(), bounds.end());
+  return Add(hash, {.term = among, .width = 1});
+}
+
+auto ConstraintTerms::NumbersOf(const AmongTerm& term) const -> ValueSet {
+  const std::span<const std::uint64_t> bounds = list_.RangeWordsOf(term);
+  std::vector<ValueRange> ranges;
+  ranges.reserve(term.ranges);
+  for (std::size_t i = 0; i < bounds.size(); i += 2) {
+    ranges.push_back({.low = bounds[i], .high = bounds[i + 1]});
+  }
+  return ValueSet(std::move(ranges));
+}
+
+auto ConstraintTerms::ComparisonsGathered(TermId condition) -> TermId {
+  std::unordered_map<std::uint32_t, TermId> gathered;
+  return ComparisonsGathered(condition, gathered);
+}
+
+auto ConstraintTerms::ComparisonsGathered(
+    TermId condition, std::unordered_map<std::uint32_t, TermId>& gathered)
+    -> TermId {
+  const Term& term = list_[condition].term;
+  if (const auto* negation = std::get_if<UnaryTerm>(&term);
+      negation != nullptr && negation->op == UnaryOperator::kNot &&
+      WidthOf(condition) == 1) {
+    return Not(ComparisonsGathered(negation->a, gathered));
+  }
+  const auto* joined = std::get_if<BinaryTerm>(&term);
+  if (joined == nullptr || (joined->op != BinaryOperator::kLogicalAnd &&
+                            joined->op != BinaryOperator::kLogicalOr)) {
+    return condition;
+  }
+  if (const auto known = gathered.find(condition.at); known != gathered.end()) {
+    return known->second;
+  }
+  const TermId out = RunGathered(condition, joined->op, gathered);
+  gathered.emplace(condition.at, out);
+  return out;
+}
+
+auto ConstraintTerms::RunGathered(
+    TermId run, BinaryOperator op,
+    std::unordered_map<std::uint32_t, TermId>& gathered) -> TermId {
+  // What the run joins, in the order it names them, each once.
+  ++walk_;
+  std::vector<TermId> joined;
+  std::vector<TermId> open{run};
+  while (!open.empty()) {
+    const TermId id = open.back();
+    open.pop_back();
+    if (records_[id.at].finished_by == walk_) {
+      continue;
+    }
+    records_[id.at].finished_by = walk_;
+    const auto* inner = std::get_if<BinaryTerm>(&list_[id].term);
+    if (inner != nullptr && inner->op == op) {
+      open.push_back(inner->b);
+      open.push_back(inner->a);
+    } else {
+      joined.push_back(id);
+    }
+  }
+
+  // One of the parts of the run made of them: a condition, or a value and the
+  // numbers it is compared with, which may be none.
+  struct Part {
+    TermId of;
+    std::optional<std::vector<ValueRange>> numbers;
+  };
+  std::vector<Part> parts;
+  std::unordered_map<std::uint32_t, std::size_t> part_of_value;
+  bool changed = false;
+  for (const TermId id : joined) {
+    const auto compared =
+        op == BinaryOperator::kLogicalOr ? NumbersCompared(id) : std::nullopt;
+    if (!compared.has_value()) {
+      const TermId condition = ComparisonsGathered(id, gathered);
+      changed = changed || condition != id;
+      parts.push_back({.of = condition, .numbers = std::nullopt});
+      continue;
+    }
+    const auto [at, added] =
+        part_of_value.try_emplace(compared->value.at, parts.size());
+    if (added) {
+      parts.push_back({.of = compared->value, .numbers = std::nullopt});
+    } else {
+      changed = true;
+    }
+    std::optional<std::vector<ValueRange>>& held = parts[at->second].numbers;
+    std::vector<ValueRange>& numbers =
+        held.has_value() ? *held : held.emplace();
+    const std::span<const ValueRange> more = compared->numbers.Ranges();
+    numbers.insert(numbers.end(), more.begin(), more.end());
+  }
+  if (!changed) {
+    return run;
+  }
+  TermId out = Bool(op == BinaryOperator::kLogicalAnd);
+  for (Part& part : parts) {
+    out = Binary(
+        op, out,
+        part.numbers.has_value()
+            ? IsAmong(part.of, ValueSet(*std::move(part.numbers)))
+            : part.of);
+  }
+  return out;
+}
+
+auto ConstraintTerms::NumbersCompared(TermId condition) const
+    -> std::optional<ComparedNumbers> {
+  if (const auto* among = std::get_if<AmongTerm>(&list_[condition].term)) {
+    return ComparedNumbers{.value = among->of, .numbers = NumbersOf(*among)};
+  }
+  const auto* compared = std::get_if<BinaryTerm>(&list_[condition].term);
+  if (compared == nullptr || compared->op != BinaryOperator::kEqual ||
+      WidthOf(compared->a) > kWordBits) {
+    return std::nullopt;
+  }
+  if (const auto number = ConstantOf(compared->b)) {
+    return ComparedNumbers{
+        .value = compared->a, .numbers = ValueSet::Of(number->front())};
+  }
+  if (const auto number = ConstantOf(compared->a)) {
+    return ComparedNumbers{
+        .value = compared->b, .numbers = ValueSet::Of(number->front())};
+  }
+  return std::nullopt;
+}
+
 template <class Finish>
 void ConstraintTerms::Walk(
     std::span<const TermId> roots, bool through_positions,
     const Finish& finish) {
   ++walk_;
-  std::vector<TermId> open;
-  std::vector<TermId> read;
+  std::vector<TermId>& open = open_;
+  open.clear();
   for (const TermId root : roots) {
     open.push_back(root);
     while (!open.empty()) {
       const TermId id = open.back();
-      if (finished_by_[id.at] == walk_) {
+      if (records_[id.at].finished_by == walk_) {
         open.pop_back();
         continue;
       }
-      read.clear();
+      const std::size_t below = open.size();
       if (through_positions ||
           !std::holds_alternative<HoldsPositionTerm>(list_[id].term)) {
         VisitOperands(list_[id].term, [&](TermId operand) {
-          if (finished_by_[operand.at] != walk_) {
-            read.push_back(operand);
+          if (records_[operand.at].finished_by != walk_) {
+            open.push_back(operand);
           }
         });
       }
-      if (read.empty()) {
+      if (open.size() == below) {
         open.pop_back();
-        finished_by_[id.at] = walk_;
+        records_[id.at].finished_by = walk_;
+        ++visited_;
         finish(id);
       } else {
-        open.insert(open.end(), read.rbegin(), read.rend());
+        // The operand named first is the next taken.
+        std::ranges::reverse(std::span(open).subspan(below));
       }
     }
   }
@@ -565,7 +766,7 @@ auto ConstraintTerms::LeavesNamed(std::span<const TermId> roots)
 }
 
 auto ConstraintTerms::Restated(const WideTerm& term) -> TermId {
-  const auto made = [&](TermId id) { return made_of_[id.at]; };
+  const auto made = [&](TermId id) { return records_[id.at].made; };
   return std::visit(
       Overloaded{
           [](const ConstantTerm&) -> TermId { FailNoOperand(); },
@@ -595,8 +796,24 @@ auto ConstraintTerms::Restated(const WideTerm& term) -> TermId {
           },
           [&](const HoldsPositionTerm& of) {
             return HoldsPosition(made(of.size), of.position);
+          },
+          [&](const AmongTerm& of) {
+            return IsAmong(made(of.of), NumbersOf(of));
           }},
       term.term);
+}
+
+template <class By>
+void ConstraintTerms::Restate(std::span<const TermId> roots, const By& by) {
+  Walk(roots, true, [&](TermId id) {
+    const WideTerm wide = list_[id];
+    bool same = true;
+    VisitOperands(wide.term, [&](TermId operand) {
+      same = same && records_[operand.at].made == operand;
+    });
+    const TermId made = by(id, same ? id : Restated(wide));
+    records_[id.at].made = made;
+  });
 }
 
 void ConstraintTerms::Substitute(
@@ -606,28 +823,36 @@ void ConstraintTerms::Substitute(
   for (const TermId* term : terms) {
     roots.push_back(*term);
   }
-  Walk(roots, true, [&](TermId id) {
-    const WideTerm wide = list_[id];
-    if (const auto* leaf = std::get_if<LeafTerm>(&wide.term)) {
-      const auto it = by.find(leaf->leaf);
-      made_of_[id.at] = it == by.end() ? id : it->second;
-      return;
+  Restate(roots, [&](TermId was, TermId restated) {
+    const auto* leaf = std::get_if<LeafTerm>(&list_[was].term);
+    if (leaf == nullptr) {
+      return restated;
     }
-    bool same = true;
-    VisitOperands(wide.term, [&](TermId operand) {
-      same = same && made_of_[operand.at] == operand;
-    });
-    made_of_[id.at] = same ? id : Restated(wide);
+    const auto it = by.find(leaf->leaf);
+    return it == by.end() ? restated : it->second;
   });
   for (TermId* term : terms) {
-    *term = made_of_[term->at];
+    *term = records_[term->at].made;
   }
+}
+
+auto ConstraintTerms::Rewritten(
+    std::span<const TermId> roots,
+    const std::function<TermId(TermId was, TermId restated)>& by)
+    -> std::vector<TermId> {
+  Restate(roots, by);
+  std::vector<TermId> out;
+  out.reserve(roots.size());
+  for (const TermId root : roots) {
+    out.push_back(records_[root.at].made);
+  }
+  return out;
 }
 
 auto ConstraintTerms::Numbered(std::span<const TermId> roots) -> NumberedTerms {
   NumberedTerms numbered;
   std::uint32_t leaves = 0;
-  const auto made = [&](TermId id) { return made_of_[id.at]; };
+  const auto made = [&](TermId id) { return records_[id.at].made; };
   Walk(roots, true, [&](TermId id) {
     const WideTerm& wide = list_[id];
     const Term term = std::visit(
@@ -663,9 +888,22 @@ auto ConstraintTerms::Numbered(std::span<const TermId> roots) -> NumberedTerms {
             [&](const HoldsPositionTerm& of) -> Term {
               return HoldsPositionTerm{
                   .size = made(of.size), .position = of.position};
+            },
+            [&](const AmongTerm& of) -> Term {
+              const std::span<const std::uint64_t> bounds =
+                  list_.RangeWordsOf(of);
+              const AmongTerm among{
+                  .of = made(of.of),
+                  .words =
+                      static_cast<std::uint32_t>(numbered.list.words.size()),
+                  .ranges = of.ranges};
+              numbered.list.words.insert(
+                  numbered.list.words.end(), bounds.begin(), bounds.end());
+              return among;
             }},
         wide.term);
-    made_of_[id.at] = numbered.list.Add({.term = term, .width = wide.width});
+    records_[id.at].made =
+        numbered.list.Add({.term = term, .width = wide.width});
   });
   numbered.roots.reserve(roots.size());
   for (const TermId root : roots) {

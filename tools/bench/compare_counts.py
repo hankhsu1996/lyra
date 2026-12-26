@@ -11,7 +11,8 @@ A measurement is marked where it moved by `MARK_PERCENT` or more, or where base
 counted it and head could not. A corpus case whose own two counts disagree by
 too much to resolve that has no count, so a mark is never a count's
 disagreement with itself. A corpus case that moved by less is listed only in
-the collapsed table.
+the collapsed table. One counted at different amounts of work on the two sides
+has no change, and is listed apart.
 
 Each design's build is also split by the stages of `BUILD_STAGES`, and each
 randomizing case's call by those of `RANDOMIZE_STAGES`, each in a collapsed
@@ -85,10 +86,22 @@ def counted(result: dict | None) -> bool:
     return result is not None and result["status"] == STATUS_OK
 
 
+def amounts(result: dict) -> list[int]:
+    """The amounts of work a result was counted at."""
+    return [amount for amount, _ in result["readings"]]
+
+
+def comparable(base: dict | None, head: dict | None) -> bool:
+    """Whether both sides were counted, at the same amounts of work: what a
+    unit costs may follow which unit it is, so counts taken at different
+    amounts are not of the same thing."""
+    return (counted(base) and counted(head)
+            and amounts(base) == amounts(head))
+
+
 def change_percent(base: dict | None, head: dict | None) -> float | None:
-    """How far head moved from base, or None where either has no count."""
-    if (not counted(base) or not counted(head)
-            or base["instructions_per_unit"] <= 0.0):
+    """How far head moved from base, or None where the two do not compare."""
+    if not comparable(base, head) or base["instructions_per_unit"] <= 0.0:
         return None
     return (head["instructions_per_unit"] / base["instructions_per_unit"]
             - 1.0) * 100.0
@@ -140,7 +153,7 @@ def stage_rows(
         b, h = base.get(key), head.get(key)
         if key[1] != measure or (h or b)["family"] != family:
             continue
-        factors = stage_factors(b, h) if counted(b) and counted(h) else {}
+        factors = stage_factors(b, h) if comparable(b, h) else {}
         split = h.get("stages", {}) if counted(h) else None
         for stage in split_rows:
             if split is not None and stage not in split:
@@ -255,6 +268,22 @@ def main() -> None:
         print_table(header.format("Case", "Stage"), call_stages)
         print()
         print("</details>")
+
+    apart = [
+        (key, base[key], h) for key, h in sorted(head.items())
+        if counted(base.get(key)) and counted(h)
+        and not comparable(base[key], h)
+    ]
+    if apart:
+        print()
+        print("### Counted at different amounts")
+        print()
+        print("These have no change to show. Count head with `--amounts` and "
+              "base's file.")
+        print()
+        for (case, measure, backend), b, h in apart:
+            print(f"- **{case}/{measure}/{backend}**: base at {amounts(b)}, "
+                  f"head at {amounts(h)}")
 
     failed = [
         (key, r) for key, r in sorted(head.items())

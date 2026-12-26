@@ -33,6 +33,57 @@ TEST(NaturalTest, ArithmeticCarriesAcrossWords) {
   EXPECT_TRUE(Natural{3} < Natural{5});
 }
 
+// A number is one number however it was come to, on both sides of where it
+// outgrows a word: a sum, a product and a shift that just fit or just do not,
+// and a difference and a taking of low bits that leave a word of a longer one.
+TEST(NaturalTest, ANumberIsTheSameHoweverItWasComeTo) {
+  constexpr std::uint64_t kGreatest = ~std::uint64_t{0};
+  constexpr std::uint64_t kHalf = std::uint64_t{1} << 63U;
+  const Natural greatest{kGreatest};
+  const std::array<std::uint64_t, 2> past{0, 1};
+
+  EXPECT_EQ(Natural{kHalf} + Natural{kHalf - 1}, greatest);
+  EXPECT_EQ(Natural{kHalf} + Natural{kHalf}, Natural::FromWords(past));
+  EXPECT_EQ(
+      Natural{1U << 31U} * Natural{std::uint64_t{1} << 32U}, Natural{kHalf});
+  EXPECT_EQ(
+      Natural{std::uint64_t{1} << 32U} * Natural{std::uint64_t{1} << 32U},
+      Natural::FromWords(past));
+  EXPECT_EQ(Natural{1}.ShiftedLeft(63), Natural{kHalf});
+  EXPECT_EQ(Natural{1}.ShiftedLeft(64), Natural::FromWords(past));
+  EXPECT_EQ(
+      Natural{3}.ShiftedLeft(63), Natural{kHalf} + Natural::FromWords(past));
+  EXPECT_EQ(Natural{}.ShiftedLeft(200), Natural{});
+
+  EXPECT_EQ(Natural::FromWords(past) - Natural{1}, greatest);
+  EXPECT_EQ(Natural::FromWords(past) - Natural::FromWords(past), Natural{});
+  Natural low = Natural::FromWords(past);
+  EXPECT_EQ(low.TakeLowBits(1), std::vector<bool>{false});
+  EXPECT_EQ(low, Natural{kHalf});
+
+  EXPECT_TRUE(greatest < Natural::FromWords(past));
+  EXPECT_EQ(greatest.BitLength(), 64U);
+  EXPECT_EQ(Natural::FromWords(past).BitLength(), 65U);
+  EXPECT_EQ(greatest.Words().size(), 1U);
+  EXPECT_TRUE(Natural{0}.Words().empty());
+}
+
+// A draw below a bound of one word reaches every number below it and no other,
+// the bound a power of two, one more than one, and one.
+TEST(NaturalTest, ADrawBelowASmallBoundReachesEachNumber) {
+  DrawRng rng{RandomSeed{5}};
+  for (const std::uint64_t bound : {1U, 8U, 9U}) {
+    std::vector<bool> reached(bound, false);
+    for (int i = 0; i < 400; ++i) {
+      const Natural drawn = Natural::DrawBelow(rng, Natural{bound});
+      const std::uint64_t number = drawn.IsZero() ? 0 : drawn.Words().front();
+      ASSERT_LT(number, bound);
+      reached[number] = true;
+    }
+    EXPECT_EQ(reached, std::vector<bool>(bound, true));
+  }
+}
+
 // Bits taken off the bottom come back least significant first and leave the
 // rest shifted down, across a word boundary as within one.
 TEST(NaturalTest, LowBitsComeOffAcrossAWord) {

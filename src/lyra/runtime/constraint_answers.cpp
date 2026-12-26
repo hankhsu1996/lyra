@@ -16,10 +16,11 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/constraint_bits.hpp"
 #include "lyra/runtime/constraint_circuit.hpp"
-#include "lyra/runtime/constraint_sampler.hpp"
 #include "lyra/runtime/constraint_sat.hpp"
 #include "lyra/runtime/constraint_term.hpp"
+#include "lyra/runtime/counted_solutions.hpp"
 #include "lyra/runtime/natural.hpp"
+#include "lyra/runtime/randomize_work.hpp"
 #include "lyra/runtime/rng.hpp"
 #include "lyra/value/integral_words.hpp"
 
@@ -33,7 +34,7 @@ constexpr std::size_t kKeptBytes = std::size_t{64} << 20U;
 
 // What a question asks of the terms after its conditions.
 struct AskDistribution {
-  std::size_t node_budget;
+  QuestionBudget budget;
 
   auto operator==(const AskDistribution&) const -> bool = default;
 };
@@ -70,7 +71,8 @@ struct Question {
       std::visit(
           Overloaded{
               [&](const AskDistribution& of) {
-                base::HashCombine(seed, of.node_budget);
+                base::HashCombine(seed, of.budget.nodes);
+                base::HashCombine(seed, of.budget.work);
               },
               [&](const AskValues& of) { base::HashCombine(seed, of.limit); },
               [](const AskPossible&) {}, [](const AskKept&) {},
@@ -138,11 +140,6 @@ class AskedBits {
     }
     return values;
   }
-  [[nodiscard]] auto HeldBytes() const -> std::size_t {
-    return (inputs_.size() * sizeof(std::uint32_t)) +
-           (widths_.size() * sizeof(std::size_t)) +
-           (bits_.size() * sizeof(Bit));
-  }
 
  private:
   // The input at a place, or false where it is none's, read inverted or not.
@@ -158,8 +155,7 @@ class AskedBits {
 };
 
 struct DistributionAnswer {
-  AskedBits asked;
-  ConstraintSampler sampler;
+  CountedSolutions solutions;
 };
 struct ValuesAnswer {
   std::optional<std::vector<std::vector<TermValue>>> values;
@@ -190,7 +186,7 @@ auto BytesOf(const Answer& answer) -> std::size_t {
          std::visit(
              Overloaded{
                  [](const DistributionAnswer& of) {
-                   return of.asked.HeldBytes() + of.sampler.HeldBytes();
+                   return of.solutions.HeldBytes();
                  },
                  [](const ValuesAnswer& of) {
                    std::size_t bytes = 0;
@@ -216,52 +212,54 @@ auto BytesOf(const Answer& answer) -> std::size_t {
 }
 
 auto BytesOf(const Question& question) -> std::size_t {
-  const NumberedTerms& text = question.text;
-  return sizeof(Question) + (text.list.terms.size() * sizeof(WideTerm)) +
-         (text.list.words.size() * sizeof(std::uint64_t)) +
-         (text.roots.size() * sizeof(TermId));
+  return sizeof(Question) + question.text.HeldBytes();
 }
 
-// The answer to `question`, which follows from its text alone.
-auto ComputeAnswer(const Question& question) -> Answer {
+// The bits of a question's terms, and a search over them where its conditions
+// hold.
+struct QuestionInBits {
   ConstraintCircuit circuit;
-  const std::vector<CircuitBits> bits = BitsOf(question.text.list, circuit);
   std::vector<CircuitLiteral> conditions;
   std::vector<CircuitBits> asked;
-  for (std::size_t i = 0; i < question.text.roots.size(); ++i) {
-    const CircuitBits& root = bits[question.text.roots[i].at];
-    if (i < question.conditions) {
-      conditions.push_back(root.front());
-    } else {
-      asked.push_back(root);
+
+  QuestionInBits(const Question& question, RandomizeWork& work) {
+    const std::vector<CircuitBits> bits = BitsOf(question.text.list, circuit);
+    work.Spend(circuit.CostOfMaking());
+    for (std::size_t i = 0; i < question.text.roots.size(); ++i) {
+      const CircuitBits& root = bits[question.text.roots[i].at];
+      if (i < question.conditions) {
+        conditions.push_back(root.front());
+      } else {
+        asked.push_back(root);
+      }
     }
   }
-  const auto require_conditions = [&](ConstraintSat& sat) {
+
+  void RequireConditions(ConstraintSat& sat) const {
     for (const CircuitLiteral condition : conditions) {
       sat.Require(condition);
     }
-  };
+  }
+};
+
+// The answer to `question`, which follows from its text alone, and so does what
+// working it out spends of `work`.
+auto ComputeAnswer(const Question& question, RandomizeWork& work) -> Answer {
   return std::visit(
       Overloaded{
           [&](const AskDistribution& of) -> Answer {
-            AskedBits inputs(circuit, asked);
-            CircuitLiteral all = kTrueLiteral;
-            for (const CircuitLiteral condition : conditions) {
-              all = circuit.And(all, condition);
-            }
-            ConstraintSampler sampler(
-                circuit, circuit.And(all, inputs.Tie()), inputs.Inputs(),
-                of.node_budget);
             return DistributionAnswer{
-                .asked = std::move(inputs), .sampler = std::move(sampler)};
+                .solutions = CountedSolutions(
+                    question.text, question.conditions, of.budget, work)};
           },
           [&](const AskValues& of) -> Answer {
-            const AskedBits inputs(circuit, asked);
-            ConstraintSat sat(circuit);
-            require_conditions(sat);
+            QuestionInBits in_bits(question, work);
+            const AskedBits inputs(in_bits.circuit, in_bits.asked);
+            ConstraintSat sat(in_bits.circuit, work);
+            in_bits.RequireConditions(sat);
             sat.Require(inputs.Tie());
             const std::optional<std::vector<std::vector<bool>>> listed =
-                std::move(sat).Answers(inputs.Inputs(), of.limit);
+                std::move(sat).Answers(inputs.Inputs(), of.limit, work.Left());
             if (!listed.has_value()) {
               return ValuesAnswer{.values = std::nullopt};
             }
@@ -273,24 +271,34 @@ auto ComputeAnswer(const Question& question) -> Answer {
             return ValuesAnswer{.values = std::move(values)};
           },
           [&](const AskPossible&) -> Answer {
-            ConstraintSat sat(circuit);
-            require_conditions(sat);
+            if (auto found = PossibleBySearch(
+                    question.text, question.conditions, work)) {
+              return PossibleAnswer{.possible = *std::move(found)};
+            }
+            const QuestionInBits in_bits(question, work);
+            ConstraintSat sat(in_bits.circuit, work);
+            in_bits.RequireConditions(sat);
             std::vector<bool> possible;
-            possible.reserve(asked.size());
-            for (const CircuitBits& candidate : asked) {
+            possible.reserve(in_bits.asked.size());
+            for (const CircuitBits& candidate : in_bits.asked) {
               possible.push_back(sat.Satisfiable(candidate));
             }
             return PossibleAnswer{.possible = std::move(possible)};
           },
           [&](const AskKept&) -> Answer {
-            ConstraintSat sat(circuit);
-            require_conditions(sat);
+            if (auto found =
+                    KeptBySearch(question.text, question.conditions, work)) {
+              return KeptAnswer{.kept = std::move(found->each)};
+            }
+            const QuestionInBits in_bits(question, work);
+            ConstraintSat sat(in_bits.circuit, work);
+            in_bits.RequireConditions(sat);
             if (!sat.Satisfiable({})) {
               return KeptAnswer{.kept = std::nullopt};
             }
             std::vector<bool> kept;
-            kept.reserve(asked.size());
-            for (const CircuitBits& candidate : asked) {
+            kept.reserve(in_bits.asked.size());
+            for (const CircuitBits& candidate : in_bits.asked) {
               kept.push_back(sat.Satisfiable(candidate));
               if (kept.back()) {
                 sat.Require(candidate.front());
@@ -299,14 +307,19 @@ auto ComputeAnswer(const Question& question) -> Answer {
             return KeptAnswer{.kept = std::move(kept)};
           },
           [&](const AskLargest&) -> Answer {
-            ConstraintSat sat(circuit);
-            require_conditions(sat);
+            if (auto found =
+                    LargestBySearch(question.text, question.conditions, work)) {
+              return LargestAnswer{.largest = std::move(found->each)};
+            }
+            const QuestionInBits in_bits(question, work);
+            ConstraintSat sat(in_bits.circuit, work);
+            in_bits.RequireConditions(sat);
             if (!sat.Satisfiable({})) {
               return LargestAnswer{.largest = std::nullopt};
             }
             std::vector<std::uint64_t> largest;
-            largest.reserve(asked.size());
-            for (const CircuitBits& number : asked) {
+            largest.reserve(in_bits.asked.size());
+            for (const CircuitBits& number : in_bits.asked) {
               // Each bit from the highest down is one where it can be beside
               // those above it.
               std::vector<CircuitLiteral> held;
@@ -327,23 +340,28 @@ auto ComputeAnswer(const Question& question) -> Answer {
 }
 
 // The answers worked out so far, by their questions. Whether one is kept never
-// changes what a call does, since working it out again gives the same.
+// changes what a call does, since working it out again gives the same, and one
+// that is kept spends what working it out did.
 class AnswerStore {
  public:
-  auto Find(Question question) -> std::shared_ptr<const Answer> {
+  auto Find(Question question, RandomizeWork& work)
+      -> std::shared_ptr<const Answer> {
     {
       const std::scoped_lock lock(mutex_);
       if (const auto it = entries_.find(question); it != entries_.end()) {
+        work.Spend(it->second.cost);
         recency_.splice(recency_.begin(), recency_, it->second.recency);
         return it->second.answer;
       }
     }
-    auto answer = std::make_shared<const Answer>(ComputeAnswer(question));
+    const std::size_t before = work.Spent();
+    auto answer = std::make_shared<const Answer>(ComputeAnswer(question, work));
+    const std::size_t cost = work.Spent() - before;
     const std::size_t bytes = BytesOf(question) + BytesOf(*answer);
     const std::scoped_lock lock(mutex_);
     const auto [entry, added] = entries_.try_emplace(
         std::move(question),
-        Entry{.answer = answer, .bytes = bytes, .recency = {}});
+        Entry{.answer = answer, .cost = cost, .bytes = bytes, .recency = {}});
     if (!added) {
       return entry->second.answer;
     }
@@ -362,6 +380,8 @@ class AnswerStore {
  private:
   struct Entry {
     std::shared_ptr<const Answer> answer;
+    // What working it out spent.
+    std::size_t cost;
     std::size_t bytes;
     std::list<const Question*>::iterator recency;
   };
@@ -376,7 +396,8 @@ class AnswerStore {
 // The answer to `ask` about `asked` where every one of `conditions` holds.
 auto AnswerTo(
     ConstraintTerms& terms, std::span<const TermId> conditions,
-    std::span<const TermId> asked, Ask ask) -> std::shared_ptr<const Answer> {
+    std::span<const TermId> asked, Ask ask, RandomizeWork& work)
+    -> std::shared_ptr<const Answer> {
   static AnswerStore& store = *new AnswerStore();
   // A condition that holds whatever is chosen is no part of what is asked.
   std::vector<TermId> roots;
@@ -388,65 +409,74 @@ auto AnswerTo(
   }
   const std::size_t stated = roots.size();
   roots.insert(roots.end(), asked.begin(), asked.end());
-  return store.Find(
-      {.text = terms.Numbered(roots), .conditions = stated, .ask = ask});
+  Question question{
+      .text = terms.Numbered(roots), .conditions = stated, .ask = ask};
+  work.Spend(1 + question.text.list.terms.size());
+  return store.Find(std::move(question), work);
 }
 
 }  // namespace
 
 auto DrawValues(
     ConstraintTerms& terms, std::span<const TermId> conditions,
-    std::span<const TermId> asked, std::size_t node_budget, DrawRng& rng)
-    -> std::optional<std::vector<TermValue>> {
+    std::span<const TermId> asked, RandomizeWork& work, DrawRng& rng)
+    -> std::optional<DrawnValues> {
   const std::shared_ptr<const Answer> answer = AnswerTo(
-      terms, conditions, asked, AskDistribution{.node_budget = node_budget});
-  const auto& distribution = std::get<DistributionAnswer>(*answer);
-  return distribution.sampler.Draw(rng).transform(
-      [&](const std::vector<bool>& held) {
-        return distribution.asked.ValuesOf(held);
-      });
+      terms, conditions, asked, AskDistribution{.budget = work.NextQuestion()},
+      work);
+  const CountedSolutions& solutions =
+      std::get<DistributionAnswer>(*answer).solutions;
+  std::optional<std::vector<TermValue>> values = solutions.Draw(rng, work);
+  if (!values.has_value()) {
+    return std::nullopt;
+  }
+  return DrawnValues{
+      .values = *std::move(values), .uniform = solutions.Uniform()};
 }
 
 auto CountValues(
     ConstraintTerms& terms, std::span<const TermId> conditions,
-    std::span<const TermId> asked, std::size_t node_budget)
+    std::span<const TermId> asked, RandomizeWork& work)
     -> std::optional<Natural> {
   const std::shared_ptr<const Answer> answer = AnswerTo(
-      terms, conditions, asked, AskDistribution{.node_budget = node_budget});
-  return std::get<DistributionAnswer>(*answer).sampler.Count();
+      terms, conditions, asked, AskDistribution{.budget = work.NextQuestion()},
+      work);
+  return std::get<DistributionAnswer>(*answer).solutions.Count();
 }
 
 auto ValuesUpTo(
     ConstraintTerms& terms, std::span<const TermId> conditions,
-    std::span<const TermId> asked, std::size_t limit)
+    std::span<const TermId> asked, std::size_t limit, RandomizeWork& work)
     -> std::optional<std::vector<std::vector<TermValue>>> {
   const std::shared_ptr<const Answer> answer =
-      AnswerTo(terms, conditions, asked, AskValues{.limit = limit});
+      AnswerTo(terms, conditions, asked, AskValues{.limit = limit}, work);
   return std::get<ValuesAnswer>(*answer).values;
 }
 
 auto PossibleAmong(
     ConstraintTerms& terms, std::span<const TermId> conditions,
-    std::span<const TermId> candidates) -> std::vector<bool> {
+    std::span<const TermId> candidates, RandomizeWork& work)
+    -> std::vector<bool> {
   const std::shared_ptr<const Answer> answer =
-      AnswerTo(terms, conditions, candidates, AskPossible{});
+      AnswerTo(terms, conditions, candidates, AskPossible{}, work);
   return std::get<PossibleAnswer>(*answer).possible;
 }
 
 auto KeptAmong(
     ConstraintTerms& terms, std::span<const TermId> conditions,
-    std::span<const TermId> ranked) -> std::optional<std::vector<bool>> {
+    std::span<const TermId> ranked, RandomizeWork& work)
+    -> std::optional<std::vector<bool>> {
   const std::shared_ptr<const Answer> answer =
-      AnswerTo(terms, conditions, ranked, AskKept{});
+      AnswerTo(terms, conditions, ranked, AskKept{}, work);
   return std::get<KeptAnswer>(*answer).kept;
 }
 
 auto LargestOfEach(
     ConstraintTerms& terms, std::span<const TermId> conditions,
-    std::span<const TermId> numbers)
+    std::span<const TermId> numbers, RandomizeWork& work)
     -> std::optional<std::vector<std::uint64_t>> {
   const std::shared_ptr<const Answer> answer =
-      AnswerTo(terms, conditions, numbers, AskLargest{});
+      AnswerTo(terms, conditions, numbers, AskLargest{}, work);
   return std::get<LargestAnswer>(*answer).largest;
 }
 

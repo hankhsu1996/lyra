@@ -2911,6 +2911,24 @@ auto lyra_rt_constraint_reverse_blocks(
       Read<ObjectRef>(problem), a, block);
 }
 
+auto lyra_rt_constraint_membership(const void* problem, std::int64_t of)
+    -> std::int64_t {
+  return lyra::runtime::ConstraintMembership(Read<ObjectRef>(problem), of);
+}
+
+void lyra_rt_constraint_membership_value(
+    const void* problem, std::int64_t membership, std::int64_t value,
+    std::int64_t present) {
+  lyra::runtime::ConstraintMembershipValue(
+      Read<ObjectRef>(problem), membership, value, present);
+}
+
+auto lyra_rt_constraint_membership_holds(
+    const void* problem, std::int64_t membership) -> std::int64_t {
+  return lyra::runtime::ConstraintMembershipHolds(
+      Read<ObjectRef>(problem), membership);
+}
+
 auto lyra_rt_constraint_chooses(const void* problem, std::int64_t term)
     -> bool {
   return lyra::runtime::ConstraintChooses(Read<ObjectRef>(problem), term);

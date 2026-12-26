@@ -136,11 +136,12 @@ class ConstraintCircuit {
   [[nodiscard]] auto ConjunctsOf(CircuitLiteral condition) const
       -> std::vector<CircuitLiteral>;
 
-  // The value of each of `bits` where input `i` holds `inputs[i]`, which costs
-  // the gates they read.
-  [[nodiscard]] auto Evaluate(
-      const CircuitBits& bits, const std::vector<bool>& inputs) const
-      -> std::vector<bool>;
+  // What making it cost, or making another of all it holds, as visits of a term
+  // of a constraint.
+  [[nodiscard]] auto CostOfMaking() const -> std::size_t {
+    constexpr std::size_t kNodesToAVisit = 4;
+    return nodes_.size() / kNodesToAVisit;
+  }
 
   // About how many bytes the circuit holds.
   [[nodiscard]] auto HeldBytes() const -> std::size_t;
@@ -162,6 +163,32 @@ class ConstraintCircuit {
   std::vector<Node> nodes_;
   std::vector<std::uint32_t> input_nodes_;
   std::unordered_map<std::uint64_t, std::uint32_t> gates_;
+};
+
+// Some bits of a circuit as a function of its inputs, holding only the gates
+// they read, so that it can be worked out again and again and needs the circuit
+// no more.
+class CircuitFunction {
+ public:
+  CircuitFunction(const ConstraintCircuit& circuit, const CircuitBits& bits);
+
+  // The value of each bit where input `i` of the circuit holds `inputs[i]`.
+  [[nodiscard]] auto At(const std::vector<bool>& inputs) const
+      -> std::vector<bool>;
+  // What working it out once costs, as visits of a term of a constraint.
+  [[nodiscard]] auto CostOfOnce() const -> std::size_t {
+    constexpr std::size_t kGatesToAVisit = 128;
+    return gates_.size() / kGatesToAVisit;
+  }
+  // About how many bytes it holds.
+  [[nodiscard]] auto HeldBytes() const -> std::size_t;
+
+ private:
+  // Literals over the constant false, then the inputs read, then the gates,
+  // each gate after those it reads.
+  std::vector<std::uint32_t> inputs_;
+  std::vector<std::pair<CircuitLiteral, CircuitLiteral>> gates_;
+  CircuitBits bits_;
 };
 
 }  // namespace lyra::runtime

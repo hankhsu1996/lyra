@@ -1,5 +1,7 @@
 #include "lyra/runtime/constraint_bits.hpp"
 
+#include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -10,6 +12,8 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/constraint_circuit.hpp"
 #include "lyra/runtime/constraint_term.hpp"
+#include "lyra/runtime/value_set.hpp"
+#include "lyra/value/integral_words.hpp"
 
 namespace lyra::runtime {
 
@@ -90,10 +94,73 @@ auto UnaryBits(
   throw InternalError("UnaryBits: unknown operator");
 }
 
+// Whether `a` lies in one of the ranges whose least and greatest numbers are
+// `bounds` in turn.
+auto IsInRanges(
+    ConstraintCircuit& c, const CircuitBits& a,
+    std::span<const std::uint64_t> bounds) -> CircuitLiteral {
+  const auto width = static_cast<std::uint32_t>(a.size());
+  CircuitLiteral any = kFalseLiteral;
+  for (std::size_t i = 0; i < bounds.size(); i += 2) {
+    const CircuitBits low = ConstantBits(bounds.subspan(i, 1), width);
+    const CircuitBits high = ConstantBits(bounds.subspan(i + 1, 1), width);
+    const CircuitLiteral within = bounds[i] == bounds[i + 1]
+                                      ? c.Equal(a, low)
+                                      : c.And(
+                                            c.Less(a, low, false).Negated(),
+                                            c.Less(high, a, false).Negated());
+    any = c.Or(any, within);
+  }
+  return any;
+}
+
 }  // namespace
+
+auto LeafBits::Extended(std::uint64_t low, std::uint32_t width) const
+    -> std::uint64_t {
+  const bool negative =
+      sign_extended && chosen != 0 && ((low >> (chosen - 1)) & 1U) != 0;
+  return negative ? low | (value::LowBits(width) & ~value::LowBits(chosen))
+                  : low;
+}
+
+auto FewestBits(const ValueSet& numbers, std::uint32_t width) -> LeafBits {
+  const LeafBits as_unsigned{
+      .chosen = static_cast<std::uint32_t>(std::bit_width(numbers.Greatest())),
+      .sign_extended = false};
+  // A number whose highest bit is set is as long, below zero, as what it lacks
+  // of all ones.
+  const std::uint64_t ones = value::LowBits(width);
+  const std::uint64_t positive = ones >> 1U;
+  std::uint64_t longest = 0;
+  for (const ValueRange& range : numbers.Ranges()) {
+    if (range.low <= positive) {
+      longest |= std::min(range.high, positive);
+    }
+    if (range.high > positive) {
+      longest |= ones - std::max(range.low, positive + 1);
+    }
+  }
+  const LeafBits as_signed{
+      .chosen = static_cast<std::uint32_t>(std::bit_width(longest)) + 1,
+      .sign_extended = true};
+  return as_signed.chosen < as_unsigned.chosen ? as_signed : as_unsigned;
+}
 
 auto BitsOf(const TermList& list, ConstraintCircuit& circuit)
     -> std::vector<CircuitBits> {
+  std::vector<LeafBits> leaves;
+  for (const WideTerm& wide : list.terms) {
+    if (std::holds_alternative<LeafTerm>(wide.term)) {
+      leaves.push_back({.chosen = wide.width, .sign_extended = false});
+    }
+  }
+  return BitsOf(list, circuit, leaves);
+}
+
+auto BitsOf(
+    const TermList& list, ConstraintCircuit& circuit,
+    std::span<const LeafBits> leaves) -> std::vector<CircuitBits> {
   std::vector<CircuitBits> bits;
   bits.reserve(list.terms.size());
   const auto of = [&](TermId id) -> const CircuitBits& { return bits[id.at]; };
@@ -105,13 +172,15 @@ auto BitsOf(const TermList& list, ConstraintCircuit& circuit)
                 [&](const ConstantTerm&) {
                   return ConstantBits(*list.ConstantOf(wide), width);
                 },
-                [&](const LeafTerm&) {
+                [&](const LeafTerm& term) {
+                  const auto [chosen, sign_extended] = leaves[term.leaf.at];
                   CircuitBits inputs;
                   inputs.reserve(width);
-                  for (std::uint32_t i = 0; i < width; ++i) {
+                  for (std::uint32_t i = 0; i < chosen; ++i) {
                     inputs.push_back(circuit.Input());
                   }
-                  return inputs;
+                  return ConstraintCircuit::Resize(
+                      inputs, width, sign_extended);
                 },
                 [&](const UnaryTerm& term) {
                   return UnaryBits(circuit, term.op, of(term.a), width);
@@ -138,6 +207,10 @@ auto BitsOf(const TermList& list, ConstraintCircuit& circuit)
                           std::span(&position, 1),
                           static_cast<std::uint32_t>(size.size())),
                       size, false)};
+                },
+                [&](const AmongTerm& term) {
+                  return CircuitBits{IsInRanges(
+                      circuit, of(term.of), list.RangeWordsOf(term))};
                 }},
             wide.term));
   }

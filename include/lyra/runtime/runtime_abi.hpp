@@ -548,6 +548,13 @@ auto lyra_rt_constraint_slice(
     std::int64_t bits) -> std::int64_t;
 auto lyra_rt_constraint_reverse_blocks(
     const void* problem, std::int64_t a, std::int64_t block) -> std::int64_t;
+auto lyra_rt_constraint_membership(const void* problem, std::int64_t of)
+    -> std::int64_t;
+void lyra_rt_constraint_membership_value(
+    const void* problem, std::int64_t membership, std::int64_t value,
+    std::int64_t present);
+auto lyra_rt_constraint_membership_holds(
+    const void* problem, std::int64_t membership) -> std::int64_t;
 auto lyra_rt_constraint_chooses(const void* problem, std::int64_t term) -> bool;
 auto lyra_rt_constraint_held_value(const void* problem, std::int64_t term)
     -> std::int64_t;

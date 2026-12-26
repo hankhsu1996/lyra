@@ -55,5 +55,8 @@ cc_library(
         "st",
         "util",
     ],
+    # A manager otherwise starts by clearing a queue of nodes to let go, sized
+    # by the memory it may take, and every manager here keeps all its nodes.
+    local_defines = ["DD_NO_DEATH_ROW"],
     visibility = ["//visibility:public"],
 )

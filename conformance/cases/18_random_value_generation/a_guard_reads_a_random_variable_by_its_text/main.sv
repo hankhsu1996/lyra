@@ -1,4 +1,4 @@
-// @reports: error count=7
+// @reports: error count=8
 //
 // A subexpression of a guard that includes a random variable cannot be
 // evaluated before the call chooses, whatever its operators make of the
@@ -26,6 +26,15 @@ module Top;
     rand bit y;
     D d;
     constraint c { ((x & 8'd0) == 8'd1 && d.a == 1) -> y; }
+  endclass
+
+  // The same of a variable that is one bit.
+  class BitMask;
+    rand bit x;
+    rand bit y;
+    bit clear = 0;
+    D d;
+    constraint c { (x & clear && d.a == 1) -> y; }
   endclass
 
   class SameOperands;
@@ -79,6 +88,7 @@ module Top;
   initial begin
     Comparison comparison;
     Mask mask;
+    BitMask bit_mask;
     SameOperands same_operands;
     Negated negated;
     IfElse if_else;
@@ -96,6 +106,10 @@ module Top;
     mask = new;
     answered = mask.randomize();
     if (answered !== 0) $fatal(1, "mask answered %0d", answered);
+
+    bit_mask = new;
+    answered = bit_mask.randomize();
+    if (answered !== 0) $fatal(1, "bit mask answered %0d", answered);
 
     same_operands = new;
     answered = same_operands.randomize();

@@ -1580,6 +1580,9 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kConstraintResize:
     case support::BuiltinFn::kConstraintSlice:
     case support::BuiltinFn::kConstraintReverseBlocks:
+    case support::BuiltinFn::kConstraintMembership:
+    case support::BuiltinFn::kConstraintMembershipValue:
+    case support::BuiltinFn::kConstraintMembershipHolds:
     case support::BuiltinFn::kConstraintChooses:
     case support::BuiltinFn::kConstraintHeldValue:
     case support::BuiltinFn::kConstraintNoObject:

@@ -1559,6 +1559,11 @@ enum class BuiltinFn : std::uint16_t {
   kConstraintResize,
   kConstraintSlice,
   kConstraintReverseBlocks,
+  // LRM 11.4.13: a membership of a value, answered as which one it is, each
+  // value it may be, and then whether it is one of them.
+  kConstraintMembership,
+  kConstraintMembershipValue,
+  kConstraintMembershipHolds,
   // LRM 18.4: whether the call chooses a term, and the value a term it does
   // not choose holds, which decide what a select at a position the term
   // gives stands for.

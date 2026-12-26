@@ -2,12 +2,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
 
 #include "lyra/runtime/constraint_circuit.hpp"
 #include "lyra/runtime/natural.hpp"
+#include "lyra/runtime/randomize_work.hpp"
 #include "lyra/runtime/rng.hpp"
 
 namespace lyra::runtime {
@@ -72,15 +74,24 @@ struct NumberedDraw {
 class ConstraintBdd {
  public:
   // The diagram of `condition`, built by a decision-diagram package (CUDD;
-  // Somenzi) that stops an operation once about `node_budget` nodes are live
-  // while it is built. The conjuncts are joined one at a time, as the condition
-  // lists them, and one whose own diagram or whose joining passes the budget,
-  // or whose joining grows the diagram by more than its own diagram and its
-  // share of the budget left, is left out, so what is left out is a property
-  // of the condition and the budget alone.
+  // Somenzi) that may make `node_budget` nodes in all, those an operation makes
+  // and the result no longer holds among them, since what a build costs follows
+  // those. Each is spent from `work`. The conjuncts are joined one at a time,
+  // as the condition lists them, and one that takes more than half of what may
+  // still be made is left out, so what is left out is a property of the
+  // condition and the budget alone.
   [[nodiscard]] static auto Build(
-      const NumberedCondition& condition, std::size_t node_budget)
-      -> ConstraintBdd;
+      const NumberedCondition& condition, std::size_t node_budget,
+      RandomizeWork& work) -> ConstraintBdd {
+    return *BuildOf(condition, node_budget, PartPastBudget::kIsLeftOut, work);
+  }
+  // The diagram of every conjunct of `condition`, or none, as soon as anything
+  // would be left out of it.
+  [[nodiscard]] static auto BuildWhole(
+      const NumberedCondition& condition, std::size_t node_budget,
+      RandomizeWork& work) -> std::optional<ConstraintBdd> {
+    return BuildOf(condition, node_budget, PartPastBudget::kEndsTheBuild, work);
+  }
 
   // Whether the diagram holds exactly the values the condition makes true,
   // rather than more.
@@ -98,6 +109,14 @@ class ConstraintBdd {
   [[nodiscard]] auto Draw(DrawRng& rng) const -> std::vector<bool>;
 
  private:
+  // What becomes of a build some part of whose condition passes the budget.
+  enum class PartPastBudget : std::uint8_t { kIsLeftOut, kEndsTheBuild };
+
+  // None only where a part past the budget ends the build.
+  [[nodiscard]] static auto BuildOf(
+      const NumberedCondition& condition, std::size_t node_budget,
+      PartPastBudget part, RandomizeWork& work) -> std::optional<ConstraintBdd>;
+
   // A decision on drawn bit `level`; nodes 0 and 1 are false and true, at the
   // level past the last.
   struct Node {

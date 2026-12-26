@@ -1,8 +1,10 @@
 #include "lyra/runtime/randomization.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -13,12 +15,16 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/runtime/constraint_cycle.hpp"
 #include "lyra/runtime/plusargs.hpp"
+#include "lyra/runtime/randomize_work.hpp"
 
 namespace lyra::runtime {
 
 RandomizeSettings::RandomizeSettings(std::span<const std::string> plusargs) {
   for (const std::string& argument : plusargs) {
     const std::string_view text(argument);
+    if (text == kUniformOnlyOption) {
+      uniform_only_ = true;
+    }
     if (!text.starts_with(kNodeBudgetOption)) {
       continue;
     }
@@ -30,6 +36,18 @@ RandomizeSettings::RandomizeSettings(std::span<const std::string> plusargs) {
       unread_node_budget_ = std::string(given);
     }
   }
+}
+
+auto RandomizeSettings::WorkOfACall() const -> RandomizeWork {
+  constexpr std::size_t kVisitsOfAQuestion = 32;
+  constexpr std::size_t kVisitsOfACall = 4 * kVisitsOfAQuestion;
+  constexpr std::size_t kMostNodes =
+      std::numeric_limits<std::size_t>::max() / kVisitsOfACall;
+  const std::size_t nodes =
+      std::clamp(node_budget_, kDefaultNodeBudget, kMostNodes);
+  return {
+      {.nodes = node_budget_, .work = nodes * kVisitsOfAQuestion},
+      nodes * kVisitsOfACall};
 }
 
 auto RandomVariablePath::Hash::operator()(const RandomVariablePath& path) const

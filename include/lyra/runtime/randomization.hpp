@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "lyra/runtime/constraint_cycle.hpp"
+#include "lyra/runtime/randomize_work.hpp"
 
 namespace lyra::runtime {
 
@@ -31,20 +32,34 @@ struct ArrayResizer {
 // What a run's command line says of how `randomize()` draws.
 class RandomizeSettings {
  public:
-  // How many live nodes counting a constraint's solutions may take before a
-  // call leaves the constraints that do not fit out of the count and checks
-  // them by a satisfiability solver instead, unless the command line says
-  // otherwise.
+  // How many nodes each decision diagram of a constraint's solutions may make
+  // before a call leaves the constraints that do not fit out of it and checks
+  // them on each draw instead, unless the command line says otherwise. A call
+  // that comes to need another way has first spent what this allows, and few
+  // problems are counted within some times as much that are not within this.
   static constexpr std::size_t kDefaultNodeBudget = std::size_t{1} << 18U;
   // The option of a run's command line, `+lyra+randomize+nodes=<count>`, that
   // says otherwise.
   static constexpr std::string_view kNodeBudgetOption = "lyra+randomize+nodes=";
 
+  // The option that makes a call stop where it cannot give every solution an
+  // equal chance.
+  static constexpr std::string_view kUniformOnlyOption =
+      "lyra+randomize+uniform";
+
   explicit RandomizeSettings(std::span<const std::string> plusargs);
 
-  [[nodiscard]] auto NodeBudget() const -> std::size_t {
-    return node_budget_;
+  // Whether a call may only draw where every solution is as likely as any
+  // other (LRM 18.5.9), stopping as a limit of the tool where it cannot.
+  // Otherwise it gives a solution all the same, and says so.
+  [[nodiscard]] auto UniformOnly() const -> bool {
+    return uniform_only_;
   }
+
+  // The work one call may do: some times what making the budget's nodes takes.
+  // A budget below the default lowers none of it, since the less a call counts,
+  // the more it has left to check.
+  [[nodiscard]] auto WorkOfACall() const -> RandomizeWork;
   // What the command line gave as the budget where it is no count, which
   // leaves the budget as it was.
   [[nodiscard]] auto UnreadNodeBudget() const
@@ -53,6 +68,7 @@ class RandomizeSettings {
   }
 
  private:
+  bool uniform_only_ = false;
   std::size_t node_budget_ = kDefaultNodeBudget;
   std::optional<std::string> unread_node_budget_;
 };

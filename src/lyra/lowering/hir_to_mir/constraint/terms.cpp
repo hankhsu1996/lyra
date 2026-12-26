@@ -31,7 +31,6 @@
 #include "lyra/lowering/hir_to_mir/expression/calls.hpp"
 #include "lyra/lowering/hir_to_mir/expression/inside.hpp"
 #include "lyra/lowering/hir_to_mir/expression/operators.hpp"
-#include "lyra/lowering/hir_to_mir/inside_predicate.hpp"
 #include "lyra/lowering/hir_to_mir/predicate.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/select_position.hpp"
@@ -565,19 +564,21 @@ auto FoldEachElement(
 
 // Whether `left` matches any single value the unpacked array `array` names
 // holds, at any depth, each element the problem holds where `w` is (LRM
-// 11.4.13): each element matched as the program matches one, the answers
-// joined by OR. Where a size the call chooses is open, an element matches only
-// where the answer holds it, and past what an array holds now, a match is a
-// bit nothing constrains until the array is grown.
+// 11.4.13): one membership of `left`, each element named to it at `left`'s
+// type. Where a size the call chooses is open, an element matches only where
+// the answer holds it, and past what an array holds now, a match is a bit
+// nothing constrains until the array is grown.
 auto ElementsMatch(
     const ConstraintWriter& w, SymbolicValue left, hir::ExprId array)
     -> diag::Result<mir::ExprId> {
   const mir::LocalId held = w.Bind(w.Unit().builtins.machine_int64, left.term);
-  const mir::TypeId bit = w.Unit().builtins.bit1;
   const ArrayForm found_in_place =
       [&](const ConstraintWriter& at,
           const Place& place) -> diag::Result<mir::ExprId> {
-    const mir::LocalId any =
+    const mir::LocalId membership = at.Bind(
+        at.Unit().builtins.machine_int64,
+        at.Term(BuiltinFn::kConstraintMembership, {at.ReadTerm(held)}));
+    const mir::LocalId past_storage =
         at.Bind(at.Unit().builtins.machine_int64, NumberTermOfWidth(at, 0, 1));
     const mir::LocalId whole =
         at.Bind(at.Unit().builtins.machine_int64, NumberTermOfWidth(at, 1, 1));
@@ -587,40 +588,35 @@ auto ElementsMatch(
           const ConstraintWriter& in = *e.writer;
           const SymbolicDomain domain =
               ConstraintLowerer(in).DomainAt(in.Frame());
-          auto matched = MatchesSingleValue(
-              in.Unit(), domain,
-              SymbolicValue{.term = in.ReadTerm(held), .type = left.type},
+          auto value = domain.AtType(
               SymbolicValue{
                   .term = PlaceTerm(in, e.element),
-                  .type = in.Lowerer().Owner().TranslateType(e.element_type)});
-          if (!matched) return std::unexpected(std::move(matched.error()));
-          auto as_bit = domain.AtType(*matched, bit);
-          if (!as_bit) return std::unexpected(std::move(as_bit.error()));
-          auto found = domain.Binary(
-              hir::BinaryOp::kBitwiseAnd,
-              SymbolicValue{.term = present, .type = bit}, *as_bit, bit);
-          if (!found) return std::unexpected(std::move(found.error()));
-          auto either = domain.Binary(
-              hir::BinaryOp::kBitwiseOr,
-              SymbolicValue{.term = in.ReadTerm(any), .type = bit}, *found,
-              bit);
-          if (!either) return std::unexpected(std::move(either.error()));
-          in.AssignTerm(any, either->term);
+                  .type = in.Lowerer().Owner().TranslateType(e.element_type)},
+              left.type);
+          if (!value) return std::unexpected(std::move(value.error()));
+          in.Effect(
+              BuiltinFn::kConstraintMembershipValue,
+              {in.ReadTerm(membership), value->term, present});
           return {};
         },
         [&](const ConstraintWriter& in,
             mir::ExprId present) -> diag::Result<void> {
           in.AssignTerm(
-              any,
-              in.Term(
-                  BuiltinFn::kConstraintSelect,
-                  {present,
-                   in.Term(BuiltinFn::kConstraintUnknown, {in.ReadTerm(any)}),
-                   in.ReadTerm(any)}));
+              past_storage, in.Term(
+                                BuiltinFn::kConstraintSelect,
+                                {present,
+                                 in.Term(
+                                     BuiltinFn::kConstraintUnknown,
+                                     {in.ReadTerm(past_storage)}),
+                                 in.ReadTerm(past_storage)}));
           return {};
         });
     if (!walked) return std::unexpected(std::move(walked.error()));
-    return at.ReadTerm(any);
+    return at.Term(
+        BuiltinFn::kConstraintLogicalOr,
+        {at.Term(
+             BuiltinFn::kConstraintMembershipHolds, {at.ReadTerm(membership)}),
+         at.ReadTerm(past_storage)});
   };
   const PartForm found_in = [&](const ConstraintWriter& at) {
     return ArrayTerm(at, array, 1, found_in_place);

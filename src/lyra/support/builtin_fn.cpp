@@ -2976,6 +2976,21 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .name = "constraint_reverse_blocks",
           .declaration = RuntimeFunction("ConstraintReverseBlocks"),
           .takes_the_location = false};
+    case BuiltinFn::kConstraintMembership:
+      return {
+          .name = "constraint_membership",
+          .declaration = RuntimeFunction("ConstraintMembership"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintMembershipValue:
+      return {
+          .name = "constraint_membership_value",
+          .declaration = RuntimeFunction("ConstraintMembershipValue"),
+          .takes_the_location = false};
+    case BuiltinFn::kConstraintMembershipHolds:
+      return {
+          .name = "constraint_membership_holds",
+          .declaration = RuntimeFunction("ConstraintMembershipHolds"),
+          .takes_the_location = false};
     case BuiltinFn::kConstraintChooses:
       return {
           .name = "constraint_chooses",

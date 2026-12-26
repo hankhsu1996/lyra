@@ -850,6 +850,8 @@ cc_test(
     srcs = ["runtime/constraint_answers_test.cpp"],
     copts = LYRA_COPTS,
     deps = [
+        ":framework",
+        ":written_at",
         "//:runtime",
         "@googletest//:gtest_main",
     ],
@@ -881,6 +883,7 @@ cc_test(
     copts = LYRA_COPTS,
     deps = [
         ":framework",
+        ":written_at",
         "//:runtime",
         "@googletest//:gtest_main",
     ],

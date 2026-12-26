@@ -1185,6 +1185,11 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_constraint_resize", &lyra_rt_constraint_resize);
   add("lyra_rt_constraint_slice", &lyra_rt_constraint_slice);
   add("lyra_rt_constraint_reverse_blocks", &lyra_rt_constraint_reverse_blocks);
+  add("lyra_rt_constraint_membership", &lyra_rt_constraint_membership);
+  add("lyra_rt_constraint_membership_value",
+      &lyra_rt_constraint_membership_value);
+  add("lyra_rt_constraint_membership_holds",
+      &lyra_rt_constraint_membership_holds);
   add("lyra_rt_constraint_chooses", &lyra_rt_constraint_chooses);
   add("lyra_rt_constraint_held_value", &lyra_rt_constraint_held_value);
   add("lyra_rt_constraint_primary_bits", &lyra_rt_constraint_primary_bits);

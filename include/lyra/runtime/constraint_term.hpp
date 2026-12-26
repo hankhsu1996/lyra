@@ -9,7 +9,13 @@
 #include <variant>
 #include <vector>
 
+#include "lyra/base/overloaded.hpp"
+#include "lyra/runtime/value_set.hpp"
+
 namespace lyra::runtime {
+
+// The words of a value, the least significant first, clear above its width.
+using TermValue = std::vector<std::uint64_t>;
 
 // A term of a list of terms, by its place in the list.
 struct TermId {
@@ -112,9 +118,20 @@ struct HoldsPositionTerm {
 
   auto operator==(const HoldsPositionTerm&) const -> bool = default;
 };
+// One bit: whether a term of at most a word is one of some numbers, read as
+// unsigned. They are `ranges` ranges, in increasing order and none touching the
+// next, the least and the greatest of each in turn from `words` on in the
+// list's words.
+struct AmongTerm {
+  TermId of;
+  std::uint32_t words = 0;
+  std::uint32_t ranges = 0;
+
+  auto operator==(const AmongTerm&) const -> bool = default;
+};
 using Term = std::variant<
     ConstantTerm, LeafTerm, UnaryTerm, BinaryTerm, SelectTerm, SliceTerm,
-    HoldsPositionTerm>;
+    HoldsPositionTerm, AmongTerm>;
 
 struct WideTerm {
   Term term;
@@ -123,8 +140,30 @@ struct WideTerm {
   auto operator==(const WideTerm&) const -> bool = default;
 };
 
-// Terms, each after those it reads, and the words of the constants among them,
-// the least significant word of each first.
+// Calls `visit` on each term `term` reads, in the order it names them.
+template <class Visit>
+void VisitOperands(const Term& term, const Visit& visit) {
+  std::visit(
+      Overloaded{
+          [](const ConstantTerm&) {}, [](const LeafTerm&) {},
+          [&](const UnaryTerm& of) { visit(of.a); },
+          [&](const BinaryTerm& of) {
+            visit(of.a);
+            visit(of.b);
+          },
+          [&](const SelectTerm& of) {
+            visit(of.condition);
+            visit(of.then_term);
+            visit(of.else_term);
+          },
+          [&](const SliceTerm& of) { visit(of.of); },
+          [&](const HoldsPositionTerm& of) { visit(of.size); },
+          [&](const AmongTerm& of) { visit(of.of); }},
+      term);
+}
+
+// Terms, each after those it reads, and the words of the numbers they name, the
+// least significant word of each first.
 struct TermList {
   std::vector<WideTerm> terms;
   std::vector<std::uint64_t> words;
@@ -141,6 +180,11 @@ struct TermList {
       -> std::optional<std::span<const std::uint64_t>> {
     return ConstantOf(terms[id.at]);
   }
+  // The least and the greatest number of each range of `term`, one of these.
+  [[nodiscard]] auto RangeWordsOf(const AmongTerm& term) const
+      -> std::span<const std::uint64_t> {
+    return std::span(words).subspan(term.words, 2 * std::size_t{term.ranges});
+  }
 
   auto operator==(const TermList&) const -> bool = default;
 };
@@ -152,6 +196,13 @@ struct TermList {
 struct NumberedTerms {
   TermList list;
   std::vector<TermId> roots;
+
+  // About how many bytes it holds beside itself.
+  [[nodiscard]] auto HeldBytes() const -> std::size_t {
+    return (list.terms.size() * sizeof(WideTerm)) +
+           (list.words.size() * sizeof(std::uint64_t)) +
+           (roots.size() * sizeof(TermId));
+  }
 
   auto operator==(const NumberedTerms&) const -> bool = default;
 
@@ -175,6 +226,11 @@ using LeafTerms = std::unordered_map<LeafId, TermId, LeafId::Hash>;
 // so a part of a value reads only what lies there.
 class ConstraintTerms {
  public:
+  ConstraintTerms() = default;
+  // The terms of `list` under the ids they have there: terms numbered by
+  // themselves alone, no two of them equal.
+  explicit ConstraintTerms(TermList list);
+
   // A value of `width` bits that nothing holds yet.
   [[nodiscard]] auto Leaf(std::uint32_t width) -> LeafId;
   [[nodiscard]] auto TermOf(LeafId leaf) const -> TermId {
@@ -219,7 +275,28 @@ class ConstraintTerms {
       -> TermId;
   [[nodiscard]] auto HoldsPosition(TermId size, std::uint32_t position)
       -> TermId;
+  // Whether `of`, at most a word wide, is one of `numbers`: a comparison where
+  // that is one number.
+  [[nodiscard]] auto IsAmong(TermId of, const ValueSet& numbers) -> TermId;
+  // `condition` with every run of ORs in it that compares a value with several
+  // numbers asking once whether the value is one of them (as LLVM gathers such
+  // a run into the cases of one switch, SimplifyCFG's
+  // ConstantComparesGatherer).
+  [[nodiscard]] auto ComparisonsGathered(TermId condition) -> TermId;
 
+  // The term `id` names, until another is made.
+  [[nodiscard]] auto operator[](TermId id) const -> const Term& {
+    return list_[id].term;
+  }
+  // How many terms have been made.
+  [[nodiscard]] auto Size() const -> std::size_t {
+    return list_.terms.size();
+  }
+  // How many terms every reading of what others read has visited so far: what
+  // restating them has cost, the same on every run.
+  [[nodiscard]] auto Visited() const -> std::size_t {
+    return visited_;
+  }
   [[nodiscard]] auto WidthOf(TermId id) const -> std::uint32_t {
     return list_[id].width;
   }
@@ -227,6 +304,8 @@ class ConstraintTerms {
       -> std::optional<std::span<const std::uint64_t>> {
     return list_.ConstantOf(id);
   }
+  // The numbers `term`, one of these, asks about.
+  [[nodiscard]] auto NumbersOf(const AmongTerm& term) const -> ValueSet;
   // Whether the single bit `id` is a constant of the truth `truth`.
   [[nodiscard]] auto IsHeld(TermId id, bool truth) const -> bool;
 
@@ -241,10 +320,39 @@ class ConstraintTerms {
   // Restates each term `terms` points at with every value `by` names replaced,
   // whatever that leaves constant being one. It costs the terms they read.
   void Substitute(std::span<TermId* const> terms, const LeafTerms& by);
+  // Restates each of `roots` from the terms it reads up: `by` is handed each
+  // term as it was and as what became of its operands makes it, and answers
+  // what stands for it, which it may make but not by a walk of its own.
+  [[nodiscard]] auto Rewritten(
+      std::span<const TermId> roots,
+      const std::function<TermId(TermId was, TermId restated)>& by)
+      -> std::vector<TermId>;
 
   [[nodiscard]] auto Numbered(std::span<const TermId> roots) -> NumberedTerms;
 
  private:
+  // A value of at most a word and the numbers a condition asks whether it is
+  // one of.
+  struct ComparedNumbers {
+    TermId value;
+    ValueSet numbers;
+  };
+  // What `condition` asks of a value, where that is all it does.
+  [[nodiscard]] auto NumbersCompared(TermId condition) const
+      -> std::optional<ComparedNumbers>;
+  // The same as for one condition, `gathered` being what became of each one
+  // already asked about.
+  [[nodiscard]] auto ComparisonsGathered(
+      TermId condition, std::unordered_map<std::uint32_t, TermId>& gathered)
+      -> TermId;
+  // The same of `run`, the conditions `op`, one of the logical operators,
+  // joins.
+  [[nodiscard]] auto RunGathered(
+      TermId run, BinaryOperator op,
+      std::unordered_map<std::uint32_t, TermId>& gathered) -> TermId;
+
+  // Clear words to work out a constant of `width` bits in, until the next is.
+  [[nodiscard]] auto ResultOf(std::uint32_t width) -> std::span<std::uint64_t>;
   // The one term equal to `term`, added where there is none yet.
   [[nodiscard]] auto Intern(const WideTerm& term) -> TermId;
   // The term of hash `hash` that `same` tells is the one asked for, if any.
@@ -252,10 +360,16 @@ class ConstraintTerms {
   [[nodiscard]] auto Find(std::size_t hash, const Same& same) const
       -> std::optional<TermId>;
   auto Add(std::size_t hash, const WideTerm& term) -> TermId;
+  // Enters `id`, the last of the list, in the table by its hash.
+  void Enter(std::size_t hash, TermId id);
   void Place(std::size_t hash, std::uint32_t entry);
   // The operation `term`, some operand of which the walk under way replaced,
   // over what it made of each.
   [[nodiscard]] auto Restated(const WideTerm& term) -> TermId;
+  // Walks from `roots`, what the walk makes of each term being what `by`
+  // answers of the term and its restatement.
+  template <class By>
+  void Restate(std::span<const TermId> roots, const By& by);
   // The values nothing holds that a walk from `roots` meets, each once, in
   // increasing order.
   [[nodiscard]] auto LeavesMet(
@@ -274,12 +388,22 @@ class ConstraintTerms {
   // The terms by their hash, each one more than its place in the list, and 0
   // where there is none; the next free place is taken where one is in use.
   std::vector<std::uint32_t> table_;
-  std::vector<std::size_t> hashes_;
-  // The walk each term was last finished by, and what that walk made of it, so
-  // that a walk costs the terms it visits.
+  // What is kept of each term beside the list: its hash, and the walk it was
+  // last finished by with what that walk made of it, so that a walk costs the
+  // terms it visits.
+  struct TermRecord {
+    std::size_t hash = 0;
+    std::uint32_t finished_by = 0;
+    TermId made;
+  };
+  std::vector<TermRecord> records_;
   std::uint32_t walk_ = 0;
-  std::vector<std::uint32_t> finished_by_;
-  std::vector<TermId> made_of_;
+  std::size_t visited_ = 0;
+  // Storage kept between uses, since a call walks its terms and works out
+  // constants many times over: the terms a walk has still to finish, and the
+  // words of the constant being worked out.
+  std::vector<TermId> open_;
+  std::vector<std::uint64_t> result_;
 };
 
 }  // namespace lyra::runtime

@@ -263,29 +263,41 @@ TEST(ConstraintProblemTest, FewAnswersADiagramCannotHoldAreDrawnUniformly) {
   }
 }
 
-// LRM 18.5.9 asks for a uniform draw, which the run cannot make where the
-// answers are too many to list and too few among what it can count to be
-// found by drawing; the call stops as a limit of the tool rather than drawing
-// from another distribution. Of the pairs of 32 bits, one in four billion or so
-// multiplies to 36, billions of them, and every bit of both is tied to the
-// rest.
-TEST(ConstraintProblemTest, ACallTheRunCannotDrawUniformlyStops) {
-  DrawRng rng{RandomSeed{42}};
-  BitVector<32> x = BitVector<32>::FromInt(0);
-  BitVector<32> y = BitVector<32>::FromInt(0);
-  BitVector<32> product = BitVector<32>::FromInt(36);
-  ConstraintProblem problem(
-      ARunOfFourNodes(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
-  const std::int64_t tx = TermOf(problem, x, kRand);
-  const std::int64_t ty = TermOf(problem, y, kRand);
-  problem.Require(problem.Equal(
-      problem.Multiply(tx, ty),
-      problem.Constant(&product, TypeOf<BitVector<32>>())));
-  try {
-    std::ignore = problem.Solve();
-    ADD_FAILURE() << "the call drew without stopping";
-  } catch (const lyra::SimulationError& error) {
-    EXPECT_EQ(error.CausedBy(), lyra::SimulationError::Cause::kTheTool);
+// LRM 18.5.9 asks for a uniform draw. Where making one takes more work than a
+// call may do, the call gives a solution all the same, or, in a run that asks
+// for nothing else, stops as a limit of the tool. Of the pairs of 32 bits, one
+// in four billion or so multiplies to 36, billions of them, and every bit of
+// both is tied to the rest, so they are too many to list, too tied to count and
+// too rare to be found by drawing.
+TEST(ConstraintProblemTest, ACallTheRunCannotDrawUniformlyGivesASolution) {
+  lyra::runtime::Runtime uniform_only{lyra::runtime::RuntimeOptions{
+      .command_line = {
+          "program", "+lyra+randomize+nodes=4", "+lyra+randomize+uniform"}}};
+  for (lyra::runtime::Runtime* const run :
+       {&ARunOfFourNodes(), &uniform_only}) {
+    DrawRng rng{RandomSeed{42}};
+    BitVector<32> x = BitVector<32>::FromInt(0);
+    BitVector<32> y = BitVector<32>::FromInt(0);
+    BitVector<32> product = BitVector<32>::FromInt(36);
+    ConstraintProblem problem(
+        *run, rng, lyra::value::ObjectRef{}, false, kWrittenAt);
+    const std::int64_t tx = TermOf(problem, x, kRand);
+    const std::int64_t ty = TermOf(problem, y, kRand);
+    problem.Require(problem.Equal(
+        problem.Multiply(tx, ty),
+        problem.Constant(&product, TypeOf<BitVector<32>>())));
+    if (run != &uniform_only) {
+      ASSERT_TRUE(problem.Solve());
+      problem.Commit();
+      EXPECT_EQ((x.ToInt64() * y.ToInt64()) & 0xFFFFFFFF, 36);
+      continue;
+    }
+    try {
+      std::ignore = problem.Solve();
+      ADD_FAILURE() << "the call drew without stopping";
+    } catch (const lyra::SimulationError& error) {
+      EXPECT_EQ(error.CausedBy(), lyra::SimulationError::Cause::kTheTool);
+    }
   }
 }
 
@@ -514,6 +526,62 @@ TEST(ConstraintProblemTest, AUniqueSetDiffersPairwise) {
     EXPECT_NE(values[0].ToInt64(), values[2].ToInt64());
     EXPECT_NE(values[1].ToInt64(), values[2].ToInt64());
   }
+}
+
+// LRM 11.4.13: a value is in a list where it equals one of what the list holds,
+// a number, a random variable, or an element only some answers hold; 18.5.12:
+// a list with an entry that has no value leaves whether it does with none.
+TEST(ConstraintProblemTest, AMembershipIsOfEveryValueNamed) {
+  DrawRng rng{RandomSeed{24}};
+  std::array<bool, 8> chosen{};
+  const auto draw = [&]<std::size_t kWidth>(bool with_error) {
+    using Bits = BitVector<kWidth>;
+    Bits x = Bits::FromInt(0);
+    Bits other = Bits::FromInt(0);
+    BitVector<1> held = BitVector<1>::FromInt(0);
+    ConstraintProblem problem(
+        TheRun(), rng, lyra::value::ObjectRef{}, false, kWrittenAt);
+    const auto number = [&](std::int64_t value) {
+      const Bits bits = Bits::FromInt(value);
+      return problem.Constant(&bits, TypeOf<Bits>());
+    };
+    const std::int64_t of = TermOf(problem, x, kRand);
+    const std::int64_t is_other = TermOf(problem, other, kRand);
+    const std::int64_t present = TermOf(problem, held, kRand);
+    problem.Require(problem.Equal(is_other, number(5)));
+    const std::int64_t membership = problem.Membership(of);
+    for (const std::int64_t value : {1, 2, 2}) {
+      problem.MembershipValue(membership, number(value), Always(problem));
+    }
+    problem.MembershipValue(membership, is_other, Always(problem));
+    problem.MembershipValue(membership, number(7), present);
+    if (with_error) {
+      problem.MembershipValue(
+          membership, problem.NoElement(kWrittenAt), Always(problem));
+    }
+    problem.Require(problem.MembershipHolds(membership));
+    EXPECT_FALSE(problem.NextStep());
+    if (problem.Failed()) {
+      return false;
+    }
+    problem.Commit();
+    EXPECT_TRUE(x.ToInt64() != 7 || held.ToInt64() == 1);
+    chosen.at(static_cast<std::size_t>(x.ToInt64())) = true;
+    return true;
+  };
+  const std::array<bool, 8> every{false, true, true,  false,
+                                  false, true, false, true};
+  for (int i = 0; i < 100; ++i) {
+    ASSERT_TRUE(draw.operator()<8>(false));
+  }
+  EXPECT_EQ(chosen, every);
+  EXPECT_FALSE(draw.operator()<8>(true));
+  // A value of more than a word.
+  chosen = {};
+  for (int i = 0; i < 100; ++i) {
+    ASSERT_TRUE(draw.operator()<100>(false));
+  }
+  EXPECT_EQ(chosen, every);
 }
 
 // LRM 18.5.11: a variable a function is handed is chosen first and held after;

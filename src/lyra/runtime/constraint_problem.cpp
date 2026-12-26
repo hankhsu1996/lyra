@@ -35,6 +35,7 @@
 #include "lyra/runtime/randomization.hpp"
 #include "lyra/runtime/rng.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
+#include "lyra/runtime/value_set.hpp"
 #include "lyra/runtime/var.hpp"
 #include "lyra/support/random_qualifier.hpp"
 #include "lyra/value/integral_value_type.hpp"
@@ -47,14 +48,40 @@ namespace {
 
 constexpr std::uint32_t kWordBits = 64;
 
-auto WidthOf(const value::ValueType& type) -> std::uint32_t {
+[[noreturn]] void FailNotIntegral() {
+  throw InternalError(
+      "ConstraintProblem: a constraint reads a value that is not integral -- "
+      "please report this as a bug");
+}
+
+[[noreturn]] void FailNeverMade() {
+  throw InternalError(
+      "ConstraintProblem: a term that was never made -- please report this as "
+      "a bug");
+}
+
+[[noreturn]] void FailNoValue() {
+  throw InternalError(
+      "ConstraintProblem: a term with no value is read -- please report this "
+      "as a bug");
+}
+
+auto IntegralTypeOf(const value::ValueType& type)
+    -> const value::IntegralValueType& {
   const value::IntegralValueType* integral = type.AsIntegral();
   if (integral == nullptr) {
-    throw InternalError(
-        "ConstraintProblem: a constraint reads a value that is not integral -- "
-        "please report this as a bug");
+    FailNotIntegral();
   }
-  return static_cast<std::uint32_t>(integral->Shape().width);
+  return *integral;
+}
+
+auto WidthOf(const value::ValueType& type) -> std::uint32_t {
+  return static_cast<std::uint32_t>(IntegralTypeOf(type).Shape().width);
+}
+
+auto HoldsUnknown(const value::ConstIntegralView& value) -> bool {
+  return std::ranges::any_of(
+      value.unknown, [](std::uint64_t word) { return word != 0; });
 }
 
 // Each member of `members` in declared order; none for a member holding x or z,
@@ -65,12 +92,10 @@ auto MemberValues(const value::Enumeration& members)
   out.reserve(members.Count());
   for (std::size_t position = 0; position < members.Count(); ++position) {
     const value::ConstIntegralView member = members.MemberAt(position);
-    const bool unknown = std::ranges::any_of(
-        member.unknown, [](std::uint64_t word) { return word != 0; });
     out.push_back(
-        unknown ? std::nullopt
-                : std::optional(
-                      TermValue(member.value.begin(), member.value.end())));
+        HoldsUnknown(member) ? std::nullopt
+                             : std::optional(TermValue(
+                                   member.value.begin(), member.value.end())));
   }
   return out;
 }
@@ -91,27 +116,14 @@ struct Planes {
 };
 
 auto ReadPlanes(const void* value, const value::ValueType& type) -> Planes {
-  const std::uint32_t width = WidthOf(type);
-  const std::size_t words = value::WordCountForBits(width);
-  Planes planes{.value = TermValue(words, 0), .unknown = TermValue(words, 0)};
-  const value::ValueOperations operations = IntegralOperationsOf(type);
-  operations.functions->write_to_stream(
-      operations, value,
-      value::IntegralView{
-          .value = planes.value, .unknown = planes.unknown, .width = width},
-      0);
+  const value::LoadedWords loaded = IntegralTypeOf(type).Load(value);
+  const value::ConstIntegralView view = loaded.View();
+  Planes planes{
+      .value = TermValue(view.value.begin(), view.value.end()),
+      .unknown = TermValue(view.unknown.begin(), view.unknown.end())};
+  // A two-state type has no unknown bits to lay out.
+  planes.unknown.resize(planes.value.size(), 0);
   return planes;
-}
-
-// The value of `type` at `value`, an unknown bit read as zero (LRM 18.3:
-// constraints are two-state).
-auto TwoStateValueOf(const void* value, const value::ValueType& type)
-    -> TermValue {
-  Planes planes = ReadPlanes(value, type);
-  for (std::size_t i = 0; i < planes.value.size(); ++i) {
-    planes.value[i] &= ~planes.unknown[i];
-  }
-  return std::move(planes.value);
 }
 
 // Storage for one value of a type the problem knows only at run time, ended
@@ -280,6 +292,7 @@ ConstraintProblem::ConstraintProblem(
     : GcObject(kDefinition),
       under_way_(std::in_place, at),
       runtime_(&runtime),
+      work_(runtime.Randomize().WorkOfACall()),
       written_at_(at),
       generator_(&generator),
       object_(std::move(object)),
@@ -293,6 +306,7 @@ ConstraintProblem::ConstraintProblem(
     RuntimeEffects& runtime, DrawRng& generator, base::SourceLocation at)
     : GcObject(kDefinition),
       runtime_(&runtime),
+      work_(runtime.Randomize().WorkOfACall()),
       written_at_(at),
       generator_(&generator) {
 }
@@ -301,21 +315,47 @@ ConstraintProblem::~ConstraintProblem() = default;
 
 auto ConstraintProblem::Stated(std::int64_t term) const -> const StatedTerm& {
   if (term < 0 || static_cast<std::size_t>(term) >= stated_.size()) {
-    throw InternalError(
-        "ConstraintProblem: a term that was never made -- please report this "
-        "as a bug");
+    FailNeverMade();
   }
   return stated_[static_cast<std::size_t>(term)];
 }
 
-auto ConstraintProblem::Value(std::int64_t term) const -> TermId {
-  const auto* value = std::get_if<TermId>(&Stated(term));
-  if (value == nullptr) {
-    throw InternalError(
-        "ConstraintProblem: a term with no value is read -- please report this "
-        "as a bug");
-  }
-  return *value;
+auto ConstraintProblem::IsEvaluated(std::int64_t term) const -> bool {
+  return !std::holds_alternative<EvaluationError>(Stated(term));
+}
+
+auto ConstraintProblem::NumberOf(std::int64_t term) const
+    -> std::optional<std::uint64_t> {
+  return std::visit(
+      Overloaded{
+          [&](const TermId& id) -> std::optional<std::uint64_t> {
+            const auto words = terms_.ConstantOf(id);
+            if (!words.has_value() || words->size() > 1) {
+              return std::nullopt;
+            }
+            return words->front();
+          },
+          [](const HeldNumber& held) -> std::optional<std::uint64_t> {
+            return held.number;
+          },
+          [](const EvaluationError&) -> std::optional<std::uint64_t> {
+            return std::nullopt;
+          }},
+      Stated(term));
+}
+
+auto ConstraintProblem::Value(std::int64_t term) -> TermId {
+  const TermId value = std::visit(
+      Overloaded{
+          [](const TermId& id) { return id; },
+          [&](const HeldNumber& held) {
+            return terms_.Constant(std::span(&held.number, 1), held.width);
+          },
+          [](const EvaluationError&) -> TermId { FailNoValue(); }},
+      Stated(term));
+  // Kept, so that a number read often is looked up among the terms once.
+  stated_[static_cast<std::size_t>(term)] = value;
+  return value;
 }
 
 auto ConstraintProblem::Truth(std::int64_t term) -> TermId {
@@ -345,9 +385,8 @@ auto ConstraintProblem::Unevaluated(std::initializer_list<std::int64_t> terms)
 
 auto ConstraintProblem::Unevaluated(std::span<const std::int64_t> terms) const
     -> std::optional<std::int64_t> {
-  const auto found = std::ranges::find_if(terms, [&](std::int64_t term) {
-    return std::holds_alternative<EvaluationError>(Stated(term));
-  });
+  const auto found = std::ranges::find_if(
+      terms, [&](std::int64_t term) { return !IsEvaluated(term); });
   if (found == terms.end()) {
     return std::nullopt;
   }
@@ -383,19 +422,15 @@ auto ConstraintProblem::UnevaluatedUnlessDecided(
 // statement meets is met at values a step has yet to choose, which are not the
 // values the constraint reads (LRM 18.5.11).
 void ConstraintProblem::Unstated(std::int64_t term) {
-  std::visit(
-      Overloaded{
-          [](const TermId&) {
-            throw InternalError(
-                "ConstraintProblem: a term with a value is set aside -- please "
-                "report this as a bug");
-          },
-          [&](const EvaluationError& error) {
-            if (!statement_error_.has_value()) {
-              statement_error_ = error;
-            }
-          }},
-      Stated(term));
+  const auto* error = std::get_if<EvaluationError>(&Stated(term));
+  if (error == nullptr) {
+    throw InternalError(
+        "ConstraintProblem: a term with a value is set aside -- please report "
+        "this as a bug");
+  }
+  if (!statement_error_.has_value()) {
+    statement_error_ = *error;
+  }
 }
 
 auto ConstraintProblem::Chosen(
@@ -414,10 +449,32 @@ auto ConstraintProblem::Chosen(
   throw InternalError("ConstraintProblem: unknown declaration of a variable");
 }
 
-auto ConstraintProblem::AddVariable(
-    const ErasedReference& lent, std::optional<RandomPart> part,
-    const void* value, const value::ValueType& type, bool random,
-    ConstraintCycle* cycle, const value::Enumeration* members) -> std::int64_t {
+auto ConstraintProblem::IsMember(TermId of, const value::Enumeration& members)
+    -> TermId {
+  const std::uint32_t width = terms_.WidthOf(of);
+  if (width <= kWordBits) {
+    std::vector<ValueRange> numbers;
+    for (std::size_t at = 0; at < members.Count(); ++at) {
+      const value::ConstIntegralView member = members.MemberAt(at);
+      if (!HoldsUnknown(member)) {
+        AddNumber(numbers, member.value.front());
+      }
+    }
+    return terms_.IsAmong(of, ValueSet(std::move(numbers)));
+  }
+  TermId any = terms_.Bool(false);
+  for (const std::optional<TermValue>& member : MemberValues(members)) {
+    if (member.has_value()) {
+      any = terms_.Or(any, terms_.Equal(of, terms_.Constant(*member, width)));
+    }
+  }
+  return any;
+}
+
+void ConstraintProblem::AddVariable(
+    const ErasedReference& lent, const RandomPart& part, const void* value,
+    const value::ValueType& type, bool random, ConstraintCycle* cycle,
+    const value::Enumeration* members) {
   const std::uint32_t width = WidthOf(type);
   std::vector<ChosenPart> parts;
   std::optional<std::vector<std::optional<TermValue>>> named;
@@ -428,34 +485,30 @@ auto ConstraintProblem::AddVariable(
     parts.push_back({.leaf = leaf, .first = 0, .width = width});
     held = terms_.TermOf(leaf);
   } else {
-    held = terms_.Constant(TwoStateValueOf(value, type), width);
+    held = HeldNow(value, type);
   }
   // A chosen variable of an enumerated type takes one of the values the
   // enumeration names, whatever else its type could hold (LRM 18.5).
   if (random && members != nullptr) {
-    named = MemberValues(*members);
-    TermId any = terms_.Bool(false);
-    for (const std::optional<TermValue>& member : *named) {
-      if (member.has_value()) {
-        any =
-            terms_.Or(any, terms_.Equal(held, terms_.Constant(*member, width)));
-      }
+    hard_.push_back(
+        Hard{
+            .asks = {.condition = IsMember(held, *members)},
+            .from_program = false});
+    if (cycle != nullptr) {
+      named = MemberValues(*members);
     }
-    hard_.push_back(Hard{.asks = {.condition = any}, .from_program = false});
   }
-  const std::int64_t term = Make(held);
   variable_at_.emplace(lent.storage, variables_.size());
   variables_.push_back(
       Variable{
           .lent = lent,
           .type = &type,
-          .term = term,
+          .term = Make(held),
           .parts = std::move(parts),
           .cycle = random ? cycle : nullptr,
           .members = std::move(named),
           .size_of = std::nullopt,
-          .part = std::move(part)});
-  return term;
+          .part = part});
 }
 
 void ConstraintProblem::ListPart(const RandomPart& part) {
@@ -540,8 +593,7 @@ void ConstraintProblem::HoldWhatIsNotChosen() {
       continue;
     }
     const auto width = static_cast<std::uint32_t>(named.size());
-    const TermId now = terms_.Constant(
-        TwoStateValueOf(variable.lent.storage, *variable.type), width);
+    const TermId now = HeldNow(variable.lent.storage, *variable.type);
     std::vector<ChosenPart> parts;
     std::vector<TermId> joined;
     std::uint32_t end = 0;
@@ -746,7 +798,7 @@ void ConstraintProblem::MakeSizeVariable(
           .part = array.part});
 }
 
-auto ConstraintProblem::SizeOf(const RandomArray& array) const -> TermId {
+auto ConstraintProblem::SizeOf(const RandomArray& array) -> TermId {
   return Value(variables_.at(array.size.value()).term);
 }
 
@@ -827,7 +879,7 @@ void ConstraintProblem::LeaveAssumption() {
   assumed_.pop_back();
 }
 
-auto ConstraintProblem::AsAssumed(std::int64_t term) const -> std::int64_t {
+auto ConstraintProblem::AsAssumed(std::int64_t term) -> std::int64_t {
   const auto it = std::ranges::find_if(assumed_, [&](const Assumption& known) {
     return Value(known.term) == Value(term);
   });
@@ -864,6 +916,7 @@ void ConstraintProblem::Restart() {
   unplaced_.reset();
   distributions_.clear();
   unique_.clear();
+  memberships_.clear();
   arrays_.clear();
   array_at_.clear();
   chosen_elements_.clear();
@@ -909,13 +962,12 @@ auto ConstraintProblem::ComputationUnknown(
 }
 
 auto ConstraintProblem::Known(std::int64_t term) -> bool {
-  return std::holds_alternative<TermId>(Stated(term)) &&
-         AwaitedBy(term).empty();
+  return IsEvaluated(term) && AwaitedBy(term).empty();
 }
 
 auto ConstraintProblem::UnnamedPart(std::int64_t why, std::int64_t width)
     -> std::int64_t {
-  if (std::holds_alternative<EvaluationError>(Stated(why))) {
+  if (!IsEvaluated(why)) {
     return why;
   }
   std::unordered_set<std::size_t> awaits = AwaitedBy(why);
@@ -1012,6 +1064,24 @@ void JoinAll(EquivalenceClasses& classes, std::span<const LeafId> leaves) {
   }
 }
 
+auto MessageOf(EvaluationErrorKind kind) -> base::DiagMessage {
+  switch (kind) {
+    case EvaluationErrorKind::kNullObject:
+      return base::DiagMessage(
+          "a constraint reaches through a null object handle");
+    case EvaluationErrorKind::kNoElement:
+      return base::DiagMessage(
+          "a constraint reads an element its random array does not hold");
+    case EvaluationErrorKind::kWrongTag:
+      return base::DiagMessage(
+          "a constraint reads a member of a tagged union its tag does not "
+          "name");
+  }
+  throw InternalError(
+      "ConstraintProblem: unknown evaluation error -- please report this as a "
+      "bug");
+}
+
 }  // namespace
 
 void ConstraintProblem::Fail(const EvaluationError& error) {
@@ -1019,7 +1089,8 @@ void ConstraintProblem::Fail(const EvaluationError& error) {
     return;
   }
   failed_ = true;
-  runtime_->Diagnostic().ReportAt(error.at, Severity::kError, error.message);
+  runtime_->Diagnostic().ReportAt(
+      error.at, Severity::kError, MessageOf(error.kind));
 }
 
 auto ConstraintProblem::LeavesOf(const Variable& variable)
@@ -1086,18 +1157,24 @@ auto ConstraintProblem::NextStep() -> bool {
   }
   if (!Awaited().empty()) {
     RestartChangedCycles();
-    if (!ChooseAwaited()) {
+    if (!ChooseAwaited() && !ReopenDrawnAhead()) {
       failed_ = true;
       return false;
     }
     return taken(true);
   }
   if (error.has_value()) {
+    if (ReopenDrawnAhead()) {
+      return taken(true);
+    }
     Fail(*error);
     return false;
   }
   RestartChangedCycles();
   if (!Solve()) {
+    if (ReopenDrawnAhead()) {
+      return taken(true);
+    }
     failed_ = true;
     return false;
   }
@@ -1270,10 +1347,21 @@ auto ConstraintProblem::ChooseAwaited() -> bool {
                   (needed_now(v) && height[leaf.at] > at->second));
         })) {
       held.push_back(v);
+      // A `randc` variable is state to every other, so its value stays.
+      if (variable.cycle == nullptr) {
+        drawn_ahead_.push_back(variable.part);
+      }
     }
   }
   Hold(held);
   return true;
+}
+
+auto ConstraintProblem::ReopenDrawnAhead() -> bool {
+  for (const RandomPart& part : drawn_ahead_) {
+    held_.erase(part);
+  }
+  return !std::exchange(drawn_ahead_, {}).empty();
 }
 
 auto ConstraintProblem::GroupsTiedByHard(
@@ -1352,7 +1440,7 @@ auto ConstraintProblem::Grow() -> bool {
   std::vector<std::pair<std::size_t, std::uint64_t>> grown;
   for (const auto& [leader, of] : asked) {
     const std::optional<std::vector<std::uint64_t>> largest =
-        LargestOfEach(terms_, of.conditions, of.sizes);
+        LargestOfEach(terms_, of.conditions, of.sizes, work_);
     if (!largest.has_value()) {
       continue;
     }
@@ -1469,7 +1557,7 @@ void ConstraintProblem::ResizeArrays(
     return resized.first;
   });
   for (const auto& [array, count] : counts) {
-    if (count > runtime_->Randomize().NodeBudget()) {
+    if (count > work_.NodeBudget()) {
       throw SimulationError::LimitOfTheTool(
           "the constraints allow a random array {} elements long, past what "
           "the run can count",
@@ -1560,9 +1648,7 @@ void ConstraintProblem::Hold(std::span<const std::size_t> held) {
           });
     }
     WriteDrawn(variable);
-    if (variable.part.has_value()) {
-      held_.insert(*variable.part);
-    }
+    held_.insert(variable.part);
     for (const auto& [cycle, value] : cycled_) {
       if (cycle == variable.cycle) {
         held_cycles_.emplace_back(cycle, value);
@@ -1577,7 +1663,7 @@ void ConstraintProblem::Hold(std::span<const std::size_t> held) {
     }
     SnapshotOutermost(*variable.size_of);
     sizes.emplace_back(*variable.size_of, DrawnCount(variable));
-    held_.insert(arrays_[*variable.size_of].part);
+    held_.insert(variable.part);
   }
   ResizeArrays(std::move(sizes));
 }
@@ -1589,6 +1675,11 @@ void ConstraintProblem::Abandon() {
   }
   undo_.clear();
   snapshotted_.clear();
+  // A cycle has given the value it held, though the call failed on it, or every
+  // later call would be given it again and fail again (LRM 18.4.2).
+  for (const auto& [cycle, value] : held_cycles_) {
+    cycle->Take(value, CallGenerator());
+  }
 }
 
 auto ConstraintProblem::Named(
@@ -1598,38 +1689,56 @@ auto ConstraintProblem::Named(
       it != variable_at_.end()) {
     return variables_[it->second].term;
   }
-  return AddVariable(
-      lent, std::nullopt, value, type, false, nullptr, MembersOf(lent));
+  // Every variable the call may choose is declared before a constraint names
+  // one, so this is a state variable (LRM 18.3).
+  return Constant(value, type);
 }
 
 auto ConstraintProblem::Constant(
     const void* value, const value::ValueType& type) -> std::int64_t {
-  return Make(terms_.Constant(TwoStateValueOf(value, type), WidthOf(type)));
+  const value::LoadedWords loaded = IntegralTypeOf(type).Load(value);
+  const value::ConstIntegralView view = loaded.View();
+  if (view.value.size() != 1) {
+    return Make(HeldAt(view));
+  }
+  const std::uint64_t unknown = view.unknown.empty() ? 0 : view.unknown.front();
+  return Make(
+      HeldNumber{
+          .number = view.value.front() & ~unknown,
+          .width = static_cast<std::uint32_t>(view.width)});
+}
+
+auto ConstraintProblem::HeldNow(const void* value, const value::ValueType& type)
+    -> TermId {
+  const value::LoadedWords loaded = IntegralTypeOf(type).Load(value);
+  return HeldAt(loaded.View());
+}
+
+auto ConstraintProblem::HeldAt(const value::ConstIntegralView& view) -> TermId {
+  const auto width = static_cast<std::uint32_t>(view.width);
+  if (!HoldsUnknown(view)) {
+    return terms_.Constant(view.value, width);
+  }
+  TermValue held(view.value.begin(), view.value.end());
+  for (std::size_t i = 0; i < held.size(); ++i) {
+    held[i] &= ~view.unknown[i];
+  }
+  return terms_.Constant(held, width);
 }
 
 auto ConstraintProblem::NoObject(base::SourceLocation at) -> std::int64_t {
   return Make(
-      EvaluationError{
-          .message = base::DiagMessage(
-              "a constraint reaches through a null object handle"),
-          .at = at});
+      EvaluationError{.kind = EvaluationErrorKind::kNullObject, .at = at});
 }
 
 auto ConstraintProblem::NoElement(base::SourceLocation at) -> std::int64_t {
   return Make(
-      EvaluationError{
-          .message = base::DiagMessage(
-              "a constraint reads an element its random array does not hold"),
-          .at = at});
+      EvaluationError{.kind = EvaluationErrorKind::kNoElement, .at = at});
 }
 
 auto ConstraintProblem::WrongTag(base::SourceLocation at) -> std::int64_t {
   return Make(
-      EvaluationError{
-          .message = base::DiagMessage(
-              "a constraint reads a member of a tagged union its tag does not "
-              "name"),
-          .at = at});
+      EvaluationError{.kind = EvaluationErrorKind::kWrongTag, .at = at});
 }
 
 auto ConstraintProblem::Negate(std::int64_t a) -> std::int64_t {
@@ -1818,6 +1927,52 @@ auto ConstraintProblem::Select(
       terms_.Select(Truth(condition), Value(then_term), Value(else_term)));
 }
 
+auto ConstraintProblem::Membership(std::int64_t of) -> std::int64_t {
+  const auto error = Unevaluated({of});
+  memberships_.push_back(
+      MembershipTerm{
+          .of = error.has_value() ? of : AsAssumed(of),
+          .numbers = {},
+          .is_other = terms_.Bool(false),
+          .error = error});
+  return static_cast<std::int64_t>(memberships_.size() - 1);
+}
+
+void ConstraintProblem::MembershipValue(
+    std::int64_t membership, std::int64_t value, std::int64_t present) {
+  MembershipTerm& asked = memberships_.at(static_cast<std::size_t>(membership));
+  if (asked.error.has_value()) {
+    return;
+  }
+  asked.error = Unevaluated({value, present});
+  if (asked.error.has_value()) {
+    return;
+  }
+  const std::int64_t one = AsAssumed(value);
+  if (const std::optional<std::uint64_t> number = NumberOf(one);
+      number.has_value() && HeldAs(present, true)) {
+    AddNumber(asked.numbers, *number);
+    return;
+  }
+  asked.is_other = terms_.Or(
+      asked.is_other,
+      terms_.And(Truth(present), terms_.Equal(Value(asked.of), Value(one))));
+}
+
+auto ConstraintProblem::MembershipHolds(std::int64_t membership)
+    -> std::int64_t {
+  MembershipTerm& asked = memberships_.at(static_cast<std::size_t>(membership));
+  if (asked.error.has_value()) {
+    return *asked.error;
+  }
+  const TermId of = Value(asked.of);
+  if (terms_.WidthOf(of) > kWordBits) {
+    return Make(asked.is_other);
+  }
+  return Make(terms_.Or(
+      asked.is_other, terms_.IsAmong(of, ValueSet(std::move(asked.numbers)))));
+}
+
 auto ConstraintProblem::Resize(
     std::int64_t a, std::int64_t width, bool sign_extend) -> std::int64_t {
   if (const auto error = Unevaluated({a})) {
@@ -1903,13 +2058,14 @@ auto ConstraintProblem::Admits(std::int64_t guard) -> bool {
 }
 
 auto ConstraintProblem::HeldAs(std::int64_t term, bool truth) -> bool {
-  return std::holds_alternative<TermId>(Stated(term)) &&
-         terms_.IsHeld(Truth(term), truth);
+  if (const std::optional<std::uint64_t> number = NumberOf(term)) {
+    return (*number != 0) == truth;
+  }
+  return IsEvaluated(term) && terms_.IsHeld(Truth(term), truth);
 }
 
 auto ConstraintProblem::Unselected(std::int64_t condition, bool truth) -> bool {
-  return !std::holds_alternative<TermId>(Stated(condition)) ||
-         HeldAs(condition, !truth);
+  return !IsEvaluated(condition) || HeldAs(condition, !truth);
 }
 
 void ConstraintProblem::Require(std::int64_t condition) {
@@ -1918,7 +2074,9 @@ void ConstraintProblem::Require(std::int64_t condition) {
     return;
   }
   hard_.push_back(
-      Hard{.asks = {.condition = Truth(condition)}, .from_program = true});
+      Hard{
+          .asks = {.condition = terms_.ComparisonsGathered(Truth(condition))},
+          .from_program = true});
 }
 
 auto ConstraintProblem::PrimaryAt(std::int64_t primary) const
@@ -1972,11 +2130,15 @@ auto ConstraintProblem::PrimaryNoPart() -> std::int64_t {
 }
 
 auto ConstraintProblem::Chooses(std::int64_t term) const -> bool {
-  const auto* value = std::get_if<TermId>(&Stated(term));
-  return value == nullptr || !terms_.ConstantOf(*value).has_value();
+  return std::visit(
+      Overloaded{
+          [&](const TermId& id) { return !terms_.ConstantOf(id).has_value(); },
+          [](const HeldNumber&) { return false; },
+          [](const EvaluationError&) { return true; }},
+      Stated(term));
 }
 
-auto ConstraintProblem::HeldValue(std::int64_t term) const -> std::int64_t {
+auto ConstraintProblem::HeldValue(std::int64_t term) -> std::int64_t {
   const auto words = terms_.ConstantOf(Value(term));
   if (!words.has_value()) {
     throw InternalError(
@@ -2106,7 +2268,7 @@ void ConstraintProblem::Prefer(
   }
   soft_.push_back(
       Soft{
-          .asks = {.condition = Truth(condition)},
+          .asks = {.condition = terms_.ComparisonsGathered(Truth(condition))},
           .named = PrimariesAt(named),
           .dropped = terms_.Bool(false)});
 }
@@ -2561,7 +2723,7 @@ auto ConstraintProblem::SolveTied(
       ranked.push_back(soft.condition);
     }
     const std::optional<std::vector<bool>> kept =
-        KeptAmong(terms_, tied.conditions, ranked);
+        KeptAmong(terms_, tied.conditions, ranked, work_);
     if (!kept.has_value()) {
       return false;
     }
@@ -2638,7 +2800,12 @@ auto ConstraintProblem::SolveTied(
     if (!drawn.has_value()) {
       return false;
     }
-    Choose(tied, *drawn);
+    // Only a set still to be drawn reads what this one came to.
+    if (set == 0) {
+      answer_.insert(drawn->begin(), drawn->end());
+    } else {
+      Choose(tied, *drawn);
+    }
   }
   return true;
 }
@@ -2743,7 +2910,8 @@ auto ConstraintProblem::TakesAnItem(
   return std::ranges::any_of(*ways, [&](TermId numbers) {
     std::vector<TermId> beside(conditions.begin(), conditions.end());
     beside.push_back(numbers);
-    const std::vector<bool> asked = PossibleAmong(terms_, beside, guards);
+    const std::vector<bool> asked =
+        PossibleAmong(terms_, beside, guards, work_);
     // One answer holding an item of each shows at once that none of these is
     // taken; only where there is none is each asked about.
     std::vector<TermId> together;
@@ -2759,7 +2927,8 @@ auto ConstraintProblem::TakesAnItem(
       }
       together.push_back(all);
     }
-    const std::vector<bool> held = PossibleAmong(terms_, beside, together);
+    const std::vector<bool> held =
+        PossibleAmong(terms_, beside, together, work_);
     std::vector<TermId> doubtful;
     for (std::size_t nth = 0; nth < most_items; ++nth) {
       if (!held[nth]) {
@@ -2767,7 +2936,7 @@ auto ConstraintProblem::TakesAnItem(
       }
     }
     return std::ranges::contains(
-        PossibleAmong(terms_, beside, doubtful), false);
+        PossibleAmong(terms_, beside, doubtful, work_), false);
   });
 }
 
@@ -2785,8 +2954,7 @@ auto ConstraintProblem::LeavesFewerValues(
   const auto values_beside = [&](TermId more) {
     std::vector<TermId> beside(conditions.begin(), conditions.end());
     beside.push_back(more);
-    return CountValues(
-        terms_, beside, counted, runtime_->Randomize().NodeBudget());
+    return CountValues(terms_, beside, counted, work_);
   };
   for (std::size_t other = 0; other < due.size(); ++other) {
     if (other == at) {
@@ -2815,7 +2983,7 @@ auto ConstraintProblem::ItemsLeft(
     items.push_back(terms_.And(
         weighing.guard, terms_.And(item.member, terms_.AnyBit(item.weight))));
   }
-  Keep(items, PossibleAmong(terms_, conditions, items));
+  Keep(items, PossibleAmong(terms_, conditions, items, work_));
   return items;
 }
 
@@ -2828,13 +2996,14 @@ auto ConstraintProblem::WaysToSettle(
   const std::vector<TermId> numbers = NumbersOf(weighing);
   std::vector<TermId> asked(conditions.begin(), conditions.end());
   asked.push_back(weighing.guard);
-  const auto values = ValuesUpTo(terms_, asked, numbers, kMostValues);
+  const auto values = ValuesUpTo(terms_, asked, numbers, kMostValues, work_);
   if (!values.has_value()) {
     return std::nullopt;
   }
   std::vector<TermId> ways;
   const TermId not_asked = terms_.Not(weighing.guard);
-  if (PossibleAmong(terms_, conditions, std::span(&not_asked, 1)).front()) {
+  if (PossibleAmong(terms_, conditions, std::span(&not_asked, 1), work_)
+          .front()) {
     ways.push_back(not_asked);
   }
   for (const std::vector<TermValue>& each : *values) {
@@ -2864,7 +3033,7 @@ auto ConstraintProblem::KnownValues(
       })) {
     return held;
   }
-  auto values = ValuesUpTo(terms_, conditions, numbers, 1);
+  auto values = ValuesUpTo(terms_, conditions, numbers, 1, work_);
   if (!values.has_value()) {
     return std::nullopt;
   }
@@ -2932,7 +3101,8 @@ void ConstraintProblem::Pick(
       ++picked;
     }
     const TermId member = candidates[picked].member;
-    if (PossibleAmong(terms_, conditions, std::span(&member, 1)).front()) {
+    if (PossibleAmong(terms_, conditions, std::span(&member, 1), work_)
+            .front()) {
       conditions.push_back(member);
       return;
     }
@@ -2951,18 +3121,42 @@ auto ConstraintProblem::Draw(
   for (const LeafId leaf : leaves) {
     asked.push_back(terms_.TermOf(leaf));
   }
-  const std::optional<std::vector<TermValue>> drawn = DrawValues(
-      terms_, conditions, asked, runtime_->Randomize().NodeBudget(),
-      CallGenerator());
+  const std::optional<DrawnValues> drawn =
+      DrawValues(terms_, conditions, asked, work_, CallGenerator());
   if (!drawn.has_value()) {
     return std::nullopt;
+  }
+  if (!drawn->uniform) {
+    ReportUnequalChances();
   }
   LeafTerms chosen;
   for (std::size_t i = 0; i < leaves.size(); ++i) {
     chosen.emplace(
-        leaves[i], terms_.Constant((*drawn)[i], terms_.WidthOf(asked[i])));
+        leaves[i], terms_.Constant(drawn->values[i], terms_.WidthOf(asked[i])));
   }
   return chosen;
+}
+
+void ConstraintProblem::ReportUnequalChances() {
+  const RandomizeSettings& settings = runtime_->Randomize();
+  if (settings.UniformOnly()) {
+    throw SimulationError::LimitOfTheTool(
+        "'randomize' cannot give every solution of its constraints an equal "
+        "chance within the work a call may do");
+  }
+  const std::array notes{
+      base::DiagMessage(
+          "every value it gives meets the constraints, though some solutions "
+          "may be rare or never chosen"),
+      base::DiagMessage(
+          "to stop here instead, run with '+{}'",
+          RandomizeSettings::kUniformOnlyOption)};
+  runtime_->Diagnostic().ReportOnce(
+      Severity::kWarning,
+      base::DiagMessage(
+          "'randomize' cannot give every solution of its constraints an equal "
+          "chance within the work a call may do"),
+      notes);
 }
 
 auto ConstraintProblem::Orderings() const -> std::vector<Precedence> {

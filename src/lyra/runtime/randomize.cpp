@@ -787,6 +787,19 @@ auto ConstraintReverseBlocks(
     -> std::int64_t {
   return ProblemOf(p).ReverseBlocks(a, block);
 }
+auto ConstraintMembership(const value::ObjectRef& p, std::int64_t of)
+    -> std::int64_t {
+  return ProblemOf(p).Membership(of);
+}
+void ConstraintMembershipValue(
+    const value::ObjectRef& p, std::int64_t membership, std::int64_t value,
+    std::int64_t present) {
+  ProblemOf(p).MembershipValue(membership, value, present);
+}
+auto ConstraintMembershipHolds(
+    const value::ObjectRef& p, std::int64_t membership) -> std::int64_t {
+  return ProblemOf(p).MembershipHolds(membership);
+}
 auto ConstraintChooses(const value::ObjectRef& p, std::int64_t term) -> bool {
   return ProblemOf(p).Chooses(term);
 }

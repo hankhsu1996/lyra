@@ -5,8 +5,11 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <optional>
 #include <span>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "lyra/base/internal_error.hpp"
@@ -18,147 +21,195 @@ namespace {
 
 constexpr std::uint32_t kWordBits = 64;
 
+[[noreturn]] void FailBelowZero() {
+  throw InternalError(
+      "Natural: a subtraction would go below zero -- please report this as "
+      "a bug");
+}
+
+[[noreturn]] void FailNothingBelow() {
+  throw InternalError(
+      "Natural: a draw below zero -- please report this as a bug");
+}
+
+// The number `words` write, where one word holds it.
+auto AsOneWord(std::span<const std::uint64_t> words)
+    -> std::optional<std::uint64_t> {
+  if (words.size() > 1) {
+    return std::nullopt;
+  }
+  return words.empty() ? 0 : words.front();
+}
+
+auto WordAt(std::span<const std::uint64_t> words, std::size_t at)
+    -> std::uint64_t {
+  return at < words.size() ? words[at] : 0;
+}
+
+// Fills `words`, which are clear, with `length` bits of what `rng` gives next.
+void DrawBits(
+    DrawRng& rng, std::uint32_t length, std::span<std::uint64_t> words) {
+  for (std::uint32_t i = 0; i < length; i += 32) {
+    words[i / kWordBits] |= std::uint64_t{rng.NextValue()} << (i % kWordBits);
+  }
+  if (length % kWordBits != 0) {
+    words.back() &= (std::uint64_t{1} << (length % kWordBits)) - 1;
+  }
+}
+
 }  // namespace
 
-Natural::Natural(std::uint64_t value) {
-  if (value != 0) {
-    words_.push_back(value);
+auto Natural::Of(std::vector<std::uint64_t> words) -> Natural {
+  while (!words.empty() && words.back() == 0) {
+    words.pop_back();
   }
+  if (const auto word = AsOneWord(words)) {
+    return Natural{*word};
+  }
+  Natural out;
+  out.held_ = std::move(words);
+  return out;
 }
 
 auto Natural::FromWords(std::span<const std::uint64_t> words) -> Natural {
-  Natural out;
-  out.words_.assign(words.begin(), words.end());
-  out.Trim();
-  return out;
-}
-
-void Natural::Trim() {
-  while (!words_.empty() && words_.back() == 0) {
-    words_.pop_back();
-  }
+  return Of({words.begin(), words.end()});
 }
 
 auto Natural::BitLength() const -> std::uint32_t {
-  if (words_.empty()) {
+  const std::span<const std::uint64_t> words = Words();
+  if (words.empty()) {
     return 0;
   }
   return static_cast<std::uint32_t>(
-      (words_.size() * kWordBits) -
-      static_cast<std::size_t>(std::countl_zero(words_.back())));
+      (words.size() * kWordBits) -
+      static_cast<std::size_t>(std::countl_zero(words.back())));
 }
 
 auto Natural::ShiftedLeft(std::uint32_t shift) const -> Natural {
-  if (words_.empty()) {
+  const std::span<const std::uint64_t> words = Words();
+  if (words.empty()) {
     return *this;
   }
+  if (std::uint64_t{BitLength()} + shift <= kWordBits) {
+    return Natural{words.front() << shift};
+  }
   const std::uint32_t bits = shift % kWordBits;
-  Natural out;
-  out.words_.assign(shift / kWordBits, 0);
+  std::vector<std::uint64_t> out(shift / kWordBits, 0);
   std::uint64_t carry = 0;
-  for (const std::uint64_t word : words_) {
-    out.words_.push_back((word << bits) | carry);
+  for (const std::uint64_t word : words) {
+    out.push_back((word << bits) | carry);
     carry = bits == 0 ? 0 : word >> (kWordBits - bits);
   }
-  out.words_.push_back(carry);
-  out.Trim();
-  return out;
+  out.push_back(carry);
+  return Of(std::move(out));
 }
 
 auto Natural::TakeLowBits(std::uint32_t count) -> std::vector<bool> {
+  const std::span<const std::uint64_t> words = Words();
   std::vector<bool> out(count);
   for (std::uint32_t i = 0; i < count; ++i) {
-    const std::size_t word = i / kWordBits;
-    out[i] =
-        word < words_.size() && ((words_[word] >> (i % kWordBits)) & 1U) != 0;
+    out[i] = ((WordAt(words, i / kWordBits) >> (i % kWordBits)) & 1U) != 0;
   }
-  const std::uint32_t skipped = count / kWordBits;
   const std::uint32_t bits = count % kWordBits;
   std::vector<std::uint64_t> rest;
-  for (std::size_t i = skipped; i < words_.size(); ++i) {
-    const std::uint64_t above = i + 1 < words_.size() ? words_[i + 1] : 0;
+  for (std::size_t i = count / kWordBits; i < words.size(); ++i) {
     rest.push_back(
-        bits == 0 ? words_[i]
-                  : (words_[i] >> bits) | (above << (kWordBits - bits)));
+        bits == 0 ? words[i]
+                  : (words[i] >> bits) |
+                        (WordAt(words, i + 1) << (kWordBits - bits)));
   }
-  words_ = std::move(rest);
-  Trim();
+  *this = Of(std::move(rest));
   return out;
 }
 
 auto operator+(const Natural& a, const Natural& b) -> Natural {
-  Natural out;
-  out.words_.assign(std::max(a.words_.size(), b.words_.size()) + 1, 0);
-  std::uint64_t carry = 0;
-  for (std::size_t i = 0; i + 1 < out.words_.size(); ++i) {
-    const std::uint64_t x = i < a.words_.size() ? a.words_[i] : 0;
-    const std::uint64_t y = i < b.words_.size() ? b.words_[i] : 0;
-    const std::uint64_t partial = x + y;
-    const std::uint64_t total = partial + carry;
-    carry = (partial < x ? 1U : 0U) + (total < partial ? 1U : 0U);
-    out.words_[i] = total;
+  const std::span<const std::uint64_t> x = a.Words();
+  const std::span<const std::uint64_t> y = b.Words();
+  if (const auto p = AsOneWord(x), q = AsOneWord(y);
+      p.has_value() && q.has_value() &&
+      *p <= std::numeric_limits<std::uint64_t>::max() - *q) {
+    return Natural{*p + *q};
   }
-  out.words_.back() = carry;
-  out.Trim();
-  return out;
+  std::vector<std::uint64_t> out(std::max(x.size(), y.size()) + 1, 0);
+  std::uint64_t carry = 0;
+  for (std::size_t i = 0; i + 1 < out.size(); ++i) {
+    const std::uint64_t partial = WordAt(x, i) + WordAt(y, i);
+    const std::uint64_t total = partial + carry;
+    carry = (partial < WordAt(x, i) ? 1U : 0U) + (total < partial ? 1U : 0U);
+    out[i] = total;
+  }
+  out.back() = carry;
+  return Natural::Of(std::move(out));
 }
 
 auto operator-(const Natural& a, const Natural& b) -> Natural {
   if (a < b) {
-    throw InternalError(
-        "Natural: a subtraction would go below zero -- please report this as "
-        "a bug");
+    FailBelowZero();
   }
-  Natural out = a;
+  const std::span<const std::uint64_t> x = a.Words();
+  const std::span<const std::uint64_t> y = b.Words();
+  if (const auto p = AsOneWord(x)) {
+    return Natural{*p - WordAt(y, 0)};
+  }
+  std::vector<std::uint64_t> out(x.size(), 0);
   std::uint64_t borrow = 0;
-  for (std::size_t i = 0; i < out.words_.size(); ++i) {
-    const std::uint64_t x = out.words_[i];
-    const std::uint64_t y = i < b.words_.size() ? b.words_[i] : 0;
-    const std::uint64_t partial = x - y;
-    out.words_[i] = partial - borrow;
-    borrow = (x < y ? 1U : 0U) + (partial < borrow ? 1U : 0U);
+  for (std::size_t i = 0; i < out.size(); ++i) {
+    const std::uint64_t partial = x[i] - WordAt(y, i);
+    out[i] = partial - borrow;
+    borrow = (x[i] < WordAt(y, i) ? 1U : 0U) + (partial < borrow ? 1U : 0U);
   }
-  out.Trim();
-  return out;
+  return Natural::Of(std::move(out));
 }
 
 auto operator*(const Natural& a, const Natural& b) -> Natural {
+  const std::span<const std::uint64_t> x = a.Words();
+  const std::span<const std::uint64_t> y = b.Words();
+  if (const auto p = AsOneWord(x), q = AsOneWord(y);
+      p.has_value() && q.has_value()) {
+    std::uint64_t product = 0;
+    if (!__builtin_mul_overflow(*p, *q, &product)) {
+      return Natural{product};
+    }
+  }
   // Long multiplication over half words, whose products fit a word.
-  const auto halves = [](const Natural& n) {
+  const auto halves = [](std::span<const std::uint64_t> words) {
     std::vector<std::uint64_t> out;
-    for (const std::uint64_t word : n.words_) {
+    out.reserve(2 * words.size());
+    for (const std::uint64_t word : words) {
       out.push_back(word & 0xFFFFFFFFU);
       out.push_back(word >> 32U);
     }
     return out;
   };
-  const std::vector<std::uint64_t> x = halves(a);
-  const std::vector<std::uint64_t> y = halves(b);
-  std::vector<std::uint64_t> product(x.size() + y.size() + 1, 0);
-  for (std::size_t i = 0; i < x.size(); ++i) {
+  const std::vector<std::uint64_t> p = halves(x);
+  const std::vector<std::uint64_t> q = halves(y);
+  std::vector<std::uint64_t> product(p.size() + q.size() + 1, 0);
+  for (std::size_t i = 0; i < p.size(); ++i) {
     std::uint64_t carry = 0;
-    for (std::size_t j = 0; j < y.size(); ++j) {
-      const std::uint64_t t = (x[i] * y[j]) + product[i + j] + carry;
+    for (std::size_t j = 0; j < q.size(); ++j) {
+      const std::uint64_t t = (p[i] * q[j]) + product[i + j] + carry;
       product[i + j] = t & 0xFFFFFFFFU;
       carry = t >> 32U;
     }
-    product[i + y.size()] += carry;
+    product[i + q.size()] += carry;
   }
-  Natural out;
+  std::vector<std::uint64_t> out;
+  out.reserve(x.size() + y.size());
   for (std::size_t i = 0; i + 1 < product.size(); i += 2) {
-    out.words_.push_back(product[i] | (product[i + 1] << 32U));
+    out.push_back(product[i] | (product[i + 1] << 32U));
   }
-  out.Trim();
-  return out;
+  return Natural::Of(std::move(out));
 }
 
 auto operator<=>(const Natural& a, const Natural& b) -> std::strong_ordering {
-  if (a.words_.size() != b.words_.size()) {
-    return a.words_.size() <=> b.words_.size();
+  const std::span<const std::uint64_t> x = a.Words();
+  const std::span<const std::uint64_t> y = b.Words();
+  if (x.size() != y.size()) {
+    return x.size() <=> y.size();
   }
-  for (std::size_t i = a.words_.size(); i-- > 0;) {
-    if (a.words_[i] != b.words_[i]) {
-      return a.words_[i] <=> b.words_[i];
+  for (std::size_t i = x.size(); i-- > 0;) {
+    if (x[i] != y[i]) {
+      return x[i] <=> y[i];
     }
   }
   return std::strong_ordering::equal;
@@ -166,25 +217,26 @@ auto operator<=>(const Natural& a, const Natural& b) -> std::strong_ordering {
 
 auto Natural::DrawBelow(DrawRng& rng, const Natural& bound) -> Natural {
   if (bound.IsZero()) {
-    throw InternalError(
-        "Natural: a draw below zero -- please report this as a bug");
+    FailNothingBelow();
   }
   // As many random bits as the bound is long, drawn again while they reach
   // it, so each round is accepted with probability above a half.
   const std::uint32_t length = bound.BitLength();
+  if (const auto most = AsOneWord(bound.Words())) {
+    while (true) {
+      std::uint64_t word = 0;
+      DrawBits(rng, length, std::span(&word, 1));
+      if (word < *most) {
+        return Natural{word};
+      }
+    }
+  }
   while (true) {
-    Natural n;
-    n.words_.assign((length + kWordBits - 1) / kWordBits, 0);
-    for (std::uint32_t i = 0; i < length; i += 32) {
-      n.words_[i / kWordBits] |= std::uint64_t{rng.NextValue()}
-                                 << (i % kWordBits);
-    }
-    if (length % kWordBits != 0) {
-      n.words_.back() &= (std::uint64_t{1} << (length % kWordBits)) - 1;
-    }
-    n.Trim();
-    if (n < bound) {
-      return n;
+    std::vector<std::uint64_t> words(bound.Words().size(), 0);
+    DrawBits(rng, length, words);
+    Natural drawn = Of(std::move(words));
+    if (drawn < bound) {
+      return drawn;
     }
   }
 }

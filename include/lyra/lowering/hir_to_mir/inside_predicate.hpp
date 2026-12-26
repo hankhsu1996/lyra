@@ -4,7 +4,6 @@
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
-#include "lyra/mir/compilation_unit.hpp"
 #include "lyra/mir/type_id.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -24,18 +23,5 @@ auto SetMemberTest(
     Lowerer& lowerer, WalkFrame frame, OperandOf<Lowerer> left,
     hir::ExprId member, mir::TypeId result_type)
     -> diag::Result<OperandOf<Lowerer>>;
-
-// Whether `left` matches the single value `value`, both evaluated where
-// `domain` stands (LRM 11.4.13): by wildcard equality where the comparison is
-// of integral values, so an x or z bit of `value` is a do-not-care and one of
-// `left` is not, and by equality where it is not. The front end brings the
-// left operand and every member that is no array to the type the comparison is
-// made at; an element of an array is reached only as it is evaluated, so it is
-// brought there here, by whichever pass walks the array.
-template <typename Domain>
-auto MatchesSingleValue(
-    const mir::CompilationUnit& unit, const Domain& domain,
-    typename Domain::Operand left, typename Domain::Operand value)
-    -> diag::Result<typename Domain::Operand>;
 
 }  // namespace lyra::lowering::hir_to_mir

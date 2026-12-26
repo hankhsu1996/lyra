@@ -1,5 +1,6 @@
 #include "lyra/runtime/constraint_sampler.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -12,7 +13,6 @@
 #include <vector>
 
 #include "lyra/base/overloaded.hpp"
-#include "lyra/base/simulation_error.hpp"
 #include "lyra/runtime/constraint_bdd.hpp"
 #include "lyra/runtime/constraint_circuit.hpp"
 #include "lyra/runtime/constraint_sat.hpp"
@@ -21,7 +21,7 @@
 #include "lyra/runtime/independent_draw.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
 #include "lyra/runtime/natural.hpp"
-#include "lyra/runtime/randomization.hpp"
+#include "lyra/runtime/randomize_work.hpp"
 #include "lyra/runtime/rng.hpp"
 #include "lyra/runtime/run_work.hpp"
 
@@ -32,12 +32,15 @@ namespace {
 // How many values of a condition's drawn bits are listed, where its diagram
 // leaves some conjunct out, before it is drawn from by checking draws instead.
 constexpr std::size_t kMostAnswersListed = 1024;
+// One part in how many of the work planned finding them after the first may
+// take, and finding the first draw that is kept, where draws are checked. A
+// list costs a search for each value and a draw next to nothing, and both are
+// tried only after a diagram was.
+constexpr std::size_t kShareToList = 8;
+constexpr std::size_t kShareToOneKept = 16;
 
-// How many draws from a diagram that leaves some conjunct out are checked
-// before the call stops, none of them having made the whole condition true:
-// where one draw in a thousand makes it true, a call stops about once in
-// e^65.
-constexpr int kMostDrawsChecked = 1 << 16U;
+// How many of the bits a diagram draws take as long as one visit of a term.
+constexpr std::size_t kDrawnBitsToAVisit = 4;
 
 // Every value the condition makes true, as a diagram of them, and the level of
 // each input drawn.
@@ -54,7 +57,9 @@ struct ListOfAnswers {
 struct DiagramCoveringAnswers {
   ConstraintBdd diagram;
   std::vector<std::uint32_t> level_of_input;
-  std::size_t node_budget;
+  // The condition as the inputs drawn give it, none where it reads others, so
+  // that whether some value of those completes a draw takes a search.
+  std::optional<CircuitFunction> condition;
 };
 // Some of the inputs drawn, by their places among them, with what the condition
 // asks of them, which asks nothing of the others.
@@ -132,41 +137,46 @@ auto Split(IndependentDraw& draw) -> std::vector<TiedConjuncts> {
   return out;
 }
 
-// How what `draw` leaves to draw is drawn: by its diagram where that is exact;
-// else in parts where it falls into some; else by every value listed where
-// there are few; else by checking draws from a diagram that covers them.
-auto AnswersOf(IndependentDraw& draw, std::size_t node_budget) -> Answers {
-  NumberedDraw numbered = ScheduledConditionOf(
-      draw.circuit, draw.condition, draw.inputs, draw.order);
+auto ReducedDrawOf(
+    const ConstraintCircuit& circuit, CircuitLiteral condition,
+    std::span<const std::uint32_t> inputs, RandomizeWork& work)
+    -> IndependentDraw {
+  // It is made again of what is left of it.
+  work.Spend(circuit.CostOfMaking());
+  // Taken from the condition as it was stated: with an input computed, a part
+  // that read it reads everything it is computed from, and which inputs the
+  // parts tie closely no longer shows.
+  const std::vector<std::uint32_t> order = DecisionOrderOf(circuit, condition);
+  return IndependentDrawOf(circuit, condition, inputs, order);
+}
+
+void NoteDiagramBuilt() {
   if constexpr (kKeepsStatistics) {
     ++TheKeptWork().Randomizing().diagrams_built;
   }
-  ConstraintBdd diagram = ConstraintBdd::Build(numbered.condition, node_budget);
-  if (diagram.Exact() || diagram.Empty()) {
-    return DiagramOfAnswers{
-        .diagram = std::move(diagram),
-        .level_of_input = std::move(numbered.level_of_drawn)};
+}
+
+// The bit of every input of the circuit where those `draw` draws hold `held`.
+auto InputsWhere(const IndependentDraw& draw, const std::vector<bool>& held)
+    -> std::vector<bool> {
+  std::vector<bool> inputs(draw.circuit.InputCount(), false);
+  for (std::size_t i = 0; i < draw.inputs.size(); ++i) {
+    inputs[draw.inputs[i]] = held[i];
   }
-  if (std::vector<TiedConjuncts> parts = Split(draw); parts.size() > 1) {
-    AnswersInParts in_parts;
-    in_parts.parts.reserve(parts.size());
-    for (TiedConjuncts& part : parts) {
-      in_parts.parts.push_back(
-          {.sampler = ConstraintSampler(
-               draw.circuit, part.condition, part.inputs, node_budget),
-           .places = std::move(part.places)});
-    }
-    return in_parts;
+  return inputs;
+}
+
+// The same as what each input drawn is required to be.
+auto LiteralsWhere(const IndependentDraw& draw, const std::vector<bool>& held)
+    -> std::vector<CircuitLiteral> {
+  std::vector<CircuitLiteral> literals;
+  literals.reserve(held.size());
+  for (std::size_t i = 0; i < draw.inputs.size(); ++i) {
+    const CircuitLiteral input =
+        CircuitLiteral::Of(draw.circuit.InputNode(draw.inputs[i]));
+    literals.push_back(held[i] ? input : input.Negated());
   }
-  ConstraintSat sat(draw.circuit);
-  sat.Require(draw.condition);
-  if (auto listed = std::move(sat).Answers(draw.inputs, kMostAnswersListed)) {
-    return ListOfAnswers{.answers = *std::move(listed)};
-  }
-  return DiagramCoveringAnswers{
-      .diagram = std::move(diagram),
-      .level_of_input = std::move(numbered.level_of_drawn),
-      .node_budget = node_budget};
+  return literals;
 }
 
 // A draw from `diagram`, each input's bit in the inputs' order.
@@ -182,25 +192,148 @@ auto DrawnFrom(
   return bits;
 }
 
+// The first draw from what covers the answers of `draw` that is one of them;
+// none where finding one takes more than `most_work`.
+auto FirstKept(
+    const IndependentDraw& draw, const DiagramCoveringAnswers& of,
+    std::size_t most_work, DrawRng& rng, RandomizeWork& work)
+    -> std::optional<std::vector<bool>> {
+  const auto first_where =
+      [&](const auto& holds) -> std::optional<std::vector<bool>> {
+    const std::size_t begun = work.Spent();
+    while (work.Spent() - begun <= most_work) {
+      work.Spend(1 + (draw.inputs.size() / kDrawnBitsToAVisit));
+      std::vector<bool> bits = DrawnFrom(of.diagram, of.level_of_input, rng);
+      if (holds(bits)) {
+        return bits;
+      }
+    }
+    return std::nullopt;
+  };
+  if (of.condition.has_value()) {
+    return first_where([&](const std::vector<bool>& bits) -> bool {
+      work.Spend(of.condition->CostOfOnce());
+      return of.condition->At(InputsWhere(draw, bits)).front();
+    });
+  }
+  ConstraintSat sat(draw.circuit, work);
+  sat.Require(draw.condition);
+  return first_where([&](const std::vector<bool>& bits) {
+    return sat.Satisfiable(LiteralsWhere(draw, bits));
+  });
+}
+
+// How what `draw` leaves to draw is drawn: by its diagram where that is exact;
+// else in parts where it falls into some; else by every value listed where
+// there are few; else by checking draws from a diagram that covers them, where
+// one is seen to be kept.
+auto AnswersOf(
+    IndependentDraw& draw, const QuestionBudget& budget, RandomizeWork& work)
+    -> std::optional<Answers> {
+  NumberedDraw numbered = ScheduledConditionOf(
+      draw.circuit, draw.condition, draw.inputs, draw.order);
+  NoteDiagramBuilt();
+  ConstraintBdd diagram =
+      ConstraintBdd::Build(numbered.condition, budget.nodes, work);
+  if (diagram.Exact() || diagram.Empty()) {
+    return DiagramOfAnswers{
+        .diagram = std::move(diagram),
+        .level_of_input = std::move(numbered.level_of_drawn)};
+  }
+  if (std::vector<TiedConjuncts> parts = Split(draw); parts.size() > 1) {
+    AnswersInParts in_parts;
+    in_parts.parts.reserve(parts.size());
+    const QuestionBudget of_each{
+        .nodes = budget.nodes, .work = budget.work / parts.size()};
+    for (TiedConjuncts& part : parts) {
+      auto sampler = ConstraintSampler::Of(
+          draw.circuit, part.condition, part.inputs, of_each, work);
+      if (!sampler.has_value()) {
+        return std::nullopt;
+      }
+      in_parts.parts.push_back(
+          {.sampler = *std::move(sampler), .places = std::move(part.places)});
+    }
+    return in_parts;
+  }
+  ConstraintSat sat(draw.circuit, work);
+  sat.Require(draw.condition);
+  if (auto listed = std::move(sat).Answers(
+          draw.inputs, kMostAnswersListed, budget.work / kShareToList)) {
+    return ListOfAnswers{.answers = *std::move(listed)};
+  }
+  std::optional<CircuitFunction> condition;
+  if (!std::ranges::contains(numbered.condition.drawn, false)) {
+    condition.emplace(draw.circuit, CircuitBits{draw.condition});
+  }
+  DiagramCoveringAnswers covering{
+      .diagram = std::move(diagram),
+      .level_of_input = std::move(numbered.level_of_drawn),
+      .condition = std::move(condition)};
+  // One draw kept within this is what says that later ones will be, so it is
+  // made of a generator of its own: what is built follows from the condition.
+  DrawRng rng{RandomSeed{1}};
+  if (!FirstKept(draw, covering, budget.work / kShareToOneKept, rng, work)
+           .has_value()) {
+    return std::nullopt;
+  }
+  return covering;
+}
+
 }  // namespace
 
 struct ConstraintSampler::Distribution {
-  // Which inputs are drawn, and each input asked for as what they make it.
+  Distribution(IndependentDraw of, Answers its_answers)
+      : draw(std::move(of)),
+        asked(draw.circuit, draw.asked),
+        answers(std::move(its_answers)) {
+  }
+
+  // Which inputs are drawn.
   IndependentDraw draw;
+  // Each input asked for, as those drawn give it.
+  CircuitFunction asked;
   Answers answers;
 };
 
-ConstraintSampler::ConstraintSampler(
+auto ConstraintSampler::Of(
     const ConstraintCircuit& circuit, CircuitLiteral condition,
-    std::span<const std::uint32_t> inputs, std::size_t node_budget) {
-  // Taken from the condition as it was stated: with an input computed, a part
-  // that read it reads everything it is computed from, and which inputs the
-  // parts tie closely no longer shows.
-  const std::vector<std::uint32_t> order = DecisionOrderOf(circuit, condition);
-  IndependentDraw draw = IndependentDrawOf(circuit, condition, inputs, order);
-  Answers answers = AnswersOf(draw, node_budget);
-  distribution_ = std::make_unique<const Distribution>(
-      Distribution{.draw = std::move(draw), .answers = std::move(answers)});
+    std::span<const std::uint32_t> inputs, const QuestionBudget& budget,
+    RandomizeWork& work) -> std::optional<ConstraintSampler> {
+  IndependentDraw draw = ReducedDrawOf(circuit, condition, inputs, work);
+  std::optional<Answers> answers = AnswersOf(draw, budget, work);
+  if (!answers.has_value()) {
+    return std::nullopt;
+  }
+  return ConstraintSampler(
+      std::make_unique<const Distribution>(
+          std::move(draw), *std::move(answers)));
+}
+
+ConstraintSampler::ConstraintSampler(
+    std::unique_ptr<const Distribution> distribution)
+    : distribution_(std::move(distribution)) {
+}
+
+auto ConstraintSampler::OfOneDiagram(
+    const ConstraintCircuit& circuit, CircuitLiteral condition,
+    std::span<const std::uint32_t> inputs, std::size_t node_budget,
+    RandomizeWork& work) -> std::optional<ConstraintSampler> {
+  IndependentDraw draw = ReducedDrawOf(circuit, condition, inputs, work);
+  NumberedDraw numbered = ScheduledConditionOf(
+      draw.circuit, draw.condition, draw.inputs, draw.order);
+  NoteDiagramBuilt();
+  auto diagram =
+      ConstraintBdd::BuildWhole(numbered.condition, node_budget, work);
+  if (!diagram.has_value()) {
+    return std::nullopt;
+  }
+  return ConstraintSampler(
+      std::make_unique<const Distribution>(
+          std::move(draw),
+          DiagramOfAnswers{
+              .diagram = *std::move(diagram),
+              .level_of_input = std::move(numbered.level_of_drawn)}));
 }
 
 ConstraintSampler::ConstraintSampler(ConstraintSampler&&) noexcept = default;
@@ -208,7 +341,7 @@ auto ConstraintSampler::operator=(ConstraintSampler&&) noexcept
     -> ConstraintSampler& = default;
 ConstraintSampler::~ConstraintSampler() = default;
 
-auto ConstraintSampler::Draw(DrawRng& rng) const
+auto ConstraintSampler::Draw(DrawRng& rng, RandomizeWork& work) const
     -> std::optional<std::vector<bool>> {
   const IndependentDraw& draw = distribution_->draw;
   const std::optional<std::vector<bool>> drawn = std::visit(
@@ -227,30 +360,12 @@ auto ConstraintSampler::Draw(DrawRng& rng) const
           },
           [&](const DiagramCoveringAnswers& of)
               -> std::optional<std::vector<bool>> {
-            ConstraintSat sat(draw.circuit);
-            sat.Require(draw.condition);
-            CircuitBits held(draw.inputs.size());
-            for (int checked = 0; checked < kMostDrawsChecked; ++checked) {
-              std::vector<bool> bits =
-                  DrawnFrom(of.diagram, of.level_of_input, rng);
-              for (std::size_t i = 0; i < held.size(); ++i) {
-                const CircuitLiteral input =
-                    CircuitLiteral::Of(draw.circuit.InputNode(draw.inputs[i]));
-                held[i] = bits[i] ? input : input.Negated();
-              }
-              if (sat.Satisfiable(held)) {
-                return bits;
-              }
-            }
-            throw SimulationError::LimitOfTheTool(
-                "'randomize' cannot draw uniformly among the values its "
-                "constraints allow within '+{}{}'",
-                RandomizeSettings::kNodeBudgetOption, of.node_budget);
+            return FirstKept(draw, of, work.Left(), rng, work);
           },
           [&](const AnswersInParts& of) -> std::optional<std::vector<bool>> {
             std::vector<bool> bits(draw.inputs.size(), false);
             for (const PartOfAnswers& part : of.parts) {
-              const auto value = part.sampler.Draw(rng);
+              const auto value = part.sampler.Draw(rng, work);
               if (!value.has_value()) {
                 return std::nullopt;
               }
@@ -264,11 +379,7 @@ auto ConstraintSampler::Draw(DrawRng& rng) const
   if (!drawn.has_value()) {
     return std::nullopt;
   }
-  std::vector<bool> inputs(draw.circuit.InputCount(), false);
-  for (std::size_t i = 0; i < draw.inputs.size(); ++i) {
-    inputs[draw.inputs[i]] = (*drawn)[i];
-  }
-  return draw.circuit.Evaluate(draw.asked, inputs);
+  return distribution_->asked.At(InputsWhere(draw, *drawn));
 }
 
 auto ConstraintSampler::Count() const -> std::optional<Natural> {
@@ -308,7 +419,7 @@ auto ConstraintSampler::HeldBytes() const -> std::size_t {
   const std::size_t words =
       draw.order.size() + draw.inputs.size() + draw.asked.size();
   return sizeof(Distribution) + draw.circuit.HeldBytes() +
-         (words * sizeof(std::uint32_t)) +
+         distribution_->asked.HeldBytes() + (words * sizeof(std::uint32_t)) +
          std::visit(
              Overloaded{
                  [&](const DiagramOfAnswers& of) { return diagram_bytes(of); },
@@ -321,7 +432,9 @@ auto ConstraintSampler::HeldBytes() const -> std::size_t {
                        });
                  },
                  [&](const DiagramCoveringAnswers& of) {
-                   return diagram_bytes(of);
+                   return diagram_bytes(of) + (of.condition.has_value()
+                                                   ? of.condition->HeldBytes()
+                                                   : 0);
                  },
                  [](const AnswersInParts& of) {
                    std::size_t bytes = 0;
