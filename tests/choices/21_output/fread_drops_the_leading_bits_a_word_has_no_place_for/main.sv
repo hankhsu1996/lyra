@@ -2,20 +2,22 @@
 // most significant location of a word, and where a word's width is not a
 // whole number of bytes, not all of what is read is loaded, because of
 // truncation (LRM 21.3.4.4). Which end the truncation drops the standard does
-// not say. Lyra places the bytes from the top of the word, so a word keeps the
-// leading bits of the bytes it spans and drops the low bits of the last one,
-// in a memory of 9-bit words and in one packed variable of 100 bits alike.
-// This case holds Lyra to that.
+// not say. Lyra reads the bytes a word spans as one value and truncates it as
+// an assignment does (LRM 10.7), so a word keeps the low bits of that value
+// and drops the leading bits of the first byte, in a memory of 9-bit words and
+// in one packed variable of 100 bits alike; a word written out as whole bytes,
+// zeros ahead of it, then reads back as it was. A word the file ends inside
+// holds zeros for the bytes it lacked. This case holds Lyra to that.
 module Top;
   int fd;
-  bit [8:0] nine_bit[0:2];
+  bit [8:0] nine_bit[0:3];
   int nine_bit_count;
   bit [99:0] odd_width;
   int odd_width_count;
 
   initial begin
     fd = $fopen("nine.bin", "wb");
-    $fwrite(fd, "%c%c%c%c%c%c", 8'h80, 8'h00, 8'hC0, 8'h00, 8'h7F, 8'h80);
+    $fwrite(fd, "%c%c%c%c%c%c%c", 8'h01, 8'h23, 8'h00, 8'hFF, 8'h82, 8'h45, 8'h01);
     $fclose(fd);
     fd = $fopen("nine.bin", "rb");
     nine_bit_count = $fread(nine_bit, fd);
@@ -32,17 +34,17 @@ module Top;
   end
 
   final begin
-    if (nine_bit_count !== 6)
-      $fatal(1, "filling three 9-bit words returned %0d, expected 6",
+    if (nine_bit_count !== 7)
+      $fatal(1, "filling 9-bit words from seven bytes returned %0d, expected 7",
              nine_bit_count);
-    if (nine_bit[0] !== 9'h100 || nine_bit[1] !== 9'h180 ||
-        nine_bit[2] !== 9'h0FF)
-      $fatal(1, "the 9-bit words were %h %h %h, expected 100 180 0ff",
-             nine_bit[0], nine_bit[1], nine_bit[2]);
+    if (nine_bit[0] !== 9'h123 || nine_bit[1] !== 9'h0FF ||
+        nine_bit[2] !== 9'h045 || nine_bit[3] !== 9'h100)
+      $fatal(1, "the 9-bit words were %h %h %h %h, expected 123 0ff 045 100",
+             nine_bit[0], nine_bit[1], nine_bit[2], nine_bit[3]);
     if (odd_width_count !== 13)
       $fatal(1, "reading a 100-bit destination returned %0d, expected 13",
              odd_width_count);
-    if (odd_width !== 100'hABCD123456789ABCDEF011223)
+    if (odd_width !== 100'hBCD123456789ABCDEF0112233)
       $fatal(1, "the 100-bit destination held %h", odd_width);
     $display("All checks passed");
   end

@@ -878,25 +878,21 @@ enum class BuiltinFn : std::uint16_t {
   // one thing out of the same argument type.
   kRenderedFormatArgMake,
   // An operand of such a format string that reads by conversion and also
-  // carries the text its type renders it as (LRM 21.2.1.6): an enumeration,
-  // which is its base integral under every other conversion. A factory of its
-  // own, so which of the two operations a construction is never depends on how
-  // many operands it was handed.
+  // carries the text its type renders it as (LRM 21.2.1.6): an enumeration, a
+  // packed structure or a packed union, each an integral value under every
+  // other conversion. A factory of its own, so which of the two operations a
+  // construction is never depends on how many operands it was handed.
   kPatternedFormatArgMake,
   // An operand of such a format string that is characters, an unpacked array
-  // of bytes: the text the string conversion gives it (LRM 21.2.1.7) beside
-  // the text its type renders it as (LRM 21.2.1.6), the clause defining no
-  // other conversion for it.
+  // of bytes: its stream, which the string conversion prints (LRM 21.2.1.7),
+  // beside the text its type renders it as (LRM 21.2.1.6), the clause defining
+  // no other conversion for it.
   kCharactersFormatArgMake,
   // An operand of such a format string that is an unpacked structure or union
   // %u and %z write: the integral value whose unformatted form is its members'
   // (LRM 21.2.1.1), whether a tagged union's tag let every member be read (LRM
   // 11.9), and the text its type renders it as (LRM 21.2.1.6).
   kRecordFormatArgMake,
-  // LRM 21.2.1.7: the text the string conversion gives the bytes a run of bits
-  // holds, as it gives a packed value holding them, which is how an unpacked
-  // array of bytes of any kind prints, its stream being its characters.
-  kStringConversionText,
   // A print item writing the characters a literal writes as they are, a zero
   // one included, handed as the literal and how many it writes (LRM 21.2.1,
   // 5.9.1). A factory rather than a constructor, an item being built over a
@@ -936,9 +932,9 @@ enum class BuiltinFn : std::uint16_t {
   kSetTimeFormat,
   kResetTimeFormat,
   // LRM 21.3.4.3 `$sscanf`, a value-layer parse of text; the text it reads an
-  // unpacked array of bytes of any kind as, the characters of the array's
-  // stream, a zero byte included, which the scan decides the meaning of; and
-  // the text it reads a string as, its characters.
+  // integral value or an unpacked array of bytes of any kind as, the characters
+  // of the bytes, a zero one included, which the scan decides the meaning of;
+  // and the text it reads a string as, its characters.
   kScanString,
   kByteStringOfCharacters,
   kStringAsText,

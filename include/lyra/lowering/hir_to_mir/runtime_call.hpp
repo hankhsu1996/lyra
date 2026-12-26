@@ -118,10 +118,11 @@ struct HeldWait {
 // The same text as text rather than a string value, built from the characters
 // of a literal and how many there are, so a zero one stays one (LRM 5.9.1):
 // what a write, a report and a scan read. The text of a report the tool writes
-// itself is built here.
+// itself is built here. Returned detached; the literal and its length are
+// interned into `block` as children.
 [[nodiscard]] auto BuildTextExpr(
     const mir::CompilationUnit& unit, mir::Builder block, std::string text)
-    -> mir::ExprId;
+    -> mir::Expr;
 
 // The two entries one use of a delay amount is made by, of which the amount's
 // own type picks one (LRM 9.4.1): an integral amount counts whole time units

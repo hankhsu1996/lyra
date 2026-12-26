@@ -193,16 +193,15 @@ auto BuildStringValueExpr(
 
 auto BuildTextExpr(
     const mir::CompilationUnit& unit, mir::Builder block, std::string text)
-    -> mir::ExprId {
+    -> mir::Expr {
   const mir::ExprId length = mir::BuildMachineCount(unit, block, text.size());
   const mir::ExprId literal = block.Add(
       mir::MakeStringLiteral(unit.builtins.machine_c_string, std::move(text)));
-  return block.Add(
-      mir::Expr{
-          .data =
-              mir::CallExpr{
-                  .callee = mir::Construct{}, .arguments = {literal, length}},
-          .type = unit.builtins.byte_string});
+  return mir::Expr{
+      .data =
+          mir::CallExpr{
+              .callee = mir::Construct{}, .arguments = {literal, length}},
+      .type = unit.builtins.byte_string};
 }
 
 auto BuildFilesCallExpr(const UnitLowerer& unit_lowerer, mir::Builder block)
@@ -370,7 +369,7 @@ void AppendSeverityTaskStmt(
   const mir::ExprId diagnostic_id =
       block.Add(BuildDiagnosticCallExpr(unit, block));
   const mir::ExprId text_id =
-      BuildTextExpr(unit, block, std::move(text).TakeText());
+      block.Add(BuildTextExpr(unit, block, std::move(text).TakeText()));
   block.AppendStmt(
       mir::ExprStmt{
           .expr = block.Add(BuildReportCallExpr(
@@ -384,7 +383,7 @@ void AppendToolReportStmt(
   const mir::ExprId diagnostic_id =
       block.Add(BuildDiagnosticCallExpr(unit, block));
   const mir::ExprId text_id =
-      BuildTextExpr(unit, block, std::move(text).TakeText());
+      block.Add(BuildTextExpr(unit, block, std::move(text).TakeText()));
   block.AppendStmt(
       mir::ExprStmt{
           .expr = block.Add(

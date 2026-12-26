@@ -61,9 +61,9 @@ module Sampler #(parameter int SK = 1) (input logic clk, input int d,
   end
 endmodule
 
-// A skew is read in the time unit of the scope declaring the block, a fraction
-// of it included (LRM 14.4, 3.14): at the rising edge at 5, a `#1.5` input
-// reads the signal as it stood at 3.5.
+// A skew written as a time literal may be a fraction of the time unit of the
+// scope declaring the block (LRM 14.4, 5.8): at the rising edge at 5, a
+// `#1.5ns` input reads the signal as it stood at 3.5.
 module FractionalInputSkew(output logic [7:0] seen);
   timeunit 1ns;
   timeprecision 100ps;
@@ -71,7 +71,7 @@ module FractionalInputSkew(output logic [7:0] seen);
   always #5 c = ~c;
   logic [7:0] d = 0;
   clocking k @(posedge c);
-    input #1.5 x = d;
+    input #1.5ns x = d;
   endclocking
   initial begin
     #3 d = 1;
@@ -166,7 +166,7 @@ module Top;
   clocking cw @(posedge clk);
     input w;
     input #4 w_early = w;
-    input #1.5 w_fraction = w;
+    input #1.5ns w_fraction = w;
     input #0 w_now = w;
   endclocking
   time woken_by_one_step = 0, woken_by_delay = 0, woken_by_fraction = 0;
@@ -327,11 +327,11 @@ module Top;
     if (six_back !== 1) $fatal(1, "a #6 instance's input at 30 was %0d, expected 1", six_back);
     if (none_back !== 3) $fatal(1, "a #0 instance's input at 30 was %0d, expected 3", none_back);
     if (d2_seen !== 0) $fatal(1, "1step input at a same-step edge was %0d, expected 0", d2_seen);
-    if (fractional_seen !== 8'h01) $fatal(1, "a #1.5 input read %h, expected 01", fractional_seen);
+    if (fractional_seen !== 8'h01) $fatal(1, "a #1.5ns input read %h, expected 01", fractional_seen);
     if (b_rose !== 30) $fatal(1, "the sampled input rose at %0t, expected 30", b_rose);
     if (woken_by_one_step !== 30) $fatal(1, "woken by a 1step sample, the block's event came at %0t, expected 30", woken_by_one_step);
     if (woken_by_delay !== 30) $fatal(1, "woken by a #4 sample, the block's event came at %0t, expected 30", woken_by_delay);
-    if (woken_by_fraction !== 30) $fatal(1, "woken by a #1.5 sample, the block's event came at %0t, expected 30", woken_by_fraction);
+    if (woken_by_fraction !== 30) $fatal(1, "woken by a #1.5ns sample, the block's event came at %0t, expected 30", woken_by_fraction);
     if (woken_by_none !== 50) $fatal(1, "woken by a #0 sample, the block's event came at %0t, expected 50", woken_by_none);
     if (woken_two_back !== 30) $fatal(1, "woken by a #2 instance's sample, the block's event came at %0t, expected 30", woken_two_back);
     if (woken_six_back !== 30) $fatal(1, "woken by a #6 instance's sample, the block's event came at %0t, expected 30", woken_six_back);

@@ -107,12 +107,19 @@ or the Postponed one.
 call stands as of the tick it names: every static variable it reads as of that tick, every
 automatic, constant cast and value a procedural assertion saved as it is now. So a value per tick is
 kept for each largest piece of `e` that reads a sampled variable and nothing read as now, and makes
-no call: operators and selects compute the same over a tick's values whenever they run, while a call
-may answer from the state of the run, so it is made where `e` is read, on its arguments' past values
-(LRM 16.5.1). `$past(mem[addr])` with a static `addr` keeps one element per tick, `$past(mem[i])`
-with an automatic `i` keeps `mem`, `$past(const'(x))` keeps nothing. A piece read inside another
-sampled value function of the operand is kept as that function's history holds it, at each tick of
-the outer function's clock, so functions nest across clocks with every history of a fixed depth.
+no call: operators and selects compute the same over a tick's values whenever they run.
+`$past(mem[addr])` with a static `addr` keeps one element per tick, `$past(mem[i])` with an
+automatic `i` keeps `mem`, `$past(const'(x))` keeps nothing. A piece read inside another sampled
+value function of the operand is kept as that function's history holds it, at each tick of the outer
+function's clock, so functions nest across clocks with every history of a fixed depth.
+
+A call in `e` is part of the value too: `$past(f(x))` at one tick is what `f(x)` answered at the
+earlier one (LRM 16.9.3, F.6.2), and only a call handed something read as it is now has to wait for
+the read. Keeping what a call answered is not yet implemented. Every call is made where `e` is read,
+on its arguments' past values, which is the same answer unless the function reads something no
+argument names, such as a module variable or the time. Making the call at each tick instead also
+makes it where the design activates, for the default sampled value, and there a function reaching an
+object no process has made yet would stop a program that never reads that value.
 
 Each history is static storage of the body the function is written in, or of the scope where it
 stands among the scope's own expressions, so it lives where that body's statics live, which the
@@ -340,9 +347,10 @@ tick the attempt succeeds at. A part an operator no longer waits for can still m
 nonvacuous while the attempt goes on, which a mark kept with the operator's answer would lose. It is
 evaluated only where a success runs a statement that depends on it, and what it adds to the code
 follows the text of the property times how deep the operators that read an operand's answer are
-nested. The standard does not say what a left operand of `implies` with no answer yet counts as when
-the whole succeeds; Lyra takes it to be true only once it holds. An immediate assertion has no
-vacuous success.
+nested. LRM 16.14.8 z) makes a success of `implies` nonvacuous where the attempt of the left operand
+"is true and nonvacuous", and does not say what one with no answer yet counts as at the tick the
+whole succeeds; Lyra reports the success at that tick and takes the left operand to be true only
+once it holds. An immediate assertion has no vacuous success.
 
 ### Where it runs
 

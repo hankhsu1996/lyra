@@ -402,8 +402,9 @@ void MemoryWords::Word(std::int64_t k, const value::IntegralView& out) const {
             value::FromDigits(out, MemoryRadix(file.base), text);
           },
           // LRM 21.3.4.4: the bytes most significant first, a word the file
-          // ended inside holding zeros in the bytes it lacked.
-          [&](const State::OpenFile&) { ReadBigEndian(out, text); }},
+          // ended inside holding zeros in the bytes it lacked, truncated to
+          // the word's width.
+          [&](const State::OpenFile&) { value::FromBytes(out, text); }},
       state_->source);
 }
 

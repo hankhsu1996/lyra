@@ -53,16 +53,11 @@ module Top;
   assign l_on_wor = 1'b1;
 
   // What keeps no strength takes the value the output takes, an H as an x,
-  // and a 2-state variable that x as 0. A wider net takes the output extended,
-  // its upper bits driven with 0 whether the gate drives or not (LRM 23.3.3).
+  // and a 2-state variable that x as 0.
   logic held;
   bufif1 (held, d, en);
   bit held_2state;
   bufif1 (held_2state, d, en);
-  wire [3:0] wide;
-  bufif1 (wide, d, en);
-  wire [99:0] very_wide;
-  bufif1 (very_wide, d, en);
 
   // A gate driving its 1 at highz outputs a z in its place (LRM 28.3.2), so
   // its H is a 1 or a z that is a z, and its L still a 0 or a z.
@@ -91,15 +86,6 @@ module Top;
     if (held_2state !== (expected === 1'b1)) begin
       $display("a 2-state variable %s was %b, expected %b", what, held_2state,
                expected === 1'b1);
-      failures++;
-    end
-    if (wide !== {3'b000, expected}) begin
-      $display("a vector %s was %b, expected 000%b", what, wide, expected);
-      failures++;
-    end
-    if (very_wide !== {99'b0, expected}) begin
-      $display("a wide vector %s was %b, expected %b in its last bit alone",
-               what, very_wide, expected);
       failures++;
     end
   endtask

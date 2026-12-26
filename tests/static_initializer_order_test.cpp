@@ -22,7 +22,6 @@
 #include <unistd.h>
 #include <unordered_set>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include <fmt/format.h>
@@ -205,6 +204,8 @@ auto OrderDependentReads(
 const std::map<std::string, std::string, std::less<>> kReviewed = {
     {"26_packages/variable_initializer_reads_another_package",
      "accepts both the other package's value and its type's default"},
+    {"26_packages/variable_initializer_reads_a_class_of_its_package",
+     "accepts both the value of the declaration read and its type's default"},
     {"08_classes/specialization_adds_only_its_own_class",
      "accepts the two counts in either order, by their sum"},
 };

@@ -576,9 +576,9 @@ states it as one callable per source type answering the integral value whose unf
 members', a member of such a type answered by its own type's callable, and whether a tagged union's
 tag let every member be read, so the formatter writes it as it writes an integral's. A format string
 the program computes reaches no directive until it is parsed, so each operand carries every reading
-its type has: an aggregate carries its text, and its unformatted form where it has one, and refuses
-by name a directive asking for another, and an array of bytes carries its characters and its pattern
-and refuses the rest.
+its type has: an unpacked aggregate carries its text, and its unformatted form where it has one, and
+refuses by name a directive asking for another, a packed one carries its value and its text, and an
+array of bytes carries its characters and its pattern and refuses the rest.
 
 The leaves the library renders are rendered by one formatter per value type, reached through one
 operand of erased type, as `std::format` reaches a `formatter<T>` through a `basic_format_arg`: a

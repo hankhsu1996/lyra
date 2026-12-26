@@ -51,7 +51,7 @@ struct ConstructionTable;
 
 // What a definition is, as every scope of the run that comes from it answers
 // (LRM 37.10): what kind of definition, its name, the library it was read
-// from (LRM 33.3) and the cell its text lies in (LRM 33.2.1), its time unit
+// from (LRM 33.3) and its cell name (LRM 33.2.1), its time unit
 // and precision as powers of ten (LRM Table 20-2) -- its own timescale, the
 // one it inherits, or the default where the source states none (LRM
 // 3.14.2.3) -- and whether the source stated them, since only a stated one

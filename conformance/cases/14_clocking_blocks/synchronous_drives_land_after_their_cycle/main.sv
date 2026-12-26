@@ -14,9 +14,9 @@
 // its bits, and of two blocks outputting one variable the drive landing last
 // sets it (LRM 14.16.2); and a drive leaves what the inout's input half reads
 // alone until the next event samples it (LRM 14.16.1).
-// A skew is read in the time unit of the scope declaring the block, a fraction
-// of it included (LRM 14.4, 3.14): at the rising edge at 5, a `#1.5` output
-// lands at 6.5.
+// A skew written as a time literal may be a fraction of the time unit of the
+// scope declaring the block (LRM 14.4, 5.8): at the rising edge at 5, a
+// `#1.5ns` output lands at 6.5.
 module FractionalOutputSkew(output logic [7:0] y_before,
                             output logic [7:0] y_after);
   timeunit 1ns;
@@ -25,7 +25,7 @@ module FractionalOutputSkew(output logic [7:0] y_before,
   always #5 c = ~c;
   logic [7:0] y = 0;
   clocking k @(posedge c);
-    output #1.5 y;
+    output #1.5ns y;
   endclocking
   initial begin
     @(k);         // 5
@@ -274,8 +274,8 @@ module Top;
     if (j_at_71 !== 8'h01) $fatal(1, "j at 71 was %h, expected 01", j_at_71);
     if (m_at_91 !== 8'h01) $fatal(1, "m at 91 was %h, expected 01", m_at_91);
     if (n_at_91 !== 8'hF2) $fatal(1, "n at 91 was %h, expected f2", n_at_91);
-    if (fractional_y_before !== 8'h00) $fatal(1, "a #1.5 output landed early: %h", fractional_y_before);
-    if (fractional_y_after !== 8'h07) $fatal(1, "a #1.5 output left %h, expected 07", fractional_y_after);
+    if (fractional_y_before !== 8'h00) $fatal(1, "a #1.5ns output landed early: %h", fractional_y_before);
+    if (fractional_y_after !== 8'h07) $fatal(1, "a #1.5ns output left %h, expected 07", fractional_y_after);
     $display("All checks passed");
   end
 endmodule

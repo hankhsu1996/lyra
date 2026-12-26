@@ -15,8 +15,8 @@ module Top;
   int d = 0;
   logic w = 0;
   clocking cb @(posedge clk);
-    input #0.01 x = d;
-    input #0.01 y = w;
+    input #10ps x = d;
+    input #10ps y = w;
   endclocking
 
   always @(posedge clk) if ($time == 30) d <= 3;

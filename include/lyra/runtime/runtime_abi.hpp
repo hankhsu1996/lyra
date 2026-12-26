@@ -1925,8 +1925,8 @@ auto lyra_rt_scan_string(
     const void* input, const void* format, const void* scope_path,
     const void* time_format, std::int64_t timeunit_power, const void* location,
     const void* answer_type, void* out) -> void*;
-// The text `$sscanf` reads an unpacked array of bytes as: the characters of the
-// array's stream `run`, a zero byte included.
+// The text `$sscanf` reads an integral value or an unpacked array of bytes as:
+// the characters of the bytes `run` holds, a zero one included.
 auto lyra_rt_byte_string_of_characters(const void* run, void* out) -> void*;
 // Text as the stream of an unpacked array of bytes holding its characters,
 // every one kept (LRM 5.9, 7.6).
@@ -2547,7 +2547,9 @@ void lyra_rt_positions_write(
 // (LRM 7.8.1, 7.9.11): such an index has no type but the one it was written
 // in, so it is an object holding a copy of the value with that type, as the
 // array keeps each of its indices. `make` builds one of a value crossing with
-// its type, and the rest are that object's lifecycle.
+// its type, `default` one of no value yet, and the rest are that object's
+// lifecycle.
+auto lyra_rt_wildcard_index_default(void* out) -> void*;
 auto lyra_rt_wildcard_index_make(
     const void* value, const void* value_type, void* out) -> void*;
 auto lyra_rt_wildcard_index_copy(const void* value, void* out) -> void*;
@@ -2656,6 +2658,10 @@ auto lyra_rt_integral_print_item_make(
     bool value_is_four_state, const void* spec, void* out) -> void*;
 auto lyra_rt_string_print_item_make(
     const void* value, const void* spec, void* out) -> void*;
+// The stream of an unpacked array of bytes, which prints as its characters (LRM
+// 21.2.1.7).
+auto lyra_rt_bitvec_print_item_make(
+    const void* value, const void* spec, void* out) -> void*;
 auto lyra_rt_unmanagedref_print_item_make(
     const void* value, const void* spec, void* out) -> void*;
 auto lyra_rt_managedref_print_item_make(
@@ -2693,10 +2699,10 @@ auto lyra_rt_patterned_format_arg_make(
 // An operand that reads only as that text, there being no other conversion the
 // language defines for what it stands for.
 auto lyra_rt_rendered_format_arg_make(const void* pattern, void* out) -> void*;
-// An operand of characters, an unpacked array of bytes: the text the string
-// conversion gives it beside the text LRM 21.2.1.6 renders it as.
+// An operand of characters, an unpacked array of bytes: the stream the string
+// conversion prints beside the text LRM 21.2.1.6 renders it as.
 auto lyra_rt_characters_format_arg_make(
-    const void* text, const void* pattern, void* out) -> void*;
+    const void* run, const void* pattern, void* out) -> void*;
 // An operand that is an unpacked structure or union %u and %z write: the
 // integral value whose unformatted form is its members', whether a tagged
 // union's tag let every member be read, and the text LRM 21.2.1.6 renders it
@@ -2705,8 +2711,6 @@ auto lyra_rt_record_format_arg_make(
     const void* value, std::int64_t value_width, bool value_is_signed,
     bool value_is_four_state, bool every_member_read, const void* pattern,
     void* out) -> void*;
-// LRM 21.2.1.7: the text the string conversion gives the bytes a run holds.
-auto lyra_rt_string_conversion_text(const void* run, void* out) -> void*;
 auto lyra_rt_unmanagedref_format_arg_make(const void* value, void* out)
     -> void*;
 auto lyra_rt_managedref_format_arg_make(const void* value, void* out) -> void*;

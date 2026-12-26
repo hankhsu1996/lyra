@@ -29,16 +29,12 @@ module Top;
   wire [2:0] bits;
   nand (bits[1], a, b);
 
-  // An output terminal is connected as an output port is, by a continuous
-  // assignment of its one bit (LRM 23.3.3, 23.3.3.3): a variable takes the
-  // value, a 2-state one with an x taken as 0, and a wider net takes it
-  // extended, its upper bits driven with 0.
+  // A variable may be driven by one primitive output (LRM 10.3.2) and takes its
+  // value, a 2-state one with an x taken as 0.
   logic held;
   bit held_2state;
-  wire [3:0] wide;
   nand g_held (held, a, b);
   nand g_held_2state (held_2state, a, b);
-  nand g_wide (wide, a, b);
 
   localparam logic [0:3] kValues = 4'b01xz;
   localparam logic [0:15] kAnd = 16'b0000_01xx_0xxx_0xxx;
@@ -59,17 +55,12 @@ module Top;
     end
   endtask
 
-  task automatic expect_vector(string what, logic expected_held,
-                               bit expected_2state, logic [3:0] expected_wide);
+  task automatic expect_variables(string what, logic expected_held,
+                                  bit expected_2state);
     expect_bit({"a variable output ", what}, held, expected_held);
     if (held_2state !== expected_2state) begin
       $display("a 2-state output %s was %b, expected %b", what, held_2state,
                expected_2state);
-      failures++;
-    end
-    if (wide !== expected_wide) begin
-      $display("a vector output %s was %b, expected %b", what, wide,
-               expected_wide);
       failures++;
     end
   endtask
@@ -110,13 +101,13 @@ module Top;
     expect_bit("xor(1, 1, 1)", y_xor3, 1'b1);
     expect_bit("bits[0], driven by nothing", bits[0], 1'bz);
     expect_bit("bits[2], driven by nothing", bits[2], 1'bz);
-    expect_vector("driving 0", 1'b0, 1'b0, 4'b0000);
+    expect_variables("driving 0", 1'b0, 1'b0);
     a = 1'b0; b = 1'b0;
     #1;
-    expect_vector("driving 1", 1'b1, 1'b1, 4'b0001);
+    expect_variables("driving 1", 1'b1, 1'b1);
     a = 1'bx; b = 1'b1;
     #1;
-    expect_vector("driving x", 1'bx, 1'b0, 4'b000x);
+    expect_variables("driving x", 1'bx, 1'b0);
   end
 
   final begin

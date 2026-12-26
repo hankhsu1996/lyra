@@ -57,13 +57,14 @@ struct KeptPiece {
 // nothing read as it is now -- an automatic variable, a constant cast, a value
 // an iteration or a pattern binds -- and makes no call. Operators and selects
 // compute the same over the values of an earlier tick whenever they run, so
-// their result is what is kept; a call is made where the operand is read, over
-// its arguments' past values (LRM 16.5.1), since what it answers may follow
-// what its arguments do not name. A read of a member through a virtual
-// interface is a piece of its own whatever selects it, since which instance it
-// reads is known only where the operand is read; what selects it is evaluated
-// there, over what that member held at the earlier tick, and the handle naming
-// the instance is read as of that tick.
+// their result is what is kept. A call is made where the operand is read, over
+// its arguments' past values; keeping what it answered at the tick, which LRM
+// 16.9.3 asks for, is not yet implemented, so a function reading what no
+// argument names answers from the run as it is now. A read of a member through
+// a virtual interface is a piece of its own whatever selects it, since which
+// instance it reads is known only where the operand is read; what selects it is
+// evaluated there, over what that member held at the earlier tick, and the
+// handle naming the instance is read as of that tick.
 [[nodiscard]] auto KeptPieces(const hir::ProceduralBody& body, hir::ExprId call)
     -> std::vector<KeptPiece>;
 // The same, for a function written among a scope's own expressions.

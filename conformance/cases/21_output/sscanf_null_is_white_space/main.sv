@@ -1,8 +1,14 @@
 // For $sscanf a null character counts as white space, so it ends an input
 // field the way a blank does, and a conversion that follows skips over it. The
 // sources are unpacked byte arrays because that is how a null byte reaches the
-// function without being the end of a string (LRM 21.3.4.3).
+// function without being the end of a string (LRM 21.3.4.3). The nulls that
+// fill an integral variable on the left of a shorter literal (LRM 5.9) are no
+// part of the word a %s reads from it.
 module Top;
+  bit [31:0] padded_word;
+  int padded_count;
+  string padded_text;
+
   byte numbers[0:6];
   byte words[0:10];
 
@@ -24,9 +30,15 @@ module Top;
 
     number_count = $sscanf(numbers, "%d %d", first_number, second_number);
     word_count = $sscanf(words, "%s %s", first_word, second_word);
+
+    padded_word = "ab";
+    padded_count = $sscanf(padded_word, "%s", padded_text);
   end
 
   final begin
+    if (padded_count !== 1 || padded_text != "ab")
+      $fatal(1, "a padded packed value gave %0d items and '%s', expected 'ab'",
+             padded_count, padded_text);
     if (number_count !== 2)
       $fatal(1, "two numbers around a null returned %0d, expected 2",
              number_count);

@@ -4,15 +4,17 @@
 // array, a queue of the index type rather than of int; find_first and find_last
 // take the match nearest the index first() and last() would return. The
 // iterator's index method likewise yields the index type, so a reduction can
-// combine the keys themselves. map returns an array over the same set of
-// indices with each element replaced by its with expression. A locator
-// traverses the receiver in an unspecified order, and the queue unique returns
-// holds one entry per distinct value in an order unrelated to the receiver's,
-// so each such queue is sorted before it is read (LRM 7.12.1, 7.12.3, 7.12.4,
-// 7.12.5).
+// combine the keys themselves. A reduction applies to an array with a wildcard
+// index too, since it returns neither an index nor an array (LRM 7.8.1). map
+// returns an array over the same set of indices with each element replaced by
+// its with expression. A locator traverses the receiver in an unspecified
+// order, and the queue unique returns holds one entry per distinct value in an
+// order unrelated to the receiver's, so each such queue is sorted before it is
+// read (LRM 7.12.1, 7.12.3, 7.12.4, 7.12.5).
 module Top;
   int by_text [string] = '{"a": 3, "b": 7, "c": 5};
   int by_number [int] = '{10: 5, 20: 7, 30: 9};
+  int by_any [*];
 
   int total;
   int product_all;
@@ -32,6 +34,13 @@ module Top;
 
   int found_number_keys [$];
   int key_total;
+
+  int any_total;
+  int any_product;
+  int any_xor;
+  int any_and;
+  int any_or;
+  int any_large_total;
 
   int shifted [string];
   int shifted_a;
@@ -62,6 +71,16 @@ module Top;
     found_number_keys = by_number.find_index with (item > 5);
     found_number_keys.sort();
     key_total = by_number.sum with (item.index);
+
+    by_any[8'd1] = 3;
+    by_any[40'h1_0000_0000] = 7;
+    by_any["key"] = 5;
+    any_total = by_any.sum;
+    any_product = by_any.product;
+    any_xor = by_any.xor;
+    any_and = by_any.and;
+    any_or = by_any.or;
+    any_large_total = by_any.sum with (item > 3 ? item : 0);
 
     shifted = by_text.map with (item + 10);
     shifted_a = shifted["a"];
@@ -144,6 +163,16 @@ module Top;
              found_number_keys[1]);
     if (key_total !== 60)
       $fatal(1, "key_total was %0d, expected 60", key_total);
+
+    if (any_total !== 15)
+      $fatal(1, "any_total was %0d, expected 15", any_total);
+    if (any_product !== 105)
+      $fatal(1, "any_product was %0d, expected 105", any_product);
+    if (any_xor !== 1) $fatal(1, "any_xor was %0d, expected 1", any_xor);
+    if (any_and !== 1) $fatal(1, "any_and was %0d, expected 1", any_and);
+    if (any_or !== 7) $fatal(1, "any_or was %0d, expected 7", any_or);
+    if (any_large_total !== 12)
+      $fatal(1, "any_large_total was %0d, expected 12", any_large_total);
 
     if (shifted_a !== 13) $fatal(1, "shifted_a was %0d, expected 13",
                                 shifted_a);

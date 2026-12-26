@@ -346,7 +346,7 @@ auto InstanceHolding(const slang::ast::Scope& scope)
 
 auto DefinitionNameOf(const slang::ast::InstanceSymbol& inst) -> std::string {
   const slang::ast::DefinitionSymbol& definition = inst.getDefinition();
-  if (IsLibraryCell(definition)) return CellName(definition);
+  if (!IsNested(definition)) return CellName(definition);
 
   // A nested declaration is one of the body declaring it, and that body is one
   // the instance stands in, since the name is visible nowhere else.
@@ -491,7 +491,7 @@ auto InterfaceIdentity(
   const slang::ast::DefinitionSymbol& definition = iface.getDefinition();
   // A definition declared inside another is one of the body declaring it (LRM
   // 23.4), and two such bodies each declare one.
-  if (!IsLibraryCell(definition)) {
+  if (IsNested(definition)) {
     identity += std::format(
         " in {}", names.NameOf(InstantiationOf(BodyDeclaring(definition))));
   }

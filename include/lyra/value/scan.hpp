@@ -165,7 +165,7 @@ namespace detail {
 // `time_format` and `timeunit_power` are what the call site
 // states for `%m` and `%t`, which no format states.
 [[nodiscard]] auto ScanImpl(
-    ScanInput& input, const String& format, const String& scope_path,
+    ScanInput& input, const ByteString& format, const String& scope_path,
     const TimeFormat& time_format, std::int64_t timeunit_power,
     std::span<const ScanTarget> targets) -> ScanCount;
 
@@ -198,7 +198,7 @@ void StoreField(const ScanField& field, T& out) {
 // which the caller stores nowhere.
 template <typename... Targets>
 auto Scan(
-    ScanInput& input, const String& format, const String& scope_path,
+    ScanInput& input, const ByteString& format, const String& scope_path,
     const TimeFormat& time_format, std::int64_t timeunit_power,
     base::SourceLocation at) -> Tuple<Integer, Integer, Targets...> {
   const base::SourceLocationScope bound(at);
@@ -215,11 +215,11 @@ auto Scan(
   return answer;
 }
 
-// LRM 21.3.4.3 `$sscanf`, a scan of the characters of a string or of an
-// unpacked array of bytes.
+// LRM 21.3.4.3 `$sscanf`, a scan of the characters of a string, of an integral
+// value or of an unpacked array of bytes.
 template <typename... Targets>
 auto ScanString(
-    const ByteString& input, const String& format, const String& scope_path,
+    const ByteString& input, const ByteString& format, const String& scope_path,
     const TimeFormat& time_format, std::int64_t timeunit_power,
     base::SourceLocation at) -> Tuple<Integer, Integer, Targets...> {
   StringScanInput source(input.View());

@@ -137,26 +137,6 @@ auto ToString(
   RefuseConversion("a string");
 }
 
-// The characters a string or an unpacked array of bytes holds, read as text, a
-// zero one included, which is what a scan of either reads (LRM 21.3.4.3) and
-// what a line written of a string writes.
-auto ToText(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId operand,
-    mir::TypeId destination) -> mir::Expr {
-  if (unit.types.Get(block.Get(operand).type)
-          .IsDeclaredBy(support::LibraryDecl::kString)) {
-    return mir::MakeBuiltinCall(
-        unit, block.Body(), support::BuiltinFn::kStringAsText, operand, {},
-        destination);
-  }
-  if (IsArrayOfBytes(unit, block.Get(operand).type)) {
-    return mir::MakeBuiltinCall(
-        unit, block.Body(), support::BuiltinFn::kByteStringOfCharacters,
-        std::nullopt, {CharactersOf(unit, block, operand)}, destination);
-  }
-  RefuseConversion("text");
-}
-
 // LRM 7.8.1: a wildcard index is any integral value, kept at the type it was
 // written in and identified by its magnitude, so the index is built over the
 // value as it is.
@@ -203,6 +183,33 @@ auto RunOfText(
       unit, block, operand,
       mir::PackedVectorOf(unit.types, bits.bit_width, bits.state_kind));
   return BuildRunOf(unit, block, AtType(unit, block, as_written, whole_bytes));
+}
+
+// The characters a string, an integral value or an unpacked array of bytes
+// holds, read as text, a zero one included, which is what a scan of each reads
+// (LRM 21.3.4.3) and what a line written of a string writes.
+auto ToText(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId operand,
+    mir::TypeId destination) -> mir::Expr {
+  const mir::TypeId source_type = block.Get(operand).type;
+  const mir::Type& source = unit.types.Get(source_type);
+  if (source.IsDeclaredBy(support::LibraryDecl::kString)) {
+    return mir::MakeBuiltinCall(
+        unit, block.Body(), support::BuiltinFn::kStringAsText, operand, {},
+        destination);
+  }
+  const auto of_characters = [&](mir::ExprId run) {
+    return mir::MakeBuiltinCall(
+        unit, block.Body(), support::BuiltinFn::kByteStringOfCharacters,
+        std::nullopt, {run}, destination);
+  };
+  if (source.IsIntegral()) {
+    return of_characters(RunOfText(unit, block, operand));
+  }
+  if (IsArrayOfBytes(unit, source_type)) {
+    return of_characters(CharactersOf(unit, block, operand));
+  }
+  RefuseConversion("text");
 }
 
 // LRM 5.9, 7.6: text assigned to an unpacked array of bytes, its first

@@ -19,9 +19,9 @@ module Top;
   pullup p_up (alone_up);
   pulldown p_down (alone_down);
 
-  // A pull places its value on every bit of the net it is connected to.
+  // An array of pulls places its value on every bit of a vector net.
   wire [3:0] pulled_vector;
-  pullup (pulled_vector);
+  pullup pulls[3:0] (pulled_vector);
   assign pulled_vector[1] = 1'b0;
 
   // A pull stated at weak ties a weak driver of the other value.

@@ -67,37 +67,30 @@ TEST(Characters, TheScanReadsEveryByte) {
 }
 
 // LRM 21.2.1.7: under %s the bytes print as a packed value holding them does,
-// a leading zero byte as nothing and a later one as a space.
-TEST(Characters, TheStringConversionPrintsAZeroByteAfterTheFirstAsASpace) {
+// a leading zero byte as nothing and a later one as the character it is.
+TEST(Characters, TheStringConversionPrintsEveryByteAfterTheLeadingZeros) {
+  const FormatSpec as_string = SpecOf(FormatKind::kString, -1);
   EXPECT_EQ(
-      std::string{
-          StringConversionText(RunOf(std::string("\0a\0b\0", 5))).View()},
-      "a b ");
+      Formatted(as_string, MakeFormatArg(RunOf(std::string("\0a\0b\0", 5)))),
+      std::string("a\0b\0", 4));
   EXPECT_EQ(
-      std::string{StringConversionText(RunOf(std::string("\0\0", 2))).View()},
-      "");
+      Formatted(as_string, MakeFormatArg(RunOf(std::string("\0\0", 2)))), "");
 }
 
 // An unpacked array of bytes reads under %s and %p alone (LRM 21.2.1.6,
 // 21.2.1.7), so a format the program computes asking another is refused.
 TEST(Characters, AnOperandOfCharactersReadsOnlyAsTextOrItsPattern) {
-  const String text{"ok"};
+  const BitVec run = RunOf("ok");
   const String pattern{"'{111, 107}"};
+  const FormatArg characters = FormatArg::Characters(run, pattern);
+  EXPECT_EQ(Formatted(SpecOf(FormatKind::kString, 4), characters), "  ok");
   EXPECT_EQ(
-      Formatted(
-          SpecOf(FormatKind::kString, 4), FormatArg::Characters(text, pattern)),
-      "  ok");
-  EXPECT_EQ(
-      Formatted(
-          SpecOf(FormatKind::kAssignmentPattern, -1),
-          FormatArg::Characters(text, pattern)),
+      Formatted(SpecOf(FormatKind::kAssignmentPattern, -1), characters),
       "'{111, 107}");
   EXPECT_THROW(
       {
         const base::SourceLocationScope bound(kWrittenAt);
-        Formatted(
-            SpecOf(FormatKind::kDecimal, -1),
-            FormatArg::Characters(text, pattern));
+        Formatted(SpecOf(FormatKind::kDecimal, -1), characters);
       },
       SimulationError);
 }

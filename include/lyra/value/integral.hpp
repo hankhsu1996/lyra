@@ -1127,15 +1127,15 @@ void FromDigits(T& out, DigitRadix radix, std::string_view digits) {
 }
 
 // A value's bytes, most significant first, the top one holding whatever the
-// width leaves of it; a byte with an x or z bit reads 0. This is the order a
-// value read as text takes (LRM 6.16, 21.2.1.7).
+// width leaves of it, each x or z bit reading 0. This is the order a value read
+// as text takes (LRM 6.16, 21.2.1.7).
 [[nodiscard]] inline auto BytesOf(const ConstIntegralView& value)
     -> std::string {
   const std::uint64_t count = (value.width + 7U) / 8U;
   std::string out;
   out.reserve(static_cast<std::size_t>(count));
   for (std::uint64_t i = count; i-- > 0;) {
-    out.push_back(static_cast<char>(ByteAt(value, i).value_or(0)));
+    out.push_back(static_cast<char>(ByteAt(value, i)));
   }
   return out;
 }

@@ -15,10 +15,10 @@ namespace lyra::value {
 
 // Text of any byte, a zero one included, as Rust's `ByteString` is: what a
 // format writes (LRM 21.2.1), and what a scan reads -- a field of a file, or
-// the characters of a string or of an array of bytes (LRM 21.3.4.3). It is no
-// value of the design. It reaches one only by the rules for assigning a string
-// literal to a variable (LRM 5.9), which say for each kind of destination what
-// of the text is kept, and reaches a file whole.
+// the characters of a string, of an integral value or of an array of bytes (LRM
+// 21.3.4.3). It is no value of the design. It reaches one only by the rules for
+// assigning a string literal to a variable (LRM 5.9), which say for each kind
+// of destination what of the text is kept, and reaches a file whole.
 class ByteString {
  public:
   ByteString() = default;
@@ -31,8 +31,9 @@ class ByteString {
   }
 
   // The characters `run` holds, eight of its bits each, the first most
-  // significant: an unpacked array of bytes read as the text of its elements
-  // in order, which is the array's stream (LRM 21.3.4.3).
+  // significant: an integral value read as the text of its bytes, or an
+  // unpacked array of bytes as that of its elements in order, which is the
+  // array's stream (LRM 21.3.4.3).
   [[nodiscard]] static auto OfCharacters(const BitVec& run) -> ByteString {
     return ByteString{BytesOf(run.View())};
   }

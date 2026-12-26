@@ -225,14 +225,14 @@ class FileTable {
   // states for `%m` and `%t`.
   template <typename... Targets>
   auto Scan(
-      std::int64_t fd, const value::String& format,
+      std::int64_t fd, const value::ByteString& format,
       const value::String& scope_path, const value::TimeFormat& time_format,
       std::int64_t timeunit_power, base::SourceLocation at)
       -> value::Tuple<value::Integer, value::Integer, Targets...>;
 
   // LRM 21.3.4.4 $fread into a packed destination. Reads (width+7)/8 bytes
-  // big-endian (first byte fills MSBs) into the destination at its own type,
-  // and answers how many it read; a read that reaches no byte leaves the
+  // as one big-endian value, which the destination holds truncated to its
+  // width, and answers how many it read; a read that reaches no byte leaves the
   // destination as it was.
   template <value::IntegralValue T>
   auto Read(const T& dest, std::int64_t fd) -> BinaryRead<T>;
@@ -429,14 +429,9 @@ class FileScanInput final : public value::ScanInput {
   File* file_;
 };
 
-// LRM 21.3.4.4: `bytes` as the value `dest` holds, the first byte filling its
-// most significant location and what they span below its width truncated.
-void ReadBigEndian(
-    const value::IntegralView& dest, std::span<const char> bytes);
-
 template <typename... Targets>
 auto FileTable::Scan(
-    std::int64_t fd, const value::String& format,
+    std::int64_t fd, const value::ByteString& format,
     const value::String& scope_path, const value::TimeFormat& time_format,
     std::int64_t timeunit_power, base::SourceLocation at)
     -> value::Tuple<value::Integer, value::Integer, Targets...> {

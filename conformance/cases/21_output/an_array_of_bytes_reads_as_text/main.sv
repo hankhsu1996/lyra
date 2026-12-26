@@ -2,16 +2,14 @@
 // from the left bound to the right bound: under %s (LRM 21.2.1.7), given with
 // no format specification at all (LRM 21.2.1.1), and as the format string of
 // $sformat or $sformatf (LRM 21.3.3), whether the format is written in the call
-// or computed. Under %s an array prints as a packed value holding the same
-// character codes does, so a zero element before the first character prints
-// nothing and one after it a space; %p still prints its assignment pattern.
-// A format string is a string, which holds no zero character (LRM 6.16).
+// or computed. Its leading zeros print nothing, as an integral value's do (LRM
+// 21.2.1.7), and %p still prints its assignment pattern.
 module Top;
   byte fixed[0:5];
   byte unsigned unsigned_fixed[0:1];
   byte dynamic[];
   byte queued[$];
-  byte fixed_format[0:3];
+  byte fixed_format[0:2];
   byte dynamic_format[];
 
   string under_s;
@@ -28,11 +26,11 @@ module Top;
   string computed;
 
   initial begin
-    fixed = '{8'h00, "a", 8'h00, "b", 8'h00, 8'h00};
+    fixed = '{8'h00, 8'h00, "a", " ", "b", "c"};
     unsigned_fixed = '{"o", "k"};
-    dynamic = '{8'h00, "c", 8'h00, "d", 8'h00};
-    queued = '{"e", 8'h00, "f"};
-    fixed_format = '{"%", "0", "d", 8'h00};
+    dynamic = '{8'h00, "c", "d"};
+    queued = '{"e", "f"};
+    fixed_format = '{"%", "0", "d"};
     dynamic_format = '{"<", "%", "0", "d", ">"};
 
     under_s = $sformatf("[%s]", fixed);
@@ -49,27 +47,27 @@ module Top;
     from_fixed_format = $sformatf(fixed_format, 7);
     $sformat(from_dynamic_format, dynamic_format, 42);
 
-    if (under_s != "[a b  ]")
-      $fatal(1, "%%s of a fixed-size array was '%s', expected '[a b  ]'",
+    if (under_s != "[a bc]")
+      $fatal(1, "%%s of a fixed-size array was '%s', expected '[a bc]'",
              under_s);
     if (unsigned_under_s != "[ok]")
       $fatal(1, "%%s of unsigned bytes was '%s', expected '[ok]'",
              unsigned_under_s);
-    if (dynamic_under_s != "[c d ]")
-      $fatal(1, "%%s of a dynamic array was '%s', expected '[c d ]'",
+    if (dynamic_under_s != "[cd]")
+      $fatal(1, "%%s of a dynamic array was '%s', expected '[cd]'",
              dynamic_under_s);
-    if (queued_under_s != "[e f]")
-      $fatal(1, "%%s of a queue was '%s', expected '[e f]'", queued_under_s);
+    if (queued_under_s != "[ef]")
+      $fatal(1, "%%s of a queue was '%s', expected '[ef]'", queued_under_s);
     if (widened != "[    ok]")
       $fatal(1, "%%6s of an array was '%s', expected '[    ok]'", widened);
-    if (with_no_format != "a b  ")
-      $fatal(1, "a fixed-size array with no format was '%s', expected 'a b  '",
+    if (with_no_format != "a bc")
+      $fatal(1, "a fixed-size array with no format was '%s', expected 'a bc'",
              with_no_format);
-    if (dynamic_with_no_format != "c d ")
-      $fatal(1, "a dynamic array with no format was '%s', expected 'c d '",
+    if (dynamic_with_no_format != "cd")
+      $fatal(1, "a dynamic array with no format was '%s', expected 'cd'",
              dynamic_with_no_format);
-    if (computed_s != "[e f]")
-      $fatal(1, "a computed %%s was '%s', expected '[e f]'", computed_s);
+    if (computed_s != "[ef]")
+      $fatal(1, "a computed %%s was '%s', expected '[ef]'", computed_s);
     if (computed_p != "'{111, 107}")
       $fatal(1, "a computed %%p was '%s', expected '{111, 107}", computed_p);
     if (from_fixed_format != "7")

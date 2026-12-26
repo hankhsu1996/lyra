@@ -149,7 +149,9 @@ phases over every unit before the program starts. A type of instances is loaded 
 or declaring it resolve, its cells take their defaults as the run links it once every scope has, and
 its initializers run where the design's root places them, after every namespace's and before any
 instance's, and each type's after those of the types it extends and its bodies name
-([`elaboration_lifecycle.md`](elaboration_lifecycle.md)). The standard orders no static initializer
+([`elaboration_lifecycle.md`](elaboration_lifecycle.md)). Waiting for a type the bodies name is not
+yet implemented where they name it directly rather than through a type only the run knows: the two
+are then initialized in the order the run made them. The standard orders no static initializer
 against another, so that order is Lyra's, and it is the one under which an initializer reading a
 package's variable, one reading a static property its class inherits or another class's, and an
 instance's variable reading a class's static property each see the value its declaration assigns --

@@ -2,9 +2,9 @@
 
 // A design element as a cell of a library (LRM 33.2.1). Every reading of a
 // source file is compiled into one library, the default one where no library
-// declaration matches it (LRM 33.3.1), and a cell's name is unique inside its
-// library, so the library and the name together say which design element is
-// meant where the name alone does not.
+// declaration matches it (LRM 33.3.1). A name is unique inside a library among
+// the design elements declared outside every other, so the library and the name
+// together say which of those is meant where the name alone does not.
 
 #include <string>
 #include <string_view>
@@ -21,15 +21,15 @@ struct SourceLibrary;
 
 namespace lyra::lowering::ast_to_hir {
 
-// Whether `definition` is declared outside every other design element, which
-// is what makes it a cell. One declared inside another (LRM 23.4) is named in
-// that element's own name space and belongs to no library on its own.
-[[nodiscard]] auto IsLibraryCell(const slang::ast::DefinitionSymbol& definition)
+// Whether `definition` is declared inside another design element (LRM 23.4).
+// One is named in that element's own name space, so a library and its name do
+// not say which it is, as they do for one declared outside every other.
+[[nodiscard]] auto IsNested(const slang::ast::DefinitionSymbol& definition)
     -> bool;
 
-// The body `nested` is declared in, for a design element that is no cell. The
-// standard lets one be declared only among another's items (LRM 23.4), so there
-// always is one.
+// The body `nested`, a nested design element, is declared in. The standard lets
+// one be declared only among another's items (LRM 23.4), so there always is
+// one.
 [[nodiscard]] auto BodyDeclaring(const slang::ast::DefinitionSymbol& nested)
     -> const slang::ast::InstanceBodySymbol&;
 
@@ -49,12 +49,13 @@ namespace lyra::lowering::ast_to_hir {
 [[nodiscard]] auto LibraryOf(const slang::ast::Symbol& unit)
     -> std::string_view;
 
-// The cell the text of `unit`, a design element's body, a package or a
-// compilation-unit scope, lies in, which with its library is what LRM 33.7 has
-// a `%l` print. A module declared inside another is no cell of its own, so its
-// text is the enclosing cell's. A package is a cell too (LRM 33.2.1). The
-// compilation-unit scope is none, and the standard gives its text no cell to
-// print, so it is written `$unit`, the name LRM 3.12.1 gives that scope.
+// The cell name of `unit`, a design element's body, a package or a
+// compilation-unit scope, which with its library is what LRM 33.7 has a `%l`
+// print. A cell's name is that of the design element (LRM 33.2.1), a package
+// being one, and a module declared inside another has instances of its own,
+// which its own name is printed for. The compilation-unit scope is no design
+// element, and the standard gives its text no cell to print, so it is written
+// `$unit`, the name LRM 3.12.1 gives that scope.
 [[nodiscard]] auto CellOf(const slang::ast::Symbol& unit) -> std::string_view;
 
 }  // namespace lyra::lowering::ast_to_hir

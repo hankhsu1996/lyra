@@ -582,21 +582,8 @@ auto FileTable::ReadInto(const value::IntegralView& dest, std::int64_t fd)
   // LRM 21.3.4.4: 2-value, big-endian. On a short read, the trailing buffer is
   // already zero from the vector constructor and lands in the destination's
   // LSBs ("as much as available").
-  ReadBigEndian(dest, buf);
+  value::FromBytes(dest, buf);
   return MakeInt(static_cast<std::int32_t>(got));
-}
-
-void ReadBigEndian(
-    const value::IntegralView& dest, std::span<const char> bytes) {
-  const std::uint64_t spanned = std::uint64_t{bytes.size()} * 8U;
-  std::vector<std::uint64_t> read(value::WordCountForBits(spanned));
-  const value::IntegralView read_bits{
-      .value = read, .unknown = {}, .width = spanned};
-  value::FromBytes(read_bits, bytes);
-  value::Extract(
-      dest, read_bits.AsConst(),
-      static_cast<std::int64_t>(spanned) -
-          static_cast<std::int64_t>(dest.width));
 }
 
 auto FileTable::ReadWords(

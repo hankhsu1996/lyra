@@ -522,7 +522,7 @@ void StoreIntoIntegral(const ScanField& field, const IntegralView& out) {
   while (fmt_ix < fmt.size()) {
     const char fc = fmt[fmt_ix];
 
-    if (IsAsciiWhitespace(static_cast<unsigned char>(fc))) {
+    if (src.IsWhitespace(static_cast<unsigned char>(fc))) {
       SkipSourceWhitespace(src);
       ++fmt_ix;
       continue;
@@ -792,7 +792,7 @@ auto ScanInput::IsWhitespace(int byte) const -> bool {
 namespace detail {
 
 auto ScanImpl(
-    ScanInput& input, const String& format, const String& scope_path,
+    ScanInput& input, const ByteString& format, const String& scope_path,
     const TimeFormat& time_format, std::int64_t timeunit_power,
     std::span<const ScanTarget> targets) -> ScanCount {
   return ScanFromSource(

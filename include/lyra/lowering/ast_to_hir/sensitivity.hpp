@@ -82,7 +82,8 @@ struct WriteGroup {
 };
 
 // A call of a subroutine a node makes, and whether it stands in an immediate
-// assertion's action, which adds nothing to an implicit list (LRM 9.2.2.2.1).
+// assertion's action, which adds nothing to an `always_comb`'s list (LRM
+// 9.2.2.2.1).
 struct CallMade {
   const slang::ast::CallExpression* call = nullptr;
   bool in_action = false;
@@ -168,8 +169,12 @@ class SensitivityAnalyzer {
       const slang::ast::Symbol& containing_symbol,
       hir::ParamDirection direction) -> const NodeAccesses&;
 
-  // What resumes the statement an `@*` governs: what it reads (LRM 9.4.2.2),
-  // less the variables it uses only to control its `for` loops.
+  // What resumes the statement an `@*` governs: what it reads, and what it
+  // hands an `output` formal, since the clause leaves out only what appears as
+  // the target of an assignment and names what appears in a subroutine call
+  // among what it includes (LRM 9.4.2.2), an immediate assertion's action
+  // block with the rest; less the variables it uses only to control its `for`
+  // loops.
   //
   // The clause lists every identifier the statement reads, and such a variable
   // is read by its loop's condition. Two procedures under `@*` that each run a

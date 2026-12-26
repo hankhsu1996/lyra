@@ -10,4 +10,10 @@
 
 06_data_types/a_static_variable_initialized_in_a_block_needs_static: "the program the standard rejects ran"
 08_classes/this_is_refused_in_a_property_initializer: "the program the standard rejects ran"
+09_processes/an_implicit_list_and_a_class_object: "a write of the member left star_sum at 11, expected 12"
+14_clocking_blocks/the_last_drive_of_several_blocks_decides: "first's drive came last and v is 3, expected 4"
+16_assertions/a_past_value_of_a_call_is_what_it_answered_at_the_tick: "tick 2: $past of a module function was 20, expected 10"
+18_random_value_generation/a_constraint_reading_an_unknown_bit_is_an_error: "Ready for the report"
+18_random_value_generation/an_ordering_before_an_element_leaves_the_size_to_the_last_set: "a value ordered before an element was taken in"
+18_random_value_generation/callbacks_read_the_modes_a_calls_list_sets: "listing x, pre_randomize read 0 1, expected 1 0"
 23_hierarchy/an_input_of_no_port_kind_takes_a_net_type: "the program the standard rejects ran"

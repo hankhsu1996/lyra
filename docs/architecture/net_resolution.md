@@ -188,9 +188,10 @@ topology assembled as the design is built, never a list the net's unit gathers.
 9. One resolution has one net type. Where the nets a join covers state different types, the standard
    names the dominating type of each pair (LRM Table 23-1), and the resolution takes it. That
    relation is not transitive -- `tri0` dominates `trireg`, while `trireg` and `wand` tie and so do
-   `tri0` and `wand` -- so a set a chain of connections joins has one type only where every pair's
-   answer agrees; where they disagree the standard gives none, and the program is reported rather
-   than answered. The check reads what the nets state, where the join is made.
+   `tri0` and `wand`, and a tie is answered by the net outside the port (LRM 23.3.3.7) -- so a set a
+   chain of connections joins has one type only where every pair's answer agrees; where they
+   disagree the standard states no order to take the connections in, and the program is reported
+   rather than answered. The check reads what the nets state, where the join is made.
 10. Positions one driver decides show that driver's contribution, and nothing resolves them: the
     driver's update is the net's change there, published as invariant 3 requires. One driver decides
     the positions it drives where it is the only driver reaching them, gives neither value at the

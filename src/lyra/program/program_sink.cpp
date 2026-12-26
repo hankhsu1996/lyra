@@ -990,6 +990,7 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_format_spec_make", &lyra_rt_format_spec_make);
   add("lyra_rt_integral_print_item_make", &lyra_rt_integral_print_item_make);
   add("lyra_rt_string_print_item_make", &lyra_rt_string_print_item_make);
+  add("lyra_rt_bitvec_print_item_make", &lyra_rt_bitvec_print_item_make);
   add("lyra_rt_unmanagedref_print_item_make",
       &lyra_rt_unmanagedref_print_item_make);
   add("lyra_rt_managedref_print_item_make",
@@ -1003,7 +1004,6 @@ void BindValueEntries(const auto& add) {
   add("lyra_rt_characters_format_arg_make",
       &lyra_rt_characters_format_arg_make);
   add("lyra_rt_record_format_arg_make", &lyra_rt_record_format_arg_make);
-  add("lyra_rt_string_conversion_text", &lyra_rt_string_conversion_text);
   add("lyra_rt_unmanagedref_format_arg_make",
       &lyra_rt_unmanagedref_format_arg_make);
   add("lyra_rt_managedref_format_arg_make",
@@ -1519,6 +1519,7 @@ void BindValueEntries(const auto& add) {
 // to its members, which are the whole of what the library holds for a
 // structure it never sees.
 void BindMemberOperationEntries(const auto& add) {
+  add("lyra_rt_wildcard_index_default", &lyra_rt_wildcard_index_default);
   add("lyra_rt_wildcard_index_make", &lyra_rt_wildcard_index_make);
   add("lyra_rt_stream_write", &lyra_rt_stream_write);
   add("lyra_rt_positions_write", &lyra_rt_positions_write);
