@@ -120,6 +120,18 @@ auto ReadRemainder(std::string_view remainder, char letter)
   }
 }
 
+// The whole of `text` read as a count in decimal; none where any of it is not.
+auto CountIn(std::string_view text) -> std::optional<std::uint64_t> {
+  std::uint64_t count = 0;
+  const char* const last = std::to_address(text.end());
+  const auto [end, error] =
+      std::from_chars(std::to_address(text.begin()), last, count);
+  if (error != std::errc{} || end != last) {
+    return std::nullopt;
+  }
+  return count;
+}
+
 }  // namespace
 
 auto PlusargsFrom(std::span<const std::string> words)
@@ -146,15 +158,22 @@ auto MatchPlusargPrefix(
   return std::nullopt;
 }
 
-auto CountOf(std::string_view text) -> std::optional<std::uint64_t> {
-  std::uint64_t count = 0;
-  const char* const last = std::to_address(text.end());
-  const auto [end, error] =
-      std::from_chars(std::to_address(text.begin()), last, count);
-  if (error != std::errc{} || end != last) {
-    return std::nullopt;
+auto ReadCountOption(
+    std::span<const std::string> plusargs, std::string_view option)
+    -> CountOption {
+  CountOption read;
+  for (const std::string_view argument : plusargs) {
+    if (!argument.starts_with(option)) {
+      continue;
+    }
+    const std::string_view given = argument.substr(option.size());
+    if (const std::optional<std::uint64_t> count = CountIn(given)) {
+      read = {.count = count, .unread = std::nullopt};
+    } else {
+      read.unread = std::string(given);
+    }
   }
-  return count;
+  return read;
 }
 
 auto TestPlusargs(RuntimeEffects& runtime, const value::String& user_string)

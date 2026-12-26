@@ -8,8 +8,8 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <variant>
 
 #include "lyra/base/overloaded.hpp"
@@ -19,23 +19,11 @@
 
 namespace lyra::runtime {
 
-RandomizeSettings::RandomizeSettings(std::span<const std::string> plusargs) {
-  for (const std::string& argument : plusargs) {
-    const std::string_view text(argument);
-    if (text == kUniformOnlyOption) {
-      uniform_only_ = true;
-    }
-    if (!text.starts_with(kNodeBudgetOption)) {
-      continue;
-    }
-    const std::string_view given = text.substr(kNodeBudgetOption.size());
-    if (const std::optional<std::uint64_t> count = CountOf(given)) {
-      node_budget_ = *count;
-      unread_node_budget_ = std::nullopt;
-    } else {
-      unread_node_budget_ = std::string(given);
-    }
-  }
+RandomizeSettings::RandomizeSettings(std::span<const std::string> plusargs)
+    : uniform_only_(std::ranges::contains(plusargs, kUniformOnlyOption)) {
+  CountOption budget = ReadCountOption(plusargs, kNodeBudgetOption);
+  node_budget_ = budget.count.value_or(node_budget_);
+  unread_node_budget_ = std::move(budget.unread);
 }
 
 auto RandomizeSettings::WorkOfACall() const -> RandomizeWork {
