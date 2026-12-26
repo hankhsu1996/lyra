@@ -15,7 +15,6 @@ namespace lyra::runtime {
 
 class CancellationTarget;
 class DeferredEffects;
-class EvaluationAttempts;
 class RuntimeEffects;
 class Scope;
 
@@ -70,8 +69,6 @@ class AssertionControl {
   // Makes it one a task naming `block` selects: a named block it stands in,
   // its own label's included (LRM 16.3).
   void RegisterWithin(RuntimeEffects& effects, const CancellationTarget* block);
-  // The attempts a Kill aborts.
-  void Watch(EvaluationAttempts& attempts);
 
   // What an execution beginning now may do, as `support::kAssertion*` bits.
   [[nodiscard]] auto Allowed() const -> std::uint64_t {
@@ -131,7 +128,6 @@ class AssertionControl {
   // raised now matures for a report (LRM 12.4.2.1, 16.4.1, 16.14.6).
   [[nodiscard]] auto KeptIn() const -> DeferredEffects*;
 
-  EvaluationAttempts* attempts_ = nullptr;
   support::AssertionType type_ = support::AssertionType::kConcurrent;
   std::uint64_t directive_ = 0;
   base::SourceLocation written_at_;

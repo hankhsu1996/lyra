@@ -3700,13 +3700,9 @@ TEST(MirVerifyTest, AClosureAnObjectKeepsRefersToNothingEndingBeforeIt) {
           captured = BorrowOfAMadeValue(code, steps_at, value, reference);
           break;
       }
-      const TypeId word = u.builtins.machine_word;
-      const OneFieldClosure attempt = DeclareAClosure(
-          u, reference, support::ClosureKind::kFnMut, {word, word, word, word},
-          word);
-      // The closure is made in the object and kept there, reached through a
-      // pointer to it held in the frame, as an expect statement's wait keeps
-      // its attempt's.
+      // The closure is handed to the object, reached through a pointer to it
+      // held in the frame, as an expect statement's wait keeps the ones that
+      // take its evaluation through a step.
       const TypeId wait_pointer = u.types.Intern(
           Type{PointerType{
               .pointee = wait,
@@ -3718,21 +3714,17 @@ TEST(MirVerifyTest, AClosureAnObjectKeepsRefersToNothingEndingBeforeIt) {
               .target = held,
               .init = steps_at.Add(MakeAddressOfExpr(
                   steps_at.LocalPlace(keeper, wait), wait_pointer))});
-      const ExprId made = steps_at.Add(MakePlacementNewExpr(
-          MakeClosure(steps_at, attempt, captured),
-          PlacementAllocation{
-              .allocate = support::BuiltinFn::kPropertyEvaluationWaitAllocate,
-              .arguments = {steps_at.ReadLocal(held, wait_pointer)}},
-          u.types.Intern(
-              Type{PointerType{
-                  .pointee = attempt.type,
-                  .ownership = PointerOwnership::kBorrowed,
-                  .mutability = support::Mutability::kMutable}})));
+      const ExprId made = BoxedAndUnsized(
+          u, steps_at,
+          DeclareAClosure(
+              u, reference, support::ClosureKind::kFn, {},
+              u.builtins.void_type),
+          captured);
       steps_at.AppendStmt(
           ExprStmt{
               .expr = steps_at.Add(MakeCallExpr(
                   Direct{
-                      .target = support::BuiltinFn::kBindPropertyEvaluation,
+                      .target = support::BuiltinFn::kPropertyEvaluationBindStep,
                       .receiver = steps_at.Deref(
                           u.types, steps_at.LocalPlace(held, wait_pointer),
                           wait)},

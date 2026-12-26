@@ -47,8 +47,6 @@ constexpr MachineSignature kEffect = MachineSignatureOf<EffectSignature>::Get();
 constexpr MachineSignature kCondition =
     MachineSignatureOf<ConditionSignature>::Get();
 constexpr MachineSignature kWatch = MachineSignatureOf<WatchSignature>::Get();
-constexpr MachineSignature kAttemptClosure =
-    MachineSignatureOf<AttemptClosureSignature>::Get();
 
 // The bounds of a callable an entry asks of: it calls it at one of the
 // signatures above, many times through a shared view (`Fn`), many times as its
@@ -70,16 +68,9 @@ constexpr CallableBounds kEffectFnOnceTheAnswer{
 constexpr CallableBounds kEffectFnOnceStatic{
     .trait = CalledClosure{.asks = ClosureKind::kFnOnce, .signature = kEffect},
     .outlives = Outlives::kStatic};
-constexpr CallableBounds kAttemptClosureFnMutTheReceiver{
-    .trait =
-        CalledClosure{
-            .asks = ClosureKind::kFnMut, .signature = kAttemptClosure},
+constexpr CallableBounds kEffectFnTheReceiver{
+    .trait = CalledClosure{.asks = ClosureKind::kFn, .signature = kEffect},
     .outlives = Outlives::kTheReceiver};
-constexpr CallableBounds kAttemptClosureFnMutStatic{
-    .trait =
-        CalledClosure{
-            .asks = ClosureKind::kFnMut, .signature = kAttemptClosure},
-    .outlives = Outlives::kStatic};
 constexpr CallableBounds kConditionFnTheAnswer{
     .trait = CalledClosure{.asks = ClosureKind::kFn, .signature = kCondition},
     .outlives = Outlives::kTheAnswer};
@@ -696,53 +687,235 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .type_parameters = TypeParameters::kOne,
           .takes_the_location = false,
           .answer_told = AnswerTold::kTypeCalledAt};
-    case BuiltinFn::kEvaluationAttemptsInstall:
+    case BuiltinFn::kEvaluationTableInstall:
       return {
-          .name = "evaluation_attempts_install",
+          .name = "evaluation_table_install",
           .declaration = Method{"Install"},
-          .takes_the_location = false,
-          .operands = {kMachine, kMachine, kElements}};
-    case BuiltinFn::kEvaluationAttemptsBind:
-      return {
-          .name = "evaluation_attempts_bind",
-          .declaration = Method{"Bind"},
-          .takes_the_location = false,
-          .callables = {kAttemptClosureFnMutStatic}};
-    case BuiltinFn::kEvaluationAttemptsAllocate:
-      return {
-          .name = "evaluation_attempts_allocate",
-          .declaration = AllocationFunction{},
           .takes_the_location = false};
-    case BuiltinFn::kEvaluationAttemptsCommit:
+    case BuiltinFn::kEvaluationTableInner:
       return {
-          .name = "evaluation_attempts_commit",
-          .declaration = Method{"Commit"},
-          .takes_the_location = false,
-          .callables = {kAttemptClosureFnMutStatic}};
-    case BuiltinFn::kEvaluationAttemptsTick:
-      return {
-          .name = "evaluation_attempts_tick",
-          .declaration = Method{"Tick"},
+          .name = "evaluation_table_inner",
+          .declaration = Method{"Inner"},
           .takes_the_location = false};
-    case BuiltinFn::kEvaluationAttemptsTestDisable:
+    case BuiltinFn::kEvaluationTableKeepValues:
       return {
-          .name = "evaluation_attempts_test_disable",
-          .declaration = Method{"TestDisable"},
+          .name = "evaluation_table_keep_values",
+          .declaration = Method{"KeepValues"},
           .takes_the_location = false};
-    case BuiltinFn::kEvaluationAttemptsAbortConditionChanged:
+    case BuiltinFn::kEvaluationRowNumber:
       return {
-          .name = "evaluation_attempts_abort_condition_changed",
-          .declaration = Method{"AbortConditionChanged"},
+          .name = "evaluation_row_number",
+          .declaration = RuntimeFunction("EvaluationRowNumber"),
           .takes_the_location = false};
-    case BuiltinFn::kEvaluationAttemptsAnswer:
+    case BuiltinFn::kEvaluationTableLacksRoom:
       return {
-          .name = "evaluation_attempts_answer",
+          .name = "evaluation_table_lacks_room",
+          .declaration = Method{"LacksRoom"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableMakeRoom:
+      return {
+          .name = "evaluation_table_make_room",
+          .declaration = Method{"MakeRoom"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableStandingAs:
+      return {
+          .name = "evaluation_table_standing_as",
+          .declaration = Method{"StandingAs"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableShare:
+      return {
+          .name = "evaluation_table_share",
+          .declaration = Method{"Share"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableBlocks:
+      return {
+          .name = "evaluation_table_blocks",
+          .declaration = Method{"Blocks"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableAsk:
+      return {
+          .name = "evaluation_table_ask",
+          .declaration = Method{"Ask"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableBegunFor:
+      return {
+          .name = "evaluation_table_begun_for",
+          .declaration = Method{"BegunFor"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableJoin:
+      return {
+          .name = "evaluation_table_join",
+          .declaration = Method{"Join"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableBegin:
+      return {
+          .name = "evaluation_table_begin",
+          .declaration = Method{"Begin"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableNextBegun:
+      return {
+          .name = "evaluation_table_next_begun",
+          .declaration = Method{"NextBegun"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableRunFor:
+      return {
+          .name = "evaluation_table_run_for",
+          .declaration = Method{"RunFor"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableAttemptsYetToRun:
+      return {
+          .name = "evaluation_table_attempts_yet_to_run",
+          .declaration = Method{"AttemptsYetToRun"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableAskers:
+      return {
+          .name = "evaluation_table_askers",
+          .declaration = Method{"Askers"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableNeed:
+      return {
+          .name = "evaluation_table_need",
+          .declaration = Method{"Need"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableNeedFrom:
+      return {
+          .name = "evaluation_table_need_from",
+          .declaration = Method{"NeedFrom"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableStandUnder:
+      return {
+          .name = "evaluation_table_stand_under",
+          .declaration = Method{"StandUnder"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableStandingUnder:
+      return {
+          .name = "evaluation_table_standing_under",
+          .declaration = Method{"StandingUnder"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableEndUnder:
+      return {
+          .name = "evaluation_table_end_under",
+          .declaration = Method{"EndUnder"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableBegunToNeed:
+      return {
+          .name = "evaluation_table_begun_to_need",
+          .declaration = Method{"BegunToNeed"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableResolve:
+      return {
+          .name = "evaluation_table_resolve",
+          .declaration = Method{"Resolve"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableResolveAsItStands:
+      return {
+          .name = "evaluation_table_resolve_as_it_stands",
+          .declaration = Method{"ResolveAsItStands"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableAnswer:
+      return {
+          .name = "evaluation_table_answer",
           .declaration = Method{"Answer"},
           .takes_the_location = false};
-    case BuiltinFn::kEvaluationAttemptsActionRuns:
+    case BuiltinFn::kEvaluationTableBeginTick:
       return {
-          .name = "evaluation_attempts_action_runs",
-          .declaration = Method{"ActionRuns"},
+          .name = "evaluation_table_begin_tick",
+          .declaration = Method{"BeginTick"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableStand:
+      return {
+          .name = "evaluation_table_stand",
+          .declaration = Method{"Stand"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableBeginStanding:
+      return {
+          .name = "evaluation_table_begin_standing",
+          .declaration = Method{"BeginStanding"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableBlock:
+      return {
+          .name = "evaluation_table_block",
+          .declaration = Method{"Block"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableWait:
+      return {
+          .name = "evaluation_table_wait",
+          .declaration = Method{"Wait"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableRelease:
+      return {
+          .name = "evaluation_table_release",
+          .declaration = Method{"Release"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableWaiting:
+      return {
+          .name = "evaluation_table_waiting",
+          .declaration = Method{"Waiting"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableWithdraw:
+      return {
+          .name = "evaluation_table_withdraw",
+          .declaration = Method{"Withdraw"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableSettle:
+      return {
+          .name = "evaluation_table_settle",
+          .declaration = Method{"Settle"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableAsked:
+      return {
+          .name = "evaluation_table_asked",
+          .declaration = Method{"Asked"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableRemaining:
+      return {
+          .name = "evaluation_table_remaining",
+          .declaration = Method{"Remaining"},
+          .takes_the_location = false};
+    case BuiltinFn::kEvaluationTableSets:
+      return {
+          .name = "evaluation_table_sets",
+          .declaration = Method{"Sets"},
+          .takes_the_location = false};
+    case BuiltinFn::kTickSetsClear:
+      return {
+          .name = "tick_sets_clear",
+          .declaration = Method{"Clear"},
+          .takes_the_location = false};
+    case BuiltinFn::kTickSetsBetween:
+      return {
+          .name = "tick_sets_between",
+          .declaration = Method{"Between"},
+          .takes_the_location = false};
+    case BuiltinFn::kTickSetsUnion:
+      return {
+          .name = "tick_sets_union",
+          .declaration = Method{"Union"},
+          .takes_the_location = false};
+    case BuiltinFn::kTickSetsSum:
+      return {
+          .name = "tick_sets_sum",
+          .declaration = Method{"Sum"},
+          .takes_the_location = false};
+    case BuiltinFn::kTickSetsRepeated:
+      return {
+          .name = "tick_sets_repeated",
+          .declaration = Method{"Repeated"},
+          .takes_the_location = false};
+    case BuiltinFn::kTickSetsShared:
+      return {
+          .name = "tick_sets_shared",
+          .declaration = Method{"Shared"},
+          .takes_the_location = false};
+    case BuiltinFn::kTickSetsLater:
+      return {
+          .name = "tick_sets_later",
+          .declaration = Method{"Later"},
+          .takes_the_location = false};
+    case BuiltinFn::kTickSetsShareAny:
+      return {
+          .name = "tick_sets_share_any",
+          .declaration = Method{"ShareAny"},
           .takes_the_location = false};
     case BuiltinFn::kWaitOnPropertyEvaluation:
       return {
@@ -751,24 +924,54 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .takes_the_runtime_handle = true,
           .builds_wait = LibraryDecl::kPropertyEvaluationWait,
           .takes_the_location = false,
-          .operands = {
-              kMachine, kElements, kElements, kElements, kMachine, kElements}};
-    case BuiltinFn::kAttemptsOf:
+          .operands = {kMachine, kElements, kElements, kElements}};
+    case BuiltinFn::kPropertyEvaluationTable:
       return {
-          .name = "attempts_of",
-          .declaration = Method{"Attempts"},
+          .name = "property_evaluation_table",
+          .declaration = Method{"Table"},
           .takes_the_location = false};
-    case BuiltinFn::kPropertyEvaluationWaitAllocate:
+    case BuiltinFn::kPropertyEvaluationBindStep:
       return {
-          .name = "property_evaluation_wait_allocate",
-          .declaration = AllocationFunction{},
-          .takes_the_location = false};
-    case BuiltinFn::kBindPropertyEvaluation:
-      return {
-          .name = "bind_property_evaluation",
-          .declaration = Method{"Bind"},
+          .name = "property_evaluation_bind_step",
+          .declaration = Method{"BindStep"},
           .takes_the_location = false,
-          .callables = {kAttemptClosureFnMutTheReceiver}};
+          .callables = {kEffectFnTheReceiver}};
+    case BuiltinFn::kPropertyEvaluationBindTest:
+      return {
+          .name = "property_evaluation_bind_test",
+          .declaration = Method{"BindTest"},
+          .takes_the_location = false,
+          .callables = {kEffectFnTheReceiver}};
+    case BuiltinFn::kPropertyEvaluationWatch:
+      return {
+          .name = "property_evaluation_watch",
+          .declaration = Method{"Watch"},
+          .takes_the_location = false};
+    case BuiltinFn::kPropertyEvaluationTakeTick:
+      return {
+          .name = "property_evaluation_take_tick",
+          .declaration = Method{"TakeTick"},
+          .takes_the_location = false};
+    case BuiltinFn::kPropertyEvaluationStepInThisSlot:
+      return {
+          .name = "property_evaluation_step_in_this_slot",
+          .declaration = Method{"StepInThisSlot"},
+          .takes_the_location = false};
+    case BuiltinFn::kPropertyEvaluationStepAtNextSlot:
+      return {
+          .name = "property_evaluation_step_at_next_slot",
+          .declaration = Method{"StepAtNextSlot"},
+          .takes_the_location = false};
+    case BuiltinFn::kPropertyEvaluationAnswer:
+      return {
+          .name = "property_evaluation_answer",
+          .declaration = Method{"Answer"},
+          .takes_the_location = false};
+    case BuiltinFn::kPropertyEvaluationAbandon:
+      return {
+          .name = "property_evaluation_abandon",
+          .declaration = Method{"Abandon"},
+          .takes_the_location = false};
     case BuiltinFn::kTimerBind:
       return {
           .name = "timer_bind",
@@ -1294,10 +1497,29 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .takes_the_runtime_handle = true,
           .takes_the_location = false,
           .callables = {kEffectFnOnceStatic}};
+    case BuiltinFn::kSubmitAtTraceEnd:
+      return {
+          .name = "submit_at_trace_end",
+          .declaration = Method{"SubmitAtTraceEnd"},
+          .takes_the_runtime_handle = true,
+          .takes_the_location = false,
+          .callables = {kEffectFnOnceStatic}};
     case BuiltinFn::kObservedEffects:
       return {
           .name = "observed_effects",
           .declaration = Method{"ObservedEffects"},
+          .takes_the_runtime_handle = true,
+          .takes_the_location = false};
+    case BuiltinFn::kNextObservedEffects:
+      return {
+          .name = "next_observed_effects",
+          .declaration = Method{"NextObservedEffects"},
+          .takes_the_runtime_handle = true,
+          .takes_the_location = false};
+    case BuiltinFn::kNow:
+      return {
+          .name = "now",
+          .declaration = Method{"Now"},
           .takes_the_runtime_handle = true,
           .takes_the_location = false};
     case BuiltinFn::kReactiveEffects:
@@ -1352,6 +1574,11 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
       return {
           .name = "assertion_control_allowed",
           .declaration = Method{"Allowed"},
+          .takes_the_location = false};
+    case BuiltinFn::kAssertionControlGeneration:
+      return {
+          .name = "assertion_control_generation",
+          .declaration = Method{"Generation"},
           .takes_the_location = false};
     case BuiltinFn::kAssertControlOfDesign:
       return {

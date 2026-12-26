@@ -200,8 +200,11 @@ void BindEngineEntries(const auto& add) {
       &lyra_rt_resume_in_region_after_real);
   add("lyra_rt_postponed_effects", &lyra_rt_postponed_effects);
   add("lyra_rt_submit_at_run_end", &lyra_rt_submit_at_run_end);
+  add("lyra_rt_submit_at_trace_end", &lyra_rt_submit_at_trace_end);
   add("lyra_rt_observed_effects", &lyra_rt_observed_effects);
   add("lyra_rt_reactive_effects", &lyra_rt_reactive_effects);
+  add("lyra_rt_next_observed_effects", &lyra_rt_next_observed_effects);
+  add("lyra_rt_now", &lyra_rt_now);
   add("lyra_rt_deferred_effects_allocate", &lyra_rt_deferred_effects_allocate);
   add("lyra_rt_deferred_effects_commit", &lyra_rt_deferred_effects_commit);
   add("lyra_rt_assertion_control_allocate",
@@ -216,6 +219,8 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_assertion_control_register_within",
       &lyra_rt_assertion_control_register_within);
   add("lyra_rt_assertion_control_allowed", &lyra_rt_assertion_control_allowed);
+  add("lyra_rt_assertion_control_generation",
+      &lyra_rt_assertion_control_generation);
   add("lyra_rt_assertion_control_submit_observed",
       &lyra_rt_assertion_control_submit_observed);
   add("lyra_rt_assertion_control_submit_final",
@@ -260,10 +265,22 @@ void BindEngineEntries(const auto& add) {
   add("lyra_rt_wait_continuously_on", &lyra_rt_wait_continuously_on);
   add("lyra_rt_wait_on_property_evaluation",
       &lyra_rt_wait_on_property_evaluation);
-  add("lyra_rt_attempts_of", &lyra_rt_attempts_of);
-  add("lyra_rt_property_evaluation_wait_allocate",
-      &lyra_rt_property_evaluation_wait_allocate);
-  add("lyra_rt_bind_property_evaluation", &lyra_rt_bind_property_evaluation);
+  add("lyra_rt_property_evaluation_table", &lyra_rt_property_evaluation_table);
+  add("lyra_rt_property_evaluation_bind_step",
+      &lyra_rt_property_evaluation_bind_step);
+  add("lyra_rt_property_evaluation_bind_test",
+      &lyra_rt_property_evaluation_bind_test);
+  add("lyra_rt_property_evaluation_watch", &lyra_rt_property_evaluation_watch);
+  add("lyra_rt_property_evaluation_take_tick",
+      &lyra_rt_property_evaluation_take_tick);
+  add("lyra_rt_property_evaluation_step_in_this_slot",
+      &lyra_rt_property_evaluation_step_in_this_slot);
+  add("lyra_rt_property_evaluation_step_at_next_slot",
+      &lyra_rt_property_evaluation_step_at_next_slot);
+  add("lyra_rt_property_evaluation_answer",
+      &lyra_rt_property_evaluation_answer);
+  add("lyra_rt_property_evaluation_abandon",
+      &lyra_rt_property_evaluation_abandon);
   add("lyra_rt_access_report_for_waited_evaluation",
       &lyra_rt_access_report_for_waited_evaluation);
   add("lyra_rt_access_report_for_implicit_list",
@@ -869,22 +886,68 @@ void BindValueEntries(const auto& add) {
       &lyra_rt_unmanagedref_sampled_history_push);
   add("lyra_rt_unmanagedref_sampled_history_at",
       &lyra_rt_unmanagedref_sampled_history_at);
-  add("lyra_rt_evaluation_attempts_install",
-      &lyra_rt_evaluation_attempts_install);
-  add("lyra_rt_evaluation_attempts_bind", &lyra_rt_evaluation_attempts_bind);
-  add("lyra_rt_evaluation_attempts_allocate",
-      &lyra_rt_evaluation_attempts_allocate);
-  add("lyra_rt_evaluation_attempts_commit",
-      &lyra_rt_evaluation_attempts_commit);
-  add("lyra_rt_evaluation_attempts_tick", &lyra_rt_evaluation_attempts_tick);
-  add("lyra_rt_evaluation_attempts_test_disable",
-      &lyra_rt_evaluation_attempts_test_disable);
-  add("lyra_rt_evaluation_attempts_abort_condition_changed",
-      &lyra_rt_evaluation_attempts_abort_condition_changed);
-  add("lyra_rt_evaluation_attempts_answer",
-      &lyra_rt_evaluation_attempts_answer);
-  add("lyra_rt_evaluation_attempts_action_runs",
-      &lyra_rt_evaluation_attempts_action_runs);
+  add("lyra_rt_evaluation_table_install", &lyra_rt_evaluation_table_install);
+  add("lyra_rt_evaluation_table_inner", &lyra_rt_evaluation_table_inner);
+  add("lyra_rt_evaluation_table_keep_values",
+      &lyra_rt_evaluation_table_keep_values);
+  add("lyra_rt_evaluation_row_number", &lyra_rt_evaluation_row_number);
+  add("lyra_rt_evaluation_table_lacks_room",
+      &lyra_rt_evaluation_table_lacks_room);
+  add("lyra_rt_evaluation_table_make_room",
+      &lyra_rt_evaluation_table_make_room);
+  add("lyra_rt_evaluation_table_standing_as",
+      &lyra_rt_evaluation_table_standing_as);
+  add("lyra_rt_evaluation_table_share", &lyra_rt_evaluation_table_share);
+  add("lyra_rt_evaluation_table_blocks", &lyra_rt_evaluation_table_blocks);
+  add("lyra_rt_evaluation_table_ask", &lyra_rt_evaluation_table_ask);
+  add("lyra_rt_evaluation_table_begun_for",
+      &lyra_rt_evaluation_table_begun_for);
+  add("lyra_rt_evaluation_table_join", &lyra_rt_evaluation_table_join);
+  add("lyra_rt_evaluation_table_begin", &lyra_rt_evaluation_table_begin);
+  add("lyra_rt_evaluation_table_next_begun",
+      &lyra_rt_evaluation_table_next_begun);
+  add("lyra_rt_evaluation_table_run_for", &lyra_rt_evaluation_table_run_for);
+  add("lyra_rt_evaluation_table_attempts_yet_to_run",
+      &lyra_rt_evaluation_table_attempts_yet_to_run);
+  add("lyra_rt_evaluation_table_askers", &lyra_rt_evaluation_table_askers);
+  add("lyra_rt_evaluation_table_need", &lyra_rt_evaluation_table_need);
+  add("lyra_rt_evaluation_table_need_from",
+      &lyra_rt_evaluation_table_need_from);
+  add("lyra_rt_evaluation_table_stand_under",
+      &lyra_rt_evaluation_table_stand_under);
+  add("lyra_rt_evaluation_table_standing_under",
+      &lyra_rt_evaluation_table_standing_under);
+  add("lyra_rt_evaluation_table_end_under",
+      &lyra_rt_evaluation_table_end_under);
+  add("lyra_rt_evaluation_table_begun_to_need",
+      &lyra_rt_evaluation_table_begun_to_need);
+  add("lyra_rt_evaluation_table_resolve", &lyra_rt_evaluation_table_resolve);
+  add("lyra_rt_evaluation_table_resolve_as_it_stands",
+      &lyra_rt_evaluation_table_resolve_as_it_stands);
+  add("lyra_rt_evaluation_table_answer", &lyra_rt_evaluation_table_answer);
+  add("lyra_rt_evaluation_table_begin_tick",
+      &lyra_rt_evaluation_table_begin_tick);
+  add("lyra_rt_evaluation_table_stand", &lyra_rt_evaluation_table_stand);
+  add("lyra_rt_evaluation_table_begin_standing",
+      &lyra_rt_evaluation_table_begin_standing);
+  add("lyra_rt_evaluation_table_block", &lyra_rt_evaluation_table_block);
+  add("lyra_rt_evaluation_table_wait", &lyra_rt_evaluation_table_wait);
+  add("lyra_rt_evaluation_table_release", &lyra_rt_evaluation_table_release);
+  add("lyra_rt_evaluation_table_waiting", &lyra_rt_evaluation_table_waiting);
+  add("lyra_rt_evaluation_table_withdraw", &lyra_rt_evaluation_table_withdraw);
+  add("lyra_rt_evaluation_table_settle", &lyra_rt_evaluation_table_settle);
+  add("lyra_rt_evaluation_table_asked", &lyra_rt_evaluation_table_asked);
+  add("lyra_rt_evaluation_table_remaining",
+      &lyra_rt_evaluation_table_remaining);
+  add("lyra_rt_evaluation_table_sets", &lyra_rt_evaluation_table_sets);
+  add("lyra_rt_tick_sets_clear", &lyra_rt_tick_sets_clear);
+  add("lyra_rt_tick_sets_between", &lyra_rt_tick_sets_between);
+  add("lyra_rt_tick_sets_union", &lyra_rt_tick_sets_union);
+  add("lyra_rt_tick_sets_sum", &lyra_rt_tick_sets_sum);
+  add("lyra_rt_tick_sets_repeated", &lyra_rt_tick_sets_repeated);
+  add("lyra_rt_tick_sets_shared", &lyra_rt_tick_sets_shared);
+  add("lyra_rt_tick_sets_later", &lyra_rt_tick_sets_later);
+  add("lyra_rt_tick_sets_share_any", &lyra_rt_tick_sets_share_any);
   add("lyra_rt_string_value_cell_store", &lyra_rt_string_value_cell_store);
   add("lyra_rt_string_value_cell_load", &lyra_rt_string_value_cell_load);
   add("lyra_rt_assert", &lyra_rt_assert);
@@ -1593,11 +1656,8 @@ void BindStorageEntries(const auto& add) {
   add("lyra_rt_timer_construct", &lyra_rt_timer_construct);
   add("lyra_rt_sampled_histories_construct",
       &lyra_rt_sampled_histories_construct);
-  add("lyra_rt_evaluation_attempts_construct",
-      &lyra_rt_evaluation_attempts_construct);
-  add("lyra_rt_local_contexts_construct", &lyra_rt_local_contexts_construct);
-  add("lyra_rt_property_evaluation_pool_construct",
-      &lyra_rt_property_evaluation_pool_construct);
+  add("lyra_rt_evaluation_table_construct",
+      &lyra_rt_evaluation_table_construct);
   add("lyra_rt_assertion_control_construct",
       &lyra_rt_assertion_control_construct);
   add("lyra_rt_loop_blocks_construct", &lyra_rt_loop_blocks_construct);
@@ -1647,11 +1707,7 @@ void BindStorageEntries(const auto& add) {
       &lyra_rt_cancellation_target_destroy);
   add("lyra_rt_timer_destroy", &lyra_rt_timer_destroy);
   add("lyra_rt_sampled_histories_destroy", &lyra_rt_sampled_histories_destroy);
-  add("lyra_rt_evaluation_attempts_destroy",
-      &lyra_rt_evaluation_attempts_destroy);
-  add("lyra_rt_local_contexts_destroy", &lyra_rt_local_contexts_destroy);
-  add("lyra_rt_property_evaluation_pool_destroy",
-      &lyra_rt_property_evaluation_pool_destroy);
+  add("lyra_rt_evaluation_table_destroy", &lyra_rt_evaluation_table_destroy);
   add("lyra_rt_assertion_control_destroy", &lyra_rt_assertion_control_destroy);
   add("lyra_rt_loop_blocks_destroy", &lyra_rt_loop_blocks_destroy);
 }

@@ -9,7 +9,7 @@
 // @each-adds: mir.closures 2, lir.closures 2, mir.captures 3, lir.captures 3,
 // @each-adds: mir.constants 3, lir.constants 3, mir.static data 3,
 // @each-adds: mir.types 6, lir.types 5,
-// @each-adds: mir.statements 44
+// @each-adds: mir.statements 49
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,
 // @each-adds: lir.entries walked, llvm.entries walked, cpp.entries walked
 module Top #(parameter int N = 4);

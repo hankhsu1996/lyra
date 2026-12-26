@@ -1189,8 +1189,11 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kResumeInRegionAfterReal:
     case support::BuiltinFn::kPostponedEffects:
     case support::BuiltinFn::kSubmitAtRunEnd:
+    case support::BuiltinFn::kSubmitAtTraceEnd:
     case support::BuiltinFn::kObservedEffects:
     case support::BuiltinFn::kReactiveEffects:
+    case support::BuiltinFn::kNextObservedEffects:
+    case support::BuiltinFn::kNow:
     case support::BuiltinFn::kDynamicArrayConstruct:
     case support::BuiltinFn::kDynamicArrayGeneration:
     case support::BuiltinFn::kDynamicArrayAdopt:
@@ -1234,9 +1237,6 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kDeferredEffectsCommit:
     case support::BuiltinFn::kAssertionControlAllocate:
     case support::BuiltinFn::kAssertionControlCommit:
-    case support::BuiltinFn::kEvaluationAttemptsAllocate:
-    case support::BuiltinFn::kEvaluationAttemptsCommit:
-    case support::BuiltinFn::kPropertyEvaluationWaitAllocate:
     case support::BuiltinFn::kAssertionControlDescribe:
     case support::BuiltinFn::kSerializeBits:
     case support::BuiltinFn::kSerializeText:
@@ -1261,6 +1261,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kAssertionControlRegister:
     case support::BuiltinFn::kAssertionControlRegisterWithin:
     case support::BuiltinFn::kAssertionControlAllowed:
+    case support::BuiltinFn::kAssertionControlGeneration:
     case support::BuiltinFn::kAssertionControlSubmitObserved:
     case support::BuiltinFn::kAssertionControlSubmitFinal:
     case support::BuiltinFn::kAssertionControlRecordCoverage:
@@ -1348,9 +1349,15 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kWaitPerIntervalOnImplicitList:
     case support::BuiltinFn::kWaitContinuouslyOn:
     case support::BuiltinFn::kWaitOnPropertyEvaluation:
-    case support::BuiltinFn::kAttemptsOf:
-    case support::BuiltinFn::kBindPropertyEvaluation:
-    case support::BuiltinFn::kEvaluationAttemptsBind:
+    case support::BuiltinFn::kPropertyEvaluationTable:
+    case support::BuiltinFn::kPropertyEvaluationBindStep:
+    case support::BuiltinFn::kPropertyEvaluationBindTest:
+    case support::BuiltinFn::kPropertyEvaluationWatch:
+    case support::BuiltinFn::kPropertyEvaluationTakeTick:
+    case support::BuiltinFn::kPropertyEvaluationStepInThisSlot:
+    case support::BuiltinFn::kPropertyEvaluationStepAtNextSlot:
+    case support::BuiltinFn::kPropertyEvaluationAnswer:
+    case support::BuiltinFn::kPropertyEvaluationAbandon:
     case support::BuiltinFn::kWaitRecollecting:
     case support::BuiltinFn::kWaitRecollectingWatch:
     case support::BuiltinFn::kWaitUntil:
@@ -1638,15 +1645,55 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kStaticConstraintModeSet:
     case support::BuiltinFn::kStaticConstraintModeGet:
     case support::BuiltinFn::kHierarchicalPathOf:
-    // An assertion's attempts hold a program of machine integers and no value
-    // of the design, so there is no representation for these to be named by
-    // (LRM 16.14.1).
-    case support::BuiltinFn::kEvaluationAttemptsInstall:
-    case support::BuiltinFn::kEvaluationAttemptsTick:
-    case support::BuiltinFn::kEvaluationAttemptsTestDisable:
-    case support::BuiltinFn::kEvaluationAttemptsAbortConditionChanged:
-    case support::BuiltinFn::kEvaluationAttemptsAnswer:
-    case support::BuiltinFn::kEvaluationAttemptsActionRuns:
+    // An assertion's evaluations are kept as machine words and hold no value of
+    // the design, so there is no representation for these to be named by (LRM
+    // 16.14.1).
+    case support::BuiltinFn::kEvaluationTableInstall:
+    case support::BuiltinFn::kEvaluationTableInner:
+    case support::BuiltinFn::kEvaluationTableKeepValues:
+    case support::BuiltinFn::kEvaluationRowNumber:
+    case support::BuiltinFn::kEvaluationTableLacksRoom:
+    case support::BuiltinFn::kEvaluationTableMakeRoom:
+    case support::BuiltinFn::kEvaluationTableStandingAs:
+    case support::BuiltinFn::kEvaluationTableShare:
+    case support::BuiltinFn::kEvaluationTableBlocks:
+    case support::BuiltinFn::kEvaluationTableAsk:
+    case support::BuiltinFn::kEvaluationTableBegunFor:
+    case support::BuiltinFn::kEvaluationTableJoin:
+    case support::BuiltinFn::kEvaluationTableBegin:
+    case support::BuiltinFn::kEvaluationTableNextBegun:
+    case support::BuiltinFn::kEvaluationTableRunFor:
+    case support::BuiltinFn::kEvaluationTableAttemptsYetToRun:
+    case support::BuiltinFn::kEvaluationTableAskers:
+    case support::BuiltinFn::kEvaluationTableNeed:
+    case support::BuiltinFn::kEvaluationTableNeedFrom:
+    case support::BuiltinFn::kEvaluationTableStandUnder:
+    case support::BuiltinFn::kEvaluationTableStandingUnder:
+    case support::BuiltinFn::kEvaluationTableEndUnder:
+    case support::BuiltinFn::kEvaluationTableBegunToNeed:
+    case support::BuiltinFn::kEvaluationTableResolve:
+    case support::BuiltinFn::kEvaluationTableResolveAsItStands:
+    case support::BuiltinFn::kEvaluationTableAnswer:
+    case support::BuiltinFn::kEvaluationTableBeginTick:
+    case support::BuiltinFn::kEvaluationTableStand:
+    case support::BuiltinFn::kEvaluationTableBeginStanding:
+    case support::BuiltinFn::kEvaluationTableBlock:
+    case support::BuiltinFn::kEvaluationTableWait:
+    case support::BuiltinFn::kEvaluationTableRelease:
+    case support::BuiltinFn::kEvaluationTableWaiting:
+    case support::BuiltinFn::kEvaluationTableWithdraw:
+    case support::BuiltinFn::kEvaluationTableSettle:
+    case support::BuiltinFn::kEvaluationTableAsked:
+    case support::BuiltinFn::kEvaluationTableRemaining:
+    case support::BuiltinFn::kEvaluationTableSets:
+    case support::BuiltinFn::kTickSetsClear:
+    case support::BuiltinFn::kTickSetsBetween:
+    case support::BuiltinFn::kTickSetsUnion:
+    case support::BuiltinFn::kTickSetsSum:
+    case support::BuiltinFn::kTickSetsRepeated:
+    case support::BuiltinFn::kTickSetsShared:
+    case support::BuiltinFn::kTickSetsLater:
+    case support::BuiltinFn::kTickSetsShareAny:
     // A delayed continuous assignment's timer holds a closure and a place in a
     // queue, and no value of the design (LRM 10.3.3).
     case support::BuiltinFn::kTimerBind:

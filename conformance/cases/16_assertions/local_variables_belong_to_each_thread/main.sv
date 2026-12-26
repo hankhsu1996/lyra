@@ -104,6 +104,16 @@ module Top;
     ack or (n > 0 and nexttime p_within(n - 1));
   endproperty
 
+  // Two instances checked together, each counting for itself.
+  property p_counts;
+    int n = 0;
+    (1 ##1 (1, n = n + 1)[*2] ##0 n == 2) until_with ack;
+  endproperty
+  property p_adds;
+    int start = d, sum = d;
+    (1 ##1 (1, sum = sum + 10)[*2] ##0 sum == start + 20) until_with ack;
+  endproperty
+
   sequence s_noted;
     int x;
     (valid, x = d, note(x), x = x * 2, note(x));
@@ -163,6 +173,7 @@ module Top;
   int formal_pass = 0, formal_fail = 0;
   int within_pass = 0, within_fail = 0;
   int handed_on_pass = 0, handed_on_fail = 0;
+  int together_pass = 0, together_fail = 0;
 
   a_start: assert property (p_assigned_at_start)
       start_pass++;
@@ -184,6 +195,10 @@ module Top;
       handed_on_pass++;
     else
       handed_on_fail++;
+  a_together: assert property (@(posedge clk) valid |-> p_counts and p_adds)
+      together_pass++;
+    else
+      together_fail++;
 
   c_noted: cover property (@(posedge clk) s_noted);
   c_either: cover property (@(posedge clk) s_either);
@@ -243,6 +258,12 @@ module Top;
     if (handed_on_pass !== 12 || handed_on_fail !== 0)
       $fatal(1, "(valid, t = d) |=> s_add(t, 5) held %0d and failed %0d times",
              handed_on_pass, handed_on_fail);
+    // An attempt begins both sequences at every tick up to the next `ack`, and
+    // each time the variables are as they were where the attempt began. So
+    // every sequence matches, and no attempt fails.
+    if (together_pass !== 12 || together_fail !== 0)
+      $fatal(1, "p_counts and p_adds held %0d and failed %0d times",
+             together_pass, together_fail);
     check_values("x of a sequence clocked by itself", clocked, '{1, 2, 3, 5});
     if (first_count !== 4)
       $fatal(1, "first_match ran its call %0d times, expected 4", first_count);

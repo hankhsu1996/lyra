@@ -21,43 +21,18 @@ enum class AssertionType : std::uint8_t {
   kPriority = 128,
 };
 
-// What a statement keeps of its evaluations past the moment it is reached.
-// One that evaluates a property over ticks keeps storage of its own, and the
-// body it stands in keeps its local variables (LRM 16.10).
-enum class EvaluationStorage : std::uint8_t {
-  // It answers where it is reached.
-  kNone,
-  // A concurrent assertion begins an attempt at a tick, and each spans later
-  // ticks (LRM 16.14.1), so the statement holds every attempt in flight.
-  kAttemptsInFlight,
-  // An expect statement's one attempt is held by the wait the process
-  // reaching it stops at (LRM 16.17), and the statement keeps an evaluation
-  // for each process waiting there at once, to serve its next reach.
-  kEvaluationsBetweenReaches,
-};
-
-// Whether a statement keeping `storage` evaluates a property over ticks.
-[[nodiscard]] constexpr auto EvaluatesProperty(EvaluationStorage storage)
-    -> bool {
-  switch (storage) {
-    case EvaluationStorage::kNone:
-      return false;
-    case EvaluationStorage::kAttemptsInFlight:
-    case EvaluationStorage::kEvaluationsBetweenReaches:
-      return true;
-  }
-  throw InternalError("support::EvaluatesProperty: unknown EvaluationStorage");
-}
-
 // What a statement of one type is, to the assertion control tasks and to the
 // storage it is given (LRM 20.11). An assertion states a directive and has
 // both checking and actions; an expect statement has actions and no checking
-// a task turns off; a violation report has checking and no actions.
+// a task turns off; a violation report has checking and no actions. A
+// concurrent assertion keeps the attempts it has in flight, each spanning later
+// ticks than the one it began at (LRM 16.14.1), where the one an expect
+// statement starts is kept by the process waiting on it (LRM 16.17).
 struct AssertionTypeInfo {
   bool states_directive;
   bool checks;
   bool acts;
-  EvaluationStorage evaluation_storage;
+  bool keeps_attempts;
 };
 
 [[nodiscard]] constexpr auto InfoOf(AssertionType type) -> AssertionTypeInfo {
@@ -67,7 +42,7 @@ struct AssertionTypeInfo {
           .states_directive = true,
           .checks = true,
           .acts = true,
-          .evaluation_storage = EvaluationStorage::kAttemptsInFlight};
+          .keeps_attempts = true};
     case AssertionType::kSimpleImmediate:
     case AssertionType::kObservedDeferredImmediate:
     case AssertionType::kFinalDeferredImmediate:
@@ -75,13 +50,13 @@ struct AssertionTypeInfo {
           .states_directive = true,
           .checks = true,
           .acts = true,
-          .evaluation_storage = EvaluationStorage::kNone};
+          .keeps_attempts = false};
     case AssertionType::kExpect:
       return {
           .states_directive = false,
           .checks = false,
           .acts = true,
-          .evaluation_storage = EvaluationStorage::kEvaluationsBetweenReaches};
+          .keeps_attempts = false};
     case AssertionType::kUnique:
     case AssertionType::kUnique0:
     case AssertionType::kPriority:
@@ -89,7 +64,7 @@ struct AssertionTypeInfo {
           .states_directive = false,
           .checks = true,
           .acts = false,
-          .evaluation_storage = EvaluationStorage::kNone};
+          .keeps_attempts = false};
   }
   throw InternalError("support::InfoOf: unknown AssertionType");
 }

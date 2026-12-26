@@ -163,6 +163,9 @@ build:dev --config=remote_execution
 build:dev --remote_download_outputs=toplevel
 build:dev --remote_download_regex=.*_include_search_directory/.*
 build:dev --remote_download_regex=.*[.](inc|def|gen|h|hpp)$
+# What comes back is mostly the program, which compresses to about a quarter,
+# and the link to this machine is slower than the compression.
+build:dev --remote_cache_compression
 
 # A test run keeps its outputs remote whatever config the build is under. What
 # `dev` brings back is a build's top-level outputs, and under `bazel test //...`

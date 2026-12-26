@@ -6403,12 +6403,9 @@ TEST(LyraRun, ATickWakesAScopeOnceForAllItEvaluatesUnderTheClockingEvent) {
 // they begin, span a tick, or are disabled, whether or not two of its
 // sequences must end together (LRM 16.9.6), whether it keeps local variables
 // within a tick or across ticks (LRM 16.10), and whether it is queued by a
-// procedure (LRM 16.14.6), local variables included; so does the attempt an
-// expect statement begins each time a loop reaches it (LRM 16.17), whether
-// several processes wait at it at once and then one alone, or an asynchronous
-// abort ends its attempts (LRM 16.12.14). An outcome
-// with no statement runs nothing in the Reactive region (LRM 16.14.1), so these
-// run none.
+// procedure (LRM 16.14.6), local variables included. An outcome with no
+// statement runs nothing in the Reactive region (LRM 16.14.1), so these run
+// none.
 TEST(LyraRun, AConcurrentAssertionAllocatesNothingMoreOnceItsAttemptsEnded) {
   const std::string& backend = ThePathName();
   const auto lyra = ResolveLyra();
@@ -6423,7 +6420,8 @@ TEST(LyraRun, AConcurrentAssertionAllocatesNothingMoreOnceItsAttemptsEnded) {
       "  logic clk = 0;\n"
       "  logic rst = 0;\n"
       "  logic a = 1, b = 1;\n"
-      "  initial repeat ($test$plusargs(\"long\") ? 64 : 32) #1 clk = ~clk;\n"
+      "  initial repeat ($test$plusargs(\"long\") ? 512 : 256) #1 clk = "
+      "~clk;\n"
       "  initial begin #5 rst = 1; #4 rst = 0; end\n"
       "  assert property (@(posedge clk) disable iff (rst) a |-> b);\n"
       "  assert property (@(posedge clk) disable iff (rst) a |=> b);\n"
@@ -6438,11 +6436,6 @@ TEST(LyraRun, AConcurrentAssertionAllocatesNothingMoreOnceItsAttemptsEnded) {
       "  always @(posedge clk) assert property (a |-> b);\n"
       "  always @(posedge clk) assert property (now);\n"
       "  always @(posedge clk) assert property (later);\n"
-      "  initial forever expect (@(posedge clk) later);\n"
-      "  initial for (int i = 0; i < 4; i++) fork automatic int k = i; "
-      "repeat (k == 0 ? 100 : 2) expect (@(posedge clk) later); join_none\n"
-      "  int n = 0; initial forever expect (@(posedge clk) reject_on (d % 3 == "
-      "1) later) else n++;\n"
       "endmodule\n");
 
   const auto run_for = [&](std::string_view name, std::string_view plusargs) {

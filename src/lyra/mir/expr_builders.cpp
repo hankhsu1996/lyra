@@ -76,6 +76,14 @@ auto BuildMachineCount(
   return BuildMachineIntLiteral(unit, block, static_cast<std::int64_t>(count));
 }
 
+auto BuildMachineWord(
+    const CompilationUnit& unit, Builder block, std::uint64_t bits) -> ExprId {
+  return block.Add(
+      Expr{
+          .data = MachineIntLiteral{.value = static_cast<std::int64_t>(bits)},
+          .type = unit.builtins.machine_word});
+}
+
 auto MakeConstantRef(
     const CompilationUnit& unit, TypeId type, ConstantValue value) -> Expr {
   const ConstantId constant = unit.constants.Intern(

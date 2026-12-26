@@ -5,8 +5,10 @@
 // `-> e;` and `->> e;` event triggers (LRM 15.5.1), and `wait (cond) body`
 // (LRM 9.4.3).
 
+#include <cstddef>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -17,10 +19,15 @@
 #include "lyra/hir/stmt.hpp"
 #include "lyra/lowering/hir_to_mir/expression/expr_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/process_lowerer.hpp"
+#include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
 #include "lyra/lowering/hir_to_mir/walk_frame.hpp"
 #include "lyra/mir/builder.hpp"
+#include "lyra/mir/compilation_unit.hpp"
+#include "lyra/mir/expr_id.hpp"
+#include "lyra/mir/local.hpp"
 #include "lyra/mir/stmt.hpp"
+#include "lyra/support/builtin_fn.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
@@ -73,6 +80,47 @@ template <ExprLowerer Lowerer>
 auto BuildEventObjectWaitStmt(
     Lowerer& lowerer, WalkFrame frame, mir::Builder block, mir::ExprId event)
     -> diag::Result<mir::Stmt>;
+
+// The value `lower_value` builds in the frame it is handed, evaluated as the
+// evaluation that states what it reaches in `report`. Foreign code reads
+// SystemVerilog data only through the exported functions it calls (LRM
+// 35.5.3), so an exported function called while the evaluation runs reports
+// there too; on every way out of the evaluation it stops being the one in
+// progress.
+[[nodiscard]] auto EvaluatedReporting(
+    const UnitLowerer& unit_lowerer, const WalkFrame& frame,
+    mir::LocalId report,
+    const std::function<diag::Result<mir::ExprId>(const WalkFrame&)>&
+        lower_value) -> diag::Result<mir::ExprId>;
+
+// The reports `count` waited evaluations state into, nothing stated yet, and
+// the wait `maker` builds on what they reach, which watches nothing until a
+// stop has it watch: each declared where `frame` reuses a wait, so a stop
+// reached again takes no storage once it has watched the most places it ever
+// does, and in `outer` where a statement the source wrote stops once.
+struct HeldRecollectingWait {
+  std::vector<mir::LocalId> reports;
+  HeldWait wait;
+};
+[[nodiscard]] auto HoldRecollectingWait(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    mir::Builder outer, support::BuiltinFn maker, std::size_t count)
+    -> HeldRecollectingWait;
+
+// Appends `body` to `outer`, after which every report of `reports` is emptied
+// on every way out, so nothing the last evaluation reached is held past the
+// statement that waited on it -- an object it was handed whole among them,
+// which a weak reference could otherwise still reach (LRM 8.30).
+void AppendLettingReportsGo(
+    const mir::CompilationUnit& unit, mir::Builder outer,
+    std::span<const mir::LocalId> reports, mir::Block body);
+
+// Stops in `block` at `held`, a wait for a state its body tests, until a change
+// of something the last test reached, which leaves the reports empty for the
+// test after it.
+void AppendStopAtReached(
+    UnitLowerer& unit_lowerer, mir::Builder block,
+    const HeldRecollectingWait& held);
 
 // LRM 15.5.1: triggering the object the event value `event_id`, in `block`,
 // names, which wakes what waits on it.

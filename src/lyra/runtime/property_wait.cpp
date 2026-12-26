@@ -1,162 +1,118 @@
 #include "lyra/runtime/property_wait.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
-#include <new>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
 
 #include "lyra/base/function_ref.hpp"
-#include "lyra/base/internal_error.hpp"
-#include "lyra/runtime/evaluation_attempts.hpp"
+#include "lyra/runtime/access_report.hpp"
+#include "lyra/runtime/evaluation_table.hpp"
+#include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/trigger.hpp"
 #include "lyra/runtime/wait.hpp"
-#include "lyra/support/property_answer.hpp"
 #include "lyra/support/region.hpp"
 
 namespace lyra::runtime {
 
-PropertyEvaluation::PropertyEvaluation(
-    std::span<const std::int64_t> program, const AssertionControl* control,
-    LocalContexts* contexts) {
-  attempts_.Hold(program, control, contexts);
-  stepping_.Bind([this] { Step(); });
-  testing_.Bind([this] { Test(); });
+PropertyEvaluationAwaiter::PropertyEvaluationAwaiter(
+    RuntimeEffects& effects, std::span<const Trigger> clocks,
+    std::span<const std::int64_t> clock_of_leaf,
+    std::span<const Trigger> read_between_ticks)
+    : Awaiter(OnResuming::kKeepsPendingReports),
+      effects_(&effects),
+      memberships_(clocks.size() + read_between_ticks.size()),
+      clock_of_(clock_of_leaf.begin(), clock_of_leaf.end()) {
+  for (const std::uint64_t clock : clock_of_) {
+    ticked_.resize(std::max<std::size_t>(ticked_.size(), clock + 1));
+  }
   next_slot_.Bind([this] {
     next_slot_pending_ = false;
     stepping_.ArmNow(*effects_, support::Region::kObserved);
   });
-}
-
-void PropertyEvaluation::Begin(
-    RuntimeEffects& effects, std::span<const Trigger> clocks,
-    std::span<const std::int64_t> clock_of_leaf,
-    std::span<const Trigger> read_between_ticks, Awaiter& waiting) {
-  Arrange(
-      effects, clocks.size() + read_between_ticks.size(), clock_of_leaf,
-      waiting);
-  for (const Trigger& trigger : clocks) {
-    Watch(trigger);
-  }
-  for (const Trigger& trigger : read_between_ticks) {
-    Watch(trigger);
-  }
-  Observe();
-}
-
-void PropertyEvaluation::Arrange(
-    RuntimeEffects& effects, std::size_t places,
-    std::span<const std::int64_t> clock_of_leaf, Awaiter& waiting) {
-  effects_ = &effects;
-  waiting_ = &waiting;
-  clock_of_.assign(clock_of_leaf.begin(), clock_of_leaf.end());
-  // No membership is enrolled between reaches, so a block too small is
-  // replaced; one large enough is kept.
-  if (places > memberships_.size()) {
-    memberships_ = std::vector<WaitMembership>(places);
-  }
-}
-
-void PropertyEvaluation::Watch(const Trigger& trigger) {
-  EnrolOnPlace(
-      memberships_[watched_++], Observer(this), WritesTold::kEach, trigger);
-}
-
-void PropertyEvaluation::Observe() {
+  std::size_t watched = 0;
+  const auto watch = [&](const Trigger& trigger) {
+    EnrolOnPlace(
+        memberships_[watched++], Observer(this), WritesTold::kEach, trigger);
+  };
+  for (const Trigger& trigger : clocks) watch(trigger);
+  for (const Trigger& trigger : read_between_ticks) watch(trigger);
   // What a tick is measured from is what each clock expression is worth where
   // the evaluation begins (LRM 9.4.2), and so is a change of a part a
   // condition tested between ticks reads whose value its leaf compares (LRM
   // 16.12, 16.12.14).
-  for (const WaitMembership& membership :
-       std::span{memberships_}.first(watched_)) {
+  for (const WaitMembership& membership : memberships_) {
     ArmItsObservation(membership);
   }
 }
 
-void PropertyEvaluation::End() {
-  // Each membership enrolled ends, which unlinks it, and a fresh one takes its
-  // place, as a wait set to watch other places does: an enrolment states only
-  // some of what a membership holds.
-  for (std::size_t i = 0; i < watched_; ++i) {
-    std::destroy_at(&memberships_[i]);
-    std::construct_at(&memberships_[i]);
-  }
-  watched_ = 0;
-  clock_of_.clear();
-  stepping_.Unlink();
-  testing_.Unlink();
-  next_slot_.Unlink();
-  next_slot_pending_ = false;
-  attempts_.Release();
-  waiting_ = nullptr;
-  effects_ = nullptr;
+auto PropertyEvaluationAwaiter::Table() -> EvaluationTable* {
+  return &table_;
 }
 
-auto PropertyEvaluation::Answered() const -> bool {
-  switch (static_cast<support::AttemptAnswer>(attempts_.Answer())) {
-    case support::AttemptAnswer::kPending:
-    case support::AttemptAnswer::kDisabled:
-      return false;
-    case support::AttemptAnswer::kHolds:
-    case support::AttemptAnswer::kFails:
-      return true;
-  }
-  throw InternalError("PropertyEvaluation: unknown attempt answer");
+void PropertyEvaluationAwaiter::BindStep(OwnedCall step) {
+  stepping_.Bind(std::move(step));
 }
 
-auto PropertyEvaluation::Disabled() const -> bool {
-  switch (static_cast<support::AttemptAnswer>(attempts_.Answer())) {
-    case support::AttemptAnswer::kDisabled:
-      return true;
-    case support::AttemptAnswer::kPending:
-    case support::AttemptAnswer::kHolds:
-    case support::AttemptAnswer::kFails:
-      return false;
-  }
-  throw InternalError("PropertyEvaluation: unknown attempt answer");
+void PropertyEvaluationAwaiter::BindTest(OwnedCall test) {
+  testing_.Bind(std::move(test));
 }
 
-void PropertyEvaluation::Reached(const WaitMembership& membership) {
-  if (Disabled() || Answered() || !ReachingIsAnEvent(membership)) {
-    return;
-  }
-  const auto position =
-      static_cast<std::size_t>(&membership - memberships_.data());
-  if (position < clock_of_.size()) {
-    attempts_.Tick(clock_of_[position]);
-    stepping_.ArmNow(*effects_, support::Region::kObserved);
+auto PropertyEvaluationAwaiter::TakeTick(std::uint64_t clock) -> bool {
+  const bool ticked = ticked_[clock];
+  ticked_[clock] = false;
+  return ticked;
+}
+
+void PropertyEvaluationAwaiter::Reached(const WaitMembership& membership) {
+  if (!ReachingIsAnEvent(membership)) return;
+  if (const std::optional<std::uint64_t> clock = ClockHeardBy(membership)) {
+    ticked_[*clock] = true;
+    StepInThisSlot();
     return;
   }
   testing_.ArmNow(*effects_, support::Region::kActive);
 }
 
-void PropertyEvaluation::Step() {
-  if (Disabled() || Answered()) {
-    return;
+auto PropertyEvaluationAwaiter::ClockHeardBy(
+    const WaitMembership& membership) const -> std::optional<std::uint64_t> {
+  for (std::size_t leaf = 0; leaf < clock_of_.size(); ++leaf) {
+    if (&memberships_[leaf] == &membership) return clock_of_[leaf];
   }
-  attempts_.Step();
-  Settled();
-  if (!Disabled() && !Answered() && attempts_.DueAtNextStep()) {
-    StepAtNextSlot();
-  }
+  return std::nullopt;
 }
 
-void PropertyEvaluation::Test() {
-  if (Disabled() || Answered()) {
-    return;
+void PropertyEvaluationAwaiter::Watch(AccessReport* report) {
+  report->SettleAsReached();
+  // A membership never moves while it is enrolled, so the ones before end and
+  // as many as there are places now take their place.
+  reached_by_test_.clear();
+  reached_by_test_ = std::vector<WaitMembership>(
+      report->Reached().size() + report->Expiries().size());
+  std::size_t watched = 0;
+  for (const Trigger& trigger : report->Reached()) {
+    EnrolOnPlace(
+        reached_by_test_[watched++], Observer(this), WritesTold::kEach,
+        trigger);
   }
-  attempts_.TestDisable();
-  Settled();
-  // An abort condition is read from sampled values (LRM 16.12.14), which see
-  // the change at the next time step.
-  if (!Disabled()) StepAtNextSlot();
+  for (IntrusiveHList<WaitMembership>* expiry : report->Expiries()) {
+    WaitMembership& membership = reached_by_test_[watched++];
+    membership.observer = Observer(this);
+    expiry->PushBack(membership);
+  }
+  report->Clear();
 }
 
-void PropertyEvaluation::StepAtNextSlot() {
+void PropertyEvaluationAwaiter::StepInThisSlot() {
+  stepping_.ArmNow(*effects_, support::Region::kObserved);
+}
+
+void PropertyEvaluationAwaiter::StepAtNextSlot() {
   Runtime& run = AsRuntime(current_runtime());
   if (next_slot_pending_ ||
       !run.CanSchedule(run.Now() + 1, support::Region::kPreActive)) {
@@ -166,78 +122,32 @@ void PropertyEvaluation::StepAtNextSlot() {
   run.ScheduleAtNextSlot(next_slot_);
 }
 
-void PropertyEvaluation::Settled() {
-  // A disabled evaluation answers nothing, so nothing is evaluated again and
-  // the process is never woken (LRM 16.12, 16.17).
-  if (Disabled()) {
-    stepping_.Unlink();
-    testing_.Unlink();
-    next_slot_.Unlink();
-    next_slot_pending_ = false;
-    return;
-  }
-  if (!Answered()) {
-    return;
-  }
+void PropertyEvaluationAwaiter::Finish() {
+  memberships_.clear();
+  reached_by_test_.clear();
+  stepping_.Unlink();
+  testing_.Unlink();
+  next_slot_.Unlink();
+}
+
+void PropertyEvaluationAwaiter::Answer() {
+  answered_ = true;
+  Finish();
   // The answer is an occurrence for the one process waiting on it, which
   // wakes it only where it is parked at its wait: one stopped from outside
   // asks again as it is started (LRM 9.7).
-  Activation* const parked = waiting_->Parked();
-  if (parked == nullptr) {
-    return;
-  }
+  Activation* const parked = Parked();
+  if (parked == nullptr) return;
   auto wake = [this, parked] { effects_->Wake(parked); };
   effects_->TellOneOccurrence(base::FunctionRef<void()>(wake));
 }
 
-auto PropertyEvaluationPool::Take(
-    std::span<const std::int64_t> program, const AssertionControl* control,
-    LocalContexts* contexts) -> std::unique_ptr<PropertyEvaluation> {
-  if (free_.empty()) {
-    return std::make_unique<PropertyEvaluation>(program, control, contexts);
-  }
-  std::unique_ptr<PropertyEvaluation> taken = std::move(free_.back());
-  free_.pop_back();
-  return taken;
-}
-
-void PropertyEvaluationPool::Give(
-    std::unique_ptr<PropertyEvaluation> evaluation) {
-  evaluation->End();
-  free_.push_back(std::move(evaluation));
-}
-
-PropertyEvaluationAwaiter::PropertyEvaluationAwaiter(
-    RuntimeEffects& effects, std::span<const Trigger> clocks,
-    std::span<const std::int64_t> clock_of_leaf,
-    std::span<const Trigger> read_between_ticks, PropertyEvaluationPool& pool,
-    std::span<const std::int64_t> program, const AssertionControl* control,
-    LocalContexts* contexts)
-    : Awaiter(OnResuming::kKeepsPendingReports),
-      pool_(&pool),
-      evaluation_(pool.Take(program, control, contexts)) {
-  evaluation_->Begin(effects, clocks, clock_of_leaf, read_between_ticks, *this);
-}
-
-PropertyEvaluationAwaiter::~PropertyEvaluationAwaiter() {
-  pool_->Give(std::move(evaluation_));
-}
-
-auto PropertyEvaluationAwaiter::Attempts() -> EvaluationAttempts* {
-  return &evaluation_->Attempts();
-}
-
-auto PropertyEvaluationAwaiter::Allocate(
-    std::size_t size, std::size_t alignment) -> void* {
-  return evaluation_->Attempts().Allocate(size, alignment);
-}
-
-void PropertyEvaluationAwaiter::Bind(void* made) {
-  evaluation_->Attempts().Commit(made);
+void PropertyEvaluationAwaiter::Abandon() {
+  Finish();
 }
 
 void PropertyEvaluationAwaiter::Stop(Stopping& stopping) {
-  if (evaluation_->Answered()) {
+  if (answered_) {
     stopping.CarriesOn();
   } else {
     stopping.UntilAnOccurrence();
@@ -247,23 +157,9 @@ void PropertyEvaluationAwaiter::Stop(Stopping& stopping) {
 auto WaitOnPropertyEvaluation(
     RuntimeEffects& effects, std::span<const Trigger> clocks,
     std::span<const std::int64_t> clock_of_leaf,
-    std::span<const Trigger> read_between_ticks, PropertyEvaluationPool* pool,
-    std::span<const std::int64_t> program, const AssertionControl* control,
-    LocalContexts* contexts) -> PropertyEvaluationAwaiter {
+    std::span<const Trigger> read_between_ticks) -> PropertyEvaluationAwaiter {
   return PropertyEvaluationAwaiter{
-      effects, clocks,  clock_of_leaf, read_between_ticks,
-      *pool,   program, control,       contexts};
+      effects, clocks, clock_of_leaf, read_between_ticks};
 }
 
 }  // namespace lyra::runtime
-
-auto operator new(
-    std::size_t size, lyra::runtime::PropertyEvaluationAwaiter* wait) -> void* {
-  return wait->Allocate(size, __STDCPP_DEFAULT_NEW_ALIGNMENT__);
-}
-
-auto operator new(
-    std::size_t size, std::align_val_t alignment,
-    lyra::runtime::PropertyEvaluationAwaiter* wait) -> void* {
-  return wait->Allocate(size, static_cast<std::size_t>(alignment));
-}

@@ -15,7 +15,7 @@
 #include "lyra/runtime/cancellation.hpp"
 #include "lyra/runtime/coroutine.hpp"
 #include "lyra/runtime/delay.hpp"
-#include "lyra/runtime/evaluation_attempts.hpp"
+#include "lyra/runtime/evaluation_table.hpp"
 #include "lyra/runtime/file_table.hpp"
 #include "lyra/runtime/foreign_execution.hpp"
 #include "lyra/runtime/fork.hpp"
@@ -160,10 +160,7 @@ constexpr void ForEachDeclaredObjectClass(const Visit& visit) {
   visit(LibraryDecl::kCancellationTarget, BuiltIn<CancellationTarget>{});
   visit(LibraryDecl::kTimer, BuiltIn<Timer>{});
   visit(LibraryDecl::kSampledHistories, BuiltIn<SampledHistories>{});
-  visit(LibraryDecl::kEvaluationAttempts, BuiltIn<EvaluationAttempts>{});
-  visit(LibraryDecl::kLocalContexts, BuiltIn<LocalContexts>{});
-  visit(
-      LibraryDecl::kPropertyEvaluationPool, BuiltIn<PropertyEvaluationPool>{});
+  visit(LibraryDecl::kEvaluationTable, BuiltIn<EvaluationTable>{});
   visit(LibraryDecl::kAssertionControl, BuiltIn<AssertionControl>{});
   visit(LibraryDecl::kLoopBlocks, BuiltIn<LoopBlocks>{});
   visit(

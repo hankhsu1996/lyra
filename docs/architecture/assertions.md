@@ -165,75 +165,81 @@ name that value, and a write to one is refused by the front end -- and a constan
 it makes. A static variable is read as its sampled value, and the sampled value of a constant cast
 is its argument's current value (LRM 16.5.1). A static assertion and an `expect` save nothing.
 
-Whether a matured attempt begins now or waits is answered against the time step, by the storage that
-holds the attempts, which alone knows whether the step has ticked. At a tick the storage opens every
-matured attempt and steps each; an attempt maturing after the tick in the same step is stepped then,
-alone; one matured before the tick, or in a step with none, waits on the matured assertion queue
-(LRM 16.14.6). A matured instance is past every flush point and every `disable` and is no attempt
-yet, so a disable condition coming true between ticks preempts only the attempts in flight (LRM
-16.12, 16.14.6.4). It begins only where checking is on when its tick comes (LRM 20.11), and a tick
-where the disable condition holds discards it.
+Whether a matured attempt begins now or waits is answered against the time step. An attempt that
+matures stands among those waiting to begin, with what it saved, and has the assertion evaluated
+once the pass is over. Where the leading clock ticked in the step, before the attempt matured or
+after, every one waiting begins there; otherwise they wait for its next tick, which is the matured
+assertion queue (LRM 16.14.6). A matured instance is past every flush point and every `disable` and
+is no attempt yet, so a disable condition coming true between ticks preempts only the attempts in
+flight (LRM 16.12, 16.14.6.4). It begins only where checking is on when its tick comes (LRM 20.11),
+and a tick where the disable condition holds discards it.
 
-### Three levels, and what may be pooled
+### What is in flight, and what may stand as one
 
 A sequence is a regular expression over letters, each letter the sampled values of the design's
-Boolean expressions at one tick (LRM 16.7, F.5.2). What is in flight has three levels, each carrying
-the one below, because Annex F writes the joins between them with different quantifiers:
+Boolean expressions at one tick (LRM 16.7, F.5.2). What is in flight is told apart by what is still
+to come of it, and Annex F joins what is alike with different quantifiers:
 
-- **An evaluation of a sequence is a set of threads.** A thread is where one partial match stands:
-  the part of the sequence it is at, the count of each repetition it stands inside, and its own
-  values of the local variables the property declares (LRM 16.10). A match is existential (F.5.2),
-  so two threads with one future merge into one. That future is where a thread stands and the values
-  a later Boolean, match item or consequent can still read. So two threads at one part merge where
-  they agree on those values, whatever each holds in a variable nothing reads again. Which variables
-  a read can still see from each part is computed when the property is compiled, as a compiler
-  computes which variables are live. A repetition's count is dropped when a thread leaves the
-  repetition, since nothing after it reads the count. A counted delay or repetition holds a range of
-  counts as one thread, and two ranges join where the counts missing between them are fewer than the
-  window holds, so the joined range reaches the window at exactly the ticks one of them would, and
-  `##[1:N]` is one thread whatever N. Threads are kept by where they stand, so a thread arriving is
-  compared only with the few standing at the same place.
-- **An attempt is a tree of property instances.** It starts with one, answering for the whole
-  property. Every match of an implication's antecedent adds an instance of the consequent at the
-  tick of the match, and `always`, `eventually`, `nexttime` and `until` add an instance of an
-  operand at each tick they range over. These operators quantify over their instances (F.5.3.1), and
-  a conjunction is not preserved by a union: in `a ##[1:2] d |-> b` one attempt may run two
-  instances of `b` a tick apart, and pooled, the survivor's match would hide the dead one's failure.
-  So no two instances are pooled. `|=>` is `(R ##1 1) |->`, and the followed-by operators, `if`,
-  `case`, `reject_on` and `until_with` are what F.3.4.3 derives them as. The operands of a negation,
-  conjunction, disjunction, `implies` or `iff` start together and live as long as what they compose.
-  A selection reads what it selects by once, at its start, and is then the one arm it starts.
-- **An assertion holds its attempts.** One begins at every tick, each resolves on its own and runs
-  its own action (LRM 16.14.3 counts attempts and successes apart), so merging two loses a report
-  the standard requires.
+- **The partial matches of one evaluation of a sequence are the things it waits for.** A match is
+  existential (F.5.2), so two partial matches with one future are one, and an evaluation is no more
+  than which waits of the sequence it stands in, and since when in a wait whose length matters.
+  `##[1:N]` is one wait whatever N.
+- **A part of a property begun at several ticks is an evaluation for each.** Every match of an
+  implication's antecedent begins the consequent at the tick of the match, and `always`,
+  `eventually`, `nexttime` and `until` begin an operand at each tick they range over. These
+  operators quantify over their instances (F.5.3.1), and a conjunction is not preserved by a union:
+  in `a ##[1:2] d |-> b` one attempt may run two instances of `b` a tick apart, and pooled, the
+  survivor's match would hide the dead one's failure. What tells one from another is the tick it
+  began at, the place it began from and the values it was given, so all who ask for one alike in
+  those three ask for the same one. The same holds of a sequence whose matches belong to the tick it
+  began at.
+- **An assertion's attempts each resolve on their own** and run their own action (LRM 16.14.3 counts
+  attempts and successes apart). Attempts that wait for the same things since the same ticks go on
+  alike, so they stand as one that is counted, and each still reports for itself.
 
-`intersect`, sequence `and` and `first_match` start their operands as threads of their own and act
-on what those threads match: `intersect` passes on each pair of matches at one tick, `and` each pair
-of a match of one operand with a match of the other at or before it, at the later one's tick (LRM
-16.9.5), and `first_match` the matches of the first tick there are any. Written where a property
-stands, an `and` or `or` of two sequences of one clock is still the sequence operator: read as a
-property, each operand would be a sequential property, which may not admit an empty match (LRM
-16.12.2), and wherever that reading is legal the two agree. Where the two read at different clocks
-it is the property operator, since no sequence operator but `##0` and `##1` joins them (LRM 16.13.1,
-16.13.2). An `and` keeps each operand's earlier matches, one of each that a later read cannot tell
-apart, and an operand admitting an empty match has matched as the thread arrived. F.3.4.2 defines
-`and` over `intersect` with each operand written twice, so a nested `and` compiled from that form
-doubles at every level; run as its own operator, each operand runs once. `within` and `throughout`
-are their F.3.4.2 forms over `intersect`. A thread's local variables follow F.5.5: each operand of
-`or` goes on with its own values, and a pair joined by `intersect` or `and` goes on with the left
-one's, taking each variable the right one assigned. A match item runs at the end of the match it is
-attached to, in the order written (LRM 16.10, 16.11); a subroutine call among them evaluates what it
-is passed by value there, and is made in the Reactive region of that time step as an execution of
-its own, as an action block's statement is. An instance that declares local variables starts on its
-own copy of them: its formals that are local variables first, every actual read before any formal is
-set, then its declaration assignments. A recursive instance (LRM 16.12.17) is such an instance of
-the property it repeats, so a recursion counting down a local formal holds one instance per step
-that is still unsettled, and an instance whose answer is one operand's passes that operand's on.
+`|=>` is `(R ##1 1) |->`, and the followed-by operators, `if`, `case`, `reject_on` and `until_with`
+are what F.3.4.3 derives them as. The operands of a negation, conjunction, disjunction, `implies` or
+`iff` start together and live as long as what they compose. A selection reads what it selects by
+once, at its start, and is then the one arm it starts.
 
-In the engine, advancing is one function at every level: an evaluation's threads go on according to
-the letter of the step, the same for every evaluation of every attempt. A single merged set per
-assertion, advanced like a state register, fails both joins above; only a property that has neither
-can be run that way, which is what an obligation is (below).
+**A local variable (LRM 16.10) belongs to an evaluation, which has one value of each.** What follows
+the setting of one is evaluated apart where evaluations with two of its values can be in flight at
+once, begun with the values as they stand there, so partial matches that differ in a value are
+different evaluations and no wait holds a list of values. Only a value something can still read is
+given or compared, as a compiler keeps only the variables that are live, so two evaluations that
+differ in nothing a later read sees are one. The value lies in a cell of its own beside the
+evaluations, by which one it is of.
+
+`intersect`, sequence `and` and `first_match` act on the matches of their operands: `intersect`
+passes on each pair of matches at one tick, `and` each pair of a match of one operand with a match
+of the other at or before it, at the later one's tick (LRM 16.9.5), and `first_match` the matches of
+the first tick there are any. Written where a property stands, an `and` or `or` of two sequences of
+one clock is still the sequence operator: read as a property, each operand would be a sequential
+property, which may not admit an empty match (LRM 16.12.2), and wherever that reading is legal the
+two agree. Where the two read at different clocks it is the property operator, since no sequence
+operator but `##0` and `##1` joins them (LRM 16.13.1, 16.13.2). An `and` keeps that each operand has
+matched, and an operand admitting an empty match has as the `and` begins. F.3.4.2 defines `and` over
+`intersect` with each operand written twice, so a nested `and` compiled from that form doubles at
+every level; as an operator of its own, each operand runs once. `within` and `throughout` are their
+F.3.4.2 forms over `intersect`. Local variables follow F.5.5: each operand of `or` goes on with its
+own values, and a pair joined by `intersect` or `and` goes on with the left one's, taking each
+variable the right one assigned.
+
+A match item runs at the end of the match it is attached to, in the order written (LRM 16.10,
+16.11); a subroutine call among them evaluates what it is passed by value there, and is made in the
+Reactive region of that time step as an execution of its own, as an action block's statement is. It
+is made once for each attempt the match is of, a tick, and different values the list reads, so
+attempts that stand as one still call once each. A part whose match can make a call is evaluated at
+each tick some tick to come could still make it match, whatever the other operands of its operator
+come to there; an abort whose condition holds ends an evaluation before anything under it takes the
+tick, so nothing under it calls at that tick.
+
+An instance that declares local variables starts on its own copy of them: its formals that are local
+variables first, every actual read before any formal is set, then its declaration assignments. A
+recursive instance (LRM 16.12.17) is an evaluation of the property it repeats, begun from the place
+that property begins at, and what is around the instance is an evaluation that needs it to hold, or
+to fail. So a recursion holds one evaluation per step still unsettled, and one whose answer is only
+another's hands its place on to that one and is gone.
 
 ### A property of several clocks
 
@@ -283,25 +289,27 @@ sequence answers holds strongly once it matched. Before that, the question is wh
 comes when the trace goes on with letters every Boolean holds at. F.5.3.1 defines a weak sequence
 this way. Where a match comes, a weak sequence holds and a strong one is pending. Where none comes,
 both fail. A partial match still running does not answer this. `intersect` needs both operands to
-end at one tick, and two sides that each still run may never do so. The engine works out once per
-property whether a partial match at each part of a sequence reaches its end on such letters. Inside
-an `intersect`, it also runs a copy of what the `intersect` holds on such letters to see whether the
-two sides ever join. Such a letter satisfies a Boolean and its negation alike (F.5), so there a goto
-or nonconsecutive repetition both counts the tick and lets it pass, and the two sides can still meet
-at any length the trace leaves open. An `and` can still match where every side not yet matched can,
-and some side can match again. The answer ends no partial match. One that cannot end goes on running
-beside those that can, because a match item runs when its own subsequence matches (LRM 16.11). So in
-`(s1 intersect s2) or s3`, what `s1` attaches runs even where the `intersect` never matches. A
-property whose answer is settled ends with every partial match it holds, the attempt's own included,
-since LRM 16.12.2 reads a sequence property as its `first_match`. An implication answers the least
-of its instances' answers, counting those already settled and gone, and of its antecedent's own. The
-antecedent answers holds while it can still match in that sense, and holds strongly once it cannot.
-`always` answers the least of its instances' answers and `eventually` the greatest, and a tick of
-the range not yet reached counts as holds for a weak one and as pending for a strong one; `until`
-answers the least of its left operand's instances up to the first tick its right operand holds, and
-while none has, what its strength says of the trace as it stands. An abort answers holds, or fails,
-at the first tick its condition holds while its operand is unsettled, and its operand's answer
-otherwise; an asynchronous one tests its condition at each time step, ticks or none (LRM 16.12.14).
+end at one tick, and two sides that each still run may never do so. Whether what waits at a part of
+a sequence can reach its end on such letters is a fact of the text, stated as the property is laid
+out. Only where the two sides of an `intersect` can each wait with no tick left that both end at is
+it asked of an evaluation: the ticks each side can still end at are worked out from what it waits
+for, a set of a few ranges, and the two compared. Such a letter satisfies a Boolean and its negation
+alike (F.5), so there a goto or nonconsecutive repetition both counts the tick and lets it pass, and
+the two sides can still meet at any length the trace leaves open. An `and` can still match where
+every side not yet matched can, and some side can match again. The answer ends no partial match. One
+that cannot end goes on running beside those that can, because a match item runs when its own
+subsequence matches (LRM 16.11). So in `(s1 intersect s2) or s3`, what `s1` attaches runs even where
+the `intersect` never matches. A property whose answer is settled ends with every partial match it
+holds, the attempt's own included, since LRM 16.12.2 reads a sequence property as its `first_match`.
+An implication answers the least of its instances' answers, counting those already settled and gone,
+and of its antecedent's own. The antecedent answers holds while it can still match in that sense,
+and holds strongly once it cannot. `always` answers the least of its instances' answers and
+`eventually` the greatest, and a tick of the range not yet reached counts as holds for a weak one
+and as pending for a strong one; `until` answers the least of its left operand's instances up to the
+first tick its right operand holds, and while none has, what its strength says of the trace as it
+stands. An abort answers holds, or fails, at the first tick its condition holds while its operand is
+unsettled, and its operand's answer otherwise; an asynchronous one tests its condition at each time
+step, ticks or none (LRM 16.12.14).
 
 **Strength belongs to each sequence; the statement only gives the default.** LRM 16.12.2 reads a
 bare sequence as `weak` in an `assert` or `assume` and `strong` in a `cover`; `strong(s)` and
@@ -321,13 +329,20 @@ the `final` procedures, which read what they wrote, since no time step is left t
 region. An attempt whose tick shares a time step with the `$finish` that ends the run reports
 nothing at that tick, whichever of the two the step runs first (LRM 16.5, 20.2).
 
-Each answer carries whether the evaluation was nonvacuous, computed beside it operator by operator
-by LRM 16.14.8's rule: a sequence is, a negation is where its operand is, a conjunction, a
-disjunction and `iff` are where either operand is, `implies` is where its left operand holds and
-both are, and an implication is where one of its instances is. So `implies` and `iff`, which answer
-as other operators do and differ in vacuity, are terms of their own. Whether an operand holds is
-read on the trace so far, as every answer is: a weak left operand of `implies` still able to match
-holds where a strong one does not. An immediate assertion has no vacuous success.
+**That an attempt has been vacuous so far is a property of its own, evaluated beside the one the
+source wrote.** LRM 16.14.8 defines a nonvacuous evaluation operator by operator, from what the
+operands come to and whether they were nonvacuous, so the property that says otherwise is built from
+the same operators: for a sequence it is false, for `p or q` it is that of `p` and that of `q`, for
+`s |-> p` it is that of `p` from the end of each match of `s`, for `p implies q` it is that of `p`
+or that of `q` where `p` holds, and for `always p` it is that of `p` at each tick until `p` fails.
+It is weak and only ever fails once, so a success is nonvacuous exactly where it has failed by the
+tick the attempt succeeds at. A part an operator no longer waits for can still make the success
+nonvacuous while the attempt goes on, which a mark kept with the operator's answer would lose. It is
+evaluated only where a success runs a statement that depends on it, and what it adds to the code
+follows the text of the property times how deep the operators that read an operand's answer are
+nested. The standard does not say what a left operand of `implies` with no answer yet counts as when
+the whole succeeds; Lyra takes it to be true only once it holds. An immediate assertion has no
+vacuous success.
 
 ### Where it runs
 
@@ -337,8 +352,8 @@ waits on the event, and each tick wakes it in the Observed region of that time s
 what each sampled value function under it keeps. None of these waits, and LRM 4.7 fixes no order
 among them, so one wake serves them all, as a person writing the checks by hand would put them in
 one `always`; a process for each fails on cost, since the wake and the walk to the process then cost
-several times a simple check. What one assertion evaluates is a function of its own where it is
-code, so the process stays as long as its list and no function grows with the number of assertions.
+several times a simple check. What one assertion evaluates is a function of its own, so the process
+stays as long as its list and no function grows with the number of assertions.
 
 **Which events are equal is stated in HIR.** LRM 16.13.1 speaks of clocking events being equal, and
 the front end answers it for two events it can compare, so the translation into HIR numbers the
@@ -360,94 +375,103 @@ where the attempt settled, as a deferred assertion's action does (LRM 18.14). Wh
 writes a `disable iff` or an asynchronous abort on a property an attempt of which can outlive its
 tick, one more process waits on what those conditions read and has them tested between ticks (LRM
 16.12, 16.12.14). An answer that selects none -- a success with no pass statement, or an outcome the
-assertion control turned off -- places nothing there, and the statements of one assertion's attempts
-resolving at one tick are run by one entry in the region, in the order their attempts resolved.
-Where a satisfied wait places the process is chosen where the process is registered, as a clocking
-block's sampling is placed at the occurrence, so the engine learns nothing of what an assertion is.
-Waking it in the Active region fails LRM 16.5: the values a design writes in Active and NBA are what
-the region order settles before an assertion looks, and handing the tick on from there to Observed
-costs a second context and a kept effect on every tick, for nothing the standard asks. An attempt as
-a coroutine fails the merge the three levels rest on: two partial matches have to be compared to be
-merged, and a suspended frame cannot be.
+assertion control turned off -- places nothing there. The statements of one assertion's attempts
+resolving at one tick run there one after another. Where a satisfied wait places the process is
+chosen where the process is registered, as a clocking block's sampling is placed at the occurrence,
+so the engine learns nothing of what an assertion is. Waking it in the Active region fails LRM 16.5:
+the values a design writes in Active and NBA are what the region order settles before an assertion
+looks, and handing the tick on from there to Observed costs a second context and a kept effect on
+every tick, for nothing the standard asks. An attempt as a coroutine fails what lets attempts stand
+as one: two have to be compared to be seen alike, and a suspended frame cannot be.
 
-**The property is compiled to a program at HIR-to-MIR, and what runs it each tick is chosen by the
-program's shape.** HIR holds the sequence and property tree as LRM 16.7 and 16.12 write it, which is
-what the user wrote (`hir.md`). Every range bound and repetition count is an elaboration-time
-constant (LRM 16.7), so the lowering compiles the tree to a program as a regular-expression library
-compiles a pattern: the parts of each sequence and property and how they connect, every bound a
-number in it. The design carries the program as a constant. A named sequence or property instance
-enters its declaration instantiated, the body with the actuals substituted (F.4.1), as a call of a
-template enters its specialization; a recursive one enters again the instantiation it stands within,
-so that one is a part of the program entered from more than one place. So what a build writes for an
-assertion follows its text and none of its bounds.
+**Every property is code, written from its text at HIR-to-MIR.** HIR holds the sequence and property
+tree as LRM 16.7 and 16.12 write it, which is what the user wrote (`hir.md`). The lowering lays the
+property out -- what an evaluation can wait for, where each wait is kept, which values a later read
+sees -- and writes from that one function that takes the evaluations in flight through a tick. There
+is one such lowering and no other way to check a property, so what an operator means is stated once.
+A library that ran a description of the property would be an interpreter inside a compiler: it pays
+at every tick to find out what the text says, and whatever ran beside it for speed would state each
+operator a second time.
 
-What a tick costs is held to what a person writing the same check by hand would pay, so the program
-is run in one of three ways, each the one such a person would write for its shape, the first two for
-a property of one clock:
+**An evaluation is a row, a thing it can wait for is a machine word, and a tick moves bits.** Rows
+stand 64 to a block, and each word of a block has a bit for each row, so what the code does to one
+evaluation it does to 64 at once and a tick costs the blocks in flight and not the attempts. A
+Boolean every evaluation reads alike is read once a tick, and only where some row asks it. One that
+reads a value of a row is read for each row that asks. A wait whose length matters is a queue of who
+began to wait when, so the code is the same for `##[1:3]` and `##[1:3000]`, and what is kept is one
+entry a tick something began waiting, whatever the bounds.
 
-- **A one-tick property**, which settles at the tick it begins -- one with no temporal operator,
-  such as `a |-> b` -- is a check written as code, as a deferred immediate assertion's is, reading
-  each Boolean only where the answer still depends on it, so the property's connectives carry
-  vacuity as LRM 16.14.8 says. A static assertion's is a function the clocking event's process
-  calls: whether its control allows checking, whether its disable condition holds, the property, and
-  the statement the answer selects. Nothing of an attempt is left after that, so it has no storage
-  for attempts and nothing watches its disable condition. A procedural assertion's attempt is queued
-  before it is evaluated, so it is held until its tick, and its closure answers the tick's outcome.
-- **An obligation** -- a trigger Boolean, or none, then a delay window `##[m:n]` or `##[m:$]`, then
-  a target Boolean, with no local variable and no match item -- is a queue of the ticks it was
-  triggered at, each with what its control allowed as it began (LRM 20.11). Every entry waits the
-  same window, so the oldest is always the next to fail and the entries inside the window are a run
-  at the front: a tick reads the target only where the front is inside its window, and settles as
-  many entries as it reports. This is the fixed-timeout timer queue. It runs a static assertion's
-  attempts, which share one closure; a procedural assertion's attempts each hold what they saved,
-  which their action may read, so they run as the third way.
-- **Every other property** is run by one engine in the library, compiled once into the runtime,
-  which states what each operator means (Annex F) for every assertion, by the three levels above.
+**A part of a property that one evaluation begins at several ticks has rows of its own**, in a table
+inside that of whoever begins it, which keeps who asks for each. An outer row goes on by what those
+it asks for come to, as the operator says: all of them for a consequent and an `always`, any for an
+`eventually`. A recursion, whose depth no text bounds, stands in one table whose rows need one
+another.
 
-Which way runs a program is a function of the program alone, asked by the lowering to choose what an
-assertion keeps and what code answers it, and by the library to choose how to run it, as a calling
-convention is computed by caller and callee from one signature, so nothing crosses between them for
-it. The first two are written as code because the code is no larger than the Booleans it reads; a
-matcher generated for every property is several hundred statements beside the text, paid by every
-assertion of a design that states them by the thousand, so the general case stays in the library.
+**What is kept from one tick to the next is only what a later tick reads.** A static assertion whose
+every attempt is answered at the tick it begins, such as `a |-> b`, keeps nothing: the words are
+locals of its function, and it has no storage, no watcher of its disable condition and nothing to do
+as the run ends, which leaves the check a person would write by hand. It is the same lowering, with
+nothing to keep, as a compiler gives a coroutine's frame only the locals live across a suspension.
+What an assertion's control allowed as an attempt began (LRM 20.11) and whether it is nonvacuous are
+kept the same way, only where what it runs can depend on them. A static assertion none of whose
+outcomes runs a statement, and which calls nothing at a match, owes nothing and is not evaluated.
 
-**The design's expressions stay generated code, and the attempts are runtime storage.** The program
-names each Boolean and each action -- a match item, a declaration assignment, the setting of a
-formal, a join -- by number, and never reads a value of the design. Each attempt asks a closure, the
-attempt's code bound to the values it was made with, one type per statement and any number of values
-of it; it answers the engine's questions about one numbered Boolean or action on one thread's
-values, and whatever else reads what an attempt saved -- a test of the disable condition, the
-statement its answer selects -- is a call of it. A Boolean that reads neither a local variable nor a
-value the attempt saved is asked once per tick for every attempt of the assertion. A thread's local
-variables live in the closure, which keeps each variable's value per context number the engine hands
-it. A Boolean or an action takes from that context only the variables it reads. An action then keeps
-only the ones it reads or sets, as a lambda captures only what its body names. The cost of each
-follows the variables it names, not how many the property declares. The engine counts who holds each
-number and asks for a copy before a write to one another holder shares. What a tick has visited
-holds a share, because the values a thread arrives with decide the merge before its action runs, so
-an action always writes a copy. The program states, for each part, the variables a later read can
-see from there. The engine names that set when it asks the closure whether two contexts are one, and
-the closure compares those variables alone. How many attempts are live and how many threads each
-carries is storage belonging to whatever replicates the statement, as its control does. That storage
-keeps what a settled attempt leaves for the next one, as a regular-expression engine keeps its
-working state between searches: the attempt's evaluation, every list inside it, and the block its
-closure lay in. So once as many of an assertion's attempts have been in flight together as ever will
-be, it allocates nothing per tick, but for the values of a property's local variables, which an
-attempt holds for as long as it must remember them. An attempt begins in the evaluation the last
-settled one left and takes its first tick there, and is kept in flight only where that tick leaves
-it unsettled. A static assertion saves nothing, so all its attempts read the design through one
-closure, made where the storage is filled as the design activates. What a tick works through and
-leaves empty belongs to the thread running ticks, not to any evaluation: it is lent to each tick, as
-a regular-expression engine's pool lends a search its cache, so an attempt that is waiting keeps
-none of it. A MIR node for a sequence, a property or an attempt fails `mir.md`'s mechanical
-translation, and an engine reading the design's expressions would be an interpreter inside a
-compiler. MIR gains one library type, the member holding an assertion's attempts, and LIR nothing.
+**What a part of a property keeps is one run of words, queues and tables, laid out inside that of
+the part around it.** So an operator ends what is in progress in an operand at once, whatever the
+operand is made of, as leaving a scope releases its part of a frame. An operator that can end or ask
+after an operand keeps who is in progress in it as a word of its own, so what stands around it goes
+no deeper to know.
+
+**What a build writes for an assertion follows its text, whatever its bounds.** Every range bound
+and repetition count is an elaboration-time constant (LRM 16.7) and stands in the code as a number.
+An operator inside another adds the same code however deep it stands, with two exceptions. A part
+begun at a later tick than what is around it takes its first tick where it is asked for, since
+whoever asks reads the answer at that tick, so that code is written once for each such part around
+it. And where evaluations have values, each place one goes on from keeps those live there, so a
+count nested in a count adds one more value to each place inside. A named sequence or property
+instance enters its declaration instantiated, the body with the actuals substituted (F.4.1), as a
+call of a template enters its specialization; a recursive one enters again the instantiation it
+stands within.
+
+**The rows are runtime storage and the values the design's own.** The library's table knows which
+rows are taken, which wait in a queue since when, who asks for or needs whom, and which stand alike,
+and nothing of any Boolean or value. Of the operators it knows only what settles one evaluation by
+another's: whether a needed one is needed to hold or to fail, and which an abort ends. The values
+are cells of the assertion of the types the source declares, an element a row, which the property's
+code reads, sets and compares. Where a tick finds no room, rows that stand alike and have equal
+values are made one before a block is added, so what is kept follows how many evaluations are
+different and not how many began. Two that need others stand alike where they need the same, whoever
+needs them, and none is kept for an answer that follows from the rest of what is needed. That is
+read off what they need and not off the conditions they wait for, so evaluations of a recursion that
+wait for different ones and yet always come to the same are kept apart, one a tick while none is
+answered. Storage belongs to whatever replicates the statement, as its control does, and a row a
+settled attempt left is the next one's, so once as many have been in flight together as ever will
+be, an assertion allocates nothing at a tick. One whose evaluations need one another is the
+exception, since which do is found as a tick is answered.
+
+A MIR node for a sequence, a property or an attempt fails `mir.md`'s mechanical translation. MIR
+gains two library types, the table and the sets of ticks two sequences that end together are
+compared by, and LIR nothing.
 
 **The disable condition reads current values, not sampled ones** (LRM 16.12), tested from the start
 of the attempt in the Observed region through its end inclusive. A disabled evaluation is a third
-outcome, neither success nor failure, and runs no action statement (LRM 16.14.1). Each attempt is
-tested on its own, but one that reads no value an attempt saved has one answer for all of them at a
-moment, so it is asked once per test and that answer is read for every attempt in flight.
+outcome, neither success nor failure, and runs no action statement (LRM 16.14.1). A condition that
+reads what an attempt saved is tested for each; any other has one answer for all of them at a
+moment, so it is tested once and ends every attempt in flight.
+
+**A condition tested between ticks is evaluated again at each change of what it last read, while an
+evaluation it applies to is in flight.** What a condition reads may be written in a function it
+calls or stand behind a handle or a virtual interface, so only evaluating it tells, as for a `wait`
+(LRM 9.4.3). Before an evaluation begins it is not tested, and a handle may still be null, so the
+start of one is waited on too. An abort inside a property asks its condition only for the
+evaluations that stand under it. A disable condition that only reads storage its text names is told
+by that text instead, and is watched there throughout.
+
+**An asynchronous abort is taken in each time step its condition holds in as that step samples it**
+(LRM 16.12.14). A variable it names is sampled as it was before the step, while a constant cast, an
+event's `triggered` and what a called function reads are as they are in it (LRM 16.5.1). So one
+change can make the condition hold in the time step of the change, in the next, in both or in
+neither, and the evaluation is taken through exactly those.
 
 ### The expect statement
 
@@ -456,20 +480,20 @@ blocks until the attempt succeeds or fails, and goes on once the Observed region
 completed in is over. The property may read the process's automatics and `ref` formals as of the
 Observed region, every tick of its clocks is evaluated in the Observed region of its time step --
 for a program's process too, which is woken only in Reactive -- and the property stops being
-evaluated when the process stops waiting. So the wait is what watches the clocks and the disable
-condition while the process is parked: a tick is handed to the Observed region of now and a change
-the disable condition reads to the Active region, each through a queue node the wait holds, running
-code of the waiting body bound to its frame. The wait is a local of that frame, so ending the scope
-takes the queued work with it. The evaluation the wait holds -- the prepared property, the attempt's
-state, the block its closure is made in -- belongs to the statement, which keeps one per process
-waiting at it at once: a reach takes a free one and builds one only where none is, and the wait
-gives it back as it ends, its attempt ended and its contexts returned, so a statement reached in a
-loop allocates nothing once its first reach has. The process is woken once, by the answer, into the
-region its own set runs woken work in; a disabled attempt answers nothing and wakes nothing. Waking
-the process at each tick to step the attempt fails LRM 16.5 for a program's process, which would run
-after the Observed region it is evaluated in. A clocking event only the waiting process could decide
-has nothing to watch it and is refused. A sequence standing as the property is read strongly
-(F.3.4.3.1).
+evaluated when the process stops waiting. So the wait is what watches the clocks and what the
+conditions tested between ticks read while the process is parked: a tick is handed to the Observed
+region of now and a change of the rest to the Active region, each through a queue node the wait
+holds, running code of the waiting body bound to its frame. That code is the property's, written as
+an assertion's is, over words and values that are locals of the frame and a table the wait holds. So
+an evaluation is its own reach's: two processes waiting at one statement share nothing, and ending
+the scope, however the process leaves it, ends the evaluation and takes the queued work with it.
+Each reach therefore makes a table and what runs the property's code, and frees both, as each call
+of a task makes a frame. An answer the control allows no statement for lets the process go on all
+the same (LRM 20.11). The process is woken once, by the answer, into the region its own set runs
+woken work in; a disabled attempt answers nothing and wakes nothing. Waking the process at each tick
+to step the attempt fails LRM 16.5 for a program's process, which would run after the Observed
+region it is evaluated in. A clocking event only the waiting process could decide has nothing to
+watch it and is refused. A sequence standing as the property is read strongly (F.3.4.3.1).
 
 ## Deferred reports
 
@@ -633,12 +657,13 @@ wakes on is still read off its whole text (LRM 9.2.2.2.1). A checker instance is
 statements: what it holds besides its assertions runs whatever the controls say (LRM 17). A form
 this build lowers no part of names the build as the way past a refusal of it, and no other does.
 
-**Kill reaches what has begun by two means, chosen by who holds the work.** The control holds its
-assertion's attempts, so a Kill discards them where they are. A report the region holds is not the
-control's to find: it records the control's generation as it is queued, a Kill advances it, and the
-report acts at maturity only while it still stands, as every other withdrawal of one does. A Kill
-that searched the region's lists for its reports fails the deferred report's placement above, since
-those lists know nothing of assertions. On does not bring either back.
+**Kill advances the control's generation, and what began under an earlier one is dropped where it is
+next looked at.** An assertion's attempts in flight are of one generation, so the next step or the
+end of the run ends them where a Kill has advanced it. A report the region holds records the
+generation as it is queued and acts at maturity only while that still stands, as every other
+withdrawal of one does. A control that reached out to what it kills fails twice: it would have to
+know the attempts of each statement, and it would have to search the region's lists for its reports,
+which know nothing of assertions. On does not bring either back.
 
 **Every layer above the runtime holds what it holds for any other static cell and call.** HIR
 declares each controlled statement in its scope with the type and directive a task selects it by and
@@ -648,5 +673,6 @@ control a cell, describes it as its storage is constructed, registers it as the 
 reads it where an execution begins, records an immediate cover's evaluation on it, and lowers a task
 to one runtime call per scope it names. The tables' meanings, Lock, which controls a task reaches,
 the generation and the cover report are the runtime's. A design that calls no task pays one cell and
-one registration per controlled statement, and one read where each execution begins. A control type
+one registration per controlled statement, and one read where each execution begins, with one of the
+generation at each tick of an assertion that keeps attempts from one to the next. A control type
 Table 20-5 does not give selects nothing, and the call is ignored with a warning.

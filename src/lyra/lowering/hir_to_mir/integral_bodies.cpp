@@ -296,12 +296,7 @@ class IntegralBodies : public OperationBodies {
   }
 
   auto WordLiteral(mir::Builder block, std::uint64_t value) -> mir::ExprId {
-    return block.Add(
-        mir::Expr{
-            .data =
-                mir::MachineIntLiteral{
-                    .value = static_cast<std::int64_t>(value)},
-            .type = Word()});
+    return mir::BuildMachineWord(Unit(), block, value);
   }
   auto Op(
       mir::Builder block, mir::BinaryOp op, mir::ExprId lhs, mir::ExprId rhs)

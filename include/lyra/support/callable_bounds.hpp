@@ -54,18 +54,13 @@ enum class ClosureKind : std::uint8_t { kFn, kFnMut, kFnOnce };
 
 // The C++ function types the runtime library calls a closure at, one for each
 // use its entries make of one: an effect is handed nothing and answers
-// nothing, a condition answers whether it holds (LRM 12.4), a watch is told
-// whether it is arming and answers whether what it watches moved (LRM 9.4.2),
-// and the closure of an attempt of a concurrent assertion is told what it is
-// called for, which condition or action that asks of, and the contexts it acts
-// on, and answers with what the event asks (`support::AttemptEvent`). An
-// entry's bounds and the library's parameter holding the closure both name the
-// signature here, so the two cannot disagree.
+// nothing, a condition answers whether it holds (LRM 12.4), and a watch is told
+// whether it is arming and answers whether what it watches moved (LRM 9.4.2).
+// An entry's bounds and the library's parameter holding the closure both name
+// the signature here, so the two cannot disagree.
 using EffectSignature = void();
 using ConditionSignature = bool();
 using WatchSignature = bool(bool);
-using AttemptClosureSignature =
-    std::uint64_t(std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t);
 
 // What a closure, or a started body, an entry of the runtime library is handed
 // must outlive, as a Rust bound `F: 'a` names the lifetime `'a` everything `F`

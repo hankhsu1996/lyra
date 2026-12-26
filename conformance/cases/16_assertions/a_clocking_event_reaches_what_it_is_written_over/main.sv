@@ -80,6 +80,15 @@ module Top;
   initial begin
     assert property (@(posedge c1) (1 ##1 (@(posedge c2) 1)) |=> d)
       note("past parentheses", "p"); else note("past parentheses", "f");
+    assert property (@(posedge c1) 1 ##1 @(posedge c2) 1 |=> d)
+      note("past no parentheses", "p"); else note("past no parentheses", "f");
+    assert property (@(posedge c1) 1 ##1 @(posedge c2) (1) #=# d)
+      note("past a followed-by", "p"); else note("past a followed-by", "f");
+    assert property (
+        @(posedge c1) 1 ##1 @(posedge c2) 1 ##1 @(posedge c1) 1 |=> d)
+      note("back and past", "p"); else note("back and past", "f");
+    assert property (@(posedge c1) 1 ##1 @(posedge c2) 1 |-> ##1 $past(q))
+      note("$past after it", "p"); else note("$past after it", "f");
     assert property (@(posedge c1) 1 |-> (@(posedge c2) 1) and e)
       note("beside parentheses", "p"); else note("beside parentheses", "f");
     assert property (@(posedge c1) 1 |-> @(posedge c2) unclocked)
@@ -127,10 +136,19 @@ module Top;
       note("$past in an action", $past(q) ? "p" : "f");
   end
 
+  assert property ((@(posedge c1) e) |-> d)
+    note("the default after every tick", "p");
+    else note("the default after every tick", "f");
+
   final begin
     // The first clock ticks at 0, 2 and 4, where `d` is 0, 1 and 1, and the
     // second at 1, 3 and 5, where it is 0.
     check("past parentheses", "2p ");
+    // The antecedent ends at the second clock's 1, and that clock flows on.
+    check("past no parentheses", "3f ");
+    check("past a followed-by", "3f ");
+    check("back and past", "4p ");
+    check("$past after it", "3f ");
     // `e` holds at step 0 alone.
     check("beside parentheses", "1p ");
     check("into an instance", "3f ");
@@ -145,6 +163,8 @@ module Top;
     check("no use of the default", "1f ");
     // The first match ends at 2, and the default clock ticks at 3.
     check("the default after it", "3f ");
+    // `e` holds at step 0 alone, so what begins at 2 and at 4 is over there.
+    check("the default after every tick", "2p 3f 4p ");
     // `r` is read at 0, and then at the second clock's 1, 3 and 5: 1, 1, 1, 0.
     check("recursive", "5f ");
     check("recursive past", "5f ");

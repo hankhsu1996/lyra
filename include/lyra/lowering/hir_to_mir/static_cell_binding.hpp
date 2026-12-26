@@ -1,16 +1,23 @@
 #pragma once
 
+#include <cstdint>
+#include <functional>
 #include <map>
+#include <memory>
+#include <optional>
 #include <variant>
 #include <vector>
 
 #include "lyra/base/arena.hpp"
 #include "lyra/base/registry.hpp"
+#include "lyra/hir/assertion.hpp"
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/hir/procedural_scope.hpp"
 #include "lyra/hir/structural_scope.hpp"
 #include "lyra/hir/type_id.hpp"
+#include "lyra/lowering/hir_to_mir/attempts_layout.hpp"
+#include "lyra/lowering/hir_to_mir/binding_origin.hpp"
 #include "lyra/lowering/hir_to_mir/kept_piece.hpp"
 #include "lyra/mir/builder.hpp"
 #include "lyra/mir/compilation_unit.hpp"
@@ -121,39 +128,72 @@ using StaticStorageOwner = std::variant<
 // one per instance of the declaring scope, or one for the class or the
 // program. `within` is every scope it stands in, since a task naming a block or
 // a task it stands in selects it.
+//
+// `attempts` is how the attempts of a concurrent assertion are laid out, which
+// everything written for the statement follows. It is null where nothing is
+// owed for one, and of a statement that has no attempts.
 struct AssertionControlCell {
   hir::ControlledAssertionId assertion;
   std::vector<hir::ProceduralScopeId> within;
+  std::shared_ptr<const AttemptsLayout> attempts;
 };
 
-// The attempts one concurrent assertion statement has in flight (LRM 16.14.1),
-// which live as long as its control: whatever replicates the statement holds
-// them, whether the statement is a declaration of the scope or stands in a
-// procedure (LRM 16.14.6).
-struct ConcurrentAttemptsCell {
+// The table a concurrent assertion keeps its attempts in flight in, whose
+// blocks are each `words` machine words and `queues` queues, with the tables
+// that stand inside it.
+struct EvaluationTableCell {
+  std::uint32_t words = 0;
+  std::uint32_t queues = 0;
+  // Whether its evaluations have values in cells of their own.
+  bool keeps_values = false;
+  std::vector<EvaluationTableCell> inner;
+};
+
+// The value `value` of every evaluation of the table it is of, indexed by the
+// number of the evaluation's row: as it stands, or, where `as_before`, as it
+// was before the tick that set it anew.
+struct KeptValueCell {
+  KeptValueId value;
+  bool as_before = false;
+};
+
+// The generation of the assertion's control the attempts in that table are of,
+// a machine word, which a Kill since leaves behind (LRM 20.11).
+struct AttemptsGenerationCell {};
+
+// A machine word that has whether `clock` ticks at the step the attempts in
+// that table are to be taken through, where steps come at which it does not,
+// and whether it did in a pass of the same time step they were taken through
+// already.
+struct AttemptsTickedCell {
+  hir::AssertionClockId clock;
+};
+
+// A machine word that has whether the attempts in that table are to be taken
+// through a step once the pass of the running region is over. Clocks ticking in
+// one pass tick at one step, whichever order they are told in (LRM 16.13.1).
+struct AttemptsStepDueCell {};
+
+// The time the attempts in that table were last taken through a step at, a
+// machine word.
+struct AttemptsSteppedAtCell {};
+
+// An event triggered by each step that leaves an attempt in that table in
+// flight, which what evaluates the conditions tested between ticks waits for
+// while there is none to evaluate one for.
+struct AttemptsInFlightCell {};
+
+// One of the cells the attempts of the concurrent assertion `assertion` are
+// kept in (LRM 16.14.1), which live as long as its control: whatever replicates
+// the statement holds them, whether it is a declaration of the scope or stands
+// in a procedure (LRM 16.14.6).
+struct AttemptsTableCell {
   hir::ControlledAssertionId assertion;
-};
-
-// The evaluations one expect statement keeps between the reaches that wait at
-// it (LRM 16.17), one for each process waiting there at once, which live as
-// long as its control.
-struct ExpectEvaluationsCell {
-  hir::ControlledAssertionId assertion;
-};
-
-// The numbers of the local variable contexts live in the evaluations of the
-// body's properties (LRM 16.10), which every concurrent assertion and expect
-// statement of the body numbers its attempts' contexts in, so that each value a
-// local variable's cell keeps is one context's whichever attempt holds it.
-struct LocalContextsCell {};
-
-// The value the local variable `var` of a property the body holds takes in
-// each context, indexed by the context's number in the body's own numbering
-// (LRM 16.10). It lives as the body's other static storage does, so its
-// capacity outlasts every attempt and grows only as far as the contexts live
-// at once reach.
-struct PropertyLocalCell {
-  hir::ProceduralVarId var;
+  std::variant<
+      EvaluationTableCell, KeptValueCell, AttemptsGenerationCell,
+      AttemptsTickedCell, AttemptsStepDueCell, AttemptsSteppedAtCell,
+      AttemptsInFlightCell>
+      of;
 };
 
 // What the sampled value function `call` of the body keeps of one piece of its
@@ -165,18 +205,14 @@ struct SampledHistoryCell {
   KeptPiece kept;
 };
 
-// The cell one statement's assertion control, one concurrent assertion's
-// attempts, one expect statement's evaluations, the numbering of the body's
-// property contexts, one property local variable's values by context, or one
-// kept piece of a sampled value function's operand became -- what a body keeps
-// past an activation that the source declared no variable for. `cell_type` is
-// the type the home was declared with, settled once here so no reader
-// recomputes it. `scope` is the scope holding what it is for.
+// The cell one statement's assertion control, part of one concurrent
+// assertion's attempts, or one kept piece of a sampled value function's operand
+// became -- what a body keeps past an activation that the source declared no
+// variable for. `cell_type` is the type the home was declared with, settled
+// once here so no reader recomputes it. `scope` is the scope holding what it is
+// for.
 struct StaticCellBinding {
-  std::variant<
-      AssertionControlCell, ConcurrentAttemptsCell, ExpectEvaluationsCell,
-      LocalContextsCell, PropertyLocalCell, SampledHistoryCell>
-      of;
+  std::variant<AssertionControlCell, AttemptsTableCell, SampledHistoryCell> of;
   hir::ProceduralScopeId scope;
   StaticStorageHome home;
   mir::TypeId cell_type;
@@ -187,6 +223,59 @@ struct StaticCellBinding {
 // that declares one or many, and no reader has to.
 using StaticCellBindings = std::vector<StaticCellBinding>;
 
+// Where the code of a property keeps one thing, of type `type`, between the
+// steps it runs at: the static storage of the body a statement stands in, or,
+// for a process waiting on the property, whatever a local of its frame points
+// at, which a closure of the frame carries as it does any value.
+struct AttemptsCell {
+  std::variant<StaticStorageHome, BindingOriginId> at;
+  mir::TypeId type;
+};
+
+// The cell as a place in `frame`'s block.
+[[nodiscard]] auto AttemptsCellPlace(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    const AttemptsCell& cell) -> mir::ExprId;
+
+// The cells the code of one property keeps, each by what it is for, with those
+// of each value by the value. The ones a step no clock ticks at asks for are
+// absent where every step is a tick, and the event of there being attempts in
+// flight where no condition tested between ticks has to be evaluated to know
+// what it reads. The generation, whether a step is due and that event are an
+// assertion statement's to keep, so they are absent where a process waits on
+// the property, which no Kill reaches (LRM 20.11).
+struct AttemptsCells {
+  std::optional<AttemptsCell> table;
+  std::map<KeptValueId, AttemptsCell> values;
+  std::map<KeptValueId, AttemptsCell> values_before;
+  std::optional<AttemptsCell> generation;
+  std::map<hir::AssertionClockId, AttemptsCell> ticked;
+  std::optional<AttemptsCell> step_due;
+  std::optional<AttemptsCell> stepped_at;
+  std::optional<AttemptsCell> in_flight;
+
+  // What `of` names is kept in `cell`.
+  void Add(const AttemptsTableCell& of, AttemptsCell cell);
+};
+
+// Those of `assertion` among `statics`.
+[[nodiscard]] auto AttemptsCellsOf(
+    const StaticCellBindings& statics, hir::ControlledAssertionId assertion)
+    -> AttemptsCells;
+
+// The type of `value`, one of those an evaluation of a property in `body` laid
+// out as `layout` has.
+[[nodiscard]] auto KeptValueType(
+    const UnitLowerer& unit_lowerer, const hir::ProceduralBody& body,
+    const AttemptsLayout& layout, KeptValueId value) -> mir::TypeId;
+
+// Has `keep` keep each cell the evaluation of `control`'s property in `body`,
+// laid out as `layout`, asks for whoever steps it, given its type.
+void KeepAttemptsCells(
+    const UnitLowerer& unit_lowerer, const hir::ProceduralBody& body,
+    hir::ControlledAssertionId control, const AttemptsLayout& layout,
+    const std::function<void(AttemptsTableCell, mir::TypeId)>& keep);
+
 // Declares one static-lifetime cell in `owner` and answers with the home a body
 // reaches it through. Every cell a body keeps past an activation is declared
 // here, whichever construct asked for one. The cell answers to no identifier:
@@ -195,10 +284,9 @@ using StaticCellBindings = std::vector<StaticCellBinding>;
     const StaticStorageOwner& owner, mir::TypeId cell_type)
     -> StaticStorageHome;
 
-// Gives every statement of one body the assertion control tasks select, every
-// local variable of the properties it holds, and every piece its sampled value
-// functions keep, its cell in `owner`, and the body evaluating any property
-// the cell numbering its contexts. The walk descends the body's scope tree
+// Gives every statement of one body the assertion control tasks select, what
+// the check of each keeps of its attempts, and every piece its sampled value
+// functions keep, its cell in `owner`. The walk descends the body's scope tree
 // because that is where the statements are -- a scope lists what it holds.
 auto BindBodyCells(
     const UnitLowerer& unit_lowerer,
@@ -207,9 +295,7 @@ auto BindBodyCells(
     const StaticStorageOwner& owner, const hir::ProceduralBody& body)
     -> StaticCellBindings;
 
-// The same for the body of a concurrent assertion the scope declares, where
-// the assertion has storage for its attempts and their contexts only if an
-// attempt can outlive the tick it begins at.
+// The same for the body of a concurrent assertion the scope declares.
 auto BindAssertionCells(
     const UnitLowerer& unit_lowerer,
     const base::Registry<hir::ProceduralScopeDecl, hir::ProceduralScopeId>&

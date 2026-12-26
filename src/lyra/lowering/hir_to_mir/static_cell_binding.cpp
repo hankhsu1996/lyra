@@ -1,6 +1,9 @@
 #include "lyra/lowering/hir_to_mir/static_cell_binding.hpp"
 
 #include <algorithm>
+#include <functional>
+#include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <utility>
@@ -11,7 +14,9 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/diag/failure_context.hpp"
 #include "lyra/hir/stmt.hpp"
-#include "lyra/lowering/hir_to_mir/property_compiler.hpp"
+#include "lyra/lowering/hir_to_mir/attempts_layout.hpp"
+#include "lyra/lowering/hir_to_mir/concurrent_assertion.hpp"
+#include "lyra/lowering/hir_to_mir/saved_operands.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/unit_lowerer.hpp"
 #include "lyra/mir/expr_builders.hpp"
@@ -22,85 +27,98 @@
 #include "lyra/support/builtin_fn.hpp"
 #include "lyra/support/library_decl.hpp"
 #include "lyra/support/mutability.hpp"
-#include "lyra/support/property_program.hpp"
 
 namespace lyra::lowering::hir_to_mir {
 
 namespace {
 
-// What `assertion` of `body` keeps for the property it evaluates: nothing for
-// `ends_at_its_tick`, the one whose every attempt ends at the tick it begins,
-// and otherwise what its type asks for.
-auto EvaluationStorageOf(
-    const hir::ProceduralBody& body, hir::ControlledAssertionId assertion,
-    std::optional<hir::ControlledAssertionId> ends_at_its_tick)
-    -> support::EvaluationStorage {
-  if (assertion == ends_at_its_tick) return support::EvaluationStorage::kNone;
-  return support::InfoOf(body.controlled_assertions.Get(assertion).type)
-      .evaluation_storage;
+// The concurrent assertions of a body, each by its control. One a procedure
+// holds has instances that save what they read where its statement is reached
+// (LRM 16.14.6.1), and one a scope declares has none.
+struct HeldAssertions {
+  std::map<hir::ControlledAssertionId, hir::ConcurrentAssertion> by_control;
+  bool in_procedure = false;
+};
+
+// The table `id` of `layout` as its cell has it.
+auto TableCellOf(const AttemptsLayout& layout, LaidTableId id)
+    -> EvaluationTableCell {
+  const LaidTable& table = layout.tables[id.value];
+  EvaluationTableCell cell{
+      .words = table.words,
+      .queues = table.queues,
+      .keeps_values =
+          std::ranges::contains(layout.values, id, &KeptValue::table),
+      .inner = {}};
+  for (const LaidTableId inner : table.inner) {
+    cell.inner.push_back(TableCellOf(layout, inner));
+  }
+  return cell;
 }
 
-// Gives a body keeping the evaluation of a property the cell numbering the
-// contexts of every one it keeps, and each local variable of the properties it
-// holds the cell keeping that variable's value in each of those contexts (LRM
-// 16.10). A sequence or property entered twice declares its locals once,
-// since each entry is a context of its own and not a variable of its own.
-void BindPropertyLocalCells(
-    const UnitLowerer& unit_lowerer, const StaticStorageOwner& owner,
-    const hir::ProceduralBody& body,
-    std::optional<hir::ControlledAssertionId> ends_at_its_tick,
-    StaticCellBindings& bindings) {
-  if (std::ranges::none_of(
-          body.controlled_assertions.Ids(),
-          [&](hir::ControlledAssertionId assertion) {
-            return support::EvaluatesProperty(
-                EvaluationStorageOf(body, assertion, ends_at_its_tick));
-          })) {
-    return;
-  }
-  const mir::TypeId contexts_type = mir::LibraryTypeOf(
-      unit_lowerer.Unit().types, support::LibraryDecl::kLocalContexts);
-  bindings.push_back(
-      StaticCellBinding{
-          .of = LocalContextsCell{},
-          .scope = body.root_scope,
-          .home = DeclareStaticCell(owner, contexts_type),
-          .cell_type = contexts_type});
-  const auto bind_locals = [&](std::span<const hir::ProceduralVarId> locals) {
-    for (const hir::ProceduralVarId var : locals) {
-      const mir::TypeId by_context_type = mir::DynamicArrayOf(
-          unit_lowerer.Unit().types,
-          unit_lowerer.TranslateType(body.procedural_vars.Get(var).type));
-      bindings.push_back(
-          StaticCellBinding{
-              .of = PropertyLocalCell{.var = var},
-              .scope = body.root_scope,
-              .home = DeclareStaticCell(owner, by_context_type),
-              .cell_type = by_context_type});
-    }
+}  // namespace
+
+auto KeptValueType(
+    const UnitLowerer& unit_lowerer, const hir::ProceduralBody& body,
+    const AttemptsLayout& layout, KeptValueId value) -> mir::TypeId {
+  return std::visit(
+      Overloaded{
+          [&](hir::ProceduralVarId var) {
+            return unit_lowerer.TranslateType(
+                body.procedural_vars.Get(var).type);
+          },
+          [&](RepetitionCountId) {
+            return unit_lowerer.Unit().builtins.int_type;
+          },
+          [&](SavedOperandId saved) {
+            return unit_lowerer.TranslateType(
+                TypeOfSaved(body, layout.matured->saved[saved.value]));
+          }},
+      layout.values[value.value].source);
+}
+
+void KeepAttemptsCells(
+    const UnitLowerer& unit_lowerer, const hir::ProceduralBody& body,
+    hir::ControlledAssertionId control, const AttemptsLayout& layout,
+    const std::function<void(AttemptsTableCell, mir::TypeId)>& keep) {
+  const auto keep_table_cell = [&](auto of, mir::TypeId cell_type) {
+    keep(AttemptsTableCell{.assertion = control, .of = of}, cell_type);
   };
-  for (const hir::SequenceInstantiation& entered :
-       body.sequence_instantiations) {
-    bind_locals(entered.locals);
+  const mir::TypeId word = unit_lowerer.Unit().builtins.machine_word;
+  keep_table_cell(
+      TableCellOf(layout, kAttemptsTable),
+      mir::LibraryTypeOf(
+          unit_lowerer.Unit().types, support::LibraryDecl::kEvaluationTable));
+  if (layout.steps_without_tick) {
+    for (const hir::AssertionClockId clock : layout.clocks) {
+      keep_table_cell(AttemptsTickedCell{.clock = clock}, word);
+    }
+    keep_table_cell(AttemptsSteppedAtCell{}, word);
   }
-  for (const hir::PropertyInstantiation& entered :
-       body.property_instantiations) {
-    bind_locals(entered.locals);
+  for (const KeptValueId value : layout.ValueIds()) {
+    const mir::TypeId cell_type = mir::DynamicArrayOf(
+        unit_lowerer.Unit().types,
+        KeptValueType(unit_lowerer, body, layout, value));
+    keep_table_cell(
+        KeptValueCell{.value = value, .as_before = false}, cell_type);
+    if (layout.values[value.value].kept_as_before) {
+      keep_table_cell(
+          KeptValueCell{.value = value, .as_before = true}, cell_type);
+    }
   }
 }
+
+namespace {
 
 auto BindCells(
     const UnitLowerer& unit_lowerer,
     const base::Registry<hir::ProceduralScopeDecl, hir::ProceduralScopeId>&
         scopes,
     const StaticStorageOwner& owner, const hir::ProceduralBody& body,
-    std::optional<hir::ControlledAssertionId> ends_at_its_tick)
-    -> StaticCellBindings {
+    const HeldAssertions& held) -> StaticCellBindings {
   StaticCellBindings bindings;
-  const auto bind_kept = [&](auto of, hir::ProceduralScopeId scope_id,
-                             support::LibraryDecl kept) {
-    const mir::TypeId cell_type =
-        mir::LibraryTypeOf(unit_lowerer.Unit().types, kept);
+  const auto keep = [&](auto of, hir::ProceduralScopeId scope_id,
+                        mir::TypeId cell_type) {
     bindings.push_back(
         StaticCellBinding{
             .of = std::move(of),
@@ -111,6 +129,41 @@ auto BindCells(
   // Descends the body's lexical scope tree, since a declaration states its
   // scope only by sitting in it, carrying the scopes passed on the way down.
   std::vector<hir::ProceduralScopeId> enclosing;
+  const auto lay_out = [&](hir::ControlledAssertionId control)
+      -> std::shared_ptr<const AttemptsLayout> {
+    const hir::ConcurrentAssertion& assertion = held.by_control.at(control);
+    std::optional<std::vector<SavedOperand>> saved;
+    if (held.in_procedure) {
+      saved = SavedOperandsOf(body, scopes, enclosing, assertion);
+    }
+    std::optional<AttemptsLayout> layout =
+        AttemptsLayoutOf(body, assertion, std::move(saved));
+    if (!layout.has_value()) return nullptr;
+    return std::make_shared<const AttemptsLayout>(*std::move(layout));
+  };
+  const auto bind_attempts = [&](hir::ControlledAssertionId control,
+                                 const AttemptsLayout& layout,
+                                 hir::ProceduralScopeId scope_id) {
+    KeepAttemptsCells(
+        unit_lowerer, body, control, layout,
+        [&](AttemptsTableCell of, mir::TypeId cell_type) {
+          keep(std::move(of), scope_id, cell_type);
+        });
+    const mir::TypeId word = unit_lowerer.Unit().builtins.machine_word;
+    keep(
+        AttemptsTableCell{.assertion = control, .of = AttemptsGenerationCell{}},
+        scope_id, word);
+    if (layout.steps_without_tick) {
+      keep(
+          AttemptsTableCell{.assertion = control, .of = AttemptsStepDueCell{}},
+          scope_id, word);
+    }
+    if (layout.evaluates_between_ticks) {
+      keep(
+          AttemptsTableCell{.assertion = control, .of = AttemptsInFlightCell{}},
+          scope_id, unit_lowerer.Unit().builtins.event);
+    }
+  };
   const auto bind = [&](const auto& self_ref,
                         hir::ProceduralScopeId scope_id) -> void {
     const hir::ProceduralScopeDecl& scope = scopes.Get(scope_id);
@@ -120,22 +173,20 @@ auto BindCells(
       const hir::ControlledAssertionDecl& decl =
           body.controlled_assertions.Get(assertion);
       const diag::FailureContext at(decl.span);
-      bind_kept(
-          AssertionControlCell{.assertion = assertion, .within = enclosing},
-          scope_id, support::LibraryDecl::kAssertionControl);
-      switch (EvaluationStorageOf(body, assertion, ends_at_its_tick)) {
-        case support::EvaluationStorage::kNone:
-          break;
-        case support::EvaluationStorage::kAttemptsInFlight:
-          bind_kept(
-              ConcurrentAttemptsCell{.assertion = assertion}, scope_id,
-              support::LibraryDecl::kEvaluationAttempts);
-          break;
-        case support::EvaluationStorage::kEvaluationsBetweenReaches:
-          bind_kept(
-              ExpectEvaluationsCell{.assertion = assertion}, scope_id,
-              support::LibraryDecl::kPropertyEvaluationPool);
-          break;
+      const std::shared_ptr<const AttemptsLayout> attempts =
+          support::InfoOf(decl.type).keeps_attempts ? lay_out(assertion)
+                                                    : nullptr;
+      keep(
+          AssertionControlCell{
+              .assertion = assertion,
+              .within = enclosing,
+              .attempts = attempts},
+          scope_id,
+          mir::LibraryTypeOf(
+              unit_lowerer.Unit().types,
+              support::LibraryDecl::kAssertionControl));
+      if (attempts != nullptr && !attempts->answered_as_begun) {
+        bind_attempts(assertion, *attempts, scope_id);
       }
     }
     for (const hir::ProceduralScopeId child : scope.child_scopes) {
@@ -144,7 +195,6 @@ auto BindCells(
     enclosing.pop_back();
   };
   bind(bind, body.root_scope);
-  BindPropertyLocalCells(unit_lowerer, owner, body, ends_at_its_tick, bindings);
   for (const hir::ExprId call : SampledValueCalls(body.exprs)) {
     const diag::FailureContext at(body.exprs.Get(call).span);
     for (KeptPiece& kept : KeptPieces(body, call)) {
@@ -211,7 +261,14 @@ auto BindBodyCells(
         scopes,
     const StaticStorageOwner& owner, const hir::ProceduralBody& body)
     -> StaticCellBindings {
-  return BindCells(unit_lowerer, scopes, owner, body, std::nullopt);
+  HeldAssertions held{.by_control = {}, .in_procedure = true};
+  for (const hir::StmtId id : body.stmts.Ids()) {
+    if (const std::optional<hir::ConcurrentAssertion> assertion =
+            hir::ConcurrentAssertionOf(body.stmts.Get(id).data)) {
+      held.by_control.emplace(hir::ControlOf(*assertion), *assertion);
+    }
+  }
+  return BindCells(unit_lowerer, scopes, owner, body, held);
 }
 
 auto BindAssertionCells(
@@ -220,13 +277,61 @@ auto BindAssertionCells(
         scopes,
     const StaticStorageOwner& owner,
     const hir::ConcurrentAssertionDecl& assertion) -> StaticCellBindings {
-  const CompiledProperty compiled = CompileProperty(
-      assertion.action, hir::PropertyOf(assertion.assertion), {});
   return BindCells(
       unit_lowerer, scopes, owner, assertion.action,
-      support::IsOneTickProperty(compiled.program)
-          ? std::optional{hir::ControlOf(assertion.assertion)}
-          : std::nullopt);
+      HeldAssertions{
+          .by_control =
+              {{hir::ControlOf(assertion.assertion), assertion.assertion}},
+          .in_procedure = false});
+}
+
+auto AttemptsCellsOf(
+    const StaticCellBindings& statics, hir::ControlledAssertionId assertion)
+    -> AttemptsCells {
+  AttemptsCells cells;
+  for (const StaticCellBinding& binding : statics) {
+    const auto* cell = std::get_if<AttemptsTableCell>(&binding.of);
+    if (cell == nullptr || cell->assertion != assertion) continue;
+    cells.Add(
+        *cell, AttemptsCell{.at = binding.home, .type = binding.cell_type});
+  }
+  return cells;
+}
+
+void AttemptsCells::Add(const AttemptsTableCell& of, AttemptsCell cell) {
+  std::visit(
+      Overloaded{
+          [&](const EvaluationTableCell&) { table = cell; },
+          [&](const KeptValueCell& value) {
+            (value.as_before ? values_before : values)
+                .emplace(value.value, cell);
+          },
+          [&](const AttemptsGenerationCell&) { generation = cell; },
+          [&](const AttemptsTickedCell& tick) {
+            ticked.emplace(tick.clock, cell);
+          },
+          [&](const AttemptsStepDueCell&) { step_due = cell; },
+          [&](const AttemptsSteppedAtCell&) { stepped_at = cell; },
+          [&](const AttemptsInFlightCell&) { in_flight = cell; }},
+      of.of);
+}
+
+auto AttemptsCellPlace(
+    const mir::CompilationUnit& unit, const WalkFrame& frame,
+    const AttemptsCell& cell) -> mir::ExprId {
+  mir::Builder block = frame.Builder();
+  return std::visit(
+      Overloaded{
+          [&](const StaticStorageHome& home) {
+            return block.Add(BuildStaticStorageAccess(
+                unit, frame, home, cell.type, mir::EnclosingHops{}));
+          },
+          [&](const BindingOriginId& pointer) {
+            const mir::ExprId held = block.Add(frame.bindings->MakeBindingPlace(
+                frame.bindings->EnsureCarrier(pointer), block));
+            return block.Add(mir::MakeDerefExpr(block.Read(held), cell.type));
+          }},
+      cell.at);
 }
 
 auto SampledHistoryTypeOf(

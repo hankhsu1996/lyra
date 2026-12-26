@@ -106,11 +106,12 @@ auto BuildOwnFieldExpr(
     -> mir::ExprId;
 
 // A call of `callable`, a function of the class of the object `frame`'s body
-// runs on that takes nothing past `self`, made on that object and answering
+// runs on, made on that object with `arguments` past `self` and answering
 // `result`, added to the frame's block.
 auto BuildOwnCallExpr(
     const mir::CompilationUnit& unit, const WalkFrame& frame,
-    mir::CallableId callable, mir::TypeId result) -> mir::ExprId;
+    mir::CallableId callable, std::vector<mir::ExprId> arguments,
+    mir::TypeId result) -> mir::ExprId;
 
 // Where each piece of `supplied`, the text a bind directive wrote into the
 // unit's objects (LRM 23.11), lies for the object `frame`'s body runs on, read

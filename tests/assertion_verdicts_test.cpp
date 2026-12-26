@@ -2,25 +2,26 @@
 // concludes at, held against the definitions of Annex F themselves. Properties
 // drawn at random over three variables and two local variables are asserted at
 // every tick of a trace drawn at random. The program Lyra builds records, for
-// each attempt, whether it passed and the tick it reported at, and counts each
-// declarative assertion's passes and fails. The same are read off a
-// transcription of the annex's tight satisfaction with local variables (F.5.5),
-// neutral satisfaction (F.5.6.1), and weak and strong satisfaction by a finite
-// word (F.5.3.2), every derived operator expanded by its rewrite in F.3.4.
+// each attempt, whether it passed and the tick it reported at, and for each
+// declarative assertion the ticks its passes and fails are reported at. The
+// same are read off a transcription of the annex's tight satisfaction with
+// local variables (F.5.5), neutral satisfaction (F.5.6.1), and weak and strong
+// satisfaction by a finite word (F.5.3.2), every derived operator expanded by
+// its rewrite in F.3.4.
 //
 // An attempt has settled at the first tick where the trace so far satisfies
 // the property strongly, or fails to satisfy it weakly (F.5.3.2); no tick
-// after can change its verdict. Lyra reports it at that tick or the next,
-// since combining operands' answers can take a tick more, and never earlier.
-// One that no tick settles is judged once the run ends on the trace as it
-// stands, which is the neutral verdict. Whether a success is vacuous is read on
-// the trace up to the report (LRM 16.14.8), which the annex does not fix, so
-// vacuity is not compared here.
+// after can change its verdict, so it is reported at that tick. One that no
+// tick settles is judged once the run ends on the trace as it stands, which is
+// the neutral verdict. Whether a success is vacuous is read on the trace up to
+// the report (LRM 16.14.8), which the annex does not fix, so vacuity is not
+// compared here.
 //
-// Each property declares two local variables, `x` and `y`. A Boolean reads one,
-// and an assignment sets one, only where it flows (F.5.4), so every property
-// drawn is legal; and two partial matches that differ only in a local no later
-// read sees are the ones Lyra merges.
+// Half the properties declare two local variables, `x` and `y`, and half
+// declare none, whose attempts differ in nothing but where they stand. A
+// Boolean reads one, and an assignment sets one, only where it flows (F.5.4),
+// so every property drawn is legal; and two partial matches that differ only in
+// a local no later read sees are the ones Lyra merges.
 //
 // The words are the ticks alone. With every letter a tick, the clock rewrites
 // of F.5.1 leave every form as it is, and an abort is the synchronous one,
@@ -63,7 +64,7 @@ using conformance::framework::RunChildProcess;
 using lyra::Overloaded;
 using lyra::test::ResolveLyra;
 
-// The local variables every property declares, each of three bits, and a set
+// The local variables a property can declare, each of three bits, and a set
 // of them as one bit each.
 constexpr int kLocals = 2;
 constexpr std::array<std::string_view, kLocals> kLocalNames{"x", "y"};
@@ -505,12 +506,17 @@ class Annex {
               }
               return out;
             },
+            // An earlier match is looked for in the word with the added
+            // letters exchanged, so what a tick yet to come might match never
+            // makes a later match one that is not first.
             [&](const FirstMatchForm& form) -> std::set<End> {
-              const std::set<End> all = Ends(*form.operand, w, start, l0);
-              if (all.empty()) return {};
+              const std::set<End> barred =
+                  Ends(*form.operand, Bar(w), start, l0);
               std::set<End> first;
-              for (const End& end : all) {
-                if (end.first == all.begin()->first) first.insert(end);
+              for (const End& end : Ends(*form.operand, w, start, l0)) {
+                if (barred.empty() || end.first <= barred.begin()->first) {
+                  first.insert(end);
+                }
               }
               return first;
             },
@@ -856,7 +862,8 @@ auto HighOnly() -> Boolean {
 
 class Draw {
  public:
-  explicit Draw(std::uint32_t seed) : random_(seed) {
+  Draw(std::uint32_t seed, bool assigns_locals)
+      : random_(seed), assigns_locals_(assigns_locals) {
   }
 
   auto Below(std::size_t n) -> int {
@@ -866,7 +873,13 @@ class Draw {
   // One of `forms`, drawn and then made.
   template <typename T, std::size_t N>
   auto OneOf(const std::array<std::function<T()>, N>& forms) -> T {
-    return forms.at(static_cast<std::size_t>(Below(N)))();
+    return OneOfFirst(N, forms);
+  }
+  // One of the first `count` of `forms`.
+  template <typename T, std::size_t N>
+  auto OneOfFirst(
+      std::size_t count, const std::array<std::function<T()>, N>& forms) -> T {
+    return forms.at(static_cast<std::size_t>(Below(count)))();
   }
 
   // One of `all` that reads only locals of `in`.
@@ -1017,7 +1030,7 @@ class Draw {
         [&] { return Assigning(depth, in); },
         [&] { return Assigning(depth, in); },
     };
-    return OneOf(forms);
+    return OneOfFirst(forms.size() - (assigns_locals_ ? 0 : 2), forms);
   }
 
   // (R, v = e, ...), which is R ##0 (1, v = e) ##0 ... (F.3.4.2).
@@ -1058,9 +1071,9 @@ class Draw {
   }
 
   // A sequence a property may take: no empty match, and some match (F.3.2).
-  auto PropertySequence(Locals in) -> DrawnSequence {
+  auto PropertySequence(int depth, Locals in) -> DrawnSequence {
     for (;;) {
-      DrawnSequence drawn = AnySequence(2, in);
+      DrawnSequence drawn = AnySequence(depth, in);
       Annex annex;
       if (!AdmitsEmpty(annex, *drawn.core, in) &&
           annex.Strongly(
@@ -1071,28 +1084,42 @@ class Draw {
     }
   }
 
+  // A property that is a sequence, which may read the locals of `in`.
+  auto SequenceProperty(int depth, Locals in) -> DrawnProperty {
+    const DrawnSequence sequence = PropertySequence(depth, in);
+    const std::array<std::function<DrawnProperty()>, 3> strengths{
+        [&]() -> DrawnProperty {
+          return {.text = sequence.text, .core = Weak(sequence.core)};
+        },
+        [&]() -> DrawnProperty {
+          return {
+              .text = std::format("strong({})", sequence.text),
+              .core =
+                  MakeProperty(StrongSequenceForm{.sequence = sequence.core})};
+        },
+        [&]() -> DrawnProperty {
+          return {
+              .text = std::format("weak({})", sequence.text),
+              .core = Weak(sequence.core)};
+        },
+    };
+    return OneOf(strengths);
+  }
+
+  // One whose sequence has two parts that end together.
+  auto JoinedSequenceProperty(int depth, Locals in) -> DrawnProperty {
+    for (;;) {
+      DrawnProperty drawn = SequenceProperty(depth, in);
+      if (drawn.text.contains(" intersect ") ||
+          drawn.text.contains(" within ")) {
+        return drawn;
+      }
+    }
+  }
+
   // A property that may read the locals of `in`.
   auto AnyProperty(int depth, Locals in) -> DrawnProperty {
-    if (depth == 0 || Below(4) == 0) {
-      const DrawnSequence leaf = PropertySequence(in);
-      const std::array<std::function<DrawnProperty()>, 3> strengths{
-          [&]() -> DrawnProperty {
-            return {.text = leaf.text, .core = Weak(leaf.core)};
-          },
-          [&]() -> DrawnProperty {
-            return {
-                .text = std::format("strong({})", leaf.text),
-                .core =
-                    MakeProperty(StrongSequenceForm{.sequence = leaf.core})};
-          },
-          [&]() -> DrawnProperty {
-            return {
-                .text = std::format("weak({})", leaf.text),
-                .core = Weak(leaf.core)};
-          },
-      };
-      return OneOf(strengths);
-    }
+    if (depth == 0 || Below(4) == 0) return SequenceProperty(2, in);
     const auto unary = [&](std::string_view op, auto make) -> DrawnProperty {
       const DrawnProperty operand = AnyProperty(depth - 1, in);
       return {
@@ -1108,7 +1135,7 @@ class Draw {
     };
     const auto implication = [&](std::string_view op,
                                  auto make) -> DrawnProperty {
-      const DrawnSequence antecedent = PropertySequence(in);
+      const DrawnSequence antecedent = PropertySequence(2, in);
       const DrawnProperty consequent =
           AnyProperty(depth - 1, FlowFrom(in, *antecedent.core));
       return {
@@ -1281,9 +1308,12 @@ class Draw {
 
  private:
   std::mt19937 random_;
+  bool assigns_locals_;
 };
 
 constexpr int kProperties = 40;
+constexpr int kDeepSequences = 40;
+constexpr int kJoinedSequences = 60;
 constexpr int kTicks = 24;
 // The time the run ends at, after the last tick, where an attempt still in
 // flight reports.
@@ -1291,12 +1321,12 @@ constexpr int kEnd = 10 * kTicks;
 
 // The design asserting each property at every tick of `trace`, which writes
 // each tick's values between ticks and ends after the last. Each property is
-// asserted twice: as a declaration, counting passes and fails, and in a
-// procedure clocked as the property is, where each attempt saves the tick it
-// started at (LRM 16.14.6.1) and its action records what it concluded and
-// when. Once the run has stopped the design prints both.
+// asserted twice: as a declaration, counting the passes and fails reported at
+// each tick, and in a procedure clocked as the property is, where each attempt
+// saves the tick it started at (LRM 16.14.6.1) and its action records what it
+// concluded and when. Once the run has stopped the design prints both.
 auto Design(
-    const std::vector<DrawnProperty>& properties,
+    const std::vector<DrawnProperty>& properties, bool declares_locals,
     const std::vector<std::uint8_t>& trace) -> std::string {
   std::string values;
   for (const std::uint8_t v : trace) {
@@ -1306,13 +1336,13 @@ auto Design(
   for (std::size_t k = 0; k < properties.size(); ++k) {
     assertions += std::format(
         "  property p{0};\n"
-        "    bit [2:0] x, y;\n"
+        "{2}"
         "    {1};\n"
         "  endproperty\n"
         "  assert property (@(posedge clk) p{0})\n"
-        "    passes[{0}]++;\n"
+        "    passes[{0}][int'($time) / 10]++;\n"
         "  else\n"
-        "    fails[{0}]++;\n"
+        "    fails[{0}][int'($time) / 10]++;\n"
         "  always @(posedge clk) begin\n"
         "    automatic int start = int'($time / 10);\n"
         "    assert property (p{0}) begin\n"
@@ -1325,14 +1355,14 @@ auto Design(
         "      at[{0}][start] = int'($time);\n"
         "    end\n"
         "  end\n",
-        k, properties[k].text);
+        k, properties[k].text, declares_locals ? "    bit [2:0] x, y;\n" : "");
   }
   return std::format(
       R"(module Test;
   logic clk = 0;
   logic a, b, c;
-  int passes [{0}];
-  int fails [{0}];
+  int passes [{0}][{1} + 1];
+  int fails [{0}][{1} + 1];
   int reports [{0}][{1}];
   bit held [{0}][{1}];
   int at [{0}][{1}];
@@ -1351,7 +1381,8 @@ auto Design(
 {3}
   final
     for (int k = 0; k < {0}; k++) begin
-      $display("verdicts %0d %0d %0d", k, passes[k], fails[k]);
+      for (int t = 0; t <= {1}; t++)
+        $display("declared %0d %0d %0d %0d", k, t, passes[k][t], fails[k][t]);
       for (int s = 0; s < {1}; s++)
         $display("attempt %0d %0d %0d %0d %0d", k, s, reports[k][s],
                  held[k][s], at[k][s]);
@@ -1361,10 +1392,11 @@ endmodule
       properties.size(), trace.size(), values, assertions);
 }
 
+// The ticks a declared assertion's attempts passed at and those they failed at,
+// one entry an attempt and kTicks once the run has ended.
 struct Verdicts {
-  int passes = 0;
-  int fails = 0;
-  auto operator==(const Verdicts&) const -> bool = default;
+  std::vector<std::int64_t> passes;
+  std::vector<std::int64_t> fails;
 };
 
 // What the annex concludes of one attempt.
@@ -1412,23 +1444,29 @@ struct Report {
 };
 
 struct Recorded {
-  std::vector<Verdicts> counted;
+  std::vector<Verdicts> declared;
   std::vector<std::vector<Report>> attempts;
 };
 
 auto Read(std::string_view out, std::size_t properties) -> Recorded {
   Recorded recorded{
-      .counted = std::vector<Verdicts>(properties),
+      .declared = std::vector<Verdicts>(properties),
       .attempts = std::vector<std::vector<Report>>(
           properties, std::vector<Report>(kTicks))};
   std::istringstream lines{std::string(out)};
   std::string word;
   while (lines >> word) {
     std::size_t k = 0;
-    if (word == "verdicts") {
-      Verdicts verdicts;
-      lines >> k >> verdicts.passes >> verdicts.fails;
-      if (k < properties) recorded.counted[k] = verdicts;
+    if (word == "declared") {
+      std::int64_t tick = 0;
+      std::size_t passes = 0;
+      std::size_t fails = 0;
+      lines >> k >> tick >> passes >> fails;
+      if (k < properties) {
+        Verdicts& verdicts = recorded.declared[k];
+        verdicts.passes.insert(verdicts.passes.end(), passes, tick);
+        verdicts.fails.insert(verdicts.fails.end(), fails, tick);
+      }
     } else if (word == "attempt") {
       std::size_t start = 0;
       Report report;
@@ -1449,16 +1487,23 @@ auto ReportTick(const Report& report) -> std::int64_t {
   return report.at == kEnd ? kTicks : (report.at - 5) / 10;
 }
 
+// The tick the attempt starting at `start` settles at, kTicks where none does.
+auto SettlesAt(const Conclusion& annexed, std::int64_t start) -> std::int64_t {
+  return annexed.settled.has_value() ? start + *annexed.settled : kTicks;
+}
+
 // Whether Lyra's report of the attempt starting at `start` agrees with the
-// annex: the same verdict, at the tick it settles or the next, or once the run
-// ends where no tick settles it.
+// annex: the same verdict, at the tick it settles.
 auto Agrees(const Report& report, const Conclusion& annexed, std::int64_t start)
     -> bool {
-  if (report.reports != 1 || report.held != annexed.holds) return false;
-  const std::int64_t tick = ReportTick(report);
-  if (!annexed.settled.has_value()) return tick == kTicks;
-  const std::int64_t earliest = start + *annexed.settled;
-  return tick >= earliest && tick <= earliest + 1;
+  return report.reports == 1 && report.held == annexed.holds &&
+         ReportTick(report) == SettlesAt(annexed, start);
+}
+
+auto Spelled(const std::vector<std::int64_t>& ticks) -> std::string {
+  std::string spelled;
+  for (const std::int64_t tick : ticks) spelled += std::format(" {}", tick);
+  return spelled;
 }
 
 auto Spelled(bool holds, std::optional<std::int64_t> tick) -> std::string {
@@ -1467,80 +1512,263 @@ auto Spelled(bool holds, std::optional<std::int64_t> tick) -> std::string {
       tick.has_value() ? std::to_string(*tick) : std::string("end"));
 }
 
-TEST(AssertionVerdicts, EveryAttemptConcludesAsTheAnnexReadsItsTrace) {
+// A seed, and whether the properties drawn from it declare local variables.
+class AssertionVerdicts
+    : public testing::TestWithParam<std::tuple<std::uint32_t, bool>> {};
+
+TEST_P(AssertionVerdicts, EveryAttemptConcludesAsTheAnnexReadsItsTrace) {
   const auto lyra = ResolveLyra();
   ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
-  for (const std::uint32_t seed : {1U, 2U, 3U, 4U, 5U}) {
-    Draw draw(seed);
-    std::vector<DrawnProperty> properties;
-    for (int k = 0; k < kProperties; ++k) {
-      properties.push_back(draw.AnyProperty(3, 0));
-    }
-    const std::vector<std::uint8_t> trace = draw.Trace(kTicks);
+  const std::uint32_t seed = std::get<0>(GetParam());
+  const bool with_locals = std::get<1>(GetParam());
+  Draw draw(seed, with_locals);
+  std::vector<DrawnProperty> properties;
+  for (int k = 0; k < kProperties; ++k) {
+    properties.push_back(draw.AnyProperty(3, 0));
+  }
+  const std::vector<std::uint8_t> trace = draw.Trace(kTicks);
+  // Deep enough for an operator to stand in one that begins it at several ticks
+  // and to wait itself.
+  for (int k = 0; k < kDeepSequences; ++k) {
+    properties.push_back(draw.SequenceProperty(3, 0));
+  }
+  for (int k = 0; k < kJoinedSequences; ++k) {
+    properties.push_back(draw.JoinedSequenceProperty(3, 0));
+  }
 
-    auto tmp_or = MakeScratchDir();
-    ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
-    const auto src = *tmp_or / "test.sv";
-    std::ofstream(src) << Design(properties, trace);
-    const auto program = *tmp_or / "sim";
-    const std::vector<std::string> build = {
-        "build",
-        "--top",
-        "Test",
-        "--cache-dir",
-        (*tmp_or / "cache").string(),
-        "-o",
-        program.string(),
-        src.string()};
-    const auto built = RunChildProcess(lyra, build);
-    ASSERT_THAT(built, ExitedWithCode(0))
-        << built.stdout_text << built.stderr_text;
-    const auto ran = RunChildProcess(program, {});
-    ASSERT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const auto src = *tmp_or / "test.sv";
+  std::ofstream(src) << Design(properties, with_locals, trace);
+  const auto program = *tmp_or / "sim";
+  const std::vector<std::string> build = {
+      "build",
+      "--top",
+      "Test",
+      "--cache-dir",
+      (*tmp_or / "cache").string(),
+      "-o",
+      program.string(),
+      src.string()};
+  const auto built = RunChildProcess(lyra, build);
+  ASSERT_THAT(built, ExitedWithCode(0))
+      << built.stdout_text << built.stderr_text;
+  const auto ran = RunChildProcess(program, {});
+  ASSERT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
 
-    std::string spelled;
-    for (const std::uint8_t v : trace) spelled += static_cast<char>('0' + v);
-    const Recorded recorded = Read(ran.stdout_text, properties.size());
-    for (std::size_t k = 0; k < properties.size(); ++k) {
-      const std::vector<Conclusion> annexed = Annexed(properties[k], trace);
-      Verdicts counts;
-      std::string expected;
-      std::string reported;
-      bool agree = true;
-      for (std::size_t start = 0; start < annexed.size(); ++start) {
-        const Conclusion& conclusion = annexed[start];
-        const Report& report = recorded.attempts[k][start];
-        const auto from = static_cast<std::int64_t>(start);
-        ++(conclusion.holds ? counts.passes : counts.fails);
-        agree = agree && Agrees(report, conclusion, from);
-        expected += " " + Spelled(
-                              conclusion.holds,
-                              conclusion.settled.has_value()
-                                  ? std::optional{from + *conclusion.settled}
-                                  : std::nullopt);
-        const std::int64_t tick = ReportTick(report);
-        reported +=
-            " " + Spelled(
-                      report.held,
-                      tick == kTicks ? std::nullopt : std::optional{tick});
-        if (report.reports != 1) {
-          reported += std::format("(x{})", report.reports);
-        }
+  std::string spelled;
+  for (const std::uint8_t v : trace) spelled += static_cast<char>('0' + v);
+  const Recorded recorded = Read(ran.stdout_text, properties.size());
+  for (std::size_t k = 0; k < properties.size(); ++k) {
+    const std::vector<Conclusion> annexed = Annexed(properties[k], trace);
+    Verdicts settles;
+    std::string expected;
+    std::string reported;
+    bool agree = true;
+    for (std::size_t start = 0; start < annexed.size(); ++start) {
+      const Conclusion& conclusion = annexed[start];
+      const Report& report = recorded.attempts[k][start];
+      const auto from = static_cast<std::int64_t>(start);
+      (conclusion.holds ? settles.passes : settles.fails)
+          .push_back(SettlesAt(conclusion, from));
+      agree = agree && Agrees(report, conclusion, from);
+      expected += " " + Spelled(
+                            conclusion.holds,
+                            conclusion.settled.has_value()
+                                ? std::optional{from + *conclusion.settled}
+                                : std::nullopt);
+      const std::int64_t tick = ReportTick(report);
+      reported += " " + Spelled(
+                            report.held, tick == kTicks ? std::nullopt
+                                                        : std::optional{tick});
+      if (report.reports != 1) {
+        reported += std::format("(x{})", report.reports);
       }
-      const auto context = [&] {
-        return std::format(
-            "seed {}, property {}: {}\n  the trace, c b a as bits 2 1 0: {}"
-            "\n  per attempt, the verdict and the tick it settles at:"
-            "\n    the annex:{}\n    Lyra:     {}",
-            seed, k, properties[k].text, spelled, expected, reported);
-      };
-      EXPECT_TRUE(agree) << context();
-      EXPECT_EQ(recorded.counted[k], counts)
-          << context() << "\n  Lyra counted " << recorded.counted[k].passes
-          << " passes and " << recorded.counted[k].fails
-          << " fails declared; the annex counts " << counts.passes << " and "
-          << counts.fails;
     }
+    const auto context = [&] {
+      return std::format(
+          "seed {}, property {}: {}\n  the trace, c b a as bits 2 1 0: {}"
+          "\n  per attempt, the verdict and the tick it settles at:"
+          "\n    the annex:{}\n    Lyra:     {}",
+          seed, k, properties[k].text, spelled, expected, reported);
+    };
+    EXPECT_TRUE(agree) << context();
+    // A declared assertion's report does not say which attempt it is of.
+    const Verdicts& declared = recorded.declared[k];
+    std::ranges::sort(settles.passes);
+    std::ranges::sort(settles.fails);
+    EXPECT_TRUE(
+        declared.passes == settles.passes && declared.fails == settles.fails)
+        << context() << "\n  Declared, it passed at" << Spelled(declared.passes)
+        << "\n  and failed at" << Spelled(declared.fails);
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Drawn, AssertionVerdicts,
+    testing::Combine(testing::Values(1U, 2U, 3U, 4U, 5U), testing::Bool()));
+
+// A property waiting `length` ticks for something, and what an attempt of it
+// beginning at tick `start` of a trace comes to: the tick it settles at, the
+// end of the trace where the run ends first, and whether it holds.
+struct WaitingProperty {
+  std::string text;
+  std::function<std::pair<std::int64_t, bool>(
+      const std::vector<std::uint8_t>& trace, std::int64_t start,
+      std::int64_t length)>
+      settles;
+};
+
+// How many attempts wait at once decides how many blocks of rows they take. So
+// each form is asked for with fewer waiting than one block holds and with more,
+// and two have an attempt of every tick wait.
+TEST(AssertionVerdictsOfLongWaits, AreThoseOfShortOnes) {
+  constexpr std::int64_t kLongTrace = 600;
+  constexpr std::int64_t kFrom = 61;
+  constexpr std::int64_t kTo = 67;
+  const auto high = [](const std::vector<std::uint8_t>& trace, std::int64_t t,
+                       unsigned bit) {
+    return Bit(trace.at(static_cast<std::size_t>(t)), bit);
+  };
+  const std::vector<WaitingProperty> forms{
+      {.text = "a |-> ##{0} b",
+       .settles =
+           [&](const auto& trace, std::int64_t start, std::int64_t length) {
+             if (!high(trace, start, 0)) return std::pair{start, true};
+             if (start + length >= kLongTrace)
+               return std::pair{kLongTrace, true};
+             return std::pair{start + length, high(trace, start + length, 1)};
+           }},
+      {.text = "a |-> ##[1:{0}] c",
+       .settles =
+           [&](const auto& trace, std::int64_t start, std::int64_t length) {
+             if (!high(trace, start, 0)) return std::pair{start, true};
+             for (std::int64_t t = start + 1; t <= start + length; ++t) {
+               if (t == kLongTrace) return std::pair{t, true};
+               if (high(trace, t, 2)) return std::pair{t, true};
+             }
+             return std::pair{start + length, false};
+           }},
+      {.text = "##{0} b",
+       .settles =
+           [&](const auto& trace, std::int64_t start, std::int64_t length) {
+             if (start + length >= kLongTrace) {
+               return std::pair{kLongTrace, true};
+             }
+             return std::pair{start + length, high(trace, start + length, 1)};
+           }},
+      {.text = "##[1:{0}] c",
+       .settles =
+           [&](const auto& trace, std::int64_t start, std::int64_t length) {
+             for (std::int64_t t = start + 1; t <= start + length; ++t) {
+               if (t == kLongTrace || high(trace, t, 2)) {
+                 return std::pair{t, true};
+               }
+             }
+             return std::pair{start + length, false};
+           }},
+      {.text = "a |-> !c[*{0}] ##1 b",
+       .settles =
+           [&](const auto& trace, std::int64_t start, std::int64_t length) {
+             if (!high(trace, start, 0)) return std::pair{start, true};
+             for (std::int64_t t = start; t < start + length; ++t) {
+               if (t == kLongTrace) return std::pair{t, true};
+               if (high(trace, t, 2)) return std::pair{t, false};
+             }
+             if (start + length == kLongTrace) {
+               return std::pair{kLongTrace, true};
+             }
+             return std::pair{start + length, high(trace, start + length, 1)};
+           }},
+      {.text = "a |-> ##{0} b ##[1:$] c",
+       .settles =
+           [&](const auto& trace, std::int64_t start, std::int64_t length) {
+             if (!high(trace, start, 0)) return std::pair{start, true};
+             if (start + length >= kLongTrace)
+               return std::pair{kLongTrace, true};
+             if (!high(trace, start + length, 1)) {
+               return std::pair{start + length, false};
+             }
+             for (std::int64_t t = start + length + 1; t < kLongTrace; ++t) {
+               if (high(trace, t, 2)) return std::pair{t, true};
+             }
+             return std::pair{kLongTrace, true};
+           }},
+  };
+
+  // `c` is rare, so attempts wait for it about as long as the lengths asked.
+  std::mt19937 random(1);
+  std::vector<std::uint8_t> trace;
+  std::string values;
+  for (std::int64_t t = 0; t < kLongTrace; ++t) {
+    const bool a = random() % 2 == 0;
+    const bool b = random() % 3 != 0;
+    const bool c = random() % 60 == 0;
+    trace.push_back(
+        static_cast<std::uint8_t>(
+            (a ? 1U : 0U) | (b ? 2U : 0U) | (c ? 4U : 0U)));
+    values += std::format("{}{}", values.empty() ? "" : ", ", trace.back());
+  }
+  std::string assertions;
+  std::vector<std::string> texts;
+  std::vector<Verdicts> settles;
+  for (const WaitingProperty& form : forms) {
+    for (std::int64_t length = kFrom; length <= kTo; ++length) {
+      const std::string text =
+          std::vformat(form.text, std::make_format_args(length));
+      assertions += std::format(
+          "  assert property (@(posedge clk) {1})\n"
+          "    passes[{0}][int'($time) / 10]++;\n"
+          "  else\n"
+          "    fails[{0}][int'($time) / 10]++;\n",
+          texts.size(), text);
+      texts.push_back(text);
+      Verdicts each;
+      for (std::int64_t start = 0; start < kLongTrace; ++start) {
+        const auto [at, holds] = form.settles(trace, start, length);
+        (holds ? each.passes : each.fails).push_back(at);
+      }
+      settles.push_back(std::move(each));
+    }
+  }
+  const auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  const auto src = *tmp_or / "test.sv";
+  std::ofstream(src) << std::format(
+      R"(module Test;
+  logic clk = 0;
+  logic a, b, c;
+  int passes [{0}][{1} + 1];
+  int fails [{0}][{1} + 1];
+  logic [2:0] trace [{1}] = '{{{2}}};
+  always #5 clk = ~clk;
+  initial begin
+    for (int t = 0; t < {1}; t++) begin
+      {{c, b, a}} = trace[t];
+      #10;
+    end
+    $finish;
+  end
+{3}
+  final
+    for (int k = 0; k < {0}; k++)
+      for (int t = 0; t <= {1}; t++)
+        $display("declared %0d %0d %0d %0d", k, t, passes[k][t], fails[k][t]);
+endmodule
+)",
+      texts.size(), kLongTrace, values, assertions);
+  const std::vector<std::string> run = {
+      "run",       "--top", "Test", "--cache-dir", (*tmp_or / "cache").string(),
+      src.string()};
+  const auto ran = RunChildProcess(ResolveLyra(), run);
+  ASSERT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
+  const Recorded recorded = Read(ran.stdout_text, texts.size());
+  for (std::size_t k = 0; k < texts.size(); ++k) {
+    std::ranges::sort(settles[k].passes);
+    std::ranges::sort(settles[k].fails);
+    EXPECT_EQ(recorded.declared[k].passes, settles[k].passes) << texts[k];
+    EXPECT_EQ(recorded.declared[k].fails, settles[k].fails) << texts[k];
+    EXPECT_FALSE(settles[k].fails.empty()) << texts[k];
   }
 }
 

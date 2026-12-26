@@ -32,7 +32,6 @@
 #include "lyra/runtime/access_report.hpp"
 #include "lyra/runtime/cancellation.hpp"
 #include "lyra/runtime/design.hpp"
-#include "lyra/runtime/evaluation_attempts.hpp"
 #include "lyra/runtime/file_table.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
 #include "lyra/runtime/keeps_statistics.hpp"
@@ -416,9 +415,7 @@ void Runtime::RunSimulation() {
       // An evaluation attempt still in flight is one no tick will settle now,
       // so it comes to what the finished trace says of it (Annex F.5.3.1) --
       // before the finals, which read what its statements wrote.
-      for (EvaluationAttempts* attempts : concurrent_assertions_) {
-        attempts->SettleAtEndOfRun();
-      }
+      for (OwnedCall& settle : at_trace_end_) settle();
       ExecuteFinalProcedures();
       // What the design asked to have done once it is over -- writing the
       // coverage database (LRM 19.9) -- reads the same state the finals do,
@@ -986,6 +983,13 @@ auto Runtime::AdvanceToNextSlot() -> bool {
   now_ = *next;
   event_queue_.Current()[support::Region::kPreActive].PlaceAll(
       due_at_next_slot_);
+  if (!next_observed_effects_.Empty()) {
+    observed_effects_due_.Append(next_observed_effects_);
+    // A region's effects run ahead of its executions, a clock's among them, so
+    // these wait for the end of the pass.
+    event_queue_.Current()[support::Region::kObserved].EffectsToKeep().Emplace(
+        [this] { pass_.at_end.Append(observed_effects_due_); });
+  }
   executions_before_checking_ = kExecutionsBeforeChecking;
   order_.RankIfStale(reactions_);
   return true;

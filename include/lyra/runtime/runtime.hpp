@@ -646,13 +646,17 @@ class Runtime final : public RuntimeEffects {
   Schedulable* last_update_placed_ = nullptr;
   // The timers due as the slot time next moves to begins (LRM 38.36.2).
   IntrusiveList<Timer> due_at_next_slot_;
+  // The effects kept for the Observed region of the slot time next moves to,
+  // and those the slot running now was moved to with, until that region runs.
+  DeferredEffects next_observed_effects_{effect_storage_};
+  DeferredEffects observed_effects_due_{effect_storage_};
   // The design's processes start in the active region set, and a program's in
   // the reactive one once the design's have settled (LRM 24.3.1).
   StartingTurns design_starting_{.regions = kActiveRegionSet, .turns = {}};
   StartingTurns program_starting_{.regions = kReactiveRegionSet, .turns = {}};
-  // Every concurrent assertion the design activated, so an attempt no tick
-  // settled can be answered before the finals run.
-  std::vector<EvaluationAttempts*> concurrent_assertions_;
+  // What answers the attempts no tick settled, one call for each concurrent
+  // assertion that can have some, run before the finals.
+  std::vector<OwnedCall> at_trace_end_;
   // Every net declared while the design was built, until the design has
   // resolved and each has been told so.
   std::vector<ConnectableNet*> declared_nets_;
