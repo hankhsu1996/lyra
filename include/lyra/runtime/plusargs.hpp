@@ -30,10 +30,16 @@ class RuntimeEffects;
     std::span<const std::string> plusargs, std::string_view prefix)
     -> std::optional<std::string_view>;
 
-// The whole of `text` read as a count in decimal, as an option of the run's own
-// gives one; none where any of it is not.
-[[nodiscard]] auto CountOf(std::string_view text)
-    -> std::optional<std::uint64_t>;
+// What an option of the run's own that takes a count in decimal was given: the
+// last count, and what was given last where it is no count, which leaves the
+// option as it stood.
+struct CountOption {
+  std::optional<std::uint64_t> count;
+  std::optional<std::string> unread;
+};
+[[nodiscard]] auto ReadCountOption(
+    std::span<const std::string> plusargs, std::string_view option)
+    -> CountOption;
 
 // LRM 21.6 $test$plusargs. Returns 1 on prefix match, 0 otherwise, as an SV
 // `int`.

@@ -180,8 +180,8 @@ struct PassHoldings {
   }
 
   [[nodiscard]] auto Empty() const noexcept -> bool {
-    return runs_from->Empty() && held_for_next_pass.Empty() && timers.Empty() &&
-           effects.Empty() && at_end.Empty();
+    return runs_from->Empty() && timers.Empty() && effects.Empty() &&
+           at_end.Empty();
   }
 
   // The region's executions, where LRM 4.5 moves its events as a whole.
@@ -189,9 +189,6 @@ struct PassHoldings {
   // The executions the pass runs: those moved here, or, for a region LRM 4.5
   // runs where it stands, the region's own, which it runs until it is empty.
   const IntrusiveList<Schedulable>* runs_from = &executions;
-  // What a checked pass of a region run until it is empty met again after it
-  // had run, which the region's next pass runs.
-  IntrusiveList<Schedulable> held_for_next_pass;
   // The region's timers and deferred effects, taken as the pass begins.
   IntrusiveList<Timer> timers;
   DeferredEffects effects;

@@ -131,8 +131,8 @@ class PerIntervalAwaiter final : public StandingAwaiter {
 // occurrence, which runs inside the execution -- while one made while it waits
 // in a queue to run comes before the evaluation that run makes, and that
 // evaluation reads it. Where the process keeps changing what it reads, the
-// time slot keeps going round its regions, and its bound on that is what ends
-// the run. A flush point is a procedure's or a process's resumption from an
+// time slot never empties, and the limit on a slot's events is what ends the
+// run. A flush point is a procedure's or a process's resumption from an
 // event control or a wait statement (LRM 12.4.2.1, 16.4.2); a continuous
 // process is no procedure and stops at neither.
 class ContinuousAwaiter final : public WatchingAwaiter {

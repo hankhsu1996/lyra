@@ -1,10 +1,12 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <map>
 #include <memory>
 #include <span>
@@ -285,6 +287,21 @@ class Runtime final : public RuntimeEffects {
   // `LandEvaluation` and goes on past it.
   void RunExecution(Schedulable& scheduled, Reaction*& evaluating);
   void LandEvaluation(Reaction*& evaluating, const Unwound& unwound);
+  // Counts an update scheduled against the slot's events, up to where each
+  // execution is checked and no further: what one execution schedules is
+  // finite, however much, so it alone never has the slot given up. A write pays
+  // for this, so it is a subtraction with no branch.
+  void CountUpdate() noexcept {
+    events_before_checking_ -= events_before_checking_ > 1 ? 1U : 0U;
+  }
+  // Counts the processes one execution ran, each as the execution itself is
+  // counted.
+  void CountProcesses(std::uint64_t ran) noexcept {
+    const std::uint64_t before = std::min(ran, events_before_checking_ - 1);
+    events_before_checking_ -= before;
+    events_left_once_checked_ -=
+        std::min(ran - before, events_left_once_checked_);
+  }
   // Whether a process may run after what is running now, and a later slot after
   // this one: neither does once the run has been asked to end, as it has by the
   // time it is over.
@@ -469,39 +486,65 @@ class Runtime final : public RuntimeEffects {
   // slot checked, so none resumes once the run no longer goes on.
   void NoteEndRequest() noexcept {
     ++end_requests_;
-    executions_before_checking_ = 1;
+    events_left_once_checked_ += events_before_checking_ - 1;
+    events_before_checking_ = 1;
   }
 
-  // How many executions a slot runs before the engine checks each one it runs
-  // for the rest of the slot. Nearly every slot settles well inside it, and
-  // its executions are then run with nothing asked of them; a slot past it
-  // pays for checking each, which is how a corner of the run is noticed by one
-  // count rather than a test of each execution.
-  static constexpr std::uint64_t kExecutionsBeforeChecking = 1U << 20U;
-  // How many times one slot may re-enter its regions before the design is
-  // declared unable to settle. Once the slot is checked, a pass of a region
-  // run until it is empty leaves one it ran already for the next pass, so
-  // processes that keep waking each other, or themselves, move the slot from
-  // pass to pass as a chain through the moved regions does. A design that
-  // keeps doing either at the current time never advances, so this bound is
-  // what turns a run that would not end into one that reports why.
-  static constexpr std::size_t kMaxRegionPassesPerSlot = 10000;
-  // How many of a slot's last passes before that bound say which procedures
-  // they ran, each as it runs. A slot that settles never reaches them, so only
-  // a run about to be stopped pays for what its report needs.
-  static constexpr std::size_t kNotedRegionPasses = 10;
+  // The option of a run's command line, `+lyra+event+limit=<count>`, saying how
+  // many events one slot may hold before the run is stopped, 0 setting no
+  // limit. An event is a process run or an update scheduled (LRM 4.3), and a
+  // pass of a region is one as well, which foreign code alone can keep coming.
+  static constexpr std::string_view kEventLimitOption = "lyra+event+limit=";
+  // The limit where that option is not given. A slot runs until it is empty
+  // (LRM 4.5), and nothing tells one that will never be from one with much left
+  // to do, so the limit is how long a user would wait to be told, and how much
+  // memory it may take: the updates a clock of no period schedules all wait in
+  // the slot, since a `#0` runs ahead of them (LRM 4.4.2.3).
+  static constexpr std::uint64_t kDefaultEventLimit = 10'000'000;
+  // The limit that option gives: every event a count can hold where it removes
+  // the limit, so that a slot meets the same test whatever was given.
+  static auto EventLimitOf(const CountOption& given) -> std::uint64_t {
+    const std::uint64_t limit = given.count.value_or(kDefaultEventLimit);
+    return limit == 0 ? std::numeric_limits<std::uint64_t>::max() : limit;
+  }
+  // How many process runs and passes a slot checks before its limit, noting
+  // which procedures run: enough for a loop of many processes to come round,
+  // and few enough that the updates they schedule, which then count for
+  // nothing, add little.
+  static constexpr std::uint64_t kCheckedEvents = 10'000;
   // How many procedures the report of an unsettled slot names one by one.
   static constexpr std::size_t kMaxNamedProcedures = 8;
 
-  // How many times a slot has entered its regions, and what its last passes
-  // ran, which the bound on its passes reports: each procedure, and whether one
+  // What ran while each execution was checked: each procedure, and whether one
   // was an `always_comb` or `always_latch` triggered by each change, which a
   // design built to coalesce combinational updates might have settled.
-  struct SlotPasses {
-    std::size_t count = 0;
+  struct NotedRuns {
     std::vector<ProcedureRef> ran;
     bool ran_per_change_combinational_logic = false;
   };
+  // Has the slot under way count its events from the start. Nearly every slot
+  // empties well inside the limit, and nothing is asked of what it runs but
+  // this one count.
+  void BeginCountingEvents() noexcept {
+    events_left_once_checked_ = std::min(event_limit_, kCheckedEvents);
+    events_before_checking_ = event_limit_ - events_left_once_checked_ + 1;
+    noted_runs_.ran.clear();
+    noted_runs_.ran_per_change_combinational_logic = false;
+  }
+  // Counts an execution or a pass about to run, and answers whether it is to be
+  // checked: once one is, so is every one after it in the slot.
+  [[nodiscard]] auto CountEventToCheck() noexcept -> bool {
+    if (--events_before_checking_ != 0) [[likely]] {
+      return false;
+    }
+    events_before_checking_ = 1;
+    return true;
+  }
+  // Takes one of the events the slot has left once each is checked, or, with
+  // none left, gives the slot up with its report and answers false. A slot
+  // given up is reported whether or not the run was asked to end, since what it
+  // still held is lost either way.
+  [[gnu::cold]] [[gnu::noinline]] auto TakeEventOrGiveUpSlot() -> bool;
 
   // The slot at `when`, which most placements naming a time ask of the time
   // now, so the current slot is answered inline and only a later one costs a
@@ -552,19 +595,16 @@ class Runtime final : public RuntimeEffects {
       const NoThreadContext& taken, InitializationRng* objects_from);
   // One pass of `region` within LRM 4.5's execution of `executed`, which is
   // `region` itself where LRM 4.5 runs it until it is empty, and otherwise
-  // the region its events are moved into as a whole. `noting` is the passes of
-  // the slot running now where this is among its last before the bound on them,
-  // which checks the slot and notes each procedure as it runs; none otherwise.
-  void RunRegion(
-      support::Region region, support::Region executed, SlotPasses* noting);
+  // the region its events are moved into as a whole.
+  void RunRegion(support::Region region, support::Region executed);
   // The three kinds of event a pass of `region` runs, each called only where
   // the pass holds some: its deferred effects in the order they were kept, its
-  // timers, and its executions from `runs_from` until it is empty.
+  // timers, and its executions from `runs_from` until it is empty, or until the
+  // slot is given up.
   void RunEffects(support::Region region);
   void FireTimers(support::Region region);
   void RunExecutions(
-      support::Region region, IntrusiveList<Schedulable>& runs_from,
-      SlotPasses* noting);
+      support::Region region, IntrusiveList<Schedulable>& runs_from);
   // Calls back each signal a callback traps that arrived since this was last
   // asked (LRM 38.36.3).
   [[gnu::noinline]] void CallBackTrappedSignals();
@@ -580,10 +620,9 @@ class Runtime final : public RuntimeEffects {
   // Calls back the foreign code placed for an error (LRM 38.36.3, cbError)
   // with the one the run is ending by.
   void CallBackError(base::SourceLocation at, const base::DiagMessage& message);
-  // The report of a slot that met the bound on its passes, a limit of the tool,
-  // and what its last passes ran, a procedure once for each time it ran.
-  [[gnu::cold]] [[gnu::noinline]] void ReportUnsettledSlot(
-      const SlotPasses& passes);
+  // The report of a slot that met the limit on its events, a limit of the tool,
+  // and of what ran last in it.
+  void ReportUnsettledSlot();
   // The final procedures are not processes of their own but a series of
   // function calls from a single one (LRM 9.2.3), made here once the
   // simulation has ended.
@@ -611,9 +650,14 @@ class Runtime final : public RuntimeEffects {
 
   FileTable files_;
   runtime::CommandLine command_line_;
-  // Built from the command line's plusargs, before the reports it governs.
-  WarningRepeatLimit warning_repeat_limit_;
-  DiagnosticDispatcher diagnostic_{files_, warning_repeat_limit_.shown};
+  // What the command line's plusargs give as each limit of the run, read before
+  // what it governs.
+  CountOption warning_repeat_limit_given_;
+  CountOption event_limit_given_;
+  DiagnosticDispatcher diagnostic_{
+      files_, warning_repeat_limit_given_.count.value_or(0)};
+  // How many events one slot may hold.
+  std::uint64_t event_limit_;
   // Built from the command line's plusargs.
   ValueDumps dumps_;
   RandomizeSettings randomize_settings_;
@@ -666,8 +710,7 @@ class Runtime final : public RuntimeEffects {
       woken_at_the_occurrence_;
   int occurrences_being_told_ = 0;
   // The update of what the design's own drives give placed last, whether or not
-  // it has run. None before the first, and where it waits for the next pass,
-  // since nothing goes behind it there.
+  // it has run. None before the first.
   Schedulable* last_update_placed_ = nullptr;
   // The timers due as the slot time next moves to begins (LRM 38.36.2).
   IntrusiveList<Timer> due_at_next_slot_;
@@ -693,17 +736,15 @@ class Runtime final : public RuntimeEffects {
   SignalWatcher* signals_ = nullptr;
   // What the region pass running now holds of the slot.
   PassHoldings pass_{effect_storage_};
-  // How many executions the slot under way runs before it is checked, which
-  // asking the run to end, or a pass among the slot's last before the bound on
-  // its passes, makes the next one: what decides that nothing is
-  // run once the run has stopped is then the check that execution meets. Once
-  // checked, each execution after it meets the run's state, a procedure is
-  // noted where its passes near their bound, and a region run until it is
-  // empty leaves one it ran already in the pass for the next, until time moves
-  // on.
-  std::uint64_t executions_before_checking_ = kExecutionsBeforeChecking;
-  // What the checked pass running now ran.
-  std::unordered_set<const Schedulable*> ran_in_pass_;
+  // The event of the slot under way, counted from the next, from which each
+  // execution and pass is checked until time moves on: the first of the last
+  // before its limit, or the next once the run is asked to end. A checked
+  // execution meets the run's state, so none resumes once the run has stopped,
+  // and then the limit.
+  std::uint64_t events_before_checking_ = 1;
+  // How many the slot may still hold from there.
+  std::uint64_t events_left_once_checked_ = 0;
+  NotedRuns noted_runs_;
   // Every assertion control the design registered (LRM 20.11).
   AssertionControls assertion_controls_;
   BoundMembers bound_members_;
@@ -767,8 +808,9 @@ class Runtime final : public RuntimeEffects {
   // stack. A deque because the pointer above stays valid across a push.
   std::deque<NoThreadRun> no_thread_runs_;
   Phase phase_ = Phase::kBringingUp;
-  // Whether the slot under way was given up on, for a failure of the design
-  // that leaves it unable to settle; nothing more of it runs, and the run ends.
+  // Whether the slot under way was given up on, at the limit on its events or
+  // for work its Postponed region placed back into it; nothing more of it runs,
+  // and the run ends.
   bool slot_given_up_ = false;
   // The initialization RNG of each namespace, by its name (LRM 18.14.1), held
   // for the run as an instance holds its own. A namespace is here once its one

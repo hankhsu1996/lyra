@@ -4042,7 +4042,8 @@ TEST(LyraRun, ARunWhoseTimeNeverAdvancesNamesTheProcessesKeepingItThere) {
       "  initial a = 1;\n"
       "  initial #1 $display(\"reached time 1\");\n"
       "endmodule\n");
-  EXPECT_NE(run.stderr_text.find("time never advances"), std::string::npos)
+  EXPECT_NE(
+      run.stderr_text.find("the time step has not ended"), std::string::npos)
       << run.stderr_text;
   EXPECT_NE(
       run.stderr_text.find("test.sv:3:3: note: this process in 'Test' ran"),
@@ -4110,7 +4111,9 @@ TEST(LyraRun, ARunWhoseTimeNeverAdvancesNamesTheProcessesKeepingItThere) {
       "  bit a;\n"
       "  assign a = ~a;\n"
       "endmodule\n");
-  EXPECT_NE(inverted.stderr_text.find("time never advances"), std::string::npos)
+  EXPECT_NE(
+      inverted.stderr_text.find("the time step has not ended"),
+      std::string::npos)
       << inverted.stderr_text;
   EXPECT_NE(
       inverted.stderr_text.find(
@@ -4185,7 +4188,8 @@ TEST(LyraRun, ARunWhoseTimeNeverAdvancesNamesTheProcessesKeepingItThere) {
       "  `TWO_LOOPING\n"
       "endmodule\n");
   const std::string each =
-      "expanded.sv:5:3: note: this process in 'Test' ran 10 times";
+      "expanded.sv:5:3: note: this process in 'Test' ran 5000 times in the "
+      "last 10000 process runs";
   const auto first = twice.stderr_text.find(each);
   ASSERT_NE(first, std::string::npos) << twice.stderr_text;
   EXPECT_NE(twice.stderr_text.find(each, first + 1), std::string::npos)
@@ -5556,7 +5560,8 @@ TEST(LyraCoalescedCombUpdates, AnUnsettledSlotNamesTheOption) {
       lyra, std::vector<std::string>{
                 "run", "--backend", "llvm", store, src.string()});
   EXPECT_THAT(strict, ExitedWithCode(Ne(0))) << strict.stdout_text;
-  EXPECT_NE(strict.stderr_text.find("time never advances"), std::string::npos)
+  EXPECT_NE(
+      strict.stderr_text.find("the time step has not ended"), std::string::npos)
       << strict.stderr_text;
   EXPECT_NE(
       strict.stderr_text.find("build with '--coalesce-comb-updates'"),
@@ -5647,7 +5652,9 @@ TEST(LyraCoalescedCombUpdates, EachLibraryIsBuiltAsItStates) {
           << what << ": " << ran.stdout_text;
     } else {
       EXPECT_THAT(ran, ExitedWithCode(Ne(0))) << what << ": settled";
-      EXPECT_NE(ran.stderr_text.find("time never advances"), std::string::npos)
+      EXPECT_NE(
+          ran.stderr_text.find("the time step has not ended"),
+          std::string::npos)
           << what << ": " << ran.stderr_text;
     }
   }

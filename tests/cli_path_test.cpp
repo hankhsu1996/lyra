@@ -80,6 +80,7 @@ using lyra::test::WriteNotedProject;
 using lyra::test::WriteProjectNamingItsFiles;
 using lyra::test::WriteTrivialSource;
 using testing::AllOf;
+using testing::ContainsRegex;
 using testing::Each;
 using testing::ElementsAre;
 using testing::Eq;
@@ -7138,10 +7139,7 @@ TEST(LyraRun, RankingTheReactionsFollowsWhatTheDesignStates) {
 // A chain of continuous assignments, each reading the one before it, settles
 // in the time slot its first operand changes in, however long it is: the
 // Active region runs until nothing is left in it (LRM 4.5), and a process
-// woken while it runs is part of that execution of the region. The bound a
-// run puts on the passes of one slot is what stops processes that wake each
-// other for ever, so the chain here is longer than any such bound, and only a
-// process running again in one execution of the region may count against it.
+// woken while it runs is part of that execution of the region.
 TEST(LyraRun, AChainOfContinuousAssignmentsSettlesInOneTimeSlot) {
   const std::string& backend = ThePathName();
   const auto lyra = ResolveLyra();
@@ -7170,6 +7168,264 @@ TEST(LyraRun, AChainOfContinuousAssignmentsSettlesInOneTimeSlot) {
                 (*tmp_or / "cache").string(), "--top", "Test", src.string()});
   ASSERT_THAT(ran, ExitedWithCode(0)) << ran.stdout_text << ran.stderr_text;
   EXPECT_TRUE(ran.stdout_text.contains("settled at 1")) << ran.stdout_text;
+}
+
+// A time slot runs all the work it holds (LRM 4.5), however many times that
+// runs a process or goes through a region, and what it ran before changes
+// nothing of the order it runs the rest in.
+TEST(LyraRun, ATimeSlotFinishesHoweverMuchWorkItHolds) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  WriteFile(
+      *tmp_or / "test.sv",
+      "module Handshake #(int Rounds, bit Yields);\n"
+      "  mailbox #(int) req = new, rsp = new;\n"
+      "  initial begin\n"
+      "    #10;\n"
+      "    fork\n"
+      "      for (int i = 0; i < Rounds; i++) begin\n"
+      "        int got;\n"
+      "        if (Yields) #0;\n"
+      "        req.put(i);\n"
+      "        rsp.get(got);\n"
+      "      end\n"
+      "      for (int i = 0; i < Rounds; i++) begin\n"
+      "        int item;\n"
+      "        req.get(item);\n"
+      "        if (Yields) #0;\n"
+      "        rsp.put(item + 1);\n"
+      "      end\n"
+      "    join\n"
+      "    #1 $display(\"%0d rounds done\", Rounds);\n"
+      "  end\n"
+      "endmodule\n"
+      "module Watched #(int Rounds);\n"
+      "  bit a, b;\n"
+      "  int left, seen;\n"
+      "  always @(a) b = a;\n"
+      "  always @(b) if (left > 0) begin left--; a = ~b; end\n"
+      "  always @(left) seen++;\n"
+      "  initial begin\n"
+      "    #1 left = Rounds;\n"
+      "    a = ~a;\n"
+      "    #1 $display(\"%0d changes seen %0d times\", Rounds, seen);\n"
+      "  end\n"
+      "endmodule\n"
+      "module Test;\n"
+      "  Handshake #(5000, 1) yielding ();\n"
+      "  Handshake #(200000, 0) waiting ();\n"
+      "  Watched #(1000) few ();\n"
+      "  Watched #(600000) many ();\n"
+      "endmodule\n");
+  const auto run = RunLyraFrom(
+      lyra, *tmp_or,
+      std::format("run --backend {} --top Test test.sv", backend));
+  ASSERT_THAT(run, ExitedWithCode(0)) << backend << ": " << run.stderr_text;
+  for (const std::string_view line :
+       {"5000 rounds done\n", "200000 rounds done\n",
+        "1000 changes seen 1 times\n", "600000 changes seen 1 times\n"}) {
+    EXPECT_THAT(run.stdout_text, HasSubstr(line)) << backend;
+  }
+}
+
+// How many events one time slot may hold before the tool gives it up is the
+// run's to say, and whatever keeps a slot going is counted: processes waking
+// each other, a clock's edges, the updates they schedule, threads that each
+// start the next, and foreign code alone.
+TEST(LyraRun, TheEventLimitStopsATimeSlotThatGoesOn) {
+  const std::string& backend = ThePathName();
+  const auto lyra = ResolveLyra();
+  ASSERT_TRUE(std::filesystem::exists(lyra)) << lyra.string();
+  auto tmp_or = MakeScratchDir();
+  ASSERT_TRUE(tmp_or.has_value()) << tmp_or.error();
+  WriteFile(
+      *tmp_or / "test.sv",
+      "module Finite;\n"
+      "  bit a, b;\n"
+      "  int left = 5000;\n"
+      "  always @(a) b = a;\n"
+      "  always @(b) if (left > 0) begin left--; a = ~b; end\n"
+      "  initial begin\n"
+      "    #1 a = 1;\n"
+      "    #1 $display(\"left %0d\", left);\n"
+      "  end\n"
+      "endmodule\n"
+      "module Clocked;\n"
+      "  bit clk;\n"
+      "  int d;\n"
+      "  int r [100];\n"
+      "  for (genvar i = 0; i < 100; i++)\n"
+      "    always @(posedge clk) r[i] <= d;\n"
+      "  initial begin\n"
+      "    #1 repeat (400) #0 begin d++; clk = ~clk; end\n"
+      "    #1 $display(\"clocked\");\n"
+      "  end\n"
+      "endmodule\n"
+      "module Updates;\n"
+      "  int r [100];\n"
+      "  initial begin\n"
+      "    #1 repeat (20000) #0 for (int i = 0; i < 100; i++) r[i] <= i;\n"
+      "    #1 $display(\"updated\");\n"
+      "  end\n"
+      "endmodule\n"
+      "module Burst;\n"
+      "  int r [100];\n"
+      "  initial begin\n"
+      "    #1 for (int i = 0; i < 300000; i++) r[i % 100] <= i;\n"
+      "    repeat (50) #0;\n"
+      "    #1 $display(\"last %0d\", r[99]);\n"
+      "  end\n"
+      "endmodule\n"
+      "module Chain;\n"
+      "  task automatic step();\n"
+      "    fork\n"
+      "      begin\n"
+      "        #0;\n"
+      "        step();\n"
+      "      end\n"
+      "    join_none\n"
+      "  endtask\n"
+      "  initial step();\n"
+      "endmodule\n"
+      "module Foreign;\n"
+      "  import \"DPI-C\" context function void go_on();\n"
+      "  initial #1 go_on();\n"
+      "  final $display(\"final ran\");\n"
+      "endmodule\n"
+      "module AfterEnd;\n"
+      "  import \"DPI-C\" context function void go_on_for(int count);\n"
+      "  import \"DPI-C\" function int called();\n"
+      "  initial begin\n"
+      "    #1 go_on_for(30000);\n"
+      "    $finish;\n"
+      "  end\n"
+      "  final $display(\"called %0d\", called());\n"
+      "endmodule\n"
+      "module Ending;\n"
+      "  int x;\n"
+      "  initial begin\n"
+      "    #1 repeat (50) #0;\n"
+      "    x <= 1;\n"
+      "    $finish;\n"
+      "  end\n"
+      "  final $display(\"x %0d\", x);\n"
+      "endmodule\n");
+  WriteFile(
+      *tmp_or / "foreign.c",
+      "#include <sv_vpi_user.h>\n"
+      "static int left = -1;\n"
+      "static int calls = 0;\n"
+      "static PLI_INT32 Again(p_cb_data data) {\n"
+      "  if (data) ++calls;\n"
+      "  if (left == 0) return 0;\n"
+      "  if (left > 0) --left;\n"
+      "  s_vpi_time none = {.type = vpiSimTime};\n"
+      "  s_cb_data next = {.reason = cbReadWriteSynch, .cb_rtn = Again,\n"
+      "                    .time = &none};\n"
+      "  vpi_register_cb(&next);\n"
+      "  return 0;\n"
+      "}\n"
+      "void go_on(void) { Again(0); }\n"
+      "void go_on_for(int count) { left = count; Again(0); }\n"
+      "int called(void) { return calls; }\n");
+  const auto run = [&](std::string_view top, std::string_view arguments) {
+    return RunLyraFrom(
+        lyra, *tmp_or,
+        std::format(
+            "run --backend {} --no-color --dpi-link foreign.c --top {} "
+            "test.sv -- {}",
+            backend, top, arguments));
+  };
+  const auto expect_stopped = [&](const ProcessOutcome& ran,
+                                  std::string_view limit) {
+    EXPECT_THAT(ran, ExitedWithCode(1)) << backend << ": " << ran.stdout_text;
+    EXPECT_THAT(
+        ran.stderr_text,
+        HasSubstr(
+            std::format(
+                "error: the time step has not ended after {}\n", limit)))
+        << backend;
+    EXPECT_THAT(
+        ran.stderr_text,
+        HasSubstr(
+            "note: if this time step would end, raise the limit with "
+            "'+lyra+event+limit=<count>'; 0 removes it\n"))
+        << backend;
+  };
+  const auto expect_finished = [&](const ProcessOutcome& ran) {
+    EXPECT_THAT(ran, ExitedWithCode(0)) << backend << ": " << ran.stderr_text;
+    EXPECT_THAT(ran.stdout_text, HasSubstr("left 0\n")) << backend;
+  };
+
+  // The slot runs a process some 10,000 times. The last option given decides,
+  // and one that gives no count is ignored.
+  const auto short_of_it = run("Finite", "+lyra+event+limit=1000");
+  expect_stopped(short_of_it, "1000 events");
+  EXPECT_THAT(
+      short_of_it.stderr_text,
+      AllOf(
+          HasSubstr("test.sv:4:3: note: this process in 'Finite' ran "),
+          ContainsRegex(" times in the last [0-9]+ process runs\n")))
+      << backend;
+  expect_stopped(
+      run("Finite", "+lyra+event+limit=0 +lyra+event+limit=1"), "1 event");
+  expect_finished(run("Finite", "+lyra+event+limit=11000"));
+  expect_finished(run("Finite", "+lyra+event+limit=0"));
+  expect_finished(
+      run("Finite", "+lyra+event+limit=1000 +lyra+event+limit=11000"));
+  const auto unread =
+      run("Finite", "+lyra+event+limit=1000 +lyra+event+limit=few");
+  expect_stopped(unread, "1000 events");
+  EXPECT_THAT(
+      unread.stderr_text,
+      HasSubstr(
+          "warning: 'few' given to '+lyra+event+limit=' is not a count; "
+          "it is ignored\n"))
+      << backend;
+
+  // Two hundred edges, each running a hundred processes whose input has
+  // changed.
+  expect_stopped(run("Clocked", "+lyra+event+limit=15000"), "15000 events");
+  EXPECT_THAT(
+      run("Clocked", "+lyra+event+limit=60000").stdout_text,
+      HasSubstr("clocked\n"))
+      << backend;
+
+  // Twenty thousand runs of a process, each scheduling a hundred updates.
+  expect_stopped(run("Updates", "+lyra+event+limit=100000"), "100000 events");
+  // One run scheduling more updates than the limit is still finite.
+  EXPECT_THAT(
+      run("Burst", "+lyra+event+limit=100000").stdout_text,
+      HasSubstr("last 299999\n"))
+      << backend;
+
+  // Wherever the limit falls about the statement that ends the run, the slot
+  // finishes or says that it did not.
+  for (int limit = 40; limit <= 110; ++limit) {
+    const auto ending =
+        run("Ending", std::format("+lyra+event+limit={}", limit));
+    if (ending.stdout_text.contains("x 1\n")) {
+      EXPECT_THAT(ending, ExitedWithCode(0)) << backend << " at " << limit;
+    } else {
+      expect_stopped(ending, std::format("{} events", limit));
+    }
+  }
+
+  // What foreign code placed in the slot still runs once the design has ended.
+  const auto after_end = run("AfterEnd", "+lyra+event+limit=0");
+  EXPECT_THAT(after_end, ExitedWithCode(0)) << backend;
+  EXPECT_THAT(after_end.stdout_text, HasSubstr("called 30000\n")) << backend;
+
+  // No thread of the chain runs twice.
+  expect_stopped(run("Chain", "+lyra+event+limit=1000"), "1000 events");
+
+  const auto foreign = run("Foreign", "+lyra+event+limit=1000");
+  expect_stopped(foreign, "1000 events");
+  EXPECT_EQ(foreign.stdout_text.find("final ran"), std::string::npos)
+      << backend << ": " << foreign.stdout_text;
 }
 
 // An iteration of the time queues returns the current one while the slot
@@ -7201,18 +7457,14 @@ TEST(LyraRun, ATimeSlotStillQueuesWhatItHasYetToRun) {
       "    #1 $display(\"found %0d\", found);\n"
       "  end\n"
       "endmodule\n");
-  // Two processes wake each other in one time slot for more rounds than a slot
-  // runs before the engine checks each execution -- two executions a round,
-  // against the engine's 1 << 20 -- past which a process woken again in the
-  // pass it already ran in waits for the region's next pass. In the last
-  // rounds each one, having woken the other, has a third process ask while the
-  // other still has to run, which leaves out the final wake of the one that
-  // ends.
+  // Two processes wake each other in one time slot. In the last rounds each
+  // one, having woken the other, has a third process ask while the other still
+  // has to run, which leaves out the final wake of the one that ends.
   WriteFile(
-      *tmp_or / "long.sv",
+      *tmp_or / "waking.sv",
       "module Test;\n"
       "  import \"DPI-C\" context function int current_time_is_queued();\n"
-      "  localparam int Rounds = (1 << 19) + 8;\n"
+      "  localparam int Rounds = 8;\n"
       "  event to_a, to_b, asked_by_a, asked_by_b;\n"
       "  int rounds, asked, missed;\n"
       "  initial forever begin\n"
@@ -7262,7 +7514,8 @@ TEST(LyraRun, ATimeSlotStillQueuesWhatItHasYetToRun) {
   const auto run = RunLyraFrom(
       lyra, *tmp_or,
       std::format(
-          "run --backend {} --dpi-link foreign.c --top Test long.sv", backend));
+          "run --backend {} --dpi-link foreign.c --top Test waking.sv",
+          backend));
   ASSERT_THAT(run, ExitedWithCode(0)) << run.stdout_text << run.stderr_text;
   EXPECT_TRUE(run.stdout_text.contains("asked 7, missed 0"))
       << backend << ": " << run.stdout_text;
@@ -7323,9 +7576,9 @@ TEST(LyraRun, AnErrorInANonblockingEventControlStopsTheProcedure) {
 // code placed for the end (LRM 38.36.3) -- is done when the simulation ends as
 // the language defines an end, a run-time error of the design ending it as
 // `$fatal` does among them. A run the tool cannot carry on, because a time
-// slot never settles or because the design asks for more than a limit of the
-// tool allows, reaches no such end, and does none of it, even where that
-// happens inside a final procedure.
+// slot meets the limit on its events or because the design asks for more than
+// another limit of the tool allows, reaches no such end, and does none of it,
+// even where that happens inside a final procedure.
 TEST(LyraRun, ARunTheToolCannotCarryOnDoesNothingTheEndOwes) {
   const std::string& backend = ThePathName();
   const auto lyra = ResolveLyra();
@@ -7407,7 +7660,7 @@ TEST(LyraRun, ARunTheToolCannotCarryOnDoesNothingTheEndOwes) {
       "  logic a, b;\n"
       "  always_comb begin a = 0; a = !b; end\n"
       "  always_comb begin b = 0; b = a; end\n",
-      "error: the design keeps scheduling work and time never advances");
+      "error: the time step has not ended after 10000000 events");
   EXPECT_EQ(unsettled.stdout_text.find("final ran"), std::string::npos)
       << backend << ": " << unsettled.stdout_text;
   // Each of the pair is woken by what the other writes, which the report
