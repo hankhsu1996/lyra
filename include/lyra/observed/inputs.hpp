@@ -63,8 +63,9 @@ struct DirectoryEnumeration {
   std::filesystem::path path;
 };
 
-// Which file the program at `path` is, when it last changed, and how large it
-// is: the identity a build takes a program by without reading it.
+// Which file the program at `path` is, when it last changed, how large it is,
+// and the build id its linker gave it: the identity a build takes a program by
+// without reading it whole.
 struct ExecutableIdentity {
   std::filesystem::path path;
 };
@@ -222,6 +223,9 @@ auto FindProgramByName(std::string_view name)
 // where it cannot be read.
 auto DigestFile(const std::filesystem::path& path)
     -> std::optional<stable_hash::Fingerprint>;
+
+// The value the environment variable `name` has, where it is set.
+auto ReadVariable(const char* name) -> std::optional<std::string>;
 
 // The identity of the program at `path`, as the text an action names it by.
 auto IdentifyExecutable(const std::filesystem::path& path) -> std::string;

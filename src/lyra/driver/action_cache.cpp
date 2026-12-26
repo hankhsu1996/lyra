@@ -1,9 +1,12 @@
 #include "lyra/driver/action_cache.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <expected>
 #include <filesystem>
@@ -38,13 +41,39 @@ namespace lyra::driver {
 
 namespace {
 
-// How long an entry may go unused before a trim removes it, and how often a
-// trim runs at all. Go's build cache uses the same two figures.
-constexpr auto kUnusedLifetime = std::chrono::days{5};
-constexpr auto kTrimInterval = std::chrono::days{1};
+// How large a trim leaves a store nobody set a limit for, which is sccache's
+// default. It is a number of bytes rather than a share of the disk, since the
+// free space a virtual machine or a network share reports is not what its user
+// has.
+constexpr std::uintmax_t kDefaultLimit = std::uintmax_t{10} << 30;
+
+// An entry used this recently stays whatever the store's size. A build links
+// from the store what it found or stored there earlier, so removing that would
+// fail a build still running.
+constexpr auto kInUse = std::chrono::hours{1};
+
+// How often a trim runs at all, which is how often LLVM prunes a link's cache.
+constexpr auto kTrimInterval = std::chrono::minutes{20};
 
 // The file whose age says when the store was last trimmed.
 constexpr std::string_view kTrimMarker = "trimmed";
+
+// The file holding the size a trim leaves the store, in bytes, where one was
+// set.
+constexpr std::string_view kLimitFile = "limit";
+
+// What a host compiler or the linker it drives reads of its environment that
+// can change what it makes: where it looks for its own programs, headers,
+// libraries and configuration, what it adds to its command line, the date it
+// states, and what the linker writes for finding shared libraries. The names
+// are those of ccache's list, clang's driver, GCC's manual and GNU ld's.
+// Variables that change only messages, temporary files or whether a link
+// succeeds are left out.
+constexpr auto kHostToolVariables = std::to_array<const char*>(
+    {"CCC_OVERRIDE_OPTIONS", "CLANG_CONFIG_PATH", "CLANG_NO_DEFAULT_CONFIG",
+     "COMPILER_PATH", "CPATH", "CPLUS_INCLUDE_PATH", "C_INCLUDE_PATH",
+     "GCC_COMPARE_DEBUG", "GCC_EXEC_PREFIX", "GNUTARGET", "LDEMULATION",
+     "LD_RUN_PATH", "LIBRARY_PATH", "SOURCE_DATE_EPOCH"});
 
 // The two stores, each a directory of entries named by a digest: the action
 // cache's entries say which output an action produced, and the
@@ -103,6 +132,22 @@ auto EntriesOf(const std::filesystem::path& store)
   return entries;
 }
 
+// Every file the store keeps for a later build, whoever trims it: what the
+// store trims, and GCC's cache, laid out as GCC lays it out.
+auto FilesOf(const std::filesystem::path& store)
+    -> std::vector<std::filesystem::path> {
+  std::vector<std::filesystem::path> files = EntriesOf(store);
+  std::error_code ec;
+  for (const auto& entry : std::filesystem::recursive_directory_iterator(
+           store / kGccLinkTimeDir, ec)) {
+    std::error_code entry_ec;
+    if (entry.is_regular_file(entry_ec)) {
+      files.push_back(entry.path());
+    }
+  }
+  return files;
+}
+
 // Removes the directory of each name a build goes by that no longer holds any
 // observed inputs; one a concurrent build has just written into is not empty,
 // and stays.
@@ -159,23 +204,33 @@ auto DigestOfFile(const std::filesystem::path& file)
   return stable_hash::FingerprintOfText(ReadWholeFile(file)->getBuffer());
 }
 
+// Whether the bytes at `path` are the ones `digest` is the digest of.
+auto HoldsBytesOf(
+    const std::filesystem::path& path, const stable_hash::Fingerprint& digest)
+    -> bool {
+  const auto held = DigestOfFile(path);
+  return held.has_value() && *held == digest;
+}
+
 // The bytes the content-addressable storage keeps under `digest`, if it still
-// keeps them.
+// keeps them. A file of that name holding other bytes stays where it is:
+// another build may have put the right ones in its place since it was read, and
+// what makes them again replaces it. The file is marked used before it is read,
+// since a trim may run for as long as reading it takes.
 auto KeptContent(
     const std::filesystem::path& store, const stable_hash::Fingerprint& digest)
     -> std::optional<ActionResult> {
   const auto path = EntryPath(store, kContentDir, digest);
-  std::error_code ec;
-  if (!std::filesystem::is_regular_file(path, ec)) {
+  MarkUsed(path);
+  if (!HoldsBytesOf(path, digest)) {
     return std::nullopt;
   }
-  MarkUsed(path);
   return ActionResult{.digest = digest, .path = path, .performed = false};
 }
 
 // The output the action cache records for `digest`, if it is still in the
-// content-addressable storage. One whose output has been trimmed or discarded
-// is a miss.
+// content-addressable storage. One whose output has been trimmed, discarded or
+// damaged is a miss.
 auto Kept(
     const std::filesystem::path& store, const stable_hash::Fingerprint& digest)
     -> std::optional<ActionResult> {
@@ -208,6 +263,8 @@ auto KeepAt(const std::filesystem::path& path, std::string_view bytes) -> bool {
   {
     std::ofstream out(temporary, std::ios::binary);
     out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    // A disk with no room answers only once the bytes leave the buffer.
+    out.close();
     if (!out) {
       std::filesystem::remove(temporary, ec);
       return false;
@@ -221,86 +278,108 @@ auto KeepAt(const std::filesystem::path& path, std::string_view bytes) -> bool {
   return true;
 }
 
-// Keeps a copy of `made` at `kept`, unless the same bytes are there already,
-// and answers whether they are there now.
+// Keeps a copy of `made`, whose bytes have the digest `digest`, in the
+// content-addressable storage, unless the same bytes are there already, and
+// answers whether they are there now.
 auto KeepCopy(
-    const std::filesystem::path& made, const std::filesystem::path& kept)
-    -> bool {
-  std::error_code ec;
-  if (std::filesystem::is_regular_file(kept, ec)) {
+    const std::filesystem::path& store, const std::filesystem::path& made,
+    const stable_hash::Fingerprint& digest) -> bool {
+  if (KeptContent(store, digest).has_value()) {
     return true;
   }
+  const auto kept = EntryPath(store, kContentDir, digest);
+  std::error_code ec;
   std::filesystem::create_directories(kept.parent_path(), ec);
   if (ec) {
     return false;
   }
-  const auto copied = CopyOut(made, kept);
-  return copied && *copied;
+  return CopyOut(made, kept).has_value();
 }
 
-// Removes every entry unused for five days, at most once a day. A concurrent
-// build reading an entry either finds it whole, or finds it gone and performs
-// the action. Removing one costs that build time and nothing more.
-void TrimStore(const std::filesystem::path& store) {
-  const auto now = std::filesystem::file_time_type::clock::now();
-  const auto marker = store / kTrimMarker;
-  std::error_code ec;
-  const auto last_trim = std::filesystem::last_write_time(marker, ec);
-  if (!ec && now - last_trim < kTrimInterval) {
-    return;
+struct StoredEntry {
+  std::filesystem::file_time_type last_use;
+  std::uintmax_t size;
+  std::filesystem::path path;
+};
+
+// Every entry the store trims, least recently used first. One another build
+// removes meanwhile is left out.
+auto LeastRecentlyUsedFirst(const std::filesystem::path& store)
+    -> std::vector<StoredEntry> {
+  std::vector<StoredEntry> entries;
+  for (std::filesystem::path& path : EntriesOf(store)) {
+    std::error_code use_ec;
+    std::error_code size_ec;
+    const auto last_use = std::filesystem::last_write_time(path, use_ec);
+    const auto size = std::filesystem::file_size(path, size_ec);
+    if (!use_ec && !size_ec) {
+      entries.push_back(
+          {.last_use = last_use, .size = size, .path = std::move(path)});
+    }
   }
-  // The marker moves first, so two builds finishing together do not both walk
-  // the store.
+  std::ranges::sort(entries, {}, &StoredEntry::last_use);
+  return entries;
+}
+
+// The size a trim leaves the store: what was set for it, and the default where
+// nothing was or the file does not read back as a number.
+auto LimitOf(const std::filesystem::path& store) -> std::uintmax_t {
+  const std::unique_ptr<llvm::MemoryBuffer> file =
+      ReadWholeFile(store / kLimitFile);
+  std::uintmax_t limit = 0;
+  const auto read =
+      std::from_chars(file->getBufferStart(), file->getBufferEnd(), limit);
+  if (read.ec != std::errc{} || read.ptr != file->getBufferEnd()) {
+    return kDefaultLimit;
+  }
+  return limit;
+}
+
+auto TrimIsDue(
+    const std::filesystem::path& store, std::filesystem::file_time_type now)
+    -> bool {
+  std::error_code ec;
+  const auto last_trim =
+      std::filesystem::last_write_time(store / kTrimMarker, ec);
+  return ec || now - last_trim >= kTrimInterval;
+}
+
+void MarkTrimmed(
+    const std::filesystem::path& store, std::filesystem::file_time_type now) {
+  const auto marker = store / kTrimMarker;
   std::ofstream{marker}.flush();
-  std::filesystem::last_write_time(marker, now, ec);
-  for (const std::filesystem::path& entry : EntriesOf(store)) {
-    std::error_code entry_ec;
-    const auto used = std::filesystem::last_write_time(entry, entry_ec);
-    if (!entry_ec && now - used > kUnusedLifetime) {
-      std::filesystem::remove(entry, entry_ec);
+  std::error_code ignored;
+  std::filesystem::last_write_time(marker, now, ignored);
+}
+
+// Removes the least recently used entries until the store is within its size,
+// stopping at the first a running build may still read. A later build that asks
+// for a removed one performs its action again.
+void TrimStore(
+    const std::filesystem::path& store, std::filesystem::file_time_type now) {
+  const std::uintmax_t limit = LimitOf(store);
+  const std::vector<StoredEntry> entries = LeastRecentlyUsedFirst(store);
+  std::uintmax_t size = 0;
+  for (const StoredEntry& entry : entries) {
+    size += entry.size;
+  }
+  for (const StoredEntry& entry : entries) {
+    if (size <= limit || now - entry.last_use <= kInUse) {
+      break;
+    }
+    // Asked again, since another build may have used it while the store was
+    // walked. One another trim has removed counts as removed.
+    std::error_code ec;
+    const auto last_use = std::filesystem::last_write_time(entry.path, ec);
+    if (!ec && last_use != entry.last_use) {
+      continue;
+    }
+    std::filesystem::remove(entry.path, ec);
+    if (!ec) {
+      size -= entry.size;
     }
   }
   RemoveEmptyBuildNames(store);
-}
-
-// Performs the step and keeps what it produced. An output that cannot be kept
-// makes the next build slower and fails nothing, so this build then reads it
-// where the step wrote it, and the action is recorded only once its output is
-// in the store. The result names the store's copy only once the store holds
-// both, so whoever records it knows a later build will find it.
-auto Perform(
-    const std::filesystem::path& store, const std::filesystem::path& scratch,
-    const stable_hash::Fingerprint& digest, ActionStep step)
-    -> diag::Result<ActionResult> {
-  const auto dir = scratch / "actions" / stable_hash::HexOf(digest);
-  std::error_code ec;
-  std::filesystem::create_directories(dir, ec);
-  if (ec) {
-    return diag::Fail(
-        diag::DiagCode::kHostIoError, "cannot create '{}' ({})", dir.string(),
-        ec.message());
-  }
-  const auto made = dir / "output";
-  if (auto performed = step(made); !performed) {
-    return std::unexpected(std::move(performed.error()));
-  }
-  auto output = DigestOfFile(made);
-  if (!output) {
-    return std::unexpected(std::move(output.error()));
-  }
-  ActionResult result{.digest = *output, .path = made, .performed = true};
-  const auto kept = EntryPath(store, kContentDir, *output);
-  if (!KeepCopy(made, kept)) {
-    return result;
-  }
-  MarkUsed(kept);
-  if (KeepAt(
-          EntryPath(store, kActionCacheDir, digest),
-          stable_hash::HexOf(*output))) {
-    result.path = kept;
-    TrimStore(store);
-  }
-  return result;
 }
 
 auto NoStoreLocated() -> diag::Diagnostic {
@@ -364,6 +443,19 @@ void Action::InputFile(
 void Action::InputExecutable(
     std::string_view label, const std::filesystem::path& exe) {
   Input(label, observed::IdentifyExecutable(exe));
+}
+
+void Action::InputHostTool(
+    std::string_view label, const std::filesystem::path& exe) {
+  InputExecutable(label, exe);
+  for (const char* const name : kHostToolVariables) {
+    // A variable set to nothing is not one left unset: GCC reads an empty
+    // CPATH element as the working directory.
+    const std::optional<std::string> value = observed::ReadVariable(name);
+    hasher_.AddText(name);
+    hasher_.AddNumber(value.has_value() ? 1 : 0);
+    hasher_.AddText(value.value_or(""));
+  }
 }
 
 auto Action::Digest() const -> stable_hash::Fingerprint {
@@ -486,7 +578,80 @@ class ActionCache::Claim {
 
 ActionCache::ActionCache(
     std::filesystem::path store, std::filesystem::path scratch, CacheMode mode)
-    : store_(std::move(store)), scratch_(std::move(scratch)), mode_(mode) {
+    : store_(std::move(store)),
+      scratch_(std::move(scratch)),
+      mode_(mode),
+      marked_used_(std::filesystem::file_time_type::clock::now()) {
+}
+
+auto ActionCache::HandOut(std::optional<ActionResult> result)
+    -> std::optional<ActionResult> {
+  if (result.has_value() && Keeps(*result)) {
+    const std::scoped_lock lock(mutex_);
+    handed_out_.insert(result->digest);
+  }
+  return result;
+}
+
+// Marked at least as often as a trim may run, so what this build was handed is
+// never as old as the time after which another build's trim may take it. The
+// store is marked trimmed as soon as a trim is found due, so another thread or
+// build that asks meanwhile does not walk the store as well.
+void ActionCache::MakeRoom() {
+  const auto now = std::filesystem::file_time_type::clock::now();
+  bool trims = false;
+  {
+    const std::scoped_lock lock(mutex_);
+    trims = TrimIsDue(store_, now);
+    if (trims) {
+      MarkTrimmed(store_, now);
+    }
+    if (trims || now - marked_used_ >= kTrimInterval) {
+      for (const stable_hash::Fingerprint& digest : handed_out_) {
+        MarkUsed(EntryPath(store_, kContentDir, digest));
+      }
+      marked_used_ = now;
+    }
+  }
+  if (trims) {
+    TrimStore(store_, now);
+  }
+}
+
+// The store is trimmed first, so one that filled the disk makes room for the
+// step's output. An output that cannot be kept makes the next build slower and
+// fails nothing, so this build then reads it where the step wrote it, and the
+// action is recorded only once its output is in the store. The result names the
+// store's copy only once the store holds both, so whoever records it knows a
+// later build will find it.
+auto ActionCache::Perform(
+    const stable_hash::Fingerprint& digest, ActionStep step)
+    -> diag::Result<ActionResult> {
+  MakeRoom();
+  const auto dir = scratch_ / "actions" / stable_hash::HexOf(digest);
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  if (ec) {
+    return diag::Fail(
+        diag::DiagCode::kHostIoError, "cannot create '{}' ({})", dir.string(),
+        ec.message());
+  }
+  const auto made = dir / "output";
+  if (auto performed = step(made); !performed) {
+    return std::unexpected(std::move(performed.error()));
+  }
+  auto output = DigestOfFile(made);
+  if (!output) {
+    return std::unexpected(std::move(output.error()));
+  }
+  ActionResult result{.digest = *output, .path = made, .performed = true};
+  if (KeepCopy(store_, made, *output) &&
+      KeepAt(
+          EntryPath(store_, kActionCacheDir, digest),
+          stable_hash::HexOf(*output))) {
+    result.path = EntryPath(store_, kContentDir, *output);
+  }
+  return *HandOut(std::move(result));
 }
 
 auto ActionCache::UsesCache() const -> bool {
@@ -506,7 +671,7 @@ auto ActionCache::Execute(const Action& action, ActionStep step)
   std::optional<ActionResult> to_verify;
   switch (mode_) {
     case CacheMode::kUse:
-      if (auto kept = Kept(store_, digest)) {
+      if (auto kept = HandOut(Kept(store_, digest))) {
         return *std::move(kept);
       }
       break;
@@ -520,8 +685,7 @@ auto ActionCache::Execute(const Action& action, ActionStep step)
     return *std::move(shared);
   }
   Claim claim(*this, digest);
-  diag::Result<ActionResult> result =
-      Perform(store_, scratch_, digest, std::move(step));
+  diag::Result<ActionResult> result = Perform(digest, std::move(step));
   if (result && to_verify && result->digest != to_verify->digest) {
     throw InternalError(
         std::format(
@@ -534,12 +698,11 @@ auto ActionCache::Execute(const Action& action, ActionStep step)
   return result;
 }
 
-auto ActionCache::Find(const Action& action) const
-    -> std::optional<ActionResult> {
+auto ActionCache::Find(const Action& action) -> std::optional<ActionResult> {
   if (!UsesCache()) {
     return std::nullopt;
   }
-  return Kept(store_, action.Digest());
+  return HandOut(Kept(store_, action.Digest()));
 }
 
 auto ActionCache::KeepObservedInputs(
@@ -555,11 +718,7 @@ auto ActionCache::KeepObservedInputs(
     MarkUsed(entry);
     return true;
   }
-  if (!KeepAt(entry, observed)) {
-    return false;
-  }
-  TrimStore(store_);
-  return true;
+  return KeepAt(entry, observed);
 }
 
 auto ActionCache::FindObservedInputs(
@@ -600,9 +759,9 @@ auto ActionCache::FindObservedInputs(
       std::move(most_recent).value_or(statistics::NotCached{}));
 }
 
-auto ActionCache::Content(const stable_hash::Fingerprint& digest) const
+auto ActionCache::Content(const stable_hash::Fingerprint& digest)
     -> std::optional<ActionResult> {
-  return KeptContent(store_, digest);
+  return HandOut(KeptContent(store_, digest));
 }
 
 // The entry for `digest` is looked for afresh on every wake, because a claim
@@ -714,16 +873,13 @@ auto TemporaryBeside(const std::filesystem::path& target)
 }
 
 auto CopyOut(const std::filesystem::path& from, const std::filesystem::path& to)
-    -> diag::Result<bool> {
+    -> diag::Result<void> {
   const auto temporary = TemporaryBeside(to);
   std::error_code ec;
   std::filesystem::copy_file(from, temporary, ec);
   if (ec) {
     std::error_code ignored;
     std::filesystem::remove(temporary, ignored);
-    if (!std::filesystem::exists(from, ignored)) {
-      return false;
-    }
     return diag::Fail(
         diag::DiagCode::kHostIoError, "cannot copy '{}' to '{}' ({})",
         from.string(), to.string(), ec.message());
@@ -739,7 +895,7 @@ auto CopyOut(const std::filesystem::path& from, const std::filesystem::path& to)
         diag::DiagCode::kHostIoError, "cannot write '{}' ({})", to.string(),
         ec.message());
   }
-  return true;
+  return {};
 }
 
 auto ClearStore(const std::optional<std::filesystem::path>& located)
@@ -747,26 +903,43 @@ auto ClearStore(const std::optional<std::filesystem::path>& located)
   if (!located) {
     return std::unexpected(NoStoreLocated());
   }
-  const std::filesystem::path& store = *located;
-  std::vector<std::filesystem::path> entries = EntriesOf(store);
-  // GCC's cache is laid out as GCC lays it out, so every file under it goes.
-  std::error_code walk_ec;
-  for (const auto& entry : std::filesystem::recursive_directory_iterator(
-           store / kGccLinkTimeDir, walk_ec)) {
-    std::error_code entry_ec;
-    if (entry.is_regular_file(entry_ec)) {
-      entries.push_back(entry.path());
-    }
-  }
   std::size_t removed = 0;
-  for (const std::filesystem::path& entry : entries) {
+  for (const std::filesystem::path& file : FilesOf(*located)) {
     std::error_code ec;
-    if (std::filesystem::remove(entry, ec)) {
+    if (std::filesystem::remove(file, ec)) {
       ++removed;
     }
   }
-  RemoveEmptyBuildNames(store);
+  RemoveEmptyBuildNames(*located);
   return removed;
+}
+
+auto UsageOf(const std::optional<std::filesystem::path>& located)
+    -> diag::Result<StoreUsage> {
+  if (!located) {
+    return std::unexpected(NoStoreLocated());
+  }
+  StoreUsage usage{.size = 0, .limit = LimitOf(*located)};
+  for (const StoredEntry& entry : LeastRecentlyUsedFirst(*located)) {
+    usage.size += entry.size;
+  }
+  return usage;
+}
+
+auto LimitStore(
+    const std::optional<std::filesystem::path>& located, std::uintmax_t limit)
+    -> diag::Result<void> {
+  const auto store = OpenStore(located);
+  if (!store) {
+    return std::unexpected(store.error());
+  }
+  const std::filesystem::path file = *store / kLimitFile;
+  if (!KeepAt(file, std::to_string(limit))) {
+    return diag::Fail(
+        diag::DiagCode::kHostIoError, "cannot write '{}'", file.string());
+  }
+  TrimStore(*store, std::filesystem::file_time_type::clock::now());
+  return {};
 }
 
 }  // namespace lyra::driver

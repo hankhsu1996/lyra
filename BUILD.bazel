@@ -186,6 +186,7 @@ cc_library(
         ":paths",
         ":stable_hash",
         ":statistics",
+        "@llvm-project//llvm:Object",
         "@llvm-project//llvm:Support",
         "@slang",
     ],
@@ -811,6 +812,9 @@ cc_binary(
         ":runtime_surface_svdpi",
         "//third_party/systemverilog:headers",
     ],
+    # The id a kept result names this compiler by, which tells apart two
+    # versions a package gave one date.
+    linkopts = ["-Wl,--build-id"],
     visibility = ["//visibility:public"],
     deps = [
         ":base",

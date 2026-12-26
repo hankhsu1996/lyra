@@ -289,7 +289,7 @@ auto ObjectPath(const std::filesystem::path& dir, unsigned task)
 auto OptimizeAtLink(
     const LinkTimeInputs& inputs, llvm::OptimizationLevel level,
     const std::filesystem::path& dir, std::size_t width,
-    const std::optional<std::filesystem::path>& cache)
+    const ObjectCache& cache)
     -> diag::Result<std::vector<std::filesystem::path>> {
   const CompileTarget& target = ProcessTarget();
 
@@ -390,57 +390,39 @@ auto OptimizeAtLink(
         diag::DiagCode::kHostIoError, "cannot create '{}' ({})", dir.string(),
         made.message());
   }
-  const unsigned tasks = lto.getMaxTasks();
-  std::vector<bool> written(tasks, false);
-  std::mutex written_mutex;
-  auto mark = [&](unsigned task) {
-    const std::scoped_lock lock(written_mutex);
-    written[task] = true;
+  // One module's compile: where its object is, once it has one, and the key to
+  // keep that object under, where this link compiled it. Each is written by the
+  // one thread running that compile.
+  struct Task {
+    std::optional<std::filesystem::path> object;
+    std::optional<std::string> to_keep_under;
   };
+  std::vector<Task> tasks(lto.getMaxTasks());
   llvm::AddStreamFn add_stream = [&](unsigned task, const llvm::Twine&)
       -> llvm::Expected<std::unique_ptr<llvm::CachedFileStream>> {
-    const std::string path = ObjectPath(dir, task).string();
+    const std::filesystem::path path = ObjectPath(dir, task);
     std::error_code opened;
     auto out = std::make_unique<llvm::raw_fd_ostream>(
-        path, opened, llvm::sys::fs::OF_None);
+        path.string(), opened, llvm::sys::fs::OF_None);
     if (opened) {
-      failed_to_write(path, opened);
+      failed_to_write(path.string(), opened);
       return llvm::errorCodeToError(opened);
     }
-    mark(task);
-    return std::make_unique<llvm::CachedFileStream>(std::move(out), path);
+    tasks.at(task).object = path;
+    return std::make_unique<llvm::CachedFileStream>(
+        std::move(out), path.string());
   };
-
-  llvm::FileCache file_cache;
-  if (cache) {
-    auto opened = llvm::localCache(
-        "ThinLTO", "Thin", cache->string(),
-        [&](std::size_t task, const llvm::Twine&,
-            std::unique_ptr<llvm::MemoryBuffer> object) {
-          const std::string path =
-              ObjectPath(dir, static_cast<unsigned>(task)).string();
-          std::error_code opened_out;
-          llvm::raw_fd_ostream out(path, opened_out, llvm::sys::fs::OF_None);
-          if (opened_out) {
-            failed_to_write(path, opened_out);
-            return;
-          }
-          out << object->getBuffer();
-          mark(static_cast<unsigned>(task));
-          // The store trims what went unused by when it was last written, and
-          // this cache marks a hit only as read, so a hit is marked used here.
-          std::error_code touched;
-          std::filesystem::last_write_time(
-              object->getBufferIdentifier().str(),
-              std::filesystem::file_time_type::clock::now(), touched);
-        });
-    if (!opened) {
-      return diag::Fail(
-          diag::DiagCode::kHostIoError, "cannot open the cache at '{}' ({})",
-          cache->string(), MessageOf(opened.takeError()));
-    }
-    file_cache = *std::move(opened);
-  }
+  const llvm::FileCache file_cache(
+      [&](unsigned task, llvm::StringRef key,
+          const llvm::Twine&) -> llvm::Expected<llvm::AddStreamFn> {
+        if (auto found = cache.find(key)) {
+          tasks.at(task).object = *std::move(found);
+          return llvm::AddStreamFn();
+        }
+        tasks.at(task).to_keep_under = key.str();
+        return add_stream;
+      },
+      dir.string());
   llvm::Error ran = lto.run(add_stream, file_cache);
   if (!write_failures.empty()) {
     llvm::consumeError(std::move(ran));
@@ -461,10 +443,19 @@ auto OptimizeAtLink(
   }
 
   std::vector<std::filesystem::path> objects;
-  for (unsigned task = 0; task < tasks; ++task) {
-    if (written[task]) {
-      objects.push_back(ObjectPath(dir, task));
+  for (const Task& task : tasks) {
+    if (!task.object) {
+      continue;
     }
+    if (!task.to_keep_under) {
+      objects.push_back(*task.object);
+      continue;
+    }
+    auto kept = cache.keep(*task.to_keep_under, *task.object);
+    if (!kept) {
+      return std::unexpected(std::move(kept.error()));
+    }
+    objects.push_back(*std::move(kept));
   }
   return objects;
 }
