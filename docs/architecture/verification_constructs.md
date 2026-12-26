@@ -78,9 +78,10 @@ landing of the output, a task taking the count: it waits for the occurrence the 
 occurrence for the skew, returning in the Re-NBA region of the slot the skew names, a skew of none
 being that occurrence's own slot. Executions stopped at one event control are woken in the order
 they stopped there, so drives of one block maturing together land in the order they were made. `##n`
-is the same count over the block's event (LRM 14.11). Drives of different blocks on one edge
-maturing at one occurrence land in the order the blocks' clocking events wake them, which LRM
-14.16.2 leaves unordered.
+is the same count over the block's event (LRM 14.11). "When the same variable is an output from
+multiple clocking blocks, the last drive determines the value of the variable" (LRM 14.16.2), so
+drives of different blocks maturing in one pass land in the order they were made too. Ordering them
+so is not yet implemented: they land in the order the blocks' clocking events wake them.
 
 **An output onto nets drives them from its variable, and an output onto a variable takes the last
 value of each pass.** A net output's driver is the continuous assignment LRM 14.16 names, driving
@@ -411,15 +412,15 @@ a library.
   variable chosen is the one read. A value that may meet an error, inside an operand of an operation
   that may leave it unevaluated, is not computed ahead, since the error may be none the constraint
   meets, so finding the variables reaches it again, as does naming the parts a soft constraint reads
-  and the operands a decided operation leaves out, since a function in a constraint may run any
-  number of times, at least once (LRM 18.5.11). A part that cannot be reached so is not read, and
-  the constraint reading the value meets the error, if it reads it at all. A function's body runs as
-  procedural code, which a constraint does not reach into. A guard -- the condition of an
-  implication or an `if` -- is asked of the problem as the description is stated, so the constraints
-  under one that holds false are never stated and can generate no error, and those under one reading
-  a random variable hold where it does. An error that reaches a constraint, hard or soft, or a guard
-  is reported once and fails the call, which answers 0 and leaves every variable as it was (LRM
-  18.6.3); the run goes on.
+  and the operands a decided operation leaves out, since a function in a constraint has no side
+  effects and may run any number of times, at least once (LRM 18.5.11). A part that cannot be
+  reached so is not read, and the constraint reading the value meets the error, if it reads it at
+  all. A function's body runs as procedural code, which a constraint does not reach into. A guard --
+  the condition of an implication or an `if` -- is asked of the problem as the description is
+  stated, so the constraints under one that holds false are never stated and can generate no error,
+  and those under one reading a random variable hold where it does. An error that reaches a
+  constraint, hard or soft, or a guard is reported once and fails the call, which answers 0 and
+  leaves every variable as it was (LRM 18.6.3); the run goes on.
 - **Every class object starts with the part the runtime library declares for it**, holding the
   object's generator beside the modes every object keeps, and its class's definition states five
   bodies: declare the random variables, state the constraints, name the random objects its handles
@@ -509,12 +510,14 @@ a library.
   the call has joined then brings what its own random handles reach by their modes, so their soft
   constraints rank by the handles' declarations whatever order the call writes them in (LRM
   18.5.13.1). The list decides only the calling object's own variables. An object a handle brings
-  chooses by its own declarations and modes, and a callback reads the modes as they were before the
-  call; the standard does not settle what a callback observes of the list. A scope's call lists
-  handles and structures too (LRM 18.12). The standard ranks a handle by its declaration only within
-  a class or a structure, so the objects a scope's call brings rank in the order the call writes
-  them, a handle named through an object included. A select a scope's call names, which the front
-  end accepts as an extension, is a part of the variable its place lies in -- the property its
+  chooses by its own declarations and modes. The list "controls the set of active random variables
+  for the duration of the call" as calls of `rand_mode()` would (LRM 18.11), and the callbacks run
+  within the call (LRM 18.6.2), so `rand_mode()` answers the list's modes in them; answering so is
+  not yet implemented, and a callback reads the modes as they were before the call. A scope's call
+  lists handles and structures too (LRM 18.12). The standard ranks a handle by its declaration only
+  within a class or a structure, so the objects a scope's call brings rank in the order the call
+  writes them, a handle named through an object included. A select a scope's call names, which the
+  front end accepts as an extension, is a part of the variable its place lies in -- the property its
   outermost select through a handle names, or else the variable it begins from -- and is chosen as
   that part is declared: a member of an unpacked structure by its own qualifier (LRM 18.4), and
   anything else a select reaches, an element, a bit or a member of a packed structure, as the part

@@ -5,8 +5,8 @@
 // and the other integer format specifications "shall not be used with any
 // unpacked aggregate type". A format string the program computes meets its
 // directive only as the call runs, where nothing checked it, so Lyra ends the
-// run there with an error, as it does for any aggregate a computed directive
-// asks another reading of.
+// run there with an error, as it does for any unpacked aggregate a computed
+// directive asks another reading of.
 module Top;
   typedef struct {
     bit [31:0] low;

@@ -181,10 +181,10 @@ struct PieceWalk {
             [&](const hir::ValueChangeRef&) {
               return AnswerThroughInnerHistory(id, true);
             },
-            // A call is made where the operand is read (LRM 16.5.1): what it
-            // answers may follow the state of the run, an object's state or
-            // what no argument names, so only its arguments' past values are
-            // what a history keeps.
+            // Only a call's arguments are kept. Making it at each tick would
+            // also make it before the run begins, for the default sampled
+            // value, where a function may reach an object nothing has made
+            // yet.
             [&](const hir::BuiltinMethodRef&) { return AnswerAtTheRead(expr); },
             [&](const hir::EnumMethodRef&) { return AnswerAtTheRead(expr); },
             [&](const hir::ArrayIteratorMethodRef&) {

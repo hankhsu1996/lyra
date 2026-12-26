@@ -199,24 +199,9 @@ different meanings.
 logic [7:0] a = 8'h_ff;
 ```
 
-5.7.1: "The underscore character (`_`) shall be legal anywhere in a number except as the first
-character." Write `8'hff`.
-
-#### A comma after the last argument of a subroutine
-
-```systemverilog
-import "DPI-C" function void mem_access(
-  input  bit        req_rw,
-  output bit [63:0] rsp_data,
-);
-```
-
-A.2.7: `tf_port_list ::= tf_port_item { , tf_port_item }`. A comma is followed by an argument.
-
-Read to the letter, the grammar also derives an argument with nothing written in it, because every
-part of an argument is optional and a prototype may omit the name. No clause gives such an argument
-a meaning, and a prototype that declared one would not match the function it names. Remove the
-comma.
+A.8.7: `hex_value ::= hex_digit { _ | hex_digit }`, and the other radices alike. The digits begin
+with a digit. 5.7.1 says the same of a number: "The underscore character (`_`) shall be legal
+anywhere in a number except as the first character." Write `8'hff`.
 
 #### A macro's quote written outside a macro definition
 
@@ -227,8 +212,8 @@ initial $display(`"`WORD`");
 
 22.5.1: "The `` `define `` macro text can also include `` `" ``, `` `\`" ``, and ` `` `." The three
 are part of a macro's text, and outside a definition none of them is a token of the language, so the
-text is outside the grammar, as the two texts above are. No allowed text lends it a meaning to run
-as an extension, since a text the grammar does not derive has no nearest allowed form. The front end
+text is outside the grammar, as the text above is. No allowed text lends it a meaning to run as an
+extension, since a text the grammar does not derive has no nearest allowed form. The front end
 refuses it, saying a macro operator may only be used within a macro definition. Write a macro that
 quotes its argument, and call it:
 
@@ -349,7 +334,9 @@ tagged unions." 6.16 says "Variables of type string are dynamic", and the glossa
 handles among the dynamic data types. Forbidden: an untagged union is one storage each member reads
 as its own type (7.3), and a string's or a handle's value is no bits another member could read. The
 front end refuses it where it checks a union's members, beside the chandle and the dynamically sized
-array it refuses there. Declare the union `tagged`, or hold the member beside the union.
+array it refuses there. An `event` is named by neither sentence. 6.17 makes one a handle to a
+synchronization object, whose value is no bits either, so it is not settled and refused with them.
+Declare the union `tagged`, or hold the member beside the union.
 
 #### A write in an expression of a concurrent assertion
 
@@ -451,9 +438,10 @@ localparam int P = f(7);
 13.4.3 holds a constant function to "The function shall not contain a statement that directly
 schedules an event to execute after the function has returned." A nonblocking assignment is one: it
 schedules the update of its target as a nonblocking assign update event (10.4.2), which runs after
-the call has returned. Forbidden. The front end Lyra pins refuses a constant function call that
-reaches the statement; one that never reaches it is accepted, and the statement, which never runs,
-means nothing for the value. Write a blocking assignment.
+the call has returned. Forbidden, and of what the function contains, so it holds of a call that
+never reaches the statement too. The front end Lyra pins refuses a constant function call that
+reaches it. It does not yet refuse one that does not, whose value is then what the statements that
+ran make it. Write a blocking assignment.
 
 #### A `with` range on a dynamically sized array in a nonblocking stream target
 
@@ -475,10 +463,12 @@ covergroup cg;
 endgroup
 cg g1 = new, g2 = new;
 var type(cg::type_option) saved;
+var type(cg::a::type_option) saved_a;
 initial begin
   g1.option = g2.option;          // holds auto_bin_max, per_instance
   g1.a.option = g2.a.option;      // holds auto_bin_max, detect_overlap
   cg::type_option = saved;        // holds strobe, real_interval
+  cg::a::type_option = saved_a;   // holds real_interval
 end
 ```
 
@@ -487,23 +477,18 @@ The auto_bin_max, detect_overlap, and cross_retain_auto_bins options can only be
 covergroup or coverpoint definition." 19.7.1: "The strobe and real_interval type options can only be
 set in the covergroup definition." A write of the whole structure sets every member it holds, those
 included. Forbidden, and the front end Lyra pins refuses it naming the first such member. Write the
-other members one at a time. A coverpoint's or a cross's `type_option` holds none of them and is
-written whole.
+other members one at a time. A cross's `type_option` holds none of them (19.10) and is written
+whole.
 
 #### A method that changes its object, called on what is not a variable
 
 ```systemverilog
 typedef int queue_t[$];
 queue_t q;
-string s;
 wire [7:0] w [4];
 localparam int P [3] = '{1, 2, 3};
-function automatic queue_t gq(); return q; endfunction
-function automatic string gs(); return s; endfunction
 initial begin
-  void'(gq().pop_front());   // what a call returns
   queue_t'(q).sort();        // a cast
-  gs().putc(0, "z");         // a string a call returns
   w.reverse();               // a net array
   P.reverse();               // a parameter
 end
@@ -515,12 +500,18 @@ each method. 6.16.2 says "The putc method assignment `str.putc(j, x)` is semanti
 `str[j] = x`", and 10.4 requires the left-hand side of a procedural assignment to be a variable.
 6.16.11 to 6.16.15 store their result "into str". 7.10.4 states each queue method by the assignment
 to "the queue variable" it matches, and 7.10.5 bounds "any operation that writes to a bounded queue
-variable". A method that changes its object writes a variable, and what a call returns, a cast, a
-conditional, a net, a parameter and a `const` variable are not one. Forbidden, and the front end
-Lyra pins refuses each as it refuses an assignment to it. No allowed text lends a value a meaning,
-since a change to a value that nothing holds is a write nothing can read. A property of the object a
-returned handle reaches is a variable (8.4), so `go().q.push_back(1)` is allowed and changes the
-object. Assign the value to a variable and call the method on that.
+variable". A method that changes its object writes a variable, and a cast, a conditional, a net, a
+parameter and a `const` variable are not one. Forbidden, and the front end Lyra pins refuses each as
+it refuses an assignment to it. No allowed text lends a value a meaning, since a change to a value
+that nothing holds is a write nothing can read. Assign the value to a variable and call the method
+on that.
+
+What a function call returns is a variable. 13.4.1: "a nonvoid function call may be used as an
+implicit variable within an expression. This implicit variable shall be of the return type of the
+function." 13.4.3 has "all built-in methods" called on one. So `first = pending().pop_front()` is
+allowed: it answers the first element of the queue the call returned, and changes that queue, which
+nothing else holds. The front end does not yet accept it. A property of the object a returned handle
+reaches is a variable too (8.4), so `go().q.push_back(1)` changes the object.
 
 #### A shallow copy of a `process`
 
@@ -617,7 +608,7 @@ end
 typedef struct { logic we; logic [7:0] next; } entry_t;
 entry_t entries [4];
 initial force entries[2].we = 1'b1;
-initial force entries = '{default: '{we: 1'b1, next: 8'h00}};
+initial force entries = '{4{'{we: 1'b1, next: 8'h00}}};
 ```
 
 10.6.2: the target "can be a reference to a singular variable, a net, a constant bit-select of a
@@ -696,11 +687,11 @@ instance runs its own. The operand of a clocking event naming outside the interf
 implemented, in a virtual interface or out of one. A name in a declaration's type stays an error,
 because it would make the instances of one interface under one set of parameters different types,
 which 25.9 says they are not. A coverpoint of no stated type takes the self-determined type of what
-it samples (19.5), so a name there is in its type. Elsewhere the standard keeps a hierarchical name
-out of a type: a constant expression reaches a parameter only through a package, a class or a
-generate block (A.8.4), and a type reference names nothing hierarchically (6.23). The front end
-holds a query function such as `$bits` used as a constant to the same rule, which
-`--allow-hierarchical-const` relaxes.
+it samples (19.5), so a name there is in its type. The other places a type could take one are ruled
+on apart from this: a constant expression reaches a parameter only through a package, a class or a
+generate block (A.8.4), a type reference names nothing hierarchically (6.23), and `$bits` of a name
+reached through an instance is not settled in a declaration's width (below), where
+`--allow-hierarchical-const` takes it.
 
 `--allow-virtual-iface-hier-refs` asks for it, and so does `--compat all`.
 
@@ -767,7 +758,10 @@ Table 11-1 gives `===` and `!==` the operands "Any except real and shortreal". F
 
 The front end accepts it with no diagnostic and evaluates it as `==`, and Lyra keeps that reading,
 so `+0.0 === -0.0` is 1 and a NaN equals nothing. The choice changes what the program computes,
-since a bit-by-bit match (12.5) would answer both the other way. Write `==`.
+since a bit-by-bit match (12.5) would answer both the other way. A `case` on a real, which 12.5
+allows, compares the same way: its rule that "each bit matches exactly with respect to the values 0,
+1, x, and z" is over the values of integral bits, and 11.4.5 has a comparison with a real operand
+"interpreted as a comparison between real values". So -0.0 takes the item 0.0. Write `==`.
 
 #### A `-` before the width of an integer or string conversion
 
@@ -899,7 +893,8 @@ assign (weak0, weak1) flag = 1'b1;
 10.3.4: "The driving strength of a continuous assignment can be specified by the user. This applies
 only to assignments to scalar nets, except for nets of types supply0 and supply1." A.6.1 gives
 `drive_strength` to `list_of_net_assignments` alone, so on a variable it is outside the grammar too.
-Forbidden.
+Forbidden. 6.9.2 says strength specifications "may not be permitted" on a net declared `vectored`,
+which reads as though another vector net might take one, and it is 10.3.4 that rules on this text.
 
 The front end accepts each with no diagnostic. What it means the standard does not say, and the
 choice changes what the program computes, so Lyra rules on it from the two nearest texts it allows.
@@ -911,9 +906,10 @@ vector, of a part of one or of a concatenation, is given at the strength written
 would be, and resolves on its own (6.6.7). On a supply net that value meets the net's own supply
 strength (6.6.6, 28.12), so `rail` above is x. Reading the restriction as "the strength has no
 effect there" would drop what the text wrote and drive `bus` at strong and `rail` at 1, the meaning
-of a text that wrote no strength; Lyra keeps what each part of the text asks for instead. A variable
-holds the last value written and no strength (6.5), so `flag` is 1. Write the assignment with no
-strength, or, for a strength on each bit, an array of buffers,
+of a text that wrote no strength; Lyra keeps what each part of the text asks for instead. Of a
+continuous assignment that could drive a strength to a variable, 6.5 says "automatic type conversion
+shall be applied to the assignment, and the strength is lost", so `flag` is 1. Write the assignment
+with no strength, or, for a strength on each bit, an array of buffers,
 `buf (weak0, weak1) b[3:0] (bus, 4'b0101)` (28.3.6). The two agree while no delay is written, since
 each buffer of the array chooses its own delay by the bit it gives.
 
@@ -953,7 +949,9 @@ array `row` is an operand of a comparison and an argument of a call; and `h ? a 
 say "The expression can be any integral or real expression", and `h` is neither; nor is `h` held as
 a constraint of its own. 8.4 lists the operators valid on an object handle, and taking its truth is
 not one, though 6.14 allows it of a chandle; the conditional operator it lists chooses between
-handles, and 11.4.11 says nothing of a handle as its condition. Forbidden, all six.
+handles, and 11.4.11 says nothing of a handle as its condition. Forbidden, but for the call, where
+18.5.11 lets a constraint call a function and restricts no argument's type, so whether 18.3 reaches
+`row` there is not settled; the call means the same under either reading.
 
 The front end accepts each with no diagnostic. For an array it asks whether an operand's type is one
 a random variable may have, and an unpacked array may be one (18.4); a handle it takes as a
@@ -1014,6 +1012,27 @@ for an `inout` and an `output` formal alike, so it gives the text its meaning to
 out: the foreign side sees the size the actual has as the call begins, and what it writes is the
 actual's value after the call, at that size. Write the formal `inout`, or pass a fixed-size array.
 
+#### A vector at a gate's output terminal
+
+```systemverilog
+wire [3:0] vec, pulled;
+and g (vec, a, b);    // 4'b000x, 4'b0000 or 4'b0001
+pullup (pulled);      // 4'b1111
+```
+
+4.9.6: "Primitive output and inout terminals shall be connected directly to 1-bit nets or 1-bit
+structural net expressions (see 23.3.3), with no intervening process that could alter the strength."
+Forbidden, and so is a concatenation of two nets there.
+
+The front end accepts it with no diagnostic. The nearest text allowed is an output port of one bit
+connected to the vector, which 23.3.3 makes "a continuous assignment of source to sink" under the
+rules of assignment compatibility. So the vector takes the gate's bit extended as any assignment of
+one bit to it is (10.7), and every bit above the least significant is driven with 0, never left
+without a driver. A pull source computes no bit to convert: 28.10 has it "place a logic value 1 on
+the nets connected in its terminal list", so it places 1 on every bit, as a pull places its value on
+each bit of an input left unconnected (22.9). Write a gate for each bit, `and g[3:0] (vec, a, b)`
+(28.3.6), or connect a net of one bit.
+
 ### Forbidden or not settled, accepted by the front end, and refused by Lyra
 
 #### A cross bin selecting the bins of a coverpoint the cross does not cross
@@ -1056,7 +1075,8 @@ by part, which every order of their bits gives alike, so that alias is settled.
 
 The front end accepts it with no diagnostic, and checks an alias's widths only where every member is
 a vector. Lyra refuses it where it reads the front end's representation, before anything is lowered.
-Alias nets of one type, or members of them that are vectors.
+Alias nets of one type. A member of a net is a `net_lvalue` as well (Syntax 10-6, A.8.4), so
+`alias s.b = v[7:0]` is allowed; the front end does not yet accept it.
 
 #### An input holding a value that is not all bits, left unconnected under a pull
 
@@ -1076,10 +1096,11 @@ directives `` `unconnected_drive `` and `` `nounconnected_drive `` are pulled up
 instead of the normal default." 28.10: "A pullup source shall place a logic value 1 on the nets
 connected in its terminal list." A pull places a logic value on bits. A `real`, a string, a handle,
 an event, a container that grows, the tag of an unpacked tagged union, or an aggregate holding one
-has positions that are no bit, and the normal default that would give them a value is the one 22.9
-says is not used. No other clause supplies one. Not settled. An input whose every position is a bit,
-of an integral value or of a fixed-size unpacked array, structure or untagged union made of them, is
-settled: the pull places its value on each bit.
+has positions that are no bit, and the normal default that would give them a value, "the default
+initial value corresponding to the data type" (23.3.3.2), is the one 22.9 says is not used. No other
+clause supplies one. Not settled. An input whose every position is a bit, of an integral value or of
+a fixed-size unpacked array, structure or untagged union made of them, is settled: the pull places
+its value on each bit.
 
 The front end accepts it with no diagnostic. Lyra refuses it where it reads the front end's
 representation: at the instance that leaves the input unconnected, and for a top, which nothing
@@ -1148,8 +1169,9 @@ front end does: it refuses those six of an unpacked structure in a format string
 source, and accepts `%u` and `%z`. One the program computes meets its directive only as the call
 runs, where nothing checked it.
 
-Lyra ends the run with an error where the call is written, as it does for any aggregate a computed
-directive asks another reading of. Print a structure under `%p`, `%u` or `%z`, or print its members.
+Lyra ends the run with an error where the call is written, as it does for any unpacked aggregate a
+computed directive asks another reading of. Print a structure under `%p`, `%u` or `%z`, or print its
+members.
 
 #### A sampled value of a `ref static` argument
 
@@ -1168,13 +1190,33 @@ variable is taken instead". The formal is declared in an automatic subroutine an
 variable, and neither clause says which of the two decides. Read as the variable, `$past(v)` is the
 history of whichever variable a call passes, kept from before any call is made. Read as an
 automatic, it is `v` as it is now. 13.5.2 lifts the bans on automatic variables, and 16.5.1 states
-no ban but a value, so neither clause reaches the other. Not settled.
+no ban but a value, so neither clause reaches the other. 13.5.2 also has the caller and the
+subroutine "share the same representation of the argument", which says where `v` lies and not which
+of 16.5.1's variables it counts as. Not settled.
 
 The front end accepts it with no diagnostic. Lyra refuses it where it reads the front end's
 representation, for every sampled value function. Read the sampled value of the variable where the
 call passes it.
 
 ### Not settled by the standard, so refused
+
+#### A comma after the last argument of an imported function
+
+```systemverilog
+import "DPI-C" function void mem_access(
+  input  bit        req_rw,
+  output bit [63:0] rsp_data,
+);
+```
+
+A.2.7: `tf_port_list ::= tf_port_item { , tf_port_item }`, so an argument follows a comma. Every
+part of an argument is optional there, and its footnote 28 lets a prototype omit the name, so the
+grammar derives an argument with nothing written in it, which 13.4 would give the direction and type
+of the one before. 35.5.4 has the import specify the "types and directions of formal arguments" and
+says "Formal argument names are optional", which leaves only the name out. Read one way, the text
+declares a function of two arguments with a stray comma; read the other, a function of three. The
+foreign function has one number of parameters, and nothing at the call shows which was meant. The
+front end takes the stricter reading. Remove the comma, or write the third argument's type.
 
 #### One module described twice
 
@@ -1190,12 +1232,15 @@ endmodule
 
 Two clauses, and each reads as the whole answer. 3.13 a): "Once a name is used to define a module
 ... within one compilation unit, the name shall not be used again (in any compilation unit) to
-declare another". 33.3.1: "If multiple cells with the same name map to the same library, then the
-last cell encountered shall be written to the library ... a warning shall be issued."
+declare another". 33.3.1.1: "If multiple cells with the same name map to the same library, then the
+last cell encountered shall be written to the library", and "In the case where multiple modules with
+the same name are mapped to the same library in a single invocation of the compiler, then a warning
+shall be issued."
 
-33.3.1 describes compiling a cell again; 3.13 is the general rule. Nothing says which governs two
-descriptions in one compilation, and one open simulator runs the first, which is neither. Remove
-one.
+33.3.1.1 gives its reason as separate compilation, where a cell met again "is intended to be a
+recompiling of the cell"; 3.13 is the general rule. The warning is for two descriptions in one
+invocation, which 3.13 forbids, and neither names the other. One open simulator runs the first,
+which is neither. Remove one.
 
 A design that cannot be edited is built with `-Wno-error=duplicate-definition` only where every
 description of the name says the same, since every reading then runs one design. Where they differ,
@@ -1217,15 +1262,17 @@ endmodule
 
 20.6.2: "The `$bits` function can be used as an elaboration-time constant when used on fixed-size
 data types; hence, it can be used in the declaration of other data types, variables, or nets." No
-clause forbids a hierarchical name in a declaration's width.
+clause forbids a hierarchical name in a declaration's width, and the clause before it does forbid
+one to `$typename` "When used as an elaboration-time constant" (20.6.1), so its absence here reads
+as leave.
 
-But every clause that rules on a value fixed at elaboration forbids one: a parameter's value
-(6.20.2), an enumerated name's value (6.19), the argument of `type()` (6.23). Each is the same
-difficulty, a value needed to build the hierarchy taken from inside a part of it, and a width is
-that difficulty as well; the standard says so of those positions and not of this one. Reach the
-member through an interface port, which is not a hierarchical name (see `$bits` of a member reached
-through an interface port, below), or give the width its own parameter. A design whose author reads
-it the other way is built with `--allow-hierarchical-const`.
+But every clause that rules on a value fixed at elaboration forbids one: that argument of
+`$typename`, a parameter's value (6.20.2), an enumerated name's value (6.19), the argument of
+`type()` (6.23). Each is the same difficulty, a value needed to build the hierarchy taken from
+inside a part of it, and a width is that difficulty as well; the standard says so of those positions
+and not of this one. Reach the member through an interface port, which is not a hierarchical name
+(see `$bits` of a member reached through an interface port, below), or give the width its own
+parameter. A design whose author reads it the other way is built with `--allow-hierarchical-const`.
 
 #### A write in the argument of a sampled value function in procedural code
 
@@ -1236,16 +1283,19 @@ always @(posedge clk) begin
 end
 ```
 
-16.9.3 lets a sampled value function be called in procedural code, and 16.6's rule that an
-expression have no side effects is stated for the expressions of concurrent assertions, which does
-not say whether such an argument is one. No allowed text lends the write a meaning: 16.5.1 computes
-the sampled value of an expression from the sampled values of its operands, so a variable the
-argument names stands for what it held at the tick read, which is fixed. Writing it is writing to a
-by-copy capture of a lambda that is not `mutable` in C++, or of an `Fn` closure in Rust, which both
-refuse; read as a temporary instead, the write would run and change nothing. Lyra takes the stricter
-reading, in the front end it pins, which binds this argument as an expression of an assertion
-wherever the call stands and already holds it to 16.6's rule on output and `ref` arguments; the
-write is refused beside that rule. Make the write a statement of its own.
+16.9.3 lets a sampled value function be called in procedural code, and says `$past`'s "expression1
+and expression2 may be any expression allowed in assertions", which 16.6 allows no side effects.
+Annex F.3.4.4 defines the value change functions by `$past`, so they take the same limit. The first
+sentence is worded as a permission, and 16.6's is stated for the expressions of concurrent
+assertions, so neither says in words that a call standing elsewhere is refused. No allowed text
+lends the write a meaning: 16.5.1 computes the sampled value of an expression from the sampled
+values of its operands, so a variable the argument names stands for what it held at the tick read,
+which is fixed. Writing it is writing to a by-copy capture of a lambda that is not `mutable` in C++,
+or of an `Fn` closure in Rust, which both refuse; read as a temporary instead, the write would run
+and change nothing. Lyra takes the stricter reading, in the front end it pins, which binds this
+argument as an expression of an assertion wherever the call stands and already holds it to 16.6's
+rule on output and `ref` arguments; the write is refused beside that rule. Make the write a
+statement of its own.
 
 #### A past value of a non-static class member
 
@@ -1340,17 +1390,20 @@ endclass
 requires that it name a random variable, which an element of a random array is (18.4). Where `k` is
 a random variable the call chooses, `a[k]` is a different element of `a` in each answer, and the
 answer is what the ordering decides how to draw, so the item names no variable to choose first until
-the choice it orders has been made; no clause says which element it means. `disable soft a[k]`
-(18.5.13.2) is the same question of which soft constraints it discards, and so is any item whose way
-to its variable passes such a position: the size `a[k].size()` of an element that is an array, or a
-member `h[k].x` of the object a handle at it names. Whether `k` is chosen is decided per object as
-the program runs (18.8), or by the call's own list (18.11), so the call refuses it, as an error
-placed at the call, and orders or disables the element `k` names where `k` is held -- by its mode,
-because it is a variable a function is handed (18.5.11), or because it reads nothing but array
-sizes, which the call then chooses in a step of their own, as it draws a size before the elements it
-holds (18.4). In a soft constraint's own expression the same `a[k]` stands for every element of `a`,
-and names `k` as well, since whichever element the answer takes, `a` and `k` appear there directly.
-Name the elements in turn, or hold the index.
+the choice it orders has been made; no clause says which element it means. 18.4 says of an element
+that is constrained that "the index expression may include iterative constraint loop variables,
+constants, and state variables", which leaves a random variable out without forbidding one, and says
+nothing of an element that is ordered. `disable soft a[k]` (18.5.13.2) is the same question of which
+soft constraints it discards, and so is any item whose way to its variable passes such a position:
+the size `a[k].size()` of an element that is an array, or a member `h[k].x` of the object a handle
+at it names. Whether `k` is chosen is decided per object as the program runs (18.8), or by the
+call's own list (18.11), so the call refuses it, as an error placed at the call, and orders or
+disables the element `k` names where `k` is held -- by its mode, because it is a variable a function
+is handed (18.5.11), or because it reads nothing but array sizes, which the call then chooses in a
+step of their own, as it draws a size before the elements it holds (18.4). In a soft constraint's
+own expression the same `a[k]` stands for every element of `a`, and names `k` as well, since
+whichever element the answer takes, `a` and `k` appear there directly. Name the elements in turn, or
+hold the index.
 
 #### An interface instance a configuration changes inside, as a virtual interface's value
 
@@ -1498,7 +1551,9 @@ initial box.put(words);
 ```
 
 15.4.3 to 15.4.8 each say "The message can be any singular expression", which an unpacked array or
-an unpacked structure is not (6.4), and none says whether another expression is an error.
+an unpacked structure is not (6.4), and none says whether another expression is an error. 15.4.9
+says "a single mailbox can send and receive any type of data" and calls the default type
+`dynamic_type`, where Annex G.4 calls it `dynamic_singular_type`.
 
 The front end accepts it, and Lyra carries the message as it does any value: it keeps its type, and
 it is taken only into a variable of an equivalent type (6.22.2).
@@ -1513,9 +1568,10 @@ initial if (v !== null) v.req = 1;
 Table 11-1 gives `===` and `!==` as operands "Any except real and shortreal". 25.9: "Only the
 following operations are directly allowed on virtual interface variables", and among comparisons it
 lists equality and inequality alone. Every other kind of handle has case equality listed, "same
-semantics as == and !=": a chandle (6.14), an object handle (8.4) and an event (15.5.5.3). The
-general table allows the text and the clause on the type leaves it out, and nothing says which
-governs.
+semantics as == and !=": a chandle (6.14), an object handle (8.4) and an event (15.5.5.3). 11.4.5
+adds that case equality "is a legal operation if either operand is a class handle or the literal
+null, and one of the operands is assignment compatible with the other". The general clauses allow
+the text and the clause on the type leaves it out, and nothing says which governs.
 
 The front end accepts it and evaluates it as `==`, and Lyra keeps that reading. A virtual interface
 holds an instance or null and never an x or a z, so the two operators answer alike on every value.
@@ -1538,13 +1594,13 @@ soft constraint on a random variable". An element of a random unpacked array is 
 of an integral random variable is one, and 18.4 says a member of a packed structure "shall not have
 a rand or randc modifier".
 
-The front end accepts a select of an integral random variable and refuses a member of a packed
-structure, though 18.4 treats the structure as integral and so makes the two the same bits. Lyra
-gives what the front end accepts the meaning 18.5.9's rules have when read of bits: the named bits
-are chosen in the ordering's set, every other bit of the variable with the last set, as a variable
-no ordering names is, and a disable discards each soft constraint of lower priority naming any of
-the bits. Ordering the whole variable instead would weigh the bits the text did not name. To order
-part of a variable under every reading, give the part a random variable of its own:
+The front end accepts a select of an integral random variable and a member of a packed structure,
+which 18.4 treats as integral, so the two name bits alike. Lyra gives both the meaning 18.5.9's
+rules have when read of bits: the named bits are chosen in the ordering's set, every other bit of
+the variable with the last set, as a variable no ordering names is, and a disable discards each soft
+constraint of lower priority naming any of the bits. Ordering the whole variable instead would weigh
+the bits the text did not name. To order part of a variable under every reading, give the part a
+random variable of its own:
 
 ```systemverilog
 rand bit low;
@@ -1769,19 +1825,17 @@ literally, the call stands in the declaration's formal list, which is `m`'s, so 
 inferred clocking or disable function call is replaced by the inferred expression as determined at
 the point where the property, sequence, or checker is instantiated" -- for `a1` the instance stands
 in `g`, so `rst_g`; for `a2` the instance of `never` stands inside `outer`, which is declared in
-`m`, so the same sentence read the same way gives `rst_m` there. The front end hands the call on
-unresolved, so its representation settles none of them either, and the clause's example declares and
-asserts in one scope, which separates none of the readings.
+`m`, so the same sentence gives `rst_m` there. The front end hands the call on unresolved, so its
+representation settles neither reading, and the clause's example declares and asserts in one scope,
+which separates none of them.
 
-Lyra takes the default in force where the assertion stands, however deep the instance, which is
-`rst_g` for both `a1` and `a2`. It is the scope at which every other part of the assertion the
-source leaves unwritten is resolved -- its clock (16.9.3, 16.16) and its own default disable
-condition (16.15) -- so one lookup answers all of them (consequence 4). It is also the reading the
-clause gives `$inferred_clock`, whose value for a nested instance is the clock flow "up to the
-instance location in the property expression", that is, from the assertion; and it is what a
-property written for others to assert means by taking its disable condition as a default. A design
-meaning the declaration's own default writes it as the formal's default instead of
-`$inferred_disable`.
+Lyra takes the second, the default in force where the instance whose formal the call defaults is
+written: `rst_g` for `a1` and `rst_m` for `a2`. That sentence says when the call is replaced and by
+what, for a clock and a disable condition alike, and "is instantiated" names one place however deep
+the instance stands. It is what a property written for others to use means by taking its disable
+condition as a default, and the text around an instance is what decides it, so asserting `outer`
+from another scope does not change what `never` means within it. A design meaning the declaration's
+own default writes it as the formal's default instead of `$inferred_disable`.
 
 #### A member through a null handle at a position the call chooses
 
@@ -1809,9 +1863,12 @@ Lyra gives such a member the value zero, so an answer may take a position past t
 holding `null`, where the constraint holds of zero, as it may for an element that is a number, whose
 default is zero by 7.4.5. An error there would end every call whose index can reach such a position,
 whichever position its answer takes. At a position the description holds, a guard can test the
-handle, so the same read there is the evaluation error 18.5.12 names, and fails the call. Bound the
-index, `k < 4`, or guard on the handle, `items[k] != null -> items[k].x == 0`, where such a position
-is not meant.
+handle, so the same read there is the evaluation error 18.5.12 names, and fails the call. The
+stronger reading is that an answer under which a constraint cannot be evaluated is no answer, so `k`
+takes no such position and the call succeeds where another answer does (18.3, "If a solution exists,
+the constraint solver shall find it"). Answering so is not yet implemented. Bound the index,
+`k < 4`, or guard on the handle, `items[k] != null -> items[k].x == 0`, where such a position is not
+meant.
 
 #### A member of a tagged union whose tag the call chooses
 
@@ -1835,9 +1892,10 @@ bits the call chooses, the tag's among them. Not settled.
 
 Lyra gives such a member the value zero where the tag the answer reaches names another member, as it
 does a member through `null` at a position the call chooses, so an answer may take such a position
-where the constraint holds of zero. Where the description holds the tag, the read is the run-time
-error 11.9 names, which is the evaluation error 18.5.12 names, and fails the call. Bound the index
-where a position holding another member is not meant.
+where the constraint holds of zero. The stronger reading leaves such a position out of the answers,
+as for a null handle (above), and is not yet implemented. Where the description holds the tag, the
+read is the run-time error 11.9 names, which is the evaluation error 18.5.12 names, and fails the
+call. Bound the index where a position holding another member is not meant.
 
 #### An operand a constraint's expression may not need
 
@@ -1861,13 +1919,16 @@ Not settled.
 Lyra combines every `&&`, `||` and `->` in a constraint by Figure 18-3, wherever it stands, so the
 argument above is 0 and the call succeeds, as a guard written the same way would. The figure is the
 standard's only account of a constraint meeting an error, and 18.5.12 says subexpressions are
-"evaluated in an arbitrary order", which leaves no order for 11.4.7 to impose. Where the left
-operand decides the operation as the constraint is stated, the right one is not evaluated at all, so
-a function it calls does not run. A `?:` evaluates the operand its condition selects, and both where
-the condition is unknown (11.4.11) or reads a random variable, so an error in the operand it does
-not select is never met; where the condition cannot be evaluated it selects neither, and the error
-is the operation's. The conditions of `&&&` are evaluated in order up to the first that is not true
-(12.6.2), so an error there is not combined with a later one by the figure.
+"evaluated in an arbitrary order", which leaves no order for 11.4.7 to impose. The stronger reading
+keeps the figure to the guards the clause gives it for: an operand no guard is made of is evaluated
+as any expression is, so `g.v == 1` above is an evaluation error and fails the call. Answering so is
+not yet implemented. Where the left operand decides the operation as the constraint is stated, the
+right one is not evaluated at all, so a function it calls does not run. A `?:` evaluates the operand
+its condition selects, and both where the condition is unknown (11.4.11) or reads a random variable,
+so an error in the operand it does not select is never met; where the condition cannot be evaluated
+it selects neither, and the error is the operation's. The conditions of `&&&` are evaluated in order
+up to the first that is not true (12.6.2), so an error there is not combined with a later one by the
+figure.
 
 #### A part an ordering or a `disable soft` names through a null handle
 
@@ -2043,12 +2104,12 @@ identifiers that appear in the statement (9.4.2.2) and the operands of the right
 arguments", which leaves open whether an inserted default is read at its sampled value.
 
 Lyra reads a default as part of the subroutine whose declaration holds it, so it reaches a list only
-where the list follows that subroutine, and none of these runs again; a sampled value of the call
-reads it at its current value, as the callee reads what its body reads. A default of a method called
-on an object is evaluated on that object, which a list built once before the first run does not
-follow, and the clause reads none of that method's code; reading the caller's text in its place
-would compile the callee's default in every unit calling it. A wait evaluates the call and hears
-what the default reads either way.
+where the list follows that subroutine, and none of these runs again; a sampled value of the call at
+the current tick reads it at its current value, as the callee reads what its body reads. A default
+of a method called on an object is evaluated on that object, which a list built once before the
+first run does not follow, and the clause reads none of that method's code; reading the caller's
+text in its place would compile the callee's default in every unit calling it. A wait evaluates the
+call and hears what the default reads either way.
 
 #### A read through a handle in an implicit list
 
@@ -2070,55 +2131,44 @@ endmodule
 9.2.2.2.1 lists "the expansions of the longest static prefix of each net or variable identifier or
 select expression that is read", and a read through a virtual interface has its prefix end at the
 handle, since what the handle holds is not among the "known values following elaboration" a prefix
-is made of (11.5.3). Through a class handle the same clause also says "References to class objects
-and method calls of class objects do not add anything to the sensitivity list of an always_comb",
-which leaves open whether the variable holding the handle is listed. 9.4.2.2 builds an `@*` by
-"adding all nets and variables that are read by the statement", with no prefix, which leaves open
-whether the variable a handle reaches is read by it, as it is by an event control on the same
-expression (9.4.2, 25.9).
+is made of (11.5.3). Through a class handle the same clause says "References to class objects and
+method calls of class objects do not add anything to the sensitivity list of an always_comb", so
+neither `h.x` nor the `h` it is reached through is listed. 9.4.2.2 builds an `@*` by "adding all
+nets and variables that are read by the statement" to its event expression, with no prefix and no
+such exception. `h.x` is read by the statement, and an event expression naming it waits on whichever
+object the handle then holds (9.4.2, whose example has `@(p.status)` go on to wait on the second
+packet once `p` is assigned), so a write of `h.x` runs the block. Of `vb.data` the standard says two
+things: 9.4.2.2 adds it as it adds any other, and 25.9 says the components reached through a virtual
+interface "cannot be used in continuous assignments or sensitivity lists". That one is not settled.
 
-Lyra reads every implicit list the one way, each read as its longest static prefix, so a read
-through any handle lists the variable holding the handle and never what it reaches: assigning the
-handle runs the block again, and a write of what it reaches does not. A list is built once from the
-text before the first run, and a variable a handle reaches is decided only as the design runs, so a
-list holding it would have to be collected again whenever the handle moves, which is what an event
-control does and what the clauses describe for neither list.
+Lyra lists each read as its longest static prefix in every implicit list, so a read through any
+handle lists the variable holding the handle and not what it reaches: assigning the handle runs the
+block again, and a write of what it reaches does not. For a virtual interface that is 9.2.2.2.1's
+rule in an `always_comb`, and Lyra's choice in an `@*`, which keeps to 25.9. For a class handle it
+is neither clause's: leaving the handle out of an `always_comb`'s list, and hearing a write of the
+member in an `@*`, are not yet implemented.
 
-#### A place an `@*` statement writes through an `output` formal or an assignment operator
+#### A place an `@*` statement writes through an assignment operator
 
 ```systemverilog
 module M;
-  int x = 0, n = 0;
-  function automatic void set_out(output int o); o = 3; endfunction
-  always @* set_out(x);    // does another process's write of x run it again?
-  always @* n += 1;        // does another process's write of n?
+  int n = 0;
+  always @* n += 1;        // does another process's write of n run it again?
 endmodule
 ```
 
 9.4.2.2 builds an `@*` by "adding all nets and variables that are read by the statement", then
 states that as "All net and variable identifiers that appear in the statement", except those only in
 timing controls and those "that only appear as a `hierarchical_variable_identifier` in the
-`variable_lvalue` of the left-hand side of assignments", and names among what it includes those that
-appear "in subroutine calls"; 9.2.2.2.2 makes an `@*` "sensitive to changes only to the arguments of
-such a function". The first sentence and the letter part on these two texts, in opposite directions.
-An `output` actual appears in a call and is never read: nothing is copied into the formal (13.3:
-"copy value out at end"), and 10.8 makes "The passing of a value to a subroutine input, output, or
-inout argument" an assignment-like context, which for an `output` passes the formal's value to the
-actual. The target of an assignment operator and the operand of `++` appear only as a
-`variable_lvalue` on a left-hand side, yet each is read: 11.4.1 makes an assignment operator
-"semantically equivalent to a blocking assignment" (`a[i]+=2; // same as a[i] = a[i] +2;`), and
-11.4.2 says the increment and decrement operators "behave as blocking assignments".
+`variable_lvalue` of the left-hand side of assignments". The two part on the target of an assignment
+operator and the operand of `++`: each appears only as a `variable_lvalue` on a left-hand side, yet
+is read, since 11.4.1 makes an assignment operator "semantically equivalent to a blocking
+assignment" (`a[i]+=2; // same as a[i] = a[i] +2;`), and 11.4.2 says the increment and decrement
+operators "behave as blocking assignments".
 
-Lyra lists what the statement reads, as the first sentence says, so `x` is not listed and `n` is.
-The actual of an `output` formal of a function, a task, a method or a system subroutine is in no
-`@*` list: a write of it by another process changes nothing the statement takes in, so leaving it
-out changes how often the statement runs and never what it computes. The target of an assignment
-operator and the operand of `++` or `--` are listed, as `n = n + 1` lists `n`, since another
-process's write of what the statement both reads and writes changes what it computes; an `inout` or
-`ref` actual is listed the same way, and so is an index selecting where an `output` lands. Verilator
-turns an `output` argument into an assignment to the actual after the call. slang's own analysis of
-an `@*` reads the letter for every place a statement writes: it lists no actual a call writes,
-`inout` and `ref` included, and no target of an assignment operator or `++`.
+Lyra lists both, as `n = n + 1` lists `n`: another process's write of what the statement both reads
+and writes changes what it computes, and the first sentence says what the list is for. slang's own
+analysis of an `@*` reads the letter, and lists neither.
 
 #### A virtual method named through a class scope
 
@@ -2203,11 +2253,11 @@ end built the design's types from, so Lyra takes the second reading too: each co
 starts every static variable of the function at its type's value. An ordinary call is not affected,
 and finds the initializer's value on its first call.
 
-#### A `try_get` while a `get` is waiting for more keys
+#### A `try_get` of a key a waiting `get` was returned
 
 ```systemverilog
 semaphore s = new(0);
-initial s.get(2);
+initial s.get(1);
 initial #1 begin
   s.put(1);
   $display(s.try_get(1));   // 1, or 0?
@@ -2216,13 +2266,41 @@ end
 
 15.3.4: "If the specified number of required keys is less than or equal to the number of available
 keys, the number of available keys is reduced by the specified keyCount, the method returns a
-positive integer". 15.3.3: "The semaphore waiting queue is first-in first-out (FIFO). ... their
-arrival order shall be preserved by the semaphore." Read alone, the first has the `try_get` take the
-key; read with the second, the key is held for the process already waiting.
+positive integer". 15.3.2: "If a process has been suspended waiting for a key, that process shall
+execute if enough keys have been returned." The process waiting has not yet run when the `try_get`
+is called, and neither clause says whether the key it is to execute with is still available.
 
-Lyra serves the waiting queue first, so the `try_get` answers 0 and the waiter takes its keys once
-enough are returned. A `try_get` that took keys a waiter is owed would let a caller that never waits
-pass every caller that does, which is the order 15.3.3 says the semaphore preserves.
+Lyra has the key available until somebody takes it, so the `try_get` answers 1 and the waiter goes
+on waiting, first in line as it was. 15.3.3 has the number of available keys reduced by a `get` as
+it returns, and no clause has a `put` set keys aside. A mailbox's `try_get` and `try_put` take a
+message, or room for one, the same way: 15.4.4 has a `try_put` store "if the mailbox is not full",
+and 15.4.6 has a `try_get` answer 0 "if the mailbox is empty", whoever waits. Java's fair
+`Semaphore` states the same rule for its `tryAcquire`, which takes an available permit "whether or
+not other threads are currently waiting".
+
+#### A `get` of the keys there while an earlier `get` waits for more
+
+```systemverilog
+semaphore s = new(0);
+initial s.get(2);
+initial #1 begin
+  s.put(1);
+  s.get(1);                 // goes on, or waits behind the get of 2?
+end
+```
+
+15.3.3: "If the specified number of keys is available, the method returns and execution continues",
+which has the second `get` go on. The same clause: "The semaphore waiting queue is first-in
+first-out (FIFO). This does not guarantee the order in which processes arrive at the queue, only
+that their arrival order shall be preserved by the semaphore." A `get` that finds its keys has not
+arrived at the queue by the first sentence, and has gone ahead of a process that came before it by
+the last.
+
+Lyra has it wait behind the earlier one. The queue is there so that a process asking for more is
+served in its turn, and callers asking for less, each finding its key as it is returned, could hold
+one off for ever. A `try_get`, which never waits and has no turn (15.3.4), takes the key. A
+mailbox's `put` and `get` wait behind an earlier one the same way, so messages are stored in the
+order their `put` calls were made (15.4.3).
 
 #### Which bits `$fread` drops from a word that is not a whole number of bytes
 
@@ -2238,9 +2316,11 @@ the memory element. If the memory width is not evenly divisible by 8 (8, 16, 24,
 in the file are loaded into memory because of truncation." It does not say which end of the bytes
 read the truncation drops.
 
-Lyra places the bytes from the top of the word, as the first byte read fills the most significant
-location, and drops the low bits of the last byte, so the word above is `9'h100`. A packed variable
-read with `$fread` is taken the same way.
+Lyra takes the bytes read for a word as one value, the first byte its most significant, and
+truncates it as an assignment does, dropping its leading bits (10.7), so the word above is `9'h000`.
+That is what the standard means by the word wherever it says which bits go, the first byte still
+fills the most significant location the word has, and a word written out in whole bytes reads back
+as it was. A packed variable read with `$fread` is taken the same way.
 
 #### Which operation `$ferror` reports on
 
@@ -2296,6 +2376,27 @@ that width. Its author keeps this so that `a[$low(a)]` indexes the array with no
 been offered `integer` wherever that holds every index, so Lyra carries out its typing (consequence
 5). A 2-state enumeration index has no 4-state form, and answers the 4-state vector of its base
 type.
+
+#### A method returning elements of an array with a wildcard index
+
+```systemverilog
+int a[*];
+int found[$];
+initial begin
+  a[4] = 7;
+  found = a.find with (item > 5);   // '{7}, or an error?
+end
+```
+
+7.8.1: "Associative arrays that specify a wildcard index type shall not be used in a foreach loop
+(see 12.7.3) or with an array manipulation method (see 7.12) that returns an index value or array of
+values." Read as an array of any values, the last words leave out every method returning a queue,
+`find` among them. Read as an array of index values, as the words before them suggest, they leave
+out `find_index` and its like. What the clause keeps out is an index, which has no one type under a
+wildcard, and an element has one.
+
+Lyra takes the second reading, as the front end does: `find`, `min`, `max`, `unique` and `map` run,
+and a method returning indices is refused, as is `item.index`, whose type is the index's.
 
 #### The end event of a block left by `return`, `break` or `continue`
 
@@ -2445,11 +2546,12 @@ function void top_level(); $display("%l"); endfunction   // in the compilation-u
 
 33.7: "%l or %L shall print out the library.cell binding information for the module instance
 containing the display (or other textual output) command." Text in a package or in the
-compilation-unit scope has no module instance containing it, and the clause gives it no cell.
+compilation-unit scope has no module instance containing it. 33.2.1 lists a package among the design
+elements that are cells, and the compilation-unit scope is none.
 
-Lyra prints the library and the scope the text is declared in, as `library.package` for a package
-and `library.$unit` for the compilation-unit scope, so `%l` names where the text came from wherever
-it is written. A module declared inside another prints the enclosing cell.
+Lyra prints the library and the scope the text is declared in, as `library.package` for a package,
+which is its cell, and `library.$unit` for the compilation-unit scope, so `%l` names where the text
+came from wherever it is written.
 
 #### A series of `&&&` clauses that reaches an unknown clause
 
@@ -2486,16 +2588,18 @@ draws from only for a static initializer. 13.4.4 lets a function schedule past i
 thread an initial or always procedure created.
 
 Lyra runs them on no thread, as a static initializer's code runs, and so runs every deferred body
-that evaluates what the source wrote -- a concurrent assertion's tick, a clocking block's sample and
-the settling of its output at the end of a pass, a covergroup sampled under `strobe`.
+that evaluates what the source wrote -- a tick of a concurrent assertion in procedural code, the
+settling of a clocking block's output at the end of a pass, a covergroup sampled under `strobe`.
 `process::self()` answers null, `disable fork` ends nothing, and the nonblocking assignment above is
-the design's error at its line (13.4.4). A draw comes from a generator what called the task -- a
-process, a static initializer, another such body -- handed over, made from its state and how many it
-has handed over without stepping it, so its own draws are the same however many strobes it makes
-(18.14), and the value does not depend on the order the processes of the time step ran in (18.14.2).
-An object made there is seeded by the next split of that generator, not by the initialization RNG
-18.14.1 names for an object a static initializer makes, since that RNG split as such bodies run
-would depend on the same order.
+the design's error at its line (13.4.4). A tick of any other concurrent assertion and a clocking
+block's sample are evaluated by what waits for their clock, and `process::self()` answers that
+(9.7). A draw comes from a generator what called the task -- a process, a static initializer,
+another such body -- handed over, made from its state and how many it has handed over without
+stepping it, so its own draws are the same however many strobes it makes (18.14), and the value does
+not depend on the order the processes of the time step ran in (18.14.2). An object made there is
+seeded by the next split of that generator, not by the initialization RNG 18.14.1 names for an
+object a static initializer makes, since that RNG split as such bodies run would depend on the same
+order.
 
 #### A report made once the regions it matures in have passed
 
@@ -2539,7 +2643,9 @@ value of any other variable or net is the default value of the corresponding typ
 that way, is 0. 16.5.1 also says "When a past or a future value of an automatic variable is
 referenced by a sampled value function, the current value of the automatic variable is taken
 instead", and the same of a constant cast, with no exception for a tick that has not happened. Each
-sentence reads as the whole answer, and neither names the other.
+sentence reads as the whole answer, and neither names the other. Annex F.6.2 repeats the first, "The
+initial value of any other variable or signal is the default value of the corresponding type", and
+says nothing of an automatic variable.
 
 Lyra reads an automatic variable, a constant cast and a value a procedural assertion saved as they
 are now at every tick, the first included: before the ticks a read reaches, each static variable the
@@ -2565,29 +2671,6 @@ tick after it.
 Lyra reads both as 16.12.10 does. At the last tick of a finished trace a weak `nexttime` holds and a
 strong one fails, whatever its operand. That is the annex's formula with |w| <= 1 in place of |w|
 = 0.
-
-#### When a call in a past value is made
-
-```systemverilog
-function automatic int plus_g(int v); return v + g; endfunction
-always @(posedge clk) begin
-  r <= $past(plus_g(cnt));   // g as of the earlier tick, or as it is now?
-  t <= $past($time);         // the earlier tick's time, or the read's?
-end
-```
-
-16.5.1 says that to evaluate the sampled value of an expression holding a function call, "the
-function is called on the sampled values of its arguments at the time of the expression evaluation";
-16.9.3 says `$past` returns "the sampled value of expression1 in a particular time step strictly
-prior". Read one way, the call is made where the past value is read, over its arguments' past
-values; read the other, it was made at that earlier time step. The two agree for any function whose
-answer follows only its arguments, and differ for one that reads a variable by its own name, or the
-time.
-
-Lyra makes the call where the past value is read. It is what "the time of the expression evaluation"
-says when the expression is evaluated at the read, and it is the reading under which a call is made
-once, where the source wrote it, rather than at every tick of the clock whether or not any read
-follows, which would also be when a function with an effect had that effect.
 
 #### An unpacked union in a net driven through two of its members
 
@@ -2634,7 +2717,9 @@ levels of both signals and all the smaller strength levels", and 28.12.3 b) remo
 ambiguous signal "The strength levels ... that are smaller than or equal to the strength level of
 the unambiguous signal". Taken as an operation on two signals, those rules answer `w` by the order
 its drivers are combined in: the two 0s first and then the 1 is an x, the 1 with one 0 first and
-then the other 0 is a 0. No clause gives the order, and 6.6.1 Table 6-2 makes a 1 and an x of one
+then the other 0 is a 0. No clause gives the order. 6.6.1 has "Logical conflicts from multiple
+sources of the same strength on a wire or a tri net" give an x, which decides `w` for three drivers
+at once but not a driver of a range of strengths, and its Table 6-2 makes a 1 and an x of one
 strength an x where rule b makes it the 1. 28.12.4 states the one reading that needs no order, for
 wired nets: "consider the results of all combinations of each of the strength levels in the first
 signal with each of the strength levels in the second signal".
@@ -2763,29 +2848,29 @@ and which the front end refuses in a format string it can read.
 ```systemverilog
 bit [8*4:1] s = "ab";              // 32'h0000_6162
 $display("[%s]", s);               // [ab]
-$display("[%s]", 16'h4100);        // [A ], the zero byte after a character
+$fwrite(fd, "[%s]", 16'h4100);     // [A, the character whose code is 0, ]
 byte b[0:3] = "ab";                // '{"a", "b", 0, 0}
-$display("[%s]", b);               // [ab  ]
+$fwrite(fd, "[%s]", b);            // [ab, two characters whose code is 0, ]
 ```
 
 21.2.1.7 reads the argument as a sequence of 8-bit codes, "right-justified so that the rightmost bit
 of the value is the LSB of the last character", and says "leading zeros are never printed"; the
 example in 11.10 shows a 14-character vector holding "Hello world" printed with nothing before it.
-Of a zero byte after the first nonzero one the clause says nothing, and a C string would end there.
+Of a zero byte after the first nonzero one the clause says nothing more, and a C string would end
+there.
 
-Lyra prints nothing for each leading zero byte, as the clause says, and a space for every zero byte
-after the first nonzero one, so the text keeps one column per byte from its first character on and
-stops at no zero. A value whose every byte is zero prints nothing. Of a byte holding an unknown or
-high-impedance bit 21.2.1.3 says nothing under `%s`; it reads as the zero a 2-state reading of it
-gives (6.11.2), so where it leads it prints nothing too.
+Lyra prints nothing for each leading zero byte, as the clause says, and every byte after the first
+nonzero one as the character of its code, a zero one included, since the clause makes each byte a
+character and excepts only the leading zeros. What the text is written to then decides what becomes
+of that character: a file and an integral variable hold it, and a string drops it (6.16, 21.3.3). A
+value whose every byte is zero prints nothing. Of an unknown or high-impedance bit 21.2.1.3 says
+nothing under `%s`; it reads as the zero a 2-state reading of it gives (6.11.2), and the other bits
+of its byte as they are.
 
 An unpacked array of bytes of any kind reads under `%s`, and with no format at all (21.2.1.1), as
-its elements' codes "from left bound to right bound" (21.2.1.7), and of a zero element the clause
-says nothing either. Lyra prints it as a packed value holding the same codes prints, so the zero
-elements a shorter string literal leaves at its right print as spaces, and the text holds no NUL.
-The same array read as a string -- the format string of `$sformat` (21.3.3) -- holds none either, a
-string holding no zero character (6.16), while `$sscanf` reads every code of one as a character,
-which 21.3.4.3 reads as white space where it is a NUL.
+its elements' codes "from left bound to right bound" (21.2.1.7), and Lyra prints it as a packed
+value holding the same codes prints, so the zero elements a shorter string literal leaves at its
+right are written as they are.
 
 #### What `%p` prints for a container holding nothing, and where its spaces go
 
@@ -2961,7 +3046,7 @@ byte c;
 int n;
 initial begin
   void'($sscanf("7", f, n));  // n = 7
-  void'($sscanf(s, "%c", c)); // c = "a"
+  void'($sscanf(s, "%c", c)); // c = 0
   $sformat(t, g);             // "xy"
 end
 ```
@@ -2973,12 +3058,16 @@ space in the control string. 5.9 pads an integral variable holding a shorter lit
 its left, so its value cannot tell a zero it was given from a zero that fills it. 21.3.4.3 skips
 white space before every field "except the character c".
 
-Lyra reads an integral value as a format, or as the text `$sscanf` reads, as the string a cast of it
-gives, every zero byte dropped (6.16). Kept, the zeros that fill `f` would be characters of the
-format that `$fscanf` would have to match, and the zeros that fill `s` would be the character `%c`
-reads. A literal format keeps its `\0`, since a literal writes each of its characters (5.9.1). An
-unpacked array of bytes is read as `$sscanf`'s text whole, its NULs white space as 21.3.4.3(a) says,
-and as a format the string a cast of it gives, as an integral value is.
+The text `$sscanf` reads is every character an integral value or an unpacked array of bytes holds.
+21.3.4.3(a) gives a null character a meaning there, white space, which a source with its zeros
+removed could never show, a string holding none (6.16). The zeros that fill `s` are then skipped by
+every conversion but `%c`, which reads the first of them.
+
+A format in a variable is the string a cast of the variable gives, every zero byte dropped. Kept,
+the zeros that fill `f` would be characters of the format that `$fscanf` would have to match, and no
+clause gives them a meaning there. A literal format keeps its `\0`, since a literal writes each of
+its characters (5.9.1): white space under `$sscanf`, and under `$fscanf` an ordinary character,
+which matches the next one of the file.
 
 #### Which edge an output skew written as an edge names
 
@@ -3009,9 +3098,13 @@ edge. The delay counts from the edge because the grammar writes it after the edg
 timeunit 1ns;
 timeprecision 100ps;
 clocking cb @(posedge clk);
-  input #0.01 x;   // as #0, or the end of a time step?
+  input #10ps x;   // as #0, or the end of a time step?
 endclocking
 ```
+
+A skew is "either a time literal or a constant expression that evaluates to a non-negative integer
+value" (14.3), so only a time literal can state an amount below the precision; `#0.01` is forbidden,
+and the front end does not yet refuse it.
 
 14.4 samples an input "with explicit #0 skew" in the Observed region, and 14.13 samples every other
 "at the Postponed region of the time step skew time units prior to the clocking event". The amount
@@ -3130,7 +3223,7 @@ their longest static prefixes do not overlap". 11.5.3: "An indexing select is a 
 indexing select prefix is a static prefix and the select expression is a constant expression."
 
 `by_name["out"]` and `by_name["in"]` are two static prefixes that do not overlap. The clause makes
-no exception for an associative array.
+no exception for an associative array. The front end does not yet accept it.
 
 #### `$bits` of a member reached through an interface port
 
@@ -3153,32 +3246,17 @@ No clause forbids it. 6.20.2's ban on hierarchical names is about what a paramet
 the interface a port carries is fixed where the module is instantiated (25.3.3), so the member's
 type is known at elaboration.
 
-#### A variable or a vector at a gate's output terminal
+#### A one-bit variable at a gate's output terminal
 
 ```systemverilog
 logic a, b, v;
-wire [3:0] vec;
-
 and g1 (v, a, b);     // v follows a & b
-and g2 (vec, a, b);   // 4'b000x, 4'b0000 or 4'b0001 -- not 4'bzzz1
 ```
 
-Clause 28 states no rule for what a gate's terminal is connected to beyond the array rules, and
-those set "each single-instance port or terminal" beside a module's port (28.3.6), whose rules then
-supply the meaning. 23.3.3: "Each port connection shall be a continuous assignment of source to sink
-... The same rules are used for compatible port types as for assignment compatibility (see 6.22.3)."
-23.3.3.3: "An output can be connected to a net or variable (or a concatenation of nets or variables)
-of a compatible data type."
-
-So a gate's output terminal, one bit wide, is a continuous assignment of its value to what it is
-connected to. A variable takes that value and, as at an output port, may not be written by anything
-else (23.3.3.2). A vector takes it extended as any assignment of one bit to it is (10.7), so every
-bit above the least significant is driven with 0, never left without a driver.
-
-A pull source is the one exception, because 28.10 states what it does to its connection. "A pullup
-source shall place a logic value 1 on the nets connected in its terminal list." It computes no bit
-to convert, so `pullup (vec)` places 1 on every bit of `vec`, as a pull places its value on each bit
-of an input left unconnected (22.9, above).
+10.3.2: "Variables can only be driven by one continuous assignment or by one primitive output or
+module output", and 6.5 lists a gate among what may drive an element of a variable. 4.9.6 speaks of
+nets alone at an output terminal, for the strength a net carries, which a variable has none of. So
+the variable takes the gate's value and, as at an output port, may not be written by anything else.
 
 ## Forbidden shapes
 

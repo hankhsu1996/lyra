@@ -4,8 +4,15 @@
 // left over becomes the empty string. An integral value is cast before it
 // reaches a string variable: a width that is not a multiple of 8 is first
 // zero-filled on the left until it is, each 8 bits of the result is one
-// character, and the same removal follows (LRM 6.16, 5.9).
+// character, and the same removal follows (LRM 6.16, 5.9). A character is
+// 2-state, so each unknown or high-impedance bit of the value reads as 0 and
+// every other bit as it is (LRM 6.11.2), the same for a constant and a
+// variable.
 module Top;
+  logic [15:0] partly_unknown = 16'b0100_001x_0100_z011;
+  string from_partly_unknown;
+  string from_unknown_constant;
+
   string embedded = "hello\0world";
   string only_nuls = "unset";
   string blank = "unset";
@@ -31,6 +38,8 @@ module Top;
 
     leading_zero_byte = string'(16'h0041);
     two_bytes = string'(16'h4142);
+    from_partly_unknown = string'(partly_unknown);
+    from_unknown_constant = string'(16'b0100_001x_0100_z011);
 
     embedded_len = embedded.len();
     only_nuls_len = only_nuls.len();
@@ -69,6 +78,12 @@ module Top;
              leading_zero_byte_len);
     if (two_bytes != "AB")
       $fatal(1, "two_bytes was \"%s\", expected \"AB\"", two_bytes);
+    if (from_partly_unknown != "BC")
+      $fatal(1, "from_partly_unknown was \"%s\", expected \"BC\"",
+             from_partly_unknown);
+    if (from_unknown_constant != "BC")
+      $fatal(1, "from_unknown_constant was \"%s\", expected \"BC\"",
+             from_unknown_constant);
 
     if (odd_width_len !== 2)
       $fatal(1, "odd_width_len was %0d, expected 2", odd_width_len);

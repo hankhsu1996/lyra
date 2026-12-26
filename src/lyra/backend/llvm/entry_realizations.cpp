@@ -488,6 +488,12 @@ constexpr std::array kForHandlesReadAsConditions{
 constexpr std::array kForWhatFormatsItself{RealizedFor{
     .domains = kScalarsBesideIntegral |
                DomainSet{Domain::kString, Domain::kManagedRef}}};
+// A print item is built over the stream of an unpacked array of bytes besides
+// (LRM 21.2.1.7).
+constexpr std::array kForWhatAPrintItemFormats{RealizedFor{
+    .domains =
+        kScalarsBesideIntegral |
+        DomainSet{Domain::kString, Domain::kManagedRef, Domain::kBitVec}}};
 // The constructor a declaration names, realized for the domains of the
 // declarations naming it: a value built from the host text it holds.
 constexpr std::array kForWhatTextBuilds{RealizedFor{
@@ -822,6 +828,7 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kStringFromText:
       return NamedByResult{.realized = kForWhatTextBuilds};
     case support::BuiltinFn::kPrintItemMake:
+      return NamedByValue{.realized = kForWhatAPrintItemFormats};
     case support::BuiltinFn::kFormatArgMake:
       return NamedByValue{.realized = kForWhatFormatsItself};
     // The operations over integral values alone (LRM 11.4, 11.5.1, 20.9).
@@ -1280,7 +1287,6 @@ auto EntryNamingOf(support::BuiltinFn fn) -> EntryNaming {
     case support::BuiltinFn::kPatternedFormatArgMake:
     case support::BuiltinFn::kCharactersFormatArgMake:
     case support::BuiltinFn::kRecordFormatArgMake:
-    case support::BuiltinFn::kStringConversionText:
     case support::BuiltinFn::kTextPrintItemMake:
     case support::BuiltinFn::kScanString:
     case support::BuiltinFn::kWrite:

@@ -136,6 +136,28 @@ auto DefaultClockingEvent(const slang::ast::Scope& scope)
   return &clocking->as<slang::ast::ClockingBlockSymbol>().getEvent();
 }
 
+namespace {
+
+// The innermost of `enclosing` whose formal `inferred`, a call of
+// `$inferred_clock` or `$inferred_disable`, is the default of (LRM 16.14.7).
+// The call is bound in the declaration of that formal, which is how its
+// instance is found.
+auto InstanceDefaulted(
+    std::span<const ExpansionInstance> enclosing,
+    const slang::ast::CallExpression& inferred) -> const ExpansionInstance& {
+  const slang::ast::Symbol& declaration =
+      std::get<slang::ast::CallExpression::SystemCallInfo>(inferred.subroutine)
+          .scope->asSymbol();
+  for (const ExpansionInstance& expansion : std::views::reverse(enclosing)) {
+    if (&expansion.instance->symbol == &declaration) return expansion;
+  }
+  throw InternalError(
+      "InstanceDefaulted: an inferred clock or disable condition stood outside "
+      "every instance of the declaration whose formal it defaults");
+}
+
+}  // namespace
+
 auto ResolvedClockingEvent(
     const WalkFrame& frame, const slang::ast::TimingControl& written,
     source::Span span) -> diag::Result<ClockingEvent> {
@@ -161,22 +183,8 @@ auto ResolvedClockingEvent(
         .written_within = frame.expansion_stack,
         .gate = std::nullopt}};
   }
-  // The call is bound in the declaration whose formal it is the default of,
-  // which is how the instance it stands for is found among those enclosing it.
-  const slang::ast::Symbol& declaration =
-      std::get<slang::ast::CallExpression::SystemCallInfo>(
-          event.expr.as<slang::ast::CallExpression>().subroutine)
-          .scope->asSymbol();
-  const auto innermost_first = frame.expansion_stack | std::views::reverse;
-  const auto instance = std::ranges::find_if(
-      innermost_first, [&](const ExpansionInstance& expansion) {
-        return &expansion.instance->symbol == &declaration;
-      });
-  if (instance == innermost_first.end()) {
-    throw InternalError(
-        "ResolvedClockingEvent: an '$inferred_clock' stood outside every "
-        "instance of the declaration whose formal it defaults");
-  }
+  const ExpansionInstance* instance = &InstanceDefaulted(
+      frame.expansion_stack, event.expr.as<slang::ast::CallExpression>());
   if (!instance->clock.has_value()) {
     return diag::Fail(
         frame.InternSpan(span), diag::DiagCode::kUnsupportedTimingControlKind,
@@ -427,8 +435,8 @@ auto DefaultDisableCondition(const slang::ast::Scope& scope)
 }
 
 auto ResolveWrittenDisable(
-    const slang::ast::Scope& assertion_scope,
-    const slang::ast::Expression& written) -> const slang::ast::Expression* {
+    const WalkFrame& frame, const slang::ast::Expression& written)
+    -> const slang::ast::Expression* {
   if (written.kind != slang::ast::ExpressionKind::Call) {
     return &written;
   }
@@ -437,7 +445,15 @@ auto ResolveWrittenDisable(
       slang::parsing::KnownSystemName::InferredDisable) {
     return &written;
   }
-  return DefaultDisableCondition(assertion_scope);
+  // An instance is written in the body of the one around it, and the outermost
+  // in the assertion. The front end refuses a disable condition in an instance
+  // written as an actual, so none stands elsewhere.
+  const std::span<const ExpansionInstance> around = ExpansionsAround(
+      frame.expansion_stack, InstanceDefaulted(frame.expansion_stack, call));
+  const slang::ast::Scope* standing =
+      around.empty() ? frame.reader_scope
+                     : ScopeBeside(around.back().instance->symbol);
+  return DefaultDisableCondition(*standing);
 }
 
 }  // namespace lyra::lowering::ast_to_hir

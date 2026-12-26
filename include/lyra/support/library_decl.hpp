@@ -1266,7 +1266,9 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
       return &kBitVec;
     }
     // An index is built where the access reading it is made, out of the
-    // integral value it is, and copied into the entry an array makes for it.
+    // integral value it is, and copied into the entry an array makes for it, so
+    // no declaration names one. A body keeping the index of the entry it is at
+    // holds one of no value until it reaches the first.
     case LibraryDecl::kWildcardIndex: {
       static constexpr LibraryDeclData kWildcardIndex{
           .name = "wildcard index",
@@ -1274,7 +1276,7 @@ constexpr auto FindDeclaration(LibraryDecl decl) -> const LibraryDeclData* {
           .is_a_data_type = false,
           .is_a_wait = false,
           .movability = Movability::kCopyable,
-          .default_value = std::nullopt,
+          .default_value = BuiltinFn::kDefault,
           .constructor =
               LibraryConstructor{.entry = BuiltinFn::kWildcardIndexMake},
           .accesses = {},

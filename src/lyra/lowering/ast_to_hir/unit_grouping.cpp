@@ -378,7 +378,7 @@ class Grouping {
       }
     }
     const slang::ast::DefinitionSymbol& definition = inst.getDefinition();
-    if (!IsLibraryCell(definition)) {
+    if (IsNested(definition)) {
       const slang::ast::InstanceBodySymbol& declaring =
           BodyDeclaring(definition);
       if (declaring.parentInstance != nullptr) {

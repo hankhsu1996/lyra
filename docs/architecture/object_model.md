@@ -391,11 +391,15 @@ getters -- is a list of the waiting processes' handles in arrival order. Each wa
 forked for the wait alone, so a caller that stops waiting by any route, killed (LRM 9.7) or leaving
 a block disabled around the call (LRM 9.6.2), ends it too. Nothing of a process runs as it ends, so
 the list drops a waiter whose process has finished or been killed wherever it is next asked who is
-first, and a waiter behind the first watches the first end. A `try_` form succeeds only where its
-waiting form would not wait, so it never passes a waiter already listed. A process waits on the
-object it called, so a shallow copy of a `semaphore` or a `mailbox` (LRM 8.12) takes none of its
-waiters: the text declares each list not copied, which no source type states, and makes a list where
-it is first asked for.
+first, and a waiter behind the first watches the first end. A waiting form waits behind whoever
+waits already, however much is there: a `semaphore`'s `get` going on with the keys there would pass
+a waiter for more of them that arrived first (LRM 15.3.3), and a `mailbox`'s `put` storing at once
+would store its message ahead of one put before it (LRM 15.4.3). A `try_` form never waits, so it
+takes no turn: it succeeds where what it asks for is there, whoever waits. What a `put` returns is
+set aside for nobody, and each waiter takes its own as it runs, since one killed first runs nothing
+that could give back what it had been handed. A process waits on the object it called, so a shallow
+copy of a `semaphore` or a `mailbox` (LRM 8.12) takes none of its waiters: the text declares each
+list not copied, which no source type states, and makes a list where it is first asked for.
 
 **A message is a value kept with its type's equivalence class.** A `mailbox` of no stated type holds
 messages of any type (LRM 15.4.9). Each is kept with a text naming its type's class of equivalent

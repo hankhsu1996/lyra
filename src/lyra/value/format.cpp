@@ -16,6 +16,7 @@
 #include "lyra/base/overloaded.hpp"
 #include "lyra/base/simulation_error.hpp"
 #include "lyra/base/source_location.hpp"
+#include "lyra/value/bit_vec.hpp"
 #include "lyra/value/format_parse.hpp"
 #include "lyra/value/integral_format.hpp"
 #include "lyra/value/integral_fwd.hpp"
@@ -186,28 +187,17 @@ auto ApplyFieldWidth(std::string body, const FormatSpec& spec) -> std::string {
   return std::string(pad, padding.fill) + std::move(body);
 }
 
-auto StringConversionText(const BitVec& run) -> String {
-  return String::FromLiteralText(ByteString(FormatStringBody(run.View())));
-}
-
-auto FormatArg::Characters(const String& text, const String& pattern)
-    -> FormatArg {
-  FormatArg arg{
-      &text,
-      [](const FormatSpec& spec, const FormatArg& self, FormatContext& ctx) {
-        // LRM 21.2.1.1 gives an unpacked array of bytes the string conversion
-        // and LRM 21.2.1.6 the assignment pattern, which `Format` answers
-        // before reaching here, and no clause gives it another.
-        if (spec.kind != FormatKind::kString) {
-          throw SimulationError(
-              "an unpacked array of bytes is printed only by the string or "
-              "the assignment pattern conversion");
-        }
-        Formatter<String>::Format(
-            spec, *static_cast<const String*>(self.ptr), ctx);
-      }};
-  arg.pattern = &pattern;
-  return arg;
+void Formatter<BitVec>::Format(
+    const FormatSpec& spec, const BitVec& value, FormatContext& ctx) {
+  // LRM 21.2.1.1 gives an unpacked array of bytes the string conversion and LRM
+  // 21.2.1.6 the assignment pattern, which its type renders, and no clause
+  // gives it another.
+  if (spec.kind != FormatKind::kString) {
+    throw SimulationError(
+        "an unpacked array of bytes is printed only by the string or the "
+        "assignment pattern conversion");
+  }
+  ctx.out.append(FormatIntegral(spec, value.View()));
 }
 
 void Format(const FormatSpec& spec, FormatArg arg, FormatContext& ctx) {

@@ -14,8 +14,8 @@
 
 namespace lyra::lowering::ast_to_hir {
 
-auto IsLibraryCell(const slang::ast::DefinitionSymbol& definition) -> bool {
-  return definition.getParentScope()->asSymbol().kind ==
+auto IsNested(const slang::ast::DefinitionSymbol& definition) -> bool {
+  return definition.getParentScope()->asSymbol().kind !=
          slang::ast::SymbolKind::CompilationUnit;
 }
 
@@ -42,9 +42,6 @@ auto CellName(const slang::ast::DefinitionSymbol& cell) -> std::string {
   return NameInLibrary(cell.sourceLibrary, cell.name);
 }
 
-// A design element declared inside another (LRM 23.4) is no cell, and neither
-// is the one declaring it where that one is nested too, so the answer is the
-// first one outward that is.
 auto CellOf(const slang::ast::Symbol& unit) -> std::string_view {
   if (unit.kind == slang::ast::SymbolKind::Package) return unit.name;
   if (unit.kind == slang::ast::SymbolKind::CompilationUnit) return "$unit";
@@ -55,11 +52,7 @@ auto CellOf(const slang::ast::Symbol& unit) -> std::string_view {
         "CellOf: a unit is a package, a `$unit` scope, or the body of a "
         "design element");
   }
-  const slang::ast::DefinitionSymbol* definition = &body->getDefinition();
-  while (!IsLibraryCell(*definition)) {
-    definition = &BodyDeclaring(*definition).getDefinition();
-  }
-  return definition->name;
+  return body->getDefinition().name;
 }
 
 auto LibraryOf(const slang::ast::Symbol& unit) -> std::string_view {

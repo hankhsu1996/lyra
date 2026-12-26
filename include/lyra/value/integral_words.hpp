@@ -2214,19 +2214,17 @@ constexpr void FromDecimalDigits(
 }
 
 // The byte `index` positions up from a value's least significant end, a
-// position past the width reading 0; none where one of its bits holds x or z.
+// position past the width reading 0, and each x or z bit reading 0 (LRM
+// 6.11.2).
 [[nodiscard]] constexpr auto ByteAt(
-    AnyConstIntegralView auto a, std::uint64_t index)
-    -> std::optional<std::uint8_t> {
+    AnyConstIntegralView auto a, std::uint64_t index) -> std::uint8_t {
   const std::uint64_t at = 8U * index;
   if (at >= a.width) {
-    return std::uint8_t{0};
+    return 0U;
   }
   const std::uint64_t count = std::min<std::uint64_t>(8U, a.width - at);
-  if (BitsAt(a.unknown, at, count) != 0U) {
-    return std::nullopt;
-  }
-  return static_cast<std::uint8_t>(BitsAt(a.value, at, count));
+  return static_cast<std::uint8_t>(
+      BitsAt(a.value, at, count) & ~BitsAt(a.unknown, at, count));
 }
 
 // A word's `block`-wide blocks in reversed order, for a block dividing 64: its

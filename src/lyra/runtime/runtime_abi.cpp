@@ -1568,7 +1568,7 @@ class ConvertedValue {
 // nowhere.
 auto EmplaceScan(
     void* out, const value::TupleType& type, value::ScanInput& input,
-    const value::String& format, const value::String& scope_path,
+    const value::ByteString& format, const value::String& scope_path,
     const value::TimeFormat& time_format, std::int64_t timeunit_power,
     base::SourceLocation at) -> void* {
   const base::SourceLocationScope bound(at);
@@ -2201,7 +2201,7 @@ auto lyra_rt_file_scan(
       static_cast<FileTable*>(files)->ScanInputOf(fd);
   return lyra::runtime::EmplaceScan(
       out, lyra::runtime::TupleTypeAt(answer_type), source,
-      Read<String>(format), Read<String>(scope_path),
+      Read<ByteString>(format), Read<String>(scope_path),
       Read<TimeFormat>(time_format), timeunit_power,
       SourceLocationAt(location));
 }
@@ -5689,7 +5689,7 @@ auto lyra_rt_scan_string(
   lyra::value::StringScanInput source(Read<ByteString>(input).View());
   return lyra::runtime::EmplaceScan(
       out, lyra::runtime::TupleTypeAt(answer_type), source,
-      Read<String>(format), Read<String>(scope_path),
+      Read<ByteString>(format), Read<String>(scope_path),
       Read<TimeFormat>(time_format), timeunit_power,
       SourceLocationAt(location));
 }
@@ -5760,6 +5760,11 @@ auto lyra_rt_integral_print_item_make(
 auto lyra_rt_string_print_item_make(
     const void* value, const void* spec, void* out) -> void* {
   return Emplace(out, PrintItem(Read<String>(value), Read<FormatSpec>(spec)));
+}
+
+auto lyra_rt_bitvec_print_item_make(
+    const void* value, const void* spec, void* out) -> void* {
+  return Emplace(out, PrintItem(Read<BitVec>(value), Read<FormatSpec>(spec)));
 }
 
 auto lyra_rt_unmanagedref_print_item_make(
@@ -6431,6 +6436,10 @@ auto lyra_rt_run_build(
 
 void lyra_rt_type_lacks_operation() {
   lyra::value::LacksOperation();
+}
+
+auto lyra_rt_wildcard_index_default(void* out) -> void* {
+  return std::construct_at(static_cast<lyra::value::AnyValue*>(out));
 }
 
 auto lyra_rt_wildcard_index_make(
@@ -7263,9 +7272,9 @@ auto lyra_rt_rendered_format_arg_make(const void* pattern, void* out) -> void* {
 }
 
 auto lyra_rt_characters_format_arg_make(
-    const void* text, const void* pattern, void* out) -> void* {
+    const void* run, const void* pattern, void* out) -> void* {
   return Emplace(
-      out, FormatArg::Characters(Read<String>(text), Read<String>(pattern)));
+      out, FormatArg::Characters(Read<BitVec>(run), Read<String>(pattern)));
 }
 
 auto lyra_rt_record_format_arg_make(
@@ -7279,10 +7288,6 @@ auto lyra_rt_record_format_arg_make(
       every_member_read);
   arg.pattern = &Read<String>(pattern);
   return Emplace(out, arg);
-}
-
-auto lyra_rt_string_conversion_text(const void* run, void* out) -> void* {
-  return Emplace(out, lyra::value::StringConversionText(Read<BitVec>(run)));
 }
 
 auto lyra_rt_unmanagedref_format_arg_make(const void* value, void* out)

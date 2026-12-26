@@ -1254,6 +1254,30 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
       namespace_frame.WithBlock(&activate_code.Body())
           .WithBindings(&activate_bindings);
 
+  // The classes this unit holds. A namespace replicates nothing, so an object
+  // of one belongs to no instance and its bodies name no scope's declarations
+  // -- which is the same relation a module's scope carries, with the instance
+  // absent rather than a second arrangement. Nothing replicates the class, so
+  // its type-associated cells are its own and come up where the namespace
+  // brings up the rest of what it owns (LRM 8.9, 10.5).
+  std::vector<ClassDeclLowerer> class_lowerers;
+  class_lowerers.reserve(scope.replicated_classes.size());
+  for (const hir::ReplicatedClass& replicated : scope.replicated_classes) {
+    const mir::ClassId identity = ClassIdentity(replicated.id);
+    const mir::TypeId pointee = ClassPointee(replicated.id);
+    class_lowerers.emplace_back(
+        *this, replicated, identity, pointee, scope, nullptr);
+  }
+  // A body reads the shapes of the classes, and so does the initializer of a
+  // variable of the namespace (LRM 26.2), so every shape is settled before
+  // either, and one refused stops the unit there.
+  for (ClassDeclLowerer& class_lowerer : class_lowerers) {
+    if (auto r = class_lowerer.DeclareShape(nullptr); !r) {
+      Report(std::move(r.error()));
+    }
+  }
+  if (Reported()) return std::nullopt;
+
   if (auto own = PopulateNamespaceOwnStorage(
           *this, scope, subroutine_statics, package_scopes, install_frame,
           value_frame);
@@ -1284,28 +1308,6 @@ auto UnitLowerer::RunNamespace() -> std::optional<mir::CompilationUnit> {
     LocateDisableTargets(declared, *described, package_scopes);
   }
 
-  // The classes this unit holds. A namespace replicates nothing, so an object
-  // of one belongs to no instance and its bodies name no scope's declarations
-  // -- which is the same relation a module's scope carries, with the instance
-  // absent rather than a second arrangement. Nothing replicates the class, so
-  // its type-associated cells are its own and come up where the namespace
-  // brings up the rest of what it owns (LRM 8.9, 10.5).
-  std::vector<ClassDeclLowerer> class_lowerers;
-  class_lowerers.reserve(scope.replicated_classes.size());
-  for (const hir::ReplicatedClass& replicated : scope.replicated_classes) {
-    const mir::ClassId identity = ClassIdentity(replicated.id);
-    const mir::TypeId pointee = ClassPointee(replicated.id);
-    class_lowerers.emplace_back(
-        *this, replicated, identity, pointee, scope, nullptr);
-  }
-  // A body reads the shapes of the classes, so a shape refused stops the unit
-  // before them.
-  for (ClassDeclLowerer& class_lowerer : class_lowerers) {
-    if (auto r = class_lowerer.DeclareShape(nullptr); !r) {
-      Report(std::move(r.error()));
-    }
-  }
-  if (Reported()) return std::nullopt;
   const StorageBringUp namespace_bring_up{
       .construct = install_frame,
       .resolve = install_frame,

@@ -19,6 +19,7 @@
 #include "lyra/hir/expr_id.hpp"
 #include "lyra/hir/pattern.hpp"
 #include "lyra/hir/pattern_id.hpp"
+#include "lyra/hir/primary.hpp"
 #include "lyra/hir/stmt.hpp"
 #include "lyra/hir/subroutine_ref.hpp"
 #include "lyra/hir/timing.hpp"
@@ -51,6 +52,16 @@ inline auto IgnoreStaticMemberBase(
     return exprs.Get(access->member);
   }
   return expr;
+}
+
+// The string literal the source wrote as the expression `id` names, null where
+// it wrote any other. A string constant the front end settled is a value, and
+// is none.
+inline auto AsStringLiteral(const base::Arena<Expr, ExprId>& exprs, ExprId id)
+    -> const StringLiteral* {
+  const auto* primary = std::get_if<PrimaryExpr>(&exprs.Get(id).data);
+  return primary == nullptr ? nullptr
+                            : std::get_if<StringLiteral>(&primary->data);
 }
 
 // The expression `id` names as the source wrote it, with every conversion the

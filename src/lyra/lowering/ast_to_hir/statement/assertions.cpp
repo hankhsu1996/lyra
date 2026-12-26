@@ -1600,7 +1600,7 @@ auto LowerPropertyExpr(
             "a 'disable iff' clause anywhere but on the property itself");
       }
       if (const slang::ast::Expression* condition =
-              ResolveWrittenDisable(*frame.reader_scope, clause.condition)) {
+              ResolveWrittenDisable(frame, clause.condition)) {
         auto disable = LowerDisableCondition(proc, frame, *condition);
         if (!disable) return std::unexpected(std::move(disable.error()));
         frame.open_assertion->disable = *std::move(disable);

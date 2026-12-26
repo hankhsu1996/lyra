@@ -193,10 +193,16 @@ any state, since what it waits on is the function's value (LRM 9.4.3). Read from
   through the port is read.
 - **A read through a handle lists the variable holding the handle, never what it reaches.** What a
   handle holds is no value known once the design is elaborated, so the longest static prefix of a
-  read through a virtual interface ends at the handle (LRM 11.5.3, 9.2.2.2.1), and Lyra reads a
-  class handle and an `@*` the same way, which the standard does not settle
-  ([language_conformance.md](language_conformance.md)). Assigning the handle wakes what lists it,
-  and writing what it reaches does not.
+  read through a virtual interface ends at the handle (LRM 11.5.3, 9.2.2.2.1). Assigning the handle
+  wakes what lists it, and writing what it reaches does not. The standard has a class handle add
+  nothing to an `always_comb`'s list (LRM 9.2.2.2.1) and an `@*` hear a write of a member read
+  through one (LRM 9.4.2, 9.4.2.2), and neither is yet implemented
+  ([language_conformance.md](language_conformance.md)).
+- **An immediate assertion's action block adds nothing to an `always_comb`'s list, and what it names
+  to an `@*`'s like any other statement.** The exception is the `always_comb` clause's (LRM
+  9.2.2.2.1), and an `@*` lists what appears in its statement (LRM 9.4.2.2). A deferred action's
+  arguments are evaluated as the statement runs and its call is made later (LRM 16.4), so an `@*`
+  lists what the arguments name.
 - **A query whose answer is its operand's current extent reads the operand** -- `$bits` of a
   dynamically sized value, `$size` of a queue (LRM 20.6.2, 20.7) -- and one the type fixes reads
   nothing, which the query's lowering decides where it folds the constant.
@@ -204,8 +210,11 @@ any state, since what it waits on is the function's value (LRM 9.4.3). Read from
   (LRM 9.2.2.2.1), where the write's part is named exactly (below) and a read of that part is taken
   out whole or by bits. An `@*` keeps them, since another process's write of what it both writes and
   reads changes what it computes (LRM 9.2.2.2.2).
-- **A name the text only writes is in no list.** The target of an `=` and the actual of an `output`
-  formal, which receives the formal's value as the call returns (LRM 10.8, 13.3), carry nothing in.
+- **A name the text only writes is in no list, but for the actual of an `output` formal in an
+  `@*`.** The target of an `=` carries nothing in. Neither does an `output` actual, which receives
+  the formal's value as the call returns (LRM 10.8, 13.3), and an `always_comb` and a wait, which
+  list what is read, leave it out; an `@*` lists every variable its statement names but in a timing
+  control or as the target of an assignment, those "in subroutine calls" among them (LRM 9.4.2.2).
   The target of an assignment operator or an `++` / `--` reads the value it replaces (LRM 11.4.1,
   11.4.2), and an `inout` or `ref` actual is read too, so each is listed
   ([language_conformance.md](language_conformance.md)).
@@ -598,19 +607,19 @@ so what the order costs, in time and in bytes, follows how many effects came due
 ### A deferred body runs on no thread
 
 **A deferred body that evaluates what the source wrote runs on no thread, in what it took where it
-was made.** A `$strobe`'s arguments, a concurrent assertion's tick, a clocking block's sample of an
-input skewed by a delay and the settling of its output at the end of a pass, and a covergroup
-sampled under `strobe` run code of the design once their region runs them, with no process running,
-and that code asks what a process's code asks: which generator it draws from, whether its thread may
-schedule past a function's return, which disable targets it is inside, which foreign calls. The
-standard names no thread for any of them, so each runs on no thread, as a static initializer does
-(LRM 18.14.1): no initial or always procedure created it, it belongs to no program,
-`process::self()` answers null and `disable fork` ends nothing. What it runs in -- the procedure,
-the seeds and the region set an execution of no lineage started where it was made would take, and a
-generator what made it hands over -- is taken there and captured by the body, as an asynchronous
-runtime's callback captures the context it was scheduled in and runs inside it, and the body opens
-by entering it until the effect running it returns. A nonblocking update applies values already
-evaluated and takes none of this, so no effect grows.
+was made.** A `$strobe`'s arguments, a tick of a concurrent assertion in procedural code, the
+settling of a clocking block's output at the end of a pass, and a covergroup sampled under `strobe`
+run code of the design once their region runs them, with no process running, and that code asks what
+a process's code asks: which generator it draws from, whether its thread may schedule past a
+function's return, which disable targets it is inside, which foreign calls. The standard names no
+thread for any of them, so each runs on no thread, as a static initializer does (LRM 18.14.1): no
+initial or always procedure created it, it belongs to no program, `process::self()` answers null and
+`disable fork` ends nothing. What it runs in -- the procedure, the seeds and the region set an
+execution of no lineage started where it was made would take, and a generator what made it hands
+over -- is taken there and captured by the body, as an asynchronous runtime's callback captures the
+context it was scheduled in and runs inside it, and the body opens by entering it until the effect
+running it returns. A nonblocking update applies values already evaluated and takes none of this, so
+no effect grows.
 
 What is handed over to run where no thread runs it -- this body, and the executions of no lineage
 below, the wait of an update due on an event and a deferred or concurrent assertion's action --

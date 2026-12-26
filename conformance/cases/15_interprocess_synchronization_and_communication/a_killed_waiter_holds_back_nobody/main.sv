@@ -40,8 +40,8 @@ module Top;
       #2 s.put(1);
     join
 
-    // A semaphore waiter killed while another waits behind it, with the keys
-    // the one behind needs already there.
+    // A semaphore waiter killed while another waits behind it, with the key
+    // the one behind needs returned in between.
     fork
       begin
         fork
@@ -51,10 +51,10 @@ module Top;
         disable fork;
       end
       begin
-        #1 s.put(1);
-        s.get(1);
+        #1 s.get(1);
         sem_behind = $time;
       end
+      #2 s.put(1);
     join
 
     // A mailbox get killed before a message arrives.

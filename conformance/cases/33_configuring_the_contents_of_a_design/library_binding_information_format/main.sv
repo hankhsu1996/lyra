@@ -9,10 +9,12 @@
 // prints the same text whatever its parameters are set to and wherever in
 // the hierarchy it stands, two cells of one name in two libraries print
 // different text, and a task, a named block or a generate block inside a
-// module prints that module's. An argument is required for every % of a
-// format string but %m, %l and %% (LRM 21.2.1.2), so %l leaves the arguments
-// to the specifications around it, in a format string known only when it is
-// formatted (LRM 21.3.3) as in a literal one.
+// module prints that module's. A module declared inside another (LRM 23.4) has
+// instances of its own, and the cell name is the name of the design element
+// (LRM 33.2.1), so it prints its own name. An argument is required for every %
+// of a format string but %m, %l and %% (LRM 21.2.1.2), so %l leaves the
+// arguments to the specifications around it, in a format string known only when
+// it is formatted (LRM 21.3.3) as in a literal one.
 module Top;
   string at_top = "unset";
   string upper_case = "unset";
@@ -26,6 +28,12 @@ module Top;
   Same from_lib2 ();
   Sized #(.Width(1)) narrow ();
   Sized #(.Width(9)) wide ();
+
+  module Nested;
+    string binding = "unset";
+    initial binding = $sformatf("%l");
+  endmodule
+  Nested nested ();
 
   function automatic string stamp();
     return $sformatf("%l");
@@ -73,6 +81,8 @@ module Top;
       $fatal(1, "narrow printed %s, expected lib1.Sized", narrow.binding);
     if (wide.binding != "lib1.Sized")
       $fatal(1, "wide printed %s, expected lib1.Sized", wide.binding);
+    if (nested.binding != "work.Nested")
+      $fatal(1, "nested printed %s, expected work.Nested", nested.binding);
     $display("All checks passed");
   end
 endmodule

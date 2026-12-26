@@ -10,7 +10,6 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <string_view>
 #include <tuple>
 #include <utility>
 #include <variant>
@@ -22,6 +21,7 @@
 #include "lyra/diag/diag_code.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
+#include "lyra/hir/operands.hpp"
 #include "lyra/hir/primary.hpp"
 #include "lyra/hir/type.hpp"
 #include "lyra/lowering/hir_to_mir/access_path.hpp"
@@ -63,16 +63,6 @@ namespace {
 // What an empty argument contributes to the text (LRM 21.2.1).
 auto EmptyArgumentItem() -> RuntimePrintItem {
   return RuntimePrintLiteral{.text = " "};
-}
-
-// The text the unpacked array of bytes `array` prints as under %s, which is
-// what a packed value holding its characters prints as (LRM 21.2.1.7).
-auto BuildStringConversionText(
-    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId array)
-    -> mir::Expr {
-  return mir::MakeBuiltinCall(
-      unit, block.Body(), support::BuiltinFn::kStringConversionText,
-      std::nullopt, {CharactersOf(unit, block, array)}, unit.builtins.string);
 }
 
 // A format specification as the machine integers it is built from, in the
@@ -473,14 +463,15 @@ auto BuildPrintValueItem(
 
   // %s formats by operand type (LRM 21.2.1.7): a String and a packed value
   // each format directly, without building a string value. An unpacked array
-  // of bytes reads as the text its characters print as, as a packed value
-  // holding them does, under %s and with no format specification alike (LRM
-  // 21.2.1.1); its assignment pattern is its type's.
+  // of bytes formats as its stream, as a packed value holding its bytes does,
+  // under %s and with no format specification alike (LRM 21.2.1.1); its
+  // assignment pattern is its type's.
   if (IsArrayOfBytes(lowerer.Owner().Unit(), lowered.type) &&
       spec.kind != value::FormatKind::kAssignmentPattern) {
-    lowered = BuildStringConversionText(
-        lowerer.Owner().Unit(), block, block.Add(std::move(lowered)));
-    spec = FormatSpec(value::FormatKind::kString, spec.modifiers);
+    return RuntimePrintValue(
+        CharactersOf(
+            lowerer.Owner().Unit(), block, block.Add(std::move(lowered))),
+        FormatSpec(value::FormatKind::kString, spec.modifiers));
   }
 
   // %u and %z write an unpacked structure or union as the integral value whose
@@ -500,13 +491,11 @@ auto BuildPrintValueItem(
 
   // A constant has one text under a conversion that reads nothing but its
   // operand, so it is stated here, by the formatter the run would have asked.
-  // An item made from text holds it as a string value does, which keeps no NUL
-  // (LRM 6.16), so a text with one stays the operand's to print.
   if (is_integral && ReadsOnlyItsOperand(spec.kind)) {
     std::optional<std::string> text = mir::FoldFormattedText(
         lowerer.Owner().Unit(), lowered,
         std::make_from_tuple<value::FormatSpec>(FormatSpecFields(spec, 0)));
-    if (text.has_value() && !text->contains('\0')) {
+    if (text.has_value()) {
       return RuntimePrintLiteral{.text = *std::move(text)};
     }
   }
@@ -536,11 +525,12 @@ auto BuildPrintValueItem(
 
 // One operand of a format string the program computes (LRM 21.3.3). Such a
 // string reaches no directive until it is parsed, so each operand carries the
-// readings its type has: an enumeration carries its value beside its declared
-// name, a radix conversion of it printing the one and `%p` the other, an
-// unpacked array of bytes its characters beside its text, an unpacked structure
-// or union %u and %z write its unformatted form beside its text, and any other
-// aggregate only the text (LRM 21.2.1.1).
+// readings its type has: an enumeration, a packed structure and a packed union
+// carry their value beside the text their type gives, an integer conversion
+// printing the one and `%p` the other (LRM 21.2.1.6), an unpacked array of
+// bytes its characters beside its text, an unpacked structure or union %u and
+// %z write its unformatted form beside its text, and any other aggregate only
+// the text (LRM 21.2.1.1).
 //
 // Each operand is named once and every use of it refers to that name, so an
 // operand used twice is evaluated once -- which is what an operand whose
@@ -585,33 +575,40 @@ auto BuildRuntimeFormatOperand(
     return block.ReadLocal(text, unit.builtins.string);
   };
 
-  // An unpacked array of bytes reads as the text its characters print as under
-  // %s, and as its pattern under %p (LRM 21.2.1.6, 21.2.1.7).
+  // An unpacked array of bytes prints as its characters under %s, and as its
+  // pattern under %p (LRM 21.2.1.6, 21.2.1.7).
   if (IsArrayOfBytes(unit, value_type)) {
     const mir::LocalId characters =
-        frame.bindings->DeclareAnonymous(unit.builtins.string);
+        frame.bindings->DeclareAnonymous(unit.builtins.bit_vec);
     block.AppendStmt(
         mir::LocalDeclStmt{
             .target = characters,
-            .init = block.Add(
-                BuildStringConversionText(unit, block, read_value()))});
+            .init = CharactersOf(unit, block, read_value())});
     return make_arg(
         mir::Direct{.target = support::BuiltinFn::kCharactersFormatArgMake},
         {mir::Borrow(
-             unit, block, block.ReadLocal(characters, unit.builtins.string)),
+             unit, block, block.ReadLocal(characters, unit.builtins.bit_vec)),
          mir::Borrow(unit, block, bind_text())});
   }
+
+  const auto make_patterned = [&] {
+    return make_arg(
+        mir::Direct{.target = support::BuiltinFn::kPatternedFormatArgMake},
+        {mir::Borrow(unit, block, read_value()),
+         mir::Borrow(unit, block, bind_text())});
+  };
 
   switch (PatternReadingOf(lowerer.Owner().Hir(), source.type)) {
     case PatternReading::kTheValueAnswers:
       return make_arg(
           mir::Construct{}, {mir::Borrow(unit, block, read_value())});
     case PatternReading::kTheTypeNamesTheValue:
-      return make_arg(
-          mir::Direct{.target = support::BuiltinFn::kPatternedFormatArgMake},
-          {mir::Borrow(unit, block, read_value()),
-           mir::Borrow(unit, block, bind_text())});
+      return make_patterned();
     case PatternReading::kTheTypeNamesItsMembers: {
+      // A packed structure or union is an integral value (LRM 7.2.1), which
+      // every integer conversion prints.
+      if (unit.types.Get(value_type).IsIntegral()) return make_patterned();
+
       // An unpacked structure or union %u and %z write carries its members'
       // unformatted form beside its text (LRM 21.2.1.1). Which conversion reads
       // it is known only at run time, so whether every member was read rides
@@ -713,25 +710,6 @@ auto FailFormatParse(
   std::unreachable();
 }
 
-struct LiteralFormatStringRef {
-  std::string_view text;
-  source::SpanId span;
-};
-
-// A string literal the source wrote, which in a display list is a format
-// string (LRM 21.2.1). A string constant the front end settled is a value, and
-// is not one.
-auto TryGetHirStringLiteral(
-    const base::Arena<hir::Expr, hir::ExprId>& exprs, hir::ExprId expr_id)
-    -> std::optional<LiteralFormatStringRef> {
-  const auto& expr = exprs.Get(expr_id);
-  const auto* primary = std::get_if<hir::PrimaryExpr>(&expr.data);
-  if (primary == nullptr) return std::nullopt;
-  const auto* sl = std::get_if<hir::StringLiteral>(&primary->data);
-  if (sl == nullptr) return std::nullopt;
-  return LiteralFormatStringRef{.text = sl->value, .span = expr.span};
-}
-
 // LRM 21.2.1.3: a %t directive scales by the enclosing scope's time unit, known
 // only at lowering -- so its power is materialized here as the spec's sixth
 // field rather than read from the directive like the others.
@@ -821,8 +799,10 @@ auto BuildDisplayListPrintItems(
       items.push_back(EmptyArgumentItem());
       continue;
     }
-    const auto literal = TryGetHirStringLiteral(lowerer.HirExprs(), *argument);
-    if (!literal.has_value()) {
+    // A string literal in a display list is a format string (LRM 21.2.1).
+    const hir::StringLiteral* literal =
+        hir::AsStringLiteral(lowerer.HirExprs(), *argument);
+    if (literal == nullptr) {
       const hir::Type& type = lowerer.Owner().Hir().types.Get(
           lowerer.HirExprs().Get(*argument).type);
       auto item_or = BuildPrintValueItem(
@@ -835,9 +815,9 @@ auto BuildDisplayListPrintItems(
       continue;
     }
     const value::FormatParseResult parsed =
-        value::ParseFormatString(literal->text);
+        value::ParseFormatString(literal->value);
     if (parsed.error != value::FormatParseError::kNone) {
-      return FailFormatParse(parsed, literal->span);
+      return FailFormatParse(parsed, lowerer.HirExprs().Get(*argument).span);
     }
     auto formatted = LowerFormatStringItems(
         lowerer, frame, parsed, arguments, next_argument);
@@ -965,13 +945,14 @@ auto BuildFormatStringTextExpr(
         "BuildFormatStringTextExpr: the format-string slot is absent; the "
         "subroutine's argument-count policy should have rejected the call");
   }
-  const auto literal =
-      TryGetHirStringLiteral(lowerer.HirExprs(), *arguments[arg_offset]);
-  if (literal.has_value()) {
+  const hir::ExprId format = *arguments[arg_offset];
+  const hir::StringLiteral* literal =
+      hir::AsStringLiteral(lowerer.HirExprs(), format);
+  if (literal != nullptr) {
     const value::FormatParseResult parsed =
-        value::ParseFormatString(literal->text);
+        value::ParseFormatString(literal->value);
     if (parsed.error != value::FormatParseError::kNone) {
-      return FailFormatParse(parsed, literal->span);
+      return FailFormatParse(parsed, lowerer.HirExprs().Get(format).span);
     }
     const auto taken = static_cast<std::size_t>(std::ranges::count(
         parsed.directives, value::FormatDirective::Role::kValue,

@@ -172,9 +172,9 @@ struct FormatArg {
   template <typename Host>
   explicit FormatArg(const RealValue<Host>& value);
 
-  // The same operand, carrying the text its type renders it as. An enumeration
-  // is its base integral under every other conversion, so it keeps its value
-  // beside the text.
+  // The same operand, carrying the text its type renders it as. An enumeration,
+  // a packed structure and a packed union are each an integral value under
+  // every other conversion, so the operand keeps its value beside the text.
   template <IntegralValue T>
   [[nodiscard]] static auto Patterned(const T& value, const String& pattern)
       -> FormatArg;
@@ -185,13 +185,11 @@ struct FormatArg {
   // the assignment pattern too.
   [[nodiscard]] static auto Rendered(const String& pattern) -> FormatArg;
 
-  // An operand of characters, an unpacked array of bytes, which reads as `text`
-  // under the string conversion (LRM 21.2.1.7) and as the text its type
-  // renders it as under the assignment pattern (LRM 21.2.1.6), every other
-  // conversion being one the language leaves undefined for it and this
-  // refuses.
-  [[nodiscard]] static auto Characters(
-      const String& text, const String& pattern) -> FormatArg;
+  // An unpacked array of bytes, whose stream is `run`, its characters in order.
+  // It reads as them under the string conversion (LRM 21.2.1.7) and as the text
+  // its type renders it as under the assignment pattern (LRM 21.2.1.6).
+  [[nodiscard]] static auto Characters(const BitVec& run, const String& pattern)
+      -> FormatArg;
 
   // An unpacked structure or union. Under %u and %z it reads as `members`, the
   // integral value whose unformatted form is its members' (LRM 21.2.1.1), and
@@ -267,6 +265,12 @@ auto FormatArg::Record(
   arg.pattern = &pattern;
   return arg;
 }
+inline auto FormatArg::Characters(const BitVec& run, const String& pattern)
+    -> FormatArg {
+  FormatArg arg = MakeFormatArg(run);
+  arg.pattern = &pattern;
+  return arg;
+}
 inline auto FormatArg::Rendered(const String& pattern) -> FormatArg {
   FormatArg arg;
   arg.pattern = &pattern;
@@ -281,12 +285,6 @@ FormatArg::FormatArg(const RealValue<Host>& value)
 // The runtime print loop calls this once per `PrintValueItem`. Equivalent to
 // `std::format_to` for a single arg slot.
 void Format(const FormatSpec& spec, FormatArg arg, FormatContext& ctx);
-
-// LRM 21.2.1.7: the text the string conversion gives the bytes `run` holds, the
-// first most significant, as it gives a packed value holding them -- which is
-// how an unpacked array of bytes prints, its stream being its characters in
-// order.
-[[nodiscard]] auto StringConversionText(const BitVec& run) -> String;
 
 // An integral operand's text under `spec`, by code compiled once for every
 // integral type. `time_format` is read by `%t` alone.
@@ -311,6 +309,15 @@ template <>
 struct Formatter<String> {
   static void Format(
       const FormatSpec& spec, const String& value, FormatContext& ctx);
+};
+
+// The bytes of an unpacked array of them, the first most significant, which the
+// string conversion prints as it does a packed value holding them (LRM
+// 21.2.1.7).
+template <>
+struct Formatter<BitVec> {
+  static void Format(
+      const FormatSpec& spec, const BitVec& value, FormatContext& ctx);
 };
 
 // LRM 21.2.1.6: a chandle, a class handle, an interface class handle, an event
@@ -370,6 +377,9 @@ struct PrintValueItem {
   PrintValueItem(FormatArg arg, FormatSpec spec) : spec(spec), arg(arg) {
   }
   PrintValueItem(const String& value, FormatSpec spec)
+      : spec(spec), arg(MakeFormatArg(value)) {
+  }
+  PrintValueItem(const BitVec& value, FormatSpec spec)
       : spec(spec), arg(MakeFormatArg(value)) {
   }
   PrintValueItem(const UnmanagedRef& value, FormatSpec spec)

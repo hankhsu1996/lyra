@@ -140,12 +140,12 @@ auto DefaultDisableCondition(const slang::ast::Scope& scope)
     -> const slang::ast::Expression*;
 
 // The condition a disable condition the source wrote stands for: itself, or,
-// for `$inferred_disable`, the default disable condition in force at
-// `assertion_scope`, the scope the assertion stands in however deep the
-// instance whose formal it defaults, and nothing where none is in force there
-// (LRM 16.14.7).
+// for `$inferred_disable`, the default disable condition in force where the
+// sequence or property whose formal it defaults is instantiated (LRM 16.14.7),
+// found among the instances `frame` records, and nothing where none is in
+// force there.
 auto ResolveWrittenDisable(
-    const slang::ast::Scope& assertion_scope,
-    const slang::ast::Expression& written) -> const slang::ast::Expression*;
+    const WalkFrame& frame, const slang::ast::Expression& written)
+    -> const slang::ast::Expression*;
 
 }  // namespace lyra::lowering::ast_to_hir

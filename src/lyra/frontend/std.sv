@@ -14,12 +14,12 @@
 // no source type states.
 
 // The processes waiting for one kind of thing, in the order they arrived: each
-// waits until it is first and what it asks for is there, so they are served in
-// that order (LRM 15.3.3, 15.4.5). Each waiter is a process forked for the wait
-// alone, so a caller that stops waiting by any route -- killed (LRM 9.7), or
-// leaving a block disabled around the call (LRM 9.6.2) -- ends it as well.
-// Nothing in a process runs as it ends, so the list drops an ended waiter
-// wherever it is next asked who is first, and a waiter behind the first
+// waits until it is first and what it asks for is there, so those waiting are
+// served in that order (LRM 15.3.3, 15.4.5). Each waiter is a process forked
+// for the wait alone, so a caller that stops waiting by any route -- killed
+// (LRM 9.7), or leaving a block disabled around the call (LRM 9.6.2) -- ends it
+// as well. Nothing in a process runs as it ends, so the list drops an ended
+// waiter wherever it is next asked who is first, and a waiter behind the first
 // watches it end. A process waits on the object it called, so a shallow copy
 // of a `semaphore` or a `mailbox` (LRM 8.12) takes none of its waiters: each
 // keeps its lists `(* lyra_not_copied *)` and makes one where it is first
@@ -78,7 +78,11 @@ class wait_list;
   endfunction
 endclass
 
-// A `try_` form succeeds only where its waiting form would not wait.
+// A `try_` form never waits, so it takes no turn: it succeeds where what it
+// asks for is there, whoever waits (LRM 15.3.4, 15.4.4, 15.4.6). A waiting form
+// takes its turn behind whoever waits already, so none goes ahead of one that
+// arrived before it (LRM 15.3.3, 15.4.5), nor stores its message ahead of that
+// one's (LRM 15.4.3).
 class semaphore;
   local int keys;
   (* lyra_not_copied *) local wait_list getters;
@@ -106,7 +110,7 @@ class semaphore;
       $error("a 'semaphore' cannot be asked for a negative number of keys");
       return;
     end
-    if (try_get(keyCount)) return;
+    if (getting().is_empty() && try_get(keyCount)) return;
     fork
       begin
         getting().arrive();
@@ -124,7 +128,7 @@ class semaphore;
       $error("a 'semaphore' cannot be asked for a negative number of keys");
       return 0;
     end
-    if (!getting().is_empty() || keys < keyCount) return 0;
+    if (keys < keyCount) return 0;
     keys -= keyCount;
     return 1;
   endfunction
@@ -196,7 +200,7 @@ class mailbox #(type T);
   endfunction
 
   task put(T message);
-    if (try_put(message)) return;
+    if (putting().is_empty() && try_put(message)) return;
     fork
       begin
         putting().arrive();
@@ -210,15 +214,17 @@ class mailbox #(type T);
   endtask
 
   function int try_put(T message);
-    if (!putting().is_empty() || !has_room()) return 0;
+    if (!has_room()) return 0;
     add(message);
     return 1;
   endfunction
 
   task get(ref T message);
-    int taken = try_get(message);
-    if (taken < 0) report_mismatch();
-    if (taken != 0) return;
+    if (getting().is_empty()) begin
+      int taken = try_get(message);
+      if (taken < 0) report_mismatch();
+      if (taken != 0) return;
+    end
     fork
       begin
         getting().arrive();
@@ -235,7 +241,7 @@ class mailbox #(type T);
   // A message of another type than the variable's stays, answered below zero
   // (LRM 15.4.6).
   function int try_get(ref T message);
-    if (!getting().is_empty() || messages.size() == 0) return 0;
+    if (messages.size() == 0) return 0;
     if (!copy_first(message)) return -1;
     remove_first();
     return 1;

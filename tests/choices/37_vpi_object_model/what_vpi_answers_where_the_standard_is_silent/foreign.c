@@ -144,7 +144,7 @@ int ask(void) {
   if (inner == NULL) {
     Differ(&d, "Top.outer.inner is not reached");
   } else {
-    ExpectStr(&d, vpi_get_str(vpiCell, inner), "Outer", "inner's cell");
+    ExpectStr(&d, vpi_get_str(vpiCell, inner), "Inner", "inner's cell");
   }
 
   if (vpi_handle_by_name((PLI_BYTE8*)"std", NULL) != NULL)

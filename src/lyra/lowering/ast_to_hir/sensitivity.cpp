@@ -1,6 +1,7 @@
 #include "lyra/lowering/ast_to_hir/sensitivity.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <type_traits>
 #include <unordered_map>
@@ -24,6 +25,7 @@
 #include <slang/ast/expressions/CallExpression.h>
 #include <slang/ast/expressions/MiscExpressions.h>
 #include <slang/ast/statements/LoopStatements.h>
+#include <slang/ast/statements/MiscStatements.h>
 #include <slang/ast/symbols/BlockSymbols.h>
 #include <slang/ast/symbols/InstanceSymbols.h>
 #include <slang/ast/symbols/SubroutineSymbols.h>
@@ -43,16 +45,33 @@ namespace lyra::lowering::ast_to_hir {
 
 namespace {
 
+// What a text does with a declaration where it names it: reads it, assigns it,
+// or hands it to an `output` formal, which the call writes as it returns (LRM
+// 13.5).
+enum class NameUse : std::uint8_t { kRead, kAssigned, kHandedToOutput };
+
+auto IsWrite(NameUse use) -> bool {
+  switch (use) {
+    case NameUse::kRead:
+      return false;
+    case NameUse::kAssigned:
+    case NameUse::kHandedToOutput:
+      return true;
+  }
+  throw InternalError("IsWrite: unknown NameUse");
+}
+
 // One name a text reaches a declaration by: the declaration, the longest
 // static prefix the source wrote, the expression the name starts at, whether
-// the name goes on past its prefix, whether the text writes it, and when that
-// write lands.
+// the name goes on past its prefix, what the text does with it there, whether
+// it stands in an immediate assertion's action, and when a write of it lands.
 struct NameInText {
   const slang::ast::ValueSymbol* symbol = nullptr;
   const slang::ast::Expression* prefix = nullptr;
   const slang::ast::Expression* start = nullptr;
   bool ends_at_prefix = false;
-  bool written = false;
+  NameUse use = NameUse::kRead;
+  bool in_action = false;
   support::WriteLands lands = support::WriteLands::kAsTheBodyRuns;
 };
 
@@ -82,12 +101,14 @@ auto IsThroughHandle(const slang::ast::MemberAccessExpression& access) -> bool {
 // everything else is read. An argument a call leaves to its default is the
 // callee's code, evaluated where the callee is declared (LRM 13.5.3), so it is
 // no text of the node's and counts for neither, and nor does a timing control's
-// own expression (LRM 9.2.2.2.1 c) or what runs apart from the statement: a
-// concurrent assertion, a deferred assertion's action, and the reads of an
-// immediate assertion's action. Every name counts wherever the text has it, so
+// own expression (LRM 9.2.2.2.1 c) or a concurrent assertion, which runs apart
+// from the statement holding it. Every name counts wherever the text has it, so
 // a branch that a value the body is built with never takes still counts, and so
-// does a select that value puts past its value's end. A call is kept wherever a
-// name would count, one in an immediate assertion's action marked so.
+// does a select that value puts past its value's end. A name or a call in an
+// immediate assertion's action is marked so. The call a deferred assertion's
+// action is runs apart from the node, so it is no call the node makes and what
+// it writes through a reference is no write of the node's, while its arguments
+// are evaluated as the assertion is (LRM 16.4).
 class TextCollector : public slang::ast::ASTVisitor<
                           TextCollector, slang::ast::VisitFlags::AllGood> {
  public:
@@ -111,21 +132,21 @@ class TextCollector : public slang::ast::ASTVisitor<
       const auto* access = elem.as_if<slang::ast::MemberAccessExpression>();
       through_a_handle |= access != nullptr && IsThroughHandle(*access);
     }
-    const bool written = writing_ && !through_a_handle;
     const slang::ast::Expression* prefix =
         PrefixAsWritten(path, *eval_context_);
-    if (prefix != nullptr && (written || !in_action_)) {
+    if (prefix != nullptr) {
       names_->push_back(
           NameInText{
               .symbol = path.rootSymbol(),
               .prefix = prefix,
               .start = path.rootExpr,
               .ends_at_prefix = path.fullExpr == prefix,
-              .written = written,
+              .use = through_a_handle ? NameUse::kRead : use_,
+              .in_action = in_action_,
               .lands = nonblocking_ ? support::WriteLands::kInTheNbaRegion
                                     : support::WriteLands::kAsTheBodyRuns});
     }
-    const bool outer_writing = std::exchange(writing_, false);
+    const NameUse outer_use = std::exchange(use_, NameUse::kRead);
     const bool outer_nonblocking = std::exchange(nonblocking_, false);
     for (const slang::ast::Expression& elem : path) {
       if (const auto* select =
@@ -145,13 +166,13 @@ class TextCollector : public slang::ast::ASTVisitor<
         elem.visit(*this);
       }
     }
-    writing_ = outer_writing;
+    use_ = outer_use;
     nonblocking_ = outer_nonblocking;
   }
 
   void handle(const slang::ast::AssignmentExpression& assign) {
     if (assign.isLValueArg()) {
-      Write(assign.left());
+      Write(assign.left(), NameUse::kHandedToOutput);
       return;
     }
     // A nonblocking assignment's update lands in the NBA region (LRM 10.4.2),
@@ -160,7 +181,7 @@ class TextCollector : public slang::ast::ASTVisitor<
     if (assign.isCompound()) {
       ReadAndWrite(assign.left());
     } else {
-      Write(assign.left());
+      Write(assign.left(), NameUse::kAssigned);
     }
     nonblocking_ = outer;
     assign.right().visit(*this);
@@ -213,6 +234,16 @@ class TextCollector : public slang::ast::ASTVisitor<
     }
   }
 
+  // A call made apart from the node, whose arguments are evaluated as the node
+  // runs: it reads them and does nothing else here.
+  void ReadActualsOf(const slang::ast::CallExpression& call) {
+    call.visitExprsNoArgs(*this);
+    const auto args = call.arguments();
+    for (std::size_t i = 0; i < args.size(); ++i) {
+      if (!OmitsArgument(call, i)) args[i]->visit(*this);
+    }
+  }
+
   // What a call does to `actual`, the place or the value it binds to a formal
   // of `direction` (LRM 13.5): reads what an input or a `const ref` is handed,
   // writes the place an `output` names, and reads and writes the one an
@@ -225,7 +256,7 @@ class TextCollector : public slang::ast::ASTVisitor<
         actual.visit(*this);
         return;
       case hir::ParamDirection::kOutput:
-        Write(actual);
+        Write(actual, NameUse::kHandedToOutput);
         return;
       case hir::ParamDirection::kInOut:
       case hir::ParamDirection::kRef:
@@ -287,29 +318,36 @@ class TextCollector : public slang::ast::ASTVisitor<
     }
   }
 
-  // A deferred assertion's action runs in a later region (LRM 16.4), apart
-  // from the statement that holds it.
+  // A deferred assertion's action is nothing, or one call with no `output` or
+  // `inout` argument, made in a later region (LRM 16.4).
   void handle(const slang::ast::ImmediateAssertionStatement& stmt) {
     stmt.cond.visit(*this);
-    if (stmt.isDeferred) return;
     const bool outer = std::exchange(in_action_, true);
-    if (stmt.ifTrue != nullptr) stmt.ifTrue->visit(*this);
-    if (stmt.ifFalse != nullptr) stmt.ifFalse->visit(*this);
+    for (const slang::ast::Statement* action : {stmt.ifTrue, stmt.ifFalse}) {
+      if (action == nullptr) continue;
+      if (!stmt.isDeferred) {
+        action->visit(*this);
+      } else if (
+          const auto* made_later =
+              action->as_if<slang::ast::ExpressionStatement>()) {
+        ReadActualsOf(made_later->expr.as<slang::ast::CallExpression>());
+      }
+    }
     in_action_ = outer;
   }
 
  private:
-  void Write(const slang::ast::Expression& target) {
-    const bool outer = std::exchange(writing_, true);
+  void Write(const slang::ast::Expression& target, NameUse use) {
+    const NameUse outer = std::exchange(use_, use);
     target.visit(*this);
-    writing_ = outer;
+    use_ = outer;
   }
 
   // A place the text both reads and writes: what a compound assignment or an
   // `++` / `--` replaces, and what an `inout` or by-reference argument hands
   // the callee (LRM 13.5).
   void ReadAndWrite(const slang::ast::Expression& target) {
-    Write(target);
+    Write(target, NameUse::kAssigned);
     target.visit(*this);
   }
 
@@ -364,7 +402,7 @@ class TextCollector : public slang::ast::ASTVisitor<
   std::vector<NameInText>* names_;
   std::vector<CallMade>* calls_;
   std::unordered_set<const slang::ast::CallExpression*> calls_kept_;
-  bool writing_ = false;
+  NameUse use_ = NameUse::kRead;
   bool nonblocking_ = false;
   bool in_action_ = false;
 };
@@ -542,24 +580,44 @@ auto AccessesOf(std::span<const NameInText> names, const Keep& kept)
   return out;
 }
 
-// What the text `collect` hands a collector reads and writes of the state there
-// before the node it is in runs, given what that node declares, settled
-// against the scope around `containing_symbol`, and the calls it makes.
+// The names a text holds and the calls it makes.
+struct TextContents {
+  std::vector<NameInText> names;
+  std::vector<CallMade> calls;
+};
+
+// What the text `collect` hands a collector names of the state there before the
+// node it is in runs, given what that node declares, settled against the scope
+// around `containing_symbol`, and the calls it makes.
+template <typename Collect>
+auto ContentsCollected(
+    const slang::ast::Symbol& containing_symbol,
+    const NodeDeclarations& declarations, Collect collect) -> TextContents {
+  slang::ast::EvalContext eval_context(containing_symbol);
+  TextContents contents;
+  TextCollector collector(eval_context, contents.names, contents.calls);
+  collect(collector);
+  std::erase_if(contents.names, [&](const NameInText& name) {
+    return !IsStateOutside(*name.symbol, declarations);
+  });
+  return contents;
+}
+
+// What that text reads and writes of that state, and the calls it makes. An
+// immediate assertion's action reads nothing here, its expressions adding
+// nothing to the list these reads make (LRM 9.2.2.2.1).
 template <typename Collect>
 auto AccessesCollected(
     const slang::ast::Symbol& containing_symbol,
     const NodeDeclarations& declarations, Collect collect) -> NodeAccesses {
-  slang::ast::EvalContext eval_context(containing_symbol);
-  std::vector<NameInText> names;
-  std::vector<CallMade> calls;
-  TextCollector collector(eval_context, names, calls);
-  collect(collector);
-  std::erase_if(names, [&](const NameInText& name) {
-    return !IsStateOutside(*name.symbol, declarations);
+  auto [names, calls] =
+      ContentsCollected(containing_symbol, declarations, collect);
+  std::erase_if(names, [](const NameInText& name) {
+    return name.in_action && !IsWrite(name.use);
   });
   NodeAccesses accesses{
       .reads = AccessesOf(
-          names, [](const NameInText& name) { return !name.written; }),
+          names, [](const NameInText& name) { return !IsWrite(name.use); }),
       .writes = {},
       .calls = std::move(calls)};
   for (const support::WriteLands lands :
@@ -572,7 +630,7 @@ auto AccessesCollected(
               .lands = lands,
               .reach = reach,
               .parts = AccessesOf(names, [&](const NameInText& name) {
-                return name.written && name.lands == lands &&
+                return IsWrite(name.use) && name.lands == lands &&
                        WriteReachOf(name) == reach;
               })});
     }
@@ -664,9 +722,18 @@ class LoopControlCollector
   std::unordered_set<const slang::ast::Symbol*> named_outside_;
 };
 
-}  // namespace
-
-namespace {
+// Whether an `@*` over a statement lists a name it uses this way: every one it
+// has but the target of an assignment (LRM 9.4.2.2).
+auto IsListedImplicitly(NameUse use) -> bool {
+  switch (use) {
+    case NameUse::kRead:
+    case NameUse::kHandedToOutput:
+      return true;
+    case NameUse::kAssigned:
+      return false;
+  }
+  throw InternalError("IsListedImplicitly: unknown NameUse");
+}
 
 // Every static variable a scope `declarations` names declares, each whole.
 auto StaticsIn(const NodeDeclarations& declarations)
@@ -766,16 +833,17 @@ auto SensitivityAnalyzer::AnalyzeImplicitEventList(
       it != statement_cache_.end()) {
     return it->second;
   }
-  std::vector<AccessedPart> reads =
-      AccessesOfNode(containing_symbol, stmt, DeclarationsOf(stmt)).reads;
-  LoopControlCollector collector;
-  stmt.visit(collector);
+  const TextContents contents = ContentsCollected(
+      containing_symbol, DeclarationsOf(stmt),
+      [&](TextCollector& collector) { stmt.visit(collector); });
+  LoopControlCollector loops;
+  stmt.visit(loops);
   const std::unordered_set<const slang::ast::Symbol*> left_out =
-      collector.OnlyLoopControls();
-  std::erase_if(reads, [&](const AccessedPart& read) {
-    return left_out.contains(read.symbol);
-  });
-  auto [inserted_it, _] = statement_cache_.emplace(&stmt, std::move(reads));
+      loops.OnlyLoopControls();
+  auto [inserted_it, _] = statement_cache_.emplace(
+      &stmt, AccessesOf(contents.names, [&](const NameInText& name) {
+        return IsListedImplicitly(name.use) && !left_out.contains(name.symbol);
+      }));
   return inserted_it->second;
 }
 

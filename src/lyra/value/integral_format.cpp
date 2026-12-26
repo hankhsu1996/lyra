@@ -313,6 +313,16 @@ auto AutoWidthFor(FormatKind kind, const ConstIntegralView& value)
   std::unreachable();
 }
 
+// LRM 21.2.1.7: each byte of the value is the character of its code, the most
+// significant first, a zero one after the first character among them. The
+// leading zeros are never printed, which are what a string shorter than its
+// integral leaves on the left (LRM 5.9).
+auto FormatStringBody(const ConstIntegralView& value) -> std::string {
+  std::string out = BytesOf(value);
+  out.erase(0, out.find_first_not_of('\0'));
+  return out;
+}
+
 }  // namespace
 
 auto ShiftDecimalPoint(
@@ -383,13 +393,6 @@ auto UnformattedBytes(const ConstIntegralView& value, StateDomain domain)
         break;
     }
   }
-  return out;
-}
-
-auto FormatStringBody(const ConstIntegralView& value) -> std::string {
-  std::string out = BytesOf(value);
-  out.erase(0, out.find_first_not_of('\0'));
-  std::ranges::replace(out, '\0', ' ');
   return out;
 }
 

@@ -13,6 +13,8 @@
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/hir/expr.hpp"
 #include "lyra/hir/expr_id.hpp"
+#include "lyra/hir/operands.hpp"
+#include "lyra/hir/primary.hpp"
 #include "lyra/hir/procedural_body.hpp"
 #include "lyra/lowering/hir_to_mir/block_builder.hpp"
 #include "lyra/lowering/hir_to_mir/call_operands.hpp"
@@ -34,7 +36,6 @@
 #include "lyra/mir/type.hpp"
 #include "lyra/mir/value_parts.hpp"
 #include "lyra/support/builtin_fn.hpp"
-#include "lyra/support/library_decl.hpp"
 #include "lyra/support/system_subroutine.hpp"
 
 namespace lyra::lowering::hir_to_mir {
@@ -67,45 +68,39 @@ auto ScanCompletionComponents(
   return components;
 }
 
-// LRM 21.3.4.3 permits string, integral, or an unpacked array of byte of any
-// kind as the `$sscanf` source, each read as the text it holds, so the parser
-// only has to handle one shape. An array reads as every character it holds, a
-// zero byte among them, whose meaning the scan decides; an integral value as
-// the string it converts to (LRM 6.16).
-auto TextOfSource(
-    const UnitLowerer& unit_lowerer, WalkFrame frame, mir::TypeId source_type,
-    mir::ExprId source_id) -> mir::ExprId {
-  const mir::CompilationUnit& unit = unit_lowerer.Unit();
-  mir::Builder block = frame.Builder();
-  const mir::ExprId text =
-      unit.types.Get(source_type).IsIntegral()
-          ? ConvertToType(unit, block, source_id, unit.builtins.string)
-          : source_id;
-  return ConvertToType(unit, block, text, unit.builtins.byte_string);
+// The format argument the scan binds. A literal is its characters, a zero one
+// among them, which `$sscanf` counts as white space (LRM 5.9, 21.3.4.3(a)); any
+// other argument is the value it evaluates to.
+auto LowerFormatArgument(
+    ProcessLowerer& process, const WalkFrame& frame, hir::ExprId argument)
+    -> diag::Result<mir::Expr> {
+  const auto& exprs = process.HirBody().exprs;
+  if (const hir::StringLiteral* literal =
+          hir::AsStringLiteral(exprs, argument)) {
+    return BuildTextExpr(
+        process.Owner().Unit(), frame.Builder(), literal->value);
+  }
+  return process.LowerExpr(exprs.Get(argument), frame);
 }
 
-// LRM 21.3.4.3 permits string or integral as the format argument, and the
-// front end admits an unpacked array of bytes too, which reads as the format
-// string $sformat takes from one does (LRM 21.3.3); each form but a string is
-// lifted to string.
-auto LiftStringFormat(
-    const UnitLowerer& unit_lowerer, WalkFrame frame, mir::TypeId format_type,
-    mir::ExprId format_id) -> mir::ExprId {
-  const auto& t = unit_lowerer.Unit().types.Get(format_type);
-  if (t.IsDeclaredBy(support::LibraryDecl::kString)) return format_id;
-  if (!t.IsIntegral() && !IsArrayOfBytes(unit_lowerer.Unit(), format_type)) {
-    throw InternalError(
-        "LiftStringFormat: a scan format reached lowering that is not string, "
-        "integral, or an unpacked array of byte");
-  }
-  return frame.Builder().Add(BuildValueConversion(
-      unit_lowerer.Unit(), frame.Builder(), format_id,
-      unit_lowerer.Unit().builtins.string));
+// The text the scan reads the format `format` as. LRM 21.3.4.3 permits a string
+// or an integral value, and the front end admits an unpacked array of bytes
+// too, which reads as the format string $sformat takes from one does (LRM
+// 21.3.3). A variable of either kind is read as the string it converts to,
+// which drops the zero bytes that pad a shorter text (LRM 6.16).
+auto TextOfFormat(
+    const mir::CompilationUnit& unit, mir::Builder block, mir::ExprId format)
+    -> mir::ExprId {
+  const mir::TypeId text = unit.builtins.byte_string;
+  if (block.Get(format).type == text) return format;
+  return ConvertToType(
+      unit, block, ConvertToType(unit, block, format, unit.builtins.string),
+      text);
 }
 
 // LRM 21.3.4.3: a source or format that contains x or z makes the call answer
-// -1 and convert nothing. The test is on the operand as written, since the lift
-// to string silently drops the unknown bits. An operand whose type holds no
+// -1 and convert nothing. The test is on the operand as written, since reading
+// it as text silently drops the unknown bits. An operand whose type holds no
 // unknown bit, a `string` among them, is known by that type and is asked
 // nothing.
 auto EmitScanOperandsKnown(
@@ -179,8 +174,7 @@ auto LowerScanSystemSubroutineCall(
       mir::LocalDeclStmt{
           .target = source_var, .init = body.Add(*std::move(raw_source_or))});
 
-  auto format_or =
-      process.LowerExpr(hir_proc.exprs.Get(operands[1]), step_frame);
+  auto format_or = LowerFormatArgument(process, step_frame, operands[1]);
   if (!format_or) return std::unexpected(std::move(format_or.error()));
   const mir::TypeId format_type = format_or->type;
   const mir::LocalId format_var =
@@ -239,13 +233,17 @@ auto LowerScanSystemSubroutineCall(
     parse_fn = mir::Direct{
         .target = support::BuiltinFn::kScanString,
         .type_arguments = target_types};
-    source_id = TextOfSource(
-        unit_lowerer, scan_frame, raw_source_type,
-        scan_body_builder.ReadLocal(source_var, raw_source_type));
+    // A string, an integral value or an unpacked array of bytes is read as
+    // every character it holds, a zero byte among them, whose meaning the scan
+    // decides.
+    source_id = ConvertToType(
+        unit, scan_body_builder,
+        scan_body_builder.ReadLocal(source_var, raw_source_type),
+        unit.builtins.byte_string);
   }
 
-  const mir::ExprId format_id = LiftStringFormat(
-      unit_lowerer, scan_frame, format_type,
+  const mir::ExprId format_id = TextOfFormat(
+      unit, scan_body_builder,
       scan_body_builder.ReadLocal(format_var, format_type));
 
   // The hierarchical name a `%m` reads and the time scale a `%t` reads its

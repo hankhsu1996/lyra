@@ -179,10 +179,11 @@ drivers. The walk is parent-first, and the design root runs every package's and 
 initializers first, each such unit's entry running those of the units it reads first, so an
 initializer that reads another unit's cell reaches it initialized (LRM 26.2); then the initializers
 of every run-time class's static properties, each after those of the run-time classes it extends and
-otherwise in the order the run made them; then the top instances'. The standard orders no static
-initializer against another (LRM 10.5), so this order is Lyra's, and it lets a class's initializer
-read a package's variable or a static property its class inherits, and an instance's initializer
-read a static property of a class it declares, each seeing the value its declaration assigns.
+those its bodies name, as [`lifetime.md`](lifetime.md) says, and otherwise in the order the run made
+them; then the top instances'. The standard orders no static initializer against another (LRM 10.5),
+so this order is Lyra's, and it lets a class's initializer read a package's variable or a static
+property its class inherits, and an instance's initializer read a static property of a class it
+declares, each seeing the value its declaration assigns.
 
 ### Activate
 

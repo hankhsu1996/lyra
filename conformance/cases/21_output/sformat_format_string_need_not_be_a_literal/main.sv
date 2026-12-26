@@ -4,8 +4,25 @@
 // compiled. Supplying more arguments than the format has conversions is not
 // fatal either: the surplus goes unused and execution continues
 // (LRM 21.3.3). An argument is an expression the call evaluates once, whatever
-// the format turns out to ask of it.
+// the format turns out to ask of it. The integer conversions read a packed
+// structure or union as the integral value it is (LRM 21.2.1.1), and %p as its
+// assignment pattern (LRM 21.2.1.6).
 module Top;
+  typedef struct packed {
+    logic [3:0] high;
+    logic [7:0] low;
+  } pair_t;
+  typedef union packed {
+    bit [7:0]      whole;
+    bit [1:0][3:0] halves;
+  } view_t;
+
+  pair_t pair;
+  view_t view;
+  string from_packed_aggregates;
+  string from_a_packed_pattern;
+  string packed_pattern;
+
   string format_text;
   byte format_bytes[0:3];
   int count;
@@ -45,6 +62,14 @@ module Top;
     format_text = "only=%0d";
     $sformat(with_surplus_arguments, format_text, count, count);
 
+    pair = 12'h241;
+    view = 8'h42;
+    format_text = "%0d %h %b %s";
+    $sformat(from_packed_aggregates, format_text, pair, pair, view, view);
+    format_text = "%p";
+    $sformat(from_a_packed_pattern, format_text, pair);
+    packed_pattern = $sformatf("%p", pair);
+
     format_text = "%0d";
     $sformat(from_a_called_argument, format_text, Counted());
   end
@@ -65,6 +90,12 @@ module Top;
     if (with_surplus_arguments != "only=42")
       $fatal(1, "a surplus argument gave '%s', expected only=42",
              with_surplus_arguments);
+    if (from_packed_aggregates != "577 241 01000010 B")
+      $fatal(1, "packed aggregates gave '%s', expected '577 241 01000010 B'",
+             from_packed_aggregates);
+    if (from_a_packed_pattern != packed_pattern)
+      $fatal(1, "a computed %%p gave '%s' where a literal one gives '%s'",
+             from_a_packed_pattern, packed_pattern);
     if (evaluations != 1)
       $fatal(1, "an argument was evaluated %0d times, expected 1", evaluations);
     if (from_a_called_argument != "1")

@@ -11,9 +11,9 @@
 //   Lyra reads none, so a module answers no delay mode and an undefined decay
 //   time, without an error.
 // - Lyra reads no configuration (LRM 33.4), so a module answers no
-//   configuration, the cell its text lies in as its cell -- a module declared
-//   inside another lies in that one's, as `%l` prints it (LRM 33.7) -- and
-//   `work`, the library of what the command line names, as its library.
+//   configuration, the name of its design element as its cell, as `%l` prints
+//   it (LRM 33.7), and `work`, the library of what the command line names, as
+//   its library.
 // - A scope whose identifier is escaped answers its name as a hierarchical
 //   name writes it, the backslash and the space ending it included (LRM
 //   5.6.1, 23.6), a subroutine imported from C and a clocking block as much

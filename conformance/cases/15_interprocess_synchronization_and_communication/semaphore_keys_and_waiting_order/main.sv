@@ -3,8 +3,9 @@
 // (15.3.2), get() takes keys or waits for them, and its waiters are served in
 // the order they arrived (15.3.3), so one asking for more at the head holds back
 // a later one asking for fewer. try_get() takes keys where as many are
-// available and answers 0 where they are not (15.3.4). It is a class, so
-// another class can extend it (15.2).
+// available and answers 0 where they are not (15.3.4), and never waits, so a
+// waiter for more keys than there are keeps it from none of them. It is a class,
+// so another class can extend it (15.2).
 class Pool extends semaphore;
   int handed_out;
   function new(int keys);
@@ -19,7 +20,11 @@ endclass
 module Top;
   semaphore s;
   semaphore debt;
+  semaphore short_of_two;
   Pool pool;
+  int try_beside = 0;
+  int try_spent = -1;
+  time two_got = 0;
   time big_got = 0;
   time small_got = 0;
   int got_order[$];
@@ -33,8 +38,19 @@ module Top;
     s = new;
     debt = new(-2);
     pool = new(0);
+    short_of_two = new(1);
     try_first = s.try_get();
     fork
+      begin
+        short_of_two.get(2);
+        two_got = $time;
+      end
+      begin
+        #1 try_beside = short_of_two.try_get(1);
+        try_spent = short_of_two.try_get(1);
+        #1 short_of_two.put(1);
+        #1 short_of_two.put(1);
+      end
       begin
         s.get(2);
         big_got = $time;
@@ -77,6 +93,14 @@ module Top;
     if (try_after !== 0)
       $fatal(1, "try_get on a bucket emptied by its waiters answered %0d, expected 0",
              try_after);
+    if (try_beside <= 0)
+      $fatal(1, "try_get of the one key there answered %0d beside a waiter for two, expected a positive value",
+             try_beside);
+    if (try_spent !== 0)
+      $fatal(1, "try_get of a key already taken answered %0d, expected 0",
+             try_spent);
+    if (two_got !== 3)
+      $fatal(1, "the waiter for two got them at %0t, expected 3", two_got);
     if (debt_try !== 0)
       $fatal(1, "try_get below zero keys answered %0d, expected 0", debt_try);
     if (debt_got !== 0)

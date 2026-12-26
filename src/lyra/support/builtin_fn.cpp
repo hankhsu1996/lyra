@@ -1675,11 +1675,6 @@ auto RuntimeEntryOf(BuiltinFn id) -> RuntimeEntry {
           .declaration = StaticFactory{"Record"},
           .takes_the_location = false,
           .operands = {kNumber}};
-    case BuiltinFn::kStringConversionText:
-      return {
-          .name = "string_conversion_text",
-          .declaration = ValueFunction("StringConversionText"),
-          .takes_the_location = false};
     case BuiltinFn::kTextPrintItemMake:
       return {
           .name = "text_print_item_make",

@@ -5,9 +5,17 @@
 // left unread in the stream, so the next read entry sees it. A %s conversion
 // reads into a queue of bytes one element per character (LRM 21.3.4.3, 7.6). A
 // zero byte in a file is a character like any other there, which a string
-// destination drops (LRM 6.16) and a queue of bytes keeps (LRM 5.9).
+// destination drops (LRM 6.16) and a queue of bytes keeps (LRM 5.9), and one
+// written in a literal control string is an ordinary character, which matches
+// the next character of the file.
 module Top;
   int fd;
+
+  int across_a_matched_zero;
+  int before_the_zero;
+  int after_the_zero;
+  int at_an_unmatched_zero;
+  int unreached_by_zero;
 
   int across_codes;
   int decimal;
@@ -67,6 +75,15 @@ module Top;
     leftover = $fgetc(fd);
     $fclose(fd);
 
+    fd = $fopen("between.bin", "wb");
+    $fwrite(fd, "1%c2 34", 8'h00);
+    $fclose(fd);
+    fd = $fopen("between.bin", "rb");
+    across_a_matched_zero =
+        $fscanf(fd, "%d\0%d", before_the_zero, after_the_zero);
+    at_an_unmatched_zero = $fscanf(fd, " \0%d", unreached_by_zero);
+    $fclose(fd);
+
     fd = $fopen("zero.bin", "wb");
     $fwrite(fd, "A%cB %c", 8'h00, 8'h00);
     $fclose(fd);
@@ -113,6 +130,14 @@ module Top;
     if (leftover !== 120)
       $fatal(1, "the byte left unread was %0d, expected 120", leftover);
 
+    if (across_a_matched_zero !== 2 || before_the_zero !== 1 ||
+        after_the_zero !== 2)
+      $fatal(1, "a matched zero character gave %0d items, %0d and %0d, %s",
+             across_a_matched_zero, before_the_zero, after_the_zero,
+             "expected 2 items, 1 and 2");
+    if (at_an_unmatched_zero !== 0)
+      $fatal(1, "a zero character the file does not hold gave %0d, expected 0",
+             at_an_unmatched_zero);
     if (across_a_zero !== 2)
       $fatal(1, "two conversions across zero bytes returned %0d, expected 2",
              across_a_zero);

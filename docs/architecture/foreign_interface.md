@@ -512,9 +512,9 @@ accepted to wait silently.
   is no object.
 - **Definitions.** The delay mode and decay time directives are informative (Annex E), so a
   definition answers no delay mode and an undefined decay time. Lyra reads no configuration (LRM
-  33.4), so a definition answers none, the cell its text lies in as its cell (a module declared
-  inside another lies in that one's, as `%l` prints it, LRM 33.7), and the library its text was read
-  into (LRM 33.3), `work` where the command line names the design.
+  33.4), so a definition answers none, the name of its design element as its cell (a module declared
+  inside another answers its own, as `%l` prints it, LRM 33.2.1, 33.7), and the library its text was
+  read into (LRM 33.3), `work` where the command line names the design.
 - **Time.** Asked of no object, the time unit and the time precision are the simulation time unit,
   as LRM 38.6 says and DPI's own queries answer (Annex H.13), where LRM 37.10 detail 7 says the
   smallest precision of the modules.

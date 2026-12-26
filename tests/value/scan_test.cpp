@@ -20,7 +20,7 @@ auto ScanOf(std::string_view input, std::string_view format) {
   const TimeFormat time_format{
       .units_power = -9, .precision = 0, .suffix = "", .min_width = 20};
   return ScanString<Targets...>(
-      ByteString(std::string(input)), String::FromLiteralText(format),
+      ByteString(std::string(input)), ByteString(std::string(format)),
       String("Top"), time_format, -9, test::kWrittenAt);
 }
 
