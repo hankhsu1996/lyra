@@ -218,11 +218,16 @@ auto IsTheDesignsOwn(std::string_view mangled, std::string_view demangled)
 // type its design shaped therefore carries these; each is a few comparisons.
 // The list is what makes that a decision rather than a drift: an entry is added
 // only with the reason it has to be read where it is used.
-constexpr std::array<std::string_view, 14> kFoldedByTheWritePath = {
+constexpr std::array<std::string_view, 16> kFoldedByTheWritePath = {
     // Asked by every store of a cell or a net some change of is told, whether
     // telling it takes more than placing waits in a queue; where it does not,
     // which is nearly every write, it is all the write asks beside its compare.
     "lyra::runtime::Observable::HasObserverRecord() const",
+    // Asked by every store that changes a place with a record: whether a
+    // clocked process using it is to be told first, which is no for a place
+    // changed again before any of them ran.
+    "lyra::runtime::Observable::BeforeActedOn()",
+    "lyra::runtime::Observable::HasUsersToTell() const",
     // Asked by every write of a net, and by every store of a value that is
     // compared only once someone would be told, whether any wait is enrolled;
     // and what that question reads of a place with an observer record, the

@@ -175,6 +175,15 @@ class IntrusiveList {
     before.next = &link;
   }
 
+  // The oldest node, or null when there is none.
+  [[nodiscard]] auto Front() noexcept -> Node* {
+    return After(sentinel_);
+  }
+  // The node after `node`, one this list holds, or null when it is the last.
+  [[nodiscard]] auto Next(Node& node) noexcept -> Node* {
+    return After(node);
+  }
+
   // Takes the oldest node off the list, or null when there is none.
   auto PopFront() noexcept -> Node* {
     Link* link = sentinel_.next;
@@ -220,6 +229,10 @@ class IntrusiveList {
   // The node `link` is, which every link the ring holds but the sentinel is.
   static auto NodeOf(Link& link) noexcept -> Node& {
     return static_cast<Node&>(link);
+  }
+
+  [[nodiscard]] auto After(Link& link) noexcept -> Node* {
+    return link.next == &sentinel_ ? nullptr : &NodeOf(*link.next);
   }
 
   template <class Fn>

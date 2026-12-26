@@ -17,10 +17,10 @@ using ProcessId = base::Id<struct ProcessIdTag>;
 // `always_latch` wait, after the body, on a list the procedure states
 // (LRM 9.2.2.2.1, 9.2.2.3): what it reads, what it writes, and the function
 // calls it makes, which report what their functions read and write. An
-// `initial`, a general `always` and an `always_ff` state what they write as
-// their body runs, and the calls whose functions state theirs, for the run to
-// find what those writes wake; they state no read. A `final` runs once nothing
-// else will (LRM 9.2.3), so what it writes wakes nothing.
+// `initial`, a general `always` and an `always_ff` state the same of their
+// text, which none of their waits needs: the run orders them by it, and may
+// leave one idle at an edge. A `final` runs once nothing else will (LRM 9.2.3),
+// so what it accesses matters to no other process.
 struct InitialProcess {
   AccessSummary summary;
 

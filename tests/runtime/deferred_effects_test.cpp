@@ -189,6 +189,48 @@ TEST(DeferredEffectsTest, RunsEachInItsTurnHoweverLateItCame) {
   }
 }
 
+// Effects an effect has run next run right behind it, in their turns among
+// themselves, whichever turns the effects still to run have; those then follow
+// as they stood. One with none to add changes nothing.
+TEST(DeferredEffectsTest, RunsWhatAnEffectAddsRightBehindIt) {
+  auto log = std::make_shared<Log>();
+  EffectStorage storage;
+  DeferredEffects pass(storage);
+  DeferredEffects added(storage);
+  const std::uint64_t before = storage.TakeTurn();
+  const std::uint64_t late = storage.TakeTurn();
+  KeepProgramEffect(pass, log, 1);
+  pass.Emplace([log, &pass, &added] {
+    log->push_back(2);
+    pass.RunNext(added);
+  });
+  KeepProgramEffect(pass, log, 6);
+  pass.EmplaceInTurn(before, [log] { log->push_back(0); });
+  const std::uint64_t after = storage.TakeTurn();
+  KeepProgramEffect(added, log, 5);
+  added.EmplaceInTurn(late, [log] { log->push_back(3); });
+  added.EmplaceInTurn(after, [log] { log->push_back(4); });
+  pass.EmplaceInTurn(after, [log, &pass, &added] {
+    log->push_back(7);
+    pass.RunNext(added);
+  });
+  RunAll(pass);
+  EXPECT_EQ(*log, (Log{0, 1, 2, 3, 4, 5, 6, 7}));
+  EXPECT_TRUE(added.Empty());
+  EXPECT_TRUE(pass.Empty());
+
+  // The one adding them may be the last there is.
+  KeepProgramEffect(added, log, 9);
+  pass.Emplace([log, &pass, &added] {
+    log->push_back(8);
+    pass.RunNext(added);
+  });
+  RunAll(pass);
+  EXPECT_EQ(log->back(), 9);
+  EXPECT_TRUE(pass.Empty());
+  EXPECT_EQ(log.use_count(), 1);
+}
+
 // An effect's bytes go back once it has ended, so the next effect of its size
 // is made where it lay, whichever effects keep it: what is held follows how
 // many are pending at once, never how many times they are due at.

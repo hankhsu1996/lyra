@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <unordered_set>
 #include <vector>
@@ -47,9 +48,10 @@ class RuntimeEffects;
 //
 // What a static process writes is read into one as well, off the same
 // constants: what it writes as it runs, which orders the reactions those writes
-// reach after it (`ReactionOrder`). Only a write that lands as the process runs
-// is stated, never a nonblocking one, whose update lands in a region of its own
-// (LRM 4.4.2.4).
+// reach after it (`ReactionOrder`), a nonblocking write not among it, since its
+// update lands in a region of its own (LRM 4.4.2.4). So is everything a process
+// uses, whichever way it lands, which says when running the process again would
+// do again what it did (`ClockedProcesses`).
 class AccessReport {
  public:
   // A part of a place, as a body names one it declares or excludes.
@@ -62,6 +64,18 @@ class AccessReport {
   struct PartOfStorage {
     WrittenStorage storage;
     VariablePart part;
+  };
+
+  // What a body uses that does nothing but read storage and schedule
+  // nonblocking updates. Run again with none of it acted on, such a body
+  // schedules the same updates again.
+  struct BodyUses {
+    // Every place it reads or writes, each once, in the order of their
+    // addresses.
+    std::vector<Observable*> places;
+    // Of them, each part a nonblocking assignment writes, all of it or
+    // somewhere inside.
+    std::vector<PartOfPlace> scheduled;
   };
 
   // The one a waited evaluation (LRM 9.4.2) hands each function it calls,
@@ -108,13 +122,14 @@ class AccessReport {
   // each function its calls reach, on what each is called on. An implicit list
   // is told what each reads, and excludes the static variables each declares
   // and each part it writes all of, as it runs or as a nonblocking assignment
-  // lands; what a process writes is told each part written as the body runs.
-  // What a body states is fixed by its text and what it runs on, so one reached
-  // again on the same thing, by a cycle of calls or by another path, adds
-  // nothing, and collecting costs what the bodies reached state rather than
-  // how many paths reach them. A body reading what no wait can watch yet
-  // refuses a report that asks what it reads, and adds nothing to one that
-  // does not. A trampoline states what the body it enters does.
+  // lands, and is not told what one reached through a call in an assertion's
+  // action block reads; what a process writes is told each part written as the
+  // body runs. What a body states is fixed by its text and what it runs on, so
+  // one reached again on the same thing, by a cycle of calls or by another
+  // path, adds nothing, and collecting costs what the bodies reached state
+  // rather than how many paths reach them. A body reading what no wait can
+  // watch yet refuses a report that asks what it reads, and adds nothing to one
+  // that does not. A trampoline states what the body it enters does.
   void ReportAccesses(const abi::AccessSummary* summary, void* on);
 
   // The cells the text of a body a waited evaluation runs reads, which it
@@ -122,6 +137,13 @@ class AccessReport {
   // through a handle; or its refusal, where it reads what no wait can watch
   // yet. A trampoline states the cells of the body it enters.
   void ReportCellsRead(const abi::AccessSummary* summary, void* on);
+
+  // What the body `summary` states, run on `on`, uses with each function its
+  // calls reach, read off the same constants with nothing run. None where one
+  // of them does not state that it does nothing else, a write lands as they
+  // run, or a place they name is one that tells nobody before it changes.
+  [[nodiscard]] static auto UsesOf(const abi::AccessSummary* summary, void* on)
+      -> std::optional<BodyUses>;
 
   // Every part stated written, all of it or somewhere inside.
   [[nodiscard]] auto Written() const -> std::span<const PartOfStorage> {
@@ -228,11 +250,13 @@ class AccessReport {
     kWrites,
   };
 
-  // A body a collecting report reached, by the summary of what it accesses and
-  // what it ran on.
+  // A body a collecting report reached, by the summary of what it accesses,
+  // what it ran on, and whether through a call in an action block, since one
+  // reached so states less than one reached otherwise.
   struct Visited {
     const abi::AccessSummary* summary = nullptr;
     const void* on = nullptr;
+    bool in_action = false;
 
     auto operator==(const Visited&) const -> bool = default;
   };
@@ -241,6 +265,19 @@ class AccessReport {
   };
 
   explicit AccessReport(Purpose purpose);
+
+  // `ReportAccesses` of a body reached, where `in_action`, through a call in
+  // the action block of an immediate assertion.
+  void ReportBody(const abi::AccessSummary* summary, void* on, bool in_action);
+
+  // Adds to `uses` what the body `summary` run on `on` uses, each place as
+  // often as it is stated, and answers whether that is all there is to running
+  // it. `visited` holds the bodies calls reached already, and `steps` the steps
+  // of one part.
+  [[nodiscard]] static auto AddUses(
+      BodyUses& uses, std::unordered_set<Visited, VisitedHash>& visited,
+      std::vector<std::int64_t>& steps, const abi::AccessSummary* summary,
+      void* on) -> bool;
 
   std::vector<Trigger> reached_;
   std::vector<IntrusiveHList<WaitMembership>*> expiries_;

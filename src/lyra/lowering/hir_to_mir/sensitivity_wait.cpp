@@ -585,11 +585,11 @@ auto StateSummary(
     const ReportedCell cell = StatedCellOf(lowerer, frame, written.prefix);
     record.AddWritten(cell.storage, cell.part, written.lands, written.reach);
   }
-  for (const hir::ExprId call : summary.calls) {
-    auto entered = ResolveBodiesEntered(lowerer, frame, call);
+  for (const hir::CallMade& made : summary.calls) {
+    auto entered = ResolveBodiesEntered(lowerer, frame, made.call);
     if (!entered) return std::unexpected(std::move(entered.error()));
     for (const ResolvedCallee& callee : *entered) {
-      record.AddCall(callee);
+      record.AddCall(callee, made.in_action);
     }
   }
   return {};

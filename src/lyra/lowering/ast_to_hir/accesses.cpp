@@ -2,28 +2,24 @@
 
 #include <algorithm>
 #include <concepts>
-#include <cstddef>
 #include <expected>
 #include <iterator>
 #include <optional>
 #include <span>
 #include <utility>
-#include <variant>
 #include <vector>
 
-#include <slang/ast/ASTVisitor.h>
 #include <slang/ast/Expression.h>
 #include <slang/ast/Scope.h>
-#include <slang/ast/Statement.h>
+#include <slang/ast/SemanticFacts.h>
 #include <slang/ast/Symbol.h>
 #include <slang/ast/expressions/CallExpression.h>
+#include <slang/ast/symbols/BlockSymbols.h>
 #include <slang/ast/symbols/ClassSymbols.h>
 #include <slang/ast/symbols/SubroutineSymbols.h>
 #include <slang/ast/symbols/VariableSymbols.h>
 #include <slang/ast/types/AllTypes.h>
 
-#include "lyra/base/internal_error.hpp"
-#include "lyra/base/overloaded.hpp"
 #include "lyra/diag/diagnostic.hpp"
 #include "lyra/frontend/slang_source_span.hpp"
 #include "lyra/hir/timing.hpp"
@@ -34,7 +30,6 @@
 #include "lyra/lowering/ast_to_hir/subroutine_decl.hpp"
 #include "lyra/lowering/ast_to_hir/unit_lowerer.hpp"
 #include "lyra/source/span.hpp"
-#include "lyra/support/access_summary.hpp"
 #include "lyra/support/event_edge.hpp"
 
 namespace lyra::lowering::ast_to_hir {
@@ -55,86 +50,24 @@ namespace {
 // class or of a covergroup (LRM 9.7, 8.30, 19.8) -- has no text to analyze
 // and reads nothing a list can hold; and a construction is a reference to a
 // class object.
-auto IsListed(
-    const slang::ast::CallExpression& call,
-    const slang::ast::SubroutineSymbol& callee) -> bool {
+auto IsListed(const slang::ast::CallExpression& call) -> bool {
+  const slang::ast::SubroutineSymbol& callee =
+      *std::get<const slang::ast::SubroutineSymbol*>(call.subroutine);
   return callee.subroutineKind == slang::ast::SubroutineKind::Function &&
          !callee.flags.has(slang::ast::MethodFlags::Constructor) &&
          !IsBuiltInMethod(callee) && !IsMadeOnAnObject(call, callee);
 }
 
-// Walks what a function, a procedure or an evaluator runs for the calls an
-// implicit list follows.
-class ListedCalls : public slang::ast::ASTVisitor<
-                        ListedCalls, slang::ast::VisitFlags::AllGood> {
- public:
-  ListedCalls(ProcessLowerer& proc, WalkFrame frame)
-      : proc_(&proc), frame_(std::move(frame)) {
-  }
-
-  void handle(const slang::ast::CallExpression& call) {
-    if (failure_.has_value()) return;
-    if (const auto* const* callee =
-            std::get_if<const slang::ast::SubroutineSymbol*>(
-                &call.subroutine)) {
-      if (IsListed(call, **callee)) Add(call);
-    }
-    call.visitExprsNoArgs(*this);
-    // A default the call leaves is the callee's code, and the function
-    // evaluating it states the calls it makes.
-    const auto args = call.arguments();
-    for (std::size_t i = 0; i < args.size(); ++i) {
-      if (!OmitsArgument(call, i)) args[i]->visit(*this);
-    }
-  }
-
-  auto Take() && -> diag::Result<std::vector<hir::ExprId>> {
-    if (failure_.has_value()) return std::unexpected(*std::move(failure_));
-    return std::move(calls_);
-  }
-
- private:
-  void Add(const slang::ast::CallExpression& call) {
-    auto lowered = proc_->LowerExpr(call, frame_);
-    if (!lowered) {
-      failure_ = std::move(lowered.error());
-      return;
-    }
-    calls_.push_back(frame_.Exprs().Add(*std::move(lowered)));
-  }
-
-  ProcessLowerer* proc_;
-  WalkFrame frame_;
-  std::vector<hir::ExprId> calls_;
-  std::optional<diag::Diagnostic> failure_;
-};
-
-template <typename Node>
-auto CallsListedIn(
-    ProcessLowerer& proc, const WalkFrame& frame, const Node& code)
-    -> diag::Result<std::vector<hir::ExprId>> {
-  ListedCalls collector(proc, frame);
-  code.visit(collector);
-  return std::move(collector).Take();
-}
-
-// A construction, whose calls no implicit list follows: the list enters no
-// constructor (LRM 9.2.2.2.1), and a wait runs it.
-struct FollowsNoCalls {};
-
 // What one piece of code a wait or an implicit list asks states: what its text
-// reads and writes; the static variables of its own the list excludes however
-// a name reaches them, whoever's text reads them (LRM 9.2.2.2.1 a); and the
-// code whose calls the list follows. Every access set is built from one of
-// these, so no kind of code can state some of what a list asks and drop the
-// rest.
+// reads, writes and calls; the static variables of its own the list excludes
+// however a name reaches them, whoever's text reads them (LRM 9.2.2.2.1 a);
+// and whether it makes a call `accesses` does not have. Every access set is
+// built from one of these, so no kind of code can state some of what a list
+// asks and drop the rest.
 struct CodeAccesses {
   NodeAccesses accesses;
   std::vector<AccessedPart> declared;
-  std::variant<
-      const slang::ast::Statement*, const slang::ast::Expression*,
-      FollowsNoCalls>
-      calls_in;
+  bool leaves_out_a_call = false;
 };
 
 // The access summary `code` states: what its text reads, what it writes, the
@@ -168,24 +101,25 @@ auto AccessesStated(
   std::erase_if(*declared, [](const hir::StaticPrefix& prefix) {
     return hir::PositionsOf(prefix.part).inexact;
   });
-  auto calls = std::visit(
-      Overloaded{
-          [&](const slang::ast::Statement* body) {
-            return CallsListedIn(proc, frame, *body);
-          },
-          [&](const slang::ast::Expression* expr) {
-            return CallsListedIn(proc, frame, *expr);
-          },
-          [](FollowsNoCalls) -> diag::Result<std::vector<hir::ExprId>> {
-            return std::vector<hir::ExprId>{};
-          }},
-      code.calls_in);
-  if (!calls) return std::unexpected(std::move(calls.error()));
+  std::vector<hir::CallMade> followed;
+  bool leaves_out_a_call = code.leaves_out_a_call;
+  for (const CallMade& made : code.accesses.calls) {
+    if (!IsListed(*made.call)) {
+      leaves_out_a_call = true;
+      continue;
+    }
+    auto lowered = proc.LowerExpr(*made.call, frame);
+    if (!lowered) return std::unexpected(std::move(lowered.error()));
+    followed.push_back(
+        {.call = frame.Exprs().Add(*std::move(lowered)),
+         .in_action = made.in_action});
+  }
   return hir::AccessSummary{
       .reads = *std::move(reads),
       .writes = std::move(written),
       .declared_statics = *std::move(declared),
-      .calls = *std::move(calls),
+      .calls = std::move(followed),
+      .leaves_out_a_call = leaves_out_a_call,
       .unreportable = std::nullopt};
 }
 
@@ -202,8 +136,20 @@ auto RefusedWhenAsked(
       .writes = {},
       .declared_statics = {},
       .calls = {},
+      .leaves_out_a_call = true,
       .unreportable = hir::UnreportableAccesses{
           .why = std::move(refusal.message), .span = refusal.span}};
+}
+
+// What a procedure's text states: what it reads and writes and the static
+// variables it declares. Each function it calls states its own, wherever the
+// function is declared.
+auto CodeOfProcedure(
+    ProcessLowerer& proc, const slang::ast::ProceduralBlockSymbol& procedure)
+    -> CodeAccesses {
+  return CodeAccesses{
+      .accesses = proc.Owner().Sensitivity().AnalyzeProcedureText(procedure),
+      .declared = StaticsDeclaredIn(procedure)};
 }
 
 }  // namespace
@@ -264,8 +210,7 @@ auto AccessesOfFunctionBody(
       proc, frame,
       CodeAccesses{
           .accesses = proc.Owner().Sensitivity().AnalyzeAccesses(function),
-          .declared = StaticsDeclaredIn(function),
-          .calls_in = &function.getBody()});
+          .declared = StaticsDeclaredIn(function)});
   if (!accesses) {
     return RefusedWhenAsked(
         frame, std::move(accesses.error()),
@@ -290,9 +235,7 @@ auto AccessesOfEvaluator(
   }
   // An expression declares nothing of its own.
   auto accesses = AccessesStated(
-      proc, frame,
-      CodeAccesses{
-          .accesses = std::move(text), .declared = {}, .calls_in = &expr});
+      proc, frame, CodeAccesses{.accesses = std::move(text), .declared = {}});
   if (!accesses) {
     return RefusedWhenAsked(
         frame, std::move(accesses.error()),
@@ -306,7 +249,7 @@ auto AccessesOfConstruction(
     const slang::ast::SubroutineSymbol* constructor,
     const slang::ast::Expression* base_clause) -> hir::AccessSummary {
   // Only a wait asks a construction what it reads, and a wait leaves nothing
-  // out, so a construction states its reads alone.
+  // out and runs what is called, so a construction states its reads alone.
   NodeAccesses accesses;
   if (constructor != nullptr) {
     accesses.reads =
@@ -338,7 +281,7 @@ auto AccessesOfConstruction(
       CodeAccesses{
           .accesses = std::move(accesses),
           .declared = {},
-          .calls_in = FollowsNoCalls{}});
+          .leaves_out_a_call = true});
   if (!stated) {
     return RefusedWhenAsked(
         frame, std::move(stated.error()), frontend::PointSpanOf(cls.location));
@@ -346,57 +289,27 @@ auto AccessesOfConstruction(
   return *std::move(stated);
 }
 
-auto AccessesOfProcedure(
+auto AccessesOfImplicitListProcedure(
     ProcessLowerer& proc, WalkFrame frame,
     const slang::ast::ProceduralBlockSymbol& procedure)
     -> diag::Result<hir::AccessSummary> {
-  // The procedure states what its own text reads and writes and the static
-  // variables it declares, and each function it calls states its own once the
-  // list is collected, wherever the function is declared. What it reads may be
-  // something the front end declares with no span of its own, so a refusal of
-  // it stands at the procedure.
+  // What it reads may be something the front end declares with no span of its
+  // own, so a refusal of it stands at the procedure.
   return diag::WithFallbackSpan(
-      AccessesStated(
-          proc, frame,
-          CodeAccesses{
-              .accesses =
-                  proc.Owner().Sensitivity().AnalyzeProcedureText(procedure),
-              .declared = StaticsDeclaredIn(procedure),
-              .calls_in = &procedure.getBody()}),
+      AccessesStated(proc, frame, CodeOfProcedure(proc, procedure)),
       frame.InternSpan(frontend::PointSpanOf(procedure.location)));
 }
 
-auto WritesOfProcedure(
+auto AccessesOfProcedure(
     ProcessLowerer& proc, WalkFrame frame,
     const slang::ast::ProceduralBlockSymbol& procedure) -> hir::AccessSummary {
-  const NodeAccesses& text =
-      proc.Owner().Sensitivity().AnalyzeProcedureText(procedure);
-  // A nonblocking write lands in the NBA region (LRM 10.4.2), where no pass
-  // takes reactions in an order, and no list is collected here for it to be
-  // left out of.
-  std::vector<WriteGroup> as_run;
-  std::ranges::copy_if(
-      text.writes, std::back_inserter(as_run), [](const WriteGroup& group) {
-        switch (group.lands) {
-          case support::WriteLands::kAsTheBodyRuns:
-            return true;
-          case support::WriteLands::kInTheNbaRegion:
-            return false;
-        }
-        throw InternalError("WritesOfProcedure: unknown WriteLands");
-      });
-  auto writes = AccessesStated(
-      proc, frame,
-      CodeAccesses{
-          .accesses = NodeAccesses{.reads = {}, .writes = std::move(as_run)},
-          .declared = {},
-          .calls_in = &procedure.getBody()});
-  if (!writes) {
+  auto accesses = AccessesStated(proc, frame, CodeOfProcedure(proc, procedure));
+  if (!accesses) {
     return RefusedWhenAsked(
-        frame, std::move(writes.error()),
+        frame, std::move(accesses.error()),
         frontend::PointSpanOf(procedure.location));
   }
-  return *std::move(writes);
+  return *std::move(accesses);
 }
 
 }  // namespace lyra::lowering::ast_to_hir

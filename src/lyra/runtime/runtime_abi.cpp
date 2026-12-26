@@ -272,7 +272,7 @@ template <value::LyraValue T>
 auto OpenCellWrite(void* cell, void* out) -> void* {
   auto& variable = VariableAt<T>(cell);
   return OpenWrite::OpenIn(
-      out, variable.Quiet(), HandleTo(variable.Storage()),
+      out, variable.BeginPartialWrite(), HandleTo(variable.Storage()),
       [&] { return VariableRef<T>{variable}; });
 }
 
@@ -280,7 +280,7 @@ template <value::LyraValue T>
 auto OpenRefWrite(void* reference, void* out) -> void* {
   const ErasedReference& lent = ErasedAt(reference);
   return OpenWrite::OpenIn(
-      out, lent.Quiet(), HandleTo(*static_cast<T*>(lent.storage)),
+      out, lent.BeginPartialWrite(), HandleTo(*static_cast<T*>(lent.storage)),
       [&] { return VariableRef<T>{lent}; });
 }
 
@@ -879,7 +879,7 @@ static_assert(!OverridableSink<DriverWrite<LentLaidOut, value::LaidOutValue>>);
 template <DynamicallySized T, class Told>
 auto OpenTailRefWrite(void* reference, const Told& told, void* out) -> void* {
   const ErasedReference& lent = ErasedAt(reference);
-  return OpenWrite::OpenIn(out, lent.Quiet(), lent.storage, [&] {
+  return OpenWrite::OpenIn(out, lent.BeginPartialWrite(), lent.storage, [&] {
     return ReferenceWrite<typename LentOf<T>::Type>{lent, told};
   });
 }
@@ -887,10 +887,11 @@ auto OpenTailRefWrite(void* reference, const Told& told, void* out) -> void* {
 template <DynamicallySized T>
 auto OpenTailCellWrite(void* cell, void* out) -> void* {
   auto& variable = VariableAt<T>(cell);
-  return OpenWrite::OpenIn(out, variable.Quiet(), variable.Bytes(), [&] {
-    return CellWrite<typename LentOf<T>::Type, typename VariableOf<T>::Type>{
-        variable};
-  });
+  return OpenWrite::OpenIn(
+      out, variable.BeginPartialWrite(), variable.Bytes(), [&] {
+        return CellWrite<
+            typename LentOf<T>::Type, typename VariableOf<T>::Type>{variable};
+      });
 }
 
 }  // namespace
@@ -968,16 +969,16 @@ template <NetValue T>
 auto OpenDriverWrite(void* driver, void* out) -> void* {
   const UnresolvedNetDriver<T>& written = UnresolvedNetDriverAt<T>(driver);
   return OpenWrite::OpenIn(
-      out, written.Quiet(), HandleTo(written.MutationStorage()),
+      out, written.BeginPartialWrite(), HandleTo(written.MutationStorage()),
       [&] { return written; });
 }
 
 template <DynamicallySized T>
 auto OpenTailDriverWrite(void* driver, void* out) -> void* {
   const UnresolvedNetDriver<T>& written = UnresolvedNetDriverAt<T>(driver);
-  return OpenWrite::OpenIn(out, written.Quiet(), written.Bytes(), [&] {
-    return DriverWrite<typename LentOf<T>::Type, T>{written};
-  });
+  return OpenWrite::OpenIn(
+      out, written.BeginPartialWrite(), written.Bytes(),
+      [&] { return DriverWrite<typename LentOf<T>::Type, T>{written}; });
 }
 
 // A net of type `Net` told, as the design resolves, of a driver of the whole of

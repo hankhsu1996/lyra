@@ -5,13 +5,14 @@
 // include the record of how its body is called and its record of its kind,
 // what it accesses and where it is written, which is its own because no other
 // procedure is written where it is; where it is written is a static datum of
-// its own. Its event control waits on an edge alone, which a write finds
-// without a comparison of its own.
+// its own. What it accesses is four more: where its variable lies, the part it
+// reads, the part it writes, and the record of the two. Its event control waits
+// on an edge alone, which a write finds without a comparison of its own.
 // @each-adds: bytes,
 // @each-adds: mir.fields 1, lir.members 1,
 // @each-adds: mir.callables 2, lir.functions 3,
 // @each-adds: mir.closures 1, lir.closures 1, mir.captures 2, lir.captures 2,
-// @each-adds: mir.constants 3, lir.constants 3, mir.static data 1,
+// @each-adds: mir.constants 7, lir.constants 7, mir.static data 1,
 // @each-adds: mir.types 3, lir.types 3
 // @each-adds: mir.statements 15
 // @each-adds: hir.members read, hir.entries walked, mir.entries walked,

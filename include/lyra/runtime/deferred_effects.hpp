@@ -167,6 +167,11 @@ class DeferredEffects {
     other.latest_.first = nullptr;
   }
 
+  // The same by an effect these are running: those taken on run right behind
+  // it, in their turns among themselves and ahead of every effect still to run
+  // here, since they stand in the place of the one that takes them on.
+  void RunNext(DeferredEffects& other);
+
   // Runs every effect in its turn, each through `run`, which is handed the
   // procedure that made it and the effect to call, and ends each and gives its
   // bytes back as it leaves it, whether or not `run` raised.

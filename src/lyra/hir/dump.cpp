@@ -1127,9 +1127,13 @@ class HirDumper {
         FormatSensitivityList(summary.declared_statics));
     for (std::size_t i = 0; i < summary.calls.size(); ++i) {
       if (i != 0) out += ", ";
-      out += std::format("Expr[{}]", summary.calls[i].value);
+      out += std::format("Expr[{}]", summary.calls[i].call.value);
+      if (summary.calls[i].in_action) out += " in_action";
     }
     out += "]";
+    if (summary.leaves_out_a_call) {
+      out += " leaves_out_a_call";
+    }
     if (summary.unreportable.has_value()) {
       out += std::format(" unreportable=\"{}\"", summary.unreportable->why);
     }

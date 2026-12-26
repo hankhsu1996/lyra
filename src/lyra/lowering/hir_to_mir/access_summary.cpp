@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <expected>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -293,6 +294,9 @@ auto RecordOf(const mir::CompilationUnit& unit, AccessSummaryParts parts)
   summary.Set(&AccessSummary::observe, std::move(parts.observe));
   summary.Set(&AccessSummary::unreportable, std::move(parts.unreportable));
   summary.Set(&AccessSummary::trampoline, std::move(parts.trampoline));
+  summary.Set(
+      &AccessSummary::only_accesses_storage,
+      mir::NumberConstant(parts.only_accesses_storage ? 1 : 0));
   return std::move(summary).Build();
 }
 
@@ -312,13 +316,14 @@ auto NoLocation(const mir::CompilationUnit& unit) -> mir::ConstantValue {
 // The call `entered` names, made in `body`, whose expressions it reads, on
 // what the body runs on, `on`: the object the callee is entered on, and which
 // body that is, named where the call fixes it and otherwise by where the
-// callee's object publishes it.
+// callee's object publishes it, and whether the call stands in an action block.
 auto CallSiteOf(
     const mir::CompilationUnit& unit, const mir::Block& body,
-    std::optional<mir::LocalId> on, const ResolvedCallee& entered)
-    -> mir::ConstantValue {
+    std::optional<mir::LocalId> on, const ResolvedCallee& entered,
+    bool in_action) -> mir::ConstantValue {
   using abi::CallSite;
   mir::LibraryRecordBuilder<CallSite> site(unit);
+  site.Set(&CallSite::in_action, mir::NumberConstant(in_action ? 1 : 0));
   const auto entered_on = [&](std::optional<mir::ExprId> object) {
     site.Set(
         &CallSite::on, object.has_value() ? LocationOf(unit, body, *object, on)
@@ -402,6 +407,30 @@ auto LocationOf(
   return std::move(location).Build();
 }
 
+auto LandsAsTheBodyRuns(const hir::WrittenPart& written) -> bool {
+  switch (written.lands) {
+    case support::WriteLands::kAsTheBodyRuns:
+      return true;
+    case support::WriteLands::kInTheNbaRegion:
+      return false;
+  }
+  throw InternalError("LandsAsTheBodyRuns: unknown WriteLands");
+}
+
+auto WritesAsTheBodyRuns(const hir::AccessSummary& summary)
+    -> hir::AccessSummary {
+  hir::AccessSummary writes{
+      .reads = {},
+      .writes = {},
+      .declared_statics = {},
+      .calls = summary.calls,
+      .leaves_out_a_call = summary.leaves_out_a_call,
+      .unreportable = summary.unreportable};
+  std::ranges::copy_if(
+      summary.writes, std::back_inserter(writes.writes), LandsAsTheBodyRuns);
+  return writes;
+}
+
 auto TrampolineSummary(
     const mir::CompilationUnit& unit, mir::ConstantValue receiver,
     std::uint32_t position) -> mir::ConstantValue {
@@ -424,7 +453,8 @@ auto CallingSummary(
   AccessSummaryParts parts;
   parts.calls.push_back(CallSiteOf(
       unit, code.Body(), code.receiver,
-      ResolvedCallee{.callee = callee, .leading = std::nullopt}));
+      ResolvedCallee{.callee = callee, .leading = std::nullopt}, false));
+  parts.only_accesses_storage = true;
   return RecordOf(unit, std::move(parts));
 }
 
@@ -575,10 +605,15 @@ void AccessSummaryBuilder::AddWritten(
   parts_.writes.push_back(std::move(written).Build());
 }
 
-void AccessSummaryBuilder::AddCall(const ResolvedCallee& entered) {
+void AccessSummaryBuilder::AddCall(
+    const ResolvedCallee& entered, bool in_action) {
   parts_.calls.push_back(CallSiteOf(
       unit_lowerer_->Unit(), Frame().Builder().Body(), restored_.runs_on,
-      entered));
+      entered, in_action));
+}
+
+void AccessSummaryBuilder::SetOnlyAccessesStorage() {
+  parts_.only_accesses_storage = true;
 }
 
 void AccessSummaryBuilder::Refuse(std::string_view why, source::SpanId at) {

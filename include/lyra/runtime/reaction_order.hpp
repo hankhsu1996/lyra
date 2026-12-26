@@ -108,10 +108,10 @@ class ReactionOrder {
   // woken here by what a write reaches while it waits there: a reaction
   // always, an activation where it is parked, which one woken and not yet run
   // is not. A write stated by nothing wakes no one here: a nonblocking one,
-  // which orders nothing and so is not stated; one through a class handle, a
-  // virtual interface or foreign code, whose storage is known only as it runs
-  // (LRM 11.5.3); and one by a process the source does not declare, which no
-  // definition states.
+  // which lands once a pass is over and so orders nothing in one; one through a
+  // class handle, a virtual interface or foreign code, whose storage is known
+  // only as it runs (LRM 11.5.3); and one by a process the source does not
+  // declare, which no definition states.
   [[nodiscard]] auto WakesAmong(
       ReactionTable& reactions, std::span<const ProcedureId> procedures) const
       -> std::vector<Wake>;
@@ -135,11 +135,13 @@ class ReactionOrder {
   // the slots before it left, and time zero under none. A wait watching what
   // an evaluation reaches (LRM 9.4.2) enrols afresh each pass, so it is ranked
   // by what it watched when the reactions last were: a write it misses costs a
-  // run more.
-  void RankIfStale(ReactionTable& reactions) {
-    if (stale_) [[unlikely]] {
-      RankAfresh(reactions);
+  // run more. Answers whether it ranked them.
+  auto RankIfStale(ReactionTable& reactions) -> bool {
+    if (!stale_) [[likely]] {
+      return false;
     }
+    RankAfresh(reactions);
+    return true;
   }
 
   // Sets `execution`, taken off its queue, aside under its rank.
@@ -151,7 +153,7 @@ class ReactionOrder {
     lowest_word_ = std::min(lowest_word_, word);
   }
 
-  // The reaction set aside under the lowest rank, taken off its list; none
+  // The execution set aside under the lowest rank, taken off its list; none
   // where nothing is set aside.
   [[nodiscard]] auto TakeLowest() noexcept -> Schedulable* {
     while (lowest_word_ != kNothingSetAside) {
@@ -177,11 +179,11 @@ class ReactionOrder {
     return nullptr;
   }
 
-  // Whether a reaction is set aside, which the pass setting it aside still
+  // Whether an execution is set aside, which the pass setting it aside still
   // holds of its slot.
   [[nodiscard]] auto HoldsSetAside() const noexcept -> bool;
 
-  // Puts every reaction set aside at the back of `queue`, lowest rank first,
+  // Puts every execution set aside at the back of `queue`, lowest rank first,
   // where a pass is left before it has run them.
   void PutBack(IntrusiveList<Schedulable>& queue) noexcept;
 
@@ -218,7 +220,7 @@ class ReactionOrder {
   bool stale_ = false;
   // The reactions holding a rank, each given none again before ranking afresh.
   std::vector<Reaction*> ranked_;
-  // The reactions set aside under each rank, the first unused: an unranked
+  // The executions set aside under each rank, the first unused: an unranked
   // reaction holds rank zero.
   std::deque<IntrusiveList<Schedulable>> by_rank_;
   // Which ranks hold a list that may not be empty, and the first word that may

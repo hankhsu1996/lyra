@@ -137,6 +137,16 @@ struct UnreportableAccesses {
   auto operator==(const UnreportableAccesses&) const -> bool = default;
 };
 
+// A call a body makes, and whether it stands in the action block of an
+// immediate assertion, whose expressions add nothing to an implicit list (LRM
+// 9.2.2.2.1).
+struct CallMade {
+  ExprId call;
+  bool in_action = false;
+
+  auto operator==(const CallMade&) const -> bool = default;
+};
+
 // The static prefixes of what a body's text reads and writes, which are the
 // same however it runs, and so are stated where it is entered.
 //
@@ -149,23 +159,28 @@ struct UnreportableAccesses {
 // every static variable it declares, `declared_statics` (exception a). `calls`
 // are the calls of functions the clause analyzes as functions -- never one
 // made on a class object, which adds nothing to the list but its arguments,
-// nor one through a virtual interface.
+// nor one through a virtual interface. What one made in an action block reads
+// the list leaves out, and what it writes and declares it still excludes, as
+// `reads` and `writes` state of the text there. `leaves_out_a_call` says the
+// text may make one `calls` does not have, of which the summary then says
+// nothing.
 //
-// A static process states to the run, before it runs, the `writes` that land
-// as its body runs, following the same calls, so the run can order the
-// reactions those writes wake after it. A procedure that collects no implicit
-// list states only those.
+// A static process states them to the run before it runs, following the same
+// calls: from the `writes` that land as its body runs the run orders the
+// reactions they wake after it, and from everything a body reads and writes it
+// can tell when running the body again would do nothing new.
 //
 // `unreportable` says why the summary cannot be stated, where the body reads,
 // writes, declares or calls something no wait can watch yet. A body is
 // compiled whether or not a wait reaches it, so that is not an error of the
 // body's; it is raised where a wait or an implicit list asks what it reads,
-// and what a process states of its writes then leaves the body out.
+// and what a process states to the run then leaves the body out.
 struct AccessSummary {
   std::vector<StaticPrefix> reads;
   std::vector<WrittenPart> writes;
   std::vector<StaticPrefix> declared_statics;
-  std::vector<ExprId> calls;
+  std::vector<CallMade> calls;
+  bool leaves_out_a_call = false;
   std::optional<UnreportableAccesses> unreportable;
 
   auto operator==(const AccessSummary&) const -> bool = default;

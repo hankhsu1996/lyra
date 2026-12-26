@@ -29,6 +29,7 @@
 #include "lyra/lowering/hir_to_mir/covergroup_lowerer.hpp"
 #include "lyra/lowering/hir_to_mir/declared_initial_value.hpp"
 #include "lyra/lowering/hir_to_mir/expression/references.hpp"
+#include "lyra/lowering/hir_to_mir/only_accesses_storage.hpp"
 #include "lyra/lowering/hir_to_mir/runtime_call.hpp"
 #include "lyra/lowering/hir_to_mir/self_ref.hpp"
 #include "lyra/lowering/hir_to_mir/sensitivity_wait.hpp"
@@ -376,37 +377,58 @@ auto LowerAlwaysProcess(ProcessLowerer& process, source::SpanId declared_at)
 // on the object of the scope the process belongs to. It is the same for every
 // instance of the scope, so the unit states it once, as a constant.
 auto ProcessSummary(
-    const ProcessLowerer& process, const hir::AccessSummary& summary)
-    -> diag::Result<mir::ConstantId> {
-  auto record = process.SummaryOf(summary, CallableForm::kInstanceMember);
+    const ProcessLowerer& process, const hir::AccessSummary& summary,
+    bool only_accesses_storage) -> diag::Result<mir::ConstantId> {
+  auto record = process.SummaryOf(
+      summary, CallableForm::kInstanceMember, only_accesses_storage);
   if (!record) return std::unexpected(std::move(record.error()));
   return InternSummary(process.Owner().Unit(), *std::move(record));
 }
 
-// Whether the run is told what a process writes before it runs: where the
-// unit states what each process writes, which orders a reader after its
-// writers and names what a write wakes once a time slot is given up. A write
-// left unsaid costs a reader a run more, or that report a step, and never a
-// value.
-auto ToldAhead(const ProcessLowerer& process) -> bool {
-  return process.Owner().ProcessHints().States(support::ProcessHint::kWrites);
+// Whether the unit states `hint` of each process, which the run is told before
+// the process runs.
+auto States(const ProcessLowerer& process, support::ProcessHint hint) -> bool {
+  return process.Owner().ProcessHints().States(hint);
 }
 
-// A process's body, `summary` saying what it accesses as it runs, and the
-// record of that where the run is told it ahead.
-template <typename LowerBody>
-auto LowerProcessCode(
-    ProcessLowerer& process, const hir::AccessSummary& summary,
-    LowerBody lower_body) -> diag::Result<ProcessCode> {
-  std::optional<mir::ConstantId> told;
-  if (ToldAhead(process)) {
-    auto record = ProcessSummary(process, summary);
-    if (!record) return std::unexpected(std::move(record.error()));
-    told = *record;
+// Whether the process runs `summary`'s body once each time an event control it
+// waits at the head of its text is triggered (LRM 9.4.2), and running it does
+// nothing but read storage and schedule updates of it. What the process
+// scheduled last is then what it would schedule again for as long as nothing
+// acts on that storage, which is worth telling the run.
+auto OnlyReadsAndSchedules(
+    const ProcessLowerer& process, const hir::AccessSummary& summary) -> bool {
+  const auto* timed = std::get_if<hir::TimedStmt>(
+      &process.HirBody().stmts.Get(process.HirRootStmt()).data);
+  return timed != nullptr &&
+         std::holds_alternative<hir::EventControl>(timed->timing) &&
+         std::ranges::none_of(summary.writes, LandsAsTheBodyRuns) &&
+         OnlyAccessesStorage(process, summary, timed->stmt);
+}
+
+// The record that tells the run, ahead of a process running, what the process
+// writes as it runs, `summary` saying what it accesses; none where the unit
+// states no process's writes.
+auto WritesToldAhead(
+    const ProcessLowerer& process, const hir::AccessSummary& summary)
+    -> diag::Result<std::optional<mir::ConstantId>> {
+  if (!States(process, support::ProcessHint::kWrites)) return std::nullopt;
+  return ProcessSummary(process, WritesAsTheBodyRuns(summary), false)
+      .transform([](mir::ConstantId record) { return std::optional{record}; });
+}
+
+// The same for an `always` / `always_ff`, which tells everything the process
+// accesses where the run can act on it. Any other tells its writes alone, since
+// a record is built into every program.
+auto AccessesToldAhead(
+    const ProcessLowerer& process, const hir::AccessSummary& summary)
+    -> diag::Result<std::optional<mir::ConstantId>> {
+  if (!States(process, support::ProcessHint::kReads) ||
+      !OnlyReadsAndSchedules(process, summary)) {
+    return WritesToldAhead(process, summary);
   }
-  auto body = lower_body();
-  if (!body) return std::unexpected(std::move(body.error()));
-  return ProcessCode{.body = *std::move(body), .summary = told};
+  return ProcessSummary(process, summary, true)
+      .transform([](mir::ConstantId record) { return std::optional{record}; });
 }
 
 // An `always_comb` / `always_latch` (LRM 9.2.2.2.1): its list is collected
@@ -415,7 +437,7 @@ auto LowerProcessCode(
 auto LowerImplicitListProcess(
     ProcessLowerer& process, source::SpanId declared_at,
     const hir::AccessSummary& summary) -> diag::Result<ProcessCode> {
-  auto record = ProcessSummary(process, summary);
+  auto record = ProcessSummary(process, summary, false);
   if (!record) return std::unexpected(std::move(record.error()));
   auto body = LowerForeverProcess(
       process, declared_at,
@@ -428,7 +450,20 @@ auto LowerImplicitListProcess(
   if (!body) return std::unexpected(std::move(body.error()));
   return ProcessCode{
       .body = *std::move(body),
-      .summary = ToldAhead(process) ? std::optional{*record} : std::nullopt};
+      .summary = States(process, support::ProcessHint::kWrites)
+                     ? std::optional{*record}
+                     : std::nullopt};
+}
+
+// An `always` / `always_ff`, `summary` saying what it accesses as it runs.
+auto LowerTimedAlwaysProcess(
+    ProcessLowerer& process, source::SpanId declared_at,
+    const hir::AccessSummary& summary) -> diag::Result<ProcessCode> {
+  auto told = AccessesToldAhead(process, summary);
+  if (!told) return std::unexpected(std::move(told.error()));
+  auto body = LowerAlwaysProcess(process, declared_at);
+  if (!body) return std::unexpected(std::move(body.error()));
+  return ProcessCode{.body = *std::move(body), .summary = *told};
 }
 
 // A formal each activation makes for itself (LRM 13.3.2) that brings a value
@@ -494,12 +529,14 @@ auto ProcessLowerer::Run(const hir::Process& src) -> diag::Result<ProcessCode> {
       Overloaded{
           // An initial procedure is a process of its own (LRM 9.5), and its
           // body is the coroutine a thread runs.
-          [&](const hir::InitialProcess& initial) {
-            return LowerProcessCode(*this, initial.summary, [&] {
-              return LowerStraightLineProcedure(
-                  *this, src.span,
-                  BodyOfExecution{.runs_as_function_call = false});
-            });
+          [&](const hir::InitialProcess& initial) -> diag::Result<ProcessCode> {
+            auto told = WritesToldAhead(*this, initial.summary);
+            if (!told) return std::unexpected(std::move(told.error()));
+            auto body = LowerStraightLineProcedure(
+                *this, src.span,
+                BodyOfExecution{.runs_as_function_call = false});
+            if (!body) return std::unexpected(std::move(body.error()));
+            return ProcessCode{.body = *std::move(body), .summary = *told};
           },
           // The final procedures are function calls one process makes in turn
           // (LRM 9.2.3), which the run is told nothing of ahead.
@@ -512,14 +549,10 @@ auto ProcessLowerer::Run(const hir::Process& src) -> diag::Result<ProcessCode> {
                 .body = *std::move(body), .summary = std::nullopt};
           },
           [&](const hir::AlwaysProcess& always) {
-            return LowerProcessCode(*this, always.summary, [&] {
-              return LowerAlwaysProcess(*this, src.span);
-            });
+            return LowerTimedAlwaysProcess(*this, src.span, always.summary);
           },
           [&](const hir::AlwaysFfProcess& always_ff) {
-            return LowerProcessCode(*this, always_ff.summary, [&] {
-              return LowerAlwaysProcess(*this, src.span);
-            });
+            return LowerTimedAlwaysProcess(*this, src.span, always_ff.summary);
           },
           [&](const hir::AlwaysCombProcess& comb) {
             return LowerImplicitListProcess(*this, src.span, comb.summary);
@@ -553,8 +586,8 @@ auto ProcessLowerer::EnterSubroutineBody(
 }
 
 auto ProcessLowerer::SummaryOf(
-    const hir::AccessSummary& summary, std::optional<CallableForm> form) const
-    -> diag::Result<mir::ConstantValue> {
+    const hir::AccessSummary& summary, std::optional<CallableForm> form,
+    bool only_accesses_storage) const -> diag::Result<mir::ConstantValue> {
   const WalkFrame& parent = owner_ctor_frame_;
   AccessSummaryBuilder record(
       *owner_, enclosing_scope_lowerer_, InRootScope(parent),
@@ -573,6 +606,7 @@ auto ProcessLowerer::SummaryOf(
   if (auto stated = StateSummary(reading, record, summary); !stated) {
     return std::unexpected(std::move(stated.error()));
   }
+  if (only_accesses_storage) record.SetOnlyAccessesStorage();
   return std::move(record).Build();
 }
 
@@ -899,6 +933,23 @@ auto ProcessLowerer::Run(
       });
 }
 
+namespace {
+
+// Whether each call of the subroutine makes its formals and its result for
+// itself (LRM 13.3.2). One every call shares is written as the call is entered,
+// which the subroutine's text does not say.
+auto MakesItsVariablesAnew(const hir::SubroutineDecl& decl) -> bool {
+  const auto made_anew = [](const hir::SubroutineVariable& variable) {
+    return std::holds_alternative<hir::ProceduralVarId>(variable);
+  };
+  return std::ranges::all_of(
+             decl.params,
+             [&](const auto& param) { return made_anew(param.variable); }) &&
+         (!decl.result_var.has_value() || made_anew(*decl.result_var));
+}
+
+}  // namespace
+
 // A subroutine has a record exactly where it has the form a waited evaluation
 // calls, which reads it.
 auto ProcessLowerer::SubroutineAccessesOf(
@@ -908,7 +959,10 @@ auto ProcessLowerer::SubroutineAccessesOf(
   if (!ReportParamTypeOf(owner_->Unit(), src.kind).has_value()) {
     return std::nullopt;
   }
-  return SummaryOf(src.summary, member_form)
+  return SummaryOf(
+             src.summary, member_form,
+             MakesItsVariablesAnew(src) &&
+                 OnlyAccessesStorage(*this, src.summary, HirRootStmt()))
       .transform([](mir::ConstantValue record) {
         return std::optional{std::move(record)};
       });
@@ -1074,7 +1128,11 @@ auto ProcessLowerer::BuildConstructionReport(
     mir::LocalId report) -> diag::Result<void> {
   const diag::FailureContext at(ctor.span);
   const mir::CompilationUnit& unit = owner_->Unit();
-  auto record = SummaryOf(ctor.summary, CallableForm::kInstanceMember);
+  // Only a waited evaluation asks a construction what it accesses, and that
+  // runs it, so whether it does anything beside is left unsaid.
+  constexpr bool kOnlyAccessesStorage = false;
+  auto record = SummaryOf(
+      ctor.summary, CallableForm::kInstanceMember, kOnlyAccessesStorage);
   if (!record) return std::unexpected(std::move(record.error()));
   const mir::ConstantId interned = InternSummary(unit, *std::move(record));
   mir::Builder block = frame.Builder();

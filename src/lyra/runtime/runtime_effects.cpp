@@ -19,6 +19,7 @@
 #include "lyra/base/source_location.hpp"
 #include "lyra/runtime/assertion_control.hpp"
 #include "lyra/runtime/class_definition.hpp"
+#include "lyra/runtime/clocked_processes.hpp"
 #include "lyra/runtime/closure.hpp"
 #include "lyra/runtime/coroutine.hpp"
 #include "lyra/runtime/delay.hpp"
@@ -624,6 +625,7 @@ void Reach(RuntimeEffects& effects, WaitMembership& membership) {
           },
           [&](Reaction* reaction) { reaction->Reached(effects, membership); },
           [&](Fanout* fanout) { fanout->Reached(effects); },
+          [&](ClockedEdge* edge) { edge->Reached(effects); },
           [&](ProgramThreads* program) { program->RootEnded(effects); },
           [&](PropertyEvaluationAwaiter* awaiter) {
             awaiter->Reached(membership);
@@ -718,6 +720,10 @@ void RuntimeEffects::WakeEach(IntrusiveHList<WaitMembership>& enrolled) {
                 },
                 [&](Fanout* fanout) {
                   fanout->Reached(*this);
+                  return true;
+                },
+                [&](ClockedEdge* edge) {
+                  edge->Reached(*this);
                   return true;
                 }},
             *queued);

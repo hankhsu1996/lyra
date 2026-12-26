@@ -11,8 +11,10 @@
 #include "lyra/base/function_ref.hpp"
 #include "lyra/base/internal_error.hpp"
 #include "lyra/runtime/carried_drives.hpp"
+#include "lyra/runtime/clocked_processes.hpp"
 #include "lyra/runtime/fanout.hpp"
 #include "lyra/runtime/observable.hpp"
+#include "lyra/runtime/runtime.hpp"
 #include "lyra/runtime/runtime_effects.hpp"
 #include "lyra/runtime/takeover.hpp"
 #include "lyra/runtime/var.hpp"
@@ -159,6 +161,10 @@ void BoundMembers::Move(
   // same storage by any other way stays, which is what keeps acting on one name
   // from being an occurrence for whoever watches another.
   if (from != nullptr) {
+    // Which places a process uses, and what its clock is, are read off the
+    // members, so each waits by itself while they change.
+    Runtime& runtime = AsRuntime(current_runtime());
+    runtime.Clocked().ReleaseUsersOf(runtime, *from);
     std::ranges::sort(followers);
     struct Wait {
       VariablePart part;

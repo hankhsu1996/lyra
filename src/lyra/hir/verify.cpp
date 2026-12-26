@@ -68,8 +68,8 @@ void ReachSummary(const AccessSummary& summary, const auto& reach) {
     ReachStaticPrefix(written.prefix, reach);
   }
   ReachSensitivity(summary.declared_statics, reach);
-  for (const ExprId call : summary.calls) {
-    reach(call, OperandSlot::kReport);
+  for (const CallMade& made : summary.calls) {
+    reach(made.call, OperandSlot::kReport);
   }
 }
 

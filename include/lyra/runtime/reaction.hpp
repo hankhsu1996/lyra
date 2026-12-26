@@ -112,7 +112,8 @@ class ReactionEvaluation {
 // among the run's procedures, the region set it runs in and where a wake
 // places it, and the wait its setup makes it stop at: which construct's, and
 // the memberships it is enrolled with, in storage the run keeps for it, which
-// stand for its whole life and tell this process directly -- the seed of its
+// are its own for its whole life and tell this process directly, but for the
+// wait on a clock it waits for with others -- the seed of its
 // generator (LRM 18.14.1), and one disposition: blocked on that wait,
 // runnable, executing, stopped from outside, or terminated. Everything else it
 // runs in follows from those. Its first evaluation calls the setup, and the
@@ -242,6 +243,11 @@ class Reaction final : public Schedulable, public ProcessExecution {
   // How many places its wait watches, none before its setup makes it wait.
   [[nodiscard]] auto PlacesWatched() const noexcept -> std::size_t {
     return Watched().size();
+  }
+
+  // Whether it is stopped at its wait, with nothing having woken it.
+  [[nodiscard]] auto IsBlocked() const noexcept -> bool {
+    return disposition_ == Disposition::kBlocked;
   }
 
   // Whether it has ended, after which nothing runs it again.

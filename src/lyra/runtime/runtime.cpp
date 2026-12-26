@@ -31,6 +31,7 @@
 #include "lyra/base/time.hpp"
 #include "lyra/runtime/access_report.hpp"
 #include "lyra/runtime/cancellation.hpp"
+#include "lyra/runtime/clocked_processes.hpp"
 #include "lyra/runtime/design.hpp"
 #include "lyra/runtime/file_table.hpp"
 #include "lyra/runtime/intrusive_list.hpp"
@@ -217,7 +218,8 @@ Runtime::Runtime(RuntimeOptions options)
       dumps_(command_line_.Plusargs()),
       randomize_settings_(command_line_.Plusargs()),
       optimizations_(command_line_.Plusargs()),
-      order_(optimizations_.Enabled(RunOptimization::kOrderWakeups)) {
+      order_(optimizations_.Enabled(RunOptimization::kOrderWakeups)),
+      clocked_(optimizations_.Enabled(RunOptimization::kSkipIdleProcesses)) {
   diagnostic_.SetContextSource([this] { return ReportContext(); });
 }
 
@@ -991,7 +993,10 @@ auto Runtime::AdvanceToNextSlot() -> bool {
         [this] { pass_.at_end.Append(observed_effects_due_); });
   }
   executions_before_checking_ = kExecutionsBeforeChecking;
-  order_.RankIfStale(reactions_);
+  clocked_.Settle(*this);
+  if (order_.RankIfStale(reactions_)) [[unlikely]] {
+    clocked_.TakeRanks();
+  }
   return true;
 }
 
@@ -1234,14 +1239,6 @@ void Runtime::RunExecutions(
     executions_before_checking_ = 1;
   }
   Reaction* evaluating = nullptr;
-  // What runs is published as each execution begins and nowhere else: an
-  // evaluation of a pass alone stops nowhere, so nothing it runs needs what ran
-  // before it back, and the next execution publishes its own. Whatever runs
-  // between two executions -- ending an interval, telling expiry, letting go
-  // of a process a pass made, landing an unwind -- and whatever runs once the
-  // loop is left, runs with nothing published, so each clears it first. A pass
-  // alone opens no interval, which is part of being one, so its end has only
-  // expiry and what it made to ask about.
   const auto run_one = [&](Schedulable& scheduled) {
     if constexpr (kKeepsStatistics) {
       KeptWork& kept = TheKeptWork();
@@ -1253,22 +1250,7 @@ void Runtime::RunExecutions(
       ++kept.WorkOf(scheduled.Context().procedure).runs;
     }
     const ChargedTo<kKeepsStatistics> charged(scheduled);
-    if (scheduled.PassesAlone()) {
-      Reaction* const reaction = &static_cast<Reaction&>(scheduled);
-      evaluation_alone_.Begin(*reaction);
-      running_.store(reaction, std::memory_order_release);
-      reaction->RunPassAlone(*this, evaluating);
-      if (evaluation_alone_.HoldsWhatItMade() || !expired_.Empty())
-          [[unlikely]] {
-        running_.store(nullptr, std::memory_order_release);
-        evaluation_alone_.LetGoOfWhatItMade();
-        EndEventExecution();
-      }
-    } else {
-      running_.store(nullptr, std::memory_order_release);
-      scheduled.RunQueued(*this);
-      EndEventExecution();
-    }
+    RunExecution(scheduled, evaluating);
   };
   // Whether a checked execution runs. Where an ending stops the design no
   // process resumes after it. Deferred effects the slot already holds still
@@ -1292,6 +1274,21 @@ void Runtime::RunExecutions(
       noting->ran.push_back(context.procedure);
       noting->ran_per_change_combinational_logic |=
           context.RunsCombinationalLogicPerChange();
+      switch (scheduled.Kind()) {
+        case SchedulableKind::kClockedEdge: {
+          auto note = [&](const ClockedProcess& process) {
+            noting->ran.push_back(process.reaction->Context().procedure);
+          };
+          static_cast<ClockedEdge&>(scheduled).ForEachToRun(
+              base::FunctionRef<void(ClockedProcess&)>(note));
+          break;
+        }
+        case SchedulableKind::kActivation:
+        case SchedulableKind::kReaction:
+        case SchedulableKind::kCarriedDrives:
+        case SchedulableKind::kFanout:
+          break;
+      }
     }
     return std::holds_alternative<Running>(state_);
   };
@@ -1332,14 +1329,19 @@ void Runtime::RunExecutions(
       order_.PutBack(runs_from);
       ResumeUnwind(ran.error());
     }
-    std::exchange(evaluating, nullptr)->LandUnwound(*this, ran.error());
-    evaluation_alone_.LetGoOfWhatItMade();
-    EndEventExecution();
+    LandEvaluation(evaluating, ran.error());
   }
   if (!ran_in_pass_.empty()) {
     event_queue_.Current()[region].PlaceAll(pass_.held_for_next_pass);
     ran_in_pass_.clear();
   }
+}
+
+void Runtime::LandEvaluation(Reaction*& evaluating, const Unwound& unwound) {
+  running_.store(nullptr, std::memory_order_release);
+  std::exchange(evaluating, nullptr)->LandUnwound(*this, unwound);
+  evaluation_alone_.LetGoOfWhatItMade();
+  EndEventExecution();
 }
 
 void Runtime::CallBackTrappedSignals() {
